@@ -22,9 +22,9 @@ def same(a, b) -> bool:
 
 
 def aliased(a, b) -> bool:
-    """Whether a container of `a`, or an array's storage, is shared with `b`."""
+    """Whether a container of `a`, or the storage of an array that can be written to, is shared with `b`."""
     if isinstance(a, np.ndarray):
-        return np.shares_memory(a, b)
+        return a.flags.writeable and np.shares_memory(a, b)
     if isinstance(a, (list, dict, set)):
         return a is b or (isinstance(a, list) and any(aliased(x, y) for x, y in zip(a, b)))
     if type(a) is tuple:
@@ -45,7 +45,7 @@ def test_every_node_class_copies_its_state_without_sharing_a_container() -> None
             n.opacity = 0.5
             c = n.copy()
             assert type(c) is cls and c is not n
-            assert c.key is None and c.parent is None and c._clips == [] and c.children == []
+            assert c.key is None and c.parent is None and c._clips == [] and len(c.children) == len(n.children)
             skip = {"key", "site", "parent", "children", "_clips"}
             for k, v in vars(n).items():
                 if k in skip:

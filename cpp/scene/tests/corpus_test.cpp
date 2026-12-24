@@ -195,6 +195,8 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
       s.tween(low, P::ZIndex, span(3, 8), constant({0}), constant({5}));
       s.tween(mask, P::Opacity, span(5, 5), constant({1}), constant({0}));
       s.tween(low, P::Translation, span(2, 7), constant({0, 0, 0}), constant({2, 1, 0}));
+      s.tween(cut, P::Opacity, span(4, 5), constant({1}), constant({0.5}));  // its picture's, by the mask
+      s.tween(inner, P::Opacity, span(6, 5), constant({1}), constant({0.5}));
       auto box = std::make_unique<S::ReadT>();  // the mask follows what its group shows
       box->node = box->frame = cut;
       box->channel = S::ReadChannel::PointsBox;
@@ -220,18 +222,271 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
       return desc ? desc->overlay[0]->groups : std::vector<DrawGroup>{};
     };
     const auto first = of(0), later = of(19);
-    ASSERT_EQ(first.size(), 4u);
-    EXPECT_EQ(first[0].opacity, 1.0f);
-    EXPECT_TRUE(first[0].isolate);
-    EXPECT_TRUE(first[1].clipped);
-    EXPECT_EQ(first[1].mask, MaskKind::Luminance);
-    EXPECT_EQ(first[1].blend, S::BlendMode::Multiply);
-    EXPECT_TRUE(first[2].isolate);
-    EXPECT_EQ(first[3].blend, S::BlendMode::Screen);  // of a fill and a stroke together
+    ASSERT_EQ(first.size(), 3u);  // the fade is at 1, and nothing blends in it
+    EXPECT_TRUE(first[0].clipped);
+    EXPECT_EQ(first[0].mask, MaskKind::Luminance);
+    EXPECT_EQ(first[0].blend, S::BlendMode::Multiply);
+    EXPECT_TRUE(first[1].isolate);
+    EXPECT_EQ(first[2].blend, S::BlendMode::Screen);  // of a fill and a stroke together
     ASSERT_EQ(later.size(), 4u);
     EXPECT_EQ(later[0].opacity, 0.25f);
     EXPECT_EQ(later[1].clipped, !moving);
     EXPECT_EQ(later[1].mask, moving ? MaskKind::None : MaskKind::Luminance);
+  }
+}
+
+// Light worked out from a form and a lamp (C2): the form's marks follow the time and another node, the lamp moves by itself
+// and with the group that holds it, one lamp lights two parts of which one stands, lights change, a piece goes away, and
+// all of it is under a view group that zooms.
+TEST(SceneCorpus, LightFromAFormAndALamp) {
+  for (const std::string name : {"forms", "forms-zoomed"}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (name == "forms-zoomed") {
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
+    }
+    const auto body = s.group(view), flame = s.group(view);
+    const auto arm = s.path(body, unit_square()), face = s.path(view, unit_square()), wall = s.path(view, unit_square());
+    styled(s, arm), styled(s, face), styled(s, wall);
+    s.base(wall, P::Translation, constant({4, 0, 0}));
+    const E zero = s.b.constant(0), one = s.b.constant(1), t = s.b.time();
+    using Shape = S::FormShape;
+    S::FormPieceT limb, cheek, heights;
+    limb.from = 0, limb.to = 1, limb.flat = 0.8;
+    cheek.shape = Shape::Swell, cheek.from = 2;
+    heights.shape = Shape::Picture, heights.from = 3;
+    heights.picture = std::make_unique<S::ResourceRef>(s.ref(eval::test::line_data(8, 2, 1)));
+    heights.low = -0.2, heights.high = 0.2;
+    // The hand turns with the time; the swell is gone from the 14th frame on.
+    const auto form = s.form({zero.id, zero.id, zero.id, one.id, sin(t * 3.0).id, cos(t * 3.0).id, (t * 0.5).id, s.b.constant(0.4).id,
+                              s.b.constant(0.3).id, zero.id, s.b.constant(-0.2).id, (s.b.constant(13.5 / 60) - t).id, zero.id, zero.id, zero.id, zero.id},
+                             {limb, cheek, heights}, view);
+    const auto ball = s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}});
+    const auto lamp = s.form_lamp({1, 1, 2}, flame), moon = s.form_lamp({-0.5, 0.5, 0.7}, 0, S::FormLampKind::Far);
+    const auto stops = s.stop_list({{0, {1, 1, 0.8}}, {0.5, {1, 0.5, 0.2}}, {1, {0.1, 0.1, 0.3}, 0}});
+    const auto skin = s.form_paint(form, {0.6, 0.4, 0.3}, view), plain = s.form_paint(ball, {0.2, 0.2, 0.3}), still = s.form_paint(ball, {0.2, 0.2, 0.4});
+    const auto warm = s.form_light(skin, lamp, stops, 0.2, 0.1), cold = s.form_light(skin, moon, stops, 0.5);
+    s.form_light(plain, lamp, stops, 0.1, 0.3), s.form_light(still, moon, stops);
+    auto& paint = *s.pkg->composition->nodes[skin]->kind.AsFormPaint();
+    paint.strokes = std::make_unique<S::PaintUseT>();
+    paint.strokes->node = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 255}));
+    paint.stroke_reach = 0.3, paint.stroke_share = 0.5;
+    s.paint_with(arm, true, skin, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, 0.1, 0});
+    s.paint_with(face, true, plain), s.paint_with(wall, true, still);
+    s.base(lamp, P::LampReach, constant({3}));
+    s.tween(lamp, P::Translation, span(2, 4), constant({1, 1, 2}), constant({-1, 1, 2}));
+    s.tween(flame, P::Translation, span(7, 3), constant({0, 0, 0}), constant({1, 0, 0}));
+    s.tween(body, P::Translation, span(10, 3), constant({0, 0, 0}), constant({2, 1, 0}));
+    s.tween(warm, P::LightGain, span(13, 2), constant({1}), constant({0.5}));
+    s.tween(cold, P::LightAt, span(15, 2), constant({0.5}), constant({0.1}));
+    s.tween(form, P::FormMelt, span(17, 2), constant({0}), constant({0.4}));
+    span.finish(20);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    const auto at = [&](std::int64_t f) {
+      const auto desc = w.describe(f, {1}, d);
+      EXPECT_TRUE(desc) << messages(d);
+      std::vector<FormUse> out;
+      if (desc)
+        for (const Draw2* x : desc->overlay[0]->draws)
+          if (x->form) out.push_back(*x->form);
+      return out;
+    };
+    if (name == "forms-zoomed") {  // the zoom takes the wall, then the arm, off the frame
+      for (const auto& [f, count] : {std::pair{0, 3u}, std::pair{6, 2u}, std::pair{10, 2u}, std::pair{19, 1u}}) EXPECT_EQ(at(f).size(), count) << f;
+      continue;
+    }
+    const auto first = at(0), lit = at(6), held = at(10), moved = at(13), late = at(19);
+    for (const auto* x : {&first, &lit, &held, &moved, &late}) ASSERT_EQ(x->size(), 3u);
+    ASSERT_EQ(first[0].lights.size(), 2u);
+    EXPECT_EQ(first[0].form->pieces.size(), 3u);
+    EXPECT_EQ(late[0].form->pieces.size(), 2u);
+    EXPECT_NEAR(late[0].form->melt, 0.4, 1e-12);
+    // The paint's place takes a half of its user's lengths, so the lamp is twice as far there.
+    EXPECT_EQ(first[0].lights[0].lamp, (std::array<double, 3>{1.8, 2, 4}));
+    EXPECT_EQ(first[1].lights[0].lamp, (std::array<double, 3>{1, 1, 2}));
+    EXPECT_EQ(first[0].lights[0].reach, 6);
+    EXPECT_NEAR(lit[1].lights[0].lamp[0], -1, 1e-12);
+    EXPECT_NEAR(held[1].lights[0].lamp[0], 0, 1e-12);
+    EXPECT_NEAR(moved[1].lights[0].lamp[0], 0, 1e-12);   // the body moves, not the face
+    EXPECT_NEAR(moved[0].lights[0].lamp[0], -4.2, 1e-12);
+    EXPECT_NEAR(late[0].lights[0].gain, 0.5, 1e-12);
+    EXPECT_EQ(first[0].lights[1].lamp, (std::array<double, 3>{-0.5, 0.5, 0.7}));
+    EXPECT_EQ(first[2].hash, late[2].hash);  // the wall under the moon stays as it is
+    EXPECT_NE(first[0].hash, lit[0].hash);
+  }
+}
+
+// Paints on drawings at rest (C2): two shapes on one net that bends with a mark, one of them moved; a picture and a grain
+// there; a switch whose alternates bring their own net or paint; and all of it under a view group that zooms.
+TEST(SceneCorpus, PaintsOnADrawingAtRest) {
+  for (const std::string name : {"rest", "rest-zoomed"}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (name == "rest-zoomed") {
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
+    }
+    S::NodeKindUnion kind;
+    kind.Set(S::TrackerT{});
+    const auto mark = s.add(std::move(kind), 0, "Tracker");
+    s.base(mark, P::Value, constant({0, 0}));
+    auto r = std::make_unique<S::ReadT>();
+    r->node = mark, r->channel = S::ReadChannel::Property, r->property = P::Value, r->component = 0, r->frame = eval::kWorldFrame;
+    s.pkg->composition->reads.push_back(std::move(r));
+    const E zero = s.b.constant(0), one = s.b.constant(1), bent = s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+    const auto corners = eval::test::linear_data(4, {-1, 1, 1, -1, -1, -1, 1, 1}), upper = eval::test::linear_data(4, {0, 0, 1, 1}, true);
+    const auto net = [&](float size, const E& x) {
+      return s.rest_mesh({-size, -size, size, -size, size, size, -size, size}, {0, 1, 2, 0, 2, 3}, {{corners, {one, zero, zero, one}}, {upper, {x, zero}}}, view);
+    };
+    const auto bends = net(1, bent), stands = net(1, zero), large = net(8, bent);
+    const auto outline = [&] { return s.linear(eval::test::path_verbs({S::PathVerb::MoveTo, S::PathVerb::LineTo, S::PathVerb::LineTo, S::PathVerb::LineTo, S::PathVerb::Close}), {{corners, {one, zero, zero, one}}, {upper, {bent, zero}}}); };
+    const auto source = [&] {
+      S::PathSourceUnion u;
+      u.Set(outline());
+      return u;
+    };
+    const auto arm = s.path2d(view, source(), "Arm"), cuff = s.path2d(view, source(), "Cuff"), wall = s.path(view, unit_square());
+    std::vector<S::PathSourceUnion> heads(3);
+    for (auto& h : heads) h = source();
+    const auto head = s.path_switch(view, std::move(heads));
+    for (const auto n : {arm, cuff, wall, head}) styled(s, n);
+    const auto stops = s.stop_list({{0, {1, 1, 0.8}}, {0.5, {1, 0.5, 0.2}}, {1, {0.1, 0.1, 0.3}, 0}});
+    const auto shade = s.gradient<S::LinearGradientT>(stops, {0, 0, 0}, {1, 0, 0}), other = s.gradient<S::RadialGradientT>(stops, {0, 0, 0}, {0, 0, 1});
+    const auto photo = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 255}));
+    const std::array<double, 6> there{2, 0, 0, 2, -1, -1};
+    s.lies_on(arm, bends), s.lies_on(cuff, bends), s.lies_on(wall, stands), s.lies_on(head, bends);
+    s.paint_with(arm, true, shade, S::PaintUnit::Rest), s.paint_with(arm, false, photo, S::PaintUnit::Rest, there);
+    s.paint_with(cuff, true, photo, S::PaintUnit::Rest, there), s.paint_with(wall, true, shade, S::PaintUnit::Rest);
+    s.paint_with(head, true, shade, S::PaintUnit::Rest);
+    auto& alternates = s.pkg->composition->nodes[head]->kind.AsPath2D()->source.AsPathSwitch()->alternates;
+    alternates[1]->rest = large;
+    alternates[2]->fill_paint = std::make_unique<S::PaintUseT>();
+    alternates[2]->fill_paint->node = other;
+    s.tween(mark, P::Value, span(2, 6), constant({0, 0}), constant({1, 0}));
+    s.tween(cuff, P::Translation, span(10, 3), constant({0, 0, 0}), constant({2, 1, 0}));
+    s.tween(shade, P::GradientTo, span(14, 2), constant({1, 0, 0}), constant({0.5, 0, 0}));
+    s.base(head, P::Choice, constant({1}));
+    for (const auto& [from, choice] : {std::pair{4, 2}, std::pair{8, 0}, std::pair{11, 3}, std::pair{17, 1}}) span.choose(head, from, choice);
+    span.finish(20);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    std::vector<decltype(w.describe(0, {1}, d))> held;  // what its draws lie in
+    const auto at = [&](std::int64_t f) {
+      auto& desc = held.emplace_back(w.describe(f, {1}, d));
+      EXPECT_TRUE(desc) << messages(d);
+      std::vector<Draw2> out;
+      if (desc)
+        for (const Draw2* x : desc->overlay[0]->draws)
+          if (x->paint != PaintKind::Solid) out.push_back(*x);
+      return out;
+    };
+    if (name == "rest-zoomed") {  // where the geometry is re-based, so is the net, and it lies where the shape does
+      bool rebased = false;
+      for (const Draw2& x : at(19)) {
+        ASSERT_TRUE(x.rest);
+        EXPECT_EQ(x.rest->place, (Affine2d{1, 0, 0, 1, 0, 0}));
+        if (x.place != Place::Own || x.rest->net->places[0][0] != -1) continue;
+        rebased = true;
+        EXPECT_NEAR(x.transform[1] * x.rest->corners[0][0] + x.transform[3] * x.rest->corners[0][1] + x.transform[5], -x.transform[3], 1e-3);
+      }
+      EXPECT_TRUE(rebased);
+      continue;
+    }
+    const auto first = at(0), bend = at(5), none = at(9), other_paint = at(12), last = at(19);
+    for (const auto* x : {&first, &bend, &other_paint, &last}) ASSERT_EQ(x->size(), 5u);  // the arm twice, the cuff, the wall, the head
+    ASSERT_EQ(none.size(), 4u);
+    for (const Draw2& x : first) ASSERT_TRUE(x.rest);
+    EXPECT_EQ(bend[0].rest, bend[1].rest);
+    EXPECT_EQ(bend[0].rest, bend[2].rest);  // one net, made once an instant
+    EXPECT_NE(first[0].rest->hash, bend[0].rest->hash);
+    EXPECT_EQ(first[0].rest->net->hash, last[0].rest->net->hash);
+    EXPECT_EQ(first[3].rest->hash, last[3].rest->hash);
+    EXPECT_EQ(last[0].rest->corners, (std::vector<Vec2>{{-1, -1}, {1, -1}, {2, 1}, {0, 1}}));
+    EXPECT_EQ(first[2].picture->place[4], -1);  // where the picture lies at rest, whatever bends
+    EXPECT_EQ(first[4].rest->net->hash, first[0].rest->net->hash);
+    EXPECT_EQ(bend[4].rest->net->places[0], (Vec2{-8, -8}));
+    EXPECT_EQ(other_paint[4].paint, PaintKind::Radial);
+    EXPECT_FALSE(other_paint[4].rest);
+    EXPECT_EQ(last[4].paint, PaintKind::Linear);
+  }
+}
+
+// Light between the places of a lamp (C2): the lamp goes from one to the next, the light swells and goes soft, the shape
+// it lies on moves, a second one uses the same light, and all of it is under a view group that zooms.
+TEST(SceneCorpus, LightBetweenPlacesOfALamp) {
+  for (const std::string name : {"fields", "fields-zoomed"}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (name == "fields-zoomed") {
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
+    }
+    const auto face = s.path(view, unit_square()), hand = s.path(view, unit_square());
+    styled(s, face), styled(s, hand);
+    const auto light = s.field_paint(s.stop_list({{0, {1, 1, 0.8}}, {0.5, {1, 0.5, 0.2}}, {1, {0.1, 0.1, 0.3}, 0}}), {4, 4}, view);
+    const auto a = s.field_set(light, eval::test::line_data(8, 4, 1), {-100, 100}, 1), b = s.field_set(light, eval::test::line_data(16, 4, 3), {-100, 100}, 0);
+    auto& paint = *s.pkg->composition->nodes[light]->kind.AsFieldPaint();
+    paint.grain = std::make_unique<S::PaintUseT>();
+    paint.grain_strength = 0.5;
+    paint.grain->node = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 255}));
+    s.paint_with(face, true, light, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, -1, -1});
+    s.paint_with(hand, true, light, S::PaintUnit::Box);
+    s.tween(a, P::FieldWeight, span(2, 6), constant({1}), constant({0}));
+    s.tween(b, P::FieldWeight, span(2, 6), constant({0}), constant({1}));
+    s.tween(light, P::FieldOffset, span(9, 3), constant({0}), constant({0.5}));
+    s.tween(light, P::FieldSoftness, span(12, 3), constant({0}), constant({1}));
+    s.tween(face, P::Translation, span(15, 3), constant({0, 0, 0}), constant({3, 1, 0}));
+    span.finish(20);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    const auto at = [&](std::int64_t f) {
+      const auto desc = w.describe(f, {1}, d);
+      EXPECT_TRUE(desc) << messages(d);
+      std::vector<FieldUse> out;
+      if (desc)
+        for (const Draw2* x : desc->overlay[0]->draws)
+          if (x->field) out.push_back(*x->field);
+      return out;
+    };
+    const auto first = at(0), between = at(5), after = at(9), wide = at(12), soft = at(16);
+    for (const auto* x : {&first, &between, &after, &wide, &soft}) ASSERT_EQ(x->size(), 2u);
+    EXPECT_EQ(first[0].sets.size(), 1u);  // a set of weight 0 is none
+    EXPECT_EQ(between[0].sets.size(), 2u);
+    EXPECT_EQ(after[0].sets.size(), 1u);
+    EXPECT_NE(first[0].sets[0].picture, after[0].sets[0].picture);
+    EXPECT_NE(first[0].hash, between[0].hash);
+    EXPECT_EQ(wide[0].offset, 0.5);
+    EXPECT_EQ(soft[0].softness, 1);
+    EXPECT_EQ(first[0].stops, first[1].stops);
+    EXPECT_EQ(first[0].grain_strength, 0.5);
+    if (name == "fields") {
+      EXPECT_EQ(first[0].place, (Affine2d{0.5, 0, 0, 0.5, -1, -1}));
+      EXPECT_EQ(first[1].place, (Affine2d{2, 0, 0, 2, -1, -1}));
+      EXPECT_EQ(first[0].grain_place, (Affine2d{0.5, 0, 0, -1, 0, 1}));
+    }
   }
 }
 
@@ -270,6 +525,7 @@ TEST(SceneCorpus, PicturesOfNodes) {
     s.tween(walker, P::Translation, span(1, 7), constant({0, 0, 0}), constant({4, 1, 0}));
     s.tween(arm, P::Angle, span(8, 3), constant({0}), constant({1}));
     s.tween(walker, P::Opacity, span(12, 2), constant({1}), constant({0.5}));
+    s.tween(inner, P::Opacity, span(8, 3), constant({1}), constant({0.25}));  // whole, in the frame and in the pictures
     const E there = select(lt(s.b.time(), s.b.constant(16.0 / 60)), s.b.constant(1.0), s.b.constant(0.0));
     s.base(walker, P::Visible, expr({there.id}));
     // The badge: its ink is a source, and what is painted is its blur, which holds a picture of its own.
@@ -280,9 +536,16 @@ TEST(SceneCorpus, PicturesOfNodes) {
     const auto blur = s.soft_picture(ink, {0, 0});
     s.tween(blur, P::BlurSigma, span(2, 6), constant({0, 0}), constant({0.3, 0.3}));
     s.whole_picture(badge, blur);
+    s.tween(blur, P::Scale, span(5, 3), constant({1, 1, 1}), constant({1.5, 1.25, 1}));  // while nothing else of it moves
+    s.tween(blur, P::Angle, span(15, 3), constant({0}), constant({0.5}));
     s.tween(badge, P::Translation, span(10, 4), constant({0, 0, 0}), constant({-3, 0, 0}));
     const auto photo = shape(view);
-    s.paint_with(photo, true, s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 128}), false, view), S::PaintUnit::Box);
+    const auto print = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 128}), false, view);
+    s.paint_with(photo, true, print, S::PaintUnit::Box);
+    // It is there again across and mirrored along, and slides and turns within its box.
+    nodes[print]->kind.AsImagePaint()->wrap_u = S::Spread::Repeat, nodes[print]->kind.AsImagePaint()->wrap_v = S::Spread::Reflect;
+    s.tween(print, P::Translation, span(4, 8), constant({0, 0, 0}), constant({1, 0.5, 0}));
+    s.tween(print, P::Angle, span(8, 4), constant({0}), constant({std::numbers::pi / 2}));
     span.finish(20);
     auto built = build(s);
     ASSERT_TRUE(built);
@@ -338,19 +601,25 @@ TEST(SceneCorpus, PicturesOfNodes) {
     // The image stands upright in its user's box, (-1, -1) to (1, 1): its first pixel's corner is the box's upper left one.
     EXPECT_EQ(first[3].place, (Affine2d{1, 0, 0, -2, -1, 1}));
     EXPECT_FALSE(first[3].image.is_zero());
+    EXPECT_EQ(first[3].wrap_u, S::Spread::Repeat);
+    EXPECT_EQ(first[3].wrap_v, S::Spread::Reflect);
+    // At 12 it has gone a whole picture across and half of one up, and stands a quarter turned about its lower left corner:
+    // a pixel to the right is one up. The box is two wide and high.
+    const Affine2d turned{0, 1, 2, 0, -1, 0};
+    for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(waved[3].place[k], turned[k], 1e-12) << k;
   }
 }
 
 TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
-  // TrimEnd from 1 (the identity: the resource by its hash) to 0.5 over a span starting at frame
-  // 10, so frame 10's first shutter step draws the resource and its later ones its cut: the frame
-  // goes out inline at every step (Impl::ops_on_resources).
+  // TrimEnd is 1 (the identity: the resource by its hash) up to a tenth into frame 10, and falls to 0.5
+  // over ten frames, so frame 10's first shutter step (a sixteenth into it) draws the resource and its
+  // later ones its cut: the frame goes out inline at every step (Impl::ops_on_resources).
   Package s;
   Spans span{s, {}};
   const auto r = s.path(0, eval::test::path_data({V::MoveTo, V::LineTo, V::CubicTo, V::Close},
                                                  {0, 0, 1.5, 0.25, 1.7, 1, 0.4, 1.3, -0.3, 0.9}));
   styled(s, r);
-  s.tween(r, P::TrimEnd, span(10, 10), constant({1}), constant({0.5}));
+  s.base(r, P::TrimEnd, expr({(1.0 - min(max(s.b.time() * 3.0 - 0.505, s.b.constant(0.0)), s.b.constant(0.5))).id}));
   S::PathResourceT res;
   res.data = std::make_unique<S::ResourceRef>(
       s.ref(eval::test::path_data({V::MoveTo, V::LineTo, V::QuadTo}, {-2, -1, 0, -1.5, 1, -1.6, 2, 0.5})));
@@ -1823,7 +2092,45 @@ TEST(SceneCorpus, NodesDrawnBesideOthersInRandomTrees) {
   EXPECT_GT(at_rest, 0u);
 }
 
-/// The same with layers (Node.part, isolate, blend, LayerOpacity), and pictures of some of the nodes, Sources first: a
+/// A picture of a mask, and in it a node from outside: what fades the mask's group and the node alike fades whoever paints
+/// with the picture, and nothing in the picture (package.fbs SoftPicture).
+TEST(SceneCorpus, APictureOfAMaskIsFadedOnceByWhatIsAboveItsGroupAndANodeInIt) {
+  Package s;
+  Spans span{s, {}};
+  const auto p = s.group(), g = s.group(p);
+  s.tween(p, P::Opacity, span(2, 8), constant({1}), constant({0.25}));
+  styled(s, s.path(g, unit_square()));
+  const auto mask = s.group(g), hole = s.path(mask, unit_square()), other = s.path(p, unit_square());
+  s.pkg->composition->nodes[g]->mask_kind = S::MaskKind::Alpha;
+  s.pkg->composition->nodes[mask]->part = S::Part::Mask;
+  styled(s, hole, 0), styled(s, other, 0);
+  s.pkg->composition->nodes[other]->order_by.emplace_back(hole, S::OrderSide::InFront);
+  s.base(other, P::Order, constant({1}));
+  const auto user = s.whole_picture(0, s.soft_picture(mask, {0.1, 0.1}));
+  span.finish(12);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("mask-picture", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  const auto e = eval::SceneEvaluator::create(*built->container, d);
+  ASSERT_TRUE(o && e) << messages(d);
+  Worker w(o);
+  for (std::int64_t f = 0; f < 12; ++f) {
+    const auto desc = w.describe(f, {1}, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const Draw2* use = nullptr;
+    for (const Draw2* x : desc->overlay[0]->draws)
+      if (x->entity == e->entity(user)) use = x;
+    ASSERT_TRUE(use) << f;
+    EXPECT_FLOAT_EQ(use->color[3], float(e->evaluate(f * s.frame).nodes[p][P::Opacity][0])) << f;
+    const PictureContent& c = *use->picture->soft->content;
+    ASSERT_EQ(c.draws.size(), 2u) << f;
+    for (const Draw2& x : c.draws) EXPECT_EQ(x.opacity, 1.0f) << f;
+  }
+}
+
+/// Nodes beside others among layers (Node.part, isolate, blend, LayerOpacity), and pictures of some of the nodes, Sources first: a
 /// picture holds the draws whose places its source holds, in their order and in the layers between, each where it is
 /// from the source and as faded as it is under it; and it shows and fades as its source does where that stands.
 TEST(SceneCorpus, LayersAndPicturesHoldWhatStandsInThem) {
@@ -1869,8 +2176,8 @@ TEST(SceneCorpus, LayersAndPicturesHoldWhatStandsInThem) {
         ASSERT_EQ(use != nullptr, o.shown(source, std::size_t(f))) << where << " source " << source;
         if (!use) continue;
         double fade = 1;
-        for (std::int32_t a = std::int32_t(source); a > 0; a = o.nodes[std::size_t(a)].parent)
-          fade *= value(std::uint32_t(a), P::Opacity);
+        for (std::uint32_t a : o.over(source, std::size_t(f)))
+          if (a) fade *= value(a, P::Opacity);  // but the root's, which is its user's too
         std::set<std::uint32_t> over;  // each layer above its place, or above one that holds its place
         for (std::uint32_t p : o.place(source, std::size_t(f)))
           for (std::int32_t a = std::int32_t(p); a > 0; a = o.nodes[std::size_t(a)].parent) over.insert(std::uint32_t(a));
@@ -1901,12 +2208,7 @@ TEST(SceneCorpus, LayersAndPicturesHoldWhatStandsInThem) {
           }
           joined += !o.holds(source, i);
           if (o.nodes[i].part == S::Part::Clip) continue;
-          double opacity = 1;
-          for (std::uint32_t a = i; !o.holds(a, source); a = std::uint32_t(o.nodes[a].parent)) {
-            opacity *= value(a, P::Opacity);
-            if (o.nodes[a].part == S::Part::Mask) break;  // none from above its group
-          }
-          EXPECT_NEAR(x.opacity, opacity, 1e-6) << where << " source " << source << " node " << i;
+          EXPECT_NEAR(x.opacity, o.within(i, std::size_t(f), source), 1e-6) << where << " source " << source << " node " << i;
         }
         for (std::uint32_t i = 1; i < count; ++i)
           departed += i != source && o.nodes[i].draws && o.holds(source, i) && o.shown(i, std::size_t(f)) &&
@@ -1914,9 +2216,10 @@ TEST(SceneCorpus, LayersAndPicturesHoldWhatStandsInThem) {
 
         std::vector<DrawGroup> runs;
         const std::vector<std::uint32_t> held = o.place(source, std::size_t(f));
-        for (OrderScene::Group g : o.groups(want, std::size_t(f))) {
+        for (OrderScene::Group g : o.groups(want, std::size_t(f), source)) {
           if (g.node == source) {  // its fade, its mode and what it left are its user's
-            g.opacity = 1, g.blend = S::BlendMode::Normal, g.isolate = o.nodes[source].isolates;
+            g.opacity = 1, g.blend = S::BlendMode::Normal;
+            g.isolate = o.nodes[source].isolates && (g.clipped || o.mixes(source));
             if (!g.clipped && !g.isolate && g.mask == S::MaskKind::None) continue;
           } else if (std::find(held.begin(), held.end(), g.node) != held.end()) {
             continue;
@@ -2198,15 +2501,15 @@ TEST(SceneCorpus, ASpringZeroLengthStepsAndAReleasedClip) {
 }
 
 TEST(SceneCorpus, RefusedFrames) {
-  // A plot no sampling resolves (an oscillation past the budget: PLOT_UNRESOLVED), shown from frame
+  // A plot of more dashes than a path may have (PLOT_UNRESOLVED), shown from frame
   // 5 on (its opacity tweened in over that frame; its sampling is constant, so it is made once),
   // and a scale past float32's range from frame 9 (a transform that is not finite: SNAPSHOT_INVALID).
   // Every mode refuses the same frames with the same messages.
   Package s;
   Spans span{s, {}};
-  const double f = std::ldexp(std::numbers::pi, 20);
   const E t = s.b.param(0);
-  const auto plot = s.curve(0, t, sin(t * f), 0, 1);
+  const auto plot = s.curve(0, t, t, 0, 1);
+  s.overdash(plot);
   styled(s, plot, 0.02, 0);
   s.tween(plot, P::Opacity, span(5, 1), constant({0}), constant({1}));
   const auto big = s.path(0, unit_square());
@@ -2218,6 +2521,164 @@ TEST(SceneCorpus, RefusedFrames) {
   const auto results = expect_same("refused", *built);
   ASSERT_FALSE(results.empty());
   EXPECT_GT(results[0].refused_both, 0u);
+}
+
+TEST(SceneCorpus, UnresolvedPlotsAreDrawnAndSaidAsProductionSaysThem) {
+  // An oscillation finer than the 64 doubles its parameter has, on a track that magnifies it, uncovered
+  // by a trim, and one that never varies, on the screen, on an in-world card, and the last alone, when the
+  // whole overlay is resident: every frame stands, and every mode says of each frame what the snapshot
+  // says (expect_same compares the messages too).
+  for (const char* name : {"loose", "loose-on-a-card", "loose-and-resident"}) {
+    const bool on_card = std::string(name) == "loose-on-a-card", alone = std::string(name) == "loose-and-resident";
+    Package s;
+    Spans span{s, {}};
+    const E x = (s.b.param(0) - 1.0) * 0x1p46;
+    std::uint32_t parent = 0;
+    if (on_card) {
+      s.base(s.camera(), P::Translation, constant({0, -6, 1}));
+      parent = s.group(0, S::Embedding::PlanarInWorld);
+    }
+    styled(s, s.curve(parent, x, sin(x * 100.0), 1, 1 + 0x1p-46), 0.02, 0);
+    if (!alone) {
+      const auto moving = s.curve(parent, x, sin(x * 100.0 + s.b.time()), 1, 1 + 0x1p-46);
+      styled(s, moving, 0.02, 0);
+      s.tween(moving, P::Scale, span(0, 4), constant({1, 1, 1}), constant({3, 3, 1}));
+      s.tween(moving, P::TrimEnd, span(2, 4), constant({0.5}), constant({1}));
+    }
+    span.finish(8);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto results = expect_same(name, *built);
+    ASSERT_FALSE(results.empty());
+    EXPECT_EQ(results[0].refused_both, 0u);
+    ir::Diagnostics d;
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    EXPECT_TRUE(e->snapshot(3, {2}, d));
+    EXPECT_EQ(d.items().size(), alone ? 1u : 2u) << messages(d);
+  }
+}
+
+TEST(SceneCorpus, AClipWithNoPointLeavesNothingOfWhatItClips) {
+  // A logarithm of what is never positive, and a secant's slope with a step of 0 at frame 3, as clips: a frame that
+  // could not draw them as shapes must not show what they clip whole.
+  Package s;
+  Spans span{s, {}};
+  const E x = s.b.param(0), h = floor(s.b.time() * 60.0 + 0.25) - 3.0;
+  const auto cut = [&](E y) {
+    const auto g = s.group();
+    styled(s, s.path(g, unit_square()));
+    const auto clip = s.curve(g, x, y, 0, 1);
+    s.pkg->composition->nodes[clip]->part = S::Part::Clip;
+  };
+  cut(log(-1.0 - x * x));
+  cut((sin(h + 1.0) - std::sin(1.0)) / h * x);
+  span.finish(6);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto results = expect_same("empty-clips", *built);
+  ASSERT_FALSE(results.empty());
+  EXPECT_EQ(results[0].refused_both, 0u);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (const std::int64_t f : {2, 3}) {
+    const auto desc = w.describe(f, {1}, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const OverlayStep& step = *desc->overlay[0];
+    ASSERT_EQ(step.groups.size(), 2u) << f;
+    for (std::size_t g = 0; g < 2; ++g) {
+      EXPECT_TRUE(step.groups[g].clipped);
+      const auto& path = step.draws[step.groups[g].first]->geometry.path;
+      ASSERT_TRUE(path);
+      EXPECT_EQ(path->verbs.empty(), g == 0 || f == 3) << f;
+    }
+    EXPECT_EQ(desc->loose.size(), f == 3 ? 2u : 1u);
+  }
+}
+
+TEST(SceneCorpus, ALoosePlotInAPictureIsDrawnThereAndNamedItself) {
+  // The shadow of a group that holds a plot no sampling resolves and one with no point, painted twice, once through a
+  // picture of a picture; while the group moves whole, so that its picture is kept, and while the plot changes in it.
+  Package s;
+  Spans span{s, {}};
+  const auto stage = s.group();
+  const auto shadow = s.whole_picture(stage, 0, 0.5);
+  const auto of = s.group(stage);
+  const E x = (s.b.param(0) - 1.0) * 0x1p46, t = s.b.param(0);
+  const E turn = select(lt(s.b.time(), s.b.constant(5.5 / 60)), s.b.constant(0.0), s.b.time());
+  const auto loose = s.curve(of, x, sin(x * 100.0 + turn), 1, 1 + 0x1p-46), none = s.curve(of, t, log(-1.0 - t * t), 0, 1);
+  styled(s, loose, 0.02, 0), styled(s, none, 0.02, 0);
+  s.paint_with(shadow, true, s.soft_picture(of, {0.1, 0.1}, true));
+  const auto ink = s.group(stage);
+  s.pkg->composition->nodes[ink]->part = S::Part::Source;
+  s.whole_picture(ink, s.soft_picture(of, {0.05, 0}));
+  s.whole_picture(stage, s.soft_picture(ink, {0, 0.2}));
+  s.tween(of, P::Translation, span(1, 4), constant({0, 0, 0}), constant({2, 1, 0}));
+  span.finish(10);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto results = expect_same("loose-in-a-picture", *built);
+  ASSERT_FALSE(results.empty());
+  EXPECT_EQ(results[0].refused_both, 0u);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  std::shared_ptr<const SoftPicture> before;
+  for (std::int64_t f = 0; f < 9; ++f) {
+    const auto desc = w.describe(f, {2}, d);
+    ASSERT_TRUE(desc) << f << ": " << messages(d);
+    std::vector<std::uint32_t> named;
+    for (const eval::IncompleteDraw& y : desc->loose) named.push_back(y.node);
+    std::sort(named.begin(), named.end());
+    EXPECT_EQ(named, (std::vector<std::uint32_t>{loose, none})) << f;
+    for (const Draw2* y : desc->overlay[0]->draws)
+      if (y->picture) {
+        EXPECT_FALSE(y->picture->soft->content->draws.empty()) << f;
+        if (f > 0 && f < 5) EXPECT_EQ(y->picture->soft->content->hash, before->content->hash) << f;  // moved whole
+        before = y->picture->soft;
+        break;
+      }
+  }
+}
+
+TEST(SceneCorpus, PlotsWithNoPointAreDrawnAsNothingAndSaidAsProductionSaysThem) {
+  // One that never has a point, and a secant whose step passes 0 at frame 3, so that its slope is 0 / 0 there: on
+  // the screen, on an in-world card, and the first alone, when the whole overlay is resident.
+  for (const char* name : {"empty", "empty-on-a-card", "empty-and-resident"}) {
+    const bool on_card = std::string(name) == "empty-on-a-card", alone = std::string(name) == "empty-and-resident";
+    Package s;
+    Spans span{s, {}};
+    const E x = s.b.param(0);
+    std::uint32_t parent = 0;
+    if (on_card) {
+      s.base(s.camera(), P::Translation, constant({0, -6, 1}));
+      parent = s.group(0, S::Embedding::PlanarInWorld);
+    }
+    styled(s, s.curve(parent, x, log(-1.0 - x * x), 0, 1), 0.02, 0);
+    if (!alone) {
+      const E h = floor(s.b.time() * 60.0 + 0.1) - 3.0;
+      const auto secant = s.curve(parent, x, (sin(h + 1.0) - std::sin(1.0)) / h * x, 0, 1);
+      styled(s, secant, 0.02, 0);
+      s.tween(secant, P::Scale, span(0, 4), constant({1, 1, 1}), constant({3, 3, 1}));
+    }
+    span.finish(8);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto results = expect_same(name, *built);
+    ASSERT_FALSE(results.empty());
+    EXPECT_EQ(results[0].refused_both, 0u);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    for (const std::int64_t f : {2, 3}) {
+      ir::Diagnostics d;
+      EXPECT_TRUE(e->snapshot(f, {2}, d));
+      EXPECT_EQ(d.items().size(), alone || f == 2 ? 1u : 2u) << messages(d);
+      for (const auto& x : d.items()) EXPECT_EQ(x.code->code, "PLOT_EMPTY") << messages(d);
+    }
+  }
 }
 
 TEST(SceneCorpus, LightThatIsNotFiniteIsRefusedWithOneMessage) {
@@ -2264,10 +2725,88 @@ TEST(SceneCorpus, LightThatIsNotFiniteIsRefusedWithOneMessage) {
   });
 }
 
-TEST(SceneCorpus, AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt) {
-  // A stroke-only plot no sampling resolves, under a view group whose StrokeScale tweens to 0 and
-  // back: production draws it, and refuses the frame, only where its stroke shows at the width the
-  // group's scale composes (Realizer::draws' gate before the unresolved check). Under a still camera
+// 0/0, at the first frame, in the colours of the paints that hold a list of stops of their own (C2).
+TEST(SceneCorpus, APaintWhoseColourIsNoNumberIsRefused) {
+  const auto refused = [](const char* name, const std::function<void(Package&, std::uint32_t, std::uint32_t, std::vector<std::uint32_t>)>& with) {
+    Package s;
+    Spans span{s, {}};
+    const auto n = s.path(0, unit_square());
+    styled(s, n);
+    const E t = s.b.time(), none = t / t;
+    with(s, n, s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}}), {none.id, none.id, none.id});
+    span.finish(3);
+    auto built = build(s, {}, true);
+    ASSERT_TRUE(built) << name;
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << name << messages(d);
+    Worker w(o);
+    EXPECT_TRUE(w.describe(1, {1}, d)) << name << messages(d);
+    EXPECT_FALSE(w.describe(0, {1}, d)) << name;
+    ASSERT_EQ(d.items().size(), 1u) << name;
+    EXPECT_EQ(d.items()[0].code->code, "SNAPSHOT_INVALID") << name;
+  };
+  using Ids = std::vector<std::uint32_t>;
+  const auto turn = [](Package& s, std::uint32_t n, P property, Ids to) {
+    std::erase_if(s.pkg->composition->nodes[n]->properties, [&](const auto& p) { return p->id == property; });
+    s.base(n, property, expr(to));
+  };
+  const auto form = [](Package& s, std::uint32_t n, std::uint32_t stops) {
+    const E zero = s.b.constant(0), one = s.b.constant(1);
+    const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1});
+    s.form_light(paint, s.form_lamp({1, 1, 2}), stops);
+    s.paint_with(n, true, paint);
+    return paint;
+  };
+  refused("form-base-no-number", [&](Package& s, std::uint32_t n, std::uint32_t stops, Ids none) { turn(s, form(s, n, stops), P::FillColor, none); });
+  refused("form-stop-no-number", [&](Package& s, std::uint32_t n, std::uint32_t stops, Ids none) { form(s, n, stops), turn(s, stops + 1, P::FillColor, none); });
+  refused("form-stop-nowhere", [&](Package& s, std::uint32_t n, std::uint32_t stops, Ids none) { form(s, n, stops), turn(s, stops + 2, P::StopOffset, {none[0]}); });
+  refused("field-stop-no-number", [&](Package& s, std::uint32_t n, std::uint32_t stops, Ids none) {
+    const auto light = s.field_paint(stops, {4, 4});
+    s.field_set(light, eval::test::line_data(8, 4, 1), {-1, 1});
+    s.paint_with(n, true, light);
+    turn(s, stops + 1, P::FillColor, none);
+  });
+}
+
+// A lamp that grows from nothing lights nothing at first; one without a reach lights as far as ever (C2).
+TEST(SceneCorpus, ALampGrownFromNothingIsDarkAtFirst) {
+  Package s;
+  Spans span{s, {}};
+  const auto n = s.path(0, unit_square()), flame = s.group();
+  styled(s, n);
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1});
+  const auto stops = s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}});
+  const auto near = s.form_lamp({1, 1, 2}, flame), wide = s.form_lamp({1, 1, 2}, flame);
+  s.base(near, P::LampReach, constant({3}));
+  s.form_light(paint, near, stops), s.form_light(paint, wide, stops);
+  s.paint_with(n, true, paint);
+  s.tween(flame, P::Scale, span(0, 2), constant({0, 0, 1}), constant({1, 1, 1}));
+  span.finish(5);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("lamp-from-nothing", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  const auto lights = [&](std::int64_t f) {
+    const auto desc = w.describe(f, {1}, d);
+    EXPECT_TRUE(desc) << messages(d);
+    return desc->overlay[0]->draws[0]->form->lights;
+  };
+  const auto first = lights(0), late = lights(4);
+  ASSERT_EQ(first.size(), 1u);  // the one without a reach
+  EXPECT_EQ(first[0].reach, 0);
+  ASSERT_EQ(late.size(), 2u);
+  EXPECT_EQ(late[0].reach, 3);
+}
+
+TEST(SceneCorpus, AStrokeOnlyPlotThatCannotBeDrawnIsRefusedWhereProductionDrawsIt) {
+  // A stroke-only plot of more dashes than a path may have, under a view group whose StrokeScale tweens to 0
+  // and back: production draws it, and refuses the frame, only where its stroke shows at the width the
+  // group's scale composes (Realizer::draws' gate before the refusal). Under a still camera
   // the scale's steps move the plot without writing it again, so its decision is read again at each
   // step (Kept::Node::by_width); under a panning one its sampling runs again.
   for (const bool pan : {false, true}) {
@@ -2278,13 +2817,10 @@ TEST(SceneCorpus, AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt
     if (pan) s.tween(view, P::Translation, span(0, 12), constant({0, 0, 0}), constant({1.5, -0.75, 0}));
     s.tween(view, P::StrokeScale, span(3, 2), constant({1}), constant({0}));
     s.tween(view, P::StrokeScale, span(8, 2), constant({0}), constant({1}));
-    const double f = std::ldexp(std::numbers::pi, 20);
     const E t = s.b.param(0);
-    const auto plot = s.curve(s.group(view), t, sin(t * f), 0, 1);
+    const auto plot = s.curve(s.group(view), t, t, 0, 1);
+    s.overdash(plot);  // so it is no clipped plot: the group's scale moves it (Impl::moves_only)
     styled(s, plot, 0.02, 0);
-    // A fill opacity on a track (0 throughout) makes it no clipped plot, so the group's scale moves
-    // it (Impl::moves_only) rather than writing it again.
-    s.tween(plot, P::FillOpacity, span(11, 1), constant({0}), constant({0}));
     styled(s, s.path(view, unit_square()));
     span.finish(12);
     auto built = build(s);
@@ -2296,22 +2832,23 @@ TEST(SceneCorpus, AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt
   }
 }
 
-TEST(SceneCorpus, AConstantUnresolvedPlotIsRefusedFromItsResidentRecords) {
-  // A plot no sampling resolves and that never varies: its records are made at open, flagged, and
+TEST(SceneCorpus, AConstantPlotThatCannotBeDrawnIsRefusedFromItsResidentRecords) {
+  // A plot of more dashes than a path may have, that never varies: its records are made at open, flagged, and
   // every frame that draws it is refused with the snapshot's message at each shutter step's time;
   // alone (the whole overlay resident), and beside a node that moves (its records resident).
   // And on an in-world card, where Tier 1 names the frame's first instant (Realizer's scenes_[0]).
   for (int variant = 0; variant < 3; ++variant) {
     const bool moving = variant == 1, on_card = variant == 2;
     Package s;
-    const double f = std::ldexp(std::numbers::pi, 20);
     const E t = s.b.param(0);
     std::uint32_t parent = 0;
     if (on_card) {
       s.base(s.camera(), P::Translation, constant({0, -6, 1}));
       parent = s.group(0, S::Embedding::PlanarInWorld);
     }
-    styled(s, s.curve(parent, t, sin(t * f), 0, 1), 0.02, 0);
+    const auto plot = s.curve(parent, t, t, 0, 1);
+    s.overdash(plot);
+    styled(s, plot, 0.02, 0);
     if (moving) {
       const auto m = s.path(0, unit_square());
       styled(s, m);

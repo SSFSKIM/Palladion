@@ -310,7 +310,8 @@ class Item:
     def _said(self) -> list:
         """What it says of its objects that is no value of progress, from the moment it starts:
         `(what, object, value)`, where `what` is "z_index", "visible", "order" ("front", "back", "last": in
-        front if it is on screen already, or `("under", another)` and `("over", another)`) or "foreground" (whether it is in it)."""
+        front if it is on screen already, or `("under", another)` and `("over", another)`) or "foreground" (whether it is in
+        it; None takes it off as `scene.remove` does: a member that is in it by itself stays)."""
         return self.__dict__.get("_says", ())
 
     def _members_needed(self) -> list:
@@ -383,6 +384,10 @@ class Item:
 
     def _handles(self) -> list:
         """The handles this item names (for the scene's tree and BASE_EDIT_AFTER_TIMELINE)."""
+        return []
+
+    def _turns_in_space(self) -> list:
+        """The handles this item turns out of the picture's plane, for `spin.stand_apart`."""
         return []
 
     # -- an item that stands for what it holds ------------------------------------------
@@ -486,6 +491,9 @@ class Change:
     def silent(self) -> bool:
         """Whether it leaves its property alone as its form is written now."""
         return self.form is not None and self.form.silent(self.prop)
+    # Expressions `places` ends on that go on following what they read, where any other argument of a move holds its end
+    # value: where an object that follows a value is put back (`mobject.pose`).
+    keeps: tuple = ()
 
     def of(self, value: Callable) -> Change:
         """This change with another `value`: `dataclasses.replace`, for one of every member."""
@@ -880,6 +888,7 @@ class _Group(Item):
         _guard_score(f"{type(self).__name__}.add")
         for it in items:
             if not isinstance(it, Item):
+                refuse_passage(it)
                 raise TypeError(f"{type(self).__name__} holds animations, Sequential and Parallel, "
                                 f"not {type(it).__name__}")
         self.items.extend(items)
@@ -887,6 +896,12 @@ class _Group(Item):
         for it in items:
             _take_tree(it)
         return self
+
+
+def refuse_passage(given) -> None:
+    """Of a film's passage (`P.Dissolve`, `P.FadeThrough`) given where an animation is taken: what to write there."""
+    if (said := getattr(type(given), "in_a_scene", None)) is not None:
+        raise TypeError(f"{said}.")
 
 
 class GroupArgumentRefused(DiagnosticError, TypeError):

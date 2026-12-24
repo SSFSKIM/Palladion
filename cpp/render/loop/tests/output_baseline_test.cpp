@@ -1,6 +1,6 @@
 // The conversion's identity case (the frame loop plan's "Beside, not on top": one of the two kinds of test that may link
 // the present path, as a baseline only; S16).
-//  1. Gated: the output kinds' matrix rows (video_rows) are the present Converter's rows of kVideoTags, bit for bit. The
+//  1. Gated: the output kinds' matrix rows (video_rows) are the present Converter's rows of videoTags, bit for bit. The
 //     loop cannot include media's header until R7's split lands, so this is the guard against the two drifting.
 //  2. Reported, not gated (the coordinator's ruling, 2026-12-22): the present Converter (cpp/media/src/convert.h, its
 //     module built without contraction pinned off) run on the RGBA8 codes of closed-form pictures, both destinations,
@@ -27,10 +27,11 @@ namespace {
 
 using U = std::uint32_t;
 
-// The rows as cpp/media/src/convert.cpp's rows() makes them from kVideoTags (that function is internal to the media
+// The rows as cpp/media/src/convert.cpp's rows() makes them from videoTags (that function is internal to the media
 // library; this is its arithmetic, read from the tags).
-VideoRows converter_rows() {
-  const auto& t = media::kVideoTags;
+VideoRows converter_rows(ir::OutputTransform output, U bits) {
+  const auto& t = media::videoTags(output);
+  const float unit = float(1u << (bits - 8));
   const double kr = t.kr, kb = t.kb, kg = 1.0 - kr - kb;
   const double ys = t.fullRange ? 255.0 : 219.0, yo = t.fullRange ? 0.0 : 16.0;
   const double cs = t.fullRange ? 255.0 : 224.0;
@@ -39,26 +40,30 @@ VideoRows converter_rows() {
   const double y[3] = {kr, kg, kb};
   VideoRows r{};
   for (int i = 0; i < 3; ++i) {
-    r.y[i] = float(y[i] * ys);
-    r.cb[i] = float(cb[i] * cs);
-    r.cr[i] = float(cr[i] * cs);
+    r.y[i] = float(y[i] * ys) * unit;
+    r.cb[i] = float(cb[i] * cs) * unit;
+    r.cr[i] = float(cr[i] * cs) * unit;
   }
-  r.y[3] = float(yo);
-  r.cb[3] = r.cr[3] = 128.0f;
+  r.y[3] = float(yo) * unit;
+  r.cb[3] = r.cr[3] = 128.0f * unit;
   return r;
 }
 
 TEST(OutputBaseline, VideoRowsAreTheConvertersOfTheTags) {
-  const VideoRows a = video_rows(), b = converter_rows();
+  for (const auto& [output, bits] : {std::pair{ir::OutputTransform::Srgb, 8u}, {ir::OutputTransform::Srgb, 10u}, {ir::OutputTransform::Rec709, 10u},
+                                     {ir::OutputTransform::DisplayP3, 10u}, {ir::OutputTransform::Pq, 10u}})
   for (int i = 0; i < 4; ++i) {
+    const VideoRows a = video_rows(bits, output), b = converter_rows(output, bits);
     EXPECT_EQ(std::bit_cast<U>(a.y[i]), std::bit_cast<U>(b.y[i])) << "y " << i;
     EXPECT_EQ(std::bit_cast<U>(a.cb[i]), std::bit_cast<U>(b.cb[i])) << "cb " << i;
     EXPECT_EQ(std::bit_cast<U>(a.cr[i]), std::bit_cast<U>(b.cr[i])) << "cr " << i;
   }
   // The tags the kinds' rows assume: BT.709 limited range.
-  EXPECT_EQ(media::kVideoTags.matrix, 1);
-  EXPECT_FALSE(media::kVideoTags.fullRange);
-  EXPECT_EQ(media::kVideoTags.chromaLocation, 1);
+  EXPECT_EQ(media::videoTags(ir::OutputTransform::Srgb).matrix, 1);
+  EXPECT_FALSE(media::videoTags(ir::OutputTransform::Srgb).fullRange);
+  EXPECT_EQ(media::videoTags(ir::OutputTransform::Srgb).chromaLocation, 1);
+  for (const auto t : {ir::OutputTransform::Rec709, ir::OutputTransform::DisplayP3, ir::OutputTransform::Pq})
+    EXPECT_EQ(media::videoTags(t).chromaLocation, chroma_top_left(t) ? 2 : 1) << ir::name(t);
 }
 
 // A picture whose RGBA8 codes cover the 256 values of each channel in shifted patterns, with ties made likely: every

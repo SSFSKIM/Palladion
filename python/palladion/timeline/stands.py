@@ -88,6 +88,10 @@ class Stands:
         if prop == "rotation":
             self.rotated.add(id(node))
 
+    def tilters(self, node) -> list:
+        """The animations that may take `node` out of the picture's plane."""
+        return [w.item for w in self.writes.get(id(node), ()) if w.how & {TILTED, DEEP}]
+
     # -- what may stand otherwise
     def _found(self, item, by, chain, node, how) -> _Write | None:
         """What may have left `node` as one of `how` when `item` starts."""

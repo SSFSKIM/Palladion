@@ -176,6 +176,44 @@ class ScriptBuilder:
         return Build(proc.returncode, manifest, report, package, _tail(proc.stderr), manifest_id)
 
 
+@dataclass(frozen=True)
+class FilmScene:
+    """One scene of a film, as a run of its own takes it."""
+
+    name: str  # in the film, and of its directory in the film's output
+    script: Path
+    scene: str | None  # the `--scene` that picks it in its script
+    environment: Mapping[str, str]  # what the film gives its scenes: its look, for one that states none
+
+    @property
+    def named(self) -> Path:
+        """What its lock directory is named after; the path need not exist."""
+        return self.script if self.scene is None else self.script.with_name(f"{self.script.stem}.{self.scene}.py")
+
+
+def film_scenes(script: Path, out: Path) -> list[FilmScene]:
+    """The scenes of the film whose run left its report in ``out``, each once and in order. Nothing when the script
+    made a scene, or left no report."""
+    try:
+        report = json.loads((out / "report.json").read_text())
+    except FileNotFoundError:
+        return []
+    look = {"PALLADION_FILM_LOOK": report.get("film_look", "")}
+    scenes = {}
+    for shot in report.get("shots") or []:
+        name = Path(shot["report"]).parent.name
+        its = FilmScene(name, Path(os.path.realpath(script.parent / shot["script"])), shot["scene"], look)
+        try:  # a scene that a second film's script lists as a file is that file's: its speech is locked beside it
+            lock = json.loads((out / shot["report"]).read_text()).get("requests", {}).get("lock_dir")
+        except FileNotFoundError:
+            lock = None
+        own = Path(lock).with_suffix(".py") if lock else its.named
+        if own != its.named and own.is_file():
+            its = FilmScene(name, own, None, look)
+        scenes.setdefault(name, its)
+    return list(scenes.values())
+
+
 def _read_manifest(path: Path) -> tuple[Any, str | None]:
     """The manifest, and the ``sha256_id`` of its bytes (what the runner's report names it by,
     ``requests_manifest``); (None, None) when the build wrote none."""

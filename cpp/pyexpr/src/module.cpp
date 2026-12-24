@@ -8,6 +8,7 @@
 //   const, lift, f64, boolean, unary, binary, compare    the module's functions of those names
 //   pairwise, folded, reads_in    whole lists of numbers and nodes at once
 //   packed                 a list of numbers, or of rows of them, as bytes
+//   evaluated              a list of numbers and constant expressions as floats
 //   setup(cls, ops, types, slow_lift, slow_operator)    called once, with the class Expr
 //   made_beside            SHA-256 of the _nodes.py this was built beside
 //
@@ -18,6 +19,7 @@
 #include <structmember.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -39,16 +41,28 @@ struct Node {
   std::uint64_t bits;   // of the value
   std::uint64_t walked;  // the last walk (`reads_in`) that came by
   long long number;     // the index
+  double result;        // of a constant expression `evaluated` has met
+  bool known;           // whether it has
   int code, kind;       // the op, the type
   struct State* state;  // the copy of the module it is of
 };
 Node* node(PyObject* o) { return reinterpret_cast<Node*>(o); }
 
 struct Ops {
-  int Const, Param, Time, Read, Sampled, LoopIndex, LoopState, Loop, Add, Sub, Mul, Div, Pow, Neg, Abs, Lt, Le, Eq, Not;
+  int Const, Param, Time, Read, Sampled, Column, LoopIndex, LoopState, Loop, Add, Sub, Mul, Div, Pow, Neg, Abs, Lt, Le, Eq, Not;
 };
 struct Types {
   int F64, Bool;
+};
+/// The operations `evaluated` does itself; the rest it asks Python for.
+#define PLD_RULES(X) \
+  X(Const) X(Add) X(Sub) X(Mul) X(Div) X(Neg) X(Pow) X(Sin) X(Cos) X(Tan) X(Asin) X(Acos) X(Atan) X(Atan2) X(Sinh) X(Cosh) \
+  X(Tanh) X(Exp) X(Log) X(Sqrt) X(Abs) X(Floor) X(Ceil) X(Min) X(Max) X(Lt) X(Le) X(Eq) X(Not) X(And) X(Or) X(Select) X(Mod)
+enum class Rule : unsigned char {
+  Asked,
+#define PLD_RULE(NAME) NAME,
+  PLD_RULES(PLD_RULE)
+#undef PLD_RULE
 };
 
 // ------------------------------------------------------------------ the intern table
@@ -118,6 +132,7 @@ struct State {
   PyObject *slow_lift = nullptr, *slow_operator = nullptr;
   Ops op{};
   Types type_of{};
+  std::array<Rule, 256> rule{};  // by op
 };
 extern PyModuleDef module;
 State& state_of(PyObject* m) { return **static_cast<State**>(PyModule_GetState(m)); }
@@ -213,7 +228,7 @@ search:
   e->value = PyFloat_FromDouble(value);
   e->index = PyLong_FromLongLong(index);
   e->owner = Py_NewRef(owner);
-  bool time = code == s.op.Time || code == s.op.Read, param = code == s.op.Param, loop = leaf_of_loop;
+  bool time = code == s.op.Time || code == s.op.Read || code == s.op.Column, param = code == s.op.Param, loop = leaf_of_loop;
   // A Loop binds its updates' leaves; its initial values belong to the enclosing body.
   const Py_ssize_t outside = leaf_of_loop ? 0 : code == s.op.Loop ? n / 2 : n;
   for (Py_ssize_t i = 0; i < n; ++i) {
@@ -570,6 +585,130 @@ PyObject* py_packed(PyObject*, PyObject* const* a, Py_ssize_t n) {
   return Py_BuildValue("(NOO)", out, ints ? Py_True : Py_False, in_rows ? Py_True : Py_False);
 }
 
+/// An operation on numbers: the operation table's value rules (cpp/eval/src/expr_ops.cpp), as `palladion.expr`'s own
+/// `_EVAL` has them.
+double applied(Rule rule, double a, double b, double c) {
+  switch (rule) {
+    case Rule::Asked: case Rule::Const: break;  // not from here
+    case Rule::Add: return a + b;
+    case Rule::Sub: return a - b;
+    case Rule::Mul: return a * b;
+    case Rule::Div: return a / b;
+    case Rule::Neg: return -a;
+    case Rule::Pow: return std::pow(a, b);
+    case Rule::Sin: return std::sin(a);
+    case Rule::Cos: return std::cos(a);
+    case Rule::Tan: return std::tan(a);
+    case Rule::Asin: return std::asin(a);
+    case Rule::Acos: return std::acos(a);
+    case Rule::Atan: return std::atan(a);
+    case Rule::Atan2: return std::atan2(a, b);
+    case Rule::Sinh: return std::sinh(a);
+    case Rule::Cosh: return std::cosh(a);
+    case Rule::Tanh: return std::tanh(a);
+    case Rule::Exp: return std::exp(a);
+    case Rule::Log: return std::log(a);
+    case Rule::Sqrt: return std::sqrt(a);
+    case Rule::Abs: return std::fabs(a);
+    case Rule::Floor: return std::floor(a);
+    case Rule::Ceil: return std::ceil(a);
+    case Rule::Min:
+      if (std::isnan(a) || std::isnan(b)) return std::isnan(a) ? a : b;
+      return a < b || (a == b && std::signbit(a)) ? a : b;
+    case Rule::Max:
+      if (std::isnan(a) || std::isnan(b)) return std::isnan(a) ? a : b;
+      return a > b || (a == b && !std::signbit(a)) ? a : b;
+    case Rule::Lt: return a < b;
+    case Rule::Le: return a <= b;
+    case Rule::Eq: return a == b;
+    case Rule::Not: return a == 0;
+    case Rule::And: return a != 0 && b != 0;
+    case Rule::Or: return a != 0 || b != 0;
+    case Rule::Select: return a != 0 ? b : c;
+    case Rule::Mod: {
+      const double m = std::fmod(a, b);
+      if (m == 0) return std::copysign(0.0, b);
+      return (b < 0) != (m < 0) ? m + b : m;
+    }
+  }
+  return 0;
+}
+
+bool constant(const Node* n) { return n->has_time == Py_False && n->has_param == Py_False && n->has_loop == Py_False; }
+
+/// The value of `root`, an expression that reads nothing: `other(e)` for each e in it whose operation is not done here.
+/// Each node keeps its own, so what two expressions share is worked out once. False with an error set.
+bool value_of(const State& s, Node* root, PyObject* other, double& out) {
+  std::vector<Node*> stack{root};
+  while (!stack.empty()) {
+    Node* n = stack.back();
+    const Rule rule = s.rule[std::size_t(n->code)];
+    if (n->known) {
+      stack.pop_back();
+    } else if (rule == Rule::Asked) {
+      PyObject* v = PyObject_CallOneArg(other, reinterpret_cast<PyObject*>(n));
+      const bool good = v && real(v, n->result);
+      Py_XDECREF(v);
+      if (!good) return false;
+      n->known = true;
+    } else if (rule == Rule::Const) {
+      n->result = std::bit_cast<double>(n->bits), n->known = true;
+    } else {
+      const std::size_t before = stack.size();
+      double v[3] = {};
+      for (Py_ssize_t i = 0; i < std::min<Py_ssize_t>(PyTuple_GET_SIZE(n->args), 3); ++i) {
+        Node* a = node(PyTuple_GET_ITEM(n->args, i));
+        if (a->known) v[i] = a->result;
+        else stack.push_back(a);
+      }
+      if (stack.size() == before) n->result = applied(rule, v[0], v[1], v[2]), n->known = true;
+    }
+  }
+  out = root->result;
+  return true;
+}
+
+/// evaluated(values, other) -> each as a float, or None where one is no number a float holds and no constant expression
+PyObject* py_evaluated(PyObject* m, PyObject* const* a, Py_ssize_t n) {
+  State& s = state_of(m);
+  if (!counted<2>(n) || !is_list(a[0])) return nullptr;
+  PyObject* values = PyList_AsTuple(a[0]);  // `other` is Python's, and may do anything to the list
+  PyObject* out = values ? PyList_New(PyTuple_GET_SIZE(values)) : nullptr;
+  bool all = true;
+  try {
+    for (Py_ssize_t i = 0; out && all && i < PyTuple_GET_SIZE(values); ++i) {
+      PyObject* v = PyTuple_GET_ITEM(values, i);
+      double d = 0;
+      bool good = true;
+      if (PyFloat_Check(v)) {
+        good = real(v, d);
+      } else if (is_node(s, v)) {
+        all = constant(node(v));
+        good = !all || value_of(s, node(v), a[1], d);
+      } else if (PyLong_CheckExact(v)) {
+        int over = 0;
+        const long long k = PyLong_AsLongLongAndOverflow(v, &over);
+        all = !over && k >= -(1ll << 53) && k <= 1ll << 53;
+        d = double(k);
+      } else {
+        all = false;
+      }
+      PyObject* f = good && all ? PyFloat_FromDouble(d) : nullptr;
+      if (f) PyList_SET_ITEM(out, i, f);
+      else if (all) Py_CLEAR(out);  // an error is set
+    }
+  } catch (const std::bad_alloc&) {
+    Py_CLEAR(out);
+    PyErr_NoMemory();
+  }
+  Py_XDECREF(values);
+  if (out && !all) {
+    Py_DECREF(out);
+    Py_RETURN_NONE;
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------ the class
 
 PyObject* node_new(PyTypeObject* cls, PyObject* args, PyObject* kw) {
@@ -740,8 +879,8 @@ struct Graph {
   PyObject_HEAD
   Numbered* in;
   State* state;
-  PyObject *reads, *tables;  // lists: the targets of Read leaves and the tables of Sampled nodes, by first use
-  PyObject *read_at, *table_at;  // the place of each in its list
+  PyObject *reads, *tables, *columns;  // lists: what Read leaves, Sampled nodes and Column leaves read, by first use
+  PyObject *read_at, *table_at, *column_at;  // the place of each in its list
   PyObject* unbound;             // the first loop variable numbered that no loop has bound
 };
 Graph* graph(PyObject* o) { return reinterpret_cast<Graph*>(o); }
@@ -763,6 +902,7 @@ bool number(Graph& g, Node* n) {
   g.in->numbers.add(g.in->nodes);
   if (n->code == op.Read) return first_use(g.reads, g.read_at, n->owner);
   if (n->code == op.Sampled) return first_use(g.tables, g.table_at, n->owner);
+  if (n->code == op.Column) return first_use(g.columns, g.column_at, n->owner);
   if ((n->code == op.LoopIndex || n->code == op.LoopState) && n->owner != Py_None && g.unbound == Py_None)
     Py_SETREF(g.unbound, Py_NewRef(reinterpret_cast<PyObject*>(n)));
   return true;
@@ -866,8 +1006,8 @@ PyObject* graph_records(PyObject* self, PyObject* resources) {
         for (Py_ssize_t i = 0; i < std::min<Py_ssize_t>(count, 3); ++i) r.operands[i] = operand(i);
       }
       bool good = true;
-      if (n->code == op.Read) {
-        good = u32(PyObject_GetItem(g.read_at, n->owner), r.index);
+      if (n->code == op.Read || n->code == op.Column) {
+        good = u32(PyObject_GetItem(n->code == op.Read ? g.read_at : g.column_at, n->owner), r.index);
       } else if (n->number >= 0 && n->number <= 0xFFFFFFFFll) {
         r.index = std::uint32_t(n->number);
       } else {
@@ -905,8 +1045,9 @@ PyObject* graph_new(PyTypeObject* cls, PyObject*, PyObject*) {
   ++g.state->held;
   g.in = new (std::nothrow) Numbered;
   g.reads = PyList_New(0), g.tables = PyList_New(0), g.read_at = PyDict_New(), g.table_at = PyDict_New();
+  g.columns = PyList_New(0), g.column_at = PyDict_New();
   g.unbound = Py_NewRef(Py_None);
-  if (g.in && g.reads && g.tables && g.read_at && g.table_at) return self;
+  if (g.in && g.reads && g.tables && g.columns && g.read_at && g.table_at && g.column_at) return self;
   if (!PyErr_Occurred()) PyErr_NoMemory();
   Py_DECREF(self);
   return nullptr;
@@ -921,6 +1062,8 @@ int graph_traverse(PyObject* self, visitproc visit, void* arg) {
   Py_VISIT(g.tables);
   Py_VISIT(g.read_at);
   Py_VISIT(g.table_at);
+  Py_VISIT(g.columns);
+  Py_VISIT(g.column_at);
   Py_VISIT(g.unbound);
   return 0;
 }
@@ -933,7 +1076,7 @@ int graph_clear(PyObject* self) {
     g.in->numbers = {};
     for (std::size_t i = nodes.size(); i-- > 0;) Py_DECREF(nodes[i]);  // the last first: none ends its operands with it
   }
-  for (PyObject** p : {&g.reads, &g.tables, &g.read_at, &g.table_at, &g.unbound}) Py_CLEAR(*p);
+  for (PyObject** p : {&g.reads, &g.tables, &g.columns, &g.read_at, &g.table_at, &g.column_at, &g.unbound}) Py_CLEAR(*p);
   return 0;
 }
 
@@ -950,6 +1093,7 @@ void graph_dealloc(PyObject* self) {
 
 PyMemberDef graph_members[] = {{"reads", Py_T_OBJECT_EX, offsetof(Graph, reads), Py_READONLY, nullptr},
                                {"tables", Py_T_OBJECT_EX, offsetof(Graph, tables), Py_READONLY, nullptr},
+                               {"columns", Py_T_OBJECT_EX, offsetof(Graph, columns), Py_READONLY, nullptr},
                                {"unbound", Py_T_OBJECT_EX, offsetof(Graph, unbound), Py_READONLY, nullptr},
                                {nullptr, 0, 0, 0, nullptr}};
 PyGetSetDef graph_attributes[] = {{"nodes", graph_nodes, nullptr, "The nodes by number, as a list of its own.", nullptr},
@@ -1005,11 +1149,17 @@ PyObject* setup(PyObject* m, PyObject* args) {
     return ok;
   };
 #define PLD_OP(NAME) number(ops, #NAME, s.op.NAME)
-  if (!(PLD_OP(Const) && PLD_OP(Param) && PLD_OP(Time) && PLD_OP(Read) && PLD_OP(Sampled) && PLD_OP(LoopIndex) && PLD_OP(LoopState) && PLD_OP(Loop) &&
+  if (!(PLD_OP(Const) && PLD_OP(Param) && PLD_OP(Time) && PLD_OP(Read) && PLD_OP(Sampled) && PLD_OP(Column) && PLD_OP(LoopIndex) && PLD_OP(LoopState) && PLD_OP(Loop) &&
         PLD_OP(Add) && PLD_OP(Sub) && PLD_OP(Mul) && PLD_OP(Div) && PLD_OP(Pow) && PLD_OP(Neg) && PLD_OP(Abs) && PLD_OP(Lt) &&
         PLD_OP(Le) && PLD_OP(Eq) && PLD_OP(Not) && number(types, "F64", s.type_of.F64) && number(types, "Bool", s.type_of.Bool)))
     return nullptr;
 #undef PLD_OP
+  int code = 0;
+#define PLD_RULE(NAME) \
+  if (!number(ops, #NAME, code)) return nullptr; \
+  s.rule[std::size_t(code)] = Rule::NAME;
+  PLD_RULES(PLD_RULE)
+#undef PLD_RULE
   Py_XSETREF(s.slow_lift, Py_NewRef(lift));
   Py_XSETREF(s.slow_operator, Py_NewRef(operator_));
   Py_XSETREF(s.expr_class, reinterpret_cast<PyTypeObject*>(Py_NewRef(cls)));
@@ -1032,6 +1182,7 @@ PyMethodDef functions[] = {{"setup", setup, METH_VARARGS, nullptr},
                            {"folded", fast(py_folded), METH_FASTCALL, nullptr},
                            {"reads_in", py_reads_in, METH_O, nullptr},
                            {"packed", fast(py_packed), METH_FASTCALL, nullptr},
+                           {"evaluated", fast(py_evaluated), METH_FASTCALL, nullptr},
                            {nullptr, nullptr, 0, nullptr}};
 
 int executed(PyObject* m) {

@@ -290,8 +290,8 @@ def _length(node: Node, name: str, value=None, whose: str = "its") -> float | No
 
 
 def flowing(n: Node) -> bool:
-    """Whether the node is in its container's flow on the base."""
-    return n.layout_item is None or n.layout_item.get("in_flow", True)
+    """Whether the node is in its container's flow on the base. What an item casts is not (`mobject/effects.py`)."""
+    return n.casts is None and (n.layout_item is None or n.layout_item.get("in_flow", True))
 
 
 _ITEM_LENGTHS = ("basis", "width", "height")
@@ -341,7 +341,7 @@ def _reads_and_varies(v) -> tuple[bool, bool]:
     return reads, varies
 
 
-_BEFORE_PLAYS = "_before_plays"
+_BEFORE_PLAYS, _STANDS_IN = "_before_plays", "_stands_in"
 
 
 def keep_laid_out(node: Node, prop: str) -> None:
@@ -367,6 +367,22 @@ def laid_out_path(node: Path) -> tuple:
     return (node.verbs, node.points) if kept is None or "path" not in kept else kept["path"]
 
 
+def stand_in(node: Node, was) -> None:
+    """In the script's copy, `node`, a group whose parts a play or a line drew anew, is laid out as the handle `was`,
+    which nothing draws any more."""
+    vars(node)[_STANDS_IN] = was
+
+
+def stands_in(node: Node):
+    """The handle `node` is laid out as, if not as itself (`stand_in`)."""
+    return vars(node).get(_STANDS_IN)
+
+
+def _measured(node: Node) -> Node:
+    """The node the layout measures in the place of `node`."""
+    return node if (was := stands_in(node)) is None else was.node
+
+
 def changed_by_plays(node: Node) -> bool:
     """Whether, in the script's copy of `node`, a play has moved or scaled it since it was laid out."""
     return _BEFORE_PLAYS in vars(node)
@@ -375,6 +391,7 @@ def changed_by_plays(node: Node) -> bool:
 def forget_plays(node: Node) -> None:
     """An author's copy is laid out as it stands."""
     vars(node).pop(_BEFORE_PLAYS, None)
+    vars(node).pop(_STANDS_IN, None)
 
 
 def _base(node: Node, prop: str, unset: tuple, *, refuse: bool = False) -> tuple:
@@ -439,8 +456,9 @@ def _group_extent(n: Node, item_of: Node, typeset_handles, skip=frozenset()) -> 
     stack = [(c, m) for c in reversed(n.children)]  # each node with its parent's affine into the frame
     while stack:
         c, above = stack.pop()
-        if id(c) in skip or isinstance(c, _Paint):  # what paints a shape has no extent
+        if id(c) in skip or c.casts is not None or isinstance(c, _Paint):  # what paints a shape, or a shape casts, has no extent
             continue
+        c = _measured(c)
         if isinstance(c, (Equation, Text)):
             h = typeset_handles().get(id(c))
             if h is not None:
@@ -487,20 +505,22 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
     def typeset_handles() -> dict:
         nonlocal found
         if found is None:
-            found = {id(h.node): h for h in reachable([root]) if isinstance(h, Typeset)}
+            there = reachable([root])
+            there += reachable([was for h in there if h.node is not None and (was := stands_in(h.node)) is not None])
+            found = {id(h.node): h for h in there if isinstance(h, Typeset)}
         return found
 
     def visit(n: Node, parent: int | None, container: Node | None) -> None:
         me = len(out)
         nodes.append(n)
         out.append(None)  # its place, before its subtree
-        if isinstance(n, (Equation, Text)) and (h := typeset_handles().get(id(n))) is not None:
+        n = _measured(n)
+        h = typeset_handles().get(id(n)) if isinstance(n, (Equation, Text)) else None
+        if h is not None:
             h._check_layout_item(container)
         item = None if parent is None else _item(n, isinstance(container, Grid))
-        if isinstance(n, Equation):
-            h = typeset_handles().get(id(n))
-            if h is not None and h.__dict__.get("_external_tex"):
-                h._check_page()  # a locked page may settle deferred size options
+        if isinstance(n, Equation) and h is not None and h.__dict__.get("_external_tex"):
+            h._check_page()  # a locked page may settle deferred size options
         linear = None if parent is None else measured_linear(n, refuse=True)
         if linear == _IDENTITY:
             linear = None
@@ -514,7 +534,6 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
                 _length(n, "height"), _length(n, "padding"), n.column_tracks, n.row_tracks, n.areas,
                 _grid_align(n.align), _grid_align(n.justify_items)), item=item, linear=linear)
         elif isinstance(n, (Equation, Text)):
-            h = typeset_handles().get(id(n))
             out[me] = LayoutNode(parent, typeset=_node_request(n) if h is None else h._request(),
                                  em=float(n.style.font_size), item=item, linear=linear)
         elif isinstance(n, Path):
@@ -546,11 +565,11 @@ def laid_out_by(node: Node, *, entering: set[int] | None = None) -> Node | None:
     entering flow in one pose, by node id): the nearest container above it, where the
     item in the flow that holds it is `node` itself or a group (the stage measures a
     group item as one box over its whole subtree, through equations and paths too);
-    else None."""
+    else None: also for what only stands in for what it measures."""
     n = node
-    while n.parent is not None and n.parent.KIND not in _CONTAINERS:
+    while n.parent is not None and n.parent.KIND not in _CONTAINERS and stands_in(n) is None:
         n = n.parent
-    if n.parent is None:
+    if n.parent is None or stands_in(n) is not None:
         return None
     if n is not node and n.KIND != fb.NodeKind.Group:
         return None  # the item is a text or equation, measured as itself, not over what is inside it
@@ -719,7 +738,7 @@ def _prepared(request, nodes):
     # caches against, the actual wire with every contributing control.
     prepare = getattr(provider, "_prepare_layout", None)
     if prepare is not None:
-        request = prepare(request, nodes)
+        request = prepare(request, [_measured(n) for n in nodes])
     return provider, request
 
 

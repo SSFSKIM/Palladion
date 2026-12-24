@@ -574,6 +574,32 @@ TEST(LayoutItems, NestedContainerUnderATurnStretchOrMirrorIsRefused) {
   }
 }
 
+// A shadow of an item (a whole SoftPicture in the item's group) takes no room, so where its turn and size are read from the
+// scene, as they are of a shadow that falls the same way whatever its object does, nothing is refused.
+TEST(LayoutItems, AShadowTakesNoRoomAndMayFollowTheScene) {
+  et::Package p;
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  const std::uint32_t tracker = p.add(std::move(k), 0, "Tracker");
+  p.t().root = p.seq({p.frames(5)});
+  p.base(tracker, S::PropertyId::Value, et::constant({2, 0}));
+  auto r = std::make_unique<S::ReadT>();
+  r->node = tracker;
+  r->channel = S::ReadChannel::Property;
+  r->property = S::PropertyId::Value;
+  p.pkg->composition->reads.push_back(std::move(r));
+  const ev::E v = p.b.read(0);
+  const std::uint32_t item = p.group(jt::flex(p, 0, et::constant({0})));
+  const std::uint32_t sq = p.path(item, et::unit_square());
+  const std::uint32_t shadow = p.whole_picture(item, p.soft_picture(sq, {.1, .1}, true, false, item));
+  p.base(shadow, S::PropertyId::Scale, et::expr({v.id, v.id, p.b.constant(1.0).id}));
+  p.base(shadow, S::PropertyId::Angle, et::expr({v.id}));
+  ir::Diagnostics d;
+  auto l = jt::build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  EXPECT_NEAR(l->of(item)[0]->max()->x() - l->of(item)[0]->min()->x(), 2, kTol);
+}
+
 // A base value read from the scene is measured by its binding time through the read (the
 // validator's facts carried through reads): a scale that reads a tweened tracker, or one that
 // follows time, varies, takes no room (a 2 by 2 box) and builds; one that reads a

@@ -1,0 +1,49 @@
+// The build's work on the shaders a scene brings with it (C12 N6; package.fbs Shader): it has each compiled by the shader
+// compiler's process (cpp/shaderc), writes Baked.shaders and Baked.shader_build, and tries each on what the scene gives it.
+#pragma once
+#include <cstdint>
+#include <future>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "palladion/ir/build.h"
+#include "palladion/ir/diagnostics.h"
+#include "palladion/ir/hash.h"
+#include "palladion/shaderc/client.h"
+
+namespace palladion::daemon::jobs::detail {
+
+class ShaderStage {
+ public:
+  /// Asks for the compile of every shader of a validated scene, and goes on. An answer is kept by all that went into it, so
+  /// a build whose shaders stand as they were asks nothing.
+  explicit ShaderStage(ir::PackageBuild& build);
+  ~ShaderStage();
+
+  /// Waits for them, and writes what they made; and into each Shader node what its type decides: whether an effect is a
+  /// filter, the form of a texture's texels, and a sampler (smooth, held at the edge) for each the scene does not state.
+  /// SHADER_SOURCE at the shader's own line; SHADER_COMPILER where a shader ended the compiler or none could be asked.
+  bool write(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
+
+  /// Each shader run on what the built scene gives it at moments of it, and over its fields' ranges (cpp/shaderc check.h).
+  bool check(const ir::BuiltPackage& built, ir::Diagnostics& diagnostics) const;
+
+  /// The requests the compiler has answered, for tests: what is kept is not counted.
+  static std::uint64_t asked();
+
+ private:
+  struct Source {
+    std::uint32_t source = 0;  // the resource, in the build
+    ir::Hash hash;             // and in the package
+    std::string file;          // the one that holds the type
+    std::string type;
+    bool texel = false, full = false;
+    std::uint32_t node = 0;  // the first that names it
+    std::future<std::shared_ptr<const shaderc::wire::ReplyT>> reply;
+    std::shared_ptr<const shaderc::wire::ReplyT> got;
+  };
+  std::vector<Source> sources_;
+};
+
+}  // namespace palladion::daemon::jobs::detail

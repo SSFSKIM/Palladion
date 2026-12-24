@@ -220,6 +220,8 @@ class Move:
                                                     for i, v in enumerate(live))))), inputs
         if c.form is not None and c.form.general and prop != "translation":  # its turn, its lean and its size say each other
             out = X.replace_leaves(out, lambda e: self._live_input(node, e, inputs))
+        if c.keeps:  # it says what the property is to follow, whatever else of the move that moves
+            return out, inputs
         already = self._already(node, prop)
         if already.any():
             self._check_apart(c, out, already)
@@ -871,16 +873,17 @@ class _Inputs:
         self.compiler._exprs(t.progress("value", lambda p, *_: (a, b), during=self.interval, site=self.site))
         return t, (t.read("value"), t.read("value", 1))
 
-    def apply(self, expr, cur, given, live=False):
+    def apply(self, expr, cur, given, live=False, keeps=()):
         """`expr` with its parameters bound to `given`; the edit of `cur` once the move begins. `live`: the inputs
         of `expr` stay live, as a binding's do."""
         if live:
             expr = X.replace_leaves(expr, lambda e: given[e.index - 1] if e.op == X.Op.Param and e.index else None)
             return tuple(X.where(self.active > 0., y, x) for x, y in zip(cur, expr, strict=True))
-        # Only the input of the map stays live. An argument supplied to a
+        # Only the input of the map stays live, and what the move `keeps`. Another argument supplied to a
         # move (e.g. an expression for the distance) holds its end value.
+        kept = {id(e) for root in keeps for e in X.leaves(root)}
         inputs = list({id(e): e for root in expr for e in X.leaves(root)
-                       if e.op in (X.Op.Read, X.Op.Time) and id(e) not in self.held}.values())
+                       if e.op in (X.Op.Read, X.Op.Time) and id(e) not in self.held and id(e) not in kept}.values())
         for i in range(0, len(inputs), 2):
             pair = inputs[i:i+2]
             self.held.update((id(e), read) for e, read in zip(pair, self._pair(*pair)[1], strict=False))
@@ -888,7 +891,7 @@ class _Inputs:
         def bind(e):
             if e.op == X.Op.Param:
                 return given[e.index - 1] if e.index else self.progress
-            return self.held.get(id(e))
+            return None if id(e) in kept else self.held.get(id(e))
 
         out = X.replace_leaves(expr, bind)
         return tuple(x if x is y else X.where(self.active > 0., y, x) for x, y in zip(cur, out, strict=True))
@@ -1011,7 +1014,7 @@ class Maps:
                     expr = fn(X.param(), *(X.param(i + 1) for i in range(n)))
                     inputs = [(c.node, c.prop, i) for i in range(n)]
                 given = [X.lift(_components(base(n, p))[i]) for n, p, i in inputs]
-                made.append((c.node, c.prop, tuple(map(X.lift, expr)), given, mode == "SET"))
+                made.append((c.node, c.prop, tuple(map(X.lift, expr)), given, mode, c.keeps))
             if cuts.instant(iv):
                 live = {(id(c.node), c.prop) for x, es in self.edits.values()
                         if x is iv or cuts.follows(x, iv) for _, c, *_ in es}
@@ -1021,15 +1024,21 @@ class Maps:
                     before.take(clip)
                 for node, clip in clips:
                     _compose(node, clip, cuts)
-            if sets := {(id(node), prop) for node, prop, _, _, live in made if live}:
+            if sets := {(id(node), prop) for node, prop, _, _, mode, _ in made if mode == "SET"}:
                 self._keep_earlier(_Before(compiler, cuts, now, iv, sets, drawings), held)
             if edits:
                 inputs = _Inputs(compiler, iv, edits[0][0].site)
                 clocks.add(id(inputs.clock))
                 held.append(inputs.nodes)
-            for node, prop, expr, given, live in made:
+            done = set()
+            for node, prop, expr, given, mode, keeps in made:
                 n = getattr(type(node), prop).components
-                now[id(node), prop] = node, inputs.apply(expr, tuple(given[:n]), given, live)
+                found = tuple(given[:n])
+                new = inputs.apply(expr, found, given, mode == "SET", keeps)
+                if mode == "MAP" and (id(node), prop) in done:  # of what the last one found too: each adds what it changes
+                    new = tuple(x if v is f else x + (v - f) for x, v, f in zip(now[id(node), prop][1], new, found, strict=True))
+                done.add((id(node), prop))
+                now[id(node), prop] = node, new
         compiler.bindings.check(now)
         for (_, prop), (node, cur) in now.items():
             setattr(node, prop, cur[0] if len(cur) == 1 else cur)

@@ -53,7 +53,7 @@ TEST(WMath, ADescribedDrawMatchesTheReplaysDeviceTransformAndPaint) {
   for (std::uint32_t fr = 0; fr < run.frames(); ++fr) {
     const auto d = run.frame(fr);
     ASSERT_EQ(d->overlay.size(), 1u);
-    ASSERT_EQ(d->scene3->draws.size(), 0u);
+    ASSERT_EQ(d->scene3->draw_count, 0u);
     for (float scale : {1.f, 2.f}) {
       const auto replay = perf::pdl::frame(f, fr, scale);
       PathCache cache;

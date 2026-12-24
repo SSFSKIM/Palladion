@@ -1,6 +1,7 @@
 // C12 N4: the per-frame data and executable for engine.composite. No cached image or
 // previous frame participates. Set InstanceContext::frame to this frame's CompositeFrame.
 #pragma once
+#include "palladion/ir/output_transform.h"
 #include "palladion/render/regions/regions.h"
 
 namespace palladion::graph { struct Form; class Registry; }
@@ -37,6 +38,10 @@ constexpr std::uint64_t overlay_pixel_bytes(U width, U height) {
 /// The form as register_composite adds it, for a producer that is registered without the composite.
 graph::Form overlay_tiled_form();
 inline constexpr char kPicture[] = "motion.display-linear.v1";  // RGBA32Float
+// What a package's effect makes of the picture (cpp/render/package), RGBA16Float: whoever reads the picture reads either.
+inline constexpr char kPackagePicture[] = "package.picture.v1";
+/// Its form, for whoever writes or reads it: once in a registry, whichever of them is registered first.
+void add_package_picture(graph::Registry& r);
 inline constexpr char kPicking[] = "motion.picking.v1";         // uint32 Readback
 
 // Only a Tier 0 resolve with the same settings across the shutter may
@@ -57,6 +62,7 @@ class CompositeFrame {
   U height() const { return height_; }
   U steps() const { return steps_; }
   U view() const { return view_; }
+  ir::OutputTransform output() const { return output_; }  // the video's, which the output kinds alone read
   bool single_run() const { return single_run_; }
   bool local() const { return !tiles_.empty(); }
   U active() const { return active_; }
@@ -70,6 +76,7 @@ class CompositeFrame {
 
  private:
   U width_, height_, steps_, view_, active_ = 0;
+  ir::OutputTransform output_ = ir::OutputTransform::Srgb;
   bool single_run_ = false;
   Rect middle_{};
   std::vector<U> tiles_;  // one-based run slots by tile, then compact tile indices

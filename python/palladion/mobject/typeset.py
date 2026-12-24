@@ -375,7 +375,8 @@ class Typeset(VectorFamily, Mobject):
         except Exception as e:
             site = getattr(self.node, "site", None)
             where = f"{site[0]}:{site[1]}: " if site else ""
-            raise TypesetMeasureError(f"{where}{type(self).__name__} {self.node.source!r} could not be measured: "
+            what = getattr(self, "tex_string", self.node.source)
+            raise TypesetMeasureError(f"{where}{type(self).__name__} {what!r} could not be measured: "
                                       f"{e}", site=tuple(site) if site else None) from e
         self._ink = box
         self._ink_for = (box, (request, em), _provider_token(provider))

@@ -29,10 +29,16 @@ def sides_for(radius: float) -> int:
 
 
 class Shape(tuple):
-    """`(points, triangles, normals)`, kept and shared, so never written to; `mesh` is it as the core takes it."""
+    """`(points, triangles, normals)`, kept and shared, so never written to; `mesh` is it as the core takes it. `uvs`: u and
+    v for each point, where the shape has a place for an image; `closes`: whether u and v come round to where they began."""
 
-    def __new__(cls, points, triangles, normals):
+    def __new__(cls, points, triangles, normals, uvs=None, closes=(False, False)):
         self = super().__new__(cls, (points, triangles, normals))
+        self.closes = closes
+        self.uvs = None if uvs is None else np.ascontiguousarray(uvs, np.float64).reshape(-1)
+        if uvs is not None:
+            assert len(self.uvs) == 2 * len(points)
+            self.uvs.flags.writeable = False
         self.mesh = (np.ascontiguousarray(points, np.float64).reshape(-1), triangles.astype(np.uint32).reshape(-1),
                      np.ascontiguousarray(normals, np.float64).reshape(-1))
         for a in (*self, *self.mesh):
@@ -83,6 +89,14 @@ def turned(profile, normals, n: int, *, cos_sin=None):
     return points, _solid_triangles(points, lattice(len(r), len(c))), normal
 
 
+def _wrapped(rows, n: int) -> np.ndarray:
+    """The u and v of `turned` rows: u once round, and v the row's number; or, of a flat end, whose row is `(share of its
+    radius, 1 or -1 for up or down)`, a round piece out of the image, upright as it is seen from outside."""
+    u, (c, s) = np.arange(n + 1) / n, _ring(n)
+    return np.vstack([np.column_stack([0.5 + row[1] * row[0] * c / 2, 0.5 + row[0] * s / 2]) if isinstance(row, tuple)
+                      else np.column_stack([u, np.full(n + 1, row)]) for row in rows])
+
+
 @functools.lru_cache(64)
 def sphere(n: int):
     """Of radius 1."""
@@ -91,14 +105,15 @@ def sphere(n: int):
     rows[0], rows[-1] = (0, -1), (0, 1)
     if n % 4 == 0:
         rows[n // 4] = 1, 0
-    return Shape(*turned(rows, rows, n))
+    return Shape(*turned(rows, rows, n), _wrapped(np.arange(n // 2 + 1) * 2 / n, n), (True, False))
 
 
 @functools.lru_cache(64)
 def cylinder(n: int):
     """Of radius 1 and height 1."""
     return Shape(*turned([(0, -.5), (1, -.5), (1, -.5), (1, .5), (1, .5), (0, .5)],
-                           [(0, -1), (0, -1), (1, 0), (1, 0), (0, 1), (0, 1)], n))
+                           [(0, -1), (0, -1), (1, 0), (1, 0), (0, 1), (0, 1)], n),
+                 _wrapped([(0, -1), (1, -1), 0, 1, (1, 1), (0, 1)], n), (True, False))
 
 
 @functools.lru_cache(64)
@@ -114,16 +129,19 @@ def cone(n: int, base: bool = True):
                          np.column_stack([np.cos(half) * k, np.sin(half) * k, np.full(n, k)])])
     j = np.arange(n)
     shape = points, np.stack([j, j + 1, n + 1 + j], 1), normals
+    uvs = np.vstack([_wrapped([0], n), np.column_stack([(j + 0.5) / n, np.ones(n)])])
     if base:
         shape = join(shape, turned([(0, -.5), (1, -.5)], [(0, -1), (0, -1)], n))
-    return Shape(*shape)
+        uvs = np.vstack([uvs, _wrapped([(0, -1), (1, -1)], n)])
+    return Shape(*shape, uvs, (True, False))
 
 
 @functools.lru_cache(64)
 def standing(make, n: int):
     """A cylinder's or a cone's mesh whose middle, here its foot, is the origin: a line drawn on from its start."""
-    points, triangles, normals = make(n)
-    return Shape(points + (0.0, 0.0, 0.5), triangles, normals)
+    shape = make(n)
+    points, triangles, normals = shape
+    return Shape(points + (0.0, 0.0, 0.5), triangles, normals, shape.uvs, shape.closes)
 
 
 @functools.lru_cache(64)
@@ -137,13 +155,14 @@ def rings(places: tuple, radius: float, height: float, n: int):
 def torus(n: int, m: int, ratio: float):
     """Its ring of radius 1, its tube of radius `ratio`."""
     c, s = _ring(m)
-    return Shape(*turned(np.column_stack([1 + ratio * c, ratio * s]), np.column_stack([c, s]), n))
+    return Shape(*turned(np.column_stack([1 + ratio * c, ratio * s]), np.column_stack([c, s]), n),
+                 _wrapped(np.arange(m + 1) / m, n), (True, True))
 
 
 @functools.lru_cache(1)
 def box():
-    """Of side 1."""
-    points, triangles, normals = [], [], []
+    """Of side 1. Each face has the whole image, upright: its top is up, and away from the front (-y) on the two that lie."""
+    points, triangles, normals, uvs = [], [], [], []
     for axis in range(3):
         for sign in (-1, 1):
             u, v = np.eye(3)[(axis + 1) % 3], np.eye(3)[(axis + 2) % 3]
@@ -151,9 +170,12 @@ def box():
             first = len(points)
             points += [out / 2 + a * u / 2 + b * v / 2 for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
             normals += [out] * 4
+            up = np.array([0, 1, 0]) if axis == 2 else np.array([0, 0, 1])
+            right = np.cross(up, out)
+            uvs += [(p @ right + 0.5, p @ up + 0.5) for p in points[first:]]
             triangles += [(first + a, first + b, first + c) if sign > 0 else (first + a, first + c, first + b)
                           for a, b, c in ((0, 1, 2), (0, 2, 3))]
-    return Shape(np.array(points), np.array(triangles), np.array(normals))
+    return Shape(np.array(points), np.array(triangles), np.array(normals), np.array(uvs))
 
 
 @functools.lru_cache(64)

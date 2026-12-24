@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import replace
+from functools import partial
 from types import SimpleNamespace
 
 import numpy as np
@@ -18,6 +19,7 @@ from palladion import expr as X
 from palladion.core import Tracker
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
+from palladion.mobject.effects import restate
 from palladion.mobject.handle import settling
 from palladion.core.properties import LINEAR
 from palladion.mobject.form import DEEP, TILTED, stands
@@ -88,10 +90,16 @@ def _edited(node, read, **held):
 
 def together(state, cuts, lengths) -> list | None:
     """What edits that start together leave of the places, turns and sizes that more than one of them moves, by the
-    compile's own rule (`moves.Together`): `(handle, property, value, False)` of each. `lengths` are how long they last, in
-    flicks. A value is None (not known) where the rule asks for more than their ends: what an edit makes of its object on
-    the way, as another comes to its place. None where one makes another stand still."""
+    compile's own rule (`moves.Together`): `(handle, property, value, False)` of each. `lengths` are how many frames they
+    last. None where one makes another stand still."""
     from . import moves
+
+    def at(c, cut, p, *cur):
+        ended = not isinstance(p, X.Expr) and p == 1.
+        if not isinstance(p, X.Expr) and 0. < p < 1. and not cut.first:  # a wrapper has a clock of its own
+            cut.reason = "goes by where another animation of the play has brought its object on the way"
+            raise _UNKNOWN
+        return tuple(c.finish(cur) if c.finish is not None and ended else c.value(p, cur))
 
     edits, of, handles = [], {}, {}
     linear = [{id(c.node) for c, _ in cut.changes if c.prop in LINEAR and not c.silent} for cut in cuts]
@@ -108,8 +116,7 @@ def together(state, cuts, lengths) -> list | None:
         for c, alone in cut.changes:
             if c.silent:
                 continue
-            edit.takes(c.node, c.prop, lambda p, *cur, c=c: tuple(
-                c.finish(cur) if c.finish is not None and p == 1. else c.value(p, cur)), adds=c.adds, alone=alone)
+            edit.takes(c.node, c.prop, partial(at, c, cut), adds=c.adds, alone=alone)
             if c.stops is not None:
                 return None
         edits.append(edit)
@@ -144,12 +151,8 @@ def together(state, cuts, lengths) -> list | None:
         return _edited(node, lambda: plain_reads._box_component(pose, r.channel, r.component),
                        **{p: turned.base(p) for p in TRANSFORM if p != "translation"})
 
-    def midway(edit):
-        cuts[-1].reason = "goes by where another animation of the play has brought its object on the way"
-        raise _UNKNOWN
-
     out = []
-    found = SimpleNamespace(start=start, capture=capture, place=place, box=box, midway=midway)
+    found = SimpleNamespace(start=start, capture=capture, place=place, box=box)
     for nid in dict.fromkeys(n for e in edits for n in e.nodes):
         mine = [e for e in edits if nid in e.nodes]
         if len(mine) < 2 and nid not in rewritten:
@@ -368,8 +371,8 @@ class Cut:
         item = copy.copy(self.item)
         if isinstance(item, AnimationBuilder):
             # _decide proved the chain ends at full progress, including
-            # when a wrapper changed its rate.
-            vars(item)["rate_func"] = lambda p: 1.
+            # when a wrapper changed its rate. On its way it is asked for beside another (`together`).
+            vars(item)["rate_func"] = lambda p, rate=item.rate_func: 1. if not isinstance(p, X.Expr) and p == 1. else rate(p)
             chain = item
         else:
             item._prepare()
@@ -378,6 +381,7 @@ class Cut:
                 item._path_moves, item._as_built = False, None
             chain = getattr(item, "target", None)
 
+        self.casts = []
         family = reachable([*item._handles(), *([t] if (t := vars(item).get("tracker")) is not None else ())])
         self.handles = {id(h.node): h for h in _contributors(family) if h.node is not None}
         inner = {id(n): h for h in self.handles.values() for n in nodes_of(h.node)}
@@ -386,6 +390,7 @@ class Cut:
                 h = v._real
                 if h.node is not None:
                     self.handles[id(h.node)] = h
+                self.casts += [(h, *said) for said in v.__dict__.get("_casts_become", ())]
                 for prop in v.__dict__.get("_undrawn_paint", ()):
                     record, key = undrawn_field(v, prop)
                     yield h, prop, tuple(map(self._number, _components(record[key]))), True
@@ -393,6 +398,8 @@ class Cut:
         for form in {id(c.form): c.form for c in changes if c.form is not None}.values():
             self._settle(form)
         for change in changes:
+            if change.node.casts is not None or change.node.parent is not None and change.node.parent.casts is not None:
+                continue  # of a shadow, a glow or a blur: said again of the state (`publish`)
             if id(change.node) in inner:  # a colour of a shape's gradient
                 if resumes_binding(change.node, change.prop):
                     continue  # it follows a value, which comes back at the end
@@ -428,5 +435,7 @@ class Cut:
         with settling(), plain_reads.Off():
             for h, prop, result, style in self.writes:
                 self.state.settle_field(self.item, h, prop, result, style, self.reason)
+            for h, kind, given, changes in self.casts:
+                restate(self.state.touch(h), kind, given, changes)
             for placed in vars(self.item).get("_placed_in", ())[-1:]:  # what `place_in` leaves an object knowing
                 placed.settle(self.state, self.item.mobjects[0])

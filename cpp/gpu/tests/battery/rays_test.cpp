@@ -283,8 +283,17 @@ Captures askScene(Device& d, const Scene& s, uint32_t mask) {
     auto tri = upload(d, s.tri), glass = upload(d, s.glass), floor = upload(d, s.floor), both = upload(d, s.both);
     auto rays = upload(d, s.rays.data(), s.rays.size() * sizeof(Ray), "rays");
     auto own = upload(d, s.own, sizeof s.own, "a set's transform");
-    TriangleDesc turned = s.glass.desc(false);
-    turned.transformed = true;
+    // The last structure's glass, moved by its build, or before it for a device that takes no transform of a set.
+    const bool moves = d.facts().rays.setTransforms;
+    Mesh moved = s.glass;
+    for (size_t v = 0; v < moved.vertices.size() && !moves; v += 6)
+        for (int k = 0; k < 3; ++k) {
+            const float *m = s.own + 4 * k, *p = s.glass.vertices.data() + v;
+            moved.vertices[v + size_t(k)] = m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3];
+        }
+    auto beside = upload(d, moved);
+    TriangleDesc turned = moved.desc(false);
+    turned.transformed = moves;
     const Built b[3] = {describe(d, {.triangles = {s.tri.desc()}}),
                         describe(d, {.triangles = {s.glass.desc(false), s.floor.desc()}, .fastBuild = true}),
                         describe(d, {.triangles = {s.both.desc(), turned}})};
@@ -295,17 +304,17 @@ Captures askScene(Device& d, const Scene& s, uint32_t mask) {
     for (int i = 0; i < 3; ++i) at[i + 1] = at[i] + b[i].size.structure, scratch[i + 1] = scratch[i] + up(b[i].size.build, align);
     Builder g;
     const uint32_t bottoms = g.structure(at[3]), top = g.structure(t.size.structure);
-    const uint32_t sb = g.scratch(scratch[3]), st = g.scratch(t.size.build), records = g.stream(4 * d.facts().rays.instanceBytes);
+    const uint32_t sb = g.scratch(scratch[3]), st = g.scratch(t.size.build), records = g.recorded(4 * d.facts().rays.instanceBytes);
     const uint32_t hits = g.scratch(s.rays.size() * sizeof(Hit)), read = g.readback(s.rays.size() * sizeof(Hit));
     g.build({{bottoms, W, kStageStructure}, {sb, W, kStageStructure}}, kPassBuildPinned);
     g.build({{top, W, kStageStructure}, {bottoms, R, kStageStructure}, {st, W, kStageStructure}, {records, R, kStageStructure}});
     g.compute({{top, R, kStageCompute}, {bottoms, R, kStageCompute}, {hits, W, kStageCompute}});
     g.copy(hits, read);
     const PassGraph graph = g.build();
-    Pin pt, pg, pf, pb, pr, po;
+    Pin pt, pg, pf, pb, pr, po, pm;
     RunOptions o;
     o.prepare = [&](Recording& r) -> std::string {
-        pt = r.pin(tri), pg = r.pin(glass), pf = r.pin(floor), pb = r.pin(both), pr = r.pin(rays), po = r.pin(own);
+        pt = r.pin(tri), pg = r.pin(glass), pf = r.pin(floor), pb = r.pin(both), pr = r.pin(rays), po = r.pin(own), pm = r.pin(beside);
         return r.refusal();
     };
     return runGraph(d, graph, [&](List& l, uint32_t p, Frame& f) {
@@ -313,8 +322,8 @@ Captures askScene(Device& d, const Scene& s, uint32_t mask) {
         PassEncoder* e = p < 2 ? l.build(p) : l.compute(p);
         if (!e) return false;
         if (p == 0) {
-            TriangleData turnedFrom = pinned(pg, s.glass);
-            turnedFrom.transform = BuildSource::pinned(po);
+            TriangleData turnedFrom = pinned(pm, moved);
+            if (moves) turnedFrom.transform = BuildSource::pinned(po);
             const TriangleData d0[1] = {pinned(pt, s.tri)}, d1[2] = {pinned(pg, s.glass), pinned(pf, s.floor)},
                                d2[2] = {pinned(pb, s.both), turnedFrom};
             const std::span<const TriangleData> from[3] = {d0, d1, d2};
@@ -323,7 +332,6 @@ Captures askScene(Device& d, const Scene& s, uint32_t mask) {
                 builds[i] = {&b[i].desc, from[i], {0, at[i], b[i].size.structure}, {}, 1, scratch[i]};
             e->buildBottom(builds);
         } else if (p == 1) {
-            f.stream(records, 4 * d.facts().rays.instanceBytes);
             std::vector<Instance> in = s.instances();
             const int which[4] = {0, 0, 1, 2};
             for (int i = 0; i < 4; ++i) in[i].structure = {1, at[which[i]], b[which[i]].size.structure};
@@ -336,7 +344,7 @@ Captures askScene(Device& d, const Scene& s, uint32_t mask) {
         }
         e->end();
         return true;
-    }, {read}, o, [&](Frame& f) { f.stream(graph.slots[records].key, graph.slots[records].bytes); });
+    }, {read}, o);
 }
 
 TEST(Rays, MeetWhatTheTrianglesThemselvesSay) {
@@ -431,7 +439,8 @@ TEST(Rays, ARefitMeetsWhatARebuildMeets) {
         const uint32_t refitted = g.structure(rest.size.structure), rebuilt = g.structure(rest.size.structure);
         const uint32_t scratch = g.scratch(up(rest.size.refit) + rest.size.build), topScratch = g.scratch(2 * up(top.size.build));
         const uint32_t tops[2] = {g.structure(top.size.structure), g.structure(top.size.structure)};
-        const uint32_t records = g.stream(2 * d->facts().rays.instanceBytes);
+        const uint64_t each = up(d->facts().rays.instanceBytes, 16);  // where a build's records may begin
+        const uint32_t records = g.recorded(2 * each);
         const uint32_t hits[2] = {g.readback(hitBytes), g.readback(hitBytes)};
         const bool twice = amount > 0.5f;  // the refit made again in place, from itself
         g.compute({{vertices, W, kStageCompute}});
@@ -445,7 +454,6 @@ TEST(Rays, ARefitMeetsWhatARebuildMeets) {
         const PassGraph graph = g.build();
         auto f = testkit::admit(*d, graph);
         ASSERT_TRUE(f);
-        f->stream(graph.slots[records].key, graph.slots[records].bytes);
         Bindings bind;
         bind.slots.resize(graph.slots.size());
         bind.slots[held].product = product;
@@ -476,7 +484,7 @@ TEST(Rays, ARefitMeetsWhatARebuildMeets) {
                     Instance in[1];
                     in[0].structure = {use(a ? rebuilt : refitted), 0, rest.size.structure};
                     e->buildTop({&top.desc, use(tops[a]), use(topScratch), a * up(top.size.build), use(records),
-                                 uint64_t(a) * d->facts().rays.instanceBytes, in});
+                                 a * each, in});
                 }
             } else {
                 AskPush q;
@@ -583,14 +591,13 @@ Asking submitAsking(Device& d, Pipeline& ask, const std::shared_ptr<Product>& me
                     const std::shared_ptr<ResidentRange>& rays, uint32_t n) {
     Builder g;
     const uint32_t bottom = g.structureProduct(false, bytes), t = g.structure(top.size.structure), scratch = g.scratch(top.size.build);
-    const uint32_t records = g.stream(d.facts().rays.instanceBytes), hits = g.readback(n * sizeof(Hit));
+    const uint32_t records = g.recorded(d.facts().rays.instanceBytes), hits = g.readback(n * sizeof(Hit));
     g.build({{t, W, kStageStructure}, {bottom, R, kStageStructure}, {scratch, W, kStageStructure}, {records, R, kStageStructure}});
     g.compute({{t, R, kStageCompute}, {bottom, R, kStageCompute}, {hits, W, kStageCompute}});
     const PassGraph graph = g.build();
     Asking a;
     a.frame = testkit::admit(d, graph);
     if (!a.frame) return a;
-    a.frame->stream(graph.slots[records].key, graph.slots[records].bytes);
     Bindings bind;
     bind.slots.resize(graph.slots.size());
     bind.slots[bottom].product = mesh;
@@ -674,6 +681,62 @@ TEST(Rays, ACompactedStructureIsKeptOverFramesInFlight) {
 }
 
 // ---- Refusals and faults --------------------------------------------------------------------------------------------
+
+// A Build pass is timed as any other: every timestamp beside one is given, and none is before the one ahead of it, also
+// where nothing at all lies between two of them.
+TEST(Rays, TimestampsBesideBuildsAreGivenInTheirOrder) {
+    PLD_GPU_OPEN(d, withRays());
+    PLD_NEEDS_RAYS(d);
+    if (!d->facts().timestamps) GTEST_SKIP() << "no timestamps";
+    const Mesh m = limb(40, 30);
+    auto range = upload(*d, m);
+    const Built b = describe(*d, {.triangles = {m.desc()}}), top = describeTop(*d, 1);
+    for (int run = 0; run < 8; ++run) {
+        Builder g;
+        const uint32_t own = g.structure(b.size.structure), t = g.structure(top.size.structure);
+        const uint32_t scratch = g.scratch(std::max(b.size.build, top.size.build)), records = g.recorded(d->facts().rays.instanceBytes);
+        std::vector<uint32_t> stamps{g.timestamp()};
+        const uint32_t pBuild = g.build({{own, W, kStageStructure}, {scratch, W, kStageStructure}}, kPassBuildPinned);
+        stamps.push_back(g.timestamp()), stamps.push_back(g.timestamp());
+        g.build({{t, W, kStageStructure}, {own, R, kStageStructure}, {scratch, W, kStageStructure}, {records, R, kStageStructure}});
+        stamps.push_back(g.timestamp());
+        const PassGraph graph = g.build();
+        auto f = testkit::admit(*d, graph);
+        ASSERT_TRUE(f);
+        Bindings bind;
+        bind.slots.resize(graph.slots.size());
+        auto r = d->record(f, graph, bind);
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        const Pin p = r->pin(range);
+        const Serial s = recordAndSubmit(*d, r, graph, 0, *f, [&](List& l, uint32_t pass, Frame&) {
+            if (graph.passes[pass].kind == PassKind::Timestamp) return l.timestamp(pass);
+            PassEncoder* e = l.build(pass);
+            if (!e) return false;
+            if (pass == pBuild) {
+                const TriangleData from[1] = {pinned(p, m)};
+                const BottomBuild one[1] = {{&b.desc, from, {0, 0, b.size.structure}, {}, 1, 0}};
+                e->buildBottom(one);
+            } else {
+                Instance in[1] = {placed(0, 0xFF, 1, 0, 0, 0, 0)};
+                in[0].structure = {1, 0, b.size.structure};
+                e->buildTop({&top.desc, 0, 2, 0, 3, 0, in});
+            }
+            e->end();
+            return true;
+        });
+        ASSERT_NE(s, 0u) << r->refusal();
+        ASSERT_EQ(outcomeSaying(*d, s, "a timed frame of builds"), Outcome::Completed);
+        f->release();
+        uint64_t last = 1;
+        for (uint32_t k : stamps) {
+            const uint64_t at = r->timestamp(k).value_or(0);
+            EXPECT_NE(at, kTimestampNotYet);
+            EXPECT_GE(at, last) << "run " << run << ", pass " << k;
+            last = at;
+        }
+    }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
 
 TEST(Rays, ADeviceNotOpenedForThemRefusesByName) {
     PLD_GPU_OPEN(d, testkit::options());
@@ -820,7 +883,7 @@ TEST(RaysCost, AMeshOfAHundredThousandTriangles) {
         Builder g;
         const uint32_t bent = g.scratch(m.indexOffset()), own = g.structure(b.size.structure);
         const uint32_t scratch = g.scratch(std::max(b.size.build, b.size.refit)), t = g.structure(top.size.structure);
-        const uint32_t topScratch = g.scratch(top.size.build), records = g.stream(d->facts().rays.instanceBytes);
+        const uint32_t topScratch = g.scratch(top.size.build), records = g.recorded(d->facts().rays.instanceBytes);
         const uint32_t z = g.scratch(uint64_t(kW) * kH * 4), out = g.scratch(uint64_t(kW) * kH * 4), read = g.readback(uint64_t(kW) * kH * 4);
         const uint32_t kept = small ? g.structureProduct(false, smallBytes) : own;
         const uint32_t pBend = g.compute({{bent, W, kStageCompute}});
@@ -842,7 +905,6 @@ TEST(RaysCost, AMeshOfAHundredThousandTriangles) {
         for (int run = 0; run < 24; ++run) {
             auto f = testkit::admit(*d, graph);
             ASSERT_TRUE(f);
-            f->stream(graph.slots[records].key, graph.slots[records].bytes);
             Bindings bind;
             bind.slots.resize(graph.slots.size());
             if (small) bind.slots[kept].product = small;
@@ -938,13 +1000,12 @@ TEST(RaysCost, AFramesTopLevelStructureOfManyInstances) {
         } else {
             g.timestamp();
             g.build({{g.structure(top.size.structure), W, kStageStructure}, {bottoms, R, kStageStructure}, {scratch, W, kStageStructure},
-                     {g.stream(records), R, kStageStructure}});
+                     {g.recorded(records), R, kStageStructure}});
             g.timestamp();
         }
         const PassGraph graph = g.build();
         auto f = testkit::admit(*d, graph);
         ASSERT_TRUE(f);
-        if (run >= 0) f->stream(graph.slots.back().key, records);
         Bindings bind;
         bind.slots.resize(graph.slots.size());
         bind.slots[bottoms].product = meshes;

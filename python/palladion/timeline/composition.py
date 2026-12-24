@@ -27,7 +27,7 @@ from palladion.core.nodes import one_frame
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
-from .animation import TRANSFORM, Animation, Change, Wait, played
+from .animation import TRANSFORM, Animation, Change, Wait, played, refuse_passage
 
 
 class LiveMemberRefused(DiagnosticError, NotImplementedError):
@@ -81,6 +81,7 @@ class AnimationGroup(Animation):
         anims = _flatten(animations)
         for a in anims:
             if not isinstance(a, Animation):
+                refuse_passage(a)
                 raise TypeError(f"{type(self).__name__} plays animations, not {type(a).__name__}: a Sequential or a "
                                 "Parallel is a group of the timeline, and an animation group holds animations")
         self.animations = anims
@@ -261,6 +262,14 @@ class AnimationGroup(Animation):
     def _linear(self) -> bool:
         return self.rate_func is linear
 
+    def _part_of(self, member) -> tuple | None:
+        """When `member` starts and ends, as shares of the group's own time; None where its rate bends that."""
+        whole = float(self.max_end_time)
+        if not self._linear() and whole:
+            return None
+        k = next(i for i, a in enumerate(self.animations) if a is member)
+        return tuple(float(t) / whole if whole else 0.0 for t in self.timings[k])
+
     # -- change: one clip per node and property, piecewise in the group's progress --------
     def _float_timings(self) -> tuple:
         """`(starts, ends, max_end_time)` as floats, made once: the members' run times are fixed
@@ -346,6 +355,7 @@ class AnimationGroup(Animation):
                     self._holds(k, c)
             by = tuple(dict.fromkeys(m for k, c in ws for m in (c.by or (members[k],))))
             out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
+                              places=ws[-1][1].places, keeps=ws[-1][1].keeps,
                               chain=_one_chain_of(ws), by=by, conflict=conflict))
         return out
 

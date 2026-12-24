@@ -53,14 +53,18 @@ std::size_t not_finite(const V& entries) {
   return n;
 }
 
-std::string linear_data_problem(std::span<const std::uint8_t> bytes, std::size_t points, std::size_t outputs) {
+using Resource = std::function<std::span<const std::uint8_t>(std::uint32_t)>;
+using Terms = flatbuffers::Vector<flatbuffers::Offset<S::LinearTerm>>;
+
+/// `has`: whose rows they are, and how many: "the path has 7 points".
+std::string linear_data_problem(std::span<const std::uint8_t> bytes, std::size_t points, const std::string& has, std::size_t outputs) {
   flatbuffers::Verifier verifier(bytes.data(), bytes.size());
   if (!verifier.VerifyBuffer<S::LinearData>(nullptr)) return "is not a LinearData buffer";
   const S::LinearData& d = *flatbuffers::GetRoot<S::LinearData>(bytes.data());
   if (d.wide() && d.narrow()) return "holds both wide and narrow entries";
   if (!d.wide() && !d.narrow()) return "holds no entries";
   if (d.rows() != points)
-    return "has " + std::to_string(d.rows()) + " rows, and the path has " + std::to_string(points) + " points";
+    return "has " + std::to_string(d.rows()) + " rows, and " + has;
   if (outputs != 2 * std::size_t(d.columns()))
     return "has " + std::to_string(d.columns()) + " columns, and its values hold " + std::to_string(outputs) +
            " outputs, not two per column";
@@ -75,6 +79,27 @@ std::string linear_data_problem(std::span<const std::uint8_t> bytes, std::size_t
 }
 
 std::size_t outputs_of(const S::ExprRef* ref) { return ref && ref->outputs() ? ref->outputs()->size() : 0; }
+
+std::string terms_problem(const Terms* terms, std::size_t points, const std::string& has, std::uint32_t count, const Resource& resource) {
+  for (std::uint32_t k = 0; terms && k < terms->size(); ++k) {
+    const S::LinearTerm& t = *terms->Get(k);
+    const std::string what = "'s term " + std::to_string(k) + " ";
+    if (t.data() == nullptr || t.data()->index() >= count) return what + "names no LinearData resource";
+    if (auto why = linear_data_problem(resource(t.data()->index()), points, has, outputs_of(t.values())); !why.empty())
+      return what + why;
+  }
+  return {};
+}
+
+void prepare_terms(const Terms* terms, const Resource& resource, LinearPathPrep& out) {
+  if (!terms) return;
+  for (const S::LinearTerm* t : *terms) {
+    const S::LinearData& d = *flatbuffers::GetRoot<S::LinearData>(resource(t->data()->index()).data());
+    out.rows = d.rows();
+    out.terms.push_back({d.wide() ? d.wide()->data() : nullptr, d.narrow() ? d.narrow()->data() : nullptr, d.columns()});
+    if (const auto* o = t->values() ? t->values()->outputs() : nullptr) out.values.insert(out.values.end(), o->begin(), o->end());
+  }
+}
 
 }  // namespace
 
@@ -150,16 +175,9 @@ std::string linear_path_refusal(const S::LinearPath& path, std::uint32_t count,
   if (ref == nullptr || ref->index() >= count) return "its verbs resource is missing or out of range";
   std::size_t points = 0;
   if (auto why = path_verbs_problem(resource(ref->index()), points); !why.empty()) return "its LinearPath " + why;
-  const std::uint32_t terms = path.terms() ? path.terms()->size() : 0;
-  if (points && !terms) return "its LinearPath has " + std::to_string(points) + " points and no term to give them";
-  for (std::uint32_t k = 0; k < terms; ++k) {
-    const S::LinearTerm& t = *path.terms()->Get(k);
-    const std::string what = "its LinearPath's term " + std::to_string(k) + " ";
-    if (t.data() == nullptr || t.data()->index() >= count) return what + "names no LinearData resource";
-    if (auto why = linear_data_problem(resource(t.data()->index()), points, outputs_of(t.values())); !why.empty())
-      return what + why;
-  }
-  return {};
+  if (points && !(path.terms() && path.terms()->size())) return "its LinearPath has " + std::to_string(points) + " points and no term to give them";
+  const std::string why = terms_problem(path.terms(), points, "the path has " + std::to_string(points) + " points", count, resource);
+  return why.empty() ? why : "its LinearPath" + why;
 }
 
 LinearPathPrep prepare_linear_path(const S::LinearPath& path,
@@ -168,13 +186,33 @@ LinearPathPrep prepare_linear_path(const S::LinearPath& path,
   const auto verbs = resource(path.verbs()->index());
   out.verbs = path_verbs(verbs);
   out.pieces = path_pieces(verbs);
-  if (path.terms())
-    for (const S::LinearTerm* t : *path.terms()) {
-      const S::LinearData& d = *flatbuffers::GetRoot<S::LinearData>(resource(t->data()->index()).data());
-      out.rows = d.rows();
-      out.terms.push_back({d.wide() ? d.wide()->data() : nullptr, d.narrow() ? d.narrow()->data() : nullptr, d.columns()});
-      if (const auto* o = t->values() ? t->values()->outputs() : nullptr) out.values.insert(out.values.end(), o->begin(), o->end());
-    }
+  prepare_terms(path.terms(), resource, out);
+  return out;
+}
+
+std::string rest_mesh_refusal(const S::RestMesh& mesh, std::uint32_t count, const Resource& resource) {
+  const S::ResourceRef* ref = mesh.mesh();
+  if (ref == nullptr || ref->index() >= count) return "its mesh is missing or out of range";
+  const auto bytes = resource(ref->index());
+  flatbuffers::Verifier verifier(bytes.data(), bytes.size());
+  if (!verifier.VerifyBuffer<S::RestPlaces>(nullptr)) return "its mesh is not a RestPlaces buffer";
+  const S::RestPlaces& net = *flatbuffers::GetRoot<S::RestPlaces>(bytes.data());
+  const std::size_t numbers = net.places() ? net.places()->size() : 0, corners = numbers / 2, named = net.triangles() ? net.triangles()->size() : 0;
+  if (numbers % 2 != 0) return "its mesh has " + std::to_string(numbers) + " numbers of places, not two a corner";
+  if (named == 0 || named % 3 != 0) return "its mesh names " + std::to_string(named) + " corners of triangles; it is three each, and one at least";
+  for (std::uint32_t k = 0; k < named; ++k)
+    if (net.triangles()->Get(k) >= corners)
+      return "its mesh's triangle " + std::to_string(k / 3) + " names corner " + std::to_string(net.triangles()->Get(k)) + "; it has " + std::to_string(corners);
+  if (const std::size_t bad = not_finite(*net.places()); bad != numbers)
+    return "its mesh's corner " + std::to_string(bad / 2) + " has a place that is not finite";
+  if (!mesh.terms() || mesh.terms()->size() == 0) return "it has no term to give its corners";
+  const std::string why = terms_problem(mesh.terms(), corners, "its mesh has " + std::to_string(corners) + " corners", count, resource);
+  return why.empty() ? why : "its" + why.substr(2);
+}
+
+LinearPathPrep prepare_rest_mesh(const S::RestMesh& mesh, const Resource& resource) {
+  LinearPathPrep out;
+  prepare_terms(mesh.terms(), resource, out);
   return out;
 }
 

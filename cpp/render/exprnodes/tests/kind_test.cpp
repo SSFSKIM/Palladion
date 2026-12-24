@@ -68,9 +68,11 @@ scene::Draw3 surface(std::uint32_t u, std::uint32_t v, std::vector<float> leaves
   d.kernel.domain = {0, 1, -1, 2};
   return d;
 }
-scene::Scene3 scene_of(std::vector<scene::Draw3> draws) {
+/// In runs of three, which no group shows.
+scene::Scene3 scene_of(const std::vector<scene::Draw3>& draws) {
   scene::Scene3 s;
-  s.draws = std::move(draws);
+  for (std::size_t k = 0; k < draws.size(); k += 3)
+    s.add(scene::make_run3({draws.begin() + std::ptrdiff_t(k), draws.begin() + std::ptrdiff_t(std::min(k + 3, draws.size()))}));
   return s;
 }
 std::vector<std::uint32_t> draws_of(const Group& g) {
@@ -82,8 +84,9 @@ std::vector<std::uint32_t> draws_of(const Group& g) {
 // The small surfaces share two nodes, those with leaves and those without; one of kAloneBytes or more, and one that
 // abi.h cannot lay out, has a node of its own; an empty grid and a mesh have none.
 TEST(ExprGroups, SurfacesAreSharedOutByTheirLeavesAndTheirSize) {
-  const scene::Scene3 s = scene_of({surface(4, 4, {1, 2}), surface(9, 5, {}), surface(256, 256, {1}), scene::Draw3{},
-                                    surface(0, 5, {1}), surface(3, 7, {1}), surface(5, 1, {1}), surface(2, 2, {})});
+  std::vector<scene::Draw3> draws{surface(4, 4, {1, 2}), surface(9, 5, {}), surface(256, 256, {1}), scene::Draw3{},
+                                  surface(0, 5, {1}), surface(3, 7, {1}), surface(5, 1, {1}), surface(2, 2, {})};
+  const scene::Scene3 s = scene_of(draws);
   const std::vector<Group> groups = groups_of(s);
   ASSERT_EQ(groups.size(), 4u);
   using Draws = std::vector<std::uint32_t>;
@@ -94,7 +97,7 @@ TEST(ExprGroups, SurfacesAreSharedOutByTheirLeavesAndTheirSize) {
   for (const Group& g : {groups[0], groups[1], groups[2]}) {
     std::uint64_t at = 0;
     for (const Member& m : g.members) {
-      const scene::Kernel& k = s.draws[m.draw].kernel;
+      const scene::Kernel& k = s.draw(m.draw).kernel;
       EXPECT_EQ(m.layout, streams_layout(k.u_samples, k.v_samples, leaf_steps(k)));
       EXPECT_EQ(m.offset, at) << "one after another";
       at += m.layout.bytes();
@@ -102,8 +105,8 @@ TEST(ExprGroups, SurfacesAreSharedOutByTheirLeavesAndTheirSize) {
     EXPECT_EQ(g.bytes, at);
   }
   // What cannot be laid out changes no other surface's node.
-  scene::Scene3 sound = s;
-  sound.draws[6].kernel.u_samples = 0;
+  draws[6].kernel.u_samples = 0;
+  const scene::Scene3 sound = scene_of(draws);
   const std::vector<Group> without = groups_of(sound);
   ASSERT_EQ(without.size(), 3u);
   for (std::size_t i = 0; i < 3; ++i) EXPECT_EQ(group_hash(sound, without[i]), group_hash(s, groups[i]));
@@ -111,10 +114,10 @@ TEST(ExprGroups, SurfacesAreSharedOutByTheirLeavesAndTheirSize) {
 
 // The same surface in several places is evaluated once: they share its streams, and the node is what it is with one.
 TEST(ExprGroups, ASurfaceDrawnAgainSharesItsStreams) {
-  const scene::Scene3 one = scene_of({surface(4, 4, {0.0f}), surface(3, 7, {1})});
-  scene::Scene3 many = scene_of({one.draws[0], one.draws[1], one.draws[0], surface(4, 4, {-0.0f}), one.draws[1]});
-  many.draws[2].model = {scene::Mat4{2}};
-  const std::vector<Group> groups = groups_of(many);
+  const scene::Draw3 a = surface(4, 4, {0.0f}), b = surface(3, 7, {1});
+  std::vector<scene::Draw3> draws{a, b, a, surface(4, 4, {-0.0f}), b};
+  draws[2].model = {scene::Mat4{2}};
+  const std::vector<Group> groups = groups_of(scene_of(draws));
   ASSERT_EQ(groups.size(), 1u);
   const auto& m = groups[0].members;
   ASSERT_EQ(m.size(), 5u);
@@ -122,15 +125,17 @@ TEST(ExprGroups, ASurfaceDrawnAgainSharesItsStreams) {
   EXPECT_EQ(m[4].offset, m[1].offset);
   EXPECT_EQ((std::vector<bool>{m[0].again, m[1].again, m[2].again, m[3].again, m[4].again}), (std::vector<bool>{0, 0, 1, 0, 1}));
   EXPECT_EQ(groups[0].bytes, m[3].offset + m[3].layout.bytes()) << "another bit is another surface";
-  many.draws.erase(many.draws.begin() + 3);
+  draws.erase(draws.begin() + 3);
+  const scene::Scene3 one = scene_of({a, b}), many = scene_of(draws);
   EXPECT_EQ(group_hash(many, groups_of(many)[0]), group_hash(one, groups_of(one)[0]));
 }
 
 // The hash is of all that an evaluation reads, bit for bit, and of nothing else.
 TEST(ExprGroups, TheHashIsOfWhatIsRead) {
   const auto hash = [](const auto& change) {
-    scene::Scene3 s = scene_of({surface(4, 4, {0.0f, 2}), surface(3, 7, {1})});
-    change(s.draws);
+    std::vector<scene::Draw3> draws{surface(4, 4, {0.0f, 2}), surface(3, 7, {1})};
+    change(draws);
+    const scene::Scene3 s = scene_of(draws);
     const std::vector<Group> groups = groups_of(s);
     EXPECT_EQ(groups.size(), 1u);
     return group_hash(s, groups[0]);

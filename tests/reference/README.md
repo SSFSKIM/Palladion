@@ -15,6 +15,14 @@ definition. Commands build into `build/<preset>/bin/`; the library is `pld_refer
 | Closed-form fixture runner (root `I4` reference strategy 2): hand-built `FrameSnapshot`s, expectations from `FD10`'s resolve in `float64`, a registry other children add to, JSON results | `pld-closedform`, `closedform/` |
 | 2D pictures nobody chose: seeded cases built from the SDK, their reduction and a fixed list | `geometry/` (`check.py`, `cases.py`) |
 
+## The exact renderer's standard (C9)
+
+`standard/` holds what lies round the exact renderer for whole scenes
+(`docs/doperpowers/plans/2026-12-24-p1-c9-exact-renderer.md`): `set.json`, the scenes and sizes that are judged;
+`frames.py`, which three frames of each, by a hash of the scene's name; `engine.py`, the packages and the engine's
+pictures of them on Mesa's CPU driver; `compare.py`, the engine's picture against the exact one; `pbrt_check.py`, the
+exact renderer against pbrt-v4 on a small scene.
+
 ## Generated geometry (C9 M3)
 
 `python3 tests/reference/geometry/check.py search --seeds A-B` draws seeded cases (18 families: slivers,
@@ -60,7 +68,10 @@ and calls `run()`; out of process, `pld-closedform export DIR` writes each
 fixture's snapshot, preset and resources and `pld-closedform check RENDERED_DIR` judges the
 frames a renderer wrote there. The first entries, `S3`'s `f12`, `tm-mean` and both swap pairs
 (with display-referred variants of the swap pairs), are in `closedform/fixtures/s3.cpp`; `C9`'s
-(`A3`'s 2D edges against bright 3D edges, a white furnace, a lit sphere) in `closedform/fixtures/c9.cpp`.
+(`A3`'s 2D edges against bright 3D edges, a white furnace, a lit sphere) in `closedform/fixtures/c9.cpp`, and `C4`'s (opaque
+colours on cards in the world, exact) in `closedform/fixtures/c4.cpp`. Two programs run them all:
+`pld-loop-closedform` on the frame loop (jobs `loop-closedform` and `loop-closedform-xbackend`, with each view
+transform of the build beside them), and `pld-frame-closedform` on the present renderer (`reference`, `frame-xbackend`).
 
 ## Measures and profiles
 

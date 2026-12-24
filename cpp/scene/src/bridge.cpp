@@ -103,7 +103,7 @@ class Reader {
           points.resize(g->points()->size());
           if (!points.empty()) std::memcpy(points.data(), g->points()->Data(), points.size() * sizeof(Vec2));
         }
-        r.geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(points)));
+        r.geometry = GeometryRef::generated(make_path32(verbs, points, g->widths() ? std::vector<float>(g->widths()->begin(), g->widths()->end()) : std::vector<float>{}));
         break;
       }
       default:
@@ -246,11 +246,13 @@ class Reader {
     return r;
   }
 
-  std::optional<Within<Vec3>> fill(const S::FillLight& f) {
-    Within<Vec3> r;
+  std::optional<Within<FillValue>> fill(const S::FillLight& f) {
+    Within<FillValue> r;
     r.values.clear();
     if (f.values())
-      for (const S::Vec3f* v : *f.values()) r.values.push_back(vec(*v));
+      for (const S::Vec3f* v : *f.values()) r.values.push_back({vec(*v), {}});
+    if (const auto* lean = f.lean(); lean && lean->size() == r.values.size())  // else the validation refuses it
+      for (flatbuffers::uoffset_t i = 0; i < lean->size(); ++i) r.values[i].lean = vec(*lean->Get(i));
     if (!within(r, f.steps(), "tier1.fill")) return std::nullopt;
     return r;
   }
@@ -286,7 +288,7 @@ class Reader {
         fail(path + ".geometry: member " + std::to_string(unsigned(d.geometry_type())) + " is not one a description holds");
         return std::nullopt;
     }
-    r.model = mats(d.model());
+    for (const Mat4& m : mats(d.model())) r.model.push_back(m);  // in the view-relative world, whose origin stays zero
     const S::Material* m = need(d.material(), path + ".material");
     const S::Vec4f* base = m ? need(m->base_color(), path + ".material.base_color") : nullptr;
     const S::Vec3f* emission = m ? need(m->emission(), path + ".material.emission") : nullptr;
@@ -302,13 +304,14 @@ class Reader {
     const auto translucent = flag(table, S::Tier1Draw::VT_TRANSLUCENT, path + ".translucent");
     const auto double_sided = flag(table, S::Tier1Draw::VT_DOUBLE_SIDED, path + ".double_sided");
     const auto casts_shadows = flag(table, S::Tier1Draw::VT_CASTS_SHADOWS, path + ".casts_shadows");
-    if (!translucent || !double_sided || !casts_shadows) return std::nullopt;
+    const auto glass = flag(table, S::Tier1Draw::VT_GLASS, path + ".glass");
+    if (!translucent || !double_sided || !casts_shadows || !glass) return std::nullopt;
+    r.glass = *glass;
     r.casts_shadows = *casts_shadows;
     r.translucent = *translucent;
     r.domain = d.domain();
     r.double_sided = *double_sided;
     r.entity = d.entity();
-    seal(r);
     return r;
   }
 
@@ -361,7 +364,7 @@ std::unique_ptr<S::GradientStopsT> gradient_stops(const StopList& list) {
 }
 
 std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
-  if (r.picture) throw std::invalid_argument("a snapshot holds no pictures");
+  if (r.picture || r.field || r.form || r.rest) throw std::invalid_argument("a snapshot holds no pictures, no fields, no forms and no paints at rest");
   auto d = std::make_unique<S::Draw2DT>();
   d->entity = r.entity;
   if (r.geometry.kind == GeometryRef::Kind::Resource) {
@@ -373,6 +376,7 @@ std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
     g.verbs.assign(r.geometry.path->verbs.begin(), r.geometry.path->verbs.end());
     g.points.resize(r.geometry.path->points.size());
     if (!g.points.empty()) std::memcpy(g.points.data(), r.geometry.path->points.data(), g.points.size() * sizeof(Vec2));
+    g.widths.assign(r.geometry.path->widths.begin(), r.geometry.path->widths.end());
     d->geometry.Set(std::move(g));
   }
   d->transform = affine2f(r.transform);
@@ -533,10 +537,12 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     }
     if (!t->fill.dark()) {
       s.tier1->fill = std::make_unique<S::FillLightT>();
-      for (const Vec3& v : t->fill.values) s.tier1->fill->values.push_back(*vec3f(v));
+      for (const FillValue& v : t->fill.values) s.tier1->fill->values.push_back(*vec3f(v.color));
+      if (std::ranges::any_of(t->fill.values, [](const FillValue& v) { return v.lean != Vec3{}; }))
+        for (const FillValue& v : t->fill.values) s.tier1->fill->lean.push_back(*vec3f(v.lean));
       s.tier1->fill->steps = t->fill.steps;
     }
-    for (const Draw3& r : t->draws) {
+    t->each_draw([&](std::uint32_t, const Draw3& r) {
       auto draw = std::make_unique<S::Tier1DrawT>();
       draw->entity = r.entity;
       if (r.kind == Draw3::Kind::Mesh) {
@@ -555,7 +561,8 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         g.domain = vec4f(k.domain);
         draw->geometry.Set(std::move(g));
       }
-      draw->model = mat4fs(r.model);
+      if (!r.maps.empty()) throw std::invalid_argument("a snapshot holds no images on surfaces");
+      for (const Pose& p : r.model) draw->model.push_back(mat4f(seen_from(p, t->origin)));
       draw->material = std::make_unique<S::MaterialT>();
       draw->material->base_color = vec4f(r.material.base_color);
       draw->material->metalness = r.material.metalness;
@@ -574,8 +581,9 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       draw->domain = r.domain;
       draw->double_sided = r.double_sided;
       draw->casts_shadows = r.casts_shadows;
+      draw->glass = r.glass;
       s.tier1->draws.push_back(std::move(draw));
-    }
+    });
     for (const Card& c : t->cards) {
       auto card = std::make_unique<S::InWorldCardT>();
       card->entity = c.entity;

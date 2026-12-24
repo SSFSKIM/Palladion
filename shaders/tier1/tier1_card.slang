@@ -334,7 +334,7 @@ CardVSOut cardVertex(uint vid) {
     uint corner = (k == 0u || k == 3u) ? 0u : k == 1u ? 1u : (k == 2u || k == 4u) ? 2u : 3u;
     float2 l = float2(corner == 0u || corner == 3u ? g.box.x : g.box.z, corner < 2u ? g.box.y : g.box.w);
     float3 q = float3(g.xf.x * l.x + g.xf.z * l.y + g.xfe.x, g.xf.y * l.x + g.xf.w * l.y + g.xfe.y, 0.0);
-    DrawRec d = gScene.draws[g.meta.x];
+    DrawRec d = cardOf(g.meta.x);
     CardVSOut o;
     o.pos = mulCols(d.mvp, q, 1.0);
     o.world = mulCols(d.model, q, 1.0).xyz;
@@ -359,18 +359,18 @@ float4 cardColour<let NL : int>(uint gi, int2 p, CardMap m, uint anchor, float3 
     float2 at, atLo;
     float4 d;
     float a = cardFootprint(m, anchor, p, at, atLo, d) ? g.color.a * cardCoverage(g, at, atLo, d) : 0.0;
-    DrawRec r = gScene.draws[g.meta.x];
-    if ((r.meta.x & kFlagDisplay) != 0) return float4(g.color.rgb * a, a);
-    r.base = float4(g.color.rgb, 1.0);
+    DrawRec r = cardOf(g.meta.x);
+    if ((r.look.meta.x & kFlagDisplay) != 0) return float4(g.color.rgb * a, a);
+    r.look.base = float4(g.color.rgb, 1.0);
     bool mirrored = g.xf.x * g.xf.w - g.xf.z * g.xf.y < 0.0;
-    return float4(sceneRadiance<NL>(r, world, r.normal[2].xyz, front != mirrored) * a, a);
+    return float4(sceneRadiance<NL>(r.look, world, r.normal[2].xyz, front != mirrored) * a, a);
 }
 
 // The depth of card draw `draw`'s plane at the centre of pixel p, and its slopes per pixel: (z, A, B)
 // (tier1_depth.slang's cardPlaneDepth says why and how).
 [ForceInline]
 float3 cardDepth(uint draw, int2 p) {
-    DrawRec q = gScene.draws[gScene.draws[draw].meta.w];  // the card's depth plane, in that record's mvp
+    DrawRec q = gScene.draws[cardOf(draw).look.meta.w];  // the card's depth plane, in that record's mvp
     return cardPlaneDepth(q.mvp[0], q.mvp[1], q.mvp[2], q.mvp[3], p);
 }
 

@@ -946,6 +946,7 @@ public:
         : dev_(d), name_(std::move(name)), limit_(limit), parent_(parent) {}
     const std::string& name() const override { return name_; }
     uint64_t limit() const override;
+    uint64_t bound() const override { return std::min(lim(), systemBound.load(std::memory_order_relaxed)); }
     void setLimit(uint64_t bytes) override;
     uint64_t used() const override;
     Budget* child(std::string name, uint64_t limit) override;
@@ -1046,11 +1047,11 @@ public:
         if (pool) top->poolMakers_ += uint64_t(delta);
     }
     FramePool pool;  // a root's: the memory of the frames admitted under it
-    // The frame budget's, under the device's lock: how much memory of `systemKinds` new frames may bring the pool to while
+    // The frame budget's, written under the device's lock and read by bound() with none: how much memory of `systemKinds` new frames may bring the pool to while
     // the system leaves the process little (DeviceImpl::followSystemBudget). An estimate's bound, so it
     // refuses nothing for good and holds back no frame admitted already (DeviceImpl::admitOnce).
     static constexpr uint64_t kNotLowered = ~0ull;
-    uint64_t systemBound = kNotLowered;
+    std::atomic<uint64_t> systemBound = kNotLowered;
     uint32_t systemKinds = 0;  // the kinds the system's budget counts, one bit a MemKind
 
 private:
@@ -1105,7 +1106,10 @@ struct Arena {
 struct Place {
     MemKind kind = MemKind::Scratch;
     uint64_t bytes = 0, align = kAlign;
-    uint32_t key = 0;  // a stream region's: placed only where the frame's region of the key does not hold the bytes
+    // A stream region of the frame's, under its key: placed only where the frame's region of the key does not hold the
+    // bytes. Not a slot written as it is recorded, which is of the same kind and placed anew for each recording.
+    bool region = false;
+    uint32_t key = 0;
 };
 
 // Why FrameImpl::allocBlock placed nothing: the frame's reservation had no room (a growth answers it: a Frame ticket);
@@ -1273,6 +1277,8 @@ public:
     std::byte* cpu() override { return alloc.cpu; }
     Location location() const override { return {alloc.buffer, 0}; }
     TableIndex index() const override;
+    uint64_t handle() const override;
+    uint64_t address() const override { return texture_ ? 0 : alloc.address; }
     bool publish() override;
     void retire() override;
     Serial uploadSerial() const override { return uploadSerial_.load(std::memory_order_acquire); }
@@ -1299,6 +1305,22 @@ public:
     // another commit and publish() are refused meanwhile, and the commit publishes nothing if the range was retired.
     bool committing = false;
     bool copyFailed = false;  // its staged copy did not complete cleanly (retire() does not hide it from readers)
+};
+
+class GroupImpl final : public ResidentGroup {
+public:
+    GroupImpl(DeviceImpl* d, std::vector<std::shared_ptr<RangeImpl>> of) : dev_(d), ranges(std::move(of)) {
+        for (const auto& r : ranges) addresses.push_back(r->texture_ ? r->handle() : r->alloc.address), allocations->push_back(r->alloc.id);
+    }
+    uint32_t size() const override { return uint32_t(ranges.size()); }
+
+    DeviceImpl* dev_;
+    const std::vector<std::shared_ptr<RangeImpl>> ranges;
+    std::vector<uint64_t> addresses;  // a texture's handle
+    // The count of the device's retirements at which every range was last found Published, which ends only in a
+    // retirement: at that count they still are. 0: never.
+    std::atomic<uint64_t> published{0};
+    const std::shared_ptr<std::vector<uint64_t>> allocations = std::make_shared<std::vector<uint64_t>>();
 };
 
 class StagedImpl final : public Staged {
@@ -1599,6 +1621,7 @@ public:
     uint64_t address(uint32_t use) const override;
     uint64_t handle(uint32_t use) const override;
     Location location(uint32_t use) const override;
+    std::span<std::byte> stream(uint32_t use) const override;
     void dispatch(Pipeline*, const void*, uint32_t pushBytes, uint32_t, uint32_t, uint32_t) override;
     void dispatchIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
     void draw(Pipeline*, const void*, uint32_t pushBytes, uint32_t, uint32_t) override;
@@ -1607,6 +1630,7 @@ public:
     void bump(const BumpPool&) override;
     void buildBottom(std::span<const BottomBuild>) override;
     void buildTop(const TopBuild&) override;
+    void references(std::span<const StructurePlace>, uint32_t use, uint64_t offset) override;
     void compactedSizes(std::span<const StructurePlace>, uint32_t use, uint64_t offset) override;
     void compact(const StructurePlace& from, const StructurePlace& into) override;
     void* native() override;
@@ -1709,6 +1733,8 @@ public:
     uint32_t segments() const override { return uint32_t(segs.size()); }
     List* list(uint32_t i) override { return i < lists_.size() ? lists_[i].get() : nullptr; }
     Pin pin(const std::shared_ptr<ResidentRange>&) override;
+    std::span<const uint64_t> pin(const std::shared_ptr<ResidentGroup>&) override;
+    static std::string unpinnable(const RangeImpl*, RangeState);
     void onSegment(std::function<void(SegmentEvent&)> fn) override;
     void onDone(std::function<void(const Completion&)> fn) override;
     std::span<const std::byte> readback(uint32_t slot) const override;
@@ -1820,6 +1846,7 @@ public:
     mutable LeafMutex pinM_;
     std::vector<std::shared_ptr<RangeImpl>> pins;
     std::vector<std::shared_ptr<RangeImpl>> uploadingPins;
+    std::vector<std::shared_ptr<GroupImpl>> groups;  // each once
     // The pinned Index ranges by their buffer (Pin::location), for an indexed draw's source: held by `pins`. On a device
     // with rays, every pinned byte range too, for a build's sources.
     std::unordered_map<uint64_t, RangeImpl*> indexPins, buildPins;
@@ -2030,6 +2057,7 @@ public:
                                             ResidentUsage usage) override;
     std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label,
                                                    Lineage retryOf = {}) override;
+    std::shared_ptr<ResidentGroup> group(std::span<const std::shared_ptr<ResidentRange>>, std::string* why) override;
     std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&, Lineage retryOf = {}) override;
     Serial flushUploads() override;
     std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label,
@@ -2046,6 +2074,7 @@ public:
     uint64_t budgetUnderruns_ = 0;  // credits past what a budget had charged (BudgetImpl::credit), under the lock
     size_t recordingsAlive_ = 0;    // recordings made and not yet destroyed (a closing device's check), under the lock
     uint64_t tableAddress() const override { return backend_->tableAddress(); }
+    uint64_t samplerHandle(const SamplerDesc& s) const override { return backend_->samplerHandle(s); }
     ValidationState validationState() const override { return backend_->validationState(); }
 
     void backendFinished(Serial, std::span<const Incident> errors, uint64_t gpuStartNs, uint64_t gpuEndNs,
@@ -2061,12 +2090,13 @@ public:
     // Under the lock.
     SubmissionState& newSubmission(std::shared_ptr<SubmissionRec> rec);
     void serveGrowths(Deferred& d);
-    // Whether record places a frame-local slot in new memory of the frame's: not a Stream slot (bound to its stream
-    // region) nor a carried one (the frame keeps it).
-    static bool placed(const SlotDecl& sd) {
-        return sd.own == Ownership::FrameLocal && !(sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream) &&
-               !sd.carried;
+    // Whether a slot binds to the frame's stream region of its key: a Stream slot, but one written as it is recorded.
+    static bool regional(const SlotDecl& sd) {
+        return sd.own == Ownership::FrameLocal && sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream && !sd.recorded;
     }
+    // Whether record places a frame-local slot in new memory of the frame's: not one bound to a stream region, nor a
+    // carried one (the frame keeps it).
+    static bool placed(const SlotDecl& sd) { return sd.own == Ownership::FrameLocal && !regional(sd) && !sd.carried; }
     // The first frame-local texture of the graph that this device does not make (msaaRefusal), and why; `why` left empty
     // when it makes them all. A product's component or a surface's plane was checked where it was made, as it is (a slot
     // may bind a plane for part of its usage).
@@ -2543,7 +2573,7 @@ public:
         // The limit to come back to: the default even while an owner lowers it for a time, as the daemon does to empty
         // the pool, or its return would find no bound until the next reading.
         const bool shared = frame_->limit() <= defaultFrameLimit_;
-        const uint64_t was = frame_->systemBound, limit = shared ? defaultFrameLimit_ : frame_->limit();
+        const uint64_t was = frame_->systemBound.load(), limit = shared ? defaultFrameLimit_ : frame_->limit();
         const bool over = m.used > m.budget;
         uint64_t to = limit;
         if (shared && m.budget) {
@@ -2613,12 +2643,12 @@ public:
             if (kinds >> k & 1) mine[k] = parts[k], whole = satAdd(whole, parts[k]);
         if (!whole) return pl;
         const FramePool& p = root->pool;
-        const uint64_t held = FramePool::sum(p.heldBy, kinds);
+        const uint64_t held = FramePool::sum(p.heldBy, kinds), bound = root->systemBound;
         const uint64_t active = held - std::min(held, satAdd(p.idleOf(kinds), FramePool::sum(p.retiringBy, kinds)));
         needplan::Plan wait;
         wait.outcome = needplan::Outcome::Wait;
-        if (active && !BudgetImpl::within(active, whole, root->systemBound)) return wait;
-        needplan::Plan own = decideOver(root, mine, loan, std::max(root->systemBound, whole), kinds);
+        if (active && !BudgetImpl::within(active, whole, bound)) return wait;
+        needplan::Plan own = decideOver(root, mine, loan, std::max(bound, whole), kinds);
         if (own.outcome != needplan::Outcome::Commit) return own;
         for (int k = 0; k < 4; ++k)
             if (!mine[k]) own.step[k] = pl.step[k], own.keep[k] = pl.keep[k];
@@ -2850,7 +2880,9 @@ public:
         TextureDesc desc;
         uint64_t texture = 0;
     };
-    static constexpr size_t kKeptPerChunk = 32;  // the oldest beyond it is retired
+    // The oldest beyond it is retired. A blurred 3D frame has 30 to 60 textures in a chunk, which frames of three or four
+    // layouts take in turn: with fewer kept than two layouts have, each frame makes most of its images anew.
+    static constexpr size_t kKeptPerChunk = 256;
     uint64_t takeImage(uint64_t chunk, uint64_t offset, const TextureDesc& d);
     void keepImage(uint64_t chunk, uint64_t offset, const TextureDesc& d, uint64_t texture);
     void retireImagesOf(uint64_t chunk, std::vector<Retired>& out);
@@ -3076,7 +3108,7 @@ public:
         std::unique_lock<std::mutex> l(k.m);
         if (!k.armed) return;
         // Only the first arrival is held at these: a test holds one call there and goes on with the rest.
-        if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Commit || p == ParkPoint::Pin || p == ParkPoint::Growth ||
+        if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Commit || p == ParkPoint::Pin || p == ParkPoint::GroupCheck || p == ParkPoint::Growth ||
              p == ParkPoint::Create || p == ParkPoint::Made || p == ParkPoint::Freed || p == ParkPoint::Driven ||
              p == ParkPoint::Exiting) &&
             k.parked)
@@ -3140,6 +3172,7 @@ public:
     DeviceClass class_;
     Api api_;
     std::unique_ptr<BudgetImpl> resident_, derived_, frame_, surface_;
+    std::atomic<uint64_t> retirements_{1};  // of resident ranges, and one (GroupImpl::published)
     std::unordered_map<uint64_t, std::weak_ptr<SurfaceImpl>> imports_;  // surfaces over other APIs' memory, by its key
     std::map<Serial, std::unique_ptr<SubmissionState>> subs_;  // made and not yet delivered
     // Delivered completions (core.h, completions; gpu.h, Device::wait), in memory made once: the whole Completion of
@@ -3160,7 +3193,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[size_t(ParkPoint::Freeing) + 1];  // by ParkPoint
+    Park parks_[size_t(ParkPoint::GroupCheck) + 1];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     Serial heldNext_ = 0;  // the smallest `after` of what the backend held (0: none): its delivery wakes the reclaim step
@@ -4349,7 +4382,7 @@ FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint6
         const uint64_t size = alignUpSat(p.bytes);
         if (size == 0) continue;
         const Block* moved = nullptr;  // the region a stream slot outgrew
-        if (p.kind == MemKind::Stream) {
+        if (p.region) {
             const auto it = streams.find(p.key);
             if (it != streams.end() && it->second->bytes >= p.bytes) continue;  // bound where it is (Frame::stream)
             if (it != streams.end()) moved = it->second;
@@ -4522,6 +4555,8 @@ TableIndex RangeImpl::index() const {
     return texture_ && state_ == RangeState::Published ? index_ : kNoTableIndex;
 }
 
+uint64_t RangeImpl::handle() const { return texture_ && alloc.texture ? dev_->backend_->textureHandle(alloc.texture, false) : 0; }
+
 bool RangeImpl::publish() {
     DeviceLock l(dev_->m_);
     if (state_ != RangeState::Allocated || committing) return false;
@@ -4533,6 +4568,7 @@ void RangeImpl::retire() {
     DeviceLock l(dev_->m_);
     retired = true;
     if (state_ != RangeState::Refused) state_ = RangeState::Retired;
+    ++dev_->retirements_;
 }
 
 StagedImpl::~StagedImpl() {
@@ -4974,15 +5010,18 @@ void RecordingImpl::releaseHeld(Deferred& d) {
     // Taken under the leaf and let go after it: a range's last handle takes the device's lock as it goes, which no
     // leaf may be held under.
     std::vector<std::shared_ptr<RangeImpl>> gonePins, goneUploading;
+    std::vector<std::shared_ptr<GroupImpl>> goneGroups;
     {
         TimedLock<LeafMutex> l(pinM_);
         gonePins.swap(pins);
         goneUploading.swap(uploadingPins);
+        goneGroups.swap(groups);
         indexPins.clear();
         buildPins.clear();
     }
     gonePins.clear();
     goneUploading.clear();
+    goneGroups.clear();
 #if PALLADION_GPU_PIPELINE_GUARD
     for (auto& li : lists_)
         if (li) releasePipelineUses(li->guardUses), li->guardLast = nullptr;
@@ -5027,6 +5066,17 @@ void RecordingImpl::maybeDone(Deferred& d) {
     dev->cv_.notify_all();
 }
 
+// Why range `r`, found in state `st`, cannot be pinned, or "".
+std::string RecordingImpl::unpinnable(const RangeImpl* r, RangeState st) {
+    if (r && !r->retired && (st == RangeState::Uploading || st == RangeState::Published)) return {};
+    std::string why = "range '" + (r ? r->label_ : std::string("?")) + "' cannot be pinned: ";
+    if (r && st == RangeState::Refused) why += r->refusal_;
+    else if (r && st == RangeState::Failed) why += "its upload failed";
+    else if (r && r->retired) why += "it is retired";
+    else why += "it is neither uploading nor published";
+    return why;
+}
+
 // On any thread, without the device's lock: a range's state and retirement are atomic, and its memory and table entry
 // are fixed once it is allocated. A range published between the read and the push is waited on by a submission that
 // needs no wait; one retired after it stays pinned, as a pin made a moment earlier would.
@@ -5039,12 +5089,7 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
         return p;
     }
     const RangeState st = r ? r->state_.load() : RangeState::Refused;
-    if (!r || r->retired || (st != RangeState::Uploading && st != RangeState::Published)) {
-        std::string why = "range '" + (r ? r->label_ : std::string("?")) + "' cannot be pinned: ";
-        if (r && st == RangeState::Refused) why += r->refusal_;
-        else if (r && st == RangeState::Failed) why += "its upload failed";
-        else if (r && r->retired) why += "it is retired";
-        else why += "it is neither uploading nor published";
+    if (const std::string why = unpinnable(r.get(), st); !why.empty()) {
         refuseOnRecorder(why, false);
         return p;
     }
@@ -5067,6 +5112,40 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
         p.handle = dev->backend_->textureHandle(r->alloc.texture, false);
     }
     return p;
+}
+
+std::span<const uint64_t> RecordingImpl::pin(const std::shared_ptr<ResidentGroup>& group) {
+    auto g = std::static_pointer_cast<GroupImpl>(group);
+    if (!live()) return {};
+    if (!g || g->dev_ != dev) {
+        refuseOnRecorder(g ? "a group of ranges cannot be pinned: it is another device's" : "no group of ranges to pin", false);
+        return {};
+    }
+    std::vector<std::shared_ptr<RangeImpl>> uploading;
+    // Read before the ranges are: one retired while they are read makes the count another, and the next pin reads them all
+    // again. A count read after them would keep a range pinned for good that went meanwhile.
+    const uint64_t count = dev->retirements_.load();
+    if (g->published.load() != count) {
+        for (const auto& r : g->ranges) {
+            const RangeState st = r->state_.load();
+            if (const std::string why = unpinnable(r.get(), st); !why.empty()) {
+                refuseOnRecorder(why, false);
+                return {};
+            }
+            if (st == RangeState::Uploading) uploading.push_back(r);
+        }
+        dev->parkAt(DeviceImpl::ParkPoint::GroupCheck);  // testing: its ranges read, that answer not yet kept
+        if (uploading.empty())  // an uploading one can fail with no retirement: asked again each time until it is over
+            for (uint64_t was = g->published.load(); was < count && !g->published.compare_exchange_weak(was, count);) {}
+    }
+    dev->parkAt(DeviceImpl::ParkPoint::Pin);
+    {
+        TimedLock<LeafMutex> l(pinM_);  // live again under it, as for one range
+        if (!live()) return {};
+        if (std::find(groups.begin(), groups.end(), g) == groups.end()) groups.push_back(g);
+        uploadingPins.insert(uploadingPins.end(), uploading.begin(), uploading.end());
+    }
+    return g->addresses;
 }
 
 // A replaced hook's target is destroyed after the lock is let go: what its captures release may call into the layer.
@@ -5293,6 +5372,17 @@ uint64_t PassImpl::address(uint32_t use) const {
     const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
     if (r.graph->slots[slot].kind != SlotKind::Bytes) return 0;
     return r.slots[slot].address;
+}
+
+std::span<std::byte> PassImpl::stream(uint32_t use) const {
+    RecordingImpl& r = *list->rec;
+    const PassDecl& pd = r.graph->passes[pass];
+    if (!open || !r.live() || use >= pd.useCount) return {};
+    const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
+    const SlotDecl& sd = r.graph->slots[slot];
+    std::byte* cpu = r.slots[slot].cpu;
+    if (!sd.recorded || !cpu) return {};
+    return {cpu, sd.bytes};
 }
 
 uint64_t PassImpl::handle(uint32_t use) const {
@@ -5727,13 +5817,15 @@ void PassImpl::buildTop(const TopBuild& b) {
     const RayFacts& rays = r.dev->facts_.rays;
     const auto slotOf = [&](uint32_t use) { return g.uses[pd.firstUse + use].slot; };
     TopView v;
-    v.desc = b.desc, v.instances = b.instances;
+    const bool written = b.count;  // the records are the graph's own
+    v.desc = b.desc, v.instances = b.instances, v.count = written ? b.count : uint32_t(b.instances.size());
     std::string why;
     StructureSizes z;
     if (!b.desc || !b.desc->top) why = "it has no description of a top-level structure";
     else if (z = r.dev->structureSizes(*b.desc); !z.refusal.empty()) why = z.refusal;
-    else if (b.instances.size() > b.desc->instances)
-        why = std::to_string(b.instances.size()) + " instances where its description allows " + std::to_string(b.desc->instances);
+    else if (written && !b.instances.empty()) why = "it is given both instances and a count of records written before";
+    else if (v.count > b.desc->instances)
+        why = std::to_string(v.count) + " instances where its description allows " + std::to_string(b.desc->instances);
     else if (b.into >= pd.useCount) why = "the structure names no use of the pass";
     if (why.empty()) why = structureAt({b.into, 0, g.slots[slotOf(b.into)].bytes}, true, "the structure", v.into);
     if (why.empty() && v.into.bytes < z.structure)
@@ -5741,33 +5833,36 @@ void PassImpl::buildTop(const TopBuild& b) {
     v.into.top = true;
     if (why.empty()) why = bytesAt(b.scratch, b.scratchOffset, rays.scratchAlign, z.build, "its scratch", true, v.scratch);
     if (why.empty())
-        why = bytesAt(b.records, b.recordsOffset, 16, b.instances.size() * uint64_t(rays.instanceBytes),
+        why = bytesAt(b.records, b.recordsOffset, 16, v.count * uint64_t(rays.instanceBytes),
                       "its instances' records", false, v.records);
-    if (why.empty()) {
+    if (why.empty() && !written) {
         const SlotDecl& sd = g.slots[slotOf(b.records)];
         const SlotBind& sb = r.slots[slotOf(b.records)];
         if (sd.own != Ownership::FrameLocal || sd.memory != Memory::Stream || !sb.cpu)
             why = "its instances' records are not in a Stream slot";
+        else if (!sd.recorded)
+            why = "its instances' records are written as it is recorded, into a slot that is not (SlotDecl::recorded)";
         else v.recordsCpu = sb.cpu + b.recordsOffset;
     }
     const bool product = why.empty() && g.slots[slotOf(b.into)].own == Ownership::SharedDerived;
-    std::vector<StructureView> structures(b.instances.size());
+    const size_t names = written ? b.named.size() : b.instances.size();
+    if (why.empty() && written && !names) why = "it is given records and no structure they name";
+    std::vector<StructureView> structures(names);
     std::set<uint32_t> slotsNamed;
     std::vector<const SlotDecl*> usesNamed(pd.useCount);  // each checked whole where first named, then by its place alone
     std::vector<SlotView> views(pd.useCount);
-    for (size_t i = 0; i < b.instances.size() && why.empty(); ++i) {
-        const Instance& in = b.instances[i];
-        if (in.index >> 24) {
-            why = "instance " + std::to_string(i) + "'s index is " + std::to_string(in.index) + ", past 24 bits";
+    for (size_t i = 0; i < names && why.empty(); ++i) {
+        if (!written && b.instances[i].index >> 24) {
+            why = "instance " + std::to_string(i) + "'s index is " + std::to_string(b.instances[i].index) + ", past 24 bits";
             break;
         }
-        const StructurePlace& at = in.structure;
+        const StructurePlace& at = written ? b.named[i] : b.instances[i].structure;
         if (const SlotDecl* sd = at.use < pd.useCount ? usesNamed[at.use] : nullptr;
             sd && at.offset % rays.structureAlign == 0 && at.bytes && at.offset <= sd->bytes && at.bytes <= sd->bytes - at.offset) {
             structures[i] = {views[at.use], at.offset, at.bytes, false};
             continue;
         }
-        why = structureAt(at, false, "instance #'s structure", structures[i], int64_t(i));
+        why = structureAt(at, false, written ? "named structure #" : "instance #'s structure", structures[i], int64_t(i));
         if (why.empty()) usesNamed[at.use] = &g.slots[slotOf(at.use)], views[at.use] = structures[i].slot;
     }
     for (uint32_t u = 0; u < pd.useCount && why.empty(); ++u)
@@ -5793,6 +5888,32 @@ void PassImpl::buildTop(const TopBuild& b) {
     (void)takeRefusal();
     list->nat->buildTop(v);
     settleBuild("buildTop");
+}
+
+void PassImpl::references(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) {
+    RoleScope role_(Role::Recording);
+    if (!building("references")) return;
+    RecordingImpl& r = *list->rec;
+    const PassDecl& pd = r.graph->passes[pass];
+    std::vector<StructureView> out(from.size());
+    std::string why;
+    for (size_t i = 0; i < from.size() && why.empty(); ++i)
+        why = structureAt(from[i], false, "structure #", out[i], int64_t(i));
+    BuildBytes to;
+    if (why.empty()) why = bytesAt(use, offset, 8, from.size() * 8, "their references", false, to);
+    std::byte* cpu = nullptr;
+    if (why.empty()) {
+        const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
+        if (r.graph->slots[slot].memory != Memory::Stream || !r.slots[slot].cpu) why = "their references are not in a Stream slot";
+        else if (!r.graph->slots[slot].recorded)
+            why = "their references are written as it is recorded, into a slot that is not (SlotDecl::recorded)";
+        else cpu = r.slots[slot].cpu + offset;
+    }
+    if (!why.empty()) return refuseBuild("references", why);
+    if (out.empty() || !list->nat) return;
+    (void)takeRefusal();
+    list->nat->references(out, cpu);
+    settleBuild("references");
 }
 
 void PassImpl::compactedSizes(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) {
@@ -6716,6 +6837,7 @@ Reclaimed DeviceImpl::reclaimStep() {
         DeviceLock l(m_);
         budgetStale_ = system && (beside || frees != freesBegun_);
         const bool over = system && !budgetStale_ && followSystemBudget(*system, budgetSaid);
+        out.frameBound = frame_->bound();
         const auto counted = [&](MemKind k) { return over && system->kinds >> int(k) & 1; };
         const auto now = std::chrono::steady_clock::now();
         if (!budgetStale_) {
@@ -6953,7 +7075,7 @@ Reclaimed DeviceImpl::reclaim() {
             if (std::ranges::none_of(retired_, [&](const Retired& r) { return takeable(r); })) break;
         }
         const Reclaimed more = reclaimStep();
-        out.pressure |= more.pressure;
+        out.pressure |= more.pressure, out.frameBound = more.frameBound;
         for (size_t k = 0; k < kFrameKinds; ++k)
             out.frameBytes[k] += more.frameBytes[k], out.deferredBytes[k] += more.deferredBytes[k];
         out.frameChunks += more.frameChunks, out.stagingBytes += more.stagingBytes, out.keptBytes += more.keptBytes;
@@ -6968,7 +7090,7 @@ FramePoolStats DeviceImpl::framePool() const {
     FramePoolStats st;
     st.chunks = p.chunks, st.bytes = p.held, st.made = p.made, st.freed = p.freed, st.reused = p.reused;
     st.textureMade = p.textureMade, st.textureFreed = p.textureFreed;
-    st.limit = frame_->limit(), st.bound = std::min(frame_->limit(), frame_->systemBound);
+    st.limit = frame_->limit(), st.bound = frame_->bound();
     st.idleChunks = p.idle.size(), st.idleBytes = p.idle.bytes();
     return st;
 }
@@ -7253,7 +7375,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     if (growthWaits) return wait(needplan::Obstacle::Growth, false);
     if (!b->fits(total)) return wait(needplan::Obstacle::Budget, false);
     const needplan::Plan pl = withinSystem(root, c.parts, !r.noLoan, decideRoom(root, c.parts, !r.noLoan));
-    const uint64_t bound = std::min(root->limit(), root->systemBound);
+    const uint64_t bound = root->bound();
     if (pl.outcome != needplan::Outcome::Commit) {
         out.what = pl.outcome == needplan::Outcome::Batch
                        ? "the frame pool is at its bound (" + std::to_string(bound) + " bytes): " +
@@ -7365,7 +7487,9 @@ Place DeviceImpl::placeOf(const SlotDecl& sd) {
         const TextureFootprint fp = memoryless ? TextureFootprint{0, 1} : backend_->footprint(sd.texture);
         p.bytes = fp.bytes, p.align = fp.align;
     } else {
-        p.kind = sd.memory == Memory::Readback ? MemKind::Readback : MemKind::Scratch;
+        p.kind = sd.memory == Memory::Readback ? MemKind::Readback
+                 : sd.memory == Memory::Stream ? MemKind::Stream
+                                               : MemKind::Scratch;
         p.bytes = sd.bytes, p.align = kAlign;
     }
     return p;
@@ -7374,8 +7498,7 @@ Place DeviceImpl::placeOf(const SlotDecl& sd) {
 std::vector<Place> DeviceImpl::placesOf(const PassGraph& g) {
     std::vector<Place> out;
     for (const SlotDecl& sd : g.slots)
-        if (sd.own == Ownership::FrameLocal && sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream)
-            out.push_back({MemKind::Stream, sd.bytes, kAlign, sd.key});
+        if (regional(sd)) out.push_back({MemKind::Stream, sd.bytes, kAlign, true, sd.key});
     for (const SlotDecl& sd : g.slots)
         if (placed(sd)) out.push_back(placeOf(sd));
     return out;
@@ -7653,7 +7776,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     const SlotDecl& sd = g.slots[s];
                     if (sd.own != Ownership::FrameLocal) continue;
                     SlotBind& sb = r->slots[s];
-                    if (sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream) {
+                    if (regional(sd)) {
                         auto it = fr.streams.find(sd.key);
                         if (it != fr.streams.end() && it->second->bytes >= sd.bytes) sb.block = it->second;
                         else r->setPending(s, true);
@@ -7833,7 +7956,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                             seed.obligations = k.obligations;
                             seed.writerSeen = !k.lastWriter ||
                                               k.lastWriter.verdict() != Verdict::Pending;
-                        } else if (opts_.poison && sb.cpu && !(sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream)) {
+                        } else if (opts_.poison && sb.cpu && !regional(sd)) {
                             poisonFill(sb.cpu, sb.block->bytes);
                         }
                     }
@@ -8155,6 +8278,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                     std::lock_guard<LeafMutex> pl(r->pinM_);
                     st.uploads = r->uploadingPins;
                     for (auto& p : r->pins) sr.pinned.push_back(p->alloc.id);
+                    for (auto& g : r->groups) sr.pinnedGroups.push_back(g->allocations);
                 }
                 sr.recording = r->id_, sr.frame = r->frame ? r->frame->seq_ : 0, sr.segment = seg, sr.graph = r->graph;
                 for (const SlotBind& sb : r->slots) sr.slotPlace.push_back({sb.buffer, sb.offset});
@@ -8669,6 +8793,24 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
     return r;
 }
 
+std::shared_ptr<ResidentGroup> DeviceImpl::group(std::span<const std::shared_ptr<ResidentRange>> of, std::string* why) {
+    std::vector<std::shared_ptr<RangeImpl>> ranges;
+    ranges.reserve(of.size());
+    const auto refuse = [&](std::string text) {
+        if (why) *why = "a group of ranges: " + std::move(text);
+        return nullptr;
+    };
+    if (of.empty()) return refuse("it names none");
+    for (const auto& range : of) {
+        auto r = std::static_pointer_cast<RangeImpl>(range);
+        if (!r) return refuse("one of them is null");
+        if (r->dev_ != this) return refuse("'" + r->label_ + "' is another device's");
+        if (!r->alloc.id) return refuse("'" + r->label_ + "' has no memory");
+        ranges.push_back(std::move(r));
+    }
+    return std::make_shared<GroupImpl>(this, std::move(ranges));
+}
+
 // As allocate: reserved, made (the texture and its table entry) with no lock held, published.
 std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const TextureDesc& t, std::string label,
                                                            Lineage retryOf) {
@@ -9144,8 +9286,8 @@ std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc&
         parkAt(ParkPoint::PipelineCreate);  // testing: a creation held in the driver
         p = backend_->computePipeline(desc, error);
     }
-    if (!p) raise(layerIncident(LayerRule::Pipeline, error));
-    else detail::setPushBytes(*p, pushBytesOf(*desc.module, desc.entry));
+    if (!p && !desc.ahead) raise(layerIncident(LayerRule::Pipeline, error));
+    else if (p) detail::setPushBytes(*p, pushBytesOf(*desc.module, desc.entry));
     return p;
 }
 
@@ -9200,6 +9342,8 @@ StructureSizes DeviceImpl::structureSizes(const StructureDesc& d) const {
             if (!t.vertices || !t.triangles) why = "a set of no triangles, or of no vertices";
             else if (t.stride < 12 || t.stride % 4) why = "a stride of " + std::to_string(t.stride) + ": at least 12, a multiple of 4";
             else if (!t.indexed && uint64_t(t.triangles) * 3 > t.vertices) why = "fewer vertices than its triangles have, and no indices";
+            else if (t.transformed && !rays.setTransforms)
+                why = "a set of triangles with a transform of its own, which this device does not take (RayFacts::setTransforms)";
         }
         if (why.empty() && n > rays.maxTriangles)
             why = std::to_string(n) + " triangles, more than the device's " + std::to_string(rays.maxTriangles);

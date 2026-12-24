@@ -229,7 +229,7 @@ struct Checker {
       one_of(at(".mask"), g.mask(), {S::MaskKind::None, S::MaskKind::Alpha, S::MaskKind::Luminance});
       one_of(at(".blend"), g.blend(),
              {S::BlendMode::Normal, S::BlendMode::Plus, S::BlendMode::Screen, S::BlendMode::Multiply, S::BlendMode::Darken,
-              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight});
+              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight, S::BlendMode::Atop});
       std::uint8_t flags[2];  // read as they are stored: the accessor takes any byte but 0 as true
       std::memcpy(flags, reinterpret_cast<const std::uint8_t*>(&g) + 13, 2);
       if (flags[0] > 1 || flags[1] > 1) fail(at, "a bool is stored as 0 or 1");
@@ -267,7 +267,7 @@ struct Checker {
     if (d.blend())
       one_of(path(".blend"), *d.blend(),
              {S::BlendMode::Plus, S::BlendMode::Screen, S::BlendMode::Multiply, S::BlendMode::Darken,
-              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight});
+              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight, S::BlendMode::Atop});
     if (const S::Stroke* st = d.stroke()) {
       const At stroke = path(".stroke");
       one_of(stroke(".join"), st->join(), {S::LineJoin::Miter, S::LineJoin::Round, S::LineJoin::Bevel});
@@ -403,10 +403,14 @@ struct Checker {
       within(at(".sky"), w, s->steps());
     }
     if (const S::FillLight* f = t.fill()) {
-      Within<std::array<float, 3>> w;
+      Within<FillValue> w;
       w.values.clear();
       if (f->values())
-        for (const S::Vec3f* v : *f->values()) w.values.push_back(floats(*v));
+        for (const S::Vec3f* v : *f->values()) w.values.push_back({floats(*v), {}});
+      if (const auto* lean = f->lean(); lean && lean->size() != w.values.size())
+        fail(at(".fill.lean"), "not one for each value");
+      else if (lean)
+        for (flatbuffers::uoffset_t i = 0; i < lean->size(); ++i) w.values[i].lean = floats(*lean->Get(i));
       within(at(".fill"), w, f->steps());
     }
     const At draws = at(".draws"), cards = at(".cards");
@@ -453,6 +457,9 @@ struct Checker {
     boolean(at(".translucent"), d, S::Tier1Draw::VT_TRANSLUCENT);
     boolean(at(".double_sided"), d, S::Tier1Draw::VT_DOUBLE_SIDED);
     boolean(at(".casts_shadows"), d, S::Tier1Draw::VT_CASTS_SHADOWS);
+    boolean(at(".glass"), d, S::Tier1Draw::VT_GLASS);
+    if (d.glass() && (!d.translucent() || d.domain() != S::RadiometricDomain::SceneReferred))
+      fail(at(".glass"), "set on a draw that is opaque, or display-referred; it holds false");
     if (d.casts_shadows() && d.domain() == S::RadiometricDomain::DisplayReferred)
       fail(at(".casts_shadows"), "set on a display-referred draw, which throws no shadow; it holds false");
     const At material = at(".material");

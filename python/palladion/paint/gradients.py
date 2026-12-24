@@ -50,8 +50,8 @@ def _share(v, what: str):
 
 def _with_opacity(c) -> tuple:
     """A colour, or a pair of a colour and its opacity: `(GOLD, .4)`."""
-    if isinstance(c, Gradient):
-        raise TypeError("a gradient is made of colours, and one of these is a gradient")
+    if isinstance(c, Paint):
+        raise TypeError(f"a gradient is made of colours, and one of these is {c!r}")
     if isinstance(c, (tuple, list)) and not isinstance(c, (Color, LiveColor)) and len(c) == 2:
         return color(c[0]), _share(c[1], "a colour's opacity")
     return color(c), 1.0
@@ -79,7 +79,11 @@ def _vector(v, what: str) -> tuple:
     return tuple(_number(x, what) for x in v[:2])
 
 
-class Gradient:
+class Paint:
+    """What an author gives where a colour goes and is none: a gradient, a picture."""
+
+
+class Gradient(Paint):
     """What every gradient has: its `stops`, how colours mix between them and what lies beyond the ends. Its geometry is
     two circles, `(x, y, radius)`, in its frame: coordinate 0 of its colours lies on the first, 1 on the second; of a
     linear one the radii don't count."""

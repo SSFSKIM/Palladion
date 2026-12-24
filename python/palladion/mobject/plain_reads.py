@@ -90,7 +90,7 @@ SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", 
                 "get_nth_curve_function", "get_nth_curve_function_with_length", "get_nth_curve_length",
                 "get_nth_curve_length_pieces", "get_curve_functions", "get_curve_functions_with_lengths",
                 "get_direction", "proportion_from_point", "get_subcurve", "get_gradient_start_and_end_points",
-                "_plot_pose", "_plot_data")
+                "_plot_pose", "_plot_data", "_words_height")
 PROPERTY_READS = ("color", "fill_color", "stroke_color", "points")
 # The play form's script state while a play-form scene answers reads (`script_state.ScriptState`),
 # else None: set by the scene at its first play.
@@ -264,14 +264,28 @@ def deepcopy_at_line(handle, memo, own=None):
     from palladion.core import Node
     from palladion.layout.measure import forget_plays
 
-    from .copying import SHADOW, copy_placed, own_values, rebind_reads
+    from .copying import LATER, SHADOW, copy_placed, own_values, plans_in_copy, rebind_reads
 
     if _OFF or _IN_CALL or "_real" in handle.__dict__:
         return copy_placed(handle, memo)
-    own_values(handle, memo, not _internal(sys._getframe(2).f_code.co_filename) if own is None else own)
-    there = _there(handle, "copy", 2, copy_memo=memo)
-    result = copy_placed(handle, memo) if there is None else there
+    own = not _internal(sys._getframe(2).f_code.co_filename) if own is None else own
+    values = own_values(handle, memo, own)
+    LATER.append([] if own else None)
+    try:
+        there = _there(handle, "copy", 2, copy_memo=memo)
+        result = copy_placed(handle, memo) if there is None else there
+    finally:
+        later = LATER.pop()
+    settle = [h._complete_copy(memo) for h in later or ()]
+    if own and not SHADOW[0]:
+        plans_in_copy(memo)
     rebind_reads(memo)
+    for done in filter(None, settle):
+        done()
+    if own and not SHADOW[0]:
+        from palladion.animation.captured import rebind_functions
+
+        rebind_functions(memo, values)
     for v in () if SHADOW[0] else memo.values():
         if isinstance(v, Node):
             forget_plays(v)
