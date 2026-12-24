@@ -1165,7 +1165,7 @@ class ScriptState:
         writes = [(id(h) if style else id(h.node), prop) for cut in cuts for h, prop, _, style in cut.writes]
         if any(n > 1 and prop not in TRANSFORM for (_, prop), n in Counter(writes).items()):
             return False
-        if any(n > 1 for n in Counter(n for cut in cuts for n in {id(c.node) for c, _ in cut.changes}).values()):
+        if sum(bool(cut.changes) for cut in cuts) > 1:
             from .settled import together
 
             lengths = self._how_long(leaves)

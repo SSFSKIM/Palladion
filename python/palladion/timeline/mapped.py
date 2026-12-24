@@ -158,34 +158,35 @@ class _Moved:
             self.worlds[key] = tuple(out)
         return self.worlds[key]
 
-    def shape(self, node):
-        """Two corners of what `node` itself draws, in its own coordinates; None where it draws nothing."""
+    def shape(self, node, anchors=False):
+        """The points that bound what `node` itself draws, in its own coordinates: a path's own where they are numbers
+        (`anchors`: those its verbs end on). None where it draws nothing."""
         if isinstance(node, (N.Group, N._Container, Tracker)) or (isinstance(node, N.Path) and not len(node.points)):
             return None
-        if id(node) not in self.shapes:
+        key = id(node), anchors
+        if key not in self.shapes:
             def corners(what):
-                return np.array([[self.some((id(node), what, k, i)) for i in range(3)] for k in range(2)])
+                two = [[self.some((id(node), what, k, i)) for i in range(3)] for k in range(2)]
+                return np.array([[two[i >> j & 1][j] for j in range(3)] for i in range(8)])
 
-            a = b = corners("drawn")
-            if _drawn_about_origin(node):
-                a[1] = -a[0]
+            bounds = _bounds(node, anchors)
+            a = b = corners("drawn") if bounds is None else bounds
             exprs = [e for name in ("points", "components") if isinstance(v := getattr(node, name, None), tuple)
                      for e in v if isinstance(e, X.Expr)]
             if exprs and _apart(*self.both(exprs)).any():
                 b = corners("redrawn")
-            self.shapes[id(node)] = a, b
-        return self.shapes[id(node)]
+            self.shapes[key] = a, b
+        return self.shapes[key]
 
     def box(self, r) -> tuple:
         out = [], []
         for top in self.drawings(r):
             for node in _subtree(top):
-                shape = self.shape(node)
+                shape = self.shape(node, r.channel == "anchor_box")
                 if shape is None:
                     continue
                 for k, world in enumerate(self.world(node, r.frame)):
-                    pts = np.array([[shape[k][i >> j & 1][j] for j in range(3)] for i in range(8)])
-                    out[k].append(pts @ world[:3, :3].T + world[:3, 3])
+                    out[k].append(shape[k] @ world[:3, :3].T + world[:3, 3])
         if not out[0]:
             return np.zeros(6), np.zeros(6)
         return tuple(np.concatenate([np.concatenate(v).min(0), np.concatenate(v).max(0)]) for v in out)
@@ -458,19 +459,40 @@ def _middle_read(node) -> list:
              + node.read_box("anchor", i + 3, captured=True, frame=node)) * .5 for i in range(3)]
 
 
+def _numbers_drawn(node) -> np.ndarray | None:
+    """The points of a path of numbers."""
+    if not isinstance(node, N.Path) or not len(node.points) or not all(
+            isinstance(v, (int, float)) or getattr(v, "ndim", None) == 0 for v in node.points):
+        return None
+    return np.asarray(node.points, dtype=float).reshape(-1, 2)
+
+
+def _bounds(node, anchors) -> np.ndarray | None:
+    """The points of a path of numbers that lie furthest out, each way."""
+    if (pts := _numbers_drawn(node)) is None:
+        return None
+    pts = _anchors(node, pts) if anchors else pts
+    ways = np.arange(16) * np.pi / 8
+    out = pts[np.unique((pts @ np.array([np.cos(ways), np.sin(ways)])).argmax(0))]
+    return np.column_stack([out, np.zeros(len(out))])
+
+
 def _drawn_about_origin(node) -> bool:
     """Whether `node` is a path of numbers that lies about its own origin."""
-    if not isinstance(node, N.Path) or node.children or not len(node.points) or not all(
-            isinstance(v, (int, float)) or getattr(v, "ndim", None) == 0 for v in node.points):
+    if node.children or (pts := _numbers_drawn(node)) is None:
         return False
-    pts = np.asarray(node.points, dtype=float).reshape(-1, 2)
     return bool(np.abs(pts.min(0) + pts.max(0)).max() < 1e-9 or np.abs(_anchor_middle(node, pts)).max() < 1e-9)
 
 
-def _anchor_middle(node, pts) -> np.ndarray:
-    """The middle of the box of a path's anchors: the point each verb ends on."""
+def _anchors(node, pts) -> np.ndarray:
+    """A path's anchors: the point each verb ends on."""
     takes = np.array([N.POINTS_TAKEN[int(v)] for v in node.verbs])
-    anchors = pts[np.cumsum(takes)[takes > 0] - 1]
+    return pts[np.cumsum(takes)[takes > 0] - 1]
+
+
+def _anchor_middle(node, pts) -> np.ndarray:
+    """The middle of the box of a path's anchors."""
+    anchors = _anchors(node, pts)
     return (anchors.min(0) + anchors.max(0)) / 2
 
 

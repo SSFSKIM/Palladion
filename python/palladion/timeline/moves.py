@@ -86,8 +86,12 @@ class _Anywhere(_Moved):
                          base, lambda r: [r.node], (), seed)
 
     def prop(self, node, name) -> tuple:
-        self.clocks = (id(node),)  # what other clips do to it isn't asked
-        return super().prop(node, name)
+        key = id(node), name
+        if key not in self.props:
+            self.clocks = (id(node),)  # what other clips do to it isn't asked
+            pair = super().prop(node, name)
+            self.props[key] = pair if name != "rotation" else tuple(q / np.linalg.norm(q) for q in pair)
+        return self.props[key]
 
     def leaf(self, node, prop, p, k=0):
         """For a template of the edit of `node`'s `prop` at progress `p`, before (`k` 0) and after it has all gone."""
