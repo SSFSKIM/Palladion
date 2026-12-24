@@ -52,7 +52,6 @@ struct Round {  // LitRound there
 struct Lit {
   Bytes camera = 0;
   U lamps = 0, kinds = 0;
-  float depth[2]{};
   Surfaces surfaces;
   LampShares shares;
   Round around;
@@ -155,9 +154,6 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   lit.camera = camera, lit.lamps = f.view3d.lights;
   if (has_panel(*f.source->scene3)) lit.kinds |= 1u << light::kRectangle;
   if (!f.view3d.around.empty()) lit.kinds |= 1u << light::kSky;
-  const auto& cameras = f.source->view->steps;
-  const auto& eye = cameras[std::min<std::size_t>(c.nodes.front()->params[2].u, cameras.size() - 1)];
-  std::ranges::copy(raster_depth(eye), lit.depth);
   const auto& in = c.nodes.front()->inputs;
   const auto surfaces = [&](U port, U k) {
     return Surfaces{e.address(use(port, k, SurfacesRest)), e.handle(use(port, k, SurfacesK)), e.handle(use(port, k, SurfacesS)), e.handle(use(port, k, SurfacesMore))};
