@@ -367,6 +367,7 @@ static const float kFull = .8;     // of the filter's window along a line pair: 
 static const float kWhole = .7;
 static const uint kSliver = 1u << 7;
 static const uint kCalm = 16u;     // rays that all agree are enough to ask no more
+static const uint kFirstOwn = 4u;  // of a surface's own
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -446,7 +447,12 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
             if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
         } else
 #endif
-        for (uint t = 0; t < asks; ++t) ask(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], o);
+        for (uint t = 0; t < asks; ++t) {
+            // Whole light or none, by a quarter of the rays, one to each quarter of the lamp, and by those that it asked
+            // before: the others would say so too.
+            if (t == kFirstOwn && o.sent > 0.0 && (o.arrived == 0.0 && light[j] <= 0.0 || o.arrived >= .9999 * o.sent && light[j] >= .9999)) break;
+            ask(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], o);
+        }
         light[j] = o.sent > 0.0 ? o.arrived / o.sent : 1.0;
     }
     if (g.spare == nullptr) return keepLight(p, s.index, packLight(light));  // a second view's (from_first.slang)
