@@ -833,6 +833,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     if (s.pictures.size() < o.picture_slots) s.pictures.resize(o.picture_slots);
     ctx.pictures = s.pictures;
     ctx.inline_guess = &s.inline_guess;
+    layers = layers && o.e->ordered.empty();  // a kept picture knows no node out of its own place
     if (layers && !s.layers) s.layers = std::make_unique<detail::LayerRule>(o);
     if (layers) s.layers->under(shutter), ctx.layers = s.layers.get();
     detail::Writer w(o, m, step, times, ctx);

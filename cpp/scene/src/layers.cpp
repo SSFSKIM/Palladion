@@ -98,6 +98,11 @@ std::shared_ptr<const LayerPictures> SharedLayers::put(const Key& key, std::shar
 LayerRule::LayerRule(const OpenedScene::Impl& o)
     : o_(o), e_(*o.e), times_((o.make_layers(), *o.layer_times_made)), shared_(*o.shared_layers_made) {}
 
+// No node of a scene with layers may stand beside another (FrameWorker's describe).
+static eval::Beside in_place() {
+  return eval::Beside(std::span<const eval::Ordered>{}, [](std::uint32_t) -> const EvaluatedNode& { std::abort(); });
+}
+
 std::int32_t LayerRule::outermost(std::uint32_t node) const {
   std::int32_t g = e_.grouped.empty() ? -1 : e_.group_of[node];
   while (g >= 0 && e_.group_up[std::size_t(g)] >= 0) g = e_.group_up[std::size_t(g)];
@@ -193,7 +198,7 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
   const auto close = [&](std::size_t to) {
     std::vector<DrawGroup> groups;
     if (!e_.grouped.empty()) {
-      eval::GroupRuns runs(e_);
+      eval::GroupRuns runs(e_, in_place());
       for (const Listed& l : nodes.subspan(from, to - from)) runs.add(e_.group_of[l.node], l.count);
       groups = this->groups(runs, sc, frame);
     }
@@ -374,7 +379,7 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
   if (!made) return nullptr;
 
   std::vector<const Draw2*> draws;
-  eval::GroupRuns groups(e_);
+  eval::GroupRuns groups(e_, in_place());
   std::size_t n = 0;
   const auto as_before = [&](std::size_t to) {
     for (; n < to; ++n) {

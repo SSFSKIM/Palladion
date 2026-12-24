@@ -37,6 +37,7 @@ _NO_EDITS = {"copy", "split", "length_over_dim", "point_from_proportion", "propo
 _READS = ("_", "get_", "has_", "is_", "throw_")
 IN_PLACE = {"__iadd__", "__isub__", "__imul__", "__itruediv__", "__ifloordiv__", "__imod__", "__ipow__"}
 _INSTALLED: weakref.WeakSet = weakref.WeakSet()  # the classes `install` has been through
+_STANDS = {"at_distance", "move_to_distance", "make_flat", "fix_in_frame", "unfix_from_frame"}  # before the camera
 _NOTHING = {"insert", "shuffle", "invert", "shuffle_submobjects"}  # Manim's give None
 
 
@@ -54,6 +55,12 @@ def script():
             or not state.plays or state._scene() is None):
         return None
     return state
+
+
+def is_shadow(handle) -> bool:
+    """Whether `handle` is a copy that answers a read, which stands for one of the author's."""
+    state = plain_reads.HOOK[0]
+    return state is not None and hasattr(state, "_is_shadow") and state._is_shadow(handle)
 
 
 def now(handle):
@@ -201,6 +208,8 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
     from .animate import POINTWISE_FORMS, scales_plainly
 
     kwargs = kwargs or {}
+    if (own := getattr(handle, "_line_item", None)) is not None:
+        return own(name, args, kwargs)
     if name not in _NOT_FOLLOWED and _follow_something((*args, *kwargs.values())):
         if (taken := _as_it_is(handle, (args, kwargs))) is None:
             return _followed(handle, name, args, kwargs, setter)
@@ -341,7 +350,7 @@ def _worked_out(h, name: str, args, kwargs, setter: bool):
 
 
 # -- a value from here on --------------------------------------------------------------------------
-_NOT_FOLLOWED = {"visible", "z_index", "set_z_index", "add_updater", "remove_updater", "become", "set_order"} | _MEMBERS
+_NOT_FOLLOWED = {"visible", "z_index", "set_z_index", "add_updater", "remove_updater", "become", "set_order"} | _MEMBERS | _STANDS
 
 
 def _follow_something(args) -> bool:
@@ -663,7 +672,16 @@ def _updaters(name: str):
     return item
 
 
+def _stands(name: str):
+    def item(h, *args, **kwargs):
+        from .world import LINES
+
+        return LINES[name](h, *args, **kwargs)
+
+    return item
+
+
 _NAMED = {"become": _become, "set_value": _set_value, "increment_value": _increment_value, "rotate": _rotate,
           "rotate_about_origin": _rotate_about_origin, "add_updater": _updaters("AddUpdater"), "remove_updater": _updaters("RemoveUpdater"),
           "clear_updaters": _updaters("ClearUpdaters"), "suspend_updating": _updaters("SuspendUpdating"),
-          "resume_updating": _updaters("ResumeUpdating")}
+          "resume_updating": _updaters("ResumeUpdating"), **{name: _stands(name) for name in _STANDS}}

@@ -624,6 +624,7 @@ class Compiler(PresenceMixin):
         self.frame_turners: dict[int, list] = {}  # node id -> (animation, chain) that turn it
         self.frame_stretchers: dict[int, list] = {}  # node id -> (node, animation, chain) that stretch it unevenly
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
+        self.stood_at: list = []  # (item, interval): from where an object stands otherwise before the camera
         if root is None:  # a still scene: what it reads must still be on it
             self._emit_base_warps()
             from palladion.mobject import constant_points
@@ -631,6 +632,7 @@ class Compiler(PresenceMixin):
             constant_points.check(self)  # the live reads of points served as constant geometry (V3)
             self._settle_forms()
             self._check_conditioning()
+            self._stand()
             self.trackers()
             if self.s._sounds:
                 raise ValueError("%s:%d: add_sound: the scene plays nothing, so it has no time for a sound: wait or play"
@@ -728,6 +730,7 @@ class Compiler(PresenceMixin):
         self.never_on_screen()
         self._say_what_comes_back()
         self._hooks("_check_placed")  # on the tree the wire writes (a morph's end another scene holds)
+        self._stand()
         self.trackers()
         if self.s._sounds and self.only is None:
             from palladion.sound import write_sounds
@@ -747,6 +750,12 @@ class Compiler(PresenceMixin):
     # The root's children (B2): the root `Sequential`'s, with every `Sequential` reached only
     # through `Sequential`s from the root flattened into them (plays in sequence); a root that
     # is not a `Sequential` is one child. Each as played.
+    def _stand(self) -> None:
+        """How each object stands before the camera, once every clip is written (`mobject/world.py`)."""
+        from palladion.mobject.world import place
+
+        place(self)
+
     def _root_children(self) -> tuple[list, set]:
         """`(children, flattened)`: the root children in order, and the ids of the root and
         of each `Sequential` flattened into them (as played)."""

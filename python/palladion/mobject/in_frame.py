@@ -7,8 +7,9 @@ included, stands over the picture whatever the picture's `z_index` (below it wit
 one of its own), and takes part in plays as any object does. Its coordinates are the frame's as
 the camera stands at rest: `to_corner`, `to_edge` and `move_to` place it on screen.
 
-- **It holds for the whole scene.** The package's tree says which side of the camera a node is
-  on, and a tree does not change with time: so it is said before the first play of the object.
+- **Said before the first play, it holds for the whole scene:** the package's tree says which side
+  of the camera the node is on. Said or undone after a play, it is an entry (`mobject/world.py`),
+  which holds from that moment on.
 - **What is made about it goes with it** (`goes_with`): a `Brace`, a `Cutout`, a `Flash` of a
   held object (each shape that takes another's: `geometry._params.classified`, `targets`), what
   held axes draw or label (`keeps_with_it`), and a line between two objects that are both held.
@@ -37,9 +38,11 @@ def fix(handle) -> None:
     from .handle import _guard_edit, family_nodes, is_view
 
     if is_view(handle):
-        raise NotImplementedError("fix_in_frame() is no change to play: an object is held in the frame for the whole "
-                                  "scene. Write `mob.fix_in_frame()` where the object is made")
+        raise NotImplementedError("`.animate.fix_in_frame()`: an object is held in the frame from a moment on, where it is seen "
+                                  "then: write `mob.fix_in_frame()` on a line of its own")
     _guard_edit(handle)
+    if handle.__dict__.get("_stands") is not None:
+        handle._stands = None
     if handle.node is None:  # a group: what joins it later is held with it (`membership.link`)
         handle.__dict__[_MARK] = True
         for m in handle.submobjects:
@@ -47,6 +50,20 @@ def fix(handle) -> None:
         return
     for n in family_nodes([handle], "fix_in_frame"):
         setattr(n, _MARK, True)
+
+
+def release(handle) -> None:
+    """Undoes `fix`, before the timeline takes the object."""
+    from .handle import family_nodes
+
+    for m in handle.get_family():
+        m.__dict__.pop(_MARK, None)
+    for n in family_nodes([handle], "make_flat"):
+        unmark(n)
+
+
+def unmark(node: Node) -> None:
+    node.__dict__.pop(_MARK, None)
 
 
 def joined(parent, members) -> None:
@@ -118,7 +135,7 @@ def _keeping(name: str, fn):
     return make
 
 
-def _held(node: Node, seen: frozenset = frozenset()) -> bool:
+def is_held(node: Node, seen: frozenset = frozenset()) -> bool:
     """Whether `node` is held: marked, below what is, or about what is."""
     n = node
     while n is not None:
@@ -127,7 +144,7 @@ def _held(node: Node, seen: frozenset = frozenset()) -> bool:
             return True
         if _WITH in d and id(n) not in seen:
             now = seen | {id(n)}
-            if any(all(any(_held(x, now) for x in nodes) for nodes in way) for way in d[_WITH]):
+            if any(all(any(is_held(x, now) for x in nodes) for nodes in way) for way in d[_WITH]):
                 return True
         n = n.parent
     return False
@@ -141,10 +158,10 @@ def sides(root: Node) -> list[Node]:
     trees = {id(c): _subtree(c) for c in root.children}
     top_of = {id(n): c for c in root.children for n in trees[id(c)]}
     if not any(_MARK in n.__dict__ for t in trees.values() for n in t) \
-            and not any(_WITH in n.__dict__ and _held(n) for t in trees.values() for n in t):
+            and not any(_WITH in n.__dict__ and is_held(n) for t in trees.values() for n in t):
         return []
     for c in root.children:
-        inner = next((n for n in trees[id(c)] if _held(n)), None)
+        inner = next((n for n in trees[id(c)] if is_held(n)), None)
         if c.type_name in _OWN or isinstance(c, Morph):
             held[id(c)] = True if inner is not None else None  # else as what it morphs
         elif isinstance(c, Tracker):
@@ -247,4 +264,4 @@ def _line(n: Node) -> str:
     return f"{n.site[0].rsplit('/', 1)[-1]}:{n.site[1]}"
 
 
-__all__ = ["fix", "goes_with", "joined", "keeping", "keeps_with_it", "sides"]
+__all__ = ["fix", "goes_with", "is_held", "joined", "keeping", "keeps_with_it", "release", "sides", "unmark"]

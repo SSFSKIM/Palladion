@@ -1854,11 +1854,14 @@ class PresenceMixin:
             reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
             stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
         seen, others, trackers = set(), [], []
+        pane = self.s.__dict__.get("_glass")  # the frame in a value (`mobject/world.py`): a node of no tree
         while stack:
             n = stack.pop()
             if id(n) in seen:
                 continue
             seen.add(id(n))
+            if n is pane:
+                continue
             if not isinstance(n, Tracker):
                 others.append(n)
                 continue

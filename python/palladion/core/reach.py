@@ -280,6 +280,11 @@ class Reached:
             self._read(_exprs(*(getattr(n, m) for m in N.LAYOUT_TABLES[n.TABLE])), ALL, ALL)
         if n.layout_item:
             self._read(_exprs(n.layout_item), ALL, ALL)
+        for e in n.world:  # what the camera and the node were as it was laid out
+            at = self._frame(e.at)
+            self.need(n, at)
+            self._see(at)
+            self._see(self.at)
         for o, _ in n.order_by:  # its place, and whether what holds it shows
             self.need(o, self.at)
         if n.avoid is not None:
@@ -289,6 +294,19 @@ class Reached:
         for p in self._poses.get(id(n), ()):
             self.need(p.container, ALL, inside=True)
             self._read(_exprs(p.rate, [members for _, _, members in p.sets]), ALL, ALL)
+
+    def _see(self, t: int) -> None:
+        """The camera at frame `t`."""
+        if (camera := next((n for n in self.core.root.children if isinstance(n, N.Camera)), None)) is not None:
+            self.need(camera, t)
+
+    def _frame(self, p: T.TimePoint) -> int:
+        """The frame of a point of the timing."""
+        if p.target is None:
+            return 0
+        if isinstance(p.target, T.Cue):
+            return p.target.time // self.core.frame
+        return self.frames[id(p.target)][p.kind - 1]
 
     def _read(self, exprs, t: int, captured: int) -> None:
         """What `exprs` read at frame `t`, and at `captured` what they capture."""
@@ -309,6 +327,8 @@ class Reached:
             at = captured if r.captured else t
             self.targets.append(r)
             box = r.channel.endswith("_box")
+            if r.channel == "seen":
+                self._see(at)
             self.need(r.node, at, inside=box)
             if r.frame is not None:
                 self.need(r.frame, at)

@@ -1046,7 +1046,12 @@ class Scene:
         from palladion.mobject.handle import settling
         from palladion.mobject.membership import reachable
 
-        camera = self.__dict__.get("_camera_handle")
+        from palladion.mobject.world import wanted
+
+        layers = wanted(self)
+        camera = self.camera if layers else self.__dict__.get("_camera_handle")
+        if camera is not None:
+            camera._begin(layers)
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
             self._handles.append(camera)  # there from the first frame, as the scene's own camera is
         with settling():

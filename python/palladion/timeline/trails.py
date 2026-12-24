@@ -468,7 +468,7 @@ def _play_of(compiler, morph):
 def bind_boxes(root) -> None:
     """Settles every box read over a trail (the module's docstring). Last of all the writers: a
     read's frame (the camera's) and its node (a transform's) are settled by then."""
-    from .view import _replace_reads
+    from .view import replace_reads
 
     trails = [n for n in _tree(root) if isinstance(n, TraceNode) and n.low is not None]
     if not trails:
@@ -476,7 +476,7 @@ def bind_boxes(root) -> None:
     for t in trails:
         for tracker in _tree(t):
             if isinstance(tracker, N.Tracker):
-                _replace_reads(tracker, _whole)
+                replace_reads(tracker, _whole)
     over = {}
     for t in trails:
         n = t
@@ -496,7 +496,7 @@ def bind_boxes(root) -> None:
             return X.where(_traced(r.node, r.captured), e, _at(r.node.place, r.component % 3, r.captured))
         return None
 
-    _replace_reads(root, leaf)
+    replace_reads(root, leaf)
 
 
 def _edge(r, node, over):

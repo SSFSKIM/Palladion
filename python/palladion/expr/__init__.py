@@ -842,7 +842,7 @@ _LOOP_LEAVES = (Op.LoopIndex, Op.LoopState)
 _KIND = {Type.F64: "number", Type.Bool: "boolean", Type.Tuple: "tuple"}
 
 
-def replace_leaves(roots, leaf: Callable) -> tuple[Expr, ...]:
+def replace_leaves(roots, leaf: Callable, known: dict | None = None) -> tuple[Expr, ...]:
     """`roots` (expressions or numbers; a number is lifted) with their leaves replaced, as
     a tuple in the roots' order.
 
@@ -866,10 +866,12 @@ def replace_leaves(roots, leaf: Callable) -> tuple[Expr, ...]:
     function that builds it inside the enclosing loop's body). Outside every loop body
     (a root, a loop's initial value) such a replacement is accepted only when its
     variables belong to loops whose bodies are being traced here, as `loop()` accepts
-    them; else ValueError."""
+    them; else ValueError.
+
+    `known`: whole expressions with what takes the place of each, by id, as they stand."""
     roots = [lift(r) for r in roots]
     got: dict[int, Expr] = {}  # a replaced leaf's replacement
-    done: dict[int, Expr] = {}  # each node's result, the same wherever it is read
+    done: dict[int, Expr] = dict(known or {})  # each node's result, the same wherever it is read
     loops: list[Expr] = []
     # One post-order walk over the whole graph, loop bodies included: leaves are met in
     # leaves()'s order, and each node is rebuilt once from its arguments' results.

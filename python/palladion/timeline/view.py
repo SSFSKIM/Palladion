@@ -69,7 +69,7 @@ from pathlib import Path
 
 from palladion import expr as X
 from palladion import rate as _rate
-from palladion.core import Group, Node
+from palladion.core import Camera, Group, Node
 from palladion.expr.containers import expressions as _exprs, mapped as _mapped
 from palladion.ir.schema_fb import ExprOp, PropertyId
 from palladion.mobject import in_frame as _in_frame
@@ -235,7 +235,9 @@ def _no_reads_of(scene, root: Node, g: Node) -> None:
     camera's zoom (`zoom_of`: its scale's x component, read live or captured), in any value
     the scene's nodes or the group hold. The SDK frames reads of camera content at the group
     itself (`_choose_frames`), after this."""
-    zoom = ("property", PropertyId.Scale, 0)
+    reads = [("property", PropertyId.Scale, 0)]
+    if "_glass" in scene.__dict__:  # what a layer in the world is seen at (`mobject/world.py`)
+        reads += [("property", PropertyId.Translation, 0), ("property", PropertyId.Translation, 1)]
     seen: set[int] = set()
     for n in [*_subtree(root), g]:
         values = list(n.stated_properties().values())
@@ -249,7 +251,7 @@ def _no_reads_of(scene, root: Node, g: Node) -> None:
             seen.add(id(e))
             if e.op == ExprOp.Read:
                 o = e.owner
-                if (o.node is g and (o.channel, o.property, o.component) != zoom) or o.frame is g:
+                if (o.node is g and (o.channel, o.property, o.component) not in reads) or o.frame is g:
                     what = "framed at it" if o.node is not g else f"its {o.channel}"
                     raise NotImplementedError(
                         f"{_name(n)} reads the 2D camera's view group ({what}), which only the camera's own reads may "
@@ -257,7 +259,7 @@ def _no_reads_of(scene, root: Node, g: Node) -> None:
             stack.extend(e.args)
 
 
-def _moved(g: Node | None) -> list[str]:
+def moved(g: Node | None) -> list[str]:
     """What makes the group other than the identity: clips on its transform, and stated
     transform values other than the default."""
     if g is None:
@@ -290,14 +292,14 @@ def emit(scene, compiler=None) -> None:
         g = view_group(scene)
     _camera_only(scene, g, compiler)
     _no_reads_of(scene, root, g)
-    moved = _moved(g)
+    changed = moved(g)
     if fixed:
         _holds(root, fixed)
-        if not moved and _in_world(root) is not None:  # flat things lie over the 3D ones as it is
+        if not changed and in_world(root) is not None:  # flat things lie over the 3D ones as it is
             _elide(root, g)
             _paint_last(root, fixed)
             return
-    elif not moved:
+    elif not changed:
         _elide(root, g)
         return
     if g.parent is not None or g.children:
@@ -306,15 +308,17 @@ def emit(scene, compiler=None) -> None:
     if root.stated_properties() or root.clips():
         raise ValueError("internal: the scene's root states nothing (it is the identity, with stroke scale 1), and "
                          "the view group hangs directly from it")
-    _screen_only(root, moved)
+    # What sees layers in the world is a camera beside the picture, not in it.
+    cameras = [c for c in root.children if isinstance(c, Camera)] if any(n.world for n in _subtree(root)) else []
+    _screen_only(root, changed, cameras=not cameras)
     g.stroke_scale = stroke_scale_of(g)
-    apart = {id(c) for c in fixed}
+    apart = {id(c) for c in (*fixed, *cameras)}
     content = [c for c in root.children if id(c) not in apart]
     for c in content:
         c.parent = g
     g.children[:] = content
     g.parent = root
-    root.children[:] = [g, *fixed]
+    root.children[:] = [g, *cameras, *fixed]
     _choose_frames(root, g)
     scene.core.view_group = g  # the package's mark (`Composition.view_group`), rolled back with the compile
 
@@ -330,7 +334,7 @@ def _holds(root: Node, fixed: list[Node]) -> None:
     from palladion.core import LatticeLines
 
     for c in fixed:
-        what = _in_world(c, itself=True)
+        what = in_world(c, itself=True)
         if what is not None:
             raise NotImplementedError(f"{_name(what[0])} is held in the frame (fix_in_frame) and is {what[1]}: only "
                                       "flat 2D objects are held in the frame")
@@ -347,14 +351,15 @@ def _elide(root: Node, g: Node) -> None:
             return X.const(float(g.base("scale")[0]))
         return None
 
-    _replace_reads(root, leaf)
+    replace_reads(root, leaf)
 
 
-def _in_world(root: Node, itself: bool = False) -> tuple | None:
-    """The first node under `root` (or `root` too) that is not screen 2D content, and what it is."""
-    from palladion.core import Camera, Light, Surface
+def in_world(root: Node, itself: bool = False, cameras: bool = True) -> tuple | None:
+    """The first node under `root` (or `root` too) that is not screen 2D content, and what it is. `cameras`: a camera is
+    not."""
+    from palladion.core import Light, Surface
 
-    kinds = {Surface: "a Surface", Camera: "a Camera", Light: "a Light"}
+    kinds = {Surface: "a Surface", Light: "a Light", **({Camera: "a Camera"} if cameras else {})}
     for n in _subtree(root):
         if n is root and not itself:
             continue
@@ -368,7 +373,7 @@ def _in_world(root: Node, itself: bool = False) -> tuple | None:
     return None
 
 
-def _screen_only(root: Node, moved: list[str]) -> None:
+def _screen_only(root: Node, moved: list[str], cameras: bool = True) -> None:
     """Refuses what the view group cannot hold: anything but screen 2D content."""
     own = {Node.EMBEDDINGS["planar_in_world"]: "on an in-world card (PlanarInWorld)",
            Node.EMBEDDINGS["curve_3d"]: "Curve3D content"}.get(root.embedding)
@@ -377,7 +382,7 @@ def _screen_only(root: Node, moved: list[str]) -> None:
             f"the 2D camera moves ({', '.join(moved)}), and the scene's root is {own}, which the camera's view "
             "would inherit: the camera's view holds screen 2D content only; keep the 2D camera still in a scene "
             "with 3D or in-world content")
-    found = _in_world(root)
+    found = in_world(root, cameras=cameras)
     if found is not None:
         n, what = found
         raise NotImplementedError(
@@ -592,22 +597,27 @@ def _choose_frames(root: Node, g: Node) -> None:
             return X.read(replace(o, frame=g))
         return None
 
-    _replace_reads(root, leaf)
+    replace_reads(root, leaf)
 
 
-def _replace_reads(root: Node, leaf) -> None:
+def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = None) -> None:
     """Each read in any value the nodes under `root` hold (their properties, geometry,
-    layout members and clips) replaced by `leaf(read)` where that is not None."""
+    layout members and clips) replaced by `leaf(read)` where that is not None; by
+    `of_node(node)(read)` where what it becomes depends on the node that holds it. `known`: whole
+    expressions with what is written for each, by id, before its reads are replaced."""
     new: dict[int, X.Expr] = {}
 
     def chosen(v):
         exprs = [e for e in _exprs(v, []) if id(e) not in new]
         if exprs:
-            for e, r in zip(exprs, X.replace_leaves(exprs, leaf), strict=True):
+            stated = X.replace_leaves(exprs, lambda e: None, known) if known else exprs
+            for e, r in zip(exprs, X.replace_leaves(stated, leaf), strict=True):
                 new[id(e)] = r
         return _mapped(v, new)
 
     for n in _subtree(root):
+        if of_node is not None:
+            leaf, new = of_node(n), {}
         props = n.stated_properties()
         framed = {name: chosen(v) for name, v in props.items()}
         if any(framed[k] is not props[k] for k in props):
@@ -634,5 +644,5 @@ def _name(n: Node) -> str:
 
 
 __all__ = ["view_group", "emit", "set_frame", "frame_of", "frame_changes", "stroke_scale_of", "zoom_of",
-           "frame_height",
+           "frame_height", "in_world", "moved", "replace_reads",
            "VIEW_TYPE"]

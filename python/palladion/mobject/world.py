@@ -144,6 +144,7 @@ def move_to_distance(h, distance):
     if is_view(h):
         h._vs.view(tracker).set_value(v)
         return h
+    at_line.stop(h)
     if not at_line.is_shadow(h) and at_line.script() is None:
         raise ValueError(f"move_to_distance({distance!r}) before the first play: from the first frame on an object stands where it "
                          f"is laid out. Write x.at_distance({distance!r}) for that place, or move it by a play: "
@@ -230,6 +231,17 @@ def glass(scene) -> Glass:
     return got
 
 
+def in_use() -> bool:
+    """Whether something of this process stands anywhere but flat."""
+    return _ANY[0]
+
+
+def note_sight(scene, values: tuple, whole) -> None:
+    """`values`, where a point of the world is seen by a camera whose frame stands still; `whole()` gives them for one
+    whose frame moves, and is asked in the compile where it does, or where something stands at a distance."""
+    scene.__dict__.setdefault("_sights", []).append((values, whole))
+
+
 def on_glass(scene, x, y) -> tuple:
     """Where in the layout a thing stands that is seen at the frame's point `(x, y)`, for whatever holds the value."""
     a, b, c, d, e, f = (glass(scene).read_seen(i) for i in range(6))
@@ -290,10 +302,12 @@ def _still(v) -> bool:
     return not is_expr(fold(v))
 
 
-def wanted(scene, handles) -> bool:
+def wanted(scene) -> bool:
     """Whether something of the scene stands in the world, so that it needs a camera."""
-    return _ANY[0] and (any(h.__dict__.get("_stands") is not None for h in handles)
-                        or any(isinstance(it, Stand) and it.stands == WORLD for it in scene._timeline_items()))
+    from .membership import reachable
+
+    return _ANY[0] and (any(isinstance(it, Stand) and it.stands == WORLD for it in scene._timeline_items()) or any(
+        h.__dict__.get("_stands") is not None for h in reachable([*scene._handles, *scene._timeline_handles()])))
 
 
 def place(compiler) -> None:
@@ -377,7 +391,7 @@ def _belonging(compiler, layers: list, root: Node) -> dict:
                 join(x, n)
                 moved = True
     for x in layers:
-        held = [n for n in x.nodes if in_frame.held(n)]
+        held = [n for n in x.nodes if in_frame.is_held(n)]
         if held and x.first is None:
             x.fixed = True
             for n in held:  # an entry says it now
@@ -498,14 +512,14 @@ def _write(compiler, x: _Layer, moves: bool) -> None:
         fixed = [k for k, e in enumerate(entries, 1) if e.stands == FIXED]
         z = top.base("z_index") if not top.clips("z_index") else top.read("z_index")
         if fixed:
-            up = X.where(functools_or([X.eq(node.read("world_choice"), float(k)) for k in fixed]), _OVER, 0.0)
+            up = X.where(_any_of([X.eq(node.read("world_choice"), float(k)) for k in fixed]), _OVER, 0.0)
             z = z + up
         node.z_index = z
         node.paint_rank = top.base("paint_rank") if not top.clips("paint_rank") else top.read("paint_rank")
     core.enroll(node)
 
 
-def functools_or(conditions: list):
+def _any_of(conditions: list):
     out = conditions[0]
     for c in conditions[1:]:
         out = X.logical_or(out, c)
@@ -597,38 +611,45 @@ def _turns(scene) -> bool:
 
 # -- what values read of the frame ---------------------------------------------------------------------
 def _see(compiler, of: dict, camera) -> None:
-    """Gives each value that reads the frame (`Glass`) what the frame is to the node that holds it."""
+    """Gives each value that reads the frame (`Glass`) what the frame is to the node that holds it, and has a point of the
+    world seen through a frame that moves (`note_sight`)."""
     from palladion.timeline.view import moved, replace_reads
 
     scene = compiler.s
+    view = scene.__dict__.get("_view")
+    still = not moved(view)
+    known = {}
+    if of or not still:
+        for values, whole in scene.__dict__.get("_sights", ()):
+            known.update((id(v), X.lift(w)) for v, w in zip(values, whole(), strict=True) if is_expr(v))
     pane = scene.__dict__.get("_glass")
     if pane is None:
         return
-    view = scene.__dict__.get("_view")
-    still = not moved(view)
     ahead = float(CameraNode.frame_distance if camera is None else camera.node.frame_distance)
-    identity = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    flat = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0, ahead)
+
+    def as_laid_out(n: Node) -> bool:
+        """Whether `n` is seen just where the layout has it, all through."""
+        return (still or in_frame.is_held(n)) and not any(id(a) in of for a in (n, *_above(n)))
 
     def of_node(n: Node):
-        plain = still and not any(id(a) in of for a in (n, *_above(n)))
-        fixed = in_frame.held(n)
-
         def leaf(e):
-            if e.op != Op.Read or e.owner.node is not pane:
+            if e.op != Op.Read or e.owner.node is not pane and e.owner.channel != "seen":
                 return None
             r = e.owner
             if r.channel == "seen":
-                return X.const(identity[r.component]) if plain or fixed else n.read_seen(r.component, captured=r.captured)
+                by = n if r.node is pane else r.node
+                return X.const(flat[r.component]) if as_laid_out(by) else by.read_seen(r.component, captured=r.captured)
             if r.property == Node.distance.pid:
                 return X.const(ahead)
             name = "scale" if r.property == Node.scale.pid else "translation"
-            if view is None:
+            if still:
                 return X.const(1.0 if name == "scale" else 0.0)
             return view.read(name, r.component, captured=r.captured)
 
         return leaf
 
-    replace_reads(scene.core.root, of_node)
+    replace_reads(scene.core.root, of_node=of_node, known=known)
 
 
 # -- the tree --------------------------------------------------------------------------------------------

@@ -1487,6 +1487,7 @@ class ScriptState:
         from palladion.animation.transform import FadeToColor, ScaleInPlace
         from palladion.layout.avoidance import Rechoose
         from palladion.mobject.animate import AnimationBuilder
+        from palladion.mobject.world import Stand
         from palladion.morph.fade import FadeTransform, FadeTransformPieces
         from palladion.morph.kin import TransformFromCopy
         from palladion.morph.terms import TransformMatchingTex
@@ -1501,7 +1502,7 @@ class ScriptState:
         # Nothing to end: a wait, an add (on screen as it stands), a statement between plays
         # (an edit of a handle's base inside it is refused: test_play_form's base-edit test).
         # Cases "wait", "add".
-        if kind in (Wait, Hold, _add.Add, _add._Say, _remove.Remove, _do.Do):
+        if kind in (Wait, Hold, _add.Add, _add._Say, Stand, _remove.Remove, _do.Do):
             return _NOOP_DECISION
         # A re-choice writes no authored translation: where its label stands is the
         # build's, and a read of that is refused as any read of a placed object is (`_placed`).

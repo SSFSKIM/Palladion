@@ -427,7 +427,7 @@ class Lens:
         from palladion.core import Tracker
         from palladion.mobject.animate import RoleBox
 
-        from .view import _replace_reads
+        from .view import replace_reads
 
         core = self.compiler.core
         starts = {}
@@ -554,7 +554,7 @@ class Lens:
             return projection(r.group, r.channel.removesuffix("_box"), r.component, r.frame, r.attachment,
                               r.then, r.captured)
 
-        _replace_reads(core.root, leaf)
+        replace_reads(core.root, leaf)
         if starts:
             parent = core.view_group if core.view_group is not None else core.root
             parent.add(*starts.values())
