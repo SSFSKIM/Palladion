@@ -289,6 +289,10 @@ def deepcopy_at_line(handle, memo, own=None):
     for v in () if SHADOW[0] else memo.values():
         if isinstance(v, Node):
             forget_plays(v)
+    if not SHADOW[0]:
+        from .world import copied
+
+        copied(handle, memo)
     return result
 
 
