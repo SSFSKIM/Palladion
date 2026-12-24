@@ -1193,8 +1193,9 @@ class Build {
     return {};
   }
 
-  /// Whether the main walk can come to node `v`, whatever is answered: from the picture and every root but an ids root (or
-  /// from what the instance makes alone, which is asked for first), through the inputs. The rest of the plan is made for ids alone, by shadow productions.
+  /// Whether the main walk can come to node `v`, whatever is answered: from the picture and every root but an ids root, or
+  /// from what the instance makes alone (which is asked for first), through the inputs. The rest of the plan is made for
+  /// ids alone, by shadow productions, or not at all.
   bool comes_to(std::uint32_t v) {
     const Plan& P = *ctx_.plan;
     if (main_side_.empty()) {

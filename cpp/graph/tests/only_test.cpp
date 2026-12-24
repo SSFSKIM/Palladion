@@ -273,8 +273,11 @@ TEST(Only, OneAnsweredKeepIsMadeOnlyForAnotherThatReadsIt) {
   const Unit& u = under.instance->units[0];
   EXPECT_EQ(u.products, Products{f.b});
   std::size_t made = 0;
-  for (std::uint32_t s = 0; s < u.slots.size(); ++s)
-    if (u.slots[s].role == SlotSite::Role::Product && u.slots[s].index == f.a) ++made, EXPECT_EQ(u.graph.slots[s].own, gpu::Ownership::FrameLocal);
+  for (std::uint32_t s = 0; s < u.slots.size(); ++s) {
+    if (u.slots[s].role != SlotSite::Role::Product || u.slots[s].index != f.a) continue;
+    ++made;
+    EXPECT_EQ(u.graph.slots[s].own, gpu::Ownership::FrameLocal);
+  }
   EXPECT_EQ(made, 1u);
   EXPECT_EQ(std::ranges::count(kinds(*under.instance, *f.p.plan, u), "t.tint_shared"), 1);
   f.res.forget();
@@ -284,7 +287,8 @@ TEST(Only, OneAnsweredKeepIsMadeOnlyForAnotherThatReadsIt) {
   const Instantiated fused = f.make({f.e, f.d});
   ASSERT_TRUE(fused.instance) << fused.error;
   EXPECT_TRUE(fused.instance->answers[f.e].elided);
-  EXPECT_EQ(kinds(*fused.instance, *f.p.plan, fused.instance->units[0]), (std::vector<std::string>{"fused", "t.fill", "t.pool_shared"}));
+  EXPECT_EQ(kinds(*fused.instance, *f.p.plan, fused.instance->units[0]),
+            (std::vector<std::string>{"fused", "t.fill", "t.pool_shared"}));
   f.res.forget();
 
   f.keep = {f.key(f.b), f.key(f.c)};
