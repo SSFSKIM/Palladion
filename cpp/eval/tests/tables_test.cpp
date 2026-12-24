@@ -204,6 +204,24 @@ TEST(Tables, AFormulaReadsItsRowOtherRowsAndTheScene) {
   near(o.value(edges, 1, 0, 12, 2), {52, 9});  // the nearest row, that of 1.5 the one after it
 }
 
+TEST(Tables, ATurnOfAFormulaHasLengthOneAndALongWayRoundCostsNoMore) {
+  Rows s;
+  auto& b = s.b;
+  const auto t = s.table(1);
+  s.formula(t, "turn", {b.constant(0), b.constant(0), b.constant(3), b.constant(4)}, Kind::Turn);
+  // Each reads all three numbers of the one before it, so a walk leaf by leaf would take 3^40 steps.
+  s.formula(t, "0", {b.time(), b.param(0), b.constant(1)}, Kind::Place);
+  for (std::uint32_t k = 1; k < 40; ++k) {
+    const E x = b.column(s.reads(t, k, 0)), y = b.column(s.reads(t, k, 1)), z = b.column(s.reads(t, k, 2));
+    s.formula(t, std::to_string(k), {y, z, x}, Kind::Place);
+  }
+  Open o(s);
+  ASSERT_TRUE(o.tables);
+  near(o.value(t, 0, 0, 0, 4), {0, 0, .6, .8});
+  near(o.value(t, 40, 0, 24, 3), {1, 0, 1});
+  EXPECT_NE(o.key(t, 40, 24), o.key(t, 40, 25));
+}
+
 TEST(Tables, TimeAlongTheSamplesMayBeStated) {
   Rows s;
   const auto t = s.table(1);
@@ -287,6 +305,15 @@ TEST(Tables, WhatDoesNotHoldTogetherIsRefusedByName) {
   const auto first = [](Rows& s, std::uint32_t t) -> S::ColumnT& { return *s.of(t).columns[0]; };
   const Case cases[] = {
       {"has 0 rows", [](Rows& s, std::uint32_t t) { s.of(t).rows = 0; }},
+      {"has 0 rows", [](Rows& s, std::uint32_t t) {
+         s.of(t).rows = 0, s.of(t).columns.clear();
+         s.of(t).numbers = std::make_unique<S::ResourceRef>(s.ref(list({})));
+       }},
+      {"with values for 0 columns, and 1 that are sampled",
+       [](Rows& s, std::uint32_t t) { s.column(t, "at", Kind::Number, 1, S::ColumnSource::Sampled), s.samples(t, {}); }},
+      {"through more than 64 columns", [](Rows& s, std::uint32_t t) {
+         for (std::uint32_t k = 0; k < 65; ++k) s.formula(t, std::to_string(k), {s.b.column(s.reads(t, k)) + 1.0});
+       }},
       {"which has no name", [&](Rows& s, std::uint32_t t) { first(s, t).name.clear(); }},
       {"\"size\", whose name another column has too", [](Rows& s, std::uint32_t t) { s.constants(t, "size", Kind::Number, 1, {1, 2}); }},
       {"4 wide, which a Place is not", [](Rows& s, std::uint32_t t) { s.constants(t, "at", Kind::Place, 4, std::vector<float>(8)); }},

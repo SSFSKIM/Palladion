@@ -28,7 +28,7 @@ bool check_tables(const schema::ScenePackage& package, ir::Diagnostics& diagnost
 /// Composition.column_reads, and the Column leaves of columns' formulas: that each reads a column there is, that one without
 /// a row stands in a formula of its own table, and that no column is worked out from itself. `graph` is a valid one's.
 bool check_column_reads(const schema::ScenePackage& package, const Graph& graph, ir::Diagnostics& diagnostics);
-/// What is wrong with the resources of a table that passed check_tables, the first thing found; empty for none.
+/// What is wrong with the resources of a table, the first thing found; empty for none.
 std::string table_data_problem(const schema::Table& table, const PackageResources& resources);
 
 /// The constants and samples of a table. It keeps views of the package's resources, which outlive it.
@@ -53,7 +53,8 @@ class RowTable {
 
   /// What decides the values of such a column at a moment, and nothing else: the constants, or the values of the samples it
   /// lies between and its share of the way. An edit of one sample changes the keys beside it alone, and where nothing
-  /// is mixed the way does not count. Two columns with one key hold equal values.
+  /// is mixed the way does not count. Two columns with one key hold equal values. Where rows come or go between two samples
+  /// the way counts even if no row that stays changes: more than is needed, never less.
   ir::Hash key(std::uint32_t column, Moment m) const;
   /// The same of which rows there are.
   ir::Hash rows_key(Moment m) const;
@@ -146,7 +147,10 @@ class RowTables {
     std::vector<std::uint32_t> widths;
     std::shared_ptr<const Program> along;  // sample_time's
   };
-  struct Values;  // what a formula's Column leaves read
+  struct Values;   // what a formula's Column leaves read
+  struct Working;  // of one instant: what was worked out for it already, since several leaves lead to one column
+  bool value(std::uint32_t node, std::uint32_t column, std::uint32_t row, Working& w, std::span<double> out) const;
+  ir::Hash key(std::uint32_t node, std::uint32_t column, Working& w) const;
 
   std::map<std::uint32_t, Held> tables_;
   std::vector<schema::ColumnReadT> reads_;
