@@ -11,12 +11,12 @@
 
 namespace palladion::render::sky {
 
-inline constexpr std::uint32_t kPoints = 256, kBoxes = 64, kMoments = rays::kMoments, kMostKeys = 2;
+inline constexpr std::uint32_t kSets = 16, kPoints = 256, kBoxes = 64, kMoments = rays::kMoments, kMostKeys = 2;
 inline constexpr std::uint32_t kMoved = 1, kOpen = 2, kParts = 4, kFront = 8;  // Frame::flags
 inline constexpr std::uint32_t kNowBy = 2;  // of a key view's pixels, what moves is asked about at every second each way
 
 struct SkyPoint {
-  float way[3], x, y, weight, pad[2];
+  float way[3], x, y, weight, share, pad;
 };
 static_assert(sizeof(SkyPoint) == 32);
 struct KeyPlace {
@@ -33,7 +33,7 @@ struct Frame {
   view3d::SurfaceCamera camera;
   std::uint32_t rays, own, mask, room, list, keys, boxes, draws;
   float reach, weight;
-  std::uint32_t through, flags, by, carry, apart, pad;
+  std::uint32_t through, flags, by, carry, apart, sets;
   KeyPlace key[kMostKeys], now;
   MoverBox box[kBoxes];
   SkyPoint point[kPoints];
@@ -52,6 +52,9 @@ view3d::SurfaceCamera every(std::uint32_t by, view3d::SurfaceCamera, std::uint32
 /// The directions that a surface asks, by the cosine, with parts.slang's functions weighted so that 64 in a row give an open
 /// surface's sums exactly.
 void put_points(Frame&);
+/// A key view's, kSets times kPoints: half of them by the cosine and half evenly over the half sphere, so that what comes in
+/// low, which a surface mirrors more than it scatters, isn't left to a few.
+std::span<const SkyPoint> key_points();
 /// The bytes of a node's first slot.
 std::size_t frame_bytes(const graph::Node&, const view3d::FrameData&);
 /// All that a node's kernels read in its first slot, from its context; its third is the list of surfaces that ask alone.

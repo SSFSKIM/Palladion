@@ -30,7 +30,8 @@ struct SkyPoint {
     float x, y;     // where in the pixel the ray leaves, from its middle
     float weight;   // of what it finds in Opens' sums, over the half sphere: any 64 of them that begin at a multiple of 64 give
                     // an open one's exactly
-    float pad0, pad1;
+    float share;    // of what it finds in the light's: 1 where the ways lie by the cosine
+    float pad0;
 };
 struct KeyPlace {
     SurfaceCamera camera;
@@ -44,7 +45,7 @@ struct MoverBox {
     float3 half;
     float felt;       // how many times over what it can cover counts: more, as it nears the frame from which it is still
 };
-static const uint kPoints = 256u, kBoxes = 64u;
+static const uint kSets = 16u, kPoints = 256u, kBoxes = 64u;
 static const uint kMoved = 1u;  // something moves, and `now` holds what it takes and what arrives at it
 static const uint kOpen = 2u;   // nothing that stands still is in anything's way: there are no key views, and none is needed
 static const uint kParts = 4u;  // the product is what an open surface's light is to be multiplied by, not that light
@@ -72,13 +73,14 @@ struct SkyFrame {
     uint carry;       // as `draws`: three rows a draw, which take a point of its to where it was in the view that `now` is of;
                       // 0: nothing has moved since
     uint apart;       // csKnots looks light up at every so many pixels each way: 2 or 4
-    uint pad0;
+    uint sets;        // as `draws`, a key view's: kSets times kPoints points of its own
     KeyPlace key[2];
     KeyPlace now;     // the view that holds what moves
     MoverBox box[kBoxes];
     SkyPoint point[kPoints];
 };
 uint* after(SkyFrame* f) { return (uint*)(f + 1); }
+SkyPoint* setOf(uint k) { return (SkyPoint*)(after(g.frame) + g.frame->sets) + k * kPoints; }
 
 // What a surface's rays have found, kept while it is worked on. Shares of the rays asked: 4 words; and where it is open: 4.
 struct Found {
@@ -91,7 +93,7 @@ struct Found {
     Opens opens;
 };
 uint4 packFound(Found v) {
-    return uint4(halves(v.out.xy), halves(float2(v.out.z, v.free)), halves(v.asked.xy), halves(float2(v.asked.z, 0.0)) | uint(saturate(v.whole) * 16383.0 + .5) << 16 | v.goes << 30);
+    return uint4(halves(v.out.xy), halves(float2(v.out.z, v.free)), halves(v.asked.xy), halves(float2(v.asked.z, 0.0)) | uint(saturate(v.whole * .5) * 16383.0 + .5) << 16 | v.goes << 30);
 }
 Found unpackFound(uint4 w) {
     Found o;
@@ -99,7 +101,7 @@ Found unpackFound(uint4 w) {
     o.out = float3(floats(w.x), low.x);
     o.free = low.y;
     o.asked = float3(floats(w.z), floats(w.w).x);
-    o.whole = float(w.w >> 16 & 0x3fffu) / 16383.0;
+    o.whole = float(w.w >> 16 & 0x3fffu) / 8191.5;
     o.goes = w.w >> 30;
     o.opens = (Opens)0;
     return o;
@@ -804,8 +806,8 @@ float skyPast(Met m) { return m.blocked ? 0.0 : m.through; }
 // How a distance goes into the mean over a block's rays that says how wide neighbours may share. A plain mean follows the
 // far things, and a wall's shade at its foot is then spread as wide as the far trees'; the mean of 1 / sqrt follows the near.
 float nearness(float d) { return rsqrt(max(d, 1e-4)); }
-void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a, inout Rays o) {
-    const float3 about = float3(a.way.x * turn.x - a.way.y * turn.y, a.way.x * turn.y + a.way.y * turn.x, a.way.z), way = mul(about, axes);
+void ask(Ask whose, bool moving, Spot s, float3x3 axes, SkyPoint a, inout Rays o) {
+    const float3 about = a.way, way = mul(about, axes);
     const Opens says = opensAlong(about);
     // Under the triangle's own plane there is only the surface itself. Where a smooth normal leans out, that is no shade.
     if (dot(way, s.flat) <= 0.0) {
@@ -813,9 +815,9 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
         return;
     }
     const float3 from = s.at + s.across * (a.x * s.wide) + s.down * (a.y * s.wide) + s.flat * s.off;
-    const float3 band = bands(way.z);
+    const float3 band = bands(way.z) * a.share;
     const float reach = g.frame->reach;
-    o.sum.asked += band, o.sum.whole += 1.0;
+    o.sum.asked += band, o.sum.whole += a.share;
     if (whose == Ask::Moved && !moving) {
         const Met m = meet(g.moving, from, way);
         if (!m.blocked && m.through >= 1.0) return;
@@ -829,21 +831,21 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
 #endif
         const float sky = skyPast(still) - skyPast(both), fill = still.fill - both.fill;
         if (sky <= 0.0 && fill <= 0.0) return;
-        o.sum.out += band * max(sky, 0.0), o.sum.free += max(fill, 0.0), o.sum.opens = plus(o.sum.opens, says, a.weight * max(sky, 0.0));
+        o.sum.out += band * max(sky, 0.0), o.sum.free += max(fill, 0.0) * a.share, o.sum.opens = plus(o.sum.opens, says, a.weight * max(sky, 0.0));
         o.wide += float2(nearness(m.near), nearness(min(m.near, reach))), o.met += 1.0;
         return;
     }
     const Met m = meet(g.scene, from, way);
-    o.sum.out += band * skyPast(m), o.sum.free += m.fill, o.sum.opens = plus(o.sum.opens, says, a.weight * skyPast(m));
+    o.sum.out += band * skyPast(m), o.sum.free += m.fill * a.share, o.sum.opens = plus(o.sum.opens, says, a.weight * skyPast(m));
     if (m.near < 1e9) {
         o.wide += float2(nearness(m.near), m.near < reach ? nearness(m.near) : 0.0);
         o.met += float2(1.0, m.near < reach ? 1.0 : 0.0);
     }
 }
-Rays rayed(Ask whose, bool moving, Spot s, uint first, uint count, float2 turn = float2(1, 0)) {
+Rays rayed(Ask whose, bool moving, Spot s, SkyPoint* points, uint first, uint count) {
     const float3x3 axes = openFrame(s.normal);
     Rays o = {};
-    for (uint q = 0; q < count; ++q) ask(whose, moving, s, axes, turn, g.frame->point[(first + q) % kPoints], o);
+    for (uint q = 0; q < count; ++q) ask(whose, moving, s, axes, points[(first + q) % kPoints], o);
     const float each = whose == Ask::Moved && !moving ? felt(s) : 1.0, asked = o.sum.asked.x + o.sum.asked.y + o.sum.asked.z;
     // Those under the plane are as open as the others are.
     if (asked > 0.0) o.sum.opens = plus(o.sum.opens, o.under, (o.sum.out.x + o.sum.out.y + o.sum.out.z) / asked);
@@ -859,15 +861,9 @@ float2 openness(Found v) {
     return float2(v.out.x + v.out.y + v.out.z, v.free) / max(float2(v.asked.x + v.asked.y + v.asked.z, v.whole), 1e-3);
 }
 
-// A key view's tiles ask about directions turned about the normal, each of 4 x 4 by another angle, and csAcrossFar and
-// csDownFar put them together. What light comes through a small opening far off is else found by a few of the 256 directions
-// alone, by more or fewer of them from place to place.
-float2 turnOf(uint2 tile) {
-    const uint k = tile.x & 1u | (tile.y & 1u) << 1 | (tile.x & 2u) << 1 | (tile.y & 2u) << 2;
-    const float a = 6.28318531 * frac(float(k) * .618034);
-    return float2(cos(a), sin(a));
-}
-
+// A key view's blocks of 4 x 4 each ask about another set of directions, sixteen of them, and csAcrossFar and csDownFar put
+// them together; a surface that asks for itself has one of them by its pixel. What light comes through a small opening far
+// off is else found by a few of 256 directions, by more or fewer of them from place to place, and that shows as blotches.
 void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
     if (at == 0u) groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
@@ -877,7 +873,10 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
     if (all(id < size())) {
         const int2 p = int2(id);
         const Pixel x = pixelAt(p);
-        const uint share = shareOf(id);
+        const uint2 block = id >> 2;
+        const bool all = W == Ask::All;
+        const uint share = all ? (shareOf(id) & 15u) + 16u * ((block.x ^ block.y) >> 2 & 1u) : shareOf(id);
+        SkyPoint* points = all ? setOf(block.x & 3u | (block.y & 3u) << 2) : &g.frame->point[0];
         if (W == Ask::All && x.count > 1u) InterlockedMax(groupRest, x.more + x.count - 1u);
         for (uint k = 0; k < x.count; ++k) {
             const Surface s = surfaceIn(x, p, k);
@@ -892,7 +891,7 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
                 }
             }
             Rays r = {};
-            if (s.lit) r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(id, s), share * g.frame->rays, g.frame->rays, W == Ask::All ? turnOf(tile) : float2(1, 0));
+            if (s.lit) r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(id, s), points, share * g.frame->rays, g.frame->rays);
             keepFound(workAt(p, s.index), r.sum);
             if (!s.lit) continue;
             const float2 v = openness(r.sum);
@@ -1085,7 +1084,8 @@ void own<let W : Ask>(uint id) {
     const uint goes = what >> 2, set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
     const Surface s = surfaceIn(pixelAt(p), p, what & 3u);
     if (!s.lit) return;
-    Rays r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(px, s), 16u * set, g.frame->own);
+    const bool all = W == Ask::All;
+    Rays r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(px, s), all ? setOf(px.x & 3u | (px.y & 3u) << 2) : &g.frame->point[0], all ? 0u : 16u * set, g.frame->own);
     r.sum.goes = goes;
     keepFound(workAt(p, s.index), r.sum);
 }

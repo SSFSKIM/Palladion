@@ -257,7 +257,7 @@ bool carries(const Node& n, const scene::Scene3& s) {
 std::size_t frame_bytes(const Node& n, const view3d::FrameData& view) {
   const auto& s = *view.source->scene3;
   const std::size_t chunks = form_of(n) == Form::Key ? 0 : even(view3d::chunk_draws(view).size());
-  return sizeof(Frame) + 4 * chunks + (carries(n, s) ? 48 * s.draw_count : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
+  return sizeof(Frame) + 4 * chunks + (form_of(n) == Form::Key ? kSets * kPoints * sizeof(SkyPoint) : 0) + (carries(n, s) ? 48 * s.draw_count : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
 }
 
 namespace {
@@ -464,6 +464,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
     for (std::size_t k = 1; k < after.size(); ++k)
       if (d.scene3->draw(after[k]).domain == schema::RadiometricDomain::SceneReferred && !d.around->still[after[k]]) after[k] |= 1u << 31;
   }
+  if (form == Form::Key) after.resize(key_points().size_bytes() / 4), std::memcpy(after.data(), key_points().data(), key_points().size_bytes());
   after.resize(even(after.size()));
   if (carries(n, *d.scene3)) {
     f.carry = U(after.size());

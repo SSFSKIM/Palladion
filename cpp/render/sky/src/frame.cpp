@@ -175,14 +175,14 @@ std::array<double, kSums> opens_along(const std::array<double, 3>& w) {
 }
 // The weights nearest to those of a sum over the half sphere, a low way's no more than 20, that give the functions' own sums:
 // all of the first's, none of the others'.
-void weigh(std::span<SkyPoint> of, std::span<const std::array<double, 3>> ways) {
+void weigh(std::span<SkyPoint> of, std::span<const std::array<double, 3>> ways, bool even) {
   std::vector<std::array<double, kSums>> says(of.size());
   std::vector<double> start(of.size());
   std::array<std::array<double, kSums + 1>, kSums> m{};  // what is asked of each function's multiple
   m[0][kSums] = 2 * std::numbers::pi * opens_along({0, 0, 1})[0];
   for (std::size_t k = 0; k < of.size(); ++k) {
     says[k] = opens_along(ways[k]);
-    start[k] = std::min(std::numbers::pi / std::max(ways[k][2], 1e-6), 20.);
+    start[k] = even ? 4 * std::numbers::pi / (2 * ways[k][2] + 1) : std::min(std::numbers::pi / std::max(ways[k][2], 1e-6), 20.);
     for (std::size_t a = 0; a < kSums; ++a) {
       m[a][kSums] -= says[k][a] * start[k] / double(of.size());
       for (std::size_t b = 0; b < kSums; ++b) m[a][b] += says[k][a] * says[k][b] * start[k] / double(of.size());
@@ -201,31 +201,46 @@ void weigh(std::span<SkyPoint> of, std::span<const std::array<double, 3>> ways) 
     of[k].weight = float(start[k] * (1 + more));
   }
 }
-std::array<SkyPoint, kPoints> points() {
+// `even`: half of them by the cosine and half evenly, in place of all by the cosine. A set is the first moved about in its
+// four dimensions, from side to side, which leaves its points as far apart as they were.
+std::array<SkyPoint, kPoints> points(std::uint32_t set, bool even) {
   static_assert(std::size(kPoints4) == kPoints);
   std::array<SkyPoint, kPoints> out{};
   std::array<std::array<double, 3>, kPoints> ways;
+  constexpr double kAside[] = {.8566748838545029, .733891856627126, .6287067210378087, .5385972572236101};  // of the sequence R4
   for (std::uint32_t k = 0; k < kPoints; ++k) {
-    const auto part = [&](int i) { return double(kPoints4[k][i]) / (1 << 24); };
-    // The unit square onto the disc, neighbours staying so (Shirley and Chiu), and up from there: by the cosine.
+    const auto part = [&](int i) {
+      const double at = double(kPoints4[k][i]) / (1 << 24) + set * kAside[i];
+      return at - std::floor(at);
+    };
+    // The unit square onto the disc, neighbours staying so (Shirley and Chiu), and up from there.
     const double x = 2 * part(0) - 1, y = 2 * part(1) - 1;
     constexpr double kQuarter = std::numbers::pi / 4;
     const bool wide = std::abs(x) > std::abs(y);
     const double r = wide ? x : y, turn = x == 0 && y == 0 ? 0 : wide ? kQuarter * (y / x) : 2 * kQuarter - kQuarter * (x / y);
-    ways[k] = {r * std::cos(turn), r * std::sin(turn), std::sqrt(std::max(1 - r * r, 0.0))};
+    const double z = even ? (std::sqrt(1 + 8 * (1 - r * r)) - 1) / 2 : std::sqrt(std::max(1 - r * r, 0.0)), out_by = std::copysign(std::sqrt(std::max(1 - z * z, 0.0)), r);
+    ways[k] = {out_by * std::cos(turn), out_by * std::sin(turn), z};
     SkyPoint& p = out[k];
     for (int a = 0; a < 3; ++a) p.way[a] = float(ways[k][a]);
-    p.x = float(part(2) - .5), p.y = float(part(3) - .5);
+    p.x = float(part(2) - .5), p.y = float(part(3) - .5), p.share = even ? float(4 * z / (2 * z + 1)) : 1.f;
   }
   constexpr std::size_t kEach = 64;
-  for (std::size_t k = 0; k < kPoints; k += kEach) weigh(std::span(out).subspan(k, kEach), std::span(ways).subspan(k, kEach));
+  for (std::size_t k = 0; k < kPoints; k += kEach) weigh(std::span(out).subspan(k, kEach), std::span(ways).subspan(k, kEach), even);
   return out;
 }
 }  // namespace
 
 void put_points(Frame& f) {
-  static const auto all = points();
+  static const auto all = points(0, false);
   std::ranges::copy(all, f.point);
+}
+std::span<const SkyPoint> key_points() {
+  static const auto all = [] {
+    std::vector<SkyPoint> out;
+    for (std::uint32_t k = 0; k < kSets; ++k) std::ranges::copy(points(k, true), std::back_inserter(out));
+    return out;
+  }();
+  return all;
 }
 
 view3d::Takes taken_by(const scene::Scene3& s) {
