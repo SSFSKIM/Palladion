@@ -405,3 +405,47 @@ def test_refusals_after_a_play(scene) -> None:
     with pytest.raises(DiagnosticError, match="one that ended earlier in the film counts too"):
         ball.cut_by(P.HalfSpace(P.UP))
     assert scene.to_wire()
+
+
+def test_a_shape_that_cuts_is_moved_sized_and_followed_as_any(built, scene) -> None:
+    it, shape = P.Cube(4, key="it"), P.Sphere(radius=1)
+    plane = P.HalfSpace(P.UP, at=(0, 5, 0))
+    it.cut_by(shape, plane, goes_along=False)
+    mark = P.Dot3D(key="mark").always.next_to(shape, P.RIGHT, buff=0)
+    scene.add(it, mark)
+    scene.play(shape.animate.move_to((1, 0, 0)).scale(1.5), run_time=1, rate_func=linear)
+    scene.play(plane.animate.move_to((0, 1, 0)), run_time=1, rate_func=linear)
+    scene.play(P.Rotate(plane, P.PI, axis=P.OUT), run_time=1)
+    scene.wait(1)
+    f = built(scene=scene)
+    assert f.gone("it", (.9, 0, 0), 0) and not f.gone("it", (1.1, 0, 0), 0)
+    assert f.gone("it", (2.4, 0, 0), 12) and not f.gone("it", (-.6, 0, 0), 12)
+    assert f.gone("it", (-1.5, 1.1, 0), 25 - 5) and not f.gone("it", (-1.5, 1.1, 0), 35)
+    assert f.gone("it", (-1.5, .9, 0), 35)
+    assert f.world(f.at["mark"], 35)[1][0] == pytest.approx(2.5 + P.Dot3D().width / 2, abs=1e-6)
+
+
+def test_a_cut_solid_comes_and_goes_with_its_cut(built, scene) -> None:
+    it, line = P.Box(2, 2, 2, key="it"), P.Line3D((-1, 3, 0), (1, 3, 0), key="line")
+    it.cut_by(P.HalfSpace(P.UP))
+    line.cut_by(P.HalfSpace(P.LEFT))
+    scene.play(P.FadeIn(it), P.Create(line), run_time=1)
+    scene.wait(1)
+    scene.play(P.FadeOut(it), P.GrowFromCenter(P.Cube(key="new").cut_by(P.HalfSpace(P.UP))), run_time=1)
+    scene.add(it)
+    scene.wait(1)
+    f = built(scene=scene)
+    for frame in (5, 15, 25, 35):
+        assert f.gone("it", (0, .1, 0), frame) and not f.gone("it", (0, -.1, 0), frame)
+    assert f.gone("line", (-.5, 3, 0), 15) and not f.gone("line", (.5, 3, 0), 15)
+    assert f.gone("new", (0, .1, 0), 35) and not f.gone("new", (0, -.1, 0), 35)
+
+
+def test_a_line_through_space_is_cut(built) -> None:
+    f = built(P.Curve3D([(0, 0, 0), (1, 0, 0), (2, 1, 0), (3, 1, 1)], key="it").cut_by(P.HalfSpace(P.RIGHT, at=(1.5, 0, 0))))
+    assert f.gone("it", (2, 1, 0)) and not f.gone("it", (.5, 0, 0)) and f.body("it")
+
+
+def test_a_film_in_which_nothing_is_cut_says_nothing_of_it(built) -> None:
+    f = built(P.Sphere(key="it"), P.Torus())
+    assert not any("cut_by" in n or n["kind"]["type"] == "Cutter" or n["kind"]["value"].get("body") for n in f.nodes)
