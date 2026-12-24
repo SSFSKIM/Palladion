@@ -89,6 +89,28 @@ def test_it_goes_back_whatever_moved_it(film, kind, seed):
     same_place(ev, keys, 0, len(ev.frames) - 1)
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_at_a_line_after_a_play_it_is_there_at_once(film, kind):
+    x, keys = some_things(kind)
+    scene = P.Scene(fps=10)
+    scene.add(x)
+    home = x.placement
+    scene.play(x.animate.scale(.5).shift(P.UP))
+    scene.play(P.Rotate(x, 1.))
+    away = x.placement
+    scene.wait(.1)
+    x.set(placement=home)
+    scene.wait(.3)
+    x.placement = away
+    scene.wait(.3)
+    x.shift(P.RIGHT)
+    x.placement = home
+    scene.wait(.3)
+    ev = film(scene)
+    for frame, same in ((21, 0), (24, 20), (27, 0)):
+        same_place(ev, keys, same, frame)
+
+
 def test_what_changed_inside_stays_changed(film):
     x, _ = some_things("a layout")
     a = x[0][0]
@@ -141,7 +163,7 @@ def test_it_goes_straight_and_the_short_way_round(film):
         assert np.arctan2(*(two - one)[1::-1]) == pytest.approx(-.5 * P.PI * (1 - t), abs=1e-4)  # a quarter, not three
 
 
-@pytest.mark.parametrize("together", [True, False])
+@pytest.mark.parametrize("together", [True, False, "at a line"])
 def test_what_follows_a_value_goes_on_following_it(film, together):
     t, a = P.ValueTracker(0.), square()
     a.move_to((t.value, 0, 0))
@@ -150,8 +172,10 @@ def test_what_follows_a_value_goes_on_following_it(film, together):
     home = a.placement
     scene.play(a.animate.shift(2 * P.UP).scale(.5))
     scene.play(P.Rotate(a, 1.))
-    back = a.animate.set(placement=home)
-    scene.play(*([back, t.animate.set_value(2)] if together else [back]))
+    if together == "at a line":
+        a.placement = home
+    else:
+        scene.play(a.animate.set(placement=home), *[t.animate.set_value(2)] * together)
     scene.play(t.animate.set_value(3))
     ev = film(scene)
     last = len(ev.frames) - 1

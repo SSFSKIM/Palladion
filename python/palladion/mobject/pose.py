@@ -9,6 +9,7 @@ place, turn and size its author gave that. Points an author edited since are tak
 
 from __future__ import annotations
 
+import contextlib
 import math
 from functools import partial
 from typing import NamedTuple
@@ -56,13 +57,16 @@ def taken(h) -> Pose:
     if is_view(h):
         raise TypeError(f"the placement of {h._real!r} is what it is on a line of the script: write "
                         "`home = mob.placement` there, then `mob.animate.set(placement=home)`")
-    middle = h.get_center()  # refused here where what the plays did to it is not known
-    parts = []
+    middle = None
+    with contextlib.suppress(NotImplementedError, TypeError):  # of a turned text
+        middle = h.get_center()  # refused here where what the plays did to it is not known
     with plain_reads.Off():
         carriers = h._carriers()
-        for m in carriers:
-            at = {p: _numbers(_now(m).node.base(p)) for p in PARTS}
-            parts.append(_Part(m, _outline(m), at, _middle(m, at, middle, alone=len(carriers) == 1)))
+        places = [{p: _numbers(_now(m).node.base(p)) for p in PARTS} for m in carriers]
+        if middle is None:
+            middle = [sum(x) / len(places) if not is_live(*x) else 0.0 for x in zip(*(at["translation"] for at in places))]
+        parts = [_Part(m, _outline(m), at, _middle(m, at, middle, alone=len(carriers) == 1))
+                 for m, at in zip(carriers, places, strict=True)]
     return Pose(h, parts, call_site())
 
 
@@ -91,8 +95,13 @@ def _middle(m, at, middle, *, alone: bool) -> tuple:
     """The point about which it is seen to turn on its way: of a group the group's middle, so that its members keep
     together; where that is not known, its own origin."""
     from .membership import owner_of
+    from .typeset import Typeset
 
     outline = _outline(m)
+    if alone and isinstance(m, Typeset):  # its ink's, however it is turned
+        with contextlib.suppress(NotImplementedError):  # bent
+            x0, y0, x1, y1 = m.ink_box()
+            return (x0 + x1) / 2, (y0 + y1) / 2, 0.0
     if is_live(*(v for p in LINEAR for v in at[p])):
         return 0.0, 0.0, 0.0
     if alone and isinstance(outline, np.ndarray) and outline.dtype != object and len(outline):
@@ -227,10 +236,13 @@ def _map(now, then) -> tuple | None:
 
 def give(h, pose) -> None:
     """`h.set(placement=pose)`: an edit of the object as it is made."""
+    from .handle import _guard_edit
     from .slots import note_edit
 
-    edits, first = [], None
-    for m, target in _targets(h, pose):
+    targets, edits, first = _targets(h, pose), [], None
+    for m, _ in targets:  # asked first: where it stands before the film may be the very place, and nothing to write
+        _guard_edit(m)
+    for m, target in targets:
         if target is None:
             edits.append((m, None, None))
             continue
