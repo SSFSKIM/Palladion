@@ -16,6 +16,8 @@ from urllib.parse import unquote
 
 import numpy as np
 
+from palladion.core.meshes import BoundsBody
+
 MOST = 1 << 27  # numbers in one table that the file does not hold itself (an accessor of zeros, copies of a part)
 DEEP = 200  # parts within parts
 _TYPES = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
@@ -66,10 +68,12 @@ class Material(NamedTuple):
 
 class Piece(NamedTuple):
     """A mesh of one material: positions, three corners a triangle, a normal a position or none, each flat; and what its
-    images lie by, `(uvs, uvs2, tangents)`, each flat or None."""
+    images lie by, `(uvs, uvs2, tangents)`, each flat or None. `body` is asked where something cuts it open: whether it bounds
+    a body."""
 
     mesh: tuple
     material: Material
+    body: BoundsBody
     skin: tuple = (None, None, None)
 
 
@@ -541,8 +545,10 @@ class _File:
             key = (m, k, i if skin is not None else None, json.dumps(weights), material.uv_sets, leans)
             if key not in self._meshes:
                 self._meshes[key] = self._mesh(p, given, mode, at, weights, skin, i, called, material.uv_sets, leans)
+                if self._meshes[key] is not None:
+                    self._meshes[key] = *self._meshes[key], BoundsBody(self._meshes[key][0])
             if (found := self._meshes[key]) is not None:
-                out.append(Piece(found[0], material, found[1]))
+                out.append(Piece(found[0], material, found[2], found[1]))
         return tuple(out)
 
     def _lacks(self, what: str, where: str) -> None:

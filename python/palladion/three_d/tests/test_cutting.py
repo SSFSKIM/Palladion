@@ -1,0 +1,407 @@
+"""Solids cut open: what the package says of `x.cut_by(...)`, read where the engine reads it. `gone` asks of a point of the
+scene whether it is taken from a surface at a frame, by the Cutters that act on it, where they stand and whether they show."""
+
+import json
+import math
+import subprocess
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.animation.tests.conftest import pld_ir  # noqa: F401
+from palladion.animation.tests.golden import Evaluated
+from palladion.core import meshes
+from palladion.ir import schema_fb as schema
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.rate import linear
+from palladion.three_d.coloring import NotClosedWarning
+
+from .gltf_maker import Maker
+from .test_model import CUBE, FACES
+
+IN = (lambda p: p[2] > 0, lambda p: abs(p).max() < .5, lambda p: p @ p < .25,
+      lambda p: p[0] ** 2 + p[1] ** 2 < .25 and abs(p[2]) < .5)  # package.fbs CutterShape
+
+
+class Built(Evaluated):
+    def __init__(self, pld, scene, tmp):
+        super().__init__(pld, scene, tmp)
+        dump = subprocess.run([pld, "dump", str(self.package)], capture_output=True, text=True, check=True).stdout
+        self.nodes = json.loads(dump)["composition"]["nodes"]
+        self.at = {n.get("key"): i for i, n in enumerate(self.nodes)}
+
+    def cutters(self, key) -> list:
+        """The Cutters that act on a node, by their places in the list."""
+        out, i = set(), self.at[key]
+        while i >= 0:
+            out |= set(self.nodes[i].get("cut_by") or ())
+            i = self.nodes[i]["parent"]
+        return sorted(out)
+
+    def world(self, i, frame):
+        n = self.frames[frame][str(self.nodes[i]["id"])]
+        w = np.array([float.fromhex(v) for v in n["world"]]).reshape(4, 4).T
+        return w[:3, :3], w[:3, 3], bool(n["visible"])
+
+    def gone(self, key, p, frame=0) -> bool:
+        for i in self.cutters(key):
+            M, t, seen = self.world(i, frame)
+            shape = self.nodes[i]["kind"]["value"].get("shape", 0)
+            if seen and IN[shape](np.linalg.solve(M, np.array(p, float) - t)):
+                return True
+        return False
+
+    def kind(self, key) -> dict:
+        return self.nodes[self.at[key]]["kind"]
+
+    def body(self, key) -> bool:
+        return bool(self.kind(key)["value"].get("body"))
+
+
+@pytest.fixture
+def built(pld_ir, tmp_path):  # noqa: F811
+    def build(*shown, scene=None):
+        s = scene or P.Scene(fps=10, default_lights=False)
+        s.add(*shown)
+        if s.timeline is None:
+            s.wait(.1)
+        return Built(pld_ir, s, tmp_path)
+    return build
+
+
+@pytest.fixture
+def scene():
+    return P.Scene(fps=10, default_lights=False)
+
+
+def test_all_on_one_side_of_its_middle_is_gone(built) -> None:
+    f = built(P.Box(3, 1, 2, key="it").shift((5, 1, 0)).cut_by(P.HalfSpace(P.RIGHT)))
+    assert f.gone("it", (5.1, 1, 0)) and not f.gone("it", (4.9, 1, 0)) and f.body("it")
+
+
+@pytest.mark.parametrize("make, inside, outside", [
+    (lambda: P.Box(1, 2, 3).rotate(math.pi / 4, axis=P.OUT).move_to((1, 0, 0)), (1.6, -.6, 1.4), (1.6, .6, 1.4)),
+    (lambda: P.Cube(2).move_to((1, 0, 0)), (1.9, .9, .9), (2.1, 0, 0)),
+    (lambda: P.Prism((1, 2, 3)), (.4, .9, 1.4), (.6, 0, 0)),
+    (lambda: P.Sphere((1, 0, 0), radius=2), (2.9, 0, 0), (2.5, 1.4, 0)),
+    (lambda: P.Cylinder(1, 4, direction=P.RIGHT), (1.9, .9, 0), (0, .8, .8)),
+    (lambda: P.HalfSpace(P.UP + P.RIGHT, at=(1, 1, 0)), (1.2, .9, 7), (1.2, .7, 7)),
+], ids=["box", "cube", "prism", "sphere", "cylinder", "half space"])
+@pytest.mark.parametrize("along", [True, False])
+def test_each_shape_takes_what_lies_in_it_wherever_the_solid_stands(built, make, inside, outside, along) -> None:
+    it = P.Box(3, 1, 2, key="it").rotate(1, axis=(1, 2, 3)).shift((4, 0, 1))
+    cutter = make()
+    f = built(it.cut_by(cutter, goes_along=along))
+    assert f.gone("it", inside) and not f.gone("it", outside)
+
+
+def test_what_cuts_is_not_drawn_and_counts_in_no_box_and_no_paint(built) -> None:
+    it, shape = P.Sphere(key="it"), P.Box(9, 9, 9, key="shape").shift((5, 0, 0))
+    both = P.Group(it, shape)
+    it.cut_by(shape)
+    both.set_color(P.RED).set_opacity(.5)
+    assert both.width == pytest.approx(2) and shape.width == 9 and np.allclose(shape.get_center(), (5, 0, 0))
+    f = built(both)
+    assert [n["key"] for n in f.nodes if n["kind"]["type"] == "Surface"] == ["it"] and f.kind("shape")["type"] == "Group"
+
+
+def test_an_opened_solid_turns_grows_and_stays_opened(built, scene) -> None:
+    it = P.Box(3, 1, 2, key="it")
+    it.cut_by(P.HalfSpace(P.RIGHT, at=(.5, 0, 0)))
+    scene.add(it)
+    scene.play(it.animate(rate_func=linear).rotate(math.pi / 2, axis=P.OUT).shift((0, 2, 0)).scale(2))
+    f = built(scene=scene)
+    assert f.gone("it", (.6, 0, 0)) and not f.gone("it", (.4, 0, 0))
+    assert f.gone("it", (0, 3.1, 0), -1) and not f.gone("it", (0, 2.9, 0), -1)
+
+
+def test_a_plane_that_stands_in_the_scene_sweeps_through_a_head_that_turns(built, scene) -> None:
+    head, plane = P.Sphere(radius=2, key="it"), P.HalfSpace(P.RIGHT, at=(3, 0, 0))
+    head.cut_by(plane, goes_along=False)
+    scene.add(head)
+    scene.play(plane.animate(rate_func=linear).shift((-6, 0, 0)), P.Rotate(head, 1, axis=P.OUT))
+    assert np.allclose(plane.get_center(), (-3, 0, 0))
+    plane.shift((2, 0, 0))
+    scene.wait(.2)
+    f = built(scene=scene)
+    assert not f.gone("it", (1.9, 0, 0)) and f.gone("it", (.1, 0, 0), 5) and not f.gone("it", (-.1, 0, 0), 5)
+    assert f.gone("it", (-.9, 0, 0), -1) and not f.gone("it", (-1.1, 0, 0), -1)
+
+
+def test_what_goes_along_is_moved_and_turned_in_the_scene_s_directions(built, scene) -> None:
+    it = P.Box(3, 1, 2, key="it").rotate(math.pi / 2, axis=P.OUT)
+    plane = P.HalfSpace(P.UP, at=(0, 1, 0))
+    it.cut_by(plane)
+    scene.add(it)
+    scene.play(plane.animate.shift((0, -1, 0)))
+    scene.play(P.Rotate(plane, math.pi / 2, axis=P.OUT))
+    f = built(scene=scene)
+    assert not f.gone("it", (0, .9, 0)) and f.gone("it", (0, 1.1, 0))
+    assert f.gone("it", (0, .1, 0), 10) and not f.gone("it", (0, -.1, 0), 10)
+    assert f.gone("it", (-.1, 0, 0), -1) and not f.gone("it", (.1, 0, 0), -1)
+
+
+def test_a_group_is_cut_by_one_shape_that_stands_in_the_scene(built, scene) -> None:
+    a, b, words = P.Sphere(key="a"), P.Cube(key="b").shift((3, 0, 0)), P.Sphere(key="whole").shift((6, 0, 0))
+    group, plane = P.Group(a, P.Group(b, words)), P.HalfSpace(P.UP)
+    group.cut_by(plane, leave=words, cut_color=P.RED)
+    scene.add(group)
+    scene.play(group.animate.shift((0, 1, 0)))
+    f = built(scene=scene)
+    assert f.cutters("a") == f.cutters("b") and len(f.cutters("a")) == 1 and not f.cutters("whole")
+    assert f.gone("a", (0, .1, 0), -1)
+    assert [n["key"] for n in f.nodes if any(p["id"] == schema.PropertyId.CutColor for p in n.get("properties") or ())] == ["a", "b"]
+
+
+def test_in_the_group_it_moves_with_the_others_once(built, scene) -> None:
+    a, plane = P.Sphere(key="it"), P.HalfSpace(P.UP)
+    group = P.Group(a, plane)
+    a.cut_by(plane)
+    group.shift((0, 2, 0))
+    late = P.Group(P.Sphere(key="late"))
+    late[0].cut_by(other := P.HalfSpace(P.UP))
+    late.add(other)
+    late.shift((0, 2, 0))
+    f = built(group, late)
+    for key in ("it", "late"):
+        assert f.gone(key, (0, 2.1, 0)) and not f.gone(key, (0, 1.9, 0)), key
+
+
+def test_one_shape_cuts_several_and_goes_along_with_the_first(built, scene) -> None:
+    skin, heart, plane = P.Sphere(radius=2, key="skin"), P.Sphere(key="heart"), P.HalfSpace(P.RIGHT)
+    for x in (skin, heart):
+        x.cut_by(plane)
+    f = built(P.Group(skin, heart).shift((1, 0, 0)))
+    assert all(f.gone(k, (1.1, 0, 0)) and not f.gone(k, (.9, 0, 0)) for k in ("skin", "heart"))
+
+
+def test_several_shapes_leave_a_slab(built) -> None:
+    f = built(P.Sphere(key="it").cut_by(P.HalfSpace(P.UP, at=(0, .2, 0)), P.HalfSpace(P.DOWN, at=(0, -.2, 0))))
+    assert [f.gone("it", (0, y, 0)) for y in (-.3, -.1, .1, .3)] == [True, False, False, True]
+
+
+def test_the_copy_is_cut_as_the_original_and_what_is_said_of_it_then_takes_that_place(built) -> None:
+    heart = P.Box(1, 2, 3, key="heart").cut_by(P.HalfSpace(P.RIGHT))
+    other, same = heart.copy().cut_by(P.HalfSpace(P.LEFT)), heart.copy().shift((5, 0, 0))
+    other.node.key, same.node.key = "other", "same"
+    f = built(heart, other, same)
+    assert f.gone("heart", (.1, 0, 0)) and not f.gone("heart", (-.1, 0, 0))
+    assert f.gone("other", (-.1, 0, 0)) and not f.gone("other", (.1, 0, 0))
+    assert f.gone("same", (5.1, 0, 0)) and not f.gone("same", (4.9, 0, 0))
+    assert len({*f.cutters("heart"), *f.cutters("other"), *f.cutters("same")}) == 3
+
+
+def test_a_copy_shares_the_shape_that_stands_in_the_scene_and_a_group_s_copy_has_its_own(built) -> None:
+    a = P.Sphere(key="a").cut_by(P.HalfSpace(P.UP), goes_along=False)
+    b = a.copy().shift((0, 5, 0))
+    group = P.Group(c := P.Sphere(key="c"), plane := P.HalfSpace(P.UP))
+    c.cut_by(plane)
+    moved = group.copy().shift((0, 5, 0))
+    b.node.key, moved[0].node.key = "b", "moved"
+    f = built(a, b, group, moved)
+    assert f.gone("b", (0, 4.5, 0)) and not f.gone("moved", (0, 4.5, 0)) and f.gone("moved", (0, 5.1, 0))
+
+
+def test_whole_again_before_a_play_leaves_nothing_of_the_cut(built) -> None:
+    it, plane = P.Box(1, 2, 3, key="it").shift((1, 0, 0)), P.HalfSpace(P.UP)
+    assert it.cut_by(plane).cut_by(None) is it
+    assert np.allclose(plane.get_center(), (1, 0, 0))
+    f = built(it)
+    assert not any(n["kind"]["type"] in ("Cutter", "Group") for n in f.nodes[1:]) and not f.body("it")
+
+
+def test_a_line_after_a_play_cuts_there_and_makes_whole_there(built, scene) -> None:
+    it = P.Box(3, 1, 2, key="it")
+    scene.add(it)
+    scene.play(it.animate(rate_func=linear).shift((0, 2, 0)).rotate(math.pi / 2, axis=P.OUT))
+    assert it.cut_by(plane := P.HalfSpace(P.UP)) is it
+    assert np.allclose(plane.get_center(), (0, 2, 0))
+    scene.wait(1)
+    scene.play(it.animate.shift((0, 1, 0)))
+    assert np.allclose(plane.get_center(), (0, 3, 0))
+    it.cut_by(None)
+    scene.wait(1)
+    it.cut_by(plane)
+    scene.wait(1)
+    f = built(scene=scene)
+    assert not any(f.gone("it", (0, y, 0), 5) for y in (-3, 3))
+    assert f.gone("it", (0, 2.1, 0), 15) and not f.gone("it", (0, 1.9, 0), 15)
+    assert f.gone("it", (0, 3.1, 0), 29) and not f.gone("it", (0, 2.9, 0), 29)
+    assert not any(f.gone("it", (0, y, 0), 35) for y in (-3, 3, 9))
+    assert f.gone("it", (0, 3.1, 0), 45) and len(f.cutters("it")) == 1
+
+
+def test_another_cut_after_a_play_takes_the_place_of_the_first(built, scene) -> None:
+    a, b = P.Sphere(key="a").shift((-3, 0, 0)), P.Sphere(key="b").shift((3, 0, 0))
+    group = P.Group(a, b).cut_by(P.HalfSpace(P.UP))
+    scene.add(group)
+    scene.wait(1)
+    a.cut_by(P.HalfSpace(P.DOWN), cut_color=P.RED)
+    scene.wait(1)
+    b.cut_by(None)
+    copy = a.copy().shift((3, 0, 0))
+    copy.node.key = "copy"
+    scene.add(copy)
+    scene.wait(1)
+    f = built(scene=scene)
+    assert [f.gone("a", (-3, y, 0), 5) for y in (-.1, .1)] == [False, True]
+    assert [f.gone("a", (-3, y, 0), 15) for y in (-.1, .1)] == [True, False]
+    assert [f.gone("b", (3, y, 0), 15) for y in (-.1, .1)] == [False, True]
+    assert [f.gone("b", (3, y, 0), 25) for y in (-.1, .1)] == [False, False]
+    assert [f.gone("copy", (0, y, 0), 25) for y in (-.1, .1)] == [True, False] and len(f.cutters("copy")) == 1
+    assert f.prop("a", "cut_color", 5) == f.prop("a", "base_color", 5)
+    assert np.allclose(f.prop("a", "cut_color", 15), P.Sphere(cut_color=P.RED).node.cut_color)
+
+
+def test_a_cut_in_a_timeline_is_a_do(built, scene) -> None:
+    it = P.Sphere(key="it")
+    scene.add(it)
+    scene.timeline = P.Sequential(P.Wait(1), P.Do(it.cut_by, P.HalfSpace(P.UP)), P.Wait(1), P.Do(it.cut_by, None), P.Wait(1))
+    f = built(scene=scene)
+    assert [f.gone("it", (0, .1, 0), k) for k in (5, 15, 25)] == [False, True, False]
+
+
+def test_the_colour_of_the_faces(built, scene) -> None:
+    box = P.Box(cut_color="#a33a3a", key="it")
+    assert box.cut_color == P.Box().set(cut_color="#a33a3a").cut_color == P.ManimColor("#a33a3a") and P.Box().cut_color is None
+    plain = P.Box(color=P.BLUE, key="plain").shift((3, 0, 0))
+    scene.add(box, plain)
+    scene.play(box.animate.set(cut_color=P.WHITE), plain.animate.set(cut_color=P.WHITE))
+    f = built(scene=scene)
+    assert f.body("it") and f.prop("it", "cut_color", 0)[0] == pytest.approx(((0xa3 / 255 + .055) / 1.055) ** 2.4)
+    assert f.prop("plain", "cut_color", 0) == f.prop("plain", "base_color", 0)
+    assert f.prop("it", "cut_color", -1) == f.prop("plain", "cut_color", -1) == [1, 1, 1]
+
+
+def test_the_ready_made_solids_say_whether_they_bound_a_body() -> None:
+    bodies = [P.Sphere(), P.Dot3D(), P.Box(), P.Box(2, 2, 2, bevel=.2), P.Cylinder(), P.Cone(), P.Torus(), P.Line3D(), *P.Arrow3D(),
+              P.Extrusion(P.Annulus(), 1), P.Extrusion(P.Square(), 1, bevel=.1), P.SolidOfRevolution([(0, -1), (1, 0), (0, 1)])[0],
+              P.SolidOfRevolution(P.Circle(.5).shift(2 * P.RIGHT), axis=P.UP, angle=2)[0], P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 1)]),
+              P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 1)], closed=True)]
+    sheets = [P.Cone(show_base=False), P.ParametricSurface(lambda u, v: (u, v, 0)), P.Tetrahedron().faces[0]]
+    for m in bodies + sheets:
+        said = m.node.bounds_body()
+        assert said is (m in bodies), m
+        if m.node.mesh is not None:
+            assert said == meshes.BoundsBody(m.node.mesh)(), m
+
+
+def test_a_mesh_says_it_by_its_triangles(built) -> None:
+    faces = np.reshape(FACES, (-1, 3))
+    apart = CUBE[faces.ravel()]  # each corner stands once for each triangle, as in a file with flat normals
+    two = np.vstack([CUBE, CUBE * .5 + .25]), np.vstack([faces, faces + 8])
+    for name, mesh, body in [("closed", (CUBE, faces), True), ("apart", (apart, np.arange(36).reshape(-1, 3)), True),
+                             ("open", (CUBE, faces[1:]), False), ("inward", (CUBE, faces[:, ::-1]), False), ("overlapping", two, True),
+                             ("hollow", (two[0], np.vstack([faces, faces[:, ::-1] + 8])), True),
+                             ("sheet", (CUBE, np.vstack([faces[:2], faces[:2, ::-1]])), False)]:
+        assert P.Mesh(*mesh).closed is body, name
+    f = built(P.Mesh(CUBE, faces, key="it").stretch(-1, 0).cut_by(P.HalfSpace(P.UP)), P.Mesh(CUBE, faces, key="uncut"))
+    assert f.body("it") and not f.body("uncut")
+
+
+def test_closed_overrides_and_says_where_it_cannot_be(built) -> None:
+    faces = np.reshape(FACES, (-1, 3))
+    assert P.Mesh(CUBE, faces[1:], closed=True).closed and not P.Mesh(CUBE, faces, closed=False).closed
+    with pytest.warns(NotClosedWarning, match="CUT_NOT_CLOSED: Mesh.closed=True.*faces inwards"):
+        P.Mesh(CUBE, faces[:, ::-1], closed=True)
+    ball = lambda u, v: (P.expr.cos(u) * P.expr.sin(v), P.expr.sin(u) * P.expr.sin(v), -P.expr.cos(v))  # noqa: E731
+    span = dict(u_range=(0, P.TAU), v_range=(0, P.PI))
+    assert P.ParametricSurface(ball, closed=True, cut_color=P.RED, **span).closed
+    with pytest.warns(NotClosedWarning, match="exchange u and v"):
+        P.ParametricSurface(lambda u, v: ball(v, u), closed=True, u_range=span["v_range"], v_range=span["u_range"])
+    with pytest.raises(ValueError, match="holds no closed solid"):
+        P.ParametricSurface(ball, cut_color=P.RED, **span)
+    f = built(P.ParametricSurface(ball, closed=True, key="it", **span).cut_by(P.HalfSpace(P.UP)),
+              P.ParametricSurface(ball, key="sheet", **span).cut_by(P.HalfSpace(P.UP)))
+    assert f.body("it") and not f.body("sheet") and f.cutters("sheet")
+
+
+@pytest.fixture
+def machine(tmp_path, monkeypatch):
+    """A housing, gears of a closed, an open and an inward mesh, and a lid that is stretched."""
+    monkeypatch.setattr("palladion.files.beside", lambda site: tmp_path / "scene.py")
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
+    m = Maker()
+    faces = np.reshape(FACES, (-1, 3))
+    made = [m.triangle(CUBE, indices=m.rows(list(map(int, f.ravel())), np.uint16)) for f in (faces, faces[1:], faces[:, ::-1])]
+    m.add("nodes", name="housing", mesh=made[0], scale=[4, 4, 4])
+    m.add("nodes", name="gears", children=[2, 3, 4], translation=[1, 1, 1])
+    for name, mesh in zip(("closed", "open", "inward"), made, strict=True):
+        m.add("nodes", name=name, mesh=mesh)
+    (tmp_path / "palladion.json").write_text(json.dumps({"format": "palladion.project-1", "project": "test"}))
+    (tmp_path / "machine.glb").write_bytes(m.glb())
+    return P.Model("machine.glb", height=2, key="machine")
+
+
+def test_a_model_is_cut_and_its_parts_say_what_they_are(built, machine) -> None:
+    assert [machine[k].closed for k in ("housing", "closed", "open", "inward")] == [True, True, False, False]
+    machine["open"].closed = True
+    f = built(machine.cut_by(P.HalfSpace(P.UP), leave=machine["gears/closed"], cut_color=P.GOLD))
+    names = {n.get("key"): i for i, n in enumerate(f.nodes)}
+    assert f.cutters("housing") and f.cutters("open") and f.cutters("inward") and not f.cutters("closed")
+    assert [f.body(k) for k in ("housing", "closed", "open", "inward")] == [True, False, True, False]
+    c = machine["housing"].get_center()
+    assert f.gone("housing", c + (0, .1, 0)) and not f.gone("housing", c - (0, .1, 0)) and names
+
+
+def test_a_model_that_is_cut_turns_with_its_cut_and_a_part_is_cut_alone(built, machine, scene) -> None:
+    machine["housing"].cut_by(box := P.Box(1, 1, 1).move_to(machine["housing"].get_corner((1, 1, 1))))
+    scene.add(machine)
+    scene.play(P.Rotate(machine, 1, axis=P.OUT, about_point=P.ORIGIN))
+    at = box.get_center()
+    f = built(scene=scene)
+    assert f.gone("housing", at, -1) and not f.gone("housing", at, 0) and not f.cutters("closed")
+
+
+# -- what is refused -----------------------------------------------------------------------------------------
+def test_refusals_say_what_to_write_instead(scene) -> None:
+    ball = P.Sphere()
+    cases = [
+        (lambda: ball.cut_by(P.Box(2, 2, 2, bevel=.1)), ValueError, "leave its bevel= out"),
+        (lambda: ball.cut_by(P.Cone()), TypeError, "Cone.*what cuts is a P.HalfSpace, a P.Box"),
+        (lambda: ball.cut_by(P.Square()), TypeError, "what cuts is a P.HalfSpace"),
+        (lambda: ball.cut_by(P.RIGHT), TypeError, "ndarray.*what cuts is a P.HalfSpace"),
+        (lambda: ball.cut_by(), TypeError, "give it the shape to take away"),
+        (lambda: ball.cut_by(None, P.HalfSpace()), TypeError, "stands alone"),
+        (lambda: ball.cut_by(ball), ValueError, "cannot cut itself"),
+        (lambda: ball.cut_by(P.HalfSpace(), leave=P.Sphere()), ValueError, "is no part of"),
+        (lambda: ball.cut_by(P.HalfSpace(), leave=ball), ValueError, "holds no solid but what leave= names"),
+        (lambda: P.Group().cut_by(P.HalfSpace(P.UP, at=P.ORIGIN)), ValueError, "holds no solid"),
+        (lambda: P.Circle().cut_by(P.HalfSpace()), DiagnosticError, "P.Layer"),
+        (lambda: P.Group(ball, P.Circle()).cut_by(P.HalfSpace()), DiagnosticError, "Circle.*is a drawing.*leave=that"),
+        (lambda: ball.cut_by(*(P.HalfSpace(P.UP) for _ in range(5))), DiagnosticError, "cut by 5 shapes, and 4 can act on one solid"),
+        (lambda: ball.animate.cut_by(P.HalfSpace()), NotImplementedError, "a line of its own"),
+        (lambda: P.HalfSpace(P.ORIGIN), DiagnosticError, "no direction"),
+        (lambda: P.Circle().set(cut_color=P.RED), ValueError, "holds no closed solid"),
+        (lambda: P.Cone(show_base=False).cut_by(P.HalfSpace(), cut_color=P.RED), ValueError, "holds sheets alone"),
+        (lambda: P.ParametricSurface(lambda u, v: (u, v, P.ValueTracker(1).value * u)).cut_by(P.HalfSpace()), ValueError, "at=point"),
+    ]
+    for i, (do, kind, says) in enumerate(cases):
+        with pytest.raises(kind, match=f"(?s){says}"):
+            do()
+            pytest.fail(f"case {i} is not refused")
+    assert not ball.node.cut_by and not ball.node.children
+    group = P.Group(ball)
+    machine = P.Arrow3D().cut_by(P.HalfSpace())
+    with pytest.raises(ValueError, match="cut as a part of"):
+        machine.rod.cut_by(None)
+    assert group is not None
+
+
+def test_refusals_after_a_play(scene) -> None:
+    ball, box = P.Sphere(), P.Box().shift((3, 0, 0))
+    scene.add(ball, box)
+    scene.wait(1)
+    with pytest.raises(ValueError, match="the film shows it"):
+        ball.cut_by(box)
+    plane = P.HalfSpace(P.UP)
+    box.cut_by(plane, goes_along=False)
+    scene.play(plane.animate.shift(P.UP))
+    for k in range(3):
+        ball.cut_by(P.HalfSpace(P.UP))
+        scene.wait(1)
+    ball.cut_by(plane)
+    with pytest.raises(DiagnosticError, match="one that ended earlier in the film counts too"):
+        ball.cut_by(P.HalfSpace(P.UP))
+    assert scene.to_wire()

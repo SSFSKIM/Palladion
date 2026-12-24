@@ -154,7 +154,7 @@ class Face(Solid):
         normal = area / size
         if np.abs(p @ normal).max() > 1e-3 * reach:
             _refuse(f"{what}: the corners of face {number} do not lie in one plane: split it into triangles")
-        super().__init__(Shape(p, _triangles(p, normal, what, number), np.tile(normal, (len(p), 1))), place=middle, key=f"face.{number}",
+        super().__init__(Shape(p, _triangles(p, normal, what, number), np.tile(normal, (len(p), 1)), body=False), place=middle, key=f"face.{number}",
                          **look)
         self.node.double_sided = True  # a body may be open, or see-through, and its faces listed either way round
 

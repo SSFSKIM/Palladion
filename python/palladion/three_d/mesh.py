@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from palladion.core import Surface
+from palladion.core import Surface, meshes
 from palladion.theme.colors import BLUE, WHITE
 from palladion.theme.colors import color as _color
 
-from .coloring import SurfaceHandle, surface_color
+from .coloring import SurfaceHandle, say_closed, surface_color
 from .images import finish
 
 
@@ -29,15 +29,22 @@ class Mesh(SurfaceHandle):
     `color_by="height"` (or "x", "y") with `palette` and `color_range` colours it by value, as `ParametricSurface`, and
     `color_by=numbers`, one for each vertex, by those: a temperature, a pressure, a probability.
     `vertex_colors` gives each vertex a colour of its own, a name or red, green and blue from 0 to 1, or all of them as an
-    array of n x 3; what lies between the vertices is mixed. `color` tints them."""
+    array of n x 3; what lies between the vertices is mixed. `color` tints them.
+    Where it is cut open (`cut_by`) a face in `cut_color` closes it if it bounds a body, which its triangles say: along every
+    edge two run opposite ways, and they face outwards. `closed=` says otherwise."""
 
     def __init__(self, vertices, faces, *, normals=None, crease: float | None = None, color=None, color_by=None, palette=None,
                  color_range=None, vertex_colors=None, uvs=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = False,
-                 casts_shadows: bool = True, key: str | None = None):
+                 casts_shadows: bool = True, closed: bool | None = None, cut_color=None, key: str | None = None):
         own = None if color_by is None or isinstance(color_by, str) or callable(color_by) else color_by
         node = Surface(values=own, colors=None if vertex_colors is None else _linear(vertex_colors), positions=vertices, indices=faces, normals=normals, crease=crease, double_sided=double_sided,
                        casts_shadows=casts_shadows, key=key, type_name="Mesh", uvs=uvs)
         surface_color(node, type(self).__name__, color=color, default=BLUE if vertex_colors is None else WHITE, color_by=color_by, palette=palette,
                       color_range=color_range)
         finish(node, type(self).__name__, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion)
+        node.closed = meshes.BoundsBody(node.mesh)
+        if closed is not None:
+            say_closed(node, type(self).__name__, closed)
         super().__init__(node)
+        if cut_color is not None:
+            self.cut_color = cut_color

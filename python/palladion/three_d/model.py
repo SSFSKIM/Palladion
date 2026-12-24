@@ -143,6 +143,17 @@ class ModelPart(_Named, Owner):
     def _has_own_points(self) -> bool:
         return False
 
+    @property
+    def closed(self) -> bool:
+        """Whether all that is drawn of it bounds bodies (`SurfaceHandle.closed`); set, it says so of each surface."""
+        return all(m.closed for m in self.get_family() if isinstance(m, ModelSurface))
+
+    @closed.setter
+    def closed(self, value) -> None:
+        for m in self.get_family():
+            if isinstance(m, ModelSurface):
+                m.closed = value
+
 
 def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurface:
     m = piece.material
@@ -150,6 +161,7 @@ def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurfa
     node = Surface(mesh=piece.mesh, uvs=uvs, uvs2=uvs2, tangents=tangents, double_sided=m.double_sided, key=key, type_name="ModelSurface")
     node.base_color, node.opacity, node.metalness, node.roughness = (
         m.color, 0.0 if hidden else m.opacity, m.metalness, m.roughness)
+    node.closed = piece.body
     if any(m.emission):
         node.emission = m.emission
     laid: dict = {}
