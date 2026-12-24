@@ -145,8 +145,9 @@ class Job {
     for (const auto& f : q_.files) {
       if (f->path.starts_with("palladion/")) ok = say("is named as a module of the engine's", f->path);
       const std::string code = code_of(f->text);
-      if (std::smatch at; std::regex_search(f->text, at, engine) && code[std::size_t(at.position())] == 'i')
-        ok = say("imports a module of palladion.graph, the engine's own; a package's shader imports palladion.shader", f->path, line_at(code, std::size_t(at.position())));
+      for (std::sregex_iterator i(f->text.begin(), f->text.end(), engine), end; i != end; ++i)  // its name may be in quotes, which `code` lacks
+        if (const auto at = std::size_t(i->position()); code[at] == 'i')
+          ok = say("imports a module of palladion.graph, the engine's own; a package's shader imports palladion.shader", f->path, line_at(code, at));
       for (std::sregex_iterator i(code.begin(), code.end(), word), end; i != end; ++i)
         ok = say("uses " + i->str() + ", which can make one backend's code another's; a package's shader is one text for both", f->path, line_at(code, std::size_t(i->position())));
     }

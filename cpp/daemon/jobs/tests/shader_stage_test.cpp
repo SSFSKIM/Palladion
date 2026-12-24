@@ -263,6 +263,11 @@ TEST(ShaderStage, ASavedShaderIsCompiledBeforeItIsAskedFor) {
   saved.built("look.pldn", f.s.wire(), o, {elsewhere, file.string()});
   saved.look();
   EXPECT_TRUE(made.empty());  // it holds what was built
+  std::string returns;
+  for (const char c : first) returns += c == '\n' ? "\r\n" : std::string(1, c);
+  save(returns, 0);
+  saved.look();
+  EXPECT_TRUE(made.empty());  // the same lines
   save(second, 1);
   saved.look();
   ASSERT_EQ(made.size(), 1u);

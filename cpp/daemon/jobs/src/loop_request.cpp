@@ -447,7 +447,7 @@ SavedShaders& saved_shaders() {
     if (!package) return;
     std::vector<std::future<void>> made;
     for (const auto& s : package->shaders())
-      made.push_back(std::async(std::launch::async, [&] { g.device->computePipeline({s.module, s.module->entries[0].name, "ahead." + s.name}); }));
+      made.push_back(std::async(std::launch::async, [&] { g.device->computePipeline({s.module, s.module->entries[0].name, "ahead." + s.name, true}); }));
     for (auto& m : made) m.get();
   }, true);
   static const bool once = (end_at_once(), true);  // its thread may be anywhere in a build

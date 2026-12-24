@@ -33,7 +33,14 @@ std::optional<std::string> text_of(const std::filesystem::path& p) {
   std::ifstream f(p, std::ios::binary);
   std::ostringstream s;
   if (!f || !(s << f.rdbuf())) return std::nullopt;
-  return std::move(s).str();
+  // The SDK reads a line's end of any kind as "\n".
+  std::string out;
+  char before = 0;
+  for (const char c : s.view()) {
+    if (c != '\n' || before != '\r') out += c == '\r' ? '\n' : c;
+    before = c;
+  }
+  return out;
 }
 
 }  // namespace
@@ -99,7 +106,6 @@ void SavedShaders::built(const std::string& package, std::span<const std::uint8_
   scene->wire.assign(wire.begin(), wire.end());
   scene->options = options;
   scene->options.stage_seconds = nullptr;
-  scene->options.untried = false;
   scene->options.threads = std::max(1u, std::thread::hardware_concurrency() / 4);
   const std::lock_guard lock(m_);
   asked_ = now();

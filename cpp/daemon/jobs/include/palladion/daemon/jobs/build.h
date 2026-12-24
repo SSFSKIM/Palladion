@@ -128,7 +128,6 @@ struct BuildOptions {
   /// When set, each stage that ran, in order, with its wall time in seconds ("finish" last):
   /// the edit loop's build phases, by owner (K9.c).
   std::vector<std::pair<std::string, double>>* stage_seconds = nullptr;
-  bool untried = false;  // BuildRequest.untried
   bool allow_undrawn = false;  // tests only: ir::PackageBuild::allow_undrawn
 };
 

@@ -54,7 +54,15 @@ Reply ask(const W::RequestT& q) {
       if (kept.size() > 256) kept.pop_back();
     }
   }
-  if (theirs.valid()) return theirs.get();
+  if (theirs.valid()) {
+    try {
+      if (Reply r = theirs.get(); r->ended == W::Ended::Well) return r;
+    } catch (const std::exception&) {
+    }
+    // What failed the other one may have been its moment's fault: this one's failure is to be its own.
+    g_asked.fetch_add(1, std::memory_order_relaxed);
+    return shaderc::Client::shared().ask(q);
+  }
   const auto forget = [&] {
     const std::lock_guard lock(m);
     std::erase_if(kept, [&](const auto& k) { return k.first == key; });
