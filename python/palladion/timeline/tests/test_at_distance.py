@@ -468,6 +468,72 @@ def test_values_drive_the_lens_and_the_distance_as_numbers_do(frames):
     assert last.z == pytest.approx([40, 5]) and last.world[1].blur == pytest.approx(0, abs=1e-9)
 
 
+def focused(frame, aperture=.2, lens=20):
+    """How far ahead of the lens it is sharp, by the blur of the farthest thing, which is farther than that."""
+    far = frame.world[0]
+    return 1 / (far.blur / (aperture * lens) + 1 / far.z)
+
+
+@pytest.mark.parametrize("said", ["before", "after", "with", "beside"])
+def test_a_focus_given_as_a_distance_is_the_place_there_wherever_the_camera_goes(frames, said):
+    s = scene(dot().at_distance(300), dot().at_distance(24))
+    camera = s.camera
+    camera.aperture = .2
+    if said == "before":
+        camera.focus = 24
+    go = camera.animate.travel(8)
+    beside = [camera.animate.set(focus=24)] if said == "beside" else []
+    s.play(go.set(focus=24) if said == "with" else go, *beside)
+    if said == "after":
+        camera.focus = 24
+    s.play(camera.animate.travel(3, aside=1))
+    s.play(camera.frame.animate.scale(.8))  # which comes 4 nearer
+    s.play(camera.animate.set(distance=18))
+    s.play(camera.animate.orbit(.3))
+    first, *rest = frames(s, 0, 10, 15, 20, 25, 30, 40, 50)
+    assert focused(first) == pytest.approx(24 if said == "before" else 20, rel=1e-5)
+    for f in rest[:-1]:
+        assert focused(f) == pytest.approx(f.world[1].z, rel=1e-5) and f.world[1].blur == pytest.approx(0, abs=1e-6)
+    assert [focused(rest[k]) for k in (0, 2, 4, 5, 6)] == pytest.approx([16, 13, 9, 7, 7], rel=1e-5)  # an orbit changes nothing
+
+
+def test_an_orbit_after_a_travel_brings_the_camera_no_nearer(frames):
+    s = scene(dot().at_distance(300))
+    camera = s.camera
+    camera.set(aperture=.2, focus=24)
+    s.play(camera.animate.travel(3, aside=2))
+    s.play(camera.animate.orbit(.5, .2))
+    s.add(dot().at_distance(24))
+    s.play(camera.animate.travel(1, up=1))
+    s.play(camera.animate.orbit(-.3))
+    first, *rest = frames(s, 20, 30, 40)
+    assert [first.world[1].z, *(focused(f) for f in (first, *rest))] == pytest.approx([21, 21, 20, 20], rel=1e-5)
+    assert first.world[1].blur == pytest.approx(0, abs=1e-6)
+
+
+def test_a_focus_never_given_goes_with_the_camera_and_one_that_is_read_is_counted_as_it_is_given(frames):
+    s = scene(dot().at_distance(300))
+    s.camera.aperture = .2
+    s.play(s.camera.animate.travel(8))
+    assert [focused(f) for f in frames(s, 0, 10)] == pytest.approx([20, 20], rel=1e-5)
+    s = scene(dot().at_distance(300), mark := P.Dot())
+    s.camera.set(aperture=.2, focus=24)
+    mark.always.set_x(s.camera.focus / 10)
+    s.play(s.camera.animate.travel(8))
+    assert [f.flat[0][4] for f in frames(s, 0, 5, 10)] == pytest.approx([2.4] * 3, abs=1e-5)
+
+
+def test_a_focus_behind_the_lens_is_told():
+    s = scene(dot().at_distance(300))
+    s.play(s.camera.animate.set(focus=6).travel(8), s.camera.animate.set(aperture=.1))
+    s.camera.focus = 7
+    s.play(s.camera.animate.set(focus=9))
+    with pytest.warns(BehindCameraWarning) as told:
+        s.to_wire()
+    assert [str(w.message).split(" is behind")[0] for w in told if w.category is BehindCameraWarning] == [
+        "LAYER_BEHIND: camera.focus = 6", "LAYER_BEHIND: camera.focus = 7"]
+
+
 def test_a_pull_of_the_focus_moves_nothing(frames):
     near, mark = dot().at_distance(10), P.Dot()
     s = scene(near, mark)
@@ -504,6 +570,55 @@ def test_moves_of_the_camera_that_overlap_add_up(frames):
     assert frames(s, 20)[0].z == pytest.approx([25])
     _, last = ends(lambda c: c.animate.orbit(.1), lambda c: c.animate.orbit(.2), lambda c: c.animate.orbit(-.3))
     assert last.z == pytest.approx([29])
+
+
+def later(move, wait):
+    return P.Sequential(P.Wait(wait), move)
+
+
+def test_a_travel_goes_on_while_the_camera_pans_and_turns(frames):
+    """Each move acts on the placement that those before it give at that moment."""
+    s = scene(dot().at_distance(30))
+    s.play(s.camera.animate(run_time=2, rate_func=P.linear).travel(4), later(s.camera.frame.animate.shift(P.RIGHT), .5))
+    early, late = frames(s, 10, 20)
+    assert (early.z, late.z) == ([28], [26])
+    assert late.world[0].at() == pytest.approx([-1 * 20 / 26 * 1, 0], abs=1e-5)
+    # A quarter of a turn, and a travel that starts amid it: it goes the way the camera looks at each moment.
+    s = scene(mark := P.Dot(), dot().at_distance(300))
+    mark.always.move_to(s.camera.look_at)
+    turn = s.camera.animate(run_time=2, rate_func=P.linear).orbit(90 * P.DEGREES)
+    s.play(later(s.camera.animate(run_time=1, rate_func=P.linear).travel(4), .5), turn)
+    for f, share, angle in zip(frames(s, 5, 10, 15, 20), (0, .5, 1, 1), (22.5, 45, 67.5, 90), strict=True):
+        ahead = np.radians(angle)  # it looks along +y, and turns to the left
+        assert f.flat[0][4:] == pytest.approx([-4 * share * np.sin(ahead), 4 * share * np.cos(ahead)], abs=1e-5)
+
+
+def test_a_move_to_a_place_ends_there_and_what_still_runs_goes_on_from_it(frames):
+    def film(first, second, wait):
+        s = scene(mark := P.Dot(), dot().at_distance(300))
+        mark.always.move_to(s.camera.look_at)
+        s.play(first(s.camera), later(second(s.camera), wait))
+        return s
+
+    def travel(run_time):
+        return lambda c: c.animate(run_time=run_time, rate_func=P.linear).travel(aside=4)
+
+    def to(run_time):
+        return lambda c: c.animate(run_time=run_time, rate_func=P.linear).set(look_at=(-2, 3, 0))
+
+    f, g = frames(film(travel(1), to(1), .5), 10, 15)
+    assert f.flat[0][4:] == pytest.approx([(4 - 2) / 2, 1.5], abs=1e-5) and g.flat[0][4:] == pytest.approx([-2, 3], abs=1e-5)
+    f, g = frames(film(travel(2), to(.5), .5), 10, 20)  # half of the travel is left
+    assert f.flat[0][4:] == pytest.approx([-2, 3], abs=1e-5) and g.flat[0][4:] == pytest.approx([0, 3], abs=1e-5)
+    f, = frames(film(to(1), travel(.5), .2), 10)  # which starts after the move to the place, and adds to it
+    assert f.flat[0][4:] == pytest.approx([2, 3], abs=1e-5)
+
+
+def test_moves_count_in_the_order_they_start_and_not_as_they_are_written(frames):
+    s = scene(mark := P.Dot(), dot().at_distance(300))
+    mark.always.move_to(s.camera.look_at)
+    s.play(later(s.camera.animate(run_time=.5).set(look_at=(-2, 3, 0)), .5), s.camera.animate.travel(aside=4))
+    assert frames(s, 10)[0].flat[0][4:] == pytest.approx([-2, 3], abs=1e-5)
 
 
 # -- by where a thing is seen ------------------------------------------------------------------------------
@@ -693,7 +808,7 @@ def goes_two_ways():
     (turns_into_what_is_elsewhere, "Give what it turns into no distance"),
     (turns_from_flat, "Give what it turns into no distance"), (takes_the_shape_of_what_is_elsewhere, "stand differently"),
     (a_part_of_its_own, "call it on the whole"), (a_part_made_flat, "call it on the whole"), (a_part_moved, "call it on the whole"),
-    (amid_a_move_of_the_camera, "between two plays"), (copied_when_fixed, r"copy\.fix_in_frame\(\)"),
+    (amid_a_move_of_the_camera, r"Write `x\.at_distance\(30\)` on a line of its own, before that play or after it"), (copied_when_fixed, r"copy\.fix_in_frame\(\)"),
     (lambda: dot().at_distance(0), "above 0"), (lambda: dot().at_distance(None, shutter=True), "is flat"),
     (lambda: dot().animate.at_distance(None), r"P\.Do\(x\.at_distance, None\)"), (lambda: dot().animate.at_distance(3), r"`\.animate\.move_to_distance\(d\)`"),
     (lambda: dot().at_distance(bottom=5, top=40, distance=5), "a few strips"), (lambda: P.Sphere().at_distance(5), "3D world"),

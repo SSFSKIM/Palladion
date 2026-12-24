@@ -147,17 +147,22 @@ def _holder(h):
 
 def _come(scene) -> float | None:
     """How far the camera has come forward by this line since the first frame, or None where the script does not know."""
+    if at_line.script() is None:
+        return 0.0
+    came, by_frame = scene.camera._come(), zoomed(scene)
+    return None if came is None or by_frame is None else came + by_frame
+
+
+def zoomed(scene) -> float | None:
+    """How much of that is by `camera.frame`."""
     from palladion.timeline.view import frame_height, frame_of
 
     if at_line.script() is None:
         return 0.0
-    camera = scene.camera
     try:
-        height, first = scene.camera.frame.height, frame_of(scene)[1]
+        return scene.camera._plane() * (frame_of(scene)[1] - scene.camera.frame.height) / frame_height(scene)
     except DiagnosticError:
         return None
-    came = camera._come()
-    return None if came is None else came + camera._plane() * (first - height) / frame_height(scene)
 
 
 def _came_to(scene, distance, method: str) -> float:
@@ -165,8 +170,8 @@ def _came_to(scene, distance, method: str) -> float:
     came = _come(scene)
     if came is None:
         _refuse(f"{method}(...): a distance is counted from where the camera first stood, and how far it has come at this line the "
-                "script does not know, for it follows a value. With `seen_at=`, a moment, the distance is counted from where the "
-                "camera is then")
+                "script does not know: it follows a value, or a move of it went on after another had set its place. With "
+                "`seen_at=`, a moment, the distance is counted from where the camera is then")
     if abs(came) < 1e-9:
         return 0.0
     if not is_expr(distance) and distance <= came:
@@ -176,17 +181,20 @@ def _came_to(scene, distance, method: str) -> float:
 
 
 def _told_behind(h, distance) -> None:
-    """Warns of a number that puts something behind the camera."""
+    """Warns of a number that puts `h` behind the camera."""
     stands = h.__dict__.get("_stands")
     if (state := at_line.script()) is None or is_expr(distance) or (
             stands is not None and stands.from_there and "_restood" not in h.__dict__):
         return
     came = _come(state._scene())
     if came is not None and distance <= came:
-        warn_at(BehindCameraWarning(
-            "LAYER_BEHIND", f"move_to_distance({distance:g}) goes behind the camera, which has come {came:g} units forward by this "
-            f"line, and is not seen there: a distance is counted from where the camera first stood. {came + 2:g} is 2 units ahead of "
-            "it now"), *call_site()[:2])
+        told_behind(f"move_to_distance({distance:g}) goes", came, call_site())
+
+
+def told_behind(what: str, came: float, site) -> None:
+    warn_at(BehindCameraWarning(
+        "LAYER_BEHIND", f"{what} behind the camera, which has come {came:g} units forward by then: a distance is counted from "
+        f"where the camera first stood. {came + 2:g} is 2 units ahead of it there"), *site[:2])
 
 
 def at_distance(h, distance, seen_at=None, shutter=None, bottom=None, top=None):
@@ -331,9 +339,9 @@ def copied(handle, memo: dict) -> None:
 class Stand(_Say):
     """From here on `mobject` stands so, where and as large as it is seen at this moment."""
 
-    def __init__(self, mobject, stands: str, shutter: bool | None = None, came: float = 0.0):
+    def __init__(self, mobject, stands: str, shutter: bool | None = None, came: float = 0.0, distance=None):
         super().__init__(mobject)
-        self.stands, self.shutter, self.came = stands, shutter, came
+        self.stands, self.shutter, self.came, self.distance = stands, shutter, came, distance
         self.known = at_line.script() is not None  # whether `came` is the camera's at this line
         self.anchor = _middle(mobject)
 
@@ -364,7 +372,7 @@ def _line(stands: str, method: str):
                              "so that it does not jump. seen_at is for one that no play has shown")
         _drawing(h, method)
         state = at_line.script()
-        stand = Stand(h, WORLD, shutter, 0.0 if state is None else _came_to(state._scene(), distance, method))
+        stand = Stand(h, WORLD, shutter, 0.0 if state is None else _came_to(state._scene(), distance, method), distance)
         h.__dict__["_restood"] = WORLD
         if (tracker := h.__dict__.get("_distance")) is None:
             h._distance = ValueTracker(distance)
@@ -877,8 +885,11 @@ def _came_by(compiler, item: Stand, moves: bool) -> float:
             map(moves_it, (*getattr(it, "items", ()), *getattr(it, "animations", ()))))
 
     if any(map(moves_it, kids[at if item.known else 0:at + 1])):
-        _refuse("at_distance(...) beside a move of the camera in one play: a distance is counted from where the camera first stood, "
-                "and how far it has come amid the play the script does not know. Write the line between two plays", item.site)
+        site = kids[at].__dict__.get("_play_site") or getattr(kids[at], "site", None) or item.site
+        said = f"at_distance({'...' if is_expr(item.distance) else format(item.distance, 'g')})"
+        _refuse(f"{said} of {_said(item.mobject)} in the play at {site[0].rsplit('/', 1)[-1]}:{site[1]}, which also moves the camera: a "
+                "distance is counted from where the camera first stood, and how far it has come amid the play the script does not "
+                f"know. Write `x.{said}` on a line of its own, before that play or after it", item.site)
     return item.came
 
 

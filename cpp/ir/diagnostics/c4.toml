@@ -7,7 +7,7 @@ fix = "Correct what is named. at_distance() on the outermost group that is to st
 
 [LAYER_BEHIND]
 severity = "warning"
-summary = "move_to_distance(...) puts something behind the camera, where it is not seen: a distance is counted from where the camera first stood, and it has travelled farther than that."
+summary = "A distance given to move_to_distance(...) or camera.focus is behind the camera, where nothing is seen: a distance is counted from where the camera first stood, and it has travelled farther than that."
 fix = "Give a distance greater than the camera has come, or leave the thing where it was."
 
 [LAYER_UNSUPPORTED]
