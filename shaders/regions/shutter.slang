@@ -373,8 +373,9 @@ void csCards(uint3 id : SV_DispatchThreadID) {
         }
     }
     if (last == ~0u) return;
-    // Close together as far as eight go; what goes faster is a wider smear, which hides wider steps.
-    const uint least = uint(clamp(ceil(min(farthest / g.p->close, max(float(kMoments), farthest / g.p->apart))), 1.0, 64.0));
+    // Close together as far as eight go, half as far as a view's instants, of which there are two at least: a line that goes
+    // by a pixel is not as sharp as one at rest. What goes faster is a wider smear, which hides wider steps.
+    const uint least = uint(clamp(ceil(min(2.0 * farthest / g.p->close, max(float(kMoments), farthest / g.p->apart))), 1.0, 64.0));
     const uint n = least == 1u ? 1u : 2u << firstbithigh(least - 1u);
     const CardTile kind = last >= ranks.x ? CardTile::AMONG : hides ? CardTile::COVER : CardTile::OVER;
     cards->tiles[tile] = CardWord(kind, n, farthest < kStill, last + 1u).word;
