@@ -27,7 +27,7 @@ from palladion.timeline.stepped import Stepped
 from .bend import TOLERANCE, Marks, bendables
 from .chain import Chain
 from .drawn import Drawings
-from .head import Face
+from .head import Acting
 from .loose import Stage, bone
 from .paces import Legs
 from .parts import Bent, Carried, Limb, bend, bent_by, dots, map_of, outline_of, outlines, part_called
@@ -216,7 +216,7 @@ class Rig(Posed):
         for m in parts:
             if isinstance(m, Drawings):
                 self._poses_drawings(m, name or (on if isinstance(on, str) and on in self._places else None))
-            elif isinstance(m, Face):
+            elif isinstance(m, Acting):
                 self._poses_face(m, name or "face", on)
         if name is not None:
             self._drawn[name] = parts[0]
@@ -255,7 +255,7 @@ class Rig(Posed):
         if row is not None:
             c.rows[name] = row
 
-    def _poses_face(self, face: Face, name: str, on) -> None:
+    def _poses_face(self, face: Acting, name: str, on) -> None:
         """A face is in the figure's poses: `{"face": {"happy": 1, "turn": .2}}`, and its features by their own names, `{"mouth": "oh"}`."""
         c, own = self._controls, face._controls
         if taken := {name, *own.drawings, *own.pairs} & {*c.drawings, *c.pairs, *c.whole, *self._places, *self.skeleton.chains}:
