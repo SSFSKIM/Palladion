@@ -303,7 +303,7 @@ void register_kinds(Registry& r) {
   data.name = "surface";
   surface.inputs = {data};
   surface.params = {param("sheets", ParamType::Hash), param("leaf_steps", ParamType::U32, true), param("moments", ParamType::U32, true),
-                    param("opaque", ParamType::Bool), param("count", ParamType::U32)};
+                    param("opaque", ParamType::Bool), param("count", ParamType::U32, true)};
   add(std::move(surface));
   NodeKind scene;
   scene.id = kSceneRays;
