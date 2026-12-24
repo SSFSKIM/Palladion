@@ -54,8 +54,13 @@ double lit(double v) { return v > 0.04045 ? std::exp(2.4 * std::log((v + 0.055) 
 bool plus_in(const Picture& p, std::uint32_t group) {
   if (p.groups[group].is_mask) return false;
   if (p.groups[group].blend == Blend::Plus) return true;
-  for (const Draw& d : p.draws)
-    if (d.group == group && d.paint.source && plus_in(*d.paint.source, 0)) return true;
+  for (const Draw& d : p.draws) {
+    if (d.group != group) continue;
+    if (d.paint.source && plus_in(*d.paint.source, 0)) return true;
+    if (d.paint.form)
+      for (const auto& l : d.paint.form->lights)
+        if (l.add) return true;
+  }
   for (std::uint32_t g = group + 1; g < p.groups.size(); ++g)
     if (p.groups[g].parent == group && plus_in(p, g)) return true;
   return false;
