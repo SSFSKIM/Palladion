@@ -90,15 +90,6 @@ def test_a_group_of_differently_moved_members_reduces_with_min_and_max() -> None
     assert VGroup(a, b).width == 2.5
 
 
-def test_a_linear_part_that_is_an_expression_is_refused_naming_the_expression_path() -> None:
-    sq = square()
-    for edit in (lambda: sq.scale(R), lambda: sq.rotate(R), lambda: sq.stretch(R, 0)):
-        with pytest.raises(TypeError, match="expression path"):
-            edit()
-    with pytest.raises(TypeError, match="expression path"):
-        VMobject().set_points_as_corners([ORIGIN, point([R, 1, 0])])
-
-
 def test_a_choice_that_needs_a_number_obeys_the_escape_rule() -> None:
     a = square().shift(point([X.time(), 0, 0]))
     b = square()

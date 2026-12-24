@@ -32,11 +32,46 @@ class Add(ManimAnimation):
             from palladion.mobject import Group
 
             mobject = Group(*mobjects)
+            if mobject.trackers:  # a value is put on the scene as an object is, and belongs to none of them
+                mobject.trackers = ()
+                mobject._set_members(list(dict.fromkeys(mobjects)))
         super().__init__(mobject, run_time=run_time, introducer=True, **kwargs)
         self.suspend_mobject_updating = False
 
     def removes(self):
         return ()
+
+
+class _Say(ManimAnimation):
+    """Says something of `mobject` at a moment (`Item._said`) and changes nothing else."""
+
+    def __init__(self, mobject, *says):
+        super().__init__(mobject, run_time=0.0, suspend_mobject_updating=False)
+        self._says = [(what, mobject, value) for what, value in says]
+
+
+def listed(method: str, *mobjects):
+    """What `scene.<method>(*mobjects)` does at a moment of the timeline: an item, or None where it does nothing."""
+    from .remove import Remove
+
+    if not mobjects:
+        return None
+    if method in ("remove", "clear"):
+        return Remove(*mobjects)
+    if method == "replace":
+        from palladion.morph.transform import ReplacementTransform
+
+        return ReplacementTransform(*mobjects, run_time=0)
+    if method in ("remove_foreground_mobjects", "remove_foreground_mobject"):
+        return _Say(Add(*mobjects).mobject, ("foreground", False))
+    said = {"add": [("order", "last")], "bring_to_front": [("order", "front")],
+            "bring_to_back": [("foreground", False), ("order", "back")],
+            "add_foreground_mobjects": [("order", "last"), ("foreground", True)],
+            "add_foreground_mobject": [("order", "last"), ("foreground", True)]}[method]
+    item = Add(*mobjects)
+    item._subjects_given = tuple(mobjects)
+    item._says = [(what, item.mobject, value) for what, value in said]
+    return item
 
 
 __all__ = ["Add"]

@@ -170,11 +170,12 @@ class _Start(_Eval):
         return self.at_start(values[k]) if isinstance(values[k], Expr) else np.float64(values[k])
 
     def linear(self, node: N.Node) -> np.ndarray:
-        """`node`'s own transform without its translation: its rotation, then its angle about Z, then its scale, as
-        the evaluator has it (cpp/eval/src/scene.cpp, local_transform)."""
+        """`node`'s own transform without its translation: its rotation, its angle about Z, its skew and its scale, as
+        the evaluator has it (cpp/eval/src/properties.cpp, linear_part)."""
         with np.errstate(all="ignore"):
             q = np.array([self.component(node, N.P.Rotation, k) for k in range(4)])
             a = self.component(node, N.P.Angle, 0)
+            xy, xz, yz = (self.component(node, N.P.Skew, k) for k in range(3))
             scale = np.array([self.component(node, N.P.Scale, k) for k in range(3)])
             norm = np.sqrt(q @ q)
             x, y, z, w = q / norm if norm > 0 else (0.0, 0.0, 0.0, 1.0)
@@ -182,7 +183,10 @@ class _Start(_Eval):
                              [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
                              [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
             c, s = np.cos(a), np.sin(a)
-            return turn @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) * scale
+            turned = turn @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+            if xy or xz or yz:
+                turned = turned @ np.array([[1, xy, xz], [0, 1, yz], [0, 0, 1]])
+            return turned * scale
 
 
 def _shining_from(azimuth: float, elevation: float) -> tuple[float, float, float, float]:

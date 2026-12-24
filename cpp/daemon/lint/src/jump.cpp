@@ -50,7 +50,8 @@ bool jumped(const Spot& p, const Spot& a, const Spot& b, const Spot& q) {
 
 }  // namespace
 
-std::vector<Jump> jumps(const Elements& e, const S::Composition& c, const eval::SceneEvaluator& evaluator, const Box& frame) {
+std::vector<Jump> jumps(const Elements& e, const S::Composition& c, const eval::SceneEvaluator& evaluator, const Box& frame,
+                        const EveryFrame& also) {
   const std::uint32_t n = e.nodes.size(), view = c.view_group();
   const eval::FrameGrid& grid = evaluator.grid();
   const std::int64_t frames = evaluator.duration();
@@ -62,6 +63,7 @@ std::vector<Jump> jumps(const Elements& e, const S::Composition& c, const eval::
     Spots out(n);
     if (at < 0 || at >= frames) return out;
     const eval::EvaluatedScene s = seen_at(evaluator, c, grid.frame_start(at));
+    if (also) also(at, s);
     // The camera's group in the plane, and its inverse.
     double xx = 1, xy = 0, yx = 0, yy = 1, x0 = 0, y0 = 0;
     if (view < n) {

@@ -81,6 +81,8 @@ def _unit(direction, what: str) -> tuple:
     """Manim's `normalize(direction)` in the plane: numbers as numpy computes them, else
     expressions (a zero direction nudges nothing); a z that is not 0 is refused."""
     d = list(np.asarray(direction, dtype=object).reshape(-1))
+    if len(d) == 2:
+        d.append(0.0)
     if len(d) != 3:
         raise ValueError(f"{what}: direction is a vector of 3 numbers, not {direction!r}")
     if not zero(d[2]):

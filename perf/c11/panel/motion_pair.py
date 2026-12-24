@@ -49,7 +49,7 @@ def _planes(package, env):
 
 
 def reference(shot):
-    """Alternate scores of the same timeline share one movie, not one script."""
+    """A shot has one movie, under either of its names."""
     timeline = suite.NATIVE_CUTS.get(shot["name"], shot["name"])
     return json.loads((Path(__file__).parents[1]/"library"/timeline/"source.json").read_bytes())
 
