@@ -28,7 +28,10 @@ void keepSeen(VSOut i, float4 seen, DepthPlane dp, uint m) {
     const uint opacity = packOpacity(seen.a);
     if (opacity != 0u) keepFragment(p, uint4(i.draw << 16 | opacity | m, asuint(z), packSlopes(z, dp.slope), packLight(seen.rgb)));
 }
+// The depth test, which leaves out what lies well behind (view.cpp's over_opaque), comes first: a shader that writes to memory
+// would otherwise run for every fragment.
 [shader("fragment")]
+[earlydepthstencil]
 void fsSee(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage) {
     const DepthPlane dp = depthPlane(i.clip, float2(gScene.step.size.xy));
     if (culled(i.faces, front)) return;

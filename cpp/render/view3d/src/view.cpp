@@ -623,6 +623,9 @@ Cost raster_cost(bool apple, const char* triangles) {
 constexpr U kGroupTickets = 64 * 2;  // the words of one group's tickets for short lists
 
 constexpr U kMostSorts = 4096;  // dispatches of the pass that sorts the tiles of cards: one for each part in view
+// The build's attachment on Vulkan: the depth of what is opaque, which its shader reads too, and which the hardware compares with
+// first (over_opaque). glass_step's is the same use.
+constexpr gpu::Attachment kOverOpaque{.use = 5, .load = true, .store = false};
 // The products of the surfaces given as a formula follow a drawing pass's own uses, each product once.
 constexpr U kSurfacePort = 0, kPicturePort = 1, kOpaqueUses = 6, kBuildUses = 12, kStepUses = 5;
 // Where a fragment stage draws them it reads the corners too, for the images on them.
@@ -667,9 +670,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
              {"color", Texture, Scratch, RGBA16Float, color, 4},
              {"draw", Texture, Scratch, R32Uint, color, 4},
              {"depth", Texture, Scratch, Depth32Float, gpu::kTexDepthTarget | gpu::kTexSampled, 4},
-             // Set the 4x extent without attaching the sampled opaque depth.
-             // Memoryless on Apple. Vulkan backs this with ordinary memory:
-             // discard it each time and let successive views share the target.
+             // Apple's: sets the 4x extent without attaching the sampled opaque depth. Memoryless.
              {"extent", Texture, Scratch, Depth32Float, extent, 4},
              {"heads"}, {"nodes"}, {"tail arguments"}};
   // Fill clears the entire plane, including counts and tickets. Build
@@ -701,6 +702,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     f.slots[Shaded] = {"addresses"};
     auto& draw = f.passes[Opaque].uses;
     draw.erase(draw.begin() + 2);  // its colour
+    auto& see = f.passes[Build].uses;
+    see.erase(see.begin() + 10), see[kOverOpaque.use].stages |= gpu::kStageDepthTarget;
     if (lit) f.passes[Build].uses.push_back(own(Shaded, Read, fr));
   }
   for (const auto pass : {Opaque, Build}) use_surfaces(f.passes[pass], nodes.front(), vf);
@@ -754,7 +757,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
       f.slots.push_back({"films", Texture, Scratch, RGBA16Float, color, 4});
       PassTemplate films{"films", Render, 0, Axis::None, f.passes[Build].uses, {}, {}, Meshes};
       films.cost = raster_cost(apple, "transparent");
-      films.uses.erase(films.uses.begin() + 10);  // the extent
+      films.uses[kOverOpaque.use].stages = fr;
       films.uses[9].access = ReadWrite;
       films.uses.push_back(own(FilmLight, Write, gpu::kStageColorTarget));
       f.passes.insert(f.passes.begin() + Resolve, std::move(films));
@@ -1382,7 +1385,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   targets[shaded ? 1 : 2].store = lists;  // the depth, for the build alone
   const gpu::Attachment film{.use = film_use};
   auto* e = films ? c.list.render(c.pass, {&film, 1}, blended ? area : gpu::RenderArea{})
-                  : build ? c.list.render(c.pass, {&extent, 1}, area)
+                  : build ? c.list.render(c.pass, {shaded ? &kOverOpaque : &extent, 1}, area)
                   : opaque ? c.list.render(c.pass, std::span(targets).first(shaded ? 2 : 3), area) : c.open();
   if (!e) return;
   auto addr = [&](U i) { return e->address(c.uses[i][0]); };
@@ -1492,7 +1495,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     push.heads = addr(7);
     push.counter = addr(8);
     push.nodes = addr(9);
-    if (lit) push.shaded = addr(kBuildUses - films) + lit_step::head_words(*c.nodes.front()) * sizeof(Bytes);
+    if (lit) push.shaded = addr(kBuildUses - shaded) + lit_step::head_words(*c.nodes.front()) * sizeof(Bytes);
     e->bump({8, 0, pool_words(c.sizes, Nodes), 8, 0, gpu::BumpForm::Guarded});
   }
   if (counts && opaque) {
@@ -1510,12 +1513,12 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   if (!draw_chunks(c, *e, build ? images_step::of_draws(pipelines, films ? BlendFilms : BuildMesh) : images_step::of_draws(pipelines, OpaqueMesh, lists ? CutMesh : OpaqueCutMesh), push, f,
                    build && blended ? std::span<const ChunkRange>(some) : std::span<const ChunkRange>(all),
                    films ? Copied::None : build ? Copied::SeenThrough : Copied::Solid,
-                   build ? kBuildUses + lit - films : kOpaqueUses - shaded, c.nodes.front()->params[2].u)) return;
+                   build ? kBuildUses - shaded + lit : kOpaqueUses - shaded, c.nodes.front()->params[2].u)) return;
   if (build && !films && !v.glyphs.empty()) {
     push.glyphs = addr(2);
     push.curves = addr(3);
     push.words = addr(4);
-    if (!card_push(c, *e, f, push, kBuildUses + lit)) return;
+    if (!card_push(c, *e, f, push, kBuildUses - shaded + lit)) return;
     e->draw(c.pipelines[BuildCards], &push, sizeof push, U(v.glyphs.size() * 6));
     count_draw(U(v.glyphs.size() * 6));
   }
@@ -1674,6 +1677,15 @@ void upload(const void* context, U k, const Target& t, std::span<std::byte> unif
 gpu::RenderPipelineDesc cut(gpu::RenderPipelineDesc p) {
   p.fragment = p.fragment == "fsId" ? "fsIdCut" : "fsCut";
   p.label += ".cut";
+  return p;
+}
+
+// see_through.slang keeps a sample that lies before what is opaque, or where that is, by a depth that it works out from the corners;
+// the raster's own differs in its last places, and on an edge-on triangle by the part of a pixel that its corners are rounded to. So the
+// hardware leaves out only what lies behind by more, and the shader decides the rest.
+gpu::RenderPipelineDesc over_opaque(gpu::RenderPipelineDesc p) {
+  p.depthCompare = gpu::CompareOp::GreaterEqual, p.depthWrite = false;
+  p.depthBias = 256, p.depthSlope = 0.25f;
   return p;
 }
 
@@ -1873,7 +1885,6 @@ std::vector<SlotTemplate> slots() {
   using enum gpu::Memory;
   std::vector<SlotTemplate> out{{"glyphs", Bytes, Stream}, {"curves", Bytes, Stream}, {"words", Bytes, Stream}, {"initial", Bytes, Stream},
                                 {"pools"}, {"report", Bytes, Readback},
-                                {"extent", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4},  // the stored view's
                                 {"heads"}, {"nodes"}, {"tail arguments"}};
   out[Heads].lifetime_local = out[Nodes].lifetime_local = true;
   return out;
@@ -1888,13 +1899,13 @@ PassTemplate initialize(const Own& o) {
 PassTemplate report(const Own& o) {
   return {"report", Copy, 0, Axis::None, {use(o(Pools), Read, kStageCopy), use(o(Report), Write, kStageCopy)}, {}, {}};
 }
-constexpr U kGlassUses = 12;
+constexpr U kGlassUses = 11;
 PassTemplate build(gpu::DeviceClass c, const NodeShape& view, const Own& o) {
   constexpr U vf = gpu::kStageVertex | gpu::kStageFragment, fr = gpu::kStageFragment;
   PassTemplate p{"build", Render, 0, Axis::None,
                  {use(o.uniforms, Read, vf), use(o.records, Read, vf), use(o(Glyphs), Read, vf), use(o(Curves), Read, fr), use(o(Words), Read, fr),
-                  use(o.depth, Read, fr), use(o.color, Read, fr), use(o(Heads), ReadWrite, fr), use(o(Pools), ReadWrite, fr),
-                  use(o(Nodes), Write, fr), use(o(Extent), Write, gpu::kStageDepthTarget), use(o.meshes, Read, vf)}, {}, {}, o.meshes};
+                  use(o.depth, Read, fr | gpu::kStageDepthTarget), use(o.color, Read, fr), use(o(Heads), ReadWrite, fr), use(o(Pools), ReadWrite, fr),
+                  use(o(Nodes), Write, fr), use(o.meshes, Read, vf)}, {}, {}, o.meshes};
   p.cost = raster_cost(c == gpu::DeviceClass::AppleTile, "transparent");
   if (o.lit != Own::kNot) p.uses.push_back(use(o.lit, Read, fr));
   use_surfaces(p, view, vf);
@@ -1945,7 +1956,6 @@ bool sizes(const SizeContext& c, U width, U height, U views, const Own& o, Sizes
   s.counts.push_back({"place bytes", places, std::nullopt});
   s.slots[o(Nodes)] = places + nodes * 32;
   s.slots[o(Indirect)] = Bytes(s.bands) * 12;
-  s.extents[o(Extent)] = {width, height};
   return true;
 }
 
@@ -2003,7 +2013,7 @@ std::vector<ExecPipeline> pipelines(bool lit) {
     p.depthWrite = false;
     p.vertex = card ? "vsCard" : "vsSee";
     p.fragment = card ? "fsCardBuild" : "fsSee";
-    out.push_back(p);
+    out.push_back(card ? p : raster_step::over_opaque(p));
   }
   out.push_back(gpu::ComputePipelineDesc{m[2], "csFoursArgs", name + ".arguments"});
   for (U k = 0; k < 4; ++k) out.push_back(gpu::ComputePipelineDesc{m[3 + k], "csTail", name + ".tail" + std::to_string(k)});
@@ -2035,8 +2045,7 @@ void record_films(RecordContext& c, const raster_step::Pipelines& pipelines, U v
 
 void record_build(RecordContext& c, const raster_step::Pipelines& meshes, gpu::Pipeline* cards, U view, U step, const raster_step::Target& t, bool blended, bool lit) {
   const auto& f = frame(c.frame);
-  const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
-  auto* e = c.list.render(c.pass, {&extent, 1}, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin});
+  auto* e = c.list.render(c.pass, {&kOverOpaque, 1}, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin});
   if (!e) return;
   const auto addr = [&](U i) { return e->address(c.uses[i][0]); };
   abi::Raster push{};
@@ -2161,7 +2170,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     p.vertex = card ? "vsCard" : shaded ? "vsSee" : "vsMesh";
     p.fragment = std::string(card ? "fsCardBuild" : shaded ? "fsSee" : "fsBuild") + (metal ? "Gated" : "");
     p.label = "view3d." + p.fragment;
-    x.pipelines.push_back(p);
+    x.pipelines.push_back(shaded && !card ? raster_step::over_opaque(p) : p);
   }
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csPixels", "view3d.resolve"});
   x.pipelines.push_back(arguments_pipeline(device_tail_sort(cls)));

@@ -21,6 +21,8 @@ graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);
 gpu::RenderPipelineDesc pipeline(std::string label);
 /// The one beside a pipeline of an opaque raster, for the draws with holes (PreparedView::cut).
 gpu::RenderPipelineDesc cut(gpu::RenderPipelineDesc);
+/// Of see-through surfaces over an opaque raster whose depth is attached and kept: what lies clearly behind it is not shaded.
+gpu::RenderPipelineDesc over_opaque(gpu::RenderPipelineDesc);
 /// For the draws without images, those with holes and the others with images (images_step.h, of_draws).
 struct Pipelines {
   gpu::Pipeline *whole, *cut, *images;
