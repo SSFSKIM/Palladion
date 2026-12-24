@@ -2232,7 +2232,7 @@ DENSITY_KINDS = {"ball": fb.DensityKind.Ball, "halo": fb.DensityKind.Halo, "haze
 
 
 class Density(Node):
-    """Light or mist in the air of a 3D scene, which has no surface: light adds its `color` to whatever is seen through it,
+    """Light or mist in the air of a 3D scene, which has no surface: light adds its `base_color` to whatever is seen through it,
     and mist (`covers=True`) covers that in its colour. The shape is the unit ball's in the node's own space, so `scale`
     is its radius:
 
@@ -2247,7 +2247,7 @@ class Density(Node):
     `domain=RadiometricDomain.DisplayReferred` makes it the very colour that is shown."""
 
     KIND = fb.NodeKind.Density
-    color = LightColor(P.LightColor, 3)
+    base_color = LightColor(P.LightColor, 3)  # as a surface's is named, whose words for a colour and a fade it takes
     strength = Prop(P.Strength, 1)
 
     def __init__(self, *children: Node, kind: str = "ball", covers: bool = False, core: float | None = None,
@@ -2265,7 +2265,7 @@ class Density(Node):
         self.density_kind, self.covers = DENSITY_KINDS[kind], bool(covers) or kind == "haze"
         self.core, self.height = None if core is None else float(core), None if height is None else float(height)
         if color is not None:
-            self.color = color
+            self.base_color = color
 
 
 def _array(values, dtype, what: str) -> np.ndarray:
