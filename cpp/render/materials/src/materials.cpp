@@ -124,17 +124,22 @@ Bytes rest_room(const SizeContext& c) {
   return std::min(3 * pixels, c.learned[2].value_or(view3d::first_rest(pixels)));
 }
 
-// Throws nothing; `error` where the frame does not fit.
+// The least shift of a slab with which `runs` of each of so many codes make no more slabs than there are.
+U least_shift(Bytes runs, std::size_t codes) {
+  U shift = 6;
+  while ((Bytes(1) << shift) < runs && (runs >> shift) + 1 > std::max<Bytes>(kMostSlabs / std::max<std::size_t>(codes, 1), 1)) ++shift;
+  return shift;
+}
+
 Layout layout(const FrameData& d, U width, U height, Bytes blocks, Bytes runs, Bytes rest, Bytes bound_ps, gpu::DeviceClass cls) {
   Layout l;
   const U codes = U(d.codes().size());
   l.run_room = U(runs), l.point_room = U(blocks), l.rest_room = U(rest);
-  const U each = std::max(kMostSlabs / std::max(codes, 1u), 1u);  // slabs of a code
   for (U k = 0; k < codes; ++k) {
-    U shift = 6;
+    U shift = least_shift(runs, codes);
     const Bytes run_ps = kRunPoints * point_ps(d, k, cls);
-    // As few as the bound on a dispatch allows, and no more than there are dispatches for.
-    while ((Bytes(1) << shift) < runs && ((runs >> shift) + 1 > each || !bound_ps || (run_ps << (shift + 1)) <= bound_ps)) ++shift;
+    // As few as the bound on a dispatch allows.
+    while ((Bytes(1) << shift) < runs && (!bound_ps || (run_ps << (shift + 1)) <= bound_ps)) ++shift;
     l.codes.push_back({row_of(d, k).reads(), shift, k * l.run_room, l.slab_count});
     l.slab_count += U((runs + (Bytes(1) << shift) - 1) >> shift);
   }
@@ -218,8 +223,10 @@ bool fits(const FitContext& c, gpu::DeviceClass cls) {
   if (!c.hard_ceiling_ps || !c.frame) return true;
   const FrameData* d = regions::FrameContext::from(c.frame).producers.materials.get();
   if (!d) return true;  // sizes() says so
+  const Bytes most_runs = 4 * Bytes((c.width + 7) / 8) * ((c.height + 7) / 8);  // of a code, in any attempt
+  const U shift = least_shift(most_runs, d->codes().size());
   for (U k = 0; k < d->codes().size(); ++k)
-    if (const Bytes ps = 64 * kRunPoints * point_ps(*d, k, cls); ps > c.hard_ceiling_ps) {
+    if (const Bytes ps = Bytes(std::min<long double>((long double)(kRunPoints << shift) * point_ps(*d, k, cls), 1e18L)); ps > c.hard_ceiling_ps) {
       c.misfit = {too_dear(*d, k), Shade, ps, c.hard_ceiling_ps, false};
       return false;
     }
