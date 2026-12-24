@@ -15,6 +15,7 @@ struct Shutter {
   bool glass = false;     // a transparent cube that stands still over the still draws, and one that crosses, turning
   bool display_glass = false;  // they are display-referred
   bool cards = false;     // a card of two shapes that stands still, and one that crosses
+  bool wall = false;      // right behind them, in their plane, a still wall
   bool shapes = false;    // two surfaces given as a formula that change their shape, one of them transparent, and a still one
   int deep = 0;           // so many more transparent cubes, one inside another, that cross
   float turn = 1.2f;      // radians, times `way`, of the crossing cube
@@ -169,6 +170,15 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   for (int k = 0; k < s.deep; ++k)
     put(meshes.cube, [k](float t) { return P{.2f + t, -1.5f, 1.5f, .9f - .8f * float(k) / 64, .2f}; }, {.4f, .8f, .9f, .04f}, true, true);
   if (s.cards) {
+    const float z = s.wall ? 2.f : 2.1f;
+    if (s.wall) {
+      scene::Draw3 d;
+      d.mesh = meshes.cube;
+      d.model = {scene::Mat4{4, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, .5f, 0, -.5f, .5f, 1.5f, 1}};
+      d.domain = schema::RadiometricDomain::DisplayReferred;
+      d.material = {{.1f, .3f, .2f, 1}, 0, .45f, {}};
+      b.draw3(d);
+    }
     const auto shape = [](float x) {
       scene::Draw2 d;
       d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 1, 1, 4}, {{x, 0}, {x + .5f, 0}, {x + .5f, .12f}, {x + .14f, .12f}, {x + .14f, .8f}, {x, .8f}}));
@@ -179,7 +189,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     };
     const auto card = [&](auto&& x) {
       std::vector<scene::Mat4> planes;
-      for (float t : times) planes.push_back({1.2f, .2f, 0, 0, -.2f, 1.2f, 0, 0, 0, 0, 1, 0, x(t), .2f, 2.1f, 1});
+      for (float t : times) planes.push_back({1.2f, .2f, 0, 0, -.2f, 1.2f, 0, 0, 0, 0, 1, 0, x(t), .2f, z, 1});
       if (std::ranges::all_of(planes, [&](const auto& m) { return m == planes[0]; })) planes.resize(1);
       b.card(planes, schema::RadiometricDomain::DisplayReferred, {shape(0), shape(.65f)});
     };

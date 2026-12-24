@@ -79,8 +79,8 @@ TEST_P(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
   }
   // Transparent surfaces and cards over them, whose light is rounded once less: a code here or there.
   for (bool overlay : {false, true})
-    for (const Shutter& s : {Shutter{.glass = true}, {.display = true, .glass = true}, {.glass = true, .display_glass = true}, {.cards = true}, {.glass = true, .cards = true}, {.shapes = true}}) {
-      SCOPED_TRACE(::testing::Message() << "overlay " << overlay << " display " << s.display << " glass " << s.glass << s.display_glass << " cards " << s.cards << " shapes " << s.shapes);
+    for (const Shutter& s : {Shutter{.glass = true}, {.display = true, .glass = true}, {.glass = true, .display_glass = true}, {.cards = true}, {.glass = true, .cards = true}, {.cards = true, .wall = true}, {.shapes = true}}) {
+      SCOPED_TRACE(::testing::Message() << "overlay " << overlay << " display " << s.display << " glass " << s.glass << s.display_glass << " cards " << s.cards << s.wall << " shapes " << s.shapes);
       Shutter moving = s, one = s;
       moving.overlay = one.overlay = overlay;
       one.only = 2;
