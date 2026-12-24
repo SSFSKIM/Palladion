@@ -708,7 +708,8 @@ scene.set_theme(coat="#ffffff")                              # and from this lin
 
 - `python3 scene.py --theme NIGHT` draws the whole scene in the other theme, into `scene.NIGHT.out/`.
 - A drawing that came with plain colours follows the theme by `boy.recolor({"#e46b40": "coat", "#37210a": "ink"}, near=.3)`; `near=` takes the shades of each colour along.
-- A theme that stays costs a frame nothing. In one that changes, two values go into each other when they are alike: a colour and a colour, two gradients of as many colours. A typeface and a size of type are set once, and a theme with others is refused as a goal.
+- A theme that stays costs a frame nothing. In one that changes, two values go into each other when they are alike: a colour and a colour, two gradients of as many colours. A typeface, a size of type and the theme's `fill_opacity` are set once, and a theme with others is refused as a goal.
+- What was played on a shape before goes along too: an accent, a fill set to another token, a `Transform`. Only the outline a `Transform` leaves can't: a card whose corners a token says comes in by `ReplacementTransform`. What can't go along is refused by its name.
 - `theme["coat"]` is the plain colour of a theme; `DAY.but(...)` works what is a function out again.
 
 ## A look of your own

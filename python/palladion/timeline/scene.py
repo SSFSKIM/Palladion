@@ -36,7 +36,7 @@ from palladion.mobject import plain_reads
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.style import drawn, refuse_solids
 from palladion.theme.colors import color
-from palladion.theme.default import Theme, current_theme, set_theme
+from palladion.theme.default import Theme, current_theme, make_current
 from palladion.theme.tokens import asked_for, for_scene
 
 from .animation import Item, _ScoreList, _guard_score
@@ -118,7 +118,7 @@ class Scene:
         theme = asked_for(theme)
         given = theme is not None
         if given:
-            set_theme(theme)
+            make_current(theme)
         theme = current_theme()
         self._tokens = for_scene(self, theme, given)
         self._own_background = background is not None  # said for this scene, whatever its theme has
@@ -201,10 +201,13 @@ class Scene:
             return self
         theme = self._tokens.turned_into(theme, changes)
         self._tokens.given = True
+        self._begins_with(theme)
+        return self
+
+    def _begins_with(self, theme: Theme) -> None:
         self._tokens.begins_with(theme)
         if not self._own_background:
             self.core.background = tuple(theme["background"])
-        return self
 
     @property
     def animate(self):

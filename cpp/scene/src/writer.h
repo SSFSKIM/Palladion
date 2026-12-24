@@ -566,6 +566,7 @@ class Writer {
   std::vector<CameraStep> camera_steps_;
   bool shows3_ = false;  // a 3D draw or a card
   float exposure_ = 0;
+  Vec3 background_;  // the scene's, or what its path's fill is at the first step (Composition.background_of)
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening
   bool effects_finite_ = true;
   std::optional<eval::LightSteps> light_;  // a frame with a 3D draw or card: its light, step by step

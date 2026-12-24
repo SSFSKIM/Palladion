@@ -13,8 +13,8 @@
 //   What a frame has once is read there, so that it is the same under any shutter: which
 //   Tier-1 draws and cards exist, their materials, a card's draws (read_at_opening). Where
 //   such a value differs from the first step's, the opening is evaluated for itself
-//   (evaluate_opening). The exposure is the first step's, which needs no evaluation, and the
-//   background is a constant. A lamp, the sky and the fill hold the distinct values they take
+//   (evaluate_opening). The exposure is the first step's, which needs no evaluation, and so is the
+//   background where it changes. A lamp, the sky and the fill hold the distinct values they take
 //   over the steps (frame_light.h).
 // - Tier 1 is view-relative: the world's axes with the origin at the camera's position at
 //   the first step, as the camera and every place in the frame count from the same origin,

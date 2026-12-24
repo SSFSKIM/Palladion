@@ -209,7 +209,8 @@ bool finite_draws(std::span<const Draw2> draws) {
 
 Writer::Writer(const OpenedScene::Impl& o, std::size_t steps, Stepper step, std::span<const std::int64_t> times,
                FrameContext& ctx)
-    : o_(o), e_(*o.e), step_(std::move(step)), scenes_(steps, nullptr), times_(times), ctx_(ctx) {
+    : o_(o), e_(*o.e), step_(std::move(step)), scenes_(steps, nullptr), times_(times), ctx_(ctx),
+      background_{f32(e_.background[0]), f32(e_.background[1]), f32(e_.background[2])} {
   if (ctx_.paths) ctx_.paths->drop();  // of a frame that threw in the middle of a step
 }
 
@@ -264,6 +265,10 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
           inline_.erase(std::unique(inline_.begin(), inline_.end()), inline_.end());
         }
         tier1_first();
+        if (e_.background_of != eval::kWorldFrame) {
+          const auto& c = node(*sc, e_.background_of)[S::PropertyId::FillColor];
+          background_ = {f32(c[0]), f32(c[1]), f32(c[2])};
+        }
       }
       sections_at(*sc);
       ctx_.counts->sections_ns +=
@@ -3167,11 +3172,7 @@ std::shared_ptr<const View> Writer::view(const Scene3& scene3) const {
   const bool tier1_empty = scene3.runs.empty() && scene3.cards.empty();
   auto v = std::make_shared<View>();
   if (shows_light(scene3)) v->look = e_.look;
-  v->background = {f32(e_.background[0]), f32(e_.background[1]), f32(e_.background[2])};
-  if (e_.background_of != eval::kWorldFrame) {
-    const auto& c = node(*scenes_[0], e_.background_of)[S::PropertyId::FillColor];
-    v->background = {f32(c[0]), f32(c[1]), f32(c[2])};
-  }
+  v->background = background_;
   v->frame_size = {f32(e_.frame_size[0]), f32(e_.frame_size[1])};
   if (tier1_empty) {
     // Nothing shows the camera or the exposure: the sentinel (snapshot.fbs header).

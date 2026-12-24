@@ -30,7 +30,8 @@
 # draws, materials, cards and what the cards show) is written of its opening, evaluated apart where that differs
 # (worker.cpp State::open, varies.cpp opening_steps); each step's values, the origin and the exposure come from the steps.
 # C2 read (schema 53): a view's background is the fill colour of the node Composition.background_of names, in writer.cpp's view too.
-frame_snapshot.cpp	0f887fbccc451e8553ed10058d6fd8ba
+# It is the first step's: the writer takes it there too, at any number of shutter steps (background_). Here only a comment changed.
+frame_snapshot.cpp	4e2997806a2804b3bdd15a9c8f019932
 static_path.cpp	56ca6e4f321018e3fa28370f102ba195
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits

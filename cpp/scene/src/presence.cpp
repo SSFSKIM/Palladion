@@ -18,6 +18,7 @@
 //    too), and, for one that draws, every step where it is present. Where a node is not present the walk takes it as
 //    hidden without reading its visibility (the walk's epochs skip an outermost one, and a nested one is asked of
 //    present()), and places no mover that is not. Nothing of a Source is read so: the pictures that show it lead to it.
+//    The view reads one more at every frame, whatever shows: the fill colour that is the background (background_of).
 // 4. Closed under what a step reads (its live reads, the read graph's waits, and what varies.cpp's step_varies follows:
 //    a node's own properties, its parent's transform or paint, the visibility of the parents of the nodes it may be
 //    ordered by, its own transform for its geometry), so a step needed at a frame finds everything it reads up to date
@@ -466,6 +467,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
     const EvalStep& step = e_.order[ever_[j]];
     const std::uint32_t n = step.node;
     const eval::NodePrep& p = e_.nodes[n];
+    if (n == e_.background_of && step.kind == Kind::Property && step.property == P::FillColor) need[j] = all;  // the view's
     const bool screen = p.embedding == S::Embedding::Screen && p.card < 0 && p.kind != S::NodeKind::Surface &&
                         p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera &&
                         !eval::is_shader(p.kind) && !above[n] &&

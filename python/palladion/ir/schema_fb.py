@@ -10063,7 +10063,9 @@ class Composition(object):
         return o == 0
 
     # The Path2D whose FillColor is the background at each instant, in place of `background`, where that changes (a scene that goes
-    # over from one theme into another). 0xFFFFFFFF (the default) is none. Refused at validation (PACKAGE_INVALID) where it is no Path2D.
+    # over from one theme into another). A frame has one background, that of its first shutter step, as the shutter opens, and it is
+    # opaque: the path's fill opacity doesn't count, nor whether the path shows. 0xFFFFFFFF (the default) is none. Refused at
+    # validation (PACKAGE_INVALID) where it is no Path2D.
     # Composition
     def BackgroundOf(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))

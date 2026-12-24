@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import struct
 import subprocess
 from fractions import Fraction
 
@@ -12,7 +13,9 @@ import pytest
 
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
-from palladion.mobject import RecordedBoxes, using_measure_provider
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import RecordedBoxes, effects, using_measure_provider
+from palladion.theme import tokens
 
 DAY = P.Theme(ink="#2b1d2f", coat="#d8573c", sky=("#8fd0ee", "#fdf3da"), line=3, corner=.12, big=60, edge=lambda t: t["coat"].darker(.3),
               soft=P.Shadow(color="#3b2a5e", opacity=.3), outline="ink", background="#fdf3da", color="ink", stroke_width="line")
@@ -102,6 +105,150 @@ def test_what_an_animation_makes_of_it_stays(pld_ir, tmp_path) -> None:  # noqa:
     assert np.allclose(rows[4]["b"]["fill_color"], rgb(DAY["coat"])) and np.allclose(rows[-1]["b"]["fill_color"], rgb(NIGHT["coat"]))
 
 
+def drawn(scene, tmp, pld_ir, frame: int, *, at=None) -> list:  # noqa: F811
+    """What the engine draws at a frame: of each draw its outline, its place, its paint and its line, as numbers."""
+    (tmp / "s.wire").write_bytes(scene.to_wire() if at is None else scene.to_wire(at=at))
+    run = lambda *a: subprocess.run([pld_ir, *a], capture_output=True, text=True, check=True).stdout  # noqa: E731
+    run("build", str(tmp / "s.wire"), "-o", str(tmp / "s.pldn"))
+    shot = json.loads(run("snapshot", str(tmp / "s.pldn"), "--frame", str(frame)))
+
+    def numbers(x) -> list:
+        if isinstance(x, dict):
+            return [n for k in sorted(x) if k != "entity" for n in numbers(x[k])]
+        if isinstance(x, list):
+            return [n for y in x for n in numbers(y)]
+        return [struct.unpack(">f", bytes.fromhex(x[4:]))[0] if isinstance(x, str) and x.startswith("f32:") else x]
+
+    return numbers([shot["view"]["background"], [d for step in shot["overlay"]["steps"] for d in step.get("draws", ())]])
+
+
+def alike(a: list, b: list) -> bool:
+    return len(a) == len(b) and all(x == y if isinstance(x, str) else abs(x - y) < 1e-6 for x, y in zip(a, b))
+
+
+def _square(**k) -> P.Square:
+    return P.Square(**{"fill_color": "coat", "fill_opacity": 1, **k})
+
+
+def _dot(**k) -> P.Circle:
+    return P.Circle(**{"color": "coat", "fill_opacity": 1, "stroke_width": P.token("line") * 2, **k})
+
+
+def _edited(s, a):
+    s.wait(.1)
+    a.set_stroke("coat", width="line")
+
+
+def _again(s, a):
+    for b in (_dot(), _square(fill_color="edge").shift(P.UP)):
+        s.play(P.Transform(a, b), run_time=.2)
+        s.play(P.Indicate(a), run_time=.2)
+    a.set_stroke("coat")
+
+
+def _became(s, a):
+    s.wait(.1)
+    a.become(_dot())
+
+
+def _both(s, a):
+    g = P.VGroup(a, _dot()).arrange(P.RIGHT)
+    s.play(P.Transform(g, P.VGroup(_dot(), _square(fill_color=P.LinearGradient("sky"))).arrange(P.RIGHT)), run_time=.2)
+
+
+PLAYED = {  # what is played on a square whose fill is the coat's, before the theme changes
+    "a plain edit": _edited,
+    "an accent": lambda s, a: s.play(P.Indicate(a), run_time=.3),
+    "there and back": lambda s, a: s.play(a.animate(rate_func=P.there_and_back).set_fill("#00ff00").set_stroke(width=9), run_time=.3),
+    "drawn": lambda s, a: s.play(P.FadeOut(a), P.DrawBorderThenFill(_dot()), run_time=.3),
+    "another token": lambda s, a: s.play(a.animate.set_fill("edge"), run_time=.3),
+    "a colour, then a token": lambda s, a: (s.play(a.animate.set_fill("#00ff00"), run_time=.2), s.play(a.animate.set_fill("coat"), run_time=.2)),
+    "one after another": lambda s, a: s.play(P.Succession(a.animate.set_fill("ink"), a.animate.set_stroke("coat", width="line"), P.Indicate(a)), run_time=.9),
+    "a change of shape": lambda s, a: s.play(P.Transform(a, _dot()), run_time=.3),
+    "a change of shape and back": lambda s, a: s.play(P.Transform(a, _dot(), rate_func=P.there_and_back), run_time=.3),
+    "changes of shape": _again,
+    "become": _became,
+    "of a group": _both,
+    "another in its place": lambda s, a: s.play(P.ReplacementTransform(a, _dot(color="edge")), run_time=.3),
+}
+
+
+@pytest.mark.parametrize("what", PLAYED)
+def test_what_was_played_before_goes_on_with_the_theme(what, pld_ir, tmp_path) -> None:  # noqa: F811
+    """A film that goes over into another theme ends as the film does that was in that one all along; and each of its frames, built alone,
+    is the whole film's."""
+    def film(moves: bool) -> P.Scene:
+        P.set_theme(P.DEFAULT_THEME)
+        s = P.Scene(fps=10, theme=DAY if moves else NIGHT)
+        a = _square()
+        s.add(a)
+        PLAYED[what](s, a)
+        s.wait(.1)
+        s.play(s.animate.set_theme(NIGHT), run_time=.4) if moves else s.wait(.4)
+        s.wait(.2)
+        return s
+
+    s = film(True)
+    end = len(frames(s, tmp_path, pld_ir)) - 1
+    assert alike(drawn(s, tmp_path, pld_ir, end), drawn(film(False), tmp_path, pld_ir, end)) and s.to_wire() == s.to_wire()
+    for k in {1, end - 6, end - 4, end}:
+        assert alike(drawn(s, tmp_path, pld_ir, k), drawn(s, tmp_path, pld_ir, k, at=Fraction(k, 10))), k
+
+
+def test_the_theme_changes_while_something_plays(pld_ir, tmp_path) -> None:  # noqa: F811
+    s = P.Scene(fps=30, theme=DAY)
+    a = P.Square(key="a", fill_color="coat")
+    s.add(a)
+    s.wait(.1)
+    s.play(a.animate(rate_func=P.there_and_back).set_fill("ink"), s.animate(rate_func=P.linear).set_theme(NIGHT), run_time=1)
+    s.wait(.1)
+    fill = np.array([r["a"]["fill_color"] for r in frames(s, tmp_path, pld_ir)])
+    assert np.allclose(fill[-1], rgb(NIGHT["coat"]))
+    assert np.abs(np.diff(fill, axis=0)).max() < .15  # it gets there by no jump
+
+
+def test_an_outline_that_the_theme_says_is_not_left_behind(pld_ir, tmp_path) -> None:  # noqa: F811
+    """A Transform's drawing keeps the outline it was given: one that a token says is refused where the theme changes and it shows."""
+    def film(*plays) -> P.Scene:
+        P.set_theme(P.DEFAULT_THEME)
+        s = P.Scene(fps=10, theme=DAY)
+        a = P.Square(key="a")
+        s.add(a)
+        s.play(P.Transform(a, P.RoundedRectangle(corner_radius="corner")), run_time=.2)
+        for play in plays:
+            s.play(play(a), run_time=.2)
+        s.play(s.animate.set_theme(NIGHT), run_time=.2)
+        return s
+
+    with pytest.raises(DiagnosticError, match=r"RoundedRectangle's outline .* 'corner'"):
+        film().to_wire()
+    assert film(P.FadeOut).to_wire()
+
+
+def test_what_can_not_follow_is_refused_by_name() -> None:
+    s = P.Scene(fps=10, theme=DAY)
+    a = P.Square()
+    s.add(a)
+    s.play(a.animate.shift(P.token("corner") * P.UP), run_time=.2)
+    s.play(a.animate.scale(2), run_time=.2)
+    s.play(s.animate.set_theme(NIGHT), run_time=.2)
+    with pytest.raises(DiagnosticError, match="translation of Square, which the token 'corner' says"):
+        s.to_wire()
+
+
+def test_a_chart_stands_in_a_theme() -> None:
+    s = P.Scene(fps=10, theme=DAY)
+    like = P.Circle().match_style(P.Square(fill_color="coat"))
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+        axes = P.Axes(x_range=(0, 3), y_range=(0, 2))
+        curve = axes.plot(lambda x: x ** 2 / 5)
+        s.add(axes, curve, axes.get_area(curve, (0, 2)), axes.get_riemann_rectangles(curve, (0, 2)), P.NumberLine(), P.BarChart([1, 2, 3]), like)
+        s.add(axes.get_axis_labels())
+        s.play(s.animate.set_theme(NIGHT), run_time=.2)
+        assert s.to_wire()
+    assert all(a is b for a, b in zip(like.get_fill_color(), P.token("coat")))
+
+
 def test_a_scene_begins_with_the_theme_it_is_told(pld_ir, tmp_path) -> None:  # noqa: F811
     s = P.Scene(fps=10, theme=DAY)
     a = P.Square(key="a", fill_color="coat")
@@ -110,6 +257,22 @@ def test_a_scene_begins_with_the_theme_it_is_told(pld_ir, tmp_path) -> None:  # 
     s.wait(.2)
     rows = frames(s, tmp_path, pld_ir)
     assert np.allclose(rows[0]["a"]["fill_color"], rgb(NIGHT["coat"])) and s.core.background == tuple(NIGHT["background"])
+
+
+def test_the_current_theme_is_the_scenes_that_was_given_none() -> None:
+    """All of it, the background too, until it plays; and the theme another scene is made with is that one's alone."""
+    P.set_theme(DAY)
+    own = P.Scene(background="#123456")
+    P.set_theme(NIGHT)
+    assert own.core.background == rgb("#123456") and own.theme is NIGHT
+    s = P.Scene()
+    a = P.Square(fill_color="coat")
+    s.add(a)
+    P.set_theme(DAY)
+    assert s.theme is DAY and s.core.background == tuple(DAY["background"])
+    P.Scene(theme=NIGHT)
+    assert s.theme is DAY and s.core.background == tuple(DAY["background"]) and P.current_theme() is NIGHT
+    assert [tokens.Writing(s._tokens).number(c.owner.node) for c in a.node.base("fill_color")] == list(DAY["coat"])
 
 
 def test_two_scenes_share_a_figure_each_in_its_theme(pld_ir, tmp_path) -> None:  # noqa: F811
@@ -126,6 +289,25 @@ def test_two_scenes_share_a_figure_each_in_its_theme(pld_ir, tmp_path) -> None: 
     rows = frames(second, tmp_path, pld_ir)
     assert np.allclose(rows[0]["b"]["fill_color"], rgb("#123456")) and np.allclose(rows[-1]["b"]["fill_color"], rgb("#abcdef"))
     assert all(np.allclose(r["Square"]["fill_color"], r["b"]["fill_color"]) for r in rows)
+    third = P.Scene(fps=10, theme=DAY)
+    third.add(a.copy())
+    third.play(third.animate.set_theme(NIGHT), run_time=.4)
+    third.wait(.1)
+    for k in (0, 2, 4):  # and a frame of one by itself, of which only what is copied names the coat
+        assert alike(drawn(third, tmp_path, pld_ir, k), drawn(third, tmp_path, pld_ir, k, at=Fraction(k, 10)))
+
+
+def test_one_frame_of_a_token_named_by_a_later_play(pld_ir, tmp_path) -> None:  # noqa: F811
+    """The paint names the edge from a play on, and the theme changes the edge later: the frame wants that change."""
+    s = P.Scene(fps=10, theme=DAY)
+    a = P.Square(key="a", fill_color="coat")
+    s.add(a)
+    s.play(a.animate.set_fill("edge"), run_time=.2)
+    s.wait(.2)
+    s.play(s.animate.set_theme(NIGHT), run_time=.4)
+    s.wait(.1)
+    for k in range(9):
+        assert alike(drawn(s, tmp_path, pld_ir, k), drawn(s, tmp_path, pld_ir, k, at=Fraction(k, 10))), k
 
 
 def test_a_films_own_shadow_and_glow() -> None:
@@ -170,11 +352,29 @@ def test_names_that_stand_for_nothing_are_refused_at_their_line() -> None:
 def test_what_can_not_go_over_into_the_other_is_refused() -> None:
     s = P.Scene(theme=DAY)
     s.add(P.Text("a", font_size="big"), P.Square(fill_color=P.LinearGradient("sky")))
-    for other, words in ((dict(big=70), "text's size"), (dict(sky=("#000000",) * 3), "2 colours"), (dict(font="serif"), "font"), (dict(frame_height=9), "frame_height"), (dict(coats="#fff000"), "'coat'")):
+    for other, words in ((dict(big=70), "text's size"), (dict(sky=("#000000",) * 3), "2 colours"), (dict(font="serif"), "font"), (dict(frame_height=9), "frame_height"), (dict(fill_opacity=.5), "fill_opacity"), (dict(coats="#fff000"), "'coat'")):
         with pytest.raises(ValueError, match=words):
             s.animate.set_theme(**other)
     with pytest.raises(ValueError, match="lacks"):
         s.animate.set_theme(P.Theme(ink="#000000"))
+
+
+def test_a_scene_without_a_token_is_not_looked_through(monkeypatch) -> None:
+    def walks(*_):
+        raise AssertionError("walks the scene")
+
+    for flag in ((tokens, "_ANY"), (effects, "glows_made")):
+        monkeypatch.setattr(*flag, False)
+    for walk in ("_settle_reads", "_without_spare"):
+        monkeypatch.setattr(tokens, walk, walks)
+    P.set_theme(P.DEFAULT_THEME)
+    plain, glowing = P.Scene(), P.Scene()
+    plain.add(P.Square(fill_color="#d8573c", shadow=True))
+    plain.wait(.1)
+    assert plain.to_wire()
+    glowing.add(P.Square(glow=True))
+    with pytest.raises(AssertionError, match="walks"):
+        glowing.to_wire()
 
 
 def test_a_theme_is_changed_as_a_value() -> None:
