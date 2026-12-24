@@ -30,7 +30,6 @@ _TOP = {
     "ZoomedScene": _INSET,
     "ThreeDScene": _THREE_D_SCENE, "SpecialThreeDScene": _THREE_D_SCENE,
     "Surface": "use `ParametricSurface(func, u_range=..., v_range=...)`",
-    "Polyhedron": "use `Mesh(vertices, faces)`, its faces cut into triangles",
     "Graph": "it is not in `from palladion import *`: write `from palladion.chart import Graph`",
     "DiGraph": "it is not in `from palladion import *`: write `from palladion.chart import DiGraph`",
     "SampleSpace": "draw its parts as `Rectangle`s, or use `BarChart`",
