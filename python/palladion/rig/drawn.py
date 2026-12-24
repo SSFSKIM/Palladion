@@ -20,7 +20,7 @@ from palladion import expr as X
 from palladion.core import Group as GroupNode
 from palladion.ir import schema_fb as fb
 from palladion.mobject.copying import SHADOW
-from palladion.mobject.handle import Mobject, is_view
+from palladion.mobject.handle import Mobject, is_view, settling
 from palladion.mobject.owner import Owner
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold
@@ -29,7 +29,7 @@ from palladion.timeline.stepped import Stepped
 from .bend import TOLERANCE, Bendable, Marks, _piece, bendables, cubics, widths_cut
 from .chain import Chain
 from .drawings import DrawnKeys, along, largest
-from .parts import Bent, bend, bent_by, dots, map_of, outline_of, outlines, part_called
+from .parts import Bent, bend, bent_by, dots, due, map_of, outline_of, outlines, part_called
 from .points import Mark
 from .pose import Controls, Pose
 from .posed import Posed
@@ -104,6 +104,7 @@ class Drawings(Posed):
         self._tilted: dict = {}  # the drawings' weights along x and y, turned so
         self._free: tuple | None = ()  # the marks that something moves besides, as the outlines are made for them
         self._besides: dict[str, Pair] = {}  # how far they are moved
+        self._due: dict[str, Sheet] | None = None  # how each drawing bends, where its outlines are still to be worked out for it
         super().__init__(key=key, **layer)
 
         first = (ALONE, ("along", self._row[0])) if self._row else None
@@ -257,19 +258,28 @@ class Drawings(Posed):
                 x, y = at
             write(self._places[m].node, "translation", (x, y, 0.0))
         if moved != self._free or not self._paths or self._paths[0][0]._bent is None:
-            self._bend(moved)
+            self._free = moved
+            self._due = {d: self._sheet(d) for d in self.names}
+            for h, d, _, _, M, t, _ in self._paths:
+                due(h, Bent(self, d, M, t))
 
-    def _bend(self, moved: tuple) -> None:
-        """Every drawing's outlines by the weights, and by the marks that something moves besides."""
-        self._free = moved
+    def _outlined(self) -> None:
+        """Every drawing's outlines by the weights, and by the marks that something moves besides. They take long, so they are worked out
+        once, when something reads them, and not at each mark a script moves."""
+        real = self._itself
+        sheets, real._due = real._due, None
+        if sheets:
+            with settling():
+                real._bend(sheets)
+
+    def _bend(self, sheets: Mapping[str, Sheet]) -> None:
         size = max(np.ptp(np.concatenate([list(p.values()) for p in self._keys.places.values()]), axis=0).max(), 1e-3)
-        for d in self.names:
-            mine, sheet = [p for p in self._paths if p[1] == d], self._sheet(d)
+        for d, sheet in sheets.items():
+            mine = [p for p in self._paths if p[1] == d]
             shapes = bendables([(verbs, pts) for _, _, verbs, pts, *_ in mine], sheet.way, moves=sheet.poses, tolerance=min(TOLERANCE, size / 21600))
             for (h, _, verbs, pts, M, t, widths), shape in zip(mine, shapes):
-                again = h._bent is not None
-                bend(h, Bent(self, d, M, t), shape, shape.weights, sheet.values, put=write if again else setattr)
-                if again and widths is not None:
+                bend(h, h._bent, shape, shape.weights, sheet.values, put=write)
+                if widths is not None:
                     write(h.node, "widths", widths_cut(verbs, pts, widths, shape.pieces))
 
     def _loose_sets(self, loose: Mapping) -> list:

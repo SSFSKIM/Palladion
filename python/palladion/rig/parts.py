@@ -24,7 +24,7 @@ from palladion.mobject.vmobject import VMobject
 
 from .bend import Bendable, widths_cut
 from .chain import Chain, outline
-from .reads import NONE3
+from .reads import NONE3, both
 from .sheet import ANY
 from .skeleton import SIDES
 
@@ -174,6 +174,42 @@ def dots(layer: Mobject, art: Mobject | None) -> dict[str, tuple[float, float]]:
     return out
 
 
+_OUTLINE = ("verbs", "terms", "pieces")
+
+
+class Due(LinearPath):
+    """The node of an outline that bends and is not worked out yet: whoever reads it first has that done (`Posed._outlined`)."""
+
+    def __getattr__(self, name: str):
+        if name not in _OUTLINE:
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+        return self._worked()[name]
+
+    @property
+    def widths(self):
+        return self._worked().get("widths")
+
+    @widths.setter
+    def widths(self, value) -> None:
+        self.__dict__["widths"] = value
+
+    def _worked(self) -> dict:
+        by = self.bent.by()
+        by._settle()
+        by._outlined()
+        return self.__dict__
+
+
+def due(path: VMobject, by: Bent) -> None:
+    """Has the path bent by `by` from here on, and its outline worked out when something first reads it."""
+    bent_by(path, by)
+    for node in both(path.node):
+        if node.__dict__.get("bent") is not None:  # what stands for it may have become another thing since
+            for name in ("points", *_OUTLINE):
+                node.__dict__.pop(name, None)
+            node.__class__ = Due
+
+
 def bend(path: VMobject, by: Bent, shape: Bendable, columns: np.ndarray, values: Sequence[tuple], put: Callable = setattr) -> None:
     """Makes the path's outline `shape.points` plus the `columns` times the `values`, one (x, y) each, all told in the
     coordinates of what bends it."""
@@ -190,8 +226,11 @@ def bend(path: VMobject, by: Bent, shape: Bendable, columns: np.ndarray, values:
     if len(values):
         terms.append((np.asarray(columns, dtype=np.float32), list(values)))
     made = LinearPath(shape.verbs, terms, pieces=shape.pieces)
-    for name in ("verbs", "terms", "pieces"):
+    for name in _OUTLINE:
         put(node, name, getattr(made, name))
+    for n in both(node):
+        if type(n) is Due:
+            n.__class__ = LinearPath
     for m, _ in node.terms:
         m.flags.writeable = False  # copies share them
     bent_by(path, by)

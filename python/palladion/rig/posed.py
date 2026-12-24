@@ -138,6 +138,10 @@ class Posed(Layer):
     def _hand_over(self) -> None:
         super()._hand_over()
         self._settle()
+        self._outlined()
+
+    def _outlined(self) -> None:
+        """Has the outlines that it bends worked out, for who reads them and before a copy of it is made, which shares them."""
 
     # -- its pose ------------------------------------------------------------------------
     def pose(self, says: Mapping | str | None = None, **more) -> Pose:

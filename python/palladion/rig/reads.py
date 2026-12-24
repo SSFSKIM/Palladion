@@ -78,16 +78,21 @@ def _reader():
     return Now
 
 
+def both(node) -> tuple:
+    """A node, and what stands for it in the script's own account of the film where that has it."""
+    state = _script()
+    shadow = None if state is None else state.memo.get(id(node))
+    return (node,) if shadow is None else (node, shadow)
+
+
 def write(node, prop: str, value) -> None:
     """A property's new expression, on the node and on what stands for it in the script's own account of the film. A value or a
     joint that is written so is nothing but its expressions, whatever is played: `_follows` says that to those who ask what the
     plays left it at."""
-    setattr(node, prop, value)
     if isinstance(node, Tracker):
         node._follows = True
-    state = _script()
-    if state is not None and (shadow := state.memo.get(id(node))) is not None:
-        setattr(shadow, prop, value)
+    for n in both(node):
+        setattr(n, prop, value)
 
 
 def by_itself(value, at_rest: float) -> ValueTracker:
