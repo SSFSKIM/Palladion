@@ -210,7 +210,7 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own) {
   const float opacity = n.params[kOpacity].f[0];
   f.rays = opacity < .5f ? std::min(rays.shared, 2u) : rays.shared;
   f.own = std::clamp(U(std::ceil(float(rays.own) * opacity)), 4u, rays.own);
-  put_points(f.rays, f);
+  put_points(f);
   f.solid = scenes == 2 || !some_glass(n), f.sheer = some_glass(n);
   put_glass(regions::FrameContext::from(c.frame).producers.rays.get(), f);
   f.room = U(c.sizes.output_bytes[0][kRest] / 4);
