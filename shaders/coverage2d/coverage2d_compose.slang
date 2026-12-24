@@ -18,6 +18,7 @@ struct Compose {
     uint* paints;    // the paint table
     uint4* pixels;   // the overlay's: a stored tile's 256 places are together (an opaque one's, by halves)
     uint4* records;  // the overlay's: one a tile
+    uint4* places;   // the pictures' (coverage2d_places.slang)
     uint* found;     // the check build: eight words a tile
     uint width;
     uint height;
@@ -87,18 +88,11 @@ void store<let IDS : bool>(uint tile, uint q, uint2 p, uint4 y5, uint entity, bo
     if (IDS && (PAINTS == 0 || (g.base >> 31) != 0u)) storeId(p, entity);
 }
 
-struct Row {
-    uint4 color;
-    uint4 rest;
-    float keep() { return asfloat(rest[PAINT_KEEP - 4]); }
-    uint entity() { return rest[PAINT_ENTITY - 4]; }
-    uint what() { return PAINTS != 0 ? rest[PAINT_WHAT - 4] : 0u; }
-};
 Row rowOf(uint entry) {
     uint4* at = (uint4*)g.paints + PAINT_WORDS / 4 * (entry & 0x3FFFFFFFu);
     return Row(at[0], at[1]);
 }
-Drawn drawnAt(Row row, uint2 pixel) { return drawn(g.paints, row.color, row.keep(), row.what(), pixel); }
+Drawn drawnAt<let RARE : bool>(Row row, uint2 pixel) { return drawnBy<RARE>(g.paints, g.places, row, pixel); }
 bool based() { return PAINTS != 0 && (g.base & 0x7FFFFFFFu) != 0u; }
 uint4 baseColor() {
     if (!based()) return uint4(0u);
@@ -114,14 +108,14 @@ struct Points {
         keep = float4(based() ? 0.0f : 1.0f);
         entity = 0u;
     }
-    [mutating] void cover(uint bits, float k, Row row) {
+    [mutating] void cover(uint bits, float4 k, Row row) {
         if ((bits & 1u) != 0u) {
-            keep.x *= k;
+            keep.x *= k.x;
             entity = row.entity();
         }
-        if ((bits & 2u) != 0u) keep.y *= k;
-        if ((bits & 4u) != 0u) keep.z *= k;
-        if ((bits & 8u) != 0u) keep.w *= k;
+        if ((bits & 2u) != 0u) keep.y *= k.y;
+        if ((bits & 4u) != 0u) keep.z *= k.z;
+        if ((bits & 8u) != 0u) keep.w *= k.w;
     }
 };
 
@@ -239,7 +233,7 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
             const uint hit = w.next(entry);
             if (hit == 0u) continue;
             let row = rowOf(entry);
-            const Drawn d = drawnAt(row, p);
+            const Drawn d = drawnAt<false>(row, p);
 #if PAINTS
             const uint v = hit == 1u ? 65536u | (15u << 17) : w.record[hit];
             c = blend(d.mode, c, scaled(d.color, v & 0x1FFFFu));
@@ -349,7 +343,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
             const uint hit = w.next(entry);
             if (hit == 0u) continue;
             let row = rowOf(entry);
-            const Drawn d = drawnAt(row, p);
+            const Drawn d = drawnAt<false>(row, p);
 #if PAINTS
             const uint2 m = hit == 1u ? uint2(0xFFFFFFFFu, 0xFFFFFFFFu) : uint2(w.record[hit], w.record[hit + 1u]);
             {

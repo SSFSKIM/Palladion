@@ -149,11 +149,11 @@ constexpr uint32_t defaultReclaimIdleMs(DeviceClass) { return 600'000; }
 struct DeviceOptions {
     SyncMode sync = SyncMode::Derived;
     Mutation mutation = Mutation::None;
-    // Poison: every frame-local slot that is neither carried nor Stream, and every surface plane, is filled with
-    // `poisonPattern` at binding, a product's component as a producer first binds its memory, and on every class a
-    // target Write that discards clears to the pattern instead. A test that runs twice with two patterns and gets the
-    // same bytes has shown that nothing read what it did not write (rule 3's claim), and that no pass leaned on a
-    // discarded target keeping its contents. Not covered:
+    // Poison: every frame-local slot that is neither carried nor one of the frame's stream regions, and every surface
+    // plane, is filled with `poisonPattern` at binding, a product's component as a producer first binds its memory, and
+    // on every class a target Write that discards clears to the pattern instead. A test that runs twice with two
+    // patterns and gets the same bytes has shown that nothing read what it did not write (rule 3's claim), and that no
+    // pass leaned on a discarded target keeping its contents. Not covered:
     //  - a producer after a failed one on the same memory. It is given no fill, since what an earlier segment settled
     //    stays, so what the failed one wrote can hide what it leaves out.
     //  - a texture, frame-local or a product's component. It has no CPU view, so no fill reaches it, only the clear of a
@@ -1141,9 +1141,10 @@ public:
     // A Stream slot binds to the region of its key in every graph of the frame, with no kept and no carried, and a
     // recording that names it holds it until its last submitted segment completes. A region no recording holds may move
     // when it grows; one a recording holds stays where it is for that recording, and a larger request gives a new
-    // region. Refused (empty bytes): Wait, its ticket the obstacle met (Frame when the frame's reservation cannot hold
-    // it: grow first; Budget or Growth for a new chunk's extra credit; Bound, Gate or Device for its memory), or Never
-    // (the frame released, or memory the device can never give).
+    // region. The caller writes it only while no submitted segment that reads it is unfinished: the layer makes no call
+    // wait, and what such a segment then reads is undefined. Refused (empty bytes): Wait, its ticket the obstacle met
+    // (Frame when the frame's reservation cannot hold it: grow first; Budget or Growth for a new chunk's extra credit;
+    // Bound, Gate or Device for its memory), or Never (the frame released, or memory the device can never give).
     struct StreamAnswer {
         std::span<std::byte> bytes;  // empty exactly when refused
         Refusal refused;
@@ -1165,7 +1166,8 @@ public:
     // frame-local slots. First the regions of its Stream slots, in the graph's order, as Frame::stream(key, the slot's
     // bytes) places each: none for a slot whose key has a region of at least its bytes on the frame. A region that is
     // outgrown gives its range back once the new one is placed, unless a recording holds it: then it stays. Then the
-    // other slots, as record places them; a carried slot takes none. Each is placed in its kind's usable chunks, first fit,
+    // other slots, one written as it is recorded (SlotDecl::recorded) among them, as record places them; a carried slot
+    // takes none. Each is placed in its kind's usable chunks, first fit,
     // at its placement alignment, among the free ranges the frame's placements leave, else in a new chunk, at the
     // reservation the figure itself would give the frame (a new chunk takes its size class where the reservation holds
     // it, else its block's size: the figure is one at which that placement needs no more). 0 when the graph and its
@@ -1502,6 +1504,10 @@ public:
     // DescriptorHandle<RaytracingAccelerationStructure> takes it (Rays).
     virtual uint64_t handle(uint32_t use) const = 0;
     virtual Location location(uint32_t use) const = 0;
+    // The CPU's view of the whole of a slot written as it is recorded (SlotDecl::recorded) that a use names, to write
+    // until the pass ends, and not to read (it may be uncached). Passes recorded at once on several lists write parts of
+    // their own. Empty for any other slot, for a refused one, and once the recording has stopped.
+    virtual std::span<std::byte> stream(uint32_t use) const = 0;
     // Compute passes. A dispatch of zero groups records nothing; one past DeviceFacts::limits.maxDispatch in any
     // dimension refuses the recording (an indirect one's counts are the GPU's, and its writer keeps them in bounds).
     virtual void dispatch(Pipeline*, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y = 1, uint32_t z = 1) = 0;

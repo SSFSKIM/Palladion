@@ -30,7 +30,7 @@ Context without_view(Context c) {
 
 std::vector<Count> counts(FusedOutput o, const void* frame, std::uint32_t width, std::uint32_t height) {
   auto out = raster_step::counts(frame, width, height);
-  for (auto& c : fused::counts(o, width, height)) out.push_back(std::move(c));
+  for (auto& c : fused::counts(o, frame, width, height)) out.push_back(std::move(c));
   return out;
 }
 
@@ -110,6 +110,10 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
   if (shaded) shade(f, o);
   else take_colours(f, o);
   f.exec.fits = [o](const FitContext& c) {
+    // A group that shades its square has no pixel before it, which chroma at the top left reads: the chain draws those.
+    if (linear(o) && loop::chroma_top_left(fused::output_of(o, c.frame)))
+      return c.within("chroma at the top left of a view shaded in squares", 1, 0);
+    if (!fused::fits(o, c)) return false;
     return raster_step::fits(c) && (!c.hard_ceiling_ps || c.within(counts(o, c.frame, c.width, c.height)));
   };
   f.exec.sizes = [o, shaded](const SizeContext& c) {
@@ -118,15 +122,15 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
     const Sizes composite = step::sizes(without_view(c));
     s.error = composite.error.empty() ? fused::refusal(o, c) : composite.error;
     if (!s.error.empty()) return s;
-    s.slots.push_back(composite.slots.at(0));
+    s.slots.push_back(composite.slots.at(0) + fused::block_bytes(o, c.frame));
     if (loop::linear(o)) s.slots.push_back(loop::row_cells_bytes(fused::cells(fused::Backdrop::Shaded), c.width, c.height));
     s.counts = counts(o, c.frame, c.width, c.height);
     return s;
   };
-  f.exec.cpu = [shaded](const CpuContext& c) {
+  f.exec.cpu = [o, shaded](const CpuContext& c) {
     if (shaded) id_step::upload(c);
     else raster_step::upload(c);
-    step::upload(without_view(c), tables(shaded));
+    fused::upload(o, without_view(c), tables(shaded));
   };
   return f;
 }
