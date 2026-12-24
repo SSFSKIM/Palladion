@@ -32,6 +32,7 @@ TEST(LoweringTable, EveryOperationHasACompleteRow) {
         break;
       case SpirvForm::Composite:
       case SpirvForm::Control:
+      case SpirvForm::CpuOnly:
         EXPECT_FALSE(row->note.empty()) << op.name << ": a composite or control row says what it expands to";
         break;
       case SpirvForm::Leaf:
@@ -39,7 +40,7 @@ TEST(LoweringTable, EveryOperationHasACompleteRow) {
     }
     // Every op either has a tape instruction or is a register alias the compiler resolves.
     if (row->tape == TapeOp::None) {
-      EXPECT_TRUE(op.op == ExprOp::LoopState || op.op == ExprOp::LoopResult)
+      EXPECT_TRUE(op.op == ExprOp::LoopState || op.op == ExprOp::LoopResult || row->spirv_form == SpirvForm::CpuOnly)
           << op.name;
     }
     // A CPU-only op is exactly one that reads a table of rows.
