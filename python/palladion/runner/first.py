@@ -12,6 +12,7 @@ report's `first_frame` says why."""
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import gc
 import json
@@ -121,9 +122,13 @@ class FirstFrame:
     def stop(self) -> None:
         """Ends the copy, whose picture is another scene's than the one that is run."""
         if self._pid:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(self._pid, signal.SIGKILL)
+            self._kill()
             self.result()
+
+    def _kill(self) -> None:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(self._pid, signal.SIGKILL)
+        atexit.register(self._package.unlink, missing_ok=True)  # the daemon may be writing what it had asked for
 
     def result(self) -> dict:
         """The copy's report, once it is over. It has less to do than this process, so one that
@@ -136,8 +141,7 @@ class FirstFrame:
         while True:
             if not poll.poll(max(0., 1e3 * (end - time.monotonic()))):
                 stopped = True
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(self._pid, signal.SIGKILL)
+                self._kill()
                 break
             part = os.read(self._read, 1 << 16)
             if not part:
