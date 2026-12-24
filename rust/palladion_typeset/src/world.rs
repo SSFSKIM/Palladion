@@ -143,7 +143,7 @@ pub(crate) fn cap_height(family: &str) -> Option<f64> {
 }
 
 /// The regular face of a linked family (case-insensitive, as Typst matches families).
-fn regular_face(family: &str) -> Option<&'static ttf_parser::Face<'static>> {
+pub(crate) fn regular_face(family: &str) -> Option<&'static ttf_parser::Face<'static>> {
     regular_faces().iter().find(|(name, _)| name.eq_ignore_ascii_case(family)).map(|(_, face)| face)
 }
 

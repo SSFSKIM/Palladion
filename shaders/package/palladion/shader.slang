@@ -279,7 +279,7 @@ public struct MaterialPoint {
     public float3 own, ownX, ownY;                 // in the surface's own space: a pattern of it moves with the surface
     public float3 normal, normalX, normalY;        // unit, towards the viewer
     public float3 flatNormal;                      // the triangle's, likewise
-    public float3 toEye;                           // unit
+    public float3 toEye;                           // unit, back to who sees the point: the camera, or a mirror
     public bool front;                             // the side the triangle faces
     public float2 uv, uvX, uvY;                    // kReadsUv
     public float2 uv2, uv2X, uv2Y;                 // kReadsUv2
@@ -356,7 +356,7 @@ public struct Material {
         return withNormal(n);
     }
     // The share of the light from all sides (the sky, the fill) that arrives, where the mesh does not show what holds it
-    // back: a texture's occlusion. No lamp is darkened by it.
+    // back: a texture's occlusion. No lamp is darkened by it, nor light that is followed from surface to surface.
     public Material occluded(float share) {
         Material m = this;
         m.open = saturate(share);
@@ -403,6 +403,7 @@ public struct MaterialRecord {
     public float metal, roughness;
     public float3 emitted;  // radiance, pre-exposed
     public float3 normal;   // unit, in the scene, on whichever side the author left it; the point's own where it is kept
+    public bool bent;       // the author's
     public float spread;
     public float open;
 }
@@ -416,7 +417,8 @@ public MaterialRecord unpackMaterial(uint4 w, float3 normal) {
     o.spread = u.z * u.z;
     o.open = u.w;
     o.emitted = fromSharedExponent(w.z);
-    o.normal = (w.x >> 30 & kBends) != 0u ? fromOctahedral(w.w & 0xfffffffu) : normal;
+    o.bent = (w.x >> 30 & kBends) != 0u;
+    o.normal = o.bent ? fromOctahedral(w.w & 0xfffffffu) : normal;
     return o;
 }
 

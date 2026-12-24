@@ -17,7 +17,8 @@ from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
-from .images import ImagePaint, lay, lean, shine, shone, uncover, worn
+from .images import ImagePaint, finish, lay, lean, shine, shone, uncover, worn
+from .materials import refuse_beside, wear_material, worn_material
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 stepping.register(globals())
@@ -122,6 +123,8 @@ class SurfaceHandle(Mobject):
         if _IN_CALL and (call := stepping.CALL.get()) is not None:
             call.refuse_edit(self, f"the {name}")
         _guard_edit(self)
+        if self.node.shader is not None and name != "material":
+            refuse_beside(type(self).__name__, name, self.node.shader)
 
     def _set_shine(self, name: str, value) -> None:
         self._free(name)
@@ -142,6 +145,8 @@ class SurfaceHandle(Mobject):
             raise NotImplementedError("a surface keeps the number it is coloured by while the scene plays: give it `color_by=` a function "
                                       "of u and v that reads a `ValueTracker`, and animate that")
         _guard_edit(self)
+        if self.node.shader is not None:
+            refuse_beside(type(self).__name__, "color_by", self.node.shader)
         if self.node.color_by is None:
             surface_color(self.node, type(self).__name__, color=None, default="height", color_by=value, palette=None, color_range=None)
         else:
@@ -192,6 +197,17 @@ class SurfaceHandle(Mobject):
     def occlusion(self, value) -> None:
         self._free("occlusion")
         lean(self.node, type(self).__name__, "occlusion", value, getattr(self, "_closes", (False, False)))
+
+    @property
+    def material(self):
+        """The `ShaderMaterial` it is made of, or None. Setting one puts it in the place of the colours, the images and the
+        shine that it had; None gives it back its one colour."""
+        return worn_material(self.node)
+
+    @material.setter
+    def material(self, value) -> None:
+        self._free("material")
+        wear_material(self.node, type(self).__name__, value)
 
     @property
     def casts_shadows(self) -> bool:
@@ -259,6 +275,24 @@ def _value(node, color_by, what: str) -> str:
         return "vertex"
     _refuse(f'{what}(color_by={color_by!r}): write "height", "x" or "y", ' +
             ("a function of u and v that gives a number" if node.mesh is None else "or a number for each vertex"))
+
+
+def surface_look(node, what: str, *, material, color, default, color_by=None, palette=None, color_range=None, metalness=0.0,
+                 roughness=0.5, normal=None, occlusion=None, closes=(False, False)) -> None:
+    """What `node` is made of: a `ShaderMaterial`, or its colour and how it shines, each a number or an image."""
+    if material is None:
+        surface_color(node, what, color=color, default=default, color_by=color_by, palette=palette, color_range=color_range, closes=closes)
+        finish(node, what, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, closes=closes)
+        return
+    beside = {"color": isinstance(color, ImagePaint), "color_by": color_by is not None, "palette": palette is not None,
+              "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or metalness != 0.0,
+              "roughness": isinstance(roughness, ImagePaint) or roughness != 0.5, "normal": normal is not None,
+              "occlusion": occlusion is not None}
+    if (stated := [name for name, is_stated in beside.items() if is_stated]):
+        refuse_beside(what, stated[0], material)
+    wear_material(node, what, material, (0.5, 0.5, 0.5))
+    if color is not None:
+        node.base_color = srgb_to_linear(_color(color))
 
 
 def surface_color(node, what: str, *, color, default, color_by, palette, color_range, closes=(False, False)) -> None:

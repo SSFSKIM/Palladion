@@ -8,6 +8,7 @@ picture (README.md has the counts), so that two of them differ by one thing:
 
     copies     COUNT rocks of one mesh
     distinct   COUNT rocks, each a mesh of its own (meshes=M: only M different ones)
+    rows       the rocks of `copies` as one object, `P.Copies` over a table: neither glass, edits nor meshes=
     mixed      COUNT rocks of one mesh around one body of `body` triangles (2,000,000), which are beside the field's
 
     triangles=N  over the whole field (1,280,000). COUNT x 20 x n x n must give it: the mesh is an icosahedron whose
@@ -64,7 +65,7 @@ class Spec:
     cuts: int = field(init=False)
 
     def __post_init__(self):
-        if self.kind not in ("copies", "distinct", "mixed"):
+        if self.kind not in ("copies", "rows", "distinct", "mixed"):
             raise SystemExit(f"debris: no kind {self.kind!r}")
         self.meshes = min(self.count, self.meshes or (self.count if self.kind == "distinct" else 1))
         if self.kind == "mixed":
@@ -180,6 +181,25 @@ def covered(x, y, radius) -> float:
     return seen.mean()
 
 
+def of_rows(spec: Spec, at: dict, shape: dict, kept: np.ndarray):
+    """The rocks as one object: what `debris` makes each of, as the columns of a table."""
+    from palladion import Copies, Mesh, Rows, quaternion
+    from palladion.theme.colors import linear_to_srgb
+
+    at = {k: v[kept] for k, v in at.items()}
+    moves = np.array([spec.is_moving(i) for i in kept.tolist()])
+    place, turn = at["place"], quaternion(at["phase"], at["axis"])
+    if moves.any():
+        now, still = E.time(), ~moves
+        at["rate"][still], at["way"][still] = 0, 0
+        place = lambda r: tuple(p + w * now for p, w in zip(r.start, r.way))  # noqa: E731
+        turn = lambda r: quaternion(r.phase + r.rate * now, r.axis)  # noqa: E731
+    given = dict(start=at["place"], way=at["way"], rate=at["rate"], phase=at["phase"], axis=at["axis"]) if moves.any() else {}
+    tint = [linear_to_srgb(c) for c in at["shade"][:, None] * COLOURS[at["tint"]]]
+    rows = Rows(place=place, turn=turn, size=at["radius"], tint=tint, **given)
+    return rows.table, Copies(lambda r: Mesh(shape["positions"], shape["indices"], color=r.tint, roughness=.72), rows, key="rocks").node
+
+
 def debris(spec: Spec, said: dict | None = None):
     """The scene. `said` gets the seconds of its parts: making the meshes (numpy, this script's own) and the nodes (the SDK)."""
     t0 = time.perf_counter()
@@ -206,7 +226,11 @@ def debris(spec: Spec, said: dict | None = None):
         from palladion import Mesh
     now = E.time()
     add = []
-    for i in np.flatnonzero(~gone).tolist():
+    if spec.kind == "rows":
+        if spec.glass or spec.edit or spec.meshes > 1:
+            raise SystemExit("debris: rows have neither glass, edits nor meshes=")
+        add += of_rows(spec, field_, shapes[0], np.flatnonzero(~gone))
+    for i in np.flatnonzero(~gone).tolist() if spec.kind != "rows" else ():
         shape = shapes[i % spec.meshes]
         if spec.handles:
             node = Mesh(shape["positions"], shape["indices"], key=f"rock-{i}").node

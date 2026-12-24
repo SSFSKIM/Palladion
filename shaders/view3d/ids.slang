@@ -1,6 +1,7 @@
 // The opaque raster of a view whose surfaces a kernel shades (shade.slang): the number of the nearest triangle at each
 // sample, and nothing else. The positions are tier1_geometry.slang's, which transparent surfaces are drawn with too.
 #include "tier1_geometry.slang"
+#include "draw_code.slang"
 #ifdef VIEW_OVER
 #include "tier1_depth.slang"
 #endif
@@ -8,7 +9,7 @@
 struct IdOut {
     float4 pos : SV_Position;
     nointerpolation uint id : ID;
-    nointerpolation uint faces : FACES;  // the draw << 2 | whether its back faces are left out << 1 | its front faces
+    nointerpolation uint faces : FACES;  // thingOf << 2 | whether its back faces are left out << 1 | its front faces
 #ifdef VIEW_OVER
     float4 clip : CLIP;
 #endif
@@ -29,7 +30,7 @@ IdOut vsId(uint vid : SV_VertexID) {
 #ifdef VIEW_OVER
     o.clip = o.pos;
 #endif
-    o.faces = corner.chunk.draw << 2 | culledFaces(corner.chunk, place);
+    o.faces = thingOf(corner.chunk.draw, corner.chunk.place) << 2 | culledFaces(corner.chunk, place);
     return o;
 }
 #ifndef VIEW_OVER
