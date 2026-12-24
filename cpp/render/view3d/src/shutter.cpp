@@ -415,7 +415,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
         return compute(with({own(Own, Read, cs), own(Counts, Read, cs), own(Over, Read, indirect), own(Given, ReadWrite, cs), own(Kinds, ReadWrite, cs)}, false),
                        layers, 10'000);
       case Distinct:
-        return compute(with({own(Own, Read, cs), own(Counts, Read, cs), own(Given, Read, cs), own(Lists, v ? ReadWrite : Write, cs)}, false), layers, 40'000);
+        return compute(with({own(Own, Read, cs), own(Counts, Read, cs), own(Given, Read, cs), own(Kinds, Read, cs), own(Lists, v ? ReadWrite : Write, cs)}, false), layers, 40'000);
       case Sort: return compute(with({own(Own, Read, cs), own(Lists, Read, cs), own(Kinds, ReadWrite, cs), own(Queue, ReadWrite, cs)}, false), 1, 10'000);
       case Shade: {
         auto p = picture(glassy ? kShades : kGeneral + 1, Write);

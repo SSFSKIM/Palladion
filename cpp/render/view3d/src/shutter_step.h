@@ -19,9 +19,9 @@ using Address = std::uint64_t;
 
 inline constexpr U kViews = 2;
 inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 5, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
-// MotionLists: the lists of the solid surfaces, so many times the tiles, then each view's tiles' own.
-inline constexpr Address kOwnLists = kViews * 2;
-inline constexpr U kGeneral = 2;  // the kind of tile that searches
+// MotionLists: `kLists` lists a tile, then `kOwn` lists of a tile's own.
+inline constexpr Address kOwn = 2 * kViews;
+inline constexpr U kGeneral = 2, kGlass = 3;  // the kinds of tile that search
 inline constexpr Address kList = 8 + 4 * kMost;
 inline constexpr U kOverlays = 8;  // the most that a shutter has
 inline constexpr Address kOverlayRef = 16;
@@ -100,10 +100,11 @@ struct Moved {
   Address draws, chunks, rest, own;
   U width, height;
   float scale, tolerance, depth[2];
-  U perspective, pad;
+  U perspective, layers;
+  Address tiles;
   Address k, s, more, near, motion, shapes;
 };
-static_assert(sizeof(Moved) == 112);
+static_assert(sizeof(Moved) == 120);
 
 inline U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
 // The widest margin of a view, 256 px at 4K, in whole tiles, and what one has that a surface of unknown extent is in.
@@ -169,6 +170,6 @@ struct Named {
 namespace palladion::render::view3d {
 // engine.shutter.glass' kind, form and implementation (shutter_glass.cpp).
 void register_shutter_glass(graph::Registry&);
-// engine.shutter.motion's kind, form and implementation (shutter_motion.cpp), register_shutter_lookup's first part.
+// engine.shutter.need's and engine.shutter.motion's kinds and implementations (shutter_motion.cpp), register_shutter_lookup's first part.
 void register_shutter_motion(graph::Registry&, std::uint32_t fits);
 }  // namespace palladion::render::view3d

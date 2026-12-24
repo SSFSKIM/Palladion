@@ -16,7 +16,7 @@
 //             that moves as all else does
 //   csStill, csPlain, csGeneral, csGlass, csPlainGlass   the picture, tone-mapped
 //   csOver, csOverGlass   the pixels under an overlay that is another one at another step: each step's over its own light
-//   csSearch, csCount, csOpen   (MOTION, engine.shutter.motion's) which tiles want what lies under the nearest surfaces, before
+//   csSearch, csCount, csOpen   (MOTION, engine.shutter.motion's and engine.shutter.need's) which tiles want what lies under the nearest surfaces, before
 //             any light is asked for, and their list
 //
 // GIVEN: the views are products of other nodes (view3d/shutter.h's engine.shutter.lookup): their light in the stored view's
@@ -100,13 +100,13 @@ struct LookupPush {
     uint* counts;   // [layer][view][near, far][tile]
     uint* over;     // csClear's and csAgain's arguments, of one view: no groups while every tile's motions fit; where the picture is
                     // written, a tiled overlay's tiles (overlay_record.slang)
-    uint* given;    // the same with kGiven each; where given views' picture is written, the tiles' words of csSearch
+    uint* given;    // the same with kGiven each
     List* lists;    // the same
     uint* kinds;    // [tile]
     uint4* overlay; // the shutter's one overlay, or null; with several, `overlays`
     uint* queue;    // four words of arguments for each kind, then its tiles
     uint flags;
-    uint which;     // the lists' kernels: layer * 2 + view
+    uint which;     // the lists' kernels: layer * 2 + view; csSearch's: the kind of tile
     OverlayRef* overlays;
     uint* varied;   // the pixels where the steps' overlays differ, as the hidden ones are listed
     DescriptorHandle<RWTexture2D<float4>> picture;
@@ -228,6 +228,15 @@ void csClear(uint3 id : SV_DispatchThreadID) {
 void csLists(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) {
     const uint slot = slotOf(g.which % 2u, g.which / 2u, gid.y, gid.x);
     const uint n = g.counts[slot], at = g.given[slot * kGiven + i];
+    // Most tiles are given one motion or none. The second view's lists are asked only where that is read.
+    const bool asked = g.which % 2u == 0u || (g.kinds[gid.x] & (kOne | kHeld)) == 0u;
+    if (n < 2u || !asked) {
+        if (i != 0u) return;
+        g.lists[slot].n = asked ? n : 0u;
+        g.lists[slot].longest = asked && n != 0u ? length(unpacked(at)) : 0.0;
+        g.lists[slot].v[0] = at;
+        return;
+    }
     bool ours = i < min(n, kGiven);
     uint motion = at;
     if (n > g.p->fits) {
@@ -315,7 +324,11 @@ struct Opening : IVisit {
         if ((had & kSecond) != 0u) return;
         InterlockedAdd(to[1], 1u, n);
         InterlockedAdd(to[4], 1u);
+#ifdef GIVEN
+        to[8u + n] = tile.x | tile.y << 16u;
+#else
         to[8u + n] = t;
+#endif
     }
     [mutating] void beyond() {}
 };
@@ -396,18 +409,9 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
     // begins to move.
     const bool still = max(longest[0], longest[1]) < kStill;
     uint code = had & (kSees | kSecond);
-#ifdef MOTION
-    // Where a transparent layer moves over it the lookup asks this of what stands still too.
-    for (uint k = 0; k < 2u && still && g.p->glass != 0u; ++k)
-        if (alike(k, 0, tile)) code |= 1u << (16u + 2u * k);
-#endif
     bool plain = !see;
     for (uint k = 0; k < g.p->views && !still; ++k) {
-#if defined(GIVEN) && !defined(MOTION)
-        if ((g.given[tile] >> (16u + 2u * k) & 1u) != 0u) code |= 1u << (16u + 2u * k);  // engine.shutter.motion has asked
-#else
         if (alike(k, 0, tile)) code |= 1u << (16u + 2u * k);
-#endif
         else plain = false;
         if (see && alike(k, 1, tile)) code |= 2u << (16u + 2u * k);
         const float reach = longest[k] * 0.5 + 1.0;
@@ -684,11 +688,7 @@ bool look<let layer : uint>(ViewRef r, float2 at, float f, uint slot, uint n, in
     }
     return found;
 }
-#ifdef GIVEN
-bool isOpen(int2 p) { return (g.given[uint(p.y) / kTile * g.p->tiles.x + uint(p.x) / kTile] & kOpened) != 0u; }
-#else
 bool isOpen(int2 p) { return (g.kinds[uint(p.y) / kTile * g.p->tiles.x + uint(p.x) / kTile] & kOpened) != 0u; }
-#endif
 // What lies under the nearest surfaces at `at`, found from the motion `v` of what is seen beside them.
 bool lookUnder(float2 at, float f, float2 v, inout Hit hit) {
     const ViewRef r = g.views[2];
@@ -1180,7 +1180,7 @@ void search(uint k, uint tile, float2 at, uint2 xy, uint n, float from, float sh
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csSearch(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
-    const uint tile = g.queue[kQueueHead + GENERAL * tileCount() + gid.x];
+    const uint tile = g.queue[kQueueHead + g.which * tileCount() + gid.x];
     const uint2 xy = uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile + lid.xy;
     if (any(xy < g.p->margin) || any(xy >= g.p->size - g.p->margin)) return;
     const float2 at = float2(xy) + 0.5;
