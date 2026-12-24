@@ -2,7 +2,7 @@
 
 Until 2026-12-24 the renderer that is being replaced was also the reference: a new form had to give its bytes. The owner ended that (below-package design 4.1, principle 5; `B16`): a picture is judged against the exact one, and a form that is faster with no visible loss, or nearer to the exact picture, is taken. This page looks for what the old rule had kept out, on the 49th (cd23cdf8c).
 
-**The large ones were found already and have owners:** see-through lists, cards as pictures, curves as cubics, blur from two views, 2D layers that are kept, 2D coverage. They hold most of the time over the aim ([where it goes](2026-12-23-unseen-shots-causes.md)). **What was left is worth more to the picture than to the clock.** Two of the six below save time, and both want a short run on an L4. I found nothing of this kind in the time to a first picture.
+**The large ones were found already and have owners:** see-through lists, cards as pictures, curves as cubics, blur from two views, 2D layers that are kept, 2D coverage. They hold most of the time over the aim ([where it goes](2026-12-23-unseen-shots-causes.md)). **What was left is worth more to the picture than to the clock.** Of the two that were to save time, the back faces (5) turned out to bring nothing on an L4, and the blur's filter (3) is left. I found nothing of this kind in the time to a first picture.
 
 | | What | Gain | Known how | Owner |
 |---|---|---|---|---|
@@ -10,10 +10,18 @@ Until 2026-12-24 the renderer that is being replaced was also the reference: a n
 | 2 | Shutter steps in the middle of their intervals | Blurred 2D, labels over moving 3D, plain steps: error 1.6 to 11 times smaller at no cost. Five such steps beat today's eight | measured on pictures | `C3` (`cpp/eval`), incremental-animation |
 | 3 | The blur's reads through the hardware's filter | 8% of a 4K frame of the classroom: at most 55 s of the 691 s that five minutes of 4K 3D film take | timed once by the pass's author | incremental-animation |
 | 4 | More than four samples at 3D edges | 3D frames are 0.6 to 1.9 codes from the same drawn finer, 2D ones 0.04 to 0.22. 16 samples cut the first by 1.5 to 3 | measured on pictures; the cost is an estimate | gpu-driven-rendering |
-| 5 | Back faces left out by the raster | Heavy opaque 3D: under 1.3 ms a view in the heaviest shot | same bytes shown; gain is an estimate | gpu-driven-rendering |
-| 6 | Curves cut twice as fine | 2D edges 1.2 to 2.5 times nearer, for a third more chords | measured on pictures, input timed, GPU not | render-research |
+| 5 | Back faces left out by the raster | **Nothing.** With every back face gone, right or wrong: 0.05 to 0.19 ms of a 1080p view | timed on an L4 | – |
+| 6 | Curves cut twice as fine | 2D edges 1.2 to 2.5 times nearer, for 0 to 0.07 ms of GPU a 1080p frame | measured on pictures, timed on an L4 | render-research |
 
-"Codes" are steps of 0 to 255 in the shown picture, root mean square over the whole frame unless said otherwise. All pictures were made on software Vulkan with one frame or four a scene, so they say what changes and not what it costs on a GPU.
+"Codes" are steps of 0 to 255 in the shown picture, root mean square over the whole frame unless said otherwise. All pictures were made on software Vulkan with one frame or four a scene, so they say what changes and not what it costs on a GPU. The times in 5 and 6 are from an L4.
+
+**What was decided** (Palladion-advisor, 2026-12-24):
+
+- **1, taken:** the closed step, by render-delivery. A tile's and a strip's border of one block is part of it, since a kept strip's edge must follow its neighbour's.
+- **2, taken:** centred moments for everything but the frame's opening itself, by incremental-animation, with `C3` for `step_time`. Labels over 3D get theirs together with the description at the shutter's opening and close alone.
+- **3, after the second view is drawn in tiles** (incremental-animation), which takes most of the lookup away first.
+- **4, when the exact renderer draws 3D** (`C9`): then it is known how much of the error is edges. It is the largest known distance of finished 3D from the exact picture, so it is not dropped.
+- **5 and 6, on a timing of the switches,** which their finder runs. 6 is taken if it costs under 0.1 ms at 1080p. *Timed since: 5 brings nothing, 6 costs at most 0.07 ms.*
 
 ## 1. Luma that allows for the coarse colour of 4:2:0
 
@@ -93,13 +101,26 @@ The higher figure of a pair averages light, which is right for 3D and wrong for 
 - **Cost, an estimate for eight samples:** the ids and depth of a 4K view go from 265 to 531 MB, twice that with blur; the raster is 0.83 of the classroom's 2.12 ms at 4K on the L4 and would grow by half to double, and edge pixels shade more. I expect 0.5 to 1 ms a 4K view, 0.15 to 0.3 at 1080p. For the lighter 3D shots the encoder hides that; for heavy ones it is a choice for a preset.
 - **It is construction** (the raster's targets, the fold, the 2D patterns), so I stopped at the estimate. **Reference:** the exact renderer's 3D pictures. Worth deciding once they exist, since they will say how much of this error is edges and how much is shading.
 
-## 5. Back faces left out by the raster
+## 5. Back faces left out by the raster: not worth it
 
-- **What is held back.** The old renderer had three cull modes (`cpp/render/tier1/src/tier1.cpp:786`). The new layer draws every triangle from both sides (`cpp/gpu/vulkan/device_vk.cpp:2133`, `cpp/gpu/metal/device_mtl.mm:1809`), and `fsId` (`shaders/view3d/ids.slang`) throws a back face away in the pixel, by `discard`. No reason is written. `raster.slang:35` only says that it is so. While a shader can discard, the GPU also has to write depth late, for every draw.
-- **Not a matter of bytes:** with `PLD_CULL=1` on this branch (Vulkan) the raster culls and the shader has no `discard`. The frames are the same bytes in `classroom`, `container_port`, `saddle`, `kirchhoff`, `forces`, `volume`, `gearbox`, `disc_method` and `diorama`, two frames each.
-- **Why it is not all of the gain.** Nearly every heavy shot declares its surfaces two-sided, which is `Surface`'s default: 0 of 1.25 million triangles a frame are one-sided in `container_port`, 0 of 1.40 million in `saddle`, 0 of 565,000 in `forces`. Those gain only from depth being written early. To leave their back faces out, the engine has to know that an opaque mesh is closed, once, when it is built. That can change a few samples on an outline.
-- **Gain, an estimate:** the solid pass of `container_port` was 2.6 ms at 1080p on the 47th, so under 1.3 ms a view, two views with blur. Nothing for light shots.
-- **Wants:** the switch timed on an L4 on `container_port`, `saddle` and `classroom` at 4K. If the switch alone brings nothing, only the closed-mesh test is worth a second look.
+- **What looked held back.** The old renderer had three cull modes (`cpp/render/tier1/src/tier1.cpp:786`). The new layer draws every triangle from both sides (`cpp/gpu/vulkan/device_vk.cpp:2133`, `cpp/gpu/metal/device_mtl.mm:1809`), and `fsId` (`shaders/view3d/ids.slang`) throws a back face away in the pixel, by `discard`. No reason is written.
+- **The switch.** `PLD_CULL=1` on this branch (Vulkan) lets the raster cull and takes the `discard` out. The frames are the same bytes in nine scenes, two frames each. Most heavy shots declare their surfaces two-sided, which is `Surface`'s default (all 1.25 million triangles a frame in `container_port`, all 1.40 million in `saddle`), so there it only lets depth be written early.
+- **The bound.** `PLD_CULL=2` leaves out the back faces of everything, two-sided surfaces and glass too. Its picture is wrong where a surface is open. Its solid pass is the least that an engine could reach which knew every closed mesh.
+
+`palladion-l4`, sharp, milliseconds. The solid pass is the mean of 48 frames, two runs or more; the frame (without an encoder) is the median of three runs of 100 to 240 frames, two for `container_port`'s bound; switches in turn:
+
+| | solid pass: today | `PLD_CULL=1` | the bound | whole frame: today | `PLD_CULL=1` | the bound, glass too |
+|---|--:|--:|--:|--:|--:|--:|
+| `container_port`, 1080p | 0.423 | 0.410 | 0.371 | 2.68 | 2.65 | 2.52 |
+| 4K | 1.36 | 1.34 | 1.17 | 8.01 | 7.99 | 7.92 |
+| `saddle`, 1080p | 0.701 | 0.697 | 0.512 | 3.62 | 3.61 | 2.49 |
+| 4K | 1.58 | 1.58 | 0.965 | 11.2 | 11.3 | 6.96 |
+| `classroom`, 1080p | 0.211 | 0.207 | 0.131 | 0.485 | 0.486 | 0.424 |
+| 4K | 0.784 | 0.784 | 0.626 | 2.64 | 2.65 | 2.51 |
+
+- **The switch alone brings nothing** (within 0.02 ms). The late depth write costs nothing that shows.
+- **Knowing closed meshes is worth at most** 0.05 to 0.19 ms of a 1080p view and 0.16 to 0.62 at 4K. The largest is `saddle`; I did not check how many of its surfaces are closed. My estimate, 1.3 ms in the heaviest shot, rested on the solid pass of the 47th, 2.6 ms. The new form of shading has since taken that to 0.42.
+- **The bound's whole frames of `saddle` are no promise.** They are faster mostly because see-through surfaces lose one of their sides, and both must be drawn.
 
 ## 6. Curves cut twice as fine
 
@@ -119,8 +140,20 @@ Error of the frame against the same frame drawn four times as large, 1080p, two 
 
 - **Looser is refuted.** 0.1 px doubles the error and saves a quarter of the chords.
 - **0.025 px takes the cutting out of the error;** what is left is sampling. It costs 1.2 to 1.4 times the chords, 1.2 to 1.3 times the pieces in tiles, and 0 to 10% more processor time for the input (`illustration` 1.89 → 2.08 ms on one thread).
-- **GPU, an estimate:** the front passes are 0.13 to 0.21 ms of a mathematics frame and 0.42 of `illustration`'s (938 µs at 4K), so 0.03 to 0.1 ms more at 1080p.
-- **Small to the eye:** the worst pixels move by 8 to 20 codes, on tight curves. Curves as cubics (`C3`) would make the question go away for what they cover. **Wants:** `PLD_TOL=0.025` timed on `illustration` at 1080p and 4K.
+- **On the L4** (GPU time a frame, and the frame without an encoder; medians of three runs of 146 to 300 frames in turn, milliseconds; the GPU's figure counts a run's first frames, the frame's does not):
+
+| | GPU: 0.05 px | 0.025 px | frame: 0.05 px | 0.025 px |
+|---|--:|--:|--:|--:|
+| `rotation`, 1080p | 0.329 | 0.330 | 0.400 | 0.406 |
+| 4K | 0.668 | 0.671 | 0.685 | 0.681 |
+| `illustration`, 1080p | 0.513 | 0.533 | 0.501 | 0.545 |
+| 4K | 1.246 | 1.287 | 1.282 | 1.321 |
+| `raindrop`, 1080p | 1.032 | 1.097 | 1.059 | 1.106 |
+| 4K | 2.527 | 2.613 | 2.532 | 2.969 |
+
+- **So it costs 0 to 0.07 ms at 1080p and 0 to 0.09 at 4K,** 6% of the GPU's time at most, nearly all of it in the front passes (`any`, `count`, `chords`).
+- **One thing to look at first:** `raindrop`'s 4K frame of 2.97 ms is one stop and not a slower frame. Near the end of the stretch the engine asked the driver for more memory (7.1 to 7.6 GB in place of 3.4 to 3.7), in all three runs, and stood still for about 50 ms. The other frames take 2.6 to 2.7.
+- **Small to the eye:** the worst pixels move by 8 to 20 codes, on tight curves. Curves as cubics (`C3`) would make the question go away for what they cover.
 
 ## Too small, or not held back by bytes
 
@@ -133,7 +166,8 @@ Error of the frame against the same frame drawn four times as large, 1080p, two 
 | Y and colour of a stored picture as half floats, 36 bytes moved for 24 | Under 1 ms of a 4K frame (from bandwidth), and only where the output is not fused | Falls as more frames are fused |
 | Shading at the pixel's centre, once a triangle | – | Taken: `engine.lit3d` shades each surface at its own point |
 | Things off screen are still described | 16,000 rocks round the camera: 3.84 → 0.63 ms | The picture stays the same, so this was never forbidden. I found no owner; many-objects names it |
-| Less detail for far meshes | 1.25 million triangles are 2.6 ms | Never tried, and no document mentions it. The GPU is hardly the limit with them; not worth it now |
+| The view transform (AgX) at every pixel of a 3D frame | `classroom` without it: 0.05 ms less at 1080p, 0.23 of 2.53 at 4K (GPU, L4) | The most a cheaper form could save; what it gives must stay within `A3` of OpenColorIO's |
+| Less detail for far meshes | 1.25 million triangles are 0.42 ms at 1080p | Never tried, and no document mentions it. The GPU is hardly the limit with them; not worth it now |
 
 ## Rules that look like this and stay
 
@@ -146,16 +180,16 @@ Error of the frame against the same frame drawn four times as large, 1080p, two 
 
 **A question and not a candidate:** 2D is byte-equal between Metal and Vulkan by a ruling of 2026-12-11 (design section 9, item 5). The rule of 12-24 asks only for `FD15` between backends, and `NA2` only for one answer on one host. Each new part of the 2D function pays for that in integer arithmetic. I found no part where it costs enough to raise it now.
 
-## What was run, and what to run
+## What was run
 
-The switches are on this branch, `scratch/old-bytes`, read from the environment and off by default: `PLD_TOL` (px), `PLD_CENTRE`, `PLD_CULL`, and `PLD_PLAIN_VIEW`, which leaves the view transform out and so bounds its price (not run). `pld-frame-stages` has two more modes: `dump` writes raw frames to `$PLD_DUMP`, `curves` counts chords by tolerance.
+The switches are on `scratch/old-bytes`, read from the environment and off by default: `PLD_TOL` (px), `PLD_CENTRE`, `PLD_CULL` (1 or 2), and `PLD_PLAIN_VIEW`, which leaves the view transform out and so bounds its price. `pld-frame-stages` has two more modes: `dump` writes raw frames to `$PLD_DUMP`, `curves` counts chords by tolerance.
 
 ```
 pld-frame-stages rate|passes|dump PACKAGE FIRST COUNT WIDTH HEIGHT 1|8|8v
 ```
 
-The comparisons are in `spikes/old-bytes/`: 4:2:0 (`oldbytes-420*.py`), shutter steps (`oldbytes-err.py`), curves (`oldbytes-tolcmp.py`), 3D edges (`oldbytes-3dedge.py`). Each reads such dumps.
+The comparisons are in `spikes/old-bytes/`: 4:2:0 (`oldbytes-420*.py`), shutter steps (`oldbytes-err.py`), curves (`oldbytes-tolcmp.py`), 3D edges (`oldbytes-3dedge.py`). Each reads such dumps. The timed rows are made by `rows.sh` there and kept in `rows.jsonl` (`table.py` prints them), under `tools/measure --quiet-gpu` on `palladion-l4` on 2026-12-24, with nothing else on the GPU before or after each block. One block, `container_port` with blur, had another program's test beside its end and is left out.
 
-**For an L4, about half an hour, in this order:** `PLD_CULL` (5), the filter in the blur (3; the trial has to be written again), `PLD_TOL=0.025` (6), `PLD_PLAIN_VIEW`. No GPU was free for this work on the 24th, so no GPU time on this page is mine.
+**Not timed:** the filter in the blur (3), whose trial has to be written again.
 
 `PLD_CENTRE` moves the views of the two-view form too, which is wrong there; its figures for that form were left out.
