@@ -114,7 +114,7 @@ inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, Capa
 
 struct World {
   gpu::Device& d;
-  std::string group = group_of(kQualities[0]);
+  std::string group{};  // the engine's own where empty
   std::shared_ptr<const RegistrySnapshot> registry;
   std::shared_ptr<const Pipelines> pipelines;
   view3d::TestStore store;
@@ -152,7 +152,7 @@ struct World {
     p->settings->output_width = width, p->settings->output_height = height;
     p->settings->shutter_steps = steps, p->settings->samples_3d = 4;
     for (auto& line : p->class_preferences)
-      if (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight) line->implementations = {group};
+      if (!group.empty() && (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight)) line->implementations = {group};
     std::string why;
     const auto preset = resolve_preset(*p, *registry, d.deviceClass(), d.facts(), &why);
     ASSERT_TRUE(preset) << why;

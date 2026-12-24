@@ -81,16 +81,18 @@ struct KeyScene {
   std::shared_ptr<const FrameDescription> seen;
   std::array<double, 3> origin{};  // in the world
 };
-/// The key scene of a frame's description: its still scene-referred surfaces alone. `still`: by draw.
-std::shared_ptr<const FrameDescription> only_still(const FrameDescription&, std::span<const std::uint8_t> still);
+/// The key scene of a frame's description: its still scene-referred surfaces alone. `still`: by draw. `wide`: for blurred
+/// frames, whose views show a rim about the picture that moves into it (view3d's usual_margin, 48 lines of 1080).
+std::shared_ptr<const FrameDescription> only_still(const FrameDescription&, std::span<const std::uint8_t> still, bool wide);
+inline constexpr double kRim = 1 + 2 * 48. / 1080;
 
 /// What an opened scene keeps of it: the times, found when first asked for, and the last key scenes made.
 class AroundCache {
  public:
   const AroundTimes& times(const OpenedScene::Impl&) const;
-  std::shared_ptr<const KeyScene> find(std::size_t stretch, std::int64_t frame) const;
+  std::shared_ptr<const KeyScene> find(std::size_t stretch, std::int64_t frame, bool wide) const;
   /// `made`, or what another worker kept first.
-  std::shared_ptr<const KeyScene> keep(std::size_t stretch, std::int64_t frame, std::shared_ptr<const KeyScene> made) const;
+  std::shared_ptr<const KeyScene> keep(std::size_t stretch, std::int64_t frame, bool wide, std::shared_ptr<const KeyScene> made) const;
 
  private:
   static constexpr std::size_t kKept = 8;
@@ -100,6 +102,7 @@ class AroundCache {
   struct Entry {
     std::size_t stretch;
     std::int64_t frame;
+    bool wide;
     std::shared_ptr<const KeyScene> scene;
   };
   mutable std::vector<Entry> kept_;  // the last used last

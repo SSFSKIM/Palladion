@@ -402,7 +402,7 @@ struct Worker::State {
   /// The light from all round of a frame `d` whose 3D draws are `nodes`' and whose origin is at `at` in the world; null
   /// where a key view cannot be described.
   std::shared_ptr<const Around> around_of(const FrameDescription& d, std::span<const std::uint32_t> nodes,
-                                          std::span<const eval::Bounds> boxes, const std::array<double, 3>& at, std::int64_t frame);
+                                          std::span<const eval::Bounds> boxes, const std::array<double, 3>& at, std::int64_t frame, bool blurred);
 
   /// Runs step s of Impl::order at t in scene ss: a geometry step N1 has the input list of
   /// through the memo, any other as it is; and marks what the step makes the kept records read.
@@ -777,7 +777,7 @@ std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame
   detail::Writer w(o, views.size(), [&](std::size_t k) -> const Scene* { return views[k].get(); }, times, ctx);
   auto d = w.run(scene);
   if (d && !bare && lit_around(*d->scene3)) {
-    d->around = around_of(*d, w.draw_nodes(), w.draw_boxes(), w.origin(), first_alike(frame, shutter));
+    d->around = around_of(*d, w.draw_nodes(), w.draw_boxes(), w.origin(), first_alike(frame, shutter), shutter.steps > 1);
     if (!d->around) return nullptr;
     d->digest = digest_with(d->digest, *d->around);
   }
@@ -796,7 +796,7 @@ std::int64_t Worker::State::first_alike(std::int64_t frame, const eval::Shutter&
 
 std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d, std::span<const std::uint32_t> nodes,
                                                        std::span<const eval::Bounds> held,
-                                                       const std::array<double, 3>& at, std::int64_t f) {
+                                                       const std::array<double, 3>& at, std::int64_t f, bool blurred) {
   const detail::AroundTimes& times = o.around->times(o);
   const std::size_t which = times.stretch_at(f);
   const detail::AroundTimes::Stretch& stretch = times.stretches()[which];
@@ -820,7 +820,7 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
   }
   if (std::ranges::any_of(out->still, [](std::uint8_t x) { return x != 0; })) {
     const auto key_at = [&](std::int64_t frame) {
-      auto held = o.around->find(which, frame);
+      auto held = o.around->find(which, frame, blurred);
       if (held) return held;
       if (!keys) {
         keys = std::make_unique<State>(scene, WorkerOptions{});
@@ -830,9 +830,9 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
       const auto seen = describe_in(*keys, frame, {}, none);
       if (!seen) return held;
       auto made = std::make_shared<detail::KeyScene>();
-      made->seen = detail::only_still(*seen, still_in(*seen->scene3, keys->drew));
+      made->seen = detail::only_still(*seen, still_in(*seen->scene3, keys->drew), blurred);
       made->origin = keys->origin;
-      return o.around->keep(which, frame, std::move(made));
+      return o.around->keep(which, frame, blurred, std::move(made));
     };
     const auto between = times.between(stretch, f);
     const auto add = [&](std::int64_t frame) {
@@ -974,7 +974,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     if (d && !own.has_errors()) {
       s.drew = w.draw_nodes(), s.boxes = w.draw_boxes(), s.origin = w.origin();
       if (!s.bare && lit_around(*d->scene3)) {
-        d->around = s.around_of(*d, s.drew, s.boxes, s.origin, s.first_alike(frame, shutter));
+        d->around = s.around_of(*d, s.drew, s.boxes, s.origin, s.first_alike(frame, shutter), shutter.steps > 1);
         if (!d->around) own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a view of what stands still about it could not be described");
         else d->digest = digest_with(d->digest, *d->around);
       }

@@ -1,7 +1,7 @@
 // pld-sky-frames: a package's frames with the light from all round, through the frame loop, as raw RGBA.
 //
 //   pld-sky-frames PACKAGE OUT WIDTH HEIGHT STEPS FRAMES [GROUP [WORKERS [WINDOW]]]
-//       FRAMES: first-last or a,b,c. GROUP: one of sky.h's qualities for both kinds, or "exact.<rays>" (tests/exact.h).
+//       FRAMES: first-last or a,b,c. GROUP: one of sky.h's qualities for all the kinds, "-" for the engine's own, or "exact.<rays>" (tests/exact.h).
 //       Writes the frames one after another to OUT, and a line of JSON for each on standard output: its number, the hash
 //       of its bytes and its key views; then of the whole, how many key views it has and how often one was lit.
 #include <cstdio>
@@ -40,7 +40,7 @@ int main(int argc, char** argv) try {
   require(scene != nullptr, "the package does not open");
   const U width = U(std::stoul(argv[3])), height = U(std::stoul(argv[4])), steps = U(std::stoul(argv[5]));
   const std::vector<std::int64_t> asked = frames_of(argv[6]);
-  const std::string group = argc > 7 ? argv[7] : sky::group_of(sky::kQualities[0]);
+  const std::string group = argc > 7 && std::string(argv[7]) != "-" ? argv[7] : "";
 
   std::string why;
   gpu::DeviceOptions options;

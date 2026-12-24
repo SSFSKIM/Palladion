@@ -12,9 +12,24 @@ float4 many(uint n, uint2 px, uint k) {  // evenly over four dimensions, set asi
     const uint4 step = uint4(0xdb4f0b91u, 0xbbe05633u, 0xa0f2ec75u, 0x89e18285u);  // of the sequence R4
     return frac(aside + float4((step * (n + 1u)) >> 8) / 16777216.0);
 }
-// What gets by along a way, of the sky and of a fill, each thing by the rule as it is written, and in plain numbers: nothing
-// of `ask` is in it. The nearest that lets nothing through leaves the sky nothing and a fill t / 2R, R its reach; one before
-// it takes its opacity's part of the sky, and of a fill that part of 1 - t / 2R; what stands past R takes nothing of a fill.
+// What gets by along a way, of the sky and of a fill, by the rule as it is written and in plain numbers: nothing of `ask` is
+// in it. A thing leaves t / 2R of a fill where it stands t off, within the reach R, and all of it past that. What of each
+// thing is seen from the surface, past those before it and as far as it is opaque itself, comes with what it leaves.
+#ifdef GLASS
+// The part that all before `end` let through; and the nearest at which an image lets nothing through.
+float seenAt(float3 from, float3 way, float end, inout float blocks) {
+    float seen = 1.0;
+    RayQuery<RAY_FLAG_CULL_OPAQUE> q;
+    q.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, end));
+    while (q.Proceed()) {
+        if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE || q.CandidateTriangleRayT() >= end) continue;
+        const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), q.CandidateTriangleRayT());
+        if (take >= kTakesAll) blocks = min(blocks, q.CandidateTriangleRayT());
+        else seen *= exp2(-float(take) / 1048576.0);
+    }
+    return seen;
+}
+#endif
 float2 gets(float3 from, float3 way) {
     const float reach = g.frame->reach;
     float far = 1e9;
@@ -26,29 +41,22 @@ float2 gets(float3 from, float3 way) {
     solid.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, 1e6));
     solid.Proceed();
     if (solid.CommittedStatus() == COMMITTED_TRIANGLE_HIT) far = solid.CommittedRayT();
+    float seen = 1.0, lost = 0.0;
 #ifdef GLASS
-    // Where an image lets nothing through it blocks as well.
-    for (int turn = 0; turn < 2; ++turn) {
-        RayQuery<RAY_FLAG_CULL_OPAQUE> thin;
-        thin.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, min(far, 1e6)));
-        float2 light = float2(far < 1e9 ? 0.0 : 1.0, far < reach ? far / (2.0 * reach) : 1.0);
-        while (thin.Proceed()) {
-            if (thin.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
-            const float t = thin.CandidateTriangleRayT();
-            const uint take = takes(thin.CandidateInstanceID() + thin.CandidateGeometryIndex(), thin.CandidatePrimitiveIndex(), thin.CandidateTriangleBarycentrics(), thin.CandidateObjectToWorld3x4(), t);
-            if (t >= far || take == 0u) continue;
-            if (turn == 0) {
-                if (take >= kTakesAll) far = t;
-                continue;
-            }
-            const float opacity = 1.0 - exp2(-float(take) / 1048576.0);
-            light.x *= 1.0 - opacity;
-            if (t < reach) light.y *= 1.0 - opacity * (1.0 - t / (2.0 * reach));
-        }
-        if (turn == 1) return light;
+    seenAt(from, way, min(far, 1e6), far);
+    float none = 1e9;
+    seen = seenAt(from, way, min(far, 1e6), none);
+    RayQuery<RAY_FLAG_CULL_OPAQUE> thin;
+    thin.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, min(far, reach)));
+    while (thin.Proceed()) {
+        if (thin.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
+        const float t = thin.CandidateTriangleRayT();
+        const uint take = takes(thin.CandidateInstanceID() + thin.CandidateGeometryIndex(), thin.CandidatePrimitiveIndex(), thin.CandidateTriangleBarycentrics(), thin.CandidateObjectToWorld3x4(), t);
+        if (t < min(far, reach) && take != 0u) lost += seenAt(from, way, t, none) * (1.0 - exp2(-float(take) / 1048576.0)) * (1.0 - t / (2.0 * reach));
     }
 #endif
-    return float2(far < 1e9 ? 0.0 : 1.0, far < reach ? far / (2.0 * reach) : 1.0);
+    if (far < reach) lost += seen * (1.0 - far / (2.0 * reach));
+    return float2(far < 1e9 ? 0.0 : seen, 1.0 - lost);
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]

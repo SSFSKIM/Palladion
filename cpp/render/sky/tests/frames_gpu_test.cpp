@@ -76,7 +76,7 @@ TEST(SkyFrames, TheSameBytesWhoeverDraws) {
     options.rays = true;
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
-    out = make_frames(*dev, workers, frames, {640, 360, film ? 8u : 1u, group_of(kQualities[0]), threads, window, film, {}});
+    out = make_frames(*dev, workers, frames, {640, 360, film ? 8u : 1u, "", threads, window, film, {}});
     ASSERT_EQ(out.failure, "");
     EXPECT_TRUE(tk::noErrors(*dev));
   };

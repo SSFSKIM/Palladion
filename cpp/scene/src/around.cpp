@@ -216,11 +216,13 @@ float AroundTimes::loose(std::size_t stretch, std::int64_t frame, std::uint32_t 
   return float(std::clamp(double(near) * per_frame_ / rules_.loose, 0.0, 1.0));
 }
 
-std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, std::span<const std::uint8_t> still) {
+std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, std::span<const std::uint8_t> still, bool wide) {
   DescriptionBuilder b;
   View v;
   v.frame_size = d.view->frame_size;
   v.steps = d.view->steps;
+  if (wide)
+    for (CameraStep& c : v.steps) c.vertical_fov = float(2 * std::atan(kRim * std::tan(double(c.vertical_fov) / 2))), c.ortho_height = float(kRim * c.ortho_height);
   b.view(std::move(v));
   for (std::size_t i = 0; i < d.scene3->draws.size(); ++i) {
     if (!still[i]) continue;
@@ -240,19 +242,19 @@ const AroundTimes& AroundCache::times(const OpenedScene::Impl& o) const {
   return *times_;
 }
 
-std::shared_ptr<const KeyScene> AroundCache::find(std::size_t stretch, std::int64_t frame) const {
+std::shared_ptr<const KeyScene> AroundCache::find(std::size_t stretch, std::int64_t frame, bool wide) const {
   const std::lock_guard lock(m_);
-  const auto it = std::ranges::find_if(kept_, [&](const Entry& e) { return e.stretch == stretch && e.frame == frame; });
+  const auto it = std::ranges::find_if(kept_, [&](const Entry& e) { return e.stretch == stretch && e.frame == frame && e.wide == wide; });
   if (it == kept_.end()) return nullptr;
   std::rotate(it, it + 1, kept_.end());
   return kept_.back().scene;
 }
 
-std::shared_ptr<const KeyScene> AroundCache::keep(std::size_t stretch, std::int64_t frame, std::shared_ptr<const KeyScene> made) const {
-  if (auto held = find(stretch, frame)) return held;
+std::shared_ptr<const KeyScene> AroundCache::keep(std::size_t stretch, std::int64_t frame, bool wide, std::shared_ptr<const KeyScene> made) const {
+  if (auto held = find(stretch, frame, wide)) return held;
   const std::lock_guard lock(m_);
   if (kept_.size() == kKept) kept_.erase(kept_.begin());
-  kept_.push_back({stretch, frame, made});
+  kept_.push_back({stretch, frame, wide, made});
   return made;
 }
 

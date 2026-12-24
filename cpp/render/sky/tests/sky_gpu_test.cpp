@@ -257,16 +257,17 @@ TEST(SkyGpu, PanesTakeTheirPartInAnyOrderAndNoneBehindAWall) {
     ASSERT_NO_FATAL_FAILURE(shown({0, 1, 2, 3, 4, 5}, all));
     ASSERT_NO_FATAL_FAILURE(shown({5, 3, 0, 4, 2, 1}, turned));
     ASSERT_NO_FATAL_FAILURE(shown({2, 3, 1, 0}, without));
-    // Of a fill, what stands past the reach takes nothing. The sides of a pane are two.
+    // Of a fill, a thing leaves t / 2R where it stands t off, within the reach R, and that comes as much as the thing is
+    // seen past those before it. The sides of a pane are two.
     double want = 0;
     constexpr int kWays = 100000;
     for (int i = 0; i < kWays; ++i) {
       const double up = std::sqrt((i + .5) / kWays), ceiling = 1 / up;
-      double free = ceiling < 1.2 ? .5 * ceiling / 1.2 : 1;
+      double free = 0, seen = 1;
       for (const auto& [z, opacity] : {std::pair{.2, .1}, {.4, .2}, {.6, .3}})
         for (const double side : {z - .01, z + .01})
-          if (side / up < 1.2) free *= 1 - opacity * (1 - side / up / 2.4);
-      want += free / kWays;
+          if (side < up * std::min(ceiling, 1.2)) free += seen * opacity * side / up / 2.4, seen *= 1 - opacity;
+      want += (free + seen * (ceiling < 1.2 ? ceiling / 2.4 : 1)) / kWays;
     }
     U other = 0, behind = 0;
     double most = 0;
@@ -299,7 +300,7 @@ TEST(SkyGpu, AFadeEndsWhereItIsOpaque) {
     double most = 0;
     for (std::size_t i = 0; i < opaque.size(); ++i)
       for (int k = 0; k < 4; ++k) most = std::max<double>(most, std::abs(almost[i][k] - opaque[i][k]));
-    EXPECT_LT(most, .02) << moves;  // its far side takes a little of what its near one lets by
+    EXPECT_LT(most, 2e-3) << moves;
     EXPECT_GT(opaque[0][3], .1);
   }
 }

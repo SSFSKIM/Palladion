@@ -40,8 +40,9 @@ struct PushTake {
 struct From {  // a row of its pass's table
   A key_k[2], key_light[2], key_rest[2], now_k, now_more, now_light, now_others, now_rest;
   U now_room, now_by, key_room[2];
+  A linear;
 };
-static_assert(sizeof(From) == 104);
+static_assert(sizeof(From) == 112);
 static_assert(sizeof(Push) == shaders::push::around::g::size && sizeof(PushKeep) == shaders::push::around_keep::g::size &&
               sizeof(PushTake) == shaders::push::around_take::g::size);
 constexpr A kTilesHead = 64, kOwnHead = 32;  // bytes
@@ -341,6 +342,7 @@ void record(RecordContext& c) {
   if (s.module == Module::Take) {
     const TableRow row = c.table(*e);
     From from{};
+    from.linear = c.device.samplerHandle({});
     for (U k = 0; k < n.inputs[Keys].size(); ++k) {
       const std::int32_t at = first(Keys, k);
       from.key_k[k] = handle(SlotRef::input(Keys, at, KeyK)), from.key_light[k] = handle(SlotRef::input(Keys, at, KeyLightPart));
@@ -714,7 +716,7 @@ void register_sky(Registry& r) {
       x.cpu = [quality](const CpuContext& c) { put_frame(c, quality); };
       require(r.add_implementation(std::move(i), &error));
     }
-    require(r.prefer(id, gpu::DeviceClass::VulkanCore, {group_of(kQualities[0])}, &error));
+    require(r.prefer(id, gpu::DeviceClass::VulkanCore, {group_of(key ? kKeyQuality : kQualities[0])}, &error));
   }
 }
 
