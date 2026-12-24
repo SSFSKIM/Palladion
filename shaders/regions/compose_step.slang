@@ -6,6 +6,7 @@
 // tables) and `uint flags` (HAS_VIEW, HAS_OVERLAY; bits 8 to 14 the view transform; EXPOSED). composite.h's composite_step::Inputs has the values.
 #include "../tier1/half16.slang"
 #include "overlay_record.slang"
+#include "overlay_over.slang"
 
 // One shutter step's resolved backdrop.
 struct View {
@@ -19,19 +20,6 @@ struct View {
 
 static const uint HAS_VIEW = 1u, HAS_OVERLAY = 2u, EXPOSED = 0x8000u;
 float ocioTableAt(uint i) { return g.tables[4u + i]; }
-float srgbEncode1(float x) {
-    float a = abs(x);
-    float e = a <= 0.0031308 ? 12.92 * a : 1.055 * pow(a, 1.0 / 2.4) - 0.055;
-    return x < 0.0 ? -e : e;
-}
-float srgbDecode1(float x) {
-    float a = abs(x);
-    float d = a <= 0.04045 ? a / 12.92 : pow((a + 0.055) / 1.055, 2.4);
-    return x < 0.0 ? -d : d;
-}
-float3 srgbEncode(float3 v) { return float3(srgbEncode1(v.x), srgbEncode1(v.y), srgbEncode1(v.z)); }
-float3 srgbDecode(float3 v) { return float3(srgbDecode1(v.x), srgbDecode1(v.y), srgbDecode1(v.z)); }
-
 float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
 float3 viewTransform(float3 x) {
     if ((g.flags >> 8 & 0x7fu) == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
@@ -72,9 +60,7 @@ float3 closeRun(float4 ow, float4 s, OverlayRec ov) {
     float3 B = ow.xyz / m;
     if (ow.w > 0.0) B += (ow.w / m) * toneMap(s.xyz / ow.w);
     if (ov.a == 0.0 && all(ov.o == 0.0)) return B;
-    const float3 below = srgbEncode(B);
-    const float3 sum = ov.o + (1.0 - ov.a) * below;
-    return srgbDecode(any(ov.o > ov.a) ? min(sum, select(B > 1.0, max(below, 1.0), float3(1.0))) : sum);
+    return overlayOver(ov.o, ov.a, B);
 }
 
 // The shares of a pixel's four samples in its backdrop: what the overlay lets through at each.

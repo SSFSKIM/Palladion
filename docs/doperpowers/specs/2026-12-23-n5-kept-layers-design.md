@@ -185,6 +185,18 @@ An author's preview has 0.1 s. A scene that is being edited finds few of its par
 
 About 15 ms of the 1080p picture are the GPU's. **Later:** leave out what an opaque draw hides; and scratch that several nodes take in turn (690 to 830 MB a picture at 1080p).
 
+## Which preset keeps layers (2026-12-24)
+
+The preset decides, and nothing of the job.
+
+| preset | layers | why |
+|---|---|---|
+| `master-1080p` | on, once the rows of whole files say that none is slower | a video is as fast or faster, and takes 0.7 GB for its frames; a still of it goes through `engine.parts2d` and has the film's bytes |
+| `master-4k` | off | a video is slower (6.1 s for 5.0) and takes 6 to 8 GB. On when the frame loop makes parts ahead of the frames, or under a bound on what a frame may make with which no shot is slower |
+| `preview` | off | a picture drawn without layers takes 7 to 10 ms for 19 to 24, an engine's first at 4K 25 for 125, and it is the exact drawing. Its difference from the film, 5 codes in 0.08% of the pixels, is none that an author sees |
+
+**The rows that decide,** as delivered files on an L4 at held clocks, seconds and the most memory taken, with layers and without: `orbits`, a pan over many layers with figures drawn anew, and two scenes of which the rule keeps little or nothing (`illustration`, `raindrop`). None may be slower beyond the scatter of its runs.
+
 ## Layers that change: `engine.layers2d` (2026-12-24)
 
 A layer in the world (`2026-12-24-c4-world-layers-engine-design.md`) that changes in this frame can't be kept, yet the lens and the world's pass need it as a picture of its own. One node draws them all:

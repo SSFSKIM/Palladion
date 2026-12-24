@@ -834,7 +834,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     }
     for (const std::uint32_t a : above) {
       constexpr S::PropertyId ids[] = {S::PropertyId::StrokeScale, S::PropertyId::Opacity, S::PropertyId::Visible,
-                                       S::PropertyId::LayerOpacity};
+                                       S::PropertyId::LayerOpacity, S::PropertyId::Brightness};
       wait(s, a, ids), wait_place(s, a);
     }
     // Where each of those that may be ordered stands, and whether that place shows.

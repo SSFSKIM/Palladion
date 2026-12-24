@@ -17,6 +17,18 @@ float2 shapeMotion(DescriptorHandle<Texture2DMS<float4>> shapes, int2 xy, float 
     }
     return motion;
 }
+// The same of shape.slang's fsShapeWays: from here to where it is when the shutter opens and when it closes, in px, and its
+// depth there over the one here. False where the draw has no sample.
+bool shapeWays(DescriptorHandle<Texture2DMS<float4>> places, DescriptorHandle<Texture2DMS<float4>> depths, int2 xy, float code, out float4 ways, out float2 deep) {
+    ways = float4(0);
+    deep = float2(1);
+    float near = -1.0;
+    for (int k = 0; k < 4; ++k) {
+        const float4 s = loadMS(depths, xy, k);
+        if (s.w == abs(code) && s.z > near) { near = s.z; deep = s.xy; ways = loadMS(places, xy, k); }
+    }
+    return near >= 0.0;
+}
 float2 shift(End e, float4 p) {
     const float w = dot(e.dw, p);
     return (float2(dot(e.dx, p), dot(e.dy, p)) - p.xy * w) / max(1.0 + w, 1e-3);  // behind the camera there: far off

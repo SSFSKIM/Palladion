@@ -76,11 +76,6 @@ LayerTimes::LayerTimes(const OpenedScene::Impl& o) {
     below(below, l.node);
     world.push_back({finder.find_layer(drawn, l.node), finder.size_of_layer(l.node)});
   }
-  if (o.card_roots.empty()) return;
-  std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> shows;
-  for (std::uint32_t n = 0; n < e.nodes.size(); ++n)
-    if (e.nodes[n].card >= 0 && e.nodes[n].draws_2d()) shows[std::uint32_t(e.nodes[n].card)].push_back(n);
-  for (const std::uint32_t root : o.card_roots) cards.push_back(finder.find(shows[root], root));
 }
 
 std::size_t SharedLayers::Hasher::operator()(const Key& k) const {
@@ -172,10 +167,10 @@ void LayerRule::under(const eval::Shutter& shutter) {
   if (!links_.empty() && shutter == shutter_) return;
   shutter_ = shutter;
   links_.assign(e_.nodes.size(), {}), sizes_.assign(e_.nodes.size(), {});
-  cards_.assign(times_.cards.size(), {}), world_.assign(times_.world.size(), {});
+  cards_.assign(o_.card_roots.size(), {}), world_.assign(times_.world.size(), {});
 }
 
-bool LayerRule::still_card(std::size_t k, std::int64_t frame) { return about(times_.cards[k], cards_[k], frame).length() > kReach; }
+bool LayerRule::still_card(std::size_t k, std::int64_t frame) { return about((*o_.card_times)[k], cards_[k], frame).length() > kReach; }
 
 std::size_t LayerRule::bytes() const {
   std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + cards_.capacity() + 2 * world_.capacity()) * sizeof(Held);
@@ -206,7 +201,7 @@ bool LayerRule::beside(std::uint32_t node, const Scene& sc) const {
 
 LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step, const Scene& sc, std::int64_t frame) {
   const eval::NodePrep& p = e_.nodes[l.node];
-  if (p.lattice || p.clipped_curve || p.whole || l.apart || e_.fixed(p.entity) || beside(l.node, sc)) return {};  // fixed: it may lie over a finish
+  if (p.lattice || p.clipped_curve || p.whole || l.apart || e_.fixed(p.entity)) return {};  // fixed: it may lie over a finish
   bool strokes = false;
   for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
     if (d->place == Place::Own || d->geometry.kind == GeometryRef::Kind::Whole) return {};
@@ -350,10 +345,10 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
   Stretch still = about(times_.world[l].content, world_[l][0], frame);
   if (still.length() <= kReach || all.empty() || !std::ranges::all_of(seen.seen, [](const OverlayHeader& m) { return reads_kept(m.transform); })) return nullptr;
   if (std::ranges::any_of(all, [&](const Listed& x) { return beside(x.node, sc); })) return nullptr;
+  if (may_pass_white(step)) return nullptr;  // light past white is more than a kept part's words hold
   bool strokes = false;
   for (const Draw2* d : step.draws) {
-    // A picture is read as the frame reads it, and light past white is more than a kept part's words hold.
-    if (d->geometry.kind == GeometryRef::Kind::Whole || d->brightness > 1) return nullptr;
+    if (d->geometry.kind == GeometryRef::Kind::Whole) return nullptr;  // a picture is read as the frame reads it
     strokes = strokes || d->stroke;
   }
   // How large its space is in the frame as it was laid out, so in numbers that no movement of the camera is in.
@@ -404,6 +399,7 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
 
 std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<const OverlayStep>& step, std::span<const Listed> all,
                                                       const Scene& sc, std::int64_t frame, bool check) {
+  // Groups are taken by the nodes above each: its caller leaves out a step in which one stands beside another (Writer::layer).
   // The runs: whole groups, and draws in none.
   struct Found {
     std::size_t first, end;  // in `all`

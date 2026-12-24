@@ -31,6 +31,7 @@
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/render/world2d/node.h"
 #include "palladion/scene/math_identity.h"
 
 namespace palladion::render::source {
@@ -121,6 +122,18 @@ std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistryS
   return r.freeze();
 }
 
+std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  std::string why;
+  const auto prefer = [&](const char* kind) {
+    if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+  };
+  if (!base.kind(coverage2d::kLayerKind)) coverage2d::register_layer2d(r), prefer(coverage2d::kLayerKind);
+  coverage2d::register_layers2d(r), prefer(coverage2d::kLayersKind);
+  world2d::register_world2d(r);
+  return r.freeze();
+}
+
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   register_two_views(r);
@@ -138,12 +151,6 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
   }
   if (change) change(*preset);
   loop::choose_output(*preset);
-  // Where a pixel is that small two shared rays are as near the truth as four (shadows.h's kRays), whatever a preset's name.
-  if (std::uint64_t(preset->settings->output_width) * preset->settings->output_height > 2560 * 1440)
-    for (auto& line : preset->class_preferences)
-      if ((line->node == shadows::kLampSharesKind || line->node == shadows::kLampSharesFromFirst) &&
-          line->implementations == std::vector{shadows::group_of(shadows::kRays[0])})
-        line->implementations = {shadows::group_of({2, 16})};
   std::string why;
   auto resolved = graph::resolve_preset(*preset, registry, device.deviceClass(), device.facts(), &why);
   if (!resolved) throw std::runtime_error(why);

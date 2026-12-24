@@ -5,6 +5,7 @@
 #include <bit>
 #include <cstdint>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -190,8 +191,23 @@ Comparison compare_with_production(const FrameDescription& got, std::span<const 
           p.stroke->width = q.stroke->width;
       }
     }
-    if (pack_step(patched) != pack_step(y))
+    if (pack_step(patched) != pack_step(y)) {
       out.difference = "shutter step " + std::to_string(s) + ": the composed draws differ from the snapshot's";
+      for (std::size_t j = 0; j < y.draws.size(); ++j) {
+        const S::Draw2DT &p = *patched.draws[j], &q = *y.draws[j];
+        const auto alone = [](const S::Draw2DT& d) {
+          S::OverlayStepT step;
+          step.draws.push_back(std::make_unique<S::Draw2DT>(d));
+          return pack_step(step);
+        };
+        if (alone(p) == alone(q)) continue;
+        char what[160];
+        std::snprintf(what, sizeof what, ": draw %zu, entity %u for %u, opacity %.9g for %.9g, brightness %.9g for %.9g", j, p.entity, q.entity,
+                      double(p.opacity), double(q.opacity), double(p.brightness.value_or(1)), double(q.brightness.value_or(1)));
+        out.difference += what;
+        break;
+      }
+    }
   }
   if (!out.difference.empty()) return out;
   a->overlay->steps.clear();

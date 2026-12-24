@@ -22,6 +22,7 @@
 #include "around.h"
 #include "program.h"
 #include "shaders.h"
+#include "still.h"
 #include "writer.h"
 
 namespace palladion::scene {
@@ -315,6 +316,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   }
   o.parts3.part(o.varies->nodes_varying());
   o.varies->index_presence(o.resident, &o.parts3);
+  o.card_times = std::make_shared<const std::vector<detail::StillTimes>>(detail::card_times(o));
   o.stages.presence_ms = ms_since(t);
 
   t = Clock::now();
@@ -422,6 +424,8 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       for (std::int32_t m = std::int32_t(i); still && m >= 0 && std::uint32_t(m) != e.view_group;
            m = e.nodes[std::size_t(m)].parent)
         still = e.nodes[std::size_t(m)].layout.empty() && e.nodes[std::size_t(m)].travels.empty();
+      // Nor one beside another node, it or what holds it: what fades it there is not on its way up to the group.
+      for (std::int32_t m = std::int32_t(i); still && m >= 0; m = e.nodes[std::size_t(m)].parent) still = !e.nodes[std::size_t(m)].ordered;
       o.moves_only[i] = still;
     }
     for (std::uint32_t i = 0; i < count; ++i) {
@@ -736,6 +740,7 @@ std::shared_ptr<const detail::ResidentHold> OpenedScene::Impl::hold(std::shared_
   epoch = resident_epoch.load(std::memory_order_relaxed);
   h->generation = resident_set;
   h->held3.resize(parts3.parts.size());
+  h->held_cards.resize(card_roots.size());
   resident_holds.push_back(h);
   return h;
 }

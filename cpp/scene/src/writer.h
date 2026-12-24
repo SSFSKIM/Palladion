@@ -226,7 +226,9 @@ struct FrameContext {
   std::int64_t frame = 0;          // for a defect's message
   std::uint32_t steps = 0;
   Resident* resident = nullptr;    // the generation the frame reads (run()'s pin holds it)
-  std::span<Stretch3> held3;       // D21: per part of the 3D objects, the worker's last run that frames share; empty: none
+  /// The worker's last of what frames share: D21's run per part of the 3D objects, D24's content per card. Empty: none.
+  std::span<Standing<Shown3>> held3;
+  std::span<Standing<CardContent>> held_cards;
   const Scene* resident_view = nullptr;  // the worker's ResidentView: how the writer reads the resident scene
   std::span<Kept* const> kept;     // per shutter step of the frame (one when the frame holds)
   std::span<KeptPicture> pictures;  // by picture_slot; empty: none kept
@@ -295,6 +297,7 @@ class Writer {
   const std::array<double, 3>& origin() const { return origin_; }
   /// Whether every overlay draw's transform and scene map is finite (validate_snapshot's rule).
   bool overlay_finite() const { return finite_; }
+  bool cards_finite() const { return cards_finite_; }  // the same of the draws on cards
   /// Whether every value of an effect is a finite number.
   bool effects_finite() const { return effects_finite_; }
   /// The name of a number of the scene's finish that is none at the frame's start, or nothing.
@@ -474,13 +477,22 @@ class Writer {
   /// Whether frames share part x of the 3D objects: nothing of it changes from this one's opening to its last step (D21).
   bool shares_run3(std::uint32_t x) const;
   /// That part as they share it; null where the frame writes it.
-  const Stretch3* shared_run3(std::uint32_t x);
+  const Standing<Shown3>* shared_run3(std::uint32_t x);
+  /// What the k-th of Impl::card_roots shows, as frames share it (D24); null where this one writes it. Every frame reads it
+  /// at its opening alone.
+  const Standing<CardContent>* shared_card(const Scene& s0, std::size_t k);
+  /// What of those that frames share stands from this one's opening to `t1`, `held` by this worker or got into it: `holds`
+  /// gives the stretch of time, and `make` makes it where no worker has, or gives nothing where it is not one to share.
+  /// Null: the frame writes its own.
+  template <class T, class Holds, class Make>
+  const Standing<T>* shared(Standing<T>& held, SharedStanding<T>& all, WorkerCounts::Shared& counts, std::int64_t t1, Holds&& holds, Make&& make);
   Pose pose(const Scene& sc, std::uint32_t i) const;
   /// The kernel's parameters of node i at scene `sc`, appended to `out`.
   void kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const;
   std::shared_ptr<const StopList> kept_list(std::shared_ptr<const StopList> list);
   std::shared_ptr<const Rest> at_rest(const eval::EvaluatedPaint& g, const std::array<double, 2>* q0);
-  std::optional<Card> card(const Scene& s0, std::uint32_t root);
+  std::optional<Card> card(const Scene& s0, std::size_t k);  // of Impl::card_roots
+  std::shared_ptr<const CardContent> card_content(const Scene& s0, std::uint32_t root);  // null: nothing of it shows
   std::shared_ptr<const View> view(const Scene3& scene3) const;
   /// The overlay of scene k in paint order: resident records by reference to the generation's
   /// slots, a varying node's by reference to its kept block. The walk with D19 (a frame with inexact
@@ -565,7 +577,7 @@ class Writer {
     std::shared_ptr<const Run3> shared{};  // null until tier1_first, and after it where nothing of the part shows
     BlockArray<Draw3> draws{};
     BlockArray<Hash> leaves{};
-    const std::vector<Drawn3>* drawn = nullptr;  // of one it shares, where boxes_: the worker's Stretch3's
+    const std::vector<Drawn3>* drawn = nullptr;  // of one it shares: the worker's Standing's
     bool shows() const { return shared || !draws.empty(); }
   };
   std::vector<Run> runs3_;
@@ -585,6 +597,7 @@ class Writer {
     bool still = false;  // Card::still, with FrameContext::layers
   };
   std::vector<Placed> cards3_;  // parallel to scene3_'s cards
+  bool cards_finite_ = true;
   std::vector<CameraStep> camera_steps_;
   bool shows3_ = false;  // a 3D draw or a card
   float exposure_ = 0;
