@@ -264,6 +264,10 @@ class Rig(Posed):
         if face._collar is not None and isinstance(on, str) and (up := self.skeleton.parent.get(on)):
             face._stand_on(self._places[up], self._places[on])
 
+    def _followed(self, via) -> str:
+        joint = f"`figure[{via.name!r}].set_angle(v)`" if isinstance(via, Joint) else "a joint's `set_angle(v)`"
+        return f"{joint}, a hand or a mark that is told to `reach(x.live.get_center())`"
+
     # The drawings of a part keep their own values.
     def _set_of(self, control) -> tuple:
         part = self._itself._sets.get(control[0]) if isinstance(control[1], tuple) else None

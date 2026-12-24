@@ -229,10 +229,7 @@ class Skeleton:
                 has = next(c for c in self.chains if self.chains[name][-1] in self.own[c])
                 raise ValueError(f"the chain {name!r} moves nothing of its own: its joints are {has!r}'s, which was named before it")
             return self.own[name]
-        import difflib
-
-        near = difflib.get_close_matches(name, [*self.rest, *self.chains], 3) or [n for n in (*self.rest, *self.chains) if n.endswith(name)]
-        raise KeyError(f"no joint or chain {name!r}: " + (f"did you mean {_list(near)}?" if near else f"there are {_list((*self.rest, *self.chains))}"))
+        raise KeyError(f"no joint or chain {name!r}: " + _near(name, (*self.rest, *self.chains)))
 
     # -- a pose ----------------------------------------------------------------------------
     def solve(self, turn: Mapping[str, object] | None = None, *, swing: Mapping[str, object] | None = None,
@@ -350,6 +347,15 @@ class Skeleton:
 
 def _list(names) -> str:
     return ", ".join(map(repr, names))
+
+
+def _near(name, there, besides=()) -> str:
+    """For a message: the names most like one that isn't there, those `besides` among them, or all there are."""
+    import difflib
+
+    there = [str(n) for n in there]
+    near = difflib.get_close_matches(str(name), [*there, *besides], 3, .5) or [n for n in there if n.endswith(f" {name}")]
+    return f"did you mean {_list(near)}?" if near else f"there are {_list(there)}"
 
 
 def _plain(v) -> bool:

@@ -9,11 +9,13 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping as _Mapping
 from dataclasses import dataclass
-from typing import Iterable, Mapping, Sequence
+from typing import Callable, Mapping, Sequence
 
 import numpy as np
 
-from .skeleton import SIDES, Skeleton, _list
+from palladion import expr as X
+
+from .skeleton import SIDES, Skeleton, _list, _near
 
 #: A control's value where nothing says otherwise.
 _REST = {"turn": 0.0, "swing": 0.0, "stretch": 1.0}
@@ -41,6 +43,21 @@ class Controls:
         self.marks: tuple[str, ...] = ()  # places a drawing bends by: a pose says how far each is out of its own
         if both := {*self.drawings, *self.pairs, *self.whole} & {*self.skeleton.rest, *self.skeleton.chains}:
             raise ValueError(f"{sorted(both)[0]!r} is a joint or a chain and a part with drawings: a pose would not say which it means")
+        for name, expressions in self.whole.items():
+            for expression, says in expressions.items():
+                self._check(name, expression, says)
+
+    def _check(self, whole: str, expression: str, says) -> None:
+        """Refuses an expression that speaks of what the whole has not."""
+        if not isinstance(says, _Mapping):
+            raise TypeError(f"the expression {expression!r} says how each feature is, {{'mouth': 'smile', ...}}, not {says!r}")
+        for part, how in says.items():
+            if part not in self.drawings and part not in self.pairs:
+                raise KeyError(f"the expression {expression!r} speaks of {part!r}, which is no part of a {whole}: {_near(part, (*self.pairs, *self.drawings))}")
+            try:
+                self._drawing(self.pairs.get(part, (part,))[0], how, _number)
+            except (KeyError, TypeError, ValueError) as e:
+                raise type(e)(f"the expression {expression!r}: {e.args[0]}") from None
 
     def pose(self, says: Mapping[str, object] | None = None, **more) -> "Pose":
         """`{"right elbow": angle}` turns what hangs from a joint. A chain's name bends the chain by that angle in all, each of
@@ -48,8 +65,12 @@ class Controls:
         `{"right hand": "fist"}` is a drawing, `{"mouth": {"oh": .6}}` some way to one from the first; `{"face": "happy"}` is
         an expression and `{"face": {"happy": .5, "surprised": .3}}` some way to two. What comes later in the dict goes over
         what came before."""
+        return Pose(self.told({**({self.alone: says} if isinstance(says, str) and self.alone else says or {}), **more}, _number), self)
+
+    def told(self, says: Mapping[str, object], number: Callable) -> dict:
+        """Each control's value in what `pose` takes. `number(name, v)` gives a number as it is kept, or refuses it: a pose's are plain, and
+        what a figure is told may be a value to follow (`follows`)."""
         out: dict = {}
-        says = {self.alone: says} if isinstance(says, str) and self.alone else {**(says or {}), **more}
         if self.alone in self.whole:
             mine = {n: v for n, v in says.items() if n != self.alone}
             says = {n: v for n, v in says.items() if n == self.alone}
@@ -61,41 +82,46 @@ class Controls:
                 says = {n: v for n, v in says.items() if n not in mine} | {self.alone: mine}
         for name, v in says.items():
             if name in self.whole:
-                out.update(self._expression(name, v))
+                out.update(self._expression(name, v, number))
                 continue
             if name in self.pairs:
                 for part in self.pairs[name]:
-                    out.update(self._drawing(part, v))
+                    out.update(self._drawing(part, v, number))
                 continue
             if name in self.drawings:
                 if name not in self.skeleton.rest:
-                    out.update(self._drawing(name, v))
+                    out.update(self._drawing(name, v, number))
                     continue
                 # What lies on a joint may be called as it: an angle is the joint's, and what is no angle and no stretch is the drawing's.
                 limb = {k: x for k, x in v.items() if k in ("turn", "stretch")} if isinstance(v, _Mapping) else {} if isinstance(v, str) else v
                 if drawn := {k: x for k, x in v.items() if k not in limb} if isinstance(v, _Mapping) else isinstance(v, str) and v:
-                    out.update(self._drawing(name, drawn))
+                    out.update(self._drawing(name, drawn, number))
                 if isinstance(limb, dict) and not limb:
                     continue
                 v = limb
             if name in self.marks:
                 if isinstance(v, (str, _Mapping)) or np.shape(v) not in ((2,), (3,)):
                     raise TypeError(f"{name!r} is a mark, and a pose says how far it is out of its place, (x, y), not {v!r}")
-                out.update({(name, k): _number(name, x) for k, x in zip("xy", v)})
+                out.update({(name, k): number(name, x) for k, x in zip("xy", v)})
                 continue
             v = dict(v) if isinstance(v, _Mapping) else {"turn": v}
             if odd := set(v) - {"turn", "stretch"}:
                 raise ValueError(f"{name!r}: a pose says its turn (a number alone) and its stretch, not {sorted(odd)[0]!r}")
             if name in self.skeleton.rest:
-                out.update({(name, k): _number(name, x) for k, x in v.items()})
+                out.update({(name, k): number(name, x) for k, x in v.items()})
                 continue
             self._known(name)
             bones = [j for j in self.skeleton.find(name) if self.skeleton.parent[j]]
             if "turn" in v:
-                out.update({(j, "swing"): _number(name, v["turn"]) / len(bones) for j in bones})
+                out.update({(j, "swing"): number(name, v["turn"]) / len(bones) for j in bones})
             if "stretch" in v:
-                out.update({(j, "stretch"): _number(name, v["stretch"]) for j in bones})
-        return Pose(out, self)
+                out.update({(j, "stretch"): number(name, v["stretch"]) for j in bones})
+        return out
+
+    def names(self) -> list[str]:
+        """All that a pose may speak of."""
+        s = self.skeleton
+        return [n for n in (*s.rest, *s.chains, *self.marks, *self.whole, *self.pairs, *self.drawings) if n != "root" or len(s.rest) > 1]
 
     def named(self, name: str) -> tuple[str, ...]:
         """The joints and parts a name stands for, any name a pose may say."""
@@ -108,31 +134,29 @@ class Controls:
         self._known(name)
         return self.skeleton.find(name)
 
-    def _expression(self, whole: str, v) -> dict:
+    def _expression(self, whole: str, v, number: Callable) -> dict:
         names, numbers, out, over = self.whole[whole], self.numbers.get(whole, {}), {}, {}
         own = (*self.parts[whole], *(p for p, two in self.pairs.items() if set(two) <= set(self.parts[whole])))
         for n, much in _told(v).items():
             if n in numbers:
-                over[whole, ("number", n)] = _number(n, much)
+                over[whole, ("number", n)] = number(n, much)
             elif f"{n} x" in numbers:
-                if isinstance(much, (str, _Mapping)) or np.shape(much) not in ((2,), (3,)):
+                if isinstance(much, (str, _Mapping)) or not hasattr(much, "__len__") or len(much) not in (2, 3):
                     raise TypeError(f"{n!r} is two numbers, (x, y), not {much!r}")
-                over.update({(whole, ("number", f"{n} {k}")): _number(n, x) for k, x in zip("xy", much)})
+                over.update({(whole, ("number", f"{n} {k}")): number(n, x) for k, x in zip("xy", much)})
             elif n in names:
-                much = _number(whole, much)
+                much = number(whole, much)
                 for part, says in names[n].items():
                     for p in self.pairs.get(part, (part,)):
-                        for c, w in self._drawing(p, says).items():
-                            out[c] = out.get(c, 0.0) + much * (w - self.value_at_rest(c))
+                        for c, w in self._drawing(p, says, _number).items():
+                            go = w - self.value_at_rest(c)
+                            out[c] = out.get(c, 0.0) + (much * go if go else 0.0)
             elif n in own:
                 for p in self.pairs.get(n, (n,)):
-                    over.update(self._drawing(p, much))
+                    over.update(self._drawing(p, much, number))
             else:
-                import difflib
-
-                there = [*names, *own, *dict.fromkeys(k.removesuffix(" x").removesuffix(" y") for k in numbers)]
-                near = difflib.get_close_matches(str(n), there, 3, .5)
-                raise KeyError(f"{whole!r} knows no {n!r}: " + (f"did you mean {_list(near)}?" if near else f"there are {_list(there)}"))
+                there = dict.fromkeys(k.removesuffix(" x").removesuffix(" y") for k in numbers)
+                raise KeyError(f"{whole!r} knows no {n!r}: " + _near(n, (*names, *own, *there)))
         return {c: v + self.value_at_rest(c) for c, v in out.items()} | over
 
     def _known(self, name: str) -> None:
@@ -143,7 +167,7 @@ class Controls:
                 parts = "".join(f"; the {what} are {_list(n)}" for what, n in (("parts with drawings", self.drawings), ("marks", self.marks)) if n)
                 raise KeyError(e.args[0] + parts) from None
 
-    def _drawing(self, part: str, v) -> dict:
+    def _drawing(self, part: str, v, number: Callable) -> dict:
         names, row = self.drawings[part], self.rows.get(part)
         if isinstance(v, _Mapping) and v.keys() == {"drawing"}:
             v = v["drawing"]
@@ -156,12 +180,12 @@ class Controls:
             if isinstance(v, (str, _Mapping)):
                 raise KeyError(f"{part!r} stands along {along!r}: a pose says where, {{{along!r}: ...}}, or which drawing, one of {_list(names)}, "
                                f"not {v!r}")
-            return {(part, ("along", along)): _number(part, v)}
+            return {(part, ("along", along)): number(part, v)}
         if not isinstance(v, (str, _Mapping)):
             raise TypeError(f"{part!r} is made of drawings, and a pose names one of {_list(names)}, or some with how much of each, not {v!r}")
-        given = {v: 1.0} if isinstance(v, str) else {k: _number(part, x) for k, x in v.items()}
+        given = {v: 1.0} if isinstance(v, str) else {k: number(part, x) for k, x in v.items()}
         if odd := [d for d in given if d not in names]:
-            raise KeyError(f"{part!r} has no drawing {odd[0]!r}; there are {_list(names)}")
+            raise KeyError(f"{part!r} has no drawing {odd[0]!r}: {_near(odd[0], names)}")
         return {(part, ("drawing", d)): w for d, w in self.weights(names, given, whole=True).items()}
 
     @staticmethod
@@ -185,7 +209,7 @@ class Controls:
         out = {(j, k): v for j in self.skeleton.order for k, v in _REST.items()}
         out |= {(n, k): 0.0 for n in self.marks for k in "xy"}
         for p in self.drawings:
-            out |= self._drawing(p, self.drawings[p][0])
+            out |= self._drawing(p, self.drawings[p][0], _number)
         out |= {(w, ("number", n)): float(v) for w, among in self.numbers.items() for n, v in among.items()}
         return Pose(out, self)
 
@@ -275,8 +299,21 @@ def _told(v) -> dict:
     return {} if v is None else {v: 1.0} if isinstance(v, str) else dict(v)
 
 
+def follows(name: str, v):
+    """A number, or a value that changes, as a control follows it."""
+    if isinstance(v, X.Expr):
+        return v
+    if not _is_number(v):
+        raise TypeError(f"{name!r}: it is set to a number or to a value that it follows (`t.value`), not to {v!r}")
+    return float(v)
+
+
+def _is_number(v) -> bool:
+    return not isinstance(v, bool) and isinstance(v, (int, float, np.integer, np.floating)) and math.isfinite(v)
+
+
 def _number(name: str, v) -> float:
-    if isinstance(v, bool) or not isinstance(v, (int, float, np.integer, np.floating)) or not math.isfinite(v):
+    if not _is_number(v):
         raise TypeError(f"{name!r}: a pose holds plain numbers and drawings' names, not {v!r}; a control that follows a value is set "
                         "on the rig itself")
     return float(v)

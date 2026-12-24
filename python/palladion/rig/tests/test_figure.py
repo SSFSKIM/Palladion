@@ -155,6 +155,8 @@ def test_it_says_what_there_is_when_a_name_is_wrong() -> None:
         g["right hnd"]
     with pytest.raises(KeyError, match="did you mean.*left shoulder"):
         g.pose({"left sholder": 1})
+    with pytest.raises(KeyError, match="set_pose.*'left elbow'"):
+        g.set(left_elbow=1)
     with pytest.raises(ValueError, match="on="):
         g.add(P.Dot())
     with pytest.raises(ValueError, match="bends along a chain.*'left arm'"):

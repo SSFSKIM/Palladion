@@ -150,8 +150,9 @@ class Drawings(Posed):
     def set(self, **said):
         """How it stands between its drawings: so much of one (`oh=.6`; the first has what the others leave), where along the row
         (`turn=.8`), or which one (`drawing="fist"`). A value to follow does for a number."""
-        given = {n: said.pop(n) for n in self.names if isinstance(n, str) and n in said}
         row = self._row
+        self._may_set(said, [n for n in (*self.names, ALONE, *(row or ())[:1]) if isinstance(n, str)])
+        given = {n: said.pop(n) for n in self.names if isinstance(n, str) and n in said}
         if ALONE in said:
             which = said.pop(ALONE)
             if isinstance(which, str) or row is None:
@@ -173,6 +174,9 @@ class Drawings(Posed):
                 if n != self.names[0]:
                     self._stand(("drawing", n), v)
         return super().set(**said) if said else self
+
+    def _followed(self, via) -> str:
+        return f"`drawings.set({self._row[0] if self._row else self.names[-1]}=v)`" + ("" if self._keys is None else ", a mark that is told to `reach(x.live.get_center())`")
 
     def _stand(self, what, value) -> None:
         self._before_edit(self)

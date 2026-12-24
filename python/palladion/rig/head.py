@@ -23,19 +23,20 @@ from palladion import expr as X
 from palladion.ir import schema_fb as fb
 from palladion.mobject.copying import SHADOW
 from palladion.mobject.handle import Mobject, is_view
-from palladion.mobject.layer import Layer
+from palladion.mobject.layer import Layer, line_scale
+from palladion.mobject.membership import owner_of
+from palladion.mobject.style import STROKE_WIDTH_UNIT
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
 from palladion.mobject.vmobject import VMobject
-from palladion.timeline.animation import Change
 from palladion.timeline.stepped import Stepped
 
 from .bend import TOLERANCE, Bendable, bendables, cubics
-from .face import BROWS, EXPRESSIONS, EYES, Features, Ink
-from .form import Alike, Form, Turn
+from .face import BROWS, EXPRESSIONS, EYES, Drawn, Features, Ink, Line
+from .form import Alike, Form, Turn, _none
 from .parts import Bent, bend, map_of, outline_of, outlines
 from .points import Place
-from .pose import Controls
+from .pose import Controls, follows
 from .posed import Posed
 from .reads import Pair, by_itself, now, place_of, write
 from .skeleton import SIDES, Placed
@@ -70,7 +71,8 @@ class Face(Posed):
     "right" (the character's own, its right one on the left of the picture) where the features lie at rest: an eye by its middle and its width
     and height, `((x, y), (w, h))`, or by eight places, five over the upper lid from the outer corner to the inner one and three along the lower;
     a brow by five places from its outer end; `mouth` by three places or more from the picture's left to its right. Each may be a part of a
-    drawing instead. A brow is then that drawing, bent; an eye and a mouth take its places and give way to ones that open and close.
+    drawing instead. A brow is then that drawing, a shape or a line, bent; an eye and a mouth take its places and give way to ones that open
+    and close.
 
     `round`: the form the head has, `((x, y), width, height)`; its drawings' box unless given. `view`: how far it is turned in the drawing, one
     angle to positive x or (aside, up); from where its eyes are unless given. `nose` stands out of the form, `neck` is the place it turns about,
@@ -184,7 +186,8 @@ class Face(Posed):
         late = None
         if loose is not None:
             late = {"spring": loose, "aside": self._own(ValueTracker(0.0)), "up": self._own(ValueTracker(0.0)),
-                    "at": tuple(self._own(ValueTracker(0.0)) for _ in range(2)), "along": (self._own(ValueTracker(1.0)), self._own(ValueTracker(0.0)))}
+                    "tilt": self._own(ValueTracker(0.0)), "at": tuple(self._own(ValueTracker(0.0)) for _ in range(2)),
+                    "along": (self._own(ValueTracker(1.0)), self._own(ValueTracker(0.0))), "above": (self._own(ValueTracker(0.0)), self._own(ValueTracker(1.0)))}
         way = Added(way, Pull(self._chin, .42 * self.form.radii[0]))
         self._ways[how] = way, [self._own(Pair()) for _ in range(len(way))], late
         return how
@@ -239,7 +242,10 @@ class Face(Posed):
         matrix = np.concatenate(p.draws.columns, axis=1) if isinstance(p.draws, Alike) else p.draws.columns
         matrix = np.c_[matrix, np.ones(len(matrix))]
         rest = matrix @ np.array(self._rest_values[whose], float)
-        h = VMobject(fill_color=p.colour, fill_opacity=1, stroke_width=0)
+        h = VMobject(fill_color=p.colour, fill_opacity=p.filled, stroke_width=0)
+        if p.line is not None:
+            h.set_stroke(p.line.colour, p.line.width / STROKE_WIDTH_UNIT, p.line.opacity)
+            h.node.cap, h.node.join = p.line.cap, p.line.join
         h._set_points(np.c_[own @ rest, np.zeros(len(own))], breaks=breaks)
         self._pieces.setdefault(whose, []).append((h, verbs, outline @ matrix, outline @ rest, own @ matrix, p.name))
         self._bending.append(h)
@@ -257,22 +263,20 @@ class Face(Posed):
     # -- what is said of it ----------------------------------------------------------------
     def set(self, expression: str | Mapping | None = None, **said):
         """Changes what the face does and leaves the rest: `set("happy")`, `set({"happy": .5, "surprised": .3})`, `set(turn=.3, nod=-.1)`
-        (radians), `set(look=(.5, .1))`, `set(blink=1)`, `set(mouth="oh", eyes={"wide": .5})`. A number may be a value to follow."""
+        (radians), `set(look=(.5, .1))`, `set(blink=1)`, `set(mouth="oh", eyes={"wide": .5})`. Before the first play a number may be a value to follow."""
         c, says = self._controls, {} if expression is None else {expression: 1.0} if isinstance(expression, str) else dict(expression)
-        for n in list(said):
-            if n in NUMBERS or n == "look":
-                two = said.pop(n)
-                for k, v in zip((f"{n} x", f"{n} y"), two) if n == "look" else ((n, two),):
-                    self._edit(self, (ALONE, ("number", k)), lambda _, v=v: v)
-            elif n.replace("_", " ") in (*c.drawings, *c.pairs, *self.expressions):
-                says[n.replace("_", " ")] = said.pop(n)
+        own = {n.replace(" ", "_"): n for n in ("turn", "nod", "tilt", "blink", "look", *c.pairs, *c.drawings, *self.expressions)}
+        said = {n.replace(" ", "_"): v for n, v in said.items()}
+        self._may_set(said, own)
+        says |= {own[n]: said.pop(n) for n in list(said) if n in own}
         if says:
-            self.set_pose(self.pose(says))
+            self._tell(c.told({ALONE: says}, follows))
         return super().set(**said) if said else self
 
     def look_at(self, target, head: float = FOLLOWS):
         """Looks at a point or an object, and goes on looking at it wherever it goes: `face.animate.look_at(bird)`. The eyes are there at
         once and the head comes after over the play's time, by `head` of the way (0: the eyes alone). None: it looks where its pose says."""
+        self._before_edit(self)
         real, seen = self._itself, self._vs.view if is_view(self) else lambda t: t
         gaze, facing = (seen(real._places[n]) for n in ("gaze", "facing"))
         if target is None:
@@ -286,23 +290,14 @@ class Face(Posed):
             real._seen(facing, real._hands["facing"][0]).set_value(float(head))
         return self
 
+    def _followed(self, via) -> str:
+        return "`face.look_at(dot)`, which goes on looking at the dot wherever it goes, `face.set(turn=v)`, `face.set(mouth={\"oh\": v})`"
+
     def _recorded(self, builder, changes: list) -> list:
         """A chain that looks at something: the eyes go there at once, and the head over the play's time."""
         for n in ("gaze", "facing"):
             if n in self._hands:
-                changes = Place._recorded(self._places[n], builder, changes)
-        if "gaze" not in self._hands:
-            return changes
-        much, goals = self._hands["gaze"]
-        darts = {id(much.node), *(id(share.node) for _, share, _ in goals)}
-        for i, c in enumerate(changes):
-            if id(c.node) in darts:
-                def value(p, cur, c=c):
-                    seconds = builder.run_time if isinstance(builder.run_time, (int, float)) else 1.0
-                    u = X.clip(p * float(seconds) / DART, 0.0, 1.0) if seconds else 1.0
-                    return cur[0] + (c.destination[0] - cur[0]) * u, 0.0
-
-                changes[i] = Change(c.node, c.prop, value, destination=c.destination)
+                changes = Place._recorded(self._places[n], builder, changes, _dart(builder) if n == "gaze" else None)
         return changes
 
     # -- what follows from that ------------------------------------------------------------
@@ -333,10 +328,9 @@ class Face(Posed):
         read = lambda t, i=0: t.node.read("value", i)  # noqa: E731
         says = {n: read(self._said[ALONE, ("number", n)]) if (ALONE, ("number", n)) in self._said else 0.0 for n in NUMBERS}
         turn, nod, (yaw0, pitch0) = says["turn"], says["nod"], self.form.view
-        if "facing" in self._hands:  # no farther round than the drawing goes
+        if "facing" in self._hands:
             a, b, much, to = self._looks("facing", yaw0 + turn, pitch0 + nod, read)
-            turn = X.clip(turn + much * (a - yaw0 - turn), -.55, .55)
-            nod = X.clip(nod + much * (b - pitch0 - nod), -.4, .4)
+            turn, nod = _faces(turn, much * (a - yaw0 - turn), .55), _faces(nod, much * (b - pitch0 - nod), .4)
             write(self._places["facing"].node, "translation", (*to, 0.0))
         look = says["look x"], says["look y"]
         if "gaze" in self._hands:
@@ -361,11 +355,18 @@ class Face(Posed):
             if live != self._live.get(whose):
                 self._live[whose] = live
                 self._bend(whose, live)
-        jaw = fold(-1.0 * X.lift(self.features.jaw(pose)))
+        jaw = self._jaw(turn, pose)
         for way, pairs, late in self._ways.values():
             first = (turn, self._later(turn, late)) if late is not None else (turn, self._collar_now(X)) if self._collar is not None else turn
-            for t, m in zip(pairs, way.moves(first, (0.0, jaw))):
+            for t, m in zip(pairs, way.moves(first, jaw)):
                 write(t.node, "value", tuple(map(fold, m)))
+
+    def _jaw(self, turn: Turn, pose: Mapping) -> tuple:
+        """The way the chin goes in a pose, down along the face as that is tilted."""
+        down, roll = self.features.jaw(pose), turn.roll
+        if _none(down) or _none(roll):
+            return 0.0, fold(-1.0 * X.lift(down))
+        return fold(X.sin(roll) * down), fold(-1.0 * X.cos(roll) * down)
 
     def _place_spots(self, turn: Turn, pose: Mapping) -> None:
         r, at = self.form.frame(turn, X)
@@ -373,7 +374,7 @@ class Face(Posed):
             p = [float(v) for v in self.form.lifted([middle])[0]]
             x, y = (sum((r[i][k] * p[k] for k in (1, 2)), r[i][0] * p[0]) + at[i] for i in (0, 1))
             if n == "chin":
-                y = y - self.features.jaw(pose)
+                x, y = (a + b for a, b in zip((x, y), self._jaw(turn, pose)))
             write(self._places[n].node, "translation", (fold(x), fold(y), 0.0))
             write(self._places[n].node, "angle", fold(turn.roll))
 
@@ -386,8 +387,8 @@ class Face(Posed):
                  put=setattr if h._bent is None else write)
 
     def _later(self, turn: Turn, late: Mapping) -> Turn:
-        """The head's turn as what hangs on it has it: a little more than the head, on its spring, and left behind by the way the head goes and
-        turns in the scene."""
+        """The head's turn as what hangs on it has it: on its spring, a little farther round than the head, and left behind by the way the head
+        goes and turns in the scene."""
         how, node = late["spring"], self.node
         read = lambda t: t.node.read("value", 0)  # noqa: E731
         a, b, c, d, x, y = (node.read_world(i) for i in (0, 1, 4, 5, 12, 13))
@@ -405,20 +406,25 @@ class Face(Posed):
         limit = (.35 if how.limit is None else how.limit) * float(self.form.radii[0])
         gone = X.sqrt(dx * dx + dy * dy + 1e-18) / limit
         k = X.tanh(gone) / gone
-        way = [a / size, b / size]  # which way its own x goes in the scene, and on a spring: turned about, it doesn't jump
-        for t, to in zip(late["along"], way):
-            write(t.node, "value", (to, 0.0))
-            how.but(limit=None).after(t.node, to)
-        was = [read(t) for t in late["along"]]
-        roll = X.arctan2(way[0] * was[1] - way[1] * was[0], way[0] * was[0] + way[1] * was[1])
+        after = how.but(limit=None).after
+        rolls = []  # which way its x goes in the scene and which its y, each on a spring: turned about, neither jumps
+        for name, u, v in (("along", a, b), ("above", c, d)):
+            long, was = X.sqrt(u * u + v * v + 1e-18), []
+            u, v = u / long, v / long
+            for t, to in zip(late[name], (u, v)):
+                write(t.node, "value", (to, 0.0))
+                was.append(after(t.node, to))
+            rolls.append(X.arctan2(u * was[1] - v * was[0], u * was[0] + v * was[1]))
+        # Mirrored, one of the two goes the other way at once and the other tells how the head is turned.
+        roll = X.where(det < 0, -1.0, 1.0) * X.where(abs(rolls[0]) < abs(rolls[1]), *rolls)
         out = []
-        for name, v in (("aside", turn.yaw), ("up", turn.pitch)):
+        for name, v, more in (("aside", turn.yaw, 1.25), ("up", turn.pitch, 1.25), ("tilt", turn.roll, 1.0)):
             v = fold(v)
             if isinstance(v, X.Expr):
-                write(late[name].node, "value", (1.25 * v, 0.0))
-                v = how.but(limit=None).after(late[name].node, 1.25 * v)
+                write(late[name].node, "value", (more * v, 0.0))
+                v = after(late[name].node, more * v)
             out.append(v)
-        return Turn(out[0], out[1], turn.roll + roll, turn.x + dx * k, turn.y + dy * k)
+        return Turn(out[0], out[1], out[2] + roll, turn.x + dx * k, turn.y + dy * k)
 
     def _posed(self, how, points: np.ndarray, path) -> np.ndarray:
         """Points of a drawing of it, at this line of the script."""
@@ -477,6 +483,25 @@ class Tips(Later):
         r = np.sqrt(r2)
         u = np.clip((r - .82) / .75, 0, 1)
         return u * u * (3 - 2 * u), (6 * u * (1 - u) / .75 / r)[:, None] * p / self.head.radii[:2]
+
+
+def _faces(said, more, most: float):
+    """How far round a head is that the pose has at `said` and a gaze takes `more` from there: the gaze no farther than the drawing goes."""
+    low, high = (min(said, -most), max(said, most)) if isinstance(said, float) else (X.minimum(said, -most), X.maximum(said, most))
+    return X.clip(said + more, low, high)
+
+
+def _dart(builder):
+    """How far eyes have gone at a progress of the play: at once to the farthest that it still goes, and back as it goes back."""
+    ahead = np.maximum.accumulate([float(builder.alpha(p)) for p in np.linspace(1, 0, 241)])[::-1]
+    table = X.SampledTable(0.0, 1.0, ahead[:, None]) if np.ptp(ahead) > 0 else None
+    seconds = float(builder.run_time) if isinstance(builder.run_time, (int, float)) else 1.0
+
+    def goes(p):
+        far, there = float(ahead[0]) if table is None else X.sampled(table, p, 0), X.clip(p * max(seconds / DART, 1.0), 0.0, 1.0)
+        return builder.alpha(p) * (1.0 - there) + far * there
+
+    return goes
 
 
 def _smooth(u):
@@ -630,16 +655,25 @@ def _edges(m: Mobject) -> tuple:
     return (a, b), np.c_[x, upper], np.c_[x, lower]
 
 
-def _drawn(m: Mobject) -> tuple:
-    """A feature's own drawing: each path's verbs, points where they are seen, and colour."""
+def _drawn(m: Mobject) -> tuple[Drawn, ...]:
+    """A feature's own drawing, each path where it is seen and as it is painted."""
     out = []
     for h in outlines(m):
         verbs, pts = outline_of(h)
         M, at = map_of(h, None)
         pieces = cubics(verbs, pts @ M.T + at)
         verbs = np.concatenate([np.r_[_V.MoveTo, np.full(len(c), _V.CubicTo), [_V.Close] * shut] for c, shut in pieces]).astype(np.uint8)
-        out.append((verbs, np.concatenate([np.r_[c[:1, 0], c[:, 1:].reshape(-1, 2)] for c, _ in pieces]), tuple(float(fold(v)) for v in h.node.base("fill_color"))))
+        points = np.concatenate([np.r_[c[:1, 0], c[:, 1:].reshape(-1, 2)] for c, _ in pieces])
+        (filled,), (wide,), (drawn,) = (_numbers(h, name) for name in ("fill_opacity", "stroke_width", "stroke_opacity"))
+        wide *= float(line_scale(owner_of(h)))
+        line = Line(_numbers(h, "stroke_color"), wide, drawn, h.node.cap, h.node.join) if wide * drawn > 0 else None
+        out.append(Drawn(verbs, points, _numbers(h, "fill_color"), filled, line))
     return tuple(out)
+
+
+def _numbers(h: Mobject, name: str) -> tuple[float, ...]:
+    v = h.node.base(name)
+    return tuple(float(fold(x)) for x in (v if isinstance(v, tuple) else (v,)))
 
 
 def _ink(ink, eyes) -> Ink:
@@ -652,16 +686,16 @@ def _ink(ink, eyes) -> Ink:
     drawn = next((e for e in eyes.values() if isinstance(e, Mobject)), None)
     if drawn is not None:  # as the eye is painted that it takes the place of
         paths = sorted(outlines(drawn), key=lambda h: -h.width * h.height)
-        colours = [tuple(float(fold(v)) for v in h.node.base("fill_color")) for h in paths]
+        filled = [_numbers(h, "fill_opacity")[0] > 0 for h in paths]
         if len(paths) > 1:
-            said = {"white": colours[0], "iris": colours[1]} | said
+            said = {"iris": _numbers(paths[1], "fill_color" if filled[1] else "stroke_color")} | said
+            if filled[0]:
+                said = {"white": _numbers(paths[0], "fill_color")} | said
     return replace(out, **{k: v if isinstance(v, (int, float)) else tuple(_one_color("ink", v))[:3] for k, v in said.items()})
 
 
 def _taken_out(m, but: Mobject | None = None) -> None:
     """Takes a part out of the picture it is in."""
-    from palladion.mobject.membership import owner_of
-
     if not isinstance(m, Mobject):
         return
     top = owner_of(m) if m.node is not None else None
