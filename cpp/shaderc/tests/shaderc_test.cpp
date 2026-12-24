@@ -544,6 +544,7 @@ TEST(ShadercPasses, WhatIsWrongWithThemIsToldAtTheLine) {
 
 TEST(ShadercPasses, EachPassIsRunOnWhatTheOneBeforeItWrote) {
   std::uint32_t runs = 0;
+  std::vector<std::uint32_t> later;  // of another moment
   const auto tried = [&](const std::string& text, const char* type, bool texel, std::vector<std::uint32_t> words) {
     const auto r = client().ask(compile(text, type, texel));
     EXPECT_EQ(said(r->compiled->messages), "");
@@ -553,6 +554,10 @@ TEST(ShadercPasses, EachPassIsRunOnWhatTheOneBeforeItWrote) {
     q.check->frame_height = 8;
     q.check->format = r->compiled->format;
     q.check->width = 64, q.check->height = 36;
+    if (!later.empty()) {
+      q.check->scene.push_back(std::make_unique<wire::CheckValuesT>(*q.check->scene[0]));
+      q.check->scene[1]->words = later;
+    }
     const auto c = client().ask(q);
     EXPECT_EQ(c->ended, wire::Ended::Well);
     runs = c->checked->runs;
@@ -582,6 +587,15 @@ TEST(ShadercPasses, EachPassIsRunOnWhatTheOneBeforeItWrote) {
   EXPECT_EQ(tried(in_passes("return 3;", "if (!pass.last) return float4(float2(at.pixel), -7.0, 9.0);\nreturn float4(before.load(at.pixel).xyz, 1.0);"), "E", false, {bits(1)}), "");
   const std::string dear = tried(in_passes("return 4096;", "float4 s = 0.0;\nfor (int k = 0; k < 14000; ++k) s += before.load(at.pixel + k) * p.x;\nreturn s / 1e9;"), "E", false, {bits(1)});
   EXPECT_NE(dear.find("in its 4096 passes, which no GPU draws in a time worth waiting for"), dear.npos) << dear;
+  // One moment is dear and a later one too dear: the refusal is what is said.
+  later = {bits(4096)};
+  const std::string grows = tried(in_passes("return int(p.x);", "float4 s = 0.0;\nfor (int k = 0; k < 14000; ++k) s += before.load(at.pixel + k) * p.x;\nreturn s / 1e9;"), "E", false, {bits(1500)});
+  EXPECT_NE(grows.find("in its 4096 passes, which no GPU draws in a time worth waiting for"), grows.npos) << grows;
+  EXPECT_EQ(grows.find("in its 1500 passes"), grows.npos) << grows;
+  later.clear();
+  // A rule that gives no passes in the small frame it is tried on, and some in every film.
+  EXPECT_EQ(tried(in_passes("return int(p.x / step);", "return pass.first ? frame.load(at.pixel) : before.load(at.pixel);"), "E", false, {bits(0.1f)}), "");
+  EXPECT_GT(runs, 20u);
 }
 
 TEST(Shaderc, WhatAShaderDoesToTheCompilerEndsThere) {

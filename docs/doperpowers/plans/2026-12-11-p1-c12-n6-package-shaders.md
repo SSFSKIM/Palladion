@@ -50,6 +50,10 @@ Two things decide whether that is true for an author. **The rules they must know
 | A texel read beside the last one / far from it | 2 to 5 / 60 to 70 ps, on both | same |
 | Values read from memory against pushed ones, two light effects | 2 us at 1080p on the L4, nothing on the M2 Pro | same |
 
+| A pattern of 448 x 252 grown in 1 / 64 / 1024 / 4096 passes, on the GPU | 1.5 / 2.5 / 13 / 47 ms | mini, M2 Pro |
+| The same | 0.6 / 0.9 / 14 / 48 ms | palladion-l4-spot2, load 18, the GPU to itself |
+| The processor's part of it: plan, make and record | 0.14 / 0.26 / 2.2 / 8.2 ms | mini; 7.0 ms for the 4096 on palladion-eng1 |
+
 A video beside new shaders took up to 0.1 s longer, which is about what the driver takes for their pipelines. The compile runs on the request's own thread, so what is shared is the driver or the processor; the machine was busy, so which one is still open.
 
 One target takes about 0.1 s warm on that machine and both by `slangc` 0.84 s. For a light effect, from an edited file to a pipeline, that makes 0.12 s where Vulkan draws and 0.2 s on a Mac; what is left is mostly Slang's front end.
@@ -130,7 +134,7 @@ The number and the form are agreed with palladion-architecture-design, whose the
 - **`Baked.shaders`** holds what the build adds for each distinct (source, type): the reflected fields with their names, types and marks, what a material or paint reads, and the code: one resource for each (kernel, target), and with a specialised one the engine build it was compiled against. Code never enters a frame key.
 - **A frame's description lists what is done to the whole frame** (`FrameDescription::effects`, `ShaderCall`): each with the words of its fields in the order of `Params`, integers rounded and ranges applied, so that two frames whose values land on the same bits are one picture. Its values are those at the frame's first instant, whatever the shutter.
 - The builder writes the text of a kernel; the daemon never composes one.
-- **A repeated kernel needs nothing of `Shader`.** `BakedShader.passes` (schema 47) holds the author's own rule for how often it runs; the scene gives values and says nothing of passes.
+- **A repeated kernel needs nothing of `Shader`.** `BakedShader.passes` (schema 50) holds the author's own rule for how often it runs; the scene gives values and says nothing of passes.
 
 ## Binding rules of this child
 
@@ -197,7 +201,8 @@ The number and the form are agreed with palladion-architecture-design, whose the
 - **One node of k passes.** They hand on their work in two textures of the node's own that take turns, or one for each pass where the author gives sizes. No key and no store knows of them.
 - **A texture's passes are in 32 bits, a frame's in 16.** What adds up over thousands of steps must not be rounded at each. A frame's passes are read through a sampler, which an M2 cannot do in 32 bits, and are large.
 - **At most 4096 passes, 64 with sizes of their own.** A count past that is refused with the number: at the build for the heights 360 to 4320, and for the frame when it is drawn.
-- **The checker tries each pass on what the one before it really wrote**, texel by texel as they are read, on a frame of 36 rows, for as many passes as its steps last. It never guesses a late pass's input, which could refuse a correct shader. What all passes together take is held to the limits a single one has.
+- **The checker tries each pass on what the one before it really wrote**, texel by texel as they are read, on a frame of 36 rows, or the next larger one for which the rule gives passes, for as many passes as its steps last. It never guesses a late pass's input, which could refuse a correct shader. What all passes together take is held to the limits a single one has.
+- **A small pass costs about 12 us, on an L4 as on an M2 Pro**, and 2 to 4 us of the processor. Both GPUs wait for one pass before the next, so a pattern of thousands of steps gains nothing from the larger one until its picture is large. What would lift that is under Open.
 - **The mark for textures that differ between a dispatch's threads** is written by `shipped(module, true)`. Its first user is a material's kernel.
 
 **M6. The loop.** From saving the Slang file to the picture, timed whole on the MacBook and on a Linux host, with what it is made of. *Target:* 0.1 s for a frame effect at the preview's size. The heavy material above already takes 0.14 s of compiling where Metal is needed, so the target asks for a light shader or a quicker front end. **The driver's share is timed** ("Measured so far"): 18 ms for a light effect, so the compiler's front end is what is left to shorten, and the rounding functions that a kernel does not call are the first thing to leave out of its module.
@@ -270,6 +275,7 @@ Told to `C12`'s writer on 2026-12-24, with M5:
 ## Open
 
 - **A pattern that grows is made from its first step in every frame.** `examples/growth` takes up to 3600 passes for a frame that differs from the one before by 15. Starting from the frame before is a baked recurrence (4.12), which is Phase 2's, as a frame would then depend on another.
+- **Several of the author's passes in one dispatch.** Thousands of small passes are bound by the wait between them, 12 us each, on every GPU. A group of threads that loads a tile with a border into its shared memory and runs n of the author's steps on it waits once for n of them; for steps that read only the next texels, as a grown pattern's do, that could be several times faster. The author's text need not change: `Picture` and `Texels` would read the tile, and a stated or found reach gives the border. Worth it when a film uses such a pattern large or often.
 - `examples/print` is not in `examples/SUPPORTED`: that list is also what today's 2D function (`engine.overlay2d`) is compared over, and it draws no gradient. It goes in when that function goes.
 - **A texture's staging refused three times ends the job** (`cpp/render/loop/src/residents.cpp`, load), though the device might have room later. Before textures no device we draw on came there. It takes memory pressure from another job at the very moment, and the job says why, so it is left.
 - A paint's place in its shape's undeformed space, beside the place on the shape: cinematic-2d asks for it for every paint. Additive to `PaintPoint`, once a deformed shape keeps it.

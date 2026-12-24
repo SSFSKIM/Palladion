@@ -137,9 +137,9 @@ public interface IFrameFilter {
 
 // A shader may run several times over, each pass reading what the pass before it wrote, all of it: a wide blur or a glow, a
 // flood of distances, a pattern that grows or flows. `passes` says how often, from the values and from the size of what
-// is made. The last pass gives the shader's result. What the others write is for the next one alone and may hold
-// anything: a texture's passes in 32 bits a number, a frame's in 16, which tell no two pixels apart past 2048, so there keep
-// how far a thing is and not where.
+// is made. The last pass gives the shader's result. What the others write is for the next one alone and may be
+// any finite number, as large as you like for "nothing yet": a texture's passes in 32 bits a number, a frame's in 16 (up to
+// 65504), which tell no two pixels apart past 2048, so there keep how far a thing is and not where.
 public static const int kMostPasses = 4096;
 
 public struct Pass {

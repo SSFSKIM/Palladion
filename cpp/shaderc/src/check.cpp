@@ -71,6 +71,7 @@ Bits frame_colour(std::uint32_t x, std::uint32_t y, std::uint32_t kind) {
   return o;
 }
 constexpr std::uint32_t kColours = 6;
+constexpr std::uint32_t kLeastFilm = 360;  // rows of the smallest film
 
 class Shader {
  public:
@@ -132,11 +133,18 @@ class Shader {
   /// Of a shader with several passes: the numbers it is tried on next, and the picture under it. Null with `why`.
   const std::vector<std::array<std::uint32_t, 2>>* begin(const std::vector<std::uint32_t>& words, std::uint32_t colour, Fault& why) {
     if (!passes_.empty() && words == words_ && colour == colour_) return &extents_.each;
-    auto all = passes_of(words, q_.width, q_.height, why);
+    auto all = passes_of(words, wide_, high_, why);
     if (!all) return nullptr;
     words_ = words, colour_ = colour, extents_ = std::move(*all);
     passes_.assign(extents_.each.size(), {});
     return &extents_.each;
+  }
+  /// Of a frame shader with several passes: the size of the frame it is tried on, the question's until then.
+  void sized(std::uint32_t width, std::uint32_t height) {
+    if (width == wide_ && height == high_) return;
+    wide_ = width, high_ = height;
+    resources_[frame_].texture->width = width, resources_[frame_].texture->height = height;
+    passes_.clear();
   }
   /// One texel of a pass, and of those before it what it reads, each once. Throws Enough past `most` steps in all, and Below.
   Outcome pass(std::uint32_t k, std::uint32_t x, std::uint32_t y, std::uint64_t most) {
@@ -193,7 +201,7 @@ class Shader {
     const auto both = [](const std::array<std::uint32_t, 2>& e) { return e[0] | e[1] << 16; };
     push[2] = extents_.each[k][0], push[3] = extents_.each[k][1];
     push[kOwnExtent] = both(extents_.each[k]);
-    push[kResultExtent] = both({q_.width, q_.height});
+    push[kResultExtent] = both({wide_, high_});
     push[kRepeatSeed] = q_.seed;
     push[kBeforeExtent] = k ? both(extents_.each[k - 1]) : effect() ? push[kResultExtent] : 0;
     push[kPassIndex] = k, push[kPassCount] = std::uint32_t(extents_.each.size());
@@ -297,6 +305,7 @@ class Shader {
     std::unordered_map<std::uint64_t, Bits> texels;
   };
   std::unique_ptr<PassRule> rule_;
+  std::uint32_t wide_ = q_.width, high_ = q_.height;
   std::vector<std::uint32_t> words_;
   PassExtents extents_;
   std::vector<Pass> passes_;
@@ -361,7 +370,14 @@ class Check {
       const std::string with = own ? "" : ranged(words, std::uint32_t(round - q_.scene.size()));
       if (!counted(words, with)) continue;
       Fault why;
-      const auto* extents = shader_.begin(words, shader_.effect() ? kPictures[round % std::size(kPictures)] : 0, why);
+      const std::uint32_t colour = shader_.effect() ? kPictures[round % std::size(kPictures)] : 0;
+      // A rule that holds at every size a film is drawn at may give no passes in a frame as small as this one: a larger one, then.
+      const std::vector<std::array<std::uint32_t, 2>>* extents = nullptr;
+      for (std::uint32_t height = q_.height; !extents; height = std::min(2 * height, kLeastFilm)) {
+        if (shader_.effect()) shader_.sized(std::uint32_t(std::lround(height * double(q_.width) / q_.height)), height);
+        extents = shader_.begin(words, colour, why);
+        if (!shader_.effect() || height >= kLeastFilm) break;
+      }
       if (!extents) {
         say(why, with.empty() ? "" : "with " + with);
         continue;
@@ -401,7 +417,7 @@ class Check {
   /// Whether the author's rule gives a count of passes at each size; and what they take in all.
   bool counted(const std::vector<std::uint32_t>& words, const std::string& with) {
     const double shape = double(q_.width) / q_.height;
-    for (const std::uint32_t height : {360u, 720u, 1080u, 2160u, 4320u}) {
+    for (const std::uint32_t height : {kLeastFilm, 720u, 1080u, 2160u, 4320u}) {
       const std::uint32_t h = shader_.effect() ? height : q_.height, w = shader_.effect() ? std::uint32_t(std::lround(height * shape)) : q_.width;
       Fault why;
       const auto all = shader_.passes_of(words, w, h, why);
@@ -477,8 +493,14 @@ class Check {
   }
 
   void say(const Fault& f, const std::string& where, bool error = true) {
-    for (const auto& m : out_->messages)
-      if (m->line == (f.at.line ? f.at.line : q_.type_line) && m->text.starts_with(f.what.substr(0, f.what.find_first_of("0123456789")))) return;  // the first example of each
+    // The first example of each; a refusal takes the place of the advice on the same.
+    const auto same = std::find_if(out_->messages.begin(), out_->messages.end(), [&](const auto& m) {
+      return m->line == (f.at.line ? f.at.line : q_.type_line) && m->text.starts_with(f.what.substr(0, f.what.find_first_of("0123456789")));
+    });
+    if (same != out_->messages.end()) {
+      if ((*same)->error || !error) return;
+      out_->messages.erase(same);
+    }
     auto m = std::make_unique<wire::MessageT>();
     m->error = error;
     m->file = f.at.line ? f.at.file : q_.type_file;

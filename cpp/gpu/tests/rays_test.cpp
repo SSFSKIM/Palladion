@@ -70,7 +70,7 @@ struct Work {
     std::shared_ptr<Recording> record(const std::shared_ptr<Frame>& f, const Bindings& bind = {}) {
         const PassGraph graph = g.build();
         for (const SlotDecl& s : graph.slots)
-            if (s.memory == Memory::Stream) f->stream(s.key, s.bytes);
+            if (s.memory == Memory::Stream && !s.recorded) f->stream(s.key, s.bytes);
         Bindings b = bind;
         b.slots.resize(graph.slots.size());
         auto r = d.record(f, graph, b);
@@ -96,7 +96,7 @@ struct Work {
     }
     uint32_t topPass(uint32_t s, uint32_t names) {
         return g.build({{s, W, kStageStructure}, {names, R, kStageStructure}, {g.scratch(t.build), W, kStageStructure},
-                        {g.stream(4 * d.facts().rays.instanceBytes), R, kStageStructure}});
+                        {g.recorded(4 * d.facts().rays.instanceBytes), R, kStageStructure}});
     }
 };
 // Opens each pass of the recording's one list by its kind, calls `what` for it, and ends it.
@@ -145,6 +145,13 @@ TEST(Rays, ADeviceWithoutThemOrNotOpenedForThemRefusesByName) {
         }
 }
 
+TEST(Rays, ASetsOwnTransformIsRefusedWhereTheDeviceTakesNone) {
+    const StructureDesc moved{.triangles = {{.vertices = 8, .triangles = 10, .stride = 24, .transformed = true}}};
+    EXPECT_EQ(Fixture(DeviceClass::VulkanCore).d().structureSizes(moved).refusal, "");
+    const std::string why = Fixture(DeviceClass::AppleTile).d().structureSizes(moved).refusal;
+    EXPECT_NE(why.find("RayFacts::setTransforms"), std::string::npos) << why;
+}
+
 TEST(Rays, AMisuseIsRefusedByName) {
     struct Case {
         const char* says;
@@ -175,6 +182,7 @@ TEST(Rays, AMisuseIsRefusedByName) {
     using U = TopBuild;
     using I = Instance;
     static const StructureDesc plain{.triangles = kBottom.triangles}, big{.triangles = {{.vertices = 400, .triangles = 10, .stride = 24}}};
+    static const StructurePlace above1[1] = {{1, 0, 256}}, itself[1] = {{0, 0, 256}};
     const Case cases[] = {
         say("no description of a bottom-level structure", [](B& b, T&) { b.desc = &kTop; }),
         say("0 sets of triangles where its description has 1", [](B& b, T&) { b.triangles = {}; }),
@@ -216,6 +224,29 @@ TEST(Rays, AMisuseIsRefusedByName) {
         sayTop("instance 0's structure is in slot", [](U&, I& i) { i.structure.use = 0; }),
         sayTop("are not in a Stream slot", [](U& b, I&) { b.records = 4; }),
         sayTop("not a multiple of 16", [](U& b, I&) { b.recordsOffset = 8; }),
+        sayTop("records are written as it is recorded, into a slot that is not", [](U& b, I&) { b.records = 7; }),
+        {"references are written as it is recorded, into a slot that is not", {}, [](PassEncoder* e, Work& w) {
+             const StructurePlace of[1] = {{1, 0, w.b.structure}};
+             e->references(of, 7, 0);
+         }},
+        // Records that the graph's passes wrote.
+        sayTop("both instances and a count", [](U& b, I&) { b.count = 1, b.named = above1; }),
+        sayTop("no structure they name", [](U& b, I&) { b.instances = {}, b.count = 1; }),
+        sayTop("instances where its description allows", [](U& b, I&) { b.instances = {}, b.count = kTop.instances + 1, b.named = above1; }),
+        sayTop("named structure 0 is in slot", [](U& b, I&) { b.instances = {}, b.count = 1, b.named = itself; }),
+        sayTop("records: 64 bytes at 256 run past slot", [](U& b, I&) { b.instances = {}, b.count = 1, b.named = above1, b.recordsOffset = 4 * 64; }),
+        {"structure 0 names no use", {}, [](PassEncoder* e, Work& w) {
+             const StructurePlace of[1] = {{9, 0, w.b.structure}};
+             e->references(of, 3, 0);
+         }},
+        {"their references are not in a Stream slot", {}, [](PassEncoder* e, Work& w) {
+             const StructurePlace of[1] = {{1, 0, w.b.structure}};
+             e->references(of, 4, 0);
+         }},
+        {"is not a multiple of 8", {}, [](PassEncoder* e, Work& w) {
+             const StructurePlace of[1] = {{1, 0, w.b.structure}};
+             e->references(of, 3, 4);
+         }},
     };
     for (const Case& c : cases) {
         Fixture f;
@@ -229,8 +260,8 @@ TEST(Rays, AMisuseIsRefusedByName) {
         w.g.compute({{bytes, W, kStageCompute}, {read, W, kStageCompute}});
         w.g.build({{w.g.structure(std::max(w.t.structure, w.b.structure)), W, kStageStructure}, {bottom, R, kStageStructure},
                    {w.g.scratch(std::max(w.t.build, w.b.build)), W, kStageStructure},
-                   {w.g.stream(4 * f.d().facts().rays.instanceBytes), R, kStageStructure}, {bytes, R, kStageStructure},
-                   {w.g.scratch(1025 * 8), W, kStageCopy}, {read, R, kStageStructure}});
+                   {w.g.recorded(4 * f.d().facts().rays.instanceBytes), R, kStageStructure}, {bytes, R, kStageStructure},
+                   {w.g.scratch(1025 * 8), W, kStageCopy}, {read, R, kStageStructure}, {w.g.stream(256), R, kStageStructure}});
         const PassGraph graph = w.g.build();
         Reservation need = f.d().need(graph);
         auto r = w.record(f.d().admit(f.d().frameBudget(), need).frame);
@@ -317,6 +348,52 @@ TEST(Rays, AStructureWhoseMemoryAnotherTookIsNotTheOneNamed) {
         EXPECT_NE(why.find("product 'first'"), std::string::npos) << why;
         EXPECT_NE(why.find("no slot that still holds them"), std::string::npos) << why;
     }
+}
+
+// A retry names the structures it built while the recording it replaces has a segment in flight, which reads the
+// addresses of its own: each writes a slot of its recording's alone.
+TEST(Rays, WhatNamesStructuresIsWrittenForOneRecording) {
+    Fixture f;
+    auto frame = f.admit();
+    const auto record = [&](uint32_t& names) {
+        Work w(f.d());
+        const uint32_t s = w.g.structure(w.b.structure, 600), out = w.g.scratch();
+        w.bottomPass(s);
+        names = w.g.recorded(256);
+        w.g.build({{names, R, kStageStructure}, {s, R, kStageStructure}});
+        w.g.compute({{names, R, kStageCompute}, {out, W, kStageCompute}});
+        w.g.compute({{out, RW, kStageCompute}});
+        w.g.lists({0, 3}).segments({0, 1});
+        const PassGraph g = w.g.build();
+        auto r = w.record(frame);
+        EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        PassEncoder* e = r->list(0)->build(0);
+        w.bottom(e), e->end();
+        e = r->list(0)->build(1);
+        const StructurePlace of[1] = {{1, 0, w.b.structure}};
+        e->references(of, 0, 8);
+        e->end();
+        r->list(0)->compute(2)->end();
+        EXPECT_TRUE(r->list(0)->end()) << r->refusal();
+        return r;
+    };
+    const auto named = [&](Recording& r, uint32_t slot) {
+        uint64_t at = 0;
+        std::memcpy(&at, f.t->bytes(r, slot).data() + 8, 8);
+        return at;
+    };
+    uint32_t a = 0, b = 0;
+    auto first = record(a);
+    const SegmentRef ref{first, 0};
+    ASSERT_NE(f.d().submit({&ref, 1}), 0u);
+    const uint64_t was = named(*first, a);
+    EXPECT_NE(was, 0u);
+    first->drop();  // the retry's cause: its second segment is never submitted, its first is on the GPU
+    auto retry = record(b);
+    EXPECT_NE(named(*retry, b), was) << "the first one's structure is still in use, so this is another";
+    EXPECT_EQ(named(*first, a), was);
+    EXPECT_EQ(f.d().errorCount(), 0u);
+    f.t->completeAll();
 }
 
 // The same of kept slots: carried unchanged they are the ones named; written by a later graph they are not, until the
