@@ -815,6 +815,11 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
                             shaded ? addr(counter + 1) + lit * lit_step::kHeadWords * sizeof(Bytes) : tex(counter + 1),
                             lit ? 0 : tex(counter + 2), lit ? 0 : tex(counter + 3), e->handle(y[0]), e->handle(y[1]),
                             e->handle(y[2]), ids ? tex(output + 2) : blended && !deep ? tex(film_use) : ~Bytes{0}, e->handle(y[3])};
+    // There, the entities' handle comes before the others (resolve.slang).
+    if (shaded) {
+      const auto entity = push.entity;
+      push.entity = push.edge, push.edge = push.s, push.s = push.ow, push.ow = push.opaque_depth, push.opaque_depth = push.opaque_draw, push.opaque_draw = entity;
+    }
     if (deep)
       e->dispatchIndirect(c.pipelines[FirstTail + page.bucket], &push, sizeof push,
                           c.uses.back().front(), Bytes(c.repetition) * 12);

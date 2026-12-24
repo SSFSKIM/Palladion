@@ -56,6 +56,7 @@ struct Resolve {
     uint width;
 #ifdef VIEW_IDS
     Shaded* shaded;
+    uint2 entity;  // the entities' texture; where `entities` is null, the films' (see_through.slang), or all ones
 #else
     DescriptorHandle<Texture2DMS<float4>> opaqueColor;
 #endif
@@ -64,9 +65,7 @@ struct Resolve {
     DescriptorHandle<Kept<float4>> outOW;
     DescriptorHandle<Kept<float4>> outS;
     DescriptorHandle<Kept<uint>> outEdge;
-#ifdef VIEW_IDS
-    uint2 entity;  // that texture's handle; where `entities` is null, that of the films (see_through.slang), or all ones
-#else
+#ifndef VIEW_IDS
     DescriptorHandle<WTexture2D<uint>> outEntity;
 #endif
     DescriptorHandle<WTexture2D<float>> outDepth;
