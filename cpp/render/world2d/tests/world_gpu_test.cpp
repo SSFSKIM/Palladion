@@ -154,6 +154,27 @@ TEST_F(World2dGpu, LayersLieOnOneAnotherAsTheReferenceHasIt) {
     }
 }
 
+// A camera that travels towards a layer shows it many times as large as it was laid out: what the lens blurs of it is as
+// fine there as the sharp picture is.
+TEST_F(World2dGpu, ALayerComesNearAndIsBlurredFromFinerCells) {
+  const auto marks = drawing(4, 7, 4, float(kPx), false, 40);
+  for (const double w : {1.6, 3., 7.}) near("5 times as large, " + std::to_string(w).substr(0, 3) + " px", world({standing(marks, {{5, 0, 0, 5, .3, .2}}, 20, float(w * kPx))}, {1, 1, 1}), .6, 6);
+}
+
+TEST_F(World2dGpu, AWayLongerThanTheFrameIsItsMean) {
+  const auto ground = drawing(7, 24, 6, float(kPx), true, 400);
+  const Frame f = world({standing(ground, pan(300))});
+  const Picture p = drawn(f), by_hand = reference(*stage, *f, kWide, kHigh, {.instants = 600});
+  const Off o = apart(p, by_hand);
+  std::printf("a way of 300 px: mean %.3f  99.9%% %.2f  most %.1f\n", o.mean, o.high, o.most);
+  EXPECT_LE(o.mean, 1.5);
+  // No tile differs from the next: across their borders the picture goes on as it does within them.
+  double border = 0, within = 0;
+  for (int y = 0; y < kHigh; ++y)
+    for (int x = 1; x < kWide; ++x) (x % 16 ? within : border) += std::fabs(double(encoded(p(x, y)[1]) - encoded(p(x - 1, y)[1])) - double(encoded(by_hand(x, y)[1]) - encoded(by_hand(x - 1, y)[1])));
+  EXPECT_LE(border * 15, 1.5 * within + .02 * kHigh * 15);
+}
+
 TEST_F(World2dGpu, PiecesThatMeetAndMoveTogetherLetNoMoreThroughThanAtRest) {
   // On white. Where they meet inside a pixel each covers a part of it by itself, as edges in any overlay: that shows, and
   // spreads over the way as at each instant. Averaged each alone, up to a quarter of the white would show on all of the way.

@@ -32,6 +32,7 @@ void write(const Picture& p, const std::string& file) {
       for (int c = 0; c < 3; ++c) row[std::size_t(3 * x + c)] = char(std::lround(255 * std::min(encoded(p(x, y)[c]), 1.f)));
     out.write(row.data(), std::streamsize(row.size()));
   }
+  if (!out.flush()) throw std::runtime_error("cannot write " + file);
 }
 
 /// Places of a disc one across, spread evenly.
@@ -80,7 +81,7 @@ void keep(const std::string& what, const Picture& a, const Picture& b) {
 }
 
 int check(int H, const std::string& only) {
-  Stage s;
+  Stage s(512);
   const int W = (H * 16 / 9 + 1) / 2 * 2;
   const float px = 8.f / float(H);
   const auto ground = drawing(3, 9, 6, px, true), marks = drawing(4, 7, 4, px, false);
@@ -116,7 +117,7 @@ int check(int H, const std::string& only) {
     const auto l = standing(c, std::move(m), 20, blur * px);
     if (asked(name)) say(name + ", against its whole path", s.draw(world({l}, light), W, H), s.draw(world({l}, light), W, H, true));
   };
-  for (const double v : {.3, .7, 1., 1.5, 2.2, 3., 4., 6., 10., 17., 30., 60., 120.}) {
+  for (const double v : {.3, .7, 1., 1.5, 2.2, 3., 4., 6., 10., 17., 30., 60., 120., 480., 960.}) {
     smear("a pan of " + std::to_string(v).substr(0, 4) + " px", marks, moved(v, 0));
     smear("a slanted one", marks, moved(v * .8, v * .6));
   }
@@ -150,6 +151,7 @@ int check(int H, const std::string& only) {
   judged("a glow, 14 px", world({standing(glow, moved(14, 3))}, {.3f, .3f, .3f}));
   judged("a glow, a disc of 9 px", world({standing(glow, {home}, 20, 9 * px)}, {.3f, .3f, .3f}));
   judged("a glow, a disc of 9 px and 14 px", world({standing(glow, moved(14, 3), 20, 9 * px)}, {.3f, .3f, .3f}));
+  for (const double w : {1.6, 3., 7., 20.}) judged("marks 5 times as large as at rest, a disc of " + std::to_string(w).substr(0, 3) + " px", world({standing(marks, {{5, 0, 0, 5, .3, .2}}, 20, float(w) * px)}, light));
   if (const auto l = standing(marks, moved(18, 5)); asked("the whole path"))
     say("the whole path of 19 px, against 64 frames", s.draw(world({l}, light), W, H, true), mean_of(s, l, light, W, H, 1, 64));
   std::printf("%d off\n", bad);
@@ -184,10 +186,10 @@ int show(const std::string& name, int H, int frames, const std::string& dir) {
   std::filesystem::create_directories(dir);
   const int W = (H * 16 / 9 + 1) / 2 * 2;
   const auto scene = scene_named(name, s, 8.f / float(H));
+  const std::string stem = dir + "/" + std::filesystem::path(name).stem().string() + "-";
   for (int f = 0; f < frames; ++f) {
-    char file[32];
-    std::snprintf(file, sizeof file, "/%s-%03d.ppm", name.c_str(), f);
-    write(s.draw(scene(f), W, H), dir + file);
+    const std::string number = std::to_string(f);
+    write(s.draw(scene(f), W, H), stem + std::string(3 - std::min<std::size_t>(number.size(), 3), '0') + number + ".ppm");
   }
   return 0;
 }

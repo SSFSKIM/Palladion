@@ -181,6 +181,19 @@ inline Scene scene_named(const std::string& name, Stage& s, float px) {
       return world(std::move(layers), {.4f, .5f, .7f});
     };
   }
+  if (name == "whip" || name == "passing") {  // a frame's width a frame: a pan, in which all move alike; or each its own way
+    const auto a = art(s, px);
+    return [=](int f) {
+      std::vector<scene::SeenLayer> layers;
+      for (int k = 0; k < 6; ++k) {
+        const double way = 128. / 9 * (name == "whip" ? 1 : .4 + .12 * k);
+        std::vector<Affine2d> m;
+        for (const double t : {-.25, 0., .25}) m.push_back({1, 0, 0, 1, way * t + .01 * f, 0});
+        layers.push_back(standing(a[std::size_t(k ? 2 * k : 0) % a.size()], m, float(40 - 5 * k)));
+      }
+      return world(std::move(layers), {.4f, .5f, .7f});
+    };
+  }
   if (name == "dolly") {  // the camera goes slowly ahead with an open lens: every layer's disc and size change with every frame
     const auto a = art(s, px);
     return [=](int f) {

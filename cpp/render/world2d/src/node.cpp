@@ -202,13 +202,13 @@ graph::WorldInputs world_inputs(const FrameWorld& w) {
   return out;
 }
 
-std::shared_ptr<const FrameWorld> read_world(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
-                                             const std::shared_ptr<coverage2d::LayerStore>& store, std::shared_ptr<coverage2d::bin::PathStore> paths,
-                                             std::shared_ptr<coverage2d::SoftStore> soft, std::uint64_t most) {
+WorldReads read_world(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
+                      const std::shared_ptr<coverage2d::LayerStore>& store, std::shared_ptr<coverage2d::bin::PathStore> paths,
+                      std::shared_ptr<coverage2d::SoftStore> soft, std::uint64_t most) {
   std::vector<ir::Hash> afresh;
   for (;;) {
     auto world = frame_world(frame, width, height, resources, store->cells(), afresh);
-    if (!world) return world;
+    if (!world) return {};
     std::vector<LayerName> names;  // once each
     const auto add = [&](const std::vector<LayerName>& more) {
       for (const LayerName& n : more)
@@ -231,10 +231,8 @@ std::shared_ptr<const FrameWorld> read_world(const scene::FrameDescription& fram
       const std::uint64_t part = 4 * (std::uint64_t(facts->place.first()) + facts->words);
       bytes[n.content] += part, all += part;
     }
-    if (all <= most) return world;
-    const ir::Hash largest = std::ranges::max_element(bytes, {}, [](const auto& b) { return b.second; })->first;
-    if (std::ranges::find(afresh, largest) != afresh.end()) return world;  // it is one that a layer drawn for the frame reads
-    afresh.push_back(largest);
+    if (all <= most) return {world, data};
+    afresh.push_back(std::ranges::max_element(bytes, {}, [](const auto& b) { return b.second; })->first);
   }
 }
 

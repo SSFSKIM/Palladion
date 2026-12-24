@@ -66,6 +66,14 @@ struct Disc {
 /// An elliptic disc with these radii, in cells, about the middle of one, by rows (world_layout.h).
 Disc disc_rows(double rx, double ry);
 
+/// How much coarser than they should be the cells of layers' copies are, by layer, for all together to take `most` bytes: in
+/// steps of the square root of two, first where a disc has the most cells across and makes up for what they spread, so that
+/// it stays as wide and only its edge gets softer. A disc of a pixel or two comes last.
+struct Blurred {
+  double disc = 0, area = 0;  // px; and px² of the layer that the frame sees
+};
+std::vector<double> coarser(std::span<const Blurred> layers, std::uint64_t most);
+
 struct FrameWorld {
   ir::Hash hash;  // of all the layers, in order
   std::array<std::uint32_t, 2> size{};

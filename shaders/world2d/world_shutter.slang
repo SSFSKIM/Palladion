@@ -3,12 +3,16 @@
 //
 // The tile's pixels see nearly the same of a layer, each a little further along, so they share their reads: those lie on a
 // grid along the movement, their running sums follow, and the mean over any part of the shutter is the difference of two.
-// What a tile reads then grows with the path and not with the path times its pixels. Where that is still more than each
-// pixel's own reads of a path of a pixel or two, each reads for itself.
+// What a tile reads then grows with the path and not with the path times its pixels, and past kMostReads no more: on a
+// longer way they lie further apart. Where a pixel's own reads are fewer, on a path of a pixel or two, each reads for itself.
 #pragma once
 #include "world_read.slang"
 
 static const uint kReads = 2816u, kRows = 60u, kBlock = 8u, kSums = 480u;
+#ifndef MOST_READS
+#define MOST_READS 8192u
+#endif
+static const uint kMostReads = MOST_READS;  // of a layer by a tile
 groupshared uint2 sRead[kReads];    // by row, along the movement: what is seen there; then the sum of those of its block so far
 groupshared float4 sSum[kSums];     // by row: of all blocks before each
 
@@ -49,14 +53,17 @@ Path pathOf(uint4* L, float2 corner, float grain) {
     p.dr = grain == 1.0f && wide < 15.5f ? 1.0f : 0.5f * grain * clamp(path / 32.0f, 1.0f, 1.5f);
     p.ds = grain * max(path / 24.0f, 0.5f);
     p.dr = max(p.dr, wide / float(kRows - 5u));
-    p.r0 = r.x - p.dr;
+    // The grid's places are the frame's: tiles that see a layer go the same way read it in the same places, so that where
+    // those lie apart no tile differs from the next.
+    const float across = dot(p.centre, side), at = dot(p.centre, p.ahead);
+    p.r0 = floor((across + r.x) / p.dr - 0.999f) * p.dr - across;
     p.rows = uint(ceil((r.y - p.r0) / p.dr)) + 2u;
     const uint fits = min(kReads / p.rows, (kSums / p.rows - 1u) * kBlock);
-    p.ds = max(p.ds, long_ / float(fits - 2u));
-    p.s0 = s.x - 0.5f * p.ds;
-    p.cols = min(uint(ceil(long_ / p.ds)) + 1u, fits);
+    p.ds = max(p.ds, long_ / float(fits - 3u));
+    p.s0 = floor((at + s.x) / p.ds - 0.499f) * p.ds - at;
+    p.cols = min(uint(ceil((s.y - p.s0) / p.ds + 0.499f)), fits);
     p.blocks = (p.cols + kBlock - 1u) / kBlock;
-    p.each = max(uint(ceil(p.ds / grain - 0.01f)), 1u);
+    p.each = min(max(uint(ceil(p.ds / grain - 0.01f)), 1u), max(kMostReads / (p.rows * p.cols), 1u));
     p.steps = path <= 0.6f ? 2u : path <= 2.0f ? 4u : path <= 8.0f ? 8u : 16u;  // half a pixel each at least
     p.shared = path > 2.0f;
     return p;

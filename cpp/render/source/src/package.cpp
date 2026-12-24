@@ -276,7 +276,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
   coverage2d::FrameReads kept;  // null: no step reads any
-  std::shared_ptr<const world2d::FrameWorld> world;
+  world2d::WorldReads world;
   std::optional<graph::WorldInputs> in_world;
   std::vector<graph::LayeredStep> read;
   if (!description->world.empty() && (!layers || preset.group(graph::kWorld2d).empty()))
@@ -284,7 +284,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   try {
     if (!description->world.empty()) {
       world = world2d::read_world(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_);
-      in_world = world2d::world_inputs(*world);
+      in_world = world2d::world_inputs(*world.world);
     }
     if (layers) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_);
     if (kept.layers) read = coverage2d::layered_steps(*kept.layers);
@@ -336,21 +336,22 @@ std::shared_ptr<loop::Described> FrameMaker::make(
           const coverage2d::KeepPictures keep{*store_, *pictures_, int(settings.output_width), int(settings.output_height), resources,
                                               room_beside(first.get(), store_->limit())};
           data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, &keep, kept.layers,
-                                                       world ? world->drawn : nullptr);
+                                                       world.world ? world.world->drawn : nullptr);
         } else {
           data.overlay = overlay2d::FrameData::make(*description);
         }
       }
       if (node.kind->id == coverage2d::kLayerKind && !data.layers) {
         data.layers = kept.data;
-        if (pictures || world) {
-          auto all = pictures ? pictures->contents : world->contents;
+        if (pictures || world.world) {
+          auto all = pictures ? pictures->contents : world.world->contents;
           if (kept.layers) all.insert(all.end(), kept.layers->contents.begin(), kept.layers->contents.end());
-          data.layers = coverage2d::LayerData::make(std::move(all), layers, paths_, soft_);
+          const std::shared_ptr<const coverage2d::LayerData> laid_out[] = {world.data, kept.data};
+          data.layers = coverage2d::LayerData::make(std::move(all), layers, paths_, soft_, laid_out);
         }
       }
       if (node.kind->id == coverage2d::kCardsKind) data.drawn = pictures->drawn;
-      if (node.kind->id == graph::kWorld2d) data.world = world;
+      if (node.kind->id == graph::kWorld2d) data.world = world.world;
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);

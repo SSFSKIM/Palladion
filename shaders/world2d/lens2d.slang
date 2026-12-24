@@ -87,8 +87,10 @@ struct Source {
 void lensLight(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= g.size)) return;
     // The mean over the cell, whose edges lie anywhere in the picture's: a size of those goes in steps, and its own doesn't.
+    // What is less than 1/256 of a cell is left out; but one cell counts, however narrow the copy's is.
+    const float least = 1.0f / 512.0f;
     const float2 a = g.from + float2(t.xy) * g.step, b = a + g.step;
-    const int2 low = int2(floor(a + 1.0f / 256.0f)), high = int2(ceil(b - 1.0f / 256.0f));
+    const int2 low = int2(floor(a + 1.0f / 256.0f)), high = max(int2(ceil(b - 1.0f / 256.0f)), low + 1);
     const int2 tile = low >> 4, last = (high - 1) >> 4;
     float4 v = float4(0.0f);
     float whole = 0.0f;
@@ -97,7 +99,7 @@ void lensLight(uint3 t : SV_DispatchThreadID) {
         for (int tx = tile.x; tx <= last.x; ++tx) {
             const int2 corner = 16 * int2(tx, ty);
             const float2 from = max(a, float2(corner)), to = min(b, float2(corner + 16));
-            const float part = max(to.x - from.x, 0.0f) * max(to.y - from.y, 0.0f);
+            const float part = max(to.x - from.x, least) * max(to.y - from.y, least);
             const Source source = Source(int2(tx, ty));
             if (source.kind() != LAYER_FULL) {
                 v += part * lightOf(source.smooth(0.5f * (from + to) - float2(corner)), g.adding != 0u, g.most), whole += part;
@@ -106,7 +108,7 @@ void lensLight(uint3 t : SV_DispatchThreadID) {
             const int2 first = max(low, corner), end = min(high, corner + 16);
             for (int y = first.y; y < end.y; ++y)
                 for (int x = first.x; x < end.x; ++x) {
-                    const float2 in = min(b, float2(x, y) + 1.0f) - max(a, float2(x, y));
+                    const float2 in = max(min(b, float2(x, y) + 1.0f) - max(a, float2(x, y)), float2(least));
                     v += in.x * in.y * lightOf(source.cell(uint2(x, y) & 15u), g.adding != 0u, g.most), whole += in.x * in.y;
                 }
         }

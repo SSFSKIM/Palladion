@@ -110,11 +110,17 @@ LayerData::~LayerData() = default;
 
 std::shared_ptr<const LayerData> LayerData::make(std::vector<std::shared_ptr<const scene::PictureContent>> contents,
                                                  std::shared_ptr<LayerStore> store, std::shared_ptr<bin::PathStore> paths,
-                                                 std::shared_ptr<SoftStore> soft) {
+                                                 std::shared_ptr<SoftStore> soft, std::span<const std::shared_ptr<const LayerData>> from) {
   std::shared_ptr<LayerData> out(new LayerData);
   out->contents_ = std::move(contents), out->paths_ = std::move(paths);
   out->store_ = store ? std::move(store) : std::make_shared<LayerStore>();
   out->soft_ = soft ? std::move(soft) : std::make_shared<SoftStore>();
+  for (const auto& other : from) {
+    if (!other) continue;
+    std::lock_guard lock(other->mutex_);
+    for (const auto& s : other->slots_)
+      if (s->ready && std::ranges::none_of(out->slots_, [&](const auto& have) { return have->name == s->name; })) out->slots_.push_back(s);
+  }
   return out;
 }
 
@@ -133,7 +139,7 @@ const LayerInput* LayerData::build(const LayerName& name, const CpuResources& re
     if (!s) {
       const auto it = std::ranges::find_if(contents_, [&](const auto& c) { return c->hash == name.content; });
       if (it == contents_.end()) return nullptr;
-      s = slots_.emplace_back(std::make_unique<Slot>()).get();
+      s = slots_.emplace_back(std::make_shared<Slot>()).get();
       s->name = name, s->content = *it;
     }
   }

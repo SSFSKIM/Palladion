@@ -16,7 +16,7 @@ bool step_folds(const scene::OverlayStep& s) {
 }
 }  // namespace
 
-LayerPicture layer_picture(const scene::OverlayStep& content, const scene::OverlayHeader& to_cells, uint32_t width, uint32_t height) {
+LayerPicture layer_picture(const scene::OverlayStep& content, const scene::OverlayHeader& to_cells, uint32_t width, uint32_t height, float unit) {
   auto draws = std::make_shared<std::vector<scene::Draw2>>();
   draws->reserve(content.draws.size());
   std::vector<const scene::Draw2*> order;
@@ -28,14 +28,15 @@ LayerPicture layer_picture(const scene::OverlayStep& content, const scene::Overl
     order.push_back(&own);
   }
   const scene::Affine2d& m = to_cells.transform;
-  const scene::OverlayHeader header{{m[0], -m[1], m[2], -m[3], m[4] - .5 * width, .5 * height - m[5]}, to_cells.stroke_scale};
+  const double k = 1 / double(unit);
+  const scene::OverlayHeader header{{k * m[0], -k * m[1], k * m[2], -k * m[3], k * (m[4] - .5 * width), k * (.5 * height - m[5])}, k * to_cells.stroke_scale};
   auto step = scene::make_overlay_step(std::move(order), {draws}, header);
   if (!content.groups.empty()) step = scene::with_groups(std::move(step), content.groups);
-  return {std::move(step), width, height, 1};
+  return {std::move(step), width, height, unit};
 }
 
 std::shared_ptr<const DrawnLayers> DrawnLayers::make(const std::vector<LayerPicture>& pictures, const CpuResources& resources,
-                                                     const std::shared_ptr<LayerCells>& cells) {
+                                                     const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> anew) {
   auto out = std::make_shared<DrawnLayers>();
   scene::Encoder e("palladion.coverage2d.drawn-layers.v1");
   e.count(pictures);
@@ -48,7 +49,7 @@ std::shared_ptr<const DrawnLayers> DrawnLayers::make(const std::vector<LayerPict
     frame->view = std::move(view), frame->overlay = {p.step};
     Picture& own = out->pictures_.emplace_back();
     own.width = p.width, own.height = p.height, own.tile = out->tiles_;
-    if (cells) own.layers = frame_layers(*frame, int(p.width), int(p.height), resources, cells, false);
+    if (cells) own.layers = frame_layers(*frame, int(p.width), int(p.height), resources, cells, false, anew, p.unit);
     own.frame = own.layers ? own.layers->drawn : std::move(frame);
     if (const StepLayers* read = own.read()) {
       for (const LayerName& n : read->names) {
@@ -62,6 +63,10 @@ std::shared_ptr<const DrawnLayers> DrawnLayers::make(const std::vector<LayerPict
     out->tiles_ += uint64_t((p.width + uint32_t(kTile) - 1) / uint32_t(kTile)) * ((p.height + uint32_t(kTile) - 1) / uint32_t(kTile));
     out->folds_ = out->folds_ || step_folds(*p.step);
     e.hash(p.step->hash).u32(p.width).u32(p.height).f32(p.unit);
+  }
+  if (!anew.empty()) {
+    e.count(anew);
+    for (const ir::Hash& h : anew) e.hash(h);
   }
   out->hash_ = e.done();
   return out;

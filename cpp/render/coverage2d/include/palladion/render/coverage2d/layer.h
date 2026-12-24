@@ -72,11 +72,13 @@ class LayerStore {
 };
 
 // The layers a frame may make or read. A part is laid out when its node is sized, or where the store has no facts of it.
+// `from`: what others of the frame's have laid out, which this one then has too.
 class LayerData {
  public:
   static std::shared_ptr<const LayerData> make(std::vector<std::shared_ptr<const scene::PictureContent>> contents,
                                                std::shared_ptr<LayerStore> store = nullptr, std::shared_ptr<bin::PathStore> paths = nullptr,
-                                               std::shared_ptr<SoftStore> soft = nullptr);
+                                               std::shared_ptr<SoftStore> soft = nullptr,
+                                               std::span<const std::shared_ptr<const LayerData>> from = {});
   ~LayerData();
   std::shared_ptr<const LayerFacts> facts(const LayerName&, const CpuResources&) const;  // null: the frame has no such content
   const LayerInput* build(const LayerName&, const CpuResources&) const;  // null: the frame has no such content
@@ -90,7 +92,7 @@ class LayerData {
   std::shared_ptr<bin::PathStore> paths_;
   std::shared_ptr<SoftStore> soft_;
   mutable std::mutex mutex_;
-  mutable std::vector<std::unique_ptr<Slot>> slots_;
+  mutable std::vector<std::shared_ptr<Slot>> slots_;
 };
 
 // What a frame reads, and what makes it. The layers that it reads take at most `most` bytes: where all of them would take

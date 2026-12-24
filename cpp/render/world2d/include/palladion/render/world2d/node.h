@@ -26,10 +26,14 @@ inline constexpr char kLensPasses[][16] = {"lens2d.light", "lens2d.gather", "len
 /// What the frame's graph reads (graph::build_today).
 graph::WorldInputs world_inputs(const FrameWorld&);
 /// frame_world, whose kept pictures take at most `most` bytes: where all of them would take more, the largest are drawn for
-/// the frame, as coverage2d::read_layers has it.
-std::shared_ptr<const FrameWorld> read_world(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
-                                             const std::shared_ptr<coverage2d::LayerStore>& store, std::shared_ptr<coverage2d::bin::PathStore> paths = nullptr,
-                                             std::shared_ptr<coverage2d::SoftStore> soft = nullptr, std::uint64_t most = coverage2d::kMostLayerBytes);
+/// the frame, as coverage2d::read_layers has it. With what it laid out of them on the way.
+struct WorldReads {
+  std::shared_ptr<const FrameWorld> world;  // null: no layer is in the world
+  std::shared_ptr<const coverage2d::LayerData> data;
+};
+WorldReads read_world(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
+                      const std::shared_ptr<coverage2d::LayerStore>& store, std::shared_ptr<coverage2d::bin::PathStore> paths = nullptr,
+                      std::shared_ptr<coverage2d::SoftStore> soft = nullptr, std::uint64_t most = coverage2d::kMostLayerBytes);
 
 struct Options {
   /// Test-only: every pixel by itself, all layers at each of this many instants. 0: as the tiles share it.

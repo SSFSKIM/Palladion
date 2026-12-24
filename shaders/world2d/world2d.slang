@@ -37,8 +37,11 @@ struct Look {
 };
 // The tiles of a picture under a box of its cells. `side`: of a part, tiles.
 void lookAt(inout Look look, uint partsAt, uint2 parts, uint first, uint side, float2 low, float2 high) {
-    const int2 from = int2(floor(low * (1.0f / 16.0f))), to = int2(floor(high * (1.0f / 16.0f)));
-    const int2 many = to - from + 1;
+    const int2 a = int2(floor(low * (1.0f / 16.0f))), b = int2(floor(high * (1.0f / 16.0f)));
+    // Past its parts there is nothing.
+    const int2 from = max(a, int2(0)), to = min(b, int2(parts * side) - 1), many = to - from + 1;
+    if (any(from != a) || any(to != b)) look.hides = false;
+    if (any(many <= 0)) return;
     if (many.x * many.y > 144) {  // a long way across: read it
         look.shows = look.fine = true, look.hides = false;
         return;
@@ -87,11 +90,9 @@ uint found(uint k, uint2 tile) {
     if ((flags & WORLD_IS_SMEARED) != 0u)
         for (uint i = 0u; i < 4u; ++i) {
             const float2 q = float2((i & 1u) != 0u ? b.x : a.x, (i & 2u) != 0u ? b.y : a.y);
-            for (uint end = 0u; end < 2u; ++end) {
-                const float2 d = gain(L, end, q);
-                // The parabola goes past its ends by an eighth at most.
-                low = min(low, q + min(d, -0.125f * abs(d))), high = max(high, q + max(d, 0.125f * abs(d)));
-            }
+            // The parabola goes past the farthest of its three places by an eighth of both ways at most.
+            const float2 back = gain(L, 0u, q), on = gain(L, 1u, q), past = 0.125f * (abs(back) + abs(on));
+            low = min(low, q + min(min(back, on), 0.0f) - past), high = max(high, q + max(max(back, on), 0.0f) + past);
         }
     Look look = {false, false, true};
     if ((flags & WORLD_IS_SHARP) != 0u) {

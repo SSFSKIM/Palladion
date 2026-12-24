@@ -296,13 +296,13 @@ Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, c
 
 // Of a step's draws those that are read, by draw.
 std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
-                              const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> drawn) {
+                              const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> drawn, float unit) {
   using namespace maps;
   std::vector<Seen> out;
   const scene::OverlayStep& s = *frame.overlay.at(step);
   if (s.over_scene) return out;
   out.resize(s.draws.size());
-  const float unit = float(width) / frame.view->frame_size[0];
+  if (!(unit > 0)) unit = float(width) / frame.view->frame_size[0];
   for (size_t i = 0; i < s.draws.size(); ++i) {
     const scene::Draw2* d = s.draws[i];
     if (!d->picture || !d->picture->soft || !(d->picture->kept > 0) || !(d->color[3] * d->opacity > 0) || !scene::composed_shows(*d, s.header)) continue;
@@ -335,7 +335,7 @@ std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const sce
 }
 
 std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
-                                                const std::shared_ptr<LayerCells>& cells, bool cut, std::span<const ir::Hash> anew) {
+                                                const std::shared_ptr<LayerCells>& cells, bool cut, std::span<const ir::Hash> anew, float unit) {
   auto out = std::make_shared<FrameLayers>();
   auto drawn = std::make_shared<scene::FrameDescription>(frame);
   drawn->overlay.clear();
@@ -344,7 +344,7 @@ std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& f
     const auto& step = frame.overlay[k];
     FrameLayers::Step& of = out->steps.emplace_back();
     of.first = uint32_t(drawn->overlay.size());
-    auto seen = step ? seen_layers(frame, k, width, height, resources, cells, anew) : std::vector<Seen>{};
+    auto seen = step ? seen_layers(frame, k, width, height, resources, cells, anew, unit) : std::vector<Seen>{};
     if (std::ranges::any_of(seen, [](const Seen& s) { return s.view != nullptr; })) {
       any = true;
       for (size_t i = 0; i < seen.size(); ++i)
