@@ -5,7 +5,7 @@
 #include <cmath>
 #include <stdexcept>
 
-#include "maps.h"
+#include "palladion/render/coverage2d/maps.h"
 #include "node_parts.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/tier0/strips.h"

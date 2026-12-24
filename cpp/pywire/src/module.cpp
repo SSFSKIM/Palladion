@@ -9,6 +9,9 @@
 //   unit_normals(normals, positions, triangles)
 //                          core/meshes.py's work on an author's normals, `normals` changed in place (normals.h): (the
 //                          first vertex without one or -1, how far the triangles agree with them, and at most could)
+//   smooth_normals(positions, triangles, angle)
+//                          core/meshes.py's normals for a mesh to be shaded smooth (smooth.h): (positions, triangles,
+//                          normals, source) as bytearrays, or None where no triangle has an area
 //
 // Refusals are the Python Builder's: its exception classes, and its TypeError for a number out of a field's range.
 #define PY_SSIZE_T_CLEAN
@@ -30,6 +33,7 @@
 #include "palladion/pywire/builder.h"
 #include "palladion/pywire/expr_record.h"
 #include "palladion/pywire/normals.h"
+#include "palladion/pywire/smooth.h"
 
 namespace {
 
@@ -608,7 +612,7 @@ struct Numbers : Bytes {
     std::string_view kind = v.format ? v.format : "";
     if (!kind.empty() && std::string_view("@=<").find(kind[0]) != std::string_view::npos) kind.remove_prefix(1);  // the order here, stated
     if (v.itemsize != sizeof(T) || kind != std::string_view(&format, 1)) {
-      PyErr_Format(PyExc_TypeError, "unit_normals takes arrays of float64, float64 and uint32");
+      PyErr_Format(PyExc_TypeError, "a mesh's numbers are arrays of float64, and its triangles of uint32");
       throw Raised{};  // the base releases the buffer
     }
   }
@@ -626,8 +630,25 @@ PyObject* unit_normals(PyObject*, PyObject* const* a, Py_ssize_t n) {
   });
 }
 
+PyObject* smooth_normals(PyObject*, PyObject* const* a, Py_ssize_t n) {
+  if (n != 3) return PyErr_Format(PyExc_TypeError, "smooth_normals takes the positions, the triangles and the angle");
+  return checked([&]() -> PyObject* {
+    const Numbers<double> positions(a[0], 'd');
+    const Numbers<std::uint32_t> triangles(a[1], 'I');
+    const double angle = PyFloat_AsDouble(a[2]);
+    if (PyErr_Occurred()) return nullptr;
+    const auto made = palladion::pywire::smooth_normals(positions.all(), triangles.all(), angle);
+    if (!made) return none();
+    const auto bytes = [](const auto& v) {
+      return PyByteArray_FromStringAndSize(reinterpret_cast<const char*>(v.data()), Py_ssize_t(v.size() * sizeof v[0]));
+    };
+    return Py_BuildValue("NNNN", bytes(made->positions), bytes(made->triangles), bytes(made->normals), bytes(made->source));
+  });
+}
+
 PyMethodDef module_methods[] = {{"install", install, METH_O, nullptr},
                                 {"unit_normals", as_method<unit_normals>(), METH_FASTCALL, nullptr},
+                                {"smooth_normals", as_method<smooth_normals>(), METH_FASTCALL, nullptr},
                                 {nullptr, nullptr, 0, nullptr}};
 PyModuleDef definition = {PyModuleDef_HEAD_INIT, "_palladion_wire", nullptr, -1, module_methods, nullptr, nullptr, nullptr, nullptr};
 

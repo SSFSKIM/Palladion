@@ -27,6 +27,7 @@ kurbo = "0.13"
 codex = "=0.3.0"
 unicode-math-class = "0.1"
 unicode-normalization = "0.1"
+unicode-segmentation = "1"
 comemo = "0.5"
 rayon = "1.12"
 # the sequential schedule's process-wide lock, a pthread mutex that ThreadSanitizer sees (lib.rs, Serial)
