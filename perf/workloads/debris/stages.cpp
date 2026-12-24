@@ -96,12 +96,12 @@ struct Given {
 // As the daemon draws a master: the same registry, preset and pipelines (daemon/jobs/src/loop_request.cpp).
 loop::EngineJob job_of(gpu::Device& device, const Given& g, const source::SceneWorkers& workers, bool timed, bool pipelines) {
   source::Parts parts;
-  parts.overlay = "coverage2d", parts.two_views = g.two_views;
+  parts.overlay = "coverage2d", parts.two_views = g.two_views, parts.layers = parts.cards = std::getenv("CARDS") != nullptr;
   std::string why;
   const auto build = ir::blake3(ir::read_file("/proc/self/exe", why).value_or(std::vector<std::uint8_t>{1}));
   const auto base = source::make_registry(device.deviceClass(), parts);
   loop::EngineJob job;
-  job.registry = source::add_kernels(*base, workers.formulas);
+  job.registry = source::add_kernels(*base, workers.brought.formulas);
   job.preset = source::make_preset("master-1080p", *job.registry, device, [&](schema::PresetT& preset) {
     preset.settings->output_width = g.width, preset.settings->output_height = g.height;
     preset.settings->shutter_steps = g.steps, preset.settings->shutter_angle = g.steps > 1 ? 180 : 360;
@@ -153,7 +153,7 @@ void cpu(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scene,
       double tris[2] = {}, kernels = 0, still = 0;
       std::set<ir::Hash> meshes;
       for (int k = 0; k < 2; ++k) for (const auto x : k ? p.translucent : p.opaque) tris[k] += data->index_count(x) / 3;
-      for (const auto& x : d->scene3->draws) { if (x.kind != scene::Draw3::Kind::Mesh) ++kernels; }
+      d->scene3->each_draw([&](U, const scene::Draw3& x) { if (x.kind != scene::Draw3::Kind::Mesh) ++kernels; });
       double glyph_curves = double(p.curves.size()) / 8;
       row.add("n_opaque", double(p.opaque.size())), row.add("n_translucent", double(p.translucent.size()));
       row.add("tri_opaque", tris[0]), row.add("tri_translucent", tris[1]), row.add("n_formula_surfaces", kernels);
@@ -165,13 +165,11 @@ void cpu(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scene,
     const auto t5 = Clock::now();
     scene::Scene3 again = *d->scene3;
     const auto t6 = Clock::now();
-    for (auto& x : again.draws) scene::seal(x);
     const auto t7 = Clock::now();
     require(scene::scene3_hash(again) == d->scene3->hash, "the section's hash differs");
     const auto t8 = Clock::now();
-    described = double(d->scene3->draws.size());
-    description_mb = double(d->scene3->draws.size() * sizeof(scene::Draw3)) / 1e6;
-    for (const auto& x : d->scene3->draws) description_mb += double(x.model.capacity() * sizeof(scene::Mat4)) / 1e6;
+    described = double(d->scene3->draw_count);
+    description_mb = double(d->scene3->draw_count * sizeof(scene::Draw3)) / 1e6;
     if (!i) {  // the first frame moves everything, and is no later one's cost
       row.add("first_describe_ms", ms(t1 - t0)), worker_mb = double(worker.state_bytes()) / 1e6;
       continue;
@@ -198,133 +196,6 @@ struct Deliveries {
     return at.size() < 6 ? at.back() / double(at.size()) : (at.back() - at[from]) / double(at.size() - 1 - from);
   }
 };
-
-// What a frame's cards are, frame by frame: how many, their paths, the pixels each covers, how many entries of the
-// see-through lists they make (what no opaque mesh hides is not judged), and which change their own content.
-void cards(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scene, Row& row) {
-  const view3d::ResourceFn resources = [&](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); };
-  auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
-  const loop::EngineJob job = job_of(*device, g, source::SceneWorkers(scene), false, false);
-  const auto& settings = *job.preset->table.settings;
-  const auto shutter = eval::Shutter::of(settings);
-  view3d::ShapeCache shapes;
-  scene::Worker worker(scene);
-  constexpr int kDown = 4;
-  const int W = int(g.width) / kDown, H = int(g.height) / kDown;
-  struct Card {
-    double frames = 0, paths = 0, curves = 0, covered = 0, entries = 0, opaque_entries = 0, content = 0, paint_only = 0, moved = 0, in_view = 0;
-    ir::Hash was{};
-    std::shared_ptr<const scene::CardContent> had;
-    std::array<float, 16> mvp{};
-  };
-  std::map<std::uint32_t, Card> all;
-  double frames = 0, seen = 0, entries = 0, layers = 0, over8 = 0, over32 = 0, over128 = 0, any = 0, change_frames = 0, changed_cards = 0, changed_px = 0, cover_px = 0, in_view = 0, paths = 0;
-  double fewer8 = 0, most = 0, most_layers = 0;
-  for (U f = 0; f < g.count; ++f) {
-    ir::Diagnostics diagnostics;
-    const auto d = worker.describe(g.first + f, shutter, diagnostics);
-    require(d && !diagnostics.has_errors() && d->scene3, "a frame is not described");
-    const auto v = view3d::prepare_view(*d, settings, resources, shapes);
-    std::vector<std::uint16_t> list(std::size_t(W) * H), distinct(std::size_t(W) * H);
-    bool change = false;
-    for (std::size_t c = 0; c < d->scene3->cards.size(); ++c) {
-      const auto& card = d->scene3->cards[c];
-      Card& k = all[std::uint32_t(c)];
-      const std::uint32_t draw = std::uint32_t(d->scene3->draws.size() + c);
-      const float* m = v.records[draw].mvp;
-      const bool content = k.had && card.content->hash != k.was;
-      bool paint = content && k.had->draws.size() == card.content->draws.size();
-      for (std::size_t i = 0; paint && i < card.content->draws.size(); ++i) {
-        const auto &a = card.content->draws[i], &b = k.had->draws[i];
-        paint = a.geometry.hash == b.geometry.hash && std::ranges::equal(a.transform, b.transform);
-      }
-      const bool moved = k.had && !std::equal(m, m + 16, k.mvp.begin());
-      std::copy_n(m, 16, k.mvp.begin());
-      k.was = card.content->hash, k.had = card.content;
-      ++k.frames, k.content += content, k.paint_only += paint, k.moved += moved, k.paths = double(card.content->draws.size());
-      const auto* own = [&]() -> const view3d::PreparedView::Card* {
-        for (const auto& x : v.cards) if (x.draw == draw) return &x;
-        return nullptr;
-      }();
-      if (!own) continue;
-      std::vector<std::uint8_t> hit(std::size_t(W) * H);
-      double curves = 0, mine = 0, opaque = 0;
-      for (U gi = own->first_glyph; gi < own->first_glyph + own->glyphs; ++gi) {
-        const auto& q = v.glyphs[gi];
-        std::set<U> used;
-        for (U b = 0; b < q.loc[2]; ++b) {
-          const U n = v.words[q.loc[1] + 2 * b], at = v.words[q.loc[1] + 2 * b + 1];
-          for (U i = 0; i < n; ++i) used.insert(v.words[q.loc[1] + at + i]);
-        }
-        curves += double(used.size());
-        std::vector<std::array<double, 4>> lines;
-        bool behind = false;
-        const auto to = [&](double x, double y) -> std::array<double, 2> {
-          const double px = q.xf[0] * x + q.xf[2] * y + q.xfe[0], py = q.xf[1] * x + q.xf[3] * y + q.xfe[1];
-          const double w = m[3] * px + m[7] * py + m[15];
-          if (!(w > 1e-9)) { behind = true; return {0, 0}; }
-          return {((m[0] * px + m[4] * py + m[12]) / w * .5 + .5) * W, (.5 - (m[1] * px + m[5] * py + m[13]) / w * .5) * H};
-        };
-        for (const U cu : used) {
-          const float* z = v.curves.data() + 8 * (std::size_t(q.loc[0]) + cu);
-          auto last = to(z[0], z[1]);
-          for (int i = 1; i <= 4; ++i) {
-            const double t = i / 4., u = 1 - t;
-            const auto next = to(u * u * z[0] + 2 * u * t * z[2] + t * t * z[4], u * u * z[1] + 2 * u * t * z[3] + t * t * z[5]);
-            lines.push_back({last[0], last[1], next[0], next[1]}), last = next;
-          }
-        }
-        if (behind) continue;
-        std::vector<std::vector<std::pair<double, int>>> cross(static_cast<std::size_t>(H));
-        for (const auto& l : lines) {
-          const int dir = l[3] > l[1] ? 1 : -1;
-          const double y0 = std::min(l[1], l[3]), y1 = std::max(l[1], l[3]);
-          for (int y = std::max(0, int(std::ceil(y0 - .5))); y < H && y + .5 < y1; ++y)
-            cross[std::size_t(y)].push_back({l[0] + (y + .5 - l[1]) / (l[3] - l[1]) * (l[2] - l[0]), dir});
-        }
-        for (int y = 0; y < H; ++y) {
-          auto& x = cross[std::size_t(y)];
-          std::sort(x.begin(), x.end());
-          int wind = 0;
-          for (std::size_t i = 0; i + 1 < x.size(); ++i) {
-            wind += x[i].second;
-            if (q.meta[2] ? !((i + 1) & 1) : !wind) continue;
-            for (int c0 = std::max(0, int(std::ceil(x[i].first - .5))); c0 < W && c0 + .5 < x[i + 1].first; ++c0) {
-              const auto at = std::size_t(y) * W + c0;
-              ++list[at], hit[at] = 1, ++mine, opaque += q.color[3] >= .999f;
-            }
-          }
-        }
-      }
-      double cover = 0;
-      for (std::size_t i = 0; i < hit.size(); ++i) cover += hit[i], distinct[i] = std::uint16_t(distinct[i] + hit[i]);
-      constexpr double px = kDown * kDown;
-      k.curves = curves, k.covered += cover * px, k.entries += mine * px, k.opaque_entries += opaque * px, k.in_view += cover > 0;
-      in_view += cover > 0, cover_px += cover * px, paths += cover > 0 ? double(own->glyphs) : 0;
-      if (content && cover > 0) change = true, ++changed_cards, changed_px += cover * px;
-    }
-    ++frames, change_frames += change;
-    for (std::size_t i = 0; i < list.size(); ++i) {
-      seen += 1, entries += list[i], layers += distinct[i], any += list[i] > 0, fewer8 += list[i] > 0 && list[i] <= 8, over8 += list[i] > 8, over32 += list[i] > 32, over128 += list[i] > 128;
-      most = std::max(most, double(list[i])), most_layers = std::max(most_layers, double(distinct[i]));
-    }
-  }
-  row.add("frames", frames), row.add("cards", double(all.size())), row.add("cards_in_view", in_view / frames), row.add("paths_in_view", paths / frames);
-  row.add("entries_a_pixel", entries / seen), row.add("most_entries", most), row.add("cards_a_pixel", layers / seen), row.add("most_cards", most_layers);
-  row.add("share_1_to_8", fewer8 / seen), row.add("share_over_8", over8 / seen), row.add("share_over_32", over32 / seen), row.add("share_over_128", over128 / seen);
-  row.add("covered_mpx", cover_px / frames / 1e6), row.add("changed_cards_a_frame", changed_cards / frames), row.add("changed_mpx_a_frame", changed_px / frames / 1e6);
-  row.add("frames_with_a_change", change_frames / frames);
-  row.out << ",\"each\":[";
-  bool first = true;
-  for (const auto& [c, k] : all) {
-    char t[400];
-    std::snprintf(t, sizeof t, "%s{\"card\":%u,\"paths\":%g,\"curves\":%g,\"covered_kpx\":%.1f,\"entries_kpx\":%.1f,\"opaque_share\":%.2f,\"content_changes\":%.3f,\"paint_only\":%.3f,\"moves_on_screen\":%.3f}",
-                  first ? "" : ",", c, k.paths, k.curves, k.covered / k.frames / 1e3, k.entries / k.frames / 1e3, k.entries ? k.opaque_entries / k.entries : 0,
-                  k.content / k.frames, k.paint_only / k.frames, k.moved / k.frames);
-    row.out << t, first = false;
-  }
-  row.out << "]";
-}
 
 // An encoder's surfaces without the encoder, as source::rate's: each is let go as its frame is committed.
 class Stays final : public loop::Sink {
@@ -376,16 +247,38 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
   const bool passes = g.mode == "passes";
   gpu::DeviceOptions device_options;
   device_options.submissionTiming = true;
+  if (const char* asked = std::getenv("PALLADION_GPU_ADAPTER")) device_options.adapter = asked;
+  if (std::getenv("GUARD")) device_options.guard = true;
+  if (std::getenv("VALIDATE")) device_options.validation = true;
+  if (std::getenv("POISON")) device_options.poison = true;
   std::string why;
   auto device = gpu::Device::create(device_options, &why);
   require(device != nullptr, why);
   row.add("adapter", device->facts().adapter);
+  struct Says {
+    gpu::Device& d;
+    ~Says() {
+      for (const auto& i : d.errors(0).incidents)
+        std::cerr << "incident " << i.id << ' ' << gpu::incidentScopeName(i.scope) << ' ' << gpu::incidentDomainName(i.domain) << ' ' << i.codeName << ": " << i.text << std::endl;
+    }
+  } says{*device};
+
   auto workers = std::make_shared<source::SceneWorkers>(scene);
   const loop::EngineJob base = job_of(*device, g, *workers, passes, true);
 
   loop::EngineOptions options;
   options.poolThreads = g.pool;
   if (passes) options.onContext = [](graph::InstanceContext& c) { c.time_each_dispatch = !std::getenv("PASS"), c.time_each_pass = std::getenv("PASS"); };
+  if (std::getenv("UNITS")) options.onInstance = [](loop::JobId job, std::uint32_t pos, bool retry, const graph::Instance& i) {
+    std::string o;
+    for (std::size_t u = 0; u < i.units.size(); ++u) {
+      const auto& x = i.units[u];
+      o += " [" + std::string(x.kind == graph::Unit::Kind::Producer ? "P" : "F") + " judged " + std::to_string(x.judged.size()) + " makes " + std::to_string(x.products.size()) + " after " + std::to_string(x.after.size()) + "]";
+    }
+    int reads = 0, makes = 0;
+    for (const auto& a : i.answers) if (a.asked) (a.answer == graph::Answer::Read ? reads : makes) += 1;
+    std::fprintf(stderr, "job %llu frame %u%s reads %d makes %d%s\n", (unsigned long long)job, pos, retry ? " again" : "", reads, makes, o.c_str());
+  };
   source::rate::GpuTimes times(*device);
   times.hook(options);
   std::optional<source::rate::PassTimes> spent;
@@ -394,6 +287,8 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
   std::mutex m;
   options.onSubmitted = [&, before = std::move(options.onSubmitted)](gpu::Serial s, const auto& segments) {
     if (before) before(s, segments);
+    if (std::getenv("SEGMENTS"))
+      for (const auto& x : segments) std::fprintf(stderr, "submission %llu: job %llu frame %u unit %u round %u segment %u%s\n", (unsigned long long)s, (unsigned long long)x.job, x.pos, x.unit, x.round, x.segment, x.producer ? " product" : "");
     std::lock_guard l(m);
     frame_bytes = std::max(frame_bytes, device->frameBudget().used());
   };
@@ -402,7 +297,7 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
   threads.engine_made(engine.poolThreads());
   const media::VideoFormat format{g.width, g.height, {30, 1}};
   const char* dump = std::getenv("DUMP");  // a file for the frames' RGBA
-  const bool stays = !dump && device->facts().backend != gpu::Backend::Metal;  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
+  const bool stays = !dump && (device->facts().backend != gpu::Backend::Metal);  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
   const U window = g.window ? g.window : loop::defaultWindow(engine.poolThreads(), 1);
   source::rate::Used used;
   const auto run = [&](U id, U n, bool measured) {
@@ -414,7 +309,7 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
     job.spec.streams.push_back({n, 0});
     std::shared_ptr<loop::JobSource> from = std::make_shared<source::PackageSource>(
         workers, std::move(frames), base.registry, base.preset, engine.residents(),
-        graph::TodayRoots{{stays ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, g.two_views}, source::ViewBounds::Whole,
+        graph::TodayRoots{{stays ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, g.two_views, false, std::getenv("CARDS") != nullptr}, source::ViewBounds::Whole,
         source::Positions::Frames);
     if (g.mode == "held") from = std::make_shared<Held>(from, n);
     job.source = from;
@@ -423,7 +318,7 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
       job.sinks.push_back(std::make_shared<Stays>(*device, format, window + 4, delivered));
     } else {
       media::LoopRawSinkOptions raw;
-      raw.format = format, raw.deliver = [&](U, std::span<const std::uint8_t> bytes) {
+      raw.format = format, raw.deliver = [&, measured](U, std::span<const std::uint8_t> bytes) {
         if (dump && measured) std::ofstream(dump, std::ios::binary | std::ios::app).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
         return delivered.tick(), true;
       };
@@ -443,11 +338,13 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
       std::cerr << "the job did not end and settle\n";
       std::_Exit(2);
     }
+    if (engine.failure(id) != loop::Failure::None) for (const auto& i : device->errors(0).incidents) std::cerr << i.id << ' ' << i.codeName << ' ' << i.text << std::endl;
     require(engine.failure(id) == loop::Failure::None, engine.failureText(id));
     require(!device->errorCount(), "GPU errors");
     if (!measured) return;
     const auto now = engine.recordTimes();
     times.finish();
+    { loop::CoreCounters c; engine.read([&](const loop::Core& core) { c = loop::counters(core); }); row.add("cold", double(c.cold)), row.add("retries", double(c.retries)), row.add("abandoned", double(c.abandoned)); }
     row.add("frames", n), row.add("pool", engine.poolThreads()), row.add("window", window);
     require(delivered.at.size() == n, "a frame is missing");
     {
@@ -524,12 +421,12 @@ int main(int argc, char** argv) try {
     row.print();
     return 0;
   }
-  require(argc == 8 || argc == 10, "usage: pld-frame-stages cpu|rate|held|passes|cards PACKAGE FIRST COUNT WIDTH HEIGHT 1|8|8v [POOL WINDOW]");
+  require(argc == 8 || argc == 10, "usage: pld-frame-stages cpu|rate|held|passes PACKAGE FIRST COUNT WIDTH HEIGHT 1|8|8v [POOL WINDOW]");
   const auto number = [](const char* s) { return U(std::stoul(s)); };
   const std::string steps = argv[7];
   Given g{argv[1], argv[2], number(argv[3]), number(argv[4]), number(argv[5]), number(argv[6]), number(argv[7]), steps.ends_with('v')};
   if (argc == 10) g.pool = number(argv[8]), g.window = number(argv[9]);
-  require(g.mode == "cpu" || g.mode == "rate" || g.mode == "held" || g.mode == "passes" || g.mode == "cards", "no mode " + g.mode);
+  require(g.mode == "cpu" || g.mode == "rate" || g.mode == "held" || g.mode == "passes", "no mode " + g.mode);
   Row row;
   row.add("mode", g.mode), row.add("steps", steps), row.add("width", g.width);
   ir::Diagnostics diagnostics;
@@ -539,7 +436,6 @@ int main(int argc, char** argv) try {
   for (const auto& item : diagnostics.items()) std::cerr << item.to_json() << '\n';
   require(scene && !diagnostics.has_errors() && g.first + g.count < scene->duration(), "no such package or frames");
   if (g.mode == "cpu") cpu(g, scene, open_ms, row);
-  else if (g.mode == "cards") cards(g, scene, row);
   else drawn(g, scene, row);
   row.print();
   return 0;
