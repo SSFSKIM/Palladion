@@ -176,6 +176,33 @@ void ensure_layer_form(graph::Registry& r) {
   if (!r.add_form({kLayerForm, {words}, ""}, &error)) throw std::logic_error("coverage2d: " + error);
 }
 
+FrameReads read_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources, const std::shared_ptr<LayerStore>& store,
+                       std::shared_ptr<bin::PathStore> paths, std::shared_ptr<SoftStore> soft, uint64_t most) {
+  std::vector<ir::Hash> drawn;
+  for (;;) {
+    FrameReads out{frame_layers(frame, width, height, resources, store->cells(), true, drawn), nullptr};
+    if (!out.layers) return out;
+    out.data = LayerData::make(out.layers->contents, store, paths, soft);
+    std::vector<LayerName> names;  // once each: a product that two nodes read is held once
+    std::map<ir::Hash, uint64_t> bytes;
+    uint64_t all = 0;
+    const auto add = [&](const StepLayers& s) {
+      for (const LayerName& n : s.names) {
+        if (std::ranges::find(names, n) != names.end()) continue;
+        names.push_back(n);
+        const auto facts = out.data->facts(n, resources);
+        if (!facts || !facts->error.empty()) continue;  // the lowering says what is wrong with it
+        const uint64_t part = 4 * (uint64_t(facts->place.first()) + facts->words);
+        bytes[n.content] += part, all += part;
+      }
+    };
+    for (const StepLayers& s : out.layers->read) add(s);
+    for (const FrameLayers::Step& s : out.layers->steps) add(s.laid);
+    if (all <= most) return out;
+    drawn.push_back(std::ranges::max_element(bytes, {}, [](const auto& b) { return b.second; })->first);
+  }
+}
+
 void register_layer2d(graph::Registry& r, const Options& options) {
   using namespace graph;
   std::string error;
