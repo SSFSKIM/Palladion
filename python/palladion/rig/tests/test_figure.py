@@ -154,8 +154,9 @@ def test_a_copy_has_its_own_pose(pld_ir, tmp_path) -> None:  # noqa: F811
 def test_a_forearm_out_of_a_sleeve(pld_ir, tmp_path) -> None:  # noqa: F811
     """A limb on a part of an arm has its own round ends and goes with the bones there; the figure walks and breathes as without."""
     s, how = P.Scene(fps=FPS), dict(joints={"shoulder": (0, 0), "elbow": (0, -1), "hand": (0, -2)})
-    r = Rig(chains={"arm": "shoulder elbow hand", "fore": "elbow hand"}, loose={"fore": P.Spring(2, .3)}, **how)
-    assert set(r._loose) == {"hand"}
+    for part in ("fore", "hand"):  # its own spring goes over the arm's
+        r = Rig(chains={"arm": "shoulder elbow hand", "fore": "elbow hand"}, loose={part: P.Spring(2, .3), "arm": P.Spring(1, .3)}, **how)
+        assert {j: spring.frequency for j, (_, spring) in r._loose.items()} == {"elbow": 1, "hand": 2}
     r = Rig(chains={"fore": "elbow hand", "arm": "shoulder elbow hand"}, **how)
     sleeve, bare = Limb(.4), Limb(.3, color=P.RED)
     r.add(sleeve, on="arm").add(bare, on="fore")

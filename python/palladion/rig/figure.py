@@ -90,8 +90,8 @@ class Rig(Posed):
             super().add(art)
         for n in self.skeleton.order:
             self._places[n] = Joint(self, n, self.skeleton.rest[n])
-        # A forearm's own spring goes over its arm's, whichever is said first.
-        loose = sorted((loose or {}).items(), key=lambda said: not any(self.skeleton.own[n] for n in self._sided(said[0])))
+        # A forearm's or a joint's own spring goes over its arm's, whichever is said first.
+        loose = sorted((loose or {}).items(), key=lambda said: not any(map(self.skeleton.own.get, self._sided(said[0]))))
         self._loose = {j: (i, how) for c, how in loose for name in self._sided(c)
                        for i, j in enumerate(j for j in self.skeleton.find(name) if self.skeleton.parent[j]) if self._springs(c, how)}
         self._swings = {j: tuple(self._own(ValueTracker(0.0)) for _ in range(3)) for j in self._loose}
