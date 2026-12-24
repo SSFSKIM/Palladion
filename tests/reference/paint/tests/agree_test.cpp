@@ -1,0 +1,130 @@
+// The renderer by area against points of the definition: two ways that share the picture and nothing else.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdlib>
+#include <mutex>
+#include <sstream>
+#include <thread>
+
+#include "palladion/reference/overlay.h"
+#include "palladion/reference/point_picture.h"
+#include "random_picture.h"
+
+namespace palladion::reference {
+namespace {
+
+using testing::random_picture;
+using testing::Wants;
+
+std::uint64_t mixed(std::uint64_t z) {
+  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+  z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+  return z ^ (z >> 31);
+}
+
+struct Tally {
+  std::mutex mutex;
+  double z2 = 0;
+  long n = 0;
+  double worst = 0;
+  std::ostringstream failures;
+  int failed = 0;
+};
+
+// The mean over a pixel's square from kBatches sets of kSide x kSide points, one in each small square of a grid.
+constexpr int kBatches = 16, kSide = 16;
+void judge(std::uint64_t seed, const Wants& wants, int pixels, Tally& tally) {
+  const Picture f = random_picture(seed, wants);
+  OverlayOptions options;
+  options.threads = 1;
+  const Overlay overlay(f, options);
+  const Ground ground = seed % 2 != 0 ? Ground::Background : Ground::Nothing;
+  const OverlayImage image = overlay.draw(ground);
+  std::uint64_t s = seed * 104729;
+  const auto unit = [&] { return double(mixed(s += 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53; };
+  for (int k = 0; k < pixels; ++k) {
+    const int i = int(unit() * f.width), j = int(unit() * f.height);
+    double sum[4] = {}, squares[4] = {};
+    for (int b = 0; b < kBatches; ++b) {
+      double part[4] = {};
+      for (int y = 0; y < kSide; ++y)
+        for (int x = 0; x < kSide; ++x) {
+          const Rgba v = at_point(f, {i + (x + unit()) / kSide, j + (y + unit()) / kSide}, ground == Ground::Background);
+          part[0] += v.r;
+          part[1] += v.g;
+          part[2] += v.b;
+          part[3] += v.a;
+        }
+      for (int q = 0; q < 4; ++q) {
+        part[q] /= kSide * kSide;
+        sum[q] += part[q];
+        squares[q] += part[q] * part[q];
+      }
+    }
+    const std::size_t at = (std::size_t(j) * std::size_t(f.width) + std::size_t(i)) * 4;
+    for (std::size_t q = 0; q < 4; ++q) {
+      const double mean = sum[q] / kBatches;
+      const double variance = std::max(0.0, squares[q] / kBatches - mean * mean) / (kBatches - 1);
+      const double off = 255 * (image.rgba[at + q] - mean), error = 255 * std::sqrt(variance);
+      // What all the points can miss: a sliver of the area of one of them.
+      const double bound = 6 * error + double(image.error[at + q]) + 255.0 / (kBatches * kSide * kSide);
+      std::scoped_lock lock(tally.mutex);
+      if (error > 0.02) {
+        tally.z2 += off * off / (error * error);
+        ++tally.n;
+      }
+      tally.worst = std::max(tally.worst, std::fabs(off) / bound);
+      if (!(std::fabs(off) <= bound) && tally.failed++ < 12)
+        tally.failures << "seed " << seed << " pixel " << i << "," << j << " channel " << q << ": area " << image.rgba[at + q]
+                       << ", points " << mean << ", off by " << off << " codes, points' error " << error << ", stated "
+                       << image.error[at + q] << "\n";
+    }
+  }
+}
+
+void agree(const Wants& wants, std::uint64_t first, int count, int pixels) {
+  if (const char* more = std::getenv("PALLADION_EXACT_CASES")) count = std::atoi(more);
+  Tally tally;
+  std::atomic<int> next{0};
+  std::vector<std::thread> pool;
+  for (unsigned t = 0; t < std::max(1u, std::thread::hardware_concurrency() / 4); ++t)
+    pool.emplace_back([&] {
+      for (int i; (i = next.fetch_add(1)) < count;) judge(first + std::uint64_t(i), wants, pixels, tally);
+    });
+  for (auto& t : pool) t.join();
+  EXPECT_EQ(tally.failed, 0) << tally.failures.str();
+  ASSERT_GT(tally.n, 100);
+  // The mean over 16 batches spreads as Student's t with 15 degrees of freedom: a variance of 15 / 13.
+  const double spread = std::sqrt(tally.z2 / double(tally.n));
+  std::printf("%d pictures, %ld values: spread %.3f of the points' own error (1.07 expected), worst %.2f of the bound\n", count,
+              tally.n, spread, tally.worst);
+  EXPECT_LT(spread, 1.25);
+}
+
+TEST(Agree, Fills) { agree({.strokes = false, .gradients = false, .groups = false}, 1, 200, 12); }
+TEST(Agree, Strokes) { agree({.strokes = true, .gradients = false, .groups = false}, 100001, 300, 12); }
+TEST(Agree, Gradients) { agree({.strokes = false, .gradients = true, .groups = false}, 200001, 300, 12); }
+TEST(Agree, Groups) { agree({.strokes = true, .gradients = true, .groups = true}, 300001, 300, 12); }
+
+// `at` is the function whose mean `draw` takes.
+TEST(Overlay, PointsOfItsOwn) {
+  for (std::uint64_t seed = 1; seed <= 40; ++seed) {
+    const Picture f = random_picture(400000 + seed, {});
+    const Overlay overlay(f);
+    int off = 0;
+    std::uint64_t s = seed;
+    for (int k = 0; k < 200; ++k) {
+      const double x = double(mixed(s += 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53 * f.width;
+      const double y = double(mixed(s += 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53 * f.height;
+      const Rgba a = overlay.at(x, y), b = at_point(f, {x, y}, false);
+      off += std::fabs(a.r - b.r) + std::fabs(a.g - b.g) + std::fabs(a.b - b.b) + std::fabs(a.a - b.a) > 1e-6;
+    }
+    EXPECT_LE(off, 1) << "seed " << seed;  // a point between a curve and its chord
+  }
+}
+
+}  // namespace
+}  // namespace palladion::reference
