@@ -129,9 +129,11 @@ void bounds(const Density& a, const Map& m, const Sight& e, Box& box) {
   else ball_bounds(m, e, box);
 }
 
-// A pixel asks along one line of sight. What is thinner than that can show would come and go as it moves; it is drawn as wide
-// as that takes, and as much fainter: a far lamp, a thin beam, a window's sharp edge. Its picture holds as much light as before.
-constexpr double kWidth = 1.5, kCore = .55;  // px: of a side that falls to nothing, and of a Halo's core
+// A pixel asks along one line of sight, and shows what its whole square sees. So everything is drawn as wide as its own width and
+// a pixel's come to together, by their variances, and as much fainter: its picture holds as much light as before. And what is
+// thinner than a pixel can show, a far lamp, a thin beam, would come and go as it moves: it is drawn no thinner than `kWidth`.
+constexpr double kWidth = 1.5, kCore = .55;  // px: the half width of what falls to nothing, and of a Halo's core
+double seen(double half, double pixel = 8. / 12) { return std::max(std::sqrt(half * half + pixel), kWidth); }  // (1 - x^2)^2.5 has an eighth of its square
 struct Resolved {
   Density a;
   double gain, start = 1;  // AirLayer's
@@ -145,36 +147,42 @@ Resolved resolved(const Density& given, Map& m, const Sight& e, const AirPicture
   const auto px = [&](const V3& place) {  // a pixel's width there, in the scene's units
     return 2 * length(e.across) / p.width * (e.perspective ? std::max(dot(e.ahead, place - e.eye) / dot(e.ahead, e.ahead), 0.) : 1);
   };
-  const auto widen = [&](double x, double y, double z) { m.x = x * m.x, m.y = y * m.y, m.z = z * m.z; };
   if (d.kind == Density::Kind::Ball || d.kind == Density::Kind::Halo) {
-    // Its outline is an ellipse, of which the shorter half axis counts.
-    const auto row = [&](const V3& v) { const V3 u = 1 / length(v) * v; return V3{dot(u, m.x), dot(u, m.y), dot(u, m.z)}; };
-    const V3 i = row(e.across), j = row(e.up);
-    const double a = dot(i, i), b = dot(i, j), c = dot(j, j), one = px(m.at);
-    double half = std::sqrt(std::max((a + c - std::hypot(a - c, 2 * b)) / 2, 0.));
-    if (half > 0 && half < kWidth * one) {
-      const double k = kWidth * one / half;
-      widen(k, k, k), half *= k, r.gain /= k * k;
+    // Its outline is an ellipse, which is widened along either of its axes by itself.
+    const double one = px(m.at);
+    if (!(one > 0)) return r;
+    const V3 x = 1 / length(e.across) * e.across, y = 1 / length(e.up) * e.up;
+    const auto row = [&](const V3& v) { return V3{dot(v, m.x), dot(v, m.y), dot(v, m.z)}; };
+    const V3 i = row(x), j = row(y);
+    const double turn = .5 * std::atan2(2 * dot(i, j), dot(i, i) - dot(j, j));
+    double least = INFINITY;
+    for (const V3& n : {std::cos(turn) * x + std::sin(turn) * y, std::cos(turn) * y - std::sin(turn) * x}) {
+      const double half = length(row(n)) / one, wide = seen(half);
+      if (!(half > 0)) return r;
+      for (V3* c : {&m.x, &m.y, &m.z}) *c = *c + (wide / half - 1) * dot(n, *c) * n;
+      r.gain *= half / wide, least = std::min(least, wide);
     }
-    if (d.kind == Density::Kind::Halo && half > 0) d.shape[0] = std::max(d.shape[0], float(kCore * one / half));
+    if (d.kind == Density::Kind::Halo) d.shape[0] = float(std::max(std::hypot(d.shape[0], std::sqrt(1. / 6) / least), kCore / least));
     return r;
   }
   const double start = px(m.at), end = px(m.at + m.z), x = length(m.x), y = length(m.y), most = std::max(start, end);
-  if (!(x > 0 && y > 0)) return r;
-  const bool cone = d.kind == Density::Kind::Cone;
+  if (!(x > 0 && y > 0 && most > 0)) return r;
   r.start = std::clamp(kWidth * start / std::max(length(m.z), 1e-30), 1e-6, 1.);
-  const double kx = std::max(1., kWidth * (cone ? end : most) / x), ky = std::max(1., kWidth * (cone ? end : most) / y);
-  widen(kx, ky, 1);
-  if (cone) {  // one that ends nearer than its lamp stands may be the wider there
-    r.gain /= std::sqrt(kx * ky);
-    d.shape[0] = std::max(d.shape[0], float(kWidth * start / std::min(kx * x, ky * y)));
-    return r;
+  double k[2];
+  if (d.kind == Density::Kind::Cone) {  // its light falls as it widens
+    const double at = std::max(end, 1e-3 * most);
+    k[0] = seen(x / at) * at / x, k[1] = seen(y / at) * at / y;
+    const double least = std::min(k[0] * x, k[1] * y);
+    if (start > 0) d.shape[0] = float(seen(d.shape[0] * std::min(x, y) / start) * start / least);
+  } else {
+    for (std::size_t c = 0; c < 2; ++c) {  // the middle of a soft side stays where it is
+      const double half = (c ? y : x) / most, a = d.shape[c], soft = seen(a * half, 20. / 12), wide = std::max(half + .5 * (soft - a * half), soft);
+      k[c] = wide / half, d.shape[c] = float(soft / wide);
+      r.gain *= (2 - a) / (2 - d.shape[c]);
+    }
   }
-  r.gain /= std::sqrt(kx * ky);
-  const double was = 2 - d.shape[0];
-  d.shape[0] = std::max(d.shape[0], float(std::min(kWidth * most / (kx * x), 1.)));
-  d.shape[1] = std::max(d.shape[1], float(std::min(kWidth * most / (ky * y), 1.)));
-  r.gain *= was / (2 - d.shape[0]) * was / (2 - d.shape[1]);
+  m.x = k[0] * m.x, m.y = k[1] * m.y;
+  r.gain /= std::sqrt(k[0] * k[1]);
   return r;
 }
 
