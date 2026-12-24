@@ -236,6 +236,7 @@ TEST(Shaderc, AFaultIsToldAtTheAuthorsLine) {
   // A file that marks what is public marks the shader too.
   EXPECT_NE(compiled_says("module look;\nimport palladion.shader;\nstruct E : IFrameEffect { struct Params { float x; }; static float4 eval(Params p, FramePoint at, float4 c, uint s) { return c; } };\n").find("public"), std::string::npos);
   EXPECT_NE(compiled_says(effect("return c;", "float x;", "import palladion.graph.package;\n")).find("the engine's own"), std::string::npos);
+  EXPECT_NE(compiled_says(effect("return c;", "float x;", "// import palladion.graph.forms\nimport \"palladion/graph/rounding\";\n")).find("the engine's own"), std::string::npos);
 }
 
 TEST(Shaderc, AShaderReadsOnlyWhatItWasGiven) {

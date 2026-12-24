@@ -381,9 +381,6 @@ void RunnerOps::standard(std::uint32_t f) {
     case GLSLstd450NMax: return reals2([](float a, float b) { return a < b ? b : a; });
     case GLSLstd450FClamp:
     case GLSLstd450NClamp:
-      if (i->file && m.strings[i->file] == "palladion/graph/forms.slang")  // the engine rounds what the shader returned
-        for (std::uint32_t k = 0; k < n; ++k)
-          if (const Leaf l = read(o[0], k); odd_bits(l.v)) throw Runner::Stop{std::string(std::isnan(as_float(l.v)) ? "returns what is no number (NaN), from " : "returns an infinite number, from ") + cause(l), l.from};
       return lanes([&](std::uint32_t k) { return number(std::min(std::max(real(o[0], k), real(o[1], k)), real(o[2], k)), read(o[0], k), read(o[1], k), read(o[2], k)); });
     case GLSLstd450UMin: return words2([](std::uint32_t a, std::uint32_t b) { return std::min(a, b); });
     case GLSLstd450UMax: return words2([](std::uint32_t a, std::uint32_t b) { return std::max(a, b); });
@@ -757,6 +754,9 @@ Outcome Runner::run(std::span<const std::uint32_t> push, std::array<std::uint32_
         case OpConvertSToF: x.lanes([&](std::uint32_t k) { return Leaf{as_bits(float(as_int(x.word(o[0], k)))), 0}; }); break;
         case OpConvertUToF: x.lanes([&](std::uint32_t k) { return Leaf{as_bits(float(x.word(o[0], k))), 0}; }); break;
         case OpBitcast:
+          if (i.file && m_.strings[i.file] == "palladion/graph/rounding.slang")  // the engine rounds what the shader returned
+            for (std::uint32_t k = 0; k < x.leaves(o[0]); ++k)
+              if (const Leaf l = x.read(o[0], k); odd_bits(l.v)) throw Runner::Stop{std::string(std::isnan(as_float(l.v)) ? "returns what is no number (NaN), from " : "returns an infinite number, from ") + x.cause(l), l.from};
           x.each([&](std::uint32_t k) {
             Leaf l = x.reg(o[0])[k];
             if (l.from != kUnset && !l.from && odd_bits(l.v)) l.from = pc + 1;

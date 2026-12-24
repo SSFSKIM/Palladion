@@ -1,5 +1,5 @@
 // What an author's shader is written against: `import palladion.shader;`. C12 N6
-// (docs/doperpowers/plans/2026-12-11-p1-c12-n6-package-shaders.md); the engine's side is palladion.graph.package.
+// (docs/doperpowers/plans/2026-12-11-p1-c12-n6-package-shaders.md); the engine's side is cpp/shaderc.
 //
 // An author writes a type that implements one of the interfaces below; the engine calls it. For all of them:
 //  - `Params` is a struct of numbers, vectors, matrices, arrays of them, and Tex2D and Sampler handles, in any order. The
