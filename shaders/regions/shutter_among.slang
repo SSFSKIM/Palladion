@@ -240,6 +240,7 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
             ends = k == kRankMask;
             CardReader card = CardReader(cards, ends ? 0u : k);
             bool open = false;
+            float4 v = float4(0);
             for (uint i = 0; i < each; ++i) {
                 [loop] while (next[i] < kParts && parts[from[i]].place[next[i]] <= k) {
                     const Part part = Part(parts[from[i]].of[next[i]]);
@@ -248,8 +249,8 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
                     ++next[i];
                 }
                 if (ends || left[i] <= 1.0 / 1024.0) continue;
+                if (!still || !open) v = card.time(cards, pixel, still ? 0.5 : (float(i * runs + run) + 0.5) / float(n), still);
                 open = true;
-                const float4 v = card.time(cards, pixel, (float(i * runs + run) + 0.5) / float(n), still);
                 light.add(step[i], float4(left[i] * v.rgb, 0), float3(0));
                 left[i] *= 1.0 - v.a;
             }

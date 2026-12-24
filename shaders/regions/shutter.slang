@@ -32,7 +32,7 @@
 #include "../view3d/glass_samples.slang"
 #include "../view3d/moment_cards.slang"
 
-static const uint kTile = 16u, kGiven = 64u, kKinds = 7u, kQueueHead = 4u * kKinds;
+static const uint kTile = 16u, kGiven = 64u, kKinds = 8u, kQueueHead = 4u * kKinds;
 static const float kStill = 0.02;  // px
 static const uint kOverlays = 8u;  // the moments of a shutter that an overlay is laid over: one of each, or fewer that stand for as many each
 
@@ -479,7 +479,7 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
         }
     }
 }
-static const uint STILL = 0u, PLAIN = 1u, GENERAL = 2u, GLASS = 3u, PLAIN_GLASS = 4u, COVERED = 5u, AMONG_CARDS = 6u;
+static const uint STILL = 0u, PLAIN = 1u, GENERAL = 2u, GLASS = 3u, PLAIN_GLASS = 4u, COVERED = 5u, AMONG_CARDS = 6u, AMONG_STILL = 7u;
 // The instants lie `apart` px from each other, and closer where they are few, down to a px of a 1080p picture.
 uint instantsOver(float way, uint least) { return max(uint(ceil(way / g.p->apart)), min(uint(ceil(way / g.p->close)), least)); }
 // `kind`: the tile's without its cards.
@@ -489,7 +489,7 @@ void enqueue(uint tile, uint kind, uint code) {
         const CardTile cards = CardWord(cardsOf()->tiles[tile]).kind();
         if (cards == CardTile::OVER) code |= kOverCards;
         else if (cards == CardTile::COVER) kind = COVERED;
-        else if (cards == CardTile::AMONG) kind = AMONG_CARDS;
+        else if (cards == CardTile::AMONG) kind = (code & 0xffffu) == 0u && CardWord(cardsOf()->tiles[tile]).still() ? AMONG_STILL : AMONG_CARDS;
     }
 #endif
     g.kinds[tile] = code;
@@ -1091,12 +1091,6 @@ Samples samplesAmong(uint2 xy, uint tile) { return samplesOf<false>(xy); }
 #else
 static const bool kCards = true;
 // ---- cards that something of the views may lie before
-// One card at a pixel of the picture. A function that stays one: the kernels ask in two places, and it is most of them.
-[noinline]
-float4 cardAt(uint k, uint2 pixel, float t, bool still) {
-    CardReader card = CardReader(cardsOf(), k);
-    return card.time(cardsOf(), pixel, t, still);
-}
 // What the cards up to a rank show, and what they let through: at up to four ranks. Of a fifth, as at the next one before.
 struct CardsTo {
     uint4 rank;  // ~0: none
@@ -1126,7 +1120,8 @@ struct CardsTo {
             [ForceUnroll] for (uint i = 0; i < 4u; ++i) of[i] = here[i] ? sum : of[i];
             open = open & !here;
             if (!any(open)) break;
-            const float4 v = cardAt(k, xy - g.p->margin, t, word.still());
+            CardReader card = CardReader(cards, k);
+            const float4 v = card.time(cards, xy - g.p->margin, t, word.still());
             sum = float4(sum.xyz + sum.w * v.xyz, sum.w * (1.0 - v.w));
         }
         [ForceUnroll] for (uint i = 0; i < 4u; ++i) of[i] = open[i] ? sum : of[i];
@@ -1298,7 +1293,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         if (varies) {
 #ifndef GIVEN
             if (again) {  // among cards those are csHiddenOverCards'
-                if (kind != AMONG_CARDS) shadeOver<kind, true>(tile, xy);
+                if (kind != AMONG_CARDS && kind != AMONG_STILL) shadeOver<kind, true>(tile, xy);
             } else
 #endif
                 list(g.varied, xy);
@@ -1313,7 +1308,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     const float2 at = float2(xy) + 0.5;
     float4 ow = float4(0);
     float3 s = float3(0);
-    const bool over = kCards && kind != AMONG_CARDS && (g.kinds[tile] & kOverCards) != 0u;
+    const bool among = kind == AMONG_CARDS || kind == AMONG_STILL, over = kCards && !among && (g.kinds[tile] & kOverCards) != 0u;
     if (kind == COVERED) {
         g.picture[out] = roundHalf4(float4(closeRun(float4(CardsOver(out).light(), 0), float4(s, 1), ov), 1));
         return;
@@ -1326,7 +1321,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
             return;
         }
         ow = mean.ow, s = mean.s;
-    } else if (kind != STILL && (g.kinds[tile] & 0xffffu) != 0u) {
+    } else if (kind != STILL && kind != AMONG_STILL && (g.kinds[tile] & 0xffffu) != 0u) {
         CardsOver cards;
         if (over) cards = CardsOver(out);
         bool hidden = false;
@@ -1359,13 +1354,13 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     }
     // Over the shutter's mean, which has no samples: at an overlay's edge they are kept apart only where nothing moved.
     if (!moved) {
-        if (kind == AMONG_CARDS) under(samplesAmong(xy, tile), ov, ow, s);
+        if (among) under(samplesAmong(xy, tile), ov, ow, s);
         else sharp<kind != PLAIN && kind != GENERAL>(xy, ov, ow, s);
         if (over) {
             const float through = CardsOver(out).mean();
             ow *= through, s *= through;
         }
-    } else if (kind != GLASS && kind != AMONG_CARDS && !over) apart(ow, s);
+    } else if (kind != GLASS && !among && !over) apart(ow, s);
     if (over) ow.xyz += CardsOver(out).light();
     g.picture[out] = roundHalf4(float4(closeRun(ow, float4(s, 1), ov), 1));
 }
@@ -1478,6 +1473,9 @@ void csCovered(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csAmong(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<AMONG_CARDS>(gid, lid); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csAmongStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<AMONG_STILL>(gid, lid); }
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csHiddenCards(uint3 id : SV_DispatchThreadID) { shadeListed<AMONG_CARDS, true>(g.counts, id.x); }

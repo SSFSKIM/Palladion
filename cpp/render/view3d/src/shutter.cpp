@@ -139,7 +139,7 @@ enum Pipeline : U { DrawView, CsMotion, CsMotionOne, DrawUnder, DrawOpen, CsUnde
 // The last pipeline of either member.
 U overlays_pipeline(bool glass) { return glass ? GlassStep + glass_step::kPipelines : U(CsMotionGlass); }
 // After that one and those of what has cut-outs, where a frame's cards are read as pictures.
-enum CardPipeline : U { CsCards = moment_step::kPipelines, CsCovered, CsAmong, CsHiddenCards, CsHiddenOverCards, CsOverCards, kOneCards = CsOverCards + 1 - CsCovered };
+enum CardPipeline : U { CsCards = moment_step::kPipelines, CsCovered, CsAmong, CsAmongStill, CsHiddenCards, CsHiddenOverCards, CsOverCards, kOneCards = CsOverCards + 1 - CsCovered };
 constexpr const char* kKernels[] = {"csRefs", "csSweep", "csClear", "csAgain", "csLists", "csNeed", "csKinds", "csStill", "csPlain", "csGeneral", "csGlass", "csPlainGlass", "csHidden", "csHiddenGlass", "csOver", "csOverGlass"};
 
 // Whether films are blended into what is opaque: all of that is radiance, as they are.
@@ -547,7 +547,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
         return p;
       }
       case Shade: {
-        auto p = picture((glassy ? kShades : kGeneral + 1) + 2 * !pictures.empty(), Write);
+        auto p = picture((glassy ? kShades : kGeneral + 1) + 3 * !pictures.empty(), Write);
         if (several) p.uses.push_back(own(varied_slot(member), ReadWrite, cs));
         if (!under) return p;
         std::ranges::find(p.uses, SlotRef::own(Kinds), &UseTemplate::slot)->access = ReadWrite;
@@ -991,7 +991,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
       }
       for (U k = 0; k < (glassy ? kShades : kGeneral + 1); ++k)
         e->dispatchIndirect(c.pipelines[CsStill + k + (one ? CsOne : 0)], &p, sizeof p, use(SlotRef::own(Queue)), 16 * k);
-      for (U k = 0; pictures && k < 2; ++k) e->dispatchIndirect(card_pipeline(CardPipeline(CsCovered + k)), &p, sizeof p, use(SlotRef::own(Queue)), 16 * (kShades + k));
+      for (U k = 0; pictures && k < 3; ++k) e->dispatchIndirect(card_pipeline(CardPipeline(CsCovered + k)), &p, sizeof p, use(SlotRef::own(Queue)), 16 * (kShades + k));
       break;
     default: break;
   }
@@ -1271,7 +1271,7 @@ void register_shutter(Registry& r, U most, bool under, bool cards) {
       std::ranges::copy(moment_step::pipelines(), std::back_inserter(x.pipelines));
       x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, "csCards", "shutter.csCards"});
       for (const auto& [module, name] : {std::pair{lookup, "shutter."}, {lookup_one, "shutter.one."}})
-        for (const char* entry : {"csCovered", "csAmong", "csHiddenCards", "csHiddenOverCards", "csOverCards"}) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string(name) + entry});
+        for (const char* entry : {"csCovered", "csAmong", "csAmongStill", "csHiddenCards", "csHiddenOverCards", "csOverCards"}) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string(name) + entry});
     }
     images_step::with_images(x);
     x.plan = [member](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, member); };
