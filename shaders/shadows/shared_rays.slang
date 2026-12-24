@@ -442,7 +442,11 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
 #ifdef GLASS
         if (f->apart != 0u) {
             Asked by = {};
-            for (uint t = 0; t < asks; ++t) ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], o);
+            for (uint t = 0; t < asks; ++t) {
+                // What it asked before holds the glass's part too, and says only where nothing arrives.
+                if (o.sent > 0.0 && (t == kFirstOwn && o.arrived == 0.0 && light[j] <= 0.0 || t == 2u * kFirstOwn && (o.arrived == 0.0 || o.arrived >= .9999 * o.sent))) break;
+                ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], o);
+            }
             for (uint t = 0; t < f->apart; ++t) ask<Asks::Glass>(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], by);
             if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
         } else
