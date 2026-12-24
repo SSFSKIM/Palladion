@@ -472,6 +472,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::BlurSigma: return kind != schema::NodeKind::SoftPicture;
     case schema::PropertyId::ShaderElement: return kind != schema::NodeKind::ShaderValue;
     case schema::PropertyId::ShaderReach: return kind != schema::NodeKind::Shader;
+    case schema::PropertyId::SampleTime: return kind != schema::NodeKind::SampledField;
     case schema::PropertyId::FieldOffset:
     case schema::PropertyId::FieldSoftness: return kind != schema::NodeKind::FieldPaint;
     case schema::PropertyId::FieldWeight: return kind != schema::NodeKind::FieldSet;
@@ -559,9 +560,9 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              id == P::EdgeSoftness ? " is an Edge's or an EdgePlace's" : " is an Edge's, a LinearGradient's or a RadialGradient's", "");
       continue;
     }
-    if (id == P::ShaderElement || id == P::ShaderReach) {
+    if (id == P::ShaderElement || id == P::ShaderReach || id == P::SampleTime) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
-             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : " is a Shader's", "");
+             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : id == P::ShaderReach ? " is a Shader's" : " is a SampledField's", "");
       continue;
     }
     if (id == P::StopOffset || id == P::GradientFrom || id == P::GradientTo) {
@@ -2559,6 +2560,7 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::Edge:
       case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Table:
+      case schema::NodeKind::SampledField:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:
         break;
@@ -2745,6 +2747,8 @@ class Constants {
       for (std::uint32_t& o : n.args) o = remap_[o];
       if (n.op == ExprOp::Sampled)
         if (auto it = graph_.tables.find(n.resource); it != graph_.tables.end()) sub.tables.insert(*it);
+      if (n.op == ExprOp::Field)
+        if (auto it = graph_.fields.find(n.index); it != graph_.fields.end()) sub.fields.insert(*it);
       sub.nodes.push_back(std::move(n));
     }
     std::vector<std::uint32_t> outs;
@@ -3059,6 +3063,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_lights(pkg, diagnostics) && members;
   members = check_shaders(pkg, diagnostics) && members;
   members = check_tables(pkg, diagnostics) && members;
+  members = check_fields(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)

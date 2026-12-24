@@ -574,8 +574,8 @@ struct NodePrep : SourcePrep {
   std::vector<MapPrep> maps;
   std::shared_ptr<const EdgePrep> edge;  // a path's
   float cut = 0;
-  /// The Shader node of its material (package.fbs Surface.shader), and the ShaderValue nodes of that and of those whose
-  /// textures it reads, ascending.
+  /// The Shader node of its material (package.fbs Surface.shader), and what it is given: the ShaderValue nodes of that and of
+  /// those whose textures it reads, and the SampledField nodes they read, ascending.
   std::int32_t shader = -1;
   std::vector<std::uint32_t> shader_values;
   std::uint32_t shader_from = kHere;  // as PaintPrep::seen_from, of those values

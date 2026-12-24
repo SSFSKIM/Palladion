@@ -127,9 +127,8 @@ class FormulaProgram::Writer {
   struct Written {
     ExprOp op;
     std::uint8_t count;
-    std::uint32_t index;
-    const SampledTable* table;
-    Name in[3];
+    OpContext context;
+    Name in[kMostOperands];
   };
   struct Frame {
     std::vector<Name>* slots;
@@ -140,7 +139,7 @@ class FormulaProgram::Writer {
   bool nodes(const Program& p, Resolver& leaves);
   void node(const Program& p, std::uint32_t i, const Frame& f, Resolver& leaves);
   void loop(const Program& p, std::uint32_t i, const Frame& f, Resolver& leaves);
-  Name written(ExprOp op, std::uint8_t count, std::uint32_t index, const SampledTable* table, const Name* in, double value);
+  Name written(ExprOp op, std::uint8_t count, const OpContext& context, const Name* in);
 
   std::vector<Name> main_;  // by graph node: a node outside every loop has one value, whoever reads it
   std::unordered_map<std::uint32_t, std::vector<Name>> results_;  // by the graph node of a loop outside every loop

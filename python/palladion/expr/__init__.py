@@ -166,6 +166,8 @@ class Expr(_NODES.Node):
             return f"sampled({self.owner!r}, {args[0] if args else '…'}, {self.index})"
         if self.op == Op.Column:
             return f"{self.owner!r} at {args[0] if args else '…'}"
+        if self.op == Op.Field:
+            return f"{self.owner!r} at ({', '.join(args)})"
         if self.op == Op.Loop:
             m = min(len(self.args) // 2, len(args))
             return f"Loop({self.index}, init=({', '.join(args[:m])}), update=({', '.join(args[m:])}))"
@@ -1139,6 +1141,8 @@ class _Eval:
             v = self.value(e.args[1], frame) if c != 0 else self.value(e.args[2], frame)
         elif e.op == Op.LoopResult:
             v = self.loop(e.args[0], frame)[e.index]
+        elif e.op == Op.Field:
+            v = _f(e.owner.table.worked_out(e.owner, [self.value(a, frame) for a in e.args]))
         elif e.op == Op.Sampled:
             v = _sampled_value(e.owner, e.index, self.value(e.args[0], frame))
         else:
@@ -1216,10 +1220,11 @@ class Graph(_NODES.Graph):
         index = {id(e): i for i, e in enumerate(self.nodes)}
         read_index = {Op.Read: {r: i for i, r in enumerate(self.reads)},
                       Op.Column: {c: i for i, c in enumerate(self.columns)}}
+        read_index[Op.Field] = read_index[Op.Column]
         offs = []
         for e in self.nodes:
             ops = [index[id(x)] for x in e.args]
-            variadic = e.op == Op.Loop
+            variadic = e.op in (Op.Loop, Op.Field)
             args = b.CreateNumpyVector(np.asarray(ops, dtype=np.uint32)) if variadic else None
             slots = [self.NONE] * 3 if variadic else ops + [self.NONE] * (3 - len(ops))
             fb.ExprNodeStart(b)

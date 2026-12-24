@@ -340,7 +340,7 @@ bool SceneEvaluator::Impl::prepare_domains(
           [&](std::uint32_t node) { to.push_back(step(node, EvalStep::Kind::Geometry)); });
     }
     for (const std::uint32_t v : p.shader_values)
-      (p.shader_from != kHere ? apart : followed).push_back(step(v, EvalStep::Kind::Property, P::ShaderElement));
+      (p.shader_from != kHere ? apart : followed).push_back(step(v, EvalStep::Kind::Property, given_by(nodes[v].kind)));
     for (const std::int32_t s : apart)
       if (s >= 0 && std::find(followed.begin(), followed.end(), s) == followed.end()) p.apart.push_back(std::uint32_t(s));
     std::sort(p.apart.begin(), p.apart.end());

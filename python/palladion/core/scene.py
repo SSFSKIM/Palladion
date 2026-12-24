@@ -34,6 +34,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from . import forms, lighting
 from . import meshes
 from . import nodes as N
+from . import fields as grids
 from . import shaders, tables
 from . import timing as T
 from .invocation import scene_script
@@ -1257,6 +1258,8 @@ class _Emitter:
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
         if isinstance(n, (shaders.Shader, shaders.ShaderValue)):
             return shaders.write(self, n)
+        if isinstance(n, grids.SampledField):
+            return grids.write(self, n)
         if isinstance(n, (tables.Table, tables.Copies)):
             return tables.write(self, n)
         if isinstance(n, N.Tracker):

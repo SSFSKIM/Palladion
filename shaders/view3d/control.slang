@@ -163,7 +163,7 @@ void csSharesRest(uint3 t : SV_DispatchThreadID) {
 
 #include "../tier1/half16.slang"
 // A stored view's samples, eight floats each (its O, W and S), then of each the surface's place in the list plus two, one
-// for a pixel's first, or none; then the depth, the entity and how many surfaces the pixel has.
+// for a pixel's first, or none; then how many surfaces the pixel has.
 struct ViewArgs {
     float* words;
     uint* store;
@@ -175,7 +175,6 @@ struct ViewArgs {
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> light;
     DescriptorHandle<Texture2D<uint>> edge;
-    DescriptorHandle<Texture2D<float>> depth;
 };
 [[vk::push_constant]] ConstantBuffer<ViewArgs> gView;
 [shader("compute")]
@@ -183,7 +182,7 @@ struct ViewArgs {
 void csView(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= gView.size)) return;
     const int2 p = int2(t.xy);
-    float* to = gView.words + 38u * (t.y * gView.size.x + t.x);
+    float* to = gView.words + 37u * (t.y * gView.size.x + t.x);
     const uint edge = gView.edge.Load(int3(p, 0));
     for (uint j = 0; j < 4; ++j) {
         float4 ow = gView.ow.Load(int3(p, 0)), s = gView.light.Load(int3(p, 0));
@@ -202,6 +201,5 @@ void csView(uint3 t : SV_DispatchThreadID) {
         for (uint j = 0; j < 4; ++j)
             if ((f.samples >> j & 1u) != 0u) to[32u + j] = k == 0u ? 1.0 : float(f.index + 2u);
     }
-    to[36] = gView.depth.Load(int3(p, 0));
-    to[37] = float(n);
+    to[36] = float(n);
 }

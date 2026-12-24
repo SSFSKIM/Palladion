@@ -137,6 +137,57 @@ TEST(SceneShaders, AFrameHoldsEachEffectsValuesInTheOrderOfItsFields) {
   EXPECT_EQ(blur.reach_unit, S::ReachUnit::Frame);
 }
 
+TEST(SceneShaders, AFieldIsReadAtTheFramesMomentAndNamedByItsSamples) {
+  // Three samples of a column, at frames 10, 20 and 30, beside a constant one.
+  const auto film = [](float last) {
+    constexpr std::int64_t kFrame = eval::kFlicksPerSecond / 60;
+    Package s;
+    s.pkg->frame_rate = std::make_unique<S::Rational>(60, 1);
+    Spans span{s, {}};
+    styled(s, s.path(0, unit_square()));
+    const auto grid = s.grid({eval::test::axis(2, 5, -1, S::Spread::Repeat)}, 10 * kFrame);
+    s.grid_column(grid, "still", 1, eval::test::column_data(std::vector<float>{1, 2}));
+    s.grid_column(grid, "v", 1);
+    s.grid_samples(grid, 2, {eval::test::column_data(std::vector<float>{1, 2, 3, 4})});
+    s.grid_samples(grid, 1, {eval::test::column_data(std::vector<float>{3, last})});
+    s.base(grid, P::SampleTime, expr({(s.b.time() - 10.0 / 60).id}));
+    const auto heat = s.shader(At::FrameEffect, "Heat", "heat");
+    s.shader_value(heat, "amount", {0.5});
+    s.shader_grid(heat, "still", grid, 0), s.shader_grid(heat, "v", grid, 1);
+    s.pkg->composition->effects = {heat};
+    span.finish(40);
+    const auto b = eval::test::build(s, [&](ir::PackageBuild& pb) {
+      std::map<std::string, std::vector<S::ShaderFieldT>> fields;
+      fields["Heat"] = {shader_field("v", T::Field1), shader_field("amount", T::Float), shader_field("still", T::Field1)};
+      eval::test::add_shaders(pb, fields, "module shader;", "1");
+    });
+    EXPECT_TRUE(b);
+    std::vector<std::shared_ptr<const ShaderCall>> out;
+    if (b)
+      for (const auto& f : frames(*b)) out.push_back(f->effects.at(0));
+    return out;
+  };
+  const auto at = film(4), other = film(5);
+  ASSERT_EQ(at.size(), 40u);
+  ASSERT_EQ(other.size(), 40u);
+  for (std::size_t k = 0; k < 40; ++k) {
+    const ShaderCall& c = *at[k];
+    ASSERT_EQ(c.values.size(), 1 + 2 * field_words(1));  // the number, then the words of `v` and of `still`
+    ASSERT_EQ(c.textures.size(), 2 * kFieldTextures);
+    EXPECT_EQ(c.values[1], 2u);
+    EXPECT_EQ(number(c.values[2]), 5.0f);
+    EXPECT_EQ(number(c.values[3]), -1.0f);
+    EXPECT_EQ(c.values[4] >> kFieldPast, std::uint32_t(S::Spread::Repeat));
+    const bool moves = k > 10 && k < 20;  // the last sample is the second again
+    EXPECT_EQ(c.values[4] & 3, std::uint32_t(moves ? kFieldMixed : kFieldStill)) << k;
+    EXPECT_NEAR(number(c.values[5]), moves ? (double(k) - 10) / 10 : 0, 1e-6) << k;
+    EXPECT_EQ(c.values[4 + field_words(1)] & 3, std::uint32_t(kFieldStill));
+    EXPECT_EQ(c.textures[4].sample->hash, at[0]->textures[4].sample->hash);
+    EXPECT_EQ(c.hash == at[k ? k - 1 : 0]->hash, k <= 10 || k > 20) << k;
+    EXPECT_EQ(c.hash == other[k]->hash, k <= 20) << k << ": another number in one sample changes the frames beside it alone";
+  }
+}
+
 TEST(SceneShaders, ASurfaceIsDrawnWithTheCallOfItsMaterial) {
   Package s;
   Spans span{s, {}};
@@ -173,7 +224,8 @@ TEST(SceneShaders, ASurfaceIsDrawnWithTheCallOfItsMaterial) {
 }
 
 TEST(SceneShaders, ASurfaceInALayerHasItsMaterialAtTheLayersTime) {
-  // One material on a surface of the scene and on one in a layer that is late by fifteen frames, and its value outside both.
+  // One material on a surface of the scene and on one in a layer that is late by fifteen frames, and outside both its value
+  // and the numbers on a grid that it reads.
   Package s;
   Spans span{s, {}};
   const auto layer = s.group();
@@ -181,24 +233,33 @@ TEST(SceneShaders, ASurfaceInALayerHasItsMaterialAtTheLayersTime) {
   s.pkg->composition->nodes[layer]->own_time = std::make_unique<S::ExprRefT>();
   s.pkg->composition->nodes[layer]->own_time->outputs = {late.id};
   const auto here = s.mesh(0), there = s.mesh(layer);
-  const auto stone = s.shader(At::SurfaceMaterial, "Blur", "stone");
+  const auto stone = s.shader(At::SurfaceMaterial, "Stone", "stone");
   s.tween(s.shader_value(stone, "radius", {1}), P::ShaderElement, span(10, 10), constant({1, 0, 0, 0}), constant({3, 0, 0, 0}));
+  const auto grid = s.grid({eval::test::axis(2)}, eval::kFlicksPerSecond / 6);
+  s.grid_column(grid, "v", 1);
+  s.grid_samples(grid, 3, {eval::test::column_data(std::vector<float>{1, 2, 3, 4, 5, 8})});
+  s.base(grid, P::SampleTime, expr({s.b.time().id}));
+  s.shader_grid(stone, "v", grid, 0);
   for (const auto n : {here, there}) s.pkg->composition->nodes[n]->kind.AsSurface()->shader = stone;
   s.camera();
   span.finish(40);
-  const auto made = eval::test::build(s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, types()); });
+  const auto made = eval::test::build(s, [&](ir::PackageBuild& pb) {
+    eval::test::add_shaders(pb, {{"Stone", {shader_field("radius", T::Float), shader_field("v", T::Field1)}}}, "module shader;", "1");
+  });
   ASSERT_TRUE(made);
   expect_same("a material in a layer", *made);
   const auto at = frames(*made, 40, 2);
   ASSERT_EQ(at.size(), 40u);
-  const auto radius = [&](std::size_t f, std::uint32_t of) {
-    float out = -1;
-    at[f]->scene3->each_draw([&](std::uint32_t k, const Draw3& d) { out = k == of ? number(d.shader->values.at(0)) : out; });
+  const auto call = [&](std::size_t f, std::uint32_t of) {
+    std::shared_ptr<const ShaderCall> out;
+    at[f]->scene3->each_draw([&](std::uint32_t k, const Draw3& d) { out = k == of ? d.shader : out; });
     return out;
   };
+  const auto radius = [&](std::size_t f, std::uint32_t of) { return number(call(f, of)->values.at(0)); };
   const std::uint32_t first = radius(17, 0) > radius(17, 1) ? 0 : 1;  // the scene's own, which is ahead
-  for (std::size_t f = 15; f < 40; ++f) EXPECT_EQ(radius(f, 1 - first), radius(f - 15, first)) << f;
+  for (std::size_t f = 15; f < 40; ++f) EXPECT_EQ(call(f, 1 - first)->hash, call(f - 15, first)->hash) << f;
   EXPECT_NE(radius(12, first), radius(16, first));
+  EXPECT_NE(call(2, first)->hash, call(7, first)->hash) << "the grid's samples, before the value changes";
 }
 
 TEST(SceneShaders, AFrameOfSeveralStepsCallsThemAsItOpens) {
