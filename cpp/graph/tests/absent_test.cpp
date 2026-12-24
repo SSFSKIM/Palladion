@@ -930,7 +930,7 @@ TEST(Absent, ARetryAnsweredOtherwiseIsOfAnotherFragment) {
     const Instantiated rt = retry(*m->in.instance, out, m->ctx);
     ASSERT_TRUE(rt.instance) << rt.error;
     std::set<bool> published;
-    for (const Instance* in : {&*m->in.instance, &*rt.instance})
+    for (const Instance* in : std::initializer_list<const Instance*>{&*m->in.instance, &*rt.instance})
       for (const Unit& u : in->units)
         for (std::uint32_t x : u.works)
           if (!in->works[x].sizes.absent.empty()) published.insert(in->works[x].published);
