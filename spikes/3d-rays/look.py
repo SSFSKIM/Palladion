@@ -101,7 +101,7 @@ if __name__ == '__main__':
         for n in rows:
             x = load(frame, n, w, h)
             # An arm that draws only those tiles is put into the engine's picture.
-            if n not in ('8', '8v', '1v') and not n.startswith(('e4', 'e8')) and rest is not None: x = np.where(both[..., None], x, rest)
+            if n not in ('8', '8v', '1v') and not n.startswith(('e4', 'e8', 'w')) and rest is not None: x = np.where(both[..., None], x, rest)
             d = x - truth; e = apart(x, lab); t = e[both]
             print(f'  {n:12s} {rms(d[both]):9.3f} {t.mean() if t.size else 0:6.2f} {worst(t):8.2f} {100 * (t > 2).mean() if t.size else 0:6.2f}%   {rms(d):7.3f} {worst(e):7.2f} {100 * (e > 2).mean():6.2f}%')
             if n in png and box: Image.fromarray(crop(x, list(map(int, box.split(','))))).save(f'{ROOT}/out/{frame}.{w}.{n}.png')
