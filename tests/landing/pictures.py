@@ -108,6 +108,14 @@ def judge(before: np.ndarray, after: np.ndarray, exact: np.ndarray) -> dict:
     return out
 
 
+def off(picture: np.ndarray, exact: np.ndarray) -> dict:
+    """How far one picture is from the exact one: the RMS in codes, and in how many pixels it can be seen."""
+    ok = np.isfinite(exact).all(-1)
+    e = np.where(ok[..., None], exact, picture)
+    return {"rms": round(float(np.sqrt(np.mean((picture[ok] - exact[ok]) ** 2))), 3),
+            "pixels": int((apart(pooled(light(picture.astype(float))), pooled(light(e))) > NEAR).sum())}
+
+
 def word(j: dict) -> str:
     """One verdict in words: `clearly further` alone fails a landing."""
     if j["worse"] >= FEW or j["worse_squares"]:

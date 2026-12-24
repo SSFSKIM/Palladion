@@ -24,6 +24,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -47,7 +48,7 @@ SCRIPTS = ("examples", "perf/c11/unseen/1", "perf/c11/library/classroom", "perf/
 PRESET = "master-1080p"
 PICTURES_MB = 44  # of the 64 that a gate node may hand back
 KEPT = ("HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "SSL_CERT_FILE", "VK_DRIVER_FILES", "VK_ADD_LAYER_PATH", "PALLADION_DEPS",
-        "PALLADION_MACHINE_ENV", "PALLADION_GPU_ADAPTER", "PALLADION_BUILD_LOAD")
+        "PALLADION_MACHINE_ENV", "PALLADION_GPU_ADAPTER", "PALLADION_BUILD_LOAD", "CMAKE_BUILD_PARALLEL_LEVEL")
 
 
 def say(text: str) -> None:
@@ -146,6 +147,16 @@ def boot() -> str:
     return linux.read_text() if linux.exists() else subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True).stdout
 
 
+def whole(cmd: list, **kw) -> int:
+    """A build that ends with this program, compilers included, when it is stopped."""
+    p = subprocess.Popen(cmd, start_new_session=True, **kw)
+    try:
+        return p.wait()
+    except BaseException:
+        os.killpg(p.pid, signal.SIGTERM)
+        raise
+
+
 def built(ref: str, slot: str, log: Path) -> tuple[Path, str]:
     """`ref` of the repository on GitHub, checked out and built in this machine's checkout for `slot`."""
     at = HOME / slot
@@ -171,7 +182,7 @@ def built(ref: str, slot: str, log: Path) -> tuple[Path, str]:
         steps.insert(0, ["tools/bootstrap"])
     for again in (False, True):
         with log.open("w") as f:
-            if all(subprocess.run(s, cwd=at, env=env, stdout=f, stderr=subprocess.STDOUT).returncode == 0 for s in steps):
+            if all(whole(s, cwd=at, env=env, stdout=f, stderr=subprocess.STDOUT) == 0 for s in steps):
                 break
         if again:
             raise SystemExit(f"{ref} ({said}) does not build:\n{tail(log.read_text(errors='replace'), 30)}")
@@ -208,15 +219,21 @@ def compared(job: tuple) -> dict:
     """One changed frame, in a process of its own: its numbers, its pictures on disk, the exact renderer's verdict."""
     ask, frame, before, after, package, tool, env, out = job
     a, b = raw(before, ask.size), raw(after, ask.size)
-    row = pictures.change(a, b)
-    if not row["pixels"]:
+    new = before == after  # a frame that the landing before didn't draw: only how far it is from the exact one
+    row = {} if new else pictures.change(a, b)
+    if not new and not row["pixels"]:
         return row  # in the alpha channel alone, which no video has
     exact, why = exact_picture(tool, env, package, ask, frame, out / "exact") if tool else (None, "no exact renderer here")
     if exact is None:
         row["no_exact"] = why
+    elif new:
+        row["off"] = pictures.off(b, exact)
     else:
         row["exact"] = pictures.judge(a, b, exact)
         row["verdict"] = pictures.word(row["exact"])
+    if new:
+        shutil.rmtree(out / "exact", ignore_errors=True)
+        return row
     at = row["exact"]["worst"]["at"] if row.get("verdict") == "clearly further" else row["at"]
     out.mkdir(parents=True, exist_ok=True)
     write_png(out / "close.png", pictures.close(a, b, exact, at))
@@ -237,6 +254,7 @@ def main() -> int:
     p.add_argument("--exact", type=Path, help="the directory of the exact renderer (default: the new landing's build)")
     p.add_argument("--keep", type=Path, help="leave the packages and the raw frames in this new directory")
     a = p.parse_args()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that its daemons and its files go with it
     a.out = a.out.resolve()
     a.out.mkdir(parents=True, exist_ok=True)
     scenes = json.loads(a.set.read_text())["scenes"]
@@ -299,7 +317,7 @@ def report(a: argparse.Namespace, scenes: dict, trees: dict[str, Tree], scratch:
 
     t = time.monotonic()
     tool = next((x for x in [(a.exact or trees["after"].bin) / "pld-exact-flat"] if x.exists()), None)
-    rows, changed = [], {}
+    rows, changed, fresh = [], {}, {}
     with ProcessPoolExecutor(max(2, (os.cpu_count() or 4) // 2)) as pool:
         for ask in todo:
             old, new = drawn["before", ask], drawn["after", ask]
@@ -311,6 +329,8 @@ def report(a: argparse.Namespace, scenes: dict, trees: dict[str, Tree], scratch:
                     row["state"], row["why"] = ("lost" if "files" in old else "drawn by neither"), new["refused"]
                 elif "refused" in old:
                     row["state"], row["why"] = "new", old["refused"]
+                    fresh[row["name"]] = pool.submit(compared, (ask, f, new["files"][f], new["files"][f], made["after", ask.scene][0], tool,
+                                                                trees["after"].env, scratch / "pictures" / row["name"]))
                 elif row["before"] == row["after"]:
                     row["state"] = "same"
                 else:
@@ -326,6 +346,8 @@ def report(a: argparse.Namespace, scenes: dict, trees: dict[str, Tree], scratch:
         for row in rows:
             if row["state"] == "changed":
                 row |= changed[row["name"]].result()
+            elif row["state"] == "new":
+                row |= fresh[row["name"]].result()
     lap("comparison", t)
 
     # The pictures that fit: each frame's close-up, then whole pictures, the ones that show most first.
@@ -384,7 +406,8 @@ def table(said: dict, changed: list[dict]) -> str:
         if some := [r for r in rows if r["state"] == state]:
             why: dict[str, list[str]] = {}
             for r in some:
-                why.setdefault(" ".join(r["why"].split())[:300], []).append(r["name"])
+                far = f" ({r['off']['rms']:.2f} codes RMS from the exact picture, visibly off in {r['off']['pixels']} pixels)" if "off" in r else ""
+                why.setdefault(" ".join(r["why"].split())[:300], []).append(r["name"] + far)
             out += [f"\n{title}:", *(f"- {', '.join(names)}: {reason}" for reason, names in why.items())]
     out.append("\n" + ", ".join(f"{k} {v:.0f} s" for k, v in said["seconds"].items()) + ".")
     return "\n".join(out) + "\n"
