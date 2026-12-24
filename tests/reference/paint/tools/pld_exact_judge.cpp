@@ -1,12 +1,12 @@
 // pld-exact-judge: a real frame's pixels by exact area against points of the definition.
 //
-//   pld-exact-judge PACKAGE --frame N --size WxH [--pixels N] [--seed S] [--threads N]
+//   pld-exact-judge PACKAGE --frame N --size WxH [--pixels N] [--draws D] [--seed S] [--threads N]
 //   pld-exact-judge PACKAGE --frame N --size WxH --tell X,Y    (what covers the middle of that pixel)
 //   pld-exact-judge PACKAGE --frame N --size WxH --screen X,Y  (the overlay of a frame with 3D, at a point)
 //   pld-exact-judge PACKAGE --frame N --cards PPU --local X,Y  (each card at a point of its own plane)
 //
 // Takes N pixels, most of them where something changes from one pixel to the next, and for each the mean of
-// 16 batches of 256 points. Exit status 1 where one is further off than the two errors allow.
+// 16 batches of 256 points; with --draws D, of 16 points at each of which a blurred picture is the mean over D. Exit status 1 where one is further off than the two errors allow.
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -58,6 +58,7 @@ int main(int argc, char** argv) {
     long long frame = -1;
     int width = 0, height = 0, pixels = 400, threads = std::max(1, int(std::thread::hardware_concurrency()) / 4);
     unsigned seed = 1;
+    int draws = 1;  // of each blurred picture at each point
     std::string tell, screen, local;
     double per_unit = 0;
     while (a.more()) {
@@ -65,6 +66,7 @@ int main(int argc, char** argv) {
       if (k == "--frame") frame = std::stoll(a.next(k));
       else if (k == "--size") std::tie(width, height) = cli::parse_size(a.next(k));
       else if (k == "--pixels") pixels = std::stoi(a.next(k));
+      else if (k == "--draws") draws = std::stoi(a.next(k));
       else if (k == "--tell") tell = a.next(k);
       else if (k == "--screen") screen = a.next(k);
       else if (k == "--local") local = a.next(k);
@@ -137,6 +139,7 @@ int main(int argc, char** argv) {
       }
     for (int k = 0; k < pixels; ++k)
       chosen.push_back(k % 8 == 0 || edges.empty() ? random() % (std::size_t(width) * std::size_t(height)) : edges[random() % edges.size()]);
+    const int side = draws > 1 ? 4 : 16;  // points across a pixel, sixteen times
     std::atomic<int> next{0};
     std::mutex mutex;
     double z2 = 0, worst = 0;
@@ -157,12 +160,12 @@ int main(int argc, char** argv) {
             double sum[3] = {}, squares[3] = {};
             for (int b = 0; b < 16; ++b) {
               double part[3] = {};
-              for (int s = 0; s < 256; ++s) {
-                const double x = i + (s % 16 + unit(r)) / 16, y = j + (double(s / 16) + unit(r)) / 16;
-                const Rgba v = at_point(here, {x, y}, true, &random);
-                part[0] += v.r / 256;
-                part[1] += v.g / 256;
-                part[2] += v.b / 256;
+              for (int s = 0; s < side * side; ++s) {
+                const double x = i + (s % side + unit(r)) / side, y = j + (double(s / side) + unit(r)) / side;
+                const Rgba v = at_point(here, {x, y}, true, &random, true, draws);
+                part[0] += v.r / (side * side);
+                part[1] += v.g / (side * side);
+                part[2] += v.b / (side * side);
               }
               for (int q = 0; q < 3; ++q) {
                 sum[q] += part[q] / 16;
@@ -173,7 +176,7 @@ int main(int argc, char** argv) {
             for (std::size_t q = 0; q < 3; ++q) {
               const double error = 255 * std::sqrt(std::max(0.0, squares[q] - sum[q] * sum[q]) / 15);
               const double off = 255 * (image.rgba[p * 4 + q] - sum[q]);
-              const double bound = 6 * error + double(image.error[p * 4 + q]) + 255.0 / 4096;
+              const double bound = 6 * error + double(image.error[p * 4 + q]) + 255.0 / (16 * side * side);
               if (error > 0.02) {
                 z2 += off * off / (error * error);
                 ++n;

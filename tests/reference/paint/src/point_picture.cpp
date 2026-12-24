@@ -270,14 +270,26 @@ Straight straight(const Paint& g, const Rgba& c) {
   if (c.a <= 0) return {{0, 0, 0}, 0};
   return {{c.r / c.a, c.g / c.a, c.b / c.a}, c.a * clip(g.fade)};
 }
-// A blurred picture's colour at one point that its Gaussian draws.
-Straight drawn_from(const Paint& g, P2 p, const std::function<double()>* random) {
+// A blurred picture's colour at one point that its Gaussian draws, or the mean over some.
+Straight drawn_from(const Paint& g, P2 p, const std::function<double()>* random, int draws) {
   if (random == nullptr) throw Refused("a blurred picture at a point, without random numbers");
-  if (g.space != Paint::Space::Encoded) throw Refused("a blur in linear light, point by point");
+  const bool light = g.space == Paint::Space::Linear;
+  if (g.space == Paint::Space::OkLab || (light && draws < 2)) throw Refused("a blur in linear light, point by point");
   const auto& m = g.to_gradient;
-  const double r = std::sqrt(-2 * std::log(1 - (*random)())), turn = 2 * M_PI * (*random)();
-  const P2 q{m[0] * p.x + m[2] * p.y + m[4] + g.sigma[0] * r * std::cos(turn), m[1] * p.x + m[3] * p.y + m[5] + g.sigma[1] * r * std::sin(turn)};
-  return straight(g, at_point(*g.source, q, false, random, false));
+  const P2 middle{m[0] * p.x + m[2] * p.y + m[4], m[1] * p.x + m[3] * p.y + m[5]};
+  Rgba mean;
+  for (int k = 0; k < draws; ++k) {
+    const double r = std::sqrt(-2 * std::log(1 - (*random)())), turn = 2 * M_PI * (*random)();
+    const Rgba c = at_point(*g.source, {middle.x + g.sigma[0] * r * std::cos(turn), middle.y + g.sigma[1] * r * std::sin(turn)},
+                            false, random, false);
+    const auto one = [&](double v) { return (light && c.a > 0 ? c.a * linear_of(v / c.a) : v) / draws; };
+    mean = {mean.r + one(c.r), mean.g + one(c.g), mean.b + one(c.b), mean.a + c.a / draws};
+  }
+  if (light && mean.a > 0) {
+    const auto back = [&](double v) { return mean.a * encoded_of(clip(v / mean.a)); };
+    mean = {back(mean.r), back(mean.g), back(mean.b), mean.a};
+  }
+  return straight(g, mean);
 }
 Straight colour(const Paint& g, P2 p) {
   if (g.kind == Paint::Kind::Solid) return {{clip(g.color[0]), clip(g.color[1]), clip(g.color[2])}, clip(g.color[3])};
@@ -345,6 +357,7 @@ struct Painter {
   P2 p;
   const std::function<double()>* random;
   bool pixels;
+  int draws;
   std::vector<signed char> known;  // by region: covered, not, or not asked yet (-1)
 
   bool in(std::uint32_t r) {
@@ -366,7 +379,7 @@ struct Painter {
         bool shows = in(d.region);
         for (std::uint32_t c : d.clips) shows = shows && in(c);
         if (!shows) continue;
-        const Straight s = d.paint.kind == Paint::Kind::Soft    ? drawn_from(d.paint, p, random)
+        const Straight s = d.paint.kind == Paint::Kind::Soft    ? drawn_from(d.paint, p, random, draws)
                            : d.paint.kind == Paint::Kind::Image ? straight(d.paint, imaged(d.paint, p, random, pixels))
                                                                 : colour(d.paint, p);
         const double a = s.a * clip(d.alpha);
@@ -434,8 +447,8 @@ bool covers(const Region& r, P2 p) {
   return false;
 }
 
-Rgba at_point(const Picture& f, P2 p, bool on_background, const std::function<double()>* random, bool pixels) {
-  Painter w{f, p, random, pixels, std::vector<signed char>(f.regions.size(), -1)};
+Rgba at_point(const Picture& f, P2 p, bool on_background, const std::function<double()>* random, bool pixels, int draws) {
+  Painter w{f, p, random, pixels, draws, std::vector<signed char>(f.regions.size(), -1)};
   const auto& b = f.background;
   return w.picture(0, 0, f.draws.size(), on_background ? Rgba{b[0], b[1], b[2], 1} : Rgba{});
 }
