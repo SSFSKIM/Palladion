@@ -32,6 +32,8 @@ from palladion.timeline.animation import Animation, Change
 from .solids import _refuse
 
 _NEAREST = 1e-3  # of what lies beside or behind the camera, so that it is drawn far outside the frame
+_LINES = 1080  # of the picture in which `sharp_between` leaves its ends one pixel soft
+_WIDEST = 0.32  # of the frame's height: no blur is wider (cpp/eval/src/world_layers.cpp, lens_disc)
 
 
 def _seen_point(of):
@@ -57,6 +59,13 @@ def _changing(value, what: str):
     if not is_expr(v) and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)):
         _refuse(f"{what}: a number, or a value that changes")
     return v if is_expr(v) else float(v)
+
+
+def _is_distance(of) -> bool:
+    """Whether `of` is one number, or a value: neither a point nor an object."""
+    if isinstance(of, Mobject):
+        return False
+    return is_expr(fold(of)) or np.ndim(of) == 0
 
 
 def _way(forward, aside, up) -> tuple:
@@ -105,6 +114,7 @@ class Camera(FrameCamera, Mobject):
     becomes while the focus is at 20, and twice that at 10.
     `focus` is what is sharp: an object, which is then followed, a point of the world, or a distance, counted as
     `x.at_distance`'s is: 24 is where a thing `at_distance(24)` stands, however far the camera has travelled.
+    `sharp_between(near, far)` sets both, so that all from the one to the other is sharp and the rest as soft as it can be.
     `lens_shift=(0, 1)` shows what is 1 unit higher without turning, so that what stands upright stays so. In a scene of
     drawings the camera looks level along +y, and up is +z.
 
@@ -242,8 +252,9 @@ class Camera(FrameCamera, Mobject):
             try:
                 return add(value, -_at_start(base))
             except _Unknown:
-                _refuse("camera.focus as a distance is counted from where the camera first stood, which follows a value here that is "
-                        "known only as the film plays: give it what is to be sharp, `camera.focus = x`", self._said.get("focus"))
+                _refuse("a distance that is to be sharp is counted from where the camera first stood, which follows a value here that "
+                        "is known only as the film plays: give the camera the thing itself, `camera.focus = x`",
+                        self._said.get("focus", self._said.get("sharp_between")))
 
         came = mul(-1.0, went(self._values["distance"], self._values["distance"].value))
         ahead = _axes(*map(self._stated_base, self._turning()))[0]
@@ -273,10 +284,10 @@ class Camera(FrameCamera, Mobject):
             mine = [m for m in _all(play) if isinstance(m, CameraMove) and m._view is self]
             so_far += mine
             for m in mine:
-                focus, m._focus = m._focus, None  # said once
-                if focus is None or (came := self._came_by(so_far)) is None or focus > (came := came + m._zoomed):
+                (said, farthest), m._focus = m._focus or (None, None), None  # said once
+                if said is None or (came := self._came_by(so_far)) is None or farthest > (came := came + m._zoomed):
                     continue
-                world.told_behind(f"camera.focus = {focus:g} is", came, m.site)
+                world.told_behind(f"{said} is", came, m.site)
 
     def _plane(self) -> float:
         """How far ahead of the camera the frame lies, on whose plane its units are true and what is flat stands."""
@@ -297,7 +308,7 @@ class Camera(FrameCamera, Mobject):
     def _line_item(self, name: str, args=(), kwargs=None) -> CameraMove:
         """What a line after a play that calls `name` does."""
         chain, kwargs = self.animate(run_time=0), kwargs or {}
-        if name in ("set", "travel", "orbit"):
+        if name in ("set", "travel", "orbit", "sharp_between"):
             return getattr(chain, name)(*args, **kwargs)
         return chain.set(**{name: args[0]})
 
@@ -348,23 +359,50 @@ class Camera(FrameCamera, Mobject):
                 ("shift_x", across), ("shift_y", up))]
         tracker = self._opened(name)
         if name == "focus":
-            return [(tracker, self._ahead(value))]
+            return [(tracker, self._ahead(value, f"Camera(focus={value!r})"))]
         v = _changing(value, f"Camera(aperture={value!r})")
         if not is_expr(v) and v < 0:
             _refuse(f"Camera(aperture={v:g}): how much what is out of focus blurs, 0 or more")
         return [(tracker, v)]
 
-    def _ahead(self, of):
-        """How far ahead of the camera `of` stands: a distance, a point of the world, or an object."""
+    def _ahead(self, of, said: str):
+        """How far ahead of the camera `of` stands: a distance, a point of the world, or an object. `said`: what gives it."""
         if _drawn(of):
             self._glass()
             return world.seen_node(vars(of).get("_real", of)).read_seen(6)
-        if not isinstance(of, Mobject) and np.ndim(np.empty(0) if is_expr(fold(of)) else of) == 0 or is_expr(fold(of)):
-            v = _changing(of, f"Camera(focus={of!r})")
+        if _is_distance(of):
+            v = _changing(of, said)
             if not is_expr(v) and v <= 0:
-                _refuse(f"Camera(focus={v:g}): the distance at which it is sharp, above 0; or an object, to have it sharp")
+                _refuse(f"{said}: the distance at which it is sharp, above 0; or an object, to have it sharp")
             return X.maximum(v - self._coming(), self.node.near)
         return self._across(_seen_point(of))[2]
+
+    def _between_ends(self, near, far) -> list[tuple[ValueTracker, object]]:
+        """What `sharp_between` gives the lens. By 1 / distance the focus is midway between the ends, and the blur of a point
+        grows evenly from there: at an end to one pixel. Of ends that meet, the lens opens until a far light is as wide as
+        any blur is."""
+        said = f"camera.sharp_between({', '.join(f'{x:g}' if isinstance(x, (int, float)) else repr(x) for x in (near, far))})"
+        self._posed = True
+        if near is far or _is_distance(near) and _is_distance(far) and not is_expr(fold(near)) and fold(near) == fold(far):
+            _refuse(f"{said}: nothing lies between the two. To have one place sharp, write `camera.focus = x`, and `camera.aperture` "
+                    "for how soft the rest is")
+        self._said.setdefault("sharp_between", call_site())
+        a, b = (1.0 / X.maximum(self._ahead(x, said), self.node.near) for x in (near, far))
+        apart = X.maximum(abs(a - b), (a + b) / (_WIDEST * _LINES))
+        return [(self._opened("focus"), 2.0 / (a + b)),
+                (self._opened("aperture"), 4.0 / _LINES * X.tan(0.5 * self._values["fov"].value) / apart)]
+
+    def sharp_between(self, near, far) -> Camera:
+        """Has all from `near` to `far` sharp, and the rest as soft as that allows: `camera.sharp_between(girl, 40)`. Each is what
+        `focus` takes: an object, which is then followed, a point of the world, or a distance. It sets `focus` and `aperture`,
+        so that what stands at either end is one pixel soft in a picture of 1080 lines. The closer the two, the softer all else.
+        `scene.camera.animate.sharp_between(...)` goes there."""
+        if self._played("sharp_between", near, far):
+            return self
+        for tracker, value in self._between_ends(near, far):
+            tracker.set_value(value)
+        self._given["focus"] = self._given["aperture"] = True
+        return self
 
     def set(self, **values) -> Camera:
         if self._played("set", **values):
@@ -403,7 +441,7 @@ class Camera(FrameCamera, Mobject):
     @property
     def animate(self) -> CameraMove:
         """`scene.camera.animate.travel(forward, aside, up)`, `.orbit(azimuth, elevation)` and `.set(focus=, aperture=,
-        lens_shift=, look_at=, distance=, azimuth=, elevation=, fov=)`, together or alone: each quantity goes from where it
+        lens_shift=, look_at=, distance=, azimuth=, elevation=, fov=)` and `.sharp_between(near, far)`, together or alone: each quantity goes from where it
         is then to what is stated, so that the camera swings round. `scene.camera.animate(run_time=4)` gives the timing."""
         return CameraMove(self)
 
@@ -585,7 +623,7 @@ class Camera(FrameCamera, Mobject):
         for name, site in self._said.items():
             if name == "travel" and solid:
                 continue
-            word = f"camera.{name}(...)" if name == "travel" else f"camera.{name}"
+            word = f"camera.{name}(...)" if name in ("travel", "sharp_between") else f"camera.{name}"
             _refuse(f"{word} acts on what stands in the world, and " + (
                 "of a 3D scene it is not built yet: it acts on drawings that have a distance" if solid else
                 "nothing in this scene does: give the drawings it is for a distance, `hills.at_distance(60)`; to move over a "
@@ -698,7 +736,8 @@ class CameraMove(Animation):
         # Where moves are made one (`Camera._join`): by the camera's tracker, or "travel", how far this has come; and what
         # holds the shares of those that are still running as this ends, each with what it holds.
         self._shares, self._held = {}, []
-        self._focus, self._zoomed = None, 0.0  # a distance it gives the focus, and how much nearer `camera.frame` is by then
+        # What gives the focus by a distance, with the farthest of these; and how much nearer `camera.frame` is by then.
+        self._focus, self._zoomed = None, 0.0
 
     def __call__(self, **timing) -> CameraMove:
         self._guard_recording("__call__")
@@ -710,15 +749,29 @@ class CameraMove(Animation):
         self._guard_recording("set")
         if self._by and "look_at" in values:
             self._refuse_two()
-        given = values.get("focus")
-        if given is not None and not isinstance(given, Mobject) and np.ndim(np.empty(0) if is_expr(fold(given)) else given) == 0:
-            if isinstance(n := fold(given), float) and self._view._scene is not None:
-                self._focus, self._zoomed = n, world.zoomed(self._view._scene) or 0.0
-        for tracker, value in self._view._stated(values):
+        if values.get("focus") is not None:
+            self._note_focus("camera.focus = {:g}", values["focus"])
+        return self._to(self._view._stated(values))
+
+    def _to(self, ends: list) -> CameraMove:
+        for tracker, value in ends:
             self._ends[tracker] = value, False
             if not any(tracker is m for m in self.mobjects):  # the lens's, which few cameras have
                 self.mobjects = (*self.mobjects, tracker)
         return self
+
+    def _note_focus(self, said: str, *given) -> None:
+        """Keeps what gives the focus by numbers, for `Camera._told_of_focus`."""
+        self._focus = None
+        if self._view._scene is not None and all(_is_distance(x) and isinstance(fold(x), float) for x in given):
+            self._focus = said.format(*map(fold, given)), max(map(fold, given))
+            self._zoomed = world.zoomed(self._view._scene) or 0.0
+
+    def sharp_between(self, near, far) -> CameraMove:
+        """The lens goes to where all from `near` to `far` is sharp (`Camera.sharp_between`)."""
+        self._guard_recording("sharp_between")
+        self._note_focus("camera.sharp_between({:g}, {:g})", near, far)
+        return self._to(self._view._between_ends(near, far))
 
     def travel(self, forward=0.0, aside=0.0, up=0.0) -> CameraMove:
         """The camera goes so many units forward, to its right and upwards, as it looks when the animation starts, or as an

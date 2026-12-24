@@ -549,6 +549,50 @@ def test_a_pull_of_the_focus_moves_nothing(frames):
         s.to_wire()
 
 
+PIXEL = 8 / 1080  # in units of the frame, of a picture of 1080 lines
+
+
+@pytest.mark.parametrize("fov", [None, .5])
+def test_sharp_between_leaves_its_ends_one_pixel_soft(frames, fov):
+    far, back, mid, front = things = [dot().at_distance(d) for d in (200, 40, 30, 24)]
+    s = scene(*things)
+    if fov:
+        s.camera.fov = fov
+    s.camera.sharp_between(40, 24)  # in either order
+    s.play(s.camera.animate.travel(8))
+    s.camera.sharp_between(front, back)
+    s.play(back.animate.move_to_distance(60))
+    s.camera.focus = 30  # as said last
+    for f in frames(s, 0, 5, 10, 15):
+        assert [x.blur for x in f.world][1::2] == pytest.approx([PIXEL, PIXEL], rel=1e-5)
+        assert f.world[2].blur < PIXEL and f.world[0].blur > 1.9 * PIXEL
+    assert frames(s, 20)[0].world[2].blur == pytest.approx(0, abs=1e-6)
+
+
+def test_sharp_between_is_gone_to_and_ends_that_meet_open_the_lens_as_far_as_it_goes(frames):
+    far, a, b = dot().at_distance(300), dot().at_distance(30), dot().at_distance(20)
+    s = scene(far, a, b)
+    s.play(s.camera.animate.sharp_between(a, b))
+    s.play(b.animate.move_to_distance(30.0001))
+    s.play(b.animate.move_to_distance(45))
+    first, half, there, met, last = frames(s, 0, 5, 10, 20, 30)
+    assert [x.blur for x in first.world] == [0, 0, 0] and 0 < half.world[0].blur < there.world[0].blur
+    assert [x.blur for x in there.world[1:]] == pytest.approx([PIXEL, PIXEL], rel=1e-5)
+    assert met.world[0].blur == pytest.approx(.32 * 8 * (1 - 30 / 300), rel=1e-3) and max(x.blur for x in met.world[1:]) < PIXEL
+    assert [x.blur for x in last.world[1:]] == pytest.approx([PIXEL, PIXEL], rel=1e-5)
+
+
+def test_sharp_between_behind_the_lens_is_told(frames):
+    s = scene(dot().at_distance(300))
+    s.play(s.camera.animate.travel(8))
+    s.camera.sharp_between(4, 30)
+    s.play(s.camera.animate.sharp_between(4, 7))
+    with pytest.warns(BehindCameraWarning) as told:
+        s.to_wire()
+    assert [str(w.message).split(" is behind")[0] for w in told if w.category is BehindCameraWarning] == [
+        "LAYER_BEHIND: camera.sharp_between(4, 7)"]
+
+
 # -- moves that overlap ----------------------------------------------------------------------------------
 def test_moves_of_the_camera_that_overlap_add_up(frames):
     def ends(*moves):
@@ -809,6 +853,16 @@ def copied_when_fixed():
     return s
 
 
+def flat_is_sharp_between():
+    s = scene(dot())
+    s.camera.sharp_between(9, 30)
+    return s
+
+
+def sharp_between(*ends):
+    return lambda: scene(dot().at_distance(9)).camera.sharp_between(*ends)
+
+
 def looks_at_it():
     s = scene(x := dot().at_distance(9))
     s.camera.look_at = x
@@ -847,6 +901,9 @@ def goes_two_ways():
     (lambda: dot().animate.at_distance(None), r"P\.Do\(x\.at_distance, None\)"), (lambda: dot().animate.at_distance(3), r"`\.animate\.move_to_distance\(d\)`"),
     (lambda: dot().at_distance(bottom=5, top=40, distance=5), "a few strips"), (lambda: P.Sphere().at_distance(5), "3D world"),
     (drawn_beside_another_layer, "in front of .*the nearer covers the farther"), (drawn_beside_what_is_flat, "drawn behind .*smaller distance"),
+    (flat_is_sharp_between, r"camera\.sharp_between\(\.\.\.\) .*at_distance"),
+    (sharp_between(24, 24.0), r"sharp_between\(24, 24\): nothing lies between.*camera\.focus = x"),
+    (sharp_between(0, 24), r"sharp_between\(0, 24\): the distance .* above 0"), (sharp_between(24, "far"), "a number"),
     (looks_at_it, "focus=it"), (goes_two_ways, "one after the other")])
 def test_what_cannot_be_says_what_to_write(script, says):
     with pytest.raises((DiagnosticError, NotImplementedError, ValueError, TypeError), match=says):
