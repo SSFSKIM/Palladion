@@ -134,7 +134,12 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     };
     plate(-1.1f, .5f, .6f, .6f, {.95f, .9f, .8f, 1});
     plate(1.2f, -.4f, -.6f, 1.1f, {.95f, .5f, .1f, 1});
-    if (s.pane) put(meshes.cube, 0, 0, -.3f, 1.8f, .02f, {.2f, .9f, .5f, .5f}, true);
+    if (s.pane) {
+      scene::Draw3 d;
+      d.mesh = meshes.cube, d.model = {scene::Mat4{1.8f, 0, 0, 0, 0, 1.4f, 0, 0, 0, 0, .01f, 0, 0, 0, -.3f, 1}};
+      d.domain = schema::RadiometricDomain::DisplayReferred, d.material = {{.2f, .9f, .5f, .5f}, 0, .45f, {}}, d.translucent = true;
+      b.draw3(d);
+    }
     for (U k : {2u, 0u}) {
       std::vector<scene::Mat4> plane;
       for (U i = s.instant < 0 ? 0 : U(s.instant); i < (s.instant < 0 ? s.steps : U(s.instant) + 1); ++i) plane.push_back(faced(1, 0, 1, (k ? 0 : 1.2f) + unit * (float(i) + .5f) / float(s.steps), 0, k ? 0 : .3f));
