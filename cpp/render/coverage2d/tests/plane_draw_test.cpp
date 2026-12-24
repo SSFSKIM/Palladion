@@ -140,7 +140,10 @@ TEST(PlaneDraw, ALineNarrowsAsItGoesAway) {
 // A floor of thin stones, seen level and from a camera that looks down: rows that the picture doesn't have are not drawn.
 TEST(PlaneDraw, StripsAreOfTheRowsThatThePictureHas) {
   scene::PictureContent content;
-  for (int y = -40; y < 40; ++y) content.draws.push_back(fill({0, 1, 1, 1}, {{-40, y + .02}, {40, y + .02}, {40, y + .98}, {-40, y + .98}}));
+  for (int y = -40; y < 40; ++y) {
+    const float from = float(y) + .02f, to = float(y) + .98f;
+    content.draws.push_back(fill({0, 1, 1, 1}, {{-40, from}, {40, from}, {40, to}, {-40, to}}));
+  }
   const std::array<double, 4> window{0, 0, kWide, kHigh};
   const auto level = plane_strips(content, seen(0, -1.5707963267948966, {0, -1.5}, 0), window, {});
   ASSERT_FALSE(level.all.empty());
