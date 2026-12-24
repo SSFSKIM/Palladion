@@ -1,7 +1,7 @@
 // The nodes of the layers in the world (C4; docs/doperpowers/specs/2026-12-24-c4-world-layers-engine-design.md, "The graph";
 // their logical halves are named in palladion/graph/today.h):
 //
-//   engine.lens2d   (content, cells, halvings, disc, part)  <- the parts of the kept picture; a part of its copy as the lens
+//   engine.lens2d   (content, cells, cell, disc, part)  <- the parts of the kept picture; a part of its copy as the lens
 //                   blurs it. Shared: nothing of a frame is in its name.
 //   engine.world2d  (the layers' hash, the background, the frame's size)  <- kept parts, copies, pictures drawn for the
 //                   frame; the picture in light, opaque, not cut at white: kPackagePicture, halves.

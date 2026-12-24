@@ -18,14 +18,14 @@ constexpr char kRead[] = "lens_read", kTaps[] = "lens_taps", kTiles[] = "lens_ti
 
 struct Push {
   std::uint64_t table = 0, products = 0, light = 0, copy = 0;
-  std::int32_t corner[2]{};
+  float from[2]{}, step[2]{};
   U parts[2]{}, size[2]{}, reach[2]{};
-  U halvings = 0, adding = 0, disc = 0, tiles = 0;
+  U adding = 0, disc = 0, tiles = 0;
   float most = 1;
-  U pad = 0, reads = 0, copies = 0;
+  U reads = 0, copies = 0;
 };
 using Layout = shaders::push::lens2d::g;
-static_assert(sizeof(Push) == Layout::size && offsetof(Push, corner) == Layout::offset::corner && offsetof(Push, halvings) == Layout::offset::halvings &&
+static_assert(sizeof(Push) == Layout::size && offsetof(Push, from) == Layout::offset::from && offsetof(Push, adding) == Layout::offset::adding &&
               offsetof(Push, tiles) == Layout::offset::tiles);
 
 const Copy& copy_of(const void* frame, std::span<const Node* const> nodes) {
@@ -34,6 +34,9 @@ const Copy& copy_of(const void* frame, std::span<const Node* const> nodes) {
   return *c;
 }
 std::array<U, 2> light_size(const Copy& c) { return {c.across() + 2 * c.reach[0], c.down() + 2 * c.reach[1]}; }
+
+/// A cell of the copy, in the picture's.
+std::array<double, 2> steps(const Copy& c) { return {double(c.name.cell[0]) * double(c.name.cells[0]), double(c.name.cell[1]) * double(c.name.cells[1])}; }
 
 enum Slot : U { kTable, kLight, kProducts };
 Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
@@ -69,7 +72,7 @@ Sizes sizes(const SizeContext& c) {
     const auto size = light_size(of);
     const std::uint64_t cells = std::uint64_t(size[0]) * size[1], own = std::uint64_t(of.across()) * of.down();
     s.slots = {4 * of.table.size(), 16 * cells, std::max<std::uint64_t>(8, 8 * of.from.size())};
-    s.counts = {{kRead, cells << (2 * of.name.halvings), {}}, {kTaps, own * (2 * of.reach[1] + 3), {}}, {kTiles, of.place.tiles(), {}}};
+    s.counts = {{kRead, std::uint64_t(double(cells) * (steps(of)[0] + 1) * (steps(of)[1] + 1)), {}}, {kTaps, own * (2 * of.reach[1] + 3), {}}, {kTiles, of.place.tiles(), {}}};
   } catch (const std::exception& e) {
     s.error = *e.what() ? e.what() : "world2d: a copy could not be laid out";
   }
@@ -84,10 +87,11 @@ void record(RecordContext& c) {
   Push p;
   for (U i = 0; i < 2; ++i) {
     const std::int64_t first = std::int64_t(i ? of.place.y : of.place.x) * COPY_TILE - 1 - std::int64_t(of.reach[i]);
-    p.corner[i] = std::int32_t((first << of.name.halvings) - std::int64_t(of.first[i]) * LAYER_PART * LAYER_TILE);
+    const double step = steps(of)[i];
+    p.from[i] = float(double(first) * step - double(std::int64_t(of.first[i]) * LAYER_PART * LAYER_TILE)), p.step[i] = float(step);
     p.parts[i] = of.parts[i], p.size[i] = size[i], p.reach[i] = of.reach[i];
   }
-  p.halvings = of.name.halvings, p.adding = of.adding, p.most = of.most;
+  p.adding = of.adding, p.most = of.most;
   p.disc = LAYER_PART_WORDS * of.parts[0] * of.parts[1];
   p.tiles = of.place.across | of.place.down << 16;
   U x = 0, y = 0;

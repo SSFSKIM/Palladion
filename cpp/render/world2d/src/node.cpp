@@ -216,7 +216,7 @@ void register_world2d(Registry& r, const Options& options) {
   NodeKind lens;
   lens.id = kLens2d, lens.stage = Stage::Data;
   lens.inputs = {layers};
-  lens.params = {param("content", ParamType::Hash), param("cells", ParamType::F32, 2), param("halvings", ParamType::U32), param("disc", ParamType::F32, 2),
+  lens.params = {param("content", ParamType::Hash), param("cells", ParamType::F32, 2), param("cell", ParamType::F32, 2), param("disc", ParamType::F32, 2),
                  param("part_x", ParamType::I32),   param("part_y", ParamType::I32)};
   lens.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   lens.reuse = Reuse::Shared;

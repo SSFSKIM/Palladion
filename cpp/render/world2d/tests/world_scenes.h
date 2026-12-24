@@ -155,6 +155,15 @@ inline Scene scene_named(const std::string& name, Stage& s, float px) {
   if (name == "average") return travel(art(s, px), 6, 1.5, .02, 1);
   if (name == "busy") return travel(art(s, px), 18, 4, .02, 2);
   if (name == "smears") return travel(art(s, px), 14, 4, 0, 0);
+  if (name == "pull") {  // four layers, all going out of focus by some percent a frame
+    const auto a = art(s, px);
+    return [=](int f) {
+      std::vector<scene::SeenLayer> layers;
+      for (int k = 0; k < 4; ++k)
+        layers.push_back(standing(a[std::size_t(k ? 2 * k : 0) % a.size()], {{1, 0, 0, 1, 0, 0}}, float(40 - 8 * k), px * 12 * float(k + 1) * float(std::exp2(.05 * f - .5))));
+      return world(std::move(layers), {.4f, .5f, .7f});
+    };
+  }
   if (name == "leaf") {  // a dark leaf that goes out of focus over bright squares
     std::vector<Vec2> p;
     for (int i = 0; i < 60; ++i) {
@@ -172,7 +181,7 @@ inline Scene scene_named(const std::string& name, Stage& s, float px) {
     const auto lamp = scene::make_picture_content({round(-3, .5f, .05f, {1, 1, 1, 1}), round(2, -1, .12f, {1, .8f, .45f, 1}), line(1, 2, 5, 2.4f, .02f, {1, 1, 1, 1})});
     const auto wall = scene::make_picture_content({ramp(box(-9, -6, 9, 6, {}), {.02f, .02f, .04f, 1}, {.08f, .07f, .1f, 1}, -5, 5)});
     return [=](int f) {
-      auto l = standing(lamp, {{1, 0, 0, 1, 0, 0}}, 12, float(f) * .12f);
+      auto l = standing(lamp, {{1, 0, 0, 1, 0, 0}}, 12, float(f) * .02f);
       l.brightness = 70;
       return world({standing(wall, {{1, 0, 0, 1, 0, 0}}), l});
     };

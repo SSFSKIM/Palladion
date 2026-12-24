@@ -16,17 +16,18 @@ namespace {
 using namespace coverage2d::maps;
 using graph::Value;
 constexpr double kNoDisc = .7, kAllDisc = 1.4;  // px across: up to here the picture alone, from here on its copies alone
+constexpr double kOneDisc = 10;                 // px: from here on one copy, of the disc's own width
 constexpr double kLeastDisc = .5;               // of the wanted width: what a copy's own disc has at least
 constexpr std::uint32_t kIdentity = 0;
 
 std::uint32_t bits(double v) { return std::bit_cast<std::uint32_t>(float(std::fabs(v) < 0x1p-60 ? 0 : v)); }
 constexpr Affine2d kStay{1, 0, 0, 1, 0, 0};
 
-/// 2^(n/8).
+/// 2^(n/4).
 double rung(int n) {
-  constexpr double part[8] = {1, 1.0905077326652577, 1.189207115002721, 1.2968395546510096, 1.4142135623730951, 1.5422108254079407, 1.681792830507429, 1.8340080864093424};
-  const int k = n & 7;
-  return std::ldexp(part[k], (n - k) / 8);
+  constexpr double part[4] = {1, 1.189207115002721, 1.4142135623730951, 1.681792830507429};
+  const int k = n & 3;
+  return std::ldexp(part[k], (n - k) / 4);
 }
 
 /// The parts of a picture on a grid of its own that a frame looks at: `tiles` a part each way.
@@ -167,15 +168,15 @@ std::uint32_t Maker::copy(const CopyName& name, const Box& box, const std::share
   const Beyond more = beyond(*content);
   c.adding = more.adding, c.most = more.most();
   std::array<double, 2> r;
-  for (std::size_t i = 0; i < 2; ++i) r[i] = .5 * double(name.disc[i]) * std::ldexp(double(name.cells[i]), -int(name.halvings));
+  for (std::size_t i = 0; i < 2; ++i) r[i] = .5 * double(name.disc[i]) / double(name.cell[i]);
   const Disc disc = disc_rows(r[0], r[1]);
   c.reach = disc.reach;
   if (std::max(disc.reach[0], disc.reach[1]) > COPY_REACH) throw std::logic_error("world2d: a disc wider than its cells allow");
   // The cells of the picture that it is made from, of the layer's grid.
-  const double wide = std::ldexp(1., int(name.halvings));
-  const Box from{(double(COPY_TILE) * place.x - 1 - disc.reach[0]) * wide, (double(COPY_TILE) * place.y - 1 - disc.reach[1]) * wide,
-                 (double(COPY_TILE) * (place.x + double(place.across)) + 1 + disc.reach[0]) * wide - 1,
-                 (double(COPY_TILE) * (place.y + double(place.down)) + 1 + disc.reach[1]) * wide - 1};
+  const std::array<double, 2> wide{double(name.cell[0]) * double(name.cells[0]), double(name.cell[1]) * double(name.cells[1])};
+  const Box from{(double(COPY_TILE) * place.x - 1 - disc.reach[0]) * wide[0], (double(COPY_TILE) * place.y - 1 - disc.reach[1]) * wide[1],
+                 (double(COPY_TILE) * (place.x + double(place.across)) + 1 + disc.reach[0]) * wide[0],
+                 (double(COPY_TILE) * (place.y + double(place.down)) + 1 + disc.reach[1]) * wide[1]};
   const auto in = range_of(from, double(LAYER_PART) * LAYER_TILE);
   if (!in) throw std::invalid_argument("world2d: a layer too large for its lens");
   const Grid g = parts_in(c.table, c.from, content->hash, box, name.cells, *in);
@@ -190,27 +191,37 @@ void Maker::copies(const std::shared_ptr<const scene::PictureContent>& content, 
                    double rest, double disc, const Box& looks) {
   auto& w = records.back();
   const double d = std::max(disc, kAllDisc), square = d * d;
-  // What cells and their spline spread, 5/12 of their square, is taken from the disc, which must keep most of its own.
-  const double cell = std::min(std::sqrt((.25 * square + 4. / 3) / (20. / 3)), std::max(1., d / 10));
+  // What cells and their spline spread, 5/12 of their square, is taken from the disc, which must keep most of its own; what
+  // they spread stands for the pixel's own square.
   std::array<double, 2> wide;  // of a cell of the copy, units
-  CopyName name{content->hash, {}, UINT32_MAX, {}, 0, 0};
-  // The picture's cells: near its own at rest, so that light is averaged and not its code; coarser for a wide disc.
-  const auto from = [&](std::size_t i) { return std::clamp(d / scale[i] / 24, .5 / rest, 1 / rest); };
-  for (std::size_t i = 0; i < 2; ++i) name.halvings = std::min(name.halvings, std::uint32_t(std::max(0., std::round(std::log2(cell / scale[i] / from(i))))));
-  std::array<int, 2> n;
+  CopyName name{content->hash, {}, {}, {}, 0, 0};
+  std::array<std::array<float, 2>, 2> discs{};
   double share = 0;
-  // Two widths a step apart, mixed, show as a rim where a wide disc has a sharp edge, so there the steps are half as long.
-  const int step = d < 10 ? 2 : 1;
+  // A wide disc's edge is sharp enough to show two widths as a rim, and cells whose size goes in steps as a jump. There the
+  // copy is made for this one width, its cells a twelfth of it, and holds for as long as the width does. What of that is
+  // rounding is left out, so that a pan makes no new copies.
+  const bool one = d >= kOneDisc;
+  const double fine = one ? d / 12 : std::min(std::sqrt((.25 * square + 4. / 3) / (20. / 3)), 1.);
   for (std::size_t i = 0; i < 2; ++i) {
-    // The coarsest cells, in steps of 2^(1/2), that are as fine as wanted.
-    const double want = cell / scale[i] / std::ldexp(1., int(name.halvings));
+    // The picture's cells: near its own at rest, so that light is averaged and not its code; coarser for a wide disc.
+    const double cell = fine / scale[i], near = std::clamp(d / scale[i] / 24, .5 / rest, 1 / rest);
+    // The coarsest of them, in steps of 2^(1/2), of which a whole number of halvings makes one as fine as wanted.
+    const double want = std::ldexp(cell, -std::max(0, int(std::round(std::log2(cell / near)))));
     name.cells[i] = coverage2d::layer_cells(rest, std::exp2(-.5 * std::floor(2 * std::log2(2 * rest * want) + 1e-6)));
-    wide[i] = std::ldexp(1 / double(name.cells[i]), int(name.halvings));
-    const double px = wide[i] * scale[i], own = std::max(square + 4. / 3 - 20. / 3 * px * px, kLeastDisc * kLeastDisc * square);
-    const double units = std::sqrt(own) / scale[i];
-    n[i] = step * int(std::floor(8 / step * std::log2(units)));
-    const double a = rung(n[i]), b = rung(n[i] + step);
-    share += .5 * std::clamp((units * units - a * a) / (b * b - a * a), 0., 1.);
+    if (one) {
+      const double units = std::exp2(std::round(1024 * std::log2(d / scale[i])) / 1024);
+      wide[i] = units / 12;
+      discs[0][i] = float(units * std::sqrt(1 - 20. / 3 / 144));
+    } else {
+      wide[i] = std::ldexp(1 / double(name.cells[i]), int(std::round(std::log2(cell / want))));
+      const double px = wide[i] * scale[i], own = std::max(square + 4. / 3 - 20. / 3 * px * px, kLeastDisc * kLeastDisc * square);
+      const double units = std::sqrt(own) / scale[i];
+      const int n = int(std::floor(4 * std::log2(units)));
+      const double a = rung(n), b = rung(n + 1);
+      discs[0][i] = float(a), discs[1][i] = float(b);
+      share += .5 * std::clamp((units * units - a * a) / (b * b - a * a), 0., 1.);
+    }
+    name.cell[i] = float(wide[i]), wide[i] = double(name.cell[i]);
   }
   const Affine2d to_copy = after({1 / wide[0], 0, 0, -1 / wide[1], 0, 0}, back);
   const auto in = range_of(widened(mapped(to_copy, looks), 2, 2), double(COPY_PART) * COPY_TILE);
@@ -222,7 +233,7 @@ void Maker::copies(const std::shared_ptr<const scene::PictureContent>& content, 
     const double part = (1 - sharp) * (k ? share : 1 - share);
     if (!(part > 0)) continue;
     std::array<Box, 1> reach;
-    for (std::size_t i = 0; i < 2; ++i) name.disc[i] = float(rung(n[i] + step * k));
+    name.disc = discs[std::size_t(k)];
     const Box seen = widened(box, .5 * double(name.disc[0]) + 3 * wide[0], .5 * double(name.disc[1]) + 3 * wide[1]);
     reach[0] = mapped({1 / wide[0], 0, 0, -1 / wide[1], 0, 0}, seen);
     // Its tiles, and those of the frame's parts.
@@ -363,11 +374,11 @@ void Maker::layer(const scene::SeenLayer& l) {
 }  // namespace
 
 graph::Params copy_params(const CopyName& n) {
-  return {Value::of(n.content), Value::f32s(n.cells), Value::u32(n.halvings), Value::f32s(n.disc), Value::i32(n.x), Value::i32(n.y)};
+  return {Value::of(n.content), Value::f32s(n.cells), Value::f32s(n.cell), Value::f32s(n.disc), Value::i32(n.x), Value::i32(n.y)};
 }
 CopyName copy_name(std::span<const Value> p) {
   if (p.size() != 6) throw std::invalid_argument("world2d: a copy's node has six parameters");
-  return {p[0].hash, {p[1].f[0], p[1].f[1]}, p[2].u, {p[3].f[0], p[3].f[1]}, p[4].i, p[5].i};
+  return {p[0].hash, {p[1].f[0], p[1].f[1]}, {p[2].f[0], p[2].f[1]}, {p[3].f[0], p[3].f[1]}, p[4].i, p[5].i};
 }
 
 Disc disc_rows(double rx, double ry) {
@@ -382,10 +393,11 @@ Disc disc_rows(double rx, double ry) {
   double sum = 0;
   out.words.push_back(0);
   for (int y = -Y; y <= Y; ++y) {
-    const double half = area(y + .5) - area(y - .5), whole = std::floor(half - .5);
+    const double high = std::min(y + .5, ry) - std::max(y - .5, -ry), half = (area(y + .5) - area(y - .5)) / high, whole = std::floor(half - .5);
     out.words.push_back(std::uint32_t(std::int32_t(whole)));
     out.words.push_back(std::bit_cast<std::uint32_t>(float(half - .5 - whole)));
-    sum += 2 * half;
+    out.words.push_back(std::bit_cast<std::uint32_t>(float(high)));
+    sum += 2 * half * high;
   }
   out.words[0] = std::bit_cast<std::uint32_t>(float(1 / sum));
   return out;

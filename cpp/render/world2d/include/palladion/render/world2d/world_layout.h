@@ -45,8 +45,8 @@
 #define COPY_TILE 16
 #define COPY_PART 64      // tiles each way of a part at most
 #define COPY_REACH 10     // the most cells that a disc reaches from its middle
-// The disc: one over its area in cells; then for each row of cells from -reach to reach along y, a box as wide as the disc's
-// share of that row: how many cells beside the middle it holds whole (-1: not even that one), and the part (binary32) that
-// it has of the next one on either side.
+// The disc: one over its area in cells; then for each row of cells from -reach to reach along y, a box in its place: how many
+// cells beside the middle it holds whole (-1: not even that one), the part (binary32) that it has of the next one on either
+// side, and how much of the row's height it has in the middle (binary32), which the box has all along.
 #define DISC_FIRST 1
-#define DISC_ROW_WORDS 2
+#define DISC_ROW_WORDS 3

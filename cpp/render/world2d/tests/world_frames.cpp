@@ -3,6 +3,7 @@
 //   pld-world2d check [HEIGHT [ONLY]]              each effect alone, on drawings of ink and blots, against the mean of many
 //                                                  sharp frames: over the disc, over the shutter, or both
 //   pld-world2d show SCENE HEIGHT FRAMES DIR       a scene's frames as PPM files (sRGB)
+//   pld-world2d edge HEIGHT TILT [DIR]             a hard edge in a slow pan, against the reference, and its frames
 //   pld-world2d times LAPS HEIGHT SCENE            the GPU's time by pass, the least of LAPS; meant for a machine of its own
 //                                                  with its clocks held and without validation
 #include <chrono>
@@ -169,6 +170,49 @@ int check(int H, const std::string& only) {
   return bad != 0;
 }
 
+/// A hard dark edge, slightly tilted, on white, that pans by a tenth of a pixel a frame: how far its cover is from the
+/// reference's in the pixels beside it, frame by frame. Kept, and drawn for each frame.
+int edge(int H, double tilt, const std::string& dir) {
+  Stage s;
+  const int W = (H * 16 / 9 + 1) / 2 * 2, frames = 40;
+  const double px = 8. / H;
+  const Vec4 ink{.05f, .06f, .1f, 1};
+  const auto piece = scene::make_picture_content({polygon({{-4, -3}, {4, -3}, {4, float(1 + 4 * tilt)}, {-4, float(1 - 4 * tilt)}}, ink)});
+  const double dark = double(decoded(ink[1]));
+  for (const bool kept : {true, false}) {
+    std::vector<double> mean, moved, most;
+    for (int f = 0; f < frames; ++f) {
+      const Affine2d m{1, 0, 0, 1, 0, -.1 * f * px};
+      const Frame d = world({kept ? standing(piece, {m}) : changing(piece, {m})}, {1, 1, 1});
+      const Picture got = s.draw(d, W, H);
+      const auto sum = render::coverage2d::draw_world(*d, W, H, s.resources);
+      double off = 0, whole = 0, worst = 0;
+      int n = 0, columns = 0;
+      for (int x = W / 2 - W / 5; x < W / 2 + W / 5; ++x, ++columns)
+        for (int y = 0; y < H * 2 / 3; ++y) {
+          const double at = H / 2. - ((1 + tilt * (x + .5 - W / 2.) * px) / px - .1 * f) - (y + .5);
+          if (std::fabs(at) > 3) continue;
+          const double e = (sum.at(x, y)[1] - double(got(x, y)[1])) / (1 - dark);
+          off += std::fabs(e), whole += e, worst = std::max(worst, std::fabs(e)), n += std::fabs(at) < 1;
+        }
+      mean.push_back(off / n), moved.push_back(whole / columns), most.push_back(worst);
+      if (!dir.empty()) {
+        std::filesystem::create_directories(dir);
+        char file[48];
+        std::snprintf(file, sizeof file, "/%s-%03d.ppm", kept ? "kept" : "drawn", f);
+        write(got, dir + file);
+      }
+    }
+    const auto [a, b] = std::ranges::minmax(mean);
+    const auto [c, e] = std::ranges::minmax(moved);
+    double all = 0;
+    for (const double v : mean) all += v / frames;
+    std::printf("%s, tilt %.3f: the cover's error in a pixel at the edge %.4f, from %.4f to %.4f over the frames, at most %.3f; the edge stands off by %.4f to %.4f px; frame 0: %.4f\n",
+                kept ? "kept " : "drawn", tilt, all, a, b, *std::ranges::max_element(most), c, e, mean[0]);
+  }
+  return 0;
+}
+
 int show(const std::string& name, int H, int frames, const std::string& dir) {
   Stage s;
   std::filesystem::create_directories(dir);
@@ -211,8 +255,9 @@ int main(int argc, char** argv) try {
   const std::string what = argc > 1 ? argv[1] : "";
   if (what == "check") return check(argc > 2 ? std::stoi(argv[2]) : 270, argc > 3 ? argv[3] : "");
   if (what == "show" && argc == 6) return show(argv[2], std::stoi(argv[3]), std::stoi(argv[4]), argv[5]);
+  if (what == "edge" && argc >= 4) return edge(std::stoi(argv[2]), std::stod(argv[3]), argc > 4 ? argv[4] : "");
   if (what == "times" && argc == 5) return times(std::stoi(argv[2]), std::stoi(argv[3]), argv[4]);
-  std::fprintf(stderr, "usage: check [HEIGHT [ONLY]] | show SCENE HEIGHT FRAMES DIR | times LAPS HEIGHT SCENE\n");
+  std::fprintf(stderr, "usage: check [HEIGHT [ONLY]] | show SCENE HEIGHT FRAMES DIR | edge HEIGHT TILT [DIR] | times LAPS HEIGHT SCENE\n");
   return 2;
 } catch (const std::exception& e) {
   std::fprintf(stderr, "%s\n", e.what());

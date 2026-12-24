@@ -1,6 +1,6 @@
 // engine.lens2d: a part of a kept picture as the lens blurs it, by a disc of one width (C4; world_layout.h says what it
 // holds). Two passes and one that looks at the outcome:
-//   lensLight   the picture as light, averaged down to the copy's cells, as far around the part as the disc reaches;
+//   lensLight   the picture as light, averaged over the copy's cells, as far around the part as the disc reaches;
 //   lensGather  each cell's disc, row by row: as wide as the disc's share of that row, its ends within cells by their part.
 //               A group of 16 x 16 cells loads what all of them reach once, and sums it along the rows;
 //   lensTiles   what each tile of the copy is.
@@ -11,16 +11,15 @@ struct Lens {
     uint64_t* products;  // the picture's parts
     uint4* light;        // binary32
     uint* copy;
-    int2 corner;         // the picture's cell where the first cell of `light` begins, from the first part's corner
+    float2 from;         // where `light` begins, in the picture's cells from the first part's corner
+    float2 step;         // and a cell of it, in those
     uint2 parts;         // of the picture
     uint2 size;          // cells of `light`
     uint2 reach;
-    uint halvings;
     uint adding;
     uint disc;           // the word of the table where the disc begins
     uint tiles;          // of the copy, across, and down in the high half
     float most;          // WORLD_MOST
-    uint pad;
     // What world_read.slang asks for, and nothing here uses.
     uint reads;
     uint copies;
@@ -56,12 +55,21 @@ float4 pictureCell(int2 at) {
 [numthreads(8, 8, 1)]
 void lensLight(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= g.size)) return;
-    const int each = 1 << int(g.halvings);
-    const int2 from = g.corner + int2(t.xy) * each;
-    float4 v = float4(0.0f);
-    for (int y = 0; y < each; ++y)
-        for (int x = 0; x < each; ++x) v += lightOf(pictureCell(from + int2(x, y)), g.adding != 0u, g.most);
-    g.light[t.y * g.size.x + t.x] = asuint(v * (1.0f / float(each * each)));
+    // The mean over the cell, whose edges lie anywhere in the picture's: a size of those goes in steps, and its own doesn't.
+    const float2 a = g.from + float2(t.xy) * g.step, b = a + g.step;
+    const int2 low = int2(floor(a + 1.0f / 256.0f)), high = int2(ceil(b - 1.0f / 256.0f));
+    float4 sum = float4(0.0f), first = float4(0.0f);
+    float whole = 0.0f;
+    bool one = true;
+    for (int y = low.y; y < high.y; ++y)
+        for (int x = low.x; x < high.x; ++x) {
+            const float2 in = min(b, float2(x, y) + 1.0f) - max(a, float2(x, y));
+            const float4 v = lightOf(pictureCell(int2(x, y)), g.adding != 0u, g.most);
+            if (whole == 0.0f) first = v;
+            one = one && all(v == first);
+            sum += in.x * in.y * v, whole += in.x * in.y;
+        }
+    g.light[t.y * g.size.x + t.x] = asuint(one ? first : sum * (1.0f / whole));  // one colour stays what it is
 }
 
 uint2 cells() { return uint2(g.tiles & 0xFFFFu, g.tiles >> 16) * uint(COPY_TILE) + 2u; }
@@ -119,9 +127,9 @@ void lensGather(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     float4 v = float4(0.0f);
     for (uint j = 0u; j <= 2u * reach.y; ++j) {
         const int in = int(disc[DISC_FIRST + DISC_ROW_WORDS * j]);
-        const float part = asfloat(disc[DISC_FIRST + DISC_ROW_WORDS * j + 1u]);
+        const float part = asfloat(disc[DISC_FIRST + DISC_ROW_WORDS * j + 1u]), high = asfloat(disc[DISC_FIRST + DISC_ROW_WORDS * j + 2u]);
         const uint x = (own.y + j) * kPitch + own.x + reach.x, right = uint(int(x) + in), left = uint(int(x) - in);
-        v += (1.0f - part) * (sBefore[right + 1u] - sBefore[left]) + part * (sBefore[right + 2u] - sBefore[left - 1u]);
+        v += high * ((1.0f - part) * (sBefore[right + 1u] - sBefore[left]) + part * (sBefore[right + 2u] - sBefore[left - 1u]));
     }
     v = max(asfloat(disc[0]) * v, float4(0.0f));
     v.w = v.w > 1.0f - 1.0f / 4096.0f ? 1.0f : v.w;  // the weights add up to one but for their rounding

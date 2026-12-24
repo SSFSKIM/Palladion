@@ -5,9 +5,10 @@
 //    picture's parts (coverage2d's engine.layer2d). Any other is drawn for the frame, at the frame's pixels, as the middle
 //    of the shutter shows it.
 //  * Blurred by a disc of 0.7 pixels or more, it is read from copies of its picture, each blurred by a disc of a fixed
-//    width in the layer's own units (engine.lens2d). Those widths go in steps of 2^(1/4), and the two around the wanted one
-//    are mixed, by the squares of the widths, so that the blur has just the right spread. Up to 1.4 pixels the picture itself
-//    passes over into them.
+//    width in the layer's own units (engine.lens2d). Up to 10 pixels those widths go in steps of 2^(1/4), and the two around
+//    the wanted one are mixed, by the squares of the widths, so that the blur has just the right spread. A wider disc's
+//    sharp edge would show the two as a rim, so it has a copy of its own width, which costs less as its cells are coarser.
+//    Up to 1.4 pixels the picture itself passes over into the copies.
 //  * What else spreads light in a copy, its cells and how they are read, is counted into its disc; what it spreads there
 //    stands for the pixel's own square.
 #pragma once
@@ -33,7 +34,7 @@ using coverage2d::LayerPlace;
 struct CopyName {
   ir::Hash content;
   std::array<float, 2> cells{};  // of the picture that it is made from, to a unit
-  std::uint32_t halvings = 0;    // a cell of the copy is 2^this of those wide and high
+  std::array<float, 2> cell{};   // the copy's own, units
   std::array<float, 2> disc{};   // the disc's diameters, units
   std::int32_t x = 0, y = 0;     // the part, of COPY_PART tiles each way
   bool operator==(const CopyName&) const = default;

@@ -23,7 +23,7 @@ TEST(Disc, ItsRowsHaveItsAreaAndSpread) {
         // As the kernel does: the boxes of `in` and of one more, by the part.
         const auto box = [&](int k) { return k >= 0 ? double(std::abs(x) <= k) : x == 0 ? -1. : 0.; };
         const double w = (1 - number(row + 1)) * (in >= 0 ? box(in) : box(-1)) + number(row + 1) * box(in + 1), v = double(y) - d.reach[1];
-        sum += w, across += w * x * x, down += w * v * v;
+        sum += w * number(row + 2), across += w * number(row + 2) * x * x, down += w * number(row + 2) * v * v;
       }
     }
     EXPECT_NEAR(sum, std::numbers::pi * rx * ry, 1e-5 * sum);
