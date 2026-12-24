@@ -1,28 +1,39 @@
 // The looks of a video: names an author or a command gives, each a view transform of the frame
 // pipeline's table (palladion/render/frame/view_transform.h). A look changes scene-referred light
-// alone; display-referred ink is the same bytes under every one. The preset's
-// settings.view_transform carries the transform's name, and with it the look is in every key.
+// alone; display-referred ink is the same bytes under every one. A package states its look
+// (Composition.look), which a frame carries (snapshot.fbs ViewSection.look); a preset's
+// settings.view_transform, empty unless somebody asks for another look, goes over it.
 #pragma once
 #include <array>
 #include <string_view>
 
+#include "palladion/ir/schema.h"
+
 namespace palladion::ir {
 
 struct Look {
+  schema::Look id;
   std::string_view name, view_transform;
 };
 
 inline constexpr std::array kLooks = {
-    Look{"film", "AgX film"},              // AgX with more contrast and saturation around the same middle grey
-    Look{"vivid", "Khronos PBR Neutral"},  // a surface in white light keeps the colour it was given
-    Look{"soft", "AgX"},                   // AgX alone: low contrast, highlights that fade to white
+    Look{schema::Look::Film, "film", "AgX film"},              // AgX with more contrast and saturation around the same middle grey
+    Look{schema::Look::Vivid, "vivid", "Khronos PBR Neutral"},  // a surface in white light keeps the colour it was given
+    Look{schema::Look::Soft, "soft", "AgX"},                   // AgX alone: low contrast, highlights that fade to white
 };
-inline constexpr std::string_view kDefaultLook = "film";
 
 // The view transform of the look of that name; empty where there is none.
 constexpr std::string_view look_view_transform(std::string_view name) {
   for (const Look& l : kLooks)
     if (l.name == name) return l.view_transform;
+  return {};
+}
+
+// The transform a frame is shown by: what the preset asks for, else its own look's; empty for no look.
+constexpr std::string_view shown_by(std::string_view asked, schema::Look look) {
+  if (!asked.empty()) return asked;
+  for (const Look& l : kLooks)
+    if (l.id == look) return l.view_transform;
   return {};
 }
 

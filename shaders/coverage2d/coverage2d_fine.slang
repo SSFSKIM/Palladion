@@ -28,6 +28,7 @@ groupshared uint sFirst[256];              // per pixel: the first edged entry m
 groupshared uint sCx[256];                 // per pixel: complex (two edged entries meet it)
 groupshared uint sQN;
 groupshared uint sEdged;  // edged entries from the cut
+groupshared uint sSampled;  // one past the last entry whose blend is not linear
 groupshared int sSX[64], sSY[64];  // the pattern on the grid
 
 // ---------------------------------------------------------------- coverage helpers (oracle.cpp)
@@ -189,27 +190,6 @@ bool simpleArc(uint pp,uint base,uint n,gc x,gc y) {
   }
   return k==15u;
 }
-// 64 counts below 2^32, bit by bit.
-struct Counter {
-  uint2 bits[32];
-  uint used;
-  [mutating] void reset() {
-    for (uint b=0u; b<32u; ++b) bits[b]=uint2(0u);
-    used=0u;
-  }
-  // 2^b more where `where` is set
-  [mutating] void add(uint b, uint2 where) {
-    for (; b<32u && any(where!=uint2(0u)); ++b) {
-      const uint2 carry = bits[b]&where;
-      bits[b] ^= where;
-      where = carry;
-      used = max(used,b+1u);
-    }
-  }
-  [mutating] void addAll(uint v) {
-    for (uint b=0u; b<32u && (v>>b)!=0u; ++b) if (((v>>b)&1u)!=0u) add(b,uint2(~0u));
-  }
-};
 void solvePixel(uint s,uint pp,uint ntq,int64_t Kq,gc x,gc y,uint rule) {
   uint base = sBase[s];
   bool listed = ntq<=8u;
@@ -246,7 +226,7 @@ void solvePixel(uint s,uint pp,uint ntq,int64_t Kq,gc x,gc y,uint rule) {
     const uint slot = base+(listed ? sTL[pp*8u+i] : i);
     const int4 points = raw_at(slot);
     if (!listed && !meets(edge_of(points),x,x+G2_GRID,y,y+G2_GRID)) continue;
-    const Pair r = pair(line_of(points-origin.xyxy),int2(0));
+    const Pair r = pairAny(line_of(points-origin.xyxy),int2(0));
     if (r.negative) down.add(0u,r.mask);
     else up.add(0u,r.mask);
   }
@@ -262,7 +242,9 @@ void solvePixel(uint s,uint pp,uint ntq,int64_t Kq,gc x,gc y,uint rule) {
 void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   if (failed()) return;
   const uint t = g.hard != 0u ? g.report[K_HARD+3u+group.x]&0xffffffu : gWork[at(R_TLIST,1u,group.x,0u)];
-  const uint base = gWork[at(R_TOFF,1u,t,0u)], n = gWork[at(R_TOFF,1u,t+1u,0u)] - base;
+  if (g.hard == 0u && folded(t)) return;
+  const Entries of = entriesOf(t);
+  const uint base = of.first, n = of.n;
   const uint2 p = pixelOf(t,lid);
   const gc L = gc(p.x & ~15u)*G2_GRID, top = gc(p.y & ~15u)*G2_GRID;
   if (lid < 64u) {
@@ -270,7 +252,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     sSX[lid] = int(xy&65535u);
     sSY[lid] = int(xy>>16);
   }
-  if (lid==0u) sCut=0;
+  if (lid==0u) sCut=sSampled=0u;
   sFirst[lid] = 0xffffffffu;
   if (lid == 0u) sQN = 0u;
   sCx[lid] = 0u;
@@ -287,8 +269,11 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   }
   GroupMemoryBarrierWithGroupSync();
   for (uint i = lid; i < n; i += 256u) {  // rank sort: draws are distinct within a tile
-    uint k = sKey[i], rank = 0u;
-    for (uint j = 0u; j < n; ++j) rank += sKey[j] < k ? 1u : 0u;
+    uint k = sKey[i], rank = i;
+    if (!of.ordered) {
+      rank = 0u;
+      for (uint j = 0u; j < n; ++j) rank += sKey[j] < k ? 1u : 0u;
+    }
     sOrd[rank] = i;
   }
   GroupMemoryBarrierWithGroupSync();
@@ -300,6 +285,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     sK[s] = int(gWork[pw + 2u]);
     sBase[s] = sb;
     if (cnt==0u && (gDraws[d*G2_DRAW_WORDS+10u]&2u)!=0u) InterlockedMax(sCut,s);
+    if (!linearBlend(PAINT_BLEND(whatOf(d*G2_DRAW_WORDS)))) InterlockedMax(sSampled,s+1u);
   }
   GroupMemoryBarrierWithGroupSync();
   if (lid == 0u) {  // the segments of the entries from the cut, prefix-summed for the complexity pass
@@ -317,8 +303,9 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   GroupMemoryBarrierWithGroupSync();
   const uint cut = sCut;
   const bool allOpaque = opaqueTile(sDraw[cut],sCnt[cut] == 0u);
-  // complexity: two different edged entries meeting a pixel make it complex
-  if (sEdged >= 2u) {
+  // complexity: two different edged entries meeting a pixel make it complex, or one where a blend is not linear
+  const bool sampled = sSampled > cut;
+  if (sEdged >= (sampled ? 1u : 2u)) {
     const uint total = sSegPre[n];
     for (uint i = lid; i < total; i += 256u) {
       uint lo = cut, hi = n - 1u;  // the last s with sSegPre[s] <= i
@@ -331,6 +318,10 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       visit(seg_at(sBase[s] + (i - sSegPre[s])), L, top, 0u, s, 0u);
     }
     GroupMemoryBarrierWithGroupSync();
+    if (sampled) {
+      if (sFirst[lid] != 0xffffffffu) sCx[lid] = 1u;
+      GroupMemoryBarrierWithGroupSync();
+    }
   }
 
   const bool complex = sCx[lid]!=0u;

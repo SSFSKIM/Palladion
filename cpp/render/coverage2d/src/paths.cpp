@@ -6,7 +6,6 @@
 #include <cstring>
 #include <mutex>
 #include <new>
-#include <shared_mutex>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -57,44 +56,98 @@ void put_points(const P* from, size_t count, U* to, U* box) {
   std::memcpy(box,v,sizeof v);
 }
 
-// Eight curves in one, as lane `j` of `to`; `all` of them are there.
+// The groups of a path's `verbs`, whose words are written, and how far it goes (PathWords): the
+// same sums in the same order whatever the processor's lanes.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpsabi"  // every function that takes lanes is inlined
+#define PLD_INLINE __attribute__((always_inline))
 typedef float F8 __attribute__((vector_size(32)));
 typedef int32_t I8 __attribute__((vector_size(32)));
-void group(const PathWords::Curves& c, size_t all, bool lines, PathWords::Groups& to, size_t j) {
-  F8 x[4], y[4];
-  std::memcpy(x,c.x,sizeof x);
-  std::memcpy(y,c.y,sizeof y);
-  const auto least = [](F8 a, F8 b) { return b < a ? b : a; };
-  const auto most = [](F8 a, F8 b) { return a < b ? b : a; };
-  // Of a line the last points are all one.
-  F8 x0 = least(x[0],x[1]), x1 = most(x[0],x[1]), y0 = least(y[0],y[1]), y1 = most(y[0],y[1]);
-  if (!lines) {
-    x0 = least(x0,least(x[2],x[3])); x1 = most(x1,most(x[2],x[3]));
-    y0 = least(y0,least(y[2],y[3])); y1 = most(y1,most(y[2],y[3]));
-  }
-  const F8 across = (x1-x0)*(x1-x0)+(y1-y0)*(y1-y0);
-  float bx0=1e30f, by0=1e30f, bx1=-1e30f, by1=-1e30f, reach=0, bent=0, sum=0, largest=0, roots=0;
-  for (size_t i=0; i<all; ++i) {
-    bx0 = std::min(bx0,x0[i]); bx1 = std::max(bx1,x1[i]);
-    by0 = std::min(by0,y0[i]); by1 = std::max(by1,y1[i]);
-    reach = std::max(reach,across[i]);
-  }
-  if (!lines) {
-    const F8 ax = x[0]-2*x[1]+x[2], ay = y[0]-2*y[1]+y[2], bx = x[1]-2*x[2]+x[3], by = y[1]-2*y[2]+y[3];
-    const F8 first = ax*ax+ay*ay, second = bx*bx+by*by;
-    for (size_t i=0; i<all; ++i) {
-      if (c.lines[i]) continue;
-      const float d = std::sqrt(c.quads[i] ? first[i]*(1/16.f) : std::max(first[i],second[i])*(9/16.f));
-      ++bent; sum += d; largest = std::max(largest,d); roots += std::sqrt(d);
-    }
-  }
+PLD_INLINE inline void group_lanes(const U* words, size_t verbs, PathWords::Groups* over, PathWords& path) {
+  const U* v = words+G2_HEADER;
+  const U* points = words+words[1];
+  const I8 lane{0,1,2,3,4,5,6,7};
+  const F8 zero{};
+  const auto fold = [](F8 a, auto&& of) PLD_INLINE {
+    a = of(a,__builtin_shufflevector(a,a,4,5,6,7,0,1,2,3));
+    a = of(a,__builtin_shufflevector(a,a,2,3,0,1,6,7,4,5));
+    return float(of(a,__builtin_shufflevector(a,a,1,0,3,2,5,4,7,6))[0]);
+  };
+  const auto min = [](F8 a, F8 b) PLD_INLINE { return __builtin_elementwise_min(a,b); };
+  const auto max = [](F8 a, F8 b) PLD_INLINE { return __builtin_elementwise_max(a,b); };
+  const auto least = [&](F8 a) PLD_INLINE { return fold(a,min); };
+  const auto most = [&](F8 a) PLD_INLINE { return fold(a,max); };
+  const auto sum_of = [&](F8 a) PLD_INLINE { return fold(a,[](F8 x, F8 y) PLD_INLINE { return x+y; }); };
   constexpr float up = 1+0x1p-20f;
-  to.x[j] = .5f*bx0+.5f*bx1;
-  to.y[j] = .5f*by0+.5f*by1;
-  to.w[j] = std::max(bx1-to.x[j],to.x[j]-bx0)*up;
-  to.h[j] = std::max(by1-to.y[j],to.y[j]-by0)*up;
-  to.reach[j] = std::sqrt(reach)*up;
-  to.count[j] = float(all); to.bent[j] = bent; to.sum[j] = sum; to.most[j] = largest; to.roots[j] = roots;
+  for (size_t at=0, j=0; at<verbs; at+=N, ++j) {
+    const size_t all = std::min(N,verbs-at);
+    alignas(32) U q[4][2*N];
+    alignas(32) int32_t kind[N];
+    for (size_t i=0; i<N; ++i) {
+      const U* one = v+G2_VERB_WORDS*std::min(i,all-1);  // past the last, the last again: it moves no box
+      kind[i] = int32_t(one[0]);
+      std::memcpy(q[0]+2*i,points+2*size_t(one[1]),8);
+      const U* to = points+2*size_t(one[2]);
+      std::memcpy(q[1]+2*i,to,8);
+      std::memcpy(q[2]+2*i,to+2*(one[0]>2),8);
+      std::memcpy(q[3]+2*i,to+2*(one[0]-2),8);
+    }
+    v += G2_VERB_WORDS*all;
+    F8 x[4], y[4];
+    for (int k=0; k<4; ++k) {
+      F8 a, b;
+      std::memcpy(&a,q[k],sizeof a);
+      std::memcpy(&b,q[k]+N,sizeof b);
+      x[k] = __builtin_shufflevector(a,b,0,2,4,6,8,10,12,14);
+      y[k] = __builtin_shufflevector(a,b,1,3,5,7,9,11,13,15);
+    }
+    I8 kinds;
+    std::memcpy(&kinds,kind,sizeof kinds);
+    const I8 there = lane < int32_t(all);
+    const F8 x0 = min(min(x[0],x[1]),min(x[2],x[3])), x1 = max(max(x[0],x[1]),max(x[2],x[3]));
+    const F8 y0 = min(min(y[0],y[1]),min(y[2],y[3])), y1 = max(max(y[0],y[1]),max(y[2],y[3]));
+    const F8 across = (x1-x0)*(x1-x0)+(y1-y0)*(y1-y0);
+    const F8 dx = __builtin_elementwise_abs(x[1]-x[0])+__builtin_elementwise_abs(x[2]-x[1])+__builtin_elementwise_abs(x[3]-x[2]);
+    const F8 dy = __builtin_elementwise_abs(y[1]-y[0])+__builtin_elementwise_abs(y[2]-y[1])+__builtin_elementwise_abs(y[3]-y[2]);
+    path.across += sum_of(there ? dx : zero);
+    path.down += sum_of(there ? dy : zero);
+    const float bx0 = least(x0), bx1 = most(x1), by0 = least(y0), by1 = most(y1);
+    float bent = 0, sum = 0, largest = 0, roots = 0;
+    const I8 curved = there & (kinds > 2);
+    if (most(curved ? zero+1 : zero) > 0) {
+      const F8 ax = x[0]-2*x[1]+x[2], ay = y[0]-2*y[1]+y[2], bx = x[1]-2*x[2]+x[3], by = y[1]-2*y[2]+y[3];
+      const F8 first = ax*ax+ay*ay, second = bx*bx+by*by;
+      const F8 d = __builtin_elementwise_sqrt(curved ? (kinds == 3 ? first*(1/16.f) : max(first,second)*(9/16.f)) : zero);
+      bent = sum_of(curved ? zero+1 : zero);
+      sum = sum_of(d);
+      largest = most(d);
+      roots = sum_of(__builtin_elementwise_sqrt(d));
+    }
+    PathWords::Groups& to = over[j/N];
+    const size_t k = j%N;
+    to.x[k] = .5f*bx0+.5f*bx1;
+    to.y[k] = .5f*by0+.5f*by1;
+    to.w[k] = std::max(bx1-to.x[k],to.x[k]-bx0)*up;
+    to.h[k] = std::max(by1-to.y[k],to.y[k]-by0)*up;
+    to.reach[k] = std::sqrt(most(across))*up;
+    to.count[k] = float(all); to.bent[k] = bent; to.sum[k] = sum; to.most[k] = largest; to.roots[k] = roots;
+  }
+}
+using GroupCurves = void (*)(const U*, size_t, PathWords::Groups*, PathWords&);
+void group_plain(const U* words, size_t verbs, PathWords::Groups* over, PathWords& path) { group_lanes(words,verbs,over,path); }
+#if defined(__x86_64__)
+__attribute__((target("avx2"))) void group_avx2(const U* words, size_t verbs, PathWords::Groups* over, PathWords& path) {
+  group_lanes(words,verbs,over,path);
+}
+#endif
+#undef PLD_INLINE
+#pragma GCC diagnostic pop
+GroupCurves group_curves() {
+#if defined(__x86_64__)
+  static const bool found = __builtin_cpu_supports("avx2");
+  if (found) return group_avx2;
+#endif
+  return group_plain;
 }
 }  // namespace
 
@@ -167,6 +220,20 @@ uint64_t name_hash(std::span<const U> words) {
 Chunk::Chunk(size_t bytes)
     : memory(std::make_unique_for_overwrite<Line[]>((bytes+sizeof(Line)-1)/sizeof(Line))),
       at(memory[0].bytes), end(at+bytes), size(bytes) {}
+Chunk::Chunk(std::shared_ptr<ChunkPool> from) : pool(std::move(from)), size(ChunkPool::kSize) {
+  {
+    std::lock_guard l(pool->m);
+    if (!pool->free.empty()) memory = std::move(pool->free.back()), pool->free.pop_back();
+  }
+  if (!memory) memory = std::make_unique_for_overwrite<Line[]>(size/sizeof(Line));
+  at = memory[0].bytes;
+  end = at+size;
+}
+Chunk::~Chunk() {
+  if (!pool) return;
+  std::lock_guard l(pool->m);
+  if (pool->free.size() < ChunkPool::kMost) pool->free.push_back(std::move(memory));
+}
 
 // An entry's parts, one after another: itself, its name, the words, then from
 // the next multiple of 32 the groups.
@@ -180,8 +247,11 @@ Chunks::Layout Chunks::begin(const PathName& name, size_t verbs, size_t points) 
   const size_t most = sizeof(PathEntry)+4*(name.words.size()+G2_HEADER+G2_VERB_WORDS*verbs+2*points)+
                       sizeof(PathWords::Groups)*(verbs/(N*N)+1)+2*kAlign;
   if (chunks_.empty() || size_t(chunks_.back()->end-chunks_.back()->at) < most) {
-    chunks_.push_back(std::make_shared<Chunk>(std::max(next_,most)));
-    next_ = std::min(2*next_,size_t(1)<<18);
+    if (pool_ && most <= ChunkPool::kSize) chunks_.push_back(std::make_shared<Chunk>(pool_));
+    else {
+      chunks_.push_back(std::make_shared<Chunk>(std::max(next_,most)));
+      next_ = std::min(2*next_,size_t(1)<<18);
+    }
   }
   Chunk& in = *chunks_.back();
   auto* entry = new (in.at) PathEntry;
@@ -191,19 +261,16 @@ Chunks::Layout Chunks::begin(const PathName& name, size_t verbs, size_t points) 
   return {&in,entry,at+name.words.size(),nullptr,most};
 }
 // The words are written; the groups after them.
-const PathEntry* Chunks::finish(Layout& l, size_t verbs) {
+const PathEntry* Chunks::finish(Layout& l, size_t verbs, U lines) {
   const auto aligned = [](std::byte* at) { return at+(-reinterpret_cast<uintptr_t>(at)&(kAlign-1)); };
   const size_t blocks = (verbs+N-1)/N, groups = (blocks+N-1)/N;
   auto* over = reinterpret_cast<PathWords::Groups*>(aligned(reinterpret_cast<std::byte*>(l.points)));
   PathWords& p = l.entry->path;
   p.words = {l.words,l.points};
   p.groups = {over,groups};
-  for (size_t g=0; g<blocks; ++g) {
-    if (g%N == 0) new (over+g/N) PathWords::Groups;
-    PathWords::Curves c;
-    const bool lines = p.curves(g,c);
-    group(c,std::min(N,verbs-N*g),lines,over[g/N],g%N);
-  }
+  p.lines = lines;
+  for (size_t g=0; g<groups; ++g) new (over+g) PathWords::Groups;
+  group_curves()(l.words,verbs,over,p);
   if (groups) {
     PathWords::Groups& last = over[groups-1];
     for (size_t j=blocks-N*(groups-1); j<N; ++j) {  // no group: in no tile
@@ -224,13 +291,15 @@ const PathEntry* Chunks::pack(const PathName& name, const scene::Path32& src) {
   if (src.points.size() > (UINT32_MAX-G2_HEADER)/8) throw Refused{"P0 path offsets"};
   Layout l = begin(name,src.verbs.size()+1,src.points.size());
   U* w = l.words+G2_HEADER;
-  U start=0, cur=0, at=0;
+  U start=0, cur=0, at=0, lines=0, end=UINT32_MAX;
   const auto verb = [&](U points, U from, U to) {
+    lines += from != end;
+    end = to+points-2;
     w[0] = points; w[1] = from; w[2] = to;
     w += G2_VERB_WORDS;
   };
   const auto close = [&] {
-    if (cur != start) verb(2,cur,start);
+    if (cur != start && src.points[cur] != src.points[start]) verb(2,cur,start);
     cur = start;
   };
   for (auto code : src.verbs) {
@@ -250,7 +319,7 @@ const PathEntry* Chunks::pack(const PathName& name, const scene::Path32& src) {
   l.words[1] = U(w-l.words);
   put_points(src.points.data(),src.points.size(),w,l.words+2);
   l.points = w+2*src.points.size();
-  return finish(l,verbs);
+  return finish(l,verbs,lines);
 }
 const PathEntry* Chunks::pack(const PathName& name, const curve::Contours& src) {
   const size_t n = src.points.size();
@@ -258,83 +327,108 @@ const PathEntry* Chunks::pack(const PathName& name, const curve::Contours& src) 
   Layout l = begin(name,n,n);
   U* w = l.words+G2_HEADER;
   U i = 0;
+  const auto verb = [&](U points, U from, U to) {
+    w[0] = points; w[1] = from; w[2] = to;
+    w += G2_VERB_WORDS;
+  };
   for (U end : src.ends) {
     const U start = i;
-    for (; i<end; ++i, w+=G2_VERB_WORDS) {
-      w[0] = 2; w[1] = i; w[2] = i+1;
+    while (i+1 < end) {
+      const U control = src.controls[i+1];
+      verb(2+control,i,i+1);
+      i += 1+control;
     }
-    w[-1] = start;
+    if (!(src.points[i] == src.points[start])) verb(2,i,start);
+    ++i;
   }
-  l.words[0] = U(n);
+  const size_t verbs = size_t(w-l.words-G2_HEADER)/G2_VERB_WORDS;
+  l.words[0] = U(verbs);
   l.words[1] = U(w-l.words);
   put_points(src.points.data(),n,w,l.words+2);
   l.points = w+2*n;
-  return finish(l,n);
+  return finish(l,verbs,U(src.ends.size()));
 }
 const PathEntry* Chunks::copy(const PathEntry& e) {
   const auto& p = e.path;
   Layout l = begin(e.name,p.words[0],(p.words.size()-p.words[1])/2);
   l.points = std::ranges::copy(p.words,l.words).out;
-  return finish(l,p.words[0]);
+  return finish(l,p.words[0],p.lines);
 }
 
 // -------------------------------------------------------------------- store
+PathStore::Table::Table(size_t n)
+    : slots(static_cast<std::atomic<uint64_t>*>(std::calloc(n,sizeof(std::atomic<uint64_t>)))), mask(n-1) {
+  static_assert(std::atomic<uint64_t>::is_always_lock_free);
+  if (!slots) throw std::bad_alloc();
+}
 const PathEntry* PathStore::Table::find(const PathName& name) const {
-  const size_t mask = slots.size()-1;
-  for (size_t i=name.hash&mask;; i=(i+1)&mask) {
-    const Slot& s = slots[i];
-    if (!s.entry || (s.hash == name.hash && std::ranges::equal(s.entry->name.words,name.words))) return s.entry;
+  for (size_t i=name.hash;; ++i) {
+    const uint64_t s = slot(i).load(std::memory_order_acquire);
+    if (!s) return nullptr;
+    if (s>>48 != name.hash>>48) continue;
+    const PathEntry* e = entry(s);
+    if (e->name.hash == name.hash && std::ranges::equal(e->name.words,name.words)) return e;
   }
 }
-bool PathStore::Table::insert(const PathEntry* e) {
-  if (find(e->name)) return false;
-  const auto place = [](std::vector<Slot>& in, const Slot& s) {
-    size_t i = s.hash&(in.size()-1);
-    while (in[i].entry) i = (i+1)&(in.size()-1);
-    in[i] = s;
-  };
-  if (++count > slots.size()/2) {
-    std::vector<Slot> more(4*slots.size());
-    for (const Slot& s : slots) if (s.entry) place(more,s);
-    slots = std::move(more);
+void PathStore::Table::insert(const PathEntry* e) {
+  const uint64_t mine = reinterpret_cast<uintptr_t>(e)|e->name.hash>>48<<48;
+  for (size_t i=e->name.hash;; ++i) {
+    uint64_t s = 0;
+    if (slots[i&mask].compare_exchange_strong(s,mine,std::memory_order_acq_rel,std::memory_order_acquire)) return;
+    if (s>>48 == mine>>48 && entry(s)->name.hash == e->name.hash && std::ranges::equal(entry(s)->name.words,e->name.words)) return;
   }
-  place(slots,{e->name.hash,e});
-  return true;
 }
 
-PathStore::PathStore(size_t bytes) : half_(bytes/2), now_(std::make_shared<Table>()) {}
+// A path with a verb takes some 450 bytes, so the bytes run out before half the slots.
+PathStore::PathStore(size_t bytes)
+    : half_(bytes/2), slots_(std::bit_ceil(std::max(half_/128,size_t(64)))), now_(std::make_shared<Table>(slots_)),
+      pool_(std::make_shared<ChunkPool>()), seen_(std::make_unique<std::atomic<U>[]>(kSeen)) {}
 PathStore::~PathStore() = default;
 
 PathStore::Held PathStore::find(std::span<const PathName> names, std::span<const PathEntry*> found,
                                 std::vector<U>& older) const {
-  std::shared_lock l(m_);
-  const auto slot = [&](const PathName& n) -> const Table::Slot& { return now_->slots[n.hash&(now_->slots.size()-1)]; };
+  const Held in = [&] {
+    std::lock_guard l(m_);
+    return Held{now_,before_};
+  }();
+  const auto& [now, before] = in;
   for (size_t i=0; i<names.size(); ++i) {
-    if (i+8 < names.size()) __builtin_prefetch(&slot(names[i+8]));
-    if (i+4 < names.size()) soon(slot(names[i+4]).entry,sizeof(PathEntry)+128);
-    found[i] = now_->find(names[i]);
-    if (!found[i] && before_ && (found[i] = before_->find(names[i]))) older.push_back(U(i));
+    if (i+8 < names.size()) __builtin_prefetch(&now->slot(names[i+8].hash));
+    if (i+4 < names.size()) soon(Table::entry(now->slot(names[i+4].hash).load(std::memory_order_acquire)),sizeof(PathEntry)+128);
+    found[i] = now->find(names[i]);
+    if (!found[i] && before && (found[i] = before->find(names[i]))) older.push_back(U(i));
   }
-  return {now_,before_};
+  return in;
+}
+bool PathStore::again(const PathName& name) const {
+  // The geometry's hash leads a name's, so any of its bits will do.
+  std::atomic<U>& at = seen_[name.hash%kSeen];
+  const U mark = U(name.hash>>32)|1;
+  if (at.load(std::memory_order_relaxed) == mark) return true;
+  at.store(mark,std::memory_order_relaxed);
+  return false;
 }
 void PathStore::keep(const Chunks& made) {
   for (const auto& chunk : made.all()) {
-    if (chunk->size > half_) continue;  // it would push out everything else
+    if (chunk->size > half_ || chunk->entries.size() > slots_/2) continue;  // it would push out everything else
     std::shared_ptr<const Table> dropped;  // freed after the lock
-    std::unique_lock l(m_);
-    if (now_->bytes+chunk->size > half_) {
-      dropped = std::exchange(before_,now_);
-      now_ = std::make_shared<Table>();
+    std::shared_ptr<Table> to;
+    {
+      std::lock_guard l(m_);
+      if (now_->bytes+chunk->size > half_ || now_->count+chunk->entries.size() > slots_/2) {
+        auto fresh = std::make_shared<Table>(slots_);
+        dropped = std::exchange(before_,std::exchange(now_,std::move(fresh)));
+      }
+      to = now_;
+      to->chunks.push_back(chunk);
+      to->bytes += chunk->size;
+      to->count += chunk->entries.size();
     }
-    bool any = false;
-    for (const PathEntry* e : chunk->entries) any |= now_->insert(e);
-    if (!any) continue;  // another worker made the same
-    now_->bytes += chunk->size;
-    now_->chunks.push_back(chunk);
+    for (const PathEntry* e : chunk->entries) to->insert(e);
   }
 }
 size_t PathStore::bytes() const {
-  std::shared_lock l(m_);
+  std::lock_guard l(m_);
   return now_->bytes+(before_ ? before_->bytes : 0);
 }
 }  // namespace palladion::render::coverage2d::bin

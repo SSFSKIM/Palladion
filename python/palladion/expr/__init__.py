@@ -16,6 +16,9 @@ function's progress), constants, and reads of another node's evaluated state
 assigns. A read is never concrete in Python,
 whatever clips are attached later: it counts as varying with time.
 
+`ago(value, seconds)` is a value a moment ago, and `time(since=action)` the time since an item
+of the timeline starts; both are written out when the scene is compiled.
+
 `loop(count, init, body)` is a bounded loop with a constant trip count, one node
 however many iterations (C1 FD4): a sum of 200 terms stays small, where a Python
 `for` over traced values unrolls into 200 copies of its body.
@@ -64,7 +67,7 @@ from palladion.ir.schema_fb import ExprType as Type
 from . import _nodes
 
 __all__ = [
-    "Expr", "Op", "Type", "time", "param", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
+    "Expr", "Op", "Type", "time", "ago", "param", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
     "logical_and", "logical_or", "sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "sinh",
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
     "summation", "read", "leaves", "replace_leaves", "substitute", "add_escape_case", "set_reactive_form",
@@ -287,6 +290,15 @@ _CONVERSIONS = ("float()", "int()", "an integer use", "bool()", "format()", "rou
 _REACTIVE_GENERIC = "keep it an expression (attach it to a property, or use where() for a choice)"
 _REACTIVE_FORMS: dict[str, str] = {}
 
+# Two nodes of Python's own, which no package holds: the timeline's compile writes each out in the
+# engine's operations once the solve has said when everything plays (`timeline/moments.py`). `AT`
+# is its first operand as it is at the second, a time (`ago`), and `SINCE` the scene's time less
+# its owner's, a point of the timeline (`time(since=...)`). Both read the time, and their operands
+# are operands like any other, so whatever looks for what an expression reads finds it.
+AT, SINCE = 254, 255
+_OP_NAMES.update({AT: "at", SINCE: "since"})
+moments_made = False  # whether this process made either: a compile looks for them only then
+
 
 def set_reactive_form(what: str, text: str) -> None:
     """The sentence the core's refusal of conversion `what` (one of `_CONVERSIONS`:
@@ -319,15 +331,6 @@ def add_escape_case(code: str, applies: Callable[[Expr], bool], reads: str, reac
     if not callable(applies):
         raise TypeError(f"applies is a function of an Expr, not {type(applies).__name__}")
     _ESCAPES[code] = (applies, str(reads), str(reactive))
-
-
-def nodes(roots) -> list[Expr]:
-    """Every distinct node the expressions `roots` are made of, in no order: the quick walk."""
-    seen, layer = {}, {id(e): e for e in roots}
-    while layer:
-        seen.update(layer)
-        layer = {id(a): a for e in layer.values() for a in e.args if id(a) not in seen}
-    return list(seen.values())
 
 
 def leaves(*roots: Expr):
@@ -383,11 +386,73 @@ def _operator(op: int, a, b):
 _NODES.setup(Expr, Op, Type, _lift, _operator)
 const, lift, _f64, _bool = _NODES.const, _NODES.lift, _NODES.f64, _NODES.boolean
 _unary, _binary, _compare = _NODES.unary, _NODES.binary, _NODES.compare
+pairwise, folded, reads_in, packed = _NODES.pairwise, _NODES.folded, _NODES.reads_in, _NODES.packed  # whole lists (`_nodes`)
 
 
-def time() -> Expr:
-    """Absolute scene time in seconds (FD6: the only way it enters an expression)."""
-    return Expr(Op.Time, Type.F64)
+def holds(e, *ops) -> bool:
+    """Whether `e` or an operand of it, at any depth, is one of `ops`."""
+    seen, stack = set(), [e]
+    while stack:
+        x = stack.pop()
+        if id(x) not in seen:
+            seen.add(id(x))
+            if x.op in ops:
+                return True
+            stack.extend(x.args)
+    return False
+
+
+def time(since=None) -> Expr:
+    """Absolute scene time in seconds (FD6: the only way it enters an expression).
+
+    `time(since=action)`: the seconds since `action`, an item of the timeline, starts, below 0
+    until it does. It follows the action wherever the timeline or its narration puts it. `since`
+    is also a point of the timeline (`action.end`, a cue, `action.start + 1`), or seconds from
+    the scene's start: `P.Dot([X.maximum(X.time(since=go), 0) * speed, 0, 0])` leaves with `go`.
+    What is taken before the timeline is known (a number's first digits) has it 0, as `since` begins."""
+    if since is None:
+        return Expr(Op.Time, Type.F64)
+    global moments_made
+    from palladion.timeline.moments import point_of
+
+    point = point_of(since)
+    if isinstance(point, float):
+        return time() - point
+    moments_made = True
+    return Expr(SINCE, Type.F64, (time(),), 0.0, 0, point)
+
+
+def ago(value, seconds):
+    """What `value` was `seconds` before: an expression of the value a moment ago, at each
+    instant. `value` is what an expression or a point is (`tracker.value`,
+    `dot.live.get_center()`), or a tuple, list or array of such; `seconds` a number or an
+    expression, so a delay can grow with a distance, along a curve too:
+
+        P.ParametricFunction(lambda x: (x, X.sin(X.ago(angle.value, x / speed)), 0), ...)
+
+    Before the scene's start a value is what it starts as. Refused where the scene is built, by
+    name, when what moves the value is not known in closed form (an updater, a spring, a warp)."""
+    if isinstance(value, np.ndarray):
+        out = np.empty(value.shape, dtype=object)
+        for i, v in np.ndenumerate(value):
+            out[i] = ago(v, seconds)
+        return out.view(type(value)) if value.ndim else out.item()
+    if isinstance(value, (tuple, list)):
+        return type(value)(ago(v, seconds) for v in value)
+    if not isinstance(value, Expr) and hasattr(value, "imag") and hasattr(value, "conjugate") \
+            and not isinstance(value, (int, float, complex, np.number)):
+        return type(value)(ago(value.real, seconds), ago(value.imag, seconds))
+    global moments_made
+    from palladion.timeline.moments import guard
+
+    guard(value)
+    value, delay = lift(value), _f64(seconds)
+    if not value.has_time or delay.op == Op.Const and delay.value == 0:
+        return value
+    if delay.op == Op.Const and not math.isfinite(delay.value):
+        raise ValueError(f"ago: a finite number of seconds, not {delay.value}")
+    moments_made = True
+    return Expr(AT, value.type, (value, time() - delay), 0.0, 0, call_site())
 
 
 def param(i: int = 0) -> Expr:
@@ -944,6 +1009,9 @@ _EVAL = _EvalRules({
     Op.Lt: lambda a, b: _f(a < b), Op.Le: lambda a, b: _f(a <= b), Op.Eq: lambda a, b: _f(a == b),
     Op.Not: lambda a: _f(a == 0), Op.And: lambda a, b: _f(a != 0 and b != 0),
     Op.Or: lambda a, b: _f(a != 0 or b != 0), Op.Mod: _mod,
+    # Before the timeline is solved, at the values a scene starts with: a value was what it starts as,
+    # and what `since` names begins.
+    AT: lambda v, when: v, SINCE: lambda now: now,
 })
 
 
@@ -1052,6 +1120,9 @@ class Graph(_NODES.Graph):
                              "(Graph.write(b, tables)); a bare graph has no resources")
         if self.unbound is not None:
             raise ValueError("a loop variable is used outside its loop")
+        if moments_made and (e := next((e for e in self.nodes if e.op in (AT, SINCE)), None)) is not None:
+            raise NotImplementedError(f"{'ago(...)' if e.op == AT else 'time(since=...)'} in a value the timeline "
+                                      "does not write out: give it to a ValueTracker, and read the tracker there")
         if self._meets(b):
             return b.ExprGraph(*self.records(tables))
         index = {id(e): i for i, e in enumerate(self.nodes)}

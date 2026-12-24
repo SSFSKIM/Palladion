@@ -65,6 +65,7 @@ enum Stage : uint32_t {
     AllCommands = 1u << 9,  // ALL_COMMANDS: every stage above
     Host = 1u << 10,        // HOST: a pseudo-stage, the host's accesses; not among ALL_COMMANDS' (no queue runs it)
     IndexInput = 1u << 11,  // INDEX_INPUT: an indexed draw's fetch of its indices
+    StructureBuild = 1u << 12,  // ACCELERATION_STRUCTURE_BUILD: builds and refits, and copies of structures
 };
 // VkAccessFlags2 bits the layer records.
 enum Access : uint32_t {
@@ -82,10 +83,12 @@ enum Access : uint32_t {
     MemoryWrite = 1u << 11,  // "all write accesses"
     HostRead = 1u << 12,
     IndexRead = 1u << 13,
+    StructureRead = 1u << 14,
+    StructureWrite = 1u << 15,
 };
 }  // namespace vk
 namespace mtl {
-enum Stage : uint32_t { Vertex = 1u << 0, Fragment = 1u << 1, Tile = 1u << 2, Dispatch = 1u << 3, Blit = 1u << 4 };
+enum Stage : uint32_t { Vertex = 1u << 0, Fragment = 1u << 1, Tile = 1u << 2, Dispatch = 1u << 3, Blit = 1u << 4, StructureBuild = 1u << 5 };
 }
 
 // One operation that ran: an access of a resource in one stage. Operations that did not run (a draw that produced no

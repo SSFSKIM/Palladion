@@ -20,3 +20,14 @@ name = "svg-import-identity"
 hosts = ["cross"]
 consumes = [{ job = "svg-import", hosts = ["mac", "l4"] }]
 run = 'cmp "$PALLADION_GATE_INPUTS/svg-import/mac/written.sha256" "$PALLADION_GATE_INPUTS/svg-import/l4/written.sha256"'
+
+[[job]]
+# The same files as scene packages: each is imported into the nodes of a package, and the CPU's drawing of its first
+# frame is held against the unpatched resvg's picture; compare/known-package.tsv lists the files that differ. For a
+# change to the import, or to how the CPU draws a package's 2D content.
+name = "svg-package"
+hosts = ["l4"]
+needs = ["build"]
+blobs = "ci/blobs/c2.json"
+run = 'cmake --build --preset release --target pld-n5-package > /dev/null && CARGO_TARGET_DIR="$PWD/build/svg-import" rust/palladion_vector/compare/check-package.sh "$PALLADION_GATE_BLOBS/s2-illustrations.tar.gz" "$PALLADION_GATE_BLOBS/resvg-0.51.0.tar.gz" build/release/bin/pld-n5-package "$PALLADION_ARTIFACTS"'
+timeout = 20

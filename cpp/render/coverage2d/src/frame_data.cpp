@@ -68,8 +68,7 @@ const StepData* FrameData::build(const ir::Hash& step, const regions::FrameConte
         executor = own.get();
       }
       const CpuStep& drawn = drawn_->sizes(d.step, *executor);
-      const auto n = drawn.bytes();
-      s->bytes += sizeof(CpuStep) + n.index + n.words + n.paint + drawn.counts().size_bytes();
+      s->bytes += drawn.kept_bytes();
       d.lists = tile_lists(drawn);
       s->bytes += d.lists.tiles.capacity() * 4;
       d.drawn = &drawn;
@@ -100,7 +99,7 @@ const FrontData* FrameData::front(const ir::Hash& step, const regions::FrameCont
       u = {};
       u.refusal = *e.what() ? e.what() : "coverage2d: a step could not be laid out";
     }
-    s->bytes += u.draws.capacity() * sizeof(bin::Draw) + u.gradients.capacity() * 4 + u.paths.capacity() * sizeof(bin::Path);
+    s->bytes += u.draws.capacity() * sizeof(bin::Draw) + u.tables.capacity() * 4 + u.paths.capacity() * sizeof(bin::Path);
     s->front_ready.store(true, std::memory_order_release);
   });
   return &s->front;

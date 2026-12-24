@@ -70,11 +70,16 @@ By hand, recorded here, repeated when the renderer changes and at `C9`'s close:
 
 ## Progress
 
+- [ ] (2026-12-24) **The exact renderer for whole scenes, ahead of the rest of this plan** (the owner's order; root `I4`, reference strategy 9). Its design, builders and progress are in [a plan of its own](2026-12-24-p1-c9-exact-renderer.md).
 - **M1: done 2026-12-22** (item 5 waits for the importers). Clean search after the last fix: `package` 24 CPU-hours, `typeset` 8, `pldn` and `ipc` 4 each. `package`'s corpus reaches 74% of the lines of the IR, the evaluator, the build stages and the curve library; what it never reaches is the external step, whose values come from the builder's Python, and the stroker, which only a renderer calls.
 - **M2: done 2026-12-22.** In #716. The hang and the damaged caches pass on Linux; order, kills and damage on Metal and on the L4. The order check takes 43 s on either and joins premerge.
 - **M3: done 2026-12-22.** In #716. The fixed list (252 cases, 20 s at most, in premerge) and the five closed-form fixtures pass on both backends, and every pixel agrees between them within 1 code. About 85,000 random cases on the CPU mirror show no wrong picture.
-- **M3 on `C12`'s frame loop: 2D done 2026-12-22**, in #792 and again on the forty-sixth landing's tree, whose default is `N5`'s 2D function. With either 2D function 72,000 random cases on Mesa's CPU driver show no wrong picture, and the fixed list passes on the L4 (today's 2D function; `N5`'s runs in the landing's premerge) and on the mini (`N5`'s). The closed-form fixtures and `M2`'s order check follow once `palladion render` or `frame` runs on the loop.
+- **M3 on `C12`'s frame loop: 2D done 2026-12-22**, in #792 and again on the forty-sixth landing's tree, whose default is `N5`'s 2D function. With either 2D function 72,000 random cases on Mesa's CPU driver show no wrong picture, and the fixed list passes on the L4 (today's 2D function; `N5`'s runs in the landing's premerge) and on the mini (`N5`'s). Drawn again on 2026-12-23 with new seeds on the forty-eighth landing's tree (ecfe571db), whose stroke outlines are quadratics: no wrong picture; seven cases just outside a tolerance, logged in tech-debt issue #2. The closed-form fixtures and `M2`'s order check follow once `palladion render` or `frame` runs on the loop.
 - **M4:** 2 and 3 done 2026-12-22. On a machine without the checkout, Python, the network or a cache, `foundation_seams` renders the origin's 1,696 frames and render keys. Every premerge keeps the L4's device record (`rhi-battery`, `manifest.json`), and a driver without 4-sample targets is refused by name. 1 waits for `C7`'s chunks: no render uses two machines before then.
+
+## Evidence that closes this child
+
+The Phase 1 rule "What counts as evidence" (the owner, 2026-12-23): most checks here are properties over random inputs, formulas or public suites, which it leaves out. `M2`'s and `M4`'s scenes (`foundation_seams`, `rig`, `hold`) were picked and looked at while the checks were built, so they are regression tests. At `C9`'s close, on the frozen engine, `M2`'s order and kill checks and `M4`'s bare machine run once on three scenes new to `C9`, made by other sessions and named only then: the video that decides `A1`, one scene with a moving baked rig, and one mostly 2D with long holds. The random searches run on seeds not drawn before.
 
 ## Tolerances, registered 2026-12-22 before any run
 

@@ -26,13 +26,15 @@ TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
   EXPECT_TRUE(ran({.steps = 4}, 4).contains(lookup));
   EXPECT_FALSE(ran({.steps = 6}, 6).contains(lookup)) << "no step lies in the middle of its half";
   EXPECT_TRUE(ran({.overlay = true}, 8).contains(lookup));
-  EXPECT_FALSE(ran({.moving_overlay = true}, 8).contains(lookup));
+  EXPECT_TRUE(ran({.moving_overlay = true}, 8).contains(lookup));
   for (const Shutter& s : {Shutter{.glass = true}, {.cards = true}, {.shapes = true}}) {
     EXPECT_TRUE(ran(s, 8).contains(glass));
     EXPECT_FALSE(ran(s, 8).contains(lookup)) << "a transparent surface or a card has another member";
   }
   EXPECT_FALSE(ran({.way = 0}, 8).contains(lookup)) << "nothing moves";
   EXPECT_FALSE(ran({}, 8, true, true).contains(lookup)) << "ids are of a step";
+  EXPECT_EQ(ran({.way = 0, .dims = true}, 8), ran({.way = 0}, 8)) << "the light's mean is one view";
+  EXPECT_NE(ran({.way = 0, .dims = true}, 8, false), ran({.way = 0}, 8));
 }
 
 TEST(Shutter, AFlatObjectsMotionIsThatOfItsPlane) {

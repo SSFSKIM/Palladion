@@ -101,6 +101,7 @@ void overlay_lists(const S::FrameSnapshot& snap, int width, int height, const Pa
     const std::string step_at = "overlay.steps[" + std::to_string(si) + "]";
     if (!step) fail(step_at, "absent");
     if (step->base()) fail(step_at, "lies on a base, for draws that blend, which Tier 0 does not draw");
+    if (step->groups() && step->groups()->size()) fail(step_at, "holds groups of draws, which Tier 0 does not draw");
     if (!step->draws()) continue;
     for (uint32_t di = 0; di < step->draws()->size(); ++di) {
       const S::Draw2D* d = step->draws()->Get(di);

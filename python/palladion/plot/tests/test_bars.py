@@ -14,6 +14,7 @@ from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
 from palladion.layout.areas import Area
 from palladion.mobject import using_measure_provider
+from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.plot.regions import at_base
 from palladion.tex.tests.conftest import tool  # noqa: F401
 from palladion.timeline import Scene
@@ -480,6 +481,101 @@ def test_the_places_asked_for_are_the_places_shown(tool) -> None:
     bars = P.Axes((.5, 2.5), (0, 5), within=AREA).plot_bars({1: v.value, 2: 4.})
     assert [m.num_decimal_places for m in bars.get_bar_labels([1], num_decimal_places=0)] == [0]
     assert [m.num_decimal_places for m in bars.get_bar_labels([1])] == [2]
+
+
+# -- labels near the axes ------------------------------------------------------------------------
+SMALL = {1: .9, 2: -.02, 3: .01, 4: -.4, 5: 0.}
+SAW = {n: 2 / (math.pi * n) * (1 if n % 2 else -1) for n in range(1, 9)}
+ROOMY = Area(-6.0, -3.0, 0.5, 1.0, "plot")
+
+
+def drawn(ax) -> list:
+    """The boxes of the lines, ticks and numbers of both axes."""
+    lines = [np.array([*a.get_start()[:2], *a.get_end()[:2]], dtype=float) for a in (ax.x_axis, ax.y_axis)]
+    return lines + [box(m) for a in (ax.x_axis, ax.y_axis) for m in (*a.ticks, *getattr(a, "numbers", ()))]
+
+
+def meets(a, b, room=0.) -> bool:
+    return all(a[i] < b[i + 2] + room and b[i] < a[i + 2] + room for i in (0, 1))
+
+
+def struck(label, ax) -> bool:
+    return any(meets(label, part, .019) for part in drawn(ax))
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_label_near_the_axes_is_not_struck_by_them(turned) -> None:
+    for d, x, y in ((SMALL, (0, 6), (-1, 1)), (SAW, P.bar_range(SAW), P.data_range(SAW, zero=True, headroom=.4)),
+                    ({k: -v for k, v in SAW.items()}, P.bar_range(SAW), (-1, 1))):
+        ax = P.Axes(x, y, within=ROOMY, numbers=True)
+        bars = ax.plot_bars(d)
+        if turned:
+            P.VGroup(ax, bars).rotate(-P.PI / 2)
+        made = bars.get_bar_labels(list(d)[:4], font_size=18)
+        assert not any(struck(box(m), ax) for m in made)
+        k = 1 if turned else 0
+        for key, m in zip(d, made):  # over its bar still, and a wide bar's is over its middle
+            assert abs(m.get_center()[k] - bars[key].get_center()[k]) < m.length_over_dim(k) / 2
+
+
+def test_a_label_that_meets_nothing_is_over_the_middle_of_its_bar() -> None:
+    d = {1: .5, 2: -.4, 3: .8}
+    ax = P.Axes((0, 4), (-1, 1), within=AREA, numbers=True)
+    bars = ax.plot_bars(d)
+    for key, m in zip(d, bars.get_bar_labels(buff=.13)):
+        assert m.get_center()[0] == pytest.approx(ax.c2p(key, 0)[0], abs=1e-9)
+        near = box(m)[1] - ax.c2p(key, d[key])[1] if d[key] > 0 else ax.c2p(key, d[key])[1] - box(m)[3]
+        assert near == pytest.approx(.13, abs=1e-9)
+
+
+@pytest.mark.parametrize("key, values", [(1, np.linspace(-1, 1, 21)), (2, (.9, .2, .05, .01, 0., -.01, -.1, -.3, -.6, -.95))])
+def test_a_label_that_follows_a_value_is_clear_of_the_axes_all_the_way(key, values, tool) -> None:
+    v = P.ValueTracker(.6)
+    ax = P.Axes((.5, 8.5), (-1.2, 1.2), within=ROOMY, numbers=True) if key == 1 else P.Axes(
+        (0, 6), (-1.2, 1.2), within=ROOMY, numbers=True)
+    label, = ax.plot_bars({key: v.value}).get_bar_labels()
+    token = OWN_READS_LIVE.set(True)
+    try:
+        edges = [*label.get_corner(P.DL)[:2], *label.get_corner(P.UR)[:2]]
+    finally:
+        OWN_READS_LIVE.reset(token)
+    for at in values:
+        now = at_base(edges, "", lambda node, prop, at=at: (at, *node.current(prop)[1:]) if node is v.node else node.current(prop))
+        assert not struck(now, ax), at
+        end = ax.c2p(key, at)[1]
+        assert now[1] > end - 1e-9 if at >= 0 else now[3] < end + 1e-9
+
+
+def test_a_label_a_line_would_strike_is_refused_where_the_scene_shows_both() -> None:
+    def made(axes: bool):
+        ax = P.Axes(P.bar_range(SMALL), P.data_range(SMALL, zero=True), within=ROOMY, numbers=True)
+        bars = ax.plot_bars(SMALL)
+        s = P.Scene(fps=10)
+        s.add(*[ax] * axes, bars, bars.get_bar_labels())
+        return s
+
+    made(False).to_wire()
+    both = made(True)
+    with pytest.raises(ValueError, match=r"the label of the bar 4 is struck by the x axis: leave more room for it, y_range=P\.data_"):
+        both.to_wire()
+
+
+def test_a_label_wider_than_its_bar_keeps_off_a_taller_one_beside_it() -> None:
+    d = {k: k / 3 for k in range(-3, 0)}
+    ax = P.Axes((-4, 0), (-1.5, 1.5), within=ROOMY)
+    bars = ax.plot_bars(d)
+    for m, left in zip(bars.get_bar_labels(font_size=26)[1:], (-3, -2)):
+        assert not meets(box(m), box(bars[left]))
+
+    def crowded(color):
+        bars = P.Axes((-4, 0), (-1.5, 1.5), within=ROOMY).plot_bars({-3: -1., -2: -.5, -1: -1.})
+        s = P.Scene(fps=10)
+        s.add(bars, bars.get_bar_labels([-2], font_size=80, num_decimal_places=3, color=color))
+        return s
+
+    crowded(P.WHITE).to_wire()
+    with pytest.raises(ValueError, match="bar -2 is hidden in part by the bar -3, of its own colour: make it smaller"):
+        crowded(None).to_wire()
 
 
 # -- in the built package ------------------------------------------------------------------------

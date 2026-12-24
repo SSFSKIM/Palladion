@@ -79,7 +79,7 @@ std::uint32_t node_seed(const ir::Hash& node_hash);
 
 /// What the harness gives every record callback and CPU work as the frame's data (InstanceContext::frame).
 struct CheckFrame {
-  std::uint32_t width = 0, height = 0;  // the frame's extent (CPU work has no raster of its own: CpuContext)
+  std::uint32_t width = 0, height = 0;  // the frame's extent
 };
 
 // ---- Threads per group -------------------------------------------------------------------------------------------

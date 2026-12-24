@@ -65,6 +65,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -73,6 +74,7 @@
 #include <string>
 #include <thread>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -95,13 +97,12 @@ struct Described {
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
   std::shared_ptr<const graph::Plan> plan;
+  // What it was lowered for, where that is not the job's: the same groups of implementations, and the same size.
+  std::shared_ptr<const graph::ResolvedPreset> preset;
   // What the position reads from resident memory: one set, of this engine's store (Engine::residents()); null: nothing.
   std::shared_ptr<const ResidentSet> residents;
   std::uint64_t frameKey = 0;     // the record's join key beside the position
   std::string name;               // the position to a person, where a refusal of its resident set says it: "scene frame 42"
-  // For the sink, with the position's commit (Output::rows): only from a source that knows everything its rows' pixels
-  // depend on. Null, for a sink to take the whole picture as changed, is always right.
-  std::shared_ptr<const RowHashes> rows;
   // Not empty: the source could not describe the position, for this reason, and nothing else here is read. The job ends
   // at once as Failure::Instantiation, "position N: <reason>", with no retry; earlier positions not yet committed are
   // dropped with it.
@@ -203,6 +204,8 @@ struct EngineOptions {
   // layer (which refuses so only over a lent chunk larger than its charge, in a budget without room for the rest);
   // `noLoan`: its frame was admitted without a loan.
   std::function<bool(std::uint32_t pos, std::uint32_t round, bool noLoan)> refuseHold;
+  // Tests only: true refuses that unit's preparation before it asks its frame for anything.
+  std::function<bool(JobId, AttemptId, const graph::Unit&)> refusePrepare;
   // Tests only: told of each instance made, on the thread that made it, before the core hears of it.
   std::function<void(JobId, std::uint32_t pos, bool retry, const graph::Instance&)> onInstance;
   // Tests and measurements only: changes a frame's context before its first instance is made of it, such as to have each
@@ -231,7 +234,8 @@ class Engine {
   void letGoIdle();
   // The jobs added since the last call were one request of the caller's. A later one starts from the buffer sizes that its
   // frames and those of the two requests before it needed; not from one's that asked for more than the device could hold
-  // (`keep` false). An engine nobody tells keeps the largest it ever learned.
+  // (`keep` false). An engine nobody tells keeps the largest it ever learned. Told, it also has room in the product store
+  // for the next request soon, on a thread of its own: a full store would make that one's every frame wait for frees.
   void requestEnded(bool keep);
 
   void add(EngineJob job);
@@ -390,12 +394,14 @@ class Engine {
   void settleOver();  // the scheduler: returns once nothing taken out is left to destroy
   // Under coreM_ and eM_: what the store can give up for `bytes` more of a frame of position `at`. The products it may
   // take out now, taken out if they are enough (the caller destroys them outside both locks); and whether it could be
-  // enough once other frames let go of theirs.
+  // enough once other frames let go of theirs. `ahead`: for no frame yet, so only what no described position wants, and as
+  // much of it as there is.
   struct Room {
     Over out;
     bool later = false;
   };
-  Room makeRoom(std::uint64_t bytes, const Where& at);
+  Room makeRoom(std::uint64_t bytes, const Where& at, bool ahead = false);
+  void makeRoomAhead();  // on the reaper's thread: what is missing of a quarter of the store, free for the next request
   void evictProducts();  // Device pressure: retire store-only generations before the layer's reclaim
   void doSubmit(const Effect& e);
   void doCommit(StreamRt& s, const Effect& e);
@@ -446,7 +452,8 @@ class Engine {
   bool stopped(JobId job);  // its commits are refused from now on
   Key keyOf(const ir::Hash& h);
   // Under eM_: whether the attempt keeps a product that is neither stored nor being made. `fits`: publishing it leaves
-  // what the frame pins within the derived budget.
+  // what the frame pins within the derived budget. A lone picture publishes: an author's next edit may change what is drawn
+  // over it alone. A frame of several does so where another wants the product, or asked for it before.
   bool keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool fits);
   void dropWants(JobRt& j, const Where& at);  // under eM_
   void trimKept();                            // under eM_
@@ -508,7 +515,8 @@ class Engine {
   // for, whichever is more, so a product held across frames is found again when its next position asks. Not as long as a
   // shot: a second render of it would then publish every view.
   static constexpr std::size_t kKeptBefore = 64;
-  std::deque<std::pair<Key, Where>> keptBefore_;
+  std::list<std::pair<Key, Where>> keptBefore_;
+  std::unordered_map<Key, decltype(keptBefore_)::iterator> keptAt_;  // each one's place there: every product of every frame is looked up
   std::shared_ptr<Residents> residents_;
   // Lineages (gpu.h, Lineage): what a refused admission or creation handed back, presented by its retry so that the
   // layer tells a retry from an arrival (only a retry carrying its lineage can be answered Never). Kept from a Wait to
@@ -530,9 +538,10 @@ class Engine {
   std::thread scheduler_;
   std::vector<std::thread> pool_;
   std::thread reaper_;
-  std::mutex rM_;  // a leaf: the reaper's two flags
+  std::mutex rM_;  // a leaf: the reaper's flags
   std::condition_variable rCv_;
   bool reapDue_ = false, reapStop_ = false;
+  bool roomDue_ = false;  // a request ended
   // S6's estimates and the submissions they learn from (any thread that instantiates or submits; the scheduler learns).
   struct Timing {
     std::uint64_t submitNs = 0;

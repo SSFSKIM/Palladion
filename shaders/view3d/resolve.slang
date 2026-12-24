@@ -5,8 +5,34 @@ struct ResolveReport {
     Atomic<uint> layers;
     Atomic<uint> truncated;
 };
+#ifdef VIEW_IDS
+#define SHADED gScene.shaded
+#include "shade.slang"
+// Its tail reads what the pixels' own pass has stored.
+#define Kept RWTexture2D
+#else
+#define Kept WTexture2D
+#endif
 #ifdef VIEW_GLASS
 // Of a view of engine.shutter: its transparent layer by itself (glass_pixel.slang), over the samples of its raster.
+struct GlassLayer {      // as regions/shutter.slang's csRefs stores it
+    uint extent;          // px of the frame, its height in the high half; it begins `margin` px in
+    uint flags;           // the margin in the low half, then GLASS_*
+    float range;          // draw_code.slang's
+    uint pad0;
+    uint2 pad1;
+    uint4* overlay;       // the shutter's one overlay, or null where it has none or several
+    uint4* overlayTiles;  // (../regions/overlay_record.slang)
+    DescriptorHandle<Texture2DMS<float4>> raster;
+    DescriptorHandle<Texture2D<float2>> solid;     // the solid surfaces' depth and code
+    DescriptorHandle<WTexture2D<float4>> ow;       // their light, as motion.slang leaves it
+    DescriptorHandle<WTexture2D<float4>> s;
+    DescriptorHandle<WTexture2D<float4>> light;    // radiance and the coverage of what has it
+    DescriptorHandle<WTexture2D<float4>> display;  // display-linear light, and all that is taken from what lies behind
+    DescriptorHandle<WTexture2D<float2>> near;     // the nearest one's depth and code
+    DescriptorHandle<WTexture2D<float4>> sharpOw;  // the pixel with what lies behind, as a frame of one step has it
+    DescriptorHandle<WTexture2D<float4>> sharpS;
+};
 struct Resolve {
     StepUniforms* step;
     DrawRec* draws;
@@ -15,18 +41,7 @@ struct Resolve {
     ResolveReport* report;
     uint firstRow;
     uint width;
-    uint4* overlay;       // the shutter's one overlay, or null
-    uint4* overlayTiles;  // (../regions/overlay_record.slang)
-    uint extent;          // px of the frame, its height in the high half; it begins `margin` px in
-    uint flags;           // the margin in the low half, then GLASS_*
-    float range;          // draw_code.slang's
-    uint pad;
-    DescriptorHandle<Texture2DMS<float4>> raster;
-    DescriptorHandle<WTexture2D<float4>> light;    // radiance and the coverage of what has it
-    DescriptorHandle<WTexture2D<float4>> display;  // display-linear light, and all that is taken from what lies behind
-    DescriptorHandle<WTexture2D<float2>> near;     // the nearest one's depth and code
-    DescriptorHandle<WTexture2D<float4>> sharpOw;  // the pixel with what lies behind, as a frame of one step has it
-    DescriptorHandle<WTexture2D<float4>> sharpS;
+    GlassLayer* layer;
 };
 #else
 struct Resolve {
@@ -39,12 +54,16 @@ struct Resolve {
     uint* store;
     uint firstRow;
     uint width;
+#ifdef VIEW_IDS
+    Shaded* shaded;
+#else
     DescriptorHandle<Texture2DMS<float4>> opaqueColor;
-    DescriptorHandle<Texture2DMS<uint>> opaqueDraw;
+#endif
+    DescriptorHandle<Texture2DMS<uint>> opaqueDraw;  // VIEW_IDS: the triangles' numbers
     DescriptorHandle<Texture2DMS<float>> opaqueDepth;
-    DescriptorHandle<WTexture2D<float4>> outOW;
-    DescriptorHandle<WTexture2D<float4>> outS;
-    DescriptorHandle<WTexture2D<uint>> outEdge;
+    DescriptorHandle<Kept<float4>> outOW;
+    DescriptorHandle<Kept<float4>> outS;
+    DescriptorHandle<Kept<uint>> outEdge;
     DescriptorHandle<WTexture2D<uint>> outEntity;
     DescriptorHandle<WTexture2D<float>> outDepth;
 };

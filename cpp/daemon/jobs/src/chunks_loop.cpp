@@ -101,7 +101,9 @@ class LastScene {
 
 class LoopChunks final : public ChunkPath {
  public:
-  explicit LoopChunks(const ChunkAsk& a) : a_(a), by_(a.q, a.job, a.settings, LoopRequest::For::Video), g_(by_.g) {
+  explicit LoopChunks(const ChunkAsk& a)
+      : a_(a), by_(a.q, a.job, a.settings, LoopRequest::For::Video, nullptr,
+                   std::ranges::any_of(a.packages, [](const ChunkPackage& p) { return p.facts.draws_3d; })), g_(by_.g) {
     m_.format = video_format(a.packages[0].facts.rate, *by_.preset->table.settings, a.job);
     m_.format.bits = a.bits;
     m_.stream = a.sink == "hardware" ? hardware_stream() : readback_stream();
@@ -113,7 +115,7 @@ class LoopChunks final : public ChunkPath {
     m_.colour_config = render::frame::colour_configuration_hash();
     m_.backend = gpu::backendName(g_.device->facts().backend);
     m_.device = by_.device;
-    m_.shutter = by_.shutter;
+    m_.blur = by_.blur;
     by_.warm();  // a plan's, beside the frames' keys
 #ifdef PLD_LOOP_ENCODER
     std::string later;  // a draw asks again, and says why there is none
@@ -180,7 +182,7 @@ class LoopChunks final : public ChunkPath {
     media::LoopEncoderOptions o;
     o.format = m_.format;
     o.ring = std::max(LoopRequest::window() + kEncoderDepth, kStripsRing);
-    o.strips = true;  // of a 4K picture; a smaller one stays whole
+    o.strips = true;  // from 1080p up; a smaller picture stays whole
     o.host = g_.host;
     return o;
   }
@@ -247,7 +249,7 @@ class LoopChunks final : public ChunkPath {
   };
 
   Film film_of(const ChunkOrder& order, const LoopRequest::Making& by, const loop::Engine& engine, std::span<ChunkFile> files,
-               graph::OutputKind kind, source::Rows rows = source::Rows::None) {
+               graph::OutputKind kind) {
     Film out;
     std::vector<source::Shot> shots;
     for (const ChunkFile& f : files) {
@@ -267,9 +269,9 @@ class LoopChunks final : public ChunkPath {
       s.keys.insert(s.keys.end(), f.keys.begin(), f.keys.end());
     }
     source::FilmSource::With with;
-    with.registry = by.registry, with.preset = by.preset, with.store = engine.residents();
-    with.roots = {{kind}, false, false};
-    with.rows = rows, with.kept = g_.overlay;
+    with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
+    with.roots = {{kind}, false, false, by_.drawing.two_views};
+    with.kept = g_.overlay;
     out.source = std::make_shared<source::FilmSource>(std::move(shots), std::move(with));
     // Where each file's frames came from: a run of equal frames is drawn at its first.
     std::size_t file = 0;
@@ -391,8 +393,7 @@ class LoopChunks final : public ChunkPath {
     };
     const auto surface = m_.format.bits == 10 ? graph::OutputKind::Surface10 : graph::OutputKind::Surface;
     for (Share& s : shares) {
-      const source::Rows rows = s.encoder.takesRows() ? source::Rows::Hashed : source::Rows::None;
-      s.film = film_of(order, by, run.engine, s.files, surface, rows);
+      s.film = film_of(order, by, run.engine, s.files, surface);
       s.id = run.add(by_.job_of(by, s.film.source, s.film.source->positions(), s.sink));
     }
     bool stopped = false;
@@ -427,7 +428,7 @@ class LoopChunks final : public ChunkPath {
     for (const Share& s : shares) {
       if (!s.sink->failure().empty()) throw JobError("the hardware sink failed: " + s.sink->failure());
       const media::LoopEncoderStats stats = s.sink->stats();
-      if (s.encoder.takesRows() && !stats.stripsRefused.empty())
+      if (!stats.stripsRefused.empty())
         std::fprintf(stderr, "palladiond: %s: whole pictures alone, which is slower: no sessions for strips: %s\n", a_.job,
                      stats.stripsRefused.c_str());
       out.bitstream_bytes += stats.bitstreamBytes;
