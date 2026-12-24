@@ -766,7 +766,8 @@ class Study {
     std::ostringstream more;
     const double px = double(ntiles) * 256;
     more << ",\"views\":" << views << ",\"places\":" << fine << ",\"under\":" << under << ",\"hidden\":" << hidden << ",\"path\":\"" << path_ << "\",\"tiles\":" << px / w / h << ",\"instants\":" << n[0] / px << ",\"dropped\":" << dropped
-         << ",\"hidden_share\":" << double(n[1]) / n[0] << ",\"lost_share\":" << double(n[2]) / n[0] << ",\"lost_pixels\":" << n[5] / px << ",\"hidden_rays_a_pixel\":" << n[3] / px << ",\"under_rays_a_pixel\":" << n[4] / px << ",\"contrast\":" << contrast << ",\"edges\":" << n[6] << ",\"edges_with_rays\":" << n[7]
+         << ",\"hidden_share\":" << double(n[1]) / n[0] << ",\"lost_share\":" << double(n[2]) / n[0] << ",\"lost_pixels\":" << n[5] / px << ",\"hidden_rays_a_pixel\":" << n[3] / px << ",\"under_rays_a_pixel\":" << n[4] / px << ",\"things_a_tile\":" << n[11] / px << ",\"tried_an_instant\":" << double(n[8]) / n[0] << ",\"steps_an_instant\":" << double(n[9]) / n[0] << ",\"found_an_instant\":" << double(n[10]) / n[0]
+         << ",\"contrast\":" << contrast << ",\"edges\":" << n[6] << ",\"edges_with_rays\":" << n[7]
          << ",\"table_mb\":" << double(table_bytes) / 1e6 << ",\"slots\":" << first.size() << ",\"instances\":" << instances << ",\"top_mb\":" << double(top_bytes) / 1e6;
     if (fine == 64) std::printf("{\"what\":\"arm\",\"name\":\"%s\",\"size\":\"%ux%u\"%s}\n", name.c_str(), w, h, more.str().c_str()), std::fflush(stdout);
     else time(name, passes(false), more.str());

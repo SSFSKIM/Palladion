@@ -810,6 +810,9 @@ Found anything(uint k, Moves mv, float2 x, float t, inout float2 last) {
 #ifndef TRIES
 #define TRIES 5u
 #endif
+#ifdef COUNT
+static uint sTried = 0u, sSteps = 0u, sFound = 0u;
+#endif
 Found things(uint k, inout Moves mv, float2 x, float t, inout float2 last) {
     const float when = p.m->view[k & 1u].when;
     Found best = nothing(x);
@@ -821,7 +824,13 @@ Found things(uint k, inout Moves mv, float2 x, float t, inout float2 last) {
         float z = start, lastR = 0.0, lastStep = 0.0;
         float2 q = before(k, of, z, x, t);
         if (best.any && of == slotOf(best.near) && all(abs(q - best.at) < 0.25)) continue;
+#ifdef COUNT
+        ++sTried;
+#endif
         for (uint i = 0; i < TRIES; ++i) {
+#ifdef COUNT
+            ++sSteps;
+#endif
             const int2 low = int2(floor(q - 0.5));
             float off = 1e30, seen = 0.0;
             uint own = 0u, which = 0u;
@@ -853,6 +862,9 @@ Found things(uint k, inout Moves mv, float2 x, float t, inout float2 last) {
             z = max(z + step, 0.25 * z);
             q = before(k, of, z, x, t);
         }
+#ifdef COUNT
+        if (f.any) ++sFound;
+#endif
         if (f.any && of != kNone) mv.z[m] *= f.depth / start;  // the next moment starts from what this one found
         if (f.any && f.depth < best.depth) best = f;
     }
@@ -960,6 +972,7 @@ void csLook(uint3 g : SV_GroupID, uint3 l : SV_GroupThreadID) {
     InterlockedAdd(p.counts[1], hidden);
     InterlockedAdd(p.counts[2], lost);
     InterlockedAdd(p.counts[3], traced);
+    InterlockedAdd(p.counts[8], sTried), InterlockedAdd(p.counts[9], sSteps), InterlockedAdd(p.counts[10], sFound), InterlockedAdd(p.counts[11], first.n);
     if (lost != 0u) InterlockedAdd(p.counts[5], 1u);
 #endif
 }
