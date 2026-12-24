@@ -86,11 +86,22 @@ const scene::Draw2* kept_picture(const scene::OverlayStep& c) {
   if (d.geometry.kind != scene::GeometryRef::Kind::Whole || d.place != scene::Place::Direct || d.stroke || d.blend != schema::BlendMode::Normal) return nullptr;
   return d.color[3] * d.opacity == 1 && d.brightness == 1 ? &d : nullptr;
 }
-bool adds(std::span<const scene::Draw2* const> draws) {
-  return std::ranges::any_of(draws, [](const scene::Draw2* d) { return d->blend == schema::BlendMode::Plus; });
+/// What a picture's colours can be beyond their alpha: whether draws add light, and how much more than white one is.
+struct Beyond {
+  bool adding = false;
+  double brightness = 1;
+  float most() const { return float(1.055 * std::pow(std::max(brightness, 1.), 1 / 2.4) - .055); }
+};
+void look(Beyond& b, const scene::Draw2& d, double over = 1) {
+  b.adding = b.adding || d.blend == schema::BlendMode::Plus;
+  b.brightness = std::max(b.brightness, over * double(d.brightness));
+  if (d.picture && d.picture->soft && d.picture->soft->content)
+    for (const auto& in : d.picture->soft->content->draws) look(b, in, over * double(d.brightness));
 }
-bool adds(const scene::PictureContent& c) {
-  return std::ranges::any_of(c.draws, [](const scene::Draw2& d) { return d.blend == schema::BlendMode::Plus; });
+Beyond beyond(const scene::PictureContent& c) {
+  Beyond b;
+  for (const auto& d : c.draws) look(b, d);
+  return b;
 }
 
 /// A layer's content as a step of the frame: its draws in view of the layer's map.
@@ -106,13 +117,28 @@ std::shared_ptr<const scene::OverlayStep> step_of(const scene::OverlayStep& cont
   return scene::own_overlay_step(std::move(draws), content.groups, map);
 }
 
+using Record = std::array<std::uint32_t, WORLD_LAYER_WORDS>;
+/// Whether what a pixel sees of two layers goes the same way over the shutter, to a thirtieth of a pixel.
+bool move_alike(const Record& a, const Record& b, int width, int height) {
+  if (!(a[WORLD_FLAGS] & b[WORLD_FLAGS] & WORLD_IS_SMEARED) || (a[WORLD_FLAGS] | b[WORLD_FLAGS]) & WORLD_IS_MULTIPLY || a[WORLD_GRAIN] != b[WORLD_GRAIN]) return false;
+  const auto number = [](const Record& r, std::size_t i) { return double(std::bit_cast<float>(r[i])); };
+  for (const std::size_t at : {std::size_t(WORLD_BACK), std::size_t(WORLD_ON)})
+    for (std::size_t i = 0; i < 2; ++i)
+      for (const int x : {0, width})
+        for (const int y : {0, height}) {
+          const auto goes = [&](const Record& r) { return number(r, at + i) * x + number(r, at + 2 + i) * y + number(r, at + 4 + i); };
+          if (!(std::fabs(goes(a) - goes(b)) < 1. / 32)) return false;
+        }
+  return true;
+}
+
 struct Maker {
   const int width, height;
   const double unit;  // px of a unit of the frame
   const CpuResources& resources;
   const std::shared_ptr<LayerCells>& cells;
   FrameWorld& out;
-  std::vector<std::array<std::uint32_t, WORLD_LAYER_WORDS>> records;
+  std::vector<Record> records;
   std::vector<std::uint32_t> parts;  // behind the records
   struct Reads {                     // of a record's words that count from the parts' first
     std::size_t record;
@@ -137,7 +163,9 @@ std::uint32_t Maker::copy(const CopyName& name, const Box& box, const std::share
   const auto have = std::ranges::find(out.copies, name, &Copy::name);
   if (have != out.copies.end()) return std::uint32_t(have - out.copies.begin());
   Copy& c = out.copies.emplace_back();
-  c.name = name, c.place = place, c.adding = adds(*content);
+  c.name = name, c.place = place;
+  const Beyond more = beyond(*content);
+  c.adding = more.adding, c.most = more.most();
   std::array<double, 2> r;
   for (std::size_t i = 0; i < 2; ++i) r[i] = .5 * double(name.disc[i]) * std::ldexp(double(name.cells[i]), -int(name.halvings));
   const Disc disc = disc_rows(r[0], r[1]);
@@ -163,7 +191,7 @@ void Maker::copies(const std::shared_ptr<const scene::PictureContent>& content, 
   auto& w = records.back();
   const double d = std::max(disc, kAllDisc), square = d * d;
   // What cells and their spline spread, 5/12 of their square, is taken from the disc, which must keep most of its own.
-  const double cell = std::min(std::sqrt((.35 * square + 4. / 3) / (20. / 3)), std::max(1., d / 10));
+  const double cell = std::min(std::sqrt((.25 * square + 4. / 3) / (20. / 3)), std::max(1., d / 10));
   std::array<double, 2> wide;  // of a cell of the copy, units
   CopyName name{content->hash, {}, UINT32_MAX, {}, 0, 0};
   // The picture's cells: near its own at rest, so that light is averaged and not its code; coarser for a wide disc.
@@ -278,7 +306,9 @@ void Maker::layer(const scene::SeenLayer& l) {
   const double disc = double(l.blur) * unit;
 
   if (own) {
-    if (adds(*content)) flags |= WORLD_IS_ADDING;
+    const Beyond more = beyond(*content);
+    if (more.adding) flags |= WORLD_IS_ADDING;
+    w[WORLD_MOST] = bits(double(more.most()));
     const double rest = double(own->picture->kept) * unit, sx = std::hypot(m[0], m[1]), sy = std::hypot(m[2], m[3]), both = std::sqrt(sx * sy);
     const bool even = std::fabs(sx - sy) <= 1e-3 * sx;
     const std::array<double, 2> size{even ? both : sx, even ? both : sy};
@@ -315,7 +345,10 @@ void Maker::layer(const scene::SeenLayer& l) {
     return;
   }
 
-  if (adds(l.content->draws)) flags |= WORLD_IS_ADDING;
+  Beyond more;
+  for (const scene::Draw2* d : l.content->draws) look(more, *d);
+  if (more.adding) flags |= WORLD_IS_ADDING;
+  w[WORLD_MOST] = bits(double(more.most()));
   auto step = step_of(*l.content, l.seen[mid]);
   w[WORLD_FLAGS] = flags | WORLD_IS_OWN | WORLD_IS_SHARP;
   w[WORLD_OWN + 0] = std::uint32_t(out.steps.size());
@@ -381,6 +414,11 @@ std::shared_ptr<const FrameWorld> frame_world(const std::shared_ptr<const scene:
   Maker make{width, height, double(width) / double(frame->view->frame_size[0]), resources, cells, *out, {}, {}, {}};
   for (const auto& l : frame->world) make.layer(l);
   out->layers = std::uint32_t(make.records.size());
+  // Neighbours that move alike, as all at one distance do.
+  for (std::size_t front = std::max<std::size_t>(make.records.size(), 1) - 1, k = front; k > 0; --k) {
+    if (front - k + 1 < WORLD_TOGETHER && move_alike(make.records[front], make.records[k - 1], width, height)) make.records[k][WORLD_FLAGS] |= WORLD_IS_WITH;
+    else front = k - 1;
+  }
   // The parts' places are counted from the first of them; the products are one list, the pictures first, then the copies.
   const std::uint32_t first = out->layers * WORLD_LAYER_WORDS;
   for (const auto& m : make.moved) make.records[m.record][m.word] += first;

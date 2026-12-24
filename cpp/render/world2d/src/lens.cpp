@@ -20,7 +20,9 @@ struct Push {
   std::uint64_t table = 0, products = 0, light = 0, copy = 0;
   std::int32_t corner[2]{};
   U parts[2]{}, size[2]{}, reach[2]{};
-  U halvings = 0, adding = 0, disc = 0, tiles = 0, reads = 0, copies = 0;
+  U halvings = 0, adding = 0, disc = 0, tiles = 0;
+  float most = 1;
+  U pad = 0, reads = 0, copies = 0;
 };
 using Layout = shaders::push::lens2d::g;
 static_assert(sizeof(Push) == Layout::size && offsetof(Push, corner) == Layout::offset::corner && offsetof(Push, halvings) == Layout::offset::halvings &&
@@ -85,7 +87,7 @@ void record(RecordContext& c) {
     p.corner[i] = std::int32_t((first << of.name.halvings) - std::int64_t(of.first[i]) * LAYER_PART * LAYER_TILE);
     p.parts[i] = of.parts[i], p.size[i] = size[i], p.reach[i] = of.reach[i];
   }
-  p.halvings = of.name.halvings, p.adding = of.adding;
+  p.halvings = of.name.halvings, p.adding = of.adding, p.most = of.most;
   p.disc = LAYER_PART_WORDS * of.parts[0] * of.parts[1];
   p.tiles = of.place.across | of.place.down << 16;
   U x = 0, y = 0;

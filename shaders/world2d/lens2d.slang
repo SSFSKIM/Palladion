@@ -19,6 +19,8 @@ struct Lens {
     uint adding;
     uint disc;           // the word of the table where the disc begins
     uint tiles;          // of the copy, across, and down in the high half
+    float most;          // WORLD_MOST
+    uint pad;
     // What world_read.slang asks for, and nothing here uses.
     uint reads;
     uint copies;
@@ -58,7 +60,7 @@ void lensLight(uint3 t : SV_DispatchThreadID) {
     const int2 from = g.corner + int2(t.xy) * each;
     float4 v = float4(0.0f);
     for (int y = 0; y < each; ++y)
-        for (int x = 0; x < each; ++x) v += lightOf(pictureCell(from + int2(x, y)), g.adding != 0u);
+        for (int x = 0; x < each; ++x) v += lightOf(pictureCell(from + int2(x, y)), g.adding != 0u, g.most);
     g.light[t.y * g.size.x + t.x] = asuint(v * (1.0f / float(each * each)));
 }
 

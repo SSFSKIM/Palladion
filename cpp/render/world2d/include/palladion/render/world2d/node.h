@@ -25,8 +25,10 @@ inline constexpr char kLensPasses[][16] = {"lens2d.light", "lens2d.gather", "len
 graph::WorldInputs world_inputs(const FrameWorld&);
 
 struct Options {
-  /// Test-only: over the shutter every pixel reads its whole path, this many times. 0: as a tile shares it.
+  /// Test-only: every pixel by itself, all layers at each of this many instants. 0: as the tiles share it.
   std::uint32_t exact = 0;
+  /// Test-only, for the time it saves: each layer's mean over the shutter by itself, and then one on another.
+  bool alone = false;
 };
 /// The kinds, their forms and members, and the presets' lines. On a registry with the composite's forms
 /// (regions::register_composite), engine.layer2d's (coverage2d::register_coverage2d) and add_package_picture's.

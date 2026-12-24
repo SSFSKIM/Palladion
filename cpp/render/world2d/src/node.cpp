@@ -24,7 +24,7 @@ enum Port_ : U { kLayers, kCopies, kDrawn };
 struct Push {
   std::uint64_t table = 0, products = 0, seen = 0;
   U width = 0, height = 0, layers = 0, reads = 0, copies = 0, begin = 0, count = 0, columns = 0;
-  U exact = 0, pad = 0;
+  U exact = 0, alone = 0;
   float background[4]{};
   std::uint64_t picture = 0, last = 0;
 };
@@ -100,8 +100,13 @@ void record(RecordContext& c, const Options& o) {
   if (lay) p.picture = e->handle(c.uses[2][0]);
   p.width = c.width, p.height = c.height, p.layers = w.layers, p.reads = U(w.read.size()), p.copies = U(w.copies.size());
   p.begin = U(c.chunk.begin), p.count = U(c.chunk.end - c.chunk.begin);
-  p.exact = o.exact;
+  p.exact = o.exact, p.alone = o.alone;
   std::ranges::copy(w.background, p.background);
+  if (lay && o.exact) {
+    e->dispatch(c.pipelines.back(), &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->end();
+    return;
+  }
   const std::uint64_t groups = lay ? p.count : (std::uint64_t(p.count) * words_each(w.layers) + 63) / 64;
   if (groups) {
     const U rows = U((groups - 1) / 65535 + 1);
@@ -244,6 +249,7 @@ void register_world2d(Registry& r, const Options& options) {
   i.exec.modules = {module};
   for (const char* e : {"find", "lay", "layTurned", "layBlurred", "layBlurredTurned", "laySmeared", "laySmearedTurned", "laySmearedBlurred", "laySmearedBlurredTurned"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "world2d." + std::string(e)});
+  if (options.exact) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, "layExact", "world2d.layExact"});
   i.exec.plan = plan;
   i.exec.sizes = sizes;
   i.exec.cpu = cpu;

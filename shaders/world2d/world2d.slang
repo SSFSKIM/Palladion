@@ -3,11 +3,6 @@
 //
 // `find` first asks the layers' own tiles what each layer is under each tile of the frame, so that `lay` goes through those
 // alone that show there, and ends at one that hides the rest.
-//
-// A layer that moves while the shutter is open is the mean over its path. The pixels of a tile see nearly the same of it,
-// each a little further along, so the tile shares its reads: they lie on a grid along the movement, their running sums
-// follow, and a pixel takes the difference of two. What a tile reads then grows with the path and not with the path
-// times its pixels. A path of a few pixels is read by each pixel for itself, where that is less.
 #include "world_read.slang"
 
 struct World {
@@ -22,8 +17,8 @@ struct World {
     uint begin;       // the first tile
     uint count;       // and how many
     uint columns;     // groups in a row of the dispatch
-    uint exact;       // tests: every pixel reads its whole path, this many times
-    uint pad;
+    uint exact;       // tests: layExact's instants
+    uint alone;       // and each layer's mean by itself
     float4 background;  // light
     DescriptorHandle<RWTexture2D<float4>> picture;
 };
@@ -32,6 +27,8 @@ struct World {
 static const uint kTile = 16u;
 uint across() { return (g.width + kTile - 1u) / kTile; }
 uint wordsEach() { return (g.layers + 7u) / 8u; }
+
+#include "world_shutter.slang"
 
 // ---- What shows under a tile --------------------------------------------------------------------------------------
 
@@ -129,130 +126,34 @@ void find(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     g.seen[tile * each + w] = word;
 }
 
-// ---- Over the shutter ---------------------------------------------------------------------------------------------
-
-static const uint kReads = 2816u, kRows = 60u, kBlock = 8u, kSums = 480u;
-groupshared uint2 sRead[kReads];    // by row, along the movement: what is seen there; then the sum of those of its block so far
-groupshared float4 sSum[kSums];     // by row: of all blocks before each
-
-uint2 packed4(float4 v) { return uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w)); }
-
-// Where a pixel's look goes in the middle of the shutter's picture, at a time from 0 to 1.
-float2 along(float2 q, float2 back, float2 on, float t) { return q + ((2.0f * t - 1.0f) * (t - 1.0f)) * back + (t * (2.0f * t - 1.0f)) * on; }
-
-struct Path {
-    float2 centre, ahead;  // the middle of the tile, and the direction of the movement there
-    float s0, r0, ds, dr;  // the grid: along it, and across
-    uint cols, rows, blocks, each;  // `each`: reads for a column
-    bool shared;
-};
-// How a tile reads a layer that moves; the same in all of its lanes.
-Path pathOf(uint4* L, float2 corner, float grain, out float most) {
-    Path p = {};
-    p.centre = corner + 7.5f;
-    const float2 back = gain(L, 0u, p.centre), on = gain(L, 1u, p.centre), chord = on - back;
-    most = 0.0f;
-    float2 way = dot(chord, chord) >= 0.25f * max(dot(back, back), dot(on, on)) ? chord : dot(on, on) > dot(back, back) ? on : back;
-    const float len = length(way);
-    p.ahead = len > 1e-6f ? way * (1.0f / len) : float2(1.0f, 0.0f);
-    const float2 side = float2(-p.ahead.y, p.ahead.x);
-    float2 s = float2(1e9f, -1e9f), r = s;
-    [ForceUnroll] for (uint i = 0u; i < 4u; ++i) {
-        const float2 o = float2((i & 1u) != 0u ? 7.5f : -7.5f, (i & 2u) != 0u ? 7.5f : -7.5f), q = p.centre + o;
-        const float2 a = o + gain(L, 0u, q), b = o + gain(L, 1u, q);
-        most = max(most, length(a - o) + length(b - o));
-        const float3 u = float3(dot(a, p.ahead), dot(o, p.ahead), dot(b, p.ahead)), v = float3(dot(a, side), dot(o, side), dot(b, side));
-        s = float2(min(s.x, min(u.x, min(u.y, u.z))), max(s.y, max(u.x, max(u.y, u.z))));
-        const float v0 = 0.5f * (v.x + v.y), v1 = 0.5f * (v.y + v.z);  // a pixel looks along the middles of its path's halves
-        r = float2(min(r.x, min(v0, v1)), max(r.y, max(v0, v1)));
-    }
-    const float wide = r.y - r.x, long_ = s.y - s.x;
-    // Half a grain apart; a whole one where the pixels' own lines lie on the rows, as in a pan along an axis.
-    p.dr = grain == 1.0f && wide < 15.5f ? 1.0f : 0.5f * grain * clamp(most / (32.0f * grain), 1.0f, 1.5f);
-    p.ds = grain * max(most / (24.0f * grain), 0.5f);
-    p.dr = max(p.dr, wide / float(kRows - 5u));
-    p.r0 = r.x - p.dr;
-    p.rows = uint(ceil((r.y - p.r0) / p.dr)) + 2u;
-    const uint fits = min(kReads / p.rows, (kSums / p.rows - 1u) * kBlock);
-    p.ds = max(p.ds, long_ / float(fits - 2u));
-    p.s0 = s.x - 0.5f * p.ds;
-    p.cols = min(uint(ceil(long_ / p.ds)) + 1u, fits);
-    p.blocks = (p.cols + kBlock - 1u) / kBlock;
-    p.each = max(uint(ceil(p.ds / grain - 0.01f)), 1u);
-    p.shared = most > 3.0f * grain;
-    return p;
-}
-// The sum of a row up to x columns.
-float4 upTo(Path p, uint row, float x) {
-    const float c = clamp(x, 0.0f, float(p.cols));
-    const uint i = min(uint(c), p.cols - 1u), b = i / kBlock, in = i % kBlock, at = row * p.cols + i;
-    const float4 to = halves4(sRead[at]);  // with column i
-    const float f = c - float(i);
-    const float4 before = in != 0u ? halves4(sRead[at - 1u]) : float4(0.0f);
-    return sSum[row * (p.blocks + 1u) + b] + ((1.0f - f) * before + f * to);
-}
-// The mean between two places along the movement, r across it.
-float4 between(Path p, float r, float from, float to) {
-    float a = min(from, to), b = max(from, to);
-    const float less = 0.5f * max(p.ds - (b - a), 0.0f);  // a path shorter than a column is its middle
-    a = (a - less - p.s0) / p.ds, b = (b + less - p.s0) / p.ds;
-    const float y = (r - p.r0) / p.dr, low = clamp(floor(y), 1.0f, float(p.rows - 3u)), f = y - low;
-    const float4 w = float4(((-0.5f * f + 1.0f) * f - 0.5f) * f, (1.5f * f - 2.5f) * f * f + 1.0f, ((-1.5f * f + 2.0f) * f + 0.5f) * f, (0.5f * f - 0.5f) * f * f);
-    float4 v = float4(0.0f);
-    [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
-        const uint row = uint(low) - 1u + k;
-        v += w[k] * (upTo(p, row, b) - upTo(p, row, a));
-    }
-    return max(v * (1.0f / (b - a)), float4(0.0f));
-}
-
-float4 smeared<let TURNS : bool, let BLURS : bool>(uint4* L, uint flags, float2 corner, float2 pixel, uint lane, bool fine, bool open) {
-    const float grain = asfloat(L[WORLD_SHARE / 4].y);
-    float most;
-    const Path p = pathOf(L, corner, grain, most);
-    const float2 back = gain(L, 0u, pixel), on = gain(L, 1u, pixel);
-    if (!p.shared || !fine || g.exact != 0u) {
-        const uint n = g.exact != 0u ? g.exact : fine ? clamp(uint(ceil(2.0f * most / grain)), 2u, 6u) : 4u;
-        float4 v = float4(0.0f);
-        if (open)
-            for (uint i = 0u; i < n; ++i) v += throughLens<TURNS, BLURS>(L, flags, along(pixel, back, on, (float(i) + 0.5f) / float(n)));
-        return v * (1.0f / float(n));
-    }
-    GroupMemoryBarrierWithGroupSync();  // the layer before may still be read from
-    const float2 side = float2(-p.ahead.y, p.ahead.x);
-    for (uint i = lane; i < p.rows * p.cols; i += 256u) {
-        const uint row = i / p.cols, col = i % p.cols;
-        const float2 q = p.centre + (p.r0 + float(row) * p.dr) * side;
-        float4 v = float4(0.0f);
-        for (uint k = 0u; k < p.each; ++k)
-            v += throughLens<TURNS, BLURS>(L, flags, q + (p.s0 + (float(col) + (float(k) + 0.5f) / float(p.each)) * p.ds) * p.ahead);
-        sRead[i] = packed4(v * (1.0f / float(p.each)));
-    }
-    GroupMemoryBarrierWithGroupSync();
-    for (uint j = lane; j < p.rows * p.blocks; j += 256u) {
-        const uint row = j / p.blocks, b = j % p.blocks, first = row * p.cols + b * kBlock;
-        float4 sum = float4(0.0f);
-        for (uint c = 0u; c < min(kBlock, p.cols - b * kBlock); ++c) {
-            sum += halves4(sRead[first + c]);
-            sRead[first + c] = packed4(sum);
-        }
-        sSum[row * (p.blocks + 1u) + b + 1u] = sum;
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if (lane < p.rows) {
-        const uint first = lane * (p.blocks + 1u);
-        float4 sum = float4(0.0f);
-        sSum[first] = sum;
-        for (uint b = 1u; b <= p.blocks; ++b) sum += sSum[first + b], sSum[first + b] = sum;
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if (!open) return float4(0.0f);
-    const float2 o = pixel - p.centre;
-    const float3 s = float3(dot(o + back, p.ahead), dot(o, p.ahead), dot(o + on, p.ahead)), r = float3(dot(o + back, side), dot(o, side), dot(o + on, side));
-    return 0.5f * (between(p, 0.5f * (r.x + r.y), s.x, s.y) + between(p, 0.5f * (r.y + r.z), s.y, s.z));
-}
-
 // ---- Laying down --------------------------------------------------------------------------------------------------
+
+// What moves hides at an instant what it hides then, so averaging each layer over the shutter by itself would let the
+// background through where one ends and the next begins. Hence:
+//  * neighbours that move alike, as those at one distance do, are laid on one another at every read, and are one from there;
+//  * in a tile with two that move otherwise the shutter is so many parts. In each the layers lie on one another, by their
+//    means over it, and then the parts are averaged. One that moves alone, over what stands still, needs no parts.
+static const uint kParts = 16u;
+
+struct Laid {
+    float3 light;
+    float3 left[kParts];  // what the layers so far let through
+};
+bool lets(Laid s, uint parts) {
+    for (uint i = 0u; i < parts; ++i)
+        if (any(s.left[i] > 0.0f)) return true;
+    return false;
+}
+// `v` in `many` parts from `from` on.
+void layOn(inout Laid s, float4 v, bool multiplies, uint from, uint many, float share) {
+    for (uint i = from; i < from + many; ++i) {
+        if (multiplies) s.left[i] *= v.xyz + (1.0f - v.w);
+        else {
+            s.light += (share * s.left[i]) * v.xyz;
+            s.left[i] *= 1.0f - v.w;
+        }
+    }
+}
 
 void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group, uint lane) {
     const uint slot = group.y * g.columns + group.x;
@@ -262,36 +163,99 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group,
     const bool inside = pixel.x < g.width && pixel.y < g.height;
     if (!SMEARS && !inside) return;
     const float2 q = float2(pixel);
-    float3 light = float3(0.0f), left = float3(inside ? 1.0f : 0.0f);
-    uint seen = 0u;
-    for (uint end = g.layers; end > 0u; --end) {
-        const uint k = end - 1u;
-        if (end == g.layers || k % 8u == 7u) seen = g.seen[tile * each + k / 8u];
-        if (seen == 0u) {  // nothing of these eight
-            end = k / 8u * 8u + 1u;
+    uint* found = g.seen + tile * each;
+    uint parts = 1u;
+    if (SMEARS && g.alone == 0u) {
+        uint moving = 0u;
+        bool counted = false;  // the neighbours that this layer moves with
+        for (uint k = 0u; k < g.layers; ++k) {
+            const uint is = found[k / 8u] >> (4u * (k % 8u)), flags = flagsOf(k);
+            if ((flags & WORLD_IS_WITH) == 0u) counted = false;
+            if ((is & SEEN_HIDES) != 0u) moving = 0u, counted = false;
+            if ((is & SEEN_FINE) == 0u || (flags & WORLD_IS_SMEARED) == 0u || counted) continue;
+            ++moving, counted = true;
+        }
+        if (moving > 1u) parts = kParts;
+    }
+    const float share = 1.0f / float(parts);
+    Laid s;
+    s.light = float3(0.0f);
+    for (uint i = 0u; i < parts; ++i) s.left[i] = float3(inside ? 1.0f : 0.0f);
+    for (uint k = g.layers; k-- > 0u;) {
+        const uint word = found[k / 8u];
+        if (word == 0u) {  // nothing of these eight
+            k = k / 8u * 8u;
             continue;
         }
-        const uint is = seen >> (4u * (k % 8u));
-        if ((is & SEEN_SHOWS) == 0u) continue;
-        uint4* L = (uint4*)g.table + WORLD_LAYER_WORDS / 4 * k;
-        const uint4 head = L[WORLD_FLAGS / 4];
-        const bool open = any(left > 0.0f);
-        float4 v = float4(0.0f);
-        if (SMEARS && (head.x & WORLD_IS_SMEARED) != 0u) v = smeared<TURNS, BLURS>(L, head.x, float2(corner), q, lane, (is & SEEN_FINE) != 0u, open);
-        else if (open) v = throughLens<TURNS, BLURS>(L, head.x, q);
-        const float3 c = asfloat(head.w) * v.xyz;
-        const float a = asfloat(head.z) * v.w;
-        if ((head.x & WORLD_IS_MULTIPLY) != 0u) left *= c + (1.0f - a);
-        else {
-            light += left * c;
-            if ((head.x & WORLD_IS_PLUS) == 0u) left *= 1.0f - a;
+        const uint top = k, flags = flagsOf(k);
+        uint is = word >> (4u * (k % 8u)), mask = (is & SEEN_SHOWS) != 0u ? 1u : 0u;
+        while ((flagsOf(k) & WORLD_IS_WITH) != 0u && (is & SEEN_HIDES) == 0u) {
+            --k;
+            const uint next = found[k / 8u] >> (4u * (k % 8u));
+            if ((next & SEEN_SHOWS) != 0u) mask |= 1u << (top - k), is |= next;
+        }
+        if (mask == 0u) continue;
+        const bool open = lets(s, parts), multiplies = (flags & WORLD_IS_MULTIPLY) != 0u;
+        if (!SMEARS || (flags & WORLD_IS_SMEARED) == 0u) {
+            if (open) layOn(s, together<TURNS, BLURS>(top, mask, q), multiplies, 0u, parts, share);
+        } else {
+            uint4* L = layerOf(top);
+            const float2 back = gain(L, 0u, q), on = gain(L, 1u, q);
+            const bool fine = (is & SEEN_FINE) != 0u;
+            const Path p = pathOf(L, float2(corner), asfloat(L[WORLD_SHARE / 4].y));
+            const bool shares = fine && p.shared, apart = fine && parts > 1u;  // the same in the tile
+            if (shares) readShared<TURNS, BLURS>(top, mask, p, lane);
+            if (open) {
+                Half h[2];
+                if (shares) h[0] = halfOf(p, q - p.centre, back, float2(0.0f)), h[1] = halfOf(p, q - p.centre, float2(0.0f), on);
+                const uint reads = shares && !apart ? 2u : fine ? p.steps : 4u;
+                float4 sum = float4(0.0f);
+                for (uint i = 0u; i < reads; ++i) {
+                    const float a = float(i) / float(reads), b = float(i + 1u) / float(reads);
+                    const uint half_ = 2u * i / reads;
+                    const float4 v = shares ? meanOf(p, h[half_], 2.0f * a - float(half_), 2.0f * b - float(half_))
+                                            : together<TURNS, BLURS>(top, mask, along(q, back, on, 0.5f * (a + b)));
+                    if (apart) layOn(s, v, multiplies, i * parts / reads, parts / reads, share);
+                    else sum += v;
+                }
+                if (!apart) layOn(s, sum * (1.0f / float(reads)), multiplies, 0u, parts, share);
+            }
         }
         if ((is & SEEN_HIDES) != 0u) {
-            left = float3(0.0f);
+            for (uint i = 0u; i < parts; ++i) s.left[i] = float3(0.0f);
             break;
         }
     }
-    if (inside) g.picture[pixel] = roundHalf4(float4(light + left * g.background.xyz, 1.0f));
+    float3 left = float3(0.0f);
+    for (uint i = 0u; i < parts; ++i) left += share * s.left[i];
+    if (inside) g.picture[pixel] = roundHalf4(float4(s.light + left * g.background.xyz, 1.0f));
+}
+
+// For the tests: every pixel by itself, all layers at each of g.exact instants.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void layExact(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= g.width || t.y >= g.height) return;
+    const float2 q = float2(t.xy);
+    float3 light = float3(0.0f);
+    for (uint i = 0u; i < g.exact; ++i) {
+        float3 left = float3(1.0f);
+        for (uint k = g.layers; k > 0u; --k) {
+            uint4* L = (uint4*)g.table + WORLD_LAYER_WORDS / 4 * (k - 1u);
+            const uint4 head = L[WORLD_FLAGS / 4];
+            const bool smeared = (head.x & WORLD_IS_SMEARED) != 0u;
+            const float4 v = throughLens<true, true>(L, head.x, smeared ? along(q, gain(L, 0u, q), gain(L, 1u, q), (float(i) + 0.5f) / float(g.exact)) : q);
+            const float3 c = asfloat(head.w) * v.xyz;
+            const float a = asfloat(head.z) * v.w;
+            if ((head.x & WORLD_IS_MULTIPLY) != 0u) left *= c + (1.0f - a);
+            else {
+                light += left * c;
+                if ((head.x & WORLD_IS_PLUS) == 0u) left *= 1.0f - a;
+            }
+        }
+        light += left * g.background.xyz;
+    }
+    g.picture[t.xy] = roundHalf4(float4(light * (1.0f / float(g.exact)), 1.0f));
 }
 
 #define LAY(NAME, TURNS, BLURS, SMEARS)         \

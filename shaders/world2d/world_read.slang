@@ -19,9 +19,9 @@ float inverse(float v) {  // 1 / v, as coverage2d_paint.slang's: a kept layer re
 
 float decode1(float x) { return x <= 0.04045f ? x * (1.0f / 12.92f) : pow((x + 0.055f) * (1.0f / 1.055f), 2.4f); }
 float3 decode3(float3 v) { return float3(decode1(v.x), decode1(v.y), decode1(v.z)); }
-// Premultiplied colour as light, still premultiplied. What a colour has beyond its alpha is a colour above white; or, where
-// the picture holds draws that add light, that light.
-float4 lightOf(float4 v, bool adding) {
+// Premultiplied colour as light, still premultiplied. What a colour has beyond its alpha is a colour above white, up to
+// `most`; or, where the picture holds draws that add light, that light.
+float4 lightOf(float4 v, bool adding, float most) {
     const float a = v.w;
     float3 c = v.xyz;
     if (adding) {
@@ -30,7 +30,7 @@ float4 lightOf(float4 v, bool adding) {
     }
     if (!(a > 0.0f)) return float4(0.0f);
     if (a < 1.0f) c *= 1.0f / a;
-    return float4(a * decode3(c), a);
+    return float4(a * decode3(min(c, float3(most))), a);  // the filters go a little past what is there
 }
 float4 halves4(uint2 v) { return float4(unpackHalf2(v.x), unpackHalf2(v.y)); }
 
@@ -71,7 +71,7 @@ float4 ownCell(uint4* L, int2 at, bool adding) {
     const int2 in = at - int2(int(own.w), int(rest.x));
     if (any(in < 0) || any(in >= int2(rest.yz))) return float4(0.0f);
     const uint first = g.reads + g.copies + 2u * own.z;
-    return lightOf(halves4(overlayRecord((uint4*)g.products[first], (uint4*)g.products[first + 1u], uint2(in), rest.y).xy), adding);
+    return lightOf(halves4(overlayRecord((uint4*)g.products[first], (uint4*)g.products[first + 1u], uint2(in), rest.y).xy), adding, asfloat(L[WORLD_MOST / 4].w));
 }
 float4 ownAt(uint4* L, float2 q, bool adding) {
     const float2 low = floor(q), part = q - low;
@@ -117,7 +117,7 @@ float4 throughLens<let TURNS : bool, let BLURS : bool>(uint4* L, uint flags, flo
     if ((flags & WORLD_IS_SHARP) != 0u) {
         const bool adding = (flags & WORLD_IS_ADDING) != 0u;
         if ((flags & WORLD_IS_OWN) != 0u) v = ownAt(L, q, adding);
-        else v = lightOf(keptAt<TURNS>(L, q), adding);
+        else v = lightOf(keptAt<TURNS>(L, q), adding, asfloat(L[WORLD_MOST / 4].w));
         if (BLURS) v *= asfloat(L[WORLD_SHARE / 4].x);
     }
     if (BLURS) {
@@ -131,4 +131,22 @@ float2 gain(uint4* L, uint end, float2 q) {
     const uint at = end == 0u ? WORLD_BACK : WORLD_ON;  // 16 and 22
     const float4 a = asfloat(L[at / 4]), b = asfloat(L[at / 4 + 1]);
     return end == 0u ? a.xy * q.x + a.zw * q.y + b.xy : a.zw * q.x + b.xy * q.y + b.zw;
+}
+
+uint4* layerOf(uint k) { return (uint4*)g.table + WORLD_LAYER_WORDS / 4 * k; }
+uint flagsOf(uint k) { return layerOf(k)[WORLD_FLAGS / 4].x; }
+// Of the layers from `top` down, those of the mask's bits: their light, and how much they cover together.
+float4 together<let TURNS : bool, let BLURS : bool>(uint top, uint mask, float2 q) {
+    float3 light = float3(0.0f);
+    float left = 1.0f;
+    while (mask != 0u) {
+        uint4* L = layerOf(top - firstbitlow(mask));
+        mask &= mask - 1u;
+        const uint4 head = L[WORLD_FLAGS / 4];
+        const float4 v = throughLens<TURNS, BLURS>(L, head.x, q);
+        light += (left * asfloat(head.w)) * v.xyz;
+        if ((head.x & WORLD_IS_PLUS) == 0u) left *= 1.0f - asfloat(head.z) * v.w;
+        if (left <= 0.0f) break;
+    }
+    return float4(light, 1.0f - left);
 }

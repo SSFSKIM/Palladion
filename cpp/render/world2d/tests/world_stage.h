@@ -83,7 +83,7 @@ inline void register_capture(graph::Registry& r) {
 class Stage {
  public:
   std::unique_ptr<gpu::Device> device;
-  std::shared_ptr<const graph::RegistrySnapshot> registry, exact;  // the second: every pixel by itself, over its whole path
+  std::shared_ptr<const graph::RegistrySnapshot> registry, exact;  // the second: every pixel by itself, at many instants
   std::shared_ptr<const graph::Pipelines> pipelines, exact_pipelines;
   std::unique_ptr<graph::LocalResolver> products, exact_products;
   std::shared_ptr<coverage2d::LayerStore> store = std::make_shared<coverage2d::LayerStore>();
@@ -91,11 +91,11 @@ class Stage {
   coverage2d::CpuResources resources = [](const ir::Hash&) -> std::span<const std::uint8_t> { throw std::runtime_error("no resource of that name"); };
   std::map<std::string, double> times;  // of the last frame, by pass, us
 
-  explicit Stage(std::uint32_t reads = 128) {
+  explicit Stage(std::uint32_t instants = 128) {
     std::string why;
     device = gpu::testkit::open(gpu::testkit::options(), &why);
     if (!device) throw std::runtime_error("no device: " + why);
-    registry = make({}), exact = make({.exact = reads});
+    registry = make({.alone = std::getenv("PLD_WORLD_ALONE") != nullptr}), exact = make({.exact = instants});
     pipelines = graph::Pipelines::warm(*registry, *device, nullptr, &why, 4);
     if (!pipelines) throw std::runtime_error(why);
     exact_pipelines = graph::Pipelines::warm(*exact, *device, nullptr, &why, 4);
@@ -108,9 +108,9 @@ class Stage {
   }
 
   /// `apart`: each pass of the world's nodes has a time of its own.
-  Picture draw(const Frame& d, int width, int height, bool whole_paths = false, bool apart = false) {
+  Picture draw(const Frame& d, int width, int height, bool by_instants = false, bool apart = false) {
     std::string why;
-    const auto& reg = whole_paths ? exact : registry;
+    const auto& reg = by_instants ? exact : registry;
     const auto must = [&](bool ok, const std::string& what) {
       if (!ok) throw std::runtime_error(what);
     };
@@ -148,8 +148,8 @@ class Stage {
 
     graph::InstanceContext ic;
     ic.graph = &*built.graph, ic.canonical = &canonical, ic.plan = lowered.plan.get(), ic.registry = reg, ic.preset = &*preset;
-    ic.resolver = whole_paths ? exact_products.get() : products.get();
-    ic.pipelines = whole_paths ? exact_pipelines : pipelines;
+    ic.resolver = by_instants ? exact_products.get() : products.get();
+    ic.pipelines = by_instants ? exact_pipelines : pipelines;
     ic.device = device.get(), ic.frame = context.context(), ic.time_each_pass = apart;
     for (int turn = 0;; ++turn) {
       ic.demands = demands;

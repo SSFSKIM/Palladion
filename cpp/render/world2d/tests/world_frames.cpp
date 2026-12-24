@@ -11,6 +11,7 @@
 #include <fstream>
 #include <functional>
 
+#include "../../coverage2d/testing/world_reference.h"
 #include "world_scenes.h"
 
 using namespace palladion;
@@ -144,6 +145,24 @@ int check(int H, const std::string& only) {
   smear("a turn of 2 degrees", ground, moved(0, 0, 1, .035));
   smear("a pan of 25 px of a layer 5 px out of focus", marks, moved(25, 4), 5);
   smear("a pan of 25 px of a layer 1 px out of focus", marks, moved(25, 4), 1);
+  // Against the CPU's reference, which shares no code with the passes but the 2D function.
+  const auto judged = [&](const std::string& name, const Frame& f, double mean = 2, double high = 6) {
+    if (!asked(name)) return;
+    const auto sum = render::coverage2d::draw_world(*f, W, H, s.resources);
+    Picture p{W, H, std::vector<float>(std::size_t(W) * std::size_t(H) * 4, 1.f), {}};
+    for (std::size_t i = 0; i < sum.light.size(); ++i)
+      for (std::size_t c = 0; c < 3; ++c) p.at[4 * i + c] = float(sum.light[i][c]);
+    say(name + ", judged", s.draw(f, W, H), p, mean, high);
+  };
+  const Vec4 night{.05f, .06f, .1f, 1};
+  const auto left = scene::make_picture_content({box(-5, -4, .31f, 1, night)}), right = scene::make_picture_content({box(.31f, -4, 5, 2, night)});
+  for (const double v : {0., 2., 12., 40.})
+    judged("two pieces that meet, " + std::to_string(int(v)) + " px", world({standing(left, moved(v, 0)), standing(right, moved(v, 0))}, {1, 1, 1}));
+  judged("two pieces that part, 30 px and 34", world({standing(left, moved(30, 0)), standing(right, moved(34, 3))}, {1, 1, 1}));
+  judged("marks on marks, 20 px and 9", world({standing(ground, moved(9, 0)), standing(marks, moved(20, 2))}, light));
+  judged("marks, 14 px, over a still ground", world({standing(ground, {home}), standing(marks, moved(14, 2))}, light));
+  judged("marks, still", world({standing(ground, {home}), standing(marks, {home})}, light));
+  for (const double w : {1., 3., 8., 30.}) judged("marks, a disc of " + std::to_string(int(w)) + " px", world({standing(ground, {home}), standing(marks, {home}, 20, float(w) * px)}, light));
   if (const auto l = standing(marks, moved(18, 5)); asked("the whole path"))
     say("the whole path of 19 px, against 64 frames", s.draw(world({l}, light), W, H, true), mean_of(s, l, light, W, H, 1, 64));
   std::printf("%d off\n", bad);

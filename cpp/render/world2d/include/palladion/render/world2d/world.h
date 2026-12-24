@@ -51,6 +51,7 @@ struct Copy {
   std::array<std::uint32_t, 2> parts{};
   std::array<std::uint32_t, 2> reach{};  // of the disc, cells of the copy
   bool adding = false;                   // the picture holds draws that add light (WORLD_IS_ADDING)
+  float most = 1;                        // WORLD_MOST
   std::uint32_t across() const { return place.across * COPY_TILE + 2; }  // cells, with those beside
   std::uint32_t down() const { return place.down * COPY_TILE + 2; }
   std::uint64_t words() const { return place.first() + 2 * std::uint64_t(across()) * down(); }
