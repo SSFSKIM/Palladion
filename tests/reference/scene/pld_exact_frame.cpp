@@ -60,7 +60,7 @@ const char* kUsage =
     "                        in place of its whole square: what a renderer with so many samples draws at best at edges\n"
     "  --motion N            draws nothing: how far the corners of what is in the picture move over each of N frames,\n"
     "                        in pixels, whether or not something hides them (solids alone; what else moves is named)\n"
-    "  --unchecked           does not draw again with twice the instants or finer formulas: step_change stays empty\n"
+    "  --unchecked           does not draw again with twice the instants, finer formulas or twice the mirrored steps: step_change stays empty\n"
     "  --card-paths          each drawing of a card lit by itself, as engines did until c12/card-pictures\n"
     "  --threads N           (half of the processors)\n"
     "  --leave-out A,B       kinds of content to draw the frame without, named in the record:\n";
@@ -293,8 +293,9 @@ int run(int argc, char** argv) {
   scene::Picture picture = flat ? flat_of(instants, ask.only) : drawn_of(all, view, ask);
   if (flat) reading.traced = std::size_t(drawing.traced), reading.traced_departure = drawing.traced_departure;
 
-  // What more points do not better: every sixteenth pixel again with twice the instants, or a formula's triangles twice as
-  // close. The two pictures' own errors are in the change too, so what they alone would make is stated beside it.
+  // What more points do not better: every sixteenth pixel again with twice the instants, a formula's triangles twice as
+  // close, or twice the mirrored steps. The two pictures' own errors are in the change too, so what they alone would make
+  // is stated beside it.
   struct Change {
     std::string name;
     double rms = 0, largest = 0, noise = 0;
@@ -321,6 +322,12 @@ int run(int argc, char** argv) {
     scene::Choices finer = choices;
     finer.finer *= 2;
     again("formula", instants, finer);
+  }
+
+  if (choices.mirror_steps && !unchecked) {  // what all the steps after these would change
+    scene::Choices further = choices;
+    further.mirror_steps *= 2;
+    again("mirror_steps", instants, further);
   }
 
   const std::array<int, 2> whole{ask.width, ask.height};
