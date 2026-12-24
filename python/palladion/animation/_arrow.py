@@ -50,6 +50,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import PLACING
 from palladion.expr import Expr
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.style import STROKE_WIDTH_UNIT
@@ -58,7 +59,6 @@ from palladion.timeline.animation import Change
 
 from . import _direct as D
 
-_MOVES = ("translation", "angle", "scale", "rotation")
 _IDENTITY_ROTATION = (0.0, 0.0, 0.0, 1.0)
 _TOL = 1e-9
 
@@ -99,6 +99,14 @@ def _mapped(arrow) -> list:
     return [arrow, *([arrow.tip] if arrow.has_tip() else []), *([arrow.start_tip] if arrow.has_start_tip() else [])]
 
 
+def _following(anim, arrow, node, prop: str):
+    return NotImplementedError(
+        f"{_head(anim, arrow)}, and the {prop} of its {_name(node)} follows an expression, so the arrow it starts "
+        "from is not known when the scene is written. Give the arrow's place as numbers"
+        + ("" if type(anim).__name__ == "Indicate" else ", or write `GrowArrow(arrow)`, which grows an arrow that "
+           "follows a value from its start"))
+
+
 def refuse_unknown(anim, arrow, factor) -> None:
     """At the hand-over, before the copy is made: refuses what no map here draws, by
     name. A pose of a drawn member that follows an expression (the arrow then is not
@@ -107,12 +115,10 @@ def refuse_unknown(anim, arrow, factor) -> None:
     by a rounding that differs between machines."""
     head = _head(anim, arrow)
     for m in arrow.family_members_with_points():
-        for prop in _MOVES:
+        for prop in PLACING:
             v = m.node.base(prop)
             if any(is_expr(fold(x)) for x in (tuple(v) if isinstance(v, tuple) else (v,))):
-                raise NotImplementedError(
-                    f"{head}, and the {prop} of its {_name(m.node)} follows an expression, so the arrow it starts "
-                    "from is not known when the scene is written. Give the arrow's place as numbers")
+                raise _following(anim, arrow, m.node, prop)
     mapped = {id(m) for m in _mapped(arrow)}
     others = [m for m in arrow.family_members_with_points() if id(m) not in mapped]
     if others:
@@ -433,6 +439,9 @@ def check(anim, compiler, made: list[Part]) -> None:
     poses = []
     for part in made:
         node = part.node
+        for prop in compiler.followed(node, anim):  # from a line on
+            if prop in PLACING:
+                raise _following(anim, arrow, node, prop)
         for w in compiler.writers(node, "geometry"):
             if w is not anim and not compiler.before(anim, w):
                 when = "before it" if compiler.before(w, anim) else "while it plays"
@@ -447,14 +456,14 @@ def check(anim, compiler, made: list[Part]) -> None:
                 f"{head}, and {by} changes the place of {_name(owner)}, which it is drawn inside, while it plays, so "
                 "that arrow is not one pose. Play the two one after the other (in a Sequential)")
         pose, moved = {}, {}
-        for prop in (*_MOVES, *(("stroke_width",) if part.stroke is not None else ())):
+        for prop in (*PLACING, *(("stroke_width",) if part.stroke is not None else ())):
             others = [w for w in compiler.writers(node, prop) if w is not anim and not compiler.before(anim, w)]
             beside = [w for w in others if not compiler.before(w, anim)]
             if beside:
                 raise NotImplementedError(
                     f"{head}, and {_who(beside[0])} changes the {prop} of its {_name(node)} while it plays, so that "
                     "arrow is not one pose. Play the two one after the other (in a Sequential)")
-            if prop not in _MOVES:
+            if prop not in PLACING:
                 continue
             moved[prop] = frozenset(id(w) for w in others)
             if others:

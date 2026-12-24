@@ -205,7 +205,7 @@ Folding fold(uint n) {
   return f;
 }
 
-bool linear(uint blend) { return blend == BLEND_NORMAL || blend == BLEND_SCREEN || blend == BLEND_MULTIPLY; }
+bool linear(uint blend) { return blend == BLEND_NORMAL || blend == BLEND_SCREEN || blend == BLEND_MULTIPLY || blend == BLEND_ATOP; }
 // The row that a draw paints with once `taken` groups handed themselves to it.
 uint row_of(uint d, uint taken) { return taken == 0u ? d : gDraws[tGroupOf+2u*d+1u]+taken-1u; }
 

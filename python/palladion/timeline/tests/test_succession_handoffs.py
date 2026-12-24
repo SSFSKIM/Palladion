@@ -77,12 +77,11 @@ def test_an_instant_removal_and_readd_in_a_nested_succession_keep_their_order(pl
     assert _frames(suc) == _frames(seq)
 
 
-@pytest.mark.parametrize("form", ["default", "remover", "manim"])
-def test_only_the_default_clocks_plain_succession_hands_the_replacement_over_early(form):
+@pytest.mark.parametrize("form", ["plain", "remover"])
+def test_a_succession_that_removes_does_not_hand_its_replacement_over_early(form):
     """What `g` holds as the Indicate after the replacement begins, in the owners' table: the
-    target on the default clock; the authored members where the Succession is a remover
-    (its members cleaned up together at its end) or the scene runs on Manim's frame clock
-    (every member's clean-up at the Succession's end)."""
+    target; the authored members where the Succession is a remover (its members cleaned up
+    together at its end)."""
     from palladion.timeline.compile import Compiler
 
     p, r, t, x = P.Square(), P.Circle(), P.Triangle(), P.Dot()
@@ -91,11 +90,11 @@ def test_only_the_default_clocks_plain_succession_hands_the_replacement_over_ear
     succession = P.Succession(rt, ind)
     if form == "remover":
         succession.remover = True
-    s = TL.Scene(fps=30, frame_clock="manim" if form == "manim" else "exact")
+    s = TL.Scene(fps=30)
     s.add(g, x)
     s.timeline = TL.Sequential(succession, TL.Wait(1))
     held = Compiler(s).owners.held(ind, g)
-    if form == "default":
+    if form == "plain":
         assert held.members == (t, r)
     else:
         assert held is None

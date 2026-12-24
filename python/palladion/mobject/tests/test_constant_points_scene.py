@@ -1226,14 +1226,11 @@ def test_a_copy_of_served_points_is_the_authors_and_a_served_read_still_builds()
     scene.to_wire()
 
 
-def test_set_points_keeps_its_refusal() -> None:
-    """Manim's other idiom, `pts = m.points; ...; m.set_points(pts)`, is refused by the same
-    row on trunk and here: the head serves reads, not writes."""
-    from palladion.ir.diagnostics import DiagnosticError
-
+def test_set_points_takes_what_was_read() -> None:
+    """Manim's other idiom, `pts = m.points; ...; m.set_points(pts)`."""
     line = _line()
-    with pytest.raises(DiagnosticError, match=re.escape(POINTS_ROW)):
-        line.set_points(np.array(line.points))
+    pts = 2 * np.array(line.points)
+    assert np.array_equal(line.set_points(pts).points, pts)
 
 
 def test_a_served_read_and_its_copy_pickle_and_the_copy_is_plain_and_writable() -> None:

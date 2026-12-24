@@ -1289,6 +1289,7 @@ struct ComputePipelineDesc {
     std::shared_ptr<const ShaderModule> module;
     std::string entry;
     std::string label;
+    bool ahead = false;  // made before anyone asks: a refusal is no incident, for whoever needs it meets it again
     bool operator==(const ComputePipelineDesc&) const = default;
 };
 enum class BlendFactor : uint8_t { Zero, One, SrcAlpha, OneMinusSrcAlpha };

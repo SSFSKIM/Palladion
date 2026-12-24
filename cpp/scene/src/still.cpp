@@ -16,7 +16,7 @@ constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min(), kMax = s
 constexpr P kOrderProps[] = {P::ZIndex, P::PaintRank, P::LayerOpacity};
 /// What the linear part of a node's place is made of: a curve is sampled by the scale it stands at in the scene
 /// (run_geometry), and its other places do not reach it.
-constexpr P kLinearProps[] = {P::Rotation, P::Angle, P::Scale, P::Choice};
+constexpr P kLinearProps[] = {P::Rotation, P::Angle, P::Skew, P::Scale, P::Choice};
 
 bool among(P p, std::span<const P> ids) { return std::find(ids.begin(), ids.end(), p) != ids.end(); }
 
@@ -93,12 +93,13 @@ void StillFinder::follow(std::uint32_t slot) {
           take_properties(std::uint32_t(m), kLinearProps);
       break;
     case Kind::Gradient:
-      for (const auto& use : {p.fill_paint, p.stroke_paint}) {
-        if (!use) continue;
-        if (use->box) take_of(n, [](const EvalStep& s) { return s.kind == Kind::Geometry; });
-        take_properties(use->node, eval::kGradientProps);
-        for (std::uint32_t stop : use->stops) take_properties(stop, eval::kStopProps);
-      }
+      if (p.in_paint_box() || p.repaints()) take_of(n, [](const EvalStep& s) { return s.kind == Kind::Geometry; });
+      p.each_paint([&](const eval::PaintPrep& use) {
+        take_properties(use.node, use.image ? std::span<const P>(eval::kImageProps) : std::span<const P>(eval::kGradientProps));
+        if (use.field) take_properties(use.node, eval::kFieldProps);
+        for (std::uint32_t set : use.sets) take_properties(set, eval::kSetProps);
+        for (std::uint32_t stop : use.stops) take_properties(stop, eval::kStopProps);
+      });
       break;
     case Kind::Content: break;
   }

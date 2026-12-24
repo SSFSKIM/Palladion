@@ -78,15 +78,14 @@ def test_a_retimed_group_cannot_guess_a_capture_through_a_tracker():
         s.to_wire()
 
 
-def test_a_shared_lagged_clip_cannot_restart_a_later_move_from_before_the_first():
-    from palladion.ir.diagnostics import DiagnosticError
-
+def test_two_moves_of_a_shared_lagged_clip_add_up(pld_ir, tmp_path):
     s = P.Scene(fps=10)
-    a = P.Square()
+    a = P.Square(key="a")
     s.add(a)
     s.timeline = P.LaggedStart(a.animate.shift(P.RIGHT), P.Wait(1), a.animate.shift(P.UP), lag_ratio=.5)
-    with pytest.raises(DiagnosticError, match="PROPERTY_CONFLICT.*Succession"):
-        s.to_wire()
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    for f in range(20):
+        assert _centre(ev, "a", f) == pytest.approx([P.smooth(min(f / 10, 1)), P.smooth(max(f / 10 - 1, 0))], abs=1e-6), f
 
 
 @pytest.mark.parametrize("form", ["disjoint", "instant"])
