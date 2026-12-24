@@ -67,6 +67,10 @@ class Posed(Layer):
 
     _relief = None  # how much higher it is, in light, at places of its drawing than its outline swelled: points x 2 to a number each
 
+    def _swells(self, path) -> bool:
+        """Whether a path of it is rounded by itself, in light, on the body it belongs to."""
+        return True
+
     # What bends the paths of it, for light and for paints on them (`sheet`).
     def _lies(self, how) -> tuple:
         """Of what is bent by `how` (`parts.Bent`): the body it belongs to, and the name of the way it is bent."""

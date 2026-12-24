@@ -207,8 +207,7 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush) -> Ligh
         lines = [] if not isinstance(m.node, Path) or isinstance(m.node.points, tuple) else F.flattened(m.node.verbs, m.node.points)
         a, b, c, d, e, f = place
         alone.append(Placed(m.node, place, [np.stack([a * p[:, 0] + c * p[:, 1] + e, b * p[:, 0] + d * p[:, 1] + f], 1) for p in lines]))
-    across = max(h.width, h.height) if figures else None
-    for body in ([Body(alone, across=across)] if alone else []) + bodies(figures, across):
+    for body in ([Body(alone)] if alone else []) + bodies(figures):
         if form is None and (odd := next((p for p in body.placed if not p.lines), None)):
             raise NotImplementedError(f"{_paint._named(odd.node)} has no fixed outline to swell into a form: say its form, `set_light(lamp, form=P.Form(...))`")
         light_body(body, form, out, grain, brush)
@@ -217,12 +216,13 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush) -> Ligh
 
 class Placed(NamedTuple):
     """A shape of a body: its `node`, its `place` as drawn, which takes its own coordinates to the drawing's, its outline's `lines`
-    there, and where it bends the net it lies on."""
+    there, where it bends the net it lies on, and whether it swells besides the whole, which what is painted on it doesn't."""
 
     node: object
     place: tuple
     lines: list
     rest: RestMesh | None = None
+    swells: bool = True
 
 
 class Body(NamedTuple):
@@ -236,27 +236,34 @@ class Body(NamedTuple):
     across: float | None = None
 
 
-def bodies(figures: list, across: float) -> list[Body]:
-    """Shapes on figures, as the bodies they are (`rig.sheet`). `across` is a length of the scene."""
-    out, by_body = [], {}
+def bodies(figures: list) -> list[Body]:
+    """Shapes on figures, as the bodies they are (`rig.sheet`)."""
+    out, by_body, sizes = [], {}, {}
     if not figures:
         return out
+    for on in figures:  # how large each figure is as drawn, and its size in the scene
+        if on.points is not None and len(on.points):
+            box = sizes.setdefault(id(on.by), [on.by, [], []])
+            box[1].append(on.points.min(0)), box[2].append(on.points.max(0))
+    for key, (by, low, high) in sizes.items():
+        a, b, c, d, _, _ = _paint._scene_from_local(by.node, placed=False)
+        sizes[key] = max(abs(a * d - b * c) ** .5, 1e-9), float((np.max(high, 0) - np.min(low, 0)).max())
+    across = max((size * long for size, long in sizes.values()), default=1.0)
     for on, rest in zip(figures, nets(figures)):
         place = (float(on.M[0, 0]), float(on.M[1, 0]), float(on.M[0, 1]), float(on.M[1, 1]), float(on.t[0]), float(on.t[1]))
         lines = [] if on.points is None else F.flattened(on.verbs, on.points)
-        by_body.setdefault(on.body, {}).setdefault(on.one, (on.by, []))[1].append(Placed(on.path.node, place, lines, rest))
+        by_body.setdefault(on.body, {}).setdefault(on.one, (on.by, []))[1].append(Placed(on.path.node, place, lines, rest, on.by._swells(on.path)))
     for ones in by_body.values():
         for one, (by, placed) in ones.items():  # a lid lies on the head that it is drawn for, and what is on no other drawing with each
             beside = [(p.node, p.lines) for p in ones.get((), (by, []))[1]] if one else []
-            a, b, c, d, _, _ = _paint._scene_from_local(by.node, placed=False)
-            out.append(Body(placed, beside, by._relief, across / max(abs(a * d - b * c) ** .5, 1e-9)))
+            out.append(Body(placed, beside, by._relief, across / sizes.get(id(by), (1.0, 0))[0]))
     return out
 
 
 def light_body(body: Body, form: Form | None, said: Light, grain: float, brush: float) -> None:
     """Gives the shapes of one body their light. Without a `form` said by hand they are one swelled from all their outlines."""
     placed = [p for p in body.placed if not p.lines or np.ptp(np.vstack(p.lines), 0).min() > 0]  # a level line holds nothing
-    every = [(node, lines) for node, _, lines, _ in placed if lines] + list(body.beside)
+    every = [(p.node, p.lines) for p in placed if p.lines] + list(body.beside)
     whole = grid = image = None
     if every:
         points = np.vstack([line for _, lines in every for line in lines])
@@ -270,19 +277,21 @@ def light_body(body: Body, form: Form | None, said: Light, grain: float, brush: 
             whole = whole + body.relief(np.stack([x.ravel(), y.ravel()], 1)).reshape(whole.shape)
         if brush > 0 or grain > 0:
             image = F.strokes(grid, whole, across=body.across)
-    for node, place, lines, rest in placed:
-        node.add(made := form._on(node, place) if form is not None else _swelled(node, place, lines, grid, whole))
+    for node, place, lines, rest, swells in placed:
+        node.add(made := form._on(node, place) if form is not None else _swelled(node, place, lines, grid, whole, swells))
         node.add(paint := _painted(node, place, made, said, grid, image, grain, brush))
         node.rest, paint.unit = rest, "user" if rest is None else "rest"
 
 
-def _swelled(node, place, lines, grid, whole) -> FormNode:
+def _swelled(node, place, lines, grid, whole, swells: bool = True) -> FormNode:
     """The whole's swell and some of the shape's own on it, as one picture of heights."""
     p = np.vstack(lines)
     own = F.Grid((*p.min(0), *p.max(0)), 64, 3)
-    z = F.swelled(own, own.inside(lines, bool(getattr(node, "fill_rule", 0))))
     x, y = own.middles()
-    z = grid.seen(whole, x[None, :], y[:, None]) + F.share(z.max(), whole.max()) * np.maximum(z, -3 * own.cell)
+    z = grid.seen(whole, x[None, :], y[:, None])
+    if swells:
+        up = F.swelled(own, own.inside(lines, bool(getattr(node, "fill_rule", 0))))
+        z = z + F.share(up.max(), whole.max()) * np.maximum(up, -3 * own.cell)
     inner = _paint._inverse(place)
     size = F.DEPTH * abs(inner[0] * inner[3] - inner[1] * inner[2]) ** .5
     low, high = float(z.min()), float(max(z.max(), z.min() + 1e-6))

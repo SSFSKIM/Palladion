@@ -430,6 +430,22 @@ class Face(Posed):
             self._settle()
         return "face", k
 
+    def _swells(self, path) -> bool:
+        """Eyes, brows and a mouth are painted on the head."""
+        return not any(path is h for them in self._pieces.values() for h, *_ in them)
+
+    def _relief(self, points: np.ndarray) -> np.ndarray:
+        """What stands out of a head and what lies deep in it, for light: the nose, the eyes' hollows, the cheeks beside the mouth."""
+        r, out = float(self.form.radii[0]), np.zeros(len(points))
+        parts = [(self.form.centre + at, high, wide) for at, high, wide in self.form.raised]
+        eyes = {n: np.array(self._rest(n)) for n in self._middle if n.endswith("eye")}
+        mouth, chin = np.array(self._rest("mouth")), np.array(self._rest("chin"))
+        for n, at in eyes.items():
+            parts += [(at, -.10 * r, .20 * r), (at + .62 * (mouth - at) + .30 * (at - mouth) * (1, 0), .07 * r, .24 * r)]
+        for at, high, wide in (*parts, (chin, .05 * r, .16 * r)):
+            out += high * np.exp(-((points - at) ** 2).sum(1) / (2 * wide * wide))
+        return out
+
     def _sheet(self, how) -> Sheet:
         way, pairs, _ = self._ways[how]
         return Sheet(way, [(v.node.read("value", 0), v.node.read("value", 1)) for v in pairs], [way.moved(*p) for p in self._poses(how)])
