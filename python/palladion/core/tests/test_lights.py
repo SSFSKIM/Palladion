@@ -281,6 +281,25 @@ def test_a_fill_without_a_colour_reads_the_surfaces_by_their_area():
     assert not t.Automatic() and t.MeanColor() is None
 
 
+def test_copies_count_once_for_each_row_that_shows_them():
+    from palladion import expr as X
+    from palladion.core import Copies, Table
+
+    table = Table(1000, step=1)
+    table.constant("size", np.where(np.arange(1000) % 2, 2.0, 1.0))
+    table.constant("which", np.arange(1000) % 2)
+    table.sampled("shown")
+    table.sample({"shown": np.ones(1000)})
+    table.formula("green", X.where(table.row() < 500, 1.0, 0.0))
+    small, large = surface(), surface()
+    small.base_color, large.base_color = (1, 0, 0), (0, table.read("green"), 0)
+    field = Copies(table, small, Group(large), size="size", which="which", shown="shown")
+    ((t, _),) = written(table, field, Light(kind="fill"))
+    c = t.MeanColor()  # of 500 small ones, and of 500 four times as large, half of them green
+    assert t.Area() == pytest.approx(2500, rel=0.03)
+    assert (c.X(), c.Y(), c.Z()) == pytest.approx((0.2, 0.4, 0), abs=0.02)
+
+
 @pytest.mark.parametrize("share, want", [(0.0, (1, 0, 0)), (0.25, (0.75, 0.25, 0.25)), (1.0, (0, 1, 1)), (3.0, (0, 1, 1))])
 def test_a_colour_by_value_counts_by_its_share(share, want):
     sheet = surface(color_by=ColorBy("z", (((0.0, 1.0, 1.0), 0.0), ((0.0, 1.0, 1.0), 1.0))))
