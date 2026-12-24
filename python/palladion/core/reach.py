@@ -31,7 +31,7 @@ from .tables import Table
 
 ALL = -1  # as an instant: every one of the timeline
 _BEFORE = -2  # any frame before the scene's first: nothing has begun
-_MANY = 16  # more frames of a thing's own time than this in one of the scene's, and it is needed at all of them
+_MANY = 16  # more frames of a thing's own time than this for one of the scene's, and it is needed at all of them
 
 
 def interval_frames(core, solved: Callable, known: Callable = lambda: None) -> tuple[dict, int]:
@@ -150,6 +150,7 @@ class Reached:
         self._starts: list = []  # clips that start from what their property was, still to follow
         self._own: dict[int, tuple] = {}  # id(node) -> the nodes with time of their own that it is in, the outermost first
         self._carried: dict[tuple, tuple] = {}
+        self._instants: dict[int, set] = {}  # id(node) -> the frames of its own time it was asked for
         self._poses: dict[int, list] = {}
         for p in core._layout_poses:
             for n in (p.container, *(s[0] for s in p.sets)):
@@ -291,6 +292,10 @@ class Reached:
                 self._read(n, _exprs(n._props.get(x[2].prop.pid)), x[0], x[0])  # the base, where nothing ended
                 continue
             n, t, inside = self._todo.pop()
+            if self._domains(n):  # two that read each other, each at a time of its own, would ask on and on
+                asked = self._instants.setdefault(id(n), set())
+                asked.add(t)
+                t = ALL if ALL in asked or len(asked) > _MANY else t
             key = id(n), t, inside
             if key in self._done:
                 continue
