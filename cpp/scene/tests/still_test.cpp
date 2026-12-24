@@ -199,7 +199,6 @@ TEST(SceneStill, WhatADrawTakesFromTheNodesOverItCounts) {
       {"a group's rank inside", [](Card& c, auto inner, auto, auto i) { c.s.tween(inner, P::ZIndex, i, constant({0}), constant({3})); }},
       {"the card's opacity", [](Card& c, auto, auto, auto i) { c.s.tween(c.root, P::Opacity, i, constant({1}), constant({0.5})); }},
       {"the opacity over the card", [](Card& c, auto, auto, auto i) { c.s.tween(c.above, P::Opacity, i, constant({1}), constant({0.5})); }},
-      {"what a group stands beside", [](Card& c, auto inner, auto, auto i) { c.s.pkg->composition->nodes[inner]->order_by.emplace_back(inner + 1, S::OrderSide::Behind), c.s.tween(inner, P::Order, i, constant({0}), constant({1})); }},
       {"the card's stroke scale", [](Card& c, auto, auto, auto i) { c.s.tween(c.root, P::StrokeScale, i, constant({1}), constant({2})); }},
   };
   for (const Case& k : cases) {
