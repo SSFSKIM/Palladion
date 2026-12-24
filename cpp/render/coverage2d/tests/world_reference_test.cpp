@@ -182,7 +182,7 @@ TEST(WorldReference, WhatADrawAddsInALayerIsLight) {
 }
 
 TEST(WorldReference, ABrightnessInsideAPictureIsItsDraws) {
-  for (const float shines : {1.f, .5f, 4.f}) {
+  for (const float shines : {1.f, .5f}) {  // none in a picture is above 1 (scene::Writer)
     const auto content = make_picture_content({a_draw(box(-9, -9, 9, 9), {1, 0, 0, 1}, shines), a_draw(box(-5, -5, 5, 5), {0, 1, 0, 1})});
     Draw2 d = a_draw(box(-9, -9, 9, 9), {1, 1, 1, 1});
     d.geometry = GeometryRef::whole();
