@@ -819,5 +819,33 @@ TEST(CoverageCpu, ResourceOnceAcrossConcurrentSizingAndExactCopy) {
   EXPECT_THROW(step->copy_to(i, {}, p), std::invalid_argument);
   EXPECT_GE(frame.retained_bytes(), sizeof(CpuFrame) + sizeof(CpuStep) + sizes.index + sizes.words + sizes.paint);
 }
+
+TEST(CoverageCpu, AResourcesWidthsAreItsStrokes) {
+  schema::PathDataT path;
+  path.verbs = {0, 1, 1}, path.points = {-4, -3, 3.25, -2.875, 5.75, 2}, path.widths = {0, 1, .25f};
+  flatbuffers::FlatBufferBuilder buf;
+  buf.Finish(schema::PathData::Pack(buf, &path));
+  std::span<const uint8_t> data(buf.GetBufferPointer(), buf.GetSize());
+  auto words = [&](const GeometryRef& g, float opacity = 1) {
+    auto d = shape();
+    d.geometry = g, d.stroke = Stroke{1.5f, schema::LineJoin::Round, schema::LineCap::Round, 4}, d.opacity = opacity;
+    DescriptionBuilder db;
+    View view;
+    view.frame_size = {18, 9};
+    db.view(view);
+    db.overlay_step({d});
+    auto f = db.finish();
+    CpuFrame frame(f, 180, 90, [&](const ir::Hash&) { return data; });
+    CpuExecutor ex(2);
+    (void)frame.sizes(0, ex);
+    const auto v = frame.prepared(0).view();
+    return std::vector<uint32_t>(reinterpret_cast<const uint32_t*>(v.words.data()), reinterpret_cast<const uint32_t*>(v.words.data()) + v.words.size_bytes() / 4);
+  };
+  const std::vector<Vec2> points{{-4, -3}, {3.25f, -2.875f}, {5.75f, 2}};
+  const auto got = words(GeometryRef::resource(ir::blake3(data)));
+  EXPECT_FALSE(got.empty());
+  EXPECT_EQ(got, words(GeometryRef::generated(make_path32({0, 1, 1}, points, {0, 1, .25f}))));
+  EXPECT_NE(got, words(GeometryRef::generated(make_path32({0, 1, 1}, points))));
+}
 }  // namespace
 }  // namespace palladion::render::coverage2d

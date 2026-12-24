@@ -99,6 +99,16 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
   EXPECT_EQ(ctx.run_bytes(), 32u * ctx.width() * ctx.height());
 }
 
+TEST(PackageRegistry, EveryPartIsRegisteredBesideTheOthers) {
+  for (const gpu::DeviceClass c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile})
+    for (const char* overlay : {"tier0", "coverage2d"})
+      for (const bool lit : {false, true}) {
+        Parts parts;
+        parts.overlay = overlay, parts.lit = parts.cards = lit, parts.two_views = c == gpu::DeviceClass::VulkanCore;
+        EXPECT_NO_THROW(EXPECT_TRUE(make_registry(c, parts))) << overlay << ", lit " << lit;
+      }
+}
+
 // What the closed-form fixtures rest on (closedform.cpp): a frame given as a snapshot, with no package, is made as the
 // package's own frame is. A snapshot holds its 3D draws as the camera sees them and not where the camera stands
 // (Scene3::origin), so what it gives is another description of the same picture, under a key of its own.
@@ -114,9 +124,9 @@ TEST_F(PackageTest, AFrameGivenAsASnapshotIsMadeAsThePackagesIs) {
                                 own->contexts[0]->resources, workers->brought);
   ASSERT_TRUE(given->refusal.empty()) << given->refusal;
   EXPECT_EQ(given->name, "a snapshot");
-  EXPECT_EQ(scene::to_snapshot(*given->context->description), snapshot);
-  const auto same = maker.make("the package's description", [&](ir::Diagnostics&) { return own->context->description; },
-                               own->context->resources, workers->brought);
+  EXPECT_EQ(scene::to_snapshot(*given->contexts[0]->description), snapshot);
+  const auto same = maker.make("the package's description", [&](ir::Diagnostics&) { return own->contexts[0]->description; },
+                               own->contexts[0]->resources, workers->brought);
   ASSERT_TRUE(same->refusal.empty()) << same->refusal;
   EXPECT_EQ(same->frameKey, own->frameKey);
   EXPECT_EQ(graph::frame_key(*same->graph), graph::frame_key(*own->graph));
