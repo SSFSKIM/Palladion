@@ -484,8 +484,8 @@ table RadialGradient {
 /// one picture.
 ///
 /// It lies where its source lies: the source's place is carried into the user's coordinates at every instant through the
-/// nearest node above both (the user itself, where it holds the source), and PaintUse.place acts after that, in the
-/// user's coordinates; its unit is User. The Opacity and LayerOpacity of the source and of the nodes above it, up to
+/// nearest node above both (the user itself, where it holds the source), and its own Translation, turn about z (Angle) and
+/// Scale and then PaintUse.place act after that, in the user's coordinates; its unit is User. The Opacity and LayerOpacity of the source and of the nodes above it, up to
 /// that nearest node, multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a
 /// blend mode above the source does not act on it.
 ///

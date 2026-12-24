@@ -1077,7 +1077,8 @@ class RadialGradient(_Gradient):
 
 
 class SoftPicture(_Paint):
-    """The picture of what `source` and its subtree draw, blurred by `blur_sigma`, as a paint (package.fbs SoftPicture)."""
+    """The picture of what `source` and its subtree draw, blurred by `blur_sigma`, as a paint (package.fbs SoftPicture).
+    Its translation, angle and scale move it from where its source lies, in the coordinates of what it paints."""
 
     KIND = fb.NodeKind.SoftPicture
     NAMES = ("source",)

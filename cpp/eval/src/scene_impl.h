@@ -446,7 +446,7 @@ bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
   bool follows = false;
   p.each_paint([&](const NodePrep::PaintPrep& use) {
     follows = follows || (use.box && geometry) ||
-              any(use.node, use.image ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps));
+              any(use.node, use.image || use.soft ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps));
     for (std::uint32_t s : use.stops) follows = follows || any(s, std::span<const S::PropertyId>(kStopProps));
   });
   return follows;

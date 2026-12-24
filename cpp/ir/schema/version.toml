@@ -27,5 +27,6 @@
 # 47: images on surfaces: Surface.maps (SurfaceMap, SurfaceMapKind) and cut, a mesh's second u, v and its tangents, what
 #     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
 # 49: a stroke's width at each point of a path (PathData.widths, InlinePath.widths).
-version = 49
+# 50: a SoftPicture's own Translation, Angle and Scale.
+version = 50
 fingerprint = "508e29ae34c9d5648919c2fec25008670dfbbde9bb848fc4c2e7c96165c38990"
