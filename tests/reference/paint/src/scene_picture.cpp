@@ -600,6 +600,7 @@ struct Maker {
   std::optional<Paint> imaged(std::uint32_t i, const eval::EvaluatedPaint& used, S::PropertyId own, const Affine& m) const {
     if (of == Of::Card) refuse(i, "painted with an image, on a card");
     finite_or_refuse(i, {used.alpha}, "an image's alpha");
+    for (double v : used.place) finite_or_refuse(i, {v}, "an image's place");
     const auto back = inverse(times(m, used.place));
     if (!back) {  // it is seen edge on
       if (own == S::PropertyId::StrokeColor) refuse(i, "a stroke with an image whose plane is seen edge on");
@@ -686,6 +687,7 @@ struct Maker {
       for (std::uint32_t& q : d.clips) q += regions;
       d.clips.insert(d.clips.end(), clips.begin(), clips.end());
       d.paint.to_gradient = times(d.paint.to_gradient, *back);
+      d.paint.pointwise = d.paint.kind == Paint::Kind::Image;  // a picture of a drawing is a function of the point
       out.draws.push_back(std::move(d));
     }
   }

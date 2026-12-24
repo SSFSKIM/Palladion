@@ -195,7 +195,7 @@ constexpr double kMostPeriods = 12;  // of stripes in a pixel; with more its err
 // level's tolerance. Where no cutting resolves a paint (stripes without end about a radial gradient's
 // focus) the count of parts ends it, and the difference between levels says what is left.
 template <class F>
-Rgba integral(const Trapezoid& whole, int level, F&& f, double periods) {
+Rgba integral(const Trapezoid& whole, int level, F&& f, double periods) {  // periods: to the pixel's side
   struct Part {
     double off;
     Trapezoid t;
@@ -210,16 +210,18 @@ Rgba integral(const Trapezoid& whole, int level, F&& f, double periods) {
   const double enough = integral_tolerance(level);
   std::vector<Part> parts;
   double off = 0;
-  if (periods > 0) {
-    // Few points can agree on a stripe that they all miss: parts of a fifth of a period, before anything is compared.
-    const int n = int(std::ceil(5 * std::min(periods, kMostPeriods)));
+  // Few points can agree on a stripe that they all miss: parts of a fifth of a period, before anything is compared.
+  const auto parts_of = [&](double length) { return std::max(1, int(std::ceil(5 * std::min(periods, kMostPeriods) * std::min(length, 1.0)))); };
+  const int across = parts_of(std::max(whole.r0 - whole.l0, whole.r1 - whole.l1));
+  const int down = parts_of(whole.y1 - whole.y0 + std::max(std::fabs(whole.l1 - whole.l0), std::fabs(whole.r1 - whole.r0)));
+  if (across > 1 || down > 1) {
     const auto side = [&](double u, double v) {
       const double l = whole.l0 + v * (whole.l1 - whole.l0), r = whole.r0 + v * (whole.r1 - whole.r0);
       return l + u * (r - l);
     };
-    for (int b = 0; b < n; ++b)
-      for (int a = 0; a < n; ++a) {
-        const double v0 = double(b) / n, v1 = double(b + 1) / n, u0 = double(a) / n, u1 = double(a + 1) / n;
+    for (int b = 0; b < down; ++b)
+      for (int a = 0; a < across; ++a) {
+        const double v0 = double(b) / down, v1 = double(b + 1) / down, u0 = double(a) / across, u1 = double(a + 1) / across;
         const double h = whole.y1 - whole.y0;
         parts.push_back(part({whole.y0 + v0 * h, whole.y0 + v1 * h, side(u0, v0), side(u0, v1), side(u1, v0), side(u1, v1)}, 2));
         off += parts.back().off;
@@ -331,7 +333,7 @@ struct Overlay::Impl {
     std::vector<double> ys, crossings;
     std::vector<std::uint32_t> candidates, covering;
     std::map<std::uint32_t, int> wind;
-    double periods = 0;       // of the finest detail in the pixel, where no seams name it
+    std::vector<std::pair<std::uint32_t, double>> detail;  // the draws whose paint has detail that no seams name: its periods
     bool unresolved = false;  // a pixel had detail too fine to be sure of
     std::vector<mix::Shader::Line> lines;
     std::vector<mix::Shader::Circle> circles;
@@ -400,12 +402,16 @@ struct Overlay::Impl {
   // The paints' seams in pixel (i, j) as cuts of no region.
   void add_seams(Work& w, int i, int j, int level) const {
     w.lines.clear();
-    w.periods = 0;
+    w.detail.clear();
     for (std::uint32_t d : w.candidates) {
       const mix::Shader& shader = shaders[d];
-      if (pixels && shader.by_pixel()) continue;
+      if (pixels && shader.by_pixel()) {
+        if (!shader.known()) w.detail.emplace_back(d, INFINITY);
+        continue;
+      }
       w.circles.clear();
-      w.periods = std::max(w.periods, shader.seams(place(i, j), place(i + 1, j + 1), w.lines, w.circles));
+      if (const double periods = shader.seams(place(i, j), place(i + 1, j + 1), w.lines, w.circles); periods > 0)
+        w.detail.emplace_back(d, periods);
       for (const auto& c : w.circles) {
         // The circle in the frame is an ellipse c + cos u + sin v; chords of it, where they meet the pixel.
         const auto cells = [&](P2 g) {
@@ -475,7 +481,7 @@ struct Overlay::Impl {
   // The integral over a trapezoid that the same draws cover, where some are images of squares: over each part of it that
   // is in one square of each.
   template <class Mix>
-  Rgba by_squares(Work& w, const Trapezoid& t, int level, Mix&& mix) const {
+  Rgba by_squares(Work& w, const Trapezoid& t, int level, Mix&& mix, double periods) const {
     std::vector<mix::Shader::Lines> lines;
     bool flat = true;  // each of the draws has one colour in a part
     for (std::uint32_t d : w.covering) {
@@ -519,7 +525,7 @@ struct Overlay::Impl {
           }
         }
         const Trapezoid part{ys[k], ys[k + 1], side[0][0], side[0][1], side[1][0], side[1][1]};
-        if (part.area() > 0) sum = sum + integral(part, level, mix, w.periods);
+        if (part.area() > 0) sum = sum + integral(part, level, mix, periods);
       }
     };
     const std::function<void(std::vector<P2>, std::size_t)> cut = [&](std::vector<P2> q, std::size_t n) {
@@ -553,7 +559,7 @@ struct Overlay::Impl {
 
   // The mean over pixel (i, j) from the cuts in w.cell.
   Rgba pixel(Work& w, int i, int j, int level, bool ground) const {
-    w.unresolved = w.periods > kMostPeriods;
+    w.unresolved = false;
     const double left = i, right = i + 1;
     const auto mix = [&](double x, double y) {
       const P2 p = place(x, y);
@@ -615,10 +621,15 @@ struct Overlay::Impl {
           const Trapezoid t{s0, s1, l0, l1, std::max(l0, r0), std::max(l1, r1)};
           if (t.area() > 0) {
             find_covering(w);
-            const bool squares = std::any_of(w.covering.begin(), w.covering.end(), [&](std::uint32_t d) { return shaders[d].squares(); });
+            double periods = 0;
+            for (const auto& [d, n] : w.detail)
+              if (std::binary_search(w.covering.begin(), w.covering.end(), d)) periods = std::max(periods, n);
+            const bool known = periods <= kMostPeriods;
+            if (!known) w.unresolved = true, periods = 2;  // its value need not take long
+            const bool squares = known && std::any_of(w.covering.begin(), w.covering.end(), [&](std::uint32_t d) { return shaders[d].squares(); });
             sum = sum + (constant(w.covering) ? t.area() * mix(0, 0)
-                         : squares            ? by_squares(w, t, level, mix)
-                                              : integral(t, level, mix, w.periods));
+                         : squares            ? by_squares(w, t, level, mix, periods)
+                                              : integral(t, level, mix, periods));
           }
           if (k == sides.size()) break;
           if (sides[k].cut->region != kSeam) w.wind[sides[k].cut->region] += sides[k].cut->dir;
@@ -694,7 +705,7 @@ struct Overlay::Impl {
         },
         [&](int i, bool edges) {
           plain = constant(w.candidates);
-          w.periods = 0;
+          w.detail.clear();
           if (!plain) add_seams(w, i, j, k);
           out[i] = flat = pixel(w, i, j, k, ground);
           if (w.unresolved && unsure) unsure(i);
@@ -916,15 +927,15 @@ struct Field::Impl {
     return e.of;
   }
 
-  // The source on the cells of a tile, by exact area.
-  void draw(Tile& tile, int level, std::int64_t tx, std::int64_t ty) const {
+  // The source on `side` by `side` cells of a level, the first of them (cx, cy), by exact area.
+  void draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int side) const {
     const auto& source = edges_at(level);
     OverlayOptions options;
     options.threads = 1;
     Overlay::Impl window(ready, options);
-    window.width = window.height = kTile;
+    window.width = window.height = side;
     window.cell_size = {sigma[0] / cells(level), sigma[1] / cells(level)};
-    window.corner = {double(tx * kTile) * window.cell_size.x, double(ty * kTile) * window.cell_size.y};
+    window.corner = {double(cx) * window.cell_size.x, double(cy) * window.cell_size.y};
     window.light = light;
     window.pixels = false;
     auto made = std::make_unique<Overlay::Impl::Level>();
@@ -935,21 +946,21 @@ struct Field::Impl {
         q.xb = (q.xb - window.corner.x) / window.cell_size.x;
         q.ya = (q.ya - window.corner.y) / window.cell_size.y;
         q.yb = (q.yb - window.corner.y) / window.cell_size.y;
-        if (q.yb <= 0 || q.ya >= kTile || std::min(q.xa, q.xb) >= kTile || !(q.ya < q.yb)) continue;
+        if (q.yb <= 0 || q.ya >= side || std::min(q.xa, q.xb) >= side || !(q.ya < q.yb)) continue;
         made->outlines[r].edges.push_back(q);
       }
-      made->outlines[r].index(kTile);
+      made->outlines[r].index(side);
     }
     window.levels[level] = std::move(made);
     const auto unsure = [](int) { throw Refused("stripes or a blur too fine to be sure of, in a blurred picture"); };
     Overlay::Impl::Work work(window);
-    if (plain && !crossed(source, window.corner, window.place(kTile, kTile))) {  // all of it is alike
+    if (plain && !crossed(source, window.corner, window.place(side, side))) {  // all of it is alike
       window.width = 1;
       window.row(work, level, 0, false, nullptr, &tile.same);
       return;
     }
-    tile.v.resize(std::size_t(kTile) * kTile);
-    for (int j = 0; j < kTile; ++j) window.row(work, level, j, false, nullptr, &tile.v[std::size_t(j) * kTile], unsure);
+    tile.v.resize(std::size_t(side) * std::size_t(side));
+    for (int j = 0; j < side; ++j) window.row(work, level, j, false, nullptr, &tile.v[std::size_t(j) * std::size_t(side)], unsure);
     if (std::all_of(tile.v.begin(), tile.v.end(), [&](const Rgba& c) { return c == tile.v.front(); })) {
       tile.same = tile.v.front();
       tile.v = {};
@@ -962,11 +973,17 @@ struct Field::Impl {
     const int side = (kSide - 1) * step + 1 + 2 * reach;
     // The drawn tiles that its cells and those within reach of them lie in.
     const int around = (reach + step + kTile - 1) / kTile, first = around * kTile - step - reach, n = (first + side - 1) / kTile + 1;
+    const std::int64_t cx = (tx * step - around) * kTile, cy = (ty * step - around) * kTile;  // the first of those tiles' cells
+    if (const P2 cell{sigma[0] / per, sigma[1] / per}, low{double(cx + first) * cell.x, double(cy + first) * cell.y};
+        plain && !crossed(edges_at(level), low, low + P2{side * cell.x, side * cell.y})) {
+      draw(tile, level, cx + first, cy + first, 1);  // all of it is alike
+      return;
+    }
     std::vector<std::shared_ptr<Tile>> source;
     for (int y = 0; y < n; ++y)
       for (int x = 0; x < n; ++x) {
         const std::array<std::int64_t, 3> key{level, tx * step - around + x, ty * step - around + y};
-        source.push_back(drawn.get(key, [&](Tile& t) { draw(t, level, key[1], key[2]); }));
+        source.push_back(drawn.get(key, [&](Tile& t) { draw(t, level, key[1] * kTile, key[2] * kTile, kTile); }));
       }
     if (std::all_of(source.begin(), source.end(), [&](const auto& t) { return t->v.empty() && t->same == source.front()->same; })) {
       tile.same = source.front()->same;

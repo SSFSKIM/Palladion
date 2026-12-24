@@ -17,7 +17,8 @@ class Shader {
   /// `level`: how finely a blurred picture is made, or the mean of an image.
   Rgba at(double x, double y, int level) const;
   /// Whether all of a frame's pixel has one colour, that at its centre.
-  bool by_pixel() const { return image_ && !draw_->paint.pixelated; }
+  bool by_pixel() const { return image_ && !draw_->paint.pixelated && !draw_->paint.pointwise; }
+  bool known() const { return image_->known(); }  // that colour
   Rgba of_pixel(double i, double j, int level) const;
   /// Of an image whose pixels are squares, the lines between them: a x + b y + c is `first`, one more, and so on to
   /// `last`, within its ends. They are not among the seams.

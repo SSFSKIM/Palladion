@@ -247,7 +247,7 @@ Rgba imaged(const Paint& g, P2 p, const std::function<double()>* random, bool pi
   const auto& m = g.to_gradient;
   const auto in = [&](P2 v) { return P2{m[0] * v.x + m[2] * v.y + m[4], m[1] * v.x + m[3] * v.y + m[5]}; };
   if (g.pixelated) return own(g, long(std::floor(in(p).x)), long(std::floor(in(p).y)));
-  if (!pixels) return smoothed(g, in(p));
+  if (!pixels || g.pointwise) return smoothed(g, in(p));
   const P2 middle = in({std::floor(p.x) + 0.5, std::floor(p.y) + 0.5});
   // The mean over a box that stands as the image does, where the picture's pixel is wider than one of the image's.
   const auto side = [](double c, double s) { return c * c + s * s > 1 ? std::sqrt(c * c + s * s - 1) : 0; };

@@ -12,6 +12,8 @@ class Reader {
   Rgba at(P2 p) const;
   /// Of a smoothed image, what a frame's pixel with its centre at `p` takes. `level`: how finely the mean is taken.
   Rgba of_pixel(P2 p, int level) const;
+  /// Whether that is worked out: not where the box is hundreds of pixels wide, whose colour at its middle it then gives.
+  bool known() const;
 
  private:
   const Pixels& image_;

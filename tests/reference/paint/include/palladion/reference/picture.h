@@ -98,9 +98,10 @@ struct Paint {
   bool tinted = false;            // `color` in place of its colours; an Image's too
   bool inverse = false;           // of a tinted one: one less its alpha
   // An Image: `to_gradient` gives its pixels, the first from (0, 0) to (1, 1), the next to the right and the next row
-  // below. In a picture's own pixels a smoothed one is read once for each (the definition page), within a Soft at points.
+  // below. In a picture's own pixels a smoothed one is read once for each (the definition page), within a Soft at points
+  // and where `pointwise` says so.
   std::shared_ptr<const Pixels> image;
-  bool pixelated = false;
+  bool pixelated = false, pointwise = false;
   std::array<Spread, 2> wrap{};   // past its ends along a row, and along a column
   bool operator==(const Paint& o) const;
 };
@@ -148,7 +149,7 @@ struct Picture {
 inline bool Paint::operator==(const Paint& o) const {
   const auto rest = [](const Paint& p) {
     return std::tie(p.kind, p.color, p.stops, p.spread, p.space, p.premultiplied, p.to_gradient, p.from, p.to, p.sigma, p.fade,
-                    p.tinted, p.inverse, p.pixelated, p.wrap);
+                    p.tinted, p.inverse, p.pixelated, p.pointwise, p.wrap);
   };
   return rest(*this) == rest(o) && (source == o.source || (source && o.source && *source == *o.source)) &&
          (image == o.image || (image && o.image && *image == *o.image));

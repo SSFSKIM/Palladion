@@ -53,9 +53,13 @@ Rgba Reader::at(P2 p) const {
   return {std::clamp(part * s.r, 0.0, s.a), std::clamp(part * s.g, 0.0, s.a), std::clamp(part * s.b, 0.0, s.a), s.a};
 }
 
+bool Reader::known() const { return std::max(side_.x, side_.y) <= 200; }
+
 Rgba Reader::of_pixel(P2 p, int level) const {
-  // Two points, Gauss's, in each part of a pixel's length, half that at each further level.
-  const auto parts = [&](double side) { return int(std::ceil(side * (1 << level))); };
+  if (!known()) return at(p);
+  // Two points, Gauss's, in each part of a quarter of a pixel's length at most, and twice the parts at each further
+  // level: fewer can agree on a colour that is held to 1 between them and not beside them.
+  const auto parts = [&](double side) { return 4 * int(std::ceil(side)) << level; };
   const int n = parts(side_.x), m = parts(side_.y);
   const auto place = [](int k, int of) {  // the k-th of 2 `of` points, from -0.5 to 0.5
     return of == 0 ? 0.0 : (k / 2 + 0.5 + (k % 2 == 0 ? -0.5 : 0.5) / std::sqrt(3.0)) / of - 0.5;

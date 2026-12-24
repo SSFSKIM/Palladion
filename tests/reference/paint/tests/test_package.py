@@ -415,6 +415,19 @@ def test_the_record_holds_traced_curves_wherever_they_are(tmp_path):
     close(told(lamp, seen), (1, 3))  # shown three times as large as where it lies
 
 
+def test_a_sharp_picture_of_an_image_is_read_at_points(tmp_path):
+    lamp = shown(box(0, -1, 2, 1), PICTURE, place=(.4, 0, 0, .3, 0, 0))
+    lamp.group_part = fb.Part.Source
+    soft = N.SoftPicture(lamp)
+    seen = box(-3, -3, 3, 3)
+    seen.add(soft)
+    seen.fill_paint = N.PaintUse(soft)
+    image = drawn(tmp_path, lamp, seen)
+    u, v = np.meshgrid(1 + (np.arange(200) + .5) / 200, 1 + (np.arange(200) + .5) / 200)
+    c = smooth(u, v).mean((0, 1))
+    close(at(image, .1, .1), c[:3] + (1 - c[3]) * np.array(GROUND), 1e-3)
+
+
 def test_a_sharp_picture_that_has_no_size_yet_is_nothing(tmp_path):
     lamp = box(-1, -1, 1, 1, (1, 0, 0))
     lamp.group_part = fb.Part.Source
