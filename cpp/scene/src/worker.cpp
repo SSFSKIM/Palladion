@@ -341,9 +341,7 @@ bool finite(std::span<const float> v) {
 }  // namespace
 
 struct Worker::State {
-  /// The worker that describes the key views' scenes, made for the first; one of those (`bare`) has none itself.
-  std::unique_ptr<State> keys;
-  bool bare = false;
+  bool bare = false;  // it describes the key views' scenes (OpenedScene::Impl::key_scenes), which have none themselves
   std::vector<detail::Drawn3> drew;  // of the last frame described: its 3D draws, where a light from all round asks
   std::array<double, 3> origin{};    // and where its space's origin is in the world
   std::shared_ptr<const OpenedScene> scene;
@@ -719,6 +717,8 @@ Worker::~Worker() = default;
 Worker::Worker(Worker&&) noexcept = default;
 Worker& Worker::operator=(Worker&&) noexcept = default;
 
+std::shared_ptr<const FrameBlocks> Worker::blocks() const { return s_->blocks; }
+
 WorkerCounts Worker::counts() const {
   WorkerCounts c = s_->counts;
   c.geometry = s_->memos.geometry.counts();
@@ -820,7 +820,7 @@ Worker::StateParts Worker::state_parts() const {
                x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
                (s_->rerun.capacity() + s_->fresh.capacity()) * sizeof(std::uint32_t) +
                s_->hops.capacity() * sizeof(State::Hop) + (s_->opening_run.capacity() + s_->joined.capacity()) * sizeof(std::uint32_t);
-  if (const auto h = s_->hold.lock()) out.fixed += h->held3.capacity() * sizeof(detail::Stretch3);
+  if (const auto h = s_->hold.lock()) out.fixed += h->held3.capacity() * sizeof(h->held3[0]) + h->held_cards.capacity() * sizeof(h->held_cards[0]);
   for (const State::Hop& h : s_->hops) out.fixed += h.run.capacity() * sizeof(std::uint32_t);  // every hop kept, planned or not
   if (s_->layers) out.fixed += s_->layers->bytes();
   out.owned_nodes = s_->o.owned.size();
@@ -910,15 +910,19 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
   });
   if (std::ranges::any_of(out->still, [](std::uint8_t x) { return x != 0; })) {
     const auto key_at = [&](std::int64_t frame) {
-      auto held = o.around->find(which, frame);
-      if (held) return held;
+      if (auto held = o.around->find(which, frame)) return held;
+      // One describes for all, and who comes for a scene that is being described waits for it.
+      const std::lock_guard lock(o.key_scenes_mutex);
+      if (auto held = o.around->find(which, frame)) return held;
+      auto keys = std::static_pointer_cast<State>(o.key_scenes);
       if (!keys) {
-        keys = std::make_unique<State>(scene, WorkerOptions{});
+        // Of the scene that holds it, so it does not hold that itself.
+        o.key_scenes = keys = std::make_shared<State>(std::shared_ptr<const OpenedScene>(std::shared_ptr<const OpenedScene>(), scene.get()), WorkerOptions{});
         keys->bare = true;
       }
       ir::Diagnostics none;
       const auto seen = describe_in(*keys, frame, {}, none, false);
-      if (!seen) return held;
+      if (!seen) return std::shared_ptr<const detail::KeyScene>();
       auto made = std::make_shared<detail::KeyScene>();
       made->seen = detail::only_still(*seen, still_in(*seen->scene3, keys->drew));
       made->origin = keys->origin;
@@ -1008,6 +1012,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     ctx.steps = shutter.steps;
     ctx.resident = hold->generation.get();
     ctx.held3 = hold->held3;
+    ctx.held_cards = hold->held_cards;
     ctx.resident_view = &resident;
     ctx.kept = kept;
     ctx.memos = &s.memos;
@@ -1053,10 +1058,8 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
         if (!(p.run->reach + far < 0x1p126))
           for (const Draw3& x : p.run->draws)
             for (const Pose& place : x.model) ok = ok && finite(seen_from(place, d->scene3->origin));
-      for (const Card& c : d->scene3->cards) {
+      for (const Card& c : d->scene3->cards)
         for (const Mat4& m4 : c.plane) ok = ok && finite(m4);
-        for (const Draw2& x : c.content->draws) ok = ok && finite(x.transform);
-      }
       for (const Density& a : d->scene3->densities) {
         ok = ok && std::isfinite(a.amount) && std::ranges::all_of(a.color, [](float v) { return std::isfinite(v); });
         for (const Pose& place : a.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
@@ -1066,7 +1069,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
           ok = ok && ir::finite_light(v) && (l.kind != schema::LightKind::Rectangle || ir::square_panel(v.place));
       for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
       for (const FillValue& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
-      ok = ok && w.effects_finite() && w.overlay_finite();  // every overlay record's, checked where it was written
+      ok = ok && w.effects_finite() && w.overlay_finite() && w.cards_finite();  // every 2D record's, checked where it was written
       if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field
         own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a gradient, a picture as paint (its place, its blur or what it shows) or a glow's or a mist's colour or strength is not finite, or a shader's value or reach is no number");
       } else if (!ok) {

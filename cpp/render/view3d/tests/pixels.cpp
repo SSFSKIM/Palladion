@@ -1317,7 +1317,8 @@ void check_deep(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ShapeCache shapes;
   Result result;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, shot.frame, resources, cache, shapes, {}, result));
-  if (!trace) ASSERT_TRUE(testing::check_deep_colour(width, height, result.linear, result.rgba8, result.entity));
+  // VulkanCore keeps eleven bits of an opacity's root (fragments.slang): 32 layers of a 32nd let through 0.3 % more or less at most.
+  if (!trace) ASSERT_TRUE(testing::check_deep_colour(width, height, result.linear, result.rgba8, result.entity, d.deviceClass() == gpu::DeviceClass::VulkanCore ? .0015f : 0.f));
   // A 16-group grid forces both axes of the shallow dispatch to
   // iterate. The active deep ticket is beyond the argument writer's
   // first 512 outputs (the first class reserves 16,384 / 16 pages).

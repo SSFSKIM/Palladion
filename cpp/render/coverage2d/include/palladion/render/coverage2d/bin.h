@@ -68,6 +68,9 @@ class PathStore {
   void keep(const Chunks& made);
   bool again(const PathName&) const;  // whether it was asked before, as far as is remembered
   const std::shared_ptr<ChunkPool>& pool() const { return pool_; }  // for those not to be kept
+  struct Strokes;
+  Strokes& strokes() const { return *strokes_; }  // those that a worker outlines now
+  uint64_t outlined() const;                      // strokes outlined for it so far
 
  private:
   static constexpr size_t kSeen = size_t(1) << 16;
@@ -77,6 +80,7 @@ class PathStore {
   std::shared_ptr<const Table> before_;
   std::shared_ptr<ChunkPool> pool_;
   std::unique_ptr<std::atomic<uint32_t>[]> seen_;  // a mark of the last name that fell on each place
+  std::unique_ptr<Strokes> strokes_;
 };
 
 struct Path {
