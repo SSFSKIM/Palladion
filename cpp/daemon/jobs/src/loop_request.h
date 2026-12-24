@@ -179,6 +179,7 @@ class Running {
   explicit Running(LoopRequest& by) : engine(by.engine()), by_(by) {}
   ~Running();
   render::loop::JobId add(render::loop::EngineJob job);
+  void extend(render::loop::JobId, std::uint32_t had, std::uint32_t positions);  // its first stream, which stays open
   void wait();    // until the last job has ended
   void settle();  // until nothing of any is left: ends the daemon where that does not come
   // Throws where this job did not end well, or the last one where none is named. A LoopRefusal where it asked for what the

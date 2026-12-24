@@ -204,6 +204,17 @@ TEST_F(Film, APlanThatIsLeftGoesOnWhereItWas) {
   EXPECT_TRUE(planned(packages[a].file.hash, {}));
 }
 
+// A draw that made room at the very end of the planning: every frame has its chunk, and one of them reached nobody.
+TEST_F(Film, APlanLeftBeforeItsLastChunkWasTakenIsNotOver) {
+  const std::vector<PlanAhead::Part> parts{shot(add(moves_and_rests(7, 25, 2)))};
+  PlanAhead plan(with(parts));
+  const auto end = std::chrono::steady_clock::now() + 60s;
+  while (!plan.whole(0) && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(1ms);
+  plan.stop();
+  EXPECT_TRUE(plan.whole(0));
+  EXPECT_FALSE(plan.over());
+}
+
 TEST_F(Film, NothingIsDescribedWhileAnAuthorsPictureIsDrawn) {
   const std::vector<PlanAhead::Part> parts{shot(add(moves_and_rests(7, 25, 2)))};
   somebody_draws = true;

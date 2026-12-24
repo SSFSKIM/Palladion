@@ -166,9 +166,10 @@ class LoopChunks final : public ChunkPath {
       Listed files(order);
       return draw_planned(files);
     }
+    Listed files(order);  // the scenes that are kept from one try to the next ask it for descriptions
     return tried([&](ChunkCounts& out) {
       for (ChunkFile& f : order.files) f.sources.clear();
-      readback(order, out);
+      readback(order, files, out);
     });
   }
 
@@ -375,8 +376,7 @@ class LoopChunks final : public ChunkPath {
   }
 
   // Losslessly, one job a chunk, each into a file of its own muxer.
-  void readback(const ChunkOrder& order, ChunkCounts& out) {
-    Listed files(order);
+  void readback(const ChunkOrder& order, Listed& files, ChunkCounts& out) {
     const Bring brought = files.brought();
     const LoopRequest::Making by = made_with(brought);
     Running run(by_);
@@ -429,8 +429,8 @@ class LoopChunks final : public ChunkPath {
     std::vector<ChunkFile*> files = left;
     if (files.empty()) files = from.take(100ms);
     // By then it is a video not planned before, so most likely there will be something to draw.
-    std::future<LoopRequest::Making> making;
     Bring brought;
+    std::future<LoopRequest::Making> making;  // after what it writes
     const auto make = [&] { return made_with(brought = from.brought()); };
     if (files.empty() && !from.over()) making = std::async(std::launch::async, make);
     while (files.empty()) {
@@ -477,8 +477,8 @@ class LoopChunks final : public ChunkPath {
       s.files.push_back(f);
       s.parts.add(f->path);
       s.sink->addPart(std::uint32_t(f->count));
-      s.positions = append(s.film, from, brought, *f);
-      if (s.id) return run.engine.extend(s.id, 0, {.positions = s.positions});
+      const std::uint32_t had = std::exchange(s.positions, append(s.film, from, brought, *f));
+      if (s.id) return run.extend(s.id, had, s.positions);
       loop::EngineJob job = by_.job_of(by, s.film.source, s.positions, s.sink);
       job.spec.window = LoopRequest::window();
       job.spec.streams[0].open = true;

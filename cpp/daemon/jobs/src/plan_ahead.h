@@ -55,7 +55,10 @@ class PlanAhead {
   };
 
   explicit PlanAhead(With);
-  ~PlanAhead();  // stops what it has not planned. Frames described so far stay known (frame_keys.h)
+  ~PlanAhead() { stop(); }
+  // Ends its threads, whatever they have not planned. Frames described so far stay known (frame_keys.h). From then on nothing
+  // moves: over() says whether the draw had all there is, and `there` is not called any more.
+  void stop();
 
   // Of every package. Waits until all are open; one that would not is failed()'s to say.
   std::vector<render::source::Brought> brought();

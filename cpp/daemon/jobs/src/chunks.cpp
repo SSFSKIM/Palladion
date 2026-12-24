@@ -480,12 +480,14 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
     if (!shorter && !drawn.may_refuse) throw;
     return by_plans();
   }
+  plan->stop();  // it may have made room, and be planning yet
+  const bool over = plan->over();
   std::optional<std::uint32_t> failed;
-  if (plan->over()) failed = plan->failed(d);
+  if (over) failed = plan->failed(d);
   if (failed) return short_reply(false, [&](auto& b) { b.add_failed_part(std::int32_t(*failed)); });
 
   std::vector<flatbuffers::Offset<W::ChunkDone>> done;
-  bool unfinished = false;
+  bool unfinished = !over;
   for (const PlannedFiles::Made& f : files.made()) {
     unfinished |= !f.published;
     if (f.published) done.push_back(W::CreateChunkDoneDirect(fbb, f.chunk->key.c_str(), false, &f.sources));

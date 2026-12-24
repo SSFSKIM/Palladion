@@ -75,13 +75,14 @@ PlanAhead::PlanAhead(With with)
   for (std::size_t t = 0; t < processors_; ++t) threads_.emplace_back([this, t] { work(t); });
 }
 
-PlanAhead::~PlanAhead() {
+void PlanAhead::stop() {
   {
     std::lock_guard l(m_);
     stop_ = true;
   }
   moved_.notify_all();
   for (std::thread& t : threads_) t.join();
+  threads_.clear();
 }
 
 std::span<const ir::Hash> PlanAhead::keys_of(const Progress& p) const {
@@ -221,6 +222,7 @@ bool PlanAhead::describe(const Block& b, std::unique_ptr<Describing>& at, Failur
     std::lock_guard l(m_);
     plan = plans_[b.package].get();
   }
+  f.part = b.part, f.package = b.package;
   std::optional<ir::Hash> last;  // of the frame before, if this block has it
   for (std::int64_t frame = b.first; frame < b.first + b.count && !stop_; ++frame) {
     if (plan->known(std::size_t(frame))) {
@@ -240,7 +242,7 @@ bool PlanAhead::describe(const Block& b, std::unique_ptr<Describing>& at, Failur
     }
     const auto description = at->worker.describe(frame, with_.blur, f.said);
     if (!description) {
-      f.part = b.part, f.package = b.package, f.order = b.order + std::uint64_t(frame - b.first);
+      f.order = b.order + std::uint64_t(frame - b.first);
       return false;
     }
     const ir::Hash key = shown_by(*at->scene, *description).key;

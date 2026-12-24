@@ -345,6 +345,14 @@ loop::JobId Running::add(loop::EngineJob job) {
   return jobs_.back();
 }
 
+void Running::extend(loop::JobId id, std::uint32_t had, std::uint32_t positions) {
+  {
+    const std::lock_guard l(by_.g.m);
+    by_.g.positions += positions - had;
+  }
+  engine.extend(id, 0, {.positions = positions});
+}
+
 void Running::wait() {
   while (!engine.wait(jobs_.back(), 1h)) {}
 }
