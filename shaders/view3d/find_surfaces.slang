@@ -17,8 +17,8 @@ struct Find {
     uint2 origin, end;    // px: a multiple of eight, and where the picture or the chunk ends
     uint from, pad;       // the first triangle's number that it looks for: what a sample sees before that is none
     DescriptorHandle<Texture2DMS<uint>> ids;
-    DescriptorHandle<WTexture2D<uint2>> k;
-    DescriptorHandle<WTexture2D<uint2>> s;
+    DescriptorHandle<RWTexture2D<uint2>> k;
+    DescriptorHandle<RWTexture2D<uint2>> s;
     DescriptorHandle<WTexture2D<uint>> more;
 };
 [[vk::push_constant]] ConstantBuffer<Find> g;
@@ -196,7 +196,6 @@ void csFindLeft(uint3 t : SV_DispatchThreadID) {
 void csFindWhole(uint3 t : SV_DispatchThreadID) {
     const int2 p = int2(t.xy);
     if (any(p >= int2(g.end))) return;
-    const DescriptorHandle<RWTexture2D<uint2>> k = DescriptorHandle<RWTexture2D<uint2>>(g.k), s = DescriptorHandle<RWTexture2D<uint2>>(g.s);
-    const uint2 a = k.Load(p), b = s.Load(p);
+    const uint2 a = g.k.Load(p), b = g.s.Load(p);
     g.k.Store(p, a), g.s.Store(p, b);
 }
