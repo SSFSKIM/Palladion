@@ -25,6 +25,7 @@ from palladion.core import GradientStop, PaintUse, Path, StopList
 from palladion.core import ImagePaint as ImageNode
 from palladion.core import LinearGradient as LinearNode
 from palladion.core import RadialGradient as RadialNode
+from palladion.core import SoftPicture
 from palladion.core.nodes import MIXES, SPREADS, LatticeLines, _Path2D
 from palladion.expr import Expr
 from palladion.ir.schema_fb import PathVerb
@@ -378,6 +379,9 @@ def put(node, part: str, paint) -> None:
     own = [paint] if isinstance(paint, Paint) else []
     every = own + [g for _, g in _LATER.get(node, {}).get(part, [])]
     if not every:
+        use = paint_of(node, part)
+        if use is not None and isinstance(use.node, SoftPicture) and use.node.tinted:
+            return None  # a shadow's picture is drawn in the colour
         return remove(node, part)
     for g in every[1:]:
         check_pair(node, every[0], g)

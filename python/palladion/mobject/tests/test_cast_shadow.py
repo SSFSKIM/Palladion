@@ -60,7 +60,8 @@ def test_it_follows_the_lamp_and_its_own_numbers() -> None:
     man, lamp, shelf = P.Layer(P.Circle(1, fill_opacity=1), P.Square(1)), P.Dot(), P.Rectangle(width=6, height=5)
     shadow = P.CastShadow(man, lamp, clip=shelf, color="#201030")
     scene.add(shadow, man, lamp)
-    scene.play(lamp.animate.shift(P.LEFT), shadow.size.animate.set_value(1.8), shadow.blur.animate.set_value(.3), man.animate.scale(1.2))
+    scene.play(lamp.animate.shift(P.LEFT), shadow.size.animate.set_value(1.8), shadow.blur.animate.set_value(.3), man.animate.scale(1.2),
+               shadow.animate.set_color("#402010"))
     scene.play(shadow.animate.set_opacity(.2), P.FadeOut(man))
     assert scene.to_wire()
     walk = P.CastShadow(man, ground=shelf)

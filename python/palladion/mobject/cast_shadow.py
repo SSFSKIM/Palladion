@@ -19,7 +19,7 @@ from .handle import Mobject
 from .layer import Layer
 from .svg import SVGShape
 from .tracker import ValueTracker
-from .values import fold, is_expr
+from .values import fold
 
 # The crisp picture and the wide one: how much of the shadow each is, and how wide its blur is as a share of the wide one's
 # (the owner's shot of the scholar at his shelves).
@@ -30,6 +30,8 @@ def _point(what: str, v) -> tuple:
     if isinstance(v, Mobject):
         v = v.live.get_center()
     try:
+        if isinstance(v, str):
+            raise TypeError
         x, y = (fold(c) for c in tuple(v)[:2])
     except (TypeError, ValueError):
         raise TypeError(f"{what} is an object or a point, not {v!r}") from None
