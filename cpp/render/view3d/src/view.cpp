@@ -50,7 +50,10 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
           }
         } charge;
         regions::WorkerLease lease;
-        const Pictured pictured = pictures ? Pictured([p = pictures.get()](std::uint32_t card) { return CardRead{p->has(card), p->nearer[card]}; }) : Pictured{};
+        const Pictured pictured = pictures ? Pictured([p = pictures.get()](std::uint32_t card, std::uint32_t step) {
+          const auto at = p->steps.size() == 1 ? 0 : std::size_t(std::ranges::find(p->steps, step) - p->steps.begin());
+          return CardRead{p->has(card), at < p->steps.size() ? p->nearer[at][card] : 1};
+        }) : Pictured{};
         if (auto* shapes = lease.shapes()) return prepare_view(*source, s, resources, *shapes, pictured);
         return prepare_view(*source, s, resources, pictured);
       }()) {
@@ -1002,6 +1005,12 @@ void record_sort(gpu::PassEncoder& e, gpu::Pipeline* pipeline, const CardPicture
       push.x0 = s.x0, push.y0 = s.y0, push.x1 = s.x1, push.y1 = s.y1, push.x = s.x, push.y = s.y, push.across = s.across;
       e.dispatch(pipeline, &push, sizeof push, ((s.x1 - s.x0 + abi::kRunTiles - 1) / abi::kRunTiles + 7) / 8, (s.y1 - s.y0 + 7) / 8);
     }
+}
+
+void draw_tiles(gpu::PassEncoder& e, gpu::Pipeline* pipeline, Bytes step, Bytes records, Bytes shaded, Bytes runs, Bytes cards, Bytes nearest, U draw_use, Bytes at) {
+  abi::Raster push{};
+  push.step = step, push.draws = records, push.shaded = shaded, push.vertices = runs, push.glyphs = cards, push.opaque_depth = nearest;
+  e.drawIndirect(pipeline, &push, sizeof push, draw_use, at);
 }
 
 // Six vertices, no run yet; the bins' address comes with them.

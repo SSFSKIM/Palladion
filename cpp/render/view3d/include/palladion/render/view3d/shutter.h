@@ -29,6 +29,7 @@
 // Its picture is another one than engine.composite's, so it is a kind with keys of its own, and a builder asks for it by
 // the frame's description alone (graph::TodayRoots::two_views, shutter_draws).
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -59,11 +60,15 @@ struct ShutterData {
 /// Whether the node draws the frame at this size: no more draws and cards than kCodedDraws, a picture of no more tiles than
 /// one dispatch takes, and under overlays that differ one of at most about 8,000 px a side.
 bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
+/// The steps of the two views, of a description with so many, and the widest margin that one has: for card_pictures.
+std::array<std::uint32_t, 2> shutter_steps(std::uint32_t steps);
+std::uint32_t shutter_margin(std::uint32_t height);
 
 /// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On
 /// VulkanCore alone, until it has been timed on a Mac. `fits`: how many motions a tile is given before it takes them
 /// again in an order that does not depend on timing; fewer than the default only in a test. `under`: whether
 /// what both views hide is looked up too; false only where a test or a timing asks what that is worth.
-void register_shutter(graph::Registry&, std::uint32_t fits = 64, bool under = true);
+/// `cards`: with what draws frames whose cards are read as pictures (after the 2D function's layers).
+void register_shutter(graph::Registry&, std::uint32_t fits = 64, bool under = true, bool cards = false);
 
 }  // namespace palladion::render::view3d

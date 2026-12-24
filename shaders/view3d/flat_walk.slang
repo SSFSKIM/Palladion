@@ -31,7 +31,7 @@ struct FlatGround {
     __init(int2 p) {
         [ForceUnroll] for (uint s = 0; s < 4; ++s) {
 #ifdef VIEW_GLASS
-            const float code = loadMS(gRes.layer->raster, p, int(s)).w;
+            const float code = loadMS(gRes.raster, p, int(s)).w;
             draw[s] = code == 0.0 ? 0u : drawOf(code) + 1u;
 #else
             const uint id = loadMS(gRes.opaqueDraw, p, int(s));

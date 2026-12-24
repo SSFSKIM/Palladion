@@ -13,6 +13,7 @@ namespace {
 using U = std::uint32_t;
 using Affine = scene::Affine2d;
 constexpr double kNearer = 0x1p-20;  // of a depth: more than the raster's rounding of one
+constexpr double kPlane = 0x1p-17;   // of a depth: cards no further apart lie in one plane, of matrices in floats
 constexpr double kTile = LAYER_TILE;
 
 // Where a card lies in a view.
@@ -25,17 +26,32 @@ Placed placed(const scene::FrameDescription& d, U card, U step, U width, U heigh
   const auto m = card_clip(d, card, width, height, step);
   const double w = m[15];
   Placed p;
-  // A pixel's place on it, to a thousandth, over 1e4 of its units.
-  p.parallel = std::max(std::fabs(m[3]), std::fabs(m[7])) * 1e4 <= 1e-3 * std::fabs(w);
-  if (!p.parallel) return p;
+  // A pixel's place on it is right to a few thousandths everywhere in the frame with one w; and its depth is one, which
+  // without perspective the w says nothing of.
+  if (std::max(std::fabs(m[3]), std::fabs(m[7])) > 2e-6 * std::min(std::hypot(m[0], m[1]), std::hypot(m[4], m[5]))) return p;
+  const auto at = [step](const auto& all) -> const auto& { return all[std::min<std::size_t>(step, all.size() - 1)]; };
+  const auto& view = at(d.view->steps).view_from_world;
+  const auto& plane = at(d.scene3->cards[card].plane);
+  for (const std::size_t a : {0u, 4u}) {
+    const double away = double(view[2]) * plane[a] + double(view[6]) * plane[a + 1] + double(view[10]) * plane[a + 2];
+    if (std::fabs(away) > 1e-5 * std::hypot(plane[a], plane[a + 1], plane[a + 2])) return p;
+  }
+  p.parallel = true;
   p.depth = m[14] / w;
-  p.seen = w > 0 && p.depth >= 0 && p.depth <= 1;
+  p.seen = w > 0 && p.depth >= 0 && p.depth <= 1 && m[0] * m[5] != m[1] * m[4];
   p.to = {m[0] / w * .5 * width, m[1] / w * -.5 * height, m[4] / w * .5 * width, m[5] / w * -.5 * height,
           (m[12] / w * .5 + .5) * width + margin, (.5 - m[13] / w * .5) * height + margin};
   return p;
 }
-// The nearest first; of one depth the later one.
-bool before(const Placed& a, U card_a, const Placed& b, U card_b) { return a.depth != b.depth ? a.depth > b.depth : card_a > card_b; }
+// Puts cards in the order of a view, the nearest first; of those in one plane, or about one, the later before the earlier.
+void put_in_order(std::vector<U>& cards, std::span<const std::vector<Placed>> at, std::size_t view) {
+  const auto depth = [&](U c) { return at[c][view].depth; };
+  std::ranges::sort(cards, [&](U a, U b) { return depth(a) != depth(b) ? depth(a) > depth(b) : a > b; });
+  for (std::size_t i = 0, end; i < cards.size(); i = end) {
+    for (end = i + 1; end < cards.size() && depth(cards[i]) - depth(cards[end]) <= kPlane * std::fabs(depth(cards[i]));) ++end;
+    std::ranges::sort(cards.begin() + std::ptrdiff_t(i), cards.begin() + std::ptrdiff_t(end), std::ranges::greater{});
+  }
+}
 
 void put(coverage2d::LayerView& v, std::size_t at, double x) { v.place[at] = std::bit_cast<U>(float(x)); }
 
@@ -132,28 +148,31 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
   const std::size_t n = d.scene3->cards.size();
   auto out = std::make_shared<CardPictures>();
   out->margin = margin, out->ordered = ordered;
-  out->views.resize(steps.size());
-  out->pictured.resize(n), out->boxes.resize(n), out->nearer.assign(n, 1);
+  out->views.resize(steps.size()), out->steps.assign(steps.begin(), steps.end());
+  out->pictured.resize(n), out->boxes.resize(n), out->nearer.assign(steps.size(), std::vector<double>(n, 1));
   std::vector<std::vector<Placed>> at(n);  // by card, then by view
   for (U c = 0; c < n; ++c)
     for (const U step : steps) at[c].push_back(placed(d, c, step, width, height, margin));
-  std::vector<U> order;  // those parallel to the picture, by the first view
+  std::vector<U> parallel;
   for (U c = 0; c < n; ++c)
-    if (std::ranges::all_of(at[c], &Placed::parallel)) order.push_back(c);
-  std::ranges::sort(order, [&](U a, U b) { return before(at[a][0], a, at[b][0], b); });
-  double behind = 0;
-  for (const U c : order | std::views::reverse) {
-    const double depth = at[c][0].depth;
-    if (!at[c][0].seen || !(depth > 0)) continue;
-    behind = std::max(depth, behind) * (1 + kNearer);
-    out->nearer[c] = behind / depth;
+    if (std::ranges::all_of(at[c], &Placed::parallel)) parallel.push_back(c);
+  std::vector<std::vector<U>> orders(steps.size(), parallel);  // by view
+  for (std::size_t v = 0; v < steps.size(); ++v) {
+    put_in_order(orders[v], at, v);
+    double behind = 0;
+    for (const U c : orders[v] | std::views::reverse) {
+      const double depth = at[c][v].depth;
+      if (!at[c][v].seen || !(depth > 0)) continue;
+      behind = std::max(depth, behind) * (1 + kNearer);
+      out->nearer[v][c] = behind / depth;
+    }
   }
   width += 2 * margin, height += 2 * margin;
   std::vector<coverage2d::DrawnCard> drawn;
   std::vector<coverage2d::DrawnCards::Input> inputs;
   std::uint64_t room = 16 * std::uint64_t(width) * height;  // cells drawn for the frame; cards past it keep to their paths
   std::size_t taken = 0;
-  for (const U c : order) {
+  for (const U c : orders[0]) {
     const auto& card = d.scene3->cards[c];
     if (taken == CardPictures::kMost) break;
     if (card.domain != schema::RadiometricDomain::DisplayReferred || card.content->draws.empty()) continue;
@@ -204,8 +223,9 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
   const auto kept = U(out->layers.names.size());
   for (std::size_t v = 0; v < steps.size(); ++v) {
     auto& view = out->views[v];
-    if (!ordered) std::ranges::sort(view.cards, std::ranges::greater{}, &CardPictures::Card::card);
-    else if (v) std::ranges::sort(view.cards, [&](const auto& a, const auto& b) { return before(at[a.card][v], a.card, at[b.card][v], b.card); });
+    std::vector<U> place(n);
+    for (U i = 0; i < orders[v].size(); ++i) place[orders[v][i]] = i;
+    std::ranges::sort(view.cards, {}, [&](const CardPictures::Card& o) { return ordered ? place[o.card] : ~o.card; });
     for (CardPictures::Card& o : view.cards) {
       while (view.words.size() % 4) view.words.push_back(0);  // the place is read by fours
       o.table = U(view.words.size());

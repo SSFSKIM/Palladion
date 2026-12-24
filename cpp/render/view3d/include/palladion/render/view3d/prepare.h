@@ -139,7 +139,7 @@ struct CardRead {
   bool pictured = false;  // and not drawn from its paths
   double nearer = 1;      // times its depth
 };
-using Pictured = std::function<CardRead(std::uint32_t card)>;
+using Pictured = std::function<CardRead(std::uint32_t card, std::uint32_t step)>;
 PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, const Pictured& = {});
 // A card's plane to clip, column-major, at a step.
 std::array<double, 16> card_clip(const scene::FrameDescription&, std::size_t card, std::uint32_t width, std::uint32_t height, std::uint32_t step);

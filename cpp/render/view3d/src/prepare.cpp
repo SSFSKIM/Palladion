@@ -238,7 +238,7 @@ std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const 
     const auto& draws = card.content->draws;
     if (draws.size() > 65535) throw std::invalid_argument("tier1.cards[" + std::to_string(c) + "]: more than 65535 draws");
     slots.push_back(uint32_t(p.entities.size()));
-    if (pictured && pictured(c).pictured) {
+    if (pictured && pictured(c, 0).pictured) {
       p.entities.push_back(card.entity);
       continue;
     }
@@ -390,7 +390,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       auto& r = records[draw];
       const M4 clip = transform(r, v, pv, at_step(card.plane, k));
       if (pictured)
-        for (size_t col = 0; col < 4; ++col) r.mvp[4 * col + 2] = float(r.mvp[4 * col + 2] * pictured(c).nearer);
+        for (size_t col = 0; col < 4; ++col) r.mvp[4 * col + 2] = float(r.mvp[4 * col + 2] * pictured(c, k).nearer);
       r.base[3] = 1;
       r.emission[3] = 1;  // lit paper: roughness 1, no metal or emission
       r.meta[0] = kFlagTranslucent | (card.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u);

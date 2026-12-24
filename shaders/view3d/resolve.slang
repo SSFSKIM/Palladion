@@ -50,6 +50,7 @@ struct Resolve {
     Shaded* shaded;
     uint* seen;  // motion.slang's
     uint2 view;  // px of the view, in textures that may be larger
+    DescriptorHandle<Texture2DMS<float4>> raster;
     DescriptorHandle<Texture2DMS<float>> opaqueDepth;
 #endif
 };

@@ -49,9 +49,10 @@ struct CardPictures {
   std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // that they are parts of
   std::vector<bool> pictured;               // by the scene's cards
   std::vector<regions::Box> boxes;          // of their contents, where pictured
-  // How much nearer each of the scene's cards is drawn, times its depth: just so much that of cards in one plane, or about
+  // By view: how much nearer each of the scene's cards is drawn, times its depth: just so much that of cards in one plane, or about
   // one, each is before those under it whatever a raster's rounding is.
-  std::vector<double> nearer;
+  std::vector<std::vector<double>> nearer;
+  std::vector<std::uint32_t> steps;         // the views'
   bool has(std::uint32_t card) const { return pictured.at(card); }
 };
 

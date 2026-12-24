@@ -237,8 +237,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::vector<graph::Params> card_parts;
   std::optional<graph::Params> drawn;
   try {
-    if (roots.cards && layers_ && !roots.lit && !roots.ids && !preset.group(coverage2d::kCardsKind).empty())
-      pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_);
+    const graph::Views views = graph::views_of(*description, roots);
+    if (roots.cards && layers_ && !roots.lit && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && views != graph::Views::Each) {
+      const bool two = views == graph::Views::Two;
+      const auto steps = view3d::shutter_steps(std::uint32_t(scene::scene3_steps(*description)));
+      pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_, true,
+                                       two ? std::span<const std::uint32_t>(steps) : std::span<const std::uint32_t>{}, two ? view3d::shutter_margin(settings.output_height) : 0);
+    }
     if (pictures) std::ranges::transform(pictures->layers.names, std::back_inserter(card_parts), coverage2d::layer_params);
     if (pictures && pictures->drawn) drawn = pictures->drawn->params();
   } catch (const std::exception& e) {

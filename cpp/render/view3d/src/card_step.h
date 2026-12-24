@@ -29,6 +29,10 @@ void record_sort(gpu::PassEncoder&, gpu::Pipeline*, const CardPictures::View&, B
 inline constexpr U kDrawBytes = 32;
 std::array<Bytes, 4> draw_words(const CardPictures&, U view);
 
+/// Draws a view's opaque tiles into raster_step's raster of light and draws' codes, or under its nearest draws. `draw_use`:
+/// the pass's use, for the indirect draw, of the slot with abi::Shaded, in which the draw begins `at` bytes in.
+void draw_tiles(gpu::PassEncoder&, gpu::Pipeline*, Bytes step, Bytes records, Bytes shaded, Bytes runs, Bytes cards, Bytes nearest, U draw_use, Bytes at);
+
 /// Writes addresses into a slot (addresses.slang), a dispatch for every few.
 class Addresses {
  public:
