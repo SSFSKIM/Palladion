@@ -320,7 +320,7 @@ TEST(LitGpu, WhatItsSurfacesHaveDrawnIsNotDrawnAgain) {
   for (const auto& [name, scene] : {std::pair<const char*, Scene>{"glass", {.translucent = true, .hills = true}}, {"through one another", {.hills = true, .glass = true}},
                                     {"a pile", {.hills = true, .pile = 40}}, {"nothing over it", {.hills = true}}}) {
     SCOPED_TRACE(name);
-    Case ask{.width = 200, .height = 113, .shares = kPattern};
+    Case ask{.width = 200, .height = 113, .shares = kLamp};  // which says the same wherever in the list a surface lies
     const auto desc = describe(meshes, scene, ask.width, ask.height);
     std::vector<Pixel> want, got;
     ASSERT_NO_FATAL_FAILURE(read(desc, meshes, ask, want));
