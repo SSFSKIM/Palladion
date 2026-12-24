@@ -157,17 +157,19 @@ struct RowPlan {
   std::vector<std::uint32_t> wanted;   // by what was asked for
 };
 
+/// Where a copy stands and which child it is: values of a RowPlan, kNone for none.
+struct Placing {
+  std::uint32_t place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone;
+  std::uint32_t itself = kNone;     // not a number where the row is not there; none: every row always is
+  std::uint32_t children = 1;
+  std::array<double, 3> origin{};   // what a stored place is counted from in 32 bits: a formula's from 0
+};
 /// What copies need worked out for every row of their table, the same all through the scene (package.fbs Copies).
 struct RowAsk {
   RowPlan plan;
   std::uint32_t table = 0;
-  /// Where a copy stands and which child it is: values of the plan, kNone for none. Else what was wanted is kept as it is.
-  struct Placing {
-    std::uint32_t place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone;
-    std::uint32_t itself = kNone;     // not a number where the row is not there; none: every row always is
-    std::uint32_t children = 1;
-    std::array<double, 3> origin{};   // what a stored place is counted from in 32 bits: a formula's from 0
-  };
+  /// Where a copy stands and which child it is. Without it what was wanted is kept as it is.
+  using Placing = eval::Placing;
   std::optional<Placing> placing;
 };
 class RowTables;

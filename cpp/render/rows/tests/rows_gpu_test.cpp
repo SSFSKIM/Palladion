@@ -227,7 +227,7 @@ struct Everything : Rows {
       samples(t, {random(3 * m, u), random(3 * m, u), random(4 * m, u), random(4 * m, u), random(3 * m, u), random(4 * m, one), random(4 * m, one), random(m, u)}, 1,
               absent && k != 1 ? &there : nullptr);
     }
-    const E row = b.param(0), number = b.param(1), i = row;
+    const eval::E row = b.param(0), number = b.param(1), i = row;
     formula(t, "phase", {b.column(reads(t, 1, 0)) * number + b.time()});                                                      // 9
     formula(t, "beside", {b.column(reads(t, 9), row - 1), b.column(reads(t, 0, 2), row + b.constant(.4)) , b.column(reads(t, eval::kRowNumber == 0 ? 0 : 0, eval::kRowNumber), row + 1)}, Kind::Number);  // 10
     formula(t, "about", {b.column(reads(t, 10, 0)), row, b.constant(1), number}, Kind::Turn);                                  // 11
