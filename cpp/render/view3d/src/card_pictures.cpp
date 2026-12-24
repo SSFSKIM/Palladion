@@ -222,7 +222,7 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
     }
     out->pictured[c] = true, ++taken;
     if (box) out->boxes[c] = {{float((*box)[0]), float((*box)[1]), 0}, {float((*box)[2]), float((*box)[3]), 0}};
-    for (std::size_t v = 0; v < steps.size(); ++v) read[v].card = c, out->views[v].cards.push_back(std::move(read[v]));
+    for (std::size_t v = 0; v < steps.size(); ++v) read[v].card = c, read[v].depth = float(at[c][v].depth * out->nearer[v][c]), out->views[v].cards.push_back(std::move(read[v]));
   }
   const auto kept = U(out->layers.names.size());
   for (std::size_t v = 0; v < steps.size(); ++v) {

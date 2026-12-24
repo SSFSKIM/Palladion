@@ -34,7 +34,8 @@ struct CardPicture {
   std::uint32_t place;     // words from the first CardPicture
   std::uint32_t products;  // of the addresses after Shaded, the first picture's
   float across[4], from[2];  // cells to pixels
-  std::uint32_t rest, pad;  // of the addresses after Shaded, those that follow the pictures': an indirect draw's four words, the bins, their words
+  std::uint32_t rest;      // of the addresses after Shaded, those that follow the pictures': an indirect draw's four words, the bins, their words
+  float depth;             // everywhere on it
 };
 static_assert(sizeof(CardPicture) == 64);
 // sort_cards.slang: some tiles of one part of one card's picture.

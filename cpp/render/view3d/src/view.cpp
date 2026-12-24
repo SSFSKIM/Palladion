@@ -1042,7 +1042,7 @@ void put_records(const CardPictures& all, U view, U draws, U margin, std::span<c
   for (const auto& c : v.cards) {
     abi::CardPicture p{{c.plane[0], c.plane[1], c.plane[2], c.plane[3]}, draws + c.card, ids.empty() ? 0 : ids[draws + c.card],
                        U(v.cards.size() * sizeof p / 4) + c.table, products, {}, {float(c.pixels[4] - less), float(c.pixels[5] - less)},
-                       U(products + all.products()), 0};
+                       U(products + all.products()), c.depth};
     for (int k = 0; k < 4; ++k) p.across[k] = float(c.pixels[std::size_t(k)]);
     std::memcpy(to, &p, sizeof p), to += sizeof p;
     if (less > 0)

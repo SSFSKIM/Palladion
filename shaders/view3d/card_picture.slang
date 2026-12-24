@@ -14,7 +14,7 @@ struct CardPicture {
     float4 across;  // a cell along x, then along y, in pixels
     float2 from;    // the pixel of the first part's corner
     uint rest;      // of the addresses after Shaded, CardDraws
-    uint pad;
+    float depth;    // everywhere on it
 };
 // What sort_cards.slang writes beside the runs.
 struct CardDraws {

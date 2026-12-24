@@ -27,6 +27,7 @@ struct CardPictures {
     std::shared_ptr<const coverage2d::LayerView> view;
     std::array<float, 4> plane{};           // a place in cells, from the first part's corner, on the plane: times the first two, plus the others
     std::array<double, 6> pixels{};         // the same place to the view's pixels
+    float depth = 0;                        // everywhere on it, moved by `nearer`
     bool drawn = false;                     // for this frame
     std::uint32_t table = 0;                // the first word of its place (LayerView::table) in `words`
     std::vector<Shown> shown;
