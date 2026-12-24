@@ -90,6 +90,19 @@ def test_it_stays_on_its_object(kind, film):
             np.testing.assert_allclose([float.fromhex(v) for v in a], [float.fromhex(v) for v in b], atol=1e-6, err_msg=f"{f} {i}")
 
 
+@pytest.mark.parametrize("before", [True, False], ids=["before the first play", "at a line"])
+def test_it_is_on_a_text_that_nothing_has_asked_for_its_place(before, film):
+    s, text = P.Scene(fps=10), P.Text("proved", key="text")
+    if not before:
+        s.add(P.Dot())
+        s.wait(.2)
+    s.add(text)
+    s.add(P.AnimatedBoundary(text, cycle_rate=5, key="b"))
+    s.wait(1)
+    ev = film(s)
+    np.testing.assert_allclose(ev.prop("b.grows.0", "translation", 8)[:2], ev.prop("text", "translation", 8)[:2], atol=1e-6)
+
+
 def test_what_has_no_outline_is_refused():
     for it in (P.ValueTracker(1), P.Sphere(), "text"):
         with pytest.raises((TypeError, NotImplementedError), match="AnimatedBoundary"):

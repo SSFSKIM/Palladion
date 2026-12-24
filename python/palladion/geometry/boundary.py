@@ -97,8 +97,8 @@ def _nodes(of, line) -> list:
     """Each node of `of`'s family, and of a text that some of it are letters of, with that of its copy."""
     out, seen = [], set()
     for a, b in zip(of.get_family(), line.get_family(), strict=True):
-        if isinstance(a, Typeset):
-            a._typeset_frame()  # a text stands about its ink's middle from the first read of where it stands
+        for text in (a, b) if isinstance(a, Typeset) else ():
+            text._typeset_frame()  # it stands about its ink's middle from the first read of where it stands
         x, y = a.node, b.node
         while x is not None and y is not None and id(y) not in seen:
             seen.add(id(y))
