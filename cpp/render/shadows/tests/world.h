@@ -49,12 +49,13 @@ struct Looks {
 };
 struct CheckPush {
   A frame, looks, seen, others, rest[2];
-  U where, room, row, pad;
+  U where, room, row, column;
   A glass, scene, k, s, more, first[2];
 };
 static_assert(sizeof(CheckPush) <= 128 && sizeof(CheckPush) == check::push::check::gCheck::size);
 inline constexpr char kCheck[] = "check.lamp_shares";
-inline constexpr U kBand = 16;  // rows to a dispatch of many rays
+inline constexpr U kBand = 16;            // rows to a dispatch of many rays
+inline constexpr U kMostRays = 1u << 22;  // and rays of one lamp or more: a dispatch that takes a second takes the card from everyone
 
 /// Whether rays are asked about glass, and what of the frame moves meanwhile: which of the kernels.
 struct Variant {
@@ -178,9 +179,13 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     for (U j = 0; j < casting_lamps(*d.scene3).size(); ++j) p.where |= (j + 1) << 4 * j;
     p.room = ~0u;
     p.frame = e->address(c.uses[0][0]), p.looks = e->address(c.uses[1][0]), p.seen = e->address(c.uses[2][0]), p.scene = e->handle(c.uses[3][0]), p.glass = e->handle(c.uses[4][0]);
-    if (ask->read)
-      for (; p.row < c.height; p.row += ask->exact ? kBand : c.height)
-        e->dispatch(c.pipelines[variant(*ask, d, c.nodes[0]->inputs.at(1).size()).index()], &p, sizeof p, (c.width + 7) / 8, ((ask->exact ? kBand : c.height) + 7) / 8);
+    if (ask->read) {
+      const U rows = ask->exact ? kBand : c.height, lamps = U(std::clamp<std::size_t>(casting_lamps(*d.scene3).size(), 1, kNodeLamps));
+      const U columns = ask->exact ? std::max(kMostRays / (rows * ask->exact * lamps), 8u) / 8 * 8 : c.width;
+      gpu::Pipeline* pipeline = c.pipelines[variant(*ask, d, c.nodes[0]->inputs.at(1).size()).index()];
+      for (; p.row < c.height; p.row += rows)
+        for (p.column = 0; p.column < c.width; p.column += columns) e->dispatch(pipeline, &p, sizeof p, (std::min(columns, c.width - p.column) + 7) / 8, (rows + 7) / 8);
+    }
     e->end();
   };
   ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;

@@ -22,7 +22,7 @@ struct CheckPush {
     uint4* others;  // Surfaces::rest
     uint* rest0;    // LampShares', of two nodes at most
     uint* rest1;
-    uint where, room, row, pad;
+    uint where, room, row, column;
     CastScene glass;
     CastScene scene;
     DescriptorHandle<Texture2D<uint2>> k;
@@ -76,7 +76,7 @@ float3 given(ShadowFrame* f, uint lamp, Spot spot, float4 light) {
 void csCheck(uint3 id : SV_DispatchThreadID) {
     ShadowFrame* f = gCheck.frame;
     Looks* looks = gCheck.looks;
-    const uint2 p = uint2(id.x, id.y + gCheck.row);
+    const uint2 p = id.xy + uint2(gCheck.column, gCheck.row);
     if (p.x >= f->camera.width || p.y >= f->camera.height) return;
     float4* colours = (float4*)(looks + 1);
     uint* chunks = (uint*)(colours + looks->draws);
