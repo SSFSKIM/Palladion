@@ -414,3 +414,136 @@ def test_one_animation_that_changes_an_object_twice_at_once_is_refused_by_name(n
     s.play(P.SpiralIn(P.Arrow()))
     with pytest.raises(DiagnosticError, match=r"SpiralIn\(\.\.\.\) changes the .* of ArrowTriangleFilledTip twice at once"):
         s.to_wire()
+
+
+# -- what is asked of a property that changed hands ------------------------------------------------------------------
+def _looks(film, frame, *keys) -> dict:
+    """All that says what each of `keys` looks like at a frame."""
+    out = {}
+    for k in keys:
+        n = film.node(k, frame)
+        out[k] = np.concatenate([[n["visible"], float.fromhex(n["opacity"])], film.points(k, frame).ravel(),
+                                 *(film.prop(k, p, frame) for p in ("fill_color", "fill_opacity", "stroke_color",
+                                                                    "stroke_opacity", "stroke_width", "trim_start", "trim_end"))])
+    return out
+
+
+def _same_look(a, b) -> None:
+    assert a.keys() == b.keys()
+    for k in a:
+        np.testing.assert_allclose(a[k], b[k], atol=2e-5, err_msg=k)
+
+
+@pytest.mark.parametrize("away, back", [
+    ("Uncreate", "FadeIn"), ("Uncreate", "GrowFromCenter"), ("Uncreate", "SpiralIn"), ("FadeOut", "FadeIn")])
+def test_a_move_goes_by_the_box_of_what_came_back_while_it_was_leaving(pld_ir, tmp_path, away, back):
+    films = []
+    for first in (True, False):
+        s, a = P.Scene(fps=FPS), P.Rectangle(width=3, height=1, key="a")
+        s.add(a)
+        if first:
+            s.play(getattr(P, away)(a, run_time=1), getattr(P, back)(a, run_time=1).delay(.5))
+        else:
+            s.wait(1.5)
+        s.wait(.5)
+        s.play(P.Rotate(a, 1.5, run_time=1), a.animate(run_time=1).next_to(P.ORIGIN, P.RIGHT).delay(.3))
+        films.append(_film(pld_ir, tmp_path, s))
+    _same_look(*(_looks(f, -1, "a") for f in films))
+
+
+@pytest.mark.parametrize("paint", [
+    lambda a: (P.FadeOut(a, run_time=1), P.FadeIn(a, run_time=1).delay(.5)),
+    lambda a: (a.animate(run_time=1).set_color(P.BLUE), a.animate(run_time=1).set_color(P.GREEN).delay(.5)),
+    lambda a: (a.animate(run_time=1).set_color(P.GREEN), P.Indicate(a, run_time=.5).delay(.5))], ids=["fades", "colours", "accent"])
+@pytest.mark.parametrize("paint_first", [True, False])
+def test_moves_that_overlap_and_paint_that_overlaps_are_in_one_film(pld_ir, tmp_path, paint, paint_first):
+    s, a = P.Scene(fps=FPS), _square()
+    s.add(a)
+    plays = [lambda: s.play(P.Rotate(a, 1.5, run_time=1), a.animate(run_time=1).move_to(P.RIGHT * 2).delay(.3)),
+             lambda: s.play(*paint(a))]
+    for play in plays[::-1] if paint_first else plays:
+        play()
+    s.wait(.1)
+    film = _film(pld_ir, tmp_path, s)
+    np.testing.assert_allclose(film.points("a", -1).mean(0), (2, 0, 0), atol=1e-5)
+    assert film.prop("a", "opacity", -1) == [1.] and film.visible("a", -1)
+
+
+@pytest.mark.parametrize("back", ["Write", "DrawBorderThenFill", "SpiralIn", "FadeIn", "Create"])
+@pytest.mark.parametrize("before", ["Unwrite", "Write", "FadeOut", "DrawBorderThenFill"])
+def test_what_is_drawn_again_before_it_is_gone_or_there_ends_as_it_was(pld_ir, tmp_path, before, back):
+    films = []
+    for plays in (True, False):
+        s, x = P.Scene(fps=FPS), P.Square(color=P.BLUE, fill_opacity=.7, stroke_width=6, key="x")
+        if before in ("Unwrite", "FadeOut") or not plays:
+            s.add(x)
+        if plays:
+            s.play(getattr(P, before)(x, run_time=1), getattr(P, back)(x, run_time=1).delay(.5))
+        s.wait(.2)
+        films.append(_film(pld_ir, tmp_path, s))
+    _same_look(*(_looks(f, -1, "x") for f in films))
+
+
+def test_a_reveal_goes_on_from_the_paint_that_an_unwrite_has_left(pld_ir, tmp_path):
+    s, a = P.Scene(fps=FPS), _square()
+    s.add(a)
+    s.play(P.Unwrite(a, run_time=1, rate_func=linear), P.Write(a, run_time=1, rate_func=linear).delay(.3))
+    fill = _over(_film(pld_ir, tmp_path, s), "fill_opacity")
+    assert 0 < fill[3] < 1 and np.abs(np.diff(fill)).max() <= .3 and fill[-1] == pytest.approx(1.)
+
+
+@pytest.mark.parametrize("prop, to", [
+    ("fill_opacity", lambda a, v: a.set_opacity(v)), ("fill_color", lambda a, v: a.set_fill(P.WHITE if v == .4 else P.BLACK)),
+    ("stroke_width", lambda a, v: a.set_stroke(width=v * 10))])
+def test_what_follows_a_value_is_taken_over_where_it_is(pld_ir, tmp_path, prop, to):
+    s, a, k = P.Scene(fps=FPS), _square(), P.ValueTracker(1.)
+    s.add(a, k)
+    if prop == "fill_opacity":
+        a.set_opacity(k.value)
+    elif prop == "fill_color":
+        a.set_fill(P.RED.interpolate(P.BLUE, k.value))
+    else:
+        a.set_stroke(width=k.value * 4)
+    s.play(to(a.animate(run_time=1, rate_func=linear), .2), to(a.animate(run_time=1, rate_func=linear), .4).delay(.5))
+    s.wait(.2)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        film = Evaluated(pld_ir.exe, s, tmp_path)
+    got = np.array([film.prop("a", prop, f) for f in range(17)])
+    first, last = got[1] - got[0], got[7] - got[6]
+    np.testing.assert_allclose(got[:6], [got[0] + first * f for f in range(6)], atol=1e-6)
+    np.testing.assert_allclose(got[5:15], [got[5] + last * f for f in range(10)], atol=1e-6)
+    np.testing.assert_allclose(got[15:], [got[0]] * 2, atol=1e-6)  # what it follows has it again
+
+
+@pytest.mark.parametrize("first, then, fits", [(0, 1, False), (1, 0, True), (1, .8, False)])
+def test_a_chain_goes_by_the_fill_that_two_that_overlapped_left(needs_solver, first, then, fits):
+    """`set_opacity` of what has no fill leaves it without one."""
+    s, c = P.Scene(fps=FPS), P.Circle(key="c")
+    s.add(c)
+    x = c.animate(run_time=1).set_opacity(.3)
+    s.play(c.animate(run_time=1).set_fill(P.BLUE, opacity=first), c.animate(run_time=1).set_fill(P.BLUE, opacity=then).delay(.5))
+    s.play(x)
+    if fits:
+        s.to_wire()
+        return
+    with pytest.raises(NotImplementedError, match=f"of opacity {then:g}"):
+        s.to_wire()
+
+
+def test_what_a_property_is_after_many_took_it_over_is_worked_out_once_each(needs_solver, monkeypatch):
+    from palladion.timeline import takeover
+
+    asked = []
+    value = takeover._Run._value
+    monkeypatch.setattr(takeover._Run, "_value", lambda self, *args: asked.append(1) or value(self, *args))
+    counts = []
+    for n in (20, 40):
+        s, x, a = P.Scene(fps=FPS), P.ValueTracker(0), _square()
+        s.add(x, a)
+        s.play(*(x.animate(run_time=.4).set_value(i % 7).delay(.3 * i) for i in range(n)),
+               *((P.FadeIn if i % 2 else P.FadeOut)(a, run_time=.4).delay(.3 * i) for i in range(n)))
+        asked.clear()
+        s.to_wire()
+        counts.append(len(asked))
+    assert counts[1] < 2.3 * counts[0]

@@ -710,8 +710,8 @@ class Compiler(PresenceMixin):
         self._write_generated()
         self._updaters("_plan_updaters")
         self.emit_leaves()
-        self.moves.make_one(self)  # the clips that overlap, before anything reads them
-        self.properties.make_one(self)
+        self.properties.make_one(self)  # the clips that overlap, before anything reads them
+        self.moves.make_one(self)  # which measures copies of what the others have painted
         self._updaters("_emit_updaters")
         self._check_clocked()
         self._check_stretches()
@@ -2510,6 +2510,13 @@ class Compiler(PresenceMixin):
         written after, are not among them."""
         return list(dict.fromkeys(self.authors.get((id(node), prop), ())))
 
+    def records(self, node: Node, prop: str) -> list:
+        """What `node.prop` is made of in time, `(leaf, authors, end, begin)` each: the records of its clips
+        (`_clip_written`), with those that overlap made one, also of those written so far while the compile still writes.
+        What asks what a property holds goes by these."""
+        records = self.written.get((id(node), prop), [])
+        return (self.moves if prop in TRANSFORM else self.properties).as_one(self, node, prop, records)
+
     def recorded(self, node: Node, prop: str) -> bool:
         """Whether every clip on this property was recorded by the timeline,
         including clips written inside a group but not a raw core tween."""
@@ -2545,7 +2552,7 @@ class Compiler(PresenceMixin):
         leave whatever the updaters left; None where they do not say one."""
         from palladion.animation.schedule import _Pt
 
-        recs = [(leaf, end) for leaf, by, end, _ in self.written.get((id(node), prop), ())
+        recs = [(leaf, end) for leaf, by, end, _ in self.records(node, prop)
                 if leaf is not at and by != (at,) and not self.before(at, leaf)]
         since = [r for r in recs if all(clock.le(b, _Pt(r[0], "start")) for _, clock, b, _ in steps)]
         # not `sort`, which empties the list its key reads
@@ -2589,7 +2596,7 @@ class Compiler(PresenceMixin):
         value = _numbers(node.base(prop) if base is _current else base, p.components)
         if value is None:
             return None
-        before = []
+        before, recs = [], self.records(node, prop)
         own = (at, *alongside)
         for k, (leaf, by, end, _) in enumerate(recs):
             if alongside and clips[k].interval.max == 0 and (any(leaf is x for x in own) or
@@ -2637,7 +2644,7 @@ class Compiler(PresenceMixin):
             except (TypeError, ValueError, AttributeError, ArithmeticError):
                 return None  # a value that needs the engine's state, or the current value that is not known
 
-        for leaf, by, end, begin in self.written.get((id(node), prop), []):
+        for leaf, by, end, begin in self.records(node, prop):
             if leaf is at or by == (at,) or self.before(leaf, at) or self.before(at, leaf):
                 continue
             cur = self.held(node, prop, at=leaf)

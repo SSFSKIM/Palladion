@@ -698,14 +698,24 @@ class Moves:
         self.instants = {}  # id(interval) -> those of the frame's instants it is one with: they move one node in no order
         self.trackers = []  # what `_Held` writes
         self.order = None  # which of two the script puts first, made when it is asked
+        self.made = False
 
     def record(self, compiler, c, interval, clip, fn, alone=None) -> None:
         """An edit `fn` of a place, a turn or a size: written as `clip`, or else (`alone` says how) by itself."""
         self.count += 1
         self.of.setdefault(id(c.node), []).append(_Written(compiler.current, c, interval, clip, fn, alone, self.count))
 
+    def as_one(self, compiler, node, prop, records) -> list:
+        """The `records` of the clips on `node`'s `prop`, as `Properties.as_one`: what is called off, or is the way in of what
+        is still there, leaves nothing that is known before `make_one`."""
+        if self.made or not records or not (returns := compiler.returns).later:
+            return records
+        off = {id(r) for r in records if returns.finds(r[1][0], node) or returns.of(r[1][0], node) is not None}
+        return [(*r[:2], None, None) if id(r) in off else r for r in records]
+
     def make_one(self, compiler) -> None:
         """Writes the moves of each node that overlap as one clip of each property."""
+        self.made = True
         known = {}
 
         def in_turn(a, b) -> bool:
