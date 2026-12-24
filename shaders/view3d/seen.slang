@@ -9,8 +9,8 @@ struct Seen {
 };
 uint* seenPool() { return gRes.nodes + numberWords(gScene.step[0].size.xy); }
 uint seenNear(int2 p, uint k) { return numberPlace(uint2(p), gScene.step[0].size.x, k); }
-uint seenNext(uint link) { return seenPool()[2u * (link - 1u)]; }
-uint seenFar(uint link) { return numberWords(gScene.step[0].size.xy) + 2u * link - 1u; }
+uint seenNext(uint link) { return seenPool()[8u * (link - 1u)]; }
+uint seenFar(uint link) { return numberWords(gScene.step[0].size.xy) + 8u * link - 4u; }
 Seen seenAt(uint place) {
     Seen o;
     const uint4 v = *(uint4*)(gRes.nodes + place);

@@ -174,7 +174,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         # on a device struct member isn't available on the Metal target.
         ("gRes.counters[0].add(1)", "bumpTakeGuarded((BumpCounter*)gRes.report, 16u)"),
         ("if (idx < gScene.step.size.w) {", "if (!bumpRefused(idx)) {\n            idx /= 16u;"),
-        ("gRes.outEntity.Store", "if (gRes.entities != nullptr) gRes.outEntity.Store"),
+        ("gRes.outEntity.Store", "if (gRes.entities != nullptr) ENTITY.Store"),
     ]:
         resolve = replace(resolve, before, after)
     emit("view_resolve", "#define VIEW_RESOLVE\n" + resolve)

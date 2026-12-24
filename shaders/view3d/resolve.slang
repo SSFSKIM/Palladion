@@ -64,9 +64,18 @@ struct Resolve {
     DescriptorHandle<Kept<float4>> outOW;
     DescriptorHandle<Kept<float4>> outS;
     DescriptorHandle<Kept<uint>> outEdge;
+#ifdef VIEW_IDS
+    uint2 entity;  // that texture's handle; where `entities` is null, that of the films (see_through.slang), or all ones
+#else
     DescriptorHandle<WTexture2D<uint>> outEntity;
+#endif
     DescriptorHandle<WTexture2D<float>> outDepth;
 };
 #endif
 [[vk::push_constant]] ConstantBuffer<Resolve> gScene;
 #define gRes gScene
+#ifdef VIEW_IDS
+#define ENTITY DescriptorHandle<WTexture2D<uint>>(gRes.entity)
+#else
+#define ENTITY gRes.outEntity
+#endif

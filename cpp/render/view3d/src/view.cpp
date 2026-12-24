@@ -71,7 +71,6 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
   for (const std::uint32_t draw : view3d.opaque) triangles.emplace_back(draw, index_count(draw) / 3);
   for (const std::uint32_t draw : view3d.translucent) triangles.emplace_back(draw, index_count(draw) / 3);
   ids_ = number_triangles(triangles, draws.size());
-  if (!view3d.translucent.empty() && std::uint64_t(ids_.chunks) << ids_.bits >= 1u << abi::kNumberBits) throw std::invalid_argument("view3d: PROBE too many");
 }
 
 bool reads_view(std::string_view kind) {
@@ -227,15 +226,18 @@ static_assert(offsetof(abi::Resolve, depth) == ResolveBlock::offset::outDepth);
 enum Slot : U {
   Step, Draws, Glyphs, Curves, Words, Entities, Initial, Counters, Readback,
   Color, DrawId, Depth, RasterExtent, Heads, Nodes, Indirect,
+  FilmLight,  // where a kernel shades
   Shaded = Color  // where a kernel shades, in the colour's place: abi::Shaded and the addresses after it
 };
-enum Pass : U { Opaque, ClearHeads, InitCounters, Build, Resolve, Arguments, Tail, ReportPools, WriteAddresses };
+enum Pass : U { Opaque, ClearHeads, InitCounters, Build, Resolve, Arguments, Tail, ReportPools, WriteAddresses, Films };
 constexpr std::array all_passes{Opaque, ClearHeads, InitCounters, Build, Resolve, Arguments, Tail, ReportPools};
+constexpr std::array shaded_passes{Opaque, ClearHeads, InitCounters, Build, Films, Resolve, Arguments, Tail, ReportPools};
 constexpr std::array opaque_passes{Opaque, InitCounters, Resolve, ReportPools};
 using id_step::shades;
 // The pass that a member's template records; where kernels shade, their addresses are written before anything else.
 constexpr Pass pass_of(U index, bool shaded, bool lists, bool lit) {
   if (shaded && index-- == 0) return WriteAddresses;
+  if (shaded && lists) return shaded_passes.at(index);
   return lists ? all_passes.at(index) : opaque_passes.at(index + lit);  // whose first is the raster
 }
 
@@ -381,8 +383,18 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
       use_surfaces(f.passes[Tail], nodes.front(), cs);
       tail.push_back(args);
     }
+    if (lists) {
+      f.slots.push_back({"films", Texture, Scratch, RGBA16Float, color, 4});
+      PassTemplate films{"films", Render, 0, Axis::None, f.passes[Build].uses, {}, {}};
+      films.cost = raster_cost(apple, "transparent");
+      films.uses.erase(films.uses.begin() + 10);  // the extent
+      films.uses[9].access = ReadWrite;
+      films.uses.push_back(own(FilmLight, Write, gpu::kStageColorTarget));
+      f.passes[Resolve].uses.push_back(own(FilmLight, Read, cs));
+      f.passes.insert(f.passes.begin() + Resolve, std::move(films));
+    }
     f.passes.insert(f.passes.begin(), id_step::addresses_pass(nodes.front(), {Step, Draws, Shaded}));
-    if (lit) lit_step::uses(f.passes[0], nodes.front()), lit_step::uses(f.passes[lists ? Resolve + 1 : 2], nodes.front());
+    if (lit) lit_step::uses(f.passes[0], nodes.front()), lit_step::uses(f.passes[lists ? Resolve + 2 : 2], nodes.front());
   }
   return f;
 }
@@ -539,6 +551,12 @@ Bytes queues(const SizeContext& c, bool apple, Sizes& s, Bytes transparent) {
   return cells * 2;
 }
 
+// Films (see_through.slang) are blended where nothing asks which entity a pixel shows.
+bool has_films(const Fragment& fragment, const FrameData& f) {
+  const auto named = [](const PassTemplate& p) { return std::ranges::any_of(p.uses, [](const UseTemplate& u) { return u.slot == SlotRef::own(Entities); }); };
+  return !f.view3d.films.empty() && std::ranges::none_of(fragment.passes, named);
+}
+
 Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve choice) {
   Sizes s;
   const FrameData* data;
@@ -590,6 +608,10 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   const auto lists_words = queues(c, apple, s, triangles(f, v.translucent) + 2 * v.glyphs.size());
   if (!s.error.empty()) return s;
   s.slots.insert(s.slots.end(), {0, lists_words * 4, nodes * 32 + (apple ? 0 : place_bytes(c.width, c.height)), Bytes(s.bands) * 12});
+  if (!apple) {
+    s.slots.push_back(0);
+    if (!has_films(c.fragment, f)) s.extents.resize(s.slots.size()), s.extents[FilmLight] = {1, 1};
+  }
   finish(PoolLimits::for_view(c, apple).groups());
   return s;
 }
@@ -739,7 +761,9 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   }
   const auto& f = frame(c.frame);
   const auto& v = f.view3d;
-  const bool build = pass == Build;
+  const bool films = pass == Films, build = pass == Build || films;
+  const bool blended = shaded && lists && c.sizes.extents.size() <= FilmLight;
+  const U film_use = U(std::ranges::find(c.tmpl.uses, SlotRef::own(FilmLight), &UseTemplate::slot) - c.tmpl.uses.begin());
   const bool opaque = pass == Opaque;
   // Only graph can certify the reader set, including retry carries and
   // publication. The scissor leaves the viewport and clears whole: an
@@ -751,7 +775,8 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
                                                    : gpu::RenderArea{};
   const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
   const gpu::Attachment targets[] = {{.use = 2}, {.use = 3}, {.use = 4}};  // where a kernel shades, no colour
-  auto* e = build ? c.list.render(c.pass, {&extent, 1}, area)
+  const gpu::Attachment film{.use = film_use};
+  auto* e = films ? c.list.render(c.pass, {&film, 1}, blended ? area : gpu::RenderArea{}) : build ? c.list.render(c.pass, {&extent, 1}, area)
                   : opaque ? c.list.render(c.pass, std::span(targets).first(shaded ? 2 : 3), area) : c.open();
   if (!e) return;
   auto addr = [&](U i) { return e->address(c.uses[i][0]); };
@@ -789,7 +814,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
                             deep ? ticket : c.width,
                             shaded ? addr(counter + 1) + lit * lit_step::kHeadWords * sizeof(Bytes) : tex(counter + 1),
                             lit ? 0 : tex(counter + 2), lit ? 0 : tex(counter + 3), e->handle(y[0]), e->handle(y[1]),
-                            e->handle(y[2]), ids ? tex(output + 2) : 0, e->handle(y[3])};
+                            e->handle(y[2]), ids ? tex(output + 2) : blended && !deep ? tex(film_use) : ~Bytes{0}, e->handle(y[3])};
     if (deep)
       e->dispatchIndirect(c.pipelines[FirstTail + page.bucket], &push, sizeof push,
                           c.uses.back().front(), Bytes(c.repetition) * 12);
@@ -849,7 +874,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     push.heads = addr(7);
     push.counter = addr(8);
     push.nodes = addr(9);
-    if (shaded) push.shaded = addr(kBuildUses) + lit * lit_step::kHeadWords * sizeof(Bytes);
+    if (shaded) push.shaded = addr(kBuildUses - films) + lit * lit_step::kHeadWords * sizeof(Bytes);
     e->bump({8, 0, U((c.sizes.slots[Nodes] - (shaded ? place_bytes(c.width, c.height) : 0)) / 4), 8, 0, gpu::BumpForm::Guarded});
   }
   if (counts && opaque) {
@@ -858,13 +883,13 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   }
   // Width zero means *whole* to the GPU layer. Keep the clears and
   // guarded counters above, but submit no geometry for an empty grant.
-  if (empty) {
+  if (empty || (films && !blended)) {
     e->end();
     return;
   }
-  if (!draw_meshes(c, *e, c.pipelines[build ? BuildMesh : OpaqueMesh], push, f, build ? v.translucent : v.opaque,
-                   build ? kBuildUses + shaded : kOpaqueUses - shaded, c.nodes.front()->params[2].u)) return;
-  if (build && !v.glyphs.empty()) {
+  if (!draw_meshes(c, *e, films ? c.pipelines[c.pipelines.size() - 2] : c.pipelines[build ? BuildMesh : OpaqueMesh], push, f,
+                   films ? v.films : build ? (blended ? v.listed : v.translucent) : v.opaque, build ? kBuildUses + shaded - films : kOpaqueUses - shaded, c.nodes.front()->params[2].u)) return;
+  if (build && !films && !v.glyphs.empty()) {
     push.glyphs = addr(2);
     push.curves = addr(3);
     push.words = addr(4);
@@ -1407,6 +1432,10 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csPixelsLimited", "view3d.resolve.limited"});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csTilePixels", "view3d.resolve.tiles"});
   if (shaded) {
+    auto film = p;
+    film.module = shaders::view_see(), film.vertex = "vsSee", film.fragment = "fsFilm", film.label = "view3d.films", film.depth = gpu::Format::Undefined;
+    film.colors = {{gpu::Format::RGBA16Float, true, gpu::BlendFactor::One, gpu::BlendFactor::OneMinusSrcAlpha}};
+    x.pipelines.push_back(film);
     x.modules.push_back(shaders::addresses());
     x.pipelines.push_back(id_step::addresses_pipeline());
   }

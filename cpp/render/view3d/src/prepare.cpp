@@ -18,6 +18,7 @@
 #include "slug.h"
 
 namespace palladion::render::view3d {
+constexpr float kFilm = 1.f / 64;
 namespace {
 
 using std::size_t;
@@ -467,6 +468,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
         throw std::invalid_argument("tier1.draws[" + std::to_string(i) + "]: the surface's leaves disagree with the shutter's steps");
     }
     (d.translucent ? p.translucent : p.opaque).push_back(i);
+    if (d.translucent) (d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred ? p.films : p.listed).push_back(i);
   }
   for (const exprnodes::Group& group : exprnodes::groups_of(s)) {
     for (const exprnodes::Member& m : group.members) p.surfaces.push_back({m.draw, m.layout, p.surface_groups, m.offset});

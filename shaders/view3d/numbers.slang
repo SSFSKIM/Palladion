@@ -1,7 +1,7 @@
 // The see-through fragments of a pixel, four words each as their raster shaded them: the draw above the samples that it
 // shows in, the depth at the pixel's middle, the depth's slopes and the straight colour. Where no sample is named, the
 // second word is the place in the pool of a card's fragment instead. The first kNear of a pixel have places of their own,
-// in blocks of 8 x 4 pixels; the others hang on a list in the pool, their four words after the link.
+// in blocks of 8 x 4 pixels; the others hang on a list in the pool, eight words each: the link, and from the fifth on the four.
 #pragma once
 #define NEAR_PLACES 8  // abi.h's kNear
 static const uint kNear = NEAR_PLACES;
