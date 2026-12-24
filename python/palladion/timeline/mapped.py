@@ -211,6 +211,8 @@ class Move:
         if let_go := self._let_go(c):
             return tuple(map(X.lift, fn(progress, *(node.read(prop, i, captured=True) if i in let_go else v
                                                     for i, v in enumerate(live))))), inputs
+        if c.keeps:  # it says what the property is to follow, whatever else of the move that moves
+            return out, inputs
         already = self._already(node, prop)
         if already.any():
             self._check_apart(c, out, already)

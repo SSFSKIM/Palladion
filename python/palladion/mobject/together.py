@@ -98,7 +98,8 @@ class Followers:
                 f"moves already, and its {names[1]} does not, so the turn cannot be made of the two. Turn the group without "
                 "it, or let it follow in every direction (`label.always.next_to(dot)`)")
         middle = _middle(m)
-        if all(goes[p].any() for p in ("scale", "angle") if p in goes):  # as large, or turned, as what it follows
+        own = [p for p in ("scale", "angle") if p in goes]
+        if own and all(goes[p].any() for p in own):  # as large, or turned, as what it follows
             v = [0.0 if g else add(less(p, x), _dot(L[i], [less(x, p) for x, p in zip(middle, about)]))
                  for i, (g, p, x) in enumerate(zip(with_it, about, middle))]
             return None, None, None, pack(np.array(v, dtype=object))

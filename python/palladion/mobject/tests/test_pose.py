@@ -239,6 +239,77 @@ def test_members_that_came_and_went(film):
     same_place(ev, "abc", 0, len(ev.frames) - 1)  # the newcomer goes along, the one that left stands still
 
 
+def test_a_group_with_a_label_kept_beside_a_part_of_it(film):
+    a, b = square().shift(P.RIGHT), square("b")
+    b.always.next_to(a, P.UP)
+    group, scene = P.VGroup(a, b), P.Scene(fps=10)
+    scene.add(group)
+    home = group.placement
+    scene.play(group.animate.scale(.5).shift(2 * P.LEFT))
+    scene.play(P.Rotate(group, 1.))
+    scene.play(group.animate.set(placement=home))
+    group.shift(P.DOWN)
+    group.placement = home
+    scene.wait(.2)
+    ev = film(scene)
+    last = len(ev.frames) - 1
+    same_place(ev, "ab", 0, last)
+    same_place(ev, "ab", 0, last - 2)
+    for f in range(20, last):  # beside it all the way
+        assert middle(ev, "b", f)[0] == pytest.approx(middle(ev, "a", f)[0], abs=1e-3)
+
+
+@pytest.mark.parametrize("moved", ["before", "after", "both"])
+@pytest.mark.parametrize("move", ["a shift", "a turn"])
+def test_a_layout_one_of_whose_items_a_morph_has_changed(film, move, moved):
+    """It is drawn as its items from then on: they go back with it, and the new one where it is among them."""
+    x, _ = some_things("a layout")
+    scene = P.Scene(fps=10)
+    scene.add(x, P.Dot(x.live.get_corner(P.UR), key="corner"))
+    home = x.placement
+
+    def go():
+        scene.play(x.animate.scale(.5).shift(3 * P.RIGHT) if move == "a shift" else P.Rotate(x, 1., about_point=P.LEFT))
+
+    if moved != "after":
+        go()
+    scene.play(P.Transform(x[0][1], x[0][1].copy().scale(.6)))
+    if moved != "before":
+        go()
+    scene.play(x.animate.set(placement=home))
+    scene.wait(.2)
+    ev = film(scene)
+    last = len(ev.frames) - 1
+    same_place(ev, "a", 0, last)
+    np.testing.assert_allclose(middle(ev, "corner", last), middle(ev, "corner", 0) - [.2, 0, 0], atol=1e-4)  # it is smaller
+
+
+def test_a_member_a_morph_has_changed_goes_along_with_the_others(film):
+    a, b = square().shift(2 * P.RIGHT), square("b").shift(4 * P.RIGHT)
+    group, scene = P.VGroup(a, b), P.Scene(fps=10)
+    scene.add(group, P.Dot(group.live.get_left(), key="edge"))
+    home = group.placement
+    scene.play(group.animate.scale(.5).shift(3 * P.LEFT))
+    scene.play(P.Transform(a, a.copy().scale(.5)))
+    scene.play(group.animate.set(placement=home))
+    ev = film(scene)
+    last = len(ev.frames) - 1
+    same_place(ev, "b", 0, last)
+    np.testing.assert_allclose(middle(ev, "edge", last), [1.75, 0, 0], atol=1e-4)  # half as large, where it was
+
+
+def test_it_leaves_no_turn_behind_where_nothing_turned(film):
+    """A stretch of what a play has turned is a lean, and refused."""
+    a, scene = square(), P.Scene(fps=10)
+    scene.add(a)
+    home = a.placement
+    scene.play(a.animate.shift(P.UP))
+    scene.play(a.animate.set(placement=home))
+    scene.play(a.animate.stretch(2, 0))
+    ev = film(scene)
+    assert np.ptp(ev.points("a", len(ev.frames) - 1), axis=0)[:2] == pytest.approx([2, 1], abs=1e-4)
+
+
 def test_before_the_film():
     a, twin = square().shift(P.RIGHT), square("b")
     group = P.VGroup(a, P.Text("one").shift(P.UP))
@@ -252,16 +323,58 @@ def test_before_the_film():
     np.testing.assert_allclose(twin.get_vertices(), a.get_vertices(), atol=1e-9)
 
 
+def test_before_the_film_in_space_and_beside_what_it_follows():
+    a, b = square(), square("b")
+    home, was = a.placement, a.get_vertices()
+    a.rotate(1., axis=P.UP).rotate(.4, axis=P.RIGHT)
+    np.testing.assert_allclose(a.set(placement=home).get_vertices(), was, atol=1e-8)
+    b.always.next_to(a, P.UP)
+    group = P.VGroup(a, b)
+    home, was = group.placement, b.node.base("translation")
+    group.scale(2).rotate(.3).shift(P.UP)
+    group.set(placement=home)
+    np.testing.assert_allclose(a.get_vertices(), square().get_vertices(), atol=1e-8)
+    assert str(b.node.base("translation")) == str(was)
+
+
+def test_what_came_to_stand_in_another_place():
+    ax = P.Axes(x_range=(0, 3), y_range=(0, 3), x_length=3, y_length=3).scale(.5).shift(P.RIGHT)
+    t = P.Text("one").shift(P.LEFT)
+    home, was = t.placement, t.get_center()
+    ax.add(t)
+    t.shift(P.UP)
+    np.testing.assert_allclose(t.set(placement=home).get_center(), was, atol=1e-9)
+    s = P.Text("two").shift(P.LEFT)
+    home = s.placement
+    P.Flex().add(s)
+    with pytest.raises(ValueError, match="stood by itself when .* stands in <Flex> now"):
+        s.set(placement=home)
+
+
 @pytest.mark.parametrize("do, says", [
     (lambda a: a.set(placement=P.Circle().placement), "two drawings"),
     (lambda a: a.set(placement=P.UP), "takes a placement"),
     (lambda a: a.live.placement, "on a line of the script"),
     (lambda a: a.animate.shift(P.UP).set(placement=a.placement), "leave the move out"),
     (lambda a: a.animate.set(placement=a.placement).shift(P.UP), "an animation of its own after this one"),
-    (lambda a: P.Text("one").set(placement=P.Text("two").placement), r"match_height\(b\).move_to\(b\)")])
+    (lambda a: P.Text("one").set(placement=P.Text("two").placement), r"match_height\(b\).move_to\(b\)"),
+    (lambda a: (lambda f, b: f.add(a, b) and a.set(placement=b.placement))(P.Flex(), square("b")), r"a place of its own in <Flex>"),
+    (lambda a: (lambda e: e[0].set(placement=e[2].placement))(P.MathTex("a", "+", "a")), r"a\.animate\.move_to\(b\)"),
+    (lambda a: a.live.set(placement=a.placement), "at each instant")])
 def test_what_it_refuses(do, says):
     with pytest.raises((NotImplementedError, TypeError, ValueError), match=says):
         do(square())
+
+
+@pytest.mark.parametrize("make", [lambda: square(), lambda: P.Text("one"), lambda: P.VGroup(square(), P.Text("two"))])
+def test_what_a_transform_drew_as_another_object_is_refused(make):
+    x, scene = make(), P.Scene(fps=10)
+    home = x.placement
+    scene.add(x)
+    scene.play(P.Transform(x, P.Circle()))
+    with pytest.raises(NotImplementedError, match=r"drawn as another object since .* `ReplacementTransform\(x, y\)`"):
+        scene.play(x.animate.set(placement=home))
+        scene.to_wire()
 
 
 def test_a_shape_stretched_in_a_turn_since_leans_back(film):

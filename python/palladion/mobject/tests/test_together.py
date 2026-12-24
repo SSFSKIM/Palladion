@@ -43,6 +43,7 @@ FOLLOWS = {"beside": lambda b, a: b.always.next_to(a, P.RIGHT, buff=1),
            "as wide": lambda b, a: b.always.match_width(a)}
 EDITS = {"shift": lambda g: g.shift(P.UP + P.RIGHT), "scale": lambda g: g.scale(.5),
          "scale about a point": lambda g: g.scale(.5, about_point=P.ORIGIN), "rotate": lambda g: g.rotate(.5),
+         "half a turn": lambda g: g.rotate(P.PI), "flip": lambda g: g.flip(),
          "stretch": lambda g: g.stretch(2, 0), "move_to": lambda g: g.move_to(2 * P.UP), "center": lambda g: g.center(),
          "to_edge": lambda g: g.to_edge(P.LEFT), "next_to": lambda g: g.next_to(P.Dot(3 * P.RIGHT), P.DOWN)}
 
@@ -65,7 +66,8 @@ def test_as_the_same_edit_played(film, follows, edit):
         except Exception as e:  # noqa: BLE001
             drawn.append(str(e))
             continue
-        drawn.append(boxes(ev, len(ev.frames) - 1))
+        last = len(ev.frames) - 1  # (a size that follows another is no mirrored one when a play flips it)
+        drawn.append(boxes(ev, last) if follows == "as wide" else np.array([ev.points(k, last)[::4, :2] for k in "ab"]))
     before, after = drawn
     assert not isinstance(before, str) or isinstance(after, str), before
     if isinstance(before, str):
