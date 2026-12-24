@@ -1,5 +1,5 @@
-// A blurred frame's pixels under glass whose four samples differ, where the steps of the shutter have overlays of their own:
-// an overlay's edge meets each sample apart (glass_pixel.slang writes them, regions/shutter.slang reads them). How many there
+// A blurred frame's pixels under glass whose four samples differ: each goes through the view by itself, and an overlay's edge
+// meets each apart (glass_pixel.slang writes them, regions/shutter.slang reads them). How many there
 // are and three words more, a word for each pixel of the view, then the listed ones' samples: O.r O.g, O.b and the coverage
 // of what has radiance, S.r S.g, S.b 0. There is room for one pixel in eight; where that is too little, every pixel's mean
 // stands for its samples, so that no picture depends on who came first.
