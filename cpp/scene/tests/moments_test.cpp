@@ -160,6 +160,16 @@ TEST(Between, TurnsAndGrowsAboutAnOriginThatGoesStraight) {
     for (std::size_t i = 0; i < 16; ++i) EXPECT_NEAR(between.at(k)[i], place(k / 16.)[i], 1e-9) << k << ' ' << i;
   const Between coarse(place(.25), place(.75), 4);
   for (int k = 0; k <= 16; k += 4) EXPECT_EQ(coarse.at(k), between.at(k));
+  // From one time to another, back as well as on.
+  for (const auto& [from, to] : {std::pair{4, 0}, {4, 8}, {12, 8}, {12, 16}, {8, 0}, {8, 16}, {16, 0}, {8, 8}}) {
+    const auto way = coarse.way(from, to), p = coarse.at(from), q = coarse.at(to);
+    for (std::size_t c = 0; c < 4; ++c)
+      for (std::size_t r = 0; r < 4; ++r) {
+        double is = 0;
+        for (std::size_t k = 0; k < 4; ++k) is += way[4 * k + r] * p[4 * c + k];
+        EXPECT_NEAR(is, q[4 * c + r], 1e-9) << from << ' ' << to << ' ' << c << ' ' << r;
+      }
+  }
 }
 
 TEST(Between, WhatHasNoRootGoesStraight) {

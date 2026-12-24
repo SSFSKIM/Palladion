@@ -63,8 +63,9 @@ TEST(Shutter, WhatTurnsGoesOnTurningBetweenTheTwoMomentsAndPastThem) {
     const auto m = model(t);
     return std::array{50 + 10 * double(m[0] * x + m[4] * y + m[12]), 50 - 10 * (double(m[1] * x + m[5] * y + m[13]) - t)};
   };
+  const auto motions = prepare_motions(*frame, 100, 100, std::array{ViewPart{0, 0, 1}, ViewPart{1, 0, 1}});
   for (const U view : {0u, 1u}) {
-    const auto motion = prepare_motion(*frame, 100, 100, view, 0, 1);
+    const auto& motion = motions[view];
     ASSERT_EQ(motion.size(), 1u);
     for (const auto& [x, y] : {std::array{1.f, 1.f}, {-1.f, .4f}, {0.f, 0.f}}) {
       const auto at = pixel(view / 2. + .25, x, y);
@@ -96,7 +97,7 @@ TEST(Shutter, AFlatObjectsMotionIsThatOfItsPlane) {
   for (float x : {0.f, .5f, 1.f}) d.model.push_back(scene::Mat4{.5f, -.5f, 0, 0, -.5f, .5f, 0, 0, 0, 0, 1, 0, x, 0, 0, 1});
   d.material = {{c, c, c, 1}, 0, .5f, {}};
   b.draw3(d);
-  const auto motion = prepare_motion(*b.finish(), 100, 100, 1, 0, 2);
+  const auto motion = prepare_motions(*b.finish(), 100, 100, std::array{ViewPart{1, 0, 2}}).front();
   ASSERT_EQ(motion.size(), 1u);
   // 100 px show 10 units. The plane as step 1 shows it: x - .5 = -y, at any z.
   for (const auto& [x, y, z] : {std::array{.7f, -.2f, .3f}, {.1f, .4f, -.6f}, {.5f, 0.f, 0.f}}) {

@@ -929,9 +929,12 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
   double longest = 0;  // of the ways from a view's instant to its half's ends
   bool unknown = false;
   const auto still = [](const DrawMotion& m) { return std::ranges::all_of(std::as_bytes(std::span(&m, 1)), [](std::byte b) { return b == std::byte{}; }); };
+  const Part parts[kViews] = {part(0, v.steps3d), part(1, v.steps3d)};
+  const ViewPart own[kViews] = {{parts[0].step, parts[0].from, parts[0].to}, {parts[1].step, parts[1].from, parts[1].to}};
+  auto both = prepare_motions(*f.source, f.width, f.height, own);
   for (U k = 0; k < kViews; ++k) {
-    const Part p = part(k, v.steps3d);
-    motions[k] = prepare_motion(*f.source, f.width, f.height, p.step, p.from, p.to);
+    const Part& p = parts[k];
+    motions[k] = std::move(both[k]);
     for (const auto* draws : {&v.opaque, &v.translucent})
       for (U draw : *draws) {
         const auto& m = motions[k][draw];
@@ -968,8 +971,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
     if (v.surface(draw) && changes(d)) changing.push_back(draw);
   });
   for (U k = 0; k < kViews && !changing.empty(); ++k) {
-    const Part p = part(k, v.steps3d);
-    ends[k] = prepare_ends(*f.source, f.width, f.height, changing, p.step, p.from, p.to);
+    ends[k] = prepare_ends(*f.source, f.width, f.height, changing, own[k]);
     for (auto& m : ends[k])
       for (auto& e : m.end)
         for (int row : {0, 1})

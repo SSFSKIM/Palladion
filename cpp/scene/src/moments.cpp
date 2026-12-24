@@ -302,15 +302,36 @@ Between::Between(const Place& a, const Place& b, int step) : a_(a), b_(b) {
   for (int k = 3; k-- > 0 && 1 << k >= step && !straight_;) straight_ = !root(on_[k + 1], on_[k], back_[k]);
 }
 
-Between::Place Between::at(int sixteenths) const {
-  const int from_a = sixteenths - 4;
-  Place out = mix(a_, b_, from_a / 8.);
-  if (straight_) return out;
-  Three about = about_origin(a_);
-  for (int k = 0; k < 4; ++k)
-    if (std::abs(from_a) >> k & 1) about = mul(from_a < 0 ? back_[k] : on_[k], about);
+std::optional<Between::Three> Between::turned(int sixteenths) const {
+  std::optional<Three> all;
+  const auto and_then = [&](const Three& m) { all = all ? mul(m, *all) : m; };
+  for (int k = 0; k < 4; ++k) {
+    if (!(std::abs(sixteenths) >> k & 1)) continue;
+    if (sixteenths > 0) and_then(on_[k]);
+    else for (int times = k < 3 ? 1 : 2; times--;) and_then(back_[std::min(k, 2)]);
+  }
+  return all;
+}
+
+static Between::Place put(Between::Place place, const Three& about) {
   for (std::size_t r = 0; r < 3; ++r)
-    for (std::size_t c = 0; c < 3; ++c) out[4 * c + r] = about[3 * r + c];
+    for (std::size_t c = 0; c < 3; ++c) place[4 * c + r] = about[3 * r + c];
+  return place;
+}
+
+Between::Place Between::at(int sixteenths) const {
+  const Place straight = mix(a_, b_, (sixteenths - 4) / 8.);
+  if (straight_) return straight;
+  const auto on = turned(sixteenths - 4);
+  return put(straight, on ? mul(*on, about_origin(a_)) : about_origin(a_));
+}
+
+Between::Place Between::way(int from, int to) const {
+  const Place p = mix(a_, b_, (from - 4) / 8.), q = mix(a_, b_, (to - 4) / 8.);  // their origins
+  const Three about = straight_ ? mul(about_origin(q), inverse(about_origin(thickened(p)))) : turned(to - from).value_or(Three{1, 0, 0, 0, 1, 0, 0, 0, 1});
+  Place out = put({}, about);
+  for (std::size_t r = 0; r < 3; ++r) out[12 + r] = q[12 + r] - (about[3 * r] * p[12] + about[3 * r + 1] * p[13] + about[3 * r + 2] * p[14]);
+  out[15] = 1;
   return out;
 }
 

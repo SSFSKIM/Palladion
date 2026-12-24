@@ -139,7 +139,7 @@ constexpr U step_of(U view, U steps) { return view ? steps - 1 - steps / 4 : ste
 inline Part part(U view, U steps) {
   const U half = steps / 2, step = step_of(view, steps);
   const float at = (float(step) + .5f) / float(steps), begin = float(view) / 2, end = float(view + 1) / 2;
-  // prepare_motion() finds where the half's ends have a thing; what changes its shape goes as far as between the views.
+  // prepare_motions() finds where the half's ends have a thing; what changes its shape goes as far as between the views.
   if (steps == 2) return {step, 0, 1, 1.f, at, begin, end};
   return {step, view * half, view * half + half - 1, float(half) / float(half - 1), at, begin, end};
 }

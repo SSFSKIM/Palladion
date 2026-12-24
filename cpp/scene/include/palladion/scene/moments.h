@@ -43,9 +43,12 @@ class Between {
   /// `sixteenths` of the shutter after its start, 0 to 16.
   Place at(int sixteenths) const;
   Pose pose(int sixteenths) const;
+  /// What takes it from where it is at one time to where it is at another.
+  Place way(int from, int to) const;
 
  private:
   using Three = std::array<double, 9>;  // three rows of three
+  std::optional<Three> turned(int sixteenths) const;  // how it turns and grows in so long, or back
   Place a_, b_;
   // How it turns and grows in one, two, four and eight sixteenths, and in as many back but the last.
   Three on_[4], back_[3];
