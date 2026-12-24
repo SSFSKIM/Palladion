@@ -149,8 +149,18 @@ def _standing(h) -> list:
 
 def _drawings(stands) -> list:
     """Of what `_standing` gives: `(handle, its Drawn, one of what draws it, the transform the play left that)`."""
-    return [(m, drawn, x, left) for m, drawn, shapes in stands
-            for x, left in zip(shapes, [None] * len(shapes) if drawn is None else drawn.at, strict=True)]
+    out = []
+    for m, drawn, shapes in stands:
+        if drawn is not None and len(drawn.at) != len(shapes):
+            raise _regrouped(m)
+        out += [(m, drawn, x, left) for x, left in zip(shapes, [None] * len(shapes) if drawn is None else drawn.at)]
+    return out
+
+
+def _regrouped(real) -> Exception:
+    return NotImplementedError(f"placement: a play drew {real!r} as another object, and its members have been changed since: where "
+                               "that stands is not followed yet. Use `ReplacementTransform(x, y)` there, and change the members "
+                               "of `y` instead")
 
 
 def _drawn_anew(real) -> Exception:
@@ -488,11 +498,9 @@ def _on_what_stands(real, targets) -> tuple:
         target = known.get(id(origin))
         if isinstance(target, _Unit):
             if version is None:
-                raise NotImplementedError(f"set(placement=...): a play drew {origin!r} as another object, and its members have "
-                                          "been changed since: that is not put back yet. Change the members of the target of a "
-                                          "`ReplacementTransform` instead")
+                raise _regrouped(origin)
             if version.play._made_seq == target.parts[0].by:
-                of = _drawn_for(version, target, origin)
+                of = _parts_of_drawing(version, target, origin)
                 for x in m._carriers():  # another node than those is of a member that a later play drew anew
                     if (part := of.get(id(x.node))) is not None:
                         at[id(x)] = _of_drawing(x, part, origin)
@@ -510,7 +518,7 @@ def _on_what_stands(real, targets) -> tuple:
     return found, leads
 
 
-def _drawn_for(version, unit, origin) -> dict:
+def _parts_of_drawing(version, unit, origin) -> dict:
     """By the id of each node that a play drew for `unit`, the part of it that this is of: a text's are its glyphs."""
     from .membership import owner_of
 

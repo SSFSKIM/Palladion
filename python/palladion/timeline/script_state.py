@@ -762,6 +762,8 @@ class ScriptState:
         for h in [h for h in self.pinned if id(h) in old]:
             if h.node is None and (shadow := self.memo.pop(id(h), None)) is not None:
                 vars(h).update(_style=dict(shadow._style), _background=dict(shadow._background))
+                self.worn.discard(id(h))  # it answers by its members again, each of which that play left unknown
+                self.drawn.pop(id(h), None)
         self._introductions = [old.get(id(h), h) for h in self._introductions]
         if self._occupants is not None:
             self._occupants = SequentialSlots(self._scene()._manim, self, [

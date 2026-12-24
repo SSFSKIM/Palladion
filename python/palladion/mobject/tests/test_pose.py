@@ -554,3 +554,19 @@ def test_a_line_after_it_reads_it_where_it_is(film, move, line):
         ev = film(scene)
         last = len(ev.frames) - 1
         np.testing.assert_allclose(middle(ev, "read", last), middle(ev, "new", last), atol=1e-5)
+
+
+def test_a_group_that_a_transform_drew_and_that_took_a_member_since_says_nothing_of_its_place():
+    a, b, scene = square(), square("b").shift(2 * P.RIGHT), P.Scene(fps=10)
+    group = P.VGroup(a)
+    scene.add(group)
+    scene.play(P.Transform(group, group.copy().shift(2 * P.UP)))
+    np.testing.assert_allclose(group.get_center(), [0, 2, 0], atol=1e-9)
+    group.add(b)
+    for read in (group.get_center, lambda: group.placement):
+        with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+            read()
+    a.become(P.Circle(2.))
+    a.add(P.Dot())
+    with pytest.raises(NotImplementedError, match="its members have been changed since"):
+        a.placement  # noqa: B018
