@@ -12,9 +12,9 @@ namespace {
 
 TEST(ViewGroup, WithoutAViewGroupTheSnapshotsAreUnchanged) {
   // The content of view_group_scene.h under a plain group, no view group named. The digests of
-  // every frame's snapshot, at one shutter step and at 2 and 8, were trunk 7ec39866's, before the member,
-  // recorded on the CPU build machine; the blurred frames' moved when a shutter's steps came to stand in the
-  // middle of their parts. The frame keys are digested apart: each key hashes its
+  // every frame's snapshot, at one shutter step and at 2 and 8, were trunk 7ec39866's, before the member, until
+  // its curve came to be drawn in cubics; recorded on the CPU build machine. The blurred frames' moved again when a
+  // shutter's steps came to stand in the middle of their parts. The frame keys are digested apart: each key hashes its
   // snapshot's canonical encoding, which holds a presence byte for every member of a Draw2D, the
   // absent scene map's included (ir/hash.h), so every key moves once with the member, as with any
   // member added to the snapshot; pinned as of the last member added, a stroke's widths (schema 49).
@@ -32,10 +32,10 @@ TEST(ViewGroup, WithoutAViewGroupTheSnapshotsAreUnchanged) {
   std::printf("view-group-less digests: sharp %s, keys %s; blurred %s, keys %s (package %s, schema version %u)\n", sharp.snapshots.c_str(),
               sharp.keys.c_str(), blurred.snapshots.c_str(), blurred.keys.c_str(), ir::blake3(b->file).hex().c_str(),
               b->container->package()->schema_version());
-  EXPECT_EQ(sharp.snapshots, "34970ed936af4c9eed552957fee7ac244e2e8f5742a18d53d6389688aee27d72");
-  EXPECT_EQ(sharp.keys, "118fdcd0ff136e23ab3ba5311e6052f21abaa8fa9a4c25a619fc63bb60abb204");
-  EXPECT_EQ(blurred.snapshots, "8c15532d89416f8a2b07c189015f833add50be98bd3699d1e791920fea35da91");
-  EXPECT_EQ(blurred.keys, "0528380aecb080e44252a8d32bab31a9ddf130efd655307aa7951503bf58677f");
+  EXPECT_EQ(sharp.snapshots, "49d190704473e8294b9532d6cd15b769ac6afe9538185da0f4756415b32dffef");
+  EXPECT_EQ(sharp.keys, "0f02e6168a8c3896aaed0bda947b4604ea392da0d2308c3fdf793441a78535c4");
+  EXPECT_EQ(blurred.snapshots, "fd97444cd888a9dc0473124558784f933a7aa1b8894ec8fbdfa1a6c9773320e6");
+  EXPECT_EQ(blurred.keys, "ceffae5281b1fb295c77ab849d6bc61f3e4df4f47b3f5d8726b09a08e8f281bf");
 }
 
 }  // namespace

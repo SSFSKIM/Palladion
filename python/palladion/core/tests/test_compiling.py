@@ -13,7 +13,8 @@ import pytest
 
 from palladion import expr as E
 from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light,
-                            Morph, ParametricCurve, Path, SampledCurve, Scene, Surface, Table, Text, Tracker)
+                            LinearPath, Morph, ParametricCurve, Path, PathSwitch, SampledCurve, Scene, Surface, Table, Text,
+                            Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
 from palladion.core.shaders import Shader, ShaderValue
@@ -147,6 +148,8 @@ def one_of(cls: type) -> N.Node:
     makers = {
         N.Node: lambda: N.Node(), Group: lambda: Group(), Path: lambda: Path(*SQUARE, dash=Dash()),
         ExprPath: lambda: ExprPath([V.MoveTo, V.LineTo], [(0, 0), (E.time(), 1)]),
+        LinearPath: lambda: LinearPath([V.MoveTo, V.LineTo], [(np.eye(2), [(1, 0), (E.time(), 1)])], pieces=[1]),
+        PathSwitch: lambda: PathSwitch([Path(*SQUARE), ExprPath([V.MoveTo], [(E.time(), 1)])]),
         Morph: lambda: Morph(Path(*SQUARE), Path(*SQUARE), during=s.beat(1)),
         ParametricCurve: lambda: ParametricCurve(lambda t: (t, t), (0.0, 1.0)),
         SampledCurve: lambda: SampledCurve(lambda x: x, (0.0, 1.0), 4),

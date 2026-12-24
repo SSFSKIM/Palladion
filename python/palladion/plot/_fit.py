@@ -32,6 +32,7 @@ from ._ranges import BarRange, DataRange, multiple, multiples_of, round_step
 from .scale import LinearBase
 
 TOUCH = 0.08            # labels nearer than this read as one
+BESIDE = 0.06           # between the other axis and a number asked for where it crosses
 ROOM = (0.45, 0.2)      # what an axis that chooses its step leaves between numbers, across and up
 SPACING = (0.7, 0.5)    # and the least distance between its ticks
 TIP_GAP = 0.12          # the line that shows between the end of the range and the tip
@@ -95,9 +96,9 @@ def _show(*terms) -> str:
     return "(" + ", ".join(map(_num, terms)) + ")"
 
 
-def words(label, font_size: float, **style) -> Mobject:
+def words(label, font_size: float, font=None, **style) -> Mobject:
     """A label the author gave, for an axis whose numbers have `font_size`: an object as it
-    is, words as `Text`, and a string with a `$` or a backslash as `Tex`, both in `style`."""
+    is, words as `Text` in `font`, and a string with a `$` or a backslash as `Tex`, both in `style`."""
     if isinstance(label, Mobject):
         return label
     if not isinstance(label, str):
@@ -108,7 +109,7 @@ def words(label, font_size: float, **style) -> Mobject:
         return Tex(label, font_size=font_size, **style)
     from palladion.text import Text
 
-    return Text(label, font_size=WORDS * font_size, **style)
+    return Text(label, font_size=WORDS * font_size, font="" if font is None else font, **style)
 
 
 def of_axes(says: str, ranges, lengths, configs, excluded, area, names, numbers, units=("", ""),
@@ -154,7 +155,7 @@ def of_axes(says: str, ranges, lengths, configs, excluded, area, names, numbers,
         p.cross, p.shared, p.least = p.crossed(at), place, least
         while place is not None and p.step < place.step * (1 - 1e-9) and p.coarser():
             pass
-    made = [None if n is None else words(n, config.get("font_size", 36))
+    made = [None if n is None else words(n, config.get("font_size", 36), config.get("font"))
             for n, config in zip(_pair(names, "names", says), configs)]
     if equal:
         for p in plans:
@@ -353,6 +354,8 @@ class Plan:
     def _label(self, v: float, how) -> _Label:
         """The number `v`, made as the axis's number line would, beside a line that is only
         measured on: it will stand the same way beside the finished one."""
+        from .numbers import resize
+
         if self._probe is None:
             from .number_line import NumberLine
 
@@ -364,12 +367,13 @@ class Plan:
         if self.named or self.write is not None:
             given = self.write(v) if self.write is not None else next(m for k, m in self.numbers.items() if float(k) == v)
             color = (self.config.get("decimal_number_config") or {}).get("color")
-            mob = words(given, line.font_size, **({} if color is None else {"color": color}))
+            mob = line._dressed(words(given, line.font_size, line.font, **({} if color is None else {"color": color})))
             text = repr(given) if isinstance(given, str) else f"at {text}"
         elif self.scaling.custom_labels:
             at = float(self.scaling.inverse_function(v))
-            mob, = self.scaling.get_custom_labels([v], unit_decimal_places=_places([at], 1.0))
-            mob.font_size = line.font_size
+            mob, = line._scaled([v], unit_decimal_places=_places([at], 1.0))
+            resize(mob, line.font_size)
+            line._dressed(mob, True)
         elif power is not None:
             tex = "0" if v == 0 else rf"{Decimal(repr(v)).scaleb(-power):.{digits}f}\times 10^{{{power}}}{self.unit}"
             mob = line.label_constructor(tex, font_size=line.font_size)
@@ -585,6 +589,26 @@ class AxesFit(_Fit):
                     or any(abs(l.at - other) < 1e-9 and _near(l.box, box, TOUCH) for l in self.plans[d].labels))
 
         p.make_labels(covered)
+        for label in [l for l in p.labels if p.listed is not None and covered(l)]:
+            self._stand_beside(p, label)
+
+    def _stand_beside(self, p: Plan, label: _Label) -> None:
+        """Puts a number asked for where the other axis crosses beside that axis's line: left of the y axis,
+        under the x axis. Where both axes ask for it they share one; two different ones stand under and over
+        the x axis's line."""
+        reach = float(self.plans[1 - p.dim].config.get("stroke_width", 2.0)) / 200 + BESIDE
+        by = [0.0, 0.0]
+        by[p.dim] = -reach - label.box[p.dim + 2]
+        box = _moved(label.box, *by)
+        there = [l for l in self.plans[1 - p.dim].labels if abs(l.at - self.crossing[1 - p.dim]) < 1e-9
+                 and _near(l.box, box, TOUCH)]
+        if any(l.text == label.text for l in there):
+            p.labels.remove(label)
+            return
+        if there and p.dim == 1:
+            by[1] = reach - label.box[1]
+        label.box = _moved(label.box, *by)
+        label.mob.shift((*by, 0.0))
 
     # -- where things stand, from the corner of the area --------------------------------------
     def _name(self, i: int):
@@ -646,8 +670,9 @@ class AxesFit(_Fit):
         for i, (p, l, box) in enumerate(boxes):
             if self._under_line(p, box):
                 yield [p], None if p.chosen else (
-                    f"the number {l.text} on {'xy'[p.dim]} runs into the {'yx'[p.dim]} axis: give {p.name} a larger "
-                    "step, or list the numbers to show, numbers=([...], True)")
+                    f"the number {l.text} on {'xy'[p.dim]} runs into the {'yx'[p.dim]} axis: "
+                    + ("leave it out, or make the numbers smaller " + f"({SMALLER})" if p.listed is not None else
+                       f"give {p.name} a larger step, or list the numbers to show, numbers=([...], True)"))
             for q, m, other in boxes[i + 1:]:
                 if q is not p and _near(box, other, TOUCH):
                     yield many, None if chosen else (

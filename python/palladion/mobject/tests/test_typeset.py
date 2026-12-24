@@ -485,7 +485,7 @@ def test_a_background_rectangle_through_a_view_is_refused_before_it_reads_the_no
 
     for t in (MathTex("a+b"), Text("label"), Square()):
         node_before = t.node.translation, t.__dict__.get("_correction", "unset")
-        with pytest.raises(TypeError, match=rf"\.{view}\.add_background_rectangle.*before the timeline"):
+        with pytest.raises(TypeError, match=rf"\.{view}\.add_background_rectangle.*(before the first play|between two plays)"):
             getattr(t, view).add_background_rectangle()
         # the view centred nothing on the real node, and recorded nothing on the handle
         assert (t.node.translation, t.__dict__.get("_correction", "unset")) == node_before

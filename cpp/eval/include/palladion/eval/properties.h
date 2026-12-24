@@ -20,7 +20,7 @@ struct PropertyInfo {
   std::uint32_t components;
   std::array<double, 4> unset;  // the first `components` entries
   /// A discrete property (C3 AD13): a step clip's samples of it are held for the whole
-  /// frame, never interpolated. Visible and Choice.
+  /// frame, never interpolated. Visible, Choice and Order.
   bool discrete = false;
 };
 
@@ -45,6 +45,14 @@ struct Turn {
   double cos = 1, sin = 0;
 };
 Turn turn_of(double angle);
+
+/// The linear part of a node's transform, R * Rz(angle) * K * S (package.fbs PropertyId), by row and then column:
+/// `rotation` a unit quaternion, K the unit upper triangular map of `skew` (xy, xz, yz), which is in the product only
+/// where one of the three is not 0. Scene evaluation and the layout stage call it; the range evaluator mirrors it over
+/// intervals (range.cpp local_transform).
+using Linear = std::array<std::array<double, 3>, 3>;
+Linear linear_part(const std::array<double, 4>& rotation, double angle, const std::array<double, 4>& skew,
+                   const std::array<double, 4>& scale);
 
 /// `q` (x, y, z, w) at unit length; the identity when it has no length or is not finite.
 std::array<double, 4> unit_quaternion(std::array<double, 4> q);

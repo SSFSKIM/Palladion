@@ -9,8 +9,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <map>
+#include <optional>
 #include <set>
 #include <span>
+#include <utility>
 
 #include "palladion/ir/container.h"
 #include "palladion/scene/frame_program.h"
@@ -31,6 +34,128 @@ std::size_t scene_bytes(const eval::EvaluatedScene& s) {
   return s.nodes.capacity() * sizeof(eval::EvaluatedNode) + s.reads.capacity() * sizeof(double) +
          s.has_read.capacity() + s.in_frame.size() * (sizeof(eval::Mat4) + 32);
 }
+
+/// The paint order's skeleton, its segments and the tables its movers are placed by (Impl::paint_list), laid out as
+/// eval::paint_in_order walks the resident scene, its `moves` nodes cut out. Beside a node no frame paints (a Source, or
+/// what stands beside a node of one) nothing is laid: a mover's list there is Impl::kNoTable.
+class Skeleton {
+ public:
+  Skeleton(OpenedScene::Impl& o, const std::vector<char>& moves) : o_(o), nodes_(o.e->nodes), moves_(moves) {}
+
+  void lay() {
+    // Those that stand beside another, at every instant or, movers, at some: a side a mover can come to has a table.
+    away_.assign(nodes_.size(), 0);
+    for (const eval::Ordered& x : o_.e->ordered) {
+      if (moves_[x.node]) {
+        for (const eval::Ordered::Entry& e : x.by) sides_[{e.node, e.behind}].table.emplace();
+      } else if (const auto* e = x.at(o_.resident.nodes[x.node][schema::PropertyId::Order][0])) {
+        sides_[{e->node, e->behind}].nodes.push_back(x.node);
+        away_[x.node] = 1;
+      }
+    }
+    o_.segments.push_back({0, 0, 0, 0});
+    list(o_.e->roots, -1);
+    o_.segments.back().end = at();
+    // Each mover's segment: its unit, the movers of it set aside (which this loop reaches in turn).
+    o_.mover_at.assign(nodes_.size(), -1);
+    std::size_t m = 0;
+    const auto units = [&] {
+      for (; m < o_.movers.size(); ++m) {
+        o_.mover_at[o_.movers[m].node] = std::int32_t(m);
+        o_.movers[m].segment = segment_ = std::uint32_t(o_.segments.size());
+        o_.segments.push_back({at(), 0, 0, 0});
+        unit(o_.movers[m].node);
+        o_.segments.back().end = at();
+      }
+    };
+    units();
+    // One that lies in what is not laid, and may stand beside something that is.
+    for (const eval::Ordered& x : o_.e->ordered)
+      if (moves_[x.node] && o_.mover_at[x.node] < 0) set_aside(x.node), units();
+    for (const OpenedScene::Impl::Mover& mover : o_.movers)
+      if (const eval::Ordered* by = nodes_[mover.node].ordered)
+        for (std::size_t k = 0; k < by->by.size(); ++k)
+          if (const Side& side = sides_.at({by->by[k].node, by->by[k].behind}); side.laid)
+            o_.mover_tables[mover.places + 1 + k] = *side.table;
+  }
+
+ private:
+  using Gap = OpenedScene::Impl::Gap;
+  struct Side {
+    std::vector<std::uint32_t> nodes;    // that stand there at every instant
+    std::optional<std::uint32_t> table;  // where a mover can come there: its table, once laid
+    bool laid = false;
+  };
+
+  std::uint32_t at() const { return std::uint32_t(o_.paint_list.size()); }
+  Gap gap() { return {at(), gaps_++}; }
+
+  void set_aside(std::uint32_t i) {
+    const eval::Ordered* by = nodes_[i].ordered;
+    o_.movers.push_back({i, 0, std::uint32_t(o_.mover_tables.size())});
+    o_.mover_tables.resize(o_.mover_tables.size() + 1 + (by ? by->by.size() : 0), OpenedScene::Impl::kNoTable);
+  }
+
+  /// A sibling list (node i's children, or the roots): its movers set aside, with its table when it has any.
+  void list(std::span<const std::uint32_t> siblings, std::int32_t under) {
+    std::vector<std::uint32_t> constant;
+    const std::size_t first = o_.movers.size();
+    for (std::uint32_t i : siblings) {
+      if (nodes_[i].part == schema::Part::Source) continue;  // no frame paints it
+      if (moves_[i]) {
+        set_aside(i);
+      } else if (!away_[i]) {
+        constant.push_back(i);
+      }
+    }
+    const std::size_t last = o_.movers.size();
+    std::optional<std::uint32_t> table;
+    if (last > first) table.emplace();
+    row(std::move(constant), under, table);
+    for (std::size_t m = first; m < last; ++m) o_.mover_tables[o_.movers[m].places] = *table;
+  }
+
+  /// Nodes side by side, laid out by their keys; and their table, where one is asked for, made once theirs are.
+  void row(std::vector<std::uint32_t> nodes, std::int32_t under, std::optional<std::uint32_t>& table) {
+    const auto key = [&](std::uint32_t i) { return eval::Beside::key(o_.resident.nodes[i], nodes_[i].part); };
+    std::stable_sort(nodes.begin(), nodes.end(), [&](std::uint32_t a, std::uint32_t b) { return key(a) < key(b); });
+    std::vector<Gap> gaps;
+    if (table) gaps.push_back(gap());
+    for (std::uint32_t i : nodes) {
+      unit(i);
+      if (table) gaps.push_back(gap());
+    }
+    if (!table) return;
+    table = std::uint32_t(o_.tables.size());
+    const std::uint32_t begin = std::uint32_t(o_.siblings.size());
+    for (std::size_t c = 0; c < nodes.size(); ++c)
+      o_.siblings.push_back({key(nodes[c]).first, key(nodes[c]).second, nodes[c], gaps[c + 1]});
+    o_.tables.push_back({segment_, begin, std::uint32_t(o_.siblings.size()), gaps[0], under});
+  }
+
+  /// A node, its subtree, and what stands beside it.
+  void unit(std::uint32_t i) {
+    side(i, true);
+    const std::uint32_t own = at();
+    o_.paint_list.push_back({i, 0});
+    list(nodes_[i].children, std::int32_t(i));
+    o_.paint_list[own].end = at();
+    side(i, false);
+  }
+
+  void side(std::uint32_t i, bool behind) {
+    if (sides_.empty()) return;
+    if (const auto x = sides_.find({i, behind}); x != sides_.end())
+      row(x->second.nodes, nodes_[i].parent, x->second.table), x->second.laid = true;
+  }
+
+  OpenedScene::Impl& o_;
+  const std::vector<eval::NodePrep>& nodes_;
+  const std::vector<char>& moves_;
+  std::vector<char> away_;  // by node: it stands beside another at every instant
+  std::map<std::pair<std::uint32_t, bool>, Side> sides_;
+  std::uint32_t segment_ = 0, gaps_ = 0;
+};
 
 }  // namespace
 
@@ -185,90 +310,21 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   o.stages.presence_ms = ms_since(t);
 
   t = Clock::now();
-  // The paint order (D6): a node whose ZIndex or PaintRank step can vary is a mover; every other
-  // node's rank is the resident scene's at every instant.
+  // The paint order (D6): a node whose ZIndex, PaintRank or Order step can vary is a mover; every other
+  // node's place is the resident scene's at every instant.
   std::int32_t view_transform = -1;  // the view group's transform step
-  std::vector<char> rank_varies(count, 0);
+  std::vector<char> moves(count, 0);
   for (std::uint32_t s = 0; s < e.order.size(); ++s) {
     const detail::EvalStep& step = e.order[s];
-    if (step.kind == detail::EvalStep::Kind::Property &&
-        (step.property == schema::PropertyId::ZIndex || step.property == schema::PropertyId::PaintRank) &&
-        e.nodes[step.node].part == schema::Part::Content &&  // a clip's place and a mask's are fixed
-        o.varies->step_ever(s))
-      rank_varies[step.node] = 1;
+    using P = schema::PropertyId;
+    const eval::NodePrep& p = e.nodes[step.node];  // a clip's place and a mask's are fixed, and no frame paints a Source
+    if (step.kind == detail::EvalStep::Kind::Property && o.varies->step_ever(s) &&
+        p.part == schema::Part::Content && !p.sourced &&
+        (step.property == P::ZIndex || step.property == P::PaintRank || (step.property == P::Order && p.ordered)))
+      moves[step.node] = 1;
     if (step.kind == detail::EvalStep::Kind::Transform && step.node == e.view_group) view_transform = std::int32_t(s);
   }
-  {
-    auto key = [&](std::uint32_t i) {
-      const detail::EvaluatedNode& n = o.resident.nodes[i];
-      return eval::paint_key(e.nodes[i].part, n[schema::PropertyId::ZIndex][0], n[schema::PropertyId::PaintRank][0]);
-    };
-    std::vector<std::uint32_t> skeleton(count, 0), segment_of(count, 0);
-    std::uint32_t segment = 0;
-    // A sibling list's constant nodes in the order paint() sorts them (stably by key: by key, then
-    // place), each followed by its subtree; its movers set aside, with their parent's table.
-    auto visit = [&](auto&& self, std::span<const std::uint32_t> list, std::int32_t parent) -> void {
-      std::vector<std::uint32_t> constant;  // places in `list`
-      const std::size_t first_mover = o.movers.size();
-      for (std::uint32_t k = 0; k < list.size(); ++k) {
-        if (e.nodes[list[k]].part == schema::Part::Source) continue;  // no frame paints it
-        if (!rank_varies[list[k]]) {
-          constant.push_back(k);
-          continue;
-        }
-        o.movers.push_back({list[k], parent, k, 0, segment, 0, 0, 0});
-      }
-      const std::size_t last_mover = o.movers.size();
-      std::stable_sort(constant.begin(), constant.end(),
-                       [&](std::uint32_t a, std::uint32_t b) { return key(list[a]) < key(list[b]); });
-      std::vector<std::uint32_t> at(constant.size());
-      for (std::size_t c = 0; c < constant.size(); ++c) {
-        const std::uint32_t i = list[constant[c]];
-        at[c] = std::uint32_t(o.paint_list.size());
-        skeleton[i] = at[c];
-        segment_of[i] = segment;
-        o.paint_list.push_back({i, 0});
-        self(self, e.nodes[i].children, std::int32_t(i));
-        o.paint_list[at[c]].end = std::uint32_t(o.paint_list.size());
-      }
-      // The list's table, once its subtrees (and the tables under them) are made.
-      if (last_mover == first_mover) return;
-      for (std::size_t m = first_mover; m < last_mover; ++m) o.movers[m].table = std::uint32_t(o.sibling_starts.size());
-      o.sibling_starts.push_back(std::uint32_t(o.siblings.size()));
-      for (std::size_t c = 0; c < constant.size(); ++c) {
-        const auto [z, rank] = key(list[constant[c]]);
-        o.siblings.push_back({z, rank, constant[c], o.paint_list[at[c]].end});
-      }
-    };
-    o.segments.push_back({0, 0, 0, 0});
-    visit(visit, e.roots, -1);
-    o.segments.back().end = std::uint32_t(o.paint_list.size());
-    // Each mover's segment: the mover, then its subtree with its own movers set aside (which this
-    // loop reaches in turn).
-    for (std::size_t m = 0; m < o.movers.size(); ++m) {
-      const std::uint32_t i = o.movers[m].node;
-      segment = std::uint32_t(o.segments.size());
-      o.movers[m].segment = segment;
-      o.segments.push_back({std::uint32_t(o.paint_list.size()), 0, 0, 0});
-      skeleton[i] = std::uint32_t(o.paint_list.size());
-      segment_of[i] = segment;
-      o.paint_list.push_back({i, 0});
-      visit(visit, e.nodes[i].children, std::int32_t(i));
-      o.paint_list[skeleton[i]].end = std::uint32_t(o.paint_list.size());
-      o.segments.back().end = std::uint32_t(o.paint_list.size());
-    }
-    o.sibling_starts.push_back(std::uint32_t(o.siblings.size()));
-    o.mover_at.assign(count, -1);
-    for (std::size_t m = 0; m < o.movers.size(); ++m) {
-      Impl::Mover& mv = o.movers[m];
-      o.mover_at[mv.node] = std::int32_t(m);
-      if (mv.parent < 0) continue;  // a root: before the roots' segment's first position, at depth 0
-      const std::uint32_t p = std::uint32_t(mv.parent);
-      mv.owner_segment = segment_of[p];
-      mv.gap0 = skeleton[p] + 1;
-      for (std::int32_t a = mv.parent; a >= 0; a = e.nodes[std::uint32_t(a)].parent) ++mv.depth;
-    }
-  }
+  Skeleton(o, moves).lay();
   o.order_static = o.movers.empty();
   // A node's overlay records are resident when none of its steps can vary, and, for a lattice,
   // the view group it measures its zoom by cannot move either.
@@ -293,11 +349,11 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     const bool geometry_varies = g >= 0 && o.varies->step_ever(std::uint32_t(g));
     // A geometry step whose sources N1 states an input list for goes through the worker's memo
     // (D7; worker.cpp geometry_key): a curve (not under a box read in a frame, whose stretch is
-    // its locals'), a per-instant ExprPath, a morph, or a trim or dash, with no warp. Anything
+    // its locals'), a per-instant ExprPath or LinearPath, a switch, a morph, or a trim or dash, with no warp. Anything
     // else is run as it is (D3).
     const bool warped = p.track[std::size_t(schema::PropertyId::Geometry)] >= 0;
-    if (geometry_varies && !warped && !p.surface && e.masked.empty() && !(p.curve && p.in_framed_box) &&
-        (p.curve || p.expr_path.per_instant || p.morph || p.ops.any))
+    if (geometry_varies && !warped && !p.surface && e.masked.empty() && !(p.samples_curve() && p.in_framed_box) &&
+        (p.per_instant() || p.switches || p.morph || p.ops.any || p.curve))
       o.geometry_slot[i] = std::int32_t(o.geometry_slots++);
     if (p.embedding != schema::Embedding::Screen || p.sourced) continue;
     o.record_resident[i] = !o.varies->node_varies(i) && !(p.lattice && view_moves);
@@ -444,7 +500,8 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     }
   }
   // The presence row's walk (Impl::walk_ranges, Impl::walk_movers): per epoch of the outermost Check items' presence
-  // and the movers', every item but those of them absent over it, each with its subtree, and the movers present.
+  // and the movers' (Varies::placed), every item but those of them absent over it, each with its subtree, and the movers
+  // there.
   {
     using Walk = Impl::Walk;
     using Range = Impl::WalkRange;
@@ -486,7 +543,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
         }
       };
       for (std::uint32_t k = 0; k < outer.size(); ++k) spans(k, o.varies->present(o.walk[outer[k]].index));
-      for (std::uint32_t m = 0; m < movers; ++m) spans(std::uint32_t(outer.size()) + m, o.varies->present(o.movers[m].node));
+      for (std::uint32_t m = 0; m < movers; ++m) spans(std::uint32_t(outer.size()) + m, o.varies->placed(o.movers[m].node));
     }
     std::sort(events.begin(), events.end(), [](const Event& x, const Event& y) { return x.frame < y.frame; });
     std::set<std::uint32_t> present;

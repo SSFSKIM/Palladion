@@ -111,7 +111,7 @@ def needs_solver(monkeypatch):
 def windows_route(monkeypatch) -> None:
     """Hides the solver (`solve.tool()` finds none), so every compile in the test takes the
     windows route: the scene-list model orders a `Parallel` by the windows the tree proves,
-    as before the solve was asked (the route a bare checkout and Manim's frame clock take)."""
+    as before the solve was asked (the route a bare checkout takes)."""
     from palladion.timeline import solve
 
     monkeypatch.setattr(solve, "tool", lambda: None)

@@ -1,0 +1,65 @@
+// An outline that is a sum (package.fbs LinearPath): control points that are a constant matrix times a few values that
+// change. The one place that sum is defined in the engine; the SDK's (python/palladion/core/linear.py) gives the same
+// bits, which a test compares.
+//
+// Per coordinate, over the terms in order and over each one's columns in order: a column whose value's coordinate is 0
+// is left out; the first product that is not left out begins the sum; +0 where all are. In binary64, each operation
+// rounded by itself. A point that is not finite stays in the path, as an ExprPath's does (expr_path.h).
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "palladion/eval/expr_program.h"
+#include "palladion/eval/scene.h"
+#include "palladion/ir/schema.h"
+
+namespace palladion::eval {
+
+/// The columns of one term, one after another, each `rows` entries: `wide` or `narrow`, the other null.
+struct LinearColumns {
+  const double* wide = nullptr;
+  const float* narrow = nullptr;
+  std::uint32_t columns = 0;
+};
+
+/// The sum: x and y of each of `rows` points, interleaved, into `out` (2 * rows). `values` holds x, y of each column's
+/// value, the terms' columns in order.
+void linear_sum(std::span<const LinearColumns> terms, std::span<const double> values, std::size_t rows,
+                std::span<double> out);
+
+/// What evaluation keeps of a LinearPath. Its terms point into the package's resources, which the evaluator holds.
+struct LinearPathPrep {
+  std::vector<std::uint8_t> verbs;
+  std::shared_ptr<const std::vector<std::uint32_t>> pieces;  // null: no curve was cut
+  std::vector<LinearColumns> terms;
+  std::uint32_t rows = 0;
+  std::vector<std::uint32_t> values;       // outputs: x, y per column, term after term
+  std::shared_ptr<const Program> program;  // `values` compiled, no parameter
+  bool per_instant = false;                // made at each instant, not once
+};
+
+/// What is wrong with a PathVerbs resource, or empty: a verified buffer, every verb a PathVerb, the first (if any)
+/// MoveTo, and pieces, where it has them, that add up to its segments within its subpaths. `points`: how many the verbs
+/// consume.
+std::string path_verbs_problem(std::span<const std::uint8_t> bytes, std::size_t& points);
+/// Its verbs, and its pieces (null where it has none), of a resource without a problem.
+std::vector<std::uint8_t> path_verbs(std::span<const std::uint8_t> bytes);
+std::shared_ptr<const std::vector<std::uint32_t>> path_pieces(std::span<const std::uint8_t> bytes);
+
+/// The refusal (PACKAGE_INVALID) of a node's LinearPath, after the node's name and a colon, or empty when it is well
+/// formed. `resource(i)` is resource i's bytes, for i below `count`.
+std::string linear_path_refusal(const schema::LinearPath& path, std::uint32_t count,
+                                const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource);
+/// What it keeps of one without a refusal, but for `program` and `per_instant`.
+LinearPathPrep prepare_linear_path(const schema::LinearPath& path,
+                                   const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource);
+
+/// The path at one instant, its values evaluated at `seconds` with the scene's read values.
+std::shared_ptr<const EvaluatedPath> realize_linear_path(const LinearPathPrep& prep, double seconds,
+                                                         std::span<const double> reads);
+
+}  // namespace palladion::eval

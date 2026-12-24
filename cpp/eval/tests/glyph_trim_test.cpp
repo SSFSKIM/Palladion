@@ -255,8 +255,8 @@ std::unique_ptr<Built> untrimmed() {
 
 TEST(GlyphTrim, APackageWithNoTrimKeepsItsBytesAndKeys) {
   // Every frame's snapshot bytes and frame key, at 1, 2 and 8 shutter steps, for a scene without a
-  // trim, digested; the snapshots' digest is trunk 7ec39866's, recorded on the CPU build machine
-  // (the bytes and keys together were trunk ab7a6eca's, before glyph trim, until the keys moved).
+  // trim, digested; recorded on the CPU build machine, last as its curve came to be drawn in cubics
+  // (trunk 7ec39866's before that, and before glyph trim).
   // Arithmetic only (no transcendental op): the same on every IEEE host. A change that means to
   // move these bytes records the new digest it prints. Schema 41 moved both once: a frame without light
   // holds no environment, and the view holds its look. The blurred frames' moved
@@ -274,10 +274,10 @@ TEST(GlyphTrim, APackageWithNoTrimKeepsItsBytesAndKeys) {
   std::printf("no-trim digests: sharp %s, keys %s; blurred %s, keys %s (package %s, schema version %u)\n", sharp.snapshots.c_str(),
               sharp.keys.c_str(), blurred.snapshots.c_str(), blurred.keys.c_str(), ir::blake3(b->file).hex().c_str(),
               b->container->package()->schema_version());
-  EXPECT_EQ(sharp.snapshots, "cbdfca71703001711ddb95a48e91e850305ef9608903d4c18e08227f97a6bcc4");
-  EXPECT_EQ(sharp.keys, "f19b9419c9a01b6263b0d2ca8895763788067afd3ac4270f404a53ec6bae825c");
-  EXPECT_EQ(blurred.snapshots, "00410d41294b3252020823fc1b23d9b6ae002ac0c44cca293857abdc7180ed10");
-  EXPECT_EQ(blurred.keys, "d898bc136fc2bbe0b047acf87dcd761a24c8c1654ea1308b8a7fb48c88c500b4");
+  EXPECT_EQ(sharp.snapshots, "77bedf6935102cba90188116f4051ebf82d4d10060f037f4184fdf0720b33517");
+  EXPECT_EQ(sharp.keys, "185c10a37dc4eaf4a5b4ffa277d6091f049f7110bbb010fe6bceb99e8a669f54");
+  EXPECT_EQ(blurred.snapshots, "2abe7f93c317bfb2cd79e2590272b1773ec389944c9b986b95b0a3bc4c031702");
+  EXPECT_EQ(blurred.keys, "e0d4bf4a909f3eb9285b95d79601983021c593df6bd4efcf5a665726feac692f");
 }
 
 TEST(GlyphTrim, OnlyAResourceWhoseRouteCanSwitchIsACandidate) {

@@ -989,7 +989,8 @@ class GraphMethods:
             color = _midpoint_colour(color)
         region = _filled(MovingRegion(points, **kwargs), color, opacity)
         leaf = _area_edge.input_leaf()
-        region._edges = _area_edge.Edges(0., 1., [_area_edge.Side(leaf, X.substitute(edge, {0: leaf}), self._area_room())], whole, n)
+        region._edges = _area_edge.Edges(0., 1., [_area_edge.Side(leaf, X.substitute(edge, {0: leaf}), self._area_room())], whole, n,
+                                         site=X.call_site())
         return region
 
     def _held_samples(self, function):
@@ -1408,7 +1409,8 @@ class GraphMethods:
         if not any(map(_sampled_plot, graphs)):  # samples are the curve as they are
             sides = [self._area_side(g, a, b, what) for g in graphs]
             if None not in sides:
-                region._edges = _area_edge.Edges(a, b, sides, whole, len(xs) - 1, self._trace_scaling(graph), _plotted_ends(graph))
+                region._edges = _area_edge.Edges(a, b, sides, whole, len(xs) - 1, self._trace_scaling(graph), _plotted_ends(graph),
+                                                 X.call_site())
         return region
 
     def _area_side(self, graph, a, b, what: str):
@@ -1672,7 +1674,8 @@ class GraphMethods:
         fifths of the x axis, where it is not given). `x_range=(low, high)` says where it starts and
         ends in x instead, `(x.value - 1, x.value + 1)` or the whole of the axis. It is the tangent of
         the curve as drawn, on axes of any units and scales, and stands upright where the curve does.
-        Its middle is `ax.i2gp(x, graph)`. On a parametric or polar plot `x` is the parameter.
+        Its middle is `ax.i2gp(x, graph)`. On a parametric or polar plot `x` is the parameter. On a
+        `LiveRange` it is cut where the axes end, as the curve is.
 
         `tangent.slope` is dy/dx in the axes' units, a number to show or to compute with."""
         reader = _line_reader(graph, self, "get_tangent_line")

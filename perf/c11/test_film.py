@@ -30,7 +30,7 @@ def test_an_edit_changes_one_shot_and_nothing_else(tmp_path):
     files = {n: {p.relative_to(tmp_path/n): p.read_bytes() for p in (tmp_path/n).rglob("*") if p.is_file()} for n in "ab"}
     assert files["a"].keys() == files["b"].keys()
     changed = [str(p) for p in files["a"] if files["a"][p] != files["b"][p]]
-    assert changed == ["perf/c11/library/mvt/native/scene.py"]
+    assert changed == ["perf/c11/library/mvt/scene.py"]
     plan = json.loads(files["a"][(tmp_path/"a/film.json").relative_to(tmp_path/"a")])
     assert [s["name"] for s in plan["shots"]] == list(film.SHOTS) and sum(s["frames"] for s in plan["shots"]) == 20271
     with pytest.raises(ValueError, match="not in the film"):
