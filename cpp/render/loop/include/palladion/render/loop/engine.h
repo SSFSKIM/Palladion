@@ -96,6 +96,9 @@ namespace palladion::render::loop {
 struct Described {
   // The data of the graph's contexts (graph.h), the frame's own first, each with its own settings. None: no node reads any.
   std::vector<std::shared_ptr<const regions::FrameContext>> contexts;
+  // Of the graph's nodes that are made from another description than the frame's (graph::InstanceContext::node_frame), by
+  // hash.
+  std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>> others;
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
   std::shared_ptr<const graph::Plan> plan;

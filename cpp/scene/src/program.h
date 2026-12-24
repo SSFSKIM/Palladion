@@ -97,6 +97,16 @@ struct Parts3 {
   /// The stretch of time around [t0, t1] over which nothing of part x changes; false where something does inside it.
   bool holds(std::uint32_t x, std::int64_t t0, std::int64_t t1, std::int64_t& from, std::int64_t& to) const;
 };
+/// What Around asks of a 3D draw beside the draw: its node, and what holds it in its own space at every shutter step.
+struct Drawn3 {
+  std::uint32_t node = 0;
+  eval::Bounds box;
+};
+/// What frames share of a part (D21): its run, and by draw of it what Around asks, where the scene has a light it is for.
+struct Shown3 {
+  std::shared_ptr<const Run3> run;
+  std::vector<Drawn3> drawn;
+};
 /// Something of a frame over the stretch of time [from, to), over which nothing of it changes: a part's run (D21), or
 /// what a card shows (D24).
 template <class T>
@@ -184,6 +194,19 @@ class Varies {
   bool any(std::int64_t frame, Span span, Scratch& scratch) const;
   /// Whether frames a and b need the same steps and none of them can vary over `span`.
   bool holds(std::int64_t a, std::int64_t b, Span span, Scratch& scratch) const;
+  /// When something changes: from `first` until `last`.
+  using Change = TimeChange;
+  /// What makes nodes change in place, shape, opacity or in being shown, each by itself: the changes of their transform,
+  /// paint and geometry steps and of all that those wait for. `always`: at every instant.
+  struct Changes {
+    bool always = false;
+    std::vector<Change> at;  // in no order
+  };
+  std::vector<Changes> changes_of(std::span<const std::uint32_t> nodes) const;
+  /// The steps that can vary and that a node's transform and its own properties wait for, theirs among them, ascending:
+  /// run again at an instant in any scene, they place the node there.
+  std::vector<std::uint32_t> placing(std::uint32_t node) const;
+
   /// Whether step s of Impl::order is needed at `frame` (one of ever() that is; the self-check's
   /// exemptions).
   bool needed_at(std::uint32_t s, std::int64_t frame) const;
@@ -209,7 +232,6 @@ class Varies {
   /// [t0, t1] at least a frame long varies (any) exactly when some change has first <= t1 and t0 < last. (A step
   /// clip's value changes every frame of its run, so a span a frame long inside the run always holds a change; a
   /// shorter one may not.) Empty with `always()` set: every span varies.
-  using Change = TimeChange;
   const std::vector<Change>& changes() const { return changes_; }
   bool always() const { return always_; }
 
@@ -287,6 +309,9 @@ class Varies {
   void clear_in(const Range* begin, const Range* end, Scratch& scratch) const;
   /// One epoch needing every step of ever(): presence off.
   void one_epoch();
+
+  /// Of each step of Impl::order, those of ever_ that it waits for directly.
+  std::vector<std::vector<std::uint32_t>> waits() const;
 
   const EvalImpl& e_;
   std::int64_t frame_period_ = 0;  // F: the evaluator's sample period for a step clip (frame_start(1))
@@ -460,13 +485,13 @@ class Slot {
 struct Resident {
   Resident(std::size_t nodes, std::size_t runs, std::size_t parts3, std::size_t cards)
       : records(new Slot<NodeRecords>[nodes]), geometry(new Slot<ConstantGeometry>[nodes]), runs(new Slot<RunRecords>[runs]),
-        run_forms(new Slot<RunForm>[runs]), shared3(new SharedStanding<Run3>[parts3]),
+        run_forms(new Slot<RunForm>[runs]), shared3(new SharedStanding<Shown3>[parts3]),
         shared_cards(new SharedStanding<CardContent>[cards]), count(nodes) {}
   std::unique_ptr<Slot<NodeRecords>[]> records;        // per node with record_resident
   std::unique_ptr<Slot<ConstantGeometry>[]> geometry;  // per node with constant_geometry
   std::unique_ptr<Slot<RunRecords>[]> runs;            // per run of OpenedScene::Impl::walk
   std::unique_ptr<Slot<RunForm>[]> run_forms;          // D19: per such run
-  std::unique_ptr<SharedStanding<Run3>[]> shared3;     // D21: per part of OpenedScene::Impl::parts3
+  std::unique_ptr<SharedStanding<Shown3>[]> shared3;   // D21: per part of OpenedScene::Impl::parts3
   std::unique_ptr<SharedStanding<CardContent>[]> shared_cards;  // D24: per OpenedScene::Impl::card_roots
   Slot<ResidentOverlay> overlay;
   std::size_t count = 0;
@@ -489,7 +514,7 @@ struct alignas(128) ResidentHold {
   std::shared_ptr<Resident> generation;
   /// D21, D24: per part of the 3D objects the run that the worker's last frame shared, and per card what it showed. The
   /// worker's alone to read and write; a description that has one holds it by itself.
-  mutable std::vector<Standing<Run3>> held3;
+  mutable std::vector<Standing<Shown3>> held3;
   mutable std::vector<Standing<CardContent>> held_cards;
 };
 
@@ -513,6 +538,7 @@ void check_place(std::span<const std::int32_t> place, std::size_t owned);
 namespace palladion::scene {
 
 namespace detail {
+class AroundCache;
 struct ShaderPlan;
 }
 
@@ -699,6 +725,8 @@ struct OpenedScene::Impl {
   /// to its node), which the comparison with production's world scales its bound by (compare.h);
   /// 0 for an entity not in view.
   std::vector<std::uint32_t> view_depth;
+  /// The key views of the light from all round (around.h), found when a frame first needs them.
+  std::shared_ptr<const detail::AroundCache> around;
   /// Per node a SoftPicture names: its place among them, by which a worker keeps its picture's content; else -1. Empty in
   /// a package without one.
   std::vector<std::int32_t> picture_slot;

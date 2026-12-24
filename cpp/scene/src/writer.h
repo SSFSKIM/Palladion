@@ -223,7 +223,7 @@ struct FrameContext {
   std::uint32_t steps = 0;
   Resident* resident = nullptr;    // the generation the frame reads (run()'s pin holds it)
   /// The worker's last of what frames share: D21's run per part of the 3D objects, D24's content per card. Empty: none.
-  std::span<Standing<Run3>> held3;
+  std::span<Standing<Shown3>> held3;
   std::span<Standing<CardContent>> held_cards;
   const Scene* resident_view = nullptr;  // the worker's ResidentView: how the writer reads the resident scene
   std::span<Kept* const> kept;     // per shutter step of the frame (one when the frame holds)
@@ -286,6 +286,10 @@ class Writer {
   /// them: each path read from the scene of its shutter step while it was the frame's (a held
   /// frame's one scene).
   const std::vector<eval::IncompleteDraw>& unresolved() const { return incomplete_; }
+  /// Of the frame that run() gave: each draw of its 3D section, none in a scene without a light from all round; and where
+  /// its space's origin is in the world.
+  const std::vector<Drawn3>& drawn() const { return drawn_; }
+  const std::array<double, 3>& origin() const { return origin_; }
   /// Whether every overlay draw's transform and scene map is finite (validate_snapshot's rule).
   bool overlay_finite() const { return finite_; }
   bool cards_finite() const { return cards_finite_; }  // the same of the draws on cards
@@ -461,7 +465,7 @@ class Writer {
   /// Whether frames share part x of the 3D objects: nothing of it changes from this one's opening to its last step (D21).
   bool shares_run3(std::uint32_t x) const;
   /// That part as they share it; null where the frame writes it.
-  const Standing<Run3>* shared_run3(std::uint32_t x);
+  const Standing<Shown3>* shared_run3(std::uint32_t x);
   /// What the k-th of Impl::card_roots shows, as frames share it (D24); null where this one writes it. Every frame reads it
   /// at its opening alone.
   const Standing<CardContent>* shared_card(const Scene& s0, std::size_t k);
@@ -559,11 +563,15 @@ class Writer {
     std::shared_ptr<const Run3> shared{};  // null until tier1_first, and after it where nothing of the part shows
     BlockArray<Draw3> draws{};
     BlockArray<Hash> leaves{};
+    const std::vector<Drawn3>* drawn = nullptr;  // of one it shares: the worker's Standing's
     bool shows() const { return shared || !draws.empty(); }
   };
   std::vector<Run> runs3_;
   std::vector<std::uint32_t> own3_;  // the nodes of the frame's own draws, run after run
   std::vector<Pose> poses3_;         // and their poses, step after step, each in that order
+  bool boxes_ = false;               // whether the scene has a light from all round, which asks for drawn_
+  std::vector<eval::Bounds> boxes3_;  // where so: what holds each of own3_ in its own space over the steps so far
+  std::vector<Drawn3> drawn_;
   struct Kernel3 {  // the parameters of an own draw that is a kernel, step after step
     std::uint32_t node = 0, run = 0, draw = 0;
     std::vector<float> params;
