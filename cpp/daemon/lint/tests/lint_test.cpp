@@ -808,13 +808,16 @@ TEST(Lint, ATextInAGroupFadedAsOneTouchesNothing) {
 }
 
 TEST(Lint, ATextIsAsFaintAsTheLayersItStandsInAndThoseItLeft) {
-  // Two texts on each other, one of them drawn beside a shape: which layer holds it, and which the shape.
-  const auto under = [](double texts, double shapes, bool nested = false) {
+  // Two texts on each other, one of them drawn beside a shape: which layer holds it, and which the shape. Each layer
+  // fades by its LayerOpacity, or as one picture by its Opacity.
+  P fade = P::LayerOpacity;
+  const auto under = [&](double texts, double shapes, bool nested = false) {
     et::Package p;
     text(p, 0, 0);
     const auto g = p.group(), h = p.group(nested ? g : 0);
-    p.base(g, P::LayerOpacity, constant({texts}));
-    p.base(h, P::LayerOpacity, constant({shapes}));
+    p.base(g, fade, constant({texts}));
+    p.base(h, fade, constant({shapes}));
+    if (fade == P::Opacity) p.pkg->composition->nodes[g]->isolate = p.pkg->composition->nodes[h]->isolate = true;
     const auto other = shape(p, 5, 3, 1, 1);
     p.pkg->composition->nodes[other]->parent = std::int32_t(h);
     const auto words = text(p, 0.6, 0.1, 4, g);
@@ -822,11 +825,14 @@ TEST(Lint, ATextIsAsFaintAsTheLayersItStandsInAndThoseItLeft) {
     p.base(words, P::Order, constant({1}));
     return codes(held(p)).find("TEXT_OVERLAP") != std::string::npos;
   };
-  EXPECT_TRUE(under(1, 1));
-  EXPECT_FALSE(under(0, 1));
-  EXPECT_FALSE(under(1, 0));
-  EXPECT_FALSE(under(0.6, 0.6));     // 0.36 of it shows
-  EXPECT_TRUE(under(0.6, 1, true));  // one fade over both is not taken twice
+  for (const P by : {P::LayerOpacity, P::Opacity}) {
+    fade = by;
+    EXPECT_TRUE(under(1, 1));
+    EXPECT_FALSE(under(0, 1));
+    EXPECT_FALSE(under(1, 0));
+    EXPECT_FALSE(under(0.6, 0.6));     // 0.36 of it shows
+    EXPECT_TRUE(under(0.6, 1, true));  // one fade over both is not taken twice
+  }
 }
 
 TEST(Lint, AFillThatBlendsOrThinsOutHidesNothing) {

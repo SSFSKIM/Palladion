@@ -161,6 +161,10 @@ void report_loose(const scene::OpenedScene& scene, const eval::LooseCurves& loos
   if (!loose.empty()) loose.report(*scene.container().package()->composition(), scene.evaluator().grid(), d, first, end);
 }
 
+void report_loose(const PackageFile& file, const eval::LooseCurves& loose, ir::Diagnostics& d, std::int64_t first, std::int64_t end) {
+  if (!loose.empty() && first < end) report_loose(*opened_scene(file), loose, d, first, end);
+}
+
 namespace {
 
 constexpr std::size_t kFramesKept = std::size_t(1) << 20;  // nearly five hours at 60 a second, a film's shots among them
