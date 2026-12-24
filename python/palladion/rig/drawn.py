@@ -24,15 +24,17 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold
 from palladion.timeline.stepped import Stepped
 
-from .bend import TOLERANCE, Bendable, Marks, _piece, cubics
+from .bend import TOLERANCE, Bendable, Marks, _piece, bendables, cubics
+from .chain import Chain
 from .drawings import DrawnKeys, along, largest
 from .parts import Bent, bend, dots, map_of, outline_of, outlines, part_called
 from .points import Mark
 from .pose import Controls, Pose
 from .posed import Posed
 from .reads import Pair, now, write
-from .sheet import Sheet, Ways, on_node, spread
+from .sheet import Seen, Sheet, Ways, on_node, spread
 from .skeleton import _list
+from .skin import Added
 from .spring import Spring
 
 _V = fb.PathVerb
@@ -86,9 +88,13 @@ class Drawings(Posed):
         if self._keys is None and (loose or unseen):
             raise ValueError("loose, unseen: they are of the drawings' marks; give `marks=`")
         self._paths: list = []  # what bends: the path, its drawing, its outline as drawn, and the map from its coordinates
+        self._late: list = []  # sets of marks that come after: their names, the spring, the weights as they have them
         self._mixed: list = []  # of drawings that blend: how far each path's points go to each of the others
         self._nets: list = []  # under its outlines, where a paint lies on them (`sheet`): the way it is bent, the net, its map, its node
-        self._free: tuple = ()  # the marks that something moves besides, as the outlines are made for them
+        #: The limb of a figure that they are drawn along (`_on_limb`): how it bends, by what values, some poses, and the joint they turn with.
+        self._limb: tuple | None = None
+        self._tilted: dict = {}  # the drawings' weights along x and y, turned so
+        self._free: tuple | None = ()  # the marks that something moves besides, as the outlines are made for them
         self._besides: dict[str, Pair] = {}  # how far they are moved
         super().__init__(key=key, **layer)
 
@@ -221,8 +227,11 @@ class Drawings(Posed):
         moved = tuple(m for m in self._keys.marks if m in self._hands or (m, "x") in self._said)
         for m in self._keys.marks:
             x, y = self._stands_by_weights(m, read)
+            said = [read(self._said[m, k]) if (m, k) in self._said else 0.0 for k in "xy"]
+            if self._limb is not None:
+                x, y, *said = self._with_limb(m, x, y, *said)
             if m in moved:
-                at = self._reached(m, [v + read(self._said[m, k]) if (m, k) in self._said else v for v, k in zip((x, y), "xy")])
+                at = self._reached(m, [v + by for v, by in zip((x, y), said)])
                 if m not in self._besides:
                     self._besides[m] = self._own(Pair())
                 write(self._besides[m].node, "value", (fold(at[0] - x), fold(at[1] - y)))
@@ -235,23 +244,14 @@ class Drawings(Posed):
         """Every drawing's outlines by the weights, and by the marks that something moves besides."""
         self._free = moved
         size = max(np.ptp(np.concatenate([list(p.values()) for p in self._keys.places.values()]), axis=0).max(), 1e-3)
-        sets = [self._weights, *(late for *_, late in self._late)]
-        made = [o for d in self.names for o in self._keys.outlines(d, [(verbs, pts) for _, of, verbs, pts, *_ in self._paths if of == d], hands=moved,
-                                                                   late=[names for names, *_ in self._late], tolerance=min(TOLERANCE, size / 21600))]
-        for (h, d, _, _, M, t), o in zip(self._paths, made):
-            columns, values = [], []
-            for way, (g, e) in zip(o.ways, o.at):
-                w = sets[g][e].node.read("value", 0)
-                columns += [way[:, :1], way[:, 1:]]
-                values += [(w, 0.0), (0.0, w)]
-            for m, column in o.hands.items():
-                columns.append(column[:, None])
-                values.append(tuple(self._besides[m].node.read("value", i) for i in (0, 1)))
-            put = setattr if h._bent is None else write
-            bend(h, Bent(self, d, M, t), o.shape, np.concatenate(columns, axis=1) if columns else np.zeros((len(o.shape.points), 0)), values, put=put)
+        for d in self.names:
+            mine, sheet = [p for p in self._paths if p[1] == d], self._sheet(d)
+            shapes = bendables([(verbs, pts) for _, _, verbs, pts, *_ in mine], sheet.way, moves=sheet.poses, tolerance=min(TOLERANCE, size / 21600))
+            for (h, _, _, _, M, t), shape in zip(mine, shapes):
+                bend(h, Bent(self, d, M, t), shape, shape.weights, sheet.values, put=setattr if h._bent is None else write)
         for d, n, M, t, node in self._nets:
-            made = self._sheet(d)
-            write(node, "terms", on_node(replace(n, weights=made.way.weights(n.places)), made.values, M, t).terms)
+            sheet = self._sheet(d)
+            write(node, "terms", on_node(replace(n, weights=sheet.way.weights(n.places)), sheet.values, M, t).terms)
 
     def _loose_sets(self, loose: Mapping) -> list:
         out = []
@@ -289,32 +289,33 @@ class Drawings(Posed):
         return (ALONE, ALONE) if self._keys is None else (how, how)
 
     def _sheet(self, how) -> Sheet:
-        """As its outlines are bent (`_bend`); drawings that blend, by places along the first's outlines."""
-        columns, values, poses = [], [], []
+        """How a drawing of it is bent: by its marks for the others' weights and for what moves these besides, and along a limb it is on.
+        Drawings that blend are so by places along the first's outlines."""
+        columns, values, whole, alone = [], [], [], []
 
-        def way(goes, w):
-            """Marks that go so far for the weight `w`: a column for how far they go along x, one for y."""
+        def way(goes, g: int, e: str) -> int:
+            """Marks that go so far for the weight of a set and a drawing: a column for how far they go along x, one for y."""
             columns.append(goes)
-            values.extend([(w, 0.0), (0.0, w)])
+            values.extend(self._by_weight(g, e))
             return 2 * len(columns) - 2
 
         if self._keys is None:
             points = np.concatenate([h._pts[:, :2] @ M.T + t for h, _, _, _, M, t in self._paths])
-            some = spread(points)
+            some, hands = spread(points), []
             marks = Marks({str(i): points[i] for i in some}, loose=.01)
-            others = [(way(goes[some], self._weights[n].node.read("value", 0)),) for n in self.names[1:]
-                  if np.any(goes := np.concatenate([m[n] for m in self._mixed]))]
+            whole = [[way(goes[some], 0, n)] for n in self.names[1:] if np.any(goes := np.concatenate([m[n] for m in self._mixed]))]
         else:
-            keys, sets, marks = self._keys, [self._weights, *(late for *_, late in self._late)], self._keys.bend(how)
+            keys, marks = self._keys, self._keys.bend(how)
             own = keys.shown(how)
             when = np.array([next((g + 1 for g, (names, *_) in enumerate(self._late) if m in names), 0) for m in own])
-            others = [[way(goes, late[n].node.read("value", 0)) for g, late in enumerate(sets)
-                   if np.any(goes := np.where(when[:, None] == g, keys.moves(how, n), 0))] for n in self.names if n != how]
-        hands = [own.index(m) for m in self._free if m in own] if self._keys is not None else []
-        n = 2 * len(columns)
-        for at in others:  # each of the other drawings, whole
+            whole = [[way(goes, g, n) for g in range(len(self._late) + 1) if np.any(goes := np.where(when[:, None] == g, keys.moves(how, n), 0))]
+                     for n in self.names if n != how]
+            alone = [[k] for ks in whole if len(ks) > 1 for k in ks]
+            hands = [own.index(m) for m in self._free if m in own]
+        n, poses = 2 * len(columns), []
+        for ks in (*whole, *alone):
             poses.append(np.zeros((n + len(hands), 2)))
-            for k in at:
+            for k in ks:
                 poses[-1][k, 0] = poses[-1][k + 1, 1] = 1
         for i, k in enumerate(hands):
             columns.append(np.eye(len(own))[:, k:k + 1])
@@ -322,7 +323,70 @@ class Drawings(Posed):
             for c in (0, 1):
                 poses.append(np.zeros((n + len(hands), 2)))
                 poses[-1][n + i, c] = marks.spread / 4
-        return Sheet(Ways(marks, np.concatenate(columns, axis=1) if columns else np.zeros((len(marks), 0))), values, poses)
+        share = np.concatenate(columns, axis=1) if columns else np.zeros((len(marks), 0))
+        if self._limb is None:
+            return Sheet(Ways(marks, share), values, poses)
+        along, _, bends, _ = self._limb
+        over = (lambda at: along.way.place(np.asarray(at, float) @ along.M.T + along.t)[0]) if isinstance(along.way, Chain) else None
+        both = [np.concatenate([b, np.zeros((share.shape[1], 2))]) for b in bends] + [np.concatenate([np.zeros((len(along), 2)), p]) for p in poses]
+        return Sheet(Added(along, Ways(marks, share)), [*self._along_limb(), *values], both, over)
+
+    def _by_weight(self, g: int, e: str) -> tuple:
+        """What the two columns of a drawing's weight are multiplied by, turned with the limb it is on."""
+        w = [self._weights, *(late for *_, late in self._late)][g][e].node.read("value", 0)
+        if self._limb is None:
+            return (w, 0.0), (0.0, w)
+        if (g, e) not in self._tilted:
+            self._tilted[g, e] = self._own(Pair())
+        node = self._tilted[g, e].node
+        c, s = self._turn_there()
+        write(node, "value", (w * c, w * s))
+        x, y = node.read("value", 0), node.read("value", 1)
+        return (x, y), (-y, x)
+
+    def _on_limb(self, rig, how, joints: Sequence[str]) -> None:
+        """It is drawn along a limb of `rig`, which bends by `how`: a hand and the arm it is on. It bends with the limb, and what stands
+        between two of the drawings turns with the joint that is nearest to where they differ."""
+        A, b = map_of(self, rig)
+        size = A.T @ A
+        if abs(size[0, 1]) > 1e-6 * size[0, 0] or abs(size[1, 1] - size[0, 0]) > 1e-6 * size[0, 0]:
+            raise ValueError(f"{self!r} is stretched one way and can't turn with a limb: size it evenly")
+        whole, at = rig._sheet(how), np.concatenate([list(d.values()) for d in self._keys.places.values()]).mean(0) @ A.T + b
+        joint = rig._places[min(joints, key=lambda j: math.dist(rig._rest(j), at))]
+        self._limb = Seen(whole.way, A, b), rig._columns[how][1], [m @ np.linalg.inv(A).T for m in whole.poses], joint
+        self._unsettled, self._free = True, None  # its outlines are made anew
+        self._settle()
+
+    def _with_limb(self, mark: str, x, y, dx, dy) -> tuple:
+        """Where a mark at (x, y) of the drawing is with the limb, and which way (dx, dy) is there."""
+        rx, ry = self._rest(mark)
+        row = self._limb[0].weights([(rx, ry)])[0].tolist()
+        for w, (vx, vy) in zip(row, self._along_limb()):
+            if w:
+                rx, ry = rx + w * vx, ry + w * vy
+        x0, y0 = self._rest(mark)
+        c, s = self._turn_there()
+        x, y = x - x0, y - y0
+        return rx + c * x - s * y, ry + s * x + c * y, c * dx - s * dy, s * dx + c * dy
+
+    def _along_limb(self) -> list:
+        """What the limb's columns are multiplied by, in these drawings' coordinates."""
+        Ai = np.linalg.inv(self._limb[0].M).tolist()
+        read = [tuple(v.node.read("value", i) for i in (0, 1)) for v in self._limb[1]]
+        return [(Ai[0][0] * x + Ai[0][1] * y, Ai[1][0] * x + Ai[1][1] * y) if Ai != [[1, 0], [0, 1]] else (x, y) for x, y in read]
+
+    def _turn_there(self, m=X, angle=None) -> tuple:
+        """The cosine and the sine of how the limb has turned them, in their own coordinates."""
+        a = self._limb[3].node.read("angle") if angle is None else angle
+        return m.cos(a), (1.0 if np.linalg.det(self._limb[0].M) > 0 else -1.0) * m.sin(a)
+
+    def _turned(self, name: str, captured: bool) -> tuple:
+        if self._limb is None:
+            return super()._turned(name, captured)
+        node = self._limb[3].node
+        if captured:
+            return self._turn_there(angle=node.read("angle", captured=True))
+        return self._turn_there(np, float(now([node.base("angle")], f"how {name!r} is turned")[0]))
 
     def _netted(self, name, n, M, t, node) -> None:
         self._nets.append((name, n, M, t, node))
@@ -330,15 +394,11 @@ class Drawings(Posed):
     def _posed(self, how, points: np.ndarray, path) -> np.ndarray:
         """Points of a path of it at this line of the script."""
         self._settle()
-        w = dict(zip(self.names, now([t.node.read("value", 0) for t in self._weights.values()], f"where {path!r} is")))
         if self._keys is None:
+            w = dict(zip(self.names, now([t.node.read("value", 0) for t in self._weights.values()], f"where {path!r} is")))
             return points + sum((w[n] * go for n, go in self._mixed[how].items()), np.zeros(2))
-        keys = self._keys
-        moves = sum((w[e] * keys.moves(how, e) for e in self.names if e != how), np.zeros((len(keys.shown(how)), 2)))
-        for m in self._free:
-            if m in keys.shown(how):
-                moves[keys.shown(how).index(m)] += now(self._besides[m].node.base("value"), f"where {path!r} is")
-        return points + keys.bend(how).weights(points) @ moves
+        sheet = self._sheet(how)
+        return points + sheet.way.weights(points) @ now([v for pair in sheet.values for v in pair], f"where {path!r} is").reshape(-1, 2)
 
     # -- drawings that blend -----------------------------------------------------------------
     def _pair(self, given: Mapping) -> str | None:

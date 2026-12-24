@@ -35,8 +35,30 @@ class Ways:
     def __init__(self, marks: Marks, share: np.ndarray):
         self.marks, self.share = marks, np.asarray(share, float)
 
+    def __len__(self) -> int:
+        return self.share.shape[1]
+
     def weights(self, points) -> np.ndarray:
         return self.marks.weights(points) @ self.share
+
+    def slopes(self, points) -> np.ndarray:
+        return self.marks.slopes(points) @ self.share
+
+
+class Seen:
+    """A way of bending as something sees it whose coordinates `M`, `t` take to its own."""
+
+    def __init__(self, way, M: np.ndarray, t: np.ndarray):
+        self.way, self.M, self.t = way, np.asarray(M, float), np.asarray(t, float)
+
+    def __len__(self) -> int:
+        return len(self.way)
+
+    def weights(self, points) -> np.ndarray:
+        return self.way.weights(np.asarray(points, float).reshape(-1, 2) @ self.M.T + self.t)
+
+    def slopes(self, points) -> np.ndarray:
+        return np.einsum("ji,njk->nik", self.M, self.way.slopes(np.asarray(points, float).reshape(-1, 2) @ self.M.T + self.t))
 
 
 @dataclass

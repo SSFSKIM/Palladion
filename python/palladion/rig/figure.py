@@ -299,8 +299,12 @@ class Rig(Posed):
         return own if len(own) > 1 else (s.parent[own[0]], *own)
 
     def _add_bent(self, parts: Sequence[Mobject], on, way_for) -> None:
-        if odd := next((h for m in parts for h in m.get_family() if isinstance(h, Posed) and (not isinstance(h, Drawings) or h._paths)), None):
-            raise ValueError(f"{odd!r} moves by itself and can't be bent besides: put it on a joint or a mark, which carries it whole")
+        if odd := next((h for m in parts for h in m.get_family() if isinstance(h, Posed) and (not isinstance(h, Drawings) or h._paths and h._keys is None)), None):
+            raise ValueError(f"{odd!r} moves by itself and can't be bent besides: put it on a joint or a mark, which carries it whole" +
+                             ("; drawings along a limb are bent toward one another by `marks=`" if isinstance(odd, Drawings) else ""))
+        by_marks = [h for m in parts for h in m.get_family() if isinstance(h, Drawings) and h._keys is not None]
+        if by_marks and not isinstance(on, str):
+            raise ValueError(f"{by_marks[0]!r} is bent by marks of its own: put it on a joint, or along a chain")
         for m in parts:
             for h in m.get_family():
                 if isinstance(h, Limb) and not len(h._pts):
@@ -308,9 +312,16 @@ class Rig(Posed):
                         raise ValueError(f"{h!r} bends along a chain, not by marks: on= one of {_list(self.skeleton.chains)}")
                     h._along(Chain([self.skeleton.rest[j] for j in self._joints_along(on)], across=np.max(h.limb_width) / 2))
         super().add(*(m for m in parts if self._within(m) is None))
-        paths = [(h, *outline_of(h), *map_of(h, self)) for m in parts for h in outlines(m)]
+        theirs = {id(p[0]) for d in by_marks for p in d._paths}
+        paths = [(h, *outline_of(h), *map_of(h, self)) for m in parts for h in outlines(m) if id(h) not in theirs]
         paths = [(h, verbs, pts @ M.T + t, M, t) for h, verbs, pts, M, t in paths]
-        how = way_for(np.concatenate([p for _, _, p, *_ in paths]) if paths else np.zeros((0, 2)))
+        reach = [p for _, _, p, *_ in paths]
+        for d in by_marks:
+            A, b = map_of(d, self)
+            reach += [pts @ A.T + b for _, _, _, pts, *_ in d._paths]
+        how = way_for(np.concatenate(reach) if reach else np.zeros((0, 2)))
+        for d in by_marks:
+            d._on_limb(self, how, self._joints_along(on)[1:])
         way, values = self._columns[how]
         moves = way.poses() if isinstance(way, Chain) else None
         columns = [(v.node.read("value", 0), v.node.read("value", 1)) for v in values]

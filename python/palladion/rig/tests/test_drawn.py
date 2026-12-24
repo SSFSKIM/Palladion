@@ -180,3 +180,29 @@ def test_two_parts_of_one_figure_move_at_once_and_are_read_after(pld_ir, tmp_pat
     p = g.get_pose()
     assert p["right elbow", "turn"] == pytest.approx(40 * D) and p["left elbow", "turn"] == pytest.approx(30 * D)
     assert p["mouth", ("drawing", "oh")] == 1 and g["mouth"].get_height() == pytest.approx(.6)
+
+
+def test_drawings_with_marks_bend_along_a_limb_and_turn_with_its_end() -> None:
+    """An arm drawn with its hand, open and closed: the limb bends it, and the hand opens the same way round wherever it is turned."""
+    from palladion.rig import Rig
+
+    def arm(tip):
+        return P.Polygon((-.1, 2, 0), (.1, 2, 0), (.1, 1, 0), (.1, .2, 0), (tip, -.2, 0), (-.1, .2, 0), (-.1, 1, 0), fill_opacity=1, stroke_width=0)
+
+    marks = lambda x: {"up": (0, 1.5), "l": (-.1, .2), "r": (.1, .2), "tip": (x, -.2)}  # noqa: E731
+    hand = Drawings({"open": arm(.4), "shut": arm(-.1)}, marks={"open": marks(.4), "shut": marks(-.1)})
+    g = Rig(joints={"shoulder": (0, 2), "elbow": (0, 1), "hand": (0, .2), "end": (0, -.2)}, chains={"arm": "shoulder elbow hand end"})
+    g.add(hand, on="arm", name="fist")
+    assert np.allclose(hand["tip"].get_center(), (.4, -.2, 0), atol=1e-9)
+    g.set_pose({"elbow": 90 * D, "hand": 90 * D})  # up again beside the upper arm
+    wrist = g["hand"].get_center()
+    assert np.allclose(wrist, (.8, 1, 0), atol=1e-9)
+    assert np.allclose(hand["tip"].get_center(), (.8 - .4, 1.4, 0), atol=.02)
+    seen = hand["open"].get_family()[-1]
+    nearest = lambda: np.linalg.norm(seen._bent.posed(seen)[:, :2] - hand["tip"].get_center()[:2], axis=1).min()  # noqa: E731
+    assert nearest() < 5e-3
+    g.set_pose({"elbow": 90 * D, "hand": 90 * D, "fist": {"shut": .4}})
+    assert np.allclose(hand["tip"].get_center(), (.8 - .2, 1.4, 0), atol=.02)
+    assert nearest() < 5e-3
+    hand["tip"].shift((0, .1, 0))
+    assert np.allclose(hand["tip"].get_center(), (.6, 1.5, 0), atol=.02)
