@@ -1,6 +1,6 @@
 # A shader that draws in space
 
-Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner on findings by `science-animation`; read the same day by `C12-package-shaders`, `C12-densities`, `C4-frame-output`, `C9`, `Palladion-advisor` and `science-animation`, whose changes are in it. Status: **settled, not built.** `C12-package-shaders` builds it after the field's leaf and the material that answers light with colours of its own; `C12-densities` lays it among the air's layers. The words are `C3-Manim-Advisor`'s, open.
+Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner on findings by `science-animation`; read the same day by `C12-package-shaders`, `C12-densities`, `C4-frame-output`, `C9`, `Palladion-advisor` and `science-animation`, whose changes are in it. Status: **settled, not built.** `C12-package-shaders` builds it after the field's leaf and the material that answers light with colours of its own; `C12-densities` lays it among the air's layers. The words are `C3-Manim-Advisor`'s (below).
 
 ## What it is for
 
@@ -65,6 +65,18 @@ table ShaderBody {
 - **One moment is the default,** at the middle of the shutter, smeared along the way that its node and the camera give it at `at`, as every other layer is. That is right for what moves as one, and for what changes slowly within itself: in the explosion nobody could see the blur, which doubled the cost. Something that a *value* moves fast (a disc whose place is a number of the shader) stays sharp so, and its author moves the node or asks for `moments=8`. The engine can't know how fast something inside an author's function moves. It could look, at the opening and the close on a coarse grid, and choose by tile; that is worth trying once there are films to try it on.
 - **`detail=.5` from the first step on.** What marches is nearly always smooth: the explosion cost under a third at 1080p (7.8 ms against 27 on an L4), and nobody saw it. An author's choice, since a fine thread wouldn't survive it.
 - **A type that spreads its own light by the lens says so** by a constant of its own, and no lens step blurs it again: the same light, wider, with no picture blurred.
+
+## What a script says
+
+```python
+nebula = P.ShaderVolume("nebula.slang", size=(4, 4, 2), density=.3)   # the box is centred on 0 of its own space
+nebula.move_to((0, 3, 1)).rotate(20 * P.DEGREES)
+scene.play(nebula.value("density").animate.set_value(1), FadeIn(glass))
+air = P.ShaderVolume("air.slang")                                     # no size: everywhere round the camera
+waves = P.ShaderVolume("waves.slang", size=(18, 8, 3), unlit=True, moments=8, detail=.5, casts_shadows=True)
+```
+
+An ordinary object of the scene: moved, turned, scaled, grouped, copied, faded. `unlit` is the record's `shown`, as on a surface, and `casts_shadows` its `shades`. The solid by formula will be `P.ShaderSolid`.
 
 ## In steps
 
