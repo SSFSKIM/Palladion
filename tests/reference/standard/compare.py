@@ -16,6 +16,7 @@ directory given as --confirm replaces them, and the report then speaks of what i
 """
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -30,13 +31,23 @@ OVER = (1, 2, 4, 8)
 CELL = 16  # pixels: the cells by which places are gathered
 
 
+def read_f32(path):
+    """Little-endian float32s as they lie, or packed beside that name as `.zst`, which is how pictures are kept."""
+    if path.exists():
+        return np.fromfile(path, dtype="<f4").astype(np.float64)
+    packed = path.with_name(path.name + ".zst")
+    if not packed.exists():
+        raise SystemExit(f"{path} isn't there")
+    return np.frombuffer(subprocess.run(["zstd", "-dcq", packed], check=True, capture_output=True).stdout, dtype="<f4").astype(np.float64)
+
+
 def read_exact(directory):
     directory = Path(directory)
     record = json.loads((directory / "record.json").read_text())
     shape = (record["height"], record["width"], 3)
     arrays = []
     for name in ("picture.f32", "error.f32"):
-        a = np.fromfile(directory / name, dtype="<f4").astype(np.float64)
+        a = read_f32(directory / name)
         if a.size != np.prod(shape):
             raise SystemExit(f"{directory / name} has {a.size} values, {np.prod(shape)} wanted")
         arrays.append(a.reshape(shape))

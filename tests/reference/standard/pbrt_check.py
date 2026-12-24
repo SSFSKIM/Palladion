@@ -21,6 +21,9 @@ import sys
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from compare import read_f32  # noqa: E402
+
 WIDTH, HEIGHT = 240, 136
 EYE, LOOK, FOV = (5.2, -6.4, 4.6), (0.1, 0.3, 0.35), math.radians(36)
 GREY = {"floor": .6, "tall": .8, "low": .35, "plate": .7, "post": .5}
@@ -222,7 +225,7 @@ def draw(directory, pbrt, threads):
         subprocess.run([pbrt, "--quiet", "--nthreads", str(threads), "--spp", str(spp), "--seed", str(seed), "--outfile", out, scene], cwd=directory,
                        check=True)
     for kind in MEASURE:
-        go(f"measure-{kind}.pbrt", f"measure-{kind}.pfm", 16, 0)
+        go(f"measure-{kind}.pbrt", f"measure-{kind}.pfm", 65536, 0)  # a path takes four wavelengths: few of them miss the colour by a percent
     for lamp in LAMPS:
         for surface in SURFACES:
             for run in range(RUNS):
@@ -238,25 +241,44 @@ def theirs(directory, lamp, surface):
     return runs.mean(0), runs.std(0, ddof=1) / math.sqrt(RUNS)
 
 
+def lamp_seen(lamp):
+    """The pixels in which pbrt's camera sees the panel: ours never does, a lamp being no thing in the scene."""
+    seen = np.zeros((HEIGHT, WIDTH), bool)
+    if not lamp.startswith("panel"):
+        return seen
+    w, h = PANEL["size"]
+    u, v = np.meshgrid(np.linspace(-w / 2, w / 2, 400), np.linspace(-h / 2, h / 2, 400))
+    p = turned(np.stack([u, v, 0 * u], -1).reshape(-1, 3), PANEL["turn"], "x", PANEL["at"]) - EYE
+    p = p @ facing(np.subtract(EYE, LOOK))
+    scale = HEIGHT / 2 / math.tan(FOV / 2) / -p[:, 2]
+    x, y = np.floor(WIDTH / 2 + p[:, 0] * scale).astype(int), np.floor(HEIGHT / 2 - p[:, 1] * scale).astype(int)
+    for a in (-1, 0, 1):
+        for b in (-1, 0, 1):
+            inside = (x + a >= 0) & (x + a < WIDTH) & (y + b >= 0) & (y + b < HEIGHT)
+            seen[y[inside] + b, x[inside] + a] = True
+    return seen
+
+
 def judge(directory, exact_root):
     """Per case: the pictures' whole light, and how far apart their pixels are in units of both errors together."""
-    rows, bad = [], False
+    rows = []
     for lamp in LAMPS:
+        kept = ~lamp_seen(lamp)
         for surface in SURFACES:
             a, ae = theirs(directory, lamp, surface)
-            b, be = (np.fromfile(exact_root / f"{lamp}-{surface}" / f, "<f4").astype(np.float64).reshape(a.shape)
+            b, be = (read_f32(exact_root / f"{lamp}-{surface}" / f).reshape(a.shape)
                      for f in ("radiance.f32", "radiance_error.f32"))
+            a, ae, b, be = a[kept], ae[kept], b[kept], be[kept]
             error = np.hypot(ae, be)
             lit = np.maximum(a, b) > 0
             floor = 1e-3 * b.mean()  # an error over eight runs may come out as next to nothing
             apart = np.abs(a - b) / np.hypot(error, floor)
-            row = dict(case=f"{lamp}-{surface}", light=float(b.sum() / a.sum() - 1), light_error=float(np.sqrt((error ** 2).sum()) / a.sum()),
+            row = dict(case=f"{lamp}-{surface}", pixels=int(kept.sum()), light=float(b.sum() / a.sum() - 1), light_error=float(np.sqrt((error ** 2).sum()) / a.sum()),
                        over3=float((apart[lit] > 3).mean()), over6=float((apart[lit] > 6).mean()), worst=float(apart.max()),
                        error=float((error[lit] / np.maximum(b[lit], floor)).mean()))
             rows.append(row)
             print(f"| {row['case']} | {row['light']:+.4%} ± {row['light_error']:.4%} | {row['error']:.2%} | {row['over3']:.2%} | {row['over6']:.3%} | {row['worst']:.1f} |")
     (directory / "judged.json").write_text(json.dumps(rows, indent=1) + "\n")
-    return bad
 
 
 def main():
