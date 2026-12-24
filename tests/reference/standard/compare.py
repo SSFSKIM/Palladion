@@ -50,12 +50,18 @@ def read_f32(path):
     return np.frombuffer(subprocess.run(["zstd", "-dcq", packed], check=True, capture_output=True).stdout, dtype="<f4").astype(np.float64)
 
 
-def read_exact(directory):
+def read_exact(directory, look="place"):
+    """Its picture, error and record, by the engine's rule: a picture by `I4` has the one by the other rule beside it."""
     directory = Path(directory)
     record = json.loads((directory / "record.json").read_text())
+    names = ("picture.f32", "error.f32")
+    if (look_at(record), look) == ("place", "pixel") and list(directory.glob("picture_pixel.f32*")):
+        record["look_at"], names = "pixel", ("picture_pixel.f32", "error_pixel.f32")
+    if look_at(record) not in (None, look):
+        raise SystemExit(f"{directory} has the look at each {look_at(record)}, and the engine is judged by the look at each {look}")
     shape = (record["height"], record["width"], 3)
     arrays = []
-    for name in ("picture.f32", "error.f32"):
+    for name in names:
         a = read_f32(directory / name)
         if a.size != np.prod(shape):
             raise SystemExit(f"{directory / name} has {a.size} values, {np.prod(shape)} wanted")
@@ -159,14 +165,12 @@ def judged(exact, error, engine, record):
 
 
 def compare(exact_dir, engine_png, confirm=None, look="place"):
-    exact, error, record = read_exact(exact_dir)
-    if look_at(record) not in (None, look):
-        raise SystemExit(f"{exact_dir} has the look at each {look_at(record)}, and the engine is judged by the look at each {look}")
+    exact, error, record = read_exact(exact_dir, look)
     engine = read_engine(engine_png, record)
     drawn = np.zeros(exact.shape[:2], bool)
     first = None
     if confirm:
-        again, again_error, again_record = read_exact(confirm)
+        again, again_error, again_record = read_exact(confirm, look)
         for key in SAME:
             if again_record.get(key) != record.get(key):
                 raise SystemExit(f"--confirm differs in {key}: {again_record.get(key)}, {record.get(key)} wanted")

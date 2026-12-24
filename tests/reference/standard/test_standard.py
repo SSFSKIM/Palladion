@@ -111,6 +111,10 @@ def test_a_picture_by_the_other_order_of_look_and_mean_is_refused(tmp_path, ramp
         assert compare.compare(e, a, look=rule)[0]["verdict"]
         with pytest.raises(SystemExit, match=f"the look at each {rule}"):
             compare.compare(e, a, look=other)
+    for name, codes in (("picture", ramp + 9), ("error", ramp * 0)):
+        (codes / 255).astype("<f4").tofile(new / f"{name}_pixel.f32")
+    assert compare.compare(new, a, look="pixel")[0]["all"]["mean"][0] == pytest.approx(-9, abs=.1)
+    assert compare.compare(new, a)[0]["all"]["mean"][0] == pytest.approx(0, abs=.1)
     assert "averaged over the pixel first" in compare.table([("s", compare.compare(old, a, look="pixel")[0])])
 
 
