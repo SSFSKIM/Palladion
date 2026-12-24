@@ -365,13 +365,15 @@ struct NodePrep {
   /// The definitions its fill and stroke use (package.fbs PaintUse), and whether one lies in the node's box.
   struct PaintPrep {
     std::uint32_t node = 0;            // the definition
-    bool soft = false, image = false;  // a SoftPicture, an ImagePaint; else a gradient
+    bool soft = false, image = false, field = false;  // a SoftPicture, an ImagePaint, a FieldPaint; else a gradient
     std::uint32_t source = 0;          // a SoftPicture's
     std::int32_t common = -1;          // the nearest node above both, or the user where it holds the source; -1 for none
     bool tinted = false, inverse = false, pixelated = false;
     ir::Hash data;                     // an ImagePaint's
     std::array<std::uint32_t, 2> size{};
     std::vector<std::uint32_t> stops;  // its GradientStop nodes
+    EvaluatedPaint::Field light;       // a FieldPaint's, but for its weights, offset and softness
+    std::vector<std::uint32_t> sets;   // its FieldSet nodes, as `light` has them
     bool radial = false, box = false, premultiplied = false;
     S::Spread spread = S::Spread::Pad;
     S::Interpolation interpolation = S::Interpolation::Encoded;
@@ -427,6 +429,9 @@ bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
     if (any(use->node, std::span<const S::PropertyId>(kGradientProps))) return true;
     for (std::uint32_t s : use->stops)
       if (any(s, std::span<const S::PropertyId>(kStopProps))) return true;
+    if (use->field && any(use->node, std::span<const S::PropertyId>(kFieldProps))) return true;
+    for (std::uint32_t s : use->sets)
+      if (any(s, std::span<const S::PropertyId>(kSetProps))) return true;
   }
   return false;
 }
@@ -732,7 +737,7 @@ struct SceneEvaluator::Impl {
   const PictureWaits* waits_for_picture(std::size_t s) const {
     return picture_waits_at.empty() || picture_waits_at[s] < 0 ? nullptr : &picture_waits[std::size_t(picture_waits_at[s])];
   }
-  /// A node paints with a SoftPicture or an ImagePaint, which no FrameSnapshot holds.
+  /// A node paints with a SoftPicture, an ImagePaint or a FieldPaint, which no FrameSnapshot holds.
   bool pictures = false;
   /// The scene has effects (Composition.effects), which none holds either.
   bool effects = false;

@@ -108,6 +108,7 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, const CpuResources&
   for (size_t k = 0; k < 4; ++k) w[FIELD_TURN + k] = real(t[k]);
   w[FIELD_PER] = real(per), w[FIELD_START] = real(-f.from * per);
   w[FIELD_SETS] = uint32_t(f.sets.size()), w[FIELD_GRAIN] = grain, w[FIELD_STRENGTH] = real(f.grain_strength);
+  w[FIELD_LEAST] = real(f.keeps_width && f.sets.size() > 1 ? .125 : 1);
   w[FIELD_PLAIN] = real(std::min(2. * double(list->fine), std::ldexp(1, -int(list->bits))));
   pictures[first].list = list;
   p.gradient = uint32_t(first);

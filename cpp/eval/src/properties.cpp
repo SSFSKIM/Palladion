@@ -61,6 +61,9 @@ constexpr PropertyInfo kRows[] = {
     {P::BlurSigma, "blur_sigma", 2, {0, 0}},
     {P::ShaderElement, "shader_element", 4, {0, 0, 0, 0}},
     {P::ShaderReach, "shader_reach", 1, {0}},
+    {P::FieldOffset, "field_offset", 1, {0}},
+    {P::FieldSoftness, "field_softness", 1, {0}},
+    {P::FieldWeight, "field_weight", 1, {1}},
 };
 
 constexpr bool in_order() {

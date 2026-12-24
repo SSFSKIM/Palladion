@@ -235,6 +235,69 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
   }
 }
 
+// Light between the places of a lamp (C2): the lamp goes from one to the next, the light swells and goes soft, the shape
+// it lies on moves, a second one uses the same light, and all of it is under a view group that zooms.
+TEST(SceneCorpus, LightBetweenPlacesOfALamp) {
+  for (const std::string name : {"fields", "fields-zoomed"}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (name == "fields-zoomed") {
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
+    }
+    const auto face = s.path(view, unit_square()), hand = s.path(view, unit_square());
+    styled(s, face), styled(s, hand);
+    const auto light = s.field_paint(s.stop_list({{0, {1, 1, 0.8}}, {0.5, {1, 0.5, 0.2}}, {1, {0.1, 0.1, 0.3}, 0}}), {4, 4}, view);
+    const auto a = s.field_set(light, eval::test::line_data(8, 4, 1), {-100, 100}, 1), b = s.field_set(light, eval::test::line_data(16, 4, 3), {-100, 100}, 0);
+    auto& paint = *s.pkg->composition->nodes[light]->kind.AsFieldPaint();
+    paint.grain = std::make_unique<S::PaintUseT>();
+    paint.grain_strength = 0.5;
+    paint.grain->node = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 255}));
+    s.paint_with(face, true, light, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, -1, -1});
+    s.paint_with(hand, true, light, S::PaintUnit::Box);
+    s.tween(a, P::FieldWeight, span(2, 6), constant({1}), constant({0}));
+    s.tween(b, P::FieldWeight, span(2, 6), constant({0}), constant({1}));
+    s.tween(light, P::FieldOffset, span(9, 3), constant({0}), constant({0.5}));
+    s.tween(light, P::FieldSoftness, span(12, 3), constant({0}), constant({1}));
+    s.tween(face, P::Translation, span(15, 3), constant({0, 0, 0}), constant({3, 1, 0}));
+    span.finish(20);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    const auto at = [&](std::int64_t f) {
+      const auto desc = w.describe(f, {1}, d);
+      EXPECT_TRUE(desc) << messages(d);
+      std::vector<FieldUse> out;
+      if (desc)
+        for (const Draw2* x : desc->overlay[0]->draws)
+          if (x->field) out.push_back(*x->field);
+      return out;
+    };
+    const auto first = at(0), between = at(5), after = at(9), wide = at(12), soft = at(16);
+    for (const auto* x : {&first, &between, &after, &wide, &soft}) ASSERT_EQ(x->size(), 2u);
+    EXPECT_EQ(first[0].sets.size(), 1u);  // a set of weight 0 is none
+    EXPECT_EQ(between[0].sets.size(), 2u);
+    EXPECT_EQ(after[0].sets.size(), 1u);
+    EXPECT_NE(first[0].sets[0].picture, after[0].sets[0].picture);
+    EXPECT_NE(first[0].hash, between[0].hash);
+    EXPECT_EQ(wide[0].offset, 0.5);
+    EXPECT_EQ(soft[0].softness, 1);
+    EXPECT_EQ(first[0].stops, first[1].stops);
+    EXPECT_EQ(first[0].grain_strength, 0.5);
+    if (name == "fields") {
+      EXPECT_EQ(first[0].place, (Affine2d{0.5, 0, 0, 0.5, -1, -1}));
+      EXPECT_EQ(first[1].place, (Affine2d{2, 0, 0, 2, -1, -1}));
+      EXPECT_EQ(first[0].grain_place, (Affine2d{0.5, 0, 0, -1, 0, 1}));
+    }
+  }
+}
+
 // Pictures as paint (C2): the shadow and the inner glow of a walker that moves whole, then moves an arm, fades and goes;
 // a badge blurred in place, by more and more; a picture in a picture; an image; and all of it under a view group that
 // zooms.

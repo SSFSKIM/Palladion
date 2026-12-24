@@ -193,6 +193,7 @@ class PaintScenes {
       set.low = -f.width * (.2 + .3 * unit()), set.high = f.width * (.2 + .5 * unit());
       f.sets.push_back(set);
     }
+    f.keeps_width = pick(4);
     f.offset = pick(2) ? 0 : signed_(f.width * .2);
     f.softness = hard ? 0 : pick(2) ? f.width * .3 * unit() : -f.width * .05 * unit();
     if (!pick(3)) {

@@ -781,6 +781,11 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           for (std::int32_t m = std::int32_t(source); m != common; m = up(std::uint32_t(m)))
             wait_place(s, std::uint32_t(m)), wait(s, std::uint32_t(m), fades);
         }
+        if (comp->nodes()->Get(use->node())->kind_type() == S::NodeKind::FieldPaint) {
+          for (S::PropertyId p : kFieldProps) waits_for(gradient(i), prop(use->node(), p));
+          for (std::uint32_t c : children[use->node()])
+            for (S::PropertyId p : kSetProps) waits_for(gradient(i), prop(c, p));
+        }
         const std::uint32_t list = stops_of(*comp->nodes()->Get(use->node()));
         if (list >= count) continue;
         for (std::uint32_t c : children[list])

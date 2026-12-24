@@ -93,6 +93,9 @@ enum PropertyId : ushort {
                       // space. 0 blurs nothing along that axis; below 0 counts as 0.
   ShaderElement = 41, // 4: of a ShaderValue, the numbers it gives; those past its `size` are not read
   ShaderReach = 42,   // 1: of a Shader that is a FrameFilter, how far from a pixel it reads, in its `reach_unit`
+  FieldOffset = 43,   // 1: of a FieldPaint, what is added to the distance, in its own lengths: below 0 the light swells
+  FieldSoftness = 44, // 1: of a FieldPaint, what is added to the softness, in its own lengths
+  FieldWeight = 45,   // 1: of a FieldSet, how much of the mix it is. Base 1
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -509,6 +512,45 @@ table ImagePaint {
   tinted:bool (id: 2);       // the user's own colour, times the image's alpha
 }
 
+/// A paint by the distance from a border that several pictures give together: light drawn for several places of a lamp and
+/// mixed for a place between them, one light at every moment. Its FieldSet children are those pictures, their FieldWeight the
+/// mix, which is expected to add up to 1. At a point
+///   d = sum of weight x distance + FieldOffset           below 0 in the light
+///   s = sum of |weight| x softness + FieldSoftness       how wide the edge is there, at least 0
+///   t = d / (s r)                                        -1/2 where the edge begins in the light, 0 on the border
+/// and the colour is its StopList's, whose offset 0 stands for t = `from` and 1 for t = `to`, as the mean over the pixel. r,
+/// 1/8 to 1, is how much of its sets' slopes the mix keeps, so an edge stays as wide as asked between two of them.
+///
+/// Its pictures fill (0, 0) to (width, height) of its own space upright, the first row along y = height, and every length of
+/// it is one of that space. PaintUse.place and unit act as on a gradient. A weight, an offset or a softness that is not
+/// finite paints nothing. It is a definition as a gradient is.
+table FieldPaint {
+  stops:uint = 4294967295 (id: 0);  // a StopList, its own or another's
+  from:double = -0.5 (id: 1);
+  to:double = 0.5 (id: 2);
+  interpolation:Interpolation (id: 3);
+  premultiplied:bool (id: 4);
+  width:double = 1 (id: 5);
+  height:double = 1 (id: 6);
+  /// An ImagePaint, of which only the image counts: within the edge the mean g of its three colours moves t by
+  /// grain_strength (g - 1/2) (1 - 4 t^2). Its unit is User: it lies in the user's coordinates.
+  grain:PaintUse (id: 7);
+  grain_strength:double (id: 8);
+  /// False: r is 1, for numbers that are no distances, such as a form's slopes, whose mix is as steep as it is.
+  keeps_width:bool = true (id: 9);
+}
+
+/// A picture of distances, and of softnesses, of the FieldPaint it lies under. Its numbers are the coefficients of a
+/// quadratic B-spline over the picture's cells, which is held to one cell inside the picture's edge.
+table FieldSet {
+  data:ResourceRef (id: 0);           // an ImageData of numbers, 3 by 3 at least
+  distance:ubyte (id: 1);             // its channel of distances, whose number 0 is `distance_low` and 1 `distance_high`
+  distance_low:double (id: 2);
+  distance_high:double = 1 (id: 3);
+  softness:ubyte = 255 (id: 4);       // its channel of softnesses, from 0 to `softness_high`; 255: none
+  softness_high:double (id: 5);
+}
+
 /// Where the engine calls a shader of the package: each is an interface of the module authors import (palladion.shader,
 /// shaders/package/). A point the reader does not know is refused by name.
 enum ShaderPoint : ubyte {
@@ -604,7 +646,7 @@ table Path2D {
   miter_limit:double = 4.0 (id: 5);
   trim_mode:TrimMode (id: 6);
   dash:Dash (id: 7);
-  /// A gradient, a SoftPicture or an ImagePaint in place of FillColor, or of StrokeColor; FillOpacity and StrokeOpacity still apply. As SVG has it, a
+  /// A gradient, a SoftPicture, an ImagePaint or a FieldPaint in place of FillColor, or of StrokeColor; FillOpacity and StrokeOpacity still apply. As SVG has it, a
   /// gradient of one stop, one whose ends are the same point, or a radial one whose end radius is 0 paints its last
   /// colour, and one with no stop, or in a Box without width or height, paints nothing.
   fill_paint:PaintUse (id: 8);
@@ -878,7 +920,7 @@ union NodeKind {
   Group, Path2D, Text, Equation, FlexContainer, GridContainer, Surface, Camera, Light,
   SubdivMesh, VolumeField, PointSplatCloud, ImplicitExpr, Sliced4D, SpaceDescriptor, AudioStemNode,
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
-  Shader, ShaderValue,
+  Shader, ShaderValue, FieldPaint, FieldSet,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that

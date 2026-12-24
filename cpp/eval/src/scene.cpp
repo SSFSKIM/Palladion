@@ -793,6 +793,8 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::ImagePaint:
     case S::NodeKind::Shader:
     case S::NodeKind::ShaderValue:
+    case S::NodeKind::FieldPaint:
+    case S::NodeKind::FieldSet:
       return true;
     case S::NodeKind::Camera:
       p.projection = n.kind_as_Camera()->projection();
@@ -853,19 +855,45 @@ bool Preparer::paints(std::uint32_t i) {
       out->interpolation = g->interpolation();
       e_.nodes[g->source()].pictured = true;
     }
-    if (const auto* g = def.kind_as_ImagePaint()) {
-      const std::uint32_t at = use->node();
-      const auto* data = resource<S::ImageData>(g->data(), "image", at, &out->data);
-      const std::string why = data ? image_data_problem(e_.container->resource(g->data()->index())) : "";
+    // The image or the numbers that node `at` names, by what `problem` finds in them.
+    const auto held = [&](const S::ResourceRef* ref, std::uint32_t at, ir::Hash* hash, auto&& problem) -> const S::ImageData* {
+      const auto* data = resource<S::ImageData>(ref, "image", at, hash);
+      const std::string why = data ? problem(e_.container->resource(ref->index())) : std::string();
       if (!why.empty()) invalid(node_name(at) + ": its image resource " + why, std::int32_t(at));
       ok = ok && data && why.empty();
-      if (!ok) return nullptr;
+      return ok ? data : nullptr;
+    };
+    if (const auto* g = def.kind_as_FieldPaint()) {
+      out->field = true;
+      out->interpolation = g->interpolation();
+      out->premultiplied = g->premultiplied();
+      if (g->stops() < e_.nodes.size()) out->stops = e_.nodes[g->stops()].children;
+      EvaluatedPaint::Field& f = out->light;
+      f.from = g->from(), f.to = g->to(), f.width = g->width(), f.height = g->height(), f.keeps_width = g->keeps_width();
+      for (const std::uint32_t at : e_.nodes[use->node()].children) {
+        const auto* set = comp_->nodes()->Get(at)->kind_as_FieldSet();
+        if (!set) continue;
+        EvaluatedPaint::FieldSet s{{}, set->distance(), set->softness(), 0, set->distance_low(), set->distance_high(), set->softness_high()};
+        if (!held(set->data(), at, &s.picture, [&](auto bytes) { return field_set_problem(*set, bytes); })) return nullptr;
+        out->sets.push_back(at), f.sets.push_back(s);
+      }
+      if (const auto* grain = g->grain(); grain && g->grain_strength() != 0) {
+        const auto* data = held(comp_->nodes()->Get(grain->node())->kind_as_ImagePaint()->data(), grain->node(), &f.grain, image_data_problem);
+        if (!data) return nullptr;
+        if (const auto* m = grain->place()) std::copy_n(m->m()->data(), 6, f.grain_place.begin());
+        f.grain_size = {data->width(), data->height()};
+        f.grain_strength = g->grain_strength();
+      }
+    }
+    if (const auto* g = def.kind_as_ImagePaint()) {
+      const auto* data = held(g->data(), use->node(), &out->data, image_data_problem);
+      if (!data) return nullptr;
       out->image = true;
       out->size = {data->width(), data->height()};
       out->tinted = g->tinted();
       out->pixelated = g->pixelated();
     }
-    e_.pictures = e_.pictures || out->soft || out->image;
+    e_.pictures = e_.pictures || out->soft || out->image || out->field;
     return out;
   };
   NodePrep& p = e_.nodes[i];
@@ -2289,7 +2317,7 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
     auto b = user.paint_box;
     double w = b[2] - b[0], h = b[3] - b[1];
     // A line along an axis has a box with a side of nothing. A gradient has it as wide there as it is long, about it.
-    if (!use.image) {
+    if (!use.image && !use.field) {
       if (w >= 0 && w < 1e-9 * h) b[0] -= (h - w) / 2, w = h;
       if (h >= 0 && h < 1e-9 * w) b[1] -= (w - h) / 2, h = w;
     }
@@ -2317,6 +2345,21 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
                        {unit_value(c[0]), unit_value(c[1]), unit_value(c[2]), unit_value(stop[S::PropertyId::Opacity][0])}});
   }
   const EvaluatedNode& def = scene.node(use.node);
+  if (use.field) {
+    g.interpolation = use.interpolation;
+    g.premultiplied = use.premultiplied;
+    g.field = use.light;
+    EvaluatedPaint::Field& f = g.field;
+    f.offset = def[S::PropertyId::FieldOffset][0], f.softness = def[S::PropertyId::FieldSoftness][0];
+    bool finite = std::isfinite(f.offset) && std::isfinite(f.softness);
+    for (std::size_t k = 0; k < use.sets.size(); ++k) {
+      f.sets[k].weight = scene.node(use.sets[k])[S::PropertyId::FieldWeight][0];
+      finite = finite && std::isfinite(f.sets[k].weight);
+    }
+    std::erase_if(f.sets, [](const EvaluatedPaint::FieldSet& s) { return s.weight == 0; });
+    if (finite) g.kind = K::Field;
+    return g;
+  }
   const auto &from = def[S::PropertyId::GradientFrom], &to = def[S::PropertyId::GradientTo];
   g.from = {from[0], from[1], use.radial ? std::max(from[2], 0.0) : 0};
   g.to = {to[0], to[1], use.radial ? std::max(to[2], 0.0) : 0};

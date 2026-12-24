@@ -26,6 +26,7 @@
 #include "palladion/scene/compose.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/rest.h"
 #include "compare.h"
 
 namespace palladion::scene::detail {
@@ -796,6 +797,11 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
     d.color = {f32(g.color[0]), f32(g.color[1]), f32(g.color[2]), f32(g.color[3] * alpha)};
     return true;
   }
+  // An image's pixels, y down from its first corner, to its unit square, y up; then its place.
+  const auto of_pixels = [](const Affine2d& m, const std::array<std::uint32_t, 2>& size) -> Affine2d {
+    const double w = 1.0 / size[0], h = 1.0 / size[1];
+    return {m[0] * w, m[1] * w, -m[2] * h, -m[3] * h, m[2] + m[4], m[3] + m[5]};
+  };
   if (g.kind == K::Soft || g.kind == K::Image) {
     Affine2d place = g.place;
     if (q0) place[4] -= (*q0)[0], place[5] -= (*q0)[1];
@@ -803,11 +809,9 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
       blurred(d, g, place, n[color], alpha, *picture_scene_);
       return true;
     }
-    // The image's pixels, y down from its first corner, to its unit square, y up; then its place.
-    const double w = 1.0 / g.size[0], h = 1.0 / g.size[1];
     auto use = std::make_shared<PictureUse>();
     use->image = g.image;
-    use->place = {place[0] * w, place[1] * w, -place[2] * h, -place[3] * h, place[2] + place[4], place[3] + place[5]};
+    use->place = of_pixels(place, g.size);
     use->tinted = g.tinted;
     use->pixelated = g.pixelated;
     const auto& c = n[color];
@@ -821,6 +825,21 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
   for (const auto& s : g.stops)
     stops.push_back({f32(s.place), {f32(s.color[0]), f32(s.color[1]), f32(s.color[2]), f32(s.color[3])}});
   auto list = kept_list(make_stop_list(std::move(stops), g.interpolation, g.premultiplied));
+  if (g.kind == K::Field) {
+    const eval::EvaluatedPaint::Field& from = g.field;
+    FieldUse f;
+    f.stops = std::move(list);
+    f.from = from.from, f.to = from.to, f.width = from.width, f.height = from.height, f.offset = from.offset, f.softness = from.softness, f.keeps_width = from.keeps_width;
+    f.place = g.place;
+    for (const auto& s : from.sets) f.sets.push_back({s.picture, s.distance, s.softness, s.weight, s.low, s.high, s.softness_high});
+    if (!from.grain.is_zero()) f.grain = from.grain, f.grain_place = of_pixels(from.grain_place, from.grain_size), f.grain_strength = from.grain_strength;
+    if (q0)
+      for (std::size_t k = 0; k < 2; ++k) f.place[4 + k] -= (*q0)[k], f.grain_place[4 + k] -= (*q0)[k];
+    d.paint = PaintKind::Field;
+    d.color = {0, 0, 0, alpha};
+    d.field = make_field(std::move(f));
+    return true;
+  }
   auto out = std::make_shared<Gradient>();
   out->stops = std::move(list);
   out->spread = g.spread;

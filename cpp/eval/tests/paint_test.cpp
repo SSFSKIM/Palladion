@@ -207,6 +207,48 @@ TEST(Pictures, WhatAPictureCannotBeOfIsRefusedByName) {
   });
 }
 
+TEST(Fields, WhatDoesNotFitTogetherIsRefusedByName) {
+  const auto says = [](const std::string& what, const std::function<void(Package&, std::uint32_t, std::uint32_t)>& with) {
+    const std::string said = said_of([&](Package& s, std::uint32_t n) {
+      const auto f = s.field_paint(s.stop_list({{0, kRed}, {1, kBlue}}), {4, 4});
+      s.paint_with(n, true, f);
+      with(s, n, f);
+    });
+    if (what.empty()) EXPECT_EQ(said, "");
+    else EXPECT_NE(said.find(what), std::string::npos) << what << "\nsaid: " << said;
+  };
+  using Pkg = Package;
+  const auto field = [](Pkg& s, std::uint32_t f) -> S::FieldPaintT& { return *s.pkg->composition->nodes[f]->kind.AsFieldPaint(); };
+  const auto set = [](Pkg& s, std::uint32_t i) -> S::FieldSetT& { return *s.pkg->composition->nodes[i]->kind.AsFieldSet(); };
+  const auto grain = [&](Pkg& s, std::uint32_t f, std::uint32_t of, double strength) -> S::PaintUseT& {
+    field(s, f).grain = std::make_unique<S::PaintUseT>();
+    field(s, f).grain->node = of;
+    field(s, f).grain_strength = strength;
+    return *field(s, f).grain;
+  };
+  const std::array<double, 2> ends{-100, 100};
+  const auto photo = [](Pkg& s) { return s.image_paint(image_data(1, 1, {1, 2, 3, 4})); };
+  says("", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, line_data(8, 4, 2), ends), grain(s, f, photo(s), 1); });
+  says("", [](Pkg&, std::uint32_t, std::uint32_t) {});
+  says("lies under no FieldPaint", [&](Pkg& s, std::uint32_t n, std::uint32_t) { s.field_set(n, line_data(8, 4, 2), ends); });
+  says("holds its FieldSets and a StopList alone", [&](Pkg& s, std::uint32_t, std::uint32_t f) { square(s, f); });
+  says("which holds nothing", [&](Pkg& s, std::uint32_t, std::uint32_t f) { square(s, s.field_set(f, line_data(8, 4, 2), ends)); });
+  says("a gradient's stops are a StopList", [&](Pkg& s, std::uint32_t n, std::uint32_t f) { field(s, f).stops = n; });
+  says("`from` not below `to`", [&](Pkg& s, std::uint32_t, std::uint32_t f) { field(s, f).to = -1; });
+  says("a space without an area", [&](Pkg& s, std::uint32_t, std::uint32_t f) { field(s, f).width = 0; });
+  says("an end that is not finite", [&](Pkg& s, std::uint32_t, std::uint32_t f) { set(s, s.field_set(f, line_data(8, 4, 2), ends)).distance_high = NAN; });
+  says("a strength without a grain", [&](Pkg& s, std::uint32_t, std::uint32_t f) { field(s, f).grain_strength = 1; });
+  says("which is no ImagePaint", [&](Pkg& s, std::uint32_t n, std::uint32_t f) { grain(s, f, n, 1); });
+  says("its unit is User", [&](Pkg& s, std::uint32_t, std::uint32_t f) { grain(s, f, photo(s), 1).unit = S::PaintUnit::Box; });
+  says("holds colours, where numbers are read", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, image_data(1, 1, {1, 2, 3, 4}), ends); });
+  says("holds numbers, which are no colours", [&](Pkg& s, std::uint32_t n, std::uint32_t) { s.paint_with(n, true, s.image_paint(line_data(8, 4, 2))); });
+  says("8 numbers for 3 x 3 of 1", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, number_data(3, 3, 1, std::vector<std::uint16_t>(8)), ends); });
+  says("not the one it names", [&](Pkg& s, std::uint32_t, std::uint32_t f) { set(s, s.field_set(f, line_data(8, 4, 2), ends)).softness = 1; });
+  says("3 to 65535 a side", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, line_data(2, 4, 2), ends); });
+  says("is a FieldSet's", [](Pkg& s, std::uint32_t, std::uint32_t f) { s.base(f, P::FieldWeight, constant({1})); });
+  says("is a FieldPaint's", [](Pkg& s, std::uint32_t n, std::uint32_t) { s.base(n, P::FieldOffset, constant({1})); });
+}
+
 // The picture lies where its source lies, whatever turns and scales either of them, and a frame of it is no snapshot.
 TEST(Pictures, APictureIsCarriedFromItsSourceToItsUser) {
   Package s;

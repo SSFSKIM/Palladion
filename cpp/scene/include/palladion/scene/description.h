@@ -193,6 +193,7 @@ struct FieldUse {
   double width = 1, height = 1;
   double offset = 0, softness = 0;
   std::vector<FieldSet> sets;
+  bool keeps_width = true;  // else r is 1
   Hash grain;
   Affine2d grain_place{1, 0, 0, 1, 0, 0};
   double grain_strength = 0;

@@ -44,7 +44,8 @@ uint4 fieldAt(uint* table, uint4* places, Row row, RestPlace p) {
     }
     // How much of its parts' slope the mix keeps: the edge is that much steeper than the distances have it.
     const float few = asfloat(0x3A800000u);  // 2^-10
-    const float kept = sets > 1u ? clamp((lengthOf(g) + few) * inverse(parts + few), FIELD_LEAST, 1.0f) : 1.0f;
+    const float2 held_ = asfloat(head[FIELD_LEAST / 4].xy);
+    const float kept = clamp((lengthOf(g) + few) * inverse(parts + few), held_[FIELD_LEAST % 4], 1.0f);
     // Its change over the pixel: through the frame it lies in, and that one's pixels.
     const float4 turn = asfloat(head[FIELD_TURN / 4]);
     const float2 v = float2(turn.x * g.x + turn.y * g.y, turn.z * g.x + turn.w * g.y);
@@ -55,7 +56,7 @@ uint4 fieldAt(uint* table, uint4* places, Row row, RestPlace p) {
         const uint4 c = imageAt(places + more[FIELD_GRAIN % 4], float4(1.0f), fineOf(p.at));
         grain = asfloat(more[FIELD_STRENGTH % 4]) * (float(((c.x + c.y) + c.z) >> 4) * asfloat(0x34AAAAABu) - 0.5f);  // a third of 2^-20
     }
-    const EdgeEnds ends = { whole_[FIELD_PER % 4], whole_[FIELD_START % 4], asfloat(head[FIELD_PLAIN / 4][FIELD_PLAIN % 4]) };
+    const EdgeEnds ends = { whole_[FIELD_PER % 4], whole_[FIELD_START % 4], held_[FIELD_PLAIN % 4] };
     const float4 c = edgeColour(List(table, row, true), ends, clamp(d * per, -1048576.0f, 1048576.0f), slope * per, grain);
     return shown(c, row.what(), asfloat(row.color.w));
 }

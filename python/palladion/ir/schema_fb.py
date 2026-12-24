@@ -217,6 +217,9 @@ class PropertyId(object):
     BlurSigma = 40
     ShaderElement = 41
     ShaderReach = 42
+    FieldOffset = 43
+    FieldSoftness = 44
+    FieldWeight = 45
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -440,6 +443,8 @@ class NodeKind(object):
     ImagePaint = 24
     Shader = 25
     ShaderValue = 26
+    FieldPaint = 27
+    FieldSet = 28
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -2910,6 +2915,249 @@ def ImagePaintEnd(builder):
 
 
 
+# A paint by the distance from a border that several pictures give together: light drawn for several places of a lamp and
+# mixed for a place between them, one light at every moment. Its FieldSet children are those pictures, their FieldWeight the
+# mix, which is expected to add up to 1. At a point
+#   d = sum of weight x distance + FieldOffset           below 0 in the light
+#   s = sum of |weight| x softness + FieldSoftness       how wide the edge is there, at least 0
+#   t = d / (s r)                                        -1/2 where the edge begins in the light, 0 on the border
+# and the colour is its StopList's, whose offset 0 stands for t = `from` and 1 for t = `to`, as the mean over the pixel. r,
+# 1/8 to 1, is how much of its sets' slopes the mix keeps, so an edge stays as wide as asked between two of them.
+#
+# Its pictures fill (0, 0) to (width, height) of its own space upright, the first row along y = height, and every length of
+# it is one of that space. PaintUse.place and unit act as on a gradient. A weight, an offset or a softness that is not
+# finite paints nothing. It is a definition as a gradient is.
+class FieldPaint(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = FieldPaint()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsFieldPaint(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def FieldPaintBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # FieldPaint
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # FieldPaint
+    def Stops(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # FieldPaint
+    def From(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return -0.5
+
+    # FieldPaint
+    def To(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.5
+
+    # FieldPaint
+    def Interpolation(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # FieldPaint
+    def Premultiplied(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # FieldPaint
+    def Width(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.0
+
+    # FieldPaint
+    def Height(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.0
+
+    # An ImagePaint, of which only the image counts: within the edge the mean g of its three colours moves t by
+    # grain_strength (g - 1/2) (1 - 4 t^2). Its unit is User: it lies in the user's coordinates.
+    # FieldPaint
+    def Grain(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = PaintUse()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # FieldPaint
+    def GrainStrength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # False: r is 1, for numbers that are no distances, such as a form's slopes, whose mix is as steep as it is.
+    # FieldPaint
+    def KeepsWidth(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return True
+
+def FieldPaintStart(builder):
+    builder.StartObject(10)
+
+def FieldPaintAddStops(builder, stops):
+    builder.PrependUint32Slot(0, stops, 4294967295)
+
+def FieldPaintAddFrom(builder, from_):
+    builder.PrependFloat64Slot(1, from_, -0.5)
+
+def FieldPaintAddTo(builder, to):
+    builder.PrependFloat64Slot(2, to, 0.5)
+
+def FieldPaintAddInterpolation(builder, interpolation):
+    builder.PrependUint8Slot(3, interpolation, 0)
+
+def FieldPaintAddPremultiplied(builder, premultiplied):
+    builder.PrependBoolSlot(4, premultiplied, 0)
+
+def FieldPaintAddWidth(builder, width):
+    builder.PrependFloat64Slot(5, width, 1.0)
+
+def FieldPaintAddHeight(builder, height):
+    builder.PrependFloat64Slot(6, height, 1.0)
+
+def FieldPaintAddGrain(builder, grain):
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(grain), 0)
+
+def FieldPaintAddGrainStrength(builder, grainStrength):
+    builder.PrependFloat64Slot(8, grainStrength, 0.0)
+
+def FieldPaintAddKeepsWidth(builder, keepsWidth):
+    builder.PrependBoolSlot(9, keepsWidth, 1)
+
+def FieldPaintEnd(builder):
+    return builder.EndObject()
+
+
+
+# A picture of distances, and of softnesses, of the FieldPaint it lies under. Its numbers are the coefficients of a
+# quadratic B-spline over the picture's cells, which is held to one cell inside the picture's edge.
+class FieldSet(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = FieldSet()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsFieldSet(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def FieldSetBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # FieldSet
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # FieldSet
+    def Data(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # FieldSet
+    def Distance(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # FieldSet
+    def DistanceLow(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FieldSet
+    def DistanceHigh(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.0
+
+    # FieldSet
+    def Softness(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 255
+
+    # FieldSet
+    def SoftnessHigh(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def FieldSetStart(builder):
+    builder.StartObject(6)
+
+def FieldSetAddData(builder, data):
+    builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(data), 0)
+
+def FieldSetAddDistance(builder, distance):
+    builder.PrependUint8Slot(1, distance, 0)
+
+def FieldSetAddDistanceLow(builder, distanceLow):
+    builder.PrependFloat64Slot(2, distanceLow, 0.0)
+
+def FieldSetAddDistanceHigh(builder, distanceHigh):
+    builder.PrependFloat64Slot(3, distanceHigh, 1.0)
+
+def FieldSetAddSoftness(builder, softness):
+    builder.PrependUint8Slot(4, softness, 255)
+
+def FieldSetAddSoftnessHigh(builder, softnessHigh):
+    builder.PrependFloat64Slot(5, softnessHigh, 0.0)
+
+def FieldSetEnd(builder):
+    return builder.EndObject()
+
+
+
 # The texture a field of a shader's Params reads: an image, or what a DataTexel Shader node makes; one of the two.
 # Whether an image holds colours or numbers is the field's own mark, so it is in the source.
 class ShaderTexture(object):
@@ -3436,7 +3684,7 @@ class Path2D(object):
             return obj
         return None
 
-    # A gradient, a SoftPicture or an ImagePaint in place of FillColor, or of StrokeColor; FillOpacity and StrokeOpacity still apply. As SVG has it, a
+    # A gradient, a SoftPicture, an ImagePaint or a FieldPaint in place of FillColor, or of StrokeColor; FillOpacity and StrokeOpacity still apply. As SVG has it, a
     # gradient of one stop, one whose ends are the same point, or a radial one whose end radius is 0 paints its last
     # colour, and one with no stop, or in a Box without width or height, paints nothing.
     # Path2D

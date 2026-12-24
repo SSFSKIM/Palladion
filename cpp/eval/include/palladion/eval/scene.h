@@ -199,11 +199,28 @@ struct EvaluatedPaint {
     Radial,
     Soft,   // the blurred picture of node `source`, whose space `place` takes on
     Image,  // the image `image`, whose unit square `place` takes on
+    Field,  // the light between the sets of `field`; `stops`, `interpolation`, `premultiplied` and `place` are its too
   };
   struct Stop {
     double place = 0;              // in [0, 1], never falling
     std::array<double, 4> color{};  // sRGB-encoded, straight alpha
     bool operator==(const Stop&) const = default;
+  };
+  /// A FieldPaint's sets, without those of weight 0, and what is added to their mix.
+  struct FieldSet {
+    ir::Hash picture;
+    std::uint8_t distance = 0, softness = 255;
+    double weight = 0, low = 0, high = 1, softness_high = 0;
+    bool operator==(const FieldSet&) const = default;
+  };
+  struct Field {
+    double from = -.5, to = .5, width = 1, height = 1, offset = 0, softness = 0;
+    std::vector<FieldSet> sets;
+    ir::Hash grain;  // zero: none
+    std::array<double, 6> grain_place{1, 0, 0, 1, 0, 0};
+    std::array<std::uint32_t, 2> grain_size{};
+    double grain_strength = 0;
+    bool keeps_width = true;
   };
   Kind kind = Kind::None;
   std::array<double, 4> color{};
@@ -220,6 +237,7 @@ struct EvaluatedPaint {
   bool tinted = false, inverse = false, pixelated = false;
   ir::Hash image;
   std::array<std::uint32_t, 2> size{};  // the image's, in pixels
+  Field field;
 };
 /// What a node's fill and stroke use, each absent where its own colour paints it.
 struct NodePaints {

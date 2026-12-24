@@ -124,7 +124,8 @@
 #define FIELD_SLOPE 8      // what the distance gains along the paint's x, then y, by one of its numbers a cell along u, v
 #define FIELD_DISTANCE 10  // what 65536 of a distance's number count, its weight in it
 #define FIELD_SOFT 14      // the same of a softness
-#define FIELD_PLAIN 17     // of the first alone from here on: the stretch of the list up to which a pixel shows its middle's colour
+#define FIELD_LEAST 16     // of the first alone from here on: the least that a mix keeps of its parts' slope, 1 where that is not asked
+#define FIELD_PLAIN 17     // the stretch of the list up to which a pixel shows its middle's colour
 #define FIELD_OFFSET 20
 #define FIELD_SOFTNESS 21
 #define FIELD_PER 22       // the list's place is t FIELD_PER + FIELD_START
@@ -134,7 +135,6 @@
 #define FIELD_GRAIN 26     // whole: the place of the grain's image, in fours of words; 0: none
 #define FIELD_STRENGTH 27
 #define FIELD_TURN 28      // what the paint's x, then y, gain by a pixel along x, then along y
-#define FIELD_LEAST 0.125f // what a mix keeps of its parts' slope is held at this
 
 // The four positions of a pixel's 3D samples, from its middle.
 #define POINTS_X {-0.125f, 0.375f, -0.375f, 0.125f}

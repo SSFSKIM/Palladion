@@ -62,6 +62,9 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.BlurSigma: (0.0, 0.0),
     P.ShaderElement: (0.0, 0.0, 0.0, 0.0),
     P.ShaderReach: (0.0,),
+    P.FieldOffset: (0.0,),
+    P.FieldSoftness: (0.0,),
+    P.FieldWeight: (1.0,),
 }
 
 # The discrete properties (C3 AD13): a step clip's samples of them are held for the

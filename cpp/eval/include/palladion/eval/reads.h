@@ -266,13 +266,16 @@ void read_targets(const schema::Composition& comp, const schema::Read& read,
 inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::GradientFrom, schema::PropertyId::GradientTo};
 inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffset, schema::PropertyId::FillColor,
                                                     schema::PropertyId::Opacity};
+/// The same of a FieldPaint, and of each FieldSet under it.
+inline constexpr schema::PropertyId kFieldProps[] = {schema::PropertyId::FieldOffset, schema::PropertyId::FieldSoftness};
+inline constexpr schema::PropertyId kSetProps[] = {schema::PropertyId::FieldWeight};
 /// A shader of the package, or a value of one (package.fbs Shader).
 inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue; }
 /// A node that only what uses it sees (package.fbs LinearGradient).
 inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
          k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint ||
-         is_shader(k);
+         k == schema::NodeKind::FieldPaint || k == schema::NodeKind::FieldSet || is_shader(k);
 }
 /// Whether a node counts in its parent's box and layout (package.fbs Part).
 inline bool takes_room(schema::Part part) { return part == schema::Part::Content || part == schema::Part::Source; }
@@ -296,10 +299,11 @@ inline bool uses_paint(const schema::Node& n) {
   const schema::Path2D* path = n.kind_as_Path2D();
   return path && (path->fill_paint() || path->stroke_paint());
 }
-/// The StopList of a gradient node; 0xFFFFFFFF for none, and for any other node.
+/// The StopList of a gradient or a FieldPaint; 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t stops_of(const schema::Node& n) {
   if (const auto* g = n.kind_as_LinearGradient()) return g->stops();
   if (const auto* g = n.kind_as_RadialGradient()) return g->stops();
+  if (const auto* f = n.kind_as_FieldPaint()) return f->stops();
   return 0xFFFFFFFFu;
 }
 

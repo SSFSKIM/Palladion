@@ -49,7 +49,7 @@ This is likely the dearer half: a figure of 5,900 triangles over 250 x 720 pixel
     d(p) = sum over k of w_k d_k(p)  +  offset              how far p is from the border: below 0 in the light
     s(p) = sum over k of |w_k| s_k(p)  +  softness          how wide the edge is there, at least 0
     G(p) = sum over k of w_k grad d_k(p)
-    r(p) = (|G| + e) / (sum over k of |w_k grad d_k| + e)   held to 1/8 .. 1;  e = 2^-10;  1 with fewer than two sets
+    r(p) = (|G| + e) / (sum over k of |w_k grad d_k| + e)   held to 1/8 .. 1;  e = 2^-10;  1 with fewer than two sets, or where `keeps_width` is off
     t(p) = d(p) / max(s(p) r(p), g(p) / 1024, 2^-20)        -1/2 where the softness begins on the lit side, 0 on the border, 1/2 where it ends
 
 with `g` the change of `d` over the pixel along its slope: `|G|` through the pixel's own map. The colour is that of a list of stops at `t`, the same meaning of `t` as the edge paint's.
@@ -57,6 +57,7 @@ with `g` the change of `d` over the pixel along its slope: `|G|` through the pix
 - **The paint has lengths of its own.** Its pictures fill (0, 0) to (`width`, `height`), and `d_k`, `s_k`, `offset` and `softness` are lengths there, so slopes are about 1. `place` and the unit carry the picture and its lengths together: a light used at twice the size is twice as soft. Without a `place` they are the drawing's units, and `softness = .3` is what it is for the edge paint.
 - `d_k` and `s_k` are channels of pictures of numbers, one set a lamp place. The weights are expected to add up to 1. Other sums make every edge narrower or wider by that factor. With all of them 0, `d` is `offset`: lit below 0, in shade above, the border's colour at exactly 0. So a light that goes out by its offset is no special case.
 - **`r` keeps an edge as wide as asked while the light travels.** Between two lamp places the slopes of two distances partly cancel, and the edge would widen. Where one set counts alone it is 1, so a painting is shown exactly as it was baked.
+- **Numbers that are no distances** (`keeps_width` off, `C2-rigs`' second use): the three slopes of a part's form as sets, the lamp's direction as their weights and `offset` where light turns to shade give `offset - n . L`, light from any side on a part that nobody painted under a lamp. Their slopes cancel by nature, so `r` stays 1.
 - **A pixel shows the mean of the stops over itself:** over the stretch `g / max(...)` of `t`. So an edge of no width is a clean edge of one pixel at every size, and a warm seam thinner than a pixel becomes fainter and doesn't flicker.
 - **A picture's numbers are read by the quadratic B-spline over 3 x 3 cells**: they are the spline's coefficients, which the bake fits. A cell may be about 6 pixels of a 1536-pixel drawing wide with no visible loss (`C2-rigs`' study: 8 rounds a sharp nose shadow a little, 12 visibly). A read is held to one cell inside the picture's edge, so a bake gives one cell of margin on every side.
 - **Any number of sets.** A set of weight 0 isn't read. The kernel has no limit; each set that counts costs its own reads, and weights from a lamp's place make two or three count.
@@ -103,33 +104,8 @@ table Path2D { ...  rest:uint = 4294967295; }   // a RestMesh
 /// Absent: the Path2D's.
 table PathAlternate { ...  rest:uint = 4294967295;  fill_paint:PaintUse;  stroke_paint:PaintUse; }
 
-/// A paint by the distance from a border that several pictures give together: light drawn for several places of a lamp,
-/// mixed for a place between them. A definition. Its colour is its StopList's at t, whose offset 0 stands for t = `from`
-/// and 1 for t = `to`.
-table FieldPaint {
-  stops:uint = 4294967295 (id: 0);
-  from:double = -0.5 (id: 1);
-  to:double = 0.5 (id: 2);
-  interpolation:Interpolation (id: 3);
-  premultiplied:bool (id: 4);
-  sets:[FieldSet] (id: 5);
-  weights:ExprRef (id: 6);    // an output a set
-  grain:PaintUse (id: 7);     // an ImagePaint; its unit is User or Rest
-  grain_strength:double (id: 8);
-  /// Its pictures fill (0, 0) to (width, height) of its space upright, the first row along y = height. Every length of it
-  /// (distances, softnesses, FieldOffset, FieldSoftness) is one of that space, before its use's `place` and unit.
-  width:double = 1 (id: 9);
-  height:double = 1 (id: 10);
-}
-table FieldSet {
-  data:ResourceRef (id: 0);          // an ImageData of numbers
-  distance:ubyte (id: 1);            // its channel; the number 0 is `distance_low`, the largest `distance_high`
-  distance_low:double (id: 2);
-  distance_high:double (id: 3);
-  softness:ubyte = 255 (id: 4);      // its channel, 0 to `softness_high`; 255: none
-  softness_high:double (id: 5);
-}
-// PropertyId: FieldOffset (1), FieldSoftness (1): a FieldPaint's, 0 by default.
+// FieldPaint, its FieldSet children (nodes, as a gradient's stops are, so that a weight is a property with tracks and
+// expressions), FieldOffset, FieldSoftness, FieldWeight: written, in package.fbs (schema 46 on this branch).
 
 /// ImageData (resources.fbs): `pixels` as today, or numbers. A number n is n / 65535; what 0 and 1 stand for is its user's.
 table ImageData { width; height; pixels:[ubyte] (id: 2);
@@ -140,7 +116,7 @@ table ImageData { width; height; pixels:[ubyte] (id: 2);
 
 Settled with `C5-3d-content`: exactly one of `pixels` and `numbers`; what reads an image as colour refuses one of numbers by node.
 
-Refused at load, by node: a mesh or a set without its resource; terms with another number of rows than corners, a corner index past the last, a place that isn't finite; a channel the picture doesn't have; ends that aren't in order; another number of weights than sets; a unit `Rest` where no net is named; `rest` on a node with a warp; `rest` on a path whose fill is a whole `SoftPicture`; either paint on an in-world card, until cards are drawn by the 2D function. A weight, offset or softness that isn't finite at an instant paints nothing there.
+Refused at load, by node: a mesh or a set without its resource; terms with another number of rows than corners, a corner index past the last, a place that isn't finite; a channel the picture doesn't have; ends that aren't in order; a unit `Rest` where no net is named; `rest` on a node with a warp; `rest` on a path whose fill is a whole `SoftPicture`; either paint on an in-world card, until cards are drawn by the 2D function. A weight, offset or softness that isn't finite at an instant paints nothing there.
 
 ## Order of work
 

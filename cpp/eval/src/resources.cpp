@@ -108,9 +108,31 @@ std::string mesh_data_problem(std::span<const std::uint8_t> bytes) {
 std::string image_data_problem(std::span<const std::uint8_t> bytes) {
   const auto* image = verified<S::ImageData>(bytes);
   if (!image) return "is not an ImageData buffer";
+  if (image->numbers() || image->channels()) return "holds numbers, which are no colours";
   const std::uint64_t w = image->width(), h = image->height(), pixels = image->pixels() ? image->pixels()->size() : 0;
   if (w == 0 || h == 0 || pixels == 0 || pixels / 4 / w != h || pixels != w * h * 4)
     return "holds " + std::to_string(pixels) + " bytes for " + std::to_string(w) + " x " + std::to_string(h) + " pixels of four";
+  return {};
+}
+
+std::string number_data_problem(std::span<const std::uint8_t> bytes) {
+  const auto* image = verified<S::ImageData>(bytes);
+  if (!image) return "is not an ImageData buffer";
+  const std::uint64_t w = image->width(), h = image->height(), n = image->channels(), numbers = image->numbers() ? image->numbers()->size() : 0;
+  if (image->pixels()) return "holds colours, where numbers are read";
+  if (n < 1 || n > 4) return "holds numbers of " + std::to_string(n) + " channels, not 1 to 4";
+  if (w == 0 || h == 0 || numbers == 0 || numbers / n / w != h || numbers != w * h * n)
+    return "holds " + std::to_string(numbers) + " numbers for " + std::to_string(w) + " x " + std::to_string(h) + " of " + std::to_string(n);
+  return {};
+}
+
+std::string field_set_problem(const S::FieldSet& set, std::span<const std::uint8_t> bytes) {
+  if (std::string p = number_data_problem(bytes); !p.empty()) return p;
+  const auto* image = flatbuffers::GetRoot<S::ImageData>(bytes.data());
+  if (image->width() < 3 || image->height() < 3 || image->width() > 65535 || image->height() > 65535)
+    return "is " + std::to_string(image->width()) + " x " + std::to_string(image->height()) + "; a set's has 3 to 65535 a side";
+  if (set.distance() >= image->channels() || (set.softness() != 255 && set.softness() >= image->channels()))
+    return "has " + std::to_string(image->channels()) + " channels, and not the one it names";
   return {};
 }
 
@@ -234,6 +256,11 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
     } else if (const S::ImagePaint* image = n.kind_as_ImagePaint()) {
       check(image->data(), "image", image_data_problem);
+    } else if (const S::FieldSet* set = n.kind_as_FieldSet()) {
+      check(set->data(), "picture", number_data_problem);
+      if (ok)
+        if (const std::string p = field_set_problem(*set, resource(set->data()->index())); !p.empty())
+          refuse("FieldSet (node " + std::to_string(i) + "): its picture resource " + p);
     } else if (const S::Shader* shader = n.kind_as_Shader()) {
       check(shader->source(), "shader source", shader_source_problem);
       if (shader->textures())

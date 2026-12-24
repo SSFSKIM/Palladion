@@ -30,7 +30,7 @@ Hash field_hash(const FieldUse& f, Bytes* preimage) {
     e.hash(s.picture).u8(s.distance).u8(s.softness);
     real(s.weight), real(s.low), real(s.high), real(s.softness_high);
   }
-  e.hash(f.grain);
+  e.u8(f.keeps_width).hash(f.grain);
   if (!f.grain.is_zero()) e.raw(f.grain_place.data(), sizeof f.grain_place), real(f.grain_strength);
   return e.done();
 }

@@ -817,7 +817,7 @@ C4 field_at(uint32_t what, std::span<const PlacedPicture> sets, std::span<const 
     parts = parts + length(ex, ey);
   }
   // How much of its parts' slope the mix keeps: the edge is that much steeper than the distances have it.
-  const float kept = n > 1 ? std::clamp((length(gx, gy) + 0x1p-10f) * inverse(parts + 0x1p-10f), FIELD_LEAST, 1.f) : 1.f;
+  const float kept = std::clamp((length(gx, gy) + 0x1p-10f) * inverse(parts + 0x1p-10f), real(head, FIELD_LEAST), 1.f);
   // Its change over the pixel: through the frame it lies in, and that one's pixels.
   const float fx = real(head, FIELD_TURN) * gx + real(head, FIELD_TURN + 1) * gy, fy = real(head, FIELD_TURN + 2) * gx + real(head, FIELD_TURN + 3) * gy;
   const float slope = length(turn[0] * fx + turn[1] * fy, turn[2] * fx + turn[3] * fy);

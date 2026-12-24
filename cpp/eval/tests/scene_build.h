@@ -61,6 +61,19 @@ inline std::vector<std::uint8_t> image_data(std::uint32_t width, std::uint32_t h
   return finish(fbb, S::CreateImageDataDirect(fbb, width, height, &pixels));
 }
 
+/// An ImageData of numbers, `channels` a pixel.
+inline std::vector<std::uint8_t> number_data(std::uint32_t width, std::uint32_t height, std::uint8_t channels, const std::vector<std::uint16_t>& numbers) {
+  flatbuffers::FlatBufferBuilder fbb;
+  return finish(fbb, S::CreateImageDataDirect(fbb, width, height, nullptr, &numbers, channels));
+}
+/// How far each place of `size` is from the line x = `at`, over `width` cells: 0 and 65535 stand for -100 and 100.
+inline std::vector<std::uint8_t> line_data(std::uint32_t width, double size, double at) {
+  std::vector<std::uint16_t> v;
+  for (int y = 0; y < 4; ++y)
+    for (std::uint32_t x = 0; x < width; ++x) v.push_back(std::uint16_t(std::lround(((x + 0.5) * size / width - at + 100) / 200 * 65535)));
+  return number_data(width, 4, 1, v);
+}
+
 /// A ShaderSource resource: a path and a text for each file.
 inline std::vector<std::uint8_t> shader_source(const std::vector<std::pair<std::string, std::string>>& files) {
   S::ShaderSourceT s;
@@ -186,6 +199,25 @@ struct Package : Scene {
     S::NodeKindUnion k;
     k.Set(std::move(p));
     return add(std::move(k), parent, "ImagePaint");
+  }
+  /// A FieldPaint of `stops`, `size` wide and high, and a FieldSet of it (package.fbs).
+  std::uint32_t field_paint(std::uint32_t stops, std::array<double, 2> size, std::uint32_t parent = 0) {
+    S::FieldPaintT p;
+    p.stops = stops;
+    p.width = size[0], p.height = size[1];
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    return add(std::move(k), parent, "FieldPaint");
+  }
+  std::uint32_t field_set(std::uint32_t field, std::vector<std::uint8_t> numbers, std::array<double, 2> ends, double weight = 1) {
+    S::FieldSetT p;
+    p.data = std::make_unique<S::ResourceRef>(ref(std::move(numbers)));
+    p.distance_low = ends[0], p.distance_high = ends[1];
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    const std::uint32_t i = add(std::move(k), field, "FieldSet");
+    base(i, S::PropertyId::FieldWeight, constant({weight}));
+    return i;
   }
   /// A path without a source, filled with a whole SoftPicture.
   std::uint32_t whole_picture(std::uint32_t parent, std::uint32_t picture, double alpha = 1) {

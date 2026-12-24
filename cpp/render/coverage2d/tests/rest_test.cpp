@@ -268,11 +268,14 @@ TEST(Field, BetweenTwoSetsItsEdgeStaysAsWideAsAsked) {
   f.softness = 16;
   f.sets = {line(r, {80, 60}, {.6, .8}, .5), line(r, {80, 60}, {-.8, .6}, .5)};
   const auto shot = shoot(lit(f), r.resources());
+  f.keeps_width = false;
+  const auto wide = shoot(lit(f), r.resources());
   const double gx = .5 * (.6 - .8), gy = .5 * (.8 + .6), slope = std::hypot(gx, gy);
   for (int y = 20; y < 100; ++y)
     for (int x = 20; x < 140; ++x) {
       const double d = (gx * (x + .5 - 80) + gy * (y + .5 - 60)) / slope;
       EXPECT_NEAR(red(shot, x, y), std::clamp(.5 - d / 16, 0., 1.), .01) << x << ' ' << y;
+      EXPECT_NEAR(red(wide, x, y), std::clamp(.5 - d * slope / 16, 0., 1.), .01) << x << ' ' << y;
     }
 }
 

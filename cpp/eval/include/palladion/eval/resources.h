@@ -22,6 +22,9 @@ std::string sampled_function_problem(std::span<const std::uint8_t> bytes);
 std::string mesh_data_problem(std::span<const std::uint8_t> bytes);
 /// An image: at least a pixel, and four bytes for each.
 std::string image_data_problem(std::span<const std::uint8_t> bytes);
+/// The same of an ImageData of numbers, and of one as the picture of a FieldSet.
+std::string number_data_problem(std::span<const std::uint8_t> bytes);
+std::string field_set_problem(const schema::FieldSet& set, std::span<const std::uint8_t> bytes);
 /// A sampled function as a Sampled expression reads it (C3 B2), stricter than a
 /// SampledCurve's: any dims >= 1, at least 2 samples, a finite domain with min < max
 /// and a finite width, every sample finite and every difference of neighbouring samples

@@ -117,6 +117,40 @@ TEST(PackageGroups, FadeClipMaskAndBlendAsOne) {
   expect(p, 6.2, {1, 0, 0, 1}, "magenta times yellow");
 }
 
+// A lamp goes from one place to another in ten frames: one border, that moves, as sharp all the way.
+TEST(PackagePaints, ALightTravelsBetweenThePlacesOfALamp) {
+  Art s;
+  const auto wall = s.path(0, eval::test::path_data({S::PathVerb::MoveTo, S::PathVerb::LineTo, S::PathVerb::LineTo, S::PathVerb::LineTo, S::PathVerb::Close}, {-6, -3, 6, -3, 6, 3, -6, 3}));
+  s.base(wall, P::StrokeOpacity, constant({0}));
+  s.base(wall, P::FillOpacity, constant({1}));
+  const auto stops = s.stop_list({{0, {1, 1, 1}}, {1, {0, 0, 1}}});
+  const auto light = s.field_paint(stops, {12, 6});
+  // Borders at x = -4 and x = 4 of the wall, whose left edge is at -6.
+  const auto first = s.field_set(light, eval::test::line_data(24, 12, 2), {-100, 100}), second = s.field_set(light, eval::test::line_data(24, 12, 10), {-100, 100}, 0);
+  s.paint_with(wall, true, light, S::PaintUnit::User, std::array<double, 6>{1, 0, 0, 1, -6, -3});
+  const auto run = s.frames(10);
+  s.t().root = s.seq({run, s.frames(1)});
+  s.tween(first, P::FieldWeight, run, constant({1}), constant({0}));
+  s.tween(second, P::FieldWeight, run, constant({0}), constant({1}));
+  const auto frames = drawn(s, 11);
+  ASSERT_EQ(frames.size(), 11u);
+  double last = -5;
+  for (std::size_t f = 0; f < frames.size(); ++f) {
+    SCOPED_TRACE(f);
+    int soft = 0;
+    double lit = 0;
+    for (double x = -6 + 0.5 / 22.5; x < 6; x += 1 / 22.5) {
+      const double red = frames[f].at(x, 0)[0];
+      soft += red > 0.01 && red < 0.99, lit += red / 22.5;
+    }
+    EXPECT_LE(soft, 2);
+    EXPECT_GT(lit - 6, last);
+    last = lit - 6;
+    if (f == 0) EXPECT_NEAR(last, -4, 0.02);
+    if (f == 10) EXPECT_NEAR(last, 4, 0.02);
+  }
+}
+
 TEST(PackageGroups, AMaskMovesAndAFadeEnds) {
   Art s;
   const auto g = s.group();
