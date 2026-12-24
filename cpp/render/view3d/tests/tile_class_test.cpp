@@ -26,6 +26,8 @@ TEST(TileClass, OneViewIsEnoughWhereNothingMovesOrAllMovesAsOneInsideIt) {
   EXPECT_EQ(enoughIn(40.f, 0.9f, false), kOne);
   EXPECT_EQ(enoughIn(40.f, 0.9f, true), 0u);
   EXPECT_EQ(enoughIn(40.f, 1.f, false), 0u);
+  EXPECT_EQ(enoughIn(kFarthest, 0.f, false), kOne);
+  EXPECT_EQ(enoughIn(kFarthest + 1, 0.f, false), 0u);
 }
 
 TEST(TileClass, AKindFollowsFromTheWordAndFromBothViewsWhereOneIsNotEnough) {

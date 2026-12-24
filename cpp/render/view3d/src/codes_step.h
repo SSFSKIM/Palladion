@@ -1,7 +1,8 @@
 // The ending of a blurred frame that nobody reads but an encoder: its picture and engine.out.surface's linear plane in one
 // form, for engine.shutter and engine.shutter.lookup (shaders/regions/shutter.slang, CODES). The tiles that need one read at
 // a time and have no overlay are written as the encoder's samples by the kernels that look them up; the others are drawn into
-// a picture of the form's own as ever, and one pass more turns their tiles into samples. The bytes are the chain's.
+// a picture of the form's own as ever, and one pass more turns their tiles into samples. The samples are the chain's,
+// but for a code here and there where a driver rounds a last place otherwise in a kernel of its own.
 //
 // A node that takes the ending has two more own slots, from `first` on, and this file's pipelines behind its others.
 #pragma once
