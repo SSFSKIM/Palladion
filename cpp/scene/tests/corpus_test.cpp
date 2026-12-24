@@ -1548,7 +1548,7 @@ TEST(SceneCorpus, LampsASkyAndAFillThatMoveWithinTheShutter) {
   f.area = 12;
   s.pkg->composition->look = S::Look::Vivid;
   span.finish(24);
-  auto built = build(s, {}, true);
+  auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("lamps", *built);
 }
@@ -1949,7 +1949,7 @@ TEST(SceneCorpus, LightThatIsNotFiniteIsRefusedWithOneMessage) {
     s.mesh(0);
     light(s);
     span.finish(frames);
-    auto built = build(s, {}, true);
+    auto built = build(s);
     ASSERT_TRUE(built) << name;
     const auto results = expect_same(name, *built);
     ASSERT_FALSE(results.empty()) << name;

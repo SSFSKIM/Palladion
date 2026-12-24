@@ -231,6 +231,7 @@ struct SurfaceLines {
   std::uint32_t u = 0, v = 0;  // how many of constant u and v
   Vec4 color{};                // sRGB-encoded, straight alpha
   float width = 0;             // frame units
+  Vec2 part{0, 1};             // the surface's shares of the u range that the lines are counted over
 };
 
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.

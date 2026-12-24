@@ -658,6 +658,25 @@ TEST(SceneHashes, AnImageOnASurfaceIsHashedWhole) {
   another([](Draw3& x, SurfaceMap& s) { x.maps.push_back(s); });
 }
 
+/// So do the lines on one.
+TEST(SceneHashes, TheLinesOnASurfaceAreHashedWhole) {
+  World w;
+  Draw3 d = w.m;
+  d.lines = SurfaceLines{4, 5, {.1f, .2f, .3f, .4f}, .02f};
+  std::set<Hash> seen{draw3_leaf(w.m), draw3_leaf(d)};
+  const auto another = [&](auto change) {
+    Draw3 x = d;
+    change(*x.lines);
+    EXPECT_TRUE(seen.insert(draw3_leaf(x)).second);
+  };
+  another([](SurfaceLines& l) { ++l.u; });
+  another([](SurfaceLines& l) { ++l.v; });
+  another([](SurfaceLines& l) { std::swap(l.u, l.v); });
+  for (const std::size_t c : {0, 1, 2, 3}) another([c](SurfaceLines& l) { l.color[c] += .05f; });
+  another([](SurfaceLines& l) { l.width = .03f; });
+  for (const std::size_t end : {0, 1}) another([end](SurfaceLines& l) { l.part[end] = .5f; });
+}
+
 TEST(SceneHashes, GoldenBytesOfEveryKind) {
   const World w;
   const auto got = computed(w, nullptr);

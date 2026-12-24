@@ -59,7 +59,8 @@ enum PropertyId : ushort {
   TrimStart = 25,     // 1: the start of the visible range of a Path2D or a Glyph's chosen outline,
                       // measured by that node's trim_mode (C3 AD8). A package stating it
                       // on any other node kind is refused at validation (on a Text or an Equation, trim
-                      // its glyphs).
+                      // its glyphs), but for a Surface with `lines`: the shares TrimStart to TrimEnd of the
+                      // u range they are counted over, which is then not the surface's own.
   TrimEnd = 26,       // 1: the end of that range
   DashOffset = 27,    // 1: shifts a Path2D's dash pattern along the path (Path2D.dash)
   MorphProgress = 28, // 1: a Morph path's progress from its source (0) to its target (1)

@@ -90,6 +90,8 @@ class SurfaceHandle(Mobject):
         if shares is None:
             shares = ValueTracker(0), ValueTracker(1)
             uncover(self.node, repr(self), *(s.value for s in shares))
+            if self.node.lines is not None:  # they stay where they are on what is there
+                self.node.trim_start, self.node.trim_end = (s.value for s in shares)
             part = X.trace(self._part(shares[0].value, shares[1].value), 2)
             self._whole, self._shares, self.node.components = self.node.components, shares, part
         return [Change(t.node, "value", lambda p, cur, f=f: (f(p), 0.0))

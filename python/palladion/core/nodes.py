@@ -1760,6 +1760,8 @@ class Surface(Node):
     roughness = Prop(P.Roughness, 1)
     emission = Prop(P.Emission, 3)
     color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
+    trim_start = Prop(P.TrimStart, 1)  # with `lines`: the shares of the u range they are counted over that `u_range` is
+    trim_end = Prop(P.TrimEnd, 1)
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,

@@ -425,7 +425,10 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
   const schema::NodeKind kind = n.kind_type();
   switch (id) {
     case schema::PropertyId::TrimStart:
-    case schema::PropertyId::TrimEnd: return kind != schema::NodeKind::Path2D && kind != schema::NodeKind::Glyph;
+    case schema::PropertyId::TrimEnd: {
+      const schema::Surface* s = n.kind_as_Surface();
+      return kind != schema::NodeKind::Path2D && kind != schema::NodeKind::Glyph && !(s && s->lines());
+    }
     case schema::PropertyId::Choice: return kind != schema::NodeKind::Glyph && !is_slot(n);  // C3 AD9; a redraw slot
     case schema::PropertyId::StopOffset: return kind != schema::NodeKind::GradientStop;
     case schema::PropertyId::GradientFrom:
@@ -458,7 +461,8 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
 
 /// The properties valid on some node kinds only, set or animated (a track holding a clip) on any
 /// other, where they would do nothing: refused, a typeset node pointed at its glyphs. TrimStart and
-/// TrimEnd are a path's visible range (C3 AD8), a Path2D's or a Glyph's outline; Choice selects the
+/// TrimEnd are a path's visible range (C3 AD8), a Path2D's or a Glyph's outline, or the shares of its u range a
+/// surface's lines were counted over; Choice selects the
 /// item a Glyph draws (C3 AD9), and a read of it names a Glyph too. Each property a node states is
 /// checked; one diagnostic per node, for the first it states on the wrong kind.
 bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {

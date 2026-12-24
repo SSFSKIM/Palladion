@@ -375,6 +375,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         // From one end to the other, both with a line; one alone runs through the middle.
         const uint32_t count[2] = {lines->u, lines->v};
         for (size_t a = 0; a < 2; ++a) l.every[a] = float(count[a] == 1 ? 1 : count[a] ? count[a] - 1 : 0), l.from[a] = count[a] < 2 ? .5f : 0;
+        l.from[0] += l.every[0] * lines->part[0], l.every[0] *= lines->part[1] - lines->part[0];
         l.width = float(double(lines->width) / view.frame_size[1] * height);
         std::memcpy(to + sizeof l, &l, sizeof l);
       }

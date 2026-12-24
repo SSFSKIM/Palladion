@@ -127,7 +127,7 @@ Hash draw3_leaf(const Draw3& d, Bytes* preimage) {
     }
   }
   if (const auto& l = d.lines)  // none: the bytes from before them, and no draw's go on with 254
-    e.u8(254).u32(l->u).u32(l->v).f32s(l->color).f32(l->width);
+    e.u8(254).u32(l->u).u32(l->v).f32s(l->color).f32(l->width).f32s(l->part);
   return e.done();
 }
 

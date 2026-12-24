@@ -501,6 +501,39 @@ TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   EXPECT_EQ(e[3].strength, .5f);
 }
 
+// The lines are one entry more, after the images', in what the shader counts by.
+TEST(View3dPrepare, LinesOnASurfaceAreAnEntryAfterItsImages) {
+  scene::Draw3 d;
+  d.model = {identity};
+  d.mesh.bytes[0] = 7;
+  d.lines = scene::SurfaceLines{5, 1, {1, 0, .5f, .25f}, .02f};
+  scene::Draw3 both = d, none = d;
+  both.lines->part = {.25f, .75f};
+  scene::SurfaceMap m;
+  m.image.bytes[0] = 3;
+  both.maps.push_back(m), none.lines.reset();
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  for (auto* o : {&d, &both, &none}) scene::seal(*o), b.draw3(*o);
+  const auto p = prepare_view(*b.finish(), preset(), {});
+  ASSERT_EQ(p.images.size(), 2u);
+  EXPECT_EQ(p.images[1].first, p.images[0].first + 2);
+  EXPECT_EQ(p.records[0].meta[0], kFlagLines | p.images[0].first << kFirstImageFrom);
+  EXPECT_EQ(p.records[1].meta[0], kFlagLines | 1u << kImageKindsFrom | p.images[1].first << kFirstImageFrom);
+  EXPECT_EQ(p.records[2].meta[0], 0u);
+  for (const auto at : {p.images[0].first + 1, p.images[1].first + 2}) {
+    abi::SurfaceLines l;
+    std::memcpy(&l, reinterpret_cast<const std::byte*>(p.records.data()) + at * sizeof l, sizeof l);
+    EXPECT_EQ(std::vector(l.color, l.color + 2), (std::vector<float>{1, 0}));
+    EXPECT_NEAR(l.color[2], .21404, 1e-4);
+    EXPECT_EQ(l.opacity, .25f);
+    const bool part = at != p.images[0].first + 1;  // the middle half of what has five lines
+    EXPECT_EQ(std::vector(l.every, l.every + 2), (std::vector<float>{part ? 2.f : 4.f, 1}));
+    EXPECT_EQ(std::vector(l.from, l.from + 2), (std::vector<float>{part ? 1.f : 0.f, .5f}));
+    EXPECT_FLOAT_EQ(l.width, float(.02 / 3 * 100));
+  }
+}
+
 TEST(View3dPrepare, RefusesLeavesOfAnotherShutterAndMissingCardResources) {
   scene::DescriptionBuilder b;
   b.view(ortho());

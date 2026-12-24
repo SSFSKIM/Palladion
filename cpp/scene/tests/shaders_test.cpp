@@ -67,7 +67,7 @@ Film film(const std::string& text = "tint") {
 }
 
 std::unique_ptr<eval::test::Built> built(Film& f, const std::string& module_text = "module shader;", const std::string& compiler = "1") {
-  return eval::test::build(f.s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, types(), module_text, compiler); }, true);
+  return eval::test::build(f.s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, types(), module_text, compiler); });
 }
 
 std::vector<std::shared_ptr<const FrameDescription>> frames(const eval::test::Built& b, std::int64_t count = 40, std::uint32_t steps = 1) {
@@ -153,7 +153,7 @@ TEST(SceneShaders, AValueThatIsNoNumberRefusesItsFrame) {
   f.s.base(spare, P::ShaderElement, expr({(1.0 / (t - t)).id, t.id, t.id, t.id}));
   auto with = types();
   with["Blur"].push_back(shader_field("spare", T::Float));
-  const auto b = eval::test::build(f.s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, with); }, true);
+  const auto b = eval::test::build(f.s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, with); });
   ASSERT_TRUE(b);
   ir::Diagnostics d;
   const auto o = OpenedScene::open(b->file, d);
