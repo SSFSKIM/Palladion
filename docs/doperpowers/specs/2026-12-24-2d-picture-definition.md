@@ -50,6 +50,14 @@ A segment with a point that is not finite is left out and the rest is drawn. The
 
 As root `I4` says, with its bound where `Plus` leaves more colour than alpha.
 
+## Drawings on planes in the world
+
+What a layer on a plane shows, how it is seen and what covers what: "The arithmetic" and "The picture" of [drawings on planes](2026-12-24-c4-leaning-layers-design.md). For the order (`C4` and `C9`, 2026-12-25):
+
+- *Paint order holds among the drawings on one plane, but nothing lies under its own ground:* **of all things whose ground is already drawn (or that have none), the one painted first is drawn next.** Drawings painted after what they lie on so keep their paint order, and one painted before its ground comes in as soon as that is drawn.
+- *A ground that shows nothing is one all the same:* hidden, clear, without a drawing, or in a group that is wholly clear. It keeps its own place in paint order, which decides between it, with all that lies on it, and whatever else is at the same distance.
+- *Who stands on a layer that is on no plane at that time* stands by himself, as an upright layer without a ground. What lies on such a layer is refused by name.
+
 ## Coming, each defined on its own page before it lands
 
 - A paint that knows how far it is from its shape's edge (`2026-12-24-c2-edge-paint-design.md`).

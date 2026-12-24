@@ -301,13 +301,26 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
         for (std::size_t g : grounds) {
           std::size_t at = 0;
           while (at < order.size() && (w.layers[order[at]].leans() || !behind(g, order[at]))) ++at;
-          std::vector<std::size_t> with{g};
-          for (std::size_t paint = 0; paint < w.layers.size(); ++paint)
-            for (std::size_t k = 0; k < w.layers.size(); ++k) {
-              std::size_t root = k;
-              while (w.layers[root].ground) root = *w.layers[root].ground;
-              if (k != g && w.layers[k].leans() && root == g && w.layers[k].painted == paint) with.push_back(k);
+          // All that is on it, by when it is painted: what has something beneath it that is painted later comes after that, and
+          // among those who do by the latest of what is between.
+          std::vector<std::pair<std::vector<std::size_t>, std::size_t>> by;
+          for (std::size_t k = 0; k < w.layers.size(); ++k) {
+            if (!w.layers[k].leans()) continue;
+            std::vector<std::size_t> up{w.layers[k].painted};  // from the ground up to it
+            std::size_t q = k;
+            while (w.layers[q].ground) q = *w.layers[q].ground, up.insert(up.begin(), w.layers[q].painted);
+            if (q != g) continue;
+            std::vector<std::size_t> waits;
+            for (auto from = up.begin(); from != up.end();) {
+              const auto latest = std::max_element(from, up.end());
+              waits.push_back(*latest);
+              from = latest + 1;
             }
+            by.push_back({waits, k});
+          }
+          std::sort(by.begin(), by.end());
+          std::vector<std::size_t> with;
+          for (const auto& b : by) with.push_back(b.second);
           order.insert(order.begin() + std::ptrdiff_t(at), with.begin(), with.end());
         }
         const Laying laying{w, own, order, {lit(w.background[0]), lit(w.background[1]), lit(w.background[2])}};

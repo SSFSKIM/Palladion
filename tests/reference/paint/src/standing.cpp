@@ -275,11 +275,13 @@ std::optional<std::uint32_t> Layers::ground(std::uint32_t node) const {
     return plane_of(node, now(node) - 1, [this](std::uint32_t n) { return now(n); }).first;
   }
   if (says.lies) throw Refused(name(node) + ": upright, and lies on another");
-  if (now(*says.on) == 0 || !on_plane_of(record(*says.on, now(*says.on) - 1)).lies) {
-    if (now(*says.on) == 0 || on_plane_of(record(*says.on, now(*says.on) - 1)).drawn == Drawn::Upright) throw Refused(name(node) + ": stands on what isn't on a plane");
-    return says.on;
-  }
+  if (now(*says.on) == 0 || on_plane_of(record(*says.on, now(*says.on) - 1)).drawn == Drawn::Upright) return std::nullopt;
   return plane_of(*says.on, now(*says.on) - 1, [this](std::uint32_t n) { return now(n); }).first;
+}
+
+std::optional<std::uint32_t> Layers::lies_on(std::uint32_t node) const {
+  const OnPlane says = on_plane_of(record(node, now(node) - 1));
+  return says.lies ? says.on : std::nullopt;
 }
 
 std::pair<std::uint32_t, std::uint32_t> Layers::plane_of(std::uint32_t node, std::uint32_t entry, const Choice& choice) const {
