@@ -1213,6 +1213,7 @@ class PresenceMixin:
         here = {id(p.node) for p in stack}
         stands = {}  # node id -> the ids of what it counts as: itself, and what it took the place of
         over: dict[int, frozenset] = {}  # node id -> what lay over it when it left; `here` itself, all there is
+        ceded: set = set()  # the ids of what gave its place to another
         zs = {}  # node id -> its z_index now, a number or what it follows
         z_given: set = set()  # what has been given a z_index by now
         inherited: list = []  # the changes of `z_index` that come with another's place
@@ -1329,8 +1330,9 @@ class PresenceMixin:
                     h, ns, on = arg
                     ids = {id(n) for n in ns}
                     if on is None:  # what is listed by itself stays
-                        ids -= set().union(*(its for x, its in listed if its < ids or its == ids and x is not h and (
-                            h.node is None and (x.node is not None or any(x is m for m in h.get_family())))))
+                        ids -= set().union(*(its for x, its in ((x, its - ceded) for x, its in listed) if its < ids or (
+                            its == ids and x is not h and h.node is None and (
+                                x.node is not None or any(x is m for m in h.get_family())))))
                     listed = [(x, left) for x, its in listed if (left := its - ids)] + ([(h, ids)] if on else [])
                     fg = fg | ids if on else fg - ids
                     for n in ns:
@@ -1344,6 +1346,9 @@ class PresenceMixin:
                             sent.pop(id(n), None)
                 else:
                     p, n = what, what.node
+                    if p.source is None and id(n) in ceded:  # back by itself, and another has its place there
+                        ceded.discard(id(n))
+                        listed, fg = [(x, its - {id(n)}) for x, its in listed], fg - {id(n)}
                     if (how := sent.pop(id(n), None)) is not None and p.source is None and p.move is None:
                         p.move = how
                     if p.family:
@@ -1369,7 +1374,9 @@ class PresenceMixin:
                             else min(by) if p.move[0] == "under" else max(by) + 1)
                     elif prior is not None and p.move is None:
                         stands[id(n)] = stands.get(id(p.source), {id(p.source)}) | {id(n)}
-                        listed = [(x, its - {id(p.source)} | {id(n)} if id(p.source) in its else its) for x, its in listed]
+                        listed = [(x, its | {id(n)} if id(p.source) in its else its) for x, its in listed]
+                        fg |= {id(n)} if id(p.source) in fg else set()
+                        ceded.add(id(p.source))
                         put(p, stack.index(tail(prior)) + 1)
                         last[prior] = p
                         if not p.inner:

@@ -444,6 +444,20 @@ def test_what_joins_the_foreground_from_off_the_stage_lies_on_top(film):
     assert shown(film(s)) == "baf"
 
 
+def test_what_is_in_the_foreground_stays_in_it_drawn_anew_and_away(film):
+    a, e = sq("a"), sq("e")
+    s = scene(a)
+    s.add_foreground_mobject(e)
+    e.become(sq("q", 1.5))
+    s.play(FadeOut(e), run_time=.2)
+    s.play(FadeIn(e), run_time=.2)
+    s.bring_to_front(a)
+    s.wait(.1)
+    assert s.foreground_mobjects == [e]
+    ev = film(s)
+    assert [round(float(b[2] - b[0]), 1) for b, _ in look(ev, len(ev.frames) - 1)] == [1., 1.5]
+
+
 def test_lines_and_a_pinned_start_at_one_moment_go_as_listed(film):
     d, e, f = map(sq, "def")
     s = scene(f, d, e)

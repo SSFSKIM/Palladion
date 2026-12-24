@@ -29,6 +29,7 @@ class Model:
         self.over = {}  # what lay over it when it left
         self.counts = {}  # what each counts as: itself, and what it took the place of
         self.foreground, self.put, self.told = [], set(), set()
+        self.left = set()  # the groups taken off
 
     def family(self, x) -> list:
         return [y for m in self.members[x] for y in self.family(m)] if x in self.members else [x]
@@ -36,7 +37,7 @@ class Model:
     def there(self, x) -> bool:
         if x not in self.members:
             return x in self.lie
-        return any(map(self.there, self.members[x])) if self.members[x] else True
+        return any(map(self.there, self.members[x])) if self.members[x] else x not in self.left
 
     def staged(self, x) -> bool:
         return self.there(x) and (x in self.put or any(x in ms and self.staged(g) for g, ms in self.members.items()))
@@ -103,6 +104,7 @@ class Model:
             self.to_back(its) if given[0] == "back" else [self.to_front(y) for y in its]
         elif what in ("bring_to_front", "add", "add_foreground_mobject", "bring_to_back", "FadeIn"):
             self.put.add(x)
+            self.left -= {x, *self.members.get(x, ())}
             for y in its:
                 if y in self.lie and what != "FadeIn":
                     self.to_front(y)
@@ -120,6 +122,7 @@ class Model:
         elif what in ("remove", "FadeOut"):
             self.leave(its)
             self.put -= {x, *its, *self.members.get(x, ())}
+            self.left |= {x, *self.members.get(x, ())}
             if what == "remove":
                 self.foreground = [y for y in self.foreground if y != x]
         elif what == "become":
