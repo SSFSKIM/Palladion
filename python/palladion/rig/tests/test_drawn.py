@@ -169,6 +169,17 @@ def test_outlines_are_worked_out_once_when_something_reads_them(pld_ir, tmp_path
             assert np.array_equal(x.node.verbs, y.node.verbs) and all(np.array_equal(m, n) for (m, _), (n, _) in zip(x.node.terms, y.node.terms))
 
 
+def test_a_part_of_drawings_that_bend_is_copied_with_its_outline() -> None:
+    for part in (lambda h: h["front"], lambda h: h["front"][0], lambda h: h["front"][1]):
+        h, s = head(along="turn"), P.Scene(fps=20)
+        h["nose"].shift((.1, 0, 0))
+        twin, own = part(h).copy(), part(h)  # nothing has read it before
+        assert twin.width == pytest.approx(own.width) and np.allclose(twin.get_center(), own.get_center())
+        s.add(h, twin.shift((3, 0, 0)))
+        s.play(h.animate.set(turn=1))
+        assert s.to_wire()
+
+
 def test_on_a_figure_drawings_are_in_its_poses(pld_ir, tmp_path) -> None:  # noqa: F811
     g, s = girl(), P.Scene(fps=FPS)
     m = mouth()

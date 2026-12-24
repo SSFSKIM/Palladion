@@ -232,6 +232,7 @@ def test_an_inner_shadow_lies_on_the_object_alone(monkeypatch) -> None:
 
 def test_a_shadow_atop_falls_on_what_the_layer_has_drawn_below() -> None:
     """It stands right under its object, whether or not that has a group for what else it casts, and fades with it."""
+    seen_order = []
     scene = P.Scene()
     coat, plain, both = (card(z_index=k) for k in (1, 2, 3))
     plain.set_shadow([P.Shadow(atop=True)])
@@ -252,6 +253,11 @@ def test_a_shadow_atop_falls_on_what_the_layer_has_drawn_below() -> None:
     assert scene.to_wire(at=.5)
     wide, near = card(shadow=P.Shadow(atop=True, blur=.3))._said_casts["shadow"][0]
     assert wide.atop and near.atop and not wide.inner
+    a, b, scene = card(), card(shadow=[P.Shadow(atop=True)]), P.Scene()
+    scene.add(b, a)
+    b.node.paint_order = b.node.beside(a.node)  # and it goes where its object is drawn
+    compiled(scene, lambda core: seen_order.append([(n.order_by[0][0] is a.node, n.base("paint_order")) for n in core.root.children if n.order_by]))
+    assert seen_order == [[(True, 1.0)] * 2]
 
 
 def test_what_an_animation_left_is_read_and_copied_after_it() -> None:

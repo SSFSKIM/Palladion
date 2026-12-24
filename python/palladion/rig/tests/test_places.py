@@ -182,3 +182,26 @@ def test_what_a_hand_has_of_several_points_comes_to_one() -> None:
     t = np.linspace(1, 3, 101)
     assert len(on) == 3 and np.allclose(sum(w(t) for w in on), 1, atol=1e-12)
     assert np.allclose([w(2) for w in on], (.5, .5, 0)) and all((w(t) >= 0).all() for w in on)
+
+
+def test_acts_made_before_the_first_is_played_go_on_from_one_another() -> None:
+    hip, other = {"left hand": {"at": "left hip"}}, {"left hand": {"at": "right hip"}}
+    for first, then in ((hip, other), (other, hip), (hip, {"left hand": {"at": (1.1, 2.2)}}), ({"left hand": {"at": (1.1, 2.2)}}, other)):
+        ends = []
+        for how in ("made as played", "made before", "a succession"):
+            g = girl()
+            s = P.Scene(fps=10)
+            s.add(g)
+            if how == "a succession":
+                s.play(P.Succession(P.Act(g, {.5: first}), P.Act(g, {.5: then})))
+            elif how == "made before":
+                a, b = P.Act(g, {.5: first}), P.Act(g, {.5: then})
+                s.play(a), s.play(b)
+            else:
+                s.play(P.Act(g, {.5: first}))
+                s.play(P.Act(g, {.5: then}))
+            ends.append(g["left hand"].get_center()[:2])
+            assert s.to_wire()
+        assert np.allclose(ends[1], ends[0], atol=1e-3) and np.allclose(ends[2], ends[0], atol=1e-3), (first, then, ends)
+        want = (1.1, 2.2) if then["left hand"]["at"] == (1.1, 2.2) else g[then["left hand"]["at"]].get_center()[:2]
+        assert np.allclose(ends[0], want, atol=1e-3)

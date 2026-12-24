@@ -150,6 +150,15 @@ class Act(Animation):
         """The script has come to where the act starts (`ScriptState`): what stands where every pose of it has it is no part of it,
         and another play may move that."""
         said = self._rig._all_said()
+        # Where its hands are now goes into the ways themselves: another act, made before this one or after it, may have put them on points
+        # that this one's poses don't name, and they come from those.
+        hands = {c[0] for c in self._start if c[1] == "reach"}
+        if places := {c for c in said if is_place(c[1]) and c[0] in hands}:
+            stand = self._rig._pose_of(places)
+            if any(abs(v - self._start.get(c, 0.0)) > 1e-12 for c, v in stand.items()):
+                seconds = self.seconds
+                self._work_out(Pose({**self._start, **stand}, self._start.of, self._start.figure))
+                self.__dict__["seconds"] = seconds
         at = {c: float(now([current_value(said[c])], "an act")[0]) for c in (*self._ways, *self._stay) if c in said and not self._new(c)}
         self._off = {c: v - self._start.get(c, 0.0) for c, v in at.items() if abs(v - self._start.get(c, 0.0)) > 1e-12}
         self._take({c for c in self._stay if c in self._off})

@@ -461,6 +461,7 @@ def _beneath(shadow, src, faded: bool) -> None:
     """Puts a shadow that falls on what is below `src` right under it in the paint order. `faded`: a group is to take the object's
     opacity, which the shadow's picture then lacks."""
     shadow.give(Group(), _WHOLE.values())
+    shadow.order_by = src.order_by
     stated = src.stated_properties()
     said = {name for name in _WHOLE.values() if name in stated or src.clips(name)}
     for name in said - {"opacity", "layer_opacity"}:

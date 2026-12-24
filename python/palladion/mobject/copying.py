@@ -218,6 +218,8 @@ def _prepare(handle, memo: dict, family=None):
             keep()  # the room of an item that changes, as its copy is laid out in it
         if (outlined := getattr(h, "_outlined", None)) is not None:
             outlined()  # what a figure bends: its copy shares the outlines
+        elif (worked := getattr(type(getattr(h, "node", None)), "_worked", None)) is not None:
+            worked(h.node)  # and so does the copy of a part of it
     if memo:
         _share_declarations(family, memo)
     memo[_FAMILY] = {id(x) for h in family for x in (h, *h.trackers)}
