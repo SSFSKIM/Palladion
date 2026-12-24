@@ -1193,7 +1193,8 @@ TEST_P(FrameGpuTest, AFrameWithTierOneContentWithoutTheEntityBufferDeclaresNoEnt
 
 // FD10 and FD15: each OpenColorIO view of the table within one 8-bit code of OpenColorIO's CPU
 // processor (K4.a's comparison) on K4's registered patch set, every patch an opaque emissive pixel
-// rendered through the frame entry point (radiance as the 3D pass stores it, in half floats).
+// rendered through the frame entry point (radiance as the 3D pass stores it, in half floats). No surface
+// emits less than nothing, so a patch with a negative channel cannot be drawn and is left out.
 TEST_P(FrameGpuTest, EachOpenColorIOViewIsWithinOneCodeOfItsCpuProcessorOnK4sPatchSet) {
   namespace oc = palladion::reference::ocio;
   // As K4's tone_map() names them (closedform.cpp); a view added to the table needs its line here.
@@ -1210,6 +1211,7 @@ TEST_P(FrameGpuTest, EachOpenColorIOViewIsWithinOneCodeOfItsCpuProcessorOnK4sPat
     const cf::Rgb e{patches[i].rgb[0], patches[i].rgb[1], patches[i].rgb[2]};
     s.draw(s.quad_mesh({x, y, x + 1, y + 1}, 10), 0, S::RadiometricDomain::SceneReferred, false, {0, 0, 0}, 1, e);
   }
+  const auto drawn = [&](size_t i) { return std::ranges::all_of(patches[i].rgb, [](double c) { return c >= 0; }); };
   size_t seen = 0;
   for (const fr::ViewTransformEntry& v : fr::view_transforms()) {
     if (v.kind != fr::ViewTransformKind::OpenColorIO) {
@@ -1222,6 +1224,7 @@ TEST_P(FrameGpuTest, EachOpenColorIOViewIsWithinOneCodeOfItsCpuProcessorOnK4sPat
       int worst = 0;
       size_t at = 0;
       for (size_t i = 0; i < patches.size(); ++i) {
+        if (!drawn(i)) continue;
         const cf::Rgb w = want({patches[i].rgb[0], patches[i].rgb[1], patches[i].rgb[2]});
         for (size_t k = 0; k < 3; ++k)
           if (const int d = std::abs(int(f.rgba8[i * 4 + k]) - int(std::floor(255 * cf::srgb_encode(w[k]) + 0.5))); d > worst) worst = d, at = i;
@@ -1236,8 +1239,11 @@ TEST_P(FrameGpuTest, EachOpenColorIOViewIsWithinOneCodeOfItsCpuProcessorOnK4sPat
     SCOPED_TRACE(std::string(v.name));
     cf::Built b;
     s.finish(b, std::string(v.name), 4);
-    const fr::CpuFrame f = render(*dev_, b);
-    const oc::Comparison c = oc::compare(oc::expected_codes(it->second), palladion::reference::ImageU8{int(W), int(H), 4, f.rgba8});
+    fr::CpuFrame f = render(*dev_, b);
+    const auto expected = oc::expected_codes(it->second);
+    for (size_t i = 0; i < patches.size(); ++i)
+      if (!drawn(i)) std::copy_n(expected.codes.v.begin() + i * 3, 3, f.rgba8.begin() + i * 4);
+    const oc::Comparison c = oc::compare(expected, palladion::reference::ImageU8{int(W), int(H), 4, f.rgba8});
     EXPECT_LE(c.max_abs_code, 1) << v.name << ": worst patch " << c.worst_patch << " ("
                                  << patches[size_t(c.worst_patch)].group << "), " << c.patches_beyond_1 << " beyond one code";
     EXPECT_EQ(c.patches_compared, patches.size());

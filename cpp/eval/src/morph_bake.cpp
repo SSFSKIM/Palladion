@@ -991,19 +991,22 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
             return report(d, ir::code("PLOT_UNRESOLVED"), comp, node,
                           what + " is a curve whose sampling did not resolve at the morph's instant");
           }
-          path = {n.geometry.path->verbs, n.geometry.path->points};
+          path = path_d(*n.geometry.path);
         }
         break;
       case NodeGeometry::Kind::PathResource: {
         const auto bytes = e.resource(n.geometry.resource);
         if (!bytes) return invalid(d, comp, node, what + " names a path resource the package does not hold");
-        const EvaluatedPath p = evaluated_path(*flatbuffers::GetRoot<S::PathData>(bytes->data()));
-        path = {p.verbs, p.points};
+        path = path_d(evaluated_path(*flatbuffers::GetRoot<S::PathData>(bytes->data())));
         break;
       }
       default: return invalid(d, comp, node, what + " has no control points to morph");
     }
   }
+  if (path.carries)
+    return report(d, ir::code("MORPH_ENDPOINT"), comp, node,
+                  what + " has a stroke whose width changes along it, which a morph does not carry yet: give both an even "
+                         "stroke, or fade from one to the other");
   // Into the morph's parent space, in the two dimensions the renderer draws in: the endpoint
   // through the affine it is drawn with, onto the morph's plane where it is drawn on another
   // card, then back through the affine the morph's parent gives the morph (on a card whose

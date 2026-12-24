@@ -267,7 +267,7 @@ struct Oracle {
     if (front) draws.insert(draws.end(), f.front(of == Of::Glass).begin(), f.front(of == Of::Glass).end());
     for (const U draw : draws) {
       const DrawRecord& r = f.view3d.records[draw];
-      const auto* mesh = flatbuffers::GetRoot<schema::MeshData>(meshes(f.source->scene3->draws[draw].mesh).data());
+      const auto* mesh = flatbuffers::GetRoot<schema::MeshData>(meshes(f.source->scene3->draw(draw).mesh).data());
       const auto& p = *mesh->positions();
       const auto& at = *mesh->indices();
       for (U t = 0; t < at.size(); t += 3) {
@@ -378,7 +378,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
     };
     ASSERT_NO_FATAL_FAILURE(read(describe(meshes, scene, frame_width, frame_height), meshes, frame_width, frame_height, got, ns, margin, of));
     if (of == Of::Front || of == Of::Glass) {  // of describe()'s six see-through things, by the first one's number
-      const U first = U(read.data->source->scene3->draws.size()) - 6;
+      const U first = U(read.data->source->scene3->draw_count) - 6;
       const auto drawn = read.data->front(of == Of::Glass);
       EXPECT_EQ(std::set<U>(drawn.begin(), drawn.end()), of == Of::Glass ? (std::set<U>{first + 1, first + 3}) : (std::set<U>{first, first + 2}));
     }
@@ -457,7 +457,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
           if (shade < .95) fail(px, py, "its shading normal is another's");
           if (g.depth < nearest * (1 - 2e-4) || g.depth > farthest * (1 + 2e-4)) fail(px, py, "its depth is past its samples'");
           if (dot(flat, oracle.eye - at) < 0) fail(px, py, "its flat normal looks away");
-          const bool lit = read.data->source->scene3->draws[g.draw].domain == schema::RadiometricDomain::SceneReferred;
+          const bool lit = read.data->source->scene3->draw(g.draw).domain == schema::RadiometricDomain::SceneReferred;
           if (bool(g.lit) != lit) fail(px, py, "whether it is lit");
           if (!g.found) fail(px, py, "its own fragment does not find it, or another's does");
           unlit += !lit;

@@ -2093,7 +2093,7 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
     s.tween(all_round, P::Illuminance, all, constant({1}), constant({2}));
     if (kind != S::LightKind::Fill) continue;
     auto& fill = *s.pkg->composition->nodes[all_round]->kind.AsLight();  // that leans as the lamps shine
-    fill.automatic = true, fill.mean_color = std::make_unique<S::Vec3>(0.5, 0.5, 0.5), fill.area = 20;
+    fill.automatic = true, fill.mean_color = std::make_unique<S::Vec3>(0.5, 0.5, 0.5), fill.area = 20, fill.middle = std::make_unique<S::Vec3>(0, 0, 0), fill.reach = 3;
   }
   const E u = s.b.param(0), v = s.b.param(1);
   const auto valued = s.surface(0, u, v, sin(u * 0.5 + s.b.time()));
@@ -2117,7 +2117,7 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   const E t = s.b.param(0);
   s.pkg->composition->nodes[s.curve(0, t, t * t, -1, 1)]->blend = S::BlendMode::Plus;
   const auto stops = s.stop_list({{0, {1, 0, 0}}, {0.5, {0, 1, 0}, 0.5}, {1, {0, 0, 1}}});
-  s.pkg->composition->nodes[shape]->isolate = true;
+  s.base(shape, P::LayerOpacity, constant({0.5}));  // its fill and stroke as one picture
   s.paint_with(shape, true, s.gradient<S::LinearGradientT>(stops, {0, 0, 0}, {1, 1, 0}, S::Spread::Repeat));
   s.paint_with(shape, false, s.gradient<S::RadialGradientT>(stops, {0.5, 0.5, 0.25}, {0.5, 0.75, 2}), S::PaintUnit::Box);
   // A draw under the 2D camera's view group: it carries Draw2D.scene_map.
@@ -2126,6 +2126,9 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   s.base(view, P::Scale, constant({1.5, 1.5, 1}));
   const auto framed = s.path(view, unit_square());
   s.base(framed, P::Translation, constant({0.5, 0, 0}));
+  using V = S::PathVerb;
+  const auto pressed = s.path(0, path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 1, 0, 1, 1}, {0.5f, 1, 0.25f}));
+  s.base(pressed, P::TrimEnd, constant({0.75}));  // cut, so its points are the frame's
   s.pkg->composition->background = std::make_unique<S::Vec3>(0.1, 0.2, 0.3);
   b = build(s);
   if (!b) return {};

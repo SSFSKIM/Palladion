@@ -28,10 +28,14 @@ U takes(float opacity) {
 Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Draw3&)>& asks) {
   Takes out;
   const auto open = [&](const scene::Draw3& d) { return (d.translucent || scene::has_holes(d)) && asks(d); };
-  if (std::ranges::none_of(s.draws, open)) return out;
-  out.words.reserve(s.draws.size());
+  const auto some = [&](const auto& placed) {
+    const scene::Run3& run = *placed.run;
+    return (run.opaque < run.draws.size() || run.images) && std::ranges::any_of(run.draws, open);
+  };
+  if (std::ranges::none_of(s.runs, some)) return out;
+  out.words.reserve(s.draw_count);
   scene::Encoder images("palladion.rays.images.v1");
-  for (const scene::Draw3& d : s.draws) {
+  s.each_draw([&](U, const scene::Draw3& d) {
     U first = out.images;
     if (open(d))
       for (const scene::SurfaceMap& m : d.maps) {
@@ -41,7 +45,7 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
         images.u32(m.pixelated).u32(m.uv_set).f32(d.cut).f32(d.translucent ? d.material.base_color[3] : 1);
       }
     out.words.push_back(!open(d) ? 0 : out.images > first ? kImaged | first : takes(d.material.base_color[3]));
-  }
+  });
   const auto of = [](const void* data, std::size_t bytes) { return ir::blake3({static_cast<const std::uint8_t*>(data), bytes}); };
   out.hash = of(out.words.data(), out.words.size() * 4);
   if (out.images) out.hash = images.hash(out.hash).done();
@@ -70,7 +74,7 @@ void Takes::put(const FrameData* f, std::byte* base, std::size_t at) const {
 }
 
 void FrameData::put_ray_images(U draw, std::byte* to) const {
-  const scene::Draw3& d = source->scene3->draws.at(draw);
+  const scene::Draw3& d = source->scene3->draw(draw);
   const auto on = std::ranges::lower_bound(view3d.images, draw, {}, &PreparedView::Images::draw);
   abi::RayImage last{};
   bool some = false;

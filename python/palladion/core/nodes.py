@@ -403,7 +403,7 @@ def _copied_value(v):
     """`v` with its containers and arrays new, nested ones included; anything else
     (an Expr, a number, a frozen style, a node it names) shared."""
     if isinstance(v, np.ndarray):
-        return v.copy() if v.flags.writeable else v  # a shared mesh's arrays stay shared
+        return v.copy() if v.flags.writeable else v  # one nobody writes (a picture's pixels) is shared
     if isinstance(v, list):
         return [_copied_value(x) for x in v]
     if isinstance(v, dict):
@@ -443,6 +443,13 @@ class Node:
     mask_kind = fb.MaskKind.Alpha
     # The attributes that name other nodes by a PaintUse or by themselves; a copy names the copies of those it copied.
     NAMES: tuple[str, ...] = ()
+    # Whether it holds expressions of its own that read nodes: it has `copied(made)`, which a copy is told what was copied by.
+    READS = False
+    # Whether what brings its owner on leaves it off until something brings it on by itself (what an imported picture
+    # hides). Its `visible` is 0 till then: the timeline's presence reads that as presence and not as the author's mask.
+    waits = False
+    # Of a picture of another object laid beside it (`mobject/effects.py`): "shadow", "glow" or "blur".
+    casts: str | None = None
 
     def __init__(self, *children: Node, key: str | None = None, type_name: str | None = None,
                  label: str = "", embedding: str = "inherit", domain: str = "inherit"):
@@ -492,7 +499,7 @@ class Node:
         and a scene that copies nothing emits what it did before."""
         site = call_site()
         stack, out = [(self, None)], None
-        made, naming = {}, []
+        made, naming, readers = {}, [], []
         while stack:  # iterative: a deep tree copies without a frame per level
             n, parent = stack.pop()
             c = object.__new__(type(n))
@@ -509,6 +516,8 @@ class Node:
             made[id(n)] = c
             if c.NAMES:
                 naming.append(c)
+            if c.READS:
+                readers.append(c)
             stack.extend((ch, c) for ch in reversed(n.children))
         for c in naming:
             for name in c.NAMES:
@@ -521,6 +530,8 @@ class Node:
                                            for m in named))
                 elif named is not None and (new := made.get(id(named))) is not None:
                     setattr(c, name, new)
+        for c in readers:
+            c.copied(made)
         return out
 
     def named(self) -> list[Node]:
@@ -752,6 +763,15 @@ class Node:
             return tuple(self._clips)
         p = self._prop(prop)
         return tuple(c for c in self._clips if c.prop is p)
+
+    def give(self, other: Node, names) -> None:
+        """Moves what the node holds of the properties `names`, their base and their clips, to `other`."""
+        for name in names:
+            prop = self._prop(name)
+            if prop.pid in self._props:
+                other._props[prop.pid] = self._props.pop(prop.pid)
+            other._clips += self.clips(name)
+            self._clips = [c for c in self._clips if c.prop is not prop]
 
     def drop_clip(self, clip: Clip) -> None:
         """Takes off `clip`, one of the node's own."""
@@ -1125,10 +1145,15 @@ class _Path2D(_Shape):
 
 class Path(_Path2D):
     """A static 2D path: verbs (PathVerb values) and points (n x 2, local units).
-    The arrays travel as a resource of the package, not inside the IR."""
+    The arrays travel as a resource of the package, not inside the IR. `widths` has
+    the stroke's width at each point, control points included, as a share of
+    stroke_width; between them it goes as the curve does."""
 
-    def __init__(self, verbs, points, *children: Node, **kw):
+    widths: np.ndarray | None = None
+
+    def __init__(self, verbs, points, *children: Node, widths=None, **kw):
         super().__init__(*children, **kw)
+        self.widths = None if widths is None else _array(widths, np.float32, "widths")
         self.verbs = _array(verbs, np.uint8, "verbs")
         self.points = _array(points, np.float64, "points").reshape(-1)
         if self.points.size % 2:

@@ -277,6 +277,8 @@ def test_a_fill_without_a_colour_reads_the_surfaces_by_their_area():
     assert t.Automatic() and t.Area() == pytest.approx(5)
     c = t.MeanColor()
     assert (c.X(), c.Y(), c.Z()) == pytest.approx((1, 0.2, 0.2))
+    m = t.Middle()
+    assert (m.X(), m.Y(), m.Z(), t.Reach()) == pytest.approx((1, 1, 0, math.sqrt(2)))  # of the larger, which holds the other
     ((t, _),) = written(surface(), Light(kind="fill", color=(1, 1, 1)))
     assert not t.Automatic() and t.MeanColor() is None
 

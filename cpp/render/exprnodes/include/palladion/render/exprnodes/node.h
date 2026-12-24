@@ -14,7 +14,7 @@
 // Classes apple_tile and vulkan_core; forms main expr.streams.v1, no ids, no inputs.
 //
 // Fragment: one own Stream slot, `input`: the table of the node's surfaces (frame_data.h Record), their leaf blocks, and
-// each distinct surface's tape or hoisted constants; and today's three passes in today's order: evaluate (writes the
+// each distinct surface's tape or hoisted constants and each table that they read; and today's three passes in today's order: evaluate (writes the
 // product), fix-up with the seam's decision and flags with the seam's copy (each reads and writes the product). Sizes
 // reads the group's table (FrameData) and the opened package's lowerings, and refuses by name what cannot be evaluated;
 // the CPU work packs the stream; each pass pushes a 56-byte block per dispatch (kernels.h ExprPush). Each declares its

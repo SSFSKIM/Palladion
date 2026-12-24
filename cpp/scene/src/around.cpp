@@ -51,11 +51,10 @@ AroundTimes::AroundTimes(const OpenedScene::Impl& o, const AroundRules& rules) :
   const std::int64_t frames = std::max<std::int64_t>(o.evaluator->duration(), 1);
   per_frame_ = eval::FrameGrid::seconds(grid.frame_start(1)) * 60;
   place_.assign(o.e->nodes.size(), -1);
-  for (const std::uint32_t i : o.tier1_nodes)
-    if (o.e->nodes[i].kind == S::NodeKind::Surface) {
-      place_[i] = std::int32_t(surfaces_.size());
-      surfaces_.push_back(i);
-    }
+  for (const std::uint32_t i : o.parts3.nodes) {
+    place_[i] = std::int32_t(surfaces_.size());
+    surfaces_.push_back(i);
+  }
   cut(o, frames);
   place_keys(o);
 }
@@ -221,17 +220,19 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
   View v;
   v.frame_size = d.view->frame_size;
   v.steps = d.view->steps;
+  for (CameraStep& c : v.steps) c.vertical_fov = float(2 * std::atan(kRim * std::tan(double(c.vertical_fov) / 2))), c.ortho_height = float(kRim * c.ortho_height);
   b.view(std::move(v));
-  for (std::size_t i = 0; i < d.scene3->draws.size(); ++i) {
-    if (!still[i]) continue;
-    Draw3 w = d.scene3->draws[i];
+  b.origin(d.scene3->origin);
+  d.scene3->each_draw([&](std::uint32_t i, const Draw3& seen) {
+    if (!still[i]) return;
+    Draw3 w = seen;
     const float alpha = w.translucent ? w.material.base_color[3] : 1;  // what gets through it
     w.material = {};
     w.material.base_color[3] = alpha;
     w.color_by.reset(), w.lines.reset(), w.vertex_colors = false;
     w.entity = 0;
     b.draw3(std::move(w));
-  }
+  });
   return b.finish();
 }
 

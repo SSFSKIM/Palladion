@@ -352,8 +352,9 @@ TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
       w.ask->width = 960, w.ask->height = 540, w.ask->step = steps / 2;
       ASSERT_NO_FATAL_FAILURE(w.open(steps));
       for (const char* room : {"own", "rest"}) w.capacities.learn({kLampSharesKind, group_of(w.ask->rays), room, w.preset->key}, 64);
+      w.capacities.learn({view3d::kSurfaces, "surfaces.ids", "rest", w.preset->key}, 64);  // the surfaces come in another order then
       ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
-      retried += w.attempts > 1;
+      retried += w.attempts > 2;
       alone.push_back(told(w));
     }
     World w(*dev);
@@ -417,7 +418,7 @@ TEST(ShadowsGpu, PanelsThatStandMoveAndCutAreNearWhatManyRaysFind) {
   scene::DescriptionBuilder b;
   b.view(*heaped->view);
   for (const auto& l : {upright, passing, low}) b.lamp(l);
-  for (const auto& w : heaped->scene3->draws) b.draw3(w);
+  heaped->scene3->each_draw([&](U, const scene::Draw3& w) { b.draw3(w); });
   const auto d = b.finish();
   for (const bool whole : {false, true}) {
     World w(*dev);

@@ -75,12 +75,15 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (!l->casts_shadows() && kind != K::Directional && kind != K::Rectangle)
       wrong(kLight, "states casts_shadows, which a Directional light and a Rectangle have and " + name + " has not");
     const S::Vec3* c = l->mean_color();
+    const S::Vec3* middle = l->middle();
     if (l->automatic()) {
       const auto share = [](double v) { return v >= 0 && std::isfinite(v); };
       if (kind != K::Fill) wrong(kLight, "is automatic, which only a Fill can be");
       else if (!c || !share(c->x()) || !share(c->y()) || !share(c->z()) || !share(l->area()))
         wrong(kLight, "is an automatic Fill without the surfaces' mean colour and area, or with one that is not finite and at least 0");
-    } else if (!zero(c) || l->area() != 0) {
+      else if (!middle || !std::isfinite(middle->x()) || !std::isfinite(middle->y()) || !std::isfinite(middle->z()) || !share(l->reach()))
+        wrong(kLight, "is an automatic Fill without the surfaces' middle and reach, or with one that is not finite, or a reach below 0");
+    } else if (!zero(c) || l->area() != 0 || !zero(middle) || l->reach() != 0) {
       wrong(kLight, "holds what an automatic Fill reads of the surfaces, and is none");
     }
     const auto second = [&](std::int64_t& first, const char* what) {

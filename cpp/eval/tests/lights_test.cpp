@@ -168,7 +168,7 @@ TEST(Lights, AnAutomaticFillFollowsTheLampsAndAStatedOneItsOwnColour) {
     s.base(n, P::Illuminance, constant({2}));
     S::LightT& l = light_of(s, n);
     l.automatic = automatic;
-    if (automatic) l.mean_color = std::make_unique<S::Vec3>(mean[0], mean[1], mean[2]), l.area = 20;
+    if (automatic) l.mean_color = std::make_unique<S::Vec3>(mean[0], mean[1], mean[2]), l.area = 20, l.middle = std::make_unique<S::Vec3>(0, 0, 0), l.reach = 1000;
     const auto b = build(s);
     ASSERT_TRUE(b);
     const auto bytes = frame(*b);
@@ -193,6 +193,24 @@ TEST(Lights, AnAutomaticFillFollowsTheLampsAndAStatedOneItsOwnColour) {
     EXPECT_EQ(way[1], 0);
     EXPECT_FLOAT_EQ(way[2], float(-kFillLean * (sided ? 1 : 1.1404 / 4.1404)));
   }
+}
+
+// Of a panel's lumens all land on the surfaces where it stands among them; from far only what a thing of their size has of
+// them there, a quarter of the lux on what faces it; and nothing jumps as it moves from the one to the other.
+TEST(Lights, APanelFillsByWhatOfItReachesTheSurfaces) {
+  const FillSurfaces on{true, {.5, .5, .5}, 12, {1, 2, 3}, 2};
+  const auto from = [&](double away, bool two_sided = false) { return lands(on, {1, 2, 3 + away}, {0, 0, -1}, two_sided); };
+  for (const double away : {0., 1., 2.}) EXPECT_DOUBLE_EQ(from(away), 1 / 12.);
+  for (const double away : {4., 7., 100.}) {
+    EXPECT_NEAR(from(away), 1 / (4 * std::numbers::pi * away * away), 1e-15);
+    EXPECT_NEAR(from(away, true), from(away) / 2, 1e-15);
+    EXPECT_EQ(from(-away), 0) << "it shines the other way";
+    EXPECT_NEAR(from(-away, true), from(away) / 2, 1e-15);
+    EXPECT_NEAR(lands(on, {1 + away, 2, 3}, {-.6, 0, .8}, false), .6 * from(away), 1e-15);
+  }
+  for (double away = 2; away < 5; away += .001) EXPECT_NEAR(from(away), from(away + .001), 1e-4);
+  EXPECT_LE(lands({true, {}, 1000, {}, .001}, {0, 0, .01}, {0, 0, -1}, false), 1 / 1000.) << "never more than there is";
+  EXPECT_EQ(lands({true, {}, 0, {}, 0}, {0, 0, 1}, {0, 0, -1}, false), 0);
 }
 
 TEST(Lights, InkThrowsNoShadowWhateverHoldsIt) {

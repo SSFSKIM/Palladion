@@ -3,7 +3,9 @@
 // keys and nothing else.
 //
 //   engine.overlay2d  per distinct overlay step with draws: the step's section hash; the view's frame_size by value, so
-//                     that an overlay under a moving 3D camera keeps its hash.
+//                     that an overlay under a moving 3D camera keeps its hash. Its inputs are two lists, empty for most: the
+//                     parts of kept layers that the step reads (engine.layer2d, cpp/render/coverage2d's kind); and, of a step
+//                     that is laid of layers and of runs of its other draws, those runs' own engine.overlay2d nodes.
 //   engine.view3d     when the 3D section is not empty: the view section's hash, the 3D section's hash, and a step
 //                     selector (0 when scene3_steps is 1, else the step's index; under two_views also scene3_steps
 //                     itself, the mean of the steps' light). Its one input is a list of the products that hold the
@@ -31,6 +33,8 @@
 #include <functional>
 #include <optional>
 #include <set>
+#include <span>
+#include <vector>
 
 #include "palladion/graph/graph.h"
 #include "palladion/scene/description.h"
@@ -81,11 +85,18 @@ struct TodayRoots {
   };
   std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, const FirstView* first)> shares{};
   /// And where `lit`: adds the node that says how much of the light from all round arrives there (cpp/render/sky), of the
-  /// same view. None, or none added: all of it. `first`: as `shares` has it.
-  std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, const FirstView* first)> around{};
+  /// same view. None, or none added: all of it. `nearest`: of the view's nearest transparent surfaces. `first`: as `shares` has it.
+  std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest, const FirstView* first)> around{};
   /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
   /// of those that fade and one of those of glass, where the step has them.
+  /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
+  /// not drawn from their paths there. The caller asks for them, and gives build_today what they are made by.
+  bool cards = false;
 };
+
+/// The roots of `roots` on `picture`: one node for each output asked for, each reading it, and the ids, of `ids` where that
+/// is another: a picture that shaders of the package changed since.
+void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::optional<NodeRef> ids = {});
 
 /// Adds the nodes of the surfaces given as a formula: the list that every reader of them takes as its input.
 std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s);
@@ -102,9 +113,23 @@ Params package_params(const scene::ShaderCall& call);
 
 /// Whether a description's shutter is one that `two_views` looks up in two views, as far as the graph tells.
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots);
+/// What an overlay step reads: its engine.layer2d nodes, in the order that its paints name them, and the runs that it is cut
+/// into, each a step of draws with layers of its own (coverage2d::layered_steps).
+struct LayeredStep {
+  std::vector<Params> layers;
+  struct Run {
+    ir::Hash step;
+    std::vector<Params> layers;
+  };
+  std::vector<Run> runs;
+};
 
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
-/// composite, in the description's order, and the picture is the last one's.
-BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {});
+/// composite, in the description's order, and the picture is the last one's. `layered`: by overlay step; none: no kept
+/// layer is read. `pictures`: the engine.layer2d nodes of the pictures of cards that the 3D view of a description of one
+/// 3D step reads, and `drawn` the parameters of the engine.cards2d that draws the rest of them, which comes after.
+BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
+                        std::span<const LayeredStep> layered = {}, std::span<const Params> pictures = {},
+                        const Params* drawn = nullptr);
 
 }  // namespace palladion::graph

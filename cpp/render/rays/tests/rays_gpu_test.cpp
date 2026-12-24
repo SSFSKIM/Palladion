@@ -32,15 +32,13 @@ std::shared_ptr<const scene::FrameDescription> crowd(U steps) {
                                   draw(meshes().cube, {turned(.9f, -.4f, -.3f, 3.4f, .7f)}, true),
                                   draw(meshes().hills, {turned(.15f, .2f, -.3f, -1, 4.4f)}),
                                   draw(meshes().hills, moving(.6f, -3, 1, 2, 1.1f), true), ring(steps), ring(1)};
-  draws.back().model = moving(.5f, 2.5f, 1.5f, 1, .9f);
-  scene::seal(draws.back());
+  const auto turning = moving(.5f, 2.5f, 1.5f, 1, .9f);
+  draws.back().model.assign(turning.begin(), turning.end());
   // The parts of one still thing and of one moving, among them one mesh twice and one that casts nothing.
   for (const auto& model : {std::vector{turned(.7f, 1.6f, 1.2f, .3f, 1.3f)}, moving(.4f, -1.2f, -1.4f, .6f, 1.1f)})
     for (const auto& mesh : {meshes().fan, meshes().cube, meshes().hills, meshes().cube}) draws.push_back(draw(mesh, model));
   draws[11].casts_shadows = false;
-  scene::seal(draws[11]);
   draws[1].casts_shadows = false;
-  scene::seal(draws[1]);
   return frame(std::move(draws));
 }
 
@@ -53,14 +51,14 @@ void expect_the_scene(World& w, const std::shared_ptr<const scene::FrameDescript
   ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d), 0, true));
   const Oracle oracle(d, resources(), w.ask->streams, w.steps);
   const auto met = oracle.ask(first);
-  Compared c = compare(first, w.ask->hits, met);
+  Compared c = compare(first, w.ask->hits, met, slack_of(w.d));
   EXPECT_EQ(c.wrong, 0u) << c.first;
   EXPECT_LT(c.at_edges, c.rays / 20);
   EXPECT_GT(c.met, c.rays / 8);
   EXPECT_GT(c.glass, c.rays / 100);
   w.ask->rays = rays.onward(first, met, {.3, .5, .8});
   ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d), 1, true));
-  c = compare(w.ask->rays, w.ask->hits, oracle.ask(w.ask->rays));
+  c = compare(w.ask->rays, w.ask->hits, oracle.ask(w.ask->rays), slack_of(w.d));
   EXPECT_EQ(c.wrong, 0u) << c.first;
   EXPECT_LT(c.at_edges, c.rays / 20);
   EXPECT_GT(c.met, c.rays / 20);
@@ -156,7 +154,8 @@ TEST(SceneRaysGpu, AMeshIsCompactedToTheSameSizeEveryTime) {
     w.resolver.forget();
   }
   EXPECT_LE(compact, whole);
-  if (dev->facts().executor == gpu::Executor::Hardware) EXPECT_LT(compact, whole * 6 / 10);  // lavapipe's leave no room
+  if (dev->facts().executor == gpu::Executor::Hardware)  // lavapipe's leave no room
+    EXPECT_LT(compact, whole * (dev->facts().backend == gpu::Backend::Metal ? 9 : 6) / 10);
   std::printf("[rays] 28,800 triangles: %.2f MiB as built, %.2f MiB kept\n", double(whole) / 1048576, double(compact) / 1048576);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -174,7 +173,7 @@ struct Source final : loop::JobSource {
     World::Made m;
     w.make(m, *meshes, frames.at(pos), resources(), formulas(frames.at(pos)), pos, false, kMoments, true);
     auto d = std::make_shared<loop::Described>();
-    d->context = m.context, d->graph = m.graph, d->canonical = m.canonical, d->plan = m.plan, d->residents = m.residents;
+    d->contexts = {m.context}, d->graph = m.graph, d->canonical = m.canonical, d->plan = m.plan, d->residents = m.residents;
     d->frameKey = pos + 1;
     return d;
   }

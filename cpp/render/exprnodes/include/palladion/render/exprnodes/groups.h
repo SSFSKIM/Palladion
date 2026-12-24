@@ -27,7 +27,7 @@
 namespace palladion::render::exprnodes {
 
 struct Member {
-  std::uint32_t draw = 0;    // its index in Scene3::draws
+  std::uint32_t draw = 0;    // its number in the scene (Scene3::draw)
   StreamsLayout layout;      // of its streams alone
   std::uint64_t offset = 0;  // the bytes before them in the product
   bool again = false;        // an earlier member of the group is the same surface: these are its streams
@@ -73,21 +73,20 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
   std::vector<Group> out;
   std::size_t open[2] = {kNone, kNone};  // the group that still takes surfaces with leaves, and without
   std::unordered_multimap<std::size_t, std::pair<std::size_t, Member>> placed;  // the small ones, by what tells most apart
-  for (std::uint32_t i = 0; i < s.draws.size(); ++i) {
-    if (!evaluated(s.draws[i])) continue;
-    const scene::Kernel& k = s.draws[i].kernel;
-    Member m{i};
+  const auto put = [&](std::uint32_t i, const scene::Kernel& k) {
+    Member m;
+    m.draw = i;
     std::uint64_t bytes = 4;
     if (fits_layout(k)) m.layout = streams_layout(k.u_samples, k.v_samples, leaf_steps(k)), bytes = m.layout.bytes();
-    if (m.layout.count && numbered(s.draws[i])) {
+    if (m.layout.count && numbered(s.draw(i))) {
       Member number = m;
       number.offset = bytes, number.value = true;
       out.push_back({{m, number}, 2 * bytes});
-      continue;
+      return;
     }
     if (!m.layout.count || bytes >= kAloneBytes) {
       out.push_back({{m}, bytes});
-      continue;
+      return;
     }
     std::size_t key = 0;
     std::memcpy(&key, k.kernel.bytes.data(), sizeof key);
@@ -97,11 +96,11 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
     const std::uint32_t grid[] = {k.u_samples, k.v_samples};
     mix(k.params.data(), k.params.size() * 4), mix(&k.domain, sizeof k.domain), mix(grid, sizeof grid);
     const auto [first, last] = placed.equal_range(key);
-    const auto same = std::find_if(first, last, [&](const auto& p) { return same_surface(s.draws[p.second.second.draw].kernel, k); });
+    const auto same = std::find_if(first, last, [&](const auto& p) { return same_surface(s.draw(p.second.second.draw).kernel, k); });
     if (same != last) {
       const auto& [group, member] = same->second;
       out[group].members.push_back({i, member.layout, member.offset, true});
-      continue;
+      return;
     }
     std::size_t& at = open[k.leaf_count == 0];
     if (at == kNone || out[at].bytes + bytes > kGroupBytes) at = out.size(), out.emplace_back();
@@ -109,7 +108,10 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
     out[at].members.push_back(m);
     out[at].bytes += bytes;
     placed.emplace(key, std::pair(at, m));
-  }
+  };
+  for (const auto& [run, first] : s.runs)
+    for (std::uint32_t k = 0; run->formula && k < run->draws.size(); ++k)
+      if (evaluated(run->draws[k])) put(first + k, run->draws[k].kernel);
   return out;
 }
 
@@ -126,7 +128,7 @@ inline ir::Hash group_hash(const scene::Scene3& s, const Group& g) {
   };
   for (const Member& m : g.members) {
     if (m.again) continue;
-    const scene::Kernel& k = s.draws[m.draw].kernel;
+    const scene::Kernel& k = s.draw(m.draw).kernel;
     put(k.kernel.bytes);
     const std::uint32_t counts[] = {std::uint32_t(k.outputs.size()), k.u_samples, k.v_samples, k.leaf_count, std::uint32_t(k.params.size())};
     put(counts);

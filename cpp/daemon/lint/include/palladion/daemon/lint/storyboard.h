@@ -1,14 +1,16 @@
 // The storyboard (C8): what a scene shows and when, as Markdown, for an agent to read beside
 // contact sheets of the same frames. Three tables:
 //
-// - Pictures: a row per settled frame (moments.h), which is a cell of the sheets: the time since
+// - Pictures: a row per settled frame (moments.h), or per even step of time for what moves without
+//   rest or stands too long; each is a cell of the sheets: the time since
 //   the cell before and the words spoken in it (package.fbs NarrationClip), and the texts that came
 //   on screen and went, as displayed: a live number's chosen digits, the text a finished morph has
 //   become. A text partly shown is marked `(part)`, a morph under way `(changing)`; one outside the
 //   frame, or wholly under a later opaque fill, is not on screen.
 // - Actions: a row per action of the timeline in time order: when, how long, what the script calls
 //   it, its source line, the elements it changes, the spoken word the script pinned it to, and else
-//   the action whose end or start holds its start.
+//   the action whose end or start holds its start. The sound effects are rows among them, each at the
+//   event it is for.
 // - Findings: lint's (lint.h), each with the cells in its time, or none when no cell falls in it.
 //
 // Read from the package and its evaluation alone; no device.
@@ -30,6 +32,7 @@ struct Storyboard {
   std::string markdown;
 };
 
-Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& evaluator);
+/// `every`: a picture each that many seconds, the first and the last frame among them; 0: the settled ones.
+Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& evaluator, double every = 0);
 
 }  // namespace palladion::daemon::lint

@@ -335,6 +335,16 @@ struct InstanceContext {
   /// The data of one node of this frame that is made from other data than the frame's own, by its hash (a key view, whose
   /// camera is another; its own `sizes` must check it as the frame's is checked). Null, or null for a node: the frame's.
   std::function<const void*(const ir::Hash& node)> node_frame;
+  /// The data of the frame's other contexts (graph.h), from context 1 on: what `frame` and `frame_at` are for context 0.
+  /// An instance whose plan has a node of a context, or of a context's neighbour, that is not here is refused by name.
+  struct Context {
+    const void* frame = nullptr;
+    std::function<const void*(std::int32_t offset)> frame_at;
+    /// The picture size it was described for; 0: the preset's. Another size than the preset's is refused so far, in one
+    /// place (Build::check_contexts), since every raster is the preset's.
+    std::uint32_t width = 0, height = 0;
+  };
+  std::vector<Context> contexts;
   std::vector<std::shared_ptr<gpu::Surface>> surfaces;  // per output root into a surface form, in the plan's root order
   /// The warmed pipelines the instance is recorded with, which it holds (Pipelines: whoever holds the instance keeps it
   /// until every recording made from it is done, an Owner's `wait` on its last serial returned or its onDone run). A
@@ -507,7 +517,8 @@ struct Work {
   std::uint32_t width = 0, height = 0;   // its raster
   std::vector<std::uint32_t> capacities;  // per fragment capacity: its index in Instance::capacities
   bool warmed = false;                    // its pipelines were found in the instance's set
-  std::vector<gpu::Pipeline*> pipelines;  // its declared pipelines, from the set, in order
+  bool unmade = false;                    // ... and not all were made yet
+  std::vector<gpu::Pipeline*> pipelines;  // its declared pipelines, from the set, in order (Pipelines::of)
   /// Per fragment pass template, how the bound on one dispatch (dispatch_ns) cuts it, made when the work is sized.
   std::vector<PassCut> cuts;
 };
@@ -828,6 +839,12 @@ struct PrepareOptions {
 bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, const InstanceContext& ctx,
              std::string* error = nullptr, const PrepareOptions& options = {});
 
+/// The pipelines that recording the instance uses and that were not made when it was instantiated, each once: for
+/// Pipelines::first, so that they are all made at once and no thread that records waits. What the record callbacks
+/// themselves use, each run once with a list that records nothing (one that throws there throws again when it records).
+/// Empty for a set that was complete.
+std::vector<gpu::Pipeline*> unmade(const Instance& instance, const gpu::Device& device);
+
 /// Records list `list` of the unit's recording: each pass by its implementation's record callback (or opened as
 /// declared), each hand-off and timestamp by the lowering. In the layer's threading model it is the Recording role:
 /// the unit's lists may be recorded by as many threads at once, one a list. It reads the instance (immutable from
@@ -835,7 +852,8 @@ bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, co
 /// are Recording::list(list) and refusal(), the List's pass calls (compute, render, native, copy, fill, handOff,
 /// timestamp, end) and what record callbacks call on the PassEncoder they open (dispatch, draw, address, handle, bump,
 /// end); with the const Device only for its facts. It creates and frees nothing, takes no lock of N3's and asks for no
-/// stream memory. A pass whose implementation is not warmed (an instance with no set) is refused by name.
+/// stream memory. A pass whose implementation is not warmed (an instance with no set) is refused by name. One that uses
+/// a pipeline which is not made yet waits for it (Pipelines::await), and is refused with the reason where that failed.
 bool record_list(const Instance& instance, std::uint32_t unit, std::uint32_t list, gpu::Recording& recording,
                  const gpu::Device& device, const InstanceContext& ctx, std::string* error = nullptr);
 /// Every list of the unit's recording, in order, on this thread; then the recording's state.

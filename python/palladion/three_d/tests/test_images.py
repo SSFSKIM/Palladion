@@ -31,10 +31,10 @@ def test_an_image_file_beside_the_script_is_a_solids_colour(tmp_path, monkeypatc
     assert m.kind == "color" and not m.alpha and ball.node.base_color == (1, 1, 1)
     assert (m.paint.node.pixels == picture()).all() and m.paint.node.parent is ball.node
     assert m.paint.node.wrap == (fb.Spread.Repeat, fb.Spread.Pad)  # closed round it, and not from pole to pole
-    with pytest.raises(DiagnosticError, match="moon.png"):
+    with pytest.raises(FileNotFoundError, match="moon.png"):
         P.ImagePaint("moon.png")
     (tmp_path / "text.png").write_text("no picture")
-    with pytest.raises(DiagnosticError, match="not a picture"):
+    with pytest.raises(ValueError, match="not a picture"):
         P.ImagePaint("text.png")
 
 
@@ -84,8 +84,11 @@ def test_what_has_no_place_for_an_image_says_so():
         with pytest.raises(DiagnosticError, match="no place"):
             make(P.ImagePaint(picture()))
     for wrong in ({"repeat": 0}, {"repeat": (1, 2, 3)}, {"spread": "tile"}):
-        with pytest.raises(DiagnosticError):
+        with pytest.raises(ValueError):
             P.ImagePaint(picture(), **wrong)
+    for flat in ({"width": 2}, {"at": P.UP}, {"across": P.Square()}, {"color": P.RED}):
+        with pytest.raises(DiagnosticError, match="flat shape"):
+            P.Sphere(color=P.ImagePaint(picture(), **flat))
     with pytest.raises(DiagnosticError, match="strength"):
         P.Sphere(occlusion=P.ImagePaint(picture(), strength=2))
     with pytest.raises(DiagnosticError, match="normal"):
@@ -169,9 +172,13 @@ def test_what_a_surface_is_made_of_is_said_and_read_afterwards_by_the_words_it_w
     assert not twin.node.maps and not twin.node.children  # and no image is left behind in the package
     both = P.Group(P.Sphere(), P.Box()).set_color(a)
     assert [shine_of(m) for m in both] == [{"color": (100,) * 3}] * 2
-    for wrong in (lambda: P.Square(color=a), lambda: P.Square().set_fill(a), lambda: P.Group(ball, P.Square()).set_color(a)):
-        with pytest.raises(DiagnosticError, match="3D surface"):
-            wrong()
+    flat = P.Square()
+    P.Group(ball, flat).set_color(a)  # each wears it in its own way
+    assert shine_of(ball)["color"] == (100,) * 3 and flat.get_fill_color() is not None and flat.node.fill_paint.node.pixels is a.pixels
+    ball.set_fill(b)
+    assert shine_of(ball)["color"] == (50,) * 3
+    with pytest.raises(ValueError, match="strength"):
+        P.Square(fill_color=P.ImagePaint(picture(), strength=.5))
 
 
 def test_roughness_and_metalness_are_animated_as_numbers():
@@ -184,7 +191,7 @@ def test_roughness_and_metalness_are_animated_as_numbers():
     tracks = {t.Property(): t.ClipsLength() for t in map(whole.Tracks, range(whole.TracksLength()))}
     assert tracks == {fb.PropertyId.Roughness: 2, fb.PropertyId.Metalness: 1}
     for animated in (lambda: worn.animate.set(roughness=.5), lambda: ball.animate.set(roughness=P.ImagePaint(picture())),
-                     lambda: ball.animate.set(normal=P.ImagePaint(picture()))):
+                     lambda: ball.animate.set(normal=P.ImagePaint(picture())), lambda: ball.animate.set_color(P.ImagePaint(picture()))):
         with pytest.raises(NotImplementedError, match="image"):
             animated()
 
@@ -219,7 +226,7 @@ def test_a_file_of_a_kind_that_only_its_name_tells(tmp_path, monkeypatch, ending
 def test_an_image_with_holes():
     leaf = picture()
     leaf[0, 0, 3] = 0
-    fence = P.ParametricSurface(lambda u, v: (u, v, 0), color=P.ImagePaint(leaf, cut=.5), normal=P.ImagePaint(picture()))
+    fence = P.ParametricSurface(lambda u, v: (u, v, 0), color=P.ImagePaint(leaf, alpha_cutoff=.5), normal=P.ImagePaint(picture()))
     node = fence.node
     assert {m.kind for m in node.maps} == {"color", "cut", "normal"}
     color, cut = (next(m for m in node.maps if m.kind == k) for k in ("color", "cut"))
@@ -234,7 +241,9 @@ def test_an_image_with_holes():
     # What is a hole gives no light to the mean.
     assert np.allclose(mean_light(leaf, False, .5), mean_light(leaf, True))
     for wrong in (0, 1.5):
-        with pytest.raises(DiagnosticError, match="over 0"):
-            P.ImagePaint(leaf, cut=wrong)
+        with pytest.raises(ValueError, match="over 0"):
+            P.ImagePaint(leaf, alpha_cutoff=wrong)
+    with pytest.raises(ValueError, match="cuts holes in a 3D surface"):
+        P.Square(fill_color=P.ImagePaint(leaf, alpha_cutoff=.5))
     with pytest.raises(DiagnosticError, match="holes are cut"):
-        P.Box(roughness=P.ImagePaint(leaf, cut=.5))
+        P.Box(roughness=P.ImagePaint(leaf, alpha_cutoff=.5))

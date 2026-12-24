@@ -1,6 +1,7 @@
 // A frame's light, taken a shutter step at a time from the evaluated scene: the one place that both writers of a frame
 // (frame_snapshot.cpp, cpp/scene's writer) make it.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -44,6 +45,20 @@ inline std::array<double, 3> sent_on(std::array<double, 3> color, const std::arr
   return sent;
 }
 
+/// How many lux a panel gives the surfaces on average, over all sides of them, for each of its lumens; `at` and `way` are its
+/// place and the way its light goes. Within their reach all of it lands on them; from twice that on, what a thing of their
+/// size has of it there: a quarter of what faces the panel at their middle gets, as of a sun. Between, the one goes over
+/// into the other evenly by the distance.
+inline double lands(const FillSurfaces& on, const std::array<double, 3>& at, const std::array<double, 3>& way, bool two_sided) {
+  if (!(on.area > 0)) return 0;
+  const std::array<double, 3> to{on.middle[0] - at[0], on.middle[1] - at[1], on.middle[2] - at[2]};
+  const double square = to[0] * to[0] + to[1] * to[1] + to[2] * to[2], away = std::sqrt(square), all = 1 / on.area;
+  if (!(away > on.reach)) return all;
+  const double facing = (way[0] * to[0] + way[1] * to[1] + way[2] * to[2]) / away;
+  const double far = std::min(all, (two_sided ? std::fabs(facing) / 2 : std::max(facing, 0.0)) / (4 * std::numbers::pi * square));
+  return away >= 2 * on.reach ? far : all + (far - all) * (away / on.reach - 1);
+}
+
 struct FrameLight {
   struct Lamp {
     std::uint32_t node = 0;
@@ -68,11 +83,10 @@ class LightSteps {
   /// The next step: `node(i)` is the EvaluatedNode of i at it, `world(i)` its world transform, `origin` the view's.
   template <class NodeOf, class WorldOf>
   void add(const std::array<double, 3>& origin, NodeOf&& node, WorldOf&& world) {
-    std::array<double, 3> suns{}, panels{};  // lux on what faces them, and lumens
     struct Way {
-      std::array<double, 3> to;  // unit, the way that a lamp's light goes; 0 of a panel that shines on both sides
-      double much;
-      bool sun;
+      std::array<double, 3> to, at;  // unit, the way that a lamp's light goes, and where it stands
+      std::array<double, 3> much;    // lux on what faces a sun; a panel's lumens
+      bool sun, two_sided;
     };
     std::vector<Way> ways;
     for (auto& [i, steps] : lamps_) {
@@ -95,10 +109,8 @@ class LightSteps {
       } else {
         for (std::size_t k = 0; k < 16; ++k) v.place[k] = float(k >= 12 && k < 15 ? m[k] - origin[k - 12] : m[k]);
       }
-      for (std::size_t k = 0; k < 3; ++k) (sun ? suns : panels)[k] += color[k] * strength;
       if (const double length = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]); length > 0) {  // both shine along their local -Z
-        const double one = p.two_sided ? 0 : -1 / length;
-        ways.push_back({{m[8] * one, m[9] * one, m[10] * one}, luminance({color[0] * strength, color[1] * strength, color[2] * strength}), sun});
+        ways.push_back({{m[8] / -length, m[9] / -length, m[10] / -length}, {m[12], m[13], m[14]}, {color[0] * strength, color[1] * strength, color[2] * strength}, sun, p.two_sided});
       }
       steps.push_back(v);
     }
@@ -112,20 +124,16 @@ class LightSteps {
         for (std::size_t k = 0; k < 3; ++k) to[k] = to[k] + n[property][k] * scale;
       };
       if (p.light == Kind::Fill && p.surfaces.automatic) {
-        // What the surfaces send on: a sun gives its lux to what faces it and a quarter of it to all sides evenly, a
-        // panel's lumens land on the surfaces' whole area.
-        std::array<double, 3> falls{};
-        for (std::size_t k = 0; k < 3; ++k) falls[k] = suns[k] / 4 + (p.surfaces.area > 0 ? panels[k] / p.surfaces.area : 0);
+        // What the surfaces send on. A sun gives its lux to what faces it and a quarter of it to all sides evenly.
+        std::array<double, 3> falls{}, way{};  // and the lamps' mean way, each by the light that it gives; shorter where they disagree
+        double all = 0;
+        for (const Way& w : ways) {
+          const double part = w.sun ? .25 : lands(p.surfaces, w.at, w.to, w.two_sided), much = luminance(w.much) * part;
+          for (std::size_t k = 0; k < 3; ++k) falls[k] += w.much[k] * part, way[k] += w.two_sided ? 0 : w.to[k] * much;
+          all += much;
+        }
         const auto sent = sent_on(p.surfaces.color, falls);
         for (std::size_t k = 0; k < 3; ++k) fill[k] = fill[k] + sent[k] * scale / std::numbers::pi;
-        // The lamps' mean way, each by the light that it gives; shorter where they disagree.
-        double all = 0;
-        std::array<double, 3> way{};
-        for (const Way& w : ways) {
-          const double part = w.sun ? w.much / 4 : p.surfaces.area > 0 ? w.much / p.surfaces.area : 0;
-          all += part;
-          for (std::size_t k = 0; k < 3; ++k) way[k] += w.to[k] * part;
-        }
         for (std::size_t k = 0; all > 0 && fill != std::array<double, 3>{} && k < 3; ++k) lean[k] = kFillLean * way[k] / all;
       } else if (p.light == Kind::Fill) {
         add(fill, P::LightColor);

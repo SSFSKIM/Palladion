@@ -364,37 +364,52 @@ def _in_picture(at: np.ndarray, half: float, wide: bool) -> np.ndarray:
         return (at[:, 2] < 0) & (np.abs(at[:, 1]) <= tall) & (np.abs(at[:, 0]) <= tall * 16 / 9)
 
 
-def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float], float]:
-    """What an automatic fill reads of the surfaces of `order`, as the scene starts and whether they show then or not:
-    the mean of their colours by area, in linear light, and their area in square metres. One whose size or colour the
-    authored values do not give is left out."""
-    start, turns, domains = _Start(), [], []
+def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float], float, tuple[float, float, float], float]:
+    """What an automatic fill reads of the surfaces of `order`, as the scene starts and whether they show then or not: the
+    mean of their colours by area, in linear light, their area in square metres, the middle of the box about them and how far
+    from it the farthest of their points is. One whose size or colour the authored values do not give is left out; one whose
+    place they do not give counts as if its groups stood at the world's middle."""
+    start, places, domains = _Start(), [], []
     total, light = 0.0, np.zeros(3)
+    corners = []
     for n, parent in order:
         domain = n.domain or (domains[parent] if parent >= 0 else 0)
         domains.append(domain)
         try:
-            turn = start.linear(n) if parent < 0 else turns[parent] @ start.linear(n)
+            place = np.eye(4)
+            place[:3, :3] = start.linear(n)
+            try:
+                place = start.placed(n)
+            except (_Unknown, RecursionError, TypeError):
+                pass
+            place = place if parent < 0 else places[parent] @ place
         except (_Unknown, RecursionError, TypeError):
-            turn = None
-        turns.append(turn)
-        if turn is None or not isinstance(n, N.Surface) or domain == fb.RadiometricDomain.DisplayReferred:
+            place = None
+        places.append(place)
+        if place is None or not isinstance(n, N.Surface) or domain == fb.RadiometricDomain.DisplayReferred:
             continue
         try:
             color = _mean_color(start, n)
-            points, corners = (n.mesh[0].reshape(-1, 3), n.mesh[1].reshape(-1, 3)) if n.mesh is not None else _grid(n)
+            points, sides = (n.mesh[0].reshape(-1, 3), n.mesh[1].reshape(-1, 3)) if n.mesh is not None else _grid(n)
         except (_Unknown, RecursionError):
             continue
         with np.errstate(all="ignore"):
-            a, b, c = (points[corners[:, k]] @ turn.T for k in range(3))
+            at = points @ place[:3, :3].T + place[:3, 3]
+            a, b, c = (at[sides[:, k]] for k in range(3))
             cross = np.cross(b - a, c - a)
             each = np.sqrt((cross * cross).sum(axis=1)) / 2
         area = float(each[np.isfinite(each)].sum())
         if math.isfinite(area) and np.isfinite(color).all():
             total += area
             light += area * color
+            if len(at := at[np.isfinite(at).all(axis=1)]):
+                corners.append(at)
     mean = light / total if total > 0 else np.zeros(3)
-    return tuple(float(v) for v in np.maximum(mean, 0.0)), total
+    middle, reach = np.zeros(3), 0.0
+    if corners:
+        middle = (np.min([at.min(axis=0) for at in corners], axis=0) + np.max([at.max(axis=0) for at in corners], axis=0)) / 2
+        reach = max(float(np.sqrt(((at - middle) ** 2).sum(axis=1).max())) for at in corners)
+    return tuple(float(v) for v in np.maximum(mean, 0.0)), total, tuple(float(v) for v in middle), reach
 
 
 def mean_light(pixels: np.ndarray, alpha: bool, cut: float = 0.0) -> np.ndarray:
