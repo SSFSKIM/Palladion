@@ -5,7 +5,7 @@
 
 The picture is wide, with soft shades and hard edges, and goes by at two pixels a frame, so an error can lie on it or stand on the screen.
 Each kind is made as large as the score allows, with the eye at rest or going along, whichever sees it sooner. `--night` has the picture between 4 and 30 codes,
-as a dark room's walls are, on a screen in the dark. `--encoded` sends both through the encoder of a finished video first (HEVC, 10 bits, quantizer 20)."""
+as a dark room's walls are, on a screen in the dark. `--encoded` sends both through the encoder of a finished video first (HEVC, 10 bits, quantizer 21, for colour 15)."""
 import argparse
 import subprocess
 
@@ -42,7 +42,7 @@ def encoded(video):
     matrix = "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int"
     pixels = (np.clip(video, 0, 255)*257).round().astype("<u2").tobytes()
     movie = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", *raw, "-i", "-", "-vf", matrix, "-pix_fmt", "p010le", "-c:v", "hevc_nvenc", "-preset", "p1", "-profile:v", "main10",
-                            "-rc", "constqp", "-qp", "20", "-bf", "0", "-f", "nut", "-"], input=pixels, stdout=subprocess.PIPE, check=True).stdout
+                            "-rc", "constqp", "-qp", "21", "-qp_cb_offset", "-6", "-qp_cr_offset", "-6", "-bf", "0", "-f", "nut", "-"], input=pixels, stdout=subprocess.PIPE, check=True).stdout
     back = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", "-", "-vf", "scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int", "-f", "rawvideo",
                            "-pix_fmt", "rgb48le", "-"], input=movie, stdout=subprocess.PIPE, check=True).stdout
     return np.frombuffer(back, "<u2").reshape(video.shape)/257., len(movie)

@@ -69,27 +69,28 @@ just seen (9.75), kinds of error lie ten times apart.**
 
 | Just seen | Codes, RMS | in the dark | in the finished file | Difference, worst hundredth | Its change from frame to frame |
 |---|---:|---:|---:|---:|---:|
-| Brightness that jumps once | 0.89 | 1.15 | 0.54 | 0.5 | 0.5 |
-| Brightness that flickers from frame to frame | 1.14 | 1.52 | 0.59 | 0.4 | 0.9 |
-| Blotches that stand on the screen | 1.23 | **0.34** | 1.30 | 1.1 | 0.1 |
-| Blotches that lie on the surface | 1.28 | **0.39** | 1.11 | 1.2 | 0.3 |
-| Grain that stands on the screen | 1.34 | 1.34 | 1.55 | 1.2 | 0.1 |
-| Grain that lies on the surface | 1.34 | 1.45 | 1.33 | 1.2 | 1.7 |
-| Blotches, new ones in every frame | 1.75 | 0.58 | 1.38 | 1.7 | 2.3 |
-| Grain, new in every frame | 1.94 | 2.03 | 1.53 | 1.7 | 2.5 |
-| Edges from four places in a pixel | 2.20 | 1.20 | 1.88 | 4.3 | 6.1 |
-| A shade that is off, on part of the surface | 2.44 | 0.86 | 1.87 | 1.3 | 1.3 |
+| Brightness that jumps once | 0.89 | 1.15 | 0.60 | 0.5 | 0.5 |
+| Brightness that flickers from frame to frame | 1.14 | 1.52 | 0.81 | 0.4 | 0.9 |
+| Blotches that stand on the screen | 1.23 | **0.34** | 1.33 | 1.1 | 0.1 |
+| Blotches that lie on the surface | 1.28 | **0.39** | 1.19 | 1.2 | 0.3 |
+| Grain that stands on the screen | 1.34 | 1.34 | 1.73 | 1.2 | 0.1 |
+| Grain that lies on the surface | 1.34 | 1.45 | 1.50 | 1.2 | 1.7 |
+| Blotches, new ones in every frame | 1.75 | 0.58 | 1.55 | 1.7 | 2.3 |
+| Grain, new in every frame | 1.94 | 2.03 | 1.75 | 1.7 | 2.5 |
+| Edges from four places in a pixel | 2.20 | 1.20 | 2.05 | 4.3 | 6.1 |
+| A shade that is off, on part of the surface | 2.44 | 0.86 | 2.06 | 1.3 | 1.3 |
 
 [`stretch_errors.py`](stretch_errors.py) makes them: a wide picture with soft shades and hard edges goes by at two pixels a frame, 60 frames a second, and each error is made
 larger until it is seen, by the eye at rest or going along, whichever sees it sooner. *In the dark* the same picture lies between 4 and 30 codes and the room is dark, as somebody
-watches a film of a night scene (`--night`). *In the finished file* both go through the encoder of a finished video first (`--encoded`); the picture without any error then stands at 9.77.
+watches a film of a night scene (`--night`). *In the finished file* both go through the encoder of a finished video first (`--encoded`); as the forty-ninth sets it; the picture without any error then stands at 9.79.
 
 - **In a dark picture blotches are seen at a third of a code.** That is below one step of an 8-bit picture. So a dark room's light has to be right to about a quarter of what a bright one allows.
-- **The encoder alone brings this picture to 9.77, and the floor is 9.75.** So a finished video has little left for anything else. How it stands on real shots is measured next. It hides none of the kinds,
+- **The encoder alone brings this picture to 9.79, and the floor is 9.75.** With the settings before the forty-ninth it was 9.77. So a finished video has little left for anything else. How it stands on real shots is measured next. It hides none of the kinds,
   and noise that is new in every frame, just seen, more than doubles the file.
 - **What changes all over the picture at once is dearest:** a step in exposure or fill, or light taken from another view, is seen at half a unit.
 - **Noise that is new in every frame may be half as large again** as noise that stands still or lies on the surface, since the eye averages it.
-- **Edges cost little:** four places in a pixel are off by twice the "2" and just seen.
+- **Edges cost little, but lines thinner than a pixel cost much:** four places in a pixel are off by twice the "2" and just seen. By [`stretch_contrast.py`](stretch_contrast.py), which draws edges and lines of
+  known contrast, a line a pixel wide is at the floor at a contrast of 24 (OKLab lightness times 100), one of a third of a pixel at about 16, for whole pieces of it are missed. The darker the place, the less the same contrast shows.
 - **The change from frame to frame, taken at a pixel, misleads by itself.** Grain that travels with a surface changes at every pixel, and grain that stands on the
   screen while the surface passes under it changes at none. Both are seen alike.
 
