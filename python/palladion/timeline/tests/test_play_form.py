@@ -689,5 +689,4 @@ def test_a_readout_and_what_plays_beside_it_are_read_where_they_end(fake):
     assert np.allclose(box.get_center(), RIGHT)
     assert np.allclose(value.get_center(), at + UP) and np.allclose(VGroup(value).get_center(), at + UP)
     s.to_wire()
-    with pytest.raises(NotImplementedError, match="same value tracker"):
-        value.copy()
+    assert np.allclose(value.copy().get_center(), value.get_center())

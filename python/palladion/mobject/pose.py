@@ -480,6 +480,16 @@ class Beside(Mobject):
                     "since: that is not put back yet. Undo the stretch (`stretch(1 / k, 0)`), or put it back before that play")
 
 
+def turns_in_space(target) -> bool:
+    """Whether what goes to `target` may be turned out of the picture's plane by it."""
+    return isinstance(target, _Part) and any(is_expr(x) or abs(x) > 1e-12 for x in target.at["rotation"][:2])
+
+
+def _on_its_points(m, target):
+    """`target` for the points that `m` has once it lies in a plane of its own, which its node turns (`spin.stand_apart`)."""
+    return _since(m, target) if isinstance(target, _Part) and "_laid_flat" in vars(m.node) else target
+
+
 def check(chain) -> None:
     """Of a chain that puts something back, once every clip is written."""
     for v in chain._views.views.values():
@@ -490,7 +500,7 @@ def check(chain) -> None:
 def changes(v, node, r_of) -> list[Change]:
     """The changes of `node`'s transform: its size and its turn, the short way round, about a middle that goes straight."""
     _, target, (first, there), _ = v._ops[0]
-    target, there = (t() if callable(t) else t for t in (target, there))
+    target, there = (t() if callable(t) else _on_its_points(m, t) for m, t in ((v._real, target), (first, there)))
     chain, captured = v._vs.builder, v._vs.captured
     if target is None:
         return _along(v, node, first.node, there, r_of)
