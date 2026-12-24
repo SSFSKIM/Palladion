@@ -1078,6 +1078,8 @@ ReadsAhead::InForce SceneEvaluator::Impl::in_force_at(const ReadsAhead& ahead, s
   for (std::uint32_t at : *walk->steps) {
     const EvalStep& step = graph.order[at];
     out.given = out.given && (step.kind == EvalStep::Kind::Property || step.kind == EvalStep::Kind::Transform);
+    // A layout's poses and travels move it by no clip.
+    out.given = out.given && nodes[step.node].layout.size() <= 1 && nodes[step.node].travels.empty();
     if (order_of[at] >= 0) out.steps.push_back(std::uint32_t(order_of[at]));
     const std::int32_t t = step.kind == EvalStep::Kind::Property ? clip_graph->track_of(step.node, step.property) : -1;
     if (t < 0) continue;
@@ -1115,15 +1117,33 @@ ReadsAhead::InForce SceneEvaluator::Impl::in_force_at(const ReadsAhead& ahead, s
   return out;
 }
 
-std::shared_ptr<const ReadsAhead::Run> SceneEvaluator::Impl::run_of(ReadsAhead& ahead, std::int64_t frame) const {
-  const std::lock_guard one(ahead.mutex);
+const ReadsAhead::InForce& SceneEvaluator::Impl::in_force(ReadsAhead& ahead, std::int64_t frame) const {
   auto in = std::ranges::find_if(ahead.in_force, [&](const auto& x) { return x.from <= frame && frame < x.to; });
   if (in == ahead.in_force.end()) in = keep_latest(ahead.in_force, runs_kept(), in_force_at(ahead, frame));
   in->used = ++ahead.uses;
-  if (!in->given) return nullptr;
-  const std::array<std::int64_t, 2> ends = run_ends(frame, in->since, in->until);
+  return *in;
+}
+
+std::optional<std::array<std::int64_t, 2>> SceneEvaluator::Impl::run_about(const SourcePrep::TimedCurve& curve, std::int64_t frame) const {
+  std::int64_t since = 0, until = std::numeric_limits<std::int64_t>::max();
+  if (curve.ahead) {
+    const std::lock_guard one(curve.ahead->mutex);
+    const ReadsAhead::InForce& in = in_force(*curve.ahead, frame);
+    if (!in.given) return {};
+    since = in.since, until = in.until;
+  }
+  const auto next = std::ranges::upper_bound(curve.turns, frame);
+  if (next != curve.turns.begin()) since = std::max(since, *std::prev(next));
+  if (next != curve.turns.end()) until = std::min(until, *next);
+  return run_ends(frame, since, until);
+}
+
+std::shared_ptr<const ReadsAhead::Run> SceneEvaluator::Impl::run_of(ReadsAhead& ahead, std::int64_t frame,
+                                                                    const std::array<std::int64_t, 2>& ends) const {
+  const std::lock_guard one(ahead.mutex);
   auto kept = std::ranges::find_if(ahead.runs, [&](const auto& x) { return x.run->ends == ends; });
   if (kept == ahead.runs.end()) {
+    const ReadsAhead::InForce& in = in_force(ahead, frame);
     auto run = std::make_shared<ReadsAhead::Run>();
     run->ends = ends;
     Activation activation;
@@ -1131,7 +1151,7 @@ std::shared_ptr<const ReadsAhead::Run> SceneEvaluator::Impl::run_of(ReadsAhead& 
     for (int k = 0; k < 2; ++k) {
       Lease lease(*this, ends[k]);
       const StepScene view(lease.scene());
-      for (std::uint32_t s : in->steps) {
+      for (std::uint32_t s : in.steps) {
         lease.touch(order[s].node);
         run_step(view, s, ends[k], activation);
       }

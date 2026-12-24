@@ -374,6 +374,52 @@ void expect_same_path(const EvaluatedPath& x, const EvaluatedPath& y, const std:
   EXPECT_EQ(x.points, y.points) << what;
 }
 
+TEST(CurveReuse, WhatAChoiceLeavesOutSaysNothingOfACurveAtRest) {
+  Package s;
+  const E t = s.b.param(0), now = s.b.time();
+  const E first = s.b.op(ExprOp::Lt, now, s.b.constant(0.5));
+  const auto wave = s.curve(0, t, s.b.op(ExprOp::Select, first, abs(sin(5 * t)), abs(sin(5 * t)) * (now + 1)), -2, 2);
+  s.t().root = s.frames(40);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  const std::int64_t moves = e->grid().frame_at(kFlicksPerSecond / 2);
+  for (std::int64_t f = 1; f < moves; ++f) expect_same_path(*path_at(*e, wave, 0), *path_at(*e, wave, f), "frame " + std::to_string(f));
+  EXPECT_GT(in_runs(*built, wave, moves, 40), 5);
+}
+
+TEST(CurveReuse, WhatTheClockSetsGoingIsCutAsItWasAfterALongerLead) {
+  // Four waves that start with a clamp of the scene's time and stop with another, at sizes of which one or another has cuts
+  // that turn on where its runs begin. At 64 frames a second every instant is a binary fraction of one, so a later start
+  // gives the same values.
+  const auto shot = [](std::int64_t lead) {
+    Package s(64);
+    const E t = s.b.param(0), now = min(max(s.b.time() - lead / 64.0, s.b.constant(0)), s.b.constant(45 / 64.0));
+    E sum = sin(2 * t);
+    for (int k = 1; k < 4; ++k) sum = sum + sin((k + 1) * 2.0 * t + 2.0 * k * now) * std::pow(0.5, k);
+    std::vector<std::uint32_t> waves;
+    for (const double size : {1.0, 2.0, 3.0}) waves.push_back(s.curve(0, size * t, size * sum, -3, 3));
+    s.t().root = s.frames(lead + 60);
+    return std::pair{build(s), waves};
+  };
+  const auto [first, waves] = shot(10);
+  ASSERT_TRUE(first);
+  for (const std::uint32_t wave : waves) {
+    EXPECT_GT(in_runs(*first, wave, 10, 55), 40);
+    EXPECT_EQ(in_runs(*first, wave, 0, 11) + in_runs(*first, wave, 55, 70), 0);
+  }
+  const auto as_it_was = evaluator(*first);
+  for (const std::int64_t more : {1, 3, 6, 8, 30}) {
+    const auto [longer, same] = shot(10 + more);
+    ASSERT_TRUE(longer);
+    const auto now = evaluator(*longer);
+    for (std::int64_t f = 0; f < 60; ++f)
+      for (std::size_t k = 0; k < waves.size(); ++k)
+        expect_same_path(*path_at(*as_it_was, waves[k], 10 + f), *path_at(*now, same[k], 10 + more + f),
+                         "frame " + std::to_string(f) + ", " + std::to_string(more) + " later");
+  }
+}
+
 TEST(CurveReuse, WhatComesBeforeAMoveMayGrowAndItsFramesStayAsTheyWere) {
   const Passage first(10);
   ASSERT_TRUE(first.built);

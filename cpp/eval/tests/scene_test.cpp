@@ -468,6 +468,45 @@ TEST(SceneEvaluation, TheLayoutStagesTravelVectorsPlaceTheirNode) {
   }
 }
 
+TEST(SceneEvaluation, ACurveThatFollowsATravelIsDrawnAsItWasAfterALongerLead) {
+  // Waves that read the place of a laid-out item, over whose travel there is no clip to count from (ReadsAhead).
+  const auto shot = [](std::int64_t lead) {
+    Package s(10);
+    S::NodeKindUnion flex;
+    flex.Set(S::FlexContainerT{});
+    const auto row = s.add(std::move(flex), 0, "Row");
+    const auto item = s.path(row, unit_square());
+    auto place = std::make_unique<S::ReadT>();
+    place->node = item;
+    place->channel = S::ReadChannel::World;
+    place->component = 12;
+    s.pkg->composition->reads.push_back(std::move(place));
+    const E t = s.b.param(0), at = s.b.read(0);
+    E sum = sin(2 * t);
+    for (int k = 1; k < 4; ++k) sum = sum + sin((k + 1) * 2.0 * t + double(k) * at) * std::pow(0.5, k);
+    std::vector<std::uint32_t> waves;
+    for (const double size : {1.0, 2.0, 3.0}) waves.push_back(s.curve(0, size * t, size * sum, -3, 3));
+    s.t().root = s.frames(lead + 50);
+    return std::pair{build(s, travel({{item, 0, {0, 0}, {-1, -1}, {1, 1}, -1}, {item, lead + 40, {2, 0}, {1, -1}, {3, 1}, -1}},
+                                     {{item, lead, lead + 40, lead + 40, {0, 0}, {2, 0}}})),
+                     waves};
+  };
+  const auto [first, waves] = shot(10);
+  ASSERT_TRUE(first);
+  const auto as_it_was = evaluator(*first);
+  for (const std::int64_t more : {1, 3, 6}) {
+    const auto [longer, same] = shot(10 + more);
+    ASSERT_TRUE(longer);
+    const auto now = evaluator(*longer);
+    const auto points = [](const SceneEvaluator& e, std::uint32_t n, std::int64_t f) {
+      return e.evaluate(e.grid().frame_start(f)).nodes[n].geometry.path->points;
+    };
+    for (std::int64_t f = 0; f < 50; ++f)
+      for (std::size_t k = 0; k < waves.size(); ++k)
+        EXPECT_EQ(points(*as_it_was, waves[k], 10 + f), points(*now, same[k], 10 + more + f)) << "frame " << f << ", " << more << " later";
+  }
+}
+
 TEST(SceneEvaluation, AStepAtATravelsStartIsWhereTheTravelLeavesFrom) {
   // A box at frame 10 and a travel from that box's origin starting at 10 (the layout
   // stage's ordinary case): the step shows at 10, in every state of the instant.

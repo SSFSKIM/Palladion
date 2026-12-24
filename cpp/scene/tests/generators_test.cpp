@@ -76,6 +76,19 @@ TEST(SceneGenerators, ACurveReadingTime) {
   one_input("curve-time", *b, "geometry");
 }
 
+TEST(SceneGenerators, ACurveThatAChoiceByTheTimeHolds) {
+  // It stands until a third of a second, though the way it isn't on yet changes in every frame; where the curve has
+  // corners, one cut for a run of frames is not the one that an instant cuts.
+  Package s;
+  const E x = s.b.param(0), now = time(s);
+  const E later = s.b.op(eval::ExprOp::Lt, now, s.b.constant(1.0 / 3));
+  styled(s, s.curve(0, x, s.b.op(eval::ExprOp::Select, later, abs(sin(x * 5.0)), abs(sin(x * 5.0 + now))), -2, 2), 0.03, 1);
+  s.t().root = s.frames(40);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  one_input("curve-choice", *b, "geometry");
+}
+
 TEST(SceneGenerators, ACurveReadingATracker) {
   Package s;
   Spans span{s, {}};

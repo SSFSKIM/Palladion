@@ -29,6 +29,7 @@
 #include "polyline.h"
 #include "formulas.h"
 #include "scene_impl.h"
+#include "time_changes.h"
 
 namespace palladion::eval {
 
@@ -835,6 +836,8 @@ void Preparer::layers() {
 void Preparer::timed_curves() {
   const bool known = e_.unbaked.empty() && !e_.step_stage;
   std::map<std::vector<std::uint32_t>, std::shared_ptr<ReadsAhead>> same;
+  std::optional<TimeChanges> times;
+  std::vector<TimeChange> moves;
   const auto settle = [&](SourcePrep& p, const NodePrep& node) {
     if (!p.timed_curve) return;
     const std::vector<std::uint32_t>& reads = p.timed_curve->ahead->reads;
@@ -848,6 +851,16 @@ void Preparer::timed_curves() {
       const auto [at, is_new] = same.try_emplace(reads, p.timed_curve->ahead);
       if (is_new) e_.reads_ahead.push_back(at->second);
       p.timed_curve->ahead = at->second;
+    }
+    if (p.curve_time) {
+      if (!times) times.emplace(e_.graph, facts_, e_.grid.frame_start(1));
+      const std::uint32_t outputs[] = {p.curve_source->x(), p.curve_source->y()};
+      if (times->of(outputs, moves))
+        for (const TimeChange& m : moves) {
+          // In seconds, a clock comes to a number a Flick beside the frame at which it was written to.
+          if (m.first != std::numeric_limits<std::int64_t>::min()) p.timed_curve->turns.push_back(e_.grid.frame_at(m.first + 1));
+          if (m.last != std::numeric_limits<std::int64_t>::max()) p.timed_curve->turns.push_back(e_.grid.frame_at(m.last - 2) + 1);
+        }
     }
     e_.timed_curves.push_back(p.timed_curve);
   };
@@ -1487,6 +1500,7 @@ bool Preparer::own_points(std::uint32_t i, const std::string& name, const P& pat
           p.timed_curve = std::make_shared<SourcePrep::TimedCurve>();
           p.timed_curve->ahead = std::make_shared<ReadsAhead>();
           p.timed_curve->ahead->reads = reads_of(e_.graph, outputs);
+          p.timed_curve->chooses = p.curve_split->line.chooses();
         }
       }
       p.geometry.kind = NodeGeometry::Kind::Path;
@@ -3097,9 +3111,9 @@ std::shared_ptr<const SourcePrep::TimedCuts> SceneEvaluator::Impl::timed_cuts(co
   SourcePrep::TimedCurve& all = *from.timed_curve;
   const std::int64_t frame = grid.frame_at(t);
   if (frame < 0) return nullptr;
-  std::shared_ptr<const ReadsAhead::Run> run;
-  if (all.ahead && !(run = run_of(*all.ahead, frame))) return nullptr;
-  const std::array<std::int64_t, 2> ends = run ? run->ends : run_ends(frame, 0, std::numeric_limits<std::int64_t>::max());
+  const std::optional<std::array<std::int64_t, 2>> about = run_about(all, frame);
+  if (!about) return nullptr;
+  const std::array<std::int64_t, 2>& ends = *about;
   std::shared_ptr<SourcePrep::TimedCuts> s;
   {
     const std::lock_guard lock(all.mutex);
@@ -3108,6 +3122,16 @@ std::shared_ptr<const SourcePrep::TimedCuts> SceneEvaluator::Impl::timed_cuts(co
     it->used = ++all.uses;
     s = it->cuts;
   }
+  // What a choice leaves out may change while the curve stands, and says nothing of it.
+  const auto taken_of = [&](std::vector<double>& v) {
+    std::vector<char> taken = from.curve_split->line.reads_taken(v);
+    for (std::size_t j = 0; j < v.size(); ++j)
+      if (!taken[j]) v[j] = 0;
+    return taken;
+  };
+  std::vector<double> own_values;
+  std::vector<char> taken;
+  if (all.chooses) own_values.assign(values.begin(), values.end()), taken = taken_of(own_values), values = own_values;
   const auto same = [](std::span<const double> a, std::span<const double> b) {
     return std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0;
   };
@@ -3117,12 +3141,14 @@ std::shared_ptr<const SourcePrep::TimedCuts> SceneEvaluator::Impl::timed_cuts(co
     // By Composition.reads, and only the curve's own set.
     thread_local std::vector<double> reads;
     thread_local std::vector<Interval> between;
+    const std::shared_ptr<const ReadsAhead::Run> run = all.ahead ? run_of(*all.ahead, frame, ends) : nullptr;
     const std::span<const std::uint32_t> own = run ? std::span<const std::uint32_t>(all.ahead->reads) : std::span<const std::uint32_t>{};
     if (!own.empty() && reads.size() <= own.back()) reads.resize(own.back() + 1), between.resize(own.back() + 1);
     for (int k = 0; k < 2; ++k) {
       for (std::size_t r = 0; r < own.size(); ++r) reads[own[r]] = run->values[k][r];
       s->ends[k].resize(instant.output_count());
       instant.evaluate(Point{FrameGrid::seconds(ends[k]), {}, reads}, std::span<double>(s->ends[k]));
+      if (all.chooses) taken_of(s->ends[k]);
     }
     if (same(s->ends[0], s->ends[1])) return;  // it stands, or comes back to where it was
     for (std::size_t r = 0; r < own.size(); ++r)
@@ -3134,7 +3160,7 @@ std::shared_ptr<const SourcePrep::TimedCuts> SceneEvaluator::Impl::timed_cuts(co
   });
   if (!s->cuts || same(values, s->ends[0]) || same(values, s->ends[1])) return nullptr;
   for (std::size_t j = 0; j < values.size(); ++j)
-    if (!(s->around[j].lo <= values[j] && values[j] <= s->around[j].hi)) return nullptr;
+    if ((taken.empty() || taken[j]) && !(s->around[j].lo <= values[j] && values[j] <= s->around[j].hi)) return nullptr;
   return s;
 }
 

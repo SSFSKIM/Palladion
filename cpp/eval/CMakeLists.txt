@@ -21,8 +21,9 @@ pld_library(pld_eval
           src/lights.cpp
           src/paint_order.cpp
           src/shaders.cpp
-           src/world_layers.cpp
-           src/tables.cpp src/copies.cpp src/fields.cpp
+          src/world_layers.cpp
+          src/tables.cpp src/copies.cpp src/fields.cpp
+          src/time_changes.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 
 # S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.

@@ -138,7 +138,7 @@ struct Activation {
   const ClipEval* self = nullptr;
   bool steps = false;
   /// The clips that give the values are those in force at this instant, whichever one is evaluated (ReadsAhead).
-  std::optional<std::int64_t> as_of;
+  std::optional<std::int64_t> as_of = std::nullopt;
   bool leaves_out(const ClipEval& c) const;
 };
 
@@ -376,7 +376,7 @@ struct SourcePrep {
   /// the curve reads at the instant and of `around`.
   struct TimedCuts {
     std::once_flag made;
-    std::array<std::vector<double>, 2> ends;  // the values of curve_split->instant at both ends
+    std::array<std::vector<double>, 2> ends;  // the values of curve_split->instant at both ends; 0 for one not taken there
     std::vector<Interval> around;
     std::optional<CurveCuts> cuts;  // none: each instant in it is cut for itself
   };
@@ -388,6 +388,10 @@ struct SourcePrep {
       std::shared_ptr<TimedCuts> cuts;
     };
     std::shared_ptr<ReadsAhead> ahead;  // none: it reads nothing, the time apart
+    /// The frames at which the scene's own time sets it going or lets it rest (time_changes.h), ascending: as with the clips,
+    /// its runs are counted from the last one.
+    std::vector<std::int64_t> turns;
+    bool chooses = false;               // curve_split->line's, by a value of the instant (Program::chooses)
     std::mutex mutex;
     std::uint64_t uses = 0;
     std::vector<Kept> kept;  // the Impl::runs_kept last used
@@ -1199,8 +1203,12 @@ struct SceneEvaluator::Impl {
     const std::int64_t first = since + (frame - since) / ReadsAhead::kFrames * ReadsAhead::kFrames, over = first + ReadsAhead::kFrames;
     return {grid.frame_start(first) - (first == since ? 0 : 1), until <= over ? grid.frame_start(until) - 1 : grid.frame_start(over)};
   }
-  /// The run that `frame` lies in, or none where more than properties and places gives what is read.
-  std::shared_ptr<const ReadsAhead::Run> run_of(ReadsAhead& ahead, std::int64_t frame) const;
+  /// The ends of the run that `frame` lies in, or none where more than properties and places gives what the curve reads.
+  std::optional<std::array<std::int64_t, 2>> run_about(const SourcePrep::TimedCurve& curve, std::int64_t frame) const;
+  /// What is read at them.
+  std::shared_ptr<const ReadsAhead::Run> run_of(ReadsAhead& ahead, std::int64_t frame, const std::array<std::int64_t, 2>& ends) const;
+  /// Under its lock.
+  const ReadsAhead::InForce& in_force(ReadsAhead& ahead, std::int64_t frame) const;
   ReadsAhead::InForce in_force_at(const ReadsAhead& ahead, std::int64_t frame) const;
   /// The curves that have them, and what they read, those with the same reads together; forget_instants empties both.
   std::vector<std::shared_ptr<SourcePrep::TimedCurve>> timed_curves;

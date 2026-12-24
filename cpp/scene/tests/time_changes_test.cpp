@@ -15,8 +15,8 @@
 namespace palladion::scene::test {
 namespace {
 
-using detail::TimeChange;
-using detail::TimeChanges;
+using eval::TimeChange;
+using eval::TimeChanges;
 using eval::ExprOp;
 using eval::FrameGrid;
 
