@@ -210,6 +210,8 @@ Place Layers::place(std::uint32_t node, double z, const eval::EvaluatedScene& at
 double Layers::disc(double z, const eval::EvaluatedScene& at) const {
   const eval::EvaluatedNode& n = at.nodes[std::size_t(camera_)];
   const double aperture = n[S::PropertyId::Aperture][0], focus = std::max(n[S::PropertyId::FocusDistance][0], n[S::PropertyId::NearClip][0]);
+  if (!std::isfinite(aperture) || !std::isfinite(n[S::PropertyId::FocusDistance][0]) || !std::isfinite(n[S::PropertyId::NearClip][0]))
+    throw Refused("a layer in the world before a camera whose aperture, focus or near clip is not finite");
   if (!(aperture > 0)) return 0;
   const double most = 0.32 * c_.frame_size()->y();
   if (!(focus > 0)) return most;

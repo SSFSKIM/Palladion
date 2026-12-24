@@ -233,6 +233,22 @@ TEST(Layers, WhatIsFlatLiesOnThem) {
   EXPECT_NEAR(double(at.rgb[(90 * 320 + 160) * 3]), 0.5 * encoded(9), 1e-5);
 }
 
+TEST(Layers, AMaskTakesNoBrightnessFromAboveIt) {
+  // White at the brightness 0.25, through the luminance 0.5 of a grey mask: the same in a layer as flat.
+  for (const bool in_layer : {false, true}) {
+    Film f;
+    const auto g = f.s.group(in_layer ? f.layer(20) : f.view);
+    f.s.base(g, P::Brightness, constant({0.25}));
+    f.s.pkg->composition->nodes[g]->mask_kind = S::MaskKind::Luminance;
+    f.box(g, 0, 0, 2, 2);
+    const auto mask = f.box(g, 0, 0, 2, 2, 1, {0.5, 0.5, 0.5});
+    f.s.pkg->composition->nodes[mask]->part = S::Part::Mask;
+    const double v = double(f.draw(0).rgb[(90 * 320 + 160) * 3]);
+    // The picture has the alpha 0.5: flat it is mixed encoded with black, in the world as light.
+    EXPECT_NEAR(v, in_layer ? encoded(0.5 * 0.25) : 0.5 * encoded(0.25), 1e-5) << in_layer;
+  }
+}
+
 TEST(Layers, FixedToTheFrame) {
   Film f;
   f.box(f.layer(0, S::LayerShutter::Sharp, S::Stands::Fixed), 0, 1, 1, 0.5);

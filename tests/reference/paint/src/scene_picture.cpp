@@ -583,7 +583,10 @@ struct Maker {
   double light_of(std::uint32_t i) const {
     if (of != Of::Soft && of != Of::Layer) return scene.nodes[i].brightness;
     double v = 1;
-    for (std::uint32_t k = i; k != card; k = std::uint32_t(node(k).parent())) v *= std::max(property(k, S::PropertyId::Brightness), 0.0);
+    for (std::uint32_t k = i; k != card; k = std::uint32_t(node(k).parent())) {
+      v *= std::max(property(k, S::PropertyId::Brightness), 0.0);
+      if (node(k).part() == S::Part::Mask) break;  // it takes none from above it
+    }
     return v;
   }
   double stroke_scale_of(std::uint32_t i) const {
@@ -601,7 +604,10 @@ struct Maker {
 
   // Node i is chords of a traced curve, as near to it as the scene asks where the node lies.
   void traced(std::uint32_t i) {
-    const double times = of == Of::Soft ? 1 / stretches(flat(scene.nodes[card].world)).second : 1;
+    double times = of == Of::Soft ? 1 / stretches(flat(scene.nodes[card].world)).second : 1;
+    // One laid down by a map of its own is as near as it would be under the view group's.
+    if (of != Of::Soft && of != Of::Card && stands_in(i).second != nullptr)
+      times = stretches(placed(i)).first / stretches(flat(scene.nodes[i].world)).second;
     if (!std::isfinite(times)) refuse(i, "a traced curve in a picture of a drawing that is pressed flat");
     out.traced.push_back(i);
     out.traced_times = std::max(out.traced_times, times);
@@ -1067,7 +1073,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
   flat_ones.make(width, height);
   out.world.background = flat_ones.out.background;
   for (const Group& g : flat_ones.out.groups)
-    if (g.node != 0 && g.parent == 0 && !g.is_mask && g.blend != Blend::Normal && g.blend != Blend::Plus)
+    if (g.parent == 0 && !g.is_mask && g.blend != Blend::Normal && g.blend != Blend::Plus)
       flat_ones.refuse(g.node, "a flat drawing that blends otherwise than by Normal or Plus with layers in the world");
   out.in_world = true;
 
@@ -1112,7 +1118,9 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
     }
     Picture& lies_on_them = flat_ones.out;
     lies_on_them.traced.insert(lies_on_them.traced.end(), m.out.traced.begin(), m.out.traced.end());
-    lies_on_them.traced_times = std::max(lies_on_them.traced_times, stretches(l.seen[1]).first * m.out.traced_times);
+    lies_on_them.traced_times = std::max(
+        lies_on_them.traced_times,
+        std::max({stretches(l.seen[0]).first, stretches(l.seen[1]).first, stretches(l.seen[2]).first}) * m.out.traced_times);
     l.picture = std::make_shared<const Picture>(std::move(m.out));
     places.push_back(layers.place(i, seen->z, middle));
     made.push_back(std::move(l));
