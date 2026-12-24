@@ -1,0 +1,64 @@
+# Lines in space and points of light
+
+> **Parent:** `C12`'s [3D picture](2026-12-24-c12-3d-picture-design.md), section 3. Measured beforehand in [the study of the form](../ledgers/2026-12-25-3d-picture-study-lines.md), which says how a line is drawn and why. Owner: `C12-lines-3d`. The record is settled with the schema's owner and with `C3` (2026-12-25); what an exact picture of it is, [C9's definition](2026-12-24-3d-light-definition.md) says ("Lines and points in space"). Status: being built.
+
+## What it is for
+
+An axis, a curve through space, field lines, trajectories, the arcs of flights over a globe, wires, rain, sparks, stars. Today each is a tube of triangles: from a distance it breaks into dots, in motion it is a comb, and ten thousand of them are out of reach. Afterwards a line is even and unbroken at any width, soft in motion, with its true brightness, and a crowd of them costs about what one does.
+
+## The record
+
+```
+enum LineWidth : ubyte {
+  Frame = 0,  // units of the frame, as every stroke's: as wide on the screen wherever the line stands
+  Space = 1,  // units of the node's own space, across: a round thread of that thickness
+}
+
+/// Lines in a 3D scene, and points of light: so thin that they have a width and a colour and no other shape. A row of `table`
+/// is a point; rows that follow one another in a line are joined by straight pieces, whose corners show when a camera comes
+/// close: how many rows there are is their maker's to choose. Between two rows a width runs evenly, and a colour as its
+/// column's kind mixes two samples: a Color in the encoded values, a Light in linear light; the node's own multiplies after.
+/// One narrower than a pixel is a pixel wide, its light and its cover spread over that (root I4).
+///
+/// DisplayReferred, it is a drawing: StrokeColor times StrokeOpacity is what is shown, no light, look or haze on it. Else it is
+/// light of its own, Emission; with a BaseColor over 0 it is lit too, as a round thread. StrokeWidth, Opacity, TrimStart to
+/// TrimEnd (the share of every line that is there) and MotionBlur are both kinds'. Solids hide it.
+table Lines {
+  table:uint (id: 0);               // the node; the columns below are its own, 0xFFFFFFFF for none
+  place:uint (id: 1);               // a Place 3 wide, in this node's space
+  line:uint = 4294967295 (id: 2);   // a Whole 1 wide: rows that follow one another and have the same are one line.
+                                    // None: all rows are one. A row that is not there parts its line in two
+  dots:bool (id: 3);                // no row is joined to another: stars, sparks. StrokeWidth is how large each is
+  closed:bool (id: 4);              // the last row of each line is joined to its first
+  /// Of Frame, the width is of the frame that its camera shows, a second camera's too, and no scale changes it, a copy's
+  /// neither. Of Space it is scaled as all of its space is.
+  width_in:LineWidth (id: 5);
+  cap:LineCap = Round (id: 6);
+  covers:bool = true (id: 7);       // it hides what is behind it by its opacity. False: it adds its light; a drawn one then
+                                    // adds as the blend mode Screen does
+  casts_shadows:bool (id: 8);
+  /// How far motion may smear it across itself, in its own widths, its light staying the same; 0: as far as it goes. At a
+  /// point of a line let d be the way across itself that it goes within its share of the shutter, and w its width after "at
+  /// least a pixel": its poses then move about the middle by the factor min(1, most_smear * w / |d|).
+  most_smear:double (id: 9);
+  // Of each row; the node's own multiplies them.
+  width:uint = 4294967295 (id: 10); // a Number 1 wide, times StrokeWidth
+  color:uint = 4294967295 (id: 11); // a Color or a Light 3 or 4 wide, times StrokeColor or Emission in linear light; a fourth
+                                    // is an opacity
+  light:uint = 4294967295 (id: 12); // a Number 1 wide, times Emission; not of a drawn one
+  shown:uint = 4294967295 (id: 13); // a Number or a Whole 1 wide: at 0 the row is not there
+  // Of each line, read at its first row.
+  start:uint = 4294967295 (id: 14); // Numbers 1 wide, in place of TrimStart and TrimEnd
+  end:uint = 4294967295 (id: 15);
+  along:uint = 4294967295 (id: 16); // a Number 1 wide, 0 at a line's first row to 1 at its last, never falling: how the two are
+                                    // counted. None: by the rows, evenly
+}
+```
+
+`PropertyId.MotionBlur`, 1 wide: *the share of the shutter, about its middle, that the node is seen for: 1 as filmed, 0 sharp. What it sends is still the whole shutter's: only the way is shorter. Base 1; held between 0 and 1.* It names no line, since layers at a distance take it too.
+
+The table holds every number. A curve by formula is a table with a Formula column of the row; points are a Constant column, a simulation a Sampled one, ten thousand arcs one table and one node.
+
+**Refused by name** (`LINES_INVALID`): a table or a column that there is not; a column of another kind or width than named above; no `place`; `closed` with `dots`; `light` on a drawn one; a `most_smear` below 0 or no number; a table of more than 2^20 rows. **Not drawn yet** (`NOT_DRAWN_YET` at the evaluation of a scene): `casts_shadows`, a `BaseColor` over 0 on a line of light, a Lines under a `Copies` whose rows give it a colour.
+
+**Words for authors** (`C3`): `P.Curve3D(f)` is a drawn line with `stroke_width=4`; `emission=` makes it light; `thickness=` a tube, as today. `blend="plus"` or `"screen"` writes `covers = false`. `motion_blur=` is the property; a drawn line has `most_smear = 3` by itself, light has none. `along` is the length wherever it is known, or `Create` runs unevenly along a curve by formula.

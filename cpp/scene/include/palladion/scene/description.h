@@ -534,6 +534,34 @@ struct Density {
   std::uint32_t entity = 0;
 };
 
+/// Lines in space, and points of light (package.fbs Lines): their points are the rows of a table, which engine.rows works out,
+/// and the GPU alone knows where they are (view3d/lines.h). No FrameSnapshot holds one.
+struct Lines {
+  /// What a row says, by its place in `values`. Those from Line on are read at the frame's instant, the others at each step.
+  enum Of : std::uint8_t { Place, Shown, Start, End, Line, Width, Color, Light, Along, kOf };
+  std::shared_ptr<const eval::RowWork> places;  // of Place, Shown, Start and End, those that the package names, kept in this order
+  std::shared_ptr<const eval::RowWork> looks;   // of the others; null where it names none
+  std::array<std::uint32_t, kOf> values{kNone, kNone, kNone, kNone, kNone, kNone, kNone, kNone, kNone};  // which of its work's
+  Vec3d origin{};                               // what Place is counted from in 32 bits
+  std::uint8_t color_width = 0;                 // of Color: 3 or 4, 0 without one
+  bool color_encoded = false;                   // and whether it is a Color, sRGB-encoded, or a Light
+  std::uint32_t rows = 0;
+  bool dots = false, closed = false, covers = true;
+  bool in_space = false;                        // `width` in units of its own space, else of the frame
+  schema::LineCap cap = schema::LineCap::Round;
+  schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
+  Vec3 color{};         // linear: what is shown, or the light that it sends
+  float opacity = 1;    // from 0 to 1, StrokeOpacity's too where it is shown as it is
+  float width = 0;      // over 0; its StrokeScale is in it
+  float most_smear = 0; // in its own widths; 0: no end
+  float blur = 1;       // the share of the shutter that it is seen for
+  std::vector<Pose> pose;  // per shutter step, or one
+  std::vector<Vec2> part;  // the share of every line that is there, from and to; per shutter step, or one
+  std::shared_ptr<const Copied> copied;  // null: drawn once
+  std::uint32_t entity = 0;
+  static constexpr std::uint32_t kNone = 0xFFFFFFFFu;
+};
+
 struct CameraStep {
   Mat4 view_from_world{};
   schema::Projection projection = schema::Projection::Perspective;
@@ -594,6 +622,7 @@ struct Scene3 {
   std::uint32_t draw_count = 0;
   std::vector<Card> cards;
   std::vector<Density> densities;
+  std::vector<Lines> lines;
   /// The frame's look, where the view develops light because of them (develops), else Film.
   schema::Look air_look = schema::Look::Film;
   /// Of three steps the second lies in the middle of the shutter, between the two moments that the frame is described at
@@ -602,14 +631,17 @@ struct Scene3 {
   Hash hash;
 
   /// Whether a frame with it has a 3D picture.
-  bool shows() const { return !runs.empty() || !cards.empty() || !densities.empty(); }
+  bool shows() const { return !runs.empty() || !cards.empty() || !densities.empty() || !lines.empty(); }
+  /// Whether something without a surface, in the air or a line, sends light that has a look.
   bool lights_air() const {
-    return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.domain == schema::RadiometricDomain::SceneReferred; });
+    const auto light = [](const auto& a) { return a.domain == schema::RadiometricDomain::SceneReferred; };
+    return std::any_of(densities.begin(), densities.end(), light) || std::any_of(lines.begin(), lines.end(), light);
   }
   /// Whether the view has to develop light by itself: theirs, over a bare background, or a lit thing's behind light that is
   /// shown as it is.
   bool develops() const {
-    return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.domain == schema::RadiometricDomain::SceneReferred || !a.covers; });
+    const auto needs = [](const auto& a) { return a.domain == schema::RadiometricDomain::SceneReferred || !a.covers; };
+    return std::any_of(densities.begin(), densities.end(), needs) || std::any_of(lines.begin(), lines.end(), needs);
   }
   void add(std::shared_ptr<const Run3> run) {
     const std::uint32_t first = draw_count;
