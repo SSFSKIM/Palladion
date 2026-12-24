@@ -674,11 +674,11 @@ def test_a_lamp_goes_by_what_stands_at_a_distance_and_lights_what_stands_at_anot
 
 
 def test_what_is_drawn_beside_another_may_lie_in_one_layer_with_it(frames):
-    under, over = dot(1), dot(2)
+    under, over = dot(), dot()
     s = scene(P.VGroup(under, over).at_distance(9), dot(3).at_distance(30))
     under.node.paint_order = under.node.beside(over.node)
-    s.play(s.camera.animate.travel(3))
-    assert [d[4] for d in frames(s, 5)[0].world[1].draws] == [2, 1]
+    s.play(s.camera.animate.travel(3), under.animate.shift(P.RIGHT), over.animate.shift(2 * P.RIGHT))
+    assert [d[4] for d in frames(s, 10)[0].world[1].draws] == pytest.approx([2, 1])
 
 
 # -- what is refused, and what to write -------------------------------------------------------------------
