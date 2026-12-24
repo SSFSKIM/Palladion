@@ -150,7 +150,7 @@ import time
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
-from typing import NoReturn
+from typing import NamedTuple, NoReturn
 
 import flatbuffers
 
@@ -509,6 +509,34 @@ def _diagnostic_line(d: dict) -> str:
     return f"{where}{d.get('severity', 'error')} {d['code']}: {d['message']}{fix}"
 
 
+class Mixed(NamedTuple):
+    """A frame made of two pictures, as a passage between two shots shows it (jobs.fbs's MixedFrame)."""
+
+    first: tuple[Path, str, int]  # a package, its hash, and the frame
+    over: tuple[Path, str, int] | int  # as `first`; or a colour, 0xRRGGBB
+    weight: Fraction  # of the second over the rest of the first
+
+
+def _packages_of(b: flatbuffers.Builder, start, m: Mixed) -> tuple[int, dict]:
+    """A request's `packages`, which the vector's `start` opens, for one mixed frame; and the fields of its
+    MixedFrame, which is written in place."""
+    pictures = [m.first] if isinstance(m.over, int) else [m.first, m.over]
+    refs = []
+    for path, digest, _ in pictures:
+        at, digest = b.CreateString(str(path)), b.CreateString(digest)
+        J.PackageRefStart(b)
+        J.PackageRefAddPath(b, at)
+        J.PackageRefAddHash(b, digest)
+        refs.append(J.PackageRefEnd(b))
+    start(b, len(refs))
+    for x in reversed(refs):
+        b.PrependUOffsetTRelative(x)
+    plain = isinstance(m.over, int)
+    return b.EndVector(), dict(
+        frame=m.first[2], overFrame=0 if plain else m.over[2], weightNum=m.weight.numerator, weightDen=m.weight.denominator,
+        package=0, overPackage=0 if plain else 1, color=m.over if plain else 0, over=J.Over.Color if plain else J.Over.Picture)
+
+
 @dataclass
 class Runner:
     """One run's client and report. `client` is K3's Python client; every restart, replay and
@@ -735,11 +763,11 @@ class Runner:
         b.Finish(J.SheetRequestEnd(b))
         return self._sheet(bytes(b.Output()))
 
-    def sheet_of_parts(self, parts: list[tuple[Path, str, list[int], list[str] | None]], out: Path, preset: str,
-                       size: tuple[int, int], *, cache: bool = True, first_cell: int = 1) -> bool:
+    def sheet_of_parts(self, parts: list[tuple[Path, str, list[int], list[str] | None] | tuple[Mixed, str]], out: Path,
+                       preset: str, size: tuple[int, int], *, cache: bool = True, first_cell: int = 1) -> bool:
         """One captioned sheet of several packages: a cell for each frame of each `(package, hash, frames, labels)`,
         in order. A label is its cell's caption; with None for `labels` a caption is as `sheet` has it, the cell's
-        number (from `first_cell`), frame and time."""
+        number (from `first_cell`), frame and time. `(Mixed, label)` is the cell of a frame made of two pictures."""
         b = flatbuffers.Builder(1024)
 
         def vector(start, items: list, prepend) -> int:
@@ -749,7 +777,20 @@ class Runner:
             return b.EndVector()
 
         made = []
-        for package, package_hash, frames, labels in parts:
+        for part in parts:
+            if isinstance(part[0], Mixed):
+                lv = vector(J.SheetPartStartLabelsVector, [b.CreateString(part[1])], b.PrependUOffsetTRelative)
+                refs, fields = _packages_of(b, J.SheetPartStartPackagesVector, part[0])
+                J.SheetPartStartMixedVector(b, 1)
+                J.CreateMixedFrame(b, **fields)
+                mv = b.EndVector()
+                J.SheetPartStart(b)
+                J.SheetPartAddPackages(b, refs)
+                J.SheetPartAddMixed(b, mv)
+                J.SheetPartAddLabels(b, lv)
+                made.append(J.SheetPartEnd(b))
+                continue
+            package, package_hash, frames, labels = part
             pkg, ph = b.CreateString(str(package)), b.CreateString(package_hash)
             fv = vector(J.SheetPartStartFramesVector, frames, b.PrependInt64)
             if labels is not None:
@@ -846,7 +887,34 @@ class Runner:
         J.FrameRequestAddCache(b, cache)
         J.FrameRequestAddRenderer(b, by)
         b.Finish(J.FrameRequestEnd(b))
-        payload, dt = self._job("frame", bytes(b.Output()), (), "FrameReply")
+        ok = self._frame_of(bytes(b.Output()), at, index)
+        if ok:  # said now: the run may go on to longer work
+            print(f"palladion: frame {index} ({float(index / rate):.6g} s): {out}", file=sys.stderr, flush=True)
+        return ok
+
+    def mixed_frame(self, mixed: Mixed, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
+                    cache: bool = True) -> bool:
+        """A film's frame at `at` seconds, in a passage: two pictures in one."""
+        b = flatbuffers.Builder(256)
+        sid, o, by = b.CreateString(_schema_id()), b.CreateString(str(out)), b.CreateString(renderer_asked())
+        st = self._settings(b, preset, size)
+        refs, fields = _packages_of(b, J.FrameRequestStartPackagesVector, mixed)
+        J.FrameRequestStart(b)
+        J.FrameRequestAddJobsSchema(b, sid)
+        J.FrameRequestAddSettings(b, st)
+        J.FrameRequestAddOut(b, o)
+        J.FrameRequestAddCache(b, cache)
+        J.FrameRequestAddRenderer(b, by)
+        J.FrameRequestAddPackages(b, refs)
+        J.FrameRequestAddMixed(b, J.CreateMixedFrame(b, **fields))
+        b.Finish(J.FrameRequestEnd(b))
+        ok = self._frame_of(bytes(b.Output()), at, mixed.first[2])
+        if ok:
+            print(f"palladion: {float(at):.6g} s of the film: {out}", file=sys.stderr, flush=True)
+        return ok
+
+    def _frame_of(self, request: bytes, at: Fraction, index: int) -> bool:
+        payload, dt = self._job("frame", request, (), "FrameReply")
         r = J.FrameReply.GetRootAs(payload, 0)
         oc = r.Outcome()
         self._record("frame", dt, oc, {
@@ -854,10 +922,7 @@ class Runner:
             "source": (r.Source() or b"").decode(), "render_key": (r.RenderKey() or b"").decode(),
             "renderer": (r.Renderer() or b"").decode(),
             "backend_errors": r.BackendErrors(), "job_seconds": round(r.JobSeconds(), 6)})
-        ok = bool(oc and oc.Ok()) and r.BackendErrors() == 0
-        if ok:  # said now: the run may go on to longer work
-            print(f"palladion: frame {index} ({float(index / rate):.6g} s): {out}", file=sys.stderr, flush=True)
-        return ok
+        return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 
     def render_key(self, package: Path, preset: str, size: tuple[int, int], index: int, renderer: str = "") -> str:
         """Frame `index`'s render key in the package built last: a hash of what it draws and how, by the

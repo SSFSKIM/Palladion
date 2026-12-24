@@ -48,6 +48,7 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # alone, which the memo's key holds, and lie in the path, which its value holds.
 # C5 read (schema 48): a value of a table has its table's times (facts_through_reads); only a column's formula reads one, and
 # no step evaluates that yet.
-run_geometry	51edfe63700b7e5130ceee7c9f8be755
+# N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
+run_geometry	00000000000000000000000000000000
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

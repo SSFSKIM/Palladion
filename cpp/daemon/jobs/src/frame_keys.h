@@ -54,6 +54,8 @@ void add_loose(const scene::FrameDescription&, std::int64_t frame, eval::LooseCu
 // What is said of them, once for each curve (PLOT_APPROXIMATE), over the frames of [first, end).
 void report_loose(const dl::PackageFrames&, const eval::LooseCurves&, ir::Diagnostics&, std::int64_t first = 0,
                   std::int64_t end = std::numeric_limits<std::int64_t>::max());
+void report_loose(const scene::OpenedScene&, const eval::LooseCurves&, ir::Diagnostics&, std::int64_t first = 0,
+                  std::int64_t end = std::numeric_limits<std::int64_t>::max());
 
 // What a video asks of its packages before one of their frames is drawn. A plan leaves it here for the chunks that follow
 // it and for the next plan.

@@ -133,7 +133,7 @@ struct Source final : loop::JobSource {
     World::Made m;
     w.make(m, *meshes, frames.at(pos), resources(), formulas(frames.at(pos)), pos, false, kMoments, true);
     auto d = std::make_shared<loop::Described>();
-    d->context = m.context, d->graph = m.graph, d->canonical = m.canonical, d->plan = m.plan, d->residents = m.residents;
+    d->contexts = {m.context}, d->graph = m.graph, d->canonical = m.canonical, d->plan = m.plan, d->residents = m.residents;
     d->frameKey = pos + 1;
     return d;
   }
