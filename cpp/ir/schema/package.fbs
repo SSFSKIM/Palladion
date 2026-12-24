@@ -1163,7 +1163,9 @@ table Light {
   width:double (id: 2);                 // Rectangle: metres
   height:double (id: 3);
   two_sided:bool (id: 4);               // Rectangle: it shines along its local +Z too, with half of Power each way
-  casts_shadows:bool = true (id: 5);    // Directional, Rectangle: what it lights has shadows
+  /// Directional, Rectangle: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
+  /// in any case beside a Fill, which holds true.
+  casts_shadows:bool = true (id: 5);
   /// Fill: its light is what the composition's surfaces send on of what its suns and rectangles give at that instant,
   /// from the surfaces' constants below, times its Illuminance; its LightColor counts for nothing.
   automatic:bool (id: 6);
