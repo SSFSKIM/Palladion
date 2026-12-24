@@ -83,8 +83,9 @@ void storeId(uint2 at, uint entity) {
 uint placeOf(uint tile) {
     if (g.edged == 0u) return 256u * tile;
     const uint tiles = columns() * ((g.height + 15u) / 16u);
-    let stored = g.tiles + g.edged - 2u * ((tiles + 31u) / 32u - tile / 32u);
-    return 256u * (stored[1] + countbits(stored[0] & ((1u << (tile & 31u)) - 1u)));
+    // One index: a pointer less a uint is a pointer plus nearly 2^32.
+    const uint stored = g.edged - 2u * ((tiles + 31u) / 32u - tile / 32u);
+    return 256u * (g.tiles[stored + 1u] + countbits(g.tiles[stored] & ((1u << (tile & 31u)) - 1u)));
 }
 // Whether all of an edged tile is opaque, which its record says: it begins at the last draw that hides all below.
 bool opaqueTile(uint* record) {
