@@ -103,7 +103,7 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
   TestStore store(*dev);
   for (const auto& [one_plane, output] : {std::pair{false, "sRGB"}, {true, "sRGB"}, {false, "Rec.709"}, {true, "Display P3"}}) {
     if (one_plane && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
-    const auto reg = registry(one_plane, true, false, 64, true, false, output != std::string("sRGB"));
+    const auto reg = registry(one_plane, true, false, {}, false, output != std::string("sRGB"));
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
     ASSERT_TRUE(pl) << why;
@@ -173,7 +173,7 @@ TEST(TransparentListsGpu, EitherSortGivesOnePicture) {
   std::printf("[lists] device %s\n", tk::validationTag(*dev).c_str());
   const Meshes meshes;
   TestStore store(*dev);
-  const auto reg = registry(false, false, false, 64, true, true);
+  const auto reg = registry(false, false, false, {}, true);
   std::string why;
   const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
   ASSERT_TRUE(pl) << why;

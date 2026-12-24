@@ -212,14 +212,16 @@ void along<V : IVisit>(Params* p, float3 time, uint tile, float2 v, float more, 
 struct Meeting : IVisit {
     Met met;
     uint layer;
-    [mutating] void with(float2 v) {
+    [mutating] void with(uint code) {
+        if (code == 0u && (forNeed.p->flags & FOLLOWS) != 0u) return;
+        const float2 v = unpacked(code);
         met.low = min(met.low, v);
         met.high = max(met.high, v);
         met.most = max(met.most, length(v));
     }
     [mutating] void at(uint2 tile) {
         const List own = forNeed.own[layer * 2u * countOf(forNeed.p) + tile.y * forNeed.p->tiles.x + tile.x];
-        for (uint m = 0; m < min(own.n & 0xffu, kMost); ++m) with(unpacked(own.v[m]));
+        for (uint m = 0; m < min(own.n & 0xffu, kMost); ++m) with(own.v[m]);
     }
     [mutating] void beyond() { met.out = true; }
 };
@@ -269,7 +271,7 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
         meet.layer = layer;
         const List all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
         for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) {
-            meet.with(unpacked(all.v[m]));
+            meet.with(all.v[m]);
             along(forNeed.p, time, tile, unpacked(all.v[m]), 0.0, meet);
         }
     }

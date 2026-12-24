@@ -15,8 +15,8 @@ struct Drawer {
   std::shared_ptr<const Pipelines> pl;
   const Meshes& meshes;
   TestStore store;
-  Drawer(gpu::Device& device, const Meshes& m, U fits = 64, bool tiled = false, bool under = true)
-      : d(device), reg(registry(false, true, tiled, fits, under)), meshes(m), store(device) {
+  Drawer(gpu::Device& device, const Meshes& m, const ShutterOptions& with = {}, bool tiled = false)
+      : d(device), reg(registry(false, true, tiled, with)), meshes(m), store(device) {
     std::string why;
     pl = Pipelines::warm(*reg, d, nullptr, &why);
     EXPECT_TRUE(pl) << why;
@@ -62,7 +62,7 @@ TEST_P(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
-  Drawer plain(*dev, meshes), tiled(*dev, meshes, 64, true);
+  Drawer plain(*dev, meshes), tiled(*dev, meshes, {}, true);
   set(plain), set(tiled);
   for (const auto& [overlay, display, valued] : {std::array{false, false, false}, {false, true, false}, {true, false, false}, {true, true, false},
                                                  {false, false, true}, {false, true, true}, {true, false, true}, {true, true, true}}) {
@@ -163,7 +163,7 @@ TEST_P(ShutterGpu, AnOverlayThatChangesLiesOverItsOwnPartOfTheShutter) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
-  Drawer plain(*dev, meshes), tiled(*dev, meshes, 64, true);
+  Drawer plain(*dev, meshes), tiled(*dev, meshes, {}, true);
   set(plain), set(tiled);
   for (Shutter s : {Shutter{}, {.display = true}, {.glass = true}, {.display = true, .glass = true}, {.glass = true, .display_glass = true}, {.cards = true}, {.way = 2, .shapes = true},
                     {.way = 2, .covered = true}, {.way = 2, .pan = true}, {.steps = 4}}) {
@@ -276,7 +276,7 @@ TEST_P(ShutterGpu, WhatBothViewsHideIsFoundUnderWhatHidesIt) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
-  Drawer draw(*dev, meshes), bare(*dev, meshes, 64, false, false);
+  Drawer draw(*dev, meshes), bare(*dev, meshes, {.under = false});
   set(draw);
   const Shutter empty{.way = 2, .turn = 0};
   for (const Shutter& s : {Shutter{.way = 2, .turn = 0, .covered = true}, {.way = 2, .turn = 0, .covered_shape = true}}) {
@@ -336,6 +336,27 @@ TEST(ShutterGpuOwn, ViewsThatOtherNodesDrawGiveTheSamePicture) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Where the empty background goes along with what moves in front of it, tiles with a thing that doesn't turn are read from one
+// view: a picture that is hardly farther from the exposure, since the background is one colour wherever it is read.
+TEST_P(ShutterGpu, TheEmptyBackgroundMayGoAlongWithWhatMovesInFrontOfIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer apart(*dev, meshes), along(*dev, meshes, {.follows = true});
+  set(apart), set(along);
+  for (const Shutter& s : {Shutter{.way = .1f, .turn = 0}, {.way = .1f, .overlay = true, .turn = 0}, {.way = .1f, .moving_overlay = true, .turn = 0}, {.way = .1f, .glass = true, .turn = 0}}) {
+    SCOPED_TRACE(::testing::Message() << "glass " << s.glass << " overlay " << s.overlay << s.moving_overlay);
+    const auto a = apart(s, true), b = along(s, true);
+    Shutter many = s;
+    many.steps = 64;
+    const auto exposure = apart(many);
+    std::printf("[shutter] background: rms from 64 steps %.3f apart, %.3f along\n", rms(a, exposure), rms(b, exposure));
+    EXPECT_NE(a, b);
+    EXPECT_LT(rms(b, exposure), rms(a, exposure) + .1);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // The forms that end in an encoder's samples write those of the passes they replace: tiles of every kind, at the picture's
 // edges too, where it is no multiple of a tile.
 TEST(ShutterGpuOwn, TheFormsForAnEncoderWriteTheSamplesOfThePassesTheyReplace) {
@@ -344,7 +365,7 @@ TEST(ShutterGpuOwn, TheFormsForAnEncoderWriteTheSamplesOfThePassesTheyReplace) {
   const Meshes meshes;
   TestStore store(*dev);
   for (const bool tiled : {false, true}) {
-    const auto reg = registry(true, false, tiled, 64, true, false, {}, true);
+    const auto reg = registry(true, false, tiled, {}, false, {}, true);
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
     ASSERT_TRUE(pl) << why;
@@ -387,7 +408,7 @@ TEST_P(ShutterGpu, WhatATileKeepsDoesNotDependOnTiming) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
-  Drawer full(*dev, meshes, 1);
+  Drawer full(*dev, meshes, {.fits = 1});
   set(full);
   const Shutter s{.way = 2, .pan = true};
   const auto first = full(s, true);

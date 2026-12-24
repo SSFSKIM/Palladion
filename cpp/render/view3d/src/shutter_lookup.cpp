@@ -218,16 +218,16 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   return s;
 }
 
-void upload(const CpuContext& c, U fits, const Member& member) {
+void upload(const CpuContext& c, const ShutterOptions& with, const Member& member) {
   const bool shapes = member.shapes;
   const auto& f = regions::FrameContext::from(c.frame);
   const auto& data = *f.producers.shutter;
   regions::composite_step::upload(c, Tables);
   const Asked asked(*c.nodes.front(), member);
   const U steps = c.nodes.front()->params[Steps].u, width = f.width() + 2 * data.margin, height = f.height() + 2 * data.margin;
-  Params p = params_of(c.frame, width, height, steps, fits);
+  Params p = params_of(c.frame, width, height, steps, with);
   // The nearness kept is one over the distance, but where it is compared with a transparent layer's (kKept).
-  if (asked.glass) p.glass = 1;
+  if (asked.glass) p.flags |= kLayered;
   else p.far = 0;
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
   if (member.bits) codes_step::put(f.width(), f.height(), member.bits, c.stream[Values].subspan(sizeof p));
@@ -345,7 +345,7 @@ void record(RecordContext& c, const Member& member) {
 
 }  // namespace
 
-Executable lookup_executable(bool shapes, U fits, U bits) {
+Executable lookup_executable(bool shapes, const ShutterOptions& with, U bits) {
   const auto moves = shaders::view_moved(), lookup = regions::shaders::shutter_given(), lookup_one = regions::shaders::shutter_given_one();
   Executable x;
   const Member member{shapes, bits};
@@ -366,7 +366,7 @@ Executable lookup_executable(bool shapes, U fits, U bits) {
   }
   x.plan = [member](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, member); };
   x.sizes = [member](const SizeContext& c) { return sizes(c, member); };
-  x.cpu = [fits, member](const CpuContext& c) { upload(c, fits, member); };
+  x.cpu = [with, member](const CpuContext& c) { upload(c, with, member); };
   x.record = [member](RecordContext& c) { record(c, member); };
   x.fits = [shapes](const FitContext& c) {
     const auto& f = regions::FrameContext::from(c.frame);
@@ -376,8 +376,8 @@ Executable lookup_executable(bool shapes, U fits, U bits) {
   return x;
 }
 
-void register_shutter_lookup(Registry& r, U fits) {
-  register_shutter_glass(r), register_shutter_motion(r, fits);
+void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
+  register_shutter_glass(r), register_shutter_motion(r, with);
   register_under_surfaces_kind(r), register_under_surfaces(r);
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shutter_lookup: " + error); };
@@ -404,7 +404,7 @@ void register_shutter_lookup(Registry& r, U fits) {
                            {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                            {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
     i.forms = {regions::kPackagePicture, "", {std::vector<std::string>{exprnodes::kForm}, {kShutterForm}, {kY10}, {kSurfacesForm}, {regions::kOverlay, regions::kOverlayTiled}, {kGlassForm}}};
-    i.exec = lookup_executable(shapes, fits);
+    i.exec = lookup_executable(shapes, with);
     require(r.add_implementation(std::move(i), &error));
   }
   require(r.prefer(kShutterLookup, gpu::DeviceClass::VulkanCore, {"shutter.given"}, &error));

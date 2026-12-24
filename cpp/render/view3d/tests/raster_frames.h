@@ -91,10 +91,10 @@ inline void register_overlay(Registry& r, bool tiled) {
 
 /// The production registry of an engine, with the surface kinds' two planes or their linear one, each written to
 /// Readback memory. `raster`: with the forms under test. `tiled`: overlays store only their tiles with ink.
-/// `shutter_fits`, `under`: register_shutter's. `both_sorts`: with the view's member that sorts its lists the other way.
+/// `shutter`: register_shutter's. `both_sorts`: with the view's member that sorts its lists the other way.
 /// `beside`: only the forms of the outputs beside sRGB, or all but those. `codes`: with shutter_codes, for one plane.
 inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool raster = true, bool tiled = false,
-                                                       U shutter_fits = 64, bool under = true, bool both_sorts = false,
+                                                       const ShutterOptions& shutter = {}, bool both_sorts = false,
                                                        std::optional<bool> beside = {}, bool codes = false) {
   Registry r;
   register_today_kinds(r);
@@ -106,10 +106,10 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   if (both_sorts) register_other_tail_sort(r);
   regions::register_composite(r);
   regions::register_composite_views(r);
-  register_shutter(r, shutter_fits, under);
+  register_shutter(r, shutter);
   register_surfaces_kind(r), register_surfaces(r);
   register_lit_kind(r), register_lit(r);
-  register_shutter_lookup(r, shutter_fits);
+  register_shutter_lookup(r, shutter);
   loop::register_output_forms(r);
   loop::test::register_readback_forms(r);
   register_overlay(r, tiled);
@@ -142,7 +142,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
       if (raster) form(raster_output(o, cls), 2, cls == gpu::DeviceClass::VulkanCore ? 3 : 2);
   }
   if (codes)
-    for (FusedForm& f : shutter_codes(r)) {
+    for (FusedForm& f : shutter_codes(r, shutter)) {
       f.chain.back().group = surface(f.id.ends_with("10") ? OutputKind::Surface10 : OutputKind::Surface).id;
       EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
     }

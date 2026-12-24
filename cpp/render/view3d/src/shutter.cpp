@@ -90,10 +90,11 @@ enum Pass : U { Raster, ClearHeads, InitPools, ClearSeen, ClearSamples, ClearGla
                 // The layer under the nearest surfaces, over the samples that the still tiles have been copied from.
                 RasterUnder, ShapesUnder, MotionUnder, ViewUnder, ShadeHidden, ClearOpened, ClearHidden, Codes };
 struct Member {
-  bool under = true, glass = false;
+  ShutterOptions with;
+  bool glass = false;
   U bits = 0;  // of an encoder's samples, which its form writes in the picture's place (codes_step.h); 0 for the node itself
 };
-U varied_slot(const Member& m) { return m.glass ? glass_of(m.under).end() : glass_of(m.under).base; }
+U varied_slot(const Member& m) { return m.glass ? glass_of(m.with.under).end() : glass_of(m.with.under).base; }
 U codes_slots(const Member& m, bool several) { return varied_slot(m) + (several ? 1 : 0); }
 struct Placed {
   Pass pass;
@@ -122,11 +123,11 @@ std::vector<Placed> order(const Member& m, bool overlays) {
   }
   if (m.glass) out.push_back({ReportGlass});
   out.push_back({Sort});
-  if (m.under) for (Pass p : {ClearOpened, ClearHidden}) out.push_back({p});  // what the picture's kernels count in
+  if (m.with.under) for (Pass p : {ClearOpened, ClearHidden}) out.push_back({p});  // what the picture's kernels count in
   if (overlays) out.push_back({ClearVaried});
   out.push_back({Shade});
   if (overlays) out.push_back({ShadeOver});  // while the first view's raster has its samples
-  if (m.under)
+  if (m.with.under)
     for (Pass p : {RasterUnder, ShapesUnder, MotionUnder, ViewUnder, ShadeHidden})
       if (p != ShapesUnder || m.glass) out.push_back({p});
   if (m.bits) out.push_back({Codes});
@@ -151,7 +152,7 @@ U picture_pipeline(U kind, bool one, bool bare) { return Pictures + kind + tile_
 tile_step::Where tiles_at(const Member& m) {
   tile_step::Where at{SlotRef::own(Values), SlotRef::own(Own), SlotRef::own(Lists), SlotRef::own(Counts), SlotRef::own(Given), SlotRef::own(Over),
                       SlotRef::own(Kinds), SlotRef::own(Queue), SlotRef::own(Second), {}, SlotRef::own(Refs)};
-  if (m.glass) at.finished = SlotRef::own(glass_of(m.under).shared(Finished));
+  if (m.glass) at.finished = SlotRef::own(glass_of(m.with.under).shared(Finished));
   return at;
 }
 tile_step::Pass tiles_of(Pass p) {
@@ -306,7 +307,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
   using enum gpu::SlotKind;
   using enum gpu::Memory;
   using Uses = std::vector<UseTemplate>;
-  const bool under = member.under, glassy = member.glass;
+  const bool under = member.with.under, glassy = member.glass;
   const Glass glass = glass_of(under);
   Fragment f;
   f.cpu = true;
@@ -562,7 +563,7 @@ std::string mismatch(const SizeContext& c) {
 }
 
 Sizes sizes(const SizeContext& c, const Member& member) {
-  const bool under = member.under;
+  const bool under = member.with.under;
   Sizes s;
   s.error = mismatch(c);
   if (!s.error.empty()) return s;
@@ -636,8 +637,8 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   return s;
 }
 
-void upload(const CpuContext& c, U fits, const Member& member) {
-  if (member.glass) glass_step::upload(c, kViews, glass_of(member.under).own(0));
+void upload(const CpuContext& c, const Member& member) {
+  if (member.glass) glass_step::upload(c, kViews, glass_of(member.with.under).own(0));
   const auto& f = regions::FrameContext::from(c.frame);
   const U steps = c.nodes.front()->params[Steps].u, margin = f.producers.shutter->margin;
   for (U v = 0; v < kViews; ++v) {
@@ -650,8 +651,8 @@ void upload(const CpuContext& c, U fits, const Member& member) {
     put_motions(*f.producers.shutter, v, c.stream[slot(v, Motions)]);
   }
   regions::composite_step::upload(c, Tables);
-  Params p = params_of(c.frame, f.width() + 2 * margin, f.height() + 2 * margin, steps, fits);
-  p.glass = member.glass && has_glass(c.frame);
+  Params p = params_of(c.frame, f.width() + 2 * margin, f.height() + 2 * margin, steps, member.with);
+  if (member.glass && has_glass(c.frame)) p.flags |= kLayered;
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
   if (member.bits) codes_step::put(f.width(), f.height(), member.bits, c.stream[Values].subspan(sizeof p));
 }
@@ -659,7 +660,7 @@ void upload(const CpuContext& c, U fits, const Member& member) {
 void record(RecordContext& c, const Member& member, std::span<const Placed> order) {
   const auto [pass, view] = order[c.template_index];
   const auto& f = regions::FrameContext::from(c.frame);
-  const bool under = member.under;
+  const bool under = member.with.under;
   const Glass glass = glass_of(under);
   const U steps = c.nodes.front()->params[Steps].u, margin = f.producers.shutter->margin;
   const U width = c.width + 2 * margin, height = c.height + 2 * margin;
@@ -885,7 +886,7 @@ bool fits(const FitContext& c) {
                   shutter_draws(*regions::FrameContext::from(c.frame).description, c.width, c.height) ? 0 : 1, 0);
 }
 
-Executable executable(const Member& member, U most) {
+Executable executable(const Member& member) {
   const auto raster = shaders::view_coded(), motion = shaders::view_motion(), lookup = regions::shaders::shutter(), lookup_one = regions::shaders::shutter_one();
   const auto below = shaders::view_under(), open = shaders::view_open();
   Executable x;
@@ -925,7 +926,7 @@ Executable executable(const Member& member, U most) {
   images_step::with_images(x);
   x.plan = [member](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, member); };
   x.sizes = [member](const SizeContext& c) { return sizes(c, member); };
-  x.cpu = [most, member](const CpuContext& c) { upload(c, most, member); };
+  x.cpu = [member](const CpuContext& c) { upload(c, member); };
   x.record = [member, orders = std::array{order(member, false), order(member, true)}](RecordContext& c) {
     record(c, member, orders[c.nodes.front()->inputs[Overlay].size() > 1]);
   };
@@ -972,10 +973,10 @@ float depth_range(const void* frame, U step) {
   if (c.projection == schema::Projection::Perspective) return 0;
   return c.near > 0 ? std::clamp((c.far - c.near) / c.near, 1.f, 1e4f) : 1e4f;
 }
-Params params_of(const void* frame, U width, U height, U steps, U fits) {
+Params params_of(const void* frame, U width, U height, U steps, const ShutterOptions& with) {
   const auto& f = regions::FrameContext::from(frame);
   const float scale = float(f.height()) / 2160;  // the distances are a 4K picture's
-  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, 4, kViews, 0, fits, (width - f.width()) / 2, 2 * scale, 0, {}, {}, {}};
+  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, 4, kViews, with.follows ? kFollows : 0, with.fits, (width - f.width()) / 2, 2 * scale, 0, {}, {}, {}};
   const auto& eye = camera_of(frame, part(0, steps).step);
   if (eye.projection == schema::Projection::Perspective) p.far = eye.near / (eye.far - eye.near);  // prepare.cpp's projection
   for (U v = 0; v < kViews; ++v) {
@@ -1097,11 +1098,11 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
   }
 }
 
-void register_shutter(Registry& r, U most, bool under) {
+void register_shutter(Registry& r, const ShutterOptions& with) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shutter: " + error); };
   const auto *view = r.kind("engine.view3d"), *composite = r.kind("engine.composite");
-  if (!view || !composite || !most || most > kGiven) throw std::logic_error("register_shutter: after the view's and the composite's kinds, for 1 to 64 motions");
+  if (!view || !composite || !with.fits || with.fits > kGiven) throw std::logic_error("register_shutter: after the view's and the composite's kinds, for 1 to 64 motions");
   NodeKind k;
   k.id = kShutter;
   k.stage = composite->stage;
@@ -1115,7 +1116,7 @@ void register_shutter(Registry& r, U most, bool under) {
   // Two members, the first for the frames without a transparent surface, a card or a surface that changes its shape
   // (graph::Executable::fits).
   for (const bool glass : {false, true}) {
-    const Member member{under, glass};
+    const Member member{with, glass};
     Implementation i;
     i.kind = kShutter;
     i.id = glass ? "shutter.lookup" : "shutter.lookup.opaque";
@@ -1129,27 +1130,27 @@ void register_shutter(Registry& r, U most, bool under) {
       i.needs.push_back({"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }});
     }
     i.forms = {regions::kPackagePicture, "", {std::vector<std::string>{exprnodes::kForm}, {regions::kOverlay, regions::kOverlayTiled}}};
-    i.exec = executable(member, most);
+    i.exec = executable(member);
     require(r.add_implementation(std::move(i), &error));
   }
   require(r.prefer(kShutter, gpu::DeviceClass::VulkanCore, {"shutter.lookup"}, &error));
 }
 
-std::vector<FusedForm> shutter_codes(const Registry& r) {
+std::vector<FusedForm> shutter_codes(const Registry& r, const ShutterOptions& with) {
   std::vector<FusedForm> out;
   for (const U bits : codes_step::kBits) {
     for (const bool glass : {false, true})
-      out.push_back(codes_step::form(kShutter, "shutter.lookup", glass ? "shutter.lookup" : "shutter.lookup.opaque", bits, executable({true, glass, bits}, kGiven)));
+      out.push_back(codes_step::form(kShutter, "shutter.lookup", glass ? "shutter.lookup" : "shutter.lookup.opaque", bits, executable({with, glass, bits})));
     if (r.kind(kShutterLookup))
       for (const bool shapes : {false, true})
-        out.push_back(codes_step::form(kShutterLookup, "shutter.given", shapes ? "shutter.given" : "shutter.given.rigid", bits, lookup_executable(shapes, kGiven, bits)));
+        out.push_back(codes_step::form(kShutterLookup, "shutter.given", shapes ? "shutter.given" : "shutter.given.rigid", bits, lookup_executable(shapes, with, bits)));
   }
   return out;
 }
-void register_shutter_codes(Registry& r) {
+void register_shutter_codes(Registry& r, const ShutterOptions& with) {
   if (!r.kind(output_kind_id(OutputKind::Surface)) || !r.kind(output_kind_id(OutputKind::Surface10))) return;
   std::string error;
-  for (FusedForm& f : shutter_codes(r))
+  for (FusedForm& f : shutter_codes(r, with))
     if (!r.add_fused(std::move(f), &error)) throw std::logic_error("register_shutter_codes: " + error);
 }
 

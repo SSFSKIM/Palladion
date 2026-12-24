@@ -238,6 +238,14 @@ float2 motionAt<let layer : uint>(ViewRef r, float2 at) {
     const int3 p = clamped(at);
     return layer == 1u && r.near1.Load(p).x > 0.0 ? r.motion1.Load(p) : r.motion0.Load(p);
 }
+// The same in a tile where all moves as one. Where nothing is seen it is what the background goes along with there: the
+// longest that comes to the tile (Params' FOLLOWS).
+float2 oneMotion<let layer : uint>(uint tile, float2 at) {
+    const float2 own = motionAt<layer>(g.views[0], at);
+    if ((g.p->flags & FOLLOWS) == 0u || any(own != 0.0) || g.views[0].near0.Load(clamped(at)).y != 0) return own;
+    const float2 solid = unpacked(g.lists[slotOf(0, 0, 1, tile)].v[0]);
+    return layer == 0u || any(solid != 0.0) ? solid : unpacked(g.lists[slotOf(0, 1, 1, tile)].v[0]);
+}
 static const float kNone = -2.0;  // farther than where nothing solid is; view3d/glass_pixel.slang's
 float nearAt<let layer : uint>(ViewRef r, float2 at) {
     const int3 p = clamped(at);
@@ -320,7 +328,7 @@ void pixelOf(ViewRef r, int3 on, bool whole, out float4 c, out float3 d) {
 #ifdef GIVEN
 bool listed(ViewRef r, uint2 xy) { return r.layered != 0u && r.near1.Load(int3(xy, 0)).y != 0.0; }
 #else
-bool listed(ViewRef r, uint2 xy) { return g.p->glass != 0u && r.near1.Load(int3(xy, 0)).y != 0.0; }
+bool listed(ViewRef r, uint2 xy) { return (g.p->flags & LAYERED) != 0u && r.near1.Load(int3(xy, 0)).y != 0.0; }
 #endif
 void lightOf<let glass : bool>(ViewRef r, float2 at, out float4 c, out float3 d) {
     const Cubic q = cubicAt(at);
@@ -648,7 +656,7 @@ Starts startsOf<let kind : uint>(uint k, uint tile, uint2 xy) {
     Starts from;
     from.here = kind == PLAIN ? r.motion0.Load(int3(xy, 0)) : motionAt<0>(r, at);
     from.hereGlass = from.here;
-    if (kind == ALONG_GLASS || (kind == GLASS && (g.kinds[tile] & kOne) != 0u)) from.here = motionAt<1>(r, at);
+    if ((g.kinds[tile] & kOne) != 0u) from.here = kind == ALONG_GLASS || kind == GLASS ? oneMotion<1>(tile, at) : oneMotion<0>(tile, at);
     from.own = kind == PLAIN ? 1u : g.lists[slot].n & 0xffu;
     from.ownGlass = kind == GLASS ? g.lists[slotGlass].n & 0xffu : 0u;
     if (kind != PLAIN) from.solid = motionsOf(slot, from.own);
@@ -888,7 +896,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     float3 s = float3(0);
     bool moved = false;
     if (kind == ALONG || (kind == ALONG_GLASS && kFinishes)) {
-        const float2 motion = motionAt<kind == ALONG_GLASS ? 1u : 0u>(g.views[0], at);
+        const float2 motion = oneMotion<kind == ALONG_GLASS ? 1u : 0u>(tile, at);
         moved = any(motion != 0.0);
         if (moved) lightAlong<kind == ALONG_GLASS>(g.views[0], at, motion, ow, s);
     } else if (kind != STILL && (g.kinds[tile] & 0xffffu) != 0u) {

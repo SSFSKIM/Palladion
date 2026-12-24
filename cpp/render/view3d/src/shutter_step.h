@@ -31,12 +31,13 @@ inline constexpr Address kRefsEnd = kOverlays * kOverlayRef + 16;  // after the 
 struct Params {
   U width, height, tiles_across, tiles_down;
   float apart, tolerance;
-  U most, least, views, glass, fits, margin;
+  U most, least, views, flags, fits, margin;
   float close, far;
   float range[2];
   float depth[4];
   float time[2][4];
 };
+inline constexpr U kLayered = 1, kFollows = 2;  // Params' flags
 static_assert(sizeof(Params) == 112);
 struct Push {
   Address tables = 0, params = 0, views = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, overlay = 0, queue = 0;
@@ -150,7 +151,7 @@ const scene::CameraStep& camera_of(const void* frame, U step);
 float depth_range(const void* frame, U step);
 
 // The Params of a node whose views have this size, margin and all.
-Params params_of(const void* frame, U width, U height, U steps, U fits);
+Params params_of(const void* frame, U width, U height, U steps, const ShutterOptions&);
 
 // A view's motions as its kernels read them: the draws', then the ends of those that change their shape.
 Address motion_bytes(const ShutterData&, U view);
@@ -182,7 +183,7 @@ namespace palladion::render::view3d {
 // engine.shutter.glass' kind, form and implementation (shutter_glass.cpp).
 void register_shutter_glass(graph::Registry&);
 // engine.shutter.need's and engine.shutter.motion's kinds and implementations (shutter_motion.cpp), register_shutter_lookup's first part.
-void register_shutter_motion(graph::Registry&, std::uint32_t fits);
+void register_shutter_motion(graph::Registry&, const ShutterOptions&);
 // engine.shutter.lookup's two members (shutter_lookup.cpp), or with `bits` their forms that end in an encoder's samples (codes_step.h).
-graph::Executable lookup_executable(bool shapes, std::uint32_t fits, std::uint32_t bits = 0);
+graph::Executable lookup_executable(bool shapes, const ShutterOptions&, std::uint32_t bits = 0);
 }  // namespace palladion::render::view3d

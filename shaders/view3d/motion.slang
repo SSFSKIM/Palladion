@@ -61,6 +61,7 @@ float2 resolve<let one : bool>(int2 xy) {
         const DrawMotion d = g.draws[drawOf(code)];
         if (changes(d)) motion = shapeMotion(g.shapes, xy, code);
         else motion = motionOf(d, xy, near, g.scale);
+        motion = resting(motion);
     }
     if (one) ow.rgb = s;
     g.ow.Store(xy, roundHalf4(ow * 0.25));
@@ -185,6 +186,7 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
             const DrawMotion d = layer.draws[drawOf(near.y)];
             if (changes(d)) motion = shapeMotion(layer.shapes, int2(xy), near.y);
             else motion = motionOf(d, int2(xy), depthOf(near.x, layer.range), layer.scale);
+            motion = resting(motion);
             layer.motion.Store(xy, motion);
         } else motion = layer.solid.Load(int3(xy, 0));
         sharedMotion[i] = packed(motion);

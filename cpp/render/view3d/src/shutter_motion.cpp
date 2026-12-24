@@ -207,7 +207,7 @@ std::vector<std::vector<Address>> outputs(const SizeContext& c) {
   return {{(kOpenWords + n) * 4, 0, 0, 0, n * (2 * kLists + kOwn) * kList, n * 4, later ? tile_step::queue_bytes(n) : 16}};
 }
 
-void upload(const CpuContext& c, U fits, bool shapes) {
+void upload(const CpuContext& c, const ShutterOptions& with, bool shapes) {
   const auto& data = data_of(c.frame);
   const U steps = c.nodes.front()->params[Steps].u, view = asked(*c.nodes.front(), shapes).later;
   put_motions(data, view, c.stream[Motions]);
@@ -215,9 +215,9 @@ void upload(const CpuContext& c, U fits, bool shapes) {
   if (shapes) raster_step::upload(c.frame, part(view, steps).step, {c.width, c.height, data.margin}, step, c.stream[Records]);
   const auto chunks = chunk_draws(*data.view);
   std::memcpy(c.stream[Chunks].data(), chunks.data(), chunks.size() * sizeof(U));
-  Params p = params_of(c.frame, c.width, c.height, steps, fits);
+  Params p = params_of(c.frame, c.width, c.height, steps, with);
   p.far = 0;  // the nearness kept is one over the distance
-  p.glass = has_layer(*regions::FrameContext::from(c.frame).description->scene3);
+  if (has_layer(*regions::FrameContext::from(c.frame).description->scene3)) p.flags |= kLayered;
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
 }
 
@@ -309,11 +309,11 @@ void record(RecordContext& c, bool shapes) {
 
 }  // namespace
 
-void register_shutter_motion(Registry& r, U fits) {
+void register_shutter_motion(Registry& r, const ShutterOptions& with) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shutter_lookup: " + error); };
   const NodeKind *view = r.kind("engine.view3d"), *wide = r.kind(kWideSurfaces);
-  if (!view || !wide || !fits || fits > kGiven) throw std::logic_error("register_shutter_lookup: after the views' kinds and the surfaces', for 1 to 64 motions");
+  if (!view || !wide || !with.fits || with.fits > kGiven) throw std::logic_error("register_shutter_lookup: after the views' kinds and the surfaces', for 1 to 64 motions");
   NodeKind k;
   k.stage = Stage::Data;
   PortDecl seen, glass, need;
@@ -358,7 +358,7 @@ void register_shutter_motion(Registry& r, U fits) {
       x.plan = [shapes](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, asked(nodes.front(), shapes)); };
       x.outputs = outputs;
       x.sizes = [shapes](const SizeContext& c) { return sizes(c, shapes); };
-      x.cpu = [fits, shapes](const CpuContext& c) { upload(c, fits, shapes); };
+      x.cpu = [with, shapes](const CpuContext& c) { upload(c, with, shapes); };
       x.record = [shapes](RecordContext& c) { record(c, shapes); };
       x.fits = [shapes](const FitContext& c) { return shapes || c.within("surfaces that change shape", data_of(c.frame).changing.size(), 0); };
       require(r.add_implementation(std::move(i), &error));
