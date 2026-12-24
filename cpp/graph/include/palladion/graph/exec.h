@@ -388,7 +388,6 @@ struct PassTemplate {
   std::string name;
   gpu::PassKind kind = gpu::PassKind::Compute;  // never HandOff or Timestamp: the lowering places those
   std::uint32_t flags = 0;                      // gpu::PassFlags
-  std::uint32_t tile_width = 0, tile_height = 0;  // a Render pass with a tile stage (gpu::PassDecl::tileWidth)
   Axis repeat = Axis::None;
   std::vector<UseTemplate> uses;
   /// Its estimate of one dispatch (Cost). On apple_tile with `dispatch_ns` set, a compute pass (a Compute pass, or a
@@ -402,6 +401,7 @@ struct PassTemplate {
   /// its kernel reads it; only passes that name a slot as their table use it, and CPU work never sees it (CpuContext).
   /// A Compute, Render or Native pass. In the plan's print.
   std::optional<std::uint32_t> table;
+  std::uint32_t tile_width = 0, tile_height = 0;  // a Render pass with a tile stage (gpu::PassDecl::tileWidth)
   bool operator==(const PassTemplate&) const = default;
 };
 
