@@ -272,6 +272,13 @@ uint64_t FrameData::points(const ir::Hash& step, const regions::FrameContext& co
   return s ? bin::drawn_points(*drawn(), s->front.step, context.resources) : 0;
 }
 
+uint64_t FrameData::points(const regions::FrameContext& context) const {
+  std::call_once(points_once_, [&] {
+    for (const auto& s : slots_) points_ += bin::drawn_points(*drawn(), s->front.step, context.resources);
+  });
+  return points_;
+}
+
 const FrontData* FrameData::find_front(const ir::Hash& step) const {
   const Slot* s = slot(step);
   return s && s->front_ready.load(std::memory_order_acquire) ? &s->front : nullptr;
