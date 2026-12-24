@@ -921,6 +921,13 @@ TEST(SceneHashes, NoHashTellsHowDrawsStandInRuns) {
   EXPECT_NE(hash_in(32, 0), one);
 }
 
+/// What is never opaque is another draw than what fades at this frame. No opaque one says it (ir::validate_snapshot).
+TEST(SceneHashes, GlassIsAnotherDrawThanWhatFades) {
+  Draw3 d = World().m, glass = d;
+  d.translucent = glass.translucent = glass.glass = true;
+  EXPECT_NE(draw3_hash(d), draw3_hash(glass));
+}
+
 /// Every field of an image on a surface makes another draw, and a draw without one is as it was.
 TEST(SceneHashes, AnImageOnASurfaceIsHashedWhole) {
   World w;

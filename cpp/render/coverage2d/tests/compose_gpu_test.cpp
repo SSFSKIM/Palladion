@@ -495,9 +495,15 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
         ASSERT_EQ(have.size(), got.want[i].size());
         const auto* a = reinterpret_cast<const uint32_t*>(have.data());
         const auto* b = reinterpret_cast<const uint32_t*>(got.want[i].data());
-        size_t off = 0;
-        for (size_t k = 0; k < 4 * have.size(); ++k) off += !rounds_alike(a[k], b[k]);
-        if (off && first.size() < 600) first += some[i].name + ": " + std::to_string(off) + " words; ";
+        size_t off = 0, at0 = 0;
+        for (size_t k = 0; k < 4 * have.size(); ++k)
+          if (!rounds_alike(a[k], b[k]) && !off++) at0 = k;
+        if (off && first.size() < 2000) {
+          char s[160];
+          std::snprintf(s, sizeof s, ": %zu words, word %zu of %zu,%zu is 0x%08x for 0x%08x; ", off, at0 % 4, at0 / 4 % some[i].size.width,
+                        at0 / 4 / some[i].size.width, a[at0], b[at0]);
+          first += some[i].name + s;
+        }
         wrong += off;
       }
     }
