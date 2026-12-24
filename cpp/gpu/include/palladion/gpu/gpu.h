@@ -1276,8 +1276,9 @@ struct ShaderEntry {
     // too, that the entry's code reads (the tool follows its SPIR-V, and where it cannot tell, a field counts as read),
     // but one its author marked `[MayBeNull]` (palladion/gpu/push.slang), which the kernel tests or reads under a flag
     // alone. A dispatch or draw that pushes one of them as zero refuses the recording, by the pass and the field: a kernel
-    // that reads through it reaches memory at zero, which hangs a GPU, and no validation layer tells of it. A draw's are
-    // its two entries' together.
+    // that reads through it reaches memory at zero, which hangs a GPU, and no validation layer tells of it. A push that
+    // ends before one of them is refused the same way (it can be, where pushBytes is not recorded). A draw's are its two
+    // entries' together.
     // Not among them, so not checked: a DescriptorHandle, an address pushed as a uint64_t, a pointer in memory that the
     // push points to. Nor does the layer check a dispatch of zero groups or a draw of zero vertices, indices or instances,
     // which record nothing, a pass of PassKind::Native, whose work it does not see, or an entry with no record (nullopt):
@@ -1545,7 +1546,7 @@ public:
     // The GPU address of the slot a declared use names (its first byte): the only way to an address for a slot. Zero
     // for a texture slot, a refused slot, or a kPassNoAddress pass. Zero (and handle() zero, location() empty, native()
     // null) once the recording has stopped: a stopped recording's pass records nothing more (Recording). A `use` that is
-    // not one of the pass's refuses the recording by name, here and in handle().
+    // not one of the pass's refuses the recording by name, here and in handle(), location() and stream().
     virtual uint64_t address(uint32_t use) const = 0;
     // The 8-byte value a shader's DescriptorHandle<T> takes for a texture slot a use names (sampled for a Read, storage
     // for a write); for a Structure slot a Compute pass reads, the top-level structure in it, as

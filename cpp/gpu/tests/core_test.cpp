@@ -1364,9 +1364,32 @@ TEST(Recording, ANullPointerThatTheEntryReadsIsRefusedByItsField) {
     EXPECT_EQ(run(*drawn, NoVertices, empty) + run(*drawn, NoInstances, empty), "");
 }
 
-// PassEncoder::address and handle of a use that the pass has not: refused by name. A use it has keeps its zeros: a texture's
-// address, a byte slot's handle, and any address in a pass that takes none.
-TEST(Recording, AnAddressOrAHandleOfNoUseOfThePassIsRefused) {
+// Where the module does not record its block's size, a push that ends before a pointer's 8 bytes do is refused by that
+// pointer, and nothing past the push is read: the block lies at the end of its allocation (a sanitizer's build sees a read).
+TEST(Recording, AShortPushIsRefusedByThePointerItEndsBefore) {
+    Fixture f;
+    auto m = sized({{"cs", EntryStage::Compute, {64, 1, 1}, 0, 0, kPushBytesUnknown, PushPointers{{0, "to"}, {16, "from"}}}});
+    auto cs = f.d().computePipeline({m, "cs", "cs"});
+    ASSERT_TRUE(cs);
+    Builder b;
+    b.compute({{b.scratch(64), W, kStageCompute}});
+    b.lists({0});
+    const PassGraph g = b.build();
+    for (const uint32_t bytes : {0u, 4u, 8u, 16u, 20u, 24u, 32u}) {
+        const std::vector<uint32_t> push(bytes / 4, 1);
+        auto r = f.d().record(f.admit(), g);
+        r->list(0)->compute(0)->dispatch(cs.get(), push.data(), bytes, 1);
+        EXPECT_EQ(r->refusal(), bytes >= 24 ? ""
+                                            : "dispatch: pass 0: pipeline 'cs': a push of " + std::to_string(bytes) +
+                                                  " bytes ends before pointer " + (bytes < 8 ? "to, at byte 0" : "from, at byte 16") +
+                                                  ", which its entry reads");
+    }
+}
+
+// PassEncoder::address, handle, location and stream of a use that the pass has not: refused by name. A use it has keeps its
+// zeros: a texture's address, a byte slot's handle, any address in a pass that takes none, and the stream of a slot that is
+// not written as it is recorded.
+TEST(Recording, WhatAPassAsksOfNoUseOfItsIsRefused) {
     Fixture f;
     Builder b;
     const uint32_t tex = b.texture(), out = b.scratch(64);
@@ -1375,26 +1398,30 @@ TEST(Recording, AnAddressOrAHandleOfNoUseOfThePassIsRefused) {
     b.compute({{tex, R, kStageCompute}}, kPassNoAddress);
     b.lists({0, 1, 2});
     const PassGraph g = b.build();
-    const auto run = [&](uint32_t pass, uint32_t use, bool handle, uint64_t& got) {
+    // What the pass gives for a use: whether it is empty, and what the recording was refused for.
+    const auto run = [&](uint32_t pass, uint32_t use, const std::string& call, bool& empty) {
         auto r = f.d().record(f.admit(), g);
-        PassEncoder* e = r->list(pass)->compute(pass);
-        got = handle ? e->handle(use) : e->address(use);
+        const PassEncoder* e = r->list(pass)->compute(pass);
+        empty = call == "address" ? !e->address(use)
+                : call == "handle" ? !e->handle(use)
+                : call == "location" ? !e->location(use).buffer
+                                     : e->stream(use).empty();
         return r->refusal();
     };
-    uint64_t got = 0;
-    EXPECT_EQ(run(1, 0, true, got), "");
-    EXPECT_NE(got, 0u);
-    EXPECT_EQ(run(1, 1, false, got), "");
-    EXPECT_NE(got, 0u);
-    for (const auto& [pass, use, handle] : {std::tuple{1u, 0u, false}, {1u, 1u, true}, {2u, 0u, false}}) {
-        EXPECT_EQ(run(pass, use, handle, got), "");
-        EXPECT_EQ(got, 0u);
+    bool empty = false;
+    for (const auto& [use, call] : {std::pair{0u, "handle"}, {1u, "address"}, {1u, "location"}}) {
+        EXPECT_EQ(run(1, use, call, empty), "");
+        EXPECT_FALSE(empty) << call;
     }
-    for (const bool handle : {false, true})
+    for (const auto& [pass, use, call] :
+         {std::tuple{1u, 0u, "address"}, {1u, 1u, "handle"}, {2u, 0u, "address"}, {2u, 0u, "location"}, {1u, 1u, "stream"}}) {
+        EXPECT_EQ(run(pass, use, call, empty), "") << call;
+        EXPECT_TRUE(empty) << call;
+    }
+    for (const std::string call : {"address", "handle", "location", "stream"})
         for (const uint32_t use : {2u, 0x80000000u, ~0u}) {
-            EXPECT_EQ(run(1, use, handle, got), std::string(handle ? "handle" : "address") + ": pass 1: use " + std::to_string(use) +
-                                                    " is not one of the pass's 2");
-            EXPECT_EQ(got, 0u);
+            EXPECT_EQ(run(1, use, call, empty), call + ": pass 1: use " + std::to_string(use) + " is not one of the pass's 2");
+            EXPECT_TRUE(empty) << call;
         }
 }
 
