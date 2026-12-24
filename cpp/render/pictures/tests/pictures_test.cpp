@@ -65,6 +65,28 @@ TEST(Pictures, ANormalMapsTexelsAreUnitAndItsCopiesAsShortAsTheyDiffer) {
   EXPECT_EQ(all[3], 9);
 }
 
+TEST(Pictures, AnImageWithHolesSaysHowMuchOfEachTexelIsNone) {
+  // Four by two: the left half clear, and of the right one texel under the threshold.
+  Bytes px;
+  for (const int a : {0, 0, 200, 200, 0, 0, 90, 200}) px.insert(px.end(), {1, 2, 3, std::uint8_t(a)});
+  Bytes all(gpu::textureBytes(render::pictures::texture(Kind::Cut, 4, 2)));
+  ASSERT_EQ(all.size(), (8u + 2u + 1u) * 2);
+  render::pictures::write(Kind::Cut, 4, 2, px, std::as_writable_bytes(std::span(all)), 128);
+  const int alphas[] = {0, 0, 200, 200, 0, 0, 90, 200};
+  for (std::size_t i = 0; i < 8; ++i) EXPECT_EQ(all[2 * i], alphas[i]);
+  EXPECT_EQ(all[1], 0);
+  EXPECT_EQ(all[7], 255);  // the farthest from the holes
+  // Each copy has the mean of what it covers.
+  const double right = (all[5] + all[7] + all[13] + all[15]) / 4.;
+  EXPECT_NEAR(all[19], right, .51);
+  EXPECT_GT(all[19], 120);
+  EXPECT_LT(all[19], 230);
+  EXPECT_NEAR(all[21], (all[17] + all[19]) / 2., .51);
+  // A threshold under all but the clear ones.
+  render::pictures::write(Kind::Cut, 4, 2, px, std::as_writable_bytes(std::span(all)), 1);
+  EXPECT_EQ(all[19], 255);
+}
+
 TEST(Pictures, ATexelAcrossAnEdgeCountsByItsShare) {
   // Three into one, five into two: of five, each takes two and half of the middle.
   Bytes five;

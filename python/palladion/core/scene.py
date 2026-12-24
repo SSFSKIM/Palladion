@@ -1156,6 +1156,8 @@ class _Emitter:
                 fb.SurfaceAddCastsShadows(b, False)
             if maps is not None:
                 fb.SurfaceAddMaps(b, maps)
+                if n.cut:
+                    fb.SurfaceAddCut(b, n.cut)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Camera):
             fb.CameraStart(b)

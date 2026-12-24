@@ -1,7 +1,9 @@
 // engine.view3d's CPU output. No recording, mesh lookup or device lifetime is involved.
 #pragma once
-#include <cstddef>
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -57,6 +59,8 @@ struct DrawRecord {
 };
 static_assert(sizeof(DrawRecord) == 240);
 inline constexpr std::uint32_t kImagesARecord = 5;
+/// The least alpha, 1 to 255, that is no hole where one under `cut` is.
+inline std::uint8_t least_alpha(float cut) { return std::uint8_t(std::clamp(std::ceil(double(cut) * 255 - 1e-4), 1.0, 255.0)); }
 
 struct CardGlyph {
   float xf[4];    // path to plane: a, b, c, d
@@ -90,6 +94,9 @@ struct PreparedView {
   // Geometry and entity indices never depend on sorting, batching or skipping empty outlines.
   std::vector<ir::Hash> meshes;                // one per 3D draw, including repeated hashes; none (zero) for a surface
   std::vector<std::uint32_t> opaque, translucent;  // original 3D draw indices, those with triangles
+  // Whether an image cuts holes into it, which takes another pipeline. In its place among the others: of two surfaces at
+  // one depth the later one is in front.
+  bool cut(std::uint32_t draw) const { return (records[draw].meta[0] >> 2 >> std::uint32_t(schema::SurfaceMapKind::Cut) & 1u) != 0; }
   // The draws of surfaces given as a formula, but not those with an empty grid: element `group` of the view's list of
   // engine.expr_surface products holds its streams, from `offset` on, as this layout describes. Ascending by draw.
   struct Surface {

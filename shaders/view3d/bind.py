@@ -80,6 +80,13 @@ void wearAt(inout DrawRec d, inout VSOut i) {
     if (wearImages(d, gScene.draws, t, floor(i.pos.xy) + 0.5, float2(gScene.step.size.xy), n)) i.nrm = n;
 }
 
+// Which of a pixel's samples see this triangle, of a draw that an image cuts holes into.
+uint coverAt(uint triangle, float4 pos) {
+    const DrawRec d = gScene.draws[gScene.draw];
+    uint* at = gScene.indices + 3u * triangle;
+    return cutCover(d, gScene.draws, cornersAt((uint*)gScene.vertices, uint3(at[0], at[1], at[2]), d), uint2(pos.xy), float2(gScene.step.size.xy), gScene.draw, triangle);
+}
+
 // A fragment's premultiplied colour:""")
     geom = replace(geom, """    float alpha = d.base.a;
     d.base.rgb = surfaceColour(d, i.value);
@@ -95,11 +102,28 @@ void wearAt(inout DrawRec d, inout VSOut i) {
     for name in ("surfaces", "find_surfaces", "lit", "corners", "images"):
         emit(name, (here / f"{name}.slang").read_text())
     opaque = replace(read("opaque"), "    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    wearAt(d, i);\n")
-    opaque = opaque.replace("i.draw", "gScene.draw")
+    opaque = opaque.replace("i.draw", "gScene.draw") + """
+struct CutOut {
+    float4 color : SV_Target0;
+    uint draw : SV_Target1;
+    uint cover : SV_Coverage;
+};
+[shader("fragment")]
+CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
+    CutOut o;
+    o.cover = coverAt(i.triangle, i.pos);
+    if (o.cover == 0u) discard;
+    const OpaqueOut c = opaque<kLightsDynamic>(i, front);
+    o.color = c.color;
+    o.draw = c.draw;
+    return o;
+}
+"""
     emit("view_opaque", replace(opaque, "    OpaqueOut o;", "    if (culled(gScene.draw, front)) discard;\n    OpaqueOut o;"))
     # The views of engine.shutter: one target, the draw's number in its alpha.
     coded = replace(opaque, "    OpaqueOut o;", "    if (culled(gScene.draw, front)) discard;\n    OpaqueOut o;")
     coded = replace(coded, "    uint draw : SV_Target1;     // r32uint\n", "")
+    coded = replace(replace(coded, "    uint draw : SV_Target1;\n", ""), "    o.draw = c.draw;\n", "")
     coded = replace(coded, "    o.draw = gScene.draw + 1u;\n", "    o.color.a = drawCode(gScene.draw, (d.meta.x & kFlagDisplay) != 0);\n")
     emit("view_coded", coded + '\n#include "draw_code.slang"\n')
     # The surfaces under each pixel's nearest one.
@@ -115,7 +139,9 @@ void wearAt(inout DrawRec d, inout VSOut i) {
     emit("glass_pixel", (here / "glass_pixel.slang").read_text())
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
-    build = replace(read("build"), "    int2 p =", "    if (culled(i.draw, front)) return;\n    int2 p =").replace("i.draw", "gScene.draw")
+    build = replace(read("build"), "    int2 p =", """    if (culled(i.draw, front)) return;
+    if (isCut(gScene.draws[i.draw])) coverage &= coverAt(i.triangle, i.pos);
+    int2 p =""").replace("i.draw", "gScene.draw")
     cards = read("card_build")
     def variants(name, text, ids=""):
         emit(f"view_{name}", text)
