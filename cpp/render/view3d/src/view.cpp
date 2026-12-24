@@ -17,6 +17,7 @@
 #include "palladion/render/pictures/pictures.h"
 #include "palladion/render/regions/worker.h"
 #include "id_step.h"
+#include "images_step.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "lit_step.h"
 #include "palladion/render/view3d/abi.h"
@@ -841,8 +842,7 @@ void count_draw(U vertices) {
 }
 // The meshes and the surfaces of `draws`, the surfaces' products being the pass's uses from `first` on (use_surfaces).
 // False where a mesh cannot be pinned: the recording is refused and the pass is not ended.
-// `cut`: the pipeline of those with holes; null where one draws both.
-bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline, gpu::Pipeline* cut, abi::Raster push, const FrameData& f,
+bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipelines& pipelines, abi::Raster push, const FrameData& f,
                  std::span<const U> draws, U first, U k) {
   const auto& v = f.view3d;
   const auto use = surface_uses(c, first);
@@ -865,7 +865,7 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
       push.indices = pin.address + mesh.index_offset;
     }
     const U indices = f.index_count(draw);
-    e.draw(cut && v.cut(draw) ? cut : pipeline, &push, sizeof push, indices);
+    e.draw(v.cut(draw) ? pipelines.cut : v.has_images(draw) ? pipelines.images : pipelines.whole, &push, sizeof push, indices);
     count_draw(indices);
   }
   return true;
@@ -920,6 +920,8 @@ void join_cards(RecordContext& c) {
 void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit, TileResolve choice, Threads threads) {
   const bool pictures = shaded && lists && reads_pictures(*c.nodes.front(), lit);
   const U pass = pass_of(c.template_index, shaded, lists, lit, pictures);
+  const auto pipelines = c.pipelines;
+  c.pipelines = images_step::of_frame(c, !frame(c.frame).view3d.images.empty());
   switch (pass) {
     case WriteAddresses: return id_step::record_addresses(c, c.pipelines.back(), lit, pictures);
     case ClearBins: c.list.fill(c.pass, 0, bin_bytes(frame(c.frame)), 0); return;
@@ -1062,7 +1064,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     e->end();
     return;
   }
-  if (!draw_meshes(c, *e, c.pipelines[films ? BlendFilms : build ? BuildMesh : OpaqueMesh], build ? nullptr : c.pipelines[lists ? CutMesh : OpaqueCutMesh], push, f,
+  if (!draw_meshes(c, *e, build ? images_step::of_draws(pipelines, films ? BlendFilms : BuildMesh) : images_step::of_draws(pipelines, OpaqueMesh, lists ? CutMesh : OpaqueCutMesh), push, f,
                    films ? v.films : !build ? v.opaque : blended ? v.listed : v.translucent,
                    build ? kBuildUses + shaded - films : kOpaqueUses - shaded, c.nodes.front()->params[2].u)) return;
   if (build && !films && !v.glyphs.empty()) {
@@ -1238,7 +1240,7 @@ static void draw(RecordContext& c, const Pipelines& pipelines, U k, bool keep_de
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
   if (under) push.opaque_depth = e->handle(under->nearest);
-  if (draw_meshes(c, *e, pipelines.whole, pipelines.cut, push, f, f.view3d.opaque, kStepUses, k)) e->end();
+  if (draw_meshes(c, *e, pipelines, push, f, f.view3d.opaque, kStepUses, k)) e->end();
 }
 
 void record(RecordContext& c, const Pipelines& pipelines) { draw(c, pipelines, c.nodes.front()->params[2].u, false, {}); }
@@ -1354,7 +1356,7 @@ void record(RecordContext& c, const raster_step::Pipelines& pipelines) {
   abi::Raster push{};
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
-  if (draw_meshes(c, *e, pipelines.whole, pipelines.cut, push, f, f.view3d.opaque, kStepUses, c.nodes.front()->params[2].u)) e->end();
+  if (draw_meshes(c, *e, pipelines, push, f, f.view3d.opaque, kStepUses, c.nodes.front()->params[2].u)) e->end();
 }
 
 }  // namespace id_step
@@ -1510,7 +1512,7 @@ void record_clear(RecordContext& c) { c.list.fill(c.pass, 0, c.sizes.slots[c.tmp
 void record_initialize(RecordContext& c) { c.list.copy(c.pass, 0, 0, c.sizes.slots[c.tmpl.uses[0].slot.index]); }
 void record_report(RecordContext& c) { record_initialize(c); }
 
-void record_films(RecordContext& c, std::span<gpu::Pipeline* const> pipelines, U view, U step, const raster_step::Target& t, bool blended) {
+void record_films(RecordContext& c, const raster_step::Pipelines& pipelines, U view, U step, const raster_step::Target& t, bool blended) {
   const auto& f = frame(c.frame);
   const gpu::Attachment target{.use = 0, .load = true};
   auto* e = c.list.render(c.pass, {&target, 1}, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin});
@@ -1520,11 +1522,11 @@ void record_films(RecordContext& c, std::span<gpu::Pipeline* const> pipelines, U
   push.step = addr(1), push.draws = addr(2), push.opaque_depth = e->handle(c.uses[3][0]);
   push.heads = addr(4), push.counter = addr(5) + view * sizeof(Header), push.nodes = addr(6);
   e->bump({5, view * sizeof(Header), pool_words(c.sizes, c.tmpl.uses[6].slot.index), 8, 0, gpu::BumpForm::Guarded});
-  if (blended && !draw_meshes(c, *e, pipelines[8], nullptr, push, f, f.view3d.films, 7, step)) return;
+  if (blended && !draw_meshes(c, *e, pipelines, push, f, f.view3d.films, 7, step)) return;
   e->end();
 }
 
-void record_build(RecordContext& c, std::span<gpu::Pipeline* const> pipelines, U view, U step, const raster_step::Target& t, bool blended) {
+void record_build(RecordContext& c, const raster_step::Pipelines& meshes, gpu::Pipeline* cards, U view, U step, const raster_step::Target& t, bool blended) {
   const auto& f = frame(c.frame);
   const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
   auto* e = c.list.render(c.pass, {&extent, 1}, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin});
@@ -1535,12 +1537,12 @@ void record_build(RecordContext& c, std::span<gpu::Pipeline* const> pipelines, U
   push.opaque_depth = e->handle(c.uses[5][0]), push.opaque_draw = e->handle(c.uses[6][0]);
   push.heads = addr(7), push.counter = addr(8) + view * sizeof(Header), push.nodes = addr(9);
   e->bump({8, view * sizeof(Header), pool_words(c.sizes, c.tmpl.uses[9].slot.index), 8, 0, gpu::BumpForm::Guarded});
-  if (!draw_meshes(c, *e, pipelines[0], nullptr, push, f, blended ? f.view3d.listed : f.view3d.translucent, kGlassUses, step)) return;
+  if (!draw_meshes(c, *e, meshes, push, f, blended ? f.view3d.listed : f.view3d.translucent, kGlassUses, step)) return;
   if (!f.view3d.glyphs.empty()) {
     push.glyphs = addr(2), push.curves = addr(3), push.words = addr(4);
     push.draw = 0;
     const U vertices = U(f.view3d.glyphs.size() * 6);
-    e->draw(pipelines[1], &push, sizeof push, vertices);
+    e->draw(cards, &push, sizeof push, vertices);
     count_draw(vertices);
   }
   e->end();
@@ -1714,6 +1716,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh]};
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());
     }
+    images_step::with_images(exec);
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };
   add(i, false);
@@ -1746,6 +1749,7 @@ void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
     const auto sort = device_tail_sort(cls) == TailSort::Parallel ? TailSort::Serial : TailSort::Parallel;
     member.group = own->group_id();
     member.id = tail_implementation(cls, counts, sort);
+    images_step::without_images(member.exec);
     auto& modules = member.exec.modules;
     U at = FirstTail;
     for (const auto& other : {tail32_pipeline(sort, shades(cls)), tail128_pipeline(sort, shades(cls))}) {
@@ -1756,6 +1760,7 @@ void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
       pipeline = other;
     }
     member.exec.pipelines.at(MakeArguments) = arguments_pipeline(sort);
+    images_step::with_images(member.exec);
     std::string error;
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   }

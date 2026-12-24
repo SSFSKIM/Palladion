@@ -20,6 +20,7 @@
 #include "palladion/shaders/pld_shutter_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "glass_step.h"
+#include "images_step.h"
 
 namespace palladion::render::view3d {
 namespace {
@@ -701,7 +702,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   const bool one = one_light(c.frame), glassy = member.glass && has_glass(c.frame);
   const auto glass_pipelines = [&] { return c.pipelines.subspan(GlassStep); };
   switch (pass) {
-    case Raster: return raster_step::record(c, {c.pipelines[DrawView], c.pipelines[overlays_pipeline(member.glass) + 1]}, part(view, steps).step, room);
+    case Raster: return raster_step::record(c, images_step::of_draws(c.pipelines, DrawView, overlays_pipeline(member.glass) + 1), part(view, steps).step, room);
     case ClearHeads: return glass_step::record_clear(c);
     case InitPools: return glass_step::record_initialize(c);
     case ReportGlass: return glass_step::record_report(c);
@@ -715,8 +716,9 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
         if (auto* e = c.list.render(c.pass, {&extent, 1}, {})) e->end();
         return;
       }
-      return glass_step::record_build(c, glass_pipelines(), view, part(view, steps).step, room, blends_films(c.frame));
-    case BlendFilms: return glass_step::record_films(c, glass_pipelines(), view, part(view, steps).step, room, blends_films(c.frame));
+      return glass_step::record_build(c, images_step::of_draws(c.pipelines, GlassStep), c.pipelines[GlassStep + 1], view, part(view, steps).step, room, blends_films(c.frame));
+    case BlendFilms:
+      return glass_step::record_films(c, images_step::of_draws(c.pipelines, GlassStep + glass_step::kPipelines - 1), view, part(view, steps).step, room, blends_films(c.frame));
     case GlassArguments: return glass_step::record_arguments(c, glass_pipelines(), view);
     case ClearGlass:
     case ClearDisplay: {  // by itself: where no such light is, its texture is of one pixel
@@ -739,7 +741,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     return it == c.tmpl.uses.end() || c.uses[std::size_t(it - c.tmpl.uses.begin())].empty() ? ~0u : c.uses[std::size_t(it - c.tmpl.uses.begin())][0];
   };
   if (pass == RasterUnder)
-    return raster_step::record_under(c, {c.pipelines[DrawUnder], c.pipelines[overlays_pipeline(member.glass) + 2]}, part(0, steps).step, room,
+    return raster_step::record_under(c, images_step::of_draws(c.pipelines, DrawUnder, overlays_pipeline(member.glass) + 2), part(0, steps).step, room,
                                      {c.pipelines[DrawOpen], use(SlotRef::own(slot(0, Near))), use(SlotRef::own(Opened))});
   auto* e = c.open();
   if (!e) return;
@@ -1018,6 +1020,7 @@ void register_shutter(Registry& r, U most, bool under) {
     }
     x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, "csOverlays", "shutter.csOverlays"});
     x.pipelines.push_back(raster_step::cut(draw)), x.pipelines.push_back(raster_step::cut(again));
+    images_step::with_images(x);
     x.plan = [member](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, member); };
     x.sizes = [member](const SizeContext& c) { return sizes(c, member); };
     x.cpu = [most, member](const CpuContext& c) { upload(c, most, member); };
