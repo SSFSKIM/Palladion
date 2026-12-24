@@ -83,7 +83,8 @@ from .lag import is_typeset, lag_index, lag_units
 from . import stepping as _stepping
 from . import style as _style
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward, _toward_arc
-from .frame import in_plane
+from .frame import in_plane, tilts
+from .spin import lie_flat
 from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, _is_zero, _one_value, _paint_color, undrawn_field
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
@@ -248,6 +249,13 @@ class AnimationBuilder(Animation):
                         f"`.animate.put_start_and_end_on` (or `set_angle`) of {self.mobjects[0]!r} reads its ends from "
                         f"its own points, and {type(w).__name__}{where} writes its geometry before it or beside it: "
                         "the ends it read are not where the line is. Write the ends' change before the geometry's")
+
+    def _turns_in_space(self) -> list:
+        from . import pose
+
+        return [v._real for v in self._views.views.values() if any(
+            op[0] == "affine" and (isinstance(op[3], tuple) or tilts(op[1])) or
+            op[0] == "pose" and pose.turns_in_space(op[1]) for op in v._ops)]
 
     def _left_unfilled(self) -> list:
         """The handles whose fill a `set_opacity` of the chain left alone."""
@@ -1265,6 +1273,7 @@ class _View:
 
         if (solid := turned_box(self._real, ops, self._vs.captured)) is not None:
             return [Lin.of(x) for x in solid[0]], [Lin.of(x) for x in solid[1]]
+        lie_flat(self._real, any(isinstance(op[3], tuple) for op in ops if op[0] == "affine"))
         local = getattr(self._real, "_local_points", None)
         if local is None:
             raise NotImplementedError(
@@ -1275,9 +1284,14 @@ class _View:
         node = self._real.node
         c = self._vs.captured
         W = [[node.read_world(4 * col + row, captured=c) for col in range(4)] for row in range(3)]
-        pts = []
-        for p in np.asarray(local(which == "anchor"), dtype=float):
-            x = [add(add(add(W[i][0] * p[0] if p[0] else 0.0, W[i][1] * p[1] if p[1] else 0.0), 0.0), W[i][3])
+        pts, own = [], local(which == "anchor")
+        if own.dtype == object and c:  # points of values, as they are then
+            from palladion.animation._warp import captured
+
+            own = np.array(captured([X.lift(v) for v in own.reshape(-1)]), dtype=object).reshape(own.shape)
+        for p in own if own.dtype == object else own.astype(float):
+            p = [fold(v) for v in p]
+            x = [add(add(*(0.0 if not is_expr(v) and v == 0 else W[i][j] * v for j, v in enumerate(p[:2]))), W[i][3])
                  for i in range(3)]  # the path is planar in its node: z is the node's
             for op in ops:
                 if op[0] == "shift":
@@ -1323,6 +1337,7 @@ class _View:
                 raise NotImplementedError(f"{_caller_name()} under `.animate` reads the points of {self._real!r} "
                                           f"after its owner {ov._real!r} was moved or sized in the same chain: write "
                                           "the edit that reads them as an animation of its own after this one")
+        lie_flat(self._real, False)
         node = self._real.node
         c = self._vs.captured
         W = [[node.read_world(4 * col + row, captured=c) for col in range(4)] for row in range(3)]

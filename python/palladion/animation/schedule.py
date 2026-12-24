@@ -670,8 +670,8 @@ class Schedule:
                 attached[id(h)] = [f for f in fns if not f == e.fn]
             elif e.kind == "clear":
                 attached[id(h)] = []
-            elif e.kind == "resume" and n not in resumed:  # one call of Manim's recursive method, in its order
-                resumed.add(n)
+            elif e.kind == "resume" and (n, id(e.top)) not in resumed:  # one call of Manim's recursive method, in its order
+                resumed.add((n, id(e.top)))  # and one for each copy of what it was called on
                 top = e.top if e.top is not None else h
                 for x, fn in _resume_calls(top, e.recursive, lambda x: x.submobjects,
                                            lambda x: list(attached.get(id(x), ()))):

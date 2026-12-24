@@ -575,7 +575,7 @@ table RadialGradient {
 /// has no box and takes no part in a layout.
 ///
 /// Refused: a source that holds the user, directly or through other pictures; one with 3D content or LatticeLines, or
-/// that is a clip; a user on an in-world card; the interpolation OkLab.
+/// that is a clip; a user on an in-world card; the interpolation OkLab; a Skew but a constant 0.
 table SoftPicture {
   source:uint = 4294967295 (id: 0);
   tinted:bool (id: 1);   // the user's own FillColor or StrokeColor, times the picture's alpha, in place of its colours
@@ -586,7 +586,7 @@ table SoftPicture {
 
 /// An image as a paint: it fills (0, 0) to (1, 1) of its own space upright, its first row along y = 1. PaintUse.place and
 /// unit act as on a gradient. Before them its own Translation, turn about z (Angle) and Scale act, x and y alone, so that
-/// it slides, turns and grows as anything else does; the other transform properties are not read.
+/// it slides, turns and grows as anything else does. Its Rotation is not read, and a Skew but a constant 0 is refused.
 table ImagePaint {
   data:ResourceRef (id: 0);  // an ImageData
   pixelated:bool (id: 1);    // its pixels are squares, not smoothed
