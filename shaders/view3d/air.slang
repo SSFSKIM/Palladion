@@ -35,7 +35,7 @@ struct AirRow {
     float3 d; float pad1;
 };
 static const uint AIR_TILE = 16u, AIR_KIND = 255u, AIR_COVERS = 1u << 8, AIR_SHOWN = 1u << 9;
-static const uint AIR_BALL = 0u, AIR_HALO = 1u, AIR_HAZE = 2u;
+static const uint AIR_BALL = 0u, AIR_HALO = 1u, AIR_HAZE = 2u, AIR_CONE = 3u, AIR_SHAFT = 4u;  // from the cone on: light alone
 
 // What lies in the air up to some depth.
 struct Air {
@@ -154,6 +154,79 @@ bool airRun(AirLayer l, AirRow r, float2 q, float far, float2 half_, out AirRun 
     return true;
 }
 
+// Light that has an outline and goes one way, on its own axis from 0 to 1, and softly to nothing there: a lamp's cone and a
+// window's shaft. No formula has where such a sum has got to; but over any stretch of a line of sight a few places give it
+// (Gauss), and the same places say where its light lies: two, as far to each side of the middle as it is spread, stand for
+// it where it asks how much mist lies before it.
+struct AirLight {
+    float amount;
+    float2 at;  // along the view
+};
+static const float4 kAirPlaces = float4(0.0694318442, 0.3300094782, 0.6699905218, 0.9305681558), kAirShares = float4(0.1739274226, 0.3260725774, 0.3260725774, 0.1739274226);
+void airWithin(float p, float d, float lo, float hi, inout float a, inout float b) {  // the part of a..b where p + d t is
+    d = abs(d) < 1e-7 ? 1e-7 : d;
+    const float x = (lo - p) / d, y = (hi - p) / d;
+    a = max(a, min(x, y)), b = min(b, max(x, y));
+}
+float airFade(float z) { const float v = saturate(1.0 - z * z); return v * v; }
+float airSide(float x, float soft) { return smoothstep(0.0, 1.0, saturate((1.0 - abs(x)) / soft)); }
+bool airLight(AirLayer l, AirRow r, float2 q, float s, out AirLight o) {
+    const float3 side = r.px * q.x + r.py * q.y, p = r.p + side, d = r.d + side * r.inv;
+    const bool cone = (l.kind & AIR_KIND) == AIR_CONE;
+    float a = -r.at, b = s - r.at;  // from the eye to there, counted from the row's own distance
+    o.amount = 0.0, o.at = float2(0);
+    airWithin(p.z, d.z, 0.0, 1.0, a, b);
+    float4 at, much;  // of the light in up to three stretches: how much, times where, and times where squared
+    float all = 0.0, where = 0.0, spread = 0.0;
+    if (cone) {
+        // Its radius is l.a at the lamp and 1 at its end, and its light falls as the square of that. Along one over the
+        // radius that is a polynomial, so the places stand evenly in perspective.
+        const float grows = 1.0 - l.a, rp = l.a + grows * p.z, rd = grows * d.z;
+        float A = dot(d.xy, d.xy) - rd * rd;
+        const float B = dot(p.xy, d.xy) - rp * rd, C = dot(p.xy, p.xy) - rp * rp, D = B * B - A * C;
+        A = abs(A) < 1e-9 ? 1e-9 : A;
+        if (D > 0.0) {
+            const float u = -(B + (B < 0.0 ? -1.0 : 1.0) * sqrt(D)), x = u / A, y = C / (abs(u) < 1e-20 ? 1e-20 : u);
+            const float lo = min(x, y), hi = max(x, y);
+            if (A > 0.0) a = max(a, lo), b = min(b, hi);
+            else if (rd > 0.0) a = max(a, hi);
+            else b = min(b, lo);
+        } else if (A > 0.0) return false;
+        if (!(a < b)) return false;
+        const float ra = max(rp + rd * a, 1e-6), rb = max(rp + rd * b, 1e-6);
+        const float4 even = rb + (ra - rb) * kAirPlaces;
+        at = a + (b - a) * kAirPlaces * ra / even;
+        [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+            const float2 v = (p.xy + d.xy * at[i]) * even[i] / (ra * rb);
+            const float open = saturate(1.0 - dot(v, v));
+            much[i] = kAirShares[i] * open * open * airFade(p.z + d.z * at[i]);
+        }
+        much *= (b - a) / (ra * rb);
+        all = dot(much, float4(1)), where = dot(much, at), spread = dot(much, at * at);
+    } else {
+        airWithin(p.x, d.x, -1.0, 1.0, a, b), airWithin(p.y, d.y, -1.0, 1.0, a, b);
+        if (!(a < b)) return false;
+        // Up one side, level, and down the other. Where it is nowhere level, up and down meet where it is thickest, about.
+        float from = a, to = b;
+        airWithin(p.x, d.x, l.a - 1.0, 1.0 - l.a, from, to), airWithin(p.y, d.y, l.a - 1.0, 1.0 - l.a, from, to);
+        if (!(from < to)) from = to = clamp(-dot(p.xy, d.xy) / max(dot(d.xy, d.xy), 1e-20), a, b);
+        const float ends[4] = {a, from, to, b};
+        [ForceUnroll] for (uint k = 0; k < 3; ++k) {
+            const float long = ends[k + 1] - ends[k];
+            at = ends[k] + long * kAirPlaces;
+            [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+                const float3 v = p + d * at[i];
+                much[i] = kAirShares[i] * long * airSide(v.x, l.a) * airSide(v.y, l.a) * airFade(v.z);
+            }
+            all += dot(much, float4(1)), where += dot(much, at), spread += dot(much, at * at);
+        }
+    }
+    if (!(all > 0.0)) return false;
+    const float middle = where / all, away = sqrt(max(spread / all - middle * middle, 0.0));
+    o.amount = l.gain * length(d) * all, o.at = r.at + float2(middle - away, middle + away);
+    return true;
+}
+
 uint airWords(AirHead* air) { return (air->layers + 31u) / 32u; }
 uint airTile(AirHead* air, float2 place) {
     const uint2 at = min(uint2(max(place, 0.0)) / AIR_TILE, uint2(air->across, air->down) - 1u);
@@ -178,14 +251,23 @@ Air airTo(AirHead* air, float2 place, float s, float t = 0.0) {
         for (uint left = bits[w]; left != 0u; left &= left - 1u) {
             const uint k = 32u * w + firstbitlow(left);
             const AirLayer l = layer[k];
-            AirRun r;
-            if (!airRun(l, airRow(row + k * moments, moments, t), q, s, half_, r)) continue;
             const bool covers = (l.kind & AIR_COVERS) != 0u, shown = (l.kind & AIR_SHOWN) != 0u;
-            const float amount = min(r.run(s) - r.run(0.0), covers ? 80.0 : 1e30);
-            if (!(amount > 0.0)) continue;
-            const float gone = 1.0 - exp(-amount);
-            const float2 at = covers ? float2(r.reach(0.0, -log(1.0 - 0.2113249 * gone)), r.reach(0.0, -log(1.0 - 0.7886751 * gone)))
-                                     : float2(r.reach(0.0, 0.2113249 * amount), r.reach(0.0, 0.7886751 * amount));
+            const AirRow line = airRow(row + k * moments, moments, t);
+            float amount, gone = 0.0;
+            float2 at;
+            if ((l.kind & AIR_KIND) >= AIR_CONE) {
+                AirLight r;
+                if (!airLight(l, line, q, s, r)) continue;
+                amount = r.amount, at = r.at;
+            } else {
+                AirRun r;
+                if (!airRun(l, line, q, s, half_, r)) continue;
+                amount = min(r.run(s) - r.run(0.0), covers ? 80.0 : 1e30);
+                if (!(amount > 0.0)) continue;
+                gone = 1.0 - exp(-amount);
+                at = covers ? float2(r.reach(0.0, -log(1.0 - 0.2113249 * gone)), r.reach(0.0, -log(1.0 - 0.7886751 * gone)))
+                            : float2(r.reach(0.0, 0.2113249 * amount), r.reach(0.0, 0.7886751 * amount));
+            }
             float2 before = float2(0);
             for (uint v = 0; v < coverWords; ++v) {
                 uint others = bits[v];

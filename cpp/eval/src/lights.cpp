@@ -59,10 +59,13 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (const S::Density* a = n.kind_as_Density()) {
       const ir::DiagnosticCode& kDensity = ir::code("DENSITY_INVALID");
-      const bool halo = a->kind() == S::DensityKind::Halo, haze = a->kind() == S::DensityKind::Haze;
+      const bool halo = a->kind() == S::DensityKind::Halo, haze = a->kind() == S::DensityKind::Haze, ball = a->kind() == S::DensityKind::Ball;
+      const bool one_way = a->kind() == S::DensityKind::Cone || a->kind() == S::DensityKind::Shaft;
       if (a->kind() > S::DensityKind::MAX) wrong(kDensity, "is a Density of no kind");
       if (halo && (!(a->core() > 0) || !std::isfinite(a->core()))) wrong(kDensity, "is a Halo whose core is not a finite number above 0");
-      if (!halo && a->core() != S::DensityT().core) wrong(kDensity, "states a core, which only a Halo has");
+      if (one_way && !(a->core() > 0 && a->core() <= 1)) wrong(kDensity, "is a Cone or a Shaft whose core is not over 0 and up to 1");
+      if (one_way && a->covers()) wrong(kDensity, "is a Cone or a Shaft that covers: those are light");
+      if ((ball || haze) && a->core() != S::DensityT().core) wrong(kDensity, "states a core, which a Ball and a Haze do not have");
       if (!(a->height() >= 0) || !std::isfinite(a->height())) wrong(kDensity, "has a height that is not a finite number of at least 0");
       if (!haze && a->height() != 0) wrong(kDensity, "states a height, which only a Haze has");
       if (haze && !a->covers()) wrong(kDensity, "is a Haze that covers nothing");

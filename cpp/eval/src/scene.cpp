@@ -857,7 +857,7 @@ bool Preparer::node(std::uint32_t i) {
     }
     case S::NodeKind::Density: {
       const S::Density& a = *n.kind_as_Density();
-      p.density = {a.kind(), a.covers(), a.kind() == S::DensityKind::Halo ? float(a.core()) : 0, float(a.height())};
+      p.density = {a.kind(), a.covers(), a.kind() == S::DensityKind::Ball || a.kind() == S::DensityKind::Haze ? 0 : float(a.core()), float(a.height())};
       e_.densities = true;
       return true;
     }

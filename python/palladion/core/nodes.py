@@ -2228,7 +2228,8 @@ class Light(Node):
         return self
 
 
-DENSITY_KINDS = {"ball": fb.DensityKind.Ball, "halo": fb.DensityKind.Halo, "haze": fb.DensityKind.Haze}
+DENSITY_KINDS = {"ball": fb.DensityKind.Ball, "halo": fb.DensityKind.Halo, "haze": fb.DensityKind.Haze, "cone": fb.DensityKind.Cone,
+                 "shaft": fb.DensityKind.Shaft}
 
 
 class Density(Node):
@@ -2240,6 +2241,9 @@ class Density(Node):
     - "halo": the light round a lamp whose radius is `core` of the ball's.
     - "haze": everywhere, always a mist. With a `height` in metres it is as thick at the node's place and below it, and
       thins above, along its local +Z, to 1 / e at that height.
+    - "cone": light from a lamp whose radius is `core` at the node's place, along its local +Z to the radius 1 at 1, where it ends
+      softly; a beam where `core` is 1.
+    - "shaft": light from a window, -1 to 1 along +X and +Y, along +Z to 1; its sides are soft over `core` of that.
 
     `strength` is of a light how much of its colour is added where one looks through its middle, times `opacity`; of a mist
     how many times as thick it is as one that hides `opacity` of what lies behind its middle; of a haze how thick a metre of
@@ -2256,13 +2260,15 @@ class Density(Node):
                  height: float | None = None, color=None, **kw):
         if kind not in DENSITY_KINDS:
             raise ValueError(f"Density(kind={kind!r}): it is one of {', '.join(map(repr, DENSITY_KINDS))}")
-        for what, stated, of in (("core", core, "halo"), ("height", height, "haze")):
+        for what, stated, of in (("core", core, ("halo", "cone", "shaft")), ("height", height, ("haze",))):
             if stated is None:
                 continue
-            if kind != of:
-                raise TypeError(f"Density(kind={kind!r}): {what} is of a {of}")
+            if kind not in of:
+                raise TypeError(f"Density(kind={kind!r}): {what} is of a {' or a '.join(of)}")
             if isinstance(stated, Expr) or not math.isfinite(stated) or stated <= 0:
                 raise ValueError(f"Density({what}={stated!r}): a finite number above 0")
+            if stated > 1 and kind in ("cone", "shaft"):
+                raise ValueError(f"Density(kind={kind!r}, {what}={stated!r}): up to 1")
         super().__init__(*children, **kw)
         self.density_kind, self.covers = DENSITY_KINDS[kind], bool(covers) or kind == "haze"
         self.core, self.height = None if core is None else float(core), None if height is None else float(height)

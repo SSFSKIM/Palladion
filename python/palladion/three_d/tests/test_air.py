@@ -2,6 +2,7 @@
 
 import math
 
+import numpy as np
 import pytest
 
 import palladion as P
@@ -9,6 +10,7 @@ from palladion.core import Density
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.frame import quaternion_matrix
 from palladion.theme.colors import srgb_to_linear
 
 BACKGROUND = "#203040"
@@ -85,10 +87,45 @@ def test_they_are_animated_and_follow_values_as_solids_do():
 @pytest.mark.parametrize("wrong, says", [
     (lambda: P.Halo(radius=0), "radius"), (lambda: P.Halo(strength=-1), "strength"), (lambda: P.Halo(lamp=0), "lamp"),
     (lambda: P.Haze(half_at=0), "half_at"), (lambda: P.Haze(height=0), "height"), (lambda: P.Haze(floor=1), "height="),
-    (lambda: P.Haze(opacity=2), "opacity")])
+    (lambda: P.Haze(opacity=2), "opacity"), (lambda: P.LightCone(P.ORIGIN, P.UP, lamp=2), "lamp"),
+    (lambda: P.LightShaft([(0, 0, 0), (0, 1, 0), (0, 1, 1), (0, 0, 1)], P.UP), "along the window"),
+    (lambda: P.LightShaft([(0, 0, 0), (0, 1, 1), (0, 1, 0), (0, 0, 1)], P.RIGHT), "rectangle"),
+    (lambda: P.LightShaft(3, P.RIGHT), "four corners")])
 def test_what_cannot_be_is_refused_by_name(wrong, says):
     with pytest.raises(DiagnosticError, match=says):
         wrong()
+
+
+def ends(light) -> np.ndarray:
+    """Where the light's own places (0, 0, 0), (1, 0, 0), (0, 1, 0) and (0, 0, 1) are, as the engine puts them."""
+    n = light.node
+    K = np.eye(3)
+    K[0, 1], K[0, 2], K[1, 2] = n.skew
+    own = np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)], float) * n.scale
+    return own @ (quaternion_matrix(n.rotation) @ K).T + n.translation
+
+
+def test_a_cone_runs_from_the_lamp_to_where_it_ends():
+    cone = P.LightCone((1, 2, 5), (1, 0, 0), 2, "#ffd9a0", strength=.7)
+    at = ends(cone)
+    assert np.allclose(at[0], (1, 2, 5)) and np.allclose(at[3], (1, 0, 0)) and np.linalg.norm(at[1] - at[0]) == pytest.approx(2)
+    (got,) = packed(cone.shift(P.OUT), play=(cone.animate.set(strength=0),))
+    assert (got["kind"], got["covers"], got["core"]) == (fb.DensityKind.Cone, False, .05)
+    (beam,) = packed(P.LightCone(P.ORIGIN, P.UP, .1, lamp=1))
+    assert beam["core"] == 1
+
+
+def test_a_shaft_leans_from_its_window_as_the_light_falls():
+    corners = [(0, 0, 1), (0, 2, 1), (0, 2, 4), (0, 0, 4)]  # in a wall that faces x
+    for window in (corners, P.Box(.02, 2, 3).move_to((0, 1, 2.5))):
+        shaft = P.LightShaft(window, direction=(1, 0, -1), length=5)
+        at = ends(shaft)
+        assert np.allclose(at[0], (0, 1, 2.5)) and np.allclose(at[3], at[0] + 5 / math.sqrt(2) * np.array((1, 0, -1)))
+        assert sorted(np.linalg.norm(at[k] - at[0]) for k in (1, 2)) == pytest.approx([1, 1.5]) and abs(at[1:3, 0]).max() < 1e-9
+        assert np.allclose(ends(P.LightShaft(window, direction=(-1, 0, -1), length=5))[3], at[0] + 5 / math.sqrt(2) * np.array((-1, 0, -1)))
+    hour = P.ValueTracker(0)
+    (got,) = packed(P.LightShaft(corners, direction=(1, hour.get_value(), -1)), play=(hour.animate.set_value(1),))
+    assert got["kind"] == fb.DensityKind.Shaft and got[fb.PropertyId.Skew] == "follows"
 
 
 def halo_of(solid) -> Density:

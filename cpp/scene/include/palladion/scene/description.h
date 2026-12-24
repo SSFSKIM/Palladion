@@ -442,8 +442,11 @@ struct Card {
 /// Ball: (1 - r^2)^2 within the unit ball. Halo: 1 / (r^2 + a^2) there, less its value at the rim, a = shape[0]. Haze:
 /// everywhere, even; or where shape[0], its height in metres, is over 0, as thick at the pose's place and below, and
 /// above it thinning along the pose's third axis, to 1/e at that height.
+/// Two go along the third axis from 0 to 1, times (1 - z^2)^2, and are light alone. Cone: round it, r = a at 0 and 1 at 1
+/// between them, a = shape[0], (1 - (d/r)^2)^2 / r^2 at the distance d from the axis; a beam where a is 1. Shaft: from -1 to 1 along
+/// the other two axes, with sides that rise smoothly within shape[0] of them.
 struct Density {
-  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2 };
+  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4 };
   Kind kind = Kind::Ball;
   /// Mist covers what lies behind it, in its colour. Light only adds its own.
   bool covers = false;

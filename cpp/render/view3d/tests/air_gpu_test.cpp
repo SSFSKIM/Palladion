@@ -101,6 +101,14 @@ double enters(const Cube& c, const Line& l) {
   }
   return lo < hi ? lo : INFINITY;
 }
+// Of a cone and a shaft, in their own space.
+double along(const scene::Density& d, D3 u) {
+  if (u[2] < 0 || u[2] > 1) return 0;
+  const double a = d.shape[0], end = 1 - u[2] * u[2], r = a + (1 - a) * u[2];
+  const auto side = [&](double x) { const double t = std::clamp((1 - std::fabs(x)) / a, 0., 1.); return t * t * (3 - 2 * t); };
+  const double v = d.kind == Kind::Cone ? std::max(1 - (u[0] * u[0] + u[1] * u[1]) / (r * r), 0.) / r : std::sqrt(side(u[0]) * side(u[1]));
+  return v * v * end * end;
+}
 double thickness(const scene::Density& d, D3 x) {
   const auto& p = d.pose[0];
   const D3 v = x + D3{-p.at[0], -p.at[1], -p.at[2]};
@@ -110,6 +118,7 @@ double thickness(const scene::Density& d, D3 x) {
     u[k] = dot(axis, v) / dot(axis, axis);
   }
   if (d.kind == Kind::Haze) return d.shape[0] > 0 ? std::exp(-std::max(u[2] / d.shape[0], 0.)) : 1;
+  if (d.kind >= Kind::Cone) return along(d, u);
   const double r2 = dot(u, u), a2 = double(d.shape[0]) * d.shape[0];
   if (r2 >= 1) return 0;
   return d.kind == Kind::Ball ? (1 - r2) * (1 - r2) : 1 / (r2 + a2) - 1 / (1 + a2);
@@ -151,7 +160,7 @@ D3 seen(const AirShot& s, double px, double py) {
     double middle = 0;
     for (int i = 0; i < 4000 && a.kind != Kind::Haze; ++i) {
       const double u = (i + .5) / 2000 - 1, a2 = double(a.shape[0]) * a.shape[0];
-      middle += (a.kind == Kind::Ball ? (1 - u * u) * (1 - u * u) : 1 / (u * u + a2) - 1 / (1 + a2)) / 2000;
+      middle += (a.kind >= Kind::Cone ? along(a, {u, 0, .5}) : a.kind == Kind::Ball ? (1 - u * u) * (1 - u * u) : 1 / (u * u + a2) - 1 / (1 + a2)) / 2000;
     }
     double own = longer;
     if (a.kind != Kind::Haze) {
@@ -277,6 +286,17 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
   const auto even = [](auto domain) { return density(Kind::Haze, true, domain, {.6f, .62f, .7f}, .05f, {}); };
   const auto low = [](auto domain) { return density(Kind::Haze, true, domain, {.7f, .5f, .4f}, .25f, upward(-1.5), .8f); };
   const auto puff = [](auto domain, double x, double z) { return density(Kind::Ball, true, domain, {.8f, .85f, .9f}, 1.6f, placed({x, 0, z}, {1.8, 1.2, 1.4}, -.5)); };
+  // A lamp up at the left that shines down to the right, and a window's light from above.
+  const auto cone = [](auto domain, float lamp) {
+    auto d = density(Kind::Cone, false, domain, {1, .8f, .5f}, .5f, {}, lamp);
+    d.pose[0].turn = {.8f, .6f, 0, 0, 0, 0, 1.2f, 0, 3, -4, 0, 0, 0, 0, 0, 1}, d.pose[0].at = {-2.2, 2.6, .6};
+    return d;
+  };
+  const auto shaft = [](auto domain, float soft) {
+    auto d = density(Kind::Shaft, false, domain, {.7f, .8f, 1}, .4f, {}, soft);
+    d.pose[0].turn = {0, .3f, .4f, 0, .9f, 0, 0, 0, 0, -4, 3, 0, 0, 0, 0, 1}, d.pose[0].at = {1.6, 3, -2};
+    return d;
+  };
   const std::vector<std::pair<const char*, AirShot>> shots{
       {"solids and glass alone", {with_glass(), {}}},
       {"a glow among solids", {kSolids, {glow(kShown, 1.2, .6)}}},
@@ -287,6 +307,9 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
       {"parallel lines of sight", {with_glass(), {low(kShown), halo(kShown), puff(kShown, 1.6, 1)}, true}},
       {"the eye in a cloud", {with_glass(), {density(Kind::Ball, true, kShown, {.7f, .7f, .7f}, 1.5f, placed({.5, 0, kEye - 1}, {4, 4, 4})), glow(kShown, 0, kEye - .5)}}},
       {"scene light", {with_glass(), {glow(kScene, 1.2, .6), even(kScene), halo(kScene), puff(kScene, -.8, 1)}}},
+      {"a lamp's cone and a beam", {kSolids, {cone(kShown, .08f), density(Kind::Cone, false, kShown, {.2f, 1, .4f}, .6f, placed({2.5, .5, -4}, {.3, .3, 9}, -.3), 1)}}},
+      {"a window's light", {kSolids, {shaft(kShown, .15f), low(kShown)}}},
+      {"cones and shafts of scene light in mist, and glass", {with_glass(), {cone(kScene, .1f), shaft(kScene, .3f), even(kScene), puff(kScene, -.8, 1)}}},
       {"both kinds", {with_glass(), {glow(kScene, 1.2, .6), even(kShown), low(kScene), halo(kShown)}}},
   };
   for (const auto& [name, s] : shots) {

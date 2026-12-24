@@ -65,10 +65,12 @@ Map placed(const Density& d, const scene::Vec3d& origin, U step) {
   return {column(0), column(1), column(2), {p.at[0] - origin[0], p.at[1] - origin[1], p.at[2] - origin[2]}};
 }
 
-// Of a Halo, its sum through the middle.
+// Its sum through the middle, across what has a length.
 double through_middle(const Density& d) {
+  const double a = d.shape[0], half = 9. / 16;  // what is left halfway along
   if (d.kind == Density::Kind::Ball) return 16. / 15;
-  const double a = d.shape[0];
+  if (d.kind == Density::Kind::Cone) return 16. / 15 / ((1 + a) / 2) * half;
+  if (d.kind == Density::Kind::Shaft) return (2 - a) * half;
   return 2 / a * std::atan(1 / a) - 2 / (1 + a * a);
 }
 
@@ -101,6 +103,31 @@ void ball_bounds(const Map& m, const Sight& e, Box& box) {
   }
 }
 
+// A Cone's or a Shaft's: by its eight corners, which lie round it.
+void corner_bounds(const Density& a, const Map& m, const Sight& e, Box& box) {
+  const V3 view[3] = {1 / dot(e.across, e.across) * e.across, 1 / dot(e.up, e.up) * e.up, 1 / dot(e.ahead, e.ahead) * e.ahead};
+  V3 seen[8];
+  int before = 0;
+  for (int k = 0; k < 8; ++k) {
+    const double z = k >> 2, r = a.kind == Density::Kind::Cone && z == 0 ? a.shape[0] : 1;
+    const V3 p = m.turn({k & 1 ? r : -r, k & 2 ? r : -r, z}) + m.at - e.eye;
+    seen[k] = {dot(view[0], p), dot(view[1], p), dot(view[2], p)};
+    before += seen[k][2] > 1e-6;
+  }
+  if (!before) return;
+  if (e.perspective && before < 8) return box.whole();
+  for (const V3& p : seen)
+    for (int c = 0; c < 2; ++c) {
+      const double v = e.perspective ? p[std::size_t(c)] / p[2] : p[std::size_t(c)];
+      box.lo[c] = std::min(box.lo[c], v), box.hi[c] = std::max(box.hi[c], v);
+    }
+}
+void bounds(const Density& a, const Map& m, const Sight& e, Box& box) {
+  if (Map in; !inverse(m, in)) return;
+  if (a.kind >= Density::Kind::Cone) corner_bounds(a, m, e, box);
+  else ball_bounds(m, e, box);
+}
+
 std::vector<const Density*> in_order(const scene::Scene3& s) {  // those that cover first
   std::vector<const Density*> out;
   for (const bool covers : {true, false})
@@ -131,8 +158,7 @@ Tiles tiles_of(const Density& a, const Map* at, std::span<const Sight> eyes, con
   Box box;
   if (a.kind == Density::Kind::Haze) box.whole();
   else
-    for (std::size_t k = 0; k < eyes.size(); ++k)
-      if (Map in; inverse(at[k], in)) ball_bounds(at[k], eyes[k], box);
+    for (std::size_t k = 0; k < eyes.size(); ++k) bounds(a, at[k], eyes[k], box);
   if (where) *where = box;
   return tiles_of(box, p);
 }
@@ -152,7 +178,7 @@ Pace pace_of(const Density& a, std::span<const Map> at, std::span<const Sight> e
   Box before;
   for (std::size_t k = 0; k < at.size(); ++k) {
     Box now;
-    if (Map in; inverse(at[k], in)) ball_bounds(at[k], eyes[k], now);
+    bounds(a, at[k], eyes[k], now);
     if (!(now.lo[0] <= now.hi[0])) continue;
     const double px[2] = {p.width / 2., p.height / 2.};
     width = std::min({width, (now.hi[0] - now.lo[0]) * px[0], (now.hi[1] - now.lo[1]) * px[1]});
@@ -163,8 +189,9 @@ Pace pace_of(const Density& a, std::span<const Map> at, std::span<const Sight> e
     }
     before = now;
   }
-  // A Ball is about as wide as half of its side, a Halo's bright middle as its core.
-  const double narrow = 1 / std::max(width * (a.kind == Density::Kind::Ball ? .25 : std::max(.5 * a.shape[0], .02)), 1.);
+  // A Ball is about as wide as half of its side, a Halo's bright middle as its core, a Cone's as the lamp; a Shaft's side as it
+  // is soft.
+  const double narrow = 1 / std::max(width * (a.kind == Density::Kind::Ball ? .25 : std::max((a.kind == Density::Kind::Cone ? .25 : .5) * a.shape[0], .02)), 1.);
   // Something may turn where it is, or pass by the eye.
   return {float(std::min(at.size() > 1 ? std::max(way * more * narrow, .1) : 0., 1000.)), float(narrow)};
 }
@@ -223,12 +250,12 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<co
   for (U i = 0; i < n; ++i) {
     const Density& a = *order[i];
     for (std::size_t k = 0; k < steps.size(); ++k) maps[k] = placed(a, s.origin, steps[k]);
-    // A Ball's or a Halo's rows are stated at its own distance, where rounding matters least; behind the eye or at it, a
+    // What has a place has its rows stated at its own distance, where rounding matters least; behind the eye or at it, a
     // little before it. One distance for all moments, between which a row is then linear.
     double own = 1;
     if (Map in; a.kind != Density::Kind::Haze && inverse(maps[steps.size() / 2], in)) {
       const Sight& e = eyes[steps.size() / 2];
-      const V3 eye = in.turn(e.eye) + in.at, ahead = in.turn(e.ahead);
+      const V3 eye = in.turn(e.eye) + in.at - V3{0, 0, a.kind >= Density::Kind::Cone ? .5 : 0.}, ahead = in.turn(e.ahead);
       own = std::max(-dot(eye, ahead) / dot(ahead, ahead), .25 / std::sqrt(dot(ahead, ahead)));
     }
     for (std::size_t k = 0; k < steps.size(); ++k) {
@@ -250,7 +277,7 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<co
         r.at = float(own), r.inv = e.perspective ? float(1 / own) : 0;
         put(r.p, eye + double(r.at) * ahead), put(r.d, ahead), put(r.px, wide * x), put(r.py, wide * y);
       } else {
-        r.p[0] = 2;  // beside the unit ball, whatever the line of sight
+        r.p[0] = 2, r.p[2] = 2;  // beside it, whatever the line of sight
       }
       std::memcpy(out, &r, sizeof r), out += sizeof r;
     }
