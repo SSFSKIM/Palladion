@@ -83,6 +83,10 @@ struct PrefillPush {  // overlay2d's test-only prefill of the ids
 };
 static_assert(sizeof(PrefillPush) == 24);
 
+// The most dispatches of one chunk of the composite: the records, the flat tiles' ids, and each kind of tile (V_KINDS) with
+// its complex pixels.
+inline constexpr uint32_t kComposeDispatches = 10;
+
 struct CostRow {
   gpu::DeviceClass device_class;
   graph::Cost compose;  // without ids

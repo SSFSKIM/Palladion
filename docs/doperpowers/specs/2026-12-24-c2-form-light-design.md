@@ -149,6 +149,6 @@ First build, sections 1 to 3:
 - A figure of 40 pixels shows no flicker while the lamp moves.
 - Measured on the L4: one figure of a quarter of the frame, and the full shot of three near and three far, at 1080p and 4K; frames without forms cost what they do now.
 
-For section 6: a frame of forms with one colour each costs the same with the code for a `base` in the kernel as without it. If it doesn't, forms with a base get a kernel of their own. **Measured: 4 % more** (the table in section 3). They share it for now: a fifth kind of tile costs two more pipelines and a bit of every tile's head, for some 0.03 ms in a frame of forms. It is worth taking up again once frames are full of them.
+For section 6: a frame of forms with one colour each costs the same with the code for a `base` in the kernel as without it. If it doesn't, forms with a base get a kernel of their own. **Measured: 4 % more** (the table in section 3). They share it for now: a fifth kind of tile costs two more pipelines and a bit of every tile's head, for 0.03 to 0.08 ms in a frame of forms. It is worth taking up again once frames are full of them.
 
 Then the scholar's shot itself, beside the owner's film, and each of its clips that leave one thing out; and another figure under another lamp, a shot that nobody who builds this has seen.
