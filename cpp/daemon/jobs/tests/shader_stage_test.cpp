@@ -256,7 +256,6 @@ TEST(ShaderStage, ASavedShaderIsCompiledBeforeItIsAskedFor) {
   ir::Diagnostics d;
   ASSERT_TRUE(build(f, d)) << said(d);
   jobs::BuildOptions o;
-  o.allow_undrawn = true;
   const std::string elsewhere = (dir / "other.slang").string();
   saved.built("look.pldn", f.s.wire(), o, {elsewhere, file.string()});
   saved.look();
