@@ -379,6 +379,7 @@ struct Maker {
       return p;
     }
     using Kind = eval::EvaluatedPaint::Kind;
+    if (used->net != nullptr) refuse(i, "painted with what lies on its drawing at rest");
     switch (used->kind) {
       case Kind::None: return std::nullopt;
       case Kind::Solid: p.color = used->color; return p;
@@ -386,6 +387,8 @@ struct Maker {
       case Kind::Image: return imaged(i, *used, own, m);
       case Kind::Linear:
       case Kind::Radial: break;
+      case Kind::Form: refuse(i, "painted with light on a form");
+      case Kind::Field: refuse(i, "painted with light between several places of a lamp");
     }
     p.kind = used->kind == Kind::Linear ? Paint::Kind::Linear : Paint::Kind::Radial;
     p.spread = used->spread == S::Spread::Pad       ? Paint::Spread::Pad
@@ -558,7 +561,7 @@ struct Maker {
 
   // Opacity and StrokeScale as a drawing has them: down the whole tree, or in a blurred picture from its source down, the
   // source's own Opacity left out. A mask takes no opacity from above it.
-  // It ends at a group whose draws blend among themselves alone (but for a blend mode's), whose picture has what is above.
+  // It ends at a group whose draws blend among themselves alone, whose picture has what is above.
   double opacity_of(std::uint32_t i) const {
     if (of != Of::Soft && of != Of::Layer) return scene.nodes[i].within;
     double v = 1;
@@ -571,7 +574,7 @@ struct Maker {
   }
   bool fades(std::uint32_t i) const {
     const bool masked = std::any_of(children[i].begin(), children[i].end(), [&](std::uint32_t k) { return node(k).part() == S::Part::Mask; });
-    return node(i).kind_type() == S::NodeKind::Group && (node(i).isolate() || masked || !solid_layer(i));
+    return node(i).kind_type() == S::NodeKind::Group && (node(i).isolate() || masked || !solid_layer(i) || node(i).blend() != S::BlendMode::Normal);
   }
   // What a draw's premultiplied colour is multiplied by: sRGB's curve at the product of Brightness, over the same nodes.
   double bright(double light) const {
@@ -659,6 +662,7 @@ struct Maker {
     const auto bytes = evaluator.resource(used.image);
     if (!bytes) refuse(i, "its image is not in the package");
     const S::ImageData& data = *flatbuffers::GetRoot<S::ImageData>(bytes->data());
+    if (!data.pixels()) refuse(i, "painted with a picture of numbers");
     auto image = std::make_shared<Pixels>();
     image->width = int(data.width());
     image->height = int(data.height());
@@ -813,6 +817,7 @@ struct Maker {
       case S::BlendMode::Lighten: return Blend::Lighten;
       case S::BlendMode::Overlay: return Blend::Overlay;
       case S::BlendMode::SoftLight: return Blend::SoftLight;
+      case S::BlendMode::Atop: return Blend::Atop;
     }
     throw Refused("a blend mode without a name");
   }
@@ -821,6 +826,9 @@ struct Maker {
     const eval::EvaluatedNode& n = scene.nodes[i];
     const S::Node& s = node(i);
     if (!n.visible) return;
+    if (s.order_by())
+      if (const double k = property(i, S::PropertyId::Order); k >= 1 && k <= double(s.order_by()->size()) && k == std::floor(k))
+        refuse(i, "painted beside another node and not in its own place");
     if (of != Of::Soft && !(of == Of::Layer && i == card) && s.world() && s.world()->size() > 0 && property(i, S::PropertyId::WorldChoice) != 0) {
       if (layers == nullptr) refuse(i, "stands before the camera in a way of its own, in a frame with 3D or on a card");
       const auto way = layers->way(i);
@@ -851,6 +859,13 @@ struct Maker {
       case S::NodeKind::RadialGradient:
       case S::NodeKind::SoftPicture:
       case S::NodeKind::ImagePaint:
+      case S::NodeKind::FieldPaint:
+      case S::NodeKind::FieldSet:
+      case S::NodeKind::Form:
+      case S::NodeKind::FormLamp:
+      case S::NodeKind::FormPaint:
+      case S::NodeKind::FormLight:
+      case S::NodeKind::RestMesh:
       case S::NodeKind::Shader:
       case S::NodeKind::ShaderValue:
       case S::NodeKind::Table: return;
@@ -888,6 +903,8 @@ struct Maker {
       g.node = i;
       g.opacity = source ? 1 : property(i, S::PropertyId::LayerOpacity);
       g.blend = source ? Blend::Normal : blend(s.blend());
+      // Outside every group the frame lies below, and covers all.
+      if (g.blend == Blend::Atop && group == 0 && (of == Of::Flat || of == Of::Screen)) g.blend = Blend::Normal;
       if (fades(i)) g.opacity = std::clamp(g.opacity, 0.0, 1.0) * std::clamp(opacity_of(i), 0.0, 1.0);
       finite_or_refuse(i, {g.opacity}, "a group's opacity");
       if (!(g.opacity > 0)) return;
@@ -899,7 +916,7 @@ struct Maker {
     sort(content);
     for (std::uint32_t k : content) subtree(k, group, clips);
     if (of == Of::Screen && outer == 0 && group != 0 && out.draws.size() > before && s.blend() != S::BlendMode::Normal &&
-        s.blend() != S::BlendMode::Plus)
+        s.blend() != S::BlendMode::Plus && s.blend() != S::BlendMode::Atop)
       refuse(i, std::string("blends as ") + S::EnumNameBlendMode(s.blend()) + " with the 3D below it");
     if (mask && out.draws.size() > before) {
       Group g;
@@ -1045,7 +1062,8 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
                          int width, int height) {
   Before out;
   const std::vector<std::int64_t> steps = evaluator.step_times(frame, shutter);
-  const eval::EvaluatedScene opening = evaluator.evaluate(steps.front());
+  const std::int64_t start = evaluator.grid().frame_start(frame);
+  const eval::EvaluatedScene opening = evaluator.evaluate(start);
   const standing::Layers layers(package, evaluator, opening);
   out.world.width = width;
   out.world.height = height;
@@ -1060,7 +1078,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
     return out;
   }
   // All that isn't smeared is seen in the middle of the shutter; what is, from its opening to one Flick before it closes.
-  std::array<std::int64_t, 3> instants{steps.front(), steps.front(), steps.front()};
+  std::array<std::int64_t, 3> instants{start, start, start};
   if (shutter.steps > 1) {
     const std::int64_t length = evaluator.grid().frame_start(frame + 1) - instants[0];
     instants[1] += std::int64_t(__int128(shutter.angle) * length / 720);

@@ -37,7 +37,7 @@ Flat flatOf(uint tile) {
       r.entity = gDraws[db+15u];
     }
   }
-  r.y5 = packY5(colour,float4(keep));
+  r.y5 = recordOf(colour,float4(keep));
   return r;
 }
 // The same of a tile in P6's list that shows no edge: all its edges lie
@@ -71,7 +71,7 @@ bool covered(uint tile, out uint4 y5) {
     keep *= one.keep.x;
     from = next+1u;
   }
-  y5 = packY5(colour,float4(keep));
+  y5 = recordOf(colour,float4(keep));
   return true;
 }
 bool isFlat(uint tile) { return (gWork[at(R_TCNT,1u,tile,0u)]&G2_FLAT) != 0u; }

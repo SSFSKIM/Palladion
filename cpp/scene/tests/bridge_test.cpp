@@ -131,7 +131,7 @@ TEST(SceneBridge, RecordsReferenceGeometryByContentHash) {
   EXPECT_TRUE(std::equal(fill.geometry.hash.bytes.begin(), fill.geometry.hash.bytes.end(), resource->bytes()->begin()));
   EXPECT_EQ(stroke.geometry.kind, GeometryRef::Kind::Generated);
   ASSERT_NE(stroke.geometry.path, nullptr);
-  EXPECT_EQ(stroke.geometry.hash, path32_hash(stroke.geometry.path->verbs, stroke.geometry.path->points));
+  EXPECT_EQ(stroke.geometry.hash, path32_hash(stroke.geometry.path->verbs, stroke.geometry.path->points, nullptr, stroke.geometry.path->widths));
   EXPECT_EQ(fill.entity, 21u);
   EXPECT_EQ(stroke.entity, 22u);
 

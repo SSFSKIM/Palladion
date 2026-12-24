@@ -8,6 +8,7 @@
 #include "palladion/graph/graph.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
+#include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 
@@ -36,6 +37,12 @@ graph::PassTemplate places_pass(gpu::DeviceClass, uint32_t paints, uint32_t plac
 gpu::ComputePipelineDesc places_kernel(std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules);
 inline uint64_t places_bytes(const PaintTable& t) { return std::max<uint64_t>(t.places.size() * sizeof t.places[0], 16); }
 void record_places(graph::RecordContext& c, const PaintTable& table, uint64_t at, gpu::Pipeline* pipeline, bool residents = true);  // `residents`: it is of the frame's own step
+// The same of several tables, each from its byte `at` of the stream to its byte `to` of the places.
+struct PlacesOf {
+  const PaintTable* table;
+  uint64_t at = 0, to = 0;
+};
+void record_places(graph::RecordContext& c, std::span<const PlacesOf> all, gpu::Pipeline* pipeline, bool residents);
 // coverage2d_compose_paint, whose kernels composite records with gradients, blends and levels.
 std::shared_ptr<const gpu::ShaderModule> paint_kernels(const Options&);
 
@@ -63,6 +70,17 @@ uint32_t layers_of(const graph::NodeShape&);
 void read_products(graph::Fragment&, graph::PassTemplate&, uint32_t runs, uint32_t layers);
 uint64_t product_table_bytes(size_t runs, size_t layers);
 uint64_t write_products(const graph::RecordContext&, const gpu::PassEncoder&);  // its address; 0: the pass has none
+// Of a node that draws several pictures (engine.layers2d), whose layers are held once each: by picture, where in the table
+// its own addresses begin, one for each of its reads.
+uint64_t picture_table_bytes(const DrawnLayers&);
+std::vector<uint64_t> write_picture_products(const graph::RecordContext&, const gpu::PassEncoder&, const DrawnLayers&);
+// The bytes of a stored tile's pixels, and of a tile's record.
+constexpr uint64_t kTilePixels = uint64_t(regions::kOverlayTile) * regions::kOverlayTile * 16, kTileRecord = 16;
+const DrawnLayers& drawn_layers(const regions::FrameContext&);
+inline std::vector<std::vector<uint64_t>> layers2d_outputs(const graph::SizeContext& c) {
+  const uint64_t tiles = std::max<uint64_t>(drawn_layers(regions::FrameContext::from(c.frame)).tiles(), 1);
+  return {{tiles * kTilePixels, tiles * kTileRecord}};
+}
 
 // `folds`: the one for steps with groups or paints, else for steps of solid draws.
 graph::Implementation front_member(const Options&, bool folds);
@@ -75,5 +93,8 @@ graph::Implementation layer_member(const Options&, bool folds);
 graph::Implementation packed_layer_member();
 // And of engine.cards2d (drawn_cards.h).
 graph::Implementation cards_member(const Options&);
+// Of engine.layers2d: by the front passes, and by the CPU's records.
+graph::Implementation layers2d_member(const Options&, bool folds);
+graph::Implementation layers2d_records(const Options&);
 
 }  // namespace palladion::render::coverage2d::parts

@@ -65,7 +65,7 @@ class Counted final : public loop::JobSource {
     auto frame = source_->describe(stream, pos);
     if (frame && frame->refusal.empty()) {
       std::lock_guard l(m_);
-      frames_[pos] = frame->context;
+      frames_[pos] = frame->contexts.at(0);
     }
     return frame;
   }

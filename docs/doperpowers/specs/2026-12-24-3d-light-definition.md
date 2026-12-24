@@ -25,7 +25,7 @@ Light arrives once: no surface lights another *(choice)*. All light is multiplie
 **Images on a surface** (as `3d-light` and `C5-3d-content` state them, 2026-12-24).
 - An image is read at the very point a ray meets and averaged over the pixel as light: linear between its texels in both ways, on decoded values, colour and alpha apart (straight alpha); `pixelated` takes the nearest texel. Row 0 is at the top, `v = 1`. Past an edge, for each way by itself: Pad gives the edge texel's value, or it repeats, or it mirrors. The engine's mip levels, anisotropy and widened roughness where a pixel covers many normals are approximations of that.
 - It multiplies the surface's own value: base colour by its colour, decoded from sRGB; opacity by its alpha only where the map says `alpha`; emission; roughness by its G; metalness by its B. An occlusion image takes `strength · (1 − R)` off the light from all round alone, and off no lamp's. A cut-out's alpha is filtered first and then held against its limit.
-- *A normal image:* each texel is decoded to −1 to 1 and made unit, then filtered; its x and y are multiplied by `strength` along the image's own u and v ways as its placing turns them (the direction alone, not the scale), and the whole is made unit. Its frame at a point: up is the interpolated normal in the world, unit; along is the interpolated tangent in the world made perpendicular to up, unit; the third is `cross(up, along)` times the tangent's `w`, its sign turned where the object's matrix mirrors. It is turned about for a back face after the lean. A mesh without tangents gets them from u and v, by MikkTSpace as glTF says.
+- *A normal image:* each texel is decoded to −1 to 1 and made unit, then filtered; its x and y are multiplied by `strength` along the image's own u and v ways as its placing turns them (the direction alone, not the scale), and the whole is made unit. Its frame at a point: up is the interpolated normal in the world, unit; along is the interpolated tangent in the world made perpendicular to up, unit; the third is `cross(up, along)` times the tangent's `w`, its sign turned where the object's matrix mirrors. It is turned about for a back face after the lean. A mesh without tangents gets them from u and v, by MikkTSpace as glTF says. On a formula surface along is the way in which the point moves with `s`, made perpendicular to up, and the third lies on the side to which it moves with `t`, `s` and `t` going 0 to 1 over the domain: a range given backwards turns it.
 
 ## The lights
 
@@ -43,6 +43,7 @@ Light arrives once: no surface lights another *(choice)*. All light is multiplie
 
 - Of a lamp's light: scene-referred surfaces with `casts_shadows`. A lamp without `casts_shadows` is open everywhere.
 - Of the sky's and the fill's: every opaque scene-referred surface but a card, whatever its `casts_shadows` says, and see-through ones that cast.
+- A surface whose image gives it an alpha is judged point by point: where opacity times alpha is 1 it is opaque, in a hole that a limit cuts there is nothing, elsewhere it is see-through.
 - Display-referred surfaces are in no light's way.
 
 ## See-through surfaces
@@ -58,3 +59,12 @@ As `C12-cards` states them (2026-12-24). A card's content is evaluated where the
 - *It casts nothing today:* no card, opaque or not, is in a lamp's, the sky's or the fill's way, which is the one exception to "every opaque surface" above. By design it will cast where its author says `casts_shadows`, in the shape of its content's alpha.
 - *A display-referred card* gives its colour unlit, as display-linear light in `O`, in its order and depth as any surface.
 - Paths of one card tie in depth and lie in paint order.
+
+## The lens
+
+As `C4-frame-output` states it (2026-12-24, `c4/world-layers`; no picture is judged by it yet). A perspective camera's `Aperture` is the diameter of its lens in units, 0 for none; `FocusDistance` is how far ahead of the eye it is sharp, along the view's axis, and counts as the near clip where it is less.
+
+- The lens is an even, round disc about the eye, parallel to the picture. A pixel's rays start on it and pass through the point of the plane of focus that the ray from the eye would meet. So a thing at depth `z` under focus `s` has a disc of `A · K · |z − s| / (z · s)` on the screen, `K = (H / 2) / tan(fov / 2)`. No blades, no darkening or squeezing towards the corners, and no change of brightness; `LensShift` moves the picture and leaves the disc.
+- Everything that stands in the world goes through it: solids, glass, cards, text in the world, and flat layers with a distance, each at its anchor's depth facing the picture. What is flat or fixed to the frame does not.
+- Each ray meets what is see-through where it passes, takes its cover and colour there and goes on, so two soft layers hide each other by the place on the lens.
+- The mean over lens and shutter together is of light, not clamped, `S` through the look afterwards and `O` beside it. The engine holds a disc to 0.32 of the picture's height; this page does not.

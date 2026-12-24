@@ -528,10 +528,10 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     if (from < entries) GroupMemoryBarrierWithGroupSync();
 #endif
   }
-  uint4 y5 = packY5(touching >= 2u ? fragments.mean() : colour,keep);
+  uint4 y5 = recordOf(touching >= 2u ? fragments.mean() : colour,keep);
   if (g.fault != 0u && edges && all(p == uint2(0u))) {
     if (g.fault == 1u) return;
-    y5.x ^= 1u;
+    y5.x ^= 4u;  // more than the one unit that the comparison allows KosmicKrisp
   }
   writePixel(tile,lid,p,y5,entity,allOpaque);
 }

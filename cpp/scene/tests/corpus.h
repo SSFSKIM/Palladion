@@ -17,6 +17,7 @@
 #include "palladion/scene/leaf4.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/scene/verify.h"
+#include "order_scene.h"
 #include "scene_build.h"
 
 namespace palladion::scene::test {
@@ -36,6 +37,12 @@ struct Spans {
     const std::uint32_t iv = length == 0 ? s.elastic(0) : s.frames(length);
     roots.push_back(from == 0 ? iv : s.seq({s.frames(from), iv}));
     return iv;
+  }
+  /// Sets `node`'s choice at a frame.
+  void choose(std::uint32_t node, std::int64_t at, double choice) {
+    const std::uint32_t iv = s.frames(0);
+    roots.push_back(s.seq({s.frames(at), iv}));
+    s.tween(node, P::Choice, iv, constant({choice}), constant({choice}));
   }
   void finish(std::int64_t total) {
     roots.push_back(s.frames(total));

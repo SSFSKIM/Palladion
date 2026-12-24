@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from palladion.ir.diagnostics import DiagnosticError
+from palladion.core import PLACING
 from palladion.mobject.lag import lag_units
 from palladion.mobject.values import is_expr
 from palladion.timeline.animation import Change, _handles_only
@@ -42,6 +42,7 @@ class _Fade(Recorded):
     or a mobject (its centre), where no shift is given: the place it fades in from or out
     to; `scale`: the factor of the faded end, about the subject's centre there."""
 
+    _mapped_props = PLACING  # it is drawn of the object as what that follows has it at each instant
     shift_vector = ScoreValue(vector=True)
     target_position = ScoreValue(vector=True)
 
@@ -131,19 +132,6 @@ class FadeOut(_Fade):
     def __init__(self, *mobjects, shift=None, target_position=None, scale: float = 1, **kwargs):
         super().__init__(*mobjects, shift=shift, target_position=target_position, scale=scale, fade_in=False,
                          remover=True, **kwargs)
-
-    def _ends_invisible(self) -> bool:
-        """Its subjects end at opacity 0 by construction, where its rate function ends at 1
-        (`rate_func(1) == 1` as a number) and it is not reversed: then it draws nothing at
-        its end (the frame-clock guard's G3 exemption). Where that value cannot be read as a
-        number (a rate that reads a tracker or the time gives an expression), the exemption
-        does not hold, and G3 applies."""
-        if self.reverse_rate_function:
-            return False
-        try:
-            return float(self.rate_func(1.0)) == 1.0
-        except (TypeError, ValueError, DiagnosticError):
-            return False
 
 
 def _painted(members: list, what: str) -> list:

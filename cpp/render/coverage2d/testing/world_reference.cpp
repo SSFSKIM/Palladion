@@ -33,13 +33,6 @@ struct Cells {
 };
 Cells drawn(const scene::SeenLayer& l, const scene::OverlayHeader& map, const scene::View& view, int width, int height, int margin,
             int cells, const CpuResources& resources) {
-  // The 2D function takes no colour above white, so all are drawn darker by the brightest one's factor, and the picture is
-  // made as much brighter: what Normal does to encoded colours it does to any multiple of them.
-  float most = 1;
-  for (const scene::Draw2* d : l.content->draws) most = std::max(most, encode(d->brightness));
-  if (most > 1 && (std::ranges::any_of(l.content->draws, [](const scene::Draw2* d) { return d->blend != schema::BlendMode::Normal; }) ||
-                   std::ranges::any_of(l.content->groups, [](const scene::DrawGroup& g) { return g.blend != schema::BlendMode::Normal || g.mask == schema::MaskKind::Luminance; })))
-    throw std::invalid_argument("world reference: a brightness above 1 beside another blend than Normal");
   auto draws = std::make_shared<std::vector<scene::Draw2>>();
   for (const scene::Draw2* from : l.content->draws) {
     scene::Draw2 d = *from;
@@ -49,11 +42,6 @@ Cells drawn(const scene::SeenLayer& l, const scene::OverlayHeader& map, const sc
     const scene::Affine2d to = scene::composed_affine(map.transform, own);
     std::transform(to.begin(), to.end(), d.transform.begin(), [](double v) { return float(v); });
     if (d.stroke) d.stroke->width = float(d.stroke->width * map.stroke_scale);
-    if (const float factor = encode(d.brightness) / most; factor != 1) {
-      if (d.gradient || (d.picture && !d.picture->tinted)) throw std::invalid_argument("world reference: a gradient or a picture with a brightness");
-      for (std::size_t k = 0; k < 3; ++k) d.color[k] *= factor;
-      d.brightness = 1;
-    }
     draws->push_back(std::move(d));
   }
   std::vector<const scene::Draw2*> order;
@@ -69,7 +57,7 @@ Cells drawn(const scene::SeenLayer& l, const scene::OverlayHeader& map, const sc
 
   Cells out{(width + 2 * margin) * cells, (height + 2 * margin) * cells, {}};
   CpuExecutor one(1);
-  const CpuFrame picture(std::move(frame), out.width, out.height, resources, 0.05f / float(cells), Keys::Skip);
+  const CpuFrame picture(std::move(frame), out.width, out.height, resources, 0.05f / float(cells), Keys::Skip, nullptr, nullptr, nullptr, nullptr, true);
   const Overlay shown = picture.sizes(0, one).finish();
   out.at.reserve(shown.pixels.size());
   const auto half = [](std::uint32_t word, int which) { return from_half(std::uint16_t(word >> (16 * which))); };
@@ -78,7 +66,7 @@ Cells drawn(const scene::SeenLayer& l, const scene::OverlayHeader& map, const sc
     Light v{};
     if (alpha > 0) {
       const std::array<float, 3> colour{half(p[0], 0), half(p[0], 1), half(p[1], 0)};
-      for (std::size_t k = 0; k < 3; ++k) v[k] = double(decode(colour[k] * most / alpha)) * alpha * l.brightness * l.opacity;
+      for (std::size_t k = 0; k < 3; ++k) v[k] = double(decode(colour[k] / alpha)) * alpha * l.brightness * l.opacity;
       v[3] = double(alpha) * l.opacity;
     }
     out.at.push_back(v);
