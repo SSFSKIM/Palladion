@@ -72,7 +72,7 @@ struct Impl {
   std::shared_ptr<const Package> package;
   std::vector<std::int64_t> pipeline;  // by the shader's place in the package, or -1
   bool picture = false;                // it reads the frame's
-  gpu::Format format = gpu::Format::RGBA16Float;  // what it writes, in each pass
+  gpu::Format format = gpu::Format::RGBA16Float;  // what it makes
 };
 
 /// The registry may be of several packages, and the frame's data is of its own.
@@ -101,6 +101,12 @@ std::uint32_t number(const NodeShape& s, const char* name) {
 std::uint32_t scratch_of(std::uint32_t pass, bool sized) { return sized ? pass : pass % 2; }
 std::string numbered(const char* name, std::uint32_t pass) { return std::string(name) + "." + std::to_string(pass); }
 
+/// With 32 bits to a number, which a texture's passes hand on.
+gpu::Format exact(gpu::Format f) {
+  using enum gpu::Format;
+  return f == R16Float ? R32Float : f == RG16Float ? RG32Float : f == RGBA16Float ? RGBA32Float : f;
+}
+
 Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Impl& im) {
   using enum gpu::Access;
   const NodeShape& s = shapes[0];
@@ -115,7 +121,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Im
     SlotTemplate t;
     t.role = numbered("pass", k);
     t.kind = gpu::SlotKind::Texture;
-    t.format = im.format;
+    t.format = im.picture ? im.format : exact(im.format);
     t.usage = gpu::kTexStorage | gpu::kTexSampled;
     f.slots.push_back(std::move(t));
   }

@@ -170,14 +170,14 @@ TEST(Shaderc, TexturesThatDifferBetweenThreadsAreMarked) {
     std::set<std::uint32_t> marked;
     for (const Instruction& i : again->instructions)
       if (i.op == 71 && again->operands(i)[1] == 5300) marked.insert(again->operands(i)[0]);
-    // Each texel read is through one that is marked, the frame's own Load too.
+    // Each texel read is through one that is marked.
     std::size_t reads = 0;
     for (const Instruction& i : again->instructions)
       if (i.op == 95 || i.op == 88) {
         ++reads;
         EXPECT_EQ(marked.count(again->operands(i)[0]), differ ? 1u : 0u);
       }
-    EXPECT_EQ(reads, 4u);
+    EXPECT_EQ(reads, 3u);
     return marked.size();
   };
   EXPECT_EQ(marks(false), 0u);
@@ -456,7 +456,7 @@ struct Glow : IFramePasses, IPassSize {
     static int levels(Params p, float step) { return clamp(int(ceil(log2(max(p.radius / step, 1.0)))), 1, 10); }
     static int passes(Params p, int2 extent, float step) { return 2 * levels(p, step) + 1; }
     static int2 size(Params p, Pass pass, int2 extent) { return max(extent >> min(pass.index + 1, pass.count - 1 - pass.index), 1); }
-    static float4 eval(Params p, FramePoint at, Pass pass, Texels<float4> before, Texels<float4> frame, uint seed) {
+    static float4 eval(Params p, FramePoint at, Pass pass, Picture before, Picture frame, uint seed) {
         const float2 h = 0.5 / float2(before.extent);
         const float4 s = 0.25 * (before.sample(p.smooth, at.uv + h) + before.sample(p.smooth, at.uv - h) + before.sample(p.smooth, at.uv + float2(h.x, -h.y)) + before.sample(p.smooth, at.uv - float2(h.x, -h.y)));
         return pass.last ? frame.load(at.pixel) + p.amount * float4(s.rgb, 0.0) : s;
@@ -479,7 +479,7 @@ struct Grow : IDataPasses {
 /// A frame shader E of several passes with these bodies.
 std::string in_passes(const std::string& passes, const std::string& eval, const std::string& fields = "float x;") {
   return "import palladion.shader;\nstruct E : IFramePasses {\n struct Params { " + fields + " };\n static int passes(Params p, int2 extent, float step) {\n" + passes +
-         "\n }\n static float4 eval(Params p, FramePoint at, Pass pass, Texels<float4> before, Texels<float4> frame, uint seed) {\n" + eval + "\n }\n};\n";
+         "\n }\n static float4 eval(Params p, FramePoint at, Pass pass, Picture before, Picture frame, uint seed) {\n" + eval + "\n }\n};\n";
 }
 std::unique_ptr<PassRule> rule(const wire::CompiledT& c, std::uint32_t numbers) {
   std::vector<std::uint32_t> code(c.passes.size() / 4);

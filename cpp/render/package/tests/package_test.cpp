@@ -119,7 +119,7 @@ struct Backdrop : IFrameEffect {
 struct Flood : IFramePasses {
     struct Params { float above; };
     static int passes(Params p, int2 extent, float step) { return firstbithigh(uint(max(extent.x, extent.y) - 1)) + 2; }
-    static float4 eval(Params p, FramePoint at, Pass pass, Texels<float4> before, Texels<float4> frame, uint seed) {
+    static float4 eval(Params p, FramePoint at, Pass pass, Picture before, Picture frame, uint seed) {
         const float none = 60000.0;
         if (pass.first) return frame.load(at.pixel).r > p.above ? float4(0.0, 0.0, 0.0, 1.0) : float4(none, 0.0, 0.0, 1.0);
         const int by = 1 << (pass.count - 1 - pass.index);
@@ -139,7 +139,7 @@ struct Glow : IFramePasses, IPassSize {
     static int levels(Params p, float step) { return clamp(int(ceil(log2(max(p.radius / step, 1.0)))), 1, 10); }
     static int passes(Params p, int2 extent, float step) { return 2 * levels(p, step) + 1; }
     static int2 size(Params p, Pass pass, int2 extent) { return max(extent >> min(pass.index + 1, pass.count - 1 - pass.index), 1); }
-    static float4 eval(Params p, FramePoint at, Pass pass, Texels<float4> before, Texels<float4> frame, uint seed) {
+    static float4 eval(Params p, FramePoint at, Pass pass, Picture before, Picture frame, uint seed) {
         const float2 h = 0.5 / float2(before.extent);
         const float4 s = 0.25 * (before.sample(p.smooth, at.uv + h) + before.sample(p.smooth, at.uv - h) + before.sample(p.smooth, at.uv + float2(h.x, -h.y)) + before.sample(p.smooth, at.uv - float2(h.x, -h.y)));
         return pass.last ? frame.load(at.pixel) + float4(s.rgb * p.weight[1].xyz, 0.0) : s;
@@ -167,7 +167,7 @@ struct GrowStep : IDataTexel {
     static float2 eval(Params p, uint2 xy, uint2 extent, uint seed) {
         const int2 q = int2(xy);
         if (p.first) return sown(1u, q);
-        const Texels<float4> before = Texels<float4>(p.before, int2(extent));
+        const Picture before = Picture(p.before, int2(extent));
         const float2 c = before.load(q).xy;
         return grown(c, before.load(q + int2(1, 0)).xy + before.load(q - int2(1, 0)).xy + before.load(q + int2(0, 1)).xy + before.load(q - int2(0, 1)).xy - 4.0 * c, p.feed);
     }
@@ -278,7 +278,7 @@ struct Film {
     s.shader_value(life, "steps", {3});
     U step = 0;
     for (U k = 0; k < kSteps; ++k) {
-      const U next = texture("GrowStep", S::TexelFormat::Half2);
+      const U next = texture("GrowStep", S::TexelFormat::Float2);  // as passes hand theirs on
       s.shader_value(next, "first", {double(k == 0)});
       s.shader_value(next, "feed", {0.04});
       if (k) s.shader_texture(next, "before", {}, step);

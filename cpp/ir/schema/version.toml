@@ -27,4 +27,4 @@
 # 46: ExprGraph.tables: a surface's kernel names the tables that it reads along the surface. SampledFunction.corners.
 # 47: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
 version = 47
-fingerprint = "01f14daf8af664967b9670aaced7080555b76d06303ea360d94a9317c1c65f47"
+fingerprint = "0f76b6715798bc061fce79a09406aa2deab32f4aa642ce90d09f6e6c178284ee"

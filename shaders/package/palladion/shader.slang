@@ -81,7 +81,7 @@ public struct FramePoint {
     public int2 pixel;       // from the upper left
     public int2 extent;      // the frame, in pixels
 
-    // Where it is for Texels.sample: (0, 0) to (1, 1) from the frame's upper left corner.
+    // Where it is for Picture.sample: (0, 0) to (1, 1) from the frame's upper left corner.
     public property float2 uv {
         get { return (float2(pixel) + 0.5) / float2(extent); }
     }
@@ -138,8 +138,8 @@ public interface IFrameFilter {
 // A shader may run several times over, each pass reading what the pass before it wrote, all of it: a wide blur or a glow, a
 // flood of distances, a pattern that grows or flows. `passes` says how often, from the values and from the size of what
 // is made. The last pass gives the shader's result. What the others write is for the next one alone and may hold
-// anything, in as many bits as the result has; a frame's has 16 a number, which tells no two pixels apart past 2048, so keep how far a
-// thing is and not where.
+// anything: a texture's passes in 32 bits a number, a frame's in 16, which tell no two pixels apart past 2048, so there keep
+// how far a thing is and not where.
 public static const int kMostPasses = 4096;
 
 public struct Pass {
@@ -150,27 +150,59 @@ public struct Pass {
     public __init(int index, int count) { this.index = index; this.count = count; }
 }
 
-// A picture a pass reads.
+// The frame, or what a pass before made of it.
+public struct Picture {
+    internal Tex2D texture;
+    public int2 extent;
+
+    // For the engine.
+    public __init(Tex2D texture, int2 extent) {
+        this.texture = texture;
+        this.extent = extent;
+    }
+    // Beyond the edge, the nearest pixel within.
+    public float4 load(int2 pixel) { return texture.Load(int3(clamp(pixel, int2(0), extent - 1), 0)); }
+    // Between pixels, (0, 0) to (1, 1) from the upper left corner: FramePoint.uv.
+    public float4 sample(Sampler sampler, float2 uv) { return texture.SampleLevel(sampler, uv, 0.0); }
+}
+
+// What the pass before wrote of a texture. In the first pass there is none: its extent is 0, and it reads as 0.
 public struct Texels<T : ITexelElement> {
     internal DescriptorHandle<Texture2D<T>> texture;
-    public int2 extent;  // 0 for the one before a data shader's first pass, which reads as 0
+    public int2 extent;
 
     // For the engine.
     public __init(DescriptorHandle<Texture2D<T>> texture, int2 extent) {
         this.texture = texture;
         this.extent = extent;
     }
-    // Beyond the edge, the nearest one within.
+    // Beyond the edge, the nearest texel within.
     public T load(int2 texel) {
         T v = T(T.Element(0));
         if (extent.x > 0) v = texture.Load(int3(clamp(texel, int2(0), extent - 1), 0));
         return v;
     }
-    // Between texels, (0, 0) to (1, 1) from the upper left corner; not of whole numbers.
-    public T sample(Sampler sampler, float2 uv) {
-        T v = T(T.Element(0));
-        if (extent.x > 0) v = texture.SampleLevel(sampler, uv, 0.0);
-        return v;
+}
+// Between texels, where a texel's own middle is a half past its number: what flows to a texel came from between others.
+public extension Texels<float> {
+    public float between(float2 place) {
+        const float2 f = frac(place - 0.5);
+        const int2 q = int2(floor(place - 0.5));
+        return lerp(lerp(load(q), load(q + int2(1, 0)), f.x), lerp(load(q + int2(0, 1)), load(q + 1), f.x), f.y);
+    }
+}
+public extension Texels<float2> {
+    public float2 between(float2 place) {
+        const float2 f = frac(place - 0.5);
+        const int2 q = int2(floor(place - 0.5));
+        return lerp(lerp(load(q), load(q + int2(1, 0)), f.x), lerp(load(q + int2(0, 1)), load(q + 1), f.x), f.y);
+    }
+}
+public extension Texels<float4> {
+    public float4 between(float2 place) {
+        const float2 f = frac(place - 0.5);
+        const int2 q = int2(floor(place - 0.5));
+        return lerp(lerp(load(q), load(q + int2(1, 0)), f.x), lerp(load(q + int2(0, 1)), load(q + 1), f.x), f.y);
     }
 }
 
@@ -179,7 +211,7 @@ public interface IFramePasses {
     associatedtype Params;
     // `extent` is the frame, in pixels, and `step` a pixel's side in the frame's units.
     static int passes(Params p, int2 extent, float step);
-    static float4 eval(Params p, FramePoint at, Pass pass, Texels<float4> before, Texels<float4> frame, uint seed);
+    static float4 eval(Params p, FramePoint at, Pass pass, Picture before, Picture frame, uint seed);
 }
 
 // A texture. `extent` is the pass's own.
