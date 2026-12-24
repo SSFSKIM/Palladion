@@ -137,14 +137,17 @@ The last step, **the fold**, makes the frame. For each pixel, at each moment and
 | Finished picture, binary16 | Bytes a pixel |
 |---|---:|
 | No shown light in the world: `S`, `W` | 8 |
-| With it: `S`, `W`, `O` | 16 |
+| With it, or with see-through surfaces before a bare background: `S`, `W`, `O` and `C` | 16 |
 | Its light doesn't move along: the part that the share multiplies | 8 more |
 | Something tints or multiplies shown light: `W` in three channels | 4 more |
 
+`C` is the cover times the light's luminance, from which the formula below takes `o = C / Y(S)`; without see-through surfaces it is `Y(S)` and isn't stored. All parts are plain sums, so blur and lens spread them with the same weights.
+
 Which of these a frame has follows from its description, for the whole frame.
 
-**Light is averaged over the shutter and the lens, the picture over the pixel's area** (`C4`, `C9` and this page, 2026-12-24; it changes two passages of root `I4`, whose text `C4` brings with the build).
+**Light is averaged over the shutter and the lens, the picture over the pixel's area** (root `I4`, as written on 2026-12-24 after `C4`, `C9` and this page; `C4` builds it into today's composite for the 51st).
 - *Over time and lens light comes first:* what reaches one place of the pixel while the shutter is open, through the whole lens, is averaged as light, and the look is applied to that, as in a camera. So a lamp's streak and its disc out of focus stay bright.
+- *Each place has its own mean over time and lens,* never the pixel's: a lamp smaller than a pixel and out of focus would else be a grey disc.
 - *Over the pixel the look comes first:* each place, or each surface weighted by its area, is developed by itself, and then the pixel is averaged with the overlay's shares. Averaged as light, a bright thing before a wall has a staircase for an edge with any number of places, since a twentieth of a lamp is white already; four places this way are cleaner than 256 the other way. It also makes a picture the smaller copy of the same picture drawn larger. A still edge needs one more look-up of the look for each of its surfaces, at 1 to 7% of the pixels. In moving tiles, which read whole pixels, an edge pixel hands on the mean of its light weighted by `1 / (1 + largest channel)`: 5 codes from the picture's mean over random pairs where the plain mean is 20 off (AgX; for PBR Neutral 13 and 23).
 - *Something shown behind it:* where scene light shares a pixel, by time or lens, with a shown colour `b` (the bare background, a card, a painted sky), the pixel is `r = (1 − b)·o·TM(S/o) + b·(1 − W + W·TM(S/W))`, by channel. `S` is the light, `W` the share that it covers, `o` its opacity where it is present, the mean of `w` weighted by luminance: 1 for a solid and for a density's light. Over black this is what a black wall would give; over white, what covers the page for its share of the time. A thing that stands still keeps today's formula, and a half-opaque surface over black Manim's look. *Not the background taken into light by the look's inverse,* this page's first form: it eats dark things on a pale page.
 - *Grain of rays isn't a place.* Where light is found by chance, its noise is averaged away before the look, or bright chances would be dimmed.
