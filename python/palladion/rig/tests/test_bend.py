@@ -120,8 +120,7 @@ def test_a_strokes_widths_go_with_its_outline(pld_ir, tmp_path) -> None:  # noqa
     from palladion.core import Path
     from palladion.mobject.svg import SVGShape
 
-    line = SVGShape()
-    line._set_points(np.array([(0, 2, 0), (0, 1, 0), (0, -1, 0), (0, -2, 0)], float))
+    line = SVGShape(Path([0, 3], [(0, 2), (0, 1), (0, -1), (0, -2)]), np.array([(0, 2, 0), (0, 1, 0), (0, -1, 0), (0, -2, 0)], float), ())
     line._widths = np.array([1, .5, .25, 0], np.float32)
     line._lower_to_node()
     line.set_stroke("#222222", 10)
