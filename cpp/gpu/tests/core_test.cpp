@@ -10,6 +10,7 @@
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
+#include "../src/guard_layer.h"
 #include "../src/lineage.h"
 #include "../src/watchdog.h"
 #include "builder.h"
@@ -3582,6 +3583,40 @@ TEST(Device, AResidentTextureWithNoTableEntryLeftIsRefusedAndGivesItsMemoryBack)
     auto third = f.d().allocateTexture(f.d().residentBudget(), td, "third");
     EXPECT_EQ(third->state(), RangeState::Allocated) << third->refusal();
     f.t->capTableEntries(~uint64_t(0));
+}
+
+// The guard mode is a promise to report a kernel that leaves its memory: a device that cannot does not open with it,
+// rather than run unguarded without a word.
+TEST(Device, OneThatCannotGuardDoesNotOpenWithTheGuardAskedFor) {
+    DeviceOptions o;
+    o.guard = true;
+    for (DeviceClass c : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+        EXPECT_EQ(TraceDevice::create(c, o), nullptr) << "opened, with no guard";
+}
+
+TEST(Device, TheGuardIsRefusedOfALayerThatWouldIgnoreItByTheVersionFoundAndTheOneNeeded) {
+    using detail::guardLayerRefusal, detail::layerVersion;
+    EXPECT_EQ(guardLayerRefusal(detail::kGuardLayer, true, true), "");
+    EXPECT_EQ(guardLayerRefusal(layerVersion(1, 5, 0), true, true), "");
+    const std::string old = guardLayerRefusal(layerVersion(1, 3, 280), true, true);
+    EXPECT_NE(old.find("1.3.280"), std::string::npos) << old;
+    EXPECT_NE(old.find("1.4.363"), std::string::npos) << old;
+    EXPECT_NE(guardLayerRefusal(detail::kGuardLayer, false, true).find("VK_EXT_layer_settings"), std::string::npos);
+    EXPECT_NE(guardLayerRefusal(detail::kGuardLayer, true, false).find("VK_EXT_debug_utils"), std::string::npos);
+}
+
+TEST(Device, TheGuardRaisesTheLimitOnOpenFilesNoFurtherThanItNeedsAndIsRefusedPastTheHardOne) {
+    using detail::guardFileLimit;
+    const uint64_t one = detail::guardFiles(40, 1), two = detail::guardFiles(40, 2);
+    EXPECT_GE(one, 40u + 512);
+    EXPECT_EQ(two, one + 512) << "a device beside it whose fences are still to come";
+    EXPECT_EQ(guardFileLimit(one, 1u << 20, 1u << 20).soft, 1u << 20) << "never lowered";
+    EXPECT_EQ(guardFileLimit(two, 1024, 1u << 20).soft, two);
+    EXPECT_EQ(guardFileLimit(two, 1024, two).refusal, "");
+    const auto past = guardFileLimit(two, 512, two - 1);
+    EXPECT_EQ(past.soft, 512u);
+    EXPECT_NE(past.refusal.find(std::to_string(two)), std::string::npos) << past.refusal;
+    EXPECT_NE(past.refusal.find(std::to_string(two - 1)), std::string::npos) << past.refusal;
 }
 
 // What an owner lets go of is never freed on the thread that lets it go, at an idle point or not (gpu.h, "Release"): it
