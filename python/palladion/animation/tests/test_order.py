@@ -10,7 +10,7 @@ import pytest
 import palladion as P
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.three_d import ParametricSurface
-from palladion.timeline.presence import ApartWarning, PartOrderWarning
+from palladion.timeline.presence import PartOrderWarning
 
 from .golden import Evaluated, Owned, look, paint_key
 
@@ -21,8 +21,7 @@ def shape(key, **kw):
 
 def seen(ev, frame) -> str:
     """The keys of what the scene shows at `frame`, from the back to the front."""
-    keys = [k for k in ev.drawn(frame) if k]
-    return " ".join(sorted(keys, key=lambda k: paint_key(ev.node(k, frame))))
+    return " ".join(k for k in ev.drawn(frame) if k)
 
 
 def film(pld_ir, tmp_path, scene, name="film"):
@@ -291,7 +290,7 @@ def test_a_z_index_after_a_transform_that_drew_several_parts_together(pld_ir, tm
         scene(lambda s, g: g[0].set_z_index(1)).to_wire()
 
 
-def test_a_morph_draws_together_only_what_lies_together_when_it_starts(pld_ir, tmp_path):
+def test_each_part_of_a_change_of_shape_stays_where_it_lies(pld_ir, tmp_path):
     def scene(*say, make=P.Transform):
         s = P.Scene(fps=10)
         a, b, c = P.Square(1).shift(P.LEFT), P.Square(1.1).shift(P.RIGHT), P.Square(4)
@@ -303,25 +302,21 @@ def test_a_morph_draws_together_only_what_lies_together_when_it_starts(pld_ir, t
         s.wait(.2)
         return s
 
-    def order(s) -> list:
-        ev = film(pld_ir, tmp_path, s)
-        return [round(float(box[2] - box[0]), 1) for box, _ in look(ev, -2)]
+    def order(s, frame=-2) -> list:
+        """The widths of what is seen when the change is over (at -4 in its middle), from the back to the front."""
+        return [round(float(box[2] - box[0])) for box, _ in look(film(pld_ir, tmp_path, s), frame)]
 
-    front, small, big = lambda s, a, b, c: a.set_order("front"), [1.2, 1.2], [4.]
+    front, small, big = lambda s, a, b, c: a.set_order("front"), [1, 1], [4]
     assert order(scene("abc")) == small + big and order(scene("acb", front)) == big + small
     assert order(scene("acb", lambda s, a, b, c: s.remove(c))) == small
     assert order(scene("abc", lambda s, a, b, c: a.set_z_index(3), lambda s, a, b, c: b.set_z_index(3))) == big + small
     for make in (P.FadeTransform, P.TransformMatchingShapes):  # the highest of what it takes the place of
         assert order(scene("abc", front, make=make)) == big + small
-    for apart, why in ((("acb",), "between them"), (("abc", front), "between them"),
-                       (("acb", lambda s, a, b, c: s.remove(c), lambda s, a, b, c: s.add(c)), "between them"),
-                       (("abc", lambda s, a, b, c: a.set_z_index(3)), "2 z_index bands")):
+    comes = lambda x: lambda s, *abc: s.play(P.FadeIn(abc[x], run_time=.1))  # noqa: E731
+    for apart in (("acb",), ("abc", front), ("acb", lambda s, a, b, c: s.remove(c), lambda s, a, b, c: s.add(c)),
+                  ("abc", lambda s, a, b, c: a.set_z_index(3)), ("b", comes(2), comes(0))):
         for make in (P.Transform, P.ReplacementTransform):
-            with pytest.raises(NotImplementedError, match=why):
-                scene(*apart, make=make).to_wire()
-    s = scene("b", lambda s, a, b, c: s.play(P.FadeIn(c, run_time=.1)), lambda s, a, b, c: s.play(P.FadeIn(a, run_time=.1)))
-    with pytest.warns(ApartWarning, match="between them"):
-        s.to_wire()
+            assert order(scene(*apart, make=make)) == order(scene(*apart, make=make), -4) == [1, 4, 1]
 
 
 @pytest.mark.parametrize("late", [False, True])
