@@ -237,12 +237,17 @@ def inner(a) -> int:
         env = {**d.env, "PALLADION_DAEMON_IDLE_EXIT": "300"}
         # The packages first, some at a time, the small ones first: a script that takes long has no larger one after it.
         for n in sorted({s.count for s, _ in shots}):
-            left = [s for s, _ in shots if s.count == n and ("author", *key_of(s)) not in rows and not ended(rows, s, "", below(s), a.stop)]
-            since = now()
+            left = [s for s, _ in shots if s.count == n and ("author", *key_of(s), "") not in rows and not ended(rows, s, "", below(s), a.stop)]
+            # Those that take an author a while are timed alone.
+            long = [s for s in left if any(rows.get(("author", s.kind, m, s.way, ""), {}).get("script_s", 0) > 1 for m in below(s))]
+            since, short = now(), [s for s in left if s not in long]
             with ThreadPoolExecutor(4) as pool:
-                made = list(pool.map(lambda s: author(s, out, env), left))
-            for s, got in zip(left, made):
+                made = list(pool.map(lambda s: author(s, out, env), short))
+            for s, got in zip(short, made):
                 keep("author", s, got, since)
+            for s in long:
+                since = now()
+                keep("author", s, author(s, out, env), since)
             if time.monotonic() > until:
                 return 0
         stages = Stages(out)

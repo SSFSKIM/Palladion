@@ -53,6 +53,7 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/regions/worker.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
@@ -182,6 +183,8 @@ void frames_made(const Given& g, const Scene& scene, Row& row) {
   const auto blur = blur_of(g, *made.job.preset->table.settings);
   const regions::ResourceFn resources = [scene](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); };
   source::Describer worker(scene);
+  view3d::ShapeCache shapes;
+  const regions::WorkerScope keeps(nullptr, &shapes);  // the outlines a card's glyphs are decoded to, as each thread of the loop keeps them
   std::vector<double> describe, make;
   std::shared_ptr<const scene::FrameDescription> middle;
   const auto begun = Clock::now();
