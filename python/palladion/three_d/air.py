@@ -222,7 +222,7 @@ _CORE = .15
 _REACH = 1.5  # how much further than the glow's size its last, faint light lies
 _RIM = .5     # the light at the outline, of the glow's colour
 _OWN = .5     # the light of the solid, of its own colour
-_BRIGHT = 3.0  # the light of a solid that its glow turns all white
+_HOT = (4.0, 1.0)  # that of one its glow turns all white, of its own colour and white: the look bends it to a pale, hot tone
 
 
 def _box(h) -> tuple:
@@ -266,7 +266,8 @@ def glow_of(source, spec, share: int, fixed: tuple):
 def _through(rho):
     """What a line of sight that passes a halo's middle at `rho` of its radius gets of its light, times a constant."""
     h, p = X.sqrt(1 - rho * rho), X.sqrt(rho * rho + _CORE * _CORE)
-    return X.arctan2(h, p) / p - h / (1 + _CORE * _CORE)
+    w = 1 / (1 + _CORE * _CORE)
+    return X.arctan2(h, p) / p - w * (h + w * (h * h * h * (2 / 3) + w * h * h * h * h * h * (8 / 15)))
 
 
 def _own_colour(src) -> tuple | None:
@@ -283,8 +284,8 @@ def tie_glow(h, casts) -> None:
     own, light = _own_colour(src), [0.0, 0.0, 0.0]
     for cast in casts:
         if not cast.draws:
-            white = X.minimum(X.maximum(cast.lengths.read("value", 1), 0.0), 1.0) * _BRIGHT
-            light = [v + white for v in light]
+            white = X.minimum(X.maximum(cast.lengths.read("value", 1), 0.0), 1.0)
+            light = [v + white * (_HOT[0] * c + _HOT[1]) for v, c in zip(light, own or (0.0, 0.0, 0.0))]
             continue
         halo, reach, strength = cast.draws[0], cast.lengths.read("value", 0) * _REACH, X.maximum(cast.lengths.read("value", 1), 0.0)
         halo.translation = middle

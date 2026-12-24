@@ -108,8 +108,10 @@ double along(const scene::Density& d, D3 u) {
   const double a = d.shape[0], end = 1 - u[2] * u[2], r = a + (1 - a) * u[2];
   const auto side = [&](double x) { const double t = std::clamp((1 - std::fabs(x)) / a, 0., 1.); return t * t * (3 - 2 * t); };
   const double v = d.kind == Kind::Cone ? std::max(1 - (u[0] * u[0] + u[1] * u[1]) / (r * r), 0.) / r : std::sqrt(side(u[0]) * side(u[1]));
-  return v * v * end * end;
+  return v * v * end * end * end;
 }
+// A Halo's, r2 the square of the way from its middle to its rim.
+double halo(double r2, double a) { return std::pow((1 - r2) / (1 + a * a), 3) / (r2 + a * a); }
 double thickness(const scene::Density& d, D3 x) {
   const auto& p = d.pose[0];
   const D3 v = x + D3{-p.at[0], -p.at[1], -p.at[2]};
@@ -120,9 +122,9 @@ double thickness(const scene::Density& d, D3 x) {
   }
   if (d.kind == Kind::Haze) return d.shape[0] > 0 ? std::exp(-std::max(u[2] / d.shape[0], 0.)) : 1;
   if (d.kind >= Kind::Cone) return along(d, u);
-  const double r2 = dot(u, u), a2 = double(d.shape[0]) * d.shape[0];
+  const double r2 = dot(u, u);
   if (r2 >= 1) return 0;
-  return d.kind == Kind::Ball ? (1 - r2) * (1 - r2) : 1 / (r2 + a2) - 1 / (1 + a2);
+  return d.kind == Kind::Ball ? (1 - r2) * (1 - r2) : halo(r2, d.shape[0]);
 }
 double srgb(double l) { return l <= .0031308 ? 12.92 * l : 1.055 * std::pow(l, 1 / 2.4) - .055; }
 double linear(double e) { return e <= .04045 ? e / 12.92 : std::pow((e + .055) / 1.055, 2.4); }
@@ -160,8 +162,8 @@ D3 seen(const AirShot& s, double px, double py) {
     // As much a unit of its own length as makes `amount` through its middle; a haze's is for a metre.
     double middle = 0;
     for (int i = 0; i < 4000 && a.kind != Kind::Haze; ++i) {
-      const double u = (i + .5) / 2000 - 1, a2 = double(a.shape[0]) * a.shape[0];
-      middle += (a.kind >= Kind::Cone ? along(a, {u, 0, .5}) : a.kind == Kind::Ball ? (1 - u * u) * (1 - u * u) : 1 / (u * u + a2) - 1 / (1 + a2)) / 2000;
+      const double u = (i + .5) / 2000 - 1;
+      middle += (a.kind >= Kind::Cone ? along(a, {u, 0, .5}) : a.kind == Kind::Ball ? (1 - u * u) * (1 - u * u) : halo(u * u, a.shape[0])) / 2000;
     }
     double own = longer;
     if (a.kind != Kind::Haze) {
@@ -210,6 +212,16 @@ D3 seen(const AirShot& s, double px, double py) {
         else open[c] *= 1 - std::min(light[k] * s.air[k].color[c], 1.);
     const double room = std::exp(-std::max({adds[0], adds[1], adds[2]})), dark = std::min({open[0], open[1], open[2]});
     const double alpha = h.cube ? h.cube->colour[3] : 1;
+    if (const D3 sent = mist_scene + adds; !h.cube && std::max({sent[0], sent[1], sent[2]}) > 0) {
+      // Before a bare background the light is developed with the light that is developed to it.
+      const D3 ground{linear(kBackground[0]), linear(kBackground[1]), linear(kBackground[2])};
+      const D3 behind = view3d::light_of(view3d::Developer::Neutral, ground), rest = neutral(behind);
+      const double part = left + lit;
+      const D3 now = neutral(1 / part * (sent + left * behind));
+      for (std::size_t c = 0; c < 3; ++c)
+        O[c] += clear * (1 - (1 - (mist_shown[c] + part * now[c] + left * (ground[c] - rest[c]))) * open[c]);
+      continue;
+    }
     for (std::size_t c = 0; c < 3; ++c) {
       const double own = h.cube ? h.cube->colour[c] : linear(kBackground[c]);
       O[c] += clear * alpha * (left * room * open[c] * own + 1 - (1 - room * mist_shown[c]) * open[c]);
@@ -313,6 +325,7 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
       {"a lamp's cone and a beam", {lamp(kSolids), {cone(kShown, .25f), density(Kind::Cone, false, kShown, {.2f, 1, .4f}, .6f, placed({2.5, .5, -4}, {.3, .3, 9}, -.3), 1)}}},
       {"a window's light", {kSolids, {shaft(kShown, .4f), low(kShown)}}},
       {"cones and shafts of scene light in mist, and glass", {lamp(with_glass()), {cone(kScene, .3f), shaft(kScene, .5f), even(kScene), puff(kScene, -.8, 1)}}},
+      {"scene light over nothing", {{}, {glow(kScene, 1.2, .6), cone(kScene, .3f), halo(kScene), puff(kScene, -.8, 1)}}},
       {"both kinds", {with_glass(), {glow(kScene, 1.2, .6), even(kShown), low(kScene), halo(kShown)}}},
   };
   for (const auto& [name, s] : shots) {
@@ -383,8 +396,8 @@ TEST(AirGpu, WhatIsThinnerThanAPixelHoldsStill) {
   // The integral of (1 - r^2)^2.5 over a disc is 2 pi / 7; across a beam that of its half width, 15 pi / 48; and along either, of
   // (1 - z^2)^2, 8/15, where 9/16 of the strength is what is halfway.
   const Thin thin[] = {{"a far lamp", density(Kind::Ball, false, kShown, {1, 1, 1}, 200, placed({}, {.1 * px, .1 * px, .1 * px})), 200 * .01 * 2 * std::numbers::pi / 7},
-                       {"a beam", lying(Kind::Cone, .2 * px, 40 * px, 1, 2), 2 * .2 * 15 * std::numbers::pi / 48 * 40 * 8 / 15 / (9. / 16)},
-                       {"a window's light", lying(Kind::Shaft, .3 * px, 40 * px, .1f, 1.5f), 1.5 * .3 * 1.9 * 40 * 8 / 15 / (9. / 16)}};
+                       {"a beam", lying(Kind::Cone, .2 * px, 40 * px, 1, 2), 2 * .2 * 15 * std::numbers::pi / 48 * 40 * 16 / 35 / (9. / 16)},
+                       {"a window's light", lying(Kind::Shaft, .3 * px, 40 * px, .1f, 1.5f), 1.5 * .3 * 1.9 * 40 * 16 / 35 / (9. / 16)}};
   for (const auto& [name, d, light] : thin) {
     SCOPED_TRACE(name);
     std::vector<double> sums, tops;

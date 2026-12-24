@@ -548,7 +548,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   if (p.steps3d > 2 && !s.middle && p.steps3d != settings.shutter_steps) throw std::invalid_argument("view3d: shutter step count mismatch");
   p.lights = uint32_t(s.lamps.size());
   p.draw_count = s.draw_count + uint32_t(s.cards.size());
-  if (!s.densities.empty()) p.air_draws = p.draw_count;
+  if (!s.densities.empty()) p.air_draws = p.draw_count, p.air_look = AirLook::of(desc, settings.view_transform);
   p.list = list ? std::move(list) : std::make_shared<const DrawList>(DrawList::of(s, p.steps3d));
   const auto slots = pack_cards(p, s, resources, shapes, pictured);
   if (p.air_draws) p.entities.push_back(0);

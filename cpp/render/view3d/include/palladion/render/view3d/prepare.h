@@ -13,6 +13,7 @@
 
 #include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/view3d/abi.h"
+#include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/resources.h"
 #include "palladion/scene/description.h"
 
@@ -182,6 +183,7 @@ struct PreparedView {
   // Where the air holds light or mist: the first of two numbers after those of all draws, which stand for it among a
   // pixel's see-through things, one for scene light and one for light as it is shown (air.slang). Else 0.
   std::uint32_t air_draws = 0;
+  AirLook air_look;
   std::vector<std::uint32_t> display;  // a bit for each draw, the cards' too, and for the air's
 
   // Per entry of `steps`: one that is nobody's, so that 0 names none; every card's, and the air's two; every card's depth plane, each visible

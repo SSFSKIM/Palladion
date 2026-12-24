@@ -307,6 +307,7 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   if (!view_) view(View{});
   close_run();
   if (!scene3_->runs.empty() || !scene3_->densities.empty()) scene3_->origin = origin_;
+  if (scene3_->lights_air()) scene3_->air_look = view_->look;
   scene3_->hash = scene3_hash(*scene3_);
   d->view = std::move(view_);
   d->scene3 = std::move(scene3_);
@@ -673,6 +674,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     }
     if (t.draw_count != number) in.fail("tier1.draw_count", "is not the draws of its runs");
     if (t.runs.empty() && t.densities.empty() && t.origin != Vec3d{}) in.fail("tier1.origin", "of a frame without a draw");
+    if (t.air_look != (t.lights_air() ? d.view->look : schema::Look::Film)) in.fail("tier1.air_look", "is not the view's look");
     for (std::size_t k = 0; k < t.densities.size(); ++k) {
       const Density& a = t.densities[k];
       const std::string at = "tier1.densities[" + std::to_string(k) + "]";

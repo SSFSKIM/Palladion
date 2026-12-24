@@ -664,4 +664,22 @@ TEST(View3dPrepare, RefusesAGradientAndABlendModeOnACard) {
 }
 
 }  // namespace
+// Each look's light for a colour is developed to that colour again; of what a look can't give, to what is near.
+TEST(Developed, TheLightOfAColourIsDevelopedToIt) {
+  EXPECT_EQ(developer("ACES 2.1"), Developer::None);
+  for (const char* name : {"Khronos PBR Neutral", "AgX", "AgX film"}) {
+    SCOPED_TRACE(name);
+    const Developer by = developer(name);
+    ASSERT_NE(by, Developer::None);
+    for (const std::array<double, 3> c : {std::array{0., 0., 0.}, {.002, .003, .008}, {.01, .02, .04}, {.2, .2, .2}, {.4, .3, .2}, {.75, .7, .65}}) {
+      const auto back = developed(by, light_of(by, c));
+      for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(back[k], c[k], 2e-4) << c[0] << ' ' << c[1] << ' ' << c[2];
+    }
+    for (const std::array<double, 3> c : {std::array{1., 1., 1.}, {0., 0., 1.}, {1., 0., 0.}})
+      for (const double v : light_of(by, c)) EXPECT_TRUE(std::isfinite(v) && v >= 0 && v < 100) << v;
+  }
+  // AgX's own check: a middle grey comes out as OpenColorIO's processor gives it for the two views.
+  EXPECT_NEAR(developed(Developer::Agx, {.18, .18, .18})[1], developed(Developer::AgxFilm, {.18, .18, .18})[1], 1e-4);
+}
+
 }  // namespace palladion::render::view3d

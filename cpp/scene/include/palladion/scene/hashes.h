@@ -183,9 +183,9 @@ Hash view_hash(const View& v, Bytes* preimage = nullptr);
 ///   densities, densities_hash.
 Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.densities.v1", vec(u8 kind, u8 covers, u8 domain, f32x3 color, f32 amount, f32x2 shape, vec(f32x16
+/// H("palladion.scene.densities.v1", u8 Scene3::air_look, vec(u8 kind, u8 covers, u8 domain, f32x3 color, f32 amount, f32x2 shape, vec(f32x16
 ///   turn, f64x3 at))): light and mist in the air, in the scene's order.
-Hash densities_hash(std::span<const Density> all, Bytes* preimage = nullptr);
+Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.light-step.v1", vec(u8 kind, f32 angular_size, f32 width, f32 height, u8 two_sided, u8 casts_shadows, f32x3
 ///   direction, f32x16 place, f32x3 color, f32 strength), f32x9 sky, f32x3 fill, and f32x3 its lean where it has one): the light at one shutter step, by the

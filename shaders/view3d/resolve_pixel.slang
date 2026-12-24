@@ -32,11 +32,21 @@ void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
 #include "air.slang"
 AirHead* viewAir() { return (AirHead*)(gScene.step + 1); }
 // A pixel's opaque samples, or the background's, seen through the air. Every kernel that shades has them in halves.
+uint4 shownWords(float3 c) { return uint4(packHalf2(c.r, c.g), packHalf2(c.b, 0.0), 0u, 0u); }
 struct WordsInAir : AirSamples {
     uint4 words[4];
-    [mutating] void seen(uint those, Air a) {
+    uint bare;  // the samples that show the background
+    [mutating] void seen(uint those, AirSum sum) {
+        AirHead* air = viewAir();
+        const Air a = airOver(sum);
+        const float3 ground = gScene.step[0].background.rgb;
+        const uint4 behind = air->look != 0u && (those & bare) != 0u ? shownWords(airBare(air, sum, ground)) : uint4(0);
         [ForceUnroll] for (uint i = 0; i < 4; ++i) {
             if ((those >> i & 1u) == 0u) continue;
+            if (air->look != 0u && (bare >> i & 1u) != 0u) {
+                words[i] = behind;
+                continue;
+            }
             const uint4 w = words[i];
             float3 o = float3(unpackHalf2(w.x), unpackHalf2(w.y).x), l = float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
             float weight = unpackHalf2(w.y).y;
@@ -48,14 +58,19 @@ struct WordsInAir : AirSamples {
 void wordsInAir(int2 p, inout uint4 words[4]) {
     AirHead* air = viewAir();
     float s[4];
+    uint bare = 0u;
     [ForceUnroll] for (uint i = 0; i < 4; ++i) {
 #ifdef VIEW_LIT
-        s[i] = litAlong[i] > 0.0 ? litAlong[i] : airDistance(air, 0.0);
+        const bool none = !(litAlong[i] > 0.0);
+        s[i] = none ? airDistance(air, 0.0) : litAlong[i];
 #else
-        s[i] = airDistance(air, loadMS(gRes.opaqueDepth, p, int(i)));
+        const float z = loadMS(gRes.opaqueDepth, p, int(i));
+        const bool none = z == 0.0;
+        s[i] = airDistance(air, z);
 #endif
+        bare |= uint(none) << i;
     }
-    WordsInAir those = {words};
+    WordsInAir those = {words, bare};
     samplesInAir(air, float2(p) + 0.5, s, those);
     words = those.words;
 }

@@ -20,7 +20,7 @@ So nothing in the air has a place in the order of surfaces. No walk cuts a ray, 
 
 **Which light** (root `I4`): each is scene light, which goes through the look, or shown light, whose colour is what one sees. Scene light needs a part of the pixel to count over anything shown (a card, the bare background). Mist has the part that it covers. Light has `1 - exp(-m)`, `m` its brightest channel: almost none where it is faint, all where it is as bright as a lamp. Shown light lies over what is behind as `screen` does, so two glows never clip.
 
-*To be judged by eye on real frames:* whether a glow of scene light looks the same before a black wall and before a black background.
+**Over the bare background** scene light is developed together with it. The background is a colour as shown, so it is taken for the light `B` that the look develops to that colour, or to the nearest it can (a look gives no saturated blue and no pure white): with `S` the scene light that the air sends and `D` what it lets through, one sees `look(S + D B) + D (background − look(B))`. Where the air holds nothing that is the background itself, to the byte, and a glow before it looks as the same glow does before a wall of that colour. A pixel's bare samples are developed apart from its solids, so no edge changes its width where a glow begins. The view does this itself, since the composite develops a pixel's light but once; `cpp/render/view3d/src/developed.cpp` and `developed.slang` have the looks' formulas. A look without one (ACES) and an output with alpha, which has no background, take the part of the pixel as above. So a view with scene light in its air is another under another look (`Scene3::air_look`).
 
 ## The forms
 
@@ -29,7 +29,7 @@ Each has a space of its own in which it is simple, and an ordinary 3D transform 
 | Kind | Within its space | Its sum along a ray |
 |---|---|---|
 | Ball | `(1 - r²)²` in the unit ball | a polynomial |
-| Halo | `1 / (r² + a²)` less its value at the rim: a hot middle, wide skirts | an arctangent |
+| Halo | `1 / (r² + a²)` times `((1 − r²) / (1 + a²))³`: a tight core and a long weak skirt that ends with no edge to see, since the picture's encoding stretches the dark: what falls to nothing slower than the power 2.4 shows a rim | an arctangent and a polynomial: the factor is what is left of the first when three terms of its series at the rim are taken off |
 | Haze | even, or thinning upwards from a height | linear, or an exponential |
 | Cone, beam, shaft | study 3's | three places, or by pieces |
 | Cloud | many balls of one colour with noise on their outlines | the balls' |

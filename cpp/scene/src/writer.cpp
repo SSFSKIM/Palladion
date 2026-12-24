@@ -3196,7 +3196,7 @@ namespace {
 bool shows_light(const Scene3& s) {
   return std::any_of(s.runs.begin(), s.runs.end(), [](const Scene3::Placed& p) { return p.run->lit; }) ||
          std::any_of(s.cards.begin(), s.cards.end(), [](const Card& c) { return c.domain == S::RadiometricDomain::SceneReferred; }) ||
-         std::any_of(s.densities.begin(), s.densities.end(), [](const Density& a) { return a.domain == S::RadiometricDomain::SceneReferred; });
+         s.lights_air();
 }
 
 }  // namespace
@@ -3257,6 +3257,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     t.cards[c].plane = std::move(cards3_[c].per_step);
     t.cards[c].leaf = card_leaf(t.cards[c]);
   }
+  if (t.lights_air()) t.air_look = e_.look;
   if (shows_light(t)) {
     eval::FrameLight light = light_->done();
     for (eval::FrameLight::Lamp& l : light.lamps) {

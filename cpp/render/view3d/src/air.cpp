@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "palladion/ir/look.h"
 #include "palladion/render/view3d/prepare.h"
 
 namespace palladion::render::view3d {
@@ -67,11 +68,11 @@ Map placed(const Density& d, const scene::Vec3d& origin, U step) {
 
 // Its sum through the middle, across what has a length.
 double through_middle(const Density& d) {
-  const double a = d.shape[0], half = 9. / 16;  // what is left halfway along
+  const double a = d.shape[0], half = 9. / 16, w = 1 / (1 + a * a);  // `half`: what is left two fifths of the way along
   if (d.kind == Density::Kind::Ball) return 16. / 15;
   if (d.kind == Density::Kind::Cone) return 16. / 15 / ((1 + a) / 2) * half;
   if (d.kind == Density::Kind::Shaft) return (2 - a) * half;
-  return 2 / a * std::atan(1 / a) - 2 / (1 + a * a);
+  return 2 / a * std::atan(1 / a) - 2 * w * (1 + w * (2. / 3 + w * 8 / 15));
 }
 
 // The part of the picture, -1 to 1 each way, where it may show.
@@ -263,6 +264,17 @@ std::uint16_t half_of(float v) {  // rounded up a little, and never to nothing
 bool same(const void* a, const void* b, std::size_t n) { return !std::memcmp(a, b, n); }
 }  // namespace
 
+AirLook AirLook::of(const scene::FrameDescription& d, std::string_view asked) {
+  AirLook out;
+  if (!d.scene3->lights_air() || (out.by = developer(ir::shown_by(asked, d.scene3->air_look))) == Developer::None) return out;
+  std::array<double, 3> shown;
+  std::ranges::transform(d.view->background, shown.begin(), [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); });
+  const auto light = light_of(out.by, shown), back = developed(out.by, light);
+  std::ranges::transform(light, out.behind.begin(), [](double v) { return float(v); });
+  std::ranges::transform(back, out.developed.begin(), [](double v) { return float(v); });
+  return out;
+}
+
 bool air_moves(const scene::FrameDescription& d) {
   const auto alike = [](const auto& all) { return std::ranges::all_of(all, [&](const auto& x) { return same(&x, &all.front(), sizeof x); }); };
   if (!d.scene3 || d.scene3->densities.empty()) return false;
@@ -275,7 +287,7 @@ std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p, U
   return (sizeof(abi::AirHead) + n * (sizeof(abi::AirLayer) + moments * sizeof(abi::AirRow)) + (bit_words(*d.scene3, p) + (paced ? tiles(p.width) * tiles(p.height) : 0)) * sizeof(U) + 15) & ~std::uint64_t(15);
 }
 
-void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<const U> steps, U records, std::span<std::byte> to, std::optional<U> reach) {
+void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<const U> steps, U records, const AirLook& look, std::span<std::byte> to, std::optional<U> reach) {
   if (!d.scene3 || d.scene3->densities.empty()) return;
   const scene::Scene3& s = *d.scene3;
   if (to.size() < air_bytes(d, p, U(steps.size()), reach.has_value())) throw std::invalid_argument("view3d: no room for the air");
@@ -287,7 +299,7 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<co
   const bool perspective = first.projection == schema::Projection::Perspective;
   const double half = std::tan(double(first.vertical_fov) / 2);
   abi::AirHead head{n, U(std::ranges::count_if(order, &Density::covers)), across, U(steps.size()),
-                    {float(2. / p.width), float(-2. / p.height)}, {-1, 1}, {depth[0], depth[1]}, {0, 0}, perspective, records, down, 0};
+                    {float(2. / p.width), float(-2. / p.height)}, {-1, 1}, {depth[0], depth[1]}, {0, 0}, perspective, records, down, U(look.by), {look.behind[0], look.behind[1], look.behind[2]}, 0, {look.developed[0], look.developed[1], look.developed[2]}, 0};
   if (perspective) head.half[0] = float(half * p.width / (p.height - 2 * p.margin)), head.half[1] = float(half * p.height / (p.height - 2 * p.margin));
   std::byte* out = to.data();
   std::memcpy(out, &head, sizeof head), out += sizeof head;

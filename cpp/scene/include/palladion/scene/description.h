@@ -527,6 +527,8 @@ struct Scene3 {
   std::uint32_t draw_count = 0;
   std::vector<Card> cards;
   std::vector<Density> densities;
+  /// The frame's look, where one of them is of scene light, else Film: the view develops that light with a bare background.
+  schema::Look air_look = schema::Look::Film;
   /// Of three steps the second lies in the middle of the shutter, between the two moments that the frame is described at
   /// (moments.h, with_middle).
   bool middle = false;
@@ -534,6 +536,9 @@ struct Scene3 {
 
   /// Whether a frame with it has a 3D picture.
   bool shows() const { return !runs.empty() || !cards.empty() || !densities.empty(); }
+  bool lights_air() const {
+    return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.domain == schema::RadiometricDomain::SceneReferred; });
+  }
   void add(std::shared_ptr<const Run3> run) {
     const std::uint32_t first = draw_count;
     draw_count += std::uint32_t(run->draws.size());

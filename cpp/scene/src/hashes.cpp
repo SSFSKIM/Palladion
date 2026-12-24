@@ -198,9 +198,9 @@ bool usual_light(const Scene3& s) {
 
 }  // namespace
 
-Hash densities_hash(std::span<const Density> all, Bytes* preimage) {
+Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* preimage) {
   Encoder e(kDensitiesDomain, preimage);
-  e.count(all);
+  e.u8(std::uint8_t(look)).count(all);
   for (const Density& d : all) {
     e.u8(std::uint8_t(d.kind)).u8(d.covers).u8(std::uint8_t(d.domain)).f32s(d.color).f32(d.amount).f32s(d.shape).count(d.pose);
     for (const Pose& p : d.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
@@ -224,7 +224,7 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage) {
     e.u64(steps);
     for (std::size_t k = 0; k < steps; ++k) e.hash(light_step_hash(s, k));
   }
-  if (!s.densities.empty()) e.hash(densities_hash(s.densities));  // the lights before it say how many hashes are theirs
+  if (!s.densities.empty()) e.hash(densities_hash(s.densities, s.air_look));  // the lights before it say how many hashes are theirs
   return e.done();
 }
 
