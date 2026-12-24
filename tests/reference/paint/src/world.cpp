@@ -245,7 +245,11 @@ bool adds_light(const Picture& p) {
   };
   for (std::uint32_t g = 0; g < p.groups.size(); ++g)
     if (p.groups[g].blend == Blend::Plus && !masked(g)) return true;
-  return std::any_of(p.draws.begin(), p.draws.end(), [&](const Draw& d) { return d.paint.source && !masked(d.group) && adds_light(*d.paint.source); });
+  return std::any_of(p.draws.begin(), p.draws.end(), [&](const Draw& d) {
+    if (masked(d.group)) return false;
+    if (d.paint.form && std::any_of(d.paint.form->lights.begin(), d.paint.form->lights.end(), [](const auto& l) { return l.add; })) return true;
+    return d.paint.source && adds_light(*d.paint.source);
+  });
 }
 
 WorldImage draw_layers(const World& world, OverlayOptions options, const std::uint8_t* only) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check.sh against stubs, never a device: the corpus driver, the binaries and run_battery.sh are faked. A run passes only
+# check.sh against stubs, never a device: the packages' driver, the binaries and run_battery.sh are faked. A run passes only
 # when every case it names passes once on every executor; inherited overrides are cleared; mac and l4 require every
 # scene; linux skips a narrated scene by name and reason and needs the lavapipe manifest.
 set -euo pipefail
@@ -13,34 +13,27 @@ cp "$here/runtime_dir.sh" "$tmp/cpp/render/overlay2d/runtime_dir.sh"
 mkdir -p "$tmp/tools/lib"
 cp "$here/../../../tools/lib/gate.py" "$tmp/tools/lib/gate.py"  # the artifact guard reads the gate's cap from it
 printf 'vertex_form\ncircle_area  # narrated\n' > "$tmp/examples/SUPPORTED"
-for exe in pld-overlay2d-strips palladiond; do printf '#!/bin/sh\nexit 0\n' > "$tmp/build/release/bin/$exe"; done
+printf '#!/bin/sh\nexit 0\n' > "$tmp/build/release/bin/palladiond"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/build/release/cpp/ir/pld-ir"
 cat > "$tmp/build/release/bin/pld-overlay2d-check" <<'STUB'
 #!/usr/bin/env bash
 [[ $1 == --gtest_list_tests ]] || exit 2
-printf 'Overlay2dCheck.\n  NodeLevelIdentityWithTodaysResolve\n  AForcedCutToTheFinestChunkGivesEqualBytes\n  ACutStraddlingTheListBoundaryGivesEqualBytes\n'
+printf 'Overlay2dCheck.\n  AForcedCutToTheFinestChunkGivesEqualBytes\n  ACutStraddlingTheListBoundaryGivesEqualBytes\n'
 printf '  AFusedGridPastOneRowGivesEqualBytes\n  TheBoundaryCutGivesEqualBytes\n  EveryWideTileWidthGivesEqualBytes\n'
 [[ $MODE == missingcase ]] || printf '  AnOverlayThatDrawsNothingWritesZeros\n'
-printf '  TwoPoisonPatternsGiveEqualProducts\n  EachNegativeControlFailsItsOwnComparisonOnly\n'
-STUB
-cat > "$tmp/build/release/bin/pld-overlay2d-frames" <<'STUB'
-#!/usr/bin/env bash
-[[ $1 == --gtest_list_tests ]] || exit 2
-printf 'Overlay2dFrames.\n  TheControlEqualsTodaysFrameAndTheProductionChainIsClassified\n'
-printf '  TheControlComparisonSeesOneCodeMovedInItsReadback\n  AHeldOverlayGivesTheSameFrameReadFromTheStorePublishedOrKept\n'
+printf '  TwoPoisonPatternsGiveEqualProducts\n  AHeldOverlayGivesTheSameFrameReadFromTheStore\n'
+printf '  EachNegativeControlFailsItsOwnComparisonOnly\n'
 STUB
 cat > "$tmp/build/release/bin/pld-overlay2d-sweep" <<'STUB'
 #!/usr/bin/env bash
 [[ $1 == --gtest_list_tests ]] || exit 2
 printf 'Overlay2dSweep.\n  CrossingMergesFromItsThirdLayer\n  Validated\n  Timed\nOverlay2dJudge.\n  Validated\n  Timed\n'
 STUB
-cat > "$tmp/cpp/render/overlay2d/tests/strips_corpus.py" <<'STUB'
+cat > "$tmp/cpp/render/overlay2d/tests/packages.py" <<'STUB'
 import os, sys
 out = sys.argv[sys.argv.index("--out") + 1]
 require = "--require-all" in sys.argv
 skip = os.environ["MODE"] == "skip"
-if ("--packages-only" in sys.argv) != (os.environ.get("PLD_N4_2D_PACKAGES_ONLY") == "1"):
-    sys.exit("the packages-only option and the run's asking for it differ")
 if os.environ.get("RT_LOG"):
     rt = os.environ.get("PALLADION_RUNTIME_DIR", "")
     mode = oct(os.stat(rt).st_mode & 0o777) if rt and os.path.isdir(rt) else "-"
@@ -51,14 +44,13 @@ for name in ("vertex_form", "circle_area"):
         continue
     os.makedirs(os.path.join(out, name), exist_ok=True)
     open(os.path.join(out, name, "scene.pldn"), "w").close()
-    print('{"package": "%s/%s/scene.pldn", "ok": true}' % (out, name))
+    print('{"scene": "%s", "package": true}' % name)
 sys.exit(1 if (skip and require) else 0)
 STUB
 cat > "$tmp/cpp/gpu/testkit/run_battery.sh" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 [[ -z ${GTEST_REPEAT-}${GTEST_SHUFFLE-}${PALLADION_GPU_PIPELINED_RATE-}${PALLADION_GPU_FRAME_CHURN-}${VK_DRIVER_FILES-} ]]
-[[ -z ${PLD_OVERLAY2D_FAIL_REFERENCE+set} ]]
 [[ $PLD_OVERLAY2D_STEPS == 1,8 && ( -n $PLD_OVERLAY2D_SCENES || -n ${PLD_OVERLAY2D_PDL-} || $1 == *sweep* ) ]]
 case $PLD_OVERLAY2D_FRAMES in
   cover) [[ -z ${PALLADION_GPU_NO_VALIDATION-} ]] ;;
@@ -66,7 +58,6 @@ case $PLD_OVERLAY2D_FRAMES in
   *) exit 9 ;;
 esac
 e=$PALLADION_BATTERY_EXECUTORS
-if [[ $e == lavapipe ]]; then [[ ${PLD_OVERLAY2D_REFERENCE-} == determinism ]]; else [[ -z ${PLD_OVERLAY2D_REFERENCE+set} ]]; fi
 echo "$e $PLD_OVERLAY2D_FRAMES skipped=${PLD_OVERLAY2D_SKIPPED-}${PLD_OVERLAY2D_PDL:+ pdl${PLD_OVERLAY2D_PDL_SCALES-}}" >> "$CALLS"
 [[ $PLD_OVERLAY2D_FRAMES != all ]] || { : > "$PHASE"; rm -f "$PHASE.n"; }  # the quiet stubs answer the read after from here on
 echo "== $e"
@@ -233,21 +224,11 @@ grep -q "PLD_N4_2D_EXECUTORS names no executor" "$tmp/log" && [[ -z $(calls) ]] 
   { echo "FAIL: an executor list naming none must refuse before any battery: $(calls)"; cat "$tmp/log"; exit 1; }
 expect 2 mac ok PLD_N4_2D_EXECUTORS=metal,vulkan
 [[ -z $(calls) ]] || { echo "FAIL: an executor not the host's must refuse: $(calls)"; exit 1; }
-# Packages only: the GPU part runs with no strips tool built, and the run says the CPU strips were not compared; not
-# asked for, a missing strips tool refuses. `cpu` and W-math refuse it before anything runs.
-strips=$tmp/build/release/bin/pld-overlay2d-strips
-mv "$strips" "$strips.aside"
-part=gpu scope=scenes harness=frames expect 0 mac ok PLD_N4_2D_PACKAGES_ONLY=1 PLD_N4_2D_EXECUTORS=metal
-[[ $(calls) == "metal cover skipped=|metal all skipped=" ]] && grep -q "the CPU strips are not compared" "$tmp/log" ||
-  { echo "FAIL: packages only: $(calls)"; cat "$tmp/log"; exit 1; }
-part=gpu scope=scenes harness=frames expect 2 mac ok
-mv "$strips.aside" "$strips"
-part=cpu expect 2 mac ok PLD_N4_2D_PACKAGES_ONLY=1
 expect 0 mac ok GTEST_REPEAT=0 GTEST_SHUFFLE=1 PALLADION_GPU_PIPELINED_RATE=1 PALLADION_GPU_FRAME_CHURN=1 \
-  PALLADION_GPU_NO_VALIDATION=1 VK_DRIVER_FILES=/x PLD_OVERLAY2D_FAIL_REFERENCE=0 PLD_OVERLAY2D_REFERENCE=determinism
+  PALLADION_GPU_NO_VALIDATION=1 VK_DRIVER_FILES=/x
 expect 1 mac dropcase
 [[ $(calls) == "metal cover skipped=|kosmickrisp cover skipped=|kosmickrisp all skipped=" ]] ||
-  { echo "FAIL: a failed covering battery must keep its executor's identity arms from running: $(calls)"; exit 1; }
+  { echo "FAIL: a failed covering battery must keep its executor's every-frame run from starting: $(calls)"; exit 1; }
 grep -q "AnOverlayThatDrawsNothingWritesZeros did not pass once" "$tmp/log" || { echo "FAIL: dropcase not named"; exit 1; }
 part=cover expect 0 mac ok
 [[ $(calls) == "metal cover skipped=|kosmickrisp cover skipped=" ]] || { echo "FAIL: mac cover runs: $(calls)"; exit 1; }
@@ -255,26 +236,22 @@ part=identity expect 0 mac ok
 [[ $(calls) == "metal all skipped=|kosmickrisp all skipped=" ]] || { echo "FAIL: mac identity runs: $(calls)"; exit 1; }
 part=covering expect 2 mac ok
 mkdir -p "$tmp/blobs" && : > "$tmp/blobs/W-math.pdl"
-part=gpu scope=wmath expect 2 mac ok PLD_N4_2D_PACKAGES_ONLY=1 PALLADION_GATE_BLOBS="$tmp/blobs"
 part=gpu scope=wmath expect 0 mac ok PALLADION_GATE_BLOBS="$tmp/blobs"
-# W-math's validated cover: 1080p with every covering case, then 4K with node identity alone; identity over both.
-[[ $(calls) == "metal cover skipped= pdl1|metal cover skipped= pdl2|metal all skipped= pdl1,2|kosmickrisp cover skipped= pdl1|kosmickrisp cover skipped= pdl2|kosmickrisp all skipped= pdl1,2" ]] ||
+# W-math's validated cover is at 1080p; its every-frame run over both scales.
+[[ $(calls) == "metal cover skipped= pdl1|metal all skipped= pdl1,2|kosmickrisp cover skipped= pdl1|kosmickrisp all skipped= pdl1,2" ]] ||
   { echo "FAIL: mac W-math runs: $(calls)"; exit 1; }
-[[ -f $tmp/out-mac-ok/wmath/n4-2d-strips.jsonl ]] || { echo "FAIL: W-math's artifacts are not under wmath/"; exit 1; }
+[[ -f $tmp/out-mac-ok/wmath/n4-2d-metal-cover.log ]] || { echo "FAIL: W-math's artifacts are not under wmath/"; exit 1; }
 part=gpu scope=wmath expect 1 mac ok
 part=gpu scope=other expect 2 mac ok
-part=gpu scope=scenes harness=frames expect 0 l4 ok
-[[ $(calls) == "vulkan cover skipped=|vulkan all skipped=" ]] || { echo "FAIL: l4 frames runs: $(calls)"; exit 1; }
-[[ -f $tmp/out-l4-ok/frames/n4-2d-vulkan-cover.log ]] || { echo "FAIL: the frames harness's logs are not under frames/"; exit 1; }
-grep -q 'Overlay2dFrames.TheControlEquals' "$tmp/out-l4-ok/frames/n4-2d-vulkan-identity.log" ||
-  { echo "FAIL: the frames identity arm did not run its case"; exit 1; }
+part=cpu expect 2 mac ok
+part=gpu scope=scenes harness=frames expect 2 l4 ok
 # The shape-signature lines go to the job's log alone: the artifact copy leaves them out and ends with their count; a
 # run that printed none carries no count. Every run measures its artifact tree against the cap read from the gate.
 expect 0 l4 ok STUB_SIG=3
 cov=$tmp/out-l4-ok/n4-2d-vulkan-cover.log
 [[ $(grep -c '^{"signature": ' "$tmp/log") == 3 ]] && ! grep -q '^{"signature": ' "$cov" &&
   [[ $(tail -1 "$cov") == "n4-2d: vulkan cover: 3 shape-signature lines left out of this copy (the job log has them)" ]] &&
-  grep -q '^\[       OK \] Overlay2dCheck.NodeLevelIdentityWithTodaysResolve' "$cov" &&
+  grep -q '^\[       OK \] Overlay2dCheck.AForcedCutToTheFinestChunkGivesEqualBytes' "$cov" &&
   ! grep -q 'shape-signature' "$tmp/out-l4-ok/n4-2d-vulkan-identity.log" &&
   grep -qE "^n4-2d: artifacts [0-9]+ bytes \([0-9.]+ MiB\), within the near mark of 48\.0 MiB, three quarters of the gate's cap of 64 MiB\$" "$tmp/log" ||
   { echo "FAIL: the signature lines' artifact copy, or the guard's reading of the gate's cap"; cat "$tmp/log" "$cov"; exit 1; }
@@ -323,7 +300,7 @@ grep -q "waiting for an earlier battery process ($holder" "$tmp/log" && grep -q 
   [[ $(calls) == "vulkan cover skipped=|vulkan all skipped=" ]] || { echo "FAIL: a lock that clears: $(calls)"; cat "$tmp/log"; exit 1; }
 rm -f "$tmp/palladion-gpu-battery-$(id -u).pid"
 
-# The sweep: Metal alone on mac (validated, then timed), no CPU part and no packages; its fit is read from the timed
+# The sweep: Metal alone on mac (validated, then timed), no packages; its fit is read from the timed
 # log (the stub's holds none, so the job fails by name). The judge: Metal alone over the corpus. Elsewhere refused.
 : > "$tmp/calls"
 q=(PATH="$tmp/qbin:$PATH" PLD_GPU_QUIET_HOST="$tmp/qhost" PLD_GPU_QUIET_SAMPLE_GAP=0)  # a quiet machine unless a case says otherwise
@@ -508,9 +485,10 @@ printf '#!/bin/sh\necho Darwin\n' > "$tmp/fakebin/uname"
 cat > "$tmp/build/release/bin/pld-overlay2d-check" <<'STUB'
 #!/usr/bin/env bash
 if [[ ${1-} == --gtest_list_tests ]]; then
-  printf 'Overlay2dCheck.\n  NodeLevelIdentityWithTodaysResolve\n  AForcedCutToTheFinestChunkGivesEqualBytes\n  ACutStraddlingTheListBoundaryGivesEqualBytes\n'
+  printf 'Overlay2dCheck.\n  AForcedCutToTheFinestChunkGivesEqualBytes\n  ACutStraddlingTheListBoundaryGivesEqualBytes\n'
   printf '  AFusedGridPastOneRowGivesEqualBytes\n  TheBoundaryCutGivesEqualBytes\n  EveryWideTileWidthGivesEqualBytes\n'
   printf '  AnOverlayThatDrawsNothingWritesZeros\n  TwoPoisonPatternsGiveEqualProducts\n'
+  printf '  AHeldOverlayGivesTheSameFrameReadFromTheStore\n'
   printf '  EachNegativeControlFailsItsOwnComparisonOnly\n'
   exit 0
 fi

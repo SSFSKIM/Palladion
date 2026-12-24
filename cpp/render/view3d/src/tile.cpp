@@ -56,8 +56,9 @@ constexpr U kTileWidth = 16, kTileHeight = 16;
 // What the vertices of a triangle hand on, for which the GPU keeps memory until the pass ends: tile_draw.slang's VSOut and
 // TileCardOut.
 constexpr Bytes kMeshTriangle = 3 * 18 * sizeof(float), kCardTriangle = 3 * 51 * sizeof(float);
-// Provisional, until the battery's Tile.HowManyTrianglesHold has run on the Mac whose GPU has the least room.
-constexpr Bytes kMostGeometry = 192 << 20;
+// An M2 Pro with 16 GB held 3.6 GB of the first and 2.5 GB of the second, and lost twice as much (the battery's
+// Tile.HowManyTrianglesHold). A Mac with half its memory is taken to hold half.
+constexpr Bytes kMostGeometry = Bytes(1) << 30;
 
 // How `nodes` nodes are parted: three quarters over the kStripes parts, the rest for the tiles whose own part is full.
 struct Split {

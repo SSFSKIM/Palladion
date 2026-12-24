@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -48,20 +50,20 @@ def clock(monkeypatch):
     return now
 
 
-def looked(clock, text: str, file: str = "/shots/scene.py") -> watch.Watch:
+def looked(clock, text: str, file: str = "/shots/scene.py", **names) -> watch.Watch:
     w = watch.Watch()
 
     def look(seconds):
         clock[0] += seconds
         w.look(sys._getframe(1))
 
-    exec(compile(text, file, "exec"), {"look": look, "__name__": "__main__"})
+    exec(compile(text, file, "exec"), {"look": look, "__name__": "__main__", **names})
     return w
 
 
 def test_a_slow_scripts_functions_are_named_with_what_they_call(clock, capfd):
     watch._watch = looked(clock, SCRIPT)
-    rows = watch.end("mark it")["where"]
+    rows = watch.end()["where"]
     assert capfd.readouterr().err == """\
 palladion: the script took 46.3 s before the build:
     29.5 s  liquid (scene.py:7)
@@ -69,7 +71,7 @@ palladion: the script took 46.3 s before the build:
     20.0 s      work (scene.py:2), 20.0 at line 3
      7.5 s  scene.py's own lines, 6.5 at line 25
      5.0 s  Room.chairs (scene.py:18)
-mark it
+    liquid, Room.chairs and envelope seem to compute numbers only: marked @P.cached, each is computed once.
 """
     assert rows[1] == {"seconds": 28.0, "depth": 1, "function": "step", "at": "scene.py:4", "line": 6,
                        "line_seconds": 8.0}
@@ -83,8 +85,61 @@ def test_libraries_count_for_the_function_that_called_them(clock):
 
 
 def test_a_quick_script_is_not_named(clock, capfd):
-    watch._watch = looked(clock, "def f():\n    look(4.9)\nf()\n")
+    watch._watch = looked(clock, "def f():\n    look(.4)\nf()\n")
     assert watch.end() == {} and capfd.readouterr().err == ""
+
+
+def test_a_quicker_script_is_told_of_functions_that_compute_numbers(clock, capfd):
+    """Not of one that runs the SDK, nor of one marked already; of those that call each other the outermost."""
+    text = ("def table():\n    row(); look(.1)\ndef row():\n    look(.7)\ndef draw():\n    sdk(lambda: look(.8))\n    row()\n"
+            "def quick():\n    look(.4)\ntable()\ndraw()\nquick()\nlook(.6)\n")
+    sdk = {}
+    exec(compile("def sdk(call):\n    call()\n", watch._SDK + "mobject/x.py", "exec"), sdk)
+
+    def of(marked=()):
+        watch._watch = looked(clock, text, sdk=sdk["sdk"])
+        return watch.end(marked)
+
+    assert of() == {"numbers": [{"seconds": 0.8, "function": "table", "at": "scene.py:1"},
+                                {"seconds": 0.7, "function": "row", "at": "scene.py:3"}]}
+    assert capfd.readouterr().err == ("palladion: table (scene.py:1, 0.8 s) and row (scene.py:3, 0.7 s) seem to compute "
+                                      "numbers only: marked @P.cached, each is computed once.\n")
+    of({"scene.py:3"})
+    assert capfd.readouterr().err == ("palladion: table (scene.py:1, 0.8 s) seems to compute numbers only: marked "
+                                      "@P.cached, it is computed once.\n")
+    assert of({"scene.py:1", "scene.py:3"}) == {} and capfd.readouterr().err == ""
+
+
+def test_a_function_of_very_short_calls_is_not_named(clock):
+    """Reading a kept result takes a few milliseconds. The calls are counted, and by nobody after the end."""
+    def of(calls: int, seconds: float) -> list:
+        w = looked(clock, f"def f():\n    look({seconds})\nfor _ in range({calls}):\n    f()\n")
+        w.stop()
+        return [r["function"] for r in w.numbers()]
+
+    assert of(200, .004) == [] and of(100, .01) == ["f"]
+    assert sys.monitoring.get_tool(watch._TOOL) is None
+    sys.monitoring.use_tool_id(watch._TOOL, "another")
+    try:
+        assert of(1, 3.) == []
+    finally:
+        sys.monitoring.free_tool_id(watch._TOOL)
+    w = looked(clock, "def f():\n    look(3.)\nf()\n")
+    sys.monitoring.free_tool_id(watch._TOOL)  # as a script may
+    w.stop()
+    assert w.numbers() == []
+
+
+def test_a_small_function_called_often_is_soon_left_alone_and_what_calls_it_is_named():
+    """With the real clock and thread: the count is no time of the SDK's, and ends once the calls are known to be short."""
+    scope = {}
+    exec(compile("def noise(x):\n    return x * 1.5\ndef table(until, now):\n    n = 0\n    while now() < until:\n"
+                 "        noise(2.); n += 1\n    return n\n", "/shots/scene.py", "exec"), scope)
+    w = watch.Watch()
+    calls = scope["table"](time.perf_counter() + 1.5, time.perf_counter)
+    w.stop()
+    assert calls > 1000 and [r["function"] for r in w.numbers()] == ["table"]
+    assert w._counted[scope["noise"].__code__][0] == math.inf
 
 
 def test_what_follows_the_scripts_last_line_is_the_sdks(clock):
