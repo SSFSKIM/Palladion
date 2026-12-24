@@ -827,12 +827,9 @@ class Shapes:
             def fn(p, *cur):
                 return X.substitute(tuple(map(X.lift, clip.expr)), {0: p, **{i + 1: b for i, b in enumerate(base)}})
 
-        k = next(i for i, x in enumerate(node._clips) if x is clip)
         n = node.clips(name).index(clip)
-        node.drop_clip(clip)
-        made = c._exprs(node.progress(name, fn, during=clip.interval, site=clip.site))
-        node._clips.insert(k, node._clips.pop())
-        assert node._clips[k] is made
+        c._exprs(node.progress(name, fn, during=clip.interval, site=clip.site))
+        node.put_clip_for(clip)
         rec = c.written[id(node), name]
         rec[n] = (*rec[n][:2], None if last is None else lambda cur: last, None)
 
