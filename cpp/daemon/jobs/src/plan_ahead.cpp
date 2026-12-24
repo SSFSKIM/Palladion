@@ -20,14 +20,17 @@ constexpr std::int64_t kBlock = 24;
 // Pictures still to be drawn of the chunks that the draw has, for it not to wait for the next: some windows of the engine's.
 constexpr std::size_t kEnough = 128;
 
-// What a description holds outside its block, about: the 3D section and the shaders' calls, which have vectors of their own.
+// What a description holds outside its block, about: the frame's record, its cards, the shaders' calls, and what a formula
+// reads. Not the 3D draws that many frames share (Run3::serial), of which there is one list for as long as nothing in it
+// changes.
 std::size_t bytes_of(const scene::FrameDescription& d) {
   std::size_t out = sizeof d;
   for (const auto& e : d.effects) out += sizeof *e + e->values.capacity() * sizeof(std::uint32_t);
   if (!d.scene3) return out;
-  out += sizeof *d.scene3 + d.scene3->lamps.capacity() * sizeof(scene::Lamp);
-  for (const scene::Draw3& x : d.scene3->draws)
-    out += sizeof x + x.model.capacity() * sizeof(x.model[0]) + x.kernel.params.capacity() * sizeof(float);
+  out += sizeof *d.scene3 + d.scene3->lamps.capacity() * sizeof(scene::Lamp) + d.scene3->runs.capacity() * sizeof(scene::Scene3::Placed);
+  for (const scene::Scene3::Placed& p : d.scene3->runs)
+    if (!p.run->serial && p.run->formula)
+      for (const scene::Draw3& x : p.run->draws) out += x.kernel.params.capacity() * sizeof(float);
   for (const scene::Card& c : d.scene3->cards)
     out += sizeof c + c.plane.capacity() * sizeof(c.plane[0]) + (c.content ? c.content->draws.capacity() * sizeof(scene::Draw2) : 0);
   return out;
