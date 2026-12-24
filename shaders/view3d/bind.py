@@ -58,6 +58,7 @@ def generate(old, out):
     # local to this directory; use the same sources for the depth and half helpers.
     (out / "palladion").mkdir(exist_ok=True)
     emit("palladion/msaa", (old / "../common/palladion/msaa.slang").read_text())
+    emit("palladion/tile_list", (old / "../common/palladion/tile_list.slang").read_text())
     emit("palladion/mirrored", (old / "../common/palladion/mirrored.slang").read_text())
     emit("half16", (old / "half16.slang").read_text())
     for name in ("depth", "card_map"):
