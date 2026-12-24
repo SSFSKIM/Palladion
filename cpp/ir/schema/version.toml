@@ -35,4 +35,4 @@
 #     LinearData), one source of several by the node's Choice (PathSwitch, PathAlternate), and the pieces a curve was cut
 #     into (PathVerbs.pieces).
 version = 50
-fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"
+fingerprint = "32b7d7044a4469b2a388a01a843538effd989f52a16b920cfd1aa7de42b07812"

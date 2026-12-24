@@ -25,7 +25,7 @@
 # pictures with the fades of those it leaves, LayerOpacity's and the Opacity of a group that fades as one (groups.h;
 # writer.cpp make_content; the graph's picture waits).
 # C12 (schema 50): static_path.cpp holds a node's varying properties in a PropertySet, as varies.cpp does; no rule changes.
-frame_snapshot.cpp	00000000000000000000000000000000
+frame_snapshot.cpp	696006b591b3a59d9f435701616d4b82
 static_path.cpp	6af4a37ee0dc67679f03199e34561c43
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
@@ -35,7 +35,7 @@ progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
 facts_through_reads	96f52c4618a2869465d7f670be122c69
 # N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
 # and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
-read_graph	00000000000000000000000000000000
+read_graph	5c4e58f3b89657160bdf9585c56efda1
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -50,6 +50,6 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # C5 read (schema 48): a value of a table has its table's times (facts_through_reads); only a column's formula reads one, and
 # no step evaluates that yet.
 # N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
-run_geometry	00000000000000000000000000000000
+run_geometry	03e4c7f0d67b5b959f00b14d122d04a4
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8
