@@ -420,7 +420,7 @@ struct Gpu {
 
 struct Push { Address scene = 0, list = 0, counts = 0; U step = 0, tiles = 0, a = 0, b = 0; Address mix = 0; };
 static_assert(sizeof(Push) == 48);
-struct Moves { U n; float way; float v[8][4]; U of[8]; float z[8][3]; float low[8]; };
+struct Moves { U n; float way; float v[8][4]; U of[8]; float z[8][9]; float low[8]; };
 struct Warp { float r[3][4]; };
 struct ViewData { Address there = 0, back = 0, moves = 0; U step = 0; float when = 0, from = 0, to = 1; U pad[2]{}; };
 static_assert(sizeof(ViewData) == 48);
@@ -675,6 +675,11 @@ class Study {
     const auto moment = [&](U s, double at) {  // a thing's own pixels at a moment, in its own space's terms: world to (x z, y z, z, 1) after its pose
       double lo = std::min(U(at), f.steps - 2), hi = lo + 1;
       if (path == "three") lo = at < half ? 0 : half, hi = at < half ? half : f.steps - 1;
+      else if (path.starts_with("poses")) {  // so many, evenly spaced, and straight between two of them
+        const double apart = double(f.steps) / (std::stod(path.substr(5)) - 1);
+        lo = std::min(std::floor(at / apart) * apart, f.steps - 1 - apart), hi = std::min(lo + apart, f.steps - 1.);
+        lo = std::floor(lo), hi = std::floor(hi);
+      }
       const double t = (at - lo) / (hi - lo);
       Camera c = f.cameras[camera_moves ? U(lo) : 0];
       if (camera_moves) {
@@ -705,10 +710,13 @@ class Study {
     data.bend = bend.a;
     std::vector<float> turns(0x10000, 0);
     for (U s = 1; s < first.size(); ++s) {
-      const Matrix &a = f.matrices[f.draws[first[s]].first], &z = f.matrices[f.draws[first[s]].first + f.steps - 1];
-      double trace = 0, size = 0;  // of the turn from one to the other, for poses that scale all ways alike
-      for (int i = 0; i < 3; ++i) for (int k = 0; k < 3; ++k) trace += double(z.r[i][k]) * a.r[i][k], size += double(a.r[i][k]) * a.r[i][k];
-      turns[s] = float(std::acos(std::clamp((3 * trace / size - 1) / 2, -1., 1.)) * 57.29578);
+      if (!(f.draws[first[s]].flags & 4)) continue;
+      for (U i = 0; i < 16; ++i) {  // along the way, for the two ends of a whole turn are the same
+        const Matrix &a = f.matrices[f.draws[first[s]].first + i * (f.steps - 1) / 16], &z = f.matrices[f.draws[first[s]].first + (i + 1) * (f.steps - 1) / 16];
+        double trace = 0, size = 0;  // of the turn from one to the other, for poses that scale all ways alike
+        for (int j = 0; j < 3; ++j) for (int k = 0; k < 3; ++k) trace += double(z.r[j][k]) * a.r[j][k], size += double(a.r[j][k]) * a.r[j][k];
+        turns[s] += float(std::acos(std::clamp((3 * trace / size - 1) / 2, -1., 1.)) * 57.29578);
+      }
     }
     data.turn = keep_(g.upload(turns)).a;
     std::vector<U> listed(std::size_t(across) * down, ~0u);
@@ -741,7 +749,7 @@ class Study {
     }
     { g.once([&](VkCommandBuffer c) { const VkClearColorValue none{.uint32 = {~0u, ~0u, ~0u, ~0u}}; const VkImageSubresourceRange r{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}; vkCmdClearColorImage(c, nearest[2].i, VK_IMAGE_LAYOUT_GENERAL, &none, 1, &r); }); }
     Buffer look_ = keep_(g.upload(std::vector<LookData>{data}));
-    const std::string d = "-DUNDER=" + std::to_string(under) + " -DHIDDEN=" + std::to_string(hidden) + (hidden ? " -DMOMENTS=8 -DTLASES=" + std::to_string(kept) : "") + " -DRAYS=16 -DALONE=" + std::to_string(alone) + (path == "line" ? " -DLINE=1" : "") + (by_thing ? " -DBYTHING=1" : "") + (env("LOOSE").empty() ? "" : " -DLOOSE=" + env("LOOSE")) + (layered ? " -DLAYERED=1" : "") + (env("PROBE").empty() ? "" : " -DPROBE=1") + (env("RELIGHT").empty() ? "" : " -DRELIGHT=" + env("RELIGHT"));
+    const std::string d = "-DUNDER=" + std::to_string(under) + " -DHIDDEN=" + std::to_string(hidden) + (hidden ? " -DMOMENTS=8 -DTLASES=" + std::to_string(kept) : "") + std::string(env("SHIFTED").empty() ? "" : " -DSHIFTED=1") + (env("INSTEAD").empty() ? "" : " -DINSTEAD=1") + " -DRAYS=16 -DMOST=" + env("MOST", "64") + "u -DALONE=" + std::to_string(alone) + (path == "line" ? " -DLINE=1" : "") + (by_thing ? " -DBYTHING=1" : "") + (env("LOOSE").empty() ? "" : " -DLOOSE=" + env("LOOSE")) + (layered ? " -DLAYERED=1" : "") + (env("PROBE").empty() ? "" : " -DPROBE=1") + (env("RELIGHT").empty() ? "" : " -DRELIGHT=" + env("RELIGHT"));
     const auto passes = [&](bool count) {
       std::vector<Pass> list_;
       const std::string e = d + (count ? " -DCOUNT=1" : "");
@@ -798,14 +806,16 @@ class Study {
   template <class Pose>
   std::vector<Moves> reaching(const U* seen, U slots, const Pose& pose, const std::vector<U>& listed, std::size_t& dropped, const float* bend) {
     const U w = f.width, h = f.height, across = (w + 15) / 16, down = (h + 15) / 16;
-    constexpr U kPath = 9;
+    static constexpr U kPath = 65;
     std::vector<Moves> moves(ntiles);
     std::vector<std::vector<Warp>> path(slots);
     for (U s = 0; s < slots; ++s) for (U i = 0; i < kPath; ++i) path[s].push_back(pose(s, double(i) / (kPath - 1), false));
-    std::vector<std::array<Warp, 2>> again(slots);
-    for (U s = 0; s < slots; ++s) again[s] = {pose(s, 0, true), pose(s, 1, true)};
+    constexpr U kAsked = 4;  // eighths of the shutter: 0, 2, 6 and 8, so that a whole turn is told from none
+    const auto eighth = [](U e) { return e < 2 ? 2 * e : 2 * e + 2; };
+    std::vector<std::array<Warp, kAsked>> again(slots);
+    for (U s = 0; s < slots; ++s) for (U e = 0; e < kAsked; ++e) again[s][e] = pose(s, eighth(e) / 8., true);
     // Motions of one thing that are alike count once; those of two things never do, so that what creeps by a px is found.
-    struct Start { U of; std::array<float, 4> v; float way; std::array<float, 3> z; float low = 0; };
+    struct Start { U of; std::array<float, 4> v; float way; std::array<float, 9> z; float low = 0; };
     const float like = std::stof(env("LIKE", "2"));
     const auto far = [](const Start& a, const Start& b) { float d = 0; for (int k = 0; k < 4; ++k) d = std::max(d, std::fabs(a.v[k] - b.v[k])); return d; };
     const auto through = [](const Warp& m, double px, double py, double depth) {
@@ -814,13 +824,13 @@ class Study {
       return std::array<float, 3>{float(c[0] / c[2]), float(c[1] / c[2]), float(c[2])};
     };
     // Whether two depths of one thing lead from about the same places of the shutter's ends to the same ones in the view.
-    const auto alike = [&](const Start& a, const Start& b, std::array<double, 2> open, std::array<double, 2> close) {
+    const auto alike = [&](const Start& a, const Start& b, const auto& place) {
       if (a.of != b.of) return false;
       if (a.of == ~0u) return true;
       if (a.of >= kBends) return far(a, b) < .35f * like;  // each of its points has its own way: what is 2 px off here misses its edge
-      for (int e = 0; e < 2; ++e) {
-        const auto& at = e ? close : open;
-        const auto p = through(again[a.of][e], at[0], at[1], a.z[2 * e]), q = through(again[a.of][e], at[0], at[1], b.z[2 * e]);
+      for (U e = 0; e < kAsked; ++e) {
+        const std::array<double, 2> at = place(eighth(e));
+        const auto p = through(again[a.of][e], at[0], at[1], a.z[eighth(e)]), q = through(again[a.of][e], at[0], at[1], b.z[eighth(e)]);
         if (!(std::fabs(p[0] - q[0]) < like && std::fabs(p[1] - q[1]) < like)) return false;
       }
       return true;
@@ -845,19 +855,21 @@ class Study {
             if (n[0]) std::memcpy(&z, n + 1, 4);
             const double px = x + .5, py = y + .5;
             const bool goes = n[0] && (of || camera_moves);
-            std::array<float, 3> depths{z, z, z};
+            std::array<float, 9> depths;
+            depths.fill(z);
+            float low = z;
             if (goes && of >= kBends) {
               const float* b = bend + 8 * (std::size_t(y) * w + x);
               for (U i = 0; i < kPath; ++i) { const float t = float(i) / (kPath - 1), by = std::fabs(t - .5f) * 2; const float* v = t < .5f ? b : b + 4; way[i] = {v[0] * by, v[1] * by}; }
-              depths[0] = b[2], depths[2] = b[6];
-            } else if (goes) for (U i = 0; i < kPath; ++i) { const auto to = through(path[of][i], px, py, z); way[i] = {float(to[0] - px), float(to[1] - py)}; if (!i) depths[0] = to[2]; if (i + 1 == kPath) depths[2] = to[2]; }
+              for (U i = 0; i < 9; ++i) depths[i] = float(z + ((i < 4 ? b[2] : b[6]) - z) * std::fabs(i / 4. - 1));
+            } else if (goes) for (U i = 0; i < kPath; ++i) { const auto to = through(path[of][i], px, py, z); way[i] = {float(to[0] - px), float(to[1] - py)}; low = std::min(low, to[2]); if (i % 8 == 0) depths[i / 8] = to[2]; }
             float length = 0;
             for (U i = 0; i + 1 < kPath; ++i) length += std::hypot(way[i + 1][0] - way[i][0], way[i + 1][1] - way[i][1]);
-            const Start now{of, {way[0][0], way[0][1], way[kPath - 1][0], way[kPath - 1][1]}, length, depths, .99f * std::min({depths[0], depths[1], depths[2]})};
+            const Start now{of, {way[0][0], way[0][1], way[kPath - 1][0], way[kPath - 1][1]}, length, depths, .99f * std::min({low, depths[0], depths[4], depths[8]})};
             // By things a start is a thing and a depth: that another's depth would lead there counts as the same.
             if (by_thing_) {
               bool same = false;
-              for (Start& s : own) if (alike(s, now, {px + way[0][0], py + way[0][1]}, {px + way[kPath - 1][0], py + way[kPath - 1][1]})) { s.way = std::max(s.way, length), s.low = std::min(s.low, now.low), same = true; break; }
+              for (Start& s : own) if (alike(s, now, [&](U e) { return std::array<double, 2>{px + way[8 * e][0], py + way[8 * e][1]}; })) { s.way = std::max(s.way, length), s.low = std::min(s.low, now.low), same = true; break; }
               if (!same && own.size() < 64) own.push_back(now), ways.push_back(way);
               continue;
             }
@@ -883,7 +895,7 @@ class Study {
             if (!by_thing_) { put(to, own[m]); continue; }
             const std::array<double, 2> middle{r % across * 16. + 8, r / across * 16. + 8};
             bool same = false;
-            for (Start& s : to) if (alike(s, own[m], middle, middle)) { s.way = std::max(s.way, own[m].way), s.low = std::min(s.low, own[m].low), same = true; break; }
+            for (Start& s : to) if (alike(s, own[m], [&](U) { return middle; })) { s.way = std::max(s.way, own[m].way), s.low = std::min(s.low, own[m].low), same = true; break; }
             if (!same) to.push_back(own[m]);
           }
         }
@@ -902,7 +914,7 @@ class Study {
         for (U j = 0; j < all.size(); ++j) off[j] = j == best ? -1 : std::min(off[j], far(all[j], all[best]) + (all[j].of != all[best].of ? 4 * like : 0));
       }
       if (by_thing_) std::stable_sort(chosen.begin(), chosen.end(), [&](U a, U b) { return all[a].low < all[b].low; });
-      for (const U k : chosen) m.of[m.n] = all[k].of, m.low[m.n] = all[k].low, std::memcpy(m.z[m.n], all[k].z.data(), 12), std::memcpy(m.v[m.n++], all[k].v.data(), 16);
+      for (const U k : chosen) m.of[m.n] = all[k].of, m.low[m.n] = all[k].low, std::memcpy(m.z[m.n], all[k].z.data(), 36), std::memcpy(m.v[m.n++], all[k].v.data(), 16);
     }
     return moves;
   }

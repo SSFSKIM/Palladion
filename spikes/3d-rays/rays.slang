@@ -20,7 +20,7 @@ struct Scene {
 // What the shutter is looked up in (csLook): one view or two, and the layer under the first.
 // A tile's surfaces: how far each is off, in px, as the shutter opens and as it closes; the longest way of any over all of it;
 // which thing each is of (a draw's slot; kNone: nothing at all), and how deep it is as the shutter opens, in the view, as it closes; low: at the nearest. By things: the nearest first.
-struct Moves { uint n; float way; float4 v[8]; uint of[8]; float3 z[8]; float low[8]; };
+struct Moves { uint n; float way; float4 v[8]; uint of[8]; float z[8][9]; float low[8]; };
 static const uint kColumns = 129u;       // the moments that a table of poses has: 0 to 128 of 128
 // From a place of one picture and a depth there to the place in another and the depth in that: rows of (x, y, 1) times the depth.
 struct Warp { float4 r[3]; };
@@ -795,6 +795,28 @@ float4 relit(uint k, Found f, float t) {
 #ifdef RELIGHT
     if (k != 0u || f.near == 0u || p.m->turn[slotOf(f.near)] < RELIGHT) return 0.0;
     const int2 xy = clamp(int2(floor(f.at)), int2(0), int2(S->width, S->height) - 1);
+#ifdef INSTEAD
+    // Each of the pixel's surfaces by itself, so that a crease of the thing isn't lit as one face.
+    {
+        const uint view = p.m->view[0].step, now = min(uint(t * float(S->nsteps)), S->nsteps - 1u);
+        const uint4 of = uint4(ids[0].Load(xy, 0), ids[0].Load(xy, 1), ids[0].Load(xy, 2), ids[0].Load(xy, 3));
+        const bool one = all(of == of.x);
+        float4 light = 0.0;
+        for (uint s = 0; s < (one ? 1u : 4u); ++s) {
+            if (of[s] == 0u || p.m->slot[drawOf(of[s])] != slotOf(f.near)) continue;
+            const Draw d = S->draws[drawOf(of[s])];
+            const Corners c = cornersOf(d, primOf(of[s], d), view);
+            const Matrix m = matrixAt(d, float(view));
+            const float2 share = sharesAt(lineOf(S->cams[S->moving != 0u ? view : 0u], one ? f.at : float2(xy) + k4[s]), placed(m, c.p[0]), placed(m, c.p[1]), placed(m, c.p[2]));
+            const Light b = shadeSpot(drawOf(of[s]), spotOf(d, c, matrixAt(d, t * float(S->nsteps)), share, now), now);
+            if (b.lit > 0.0) light += float4(b.c, 1.0);
+#ifdef COUNT
+            ++sRelit;
+#endif
+        }
+        return light.a > 0.0 ? light / light.a : float4(0.0);
+    }
+#endif
     uint id = 0u;
     float off = 9.0;
     for (uint s = 0; s < 4u; ++s) {
@@ -821,7 +843,21 @@ float4 relit(uint k, Found f, float t) {
 // The light at a place of a view, through the cubic that the engine reads it with. In the layer under the first view, that of
 // the view itself where it shows the same surface. BYTHING: what lies behind something is read without the pixels of that.
 void readAt(uint k, Found f, float t, inout Sum sum) {
-    const float4 more = relit(k, f, t);
+    float4 more = relit(k, f, t);
+#ifdef INSTEAD
+    // The light of the instant in place of the view's: where all about the place is the thing's own, whole; at its edge by its share.
+    if (more.a > 0.0) {
+        const float2 at_ = f.at - 0.5, low_ = floor(at_), by_ = at_ - low_;
+        float share_ = 0.0;
+        [ForceUnroll] for (uint j = 0; j < 4u; ++j) {
+            const int2 on = clamp(int2(low_) + int2(j & 1u, j >> 1u), int2(0), int2(S->width, S->height) - 1);
+            const uint2 near = nearAt(k, on);
+            if (slotOf(near.x) == slotOf(f.near)) share_ += ((j & 1u) != 0u ? by_.x : 1.0 - by_.x) * ((j >> 1u) != 0u ? by_.y : 1.0 - by_.y);
+        }
+        if (share_ > 0.999) { sum.l += more.rgb, sum.a += 1.0; return; }
+    }
+    more = 0.0;
+#endif
     const float2 low = floor(f.at - 0.5), in_ = f.at - 0.5 - low;
     const float4 wx = weights(in_.x), wy = weights(in_.y);
     float4 o = 0.0, l = 0.0, oLow = 1e30, oHigh = -1e30, lLow = 1e30, lHigh = -1e30, oOwn = 0.0, lOwn = 0.0;
@@ -964,8 +1000,8 @@ Found things(uint k, Moves* mv, float2 x, float t, inout Last last, uint not = 0
             if (f.any && f.depth < best.depth && f.depth > past) best = f, bestM = m;
             continue;
         }
-        const float3 deep = mv->z[m];
-        const float start = lerp(deep.y, t < when ? deep.x : deep.z, share);
+        const uint part = min(uint(t * 8.0), 7u);  // the depths at the shutter's eighths
+        const float start = lerp(mv->z[m][part], mv->z[m][part + 1u], t * 8.0 - float(part));
         float z = m == last.m ? start * last.z : start, lastR = 0.0, lastStep = 0.0;  // from what the moment before found
         float2 q = before(k, of, z, x, t);
         if (best.any && of == slotOf(best.near) && all(abs(q - best.at) < 0.25)) continue;
@@ -1099,6 +1135,9 @@ Found lookIn(uint k, Moves* mv, float2 x, float t, inout Last last) {
 #ifndef HIDDEN
 #define HIDDEN 0  // at most so many rays a pixel, over the instants that nothing shows
 #endif
+#ifndef MOST
+#define MOST 64u  // instants a pixel
+#endif
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csLook(uint3 g : SV_GroupID, uint3 l : SV_GroupThreadID) {
@@ -1113,11 +1152,11 @@ void csLook(uint3 g : SV_GroupID, uint3 l : SV_GroupThreadID) {
     uint n = 1u;
     if (way > 0.05) {
         const uint want = max(uint(ceil(way / p.m->apart)), min(uint(ceil(way / p.m->close)), p.m->least));
-        while (n < want && n < 64u) n *= 2u;
+        while (n < want && n < MOST) n *= 2u;
     }
     Sum sum = {};
     uint hidden = 0, lost = 0, traced = 0;
-    uint wanting[2] = { 0u, 0u };
+    uint wanting[MOST / 32u] = {};
     Last last[2], lastUnder;
     if (n == 1u) {  // nothing moves here: the pixel as it is, of all the views
         for (uint k = 0; k < views; ++k) {
@@ -1131,7 +1170,12 @@ void csLook(uint3 g : SV_GroupID, uint3 l : SV_GroupThreadID) {
         if (turn == 0u || turn == n / 2u) {
             last[0] = kFirst, last[1] = kFirst, lastUnder = kFirst;
         }
+#ifdef SHIFTED
+        // Each pixel has its instants at a place of its own between two, so that few of them make a grain and no comb.
+        const float t = (float(i) + frac(52.9829189 * frac(dot(float2(xy), float2(0.06711056, 0.00583715))))) / float(n);
+#else
         const float t = (float(i) + 0.5) / float(n);
+#endif
         uint k = views == 2u && t > 0.5 ? 1u : 0u;
         Found f = lookIn(k, k == 0u ? first : second, x, t, last[k]);
         if (!f.any && views == 2u) k = 1u - k, f = lookIn(k, k == 0u ? first : second, x, t, last[k]);

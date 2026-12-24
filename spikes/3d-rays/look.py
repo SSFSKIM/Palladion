@@ -55,7 +55,8 @@ def load(frame, name, w, h):
 def kinds(frame, w, h):
     """0 still, 1 one motion, 2 both views, 3 and 4 the same with glass; a number a pixel, from the engine's painted tiles."""
     k = np.fromfile(f'{ROOT}/engine/{frame}.{w}.kinds', np.uint8).reshape(-1, h, w, 4)[0][..., :3] > 127
-    return np.select([k.sum(2) == 0, k[..., 1] & ~k[..., 2] & ~k[..., 0], k[..., 0] & ~k[..., 1] & ~k[..., 2], k[..., 0] & k[..., 2]], [0, 1, 2, 3], 4)
+    one = 2 if os.environ.get('MOVING') else 1  # MOVING: what has one motion counts with what has several
+    return np.select([k.sum(2) == 0, k[..., 1] & ~k[..., 2] & ~k[..., 0], k[..., 0] & ~k[..., 1] & ~k[..., 2], k[..., 0] & k[..., 2]], [0, one, 2, 3], 4)
 
 
 M1 = np.array([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566], [.0883024619, .2817188376, .6299787005]])
