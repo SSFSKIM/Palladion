@@ -257,7 +257,7 @@ struct GridField::Reach {
       return c;
     };
     if (count(1) <= kMost) return look(1, nullptr, 0);
-    const auto bounds = f.bounds(column, k);
+    const auto bounds = f.blocks(column, k);
     std::uint32_t side = 4;
     std::size_t level = 0;
     while (level + 1 < bounds->levels.size() && count(side) > kMost) side *= 4, ++level;
@@ -314,14 +314,14 @@ struct GridField::Reach {
   }
 };
 
-std::shared_ptr<const GridField::Bounds> GridField::bounds(std::uint32_t column, std::uint32_t k) const {
+std::shared_ptr<const GridField::Bounds> GridField::blocks(std::uint32_t column, std::uint32_t k) const {
   constexpr std::size_t kSamples = 16;
   const std::array key{column, rows_.sampled(column) ? k : 0};
   {
     std::lock_guard hold(kept_->lock);
-    for (auto at = kept_->bounds.begin(); at != kept_->bounds.end(); ++at)
+    for (auto at = kept_->blocks.begin(); at != kept_->blocks.end(); ++at)
       if (at->first == key) {
-        kept_->bounds.splice(kept_->bounds.begin(), kept_->bounds, at);
+        kept_->blocks.splice(kept_->blocks.begin(), kept_->blocks, at);
         return at->second;
       }
   }
@@ -347,8 +347,8 @@ std::shared_ptr<const GridField::Bounds> GridField::bounds(std::uint32_t column,
     out->levels.push_back(std::move(level));
   } while (under != std::array<std::uint32_t, 3>{1, 1, 1});
   std::lock_guard hold(kept_->lock);
-  kept_->bounds.emplace_front(key, out);
-  if (kept_->bounds.size() > kSamples) kept_->bounds.pop_back();
+  kept_->blocks.emplace_front(key, out);
+  if (kept_->blocks.size() > kSamples) kept_->blocks.pop_back();
   return out;
 }
 

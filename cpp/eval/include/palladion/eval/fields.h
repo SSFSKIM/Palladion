@@ -66,7 +66,7 @@ class GridField {
   std::uint32_t row(const std::array<std::uint32_t, 3>& at) const {
     return at[0] + axes_[0].count * (at[1] + (axes_.size() > 1 ? axes_[1].count : 1) * at[2]);
   }
-  std::shared_ptr<const Bounds> bounds(std::uint32_t column, std::uint32_t k) const;
+  std::shared_ptr<const Bounds> blocks(std::uint32_t column, std::uint32_t k) const;
 
   RowTable rows_;
   std::vector<Axis> axes_;
@@ -79,7 +79,7 @@ class GridField {
   /// The last few samples whose bounds were asked for: a box of time or a film of plots goes from one to the next.
   struct Kept {
     std::mutex lock;
-    std::list<std::pair<std::array<std::uint32_t, 2>, std::shared_ptr<const Bounds>>> bounds;
+    std::list<std::pair<std::array<std::uint32_t, 2>, std::shared_ptr<const Bounds>>> blocks;
   };
   std::unique_ptr<Kept> kept_ = std::make_unique<Kept>();
 };
