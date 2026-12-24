@@ -168,6 +168,15 @@ class SurfaceHandle(Mobject):
 
     @casts_shadows.setter
     def casts_shadows(self, value) -> None:
+        from palladion.mobject.at_line import FilmHolds
+        from palladion.mobject.handle import _guard_edit, is_view
+
+        if is_view(self):
+            raise FilmHolds(f"{self._real!r}: whether it throws a shadow holds for the whole film: say casts_shadows= where it "
+                            "is made, or show a copy that says otherwise in its place")
+        if _IN_CALL and (call := stepping.CALL.get()) is not None:
+            call.refuse_edit(self, "whether it throws a shadow")
+        _guard_edit(self)
         self.node.casts_shadows = bool(value)
 
 

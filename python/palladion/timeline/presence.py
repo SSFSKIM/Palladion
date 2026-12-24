@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from functools import cmp_to_key, reduce
 from operator import mul
 
-from palladion.core import Morph, Node
+from palladion.core import Morph, Node, object_of
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -1266,7 +1266,7 @@ class PresenceMixin:
             own = {id(n) for n in item.subjects()} | tops.keys()
             at = [stack.index(q) for q in its]
             for q in stack[min(at, default=0):max(at, default=0)]:
-                if id(q.node) in here and id(q.node) not in own and writes[id(q.node)][-1] is q and level(q) == level(its[0]):
+                if id(q.node) in here and id(object_of(q.node)) not in own and writes[id(q.node)][-1] is q and level(q) == level(its[0]):
                     e = apart(item, handle, between=q.node)
                     if any(x.move is not None or id(x.node) in z_said for x in (q, *its)) or any(
                             q.node is n for n in item._between):
@@ -2073,9 +2073,9 @@ def _by_node(steps: list) -> list:
 
 
 def _order_said(node) -> tuple | None:
-    """What `Mobject.set_order` said of `node` before the film: `(when in the script, "front" or "back", its
-    place among what was sent there with it)`."""
-    return node.__dict__.get("_order_said")
+    """What `Mobject.set_order` said of `node`, or of the object it is a shadow of, before the film: `(when in the
+    script, "front" or "back", its place among what was sent there with it)`."""
+    return object_of(node).__dict__.get("_order_said")
 
 
 def _authored_visible(node: Node):

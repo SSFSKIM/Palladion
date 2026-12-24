@@ -1913,12 +1913,7 @@ TEST(SceneCorpus, LayersAndPicturesHoldWhatStandsInThem) {
           }
           joined += !o.holds(source, i);
           if (o.nodes[i].part == S::Part::Clip) continue;
-          double opacity = 1;
-          for (std::uint32_t a = i; !o.holds(a, source); a = std::uint32_t(o.nodes[a].parent)) {
-            opacity *= value(a, P::Opacity);
-            if (o.nodes[a].part == S::Part::Mask) break;  // none from above its group
-          }
-          EXPECT_NEAR(x.opacity, opacity, 1e-6) << where << " source " << source << " node " << i;
+          EXPECT_NEAR(x.opacity, o.within(i, std::size_t(f), source), 1e-6) << where << " source " << source << " node " << i;
         }
         for (std::uint32_t i = 1; i < count; ++i)
           departed += i != source && o.nodes[i].draws && o.holds(source, i) && o.shown(i, std::size_t(f)) &&
@@ -1926,9 +1921,10 @@ TEST(SceneCorpus, LayersAndPicturesHoldWhatStandsInThem) {
 
         std::vector<DrawGroup> runs;
         const std::vector<std::uint32_t> held = o.place(source, std::size_t(f));
-        for (OrderScene::Group g : o.groups(want, std::size_t(f))) {
+        for (OrderScene::Group g : o.groups(want, std::size_t(f), source)) {
           if (g.node == source) {  // its fade, its mode and what it left are its user's
-            g.opacity = 1, g.blend = S::BlendMode::Normal, g.isolate = o.nodes[source].isolates;
+            g.opacity = 1, g.blend = S::BlendMode::Normal;
+            g.isolate = o.nodes[source].isolates && (g.clipped || o.mixes(source));
             if (!g.clipped && !g.isolate && g.mask == S::MaskKind::None) continue;
           } else if (std::find(held.begin(), held.end(), g.node) != held.end()) {
             continue;

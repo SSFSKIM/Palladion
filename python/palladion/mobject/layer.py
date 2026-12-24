@@ -162,10 +162,11 @@ class Layer(Owner):
         return self
 
     def _edited(self, what: str) -> None:
+        from .at_line import FilmHolds
         from .handle import _guard_edit, is_view
 
         if is_view(self) or _IN_CALL and CALL.get() is not None:
-            raise NotImplementedError(f"{self!r}: {what} does not change to another object during the scene: animate the one "
+            raise FilmHolds(f"{self!r}: {what} does not change to another object during the scene: animate the one "
                                       "it has, `layer.clip.animate` or `layer.mask.animate`, or lay two layers and fade "
                                       "from one to the other")
         _guard_edit(self)

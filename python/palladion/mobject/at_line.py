@@ -45,6 +45,11 @@ class _Stop(BaseException):
     """The call under way is about to write what the film holds."""
 
 
+class FilmHolds(NotImplementedError):
+    """Raised by `.animate` where what the film holds of an object is one from its first frame to its last, so a line
+    after a play has no other way to change it (`change`)."""
+
+
 def script():
     """The script state (`timeline.script_state`) of the scene whose play came before this line, or None:
     before a play, and in the package's own work."""
@@ -161,7 +166,8 @@ def _only_read(made) -> bool:
     if "_views" not in getattr(made, "__dict__", ()):
         return made is None
     return not made._layout_calls and not any(
-        v._ops or v._paint or v._values or v.__dict__.get("_says") for v in made._views.views.values())
+        v._ops or v._paint or v._values or v.__dict__.get("_says") or v.__dict__.get("_casts_become")
+        for v in made._views.views.values())
 
 
 def item_of(fn, args, kwargs):
@@ -217,6 +223,8 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
                 return _followed(handle, name, args, kwargs, setter)
             if not _leans(chain):
                 return chain
+        except FilmHolds:
+            raise
         except (NotImplementedError, TypeError, DiagnosticError) as e:
             refused = e
     if name in _MEMBERS and handle._owns_members():
