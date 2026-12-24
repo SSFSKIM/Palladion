@@ -70,6 +70,20 @@ At an instant the camera has a pose `P`, the angle `fov`, `LensShift` `h` and th
 
 **One instant for all that is sharp.** Today's shutter opens at the frame's start and runs forward. In a frame with a layer in the world and an open shutter, everything that is not smeared (a sharp layer's map, every content, flat drawings, blur, order, fade) is taken in the middle of the shutter, so that a sharp figure keeps standing on its blurred ground. The smeared maps go from the opening to just before the closing, through that middle; three instants, and a parabola through them. Without a shutter, or with one step, the instant is the frame's start as today. With 3D in the frame, flat drawings keep `I4`'s rules.
 
+## How it mixes (binding)
+
+At one instant, for a layer as its map lays it down:
+
+1. **A layer's picture** is its content blended as any overlay is, in encoded values: a premultiplied colour `c` and an alpha `a`. A sharp layer has them once a pixel, with cover averaged in encoded values, so its edges are those of a flat drawing. A blurred one has them at every point.
+2. **As light:** `a · decode(c / a)`, not cut at white, times the layer's `Brightness` and `Opacity`; its alpha is `a` times the opacity. Where the content holds a draw that blends by `Plus`, what `c` has beyond `a` is light that was added and no colour above white: with `i = min(c, a)` by channel, `a · decode(i / a) + decode(c) − decode(i)`.
+3. **The lens** takes the mean of light and alpha over the disc around each point, and the pixel the mean over itself, both of light.
+4. **The fade near the lens** is part of the opacity and falls linearly.
+5. **On one another** from the front, `out = 0`, `left = 1` by channel. `Normal`: `out += left · light`, `left *= 1 − alpha`. `Plus`: only the first. `Multiply`: only `left *= 1 − alpha + light`. At the end `out += left · decode(background)`.
+
+**The frame is the mean of that over the shutter,** from its opening to one Flick before `opening + angle/360 · the frame's length`. The maps are taken at the opening, in the middle and at that last instant, and between them each of a map's numbers goes along the parabola through its three.
+
+Flat and fixed drawings then lie on this picture by the overlay's own rule, with the picture's light encoded by sRGB's curve carried on above white. What is still above white at the end is bent to the output's peak, with a finish or without one; a judge of the layers compares the light before that.
+
 ## The frame's description
 
 ```
