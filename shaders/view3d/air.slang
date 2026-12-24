@@ -208,7 +208,7 @@ bool airLight(AirLayer l, AirRow r, float2 q, float s, out AirLight o) {
         if (!(a < b)) return false;
         // Up one side, level, and down the other. Where it is nowhere level, up and down meet where it is thickest, about.
         float from = a, to = b;
-        airWithin(p.x, d.x, l.a - 1.0, 1.0 - l.a, from, to), airWithin(p.y, d.y, l.a - 1.0, 1.0 - l.a, from, to);
+        airWithin(p.x, d.x, l.a - 1.0, 1.0 - l.a, from, to), airWithin(p.y, d.y, l.b - 1.0, 1.0 - l.b, from, to);
         if (!(from < to)) from = to = clamp(-dot(p.xy, d.xy) / max(dot(d.xy, d.xy), 1e-20), a, b);
         const float ends[4] = {a, from, to, b};
         [ForceUnroll] for (uint k = 0; k < 3; ++k) {
@@ -216,7 +216,7 @@ bool airLight(AirLayer l, AirRow r, float2 q, float s, out AirLight o) {
             at = ends[k] + long * kAirPlaces;
             [ForceUnroll] for (uint i = 0; i < 4; ++i) {
                 const float3 v = p + d * at[i];
-                much[i] = kAirShares[i] * long * airSide(v.x, l.a) * airSide(v.y, l.a) * airFade(v.z);
+                much[i] = kAirShares[i] * long * airSide(v.x, l.a) * airSide(v.y, l.b) * airFade(v.z);
             }
             all += dot(much, float4(1)), where += dot(much, at), spread += dot(much, at * at);
         }

@@ -128,6 +128,58 @@ void bounds(const Density& a, const Map& m, const Sight& e, Box& box) {
   else ball_bounds(m, e, box);
 }
 
+// A pixel asks along one line of sight. What is thinner than that can show would come and go as it moves; it is drawn as wide
+// as that takes, and as much fainter: a far lamp, a thin beam, a window's sharp edge. Its picture holds as much light as before.
+constexpr double kWidth = 1.5, kCore = .55;  // px: of a side that falls to nothing, and of a Halo's core
+struct Resolved {
+  Density a;
+  double gain;  // AirLayer's
+};
+Resolved resolved(const Density& given, std::span<Map> at, std::span<const Sight> eyes, const AirPicture& p) {
+  Resolved r{given, given.kind == Density::Kind::Haze ? given.amount : given.amount / through_middle(given)};
+  if (given.kind == Density::Kind::Haze) return r;
+  Density& d = r.a;
+  if (d.kind == Density::Kind::Shaft) d.shape[1] = d.shape[0];  // the softness along y, by itself from here on
+  const Sight& e = eyes[at.size() / 2];
+  const Map& m = at[at.size() / 2];
+  const auto length = [](const V3& v) { return std::sqrt(dot(v, v)); };
+  const auto px = [&](const V3& place) {  // a pixel's width there, in the scene's units
+    return 2 * length(e.across) / p.width * (e.perspective ? std::max(dot(e.ahead, place - e.eye) / dot(e.ahead, e.ahead), 0.) : 1);
+  };
+  const auto widen = [&](double x, double y, double z) {
+    for (Map& to : at) to.x = x * to.x, to.y = y * to.y, to.z = z * to.z;
+  };
+  if (d.kind == Density::Kind::Ball || d.kind == Density::Kind::Halo) {
+    // Its outline is an ellipse, of which the shorter half axis counts.
+    const auto row = [&](const V3& v) { const V3 u = 1 / length(v) * v; return V3{dot(u, m.x), dot(u, m.y), dot(u, m.z)}; };
+    const V3 i = row(e.across), j = row(e.up);
+    const double a = dot(i, i), b = dot(i, j), c = dot(j, j), one = px(m.at);
+    double half = std::sqrt(std::max((a + c - std::hypot(a - c, 2 * b)) / 2, 0.));
+    if (half > 0 && half < kWidth * one) {
+      const double k = kWidth * one / half;
+      widen(k, k, k), half *= k, r.gain /= k * k;
+    }
+    if (d.kind == Density::Kind::Halo && half > 0) d.shape[0] = std::max(d.shape[0], float(kCore * one / half));
+    return r;
+  }
+  const double start = px(m.at), end = px(m.at + m.z), x = length(m.x), y = length(m.y), most = std::max(start, end);
+  if (!(x > 0 && y > 0)) return r;
+  const bool cone = d.kind == Density::Kind::Cone;
+  const double kx = std::max(1., kWidth * (cone ? end : most) / x), ky = std::max(1., kWidth * (cone ? end : most) / y);
+  widen(kx, ky, 1);
+  if (cone) {  // one that ends nearer than its lamp stands may be the wider there
+    r.gain /= std::sqrt(kx * ky);
+    d.shape[0] = std::max(d.shape[0], float(kWidth * start / std::min(kx * x, ky * y)));
+    return r;
+  }
+  r.gain /= std::sqrt(kx * ky);
+  const double was = 2 - d.shape[0];
+  d.shape[0] = std::max(d.shape[0], float(std::min(kWidth * most / (kx * x), 1.)));
+  d.shape[1] = std::max(d.shape[1], float(std::min(kWidth * most / (ky * y), 1.)));
+  r.gain *= was / (2 - d.shape[0]) * was / (2 - d.shape[1]);
+  return r;
+}
+
 std::vector<const Density*> in_order(const scene::Scene3& s) {  // those that cover first
   std::vector<const Density*> out;
   for (const bool covers : {true, false})
@@ -234,22 +286,20 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<co
   std::byte* out = to.data();
   std::memcpy(out, &head, sizeof head), out += sizeof head;
   const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));  // prepare.cpp's
-  for (const Density* a : order) {
-    abi::AirLayer l{};
-    const bool shown = a->domain == schema::RadiometricDomain::DisplayReferred;
-    for (std::size_t c = 0; c < 3; ++c) l.colour[c] = float(a->color[c] * (shown ? 1. : exposure));
-    l.kind = U(a->kind) | (a->covers ? 1u << 8 : 0u) | (shown ? 1u << 9 : 0u);
-    l.gain = float(a->kind == Density::Kind::Haze ? a->amount : a->amount / through_middle(*a));
-    l.a = a->shape[0], l.b = a->shape[1];
-    std::memcpy(out, &l, sizeof l), out += sizeof l;
-  }
+  std::byte* rows = out + n * sizeof(abi::AirLayer);
   const auto eyes = sights(*d.view, p, steps);
   std::vector<Map> maps(steps.size());
   std::vector<U> bits(std::size_t(words) * across * down);
   std::vector<Pace> paces(reach ? across * down : 0);
   for (U i = 0; i < n; ++i) {
-    const Density& a = *order[i];
-    for (std::size_t k = 0; k < steps.size(); ++k) maps[k] = placed(a, s.origin, steps[k]);
+    for (std::size_t k = 0; k < steps.size(); ++k) maps[k] = placed(*order[i], s.origin, steps[k]);
+    const auto [a, gain] = resolved(*order[i], maps, eyes, p);
+    abi::AirLayer l{};
+    const bool shown = a.domain == schema::RadiometricDomain::DisplayReferred;
+    for (std::size_t c = 0; c < 3; ++c) l.colour[c] = float(a.color[c] * (shown ? 1. : exposure));
+    l.kind = U(a.kind) | (a.covers ? 1u << 8 : 0u) | (shown ? 1u << 9 : 0u);
+    l.gain = float(gain), l.a = a.shape[0], l.b = a.shape[1];
+    std::memcpy(out, &l, sizeof l), out += sizeof l;
     // What has a place has its rows stated at its own distance, where rounding matters least; behind the eye or at it, a
     // little before it. One distance for all moments, between which a row is then linear.
     double own = 1;
@@ -279,7 +329,7 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<co
       } else {
         r.p[0] = 2, r.p[2] = 2;  // beside it, whatever the line of sight
       }
-      std::memcpy(out, &r, sizeof r), out += sizeof r;
+      std::memcpy(rows, &r, sizeof r), rows += sizeof r;
     }
     const Tiles t = tiles_of(a, maps.data(), eyes, p);
     for (U y = t.y0; y < t.y1; ++y)
@@ -294,6 +344,7 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<co
         if (y >= t.y0 && y < t.y1 && x >= t.x0 && x < t.x1) to.passes = std::max(to.passes, pace.passes);
       }
   }
+  out = rows;
   std::memcpy(out, bits.data(), bits.size() * sizeof(U)), out += bits.size() * sizeof(U);
   std::vector<U> words_of(paces.size());
   std::ranges::transform(paces, words_of.begin(), [](const Pace& a) { return U(half_of(a.passes)) | U(half_of(a.narrow)) << 16; });
@@ -307,7 +358,7 @@ AirTiles air_tiles(const scene::FrameDescription& d, const AirPicture& p, std::s
   std::vector<Map> maps(steps.size());
   for (const Density& a : d.scene3->densities) {
     for (std::size_t k = 0; k < steps.size(); ++k) maps[k] = placed(a, d.scene3->origin, steps[k]);
-    const Tiles t = tiles_of(a, maps.data(), eyes, p);
+    const Tiles t = tiles_of(resolved(a, maps, eyes, p).a, maps.data(), eyes, p);
     for (U y = t.y0; y < t.y1; ++y) std::fill_n(has.begin() + std::ptrdiff_t(y * across + t.x0), t.x1 - t.x0, true);
   }
   AirTiles out;

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <numbers>
 #include <thread>
 
 #include "palladion/gpu/testkit.h"
@@ -179,7 +180,7 @@ D3 seen(const AirShot& s, double px, double py) {
   D3 O{}, S{};
   double W = 0, clear = 1, from = 0;  // clear: what the glass so far lets through
   for (const Hit& h : hits) {
-    const int n = std::max(1, int(std::ceil((h.at - from) / (from < 18 ? .04 : .2))));
+    const int n = std::max(1, int(std::ceil((h.at - from) / (from < 18 ? .03 : .2))));
     const double step = (h.at - from) / n;
     for (int i = 0; i < n; ++i) {
       const D3 x = l.at(from + (i + .5) * step);
@@ -307,9 +308,9 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
       {"parallel lines of sight", {with_glass(), {low(kShown), halo(kShown), puff(kShown, 1.6, 1)}, true}},
       {"the eye in a cloud", {with_glass(), {density(Kind::Ball, true, kShown, {.7f, .7f, .7f}, 1.5f, placed({.5, 0, kEye - 1}, {4, 4, 4})), glow(kShown, 0, kEye - .5)}}},
       {"scene light", {with_glass(), {glow(kScene, 1.2, .6), even(kScene), halo(kScene), puff(kScene, -.8, 1)}}},
-      {"a lamp's cone and a beam", {kSolids, {cone(kShown, .08f), density(Kind::Cone, false, kShown, {.2f, 1, .4f}, .6f, placed({2.5, .5, -4}, {.3, .3, 9}, -.3), 1)}}},
-      {"a window's light", {kSolids, {shaft(kShown, .15f), low(kShown)}}},
-      {"cones and shafts of scene light in mist, and glass", {with_glass(), {cone(kScene, .1f), shaft(kScene, .3f), even(kScene), puff(kScene, -.8, 1)}}},
+      {"a lamp's cone and a beam", {kSolids, {cone(kShown, .25f), density(Kind::Cone, false, kShown, {.2f, 1, .4f}, .6f, placed({2.5, .5, -4}, {.3, .3, 9}, -.3), 1)}}},
+      {"a window's light", {kSolids, {shaft(kShown, .4f), low(kShown)}}},
+      {"cones and shafts of scene light in mist, and glass", {with_glass(), {cone(kScene, .3f), shaft(kScene, .5f), even(kScene), puff(kScene, -.8, 1)}}},
       {"both kinds", {with_glass(), {glow(kScene, 1.2, .6), even(kShown), low(kScene), halo(kShown)}}},
   };
   for (const auto& [name, s] : shots) {
@@ -353,6 +354,55 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
     EXPECT_LE(wrong, 4u);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A lamp far away, a beam and a window's light thinner than a pixel: wherever between the pixels they stand, the picture
+// holds as much light as the thing sends, and its brightest pixel stays alike.
+TEST(AirGpu, WhatIsThinnerThanAPixelHoldsStill) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  const double px = 2 * std::tan(kFov / 2) * kEye / 90;  // in the plane through the scene's middle, which these stand in
+  const auto lying = [&](Kind kind, double radius, double length, float share, float strength) {  // along x
+    auto d = density(kind, false, kShown, {1, 1, 1}, strength, {}, share);
+    const float r = float(radius);
+    d.pose[0].turn = {0, r, 0, 0, 0, 0, r, 0, float(length), 0, 0, 0, 0, 0, 0, 1};
+    return d;
+  };
+  struct Thin {
+    const char* name;
+    scene::Density d;
+    double light;  // of one that is wide enough, in pixels as bright as white: its line of sight's sums over the plane
+  };
+  // The integral of (1 - r^2)^2.5 over a disc is 2 pi / 7; across a beam that of its half width, 15 pi / 48; and along either, of
+  // (1 - z^2)^2, 8/15, where 9/16 of the strength is what is halfway.
+  const Thin thin[] = {{"a far lamp", density(Kind::Ball, false, kShown, {1, 1, 1}, 200, placed({}, {.1 * px, .1 * px, .1 * px})), 200 * .01 * 2 * std::numbers::pi / 7},
+                       {"a beam", lying(Kind::Cone, .2 * px, 40 * px, 1, 2), 2 * .2 * 15 * std::numbers::pi / 48 * 40 * 8 / 15 / (9. / 16)},
+                       {"a window's light", lying(Kind::Shaft, .3 * px, 40 * px, .1f, 1.5f), 1.5 * .3 * 1.9 * 40 * 8 / 15 / (9. / 16)}};
+  for (const auto& [name, d, light] : thin) {
+    SCOPED_TRACE(name);
+    std::vector<double> sums, tops;
+    for (const auto& [x, y] : {std::pair{0., 0.}, {.25, .1}, {.5, .5}, {.8, .3}, {.1, .75}}) {
+      AirShot s{{}, {d}};
+      s.air[0].pose[0].at = {(x - 20) * px, (y + .3) * px, 0};
+      std::vector<std::uint8_t> got;
+      ASSERT_NO_FATAL_FAILURE(draw(describe(meshes, s), {.width = s.width, .height = s.height, .transform = "Khronos PBR Neutral"}, got));
+      double sum = 0, top = 0;
+      const double ground = linear(kBackground[0]);
+      for (std::size_t i = 0; i < got.size(); i += 4) {
+        const double v = (linear(got[i] / 255.) - ground) / (1 - ground);  // `screen`'s
+        if (std::fabs(got[i] - 255 * kBackground[0]) > 1) sum += v, top = std::max(top, v);
+      }
+      sums.push_back(sum), tops.push_back(top);
+    }
+    const auto [lo, hi] = std::ranges::minmax(sums);
+    const auto [dim, bright] = std::ranges::minmax(tops);
+    std::printf("[air] %-28s light %.2f to %.2f of %.2f, brightest %.3f to %.3f\n", name, lo, hi, light, dim, bright);
+    EXPECT_NEAR(lo, light, .07 * light);
+    EXPECT_NEAR(hi, light, .07 * light);
+    EXPECT_GT(dim, .7 * bright);
+  }
 }
 
 }  // namespace

@@ -44,4 +44,4 @@
 # 53: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass).
 # 54: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
 version = 54
-fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"
+fingerprint = "a70bb4e1112cbd662e749a1cb93553d90ffcf084d0efa745b30fe424230bddcc"
