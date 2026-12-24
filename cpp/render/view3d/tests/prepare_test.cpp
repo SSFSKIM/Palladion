@@ -493,6 +493,38 @@ TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   EXPECT_EQ(e[3].strength, .5f);
 }
 
+// Films are blended into what is behind them, and go with it while the shutter is open.
+TEST(View3dPrepare, FilmsAreFaintRadiantSurfacesThatHoldStill) {
+  scene::Draw3 mesh;
+  mesh.model = {identity};
+  mesh.mesh.bytes[0] = 7;
+  mesh.translucent = true;
+  mesh.domain = schema::RadiometricDomain::SceneReferred;
+  mesh.material.base_color = {1, 1, 1, .01f};
+  auto thicker = mesh, shown = mesh, moving = mesh;
+  thicker.material.base_color[3] = .02f;
+  shown.domain = schema::RadiometricDomain::DisplayReferred;
+  auto there = identity;
+  there.at[0] += 1;
+  moving.model = {identity, there};
+  scene::Draw3 formula = mesh;
+  formula.kind = scene::Draw3::Kind::Kernel;
+  formula.kernel.u_samples = formula.kernel.v_samples = 3;
+  formula.kernel.leaf_count = 1;
+  formula.kernel.params = {1.f};
+  auto changing = formula;
+  changing.kernel.params = {1.f, 2.f};
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  for (const auto& d : {mesh, thicker, shown, moving, formula, changing}) b.draw3(d);
+  b.overlay_step({});
+  const auto p = prepare_view(*b.finish(), preset(), {});
+  EXPECT_EQ(p.steps3d, 2u);
+  EXPECT_EQ(p.translucent, (std::vector<uint32_t>{0, 1, 2, 3, 4, 5}));
+  EXPECT_EQ(p.films, (std::vector<uint32_t>{0, 4}));
+  EXPECT_EQ(p.listed, (std::vector<uint32_t>{1, 2, 3, 5}));
+}
+
 TEST(View3dPrepare, RefusesLeavesOfAnotherShutterAndMissingCardResources) {
   scene::DescriptionBuilder b;
   b.view(ortho());

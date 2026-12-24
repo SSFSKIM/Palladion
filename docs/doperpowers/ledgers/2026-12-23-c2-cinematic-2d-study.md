@@ -52,6 +52,18 @@ By eye, on the moving clips, by whoever made each shot and by me on stills and f
 
 Two beliefs did not hold. The varying line and the boiling line, which every account of hand-drawn film puts first, came near the end once the drawing was good. And Klaus's light is not computed from form: its makers tried that and dropped it for shapes drawn by hand, few of them, with edges that are hard and soft in turn (sources in `research/making-of.md`).
 
+**The scholar's light, taken apart** (added 2026-12-24). The share of the picture's pixels that change by more than 12 codes of 255 when one thing is left out, mean of frames 20, 72, 96, 120 and 150. The share measures area, not importance; the order by eye is the maker's, on sequences of frames, but for the two last rows, which this session judged on the five stills.
+
+| Left out | Pixels changed | By eye |
+|---|---|---|
+| Light on the form | 15.9% | first: he becomes a sticker on a painting |
+| His shadow on the shelves | 13.2% | less depth and drama |
+| Edges varied in softness: all soft / all hard | 9.3% / 3.2% | airbrushed / cut paper, still attractive |
+| Brush marks | 4.2% | smooth digital cloth beside a painted room |
+| Rim, light through thin parts, bounce | 1.6% | few would name it |
+| Hard shadow of one part on another | 1.9% | he is a little flatter, the beard stands off less; ranked between brush marks and rim |
+| Dark where parts touch | 0.1% | not seen |
+
 ## What the engine lacks
 
 Ranked by what a viewer sees. Costs are GPU milliseconds a frame on an L4, 1080p / 4K. **B**: measured by itself on an L4 for this study, without held clocks. **C**: `C4`'s estimate, right within a factor of two. **G**: a guess from published work.

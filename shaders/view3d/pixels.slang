@@ -6,11 +6,14 @@
 
 static const uint kTilesPerRow = 64u;  // abi.h's
 
-void resolvePixel(int2 p) {
+void resolvePixel(int2 p, bool alone = false) {
     uint4 words[4];
     uint front = kNoDraw;
 #ifdef VIEW_IDS
     opaqueSamples(p, words, front);
+#ifdef VIEW_CARDS
+    if (alone) flatsOver(p, words);
+#endif
 #ifndef VIEW_OPAQUE_ONLY
     if (gRes.entities == nullptr && gRes.entity.x != 0xffffffffu) {
         // The films lie over all else that the pixel shows: where it has a list they are in that.
@@ -80,7 +83,7 @@ void visit(int2 p, bool ours, uint lane) {
     const bool listed = links != 0u && work == 0u;
 #ifdef VIEW_IDS
     // Every pixel keeps its opaque samples; its list's own group reads them back and puts the list over them.
-    if (ours) resolvePixel(p);
+    if (ours) resolvePixel(p, links == 0u);
 #else
     if (ours && links == 0u) resolvePixel(p);
 #endif
@@ -161,3 +164,18 @@ void csPixelsLimited(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint l
             GroupMemoryBarrierWithGroupSync();
         }
 }
+
+#ifdef VIEW_CARDS
+// Before the resolve: where a pixel has a list, its cards join it. The push block is csPixels'.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csJoinCards(uint3 t : SV_DispatchThreadID) {
+    const uint2 p = t.xy;
+    const uint2 size = gScene.step[0].size.xy;
+    if (any(p >= size)) return;
+    const uint cells = cellCount(size), cell = cellOf(p, size.x), links = gRes.heads[cells + cell];
+    if (links == 0u) return;
+    const uint more = flatsJoin(int2(p), cell, links);
+    if (more != 0u) gRes.heads[cells + cell] = links + more;
+}
+#endif

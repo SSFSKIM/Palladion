@@ -12,10 +12,12 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "palladion/ir/hash.h"
 #include "palladion/render/coverage2d/bin.h"
+#include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/streams.h"
 
 namespace palladion::render::regions {
@@ -49,7 +51,7 @@ struct FrontData {
   bin::Upload upload;
 };
 
-// Who draws a step of fewer path points than CostRow::front_from, where the
+// Who draws the steps of a frame of fewer path points than CostRow::front_from, where the
 // front passes could. The pixels are the same. Cpu: where the frame's 3D view
 // is what the GPU is busy with.
 enum class LightSteps : uint8_t { Cpu, Gpu };
@@ -78,13 +80,17 @@ struct KeepPictures {
 class FrameData {
  public:
   // Any store may be missing: strokes are then expanded, tiles drawn, paths
-  // laid out or blurred pictures made afresh, to the same bytes.
+  // laid out or blurred pictures made afresh, to the same bytes. `layers`: the
+  // frame's, as its nodes name them (frame_layers); without them kept pictures
+  // are drawn on the frame's own pixels. With them the steps below are those
+  // of FrameLayers::drawn, but for `cut` and `laid`.
   static std::shared_ptr<const FrameData> make(std::shared_ptr<const scene::FrameDescription> frame,
                                                std::shared_ptr<OutlineStore> outlines = nullptr,
                                                std::shared_ptr<CpuReuse> reuse = nullptr,
                                                std::shared_ptr<bin::PathStore> paths = nullptr,
                                                LightSteps light = LightSteps::Cpu,
-                                               std::shared_ptr<SoftStore> soft = nullptr, const KeepPictures* keep = nullptr);
+                                               std::shared_ptr<SoftStore> soft = nullptr, const KeepPictures* keep = nullptr,
+                                               std::shared_ptr<const FrameLayers> layers = nullptr);
   ~FrameData();
 
   // Draws the step on the first call, with this worker's executor
@@ -98,12 +104,19 @@ class FrameData {
   // then names the error.
   const FrontData* front(const ir::Hash& step, const regions::FrameContext& context) const;
   const FrontData* find_front(const ir::Hash& step) const;
+  // What a step of the frame is laid of, if it is cut (LayerStack); null: it is drawn as it is.
+  const FrameLayers::Step* cut(const ir::Hash& step) const;
   // bin::drawn_points of a step; 0 for one the frame does not have.
   uint64_t points(const ir::Hash& step, const regions::FrameContext& context) const;
+  uint64_t points(const regions::FrameContext& context) const;  // of all of its steps, equal ones once
   // The finished pixels of a built step, for the member that needs no GPU
   // coverage. Made on the first call. Null: not built, or built with an error.
   const Overlay* finished(const ir::Hash& step) const;
+  // The same of a step that is cut, its runs built first, for the tests; nullopt: one has an error, or the step isn't cut.
+  std::optional<Overlay> laid(const ir::Hash& step, const regions::FrameContext& context) const;
 
+  // The description that the steps are of.
+  const std::shared_ptr<const scene::FrameDescription>& drawn() const { return layers_ ? layers_->drawn : frame_; }
   LightSteps light_steps() const { return light_; }
   // The pictures that the frame reads from resident memory; null: none.
   const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }
@@ -120,10 +133,13 @@ class FrameData {
   std::shared_ptr<CpuReuse> reuse_;
   std::shared_ptr<bin::PathStore> paths_;
   std::shared_ptr<SoftStore> soft_;
+  const StepLayers* read(uint32_t step) const { return layers_ ? &layers_->read[step] : nullptr; }
+  std::shared_ptr<const FrameLayers> layers_;
   std::shared_ptr<const loop::ResidentSet> residents_;
   ResidentPlaces resident_;
   LightSteps light_ = LightSteps::Cpu;
-  mutable std::once_flag once_;
+  mutable std::once_flag once_, points_once_;
+  mutable uint64_t points_ = 0;
   mutable std::unique_ptr<const CpuFrame> drawn_;  // needs the context's extent
   std::vector<std::unique_ptr<Slot>> slots_;
 };

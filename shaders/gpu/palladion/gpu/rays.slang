@@ -1,0 +1,32 @@
+// The record a top-level structure is built from (gpu.h, InstanceRecord), written by a kernel: each device reads its own
+// layout, so a graph sizes the records by DeviceFacts::rays.instanceBytes and its kernel writes each through here.
+//   Vulkan: VkAccelerationStructureInstanceKHR, 16 words. Metal: MTLIndirectAccelerationStructureInstanceDescriptor, 18.
+module rays;
+
+// Instance `i` of `records`. `rows`: its transform's three rows of four floats, as bits. `indexAndMask`: its index, and
+// its mask in the upper 8 bits. `flags`: gpu.h's instanceFlags in the upper 8 bits; the rest is passed over.
+// `structure`: what PassEncoder::references wrote.
+public void writeInstance(uint* records, uint i, uint* rows, uint indexAndMask, uint flags, uint64_t structure) {
+    __target_switch {
+    case spirv: {
+        uint* to = records + 16 * i;
+        for (uint k = 0; k < 12; ++k) to[k] = rows[k];
+        to[12] = indexAndMask;
+        to[13] = flags & 0xFF000000u;
+        to[14] = uint(structure);
+        to[15] = uint(structure >> 32);
+        return;
+    }
+    case metal: {
+        uint* to = records + 18 * i;
+        for (uint k = 0; k < 12; ++k) to[k] = rows[4 * (k % 3) + k / 3];  // by columns
+        to[12] = flags >> 24;  // the options' bits are Vulkan's flags'
+        to[13] = indexAndMask >> 24;
+        to[14] = 0;
+        to[15] = indexAndMask & 0xFFFFFFu;
+        to[16] = uint(structure);
+        to[17] = uint(structure >> 32);
+        return;
+    }
+    }
+}

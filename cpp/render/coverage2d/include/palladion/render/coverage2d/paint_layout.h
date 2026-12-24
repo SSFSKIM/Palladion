@@ -17,11 +17,12 @@
 #define PAINT_RADIAL 2u
 #define PAINT_PICTURE 3u
 #define PAINT_IMAGE 4u
+#define PAINT_LAYER 5u  // a kept layer, whose place is layer_layout.h's
 #define PAINT_BLEND(what) (((what) >> 4) & 15u)
 #define PAINT_SPREAD(what) (((what) >> 8) & 3u)
 #define PAINT_OPAQUE 1024u
 // Its colour takes what few draws need: a gradient a pixel's mean or no colour somewhere, a blurred picture several
-// reads or four alphas, an image. A kernel that knew how would hold registers for it at every pixel and draw all others slowly, so tiles
+// reads or four alphas, an image, a kept layer. A kernel that knew how would hold registers for it at every pixel and draw all others slowly, so tiles
 // with such a paint are drawn by a kernel of their own.
 #define PAINT_RARE 2048u
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
