@@ -34,7 +34,7 @@ void measure(const std::string& dir, const Pair& pair, int laps, bool guarded, s
   auto store = std::make_shared<OutlineStore>();
   CpuExecutor exec(1, store), fresh;
   size_t outline_points = 0;
-  // From N1 through the snapshot and the display list: independent of P,
+  // From N1 through a display list: independent of P,
   // but for the one definition of a stroke's outline and of the last map.
   auto expected = [&](const std::shared_ptr<const scene::FrameDescription>& f) {
     t0::OverlayLists lists;

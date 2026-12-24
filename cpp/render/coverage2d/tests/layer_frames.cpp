@@ -93,7 +93,7 @@ int main(int argc, char** argv) try {
   if (!device) throw std::runtime_error("no device: " + why);
   Options o;
   o.members = std::getenv("PLD_N5_FRONT") ? Options::Members::Front : std::getenv("PLD_N5_RECORDS") ? Options::Members::Records : Options::Members::Both;
-  const auto reg = test::registry(o, kGroup);
+  const auto reg = test::registry(o);
   const auto pipelines = graph::Pipelines::warm(*reg, *device, nullptr, &why);
   if (!pipelines) throw std::runtime_error(why);
 

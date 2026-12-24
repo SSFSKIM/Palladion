@@ -860,9 +860,10 @@ Worker::StateParts Worker::state_parts() const {
 
 namespace {
 
-/// Whether light from all round falls on anything of the frame.
+/// Whether light from all round falls on anything of the frame that things darken. All such light has a fill in it: of a sky or
+/// an environment what those things send on (eval's frame_light.h). One without arrives whole.
 bool lit_around(const Scene3& s) {
-  return (!s.sky.dark() || !s.fill.dark()) &&
+  return !s.fill.dark() &&
          std::ranges::any_of(s.runs, [](const Scene3::Placed& p) { return p.run->lit; });
 }
 
@@ -937,6 +938,7 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
     for (int k = 0; k < 3; ++k) {
       // Never smaller than it is.
       b.lo[k] = std::nextafter(float(held.min[k]), -INFINITY), b.hi[k] = std::nextafter(float(held.max[k]), INFINITY);
+      if (draw.copied) b.lo[k] = -INFINITY, b.hi[k] = INFINITY;  // how far its copies reach is known on the GPU alone
     }
     out->moving.push_back(b);
   });

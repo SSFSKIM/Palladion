@@ -8,71 +8,12 @@
 #include <vector>
 
 #include "palladion/eval/tables.h"
-#include "scene_build.h"
+#include "table_build.h"
 
 namespace palladion::eval::test {
 namespace {
 
-using Kind = S::ColumnKind;
 using P = S::PropertyId;
-constexpr std::int64_t kStep = kFlicksPerSecond / 24;
-
-std::vector<std::uint8_t> numbers(const std::vector<float>& singles, const std::vector<double>& doubles = {}) {
-  flatbuffers::FlatBufferBuilder fb;
-  fb.Finish(S::CreateColumnDataDirect(fb, &singles, &doubles));
-  return {fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()};
-}
-std::vector<std::uint8_t> list(const std::vector<std::uint32_t>& rows) {
-  flatbuffers::FlatBufferBuilder fb;
-  fb.Finish(S::CreateRowListDirect(fb, &rows));
-  return {fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()};
-}
-
-struct Rows : Package {
-  Rows() { t().root = frames(60); }
-
-  std::uint32_t table(std::uint32_t rows) {
-    S::TableT t;
-    t.rows = rows;
-    t.sample_step = kStep;
-    S::NodeKindUnion k;
-    k.Set(std::move(t));
-    return add(std::move(k), 0, "Table");
-  }
-  S::TableT& of(std::uint32_t node) { return *pkg->composition->nodes[node]->kind.AsTable(); }
-  S::ColumnT& column(std::uint32_t node, std::string name, Kind kind, std::uint8_t width, S::ColumnSource source) {
-    auto c = std::make_unique<S::ColumnT>();
-    c->name = std::move(name), c->kind = kind, c->width = width, c->source = source;
-    of(node).columns.push_back(std::move(c));
-    return *of(node).columns.back();
-  }
-  S::ColumnT& constants(std::uint32_t node, std::string name, Kind kind, std::uint8_t width, const std::vector<float>& v) {
-    S::ColumnT& c = column(node, std::move(name), kind, width, S::ColumnSource::Constant);
-    c.data = std::make_unique<S::ResourceRef>(ref(numbers(v)));
-    return c;
-  }
-  S::ColumnT& formula(std::uint32_t node, std::string name, const std::vector<E>& outputs, Kind kind = Kind::Number) {
-    S::ColumnT& c = column(node, std::move(name), kind, std::uint8_t(outputs.size()), S::ColumnSource::Formula);
-    c.formula = std::make_unique<S::ExprRefT>();
-    for (E e : outputs) c.formula->outputs.push_back(e.id);
-    return c;
-  }
-  /// An entry of `count` samples, a column after another.
-  void samples(std::uint32_t node, const std::vector<std::vector<double>>& values, std::uint32_t count = 1,
-               const std::vector<std::uint32_t>* rows = nullptr) {
-    auto s = std::make_unique<S::TableSamplesT>();
-    s->count = count;
-    for (const auto& v : values) s->values.push_back(ref(numbers({}, v)));
-    if (rows) s->rows = std::make_unique<S::ResourceRef>(ref(list(*rows)));
-    of(node).samples.push_back(std::move(s));
-  }
-  std::uint32_t reads(std::uint32_t table, std::uint32_t column, std::uint32_t component = 0) {
-    auto r = std::make_unique<S::ColumnReadT>();
-    r->table = table, r->column = column, r->component = component;
-    pkg->composition->column_reads.push_back(std::move(r));
-    return std::uint32_t(pkg->composition->column_reads.size() - 1);
-  }
-};
 
 /// The tables of a built package.
 struct Open {

@@ -30,14 +30,15 @@
 # N1 D2 read (c12/n4-centred-steps): a frame's first step no longer stands at its start. What a frame has once (its 3D
 # draws, materials, cards and what the cards show) is written of its opening, evaluated apart where that differs
 # (worker.cpp State::open, varies.cpp opening_steps); each step's values, the origin and the exposure come from the steps.
+# C5 read (schema 55): a snapshot refuses copies by name, and holds none; what an ancestor's copies vary by is varies.cpp's own.
 # C4 read (schema 54): a draw's brightness beside its opacity (static_path.cpp, writer.cpp painted); the layers of
 # Node.world, whose instants, maps and order both writers take from cpp/eval/src/frame_layers.h, and what they show
 # (writer.cpp content_walk, world_layers, apart_draws). What a Seen or a PlaceIn read waits for: varies.cpp has both.
 # C2 read (schema 56): the box a re-based fill is cut and culled by reaches as far as its soft edge does (RebaseInput::soft,
 # which writer.cpp and view_forms.cpp give); a snapshot refuses an Edge and a gradient's grain by name.
-# N6 read (schema 57): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
-frame_snapshot.cpp	3de85bb2887809a42418efcbb83a0070
-static_path.cpp	56ca6e4f321018e3fa28370f102ba195
+# N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
+frame_snapshot.cpp	9cd814e4f70e60ed87e1b398800d8353
+static_path.cpp	8fb08cecbdc7de399834687a7e86beef
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.

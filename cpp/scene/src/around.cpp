@@ -232,6 +232,11 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
     w.color_by.reset(), w.lines.reset(), w.vertex_colors = false;
     // Of its images those that let light through, as Varies::changes_of takes them for its shape: another colour is no other key view.
     std::erase_if(w.maps, [&](const SurfaceMap& m) { return m.kind != S::SurfaceMapKind::Cut && !(w.translucent && m.alpha && m.kind == S::SurfaceMapKind::Color); });
+    if (w.copied && w.copied->looks) {
+      auto alike = std::make_shared<Copied>(*w.copied);
+      alike->looks = nullptr, alike->own.fill(eval::kNone);
+      w.copied = std::move(alike);
+    }
     w.entity = 0;
     b.draw3(std::move(w));
   });

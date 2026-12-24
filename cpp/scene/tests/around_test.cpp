@@ -15,11 +15,11 @@ namespace {
 /// A floor, a camera above it that looks down, and a sky.
 struct Room : Package {
   Spans span{*this, {}};
-  std::uint32_t eye, floor;
+  std::uint32_t eye, floor, sky;
   Room() {
     eye = camera();
     base(eye, P::Translation, constant({0, 0, 10}));
-    base(light(0, S::LightKind::Sky), P::Illuminance, constant({1000}));
+    base(sky = light(0, S::LightKind::Sky), P::Illuminance, constant({1000}));
     floor = thing(0, 0, 0, 20);
   }
   std::uint32_t thing(double x, double y, double z, double size = 1) {
@@ -65,6 +65,20 @@ std::vector<std::shared_ptr<const FrameDescription>> all(const std::shared_ptr<c
     EXPECT_TRUE(out.back() && out.back()->around) << messages(d);
   }
   return out;
+}
+
+TEST(SceneAround, ASkyThatCastsNoShadowsIsDarkenedOnlyBesideAFill) {
+  for (const bool filled : {false, true}) {
+    Room r;
+    r.pkg->composition->nodes[r.sky]->kind.AsLight()->casts_shadows = false;
+    if (filled) r.light(0, S::LightKind::Fill);
+    const auto o = r.open(2);
+    ASSERT_TRUE(o);
+    ir::Diagnostics d;
+    const auto f = Worker(o).describe(0, {}, d);
+    ASSERT_TRUE(f) << messages(d);
+    EXPECT_EQ(f->around != nullptr, filled);
+  }
 }
 
 // Of a scene that rests, one key view, whatever else its frames show.

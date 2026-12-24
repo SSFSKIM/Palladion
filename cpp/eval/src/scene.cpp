@@ -402,6 +402,7 @@ class Preparer {
   bool geometry(std::uint32_t i);
   bool paints(std::uint32_t i);
   void groups();
+  void copies();
   void layers();
   bool source(std::uint32_t i, const S::Path2D& path);
   template <class P>
@@ -444,6 +445,7 @@ class Preparer {
   std::unordered_map<ProgramKey, std::shared_ptr<const Program>, ProgramKeyHash> programs_;
   std::optional<std::vector<NodeFacts>> through_;  // facts_ with reads' binding times (facts_through_reads)
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
+  std::map<std::uint32_t, std::uint32_t> copied_children_;  // of a Copies: how many of its children that are content were met
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
   std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track holding a clip
   std::set<std::uint32_t> warped_;            // nodes with a Geometry track (WarpClips)
@@ -575,6 +577,12 @@ bool Preparer::run() {
   typeset_.emplace(pkg);
   for (std::uint32_t i = 0; i < count; ++i)
     if (comp_->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents_.insert(comp_->nodes()->Get(i)->parent());
+  if (const auto* nodes = comp_->nodes(); nodes && std::any_of(nodes->begin(), nodes->end(), [](const S::Node* n) { return n->kind_as_Copies(); })) {
+    std::string error;
+    auto rows = RowTables::open(pkg, e_.graph, resources, error);
+    if (!rows) return invalid(error);
+    e_.rows = std::make_shared<const RowTables>(std::move(*rows));
+  }
   e_.nodes.resize(count);
   if (const auto* entities = pkg.entities())
     for (std::uint32_t k = entities->size(); k-- > 1;) {  // entry 0 is the null entity
@@ -644,6 +652,7 @@ bool Preparer::run() {
     }
   }
   if (!tracks()) return false;
+  copies();
   for (NodePrep& p : e_.nodes) {
     p.clipped_curve = p.clipped_curve && clips_curve(p);
     // Below a layer a curve is drawn whole: what the camera shows of it is not what its place in the layout would.
@@ -824,6 +833,11 @@ bool Preparer::node(std::uint32_t i) {
   else
     e_.roots.push_back(i);
   p.kind = n.kind_type();
+  if (p.parent >= 0) {
+    const NodePrep& up = e_.nodes[std::size_t(p.parent)];
+    p.copied = up.copies ? p.parent : up.copied;
+    p.child = !up.copies ? up.child : is_definition(p.kind) || p.kind == S::NodeKind::Tracker || n.part() != S::Part::Content ? kNone : copied_children_[std::uint32_t(p.parent)]++;
+  }
   p.blend = n.blend();
   e_.blends = e_.blends || p.blend != S::BlendMode::Normal;
   p.part = n.part();
@@ -839,6 +853,8 @@ bool Preparer::node(std::uint32_t i) {
     for (const S::Property* prop : *props) {
       const PropertyInfo* info = property_info(prop->id());
       if (info == nullptr) return invalid(node_name(i) + ": an unknown property", std::int32_t(i));
+      // What each copy has its own of (copies.h) is no value of the node: it keeps the unset one, which nothing draws.
+      if (p.copied >= 0 && e_.rows && e_.rows->own(i, prop->id()) != kNone) continue;
       if (!value(prop->value_type(), prop->value(), info->components, p.base.set(std::size_t(prop->id())),
                  [&] { return node_name(i) + "." + std::string(info->name); }, std::int32_t(i)))
         return false;
@@ -882,6 +898,11 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::EdgePlace:
     case S::NodeKind::SampledField:
       return true;
+    case S::NodeKind::Copies: {
+      const S::Copies& c = *n.kind_as_Copies();
+      p.copies = std::make_shared<const NodePrep::CopiesPrep>(NodePrep::CopiesPrep{c.table(), nullptr, nullptr, {}});  // copies() has the rest
+      return true;
+    }
     case S::NodeKind::Form: {  // its marks, as an ExprPath's points
       ExprPathPrep& x = p.expr_path;
       const auto* values = n.kind_as_Form()->values();
@@ -1115,6 +1136,28 @@ bool Preparer::paints(std::uint32_t i) {
   p.edge = std::move(edge);
   e_.pictures = true;
   return ok;
+}
+
+/// What each Copies asks of its table's rows, once every node is there.
+void Preparer::copies() {
+  for (std::uint32_t i = 0; e_.rows && i < e_.nodes.size(); ++i) {
+    if (!e_.nodes[i].copies) continue;
+    auto made = std::make_shared<NodePrep::CopiesPrep>(*e_.nodes[i].copies);
+    made->places = std::make_shared<const RowAsk>(e_.rows->placing(*comp_->nodes()->Get(i)->kind_as_Copies(), copied_children_[i]));
+    std::vector<std::uint32_t> columns;
+    for (std::uint32_t k = i + 1; k < e_.nodes.size(); ++k)
+      for (const S::PropertyId id : {S::PropertyId::BaseColor, S::PropertyId::Metalness, S::PropertyId::Roughness, S::PropertyId::Emission})
+        if (e_.nodes[k].copied == std::int32_t(i))
+          if (const std::uint32_t column = e_.rows->own(k, id); column != kNone) columns.push_back(column), made->look_of.push_back({k, id});
+    if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
+    RowSources from = row_sources(*comp_, e_.graph, i);
+    made->time = timed(from.outputs);
+    for (const std::uint32_t t : from.tables)
+      if (!comp_->nodes()->Get(t)->kind_as_Table()->sample_time()) made->sampled_until = std::max(made->sampled_until, e_.rows->table(t)->last());
+    made->time = made->time || made->sampled_until > 0;
+    made->outputs = std::move(from.outputs);
+    e_.nodes[i].copies = std::move(made);
+  }
 }
 
 /// Which nodes show as one (NodePrep::picture), once every node and track is there (validate.cpp check_groups holds
