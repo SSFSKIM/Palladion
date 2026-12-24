@@ -15,11 +15,13 @@
 
 namespace palladion::scene {
 
-std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points) {
+std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points,
+                                          const std::vector<float>& widths) {
   auto p = std::make_shared<Path32>();
   p->verbs.assign(verbs.begin(), verbs.end());
   p->points.assign(points.begin(), points.end());
-  p->hash = path32_hash(p->verbs, p->points);
+  p->widths.assign(widths.begin(), widths.end());
+  p->hash = path32_hash(p->verbs, p->points, nullptr, p->widths);
   return p;
 }
 
@@ -28,7 +30,8 @@ Path32* place_path32(FrameBlock& block, const schema::InlinePathT& path) {
   // Never destroyed: its arrays are the block's, and it owns nothing else.
   Path32* p = new (block.array<Path32>(1))
       Path32{BlockArray<std::uint8_t>(path.verbs.begin(), path.verbs.end(), BlockAllocator<std::uint8_t>(&block)),
-             BlockArray<Vec2>(path.points.size(), BlockAllocator<Vec2>(&block)), {}};
+             BlockArray<Vec2>(path.points.size(), BlockAllocator<Vec2>(&block)), {},
+             BlockArray<float>(path.widths.begin(), path.widths.end(), BlockAllocator<float>(&block))};
   if (!path.points.empty()) std::memcpy(p->points.data(), path.points.data(), path.points.size() * sizeof(Vec2));
   return p;
 }
@@ -426,7 +429,8 @@ class Integrity {
       if (!g.path) {
         fail(path + ".geometry", "generated with no Path32");
       } else {
-        check(path + ".geometry", g.path->hash, path32_hash(g.path->verbs, g.path->points), "Path32 hash");
+        check(path + ".geometry", g.path->hash, path32_hash(g.path->verbs, g.path->points, nullptr, g.path->widths), "Path32 hash");
+        if (!g.path->widths.empty() && g.path->widths.size() != g.path->points.size()) fail(path + ".geometry", "has another number of widths than points");
         if (g.hash != g.path->hash) fail(path + ".geometry", "names a hash other than its Path32's");
       }
     } else if (g.kind == GeometryRef::Kind::Resource) {
