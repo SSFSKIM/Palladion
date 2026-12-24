@@ -151,6 +151,39 @@ TEST(Shaderc, WhatIsShippedIsValid) {
   }
 }
 
+TEST(Shaderc, TexturesThatDifferBetweenThreadsAreMarked) {
+  const auto r = client().ask(compile(effect("return p.t.Load(int3(at.pixel, 0)) + p.t.SampleLevel(p.s, at.uv, 0.0) * p.u.SampleGrad(p.s, at.uv, 0.1, 0.1);", "Tex2D t; Tex2D u; Sampler s;"), "E"));
+  ASSERT_EQ(said(r->compiled->messages), "");
+  std::vector<std::uint32_t> w(r->compiled->examined.size() / 4);
+  std::memcpy(w.data(), r->compiled->examined.data(), w.size() * 4);
+  Fault why;
+  const auto m = parse(w, why);
+  ASSERT_TRUE(m) << why.what;
+  const auto marks = [&](bool differ) {
+    const auto code = shipped(*m, differ);
+    const std::string path = ::testing::TempDir() + "pld_differ_" + std::to_string(::getpid()) + ".spv";
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(code.data()), std::streamsize(code.size() * 4));
+    EXPECT_EQ(std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 " + path).c_str()), 0);
+    std::remove(path.c_str());
+    const auto again = parse(code, why);
+    EXPECT_TRUE(again) << why.what;
+    std::set<std::uint32_t> marked;
+    for (const Instruction& i : again->instructions)
+      if (i.op == 71 && again->operands(i)[1] == 5300) marked.insert(again->operands(i)[0]);
+    // Each texel read is through one that is marked, the frame's own Load too.
+    std::size_t reads = 0;
+    for (const Instruction& i : again->instructions)
+      if (i.op == 95 || i.op == 88) {
+        ++reads;
+        EXPECT_EQ(marked.count(again->operands(i)[0]), differ ? 1u : 0u);
+      }
+    EXPECT_EQ(reads, 4u);
+    return marked.size();
+  };
+  EXPECT_EQ(marks(false), 0u);
+  EXPECT_GE(marks(true), 8u);
+}
+
 TEST(Shaderc, WhatIsShippedIsWhatWasReadWithoutItsLines) {
   const auto r = client().ask(compile(effect("return c * p.x + at.step;"), "E"));
   ASSERT_EQ(said(r->compiled->messages), "");

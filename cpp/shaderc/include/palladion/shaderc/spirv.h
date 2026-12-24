@@ -105,7 +105,10 @@ struct Work {
 Work work(const Module& module, const Given& given);
 
 /// The words to ship: without names, lines and files, and with no product and sum contracted into one rounding.
-std::vector<std::uint32_t> shipped(const Module& module);
+/// `differ`: one dispatch runs it with other textures and samplers from one thread to the next, as a material's kernel does,
+/// which shades surfaces of many values at once. A device has to be told where one is used (NonUniform), and an author's
+/// own Load or SampleGrad does not say it.
+std::vector<std::uint32_t> shipped(const Module& module, bool differ = false);
 
 /// A texture of a run. `texel` gives four components' bits, within the size of `level`.
 struct RunTexture {
