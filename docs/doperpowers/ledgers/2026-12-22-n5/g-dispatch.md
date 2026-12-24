@@ -960,9 +960,10 @@ another. Two changes take that away, and neither gains anything alone:
   1.0 to 1.5 MB more a frame.
 - **One barrier serves every slot whose obligations it names.** The derivation
   counted a barrier, which is over all memory, for the one slot it was made for.
-  So eight passes side by side still waited eight times. A blurred frame waits
-  about 27 times and not 104 (counted before copies and fills got their own
-  barrier back for #343, which adds up to one for each step's report).
+  So eight passes side by side still waited eight times. A blurred frame over a 3D
+  view now waits 34 times and not 104 to 111, a flat one of eight steps 21 and not
+  91. A sharp frame waits as often as before, flat, solid or glass. A copy or fill
+  keeps a barrier of its own (#343): one for each step's report.
 
 Names of four letters over a globe, all moving, 1080p, `palladion-l4`, clocks free,
 otherwise idle; milliseconds a frame, in brackets the loop's threads together.
