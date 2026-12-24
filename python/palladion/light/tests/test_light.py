@@ -61,6 +61,31 @@ def colours(base, lamp, shade) -> dict:
     return {k: encoded(np.minimum(v, 1)) for k, v in {"shade": a * (b + F.SHADE_SHEEN * s), **out}.items()}
 
 
+def test_a_few_capsules_fill_an_outline() -> None:
+    def of(points) -> tuple:
+        p = np.array(points, float)
+        grid = F.Grid((*p.min(0), *p.max(0)), 64, 3)
+        inside = grid.inside([p], False)
+        x, y = np.meshgrid(*grid.middles())
+        filled, limbs = np.zeros(inside.shape, bool), F.limbs(grid, inside)
+        for a, b in np.array(limbs):
+            d = b - a
+            t = np.clip(((x - a[0]) * d[0] + (y - a[1]) * d[1]) / max(d[:2] @ d[:2], 1e-30), 0, 1)
+            filled |= np.hypot(x - a[0] - t * d[0], y - a[1] - t * d[1]) < a[2] + t * d[2]
+        return limbs, (filled & inside).sum() / inside.sum(), (filled & ~inside).sum() / inside.sum()
+
+    turn = np.linspace(-np.pi / 2, np.pi / 2, 40)
+    ends = [np.stack([sign * (1.5 + .3 * np.cos(turn)), sign * .3 * np.sin(turn)], 1) for sign in (1, -1)]
+    (first, *more), held, over = of(np.vstack(ends))
+    assert not more and held > .9 and over < .02
+    assert all(abs(abs(p[0]) - 1.5) < .25 and abs(p[1]) < .05 and abs(p[2] - .3) < .03 for p in first)
+
+    limbs, held, over = of([(0, 0), (3, 0), (3, .6), (.6, .6), (.6, 3), (0, 3)])  # two limbs, and nothing across the corner
+    assert len(limbs) <= F.LIMBS and held > .88 and over < .06
+    assert F.limbs(F.Grid((0, 0, 1, 1), 8, 1), np.zeros((10, 10), bool)) == []
+    assert len(of([(0, 0), (1, 0), (1, .02), (0, .02)])[0]) >= 1  # thinner than a cell or two
+
+
 def test_the_colours_are_the_painters() -> None:
     """Those he laid on skin and on a dark cloak, from their flat colours alone."""
     rgb = lambda h: tuple(int(h[k:k + 2], 16) / 255 for k in (1, 3, 5))  # noqa: E731

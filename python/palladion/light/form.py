@@ -19,6 +19,8 @@ DEPTH = .8
 FALL = 2.2
 #: How much a part's own swell adds to the whole's: for one at least .3 as high, none under .06.
 OWN, FULL, NONE = .45, .30, .06
+#: The most capsules that stand for one outline where it throws a shadow.
+LIMBS = 8
 
 
 # -- outlines ----------------------------------------------------------------------------------------------------------
@@ -114,6 +116,45 @@ def swelled(grid: Grid, inside: np.ndarray) -> np.ndarray:
     out = -FALL * grid.cell * ndimage.distance_transform_edt(~inside)
     out[row, col] = np.sqrt(np.maximum(spsolve(lap, np.full(len(row), 4 * grid.cell ** 2)), 0))
     return ndimage.gaussian_filter(out, .8, mode="nearest")
+
+
+def limbs(grid: Grid, inside: np.ndarray) -> list[tuple]:
+    """Few capsules that fill an outline, the largest first, as (x, y, radius) at one end and at the other: what of a drawing
+    throws a shadow. They run between the largest balls the outline holds, and each is the one that fills the most of what is left."""
+    from scipy import ndimage
+
+    if not inside.any():
+        return []
+    x, y = np.meshgrid(*grid.middles())
+    room = np.maximum(ndimage.distance_transform_edt(inside) - .5, 0) * grid.cell
+    free, balls, least = room.copy(), [], max(.12 * room.max(), 1.5 * grid.cell)
+    while len(balls) < 24 and free.max() >= least:
+        k = free.argmax()
+        balls.append((x.flat[k], y.flat[k], room.flat[k]))
+        free[np.hypot(x - x.flat[k], y - y.flat[k]) < 1.1 * room.flat[k]] = 0
+    if not balls:  # thinner than the cells: its largest ball
+        k = room.argmax()
+        balls.append((x.flat[k], y.flat[k], max(room.flat[k], .5 * grid.cell)))
+    px, py, t = x[inside], y[inside], np.linspace(0, 1, 17)[:, None]
+    ways, fills = [], []
+    for i, a in enumerate(np.array(balls)):
+        for b in np.array(balls)[:i + 1]:
+            q = a + t * (b - a)
+            if (grid.seen(room, q[:, 0], q[:, 1]) < .7 * q[:, 2]).any():  # it leaves the outline
+                continue
+            d = b - a
+            s = np.clip(((px - a[0]) * d[0] + (py - a[1]) * d[1]) / max(d[0] ** 2 + d[1] ** 2, 1e-300), 0, 1)
+            ways.append((tuple(map(float, a)), tuple(map(float, b))))
+            fills.append(np.hypot(px - a[0] - s * d[0], py - a[1] - s * d[1]) < a[2] + s * d[2])
+    fills, left, out = np.array(fills), np.ones(len(px), bool), []
+    while len(out) < LIMBS and left.sum() > .08 * len(px):
+        more = (fills & left).sum(1)
+        k = int(more.argmax())
+        if out and more[k] < .03 * len(px):
+            break
+        out.append(ways[k])
+        left &= ~fills[k]
+    return out
 
 
 def share(own: float, whole: float) -> float:
