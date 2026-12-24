@@ -360,7 +360,7 @@ Cinematic quality and the highest speed in 3D need a structure that follows from
 | The 3D kernels' contraction and their repeated additions over equal shutter steps | As above. The rule that sent both to the owner is struck. `B10` still pins contraction where two forms must be equal |
 | The 3D shaders, generated from the old renderer's own source (`shaders/view3d/bind.py`) | They keep its structure as well as its arithmetic, and go when the old source goes |
 | The stored view between 3D and the composite | Without it an opaque 4K frame at one step fell from 4.2 to 1.76 ms with equal bytes (#752). Frames with see-through things or blur still pay for it |
-| Apple's tile memory for see-through things: the old renderer has it, the new one does not | 70 against 118 ms on the old path (`N7`'s entry condition); the new path is untimed on a Mac |
+| Apple's tile memory for see-through things: the old renderer has it, the new one does not | 70 against 118 ms on the old path (`N7`'s entry condition). On the mini the new loop takes about twice the old renderer's time on whole videos with many see-through surfaces, three of twelve scenes (#886) |
 
 Two traces outside 3D need no design of their own: the frame description's record, which follows the old snapshot field by field, becomes columns (`B21`), and the ported 2D node goes at `N7`.
 
@@ -371,7 +371,7 @@ Two traces outside 3D need no design of their own: the frame description's recor
 - *Kept from this design:* the same bytes on one host (`B8`, `B10`, `B12`, `NA2`), bounded dispatches (4.6), a material as a function of a surface point (`B14`), and a processor cost that hardly follows the count (`B21`).
 - If one of these, root `I4` included, is what caps the speed, it is brought to the owner with the measured gain.
 
-**What it has to answer:** how each kind of see-through thing is drawn (flat films and cards, glass, and curved ones such as rings and clouds, for which no cheap form is known yet); what the parts hand each other, and when nothing is stored at all; where blur and light are computed so that neither pays twice; and the form on Apple's GPUs, which nobody has timed.
+**What it has to answer:** how each kind of see-through thing is drawn (flat films and cards, glass, and curved ones such as rings and clouds, for which no cheap form is known yet); what the parts hand each other, and when nothing is stored at all; where blur and light are computed so that neither pays twice; and the form on Apple's GPUs, where scenes with many see-through surfaces take twice the old renderer's time today.
 
 **How the work goes on.** The advisor session holds the design, since the 3D producer and the motion path are its parts of `N4`, together with `3d-light` for the light. Work under way is not stopped: it lands on its own merit and becomes a part of the design, or is replaced by it. What the parts hand each other is settled first, because that is what is dear to change once more is built on it.
 
