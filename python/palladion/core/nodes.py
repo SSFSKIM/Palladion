@@ -2214,8 +2214,9 @@ class Light(Node):
     - "fill": an artist's light, the same from every side, which only what is near darkens. Without a `color` it is what
       the scene's surfaces send on of its lamps' light.
 
-    A scene has one sky or environments, and one fill. `casts_shadows` False: what a sun or a rectangle lights has no
-    shadows of it."""
+    A scene has one sky or environments, and one fill. `casts_shadows=True`: what a sun or a rectangle lights has
+    shadows, on the machines that draw them; False: it has none. Not stated, it has none today
+    (`lighting.DEFAULT_SHADOWS`)."""
 
     KIND = fb.NodeKind.Light
     color = LightColor(P.LightColor, 3)
@@ -2225,12 +2226,12 @@ class Light(Node):
     ground = SkySide(P.GroundColor, lambda over: [0.15 * (c + h) for c, h in zip(over, _horizon(over), strict=True)])
 
     def __init__(self, *children: Node, kind: str = "directional", color=None, size=None, two_sided: bool = False,
-                 angular_size: float | None = None, horizon=None, ground=None, casts_shadows: bool = True, **kw):
+                 angular_size: float | None = None, horizon=None, ground=None, casts_shadows: bool | None = None, **kw):
         if kind not in LIGHT_KINDS:
             raise ValueError(f"Light(kind={kind!r}): a light is one of {', '.join(map(repr, LIGHT_KINDS))}")
         only = (("size", size is not None, ("rectangle",)), ("two_sided", two_sided, ("rectangle",)),
                 ("angular_size", angular_size is not None, ("directional",)), ("horizon", horizon is not None, ("sky",)),
-                ("ground", ground is not None, ("sky",)), ("casts_shadows=False", not casts_shadows, ("directional", "rectangle")))
+                ("ground", ground is not None, ("sky",)), ("casts_shadows", casts_shadows is not None, ("directional", "rectangle")))
         for what, stated, kinds in only:
             if stated and kind not in kinds:
                 raise TypeError(f"Light(kind={kind!r}): {what} is of a {' or '.join(kinds)} light")
@@ -2247,7 +2248,12 @@ class Light(Node):
         self.light_kind = LIGHT_KINDS[kind]
         self.angular_size = SUN_SIZE if angular_size is None else float(angular_size)
         self.size = size
-        self.two_sided, self.casts_shadows = bool(two_sided), bool(casts_shadows)
+        self.two_sided = bool(two_sided)
+        if casts_shadows is None:
+            from .lighting import DEFAULT_SHADOWS
+
+            casts_shadows = DEFAULT_SHADOWS or kind not in ("directional", "rectangle")  # of another kind it says nothing
+        self.casts_shadows = bool(casts_shadows)
         if color is not None:
             self.color = color
         if horizon is not None:

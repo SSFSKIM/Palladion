@@ -71,7 +71,7 @@ struct TileLists {
   uint64_t most_level_entries = 0;    // of one tile
   std::vector<uint32_t> tiles;  // the stream
   uint32_t stored_tiles() const { return edged.count + few.count + many.count; }
-  bool plain = true;            // Paints::plain, and the step has no groups
+  bool plain = true;            // Paints::plain, and the step has no groups and no colours above white
   uint32_t base = 0;            // 1 + the row of the base; 0: none
   bool above = false;           // Paints::above
   FlatValue nothing{};          // of a tile no draw reaches
