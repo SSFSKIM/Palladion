@@ -983,13 +983,25 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   return cyclic(*comp, std::move(cycle_nodes), d);
 }
 
+bool own_end_apart(const S::Node& n, const S::OutlineEnd& end) {
+  const auto* glyph = n.kind_as_Glyph();
+  if (glyph == nullptr || glyph->alternates() == nullptr || glyph->alternates()->size() == 0) return false;
+  if (end.choice() == kNone) return true;
+  const std::int32_t drawing = drawing_of(n, end.choice());
+  return drawing > 0 && std::uint32_t(drawing) <= glyph->alternates()->size();
+}
+
 void outline_targets(const S::Composition& comp, std::uint32_t node, const S::OutlineCapture& capture,
                      std::span<const std::vector<std::uint32_t>> children, std::span<const std::uint32_t> frames,
                      std::vector<ReadTarget>& out) {
   const std::uint32_t frame = embedding_of(comp, node);
-  out.push_back({node, frame});
+  out.push_back({outline_place(node, capture), frame});
   for (const S::OutlineEnd* end : {capture.source(), capture.target()}) {
     if (end->node() == kNone) continue;
+    if (end->node() == node && !end->point() && !own_end_apart(*comp.nodes()->Get(node), *end)) {
+      if (frames[node] != kOwnPoints) out.push_back({node, frames[node]});  // its points as they are, wherever it is
+      continue;
+    }
     std::vector<std::uint32_t> sub{end->node()};
     if (end->point()) sub.clear(), subtree(end->node(), children, sub);
     const bool together = embedding_of(comp, end->node()) == frame;  // else through both cards' places in the world

@@ -647,6 +647,20 @@ class _Before:
         """`exprs`, what `but` (a clip, or None) is computed from."""
         return self._read_before(exprs, lambda r: r.captured, but)
 
+    def capture(self, node, d) -> None:
+        """The same of `d`, an outline `node` takes at this instant: where `node` stands, and what its ends draw."""
+        def found(n, channel):
+            r = N.ReadTarget(n, channel, Node.translation.pid, 0, False)
+            return self._copy(r) if self._reached(r, None, set()) else n
+
+        if (at := found(node, "world")) is not node:
+            d.place = at
+        for role in ("source", "target"):
+            end = getattr(d, role)
+            move = tuple(X.lift(x) for x in end.move)
+            setattr(d, role, replace(end, node=end.node and found(end.node, "anchor_box"),
+                                     move=self._read_before(move, lambda r: True) if move else ()))
+
     def _read_before(self, exprs, which, but=None) -> tuple:
         def leaf(e):
             if e.op == X.Op.Read and which(e.owner) and self._reached(e.owner, but, set()):
@@ -660,7 +674,9 @@ class _Before:
     def _late(self, iv) -> bool:
         """Whether the instant does not find what `iv` does: its own steps, those of a later instant
         at the same frame, and those of one that moves the same object in no order with it."""
-        return iv is self.interval or id(iv) in self.compiler.moves.instants.get(id(self.interval), ()) or \
+        mine = self.compiler.item_of.get(id(self.interval))
+        return iv is self.interval or mine is not None and self.compiler.item_of.get(id(iv)) is mine or \
+            id(iv) in self.compiler.moves.instants.get(id(self.interval), ()) or \
             self.cuts.follows(iv, self.interval)
 
     def _after(self, iv) -> bool:
@@ -954,6 +970,7 @@ class Maps:
                                      for iv in core._intervals):
             compiler._frames(need=False)  # what starts at a cue can leave a step of about a frame none
         cuts = _Cuts(compiler)
+        outlines = {} if "shapes" not in compiler.__dict__ else compiler.shapes.captured()
         for iv, edits, clips in self._in_order(compiler, cuts):
             moves, made = {}, []
             for _, c, writer, fn, mode in edits:
@@ -974,6 +991,8 @@ class Maps:
                 made = [(node, prop, before.expr(expr), *rest) for node, prop, expr, *rest in made]
                 for _, clip in clips:
                     before.take(clip)
+                for node, d in outlines.get(id(iv), ()):
+                    before.capture(node, d)
                 for node, clip in clips:
                     _compose(node, clip, cuts)
             if sets := {(id(node), prop) for node, prop, _, _, live in made if live}:

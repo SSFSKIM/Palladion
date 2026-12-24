@@ -58,9 +58,8 @@ bool clips_vary(const StaticPlan::Track& tr, Span span) {
 /// Whether a step's own inputs change over the span (not those of the steps it waits
 /// on). A source of change is one line here: a clip kind in ClipEval::holds, a pose
 /// or a travel of a node's place in the Transform case, a change of points in the
-/// Geometry case. `first`: the scene at the span's start, where there is one, by which a node that chooses is asked of the
-/// source it draws there alone (that its Choice holds over the span is `varies`' to say).
-bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, const EvaluatedScene* first) {
+/// Geometry case (what an alternate's points read is `varies`' to say).
+bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span) {
   const NodePrep& p = e.nodes[step.node];
   switch (step.kind) {
     case Kind::Property: {
@@ -94,7 +93,7 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, 
     case Kind::Content:
       return false;
     case Kind::Geometry: {
-      if ((first ? p.drawn(first->nodes[step.node]).timed() : p.source_timed()) || (p.surface && p.surface_time)) return true;
+      if (p.timed() || (p.surface && p.surface_time)) return true;
       // A StepTrail's range (trail.h) grows every frame a clip of its track runs, whatever the values:
       // the track holds only StepClips of 2 or more components (check_trails), none of which holds
       // (ClipEval::holds), so clips_vary counts every clip of the track running over the span.
@@ -106,9 +105,21 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, 
   return true;
 }
 
+/// Whether the points of alternate `s` may move over the span: with time itself, or with what they read, whose steps are
+/// before this one. A box is taken as one that may.
+bool reads_vary(const SceneEvaluator::Impl& e, const SourcePrep& s, const std::vector<NodeVaries>& varies) {
+  return s.own_time || std::any_of(s.reads.begin(), s.reads.end(), [&](std::uint32_t r) {
+    const auto& read = e.read_entries[r];
+    if (read.channel == S::ReadChannel::Property) return varies[read.node].has(read.property);
+    return read.channel != S::ReadChannel::World || read.frame != kWorldFrame || varies[read.node].transform;
+  });
+}
+
 /// Whether step `step` varies over the span: its own inputs, or a step it waits on
 /// (reads.h), whose node's flags `varies` holds from the steps before it. A read of
-/// another node is in the reading value's binding time (facts_through_reads).
+/// another node is in the reading value's binding time (facts_through_reads), but for an alternate's points
+/// (reads_vary). `first`: the scene at the span's start, where there is one, by which a node that chooses is asked of the
+/// alternate it draws there alone, which it draws over the span where its Choice holds.
 /// `marks`: per step of `order` found varying, where the package has a SoftPicture in use (PictureWaits).
 bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::vector<NodeVaries>& varies, std::vector<char>& marks,
             const EvaluatedScene* first = nullptr) {
@@ -116,11 +127,11 @@ bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::vect
   const NodePrep& p = e.nodes[step.node];
   NodeVaries& v = varies[step.node];
   const NodeVaries* parent = p.parent >= 0 ? &varies[std::size_t(p.parent)] : nullptr;
-  bool out = own_varies(e, step, span, first);
+  bool out = own_varies(e, step, span);
   if (const PictureWaits* w = e.waits_for_picture(s)) {
     out = std::any_of(w->steps.begin(), w->steps.end(), [&](std::uint32_t x) { return marks[x] != 0; }) ||
           std::any_of(w->placed.begin(), w->placed.end(),
-                      [&](std::uint32_t m) { return own_varies(e, {Kind::Transform, m, {}, {}}, span, first); });
+                      [&](std::uint32_t m) { return own_varies(e, {Kind::Transform, m, {}, {}}, span); });
   }
   switch (step.kind) {
     case Kind::Property:
@@ -152,7 +163,9 @@ bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::vect
       // A Glyph's Choice also picks its outline, which its geometry step reads whether or not its
       // transform step has run before it (an unplaced node's, reads.h).
       out = out || v.any(kGeometryProps) || v.has(S::PropertyId::Choice) ||
-            (v.transform && (first ? bool(p.drawn(first->nodes[step.node]).curve) : p.samples_curve()));
+            (v.transform && (first ? bool(p.drawn(first->nodes[step.node]).curve) : p.samples_curve())) ||
+            (first ? reads_vary(e, p.drawn(first->nodes[step.node]), varies)
+                   : p.any_source([&](const SourcePrep& s) { return reads_vary(e, s, varies); }));
       v.geometry = out;
       return out;
     case Kind::Gradient:

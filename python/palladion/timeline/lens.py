@@ -57,21 +57,22 @@ class Lens:
     def _origin(self, h):
         return self._origins[id(h)][1] if id(h) in self._origins else h
 
-    def _in_place(self, item, h):
-        """What stands in the place of `h` as `item` begins: the target of a replacement of it that runs then."""
-        seen = set()
-        while (play := next((r for r in self._replacing.get(id(h), ()) if self._runs(r, item)), None)) is not None:
-            if id(play) in seen:
-                break
-            seen.add(id(play))
+    def _in_place(self, item, h, inside=()) -> tuple:
+        """What stands in the place of `h` as `item` begins, the target of a replacement of it that runs then, and the
+        replacements that say so, `inside` among them: what one of them put there may hold what it took away."""
+        while (play := next((r for r in self._replacing.get(id(h), ()) if not any(r is x for x in inside)
+                             and self._runs(r, item)), None)) is not None:
+            inside = (*inside, play)
             h = play.target_mobject
-        return h
+        return h, inside
 
     def _runs(self, play, item) -> bool:
-        """Whether `item` begins while `play`, another one, runs."""
+        """Whether `item` begins while `play`, another one, runs, and what `play` puts in the other's place has it by
+        then. Two replacements that begin at once each find the one they replace."""
         shapes = self.compiler.shapes
         return not (play is item or self.compiler._holds(play, item) or self.compiler._holds(item, play)
-                    or shapes.began(item, play) or shapes.over(play, item))
+                    or shapes.began(item, play) or shapes.over(play, item) or shapes.beside(play)
+                    or _replaces(item) and not shapes.began(play, item))
 
     def at(self, item, handle, *, kind="start"):
         """Resolve lists and members separately: another collection still holds its original identity."""
@@ -80,9 +81,9 @@ class Lens:
         root = self._origin(handle)
         via, answers, seen = {}, {}, set()
 
-        def resolve(h):
-            origin = self._in_place(item, self._origin(h))
-            key = id(origin)
+        def resolve(h, inside=()):
+            origin, inside = self._in_place(item, self._origin(h), inside)
+            key = (id(origin), *map(id, inside))
             if key in answers:
                 return answers[key]
             if key in seen:
@@ -99,7 +100,7 @@ class Lens:
                 children = held.members
                 via.update((id(e.item), e.item) for e in held.edges)
             children = (*children, *self.compiler.shapes.drawn_for(item, origin))
-            now = tuple(resolve(k) for k in children)
+            now = tuple(resolve(k, inside) for k in children)
             if len(old) == len(now) and all(a is b for a, b in zip(old, now)):
                 view = origin
             elif origin.node is None or stands_apart(origin, item):
@@ -172,6 +173,7 @@ class Lens:
 
         from .owners import _desc
         from .presence import _read_targets, _stated_exprs, _subtree
+        from .shapes import _above
         from .view import _exprs
 
         compiler = self.compiler
@@ -209,7 +211,7 @@ class Lens:
                 if read.drawing is not None:
                     continue  # a change of shape's, taken once as it begins
                 consumers.setdefault(id(read.node), []).append((node, item))
-                if read.channel == "world" and node is not read.node and (
+                if read.channel == "world" and all(n is not read.node for n in _above(node)) and (
                         play := redrawn.get(id(read.node))) is not None and item is not play and not before(item, play):
                     points[id(node), id(play)] = node, read.node, play
                 paint = read.channel == "property" and read.property in paints

@@ -66,6 +66,7 @@ class Morphing(ManimAnimation):
     place. A subclass says which two families are aligned (`_families`) and each pair's progress (`_progress`)."""
 
     _translation_offset = True  # its way adds to a place that follows a value
+    _changes_shape = True
     _stays = False  # whether the object that changes keeps the outline (a `Transform`)
     _moves = True  # whether its place goes the way there, as one move (`shapes.Shapes._way`)
     _repaints = True  # whether it takes the target's paint too
@@ -127,7 +128,7 @@ class Morphing(ManimAnimation):
         from palladion.timeline.shapes import leaf_of
 
         shape = self.__dict__.get("_shape")
-        return {} if shape is None or shape.stays else {
+        return {} if shape is None or shape.drawer == "source" else {
             id(p.node): leaf for p in shape.pairs if p.own and (leaf := leaf_of(p.source)) is not None}
 
     def introduces(self):
@@ -146,12 +147,15 @@ class Morphing(ManimAnimation):
         self._aligned = None  # the object's family, aligned, where what comes after finds it so (a `Transform`)
         ends = self._families(lambda h: compiler.shapes.tree(item, h, what, item.site))
         self._check_ends(compiler, item, ends)
-        self._shape = compiler.shapes.plan(item, self, ends, stays=self._stays, handle=self._drawn_by(), tree=self._aligned)
+        beside = not self._stays and compiler.shapes.beside(item)
+        self._shape = compiler.shapes.plan(
+            item, self, ends, stays=self._stays, drawer="source" if self._stays or beside else "target",
+            handle=self.mobject if beside else self._drawn_by(), tree=self._aligned)
 
     def _check_ends(self, compiler, item, ends) -> None:
-        bare = [(side, e.handle) for pair in ends for side, e in zip(("source", "target"), pair) if _no_points(e)]
-        if bare:
-            raise self._refuse_no_points(list({id(h): (side, h) for side, h in bare}.values()))
+        for pair in ends:
+            if bare := [(side, e.handle) for side, e in zip(("source", "target"), pair) if _no_points(e)]:
+                raise self._refuse_no_points(list({id(h): (side, h) for side, h in bare}.values()))
         root = compiler.core.root
         for pair in ends:
             for role, end in zip(("source", "target"), pair):

@@ -63,6 +63,8 @@ bool shown(const eval::EvaluatedNode& n) {
          (eval::fill_shows(n[P::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(n), n[P::StrokeOpacity][0]));
 }
 
+constexpr double kPoint = 1e-6;  // frame units: a letter no larger has shrunk to nothing
+
 // By node, whether it is ink of a text that a viewer sees: shown, in the frame, and not wholly under
 // something opaque painted later. Letters hide no letters: a copy of one stands where it stood.
 std::vector<char> letters_seen(const Elements& e, const eval::EvaluatedScene& s, Ink& ink) {
@@ -74,7 +76,7 @@ std::vector<char> letters_seen(const Elements& e, const eval::EvaluatedScene& s,
     const S::NodeKind kind = e.nodes[is]->kind_type();
     if ((is != i && e.text[is] >= 0) || kind == S::NodeKind::Glyph || kind == S::NodeKind::Text || kind == S::NodeKind::Equation) {
       const Box b = ink.box(s, i);
-      if (b.empty() || !std::isfinite(b.y1) || ink.off_frame(s, i)) continue;
+      if (!(std::max(b.width(), b.height()) > kPoint) || !std::isfinite(b.y1) || ink.off_frame(s, i)) continue;
       seen[i] = 1;
       under.emplace_back(i, b);
     } else {
@@ -236,17 +238,21 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
     if (label == "AnimationBuilder") label = "animate";
     return std::pair{label, file.empty() ? "" : file.substr(file.find_last_of('/') + 1) + ":" + std::to_string(p->line())};
   };
-  for (const S::Track* t : *c.tracks())
-    if (t->clips())
-      for (const S::Clip* clip : *t->clips())
-        if (auto x = call(clip->interval(), clip->provenance()); x.first != kPlacement && x.first != kPresence)
-          called[clip->interval()] = std::move(x);
-  // A change of shape is no clip: its node's Choice picks the outline that runs over its interval.
+  // A change of shape is no clip: its node's Choice turns, at an instant, to the outline that runs over its interval.
   std::vector<std::vector<std::uint32_t>> changes(e.nodes.size());
   eval::each_captured(c, [&](std::uint32_t node, std::uint32_t, const S::OutlineCapture& o) {
     changes[node].push_back(o.interval());
     called[o.interval()] = call(o.interval(), e.nodes[node]->provenance());
   });
+  const auto turns = [&](const S::Track& t, const S::Clip& clip) {
+    const S::SolvedInterval* at = solved->Get(clip.interval());
+    return t.property() == P::Choice && at->start() == at->end() && !changes[t.node()].empty();
+  };
+  for (const S::Track* t : *c.tracks())
+    if (t->clips())
+      for (const S::Clip* clip : *t->clips())
+        if (auto x = call(clip->interval(), clip->provenance()); x.first != kPlacement && x.first != kPresence && !turns(*t, *clip))
+          called[clip->interval()] = std::move(x);
   auto time_of = [&](const Edge& x) { return x.second ? solved->Get(x.first)->end() : solved->Get(x.first)->start(); };
   // The action an edge of an interval or a group is: in a sequence that of its first or last member,
   // and of a parallel group's members, those that start or end with it. Empty for a wait.
@@ -337,9 +343,7 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
     if (!t->clips()) continue;
     const std::uint32_t node = t->node();
     for (const S::Clip* clip : *t->clips()) {
-      const S::SolvedInterval* at = solved->Get(clip->interval());
-      if (t->property() == P::Choice && at->start() == at->end() && !changes[node].empty()) continue;  // told below
-      row(node, clip->interval(), clip->provenance());
+      if (!turns(*t, *clip)) row(node, clip->interval(), clip->provenance());
     }
   }
   for (std::uint32_t node = 0; node < changes.size(); ++node)

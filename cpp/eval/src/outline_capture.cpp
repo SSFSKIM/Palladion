@@ -127,7 +127,20 @@ struct Taking {
   const S::Composition& comp = *e.pkg->composition();
 
   const S::OutlineEnd& end(std::size_t k) const { return k == 0 ? *o.capture->source() : *o.capture->target(); }
-  std::uint32_t own_drawing() const { return std::uint32_t(e.nodes[o.node].glyph_choices()) + o.alternate; }
+  std::uint32_t place() const { return outline_place(o.node, *o.capture); }
+  bool own(std::size_t k) const { return end(k).node() == o.node; }
+  /// How many ends are taken: one, where both are the same.
+  std::size_t ends() const {
+    const S::OutlineEnd &a = end(0), &b = end(1);
+    const auto moves = [](const S::OutlineEnd& s) {
+      const auto* out = s.move() ? s.move()->outputs() : nullptr;
+      return out ? std::vector<std::uint32_t>(out->begin(), out->end()) : std::vector<std::uint32_t>{};
+    };
+    return a.node() == b.node() && a.choice() == b.choice() && a.at_end() == b.at_end() && a.point() == b.point() &&
+                   moves(a) == moves(b)
+               ? 1
+               : 2;
+  }
   std::string what(std::size_t k) const {
     const std::uint32_t node = end(k).node();
     return outline_name(comp, o) + "'s " + kEnds[k] + (node == kNone ? "" : " " + name_of(comp, node));
@@ -161,83 +174,84 @@ struct Taking {
     return out;
   }
 
-  /// Point (x, y) of the scene, less the end's move, in the drawing node's coordinates.
-  std::array<double, 2> back(double x, double y, std::size_t k) const {
-    const Affine& w = memo.way;
+  /// The vector (x, y) of what stands in the place `w` (node `whose`'s) in the coordinates it has there.
+  std::array<double, 2> back(double x, double y, std::size_t k, const Affine& w, std::uint32_t whose) const {
     const double det = w[0] * w[3] - w[1] * w[2];
     if (det == 0 || !std::isfinite(det))
-      refuse(what(k) + " has no place in the coordinates of the node that draws the outline: " + name_of(comp, o.node) +
+      refuse(what(k) + " has no place in the coordinates of the node that draws the outline: " + name_of(comp, whose) +
              " is flattened at the start of the change (its transform in the plane, or that of what holds it, has no "
              "inverse there)");
-    const double qx = x - memo.ends[k].move[0] - w[4], qy = y - memo.ends[k].move[1] - w[5];
-    return {(w[3] * qx - w[2] * qy) / det, (w[0] * qy - w[1] * qx) / det};
+    return {(w[3] * x - w[2] * y) / det, (w[0] * y - w[1] * x) / det};
+  }
+
+  /// The points `p` of end `k`, which `way` places in the scene (or `own`, where OutlineMemo::End::own is), in the
+  /// coordinates of the drawing node.
+  void bring(std::vector<double>& p, std::size_t k, const Affine& way, bool own = false) const {
+    const OutlineMemo::End& s = memo.ends[k];
+    const bool moves = s.move != std::array<double, 2>{};
+    const Affine& w = own ? s.own : memo.way;
+    const std::uint32_t whose = own ? o.node : place();
+    if (std::memcmp(way.data(), w.data(), sizeof way) != 0 || (moves && !own))
+      for (std::size_t j = 0; j + 1 < p.size(); j += 2) {
+        const double x = way[0] * p[j] + way[2] * p[j + 1] + way[4], y = way[1] * p[j] + way[3] * p[j + 1] + way[5];
+        const std::array<double, 2> less = own ? std::array<double, 2>{} : s.move;
+        const auto q = back(x - less[0] - w[4], y - less[1] - w[5], k, w, whose);
+        p[j] = q[0], p[j + 1] = q[1];
+      }
+    if (own && moves) {
+      const auto less = back(s.move[0], s.move[1], k, memo.way, place());
+      for (std::size_t j = 0; j + 1 < p.size(); j += 2) p[j] = p[j] - less[0], p[j + 1] = p[j + 1] - less[1];
+    }
   }
 
   /// End `k`'s points where they lie in the drawing node, `ways` found: `scene` its instant's state.
   void take(std::size_t k, EvaluatedScene& scene, const Activation& activation) const {
     const S::OutlineEnd& s = end(k);
     OutlineMemo::End& out = memo.ends[k];
-    curve::PathD path;
-    std::array<double, 2> point{};  // of an end that is one: in the scene
-    bool aligned = false;           // it is drawn under an earlier pair's verbs
-    Affine way = out.ways.empty() ? kSame : out.ways.front();
-    if (s.point()) {
-      if (s.node() != kNone) {
-        const auto box = e.read_box({s.node(), S::ReadChannel::AnchorBox, {}, 0, false, embedding_of(comp, s.node())}, scene,
-                                    activation);
-        point = {(box[0] + box[3]) / 2, (box[1] + box[4]) / 2};
-        point = {way[0] * point[0] + way[2] * point[1] + way[4], way[1] * point[0] + way[3] * point[1] + way[5]};
-      }
-    } else {
-      const NodePrep& p = e.nodes[s.node()];
-      const S::Node& node = *comp.nodes()->Get(s.node());
-      EvaluatedNode n = e.as_drawing(scene, s.node(), s.choice() == kNone ? kShown : drawing_of(node, s.choice()), activation);
-      const auto drawn = p.chosen(n);
-      if (drawn && s.choice() == kNone && *drawn < out.ways.size()) way = out.ways[*drawn];
-      const bool own = s.node() == o.node;
-      if (own) {  // the trim goes on cutting what the node draws, and so does the dash of a drawing that has one
-        n.properties[std::size_t(S::PropertyId::TrimStart)][0] = 0;
-        n.properties[std::size_t(S::PropertyId::TrimEnd)][0] = 1;
-      }
-      e.draw(scene, n, s.node(), activation, !(own && e.nodes[o.node].alternates[o.alternate].ops.dash));
-      if (n.geometry.path && !n.geometry.path->complete)
-        n.geometry.path->refusal == EvaluatedPath::Refusal::TrimUnderWarp
-            ? refuse(ir::code("PLOT_TRIM_UNDER_WARP"),
-                     what(k) + " is a curve whose partial trim is under a warp: the trim is measured on the curve's "
-                               "parameter, which a warp does not keep")
-            : refuse(ir::code("PLOT_UNRESOLVED"), what(k) + " is a curve whose sampling did not resolve");
-      if (drawn) {
-        const auto points = e.points_of(n, s.node());
-        if (!points) refuse(what(k) + " has no control points to go from or to");
-        path = {points->verbs, points->points};
-        if (points->pieces) out.pieces = *points->pieces;
-        aligned = p.drawn(n).captured;
-      } else {  // it draws nothing: a point at its own origin
-        point = {way[4], way[5]};
-      }
-      // Of a drawing without a point: the scene's origin, as Manim's empty object lies there.
-    }
-    if (path.points.empty()) {
-      const auto at = back(point[0], point[1], k);
+    const auto point_at = [&](std::array<double, 2> at, const Affine& way, bool own = false) {
       out.points = {at[0], at[1], at[0], at[1], at[0], at[1], at[0], at[1]};
-      out.pieces.clear();
-    } else {
-      const bool same = std::memcmp(way.data(), memo.way.data(), sizeof way) == 0 && out.move == std::array<double, 2>{};
-      for (std::size_t j = 0; !same && j + 1 < path.points.size(); j += 2) {
-        const double x = path.points[j], y = path.points[j + 1];
-        const auto q = back(way[0] * x + way[2] * y + way[4], way[1] * x + way[3] * y + way[5], k);
-        path.points[j] = q[0], path.points[j + 1] = q[1];
-      }
-      try {
-        if (aligned)  // as Manim's transformed object holds them: a curve per cubic, no closing curve added
-          out.points = curve::aligned_manim_points(path);
-        else
-          out.points = curve::manim_points(path, out.pieces.empty() ? nullptr : &out.pieces);
-      } catch (const std::invalid_argument& error) {
-        refuse(what(k) + " does not read (" + error.what() + ")");
-      }
+      bring(out.points, k, way, own);
+    };
+    if (s.point()) {
+      if (s.node() == kNone) return point_at({}, kSame);
+      const auto box = e.read_box({s.node(), S::ReadChannel::AnchorBox, {}, 0, false, embedding_of(comp, s.node())}, scene, activation);
+      return point_at({(box[0] + box[3]) / 2, (box[1] + box[4]) / 2}, out.ways.front());
     }
-    for (double v : out.points)
+    const NodePrep& p = e.nodes[s.node()];
+    const S::Node& node = *comp.nodes()->Get(s.node());
+    EvaluatedNode n = e.as_drawing(scene, s.node(), s.choice() == kNone ? kShown : drawing_of(node, s.choice()), activation);
+    const auto drawn = p.chosen(n);
+    const Affine& way = out.ways[drawn && s.choice() == kNone && *drawn < out.ways.size() ? *drawn : 0];
+    if (own(k)) {  // the trim goes on cutting what the node draws, and so does the dash of a drawing that has one
+      n.properties[std::size_t(S::PropertyId::TrimStart)][0] = 0;
+      n.properties[std::size_t(S::PropertyId::TrimEnd)][0] = 1;
+    }
+    e.draw(scene, n, s.node(), activation, !(own(k) && e.nodes[o.node].alternates[o.alternate].ops.dash));
+    if (n.geometry.path && !n.geometry.path->complete)
+      n.geometry.path->refusal == EvaluatedPath::Refusal::TrimUnderWarp
+          ? refuse(ir::code("PLOT_TRIM_UNDER_WARP"),
+                   what(k) + " is a curve whose partial trim is under a warp: the trim is measured on the curve's "
+                             "parameter, which a warp does not keep")
+          : refuse(ir::code("PLOT_UNRESOLVED"), what(k) + " is a curve whose sampling did not resolve");
+    if (!drawn) return point_at({}, way, own(k));  // it draws nothing: a point at its own origin
+    const auto points = e.points_of(n, s.node());
+    if (!points) refuse(what(k) + " has no control points to go from or to");
+    // Of an outline without a point: the scene's origin, as Manim's empty object lies there.
+    if (points->points.empty()) return point_at({}, kSame);
+    curve::PathD path{points->verbs, points->points};
+    if (points->pieces) out.pieces = *points->pieces;
+    bring(path.points, k, way, own(k));
+    try {
+      if (p.drawn(n).captured)  // as Manim's transformed object holds them: a curve per cubic, no closing curve added
+        out.points = curve::aligned_manim_points(path);
+      else
+        out.points = curve::manim_points(path, out.pieces.empty() ? nullptr : &out.pieces);
+    } catch (const std::invalid_argument& error) {
+      refuse(what(k) + " does not read (" + error.what() + ")");
+    }
+  }
+  void check_finite(std::size_t k) const {
+    for (double v : memo.ends[k].points)
       if (!std::isfinite(v))
         refuse(what(k) + " has no finite place in the drawing node's coordinates: a point or a transform it is drawn "
                          "through is not finite");
@@ -253,9 +267,13 @@ void SceneEvaluator::Impl::make_places(std::uint32_t k) const {
   const std::uint32_t frame = embedding_of(t.comp, o.node);
   try {
     in_state({Memo::Kind::Places, k, 0}, [&](EvaluatedScene& scene, const Activation& activation) {
-      memo.way = affine2(place_of(scene, as_drawing(scene, o.node, std::int32_t(t.own_drawing()), activation), o.node, frame, activation));
+      // A node's place in a frame, drawing its first unless another is named: where a Glyph's outlines stand.
+      const auto placed = [&](std::uint32_t node, std::uint32_t in, std::int32_t drawing = 0) {
+        return affine2(place_of(scene, as_drawing(scene, node, drawing, activation), node, in, activation));
+      };
+      memo.way = placed(t.place(), frame);
       take_reads(o.at_start.reads, scene, activation);
-      for (std::size_t i = 0; i < 2; ++i) {
+      for (std::size_t i = 0; i < t.ends(); ++i) {
         const S::OutlineEnd& s = t.end(i);
         OutlineMemo::End& end = memo.ends[i];
         if (const auto& move = outline_moves[k][i]) {
@@ -263,23 +281,30 @@ void SceneEvaluator::Impl::make_places(std::uint32_t k) const {
           if (!std::isfinite(end.move[0]) || !std::isfinite(end.move[1])) t.refuse(t.what(i) + " moves by a value that is not finite");
         }
         if (s.node() == kNone) continue;
+        const NodePrep& p = nodes[s.node()];
+        const S::Node& node = *t.comp.nodes()->Get(s.node());
         const std::uint32_t its = embedding_of(t.comp, s.node());
         const Affine onto = t.across(i, its, frame, scene);
         if (s.point()) {
           end.ways = {onto};
           continue;
         }
+        // An own end is taken in its parent, where only a Glyph's items stand apart; as it is, where none does.
+        const std::uint32_t in = !t.own(i) ? its : p.parent < 0 ? kWorldFrame : std::uint32_t(p.parent);
+        if (t.own(i)) {
+          end.own = kSame, end.ways = {kSame};
+          if (!own_end_apart(node, s)) continue;
+          end.own = placed(o.node, in), end.ways.clear();
+        }
         // Its node's place, for each of a Glyph's items where the end's instant says which one it draws.
-        const NodePrep& p = nodes[s.node()];
-        const S::Node& node = *t.comp.nodes()->Get(s.node());
         const std::size_t ways = s.choice() == kNone && p.glyph && p.chooses ? p.glyph_choices() : 1;
         for (std::size_t item = 0; item < ways; ++item) {
           const std::int32_t drawing = s.choice() != kNone ? drawing_of(node, s.choice()) : ways > 1 ? std::int32_t(item) : kShown;
-          const Affine own = affine2(place_of(scene, as_drawing(scene, s.node(), drawing, activation), s.node(), its, activation));
-          end.ways.push_back(its == frame ? own : then(own, onto));
+          const Affine there = placed(s.node(), in, drawing);
+          end.ways.push_back(its == frame ? there : then(there, onto));
         }
       }
-      for (std::size_t i = 0; i < 2; ++i)
+      for (std::size_t i = 0; i < t.ends(); ++i)
         if (!t.end(i).at_end() || t.end(i).node() == kNone) t.take(i, scene, activation);
     });
   } catch (Refused& why) {
@@ -296,9 +321,11 @@ void SceneEvaluator::Impl::make_outline(std::uint32_t k) const {
   try {
     if (!t.o.at_end.empty())
       in_state({Memo::Kind::Outline, k, 0}, [&](EvaluatedScene& scene, const Activation& activation) {
-        for (std::size_t i = 0; i < 2; ++i)
+        for (std::size_t i = 0; i < t.ends(); ++i)
           if (t.end(i).at_end() && t.end(i).node() != kNone) t.take(i, scene, activation);
       });
+    for (std::size_t i = 0; i < t.ends(); ++i) t.check_finite(i);
+    if (t.ends() == 1) memo.ends[1] = memo.ends[0];
     curve::Aligned pair;
     try {
       const auto rule = t.o.capture->rule() == S::MorphRule::Topology ? curve::MorphRule::Topology : curve::MorphRule::Manim;
@@ -360,10 +387,21 @@ bool check_outlines(const S::ScenePackage& pkg, ir::Diagnostics& d) {
           path && path->source_as_LinearPath() && path->source_as_LinearPath()->captured())
         ok = invalid(d, *comp, i, name_of(*comp, i) + ": a captured outline is one of a PathSwitch's alternates or of a "
                                                       "Glyph's outlines, not a node's own source");
+    // Parents out of order are refused later (facts_through_reads), and no question about them is asked before.
+    bool ordered = true;
+    for (std::uint32_t i = 0; i < count; ++i) ordered = ordered && nodes->Get(i)->parent() < std::int64_t(i);
     std::vector<char> glyph_parent;  // C3 AD9: nodes their Glyph children draw
     each_captured(*comp, [&](std::uint32_t i, std::uint32_t k, const S::OutlineCapture& c) {
       const std::string name = name_of(*comp, i) + ": its captured outline " + std::to_string(k + 1);
       const auto bad = [&](const std::string& why) { ok = invalid(d, *comp, i, name + why); };
+      if (const std::uint32_t place = c.place(); place != kNone) {
+        if (place >= count)
+          bad("'s place, node " + std::to_string(place) + ", does not exist");
+        else if (ordered && embedding_of(*comp, place) != embedding_of(*comp, i))
+          bad("'s place is taken from " + name_of(*comp, place) +
+              ", which is not in the coordinates that node is in: both under the view group, both on one in-world card, or "
+              "both in the scene");
+      }
       if (c.interval() >= intervals) bad("'s interval " + std::to_string(c.interval()) + " does not exist");
       for (std::size_t e = 0; e < 2; ++e) {
         const S::OutlineEnd* end = e == 0 ? c.source() : c.target();
@@ -372,10 +410,8 @@ bool check_outlines(const S::ScenePackage& pkg, ir::Diagnostics& d) {
           continue;
         }
         const auto wrong = [&](const std::string& why) { bad(std::string("'s ") + kEnds[e] + why); };
-        if (const S::ExprRef* move = end->move()) {
-          if (end->node() == i) wrong(" is the node's own, which has no way to another place and so no move");
-          if (!move->outputs() || move->outputs()->size() != 2) wrong(" moves by other than two values");
-        }
+        if (const S::ExprRef* move = end->move(); move && (!move->outputs() || move->outputs()->size() != 2))
+          wrong(" moves by other than two values");
         if (end->node() == kNone && end->point()) continue;
         if (end->node() >= count) {
           wrong(", node " + std::to_string(end->node()) + ", does not exist");
