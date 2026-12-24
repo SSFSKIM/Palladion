@@ -152,8 +152,8 @@ std::string mismatch(const SizeContext& c) {
   if (p[View].hash != f.description->view->hash || p[Scene].hash != f.description->scene3->hash || p[Steps].u != view->view3d.steps3d)
     return "the shutter's motion does not match the prepared description";
   if (c.width != view->width + 2 * margin || c.height != view->height + 2 * margin) return "the shutter's views have another margin than the prepared one";
-  if (p[Steps].u < 4 || p[Steps].u % 4) return "the shutter takes four steps or a multiple of it";
-  if (p[Overlays].u && (p[Overlays].u != p[Steps].u || p[Overlays].u > kOverlays)) return "the shutter takes one overlay, or one for each of its steps, eight at the most";
+  if (!steps_fit(p[Steps].u)) return "the shutter takes two steps, four or a multiple of it";
+  if (!overlays_fit(p[Overlays].u)) return "the shutter takes one overlay, or two, four or eight";
   const auto& inputs = c.nodes.front()->inputs;
   if (inputs[Seen].size() != 1 || inputs[Layer].size() != has_layer(*f.description->scene3)) return "the shutter's motion takes one view, and its transparent layer where the frame has any";
   if (inputs[Formulas].size() != view->view3d.list->surface_groups) return "the shutter's surfaces do not match the prepared description";
@@ -235,7 +235,7 @@ void record(RecordContext& c, bool shapes) {
   if (!e) return;
   const Named by{c, e};
   const Part q = part(view, steps);
-  const Address lists = by.address(out(ViewLists)), own = lists + 2 * kLists * Address(n) * kList;
+  const Address lists = by.if_named(out(ViewLists)), own = lists ? lists + 2 * kLists * Address(n) * kList : 0;
   if (pass == Move) {
     const auto seen = [&](U component) { return SlotRef::input(Seen, 0, component); };
     const auto& eye = camera_of(c.frame, q.step);
@@ -273,9 +273,9 @@ void record(RecordContext& c, bool shapes) {
   Push p;
   p.flags = kUnder | c.nodes.front()->params[Overlays].u << 16;
   p.params = by.address(SlotRef::own(Values)), p.views = by.address(SlotRef::own(Refs));
-  p.counts = by.address(SlotRef::own(Counts)), p.over = by.address(SlotRef::own(Over));
-  p.given = by.address(pass == Open || pass == Need ? out(ViewTiles) : SlotRef::own(Given));
-  p.lists = lists, p.own = own, p.kinds = by.address(out(ViewKinds)), p.queue = by.address(out(ViewQueue));
+  p.counts = by.if_named(SlotRef::own(Counts)), p.over = by.if_named(SlotRef::own(Over));
+  p.given = by.if_named(pass == Open || pass == Need ? out(ViewTiles) : SlotRef::own(Given));
+  p.lists = lists, p.own = own, p.kinds = by.if_named(out(ViewKinds)), p.queue = by.if_named(out(ViewQueue));
   const auto each = [&](auto&& go) { for (U layer = 0; layer < a.layers(); ++layer) p.which = 2 * layer + view, go(); };
   switch (pass) {
     case Sweep: each([&] { e->dispatch(c.pipelines[CsSweep], &p, sizeof p, (n + 63) / 64); }); break;

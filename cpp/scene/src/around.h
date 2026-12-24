@@ -92,7 +92,7 @@ class AroundCache {
  public:
   const AroundTimes& times(const OpenedScene::Impl&) const;
   std::shared_ptr<const KeyScene> find(std::size_t stretch, std::int64_t frame) const;
-  /// `made`, or what another worker kept first.
+  /// `made`, or what was kept of it before.
   std::shared_ptr<const KeyScene> keep(std::size_t stretch, std::int64_t frame, std::shared_ptr<const KeyScene> made) const;
 
  private:

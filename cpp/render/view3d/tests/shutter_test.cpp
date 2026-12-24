@@ -1,4 +1,7 @@
 // Which frames engine.shutter draws, on the trace device, and what it is given: each draw's motion and the margin.
+#include <cstring>
+
+#include "palladion/scene/moments.h"
 #include "shutter_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -25,6 +28,8 @@ TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
   EXPECT_FALSE(ran({}, 8, false).contains(lookup)) << "no caller asked for it";
   EXPECT_TRUE(ran({.steps = 4}, 4).contains(lookup));
   EXPECT_FALSE(ran({.steps = 6}, 6).contains(lookup)) << "it takes four or a multiple";
+  EXPECT_TRUE(ran({.steps = 2}, 8).contains(lookup)) << "a frame described at its views' instants";
+  for (U overlays : {1u, 2u, 4u, 8u}) EXPECT_TRUE(ran({.steps = 2, .overlays = overlays, .moving_overlay = true}, 8).contains(lookup)) << overlays;
   EXPECT_TRUE(ran({.overlay = true}, 8).contains(lookup));
   EXPECT_TRUE(ran({.moving_overlay = true}, 8).contains(lookup));
   for (const Shutter& s : {Shutter{.glass = true}, {.cards = true}, {.shapes = true}}) {
@@ -35,6 +40,100 @@ TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
   EXPECT_FALSE(ran({}, 8, true, true).contains(lookup)) << "ids are of a step";
   EXPECT_EQ(ran({.way = 0, .dims = true}, 8), ran({.way = 0}, 8)) << "the light's mean is one view";
   EXPECT_NE(ran({.way = 0, .dims = true}, 8, false), ran({.way = 0}, 8));
+}
+
+// Of a frame described at its views' instants, a quarter and three quarters into the shutter.
+TEST(Shutter, WhatTurnsGoesOnTurningBetweenTheTwoMomentsAndPastThem) {
+  const Meshes meshes;
+  // Three quarters of a turn a shutter in the picture's plane, growing and going right, while the camera goes up. 100 px
+  // show 10 units.
+  const auto model = [](double t) {
+    const double a = 4.7 * t, size = 1 + .4 * t, x = std::cos(a) * size, y = std::sin(a) * size;
+    return scene::Mat4{float(x), float(y), 0, 0, float(-y), float(x), 0, 0, 0, 0, float(size), 0, float(2.5 * t - 1), .2f, 0, 1};
+  };
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {10, 10};
+  for (const float t : {.25f, .75f}) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -t, -10, 1}, schema::Projection::Orthographic, 0, 10, .1f, 100.f});
+  b.view(v);
+  scene::Draw3 d;
+  d.mesh = meshes.cube;
+  d.model = {model(.25), model(.75)};
+  d.material = {{1, 1, 1, 1}, 0, .5f, {}};
+  b.draw3(d);
+  const auto frame = b.finish();
+  const auto pixel = [&](double t, float x, float y) {
+    const auto m = model(t);
+    return std::array{50 + 10 * double(m[0] * x + m[4] * y + m[12]), 50 - 10 * (double(m[1] * x + m[5] * y + m[13]) - t)};
+  };
+  const auto motions = prepare_motions(*frame, 100, 100, std::array{ViewPart{0, 0, 1}, ViewPart{1, 0, 1}});
+  for (const U view : {0u, 1u}) {
+    const auto& motion = motions[view];
+    ASSERT_EQ(motion.size(), 1u);
+    for (const auto& [x, y] : {std::array{1.f, 1.f}, {-1.f, .4f}, {0.f, 0.f}}) {
+      const auto at = pixel(view / 2. + .25, x, y);
+      const double px[4] = {at[0], at[1], (100. - 10) / 99.9, 1};
+      for (int e = 0; e < 2; ++e) {
+        const auto end = pixel(view / 2. + e / 2., x, y);
+        for (int row = 0; row < 2; ++row) {
+          double moved = 0;
+          for (int c = 0; c < 4; ++c) moved += motion[0].end[e][row][c] * px[c];
+          EXPECT_NEAR(moved, end[std::size_t(row)] - at[std::size_t(row)], .001) << view << ' ' << e << ' ' << row;
+        }
+      }
+    }
+  }
+}
+
+TEST(Shutter, TheMiddlesPosesSayWhereEachPointIsThroughTheShutter) {
+  const Meshes meshes;
+  // In perspective: a third of a turn about the vertical while the camera draws near.
+  const auto model = [](double t) {
+    const double a = 2.1 * t, c = std::cos(a), n = std::sin(a);
+    return scene::Mat4{float(c), 0, float(-n), 0, 0, 1, 0, 0, float(n), 0, float(c), 0, float(t), .3f, 0, 1};
+  };
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {10, 10};
+  for (const float t : {.25f, .75f}) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10 + t, 1}, schema::Projection::Perspective, .8f, 0, .5f, 50.f});
+  b.view(v);
+  scene::Draw3 d;
+  d.mesh = meshes.cube;
+  d.model = {model(.25), model(.75)};
+  d.material = {{1, 1, 1, 1}, 0, .5f, {}};
+  b.draw3(d);
+  // Beside it one that only goes straight on, and one that holds still.
+  scene::Draw3 slides = d, still = d;
+  slides.model[1].at = {0, 1, 0}, slides.model[1].turn = slides.model[0].turn;
+  still.model.pop_back();
+  b.draw3(slides), b.draw3(still);
+  const auto poses = prepare_poses(*b.finish(), 100, 100);
+  ASSERT_EQ(poses.draws.size(), 3u);
+  EXPECT_EQ(poses.draws[0].count, 29u);  // 120 degrees
+  EXPECT_EQ(poses.draws[1].count, 2u);
+  EXPECT_EQ(poses.draws[2].count, 2u);
+  const auto seen = [&](double t, const std::array<double, 3>& p) {  // x px, y px, depth
+    const auto m = model(t);
+    double q[3];
+    for (std::size_t r = 0; r < 3; ++r) q[r] = m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r];
+    const double ahead = 10 - t - q[2], lens = 1 / std::tan(.4);
+    return std::array{50 + 50 * lens * q[0] / ahead, 50 - 50 * lens * q[1] / ahead, .5 / 49.5 * (50 / ahead - 1)};
+  };
+  for (const auto& p : {std::array{1., 1., 1.}, {-1., .4, .2}, {0., 0., 0.}}) {
+    const auto now = seen(.5, p);
+    const double at[4] = {now[0], now[1], now[2], 1};
+    const auto [first, count] = poses.draws[0];
+    for (std::uint32_t k = 0; k < count; ++k) {
+      const auto there = seen(k / (count - 1.), p);
+      const PoseRows& rows = poses.rows[first + k];
+      const auto by = [&](const float (&row)[4]) { return row[0] * at[0] + row[1] * at[1] + row[2] * at[2] + row[3] * at[3]; };
+      const double w = 1 + by(rows.w);
+      EXPECT_NEAR((at[0] + by(rows.x)) / w, there[0], .002) << k;
+      EXPECT_NEAR((at[1] + by(rows.y)) / w, there[1], .002) << k;
+      EXPECT_NEAR((at[2] + by(rows.depth)) / w, there[2], 1e-5) << k;
+      if (k == count / 2) EXPECT_NEAR(by(rows.x), 0, 1e-3);
+    }
+  }
 }
 
 TEST(Shutter, AFlatObjectsMotionIsThatOfItsPlane) {
@@ -52,7 +151,7 @@ TEST(Shutter, AFlatObjectsMotionIsThatOfItsPlane) {
   for (float x : {0.f, .5f, 1.f}) d.model.push_back(scene::Mat4{.5f, -.5f, 0, 0, -.5f, .5f, 0, 0, 0, 0, 1, 0, x, 0, 0, 1});
   d.material = {{c, c, c, 1}, 0, .5f, {}};
   b.draw3(d);
-  const auto motion = prepare_motion(*b.finish(), 100, 100, 1, 0, 2);
+  const auto motion = prepare_motions(*b.finish(), 100, 100, std::array{ViewPart{1, 0, 2}}).front();
   ASSERT_EQ(motion.size(), 1u);
   // 100 px show 10 units. The plane as step 1 shows it: x - .5 = -y, at any z.
   for (const auto& [x, y, z] : {std::array{.7f, -.2f, .3f}, {.1f, .4f, -.6f}, {.5f, 0.f, 0.f}}) {
@@ -88,6 +187,107 @@ TEST(Shutter, TheMarginHoldsWhatComesIn) {
   EXPECT_LE(margin(1), 1.5f * px + 16);
   EXPECT_EQ(margin(.01f), 16u);
   EXPECT_EQ(margin(12), 128u) << "never more than the widest";
+}
+
+// Every pass of the shutter's members, and of the composite's, is recorded over the shapes that a frame gives them, and none
+// of them asks for a slot that its pass doesn't name or that the frame has none of (RecordContext::use): such a pass fails
+// a frame by the refusal, and would else have pushed a null pointer. Of the block that the shutter's sweep, sort and shading
+// share this says nothing: it holds the slots that each pass names, whatever its kernel reads.
+struct Fold final : Chooser {
+  std::string member;
+  U choose(std::string_view kind, std::string_view, std::span<const std::string> members) override {
+    if (kind != "engine.composite") return 0;
+    const auto it = std::ranges::find(members, member);
+    return it == members.end() ? 0 : U(it - members.begin());  // one that doesn't take this shutter leaves the default
+  }
+};
+struct Overlays {
+  const char* name;
+  bool still, moving, tiled;
+};
+constexpr Overlays kOverlayShapes[] = {{"no overlay", false, false, false},     {"a flat overlay", true, false, false},
+                                       {"a tiled overlay", true, false, true},  {"an overlay a step, flat", false, true, false},
+                                       {"an overlay a step, tiled", false, true, true}};
+
+/// Instantiates the frame, asks every callback, and adds each pass that ran as "implementation: pass".
+void ask_all(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, const std::shared_ptr<const Pipelines>& pl, const Meshes& meshes,
+             TestStore& store, const Shutter& s, Ask ask, const char* fold, std::set<std::string>& passes) {
+  Frame f;
+  const auto desc = shutter_frame(meshes, s, ask.width, ask.height);
+  ask.two_views = ask.two_views && shutter_draws(*desc, ask.width, ask.height);
+  ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, ask, f));
+  Fold chooser;
+  if (fold) {
+    chooser.member = fold;
+    f.ctx.chooser = &chooser;
+    f.inst = instantiate(f.ctx);
+    ASSERT_TRUE(f.inst.instance) << f.inst.error;
+  }
+  EXPECT_EQ(record_refusals(*f.inst.instance, d), std::vector<std::string>{});
+  for (const Unit& u : f.inst.instance->units)
+    for (const PassSite& p : u.passes)
+      if (p.kind == PassSite::Kind::Work) {
+        const Work& w = f.inst.instance->works[p.work];
+        passes.insert(w.implementation + ": " + w.fragment->passes[p.tmpl].name);
+      }
+}
+
+TEST(Slots, NoPassOfTheShutterAsksForOneThatItDoesNotNameOrHave) {
+  const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  const Meshes meshes;
+  std::set<std::string> passes;
+  const std::pair<const char*, Shutter> scenes[] = {
+      {"opaque", {}},           {"display-referred", {.display = true}}, {"valued", {.valued = true}},     {"glass", {.glass = true}}, {"display glass", {.display_glass = true}},
+      {"cards", {.cards = true}}, {"shapes", {.shapes = true}},           {"a covered shape", {.covered_shape = true}}, {"shapes, glass and cards", {.glass = true, .cards = true, .shapes = true}}};
+  for (const bool under : {true, false})
+    for (const Overlays& o : kOverlayShapes) {
+      if (o.moving && !under) continue;  // that one takes a single overlay
+      const auto reg = registry(false, true, o.tiled, 64, under);
+      std::string why;
+      const auto pl = Pipelines::warm(*reg, *d, nullptr, &why);
+      ASSERT_TRUE(pl) << why;
+      for (const auto& [name, scene] : scenes)
+        for (const auto& [steps, given] : {std::pair{4u, false}, {8u, false}, {16u, false}, {4u, true}, {8u, true}, {16u, true}}) {
+          if (o.moving && steps > 8) continue;  // it takes eight at the most
+          if (given && !under) continue;  // that one is engine.shutter's own
+          SCOPED_TRACE(std::string(name) + ", " + o.name + ", " + std::to_string(steps) + " steps" + (under ? "" : ", no hidden layer") + (given ? ", given views" : ""));
+          TestStore store(*d);
+          Shutter s = scene;
+          s.steps = steps, s.overlay = o.still, s.moving_overlay = o.moving;
+          s.glass |= s.display_glass;
+          ASSERT_NO_FATAL_FAILURE(ask_all(*d, reg, pl, meshes, store, s, {.width = 320, .height = 180, .steps = steps, .two_views = true, .wide = given, .lit = given}, nullptr, passes));
+        }
+    }
+  for (const char* pass : {"shutter.lookup.opaque: shutter.overlays", "shutter.lookup: shutter.overlays", "shutter.given.rigid: shutter.overlays",
+                           "shutter.given: shutter.overlays", "shutter.need.rigid: shutter.need0", "shutter.need: shutter.need0", "shutter.motion.rigid: shutter.open1",
+                           "shutter.motion: shutter.open1", "shutter.glass: shutter.glass.layer"})
+    EXPECT_TRUE(passes.contains(pass)) << pass;
+}
+
+TEST(Slots, NoPassOfTheCompositeAsksForOneThatItDoesNotNameOrHave) {
+  const Meshes meshes;
+  for (const auto cls : kClasses) {
+    const auto d = gpu::trace::TraceDevice::running(cls);
+    std::set<std::string> passes;
+    for (const Overlays& o : kOverlayShapes) {
+      const auto reg = registry(false, true, o.tiled);
+      std::string why;
+      const auto pl = Pipelines::warm(*reg, *d, nullptr, &why);
+      ASSERT_TRUE(pl) << why;
+      for (const char* fold : {"motion.composite", "motion.composite.views8", "motion.composite.views4"})
+        for (const bool moves : {true, false})
+          for (const bool ids : {false, true})
+            for (const U steps : {1u, 2u, 4u, 6u, 8u, 16u}) {
+              SCOPED_TRACE(std::string(fold) + (moves ? ", a view a step, " : ", a still view, ") + o.name + ", " + std::to_string(steps) + " steps" + (ids ? ", ids" : ""));
+              TestStore store(*d);
+              ASSERT_NO_FATAL_FAILURE(ask_all(*d, reg, pl, meshes, store, {.steps = steps, .way = moves ? 1.f : 0.f, .overlay = o.still, .moving_overlay = o.moving},
+                                              {.width = 320, .height = 180, .steps = steps, .fused = false, .ids = ids}, fold, passes));
+            }
+    }
+    for (const char* pass : {"motion.composite: compose.0", "motion.composite: compose.15", "motion.composite.views8: steps.8", "motion.composite.views8: compose.8",
+                             "motion.composite.views4: steps.12", "motion.composite.views4: compose.12"})
+      EXPECT_TRUE(passes.contains(pass)) << pass;
+  }
 }
 
 }  // namespace

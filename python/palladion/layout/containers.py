@@ -107,10 +107,11 @@ from palladion.core import Grid as _CoreGrid
 from palladion.core import Group as _CoreGroup
 from palladion.mobject import guards
 from palladion.mobject import manim_math as mm
-from palladion.mobject.copying import SHADOW
+from palladion.mobject.copying import SHADOW, _bake, copy_handle, shadowing
 from palladion.mobject.frame import add, authored, frame_of
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
-from palladion.mobject.membership import follow, held, last_held, members_now, owner_of, register_owner
+from palladion.mobject.membership import (
+    follow, held, last_held, members_now, owner_of, reachable, register_owner, scene_edits, undone)
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.handle import settling
 from palladion.mobject.placement import OWN_READS_LIVE
@@ -353,6 +354,51 @@ class _ItemRoom(_ItemGroup):
         self._played = SHADOW[0] > 0
 
 
+def redraw(was, new) -> None:
+    """In the script's copy: `new`, as a play or a line drew `was` anew, stands where it is seen. Where a layout holds
+    `was`, by itself or in an item, `new` takes its place there and goes where the layout goes. The layout stays as it
+    was made, since no play makes one lay out its items again: the item is laid out as it was before this."""
+    old = _tops(was)
+    at = old[0] if old else None
+    while at is not None and not isinstance(box := owner_of(at), _Container):
+        at = box
+    if at is None:
+        return
+    if any(h.node.parent is not old[0].node.parent for h in old):
+        raise ValueError(f"{_members.label(was)} is drawn in several places")
+    edits, parent, item = undone(scene_edits(old[0])), old[0].node.parent, old[0].node.layout_item
+    if not isinstance(at, _ItemGroup):  # an item of one node, `was` itself
+        group = _ItemGroup(was, box)
+        measure.stand_in(group.node, at)
+        group.node.layout_item, item, group.node.parent = item, None, parent
+        parent.children[next(i for i, c in enumerate(parent.children) if c is at.node)] = group.node
+        box._item_groups = [*box.__dict__.get("_item_groups", ()), (was, group)]
+        at.node.parent, parent, k = None, group.node, 0
+    else:
+        group = at
+        if measure.stands_in(at.node) is None:
+            with shadowing():
+                measure.stand_in(at.node, copy_handle(at, {}))
+        k = next(i for i, c in enumerate(parent.children) if c is old[0].node)
+        for h in old:
+            h.node.parent = None
+            parent.children = [c for c in parent.children if c is not h.node]
+    group._submobjects = [new if m is was else m for m in group._submobjects]
+    box._submobjects = [new if m is was else m for m in box._submobjects]
+    box._item_groups = [(new if m is was else m, g) for m, g in box._item_groups]
+    drawn = _tops(new)
+    parent.children[k:k] = [h.node for h in drawn]
+    for h in drawn:
+        h.node.parent, h.node.layout_item = parent, item
+        _bake(h, {id(h): h}, edits, held)
+
+
+def _tops(handle) -> list:
+    """What `handle` draws, each part that no other of its parts holds."""
+    nodes = {id(h.node): h for h in reachable([handle]) if h.node is not None}
+    return [h for h in nodes.values() if h.node.parent is None or id(h.node.parent) not in nodes]
+
+
 class _Container(LayoutOwner):
     """What `Flex` and `Grid` share: the open state, the guard, and reads through the layout."""
 
@@ -560,7 +606,8 @@ class _Container(LayoutOwner):
         changed, stack = False, [measure.chain(self)[-1]]
         while stack:
             c = stack.pop()
-            if any(_rooms.needs_room(m) is not isinstance(c._group_of(m), _ItemRoom) for m in c._submobjects):
+            if any(_rooms.needs_room(m) is not isinstance(g := c._group_of(m), _ItemRoom) and (
+                    g is None or measure.stands_in(g.node) is None) for m in c._submobjects):
                 changed = True
                 with settling():
                     c._set_members(list(c._submobjects))

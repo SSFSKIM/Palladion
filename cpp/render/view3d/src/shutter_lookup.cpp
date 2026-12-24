@@ -146,7 +146,7 @@ std::string mismatch(const SizeContext& c) {
     return "the shutter's lookup has no prepared data, or another frame's";
   if (p[View].hash != f.description->view->hash || p[Scene].hash != f.description->scene3->hash || p[Steps].u != view->view3d.steps3d)
     return "the shutter does not match the prepared description";
-  if (const std::size_t k = n.inputs[Overlay].size(); k > 1 && (k != p[Steps].u || k > kOverlays)) return "the shutter takes one overlay, or one for each of its steps, eight at the most";
+  if (const std::size_t k = n.inputs[Overlay].size(); !overlays_fit(k)) return "the shutter takes one overlay, or two, four or eight";
   if (n.inputs[Motion].size() != kViews) return "the shutter takes the motion of each of its views";
   if (n.inputs[Below].size() > 1 || n.inputs[Lit].size() != kViews + n.inputs[Below].size()) return "the shutter takes two lit views, and one of the layer under the first with its surfaces";
   if (n.inputs[Layer].size() != (has_layer(*f.description->scene3) ? kViews : 0)) return "the shutter takes a transparent layer for each of its views where the frame has any";
@@ -250,8 +250,8 @@ void record(RecordContext& c, bool shapes) {
       put_record(*e, c.pipelines[CsRefs], refs + v * kGivenRef, p);
     }
     for (U k = 0; asked.several && k < overlays; ++k) {
-      const OverlayPush p{refs + (kViews + 1) * kGivenRef + k * kOverlayRef, by.address(SlotRef::input(Overlay, std::int32_t(k), regions::OverlayPixels)),
-                          by.address(SlotRef::input(Overlay, std::int32_t(k), regions::OverlayTiles))};
+      const OverlayPush p{refs + (kViews + 1) * kGivenRef + k * kOverlayRef, by.overlay(Overlay, k, regions::OverlayPixels),
+                          by.overlay(Overlay, k, regions::OverlayTiles)};
       e->dispatch(c.pipelines[CsOverlays], &p, sizeof p, 1);
     }
     e->end();
@@ -266,8 +266,8 @@ void record(RecordContext& c, bool shapes) {
     p.overlays = refs + (kViews + 1) * kGivenRef;
     p.varied = by.address(SlotRef::own(Varied));
   } else {
-    p.overlay = by.address(SlotRef::input(Overlay, 0, regions::OverlayPixels));
-    p.over = by.address(SlotRef::input(Overlay, 0, regions::OverlayTiles));
+    p.overlay = by.overlay(Overlay, 0, regions::OverlayPixels);
+    p.over = by.overlay(Overlay, 0, regions::OverlayTiles);
   }
   p.picture = by.handle(SlotRef::output());
   const U one = one_light(c.frame) ? CsOne : 0;

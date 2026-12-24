@@ -124,7 +124,7 @@ class Jobs {
     auto& base = bases_[g.two_views];
     if (!base) {
       source::Parts parts;
-      parts.overlay = "coverage2d", parts.two_views = g.two_views;
+      parts.overlay = "coverage2d", parts.two_views = g.two_views, parts.rays = device_.facts().rays.enabled;
       base = source::make_registry(device_.deviceClass(), parts);
     }
     Made made;
@@ -243,7 +243,7 @@ void cpu(const Given& g, const Scene& scene, Row& row) {
     require(bool(shaped.plan), shaped.error);
     require(!graph::frame_key(*built.graph).is_zero(), "no key");
     const auto t2 = Clock::now();
-    { const auto p = view3d::prepare_view(*d, settings, resources, shapes); records_mb = double(p.records.size() * sizeof(p.records[0])) / 1e6, recorded = double(p.opaque.size() + p.translucent.size()); }
+    { const auto p = view3d::prepare_view(*d, settings, resources, shapes); records_mb = double(p.records.size() * sizeof(p.records[0]) + p.places.size() * sizeof(p.places[0]) + p.looks.size() * sizeof(p.looks[0])) / 1e6, recorded = double(p.list->order.size()); }
     const auto t3 = Clock::now();
     const auto data = std::make_shared<const view3d::FrameData>(d, settings, resources, *engine.residents());
     const auto t4 = Clock::now();
@@ -513,6 +513,7 @@ int main(int argc, char** argv) try {
     if (device) return;
     gpu::DeviceOptions o;
     o.submissionTiming = true, o.timestampsPerList = 4096;
+    o.rays = true;  // where it has them, as the daemon's: without, a scene is drawn without its shadows
     if (const char* kept = std::getenv("PALLADION_STAGES_PIPELINES")) o.pipelineCache = kept;
     if (const char* adapter = std::getenv("PALLADION_GPU_ADAPTER")) o.adapter = adapter;
     std::string why;

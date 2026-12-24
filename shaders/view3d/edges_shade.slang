@@ -2,6 +2,9 @@
 // parts by its share, as edges_areas.slang has listed them. What is transparent and the overlay are laid over those parts as
 // over any pixel's samples.
 #include "surfaces.slang"
+#ifdef VIEW_CARDS
+#include "fragments.slang"
+#endif
 
 // A surface's part of a pixel, on the triangle that has most of it.
 struct Piece {
@@ -150,8 +153,9 @@ void clean(int2 p, uint first, uint count) {
     }
 #ifdef VIEW_CARDS
     const uint2 size = gScene.step[0].size.xy;
-    if (gRes.heads[size.x * size.y + uint(p.y) * size.x + uint(p.x)] == 0u) flatsOver(p, words);
+    if (gRes.heads[cellCount(size) + cellOf(uint2(p), size.x)] == 0u) flatsOver(p, words);
 #endif
+    filmsOver(p, words);
     storePixel(words, p, kNoDraw, true);
 }
 

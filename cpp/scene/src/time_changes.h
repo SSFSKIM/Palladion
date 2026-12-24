@@ -17,6 +17,9 @@ namespace palladion::scene::detail {
 struct TimeChange {
   std::int64_t first, last;
 };
+/// The stretch of time [from, to) around [t0, t1] in which none of `changes`, disjoint and in order, lies; false where one
+/// does between the two.
+bool holds_over(std::span<const TimeChange> changes, std::int64_t t0, std::int64_t t1, std::int64_t& from, std::int64_t& to);
 
 /// The changes that an expression's own time makes, a read being a leaf (validate's has_time). The graph and its facts
 /// stay the caller's.

@@ -40,6 +40,7 @@ struct Own {
   U first, step, records, shaded, counters, counts, report;
   static constexpr U kNot = ~0u;
   U ids = kNot, depth = kNot, heads = kNot;  // of the raster; of a lit view without lists there is none
+  U films = kNot;                            // a texture of one place where the frame has none
   bool lit = false, cards = false;
 };
 inline constexpr U kPasses = 10;  // which follow the resolve in the fragment, one after another

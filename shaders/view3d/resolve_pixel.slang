@@ -38,6 +38,18 @@ void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
 #ifdef VIEW_CARDS
 #include "flat_walk.slang"
 #endif
+// Films lie over all else that the pixel shows: where it has a list they are in that.
+void filmsOver(int2 p, inout uint4 words[4]) {
+    if (gRes.entity.x == 0xffffffffu) return;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+        const float4 f = filmAt(p, int(s));
+        if (f.a == 0.0) continue;
+        const float through = 1.0 - f.a;
+        const float4 o = float4(unpackHalf2(words[s].x), unpackHalf2(words[s].y)) * through;
+        const float3 l = float3(unpackHalf2(words[s].z), unpackHalf2(words[s].w).x) * through + f.rgb;
+        words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a + f.a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
+    }
+}
 // A sample's stack ended by what the pixel has stored: its opaque surface or the background, as endStack ends it. The
 // front stays unnamed where no layer is: its entity is stored already.
 uint4 endSample(inout Acc acc, int2 p, uint s) {
@@ -99,7 +111,7 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
 #endif
 #ifndef VIEW_EDGES  // its pixels keep the entity and the depth they have
     if (gRes.entities != nullptr && !(again && front == kNoDraw))
-        gRes.outEntity.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
+        ENTITY.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
 #ifdef VIEW_LIT
     if (!again) gRes.outDepth.Store(p, litDepth);
 #else

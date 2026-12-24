@@ -29,6 +29,7 @@ struct FramesAsk {
   bool film = false;  // of more steps than one: blurred as a film's frames are, from two views and over half of each
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver{};
   std::optional<float> edges{};  // one of view.h's kEdgeContrasts; else the engine's
+  float angle = 180;  // of a film's shutter
 };
 struct FramesMade {
   std::string failure;            // "" where all came out
@@ -51,7 +52,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     };
   loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), "preview", [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
-    s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? 180 : s.shutter_angle;
+    s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? ask.angle : s.shutter_angle;
     for (auto& line : preset.class_preferences)
       if (ask.edges && (line->node == view3d::kClean || line->node == view3d::kLitClean)) line->implementations = {view3d::edge_group(*ask.edges)};
     for (auto& line : preset.class_preferences)

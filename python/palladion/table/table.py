@@ -46,18 +46,17 @@ Differences from Manim 0.20.1, named:
   `t.scale(2).shift(2 * OUT)` (`Table.scale` scales the buffs), and at z = 2 with the
   lines, where Manim's cell is at z = 0 (Manim builds a cell at z = 0 whatever the table's
   z; unowned, this one does too);
-- `Table`'s entries are `Text` by default, where Manim's are `Paragraph`, which this SDK
-  does not have yet (C2's text mobjects): a string entry is one line of text, and a
-  string with a line break is not set as lines;
+- `Table`'s entries are `Text` by default, where Manim's are `Paragraph`: `element_to_mobject=Paragraph`
+  makes them that, whose lines are objects of their own;
 - the top-left placeholder is left out of `elements` by identity; Manim leaves out
   whatever first entry has no points, so an empty mobject given as the first entry of a
   `MobjectTable` is in `get_entries()` here and not there;
 - `element_to_mobject_config`, `arrange_in_grid_config` and `line_config` default to a
   fresh dict per table (Manim shares one between instances and never writes it, so
   nothing differs);
-- `create()` (Manim's `AnimationGroup` of `Create` on the lines, `Create` on the entries,
-  `Write` on the labels and `FadeIn` on highlighted cells, lagged by `lag_ratio`) is not
-  built yet: it waits for the animation vocabulary (V5).
+- `create()` gives the entries and labels the `z_index` 2 where a highlighted cell comes in after them, to stay over it
+  (Manim: the entries, always); an entry's own background rectangle comes with its entry, where Manim's `FadeIn` brings it
+  a second time.
 """
 
 from __future__ import annotations
@@ -344,6 +343,25 @@ class Table(KeyedGroup):
             if label is not None:
                 label_group.add(*label)
         return label_group
+
+    def create(self, lag_ratio: float = 1, line_animation=None, label_animation=None, element_animation=None, entry_animation=None,
+               **kwargs):
+        """An animation that draws the table: its lines, its entries, its labels, then the cells `add_highlighted_cell` added, one
+        after another. `line_animation` and `element_animation` are `Create` where none is named, `label_animation` is `Write` and
+        `entry_animation`, of the cells, `FadeIn`; each is given `kwargs`."""
+        from palladion.animation import Create, FadeIn, Write
+        from palladion.timeline.composition import AnimationGroup
+
+        labels, cells = self.get_labels(), [m for m in self.submobjects if any(
+            m is e.__dict__.get("background_rectangle") for e in self.get_entries())]
+        if cells:
+            self.elements.set_z_index(2)
+        plays = [(line_animation or Create, VGroup(*self.vertical_lines, *self.horizontal_lines)),
+                 (element_animation or Create, self.elements_without_labels), (label_animation or Write, labels),
+                 *((entry_animation or FadeIn, cell) for cell in cells)]
+        return AnimationGroup(*(play(m, **kwargs) for play, m in plays if len(m) or m in cells), lag_ratio=lag_ratio)
+
+    create.plain_read = True
 
     def add_background_to_entries(self, color=BLACK):
         """Manim's, all or none: an entry refusing leaves every entry as it was."""

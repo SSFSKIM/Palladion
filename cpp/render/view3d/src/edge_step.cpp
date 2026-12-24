@@ -133,6 +133,7 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
   triangles(all.back(), true);
   if (o.depth != Own::kNot) all.back().uses.push_back(node(o.depth, Read));
   if (o.heads != Own::kNot) all.back().uses.push_back(node(o.heads, Read));
+  if (o.films != Own::kNot) all.back().uses.push_back(node(o.films, Read));
   if (o.cards)
     for (U e = 0; e < view.inputs.at(1).size(); ++e)
       if (view.inputs[1][e].first_same == e) all.back().uses.push_back({SlotRef::input(1, std::int32_t(e)), Read, cs});
@@ -271,7 +272,9 @@ void record(RecordContext& c, U pass, const Own& o, Bytes frame, std::span<gpu::
   if (pass == Shade) {
     const U store = U(find(SlotRef::own(o.counters)));
     e->bump({store, o.report, U(c.sizes.output_bytes[0][y10("store")] / 4), 16, 0, gpu::BumpForm::Guarded});
+    const bool films = o.films != Own::kNot && (c.sizes.extents.size() <= o.films || c.sizes.extents[o.films] != std::array<U, 2>{1, 1});
     const abi::Cleaned push{node(o.step), node(o.records), node(o.heads), counters + o.report, address(out("store")), shaded, counts, own(Picked), own(Parts), U(room(c.sizes, 1)), 0,
+                            films ? image(o.films) : ~Bytes{0},
                             image(o.ids), image(o.depth), handle(out("ow")), handle(out("s")), handle(out("edge"))};
     e->dispatchIndirect(pipelines[o.lit ? around ? PShadeOther : PShade : o.cards ? PShadeOther : PShade], &push, sizeof push, c.uses[find(SlotRef::own(o.first + Picked))][0], 0);
     e->end();

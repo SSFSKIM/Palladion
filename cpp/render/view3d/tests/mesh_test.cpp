@@ -75,7 +75,7 @@ TEST(View3dMesh, TheRequestCanBeLoadedLongAfterItWasMade) {
   bytes.reset();
   const loop::ResidentRequest& r = store.asked.at(0);
   EXPECT_EQ(r.layout, "view3d.mesh.packed");
-  EXPECT_EQ(r.version, 2u);
+  EXPECT_EQ(r.version, 3u);
   EXPECT_EQ(r.contents, (std::vector<ir::Hash>{id, id}));
   const auto layout = r.loader->measure(id);
   EXPECT_EQ(layout.bytes, 3u * (24 + 4));
