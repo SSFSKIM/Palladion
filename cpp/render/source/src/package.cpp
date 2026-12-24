@@ -282,7 +282,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest,
                        const graph::TodayRoots::FirstView* first) { return lit->add(b, surfaces, step, whole, opacity, nearest, first, copied); };
   }
-  if (registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3))) {
+  // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
+  const bool copies = roots.two_views && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied && std::ranges::any_of(p.run->draws, scene::rows_move); });
+  if (registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies)) {
     roots.lit = true;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
