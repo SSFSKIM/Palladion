@@ -26,6 +26,7 @@ Two things decide whether that is true for an author. **The rules they must know
 - [x] (2026-12-24) By the advisor's order and not of this child, on `c12/n6-table`: a surface's formula reads a table along itself (`EXPR_SAMPLED_IN_KERNEL`, which is gone). Below, "A table along a surface". cinematic-rendering did the case where the place in the table is the same for the whole surface (#901).
 - [x] (2026-12-24) M5 on `c12/n6-repeat`: shaders of several passes, and the mark for textures that differ between threads. As built: Milestones, M5.
 - [x] (2026-12-24) M6 on `c12/n6-loop`: a saved shader is compiled before it is asked for. As built: Milestones, M6.
+- [ ] M7 on `c12/n6-material`, over `c5/join-49th` with M5 and M6 merged in: a surface's material is drawn. Design: Milestones, M7. Nobody else writes it (asked of gpu-driven-rendering, 3d-light, C5-3d-content and the advisor, 2026-12-24).
 
 ## Measured so far
 
@@ -155,7 +156,7 @@ The number and the form are agreed with palladion-architecture-design, whose the
 3. **The scan reads code that holds only the author's.** Where the engine's wrapper loads values through an address, the scanned build is one whose values are pushed; block size is no limit to a module that is never run. **No picture is drawn from code that was not scanned**, a Mac's preview included, so SPIR-V is made on every host.
 4. **Two forms, one picture.** A frame effect has a separate form that runs on any engine build and a specialised one inside the engine's pass, contraction off in both. **Which one runs is the engine's choice by time measured on that machine** and enters no key. A specialised form shares its registers with the engine's pass, and on NVIDIA a kernel that spills runs several times slower, so fusing is not assumed to win. The answer is fixed for a shader when its package's registry snapshot is made (the form is registered or it is not), so the lowering stays a function of its snapshot and no frame can change it.
    **Each shader earns its specialised form** (palladion-e4): the probe draws both forms on its small target, and the specialised one is allowed only where the bytes are equal, remembered by code, driver and device. No test of ours holds an author's code to its separate form, and a form that differed would put two pictures under one key. A shader that fails this runs separately from then on; the probe's record says so and the author is not troubled.
-5. **A material has two forms for the same reason** (3d-light): one compiled against the engine's own layouts, for the build it was made with, and one that reads points the engine has written in a published packed layout, for any other. Until the second exists, a daemon that opens a package from another engine build compiles its source again off every frame's path and keeps the code by (source, type, engine build), as it does for a specialised effect. It does so only with the compiler version and the published module that the source closure holds, since the key names those.
+5. **A material has two forms for the same reason** (3d-light; since 2026-12-24 M7 begins with the second and makes the first only if a measurement asks for it): one compiled against the engine's own layouts, for the build it was made with, and one that reads points the engine has written in a published packed layout, for any other. Until the second exists, a daemon that opens a package from another engine build compiles its source again off every frame's path and keeps the code by (source, type, engine build), as it does for a specialised effect. It does so only with the compiler version and the published module that the source closure holds, since the key names those.
    Where it cannot (a render machine without the compiler, or an engine whose module differs), an effect runs separately and a material is refused by name, with the command that rebuilds the package. `B14` promises more than that refusal, so **the second form lands before the first film with a package's material is published**; it is also the oracle of the first. A look has no separate form, because nothing runs between the composite's classes of steps, and is compiled again or refused.
 6. **Surfaces of one code are shaded by one dispatch, whatever their values** (palladion-architecture-design). Many objects with one shader and different values is the ordinary case (a forest whose leaves differ in tint), so a material's kernel fetches its values by surface and never has them pushed. Their textures then differ between a dispatch's threads, which Vulkan must be told (`NonUniform`). The module's `sample` says it. For an author's own `SampleGrad` or `Load` nothing outside their code can say it in Slang, so the builder writes the mark into a material's SPIR-V, as it writes the one that pins contraction.
 7. **Nothing an author cannot see is left for them to choose.** A limit that remains (a texture's size, a repeat's maximum) is refused with the number and the line.
@@ -218,6 +219,37 @@ The number and the form are agreed with palladion-architecture-design, whose the
 - **The rounding is one function of four numbers, in a module by itself** (`rounding.slang`), and the wrapper imports nothing else of the engine's. Each of Slang's own functions a kernel calls is time in every target's emission: `clamp` alone is 4 ms.
 
 **What is left of a first look** is the compiler's and Metal's own time. Metal's front end takes 3 ms for a kernel without textures and 12 more for each kind of texture type that it names, whatever is done with it; a frame effect names two. Neither the order of the includes, nor the optimisation level, nor calling the functions beneath the texture's methods changes that.
+
+### M7: a surface's material (design, 2026-12-24)
+
+*What an author gets:* `P.ShaderMaterial("look.slang", "Marble", scale=.4, vein=P.RED)` on any solid, mesh or formula surface, lit, shadowed and blurred as the engine's own.
+
+**One published layout from the start, and no form compiled against the engine.** This replaces the order of rule 5. An engine kernel finds the points of the surfaces that wear an author's material and writes each in a packed record of a published layout; the author's kernel reads points and writes `Material::packed`; the light reads that. So:
+- a package's code holds nothing of the engine's 3D, runs in every engine build, and `B14`'s "renders the same pixels" is true from the first day;
+- the compiler's process stays as small as it is, and an edit costs what an effect's does;
+- the author's kernel is small, which on NVIDIA is what decides (a kernel is 1.4 to 1.9 times slower for code that it merely contains, advisor 2026-12-24);
+- a dispatch is one thread a surface, packed tightly, not one a pixel of a tile.
+The price is writing and reading about 50 to 70 bytes for a surface that wears one, estimated at 0.3 to 0.7 ms for a full 1080p picture on an L4 (not measured), while fetching the triangle inside the author's kernel would cost a second fetch instead. **To measure:** both ways on the L4, before anything is made of the second.
+
+**The node** `engine.materials` (and `.wide`, for the views a moving frame is made from), between `engine.surfaces` and `engine.lit3d`. Its product: `first`, 16 bytes a pixel for its first surface, and `rest`, 16 bytes by `Surface::index`, defined where the surface's draw says that it has a record. Passes:
+1. *points* (the engine's): 8 x 8 pixels a group. For each surface whose draw wears a material it writes the point into a pool that is taken from by a counter (a frame that needs more is drawn again), and a run `{first point, count to 64}` into the list of its material's code. A list's room is the worst case (four surfaces a pixel, 64 a run).
+2. *arguments*: one indirect dispatch a code.
+3. *one dispatch a code*, all surfaces of it whatever their values (rule 6), a run a group.
+One implementation holds the engine's pipelines and one for each code of the package, as `engine.expr_surface`'s kernels are added by the package's hook.
+
+**The point** (`palladion/shader.slang` states it, with a version in the kernel's name): where its record goes; its draw's place among the *looks*; which side; position (3 floats); own position (3); flat and shading normal (28 bits each); the normal's change to the next pixel right and down (halves); then, only where `reads` asks: u and v (2 floats and 4 halves) with the tangent, the second pair, a vertex's colour, a vertex's value. Positions' changes follow from the camera and the flat normal, own ones from those by the look's matrix; the author's wrapper works them out. *Looks*: for each draw that wears one, the matrix to its own space, its values as an effect's in memory, its handles.
+
+**The light** reads the record in a build of its kernels of their own, taken only where the frame has such a surface (later: only in tiles that do, a class of gpu-driven-rendering's general tiles). It fills `Scattering`, `open` and `leans` before `litLight` and touches nothing behind it (3d-light): the record's spread goes into `widthInPixel`'s third argument, a bent normal passes `towardsViewer`, lamps are still cut by the flat normal. Shadows and sky are asked before and never see it. A frame with such a surface is always `engine.lit3d`'s (as with a panel lamp).
+
+**Metal** takes the same nodes once `engine.surfaces` and `engine.lit3d` draw there (3d-light, `c5/lit-metal`). Until then a package with a material is refused at the build, as a `Rectangle` lamp is, because one that builds must draw on both hosts.
+
+**What a ray or the fill sees of it** is one plain colour: the mean of what the checker's run of the material gives over its samples, found at the build, in the place where the fill reads a surface's colour today.
+
+**Refused by name at first:** on a see-through or fading surface (a fade is refused only in the frames where it lets light through, so an entrance by `FadeIn` needs the fragment form next), on a copy, beside `color_by` or images on the same surface, on display-referred content; a mesh without what `reads` asks for.
+
+**Schema:** `ShaderPoint.SurfaceMaterial`, `Surface.shader`, `BakedShader.mean` (the plain colour), and in a frame's description `Draw3::shader`, a `ShaderCall`, whose hash enters the draw's.
+
+**Accepted by:** a material of constants gives the bytes of the draw's own material, within the record's 10 and 8 bits; a pattern equals the checker's run of the same code at the same points; two surfaces of one code with different values and textures; a moving frame; an error names the author's line; an edit is on screen as fast as an effect's; a scene without one has the same graph, pipelines and time as before.
 
 ## A table along a surface
 
@@ -286,6 +318,7 @@ Told to `C12`'s writer on 2026-12-24, with M5:
 
 ## Open
 
+- **`ExprOp.Column` with a row in a surface's formula**, refused by name. A script's `rows[...]` already writes constants and formulas of a table into a surface (`python/palladion/rows.py`), so what is missing is samples (a simulation) by a row that is an expression, and speed for sums over many rows. The way, worked out and set aside for M7: `engine.rows`' product without places as an input of `engine.expr_surface`, read through the kernel's unused `uv` address; `RowPlan` and `Layout::kept` keep their shape for it (C5-3d-content).
 - **A pattern that grows is made from its first step in every frame.** `examples/growth` takes up to 3600 passes for a frame that differs from the one before by 15. Starting from the frame before is a baked recurrence (4.12), which is Phase 2's, as a frame would then depend on another.
 - **A build made ahead runs to its end** though its text has been replaced, before the author's in the compiler's queue where that is full. It takes heavy shaders in many scenes, saved twice within a second. The cure is a second, later queue in `pld-shaderc`.
 - **Several of the author's passes in one dispatch.** Thousands of small passes are bound by the wait between them, 12 us each, on every GPU. A group of threads that loads a tile with a border into its shared memory and runs n of the author's steps on it waits once for n of them; for steps that read only the next texels, as a grown pattern's do, that could be several times faster. The author's text need not change: `Picture` and `Texels` would read the tile, and a stated or found reach gives the border. Worth it when a film uses such a pattern large or often.
