@@ -12,14 +12,16 @@ author doesn't state is written so that a scene that says nothing of it emits wh
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
 from palladion import expr as X
 from palladion.core import Camera as CameraNode
+from palladion.core import timing as T
 from palladion.expr import call_site
 from palladion.mobject import at_line, world
-from palladion.mobject.frame import add, mul, multiplied
+from palladion.mobject.frame import add, mul
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold, is_expr, point
@@ -30,6 +32,8 @@ from palladion.theme.default import current_theme
 from palladion.timeline.animation import Animation, Change
 
 from . import finish
+from . import place as L
+from .course import Course, Pose, aimed, turned
 from .solids import _refuse
 
 _NEAREST = 1e-3  # of what lies beside or behind the camera, so that it is drawn far outside the frame
@@ -49,10 +53,15 @@ def _seen_point(of):
     return as_point(of, "point")
 
 
-def _axes(azimuth, elevation) -> tuple:
+def _axes(azimuth, elevation, roll=0.0) -> tuple:
     """Towards the camera, to the right and up in its picture, as directions of the scene."""
     ca, sa, ce, se = X.cos(azimuth), X.sin(azimuth), X.cos(elevation), X.sin(elevation)
-    return (ce * ca, ce * sa, se), (-sa, ca, 0.0), (-se * ca, -se * sa, ce)
+    back, right, up = (ce * ca, ce * sa, se), (-sa, ca, 0.0), (-se * ca, -se * sa, ce)
+    if not is_expr(roll) and roll == 0:
+        return back, right, up
+    c, s = X.cos(roll), X.sin(roll)
+    return (back, tuple(add(mul(c, r), mul(-1.0, mul(s, u))) for r, u in zip(right, up)),
+            tuple(add(mul(s, r), mul(c, u)) for r, u in zip(right, up)))
 
 
 def _changing(value, what: str):
@@ -61,6 +70,11 @@ def _changing(value, what: str):
     if not is_expr(v) and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)):
         _refuse(f"{what}: a number, or a value that changes")
     return v if is_expr(v) else float(v)
+
+
+def _same(a, b) -> bool:
+    a = fold(a)
+    return not is_expr(a) and a == b
 
 
 def _is_distance(of) -> bool:
@@ -148,7 +162,7 @@ class Camera(FrameCamera, Mobject):
     _LEVEL = {"azimuth": (-60 * C.DEGREES, -90 * C.DEGREES), "elevation": (25 * C.DEGREES, 0.0)}  # as made; for drawings
 
     def __init__(self, look_at=C.ORIGIN, distance=20, azimuth=_LEVEL["azimuth"][0], elevation=_LEVEL["elevation"][0],
-                 fov=2 * math.atan(4 / 20), *, focus=None, aperture=None, lens_shift=None, near: float = 0.1,
+                 fov=2 * math.atan(4 / 20), *, at=None, roll=None, turn=None, focus=None, aperture=None, lens_shift=None, near: float = 0.1,
                  far: float = 1000.0, key: str | None = None, **of_the_picture):
         Mobject.__init__(self, CameraNode(key=key, type_name="Camera"))
         self._lens = {}  # what is said of the lens: its trackers, by name
@@ -160,6 +174,10 @@ class Camera(FrameCamera, Mobject):
         self._said = {}  # the words that need a layer in the world, each with its line
         self._scene = None  # the scene it is given to
         self._posed = False  # whether its 3D pose was used: a scene of 2D things alone holds no 3D camera
+        # Where it stands from the first frame, if that is said, and its turn, if that comes as data; which way is up then
+        # (`course.Pose`), and the value that holds what that adds to its roll.
+        self._stands = self._turns = self._home = None
+        self._lean, self._leans = 0.0, None
         self._target = [ValueTracker() for _ in range(3)]
         self._values = {name: ValueTracker() for name in self._QUANTITIES}
         self.set(look_at=look_at, distance=distance, fov=fov)
@@ -171,12 +189,15 @@ class Camera(FrameCamera, Mobject):
         node.vertical_fov = self.fov
         back, _, _ = self._axes()
         node.translation = tuple(add(t.value, mul(self.distance, b)) for t, b in zip(self._target, back))
-        # From a camera that looks down its own -z with y up: tilted up from the ground, then turned round the vertical.
-        tilt, turn = 0.5 * (math.pi / 2 - self.elevation), 0.5 * (self.azimuth + math.pi / 2)
-        node.rotation = tuple(multiplied((0.0, 0.0, X.sin(turn), X.cos(turn)), (X.sin(tilt), 0.0, 0.0, X.cos(tilt))))
+        node.rotation = L.quaternion(self.azimuth, self.elevation, 0.0)
         self._posed = True  # stated by an author who made it; `_of_scene` makes a scene's own
-        self.set(**{k: v for k, v in (("focus", focus), ("aperture", aperture), ("lens_shift", lens_shift)) if v is not None},
-                 **of_the_picture)
+        if at is not None or turn is not None:
+            made = dict(look_at=(look_at, C.ORIGIN), distance=(distance, 20), azimuth=(azimuth, self._LEVEL["azimuth"][0]),
+                        elevation=(elevation, self._LEVEL["elevation"][0]))
+            said = {k: v for k, (v, unsaid) in made.items() if v is not unsaid and not (np.ndim(v) == 0 and _same(v, unsaid))}
+            self._said_together({**said, **{k: v for k, v in (("at", at), ("roll", roll), ("turn", turn)) if v is not None}})
+        self.set(**{k: v for k, v in (("at", at), ("roll", roll), ("turn", turn), ("focus", focus), ("aperture", aperture),
+                                      ("lens_shift", lens_shift)) if v is not None}, **of_the_picture)
 
     def _give(self, scene) -> Camera:
         if self._scene is not None and self._scene is not scene:
@@ -187,7 +208,23 @@ class Camera(FrameCamera, Mobject):
     __repr__ = Mobject.__repr__
 
     def _axes(self):
-        return _axes(self.azimuth, self.elevation)
+        return _axes(self.azimuth, self.elevation, self._rolled())
+
+    def _rolled(self):
+        """How far the picture is rolled: 0 where nothing of it is said."""
+        return add(self._values["roll"].value if "roll" in self._values else 0.0, 0.0 if self._leans is None else self._leans.value)
+
+    def _aim(self) -> None:
+        """Has the node go by its roll too."""
+        self.node.rotation = L.quaternion(self.azimuth, self.elevation, self._rolled())
+
+    def _of_roll(self) -> ValueTracker:
+        """The tracker of its roll, made when that is first said or asked for."""
+        self._posed = True
+        if "roll" not in self._values:
+            self._values["roll"] = ValueTracker(0.0)
+            self._aim()
+        return self._values["roll"]
 
     # -- what it is made of ------------------------------------------------------------------
     @property
@@ -204,6 +241,17 @@ class Camera(FrameCamera, Mobject):
     azimuth = property(lambda self: self._quantity("azimuth"), lambda self, v: self.set(azimuth=v))
     elevation = property(lambda self: self._quantity("elevation"), lambda self, v: self.set(elevation=v))
     fov = property(lambda self: self._quantity("fov"), lambda self, v: self.set(fov=v))
+    roll = property(lambda self: self._of_roll().value, lambda self, v: self.set(roll=v), doc="""
+        How far the camera is rolled about the direction it looks in, in radians, on top of all else. By a positive angle
+        the picture turns counterclockwise, as by Manim's `gamma`: the right end of the horizon rises.""")
+    at = property(lambda self: point([add(t.value, mul(self.distance, b)) for t, b in zip(self._target, self._axes()[0])]),
+                  lambda self, v: self.set(at=v), doc="""
+        Where it stands: a point of the world, or one that follows a value. It goes on looking at `look_at`, and `distance`,
+        `azimuth` and `elevation` are what follows. `camera.animate.set(at=...)` goes there straight through the world. To set
+        one of the three later goes on from where it stands then, round what it looks at.""")
+    turn = property(lambda self: tuple(self.node.base("rotation")), lambda self, v: self.set(turn=v), doc="""
+        Its turn as data has it, for a camera that was flown or tracked: four numbers x, y, z, w, that turn a camera which
+        looks along its own -z with y up. It stands in place of `look_at` and `roll`.""")
 
     focus = property(lambda self: self._of_lens("focus").value + self._coming(), lambda self, v: self.set(focus=v), doc="""
         The distance at which it is sharp, counted from where the camera first stood, as `x.at_distance`'s is. Set to a
@@ -277,21 +325,13 @@ class Camera(FrameCamera, Mobject):
     def _count(self, steps: list) -> None:
         """Says how far it has come (`_coming`): how much nearer it is to what it looks at, and how far that has gone ahead.
         `steps`: that by each move of what it looks at, once these are made one; none where it never turns."""
-        from palladion.core.lighting import _Unknown
-        from palladion.timeline.view import frame_height, frame_of
-
         moves = self._own_moves()
 
         def went(t, value):
             base = self._stated_base(t)
             if not is_expr(base) and not any(m._moves(t) for m in moves):
                 return 0.0
-            try:
-                return add(value, -_at_start(base))
-            except _Unknown:
-                _refuse("a distance that is to be sharp is counted from where the camera first stood, which follows a value here that "
-                        "is known only as the film plays: give the camera the thing itself, `camera.focus = x`",
-                        self._said.get("focus", self._said.get("sharp_between")))
+            return self._since(value, base)
 
         came = mul(-1.0, went(self._values["distance"], self._values["distance"].value))
         ahead = _axes(*map(self._stated_base, self._turning()))[0]
@@ -299,6 +339,11 @@ class Camera(FrameCamera, Mobject):
             came = add(came, mul(-1.0, mul(went(t, self._stated_base(t) if steps else t.value), b)))
         for step in steps:
             came = add(came, step)
+        self._have_come(came)
+
+    def _have_come(self, came) -> None:
+        from palladion.timeline.view import frame_height, frame_of
+
         first = frame_of(self._scene)[1] / frame_height(self._scene)
         self._came.node.value = add(came, self._plane() * (first - 1.0 / self._glass().read("scale", 0))), 0.0
 
@@ -340,7 +385,7 @@ class Camera(FrameCamera, Mobject):
         return [*self._target, *self._values.values(), *(t for n, t in self._lens.items() if n.startswith("shift"))]
 
     def _turning(self) -> list[ValueTracker]:
-        return [self._values["azimuth"], self._values["elevation"]]
+        return [self._values[n] for n in ("azimuth", "elevation", "roll") if n in self._values]
 
     def _line_item(self, name: str, args=(), kwargs=None) -> CameraMove:
         """What a line after a play that calls `name` does."""
@@ -364,6 +409,9 @@ class Camera(FrameCamera, Mobject):
         self._posed = self._posed or any(name not in self._FINISH for name in values)
         out = []
         for name, value in values.items():
+            if name == "roll":
+                out.append((self._of_roll(), _changing(value, f"Camera(roll={value!r})")))
+                continue
             if name in self._FINISH:
                 out += self._finish.stated(name, value)
                 continue
@@ -375,7 +423,7 @@ class Camera(FrameCamera, Mobject):
                 out += self._stated_lens(name, value)
                 continue
             if name not in self._QUANTITIES:
-                raise TypeError(f"Camera has no {name!r}: look_at, {', '.join((*self._QUANTITIES, *self._LENS, *self._FINISH))}" + (
+                raise TypeError(f"Camera has no {name!r}: at, look_at, {', '.join((*self._QUANTITIES, "roll", "turn", *self._LENS, *self._FINISH))}" + (
                     ". travel(...) is a method, `camera.travel(12)`" if name == "travel" else ""))
             v = fold(value)
             if not is_expr(v):
@@ -447,12 +495,122 @@ class Camera(FrameCamera, Mobject):
         self._given["focus"] = self._given["aperture"] = True
         return self
 
+    # -- the place where it stands ---------------------------------------------------------------
+    def _said_together(self, values: dict) -> None:
+        """Refuses what says one thing twice."""
+        def two(a: str, why: str):
+            b = next(n for n in names if n in values)
+            _refuse(f"camera: {a}=... and {b}=... in one statement: {why}")
+
+        names = ("distance", "elevation")
+        if "at" in values and any(n in values for n in names):
+            two("at", "`at` says where it stands, and its distance and elevation follow from that. (An azimuth beside it says which way "
+                "is up straight above what it looks at.)")
+        names = ("look_at", "roll", *names, "azimuth")
+        if "turn" in values and any(n in values for n in names):
+            two("turn", "the turn says which way the camera looks and which way is up. State it, or the others")
+
+    def _placing(self, values: dict) -> tuple:
+        """`values` without what says where it stands, and that: (the rest, the place, the turn, the azimuth that says which
+        way is up)."""
+        if "at" not in values and "turn" not in values:
+            return values, None, None, None
+        self._said_together(values)
+        self._posed = True
+        rest, at, turn, home = dict(values), None, None, None
+        if "at" in rest:
+            at = tuple(map(fold, _seen_point(rest.pop("at"))))
+            home = fold(rest.pop("azimuth", None))
+            if home is not None:
+                home = _changing(home, f"Camera(azimuth={home!r})")
+        if "turn" in rest:
+            given = rest.pop("turn")
+            turn = tuple(map(fold, given)) if np.ndim(given) == 1 or isinstance(given, (tuple, list)) else ()
+            if len(turn) != 4 or not any(is_expr(v) or v for v in turn):
+                _refuse(f"Camera(turn={given!r}): the four numbers x, y, z, w of a turn, as a row of data has them")
+            turn = tuple(_changing(v, "Camera(turn=...)") for v in turn)
+            self._of_roll()
+        return rest, at, turn, home
+
+    def _pose(self, base) -> Pose:
+        """How it is on the first frame, `base(tracker)` being what each quantity starts as."""
+        of = {n: base(t) for n, t in self._values.items()}
+        s = Pose(tuple(map(base, self._target)), roll=of.pop("roll", 0.0), lean=self._lean, home=of["azimuth"], **of)
+        if self._stands is None:
+            return s
+        s = replace(s, place=self._stands, home=self._home)
+        return aimed(s) if self._turns is None else turned(replace(s, azimuth=self._home), self._turns)
+
+    def _write_place(self) -> None:
+        """What it goes by, where it stands from the first frame on."""
+        if self._stands is None:
+            if self._leans is not None:
+                self._leans.node.value = self._lean, 0.0
+            return
+        s = self._pose(lambda t: fold(t.base))
+        if not is_expr(s.distance) and s.distance < 1e-9:
+            _refuse("camera: `at` is the point that it looks at. Set `look_at` to another, or stand elsewhere")
+        self._write(s, lambda t, v: t.set_value(v))
+
+    def _write(self, s: Pose, give) -> None:
+        for t, v in zip(self._target, s.target):
+            if s.turned:
+                give(t, v)
+        for name, t in self._values.items():
+            give(t, getattr(s, name))
+        if self._leans is None and (is_expr(s.lean) or s.lean):
+            self._leans = ValueTracker(0.0)
+            self._aim()
+        if self._leans is not None:
+            self._leans.node.value = s.lean, 0.0
+
+    def _let_go(self, target: bool) -> None:
+        """It no longer stands where it was put, before the first frame: it is as far and at the angles that this came to;
+        `target`: the turn alone goes, and it looks where that had it look."""
+        from palladion.core.lighting import _Unknown
+
+        of = [t for n, t in self._values.items() if n != "fov"] + self._target
+        try:
+            kept = [(t, _at_start(t.base)) for t in of]
+        except _Unknown:
+            _refuse("camera: how far it stands from what it looks at follows a value here that is known only as the film plays. State "
+                    "where it stands anew, `camera.at = ...`, or all of `distance`, `azimuth` and `elevation` before `at`")
+        lean = 0.0 if self._leans is None else _at_start(self._leans.base)
+        if self._turns is not None:
+            for t, v in kept:
+                t.set_value(v)
+            self._turns = None
+        if not target:
+            for t, v in kept[:len(of) - 3]:
+                t.set_value(v)
+            self._stands, self._lean = None, lean
+
     def set(self, **values) -> Camera:
         if self._played("set", **values):
             return self
-        for tracker, value in self._stated(values):
+        rest, at, turn, home = self._placing(values)
+        around = [n for n in ("distance", "azimuth", "elevation") if n in rest]
+        if self._stands is not None and around:
+            self._let_go(target=False)
+        elif self._turns is not None and turn is None and ("look_at" in rest or "roll" in rest):
+            self._let_go(target=True)
+        if around and around != ["distance"]:
+            self._lean = 0.0
+        if (at is not None or turn is not None) and self._to_go is not None:
+            _refuse("camera.travel(...) before the first play, and then a place: say the place first, or leave the travel out",
+                    self._said.get("travel"))
+        for tracker, value in self._stated(rest):
             tracker.set_value(value)
-        for name in values:
+        if at is not None or turn is not None:
+            if self._stands is None:
+                before = self._pose(lambda t: fold(t.base))
+                self._home = before.azimuth if self._given["azimuth"] else self._LEVEL["azimuth"][1]
+                self._stands = before.stands
+            self._stands, self._turns = at or self._stands, turn or self._turns
+            self._home = self._home if home is None else home
+            self._given.update(azimuth=True, elevation=True)
+        self._write_place()
+        for name in rest:
             self._given[name] = True
         if "look_at" in values:
             self._to_go = None
@@ -476,6 +634,9 @@ class Camera(FrameCamera, Mobject):
         if self._played("orbit", azimuth, elevation):
             return self
         self._posed = True
+        if self._stands is not None:
+            self._let_go(target=False)
+            self._lean = 0.0
         for name, by in (("azimuth", azimuth), ("elevation", elevation)):
             tracker = self._values[name]
             tracker.set_value(add(tracker.base, fold(by)))
@@ -506,14 +667,20 @@ class Camera(FrameCamera, Mobject):
             if layers and self._plane() != 20.0 and "focus_distance" not in self.node.stated_properties():
                 self.node.focus_distance = self._plane()
         if self._to_go is not None:
-            starts = self._starts([_at_start(t.base) for t in self._turning()])
+            angles = [_at_start(t.base) for t in self._turning()]
+            if self._leans is not None:
+                angles[2:] = [_at_start(self._leans.base) + (angles[2] if len(angles) > 2 else 0.0)]
+            starts = self._starts(angles)
+            if self._stands is not None:
+                self._stands = tuple(add(p, L.sub(b, a)) for p, a, b in zip(
+                    self._stands, [t.node.base("value")[0] for t in self._target], starts))
             self._to_go = None
             for tracker, at in zip(self._target, starts, strict=True):
                 tracker.node.value = at, 0.0
         if self._scene.timeline is not None:
             self._told_of_focus()
         steps = self._join()
-        if self._came is not None:
+        if self._came is not None and steps is not None:
             self._count(steps)
         self._finish.write(self._scene.core, self._own_moves())
 
@@ -532,11 +699,13 @@ class Camera(FrameCamera, Mobject):
     def _came_by(self, moves) -> float | None:
         """How far ahead `moves` take it: how much nearer to what it looks at, and how much farther that is, the way it
         looks at each move. An orbit takes it no farther."""
+        if self._is_placed(moves):
+            return self._came_to(moves)
         values = {name: fold(t.base) for name, t in self._values.items()}
         if not self.__dict__.get("_levelled"):  # as it will be handed over (`_begin`)
             for name, (made, level) in self._LEVEL.items():
                 values[name] = values[name] if self._given.get(name) else add(values[name], level - made)
-        angles = values["azimuth"], values["elevation"]
+        angles = [values[n] for n in ("azimuth", "elevation", "roll") if n in values]
         starts = [None] * 3 if self._to_go is not None and any(map(is_expr, angles)) else map(fold, self._starts(angles))
         now = {id(t): None if is_expr(v) else v for t, v in zip(
             [*self._values.values(), *self._target], [*values.values(), *starts], strict=True)}
@@ -571,6 +740,65 @@ class Camera(FrameCamera, Mobject):
                 came -= now[id(far)] - before[id(far)]
         return came
 
+    # -- of a camera that is put at a place (`course.py`) ------------------------------------------
+    def _is_placed(self, moves) -> bool:
+        return self._stands is not None or any(m._at is not None or m._turn is not None for m in moves)
+
+    def _came_to(self, moves) -> float | None:
+        """`_came_by` of one."""
+        moves, order = self._by_start(moves)
+        if order is not None and any(not order.ends_by(k, m) for i, m in enumerate(moves) for k in moves[:i]):
+            return None
+        first = self._pose(lambda t: fold(t.base))
+        s = Course(self, first, moves, order).settled()
+        moving = [s.came, *first.stands] if self._stands is not None else [s.came, first.distance, *first.target]
+        return None if any(map(is_expr, moving)) else float(s.came)
+
+    def _animated(self) -> set:
+        """The nodes that animations of the scene move, by their ids."""
+        return {id(h.node) for it in self._scene._timeline_items() for h in getattr(it, "mobjects", ()) if h.node is not None}
+
+    def _times(self) -> np.ndarray:
+        """The moments of the film's frames, up to some while after it can be over."""
+        from palladion.timeline.order import Order
+
+        core = self._scene.core
+        lasts = 0 if self._scene.timeline is None else Order(self._scene.timeline, core).at_least()
+        return np.arange(3 * (lasts // core.frame) + int(60 * core.fps)) * (core.frame / T.FLICKS_PER_SECOND)
+
+    def _go_by_course(self, moves, order) -> None:
+        """Writes what it goes by over the whole scene."""
+        first = self._pose(self._stated_base)
+        if self._came is not None:
+            first = replace(first, came=self._first_came(first))
+        s = Course(self, first, moves, order).poses()
+        self._write(replace(s, turned=True), self._join_to)
+        if self._came is not None:
+            self._have_come(s.came)
+
+    def _join_to(self, t, value) -> None:
+        """Has the tracker `t` hold `value`, which moves are in."""
+        stated = self._stated_base(t)
+        t.node.value = value, 0.0
+        self._joined[id(t)] = stated, t.node.base("value")[0]
+
+    def _first_came(self, s: Pose):
+        """How far it has come by what it follows from the first frame on."""
+        at = s.stands if self._stands is not None else s.target
+        by = L.dot([self._since(v, v) for v in at], s.back)
+        return mul(-1.0, by if self._stands is not None else add(self._since(s.distance, s.distance), by))
+
+    def _since(self, value, base):
+        """How much more `value` is than `base` on the first frame."""
+        from palladion.core.lighting import _Unknown
+
+        try:
+            return add(value, -_at_start(base))
+        except _Unknown:
+            _refuse("a distance that is to be sharp is counted from where the camera first stood, which follows a value here that "
+                    "is known only as the film plays: give the camera the thing itself, `camera.focus = x`",
+                    self._said.get("focus", self._said.get("sharp_between")))
+
     def _by_start(self, moves) -> tuple:
         """`moves` as they start, those that start together as they are written; and the order of the timeline, None where
         each is over before the next."""
@@ -596,20 +824,23 @@ class Camera(FrameCamera, Mobject):
         ends at what it states: it goes there from what the moves before it give, and one of them that is still running then
         goes on from there by what it has left.
 
-        Gives how far ahead each takes what it looks at, where that is asked for (`_coming`) and the camera turns."""
+        Gives how far ahead each takes what it looks at, where that is asked for (`_coming`) and the camera turns; None where
+        it is put at a place, whose course has counted that already."""
         moves, own = self._own_moves(), set()
         for m in moves:  # one played again is a copy, which has its own
             if id(m._shares) in own:
                 m._shares = {}
             own.add(id(m._shares))
-            m._held = []
+            m._held, m._kept = [], {}
         moves, order = self._by_start(moves)
-        pose = [self._values["azimuth"], self._values["elevation"], self._values["distance"], self._values["fov"], *self._target]
+        if placed := self._is_placed(moves):
+            self._go_by_course(moves, order)
+        pose = [] if placed else [*self._turning(), self._values["distance"], self._values["fov"], *self._target]
         together = order is not None and any(
             not (order.before(a, b) or order.before(b, a)) for i, b in enumerate(moves) if any(map(b._moves, pose))
             for a in moves[:i] if any(map(a._moves, pose)))
         turns = any(m._moves(t) or is_expr(self._stated_base(t)) for t in self._turning() for m in moves)
-        together = together or self._came is not None and turns and any(m._moves(t) for t in self._target for m in moves)
+        together = together or not placed and self._came is not None and turns and any(m._moves(t) for t in self._target for m in moves)
         went = {}  # by the move: how far ahead it takes what it looks at
         looks = {}  # by the move, and which angle: that before it
         alone = [*self._lens.values(), *self._finish.trackers()]  # each goes by itself, whatever the pose does
@@ -646,7 +877,7 @@ class Camera(FrameCamera, Mobject):
                         went[id(m)] = add(went.get(id(m), 0.0), way)
             t.node.value = value, 0.0
             self._joined[id(t)] = stated, t.node.base("value")[0]
-        return [*went.values()]
+        return None if placed else [*went.values()]
 
     def _overlap(self, moves) -> bool:
         """Whether two of `moves` may go on at once: they are in one play, and not in turn."""
@@ -713,12 +944,12 @@ class Camera(FrameCamera, Mobject):
         def whole():
             return world.on_glass(self._scene, *on(*self._seen_at(p)))
 
-        if self._scene is not None and world.in_use():
+        if used := self._scene is not None and world.in_use():
             x, y = whole()
         else:
             x, y = on(*self._in_frame(p))
-            if self._scene is not None:
-                world.note_sight(self._scene, (x, y), whole)
+        if self._scene is not None:  # the camera may be rolled by a line that comes later
+            world.note_sight(self._scene, (x, y), whole, whole=used, rolled=self._rolled())
         return point([x, y, 0.0])
 
     def _drawing_at(self, of, p):
@@ -747,17 +978,16 @@ class Camera(FrameCamera, Mobject):
             return words
         p, reaches = _seen_point(at), [None, None]
         if isinstance(at, Mobject):  # to the edge of its box, as far as that reaches over the frame
-            _, right, up = self._axes()
             live = at if is_view(at) else at.live
             half = [0.5 * (live.get_critical_point(d)[i] - live.get_critical_point(-np.asarray(d))[i])
                     for i, d in enumerate((C.RIGHT, C.UP, C.OUT))]
-            for i, axis in enumerate((right, up)):
-                if side[i]:
-                    reach = add(add(mul(half[0], abs(axis[0])), mul(half[1], abs(axis[1]))),
-                                mul(half[2], abs(axis[2]) if is_expr(axis[2]) else abs(float(axis[2]))))
-                    reaches[i] = reach
 
         def edge(x, y, k):
+            if isinstance(at, Mobject):
+                for i, axis in enumerate(self._axes()[1:]):
+                    if side[i]:
+                        reaches[i] = add(add(mul(half[0], abs(axis[0])), mul(half[1], abs(axis[1]))),
+                                         mul(half[2], abs(axis[2]) if is_expr(axis[2]) else abs(float(axis[2]))))
             return tuple(v + float(s) * k * reach if reach is not None else v
                          for v, s, reach in zip((x, y), side, reaches))
 
@@ -779,25 +1009,46 @@ class CameraMove(Animation):
     def __init__(self, view: Camera, **timing):
         super().__init__(*view._target, *view._values.values(), **timing)
         self._view, self._ends, self._by = view, {}, None
+        self._at = self._turn = self._home = None  # the place it goes to, the turn, and what is up straight above (`Camera._placing`)
         # Where moves are made one (`Camera._join`): by the camera's tracker, or "travel", how far this has come; and what
         # holds the shares of those that are still running as this ends, each with what it holds.
         self._shares, self._held = {}, []
+        self._kept = {}  # by the id of a value: it, and what holds it as it is when this starts (`course.py`)
         # What gives the focus by a distance, with the farthest of these; and how much nearer `camera.frame` is by then.
         self._focus, self._zoomed = None, 0.0
 
     def __call__(self, **timing) -> CameraMove:
         self._guard_recording("__call__")
-        if self._ends or self._by:
+        if self._ends or self._by or self._at or self._turn:
             raise TypeError("view.animate(...) takes its timing once, before its first method")
         return CameraMove(self._view, **timing)
 
     def set(self, **values) -> CameraMove:
         self._guard_recording("set")
-        if self._by and "look_at" in values:
+        if self._by and ("look_at" in values or "at" in values):
             self._refuse_two()
         if values.get("focus") is not None:
             self._note_focus("camera.focus = {:g}", values["focus"])
-        return self._to(self._view._stated(values))
+        view = self._view
+        values, at, turn, home = view._placing(values)
+        self._at, self._turn, self._home = at or self._at, turn or self._turn, self._home if home is None else home
+        self._to(view._stated(values))
+        self._one_way()
+        return self
+
+    def _one_way(self) -> None:
+        """Refuses what says where it goes, or how it turns, twice in one animation."""
+        view = self._view
+        said = {n: True for n, t in view._values.items() if t in self._ends and n != "fov"}
+        if view._target[0] in self._ends:
+            said["look_at"] = True
+        if self._at is not None:
+            said["at"] = True
+        if self._turn is not None:
+            said["turn"] = True
+        view._said_together(said)
+        if self._at is not None and "azimuth" in said:
+            _refuse("camera.animate: `at` goes straight to a place, and an angle goes round. State one, or play them one after the other")
 
     def _to(self, ends: list) -> CameraMove:
         for tracker, value in ends:
@@ -824,7 +1075,7 @@ class CameraMove(Animation):
         animation that started before it and goes on turns it meanwhile."""
         self._guard_recording("travel")
         by, view = _way(forward, aside, up), self._view
-        if any(t in self._ends for t in view._target):
+        if self._at is not None or any(t in self._ends for t in view._target):
             self._refuse_two()
         view._posed = True
         view._said.setdefault("travel", call_site())
@@ -832,7 +1083,10 @@ class CameraMove(Animation):
         return self
 
     def _moves(self, tracker) -> bool:
-        return tracker in self._ends or bool(self._by) and any(tracker is t for t in self._view._target)
+        if tracker in self._ends or bool(self._by) and any(tracker is t for t in self._view._target):
+            return True
+        placed = self._at is not None or self._turn is not None
+        return placed and any(tracker is t for t in (*self._view._target, *self._view._values.values()))
 
     def _share(self, of):
         return self._shares.setdefault(of, ValueTracker(0.0)).value
@@ -854,7 +1108,7 @@ class CameraMove(Animation):
 
     @staticmethod
     def _refuse_two() -> None:
-        _refuse("camera.animate: travel(...) and set(look_at=...) in one animation both move the camera: state one, or play them "
+        _refuse("camera.animate: travel(...) and set(look_at=...), or set(at=...), in one animation both move the camera: state one, or play them "
                 "one after the other")
 
     def orbit(self, azimuth=0.0, elevation=0.0) -> CameraMove:
@@ -865,6 +1119,7 @@ class CameraMove(Animation):
             if is_expr(more) or more:
                 value, by = self._ends.get(tracker, (0.0, True))
                 self._ends[tracker] = add(value, more), by
+        self._one_way()
         return self
 
     def changes(self) -> list[Change]:
@@ -881,11 +1136,16 @@ class CameraMove(Animation):
             return self.rate_func(p), 0.0
 
         view = self._view
+        whole = "pose" in self._shares  # what the camera goes by goes by one share (`course.py`)
+        pose = {*view._target, *view._values.values()} if whole else ()
         out = [Change(self._shares[t].node, "value", share) if t in self._shares else
                Change(t.node, "value", focused(end) if t is view._lens.get("focus") else moved(end, by))
-               for t, (end, by) in self._ends.items()]
+               for t, (end, by) in self._ends.items() if t not in pose]
         out += [Change(kept.node, "value", lambda p, cur, t=t: (t.value, 0.0)) for kept, t in self._held]
-        if "travel" in self._shares:
+        if whole:
+            out.append(Change(self._shares["pose"].node, "value", share))
+            out += [Change(t.node, "value", lambda p, cur: (cur[0], 0.0)) for _, t in self._kept.values()]
+        elif "travel" in self._shares:
             out.append(Change(self._shares["travel"].node, "value", share))
         elif self._by:
             angles = [t.node.read("value", 0, captured=True) for t in view._turning()]
