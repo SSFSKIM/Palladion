@@ -38,7 +38,7 @@
 #define SPECULAR 1
 #endif
 
-static const float3 kLum = float3(.2126, .7152, .0722);
+static const float3 kLum = float3(.34, .46, .20);  // what a lamp counts for: not its luminance, by which a red or blue one that colours a place would count for little
 // ---- one lamp at one point
 float fadeOf(Lamp L, float r2) { float c = L.fit.z; if (c <= 0) return 1; float q = r2 / (c * c); q = saturate(1 - q * q); return q * q; }
 float3 edgeFast(float3 a, float3 b) { float x = dot(a, b), y = abs(x), v = (.8543985 + (.4965155 + .0145206 * y) * y) / (3.4175940 + (4.1616724 + y) * y); return cross(a, b) * (x > 0 ? v : .5 * rsqrt(max(1 - x * x, 1e-7)) - v); }  // Heitz and Hill 2017: the angle by a fraction
@@ -158,6 +158,9 @@ uint turnTile(uint2 t) { return (t.x & 1) | (t.y & 1) << 1 | (t.x >> 1 & 1) << 2
 #ifndef WEAK   // a lamp that gives less than this part of what arrives is not asked again: how much of it arrives is known by the tile
 #define WEAK 0.05
 #endif
+#ifndef CAP    // the same for all such lamps of a tile together, by the weakest first; 0: WEAK, a lamp for itself
+#define CAP 0.08
+#endif
 #ifndef RING   // 1: a lamp is in dispute where the 24 x 24 pixels about a tile disagree, not only the 16 x 16
 #define RING 1
 #endif
@@ -238,7 +241,7 @@ void csMFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 la
 }
 // What the first rays in a tile and about it say of each lamp, a thread a lamp. In dispute is one that some reached and some missed, or that too few asked for what is at stake (what it gives, over the number of rays that asked it,
 // beside the light that arrives). A lamp too weak for its edges to show is never in dispute: the part of its rays that arrived will do.
-groupshared uint4 gB[36], gFar; groupshared float gA[64]; groupshared uint gFlag[8]; groupshared float gThere, gAll[64];
+groupshared uint4 gB[36], gFar; groupshared float gA[64], gUnsure[64]; groupshared uint gFlag[8]; groupshared float gThere, gAll[64];
 [shader("compute")][numthreads(64, 1, 1)]
 void csMNeed(uint3 group : SV_GroupID, uint j : SV_GroupIndex) {
     uint2 tn = (P.size + 7) / 8, t = group.xy; if (any(t >= tn)) return; uint2 on = tileActive[t.x + t.y * tn.x]; int2 lim = int2((P.size + 3) / 4) - 1; if (j < 36) gB[j] = inSeen[clamp(int2(t) * 2 + int2(j % 6, j / 6) - 2, 0, lim)]; if (j < 8) gFlag[j] = 0; GroupMemoryBarrierWithGroupSync();
@@ -252,7 +255,10 @@ void csMNeed(uint3 group : SV_GroupID, uint j : SV_GroupIndex) {
     uint z = inStake[(t.x + t.y * tn.x) * 64 + j]; float most = here ? f16tof32(z & 0xffff) : 0, chance = f16tof32(z >> 16), part = asked > 0 ? hit / asked : .5; gA[j] = most * part; gAll[j] = most; GroupMemoryBarrierWithGroupSync();
     if (j == 0) { float c = 0; float d = 0; for (uint l = 0; l < P.lamps; ++l) { c += gA[l]; d += gAll[l]; } gThere = c / max(d, 1e-6) + floor_() / max(inTotal[t], 1e-20); } GroupMemoryBarrierWithGroupSync();
     if (most > STRONG * gThere) { any1 = any1 || (gFar[2 + h] & o) != 0; any0 = any0 || (gFar[h] & o) != 0; }
-    bool dispute = here && most > WEAK * gThere && (any1 == any0 || most > RISK * gThere * (chance * (HALF ? 128 : 256) + 1));
+    // Weak lamps in doubt are left to the blocks, the weakest first, as long as all of them together do not show: eight that share one shadow do.
+    bool unsure = here && (any1 == any0 || most > RISK * gThere * (chance * (HALF ? 128 : 256) + 1)); gUnsure[j] = unsure ? most : 0; GroupMemoryBarrierWithGroupSync();
+    float below = 0; if (unsure) for (uint l = 0; l < P.lamps; ++l) if (gUnsure[l] < most || (gUnsure[l] == most && l <= j)) below += gUnsure[l];
+    bool dispute = unsure && (CAP > 0 ? below > CAP * gThere : most > WEAK * gThere);
     if (here && most > BIG) InterlockedOr(gFlag[6 + h], o);
     if (here) { if (dispute) InterlockedOr(gFlag[2 + h], o); else if (any1 || !any0 || (FARFREE && (gFar[2 + h] & o) != 0)) InterlockedOr(gFlag[most < SMALL * gThere ? 4 + h : h], o); } gA[j] = dispute ? 0 : most * part; GroupMemoryBarrierWithGroupSync();
     if (j == 0) { float c = 0, d = 0; for (uint l = 0; l < P.lamps; ++l) { c += gA[l]; if ((gFlag[2 + (l >> 5)] >> (l & 31) & 1) != 0) d += gAll[l]; } outOpen[t] = d > 0 ? c / d : 0; outTile[t] = uint4(gFlag[0], gFlag[1], gFlag[2], gFlag[3]); outFaint[t] = uint2(gFlag[4], gFlag[5]); outBig[t] = uint2(gFlag[6], gFlag[7]); }
