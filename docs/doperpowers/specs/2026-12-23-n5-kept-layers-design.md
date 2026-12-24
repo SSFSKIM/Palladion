@@ -178,6 +178,19 @@ An author's preview, `orbits` where 27 parts are new, the L4 with its host in us
 
 A preview has 0.1 s, and one of a scene that is being edited finds few of its parts made. **So layers stay off** until a picture alone pays little for them: by making only the cells that it reads, by leaving out what an opaque draw hides, or by many parts in one run of the passes, which `engine.layers2d` and `engine.cards2d` have shown to work.
 
+## Layers that change: `engine.layers2d` (2026-12-24)
+
+A layer in the world (`2026-12-24-c4-world-layers-engine-design.md`) that changes in this frame can't be kept, yet the lens and the world's pass need it as a picture of its own. One node draws them all:
+
+- **What it is given** (`DrawnLayers`, on the frame's `FrameData`): for each picture a step, a width and height in cells, and how many cells a unit is. `layer_picture` makes one of a content in its own space and a map to cells. `LayerCells::box` says what a content reaches, for the caller to trim by.
+- **What it gives:** for each picture the bytes that `engine.overlay2d` gives that step alone at that size, in half floats. The product has `motion.overlay.v2`'s two components with one picture's tiles behind another's. A reader takes picture `i` by its first tile F alone: `overlayRecord(pixels + 256 F, tiles + F, xy, width of the picture)`.
+- **Why one node:** each front pass dispatches once for every picture, so the waits between the passes, which are most of a small picture's cost, are paid once.
+- **Kept pictures inside a changing layer** are read from their parts, which are the node's inputs, once each however many pictures read them.
+- **Members:** the front passes for solid pictures, the same for pictures with groups or paints (one such sends all through it), and the CPU's records where the front passes refuse a picture or the device has none (Metal). No picture is ever left out: what none can draw refuses the frame by name.
+- **Shown** by `CoverageCompose.TheLayersPicturesAreTheCpus`: 202 pictures of the test scenes, seven to a node, 655 kept parts, on an NVIDIA L4: no word differs from the CPU's, by the front passes and by the records.
+
+Not there yet: which entity each cell shows (a second product, wanted by picks), its use in a frame (`C4`), its time in one, and pixel memory by what is stored: it is 16 bytes a cell of the picture's whole size, 33 MB for a full frame at 1080p, so a caller should trim.
+
 ## Open, and what settles it
 
 | | |

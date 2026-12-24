@@ -137,12 +137,13 @@ CASES = [
              ["new", "grp", "AnimationGroup", "$m", "$r"]]),
     # Played together (`play(m, chain)`, not a group, which would suspend the dot's
     # updater): Manim runs the dot's updater after the interpolations every frame, so the
-    # dot stays where the changing tracker puts it, and the move is overwritten.
+    # dot stays where the changing tracker puts it, and the move is overwritten. Manim's own
+    # default is written out: without it Palladion's move takes the dot off the tracker.
     dict(name="A dot whose position follows a tracker the timeline changes", frames=30, play=["m", "chain"],
          watch=["fol"], add=["fol", "line"], extra={"Follower": follower}, steps=LINE + [
              ["new", "tr", "ValueTracker", -1.0], ["new", "fol", "Follower", "$tr"],
              ["let", "chain", "tr", "animate", []], ["let", "chain", "chain", "set_value", [1.5]],
-             ["new", "m", "MoveAlongPath", "$fol", "$line"]]),
+             ["new", "m", "MoveAlongPath", "$fol", "$line", {"suspend_mobject_updating": False}]]),
 ]
 
 if __name__ == "__main__":

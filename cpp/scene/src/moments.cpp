@@ -45,11 +45,18 @@ bool alike(const PictureUse* a, const PictureUse* b) {
                              a->tinted == b->tinted && a->inverse == b->inverse && a->pixelated == b->pixelated && !a->kept == !b->kept &&
                              a->wrap_u == b->wrap_u && a->wrap_v == b->wrap_v));
 }
+/// A field, a form under light and a drawing at rest: only one that holds still. One that changes has the frame described at each
+/// of its steps.
+template <class T>
+bool same(const std::shared_ptr<const T>& a, const std::shared_ptr<const T>& b) {
+  return a == b || (a && b && a->hash == b->hash);
+}
 /// Whether the two are one thing at two moments.
 bool alike(const Draw2& a, const Draw2& b) {
   return a.entity == b.entity && a.place == b.place && !a.scene_map == !b.scene_map && a.fill_rule == b.fill_rule &&
          a.paint == b.paint && a.blend == b.blend && alike(a.geometry, b.geometry) && alike(a.stroke, b.stroke) &&
-         alike(a.gradient.get(), b.gradient.get()) && alike(a.picture.get(), b.picture.get());
+         alike(a.gradient.get(), b.gradient.get()) && alike(a.picture.get(), b.picture.get()) && same(a.field, b.field) &&
+         same(a.form, b.form) && same(a.rest, b.rest);
 }
 bool alike(const DrawGroup& a, DrawGroup b) { return b.opacity = a.opacity, a == b; }
 
@@ -68,7 +75,10 @@ struct Way {
     const Between::Place p = turning->at(sixteenths);
     return {p[0], p[1], p[4], p[5], p[12], p[13]};
   }
-  static Between::Place in_space(const Affine2d& m) { return {m[0], m[1], 0, 0, m[2], m[3], 0, 0, 0, 0, 1, 0, m[4], m[5], 0, 1}; }
+  static Between::Place in_space(const Affine2d& m) {
+    const double area = std::fabs(m[0] * m[3] - m[1] * m[2]);
+    return {m[0], m[1], 0, 0, m[2], m[3], 0, 0, 0, 0, area > 0 ? std::sqrt(area) : 1, 0, m[4], m[5], 0, 1};
+  }
 };
 /// A draw's two moments, and what of them is the same for every other.
 struct Pair {
@@ -223,21 +233,33 @@ Three inverse(const Three& m) {
 }
 Three about_origin(const Between::Place& p) { return {p[0], p[4], p[8], p[1], p[5], p[9], p[2], p[6], p[10]}; }
 
-/// The square root of `whole` and that root's inverse, by Denman and Beavers' iteration; false where it finds none.
-bool root(const Three& whole, Three& on, Three& back) {
-  on = whole, back = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-  for (int turn = 0; turn < 12; ++turn) {
-    const Three next = mix(on, inverse(back), .5);
-    back = mix(back, inverse(on), .5);
+double size(const Three& m) {
+  double most = 0;
+  for (const double v : m) most = std::max(most, std::fabs(v));
+  return most;
+}
+double volume(const Three& m) {
+  return m[0] * (m[4] * m[8] - m[5] * m[7]) + m[1] * (m[5] * m[6] - m[3] * m[8]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+}
+
+/// The turn in `m`, what is left of it without its stretch (the polar decomposition, by Newton's iteration); nothing for one
+/// that mirrors or has no volume.
+std::optional<Three> turn_of(Three m) {
+  const double by = 1 / std::cbrt(volume(m));
+  if (!(by > 0) || !std::isfinite(by)) return std::nullopt;
+  for (double& v : m) v *= by;
+  for (int k = 0; k < 40; ++k) {
+    const Three i = inverse(m);
+    Three next;
+    for (std::size_t r = 0; r < 3; ++r)
+      for (std::size_t c = 0; c < 3; ++c) next[3 * r + c] = (m[3 * r + c] + i[3 * c + r]) / 2;
     double most = 0;
-    for (std::size_t k = 0; k < 9; ++k) {
-      if (!std::isfinite(next[k])) return false;
-      most = std::max(most, std::fabs(next[k] - on[k]));
-    }
-    on = next;
-    if (most < 1e-10) return true;
+    for (std::size_t n = 0; n < 9; ++n) most = std::max(most, std::fabs(next[n] - m[n]));
+    m = next;
+    if (most < 1e-7) return m;  // each step squares what is wrong
+    if (!std::isfinite(most)) break;
   }
-  return false;
+  return std::nullopt;
 }
 
 }  // namespace
@@ -287,7 +309,7 @@ static Between::Place place_of(const Pose& p) {
   std::ranges::copy(p.at, out.begin() + 12);
   return out;
 }
-Between::Between(const Pose& a, const Pose& b, int step) : Between(place_of(a), place_of(b), step) {}
+Between::Between(const Pose& a, const Pose& b) : Between(place_of(a), place_of(b)) {}
 Pose Between::pose(int sixteenths) const {
   const Place p = at(sixteenths);
   Pose out;
@@ -297,20 +319,84 @@ Pose Between::pose(int sixteenths) const {
   return out;
 }
 
-Between::Between(const Place& a, const Place& b, int step) : a_(a), b_(b) {
-  on_[3] = mul(about_origin(thickened(b)), inverse(about_origin(thickened(a))));
-  for (int k = 3; k-- > 0 && 1 << k >= step && !straight_;) straight_ = !root(on_[k + 1], on_[k], back_[k]);
+/// The turn that takes one of two matrices to the other, whatever else lies between them. A flat thing's thickness may lie
+/// on either side of it.
+static std::optional<std::array<double, 9>> turn_between(const Between::Place& a, const Between::Place& b) {
+  const Three from = about_origin(thickened(a)), to = about_origin(thickened(b));
+  const double least = 1e-10;
+  if (!(std::fabs(volume(from)) > least * std::pow(size(from), 3)) || !(std::fabs(volume(to)) > least * std::pow(size(to), 3))) return std::nullopt;
+  const Three back = inverse(from);
+  const Three all = mul(to, back);
+  if (volume(all) > 0) return turn_of(all);
+  const Three flat = about_origin(b);
+  Three other;
+  for (std::size_t k = 0; k < 9; ++k) other[k] = 2 * flat[k] - to[k];
+  return turn_of(mul(other, back));
 }
 
-Between::Place Between::at(int sixteenths) const {
-  const int from_a = sixteenths - 4;
-  Place out = mix(a_, b_, from_a / 8.);
-  if (straight_) return out;
-  Three about = about_origin(a_);
-  for (int k = 0; k < 4; ++k)
-    if (std::abs(from_a) >> k & 1) about = mul(from_a < 0 ? back_[k] : on_[k], about);
+Between::Between(const Place& a, const Place& b) : a_(a), b_(b) {
+  const Three from = about_origin(a), to = about_origin(b);
+  if (from == to) return;
+  Three without = to;  // `b` turned back
+  if (const auto turn = turn_between(a, b)) {
+    const Three& r = *turn;
+    const std::array<double, 3> twice{r[7] - r[5], r[2] - r[6], r[3] - r[1]};  // the axis, times two sines
+    const double sine = std::hypot(twice[0], twice[1], twice[2]) / 2, cosine = (r[0] + r[4] + r[8] - 1) / 2;
+    angle_ = std::atan2(sine, cosine);
+    if (cosine > -.9) {
+      for (std::size_t k = 0; k < 3 && sine > 0; ++k) axis_[k] = twice[k] / (2 * sine);
+    } else {  // near half a turn the sines say little: the longest column of what the turn keeps
+      std::size_t best = 0;
+      for (std::size_t k = 1; k < 3; ++k)
+        if (r[4 * k] > r[4 * best]) best = k;
+      for (std::size_t k = 0; k < 3; ++k) axis_[k] = (r[3 * k + best] + r[3 * best + k]) / 2 - (k == best ? cosine : 0);
+      const double by = (axis_[0] * twice[0] + axis_[1] * twice[1] + axis_[2] * twice[2] < 0 ? -1 : 1) / std::hypot(axis_[0], axis_[1], axis_[2]);
+      for (double& v : axis_) v *= by;
+    }
+    without = mul(turned(-8), to);
+  }
+  for (std::size_t k = 0; k < 9; ++k) grows_[k] = without[k] - from[k];
+  grows_at_all_ = size(grows_) > 1e-6 * size(from);
+}
+
+Between::Three Between::turned(int sixteenths) const {
+  const double angle = angle_ * sixteenths / 8, c = std::cos(angle), s = std::sin(angle);
+  const auto& n = axis_;
+  Three out;
   for (std::size_t r = 0; r < 3; ++r)
-    for (std::size_t c = 0; c < 3; ++c) out[4 * c + r] = about[3 * r + c];
+    for (std::size_t k = 0; k < 3; ++k) out[3 * r + k] = (1 - c) * n[r] * n[k] + (r == k ? c : 0);
+  out[1] -= s * n[2], out[2] += s * n[1], out[3] += s * n[2], out[5] -= s * n[0], out[6] -= s * n[1], out[7] += s * n[0];
+  return out;
+}
+
+Between::Three Between::shape(int sixteenths) const {
+  Three out = about_origin(a_);
+  for (std::size_t k = 0; k < 9; ++k) out[k] += grows_[k] * (sixteenths - 4) / 8;
+  return angle_ == 0 ? out : mul(turned(sixteenths - 4), out);
+}
+
+static Between::Place put(Between::Place place, const std::array<double, 9>& about) {
+  for (std::size_t r = 0; r < 3; ++r)
+    for (std::size_t c = 0; c < 3; ++c) place[4 * c + r] = about[3 * r + c];
+  return place;
+}
+
+Between::Place Between::at(int sixteenths) const { return put(mix(a_, b_, (sixteenths - 4) / 8.), shape(sixteenths)); }
+
+Between::Place Between::way(int from, int to) const {
+  Three about{1, 0, 0, 0, 1, 0, 0, 0, 1};
+  if (!grows_at_all_) {
+    if (angle_ != 0) about = turned(to - from);
+  } else if (const Three goes = mul(shape(to), inverse(about_origin(thickened(put({}, shape(from))))));
+             std::ranges::all_of(goes, [](double v) { return std::isfinite(v); })) {  // else it is a line or a point there
+    about = goes;
+  }
+  Place out = put({}, about);
+  for (std::size_t r = 0; r < 3; ++r) {
+    const auto origin = [&](std::size_t k, int at) { return mix(a_[12 + k], b_[12 + k], (at - 4) / 8.); };
+    out[12 + r] = origin(r, to) - (about[3 * r] * origin(0, from) + about[3 * r + 1] * origin(1, from) + about[3 * r + 2] * origin(2, from));
+  }
+  out[15] = 1;
   return out;
 }
 

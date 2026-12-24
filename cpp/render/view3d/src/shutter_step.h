@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "palladion/graph/exec.h"
+#include "palladion/graph/today.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
@@ -129,8 +130,8 @@ bool changes(const scene::Draw3&);
 std::uint64_t changing_shapes(const scene::Scene3&);  // how many do
 
 // A view's half of the shutter. Step s stands at (s + 1/2) / steps: of two steps each is in the middle of its half, and of
-// a multiple of four none is, so the first view takes the one after its half's middle and the second the one before. The
-// half's first and last steps are half a step inside its ends: what moves goes on to them as it went between the two.
+// a multiple of four none is, so the first view takes the one after its half's middle and the second the one before
+// (graph::view_step). The half's first and last steps are half a step inside its ends: what moves goes on to them as it went between the two.
 struct Part {
   U step, from, to;
   float scale, at, begin, end;
@@ -139,9 +140,9 @@ struct Part {
 };
 constexpr U step_of(U view, U steps) { return view ? steps - 1 - steps / 4 : steps / 4; }
 inline Part part(U view, U steps) {
-  const U half = steps / 2, step = step_of(view, steps);
+  const U half = steps / 2, step = graph::view_step(view, steps);
   const float at = (float(step) + .5f) / float(steps), begin = float(view) / 2, end = float(view + 1) / 2;
-  // prepare_motion() finds where the half's ends have a thing; what changes its shape goes as far as between the views.
+  // prepare_motions() finds where the half's ends have a thing; what changes its shape goes as far as between the views.
   if (steps == 2) return {step, 0, 1, 1.f, at, begin, end};
   return {step, view * half, view * half + half - 1, float(half) / float(half - 1), at, begin, end};
 }
@@ -155,13 +156,14 @@ Params params_of(const void* frame, U width, U height, U steps, const ShutterOpt
 
 // A view's motions as its kernels read them: the draws', then the ends of those that change their shape.
 Address motion_bytes(const ShutterData&, U view);
-void put_motions(const ShutterData&, U view, std::span<std::byte> to);
+// `extent`: of the pictures that the view is drawn into, in which the frame begins a margin in.
+void put_motions(const ShutterData&, U view, std::array<U, 2> extent, std::span<std::byte> to);
 
 // The pass that draws the motion of the draws that change their shape, those that are `translucent` or the others. Its uses
-// in this order: the shapes and their depth, the motions, the view's records, each different surface given as a formula,
+// in this order: the shapes and their depth, the motions, each different surface given as a formula,
 // and for `under` the texture of each pixel's nearest draw: its code (1), or one more than it (2).
 void record_shapes(graph::RecordContext&, gpu::Pipeline*, U view, U steps, U width, U height, bool translucent, U under = 0);
-void shape_uses(graph::PassTemplate&, const graph::NodeShape&);  // the surfaces', after the first four
+void shape_uses(graph::PassTemplate&, const graph::NodeShape&);  // the surfaces', after the first three
 gpu::RenderPipelineDesc shape_pipeline();
 
 /// A pass's uses by what they name.

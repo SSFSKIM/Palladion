@@ -185,7 +185,10 @@ class SingleStringMathTex(GlyphTypeset):
                engine="typst", key=None, z_index=0, name=None, sheen_factor=0.0, sheen_direction=None,
                background_stroke_color=None, background_stroke_width=0, background_stroke_opacity=None,
                svg_default=None, path_string_config=None, use_svg_cache=True, glyph_trim_mode="proportion",
-               shadow=None, glow=None, blend="normal"):
+               shadow=None, glow=None, blend="normal", font=None):
+        if font is not None:
+            raise TypeError(f"{type(self).__name__}(font={font!r}): an equation has the faces of LaTeX. Words in a typeface "
+                            "are P.Text(\"...\", font=...), a number P.DecimalNumber(3.5, font=...)")
         if not font_size > 0:
             raise ValueError("font_size must be greater than 0")
         if tex_template is not None and engine != "tex":
@@ -197,8 +200,7 @@ class SingleStringMathTex(GlyphTypeset):
         self._resolution = resolve(self._source, list(isolate or ()))
         paragraph = ({"mode": "paragraph", "environment": _paragraph_environment(type(self).__name__, tex_environment),
                       "markers": self._resolution.markers} if self._PARAGRAPH else {})
-        node = Equation(self._source.source, style=TextStyle(font_size=font_size * EM_PER_FONT_SIZE), engine=engine,
-                        key=key, type_name=type(self).__name__, **paragraph)
+        node = self._new_node(font_size, engine=engine, key=key, type_name=type(self).__name__, **paragraph)
         self._init_glyph_typeset(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0),
                                  glyph_trim_mode=glyph_trim_mode)
         self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
@@ -233,6 +235,10 @@ class SingleStringMathTex(GlyphTypeset):
         else:
             self._initial_size(height, width)
         self._selections_hear = True
+
+    def _new_node(self, font_size: float, **given):
+        """The node that draws `_source`."""
+        return Equation(self._source.source, style=TextStyle(font_size=font_size * EM_PER_FONT_SIZE), **given)
 
     def _initial_size(self, height, width):
         # Manim's move_into_position, then its font size: a given height is kept; a given

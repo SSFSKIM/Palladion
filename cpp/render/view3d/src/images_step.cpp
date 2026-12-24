@@ -24,6 +24,7 @@ Module of(const Module& plain) {
       {view_requested_build(), view_requested_build_images()}, {view_requested_build_metal(), view_requested_build_metal_images()},
       {view_shade(), view_shade_images()}, {view_shade_cards(), view_shade_cards_images()}, {view_opaque_shade(), view_opaque_shade_images()},
       {view_lit(), view_lit_images()}, {view_opaque_lit(), view_opaque_lit_images()}, {view_shaded_lists(), view_shaded_lists_images()},
+      {view_lit_around(), view_lit_around_images()}, {view_opaque_lit_around(), view_opaque_lit_around_images()}, {view_lit_build(), view_lit_build_images()},
       {view_shaded_tail_32(), view_shaded_tail_32_images()}, {view_shaded_tail_128(), view_shaded_tail_128_images()},
       {view_shaded_tail_512(), view_shaded_tail_512_images()}, {view_shaded_tail_4096(), view_shaded_tail_4096_images()},
       {view_shaded_tail_parallel32(), view_shaded_tail_parallel32_images()}, {view_shaded_tail_parallel128(), view_shaded_tail_parallel128_images()},

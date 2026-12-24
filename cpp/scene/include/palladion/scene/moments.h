@@ -1,6 +1,6 @@
 // A blurred frame that is described at two moments, a quarter and three quarters into its shutter, at the others. Within a
-// shutter, a 120th of a second and less, what moves does so evenly: what lies in space goes straight on by its origin and
-// turns and grows evenly about it, and so does a draw of the overlay on the picture; its colour and the points of its outline
+// shutter, a 120th of a second and less, what moves does so evenly: what lies in space goes straight on by its origin,
+// turns evenly about it and grows by as much in equal times, and so does a draw of the overlay on the picture; its colour and the points of its outline
 // lie on straight lines through the two.
 #pragma once
 #include <array>
@@ -37,19 +37,23 @@ std::array<double, 16> thickened(const std::array<double, 16>&);
 class Between {
  public:
   using Place = std::array<double, 16>;  // affine, column after column
-  /// `step`: what the times asked for are whole multiples of, 1, 2 or 4 sixteenths of the shutter.
-  Between(const Place& a, const Place& b, int step = 1);
-  Between(const Pose& a, const Pose& b, int step = 1);
+  Between(const Place& a, const Place& b);
+  Between(const Pose& a, const Pose& b);
   /// `sixteenths` of the shutter after its start, 0 to 16.
   Place at(int sixteenths) const;
   Pose pose(int sixteenths) const;
+  /// What takes it from where it is at one time to where it is at another.
+  Place way(int from, int to) const;
 
  private:
   using Three = std::array<double, 9>;  // three rows of three
+  Three turned(int sixteenths) const;   // the turn in so long, or back
+  Three shape(int sixteenths) const;    // the matrix without its origin
   Place a_, b_;
-  // How it turns and grows in one, two, four and eight sixteenths, and in as many back but the last.
-  Three on_[4], back_[3];
-  bool straight_ = false;  // each point by itself: half a turn between the two and more has no root
+  std::array<double, 3> axis_{};
+  double angle_ = 0;        // about it, from the one to the other; what does not turn, or into its mirror image, has none
+  Three grows_{};           // what is added to `a` meanwhile, before the turn
+  bool grows_at_all_ = false;  // more than by rounding
 };
 
 }  // namespace palladion::scene

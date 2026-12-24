@@ -26,7 +26,7 @@ inline constexpr U kHeader = 120, kReport = 16, kQueues = 40;
 /// transparent, over id_step's raster, in `color`, whose addresses with lit_step's head are in this slot; and what a pixel
 /// keeps is engine.shutter.glass', its samples too, over a view that is lit already. One view, then.
 struct Own {
-  U first, uniforms, records, color, depth;
+  U first, uniforms, records, color, depth, meshes;
   static constexpr U kNot = ~0u;
   U lit = kNot;
   U operator()(Slot s) const { return first + s; }

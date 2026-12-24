@@ -33,6 +33,7 @@
 #include "palladion/render/coverage2d/soft.h"
 #include "paint_scenes.h"
 #include "video_frames.h"
+#include "form_stream.h"
 #include "wire_file.h"
 
 using namespace palladion::render::coverage2d;
@@ -219,6 +220,12 @@ int main(int argc, char** argv) try {
       for (const auto size : kSizes)
         measure(file.substr(file.rfind('/') + 1), palladion::render::coverage2d::testing::read_draws(file, int(size.width), int(size.height)), size,
                 [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; }, 1);
+      continue;
+    }
+    if (const auto end = file.find(".form"); end != std::string::npos) {  // a figure half as large again as at 1080p; or six, three far
+      const palladion::render::coverage2d::testing::FormStream in(file.substr(0, end + 5));
+      const std::vector<std::array<float, 3>> one{{0, 0, 1}}, six{{-850, 0, .8f}, {0, 0, .8f}, {850, 0, .8f}, {-900, 500, .25f}, {0, 550, .25f}, {900, 500, .25f}};
+      for (const auto size : kSizes) measure(file.substr(file.rfind('/') + 1), in.frame(2880, 1620, file.ends_with(":six") ? six : one), size, in.resources(), 1);
       continue;
     }
     if (file.ends_with(".blurs")) {

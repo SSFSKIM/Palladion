@@ -250,7 +250,6 @@ def test_what_an_author_may_write_instead_names_it() -> None:
     for write, said in ((lambda: m.animate.move_to(area), r"area 'a'\).*animate\.place_in\(area\)"),
                         (lambda: m.animate.place(area), r"mob\.animate\.place_in\(area\)"),
                         (lambda: area.animate, r"mob\.animate\.place_in\(area\)"),
-                        (lambda: area.place(m), r"mob\.animate\(run_time=0\)\.place_in\(area\)"),
                         (lambda: m.animate.place_in(P.UP), r"an area, as `page\.area"),
                         (lambda: m.live.place_in(area), "read of the engine's state")):
         with pytest.raises((TypeError, AttributeError, DiagnosticError), match=said):

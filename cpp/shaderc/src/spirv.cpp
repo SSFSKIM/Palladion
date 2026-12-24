@@ -530,7 +530,7 @@ std::vector<std::set<Pointer>> pointers(const Module& m, const Given& given) {
   return std::move(s).pointers();
 }
 
-std::vector<std::uint32_t> shipped(const Module& m) {
+std::vector<std::uint32_t> shipped(const Module& m, bool differ) {
   using namespace spv;
   static const std::set<std::uint32_t> talk = {OpLine, OpNoLine, OpString, OpSource, OpSourceContinued, OpSourceExtension, OpName, OpMemberName, OpModuleProcessed};
   static const std::set<std::uint32_t> notes = {OpDecorate, OpMemberDecorate, OpDecorationGroup, OpGroupDecorate, OpGroupMemberDecorate, OpDecorateId, OpDecorateString, OpMemberDecorateString};
@@ -544,6 +544,24 @@ std::vector<std::uint32_t> shipped(const Module& m) {
     if (i.op == OpDecorate && m.operands(i)[1] == DecorationNoContraction) marked.insert(m.operands(i)[0]);
   for (const Instruction& i : m.instructions)
     if (rounded.count(i.op) && marked.insert(i.result).second) marks.insert(marks.end(), {3u << 16 | OpDecorate, i.result, DecorationNoContraction});
+  std::set<std::uint32_t> able;  // capabilities it has
+  if (differ) {
+    for (const Instruction& i : m.instructions)
+      if (i.op == OpDecorate && m.operands(i)[1] == DecorationNonUniform) marked.insert(m.operands(i)[0]);
+      else if (i.op == OpCapability) able.insert(m.operands(i)[0]);
+    // A handle's pointer, what is loaded through it, and the two of a sample joined. Not the picture it writes, which is one.
+    const auto varies = [&](std::uint32_t type) {
+      if (!type) return false;
+      if (m.types[type].kind == Type::Pointer && m.types[type].storage == StorageClassUniformConstant) type = m.types[type].of;
+      const Type& t = m.types[type];
+      if (t.kind == Type::Sampler || t.kind == Type::SampledImage) return true;
+      return t.kind == Type::Image && m.operands(m.instructions[std::size_t(m.where[type])])[5] == 1;
+    };
+    for (const Instruction& i : m.instructions)
+      if (i.op != OpVariable && i.result && varies(i.type) && marked.insert(i.result).second) marks.insert(marks.end(), {3u << 16 | OpDecorate, i.result, DecorationNonUniform});
+    for (const std::uint32_t c : {CapabilityShaderNonUniform, CapabilitySampledImageArrayNonUniformIndexing})
+      if (!able.count(c)) out.insert(out.end(), {2u << 16 | OpCapability, c});
+  }
   bool placed = false;
   for (const Instruction& i : m.instructions) {
     if (talk.count(i.op)) continue;

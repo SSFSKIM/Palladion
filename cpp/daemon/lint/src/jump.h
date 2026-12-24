@@ -2,6 +2,7 @@
 // at rest, or moves a little, on both sides of one large step. No still shows it.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 #include "elements.h"
@@ -20,10 +21,13 @@ struct Jump {
   double far;                        // units
 };
 
+/// Called with every frame's evaluated scene, some more than once, from several threads.
+using EveryFrame = std::function<void(std::int64_t frame, const eval::EvaluatedScene&)>;
+
 /// By frame. Elements half opaque or more and in the frame on both sides, that keep their size. Not
 /// what the camera moves, nor a number that gains a digit, nor what moves on far away: a particle
 /// that leaves a box on one side and enters on the other.
 std::vector<Jump> jumps(const Elements& elements, const schema::Composition& composition,
-                        const eval::SceneEvaluator& evaluator, const Box& frame);
+                        const eval::SceneEvaluator& evaluator, const Box& frame, const EveryFrame& also = {});
 
 }  // namespace palladion::daemon::lint

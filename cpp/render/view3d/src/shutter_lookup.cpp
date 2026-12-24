@@ -29,7 +29,7 @@ enum Port : U { Formulas, Motion, Lit, Below, Overlay, Layer };
 enum Param : U { Background, FrameSize, Look, View, Scene, Steps };
 enum LitComponent : U { Ow, S, Edge, Depth, Store };  // graph::kY10's
 // In the member for draws that change their shape, last, what draws the motion of those in the layer under the nearest.
-enum Slot : U { Tables, Values, Refs, Motions, Chunks, BelowMotion, BelowNear, Varied, Queue, kPlain, Records = kPlain, Shapes, ShapeDepth, kShaped };
+enum Slot : U { Tables, Values, Refs, Motions, Chunks, BelowMotion, BelowNear, Varied, Queue, kPlain, Shapes = kPlain, ShapeDepth, kShaped };
 enum Pass : U { ShapesBelow, MoveBelow, Views, ClearQueue, File, ClearVaried, Shade, ShadeOver, Codes };
 constexpr const char* kNames[] = {"shapes.under", "moved.under", "views.given", "clear.queue", "tiles", "clear.varied", "picture", "overlays", "codes"};
 enum Pipeline : U { CsRefs, CsOverlays, CsMovedUnder, Tiles, Pictures = Tiles + tile_step::kPipelines /* one for each kind, by the lights and then for bare tiles */,
@@ -78,8 +78,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
   f.slots = {{"colour", Bytes, Stream}, {"values", Bytes, Stream}, {"views"}, {"motions", Bytes, Stream}, {"chunks", Bytes, Stream},
              texture("under.motion", gpu::Format::RG16Float), texture("under.near", gpu::Format::RG32Uint), {"varied"}, {"queue"}};
   if (shapes)
-    f.slots.insert(f.slots.end(), {{"records", Bytes, Stream},
-                                   {"shapes", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4},
+    f.slots.insert(f.slots.end(), {{"shapes", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4},
                                    {"shapes.depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}});
   const U codes = member.codes_slots();
   if (member.bits) codes_step::add_slots(f);
@@ -120,8 +119,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
     switch (which) {
       case ShapesBelow: {
         PassTemplate p{"", gpu::PassKind::Render, 0, Axis::None,
-                       {own(Shapes, Write, gpu::kStageColorTarget), own(ShapeDepth, Write, gpu::kStageDepthTarget), own(Motions, Read, gpu::kStageVertex),
-                        own(Records, Read, gpu::kStageVertex)}, {}, {}};
+                       {own(Shapes, Write, gpu::kStageColorTarget), own(ShapeDepth, Write, gpu::kStageDepthTarget), own(Motions, Read, gpu::kStageVertex)}, {}, {}};
         shape_uses(p, nodes.front());
         p.uses.push_back({moved(0, ViewNear), Read, gpu::kStageFragment});
         p.cost = Cost{Cost::Fs::fs(8'000'000'000ull), {}, {{"changing", Cost::Fs::fs(9'000'000)}}};
@@ -180,11 +178,9 @@ std::string mismatch(const SizeContext& c) {
   if (n.inputs[Motion].size() != kViews) return "the shutter takes the motion of each of its views";
   if (n.inputs[Below].size() > 1 || n.inputs[Lit].size() != kViews + n.inputs[Below].size()) return "the shutter takes two lit views, and one of the layer under the first with its surfaces";
   if (n.inputs[Layer].size() != (has_layer(*f.description->scene3) ? kViews : 0)) return "the shutter takes a transparent layer for each of its views where the frame has any";
-  if (n.inputs[Formulas].size() != view->view3d.surface_groups) return "the shutter's surfaces do not match the prepared description";
+  if (n.inputs[Formulas].size() != view->view3d.list->surface_groups) return "the shutter's surfaces do not match the prepared description";
   return "";
 }
-
-Address view_records(const regions::FrameContext& f) { return f.producers.view->view3d.record_count; }
 
 Sizes sizes(const SizeContext& c, const Member& member) {
   const bool shapes = member.shapes;
@@ -207,7 +203,6 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   s.slots[Queue] = tile_step::queue_bytes(Address(tiles(width)) * tiles(height));
   s.slots[Varied] = asked.several ? 16 + Address(c.width) * c.height * 4 : 16;
   if (shapes) {
-    s.slots[Records] = std::max<Address>(1, view_records(f)) * sizeof(DrawRecord);
     s.extents[Shapes] = s.extents[ShapeDepth] = {width, height};
     Address corners = 0;
     for (U draw : f.producers.shutter->changing) corners += f.producers.view->index_count(draw);
@@ -231,10 +226,8 @@ void upload(const CpuContext& c, const ShutterOptions& with, const Member& membe
   else p.far = 0;
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
   if (member.bits) codes_step::put(f.width(), f.height(), member.bits, c.stream[Values].subspan(sizeof p));
-  std::array<std::byte, sizeof(StepUniforms)> step;  // no pass reads it
-  if (shapes) raster_step::upload(c.frame, part(0, steps).step, {width, height, data.margin}, step, c.stream[Records]);
   if (!asked.below) return;
-  put_motions(data, 0, c.stream[Motions]);
+  put_motions(data, 0, {width, height}, c.stream[Motions]);
   const auto chunks = chunk_draws(*data.view);
   std::memcpy(c.stream[Chunks].data(), chunks.data(), chunks.size() * sizeof(U));
 }
