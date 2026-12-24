@@ -83,12 +83,12 @@ class Portrait:
             self.hand_art[n] = [(f, v, p) for f, v, p in traced if np.prod(np.ptp(p, axis=0)) > 25]
         ink, skin, shade, light = (.227, .102, .031), (.910, .565, .310), (.659, .353, .173), (.988, .784, .565)
         strip = lambda a, b, c, d, colour: (colour, [0, 1, 1, 1, 4], np.array([in_hand(a, 470), in_hand(b, 470), in_hand(d, 1000), in_hand(c, 1000)]))  # noqa: E731
-        self.forearm = [strip(138, 148, 116, 126, ink), strip(248, 256, 282, 290, ink), strip(148, 250, 124, 284, skin), strip(148, 166, 124, 156, shade), strip(241, 250, 272, 284, light)]
+        self.forearm = [strip(140, 149, 116, 126, ink), strip(248, 256, 282, 290, ink), strip(148, 250, 124, 284, skin), strip(148, 166, 124, 156, shade), strip(241, 250, 272, 284, light)]
         self.face = Face(FORM, **FACE)
         over = FORM.larger(1.32)
         neck = Between(FORM, OnJoint(COLLAR), (790, -655), (770, -745))
         # Turned towards us, the far side of his face comes out from under the hair that hung before it.
-        self.ways = {"back": over, "head": Added(Added(neck, Pull(CHIN, 95)), Pull((985, -385), 80)), "hair": Added(Later(over, HAIR), Pull((1010, -350), 120))}
+        self.ways = {"back": Added(over, Pull((985, -385), 110)), "head": Added(Added(neck, Pull(CHIN, 95)), Pull((985, -385), 80)), "hair": Added(Later(over, HAIR), Pull((980, -410), 125))}
         temple = Pull((965, -335), 95)
         self.art = {n: [] for n in self.ways}
         for name in ("bald", "hair"):
@@ -108,7 +108,7 @@ class Portrait:
     def poses(turn: Turn, jaw=0.0, body=Placed(*COLLAR, 0.0), late=None) -> dict:
         """The pose of each layer's way of bending; `late`: the head's turn as the tips of the hair have it."""
         towards = lambda v, m: m * .5 * ((v * v + .0009) ** .5 - v)  # noqa: E731  (0 for a turn away, rounded at 0)
-        return {"back": (turn,), "head": (((turn, body), (0.0, -1.0 * jaw)), (towards(turn.yaw, 60), 0.0)), "hair": ((turn, late or turn), (towards((late or turn).yaw, 200), 0.0))}
+        return {"back": ((turn,), (towards(turn.yaw, 90), 0.0)), "head": (((turn, body), (0.0, -1.0 * jaw)), (towards(turn.yaw, 60), 0.0)), "hair": ((turn, late or turn), (towards((late or turn).yaw, 200), 0.0))}
 
     @staticmethod
     def arm(at, turn, m=X) -> tuple:
