@@ -238,6 +238,7 @@ TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
     Scene scene;
     Ask ask;
     A nodes = 1 << 20;  // to begin with
+    U attempts = 1;     // a part's need is known whole after one: the second one holds
   };
   const Case cases[] = {
       {"one cube", {.translucent = true}, {}},
@@ -246,9 +247,9 @@ TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
       {"ten bits", {.formula = true, .pile = 9}, {.form = FusedOutput::Planes10}},
       {"images", {.translucent = true, .formula = true, .images = true}, {}},
       {"three steps", {.camera = .02f, .steps = 3, .pile = 12}, {.steps = 3}},
-      {"few nodes", {.pile = 30}, {}, 64},
-      {"long lists", {.pile = 128}, {}},
-      {"longer ones", {.pile = 600}, {.width = 48, .height = 27}},
+      {"few nodes", {.pile = 30}, {}, 64, 2},
+      {"long lists", {.pile = 128}, {}, 1 << 20, 2},
+      {"longer ones", {.pile = 600}, {.width = 48, .height = 27}, 1 << 20, 2},
   };
   const std::string lists = view_implementation(gpu::DeviceClass::AppleTile, CountLinks::Granted);
   for (Case c : cases) {
@@ -269,8 +270,7 @@ TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
         ASSERT_TRUE(f.ran().contains(ask.view));
         ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, tile ? p.fused : p.chain, nullptr, &ask.pools));
       }
-      // A part's need is known whole after one attempt: the second one holds.
-      if (tile) EXPECT_EQ(attempts, c.nodes == 64 ? 2u : 1u);
+      if (tile) EXPECT_EQ(attempts, c.attempts);
     }
     ASSERT_EQ(p.fused.size(), p.chain.size());
     EXPECT_TRUE(same(p));
