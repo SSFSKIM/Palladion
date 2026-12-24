@@ -57,7 +57,6 @@ float3 closeRun(float4 ow, float4 s, OverlayRec ov) {
     return overlayOver(ov.o, ov.a, B);
 }
 
-#define LOOK_FIRST_TRIAL 1
 // The shares of a pixel's four samples in its backdrop: what the overlay lets through at each.
 float4 sampleShares(OverlayRec ov) {
     const float4 q = float4(1) - ov.b;
@@ -84,14 +83,8 @@ void contribution(View view, uint2 xy, OverlayRec ov, out float4 ow, out float3 
     ow = float4(0); s = float3(0);
     for (uint j = 0; j < 4; ++j) {
         uint4 v = view.samples[(edge - 1u) * 4u + j];
-#ifdef LOOK_FIRST_TRIAL
-        const float4 one = float4(unpackHalf2(v.x), unpackHalf2(v.y));
-        const float3 light = float3(unpackHalf2(v.z), unpackHalf2(v.w).x);
-        ow.rgb += q[j] * (one.rgb + (one.w > 0.0 ? one.w * toneMap(light / one.w) : float3(0)));
-#else
         ow += q[j] * float4(unpackHalf2(v.x), unpackHalf2(v.y));
         s += q[j] * float3(unpackHalf2(v.z), unpackHalf2(v.w).x);
-#endif
     }
 }
 

@@ -67,14 +67,15 @@ SetUp setUp(uint id, int2 corner) {
     if (all3 == 0.0) return o;
     o.faces = (n.chunk.places & kFlagDoubleSided) != 0u || front != place.mirrored;
     const float3 flat = place.normal(cross(p[1] - p[0], p[2] - p[0]));
-    o.way = flat / max(length(flat), 1e-30);
+    const float3 own = flat / max(length(flat), 1e-30);
+    o.way = own;
     const float3 to = g.shaded->step[0].camPos.w > 0.5 ? g.shaded->step[0].camPos.xyz - place.point(p[0]) : g.shaded->step[0].camBack.xyz;
     if (dot(o.way, to) < 0.0) o.way = -o.way;
     if (!o.faces) return o;
     const float by = 1.0 / all3;
     a *= by, b *= by, c *= by;
     o.plane.a = a, o.plane.b = b, o.plane.c = c, o.plane.z = a * z.x + b * z.y + c * z.z;
-    o.plane.id = id, o.plane.draw = n.chunk.draw, o.plane.flat = octahedral(o.way, 14), o.plane.flags = (n.chunk.looks >> 2u & kCutKind) != 0u ? kPlaneLeaves : 0u;
+    o.plane.id = id, o.plane.draw = n.chunk.draw, o.plane.flat = octahedral(own, 14), o.plane.flags = (n.chunk.looks >> 2u & kCutKind) != 0u ? kPlaneLeaves : 0u;
 
     // Where the corner of a pixel that lies furthest in is inside each side.
     uint2 columns = uint2(0u, 7u), rows = columns;

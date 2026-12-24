@@ -83,7 +83,7 @@ struct EdgePlane {
     float3 b;
     uint draw;
     float3 c;
-    uint flat;   // its own normal in 28 bits, towards the camera
+    uint flat;   // its own normal in 28 bits, on the side that its corners wind for: a tube's far wall faces the other way
     float3 z;
     uint flags;  // kPlane...
 };
