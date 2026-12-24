@@ -17,11 +17,22 @@ struct Scene {
     float near, far;
     uint moving, pad;  // whether the camera moves
 };
+// One view and what lies under it (csMix).
+struct Moves { uint n; float4 v[8]; };  // how far a tile's surfaces are off, in px, as the shutter opens and as it closes
+struct Mix {
+    uint2* near;   // of the view's pixels: one more than the draw that is nearest there, and its depth
+    uint2* under;  // the same of what the rays found behind that; kNone where none went
+    Clip* at;      // [slot][instant]: from a place of the world as the view has it to the clip space of that instant
+    uint* slot;    // [draw]: which moves it has; 0: it stands still
+    Moves* moves;  // [listed tile]
+    uint instants, still;  // still: the camera, too
+};
 struct Push {
     Scene* s;
     uint* list;    // a dispatch's three words, how many, then what
     uint* counts;  // for a study: what the rays met
     uint step, tiles, a, b;
+    Mix* m;
 };
 [[vk::push_constant]] ConstantBuffer<Push> p;
 #define S p.s
@@ -468,12 +479,21 @@ bool fromFirst(uint draw, Draw d, float3 object, out Light o) {
     o = { v.xyz, v.w > 0.0 ? 1.0 : 0.0 };
     return true;
 }
-void blurred(uint2 xy) {
-    Sum sum = {};
+#ifndef BASE
+#define BASE 0  // rays of every pixel; the others only where these, or a neighbour's, met more than one thing
+#endif
+#ifndef SPREAD
+#define SPREAD 0.02
+#endif
+float shownAs(Light x) { return sqrt(max(dot(x.c, float3(0.25, 0.5, 0.25)), 0.0)); }
+struct Seen { Sum sum; uint first, taken; bool mixed; };
+Seen blurOf(uint2 xy, uint from, uint to) {
+    Seen o = {};
     const uint cell = (xy.x & 3u) | (xy.y & 3u) << 2u;
     float4* pattern = S->pattern + cell * RAYS;
-    uint first = 0;
-    for (uint r = 0; r < RAYS; ++r) {
+    uint had = 0u;
+    float low = 1e30, high = -1e30;
+    for (uint r = from; r < to; ++r) {
         const float4 q = pattern[r];
         float time = q.x;
 #if STAY
@@ -483,28 +503,83 @@ void blurred(uint2 xy) {
         const uint step = min(uint(at), S->nsteps - 1u);
         const Line l = lineOf(cameraAt(at), float2(xy) + q.yz);
         const Met m = trace(l, q.x);
-        if (!m.any) { sum.add(behind(step), 1.0); continue; }
-        const Draw d = S->draws[m.draw];
-        const Corners c = cornersOf(d, m.prim);
+        Light x = behind(step);
+        if (m.any) {
+            const Draw d = S->draws[m.draw];
+            const Corners c = cornersOf(d, m.prim);
+            bool have = false;
 #if FIRST
-        Light had;
-        if (fromFirst(m.draw, d, c.p[0] * (1.0 - m.share.x - m.share.y) + c.p[1] * m.share.x + c.p[2] * m.share.y, had)) { sum.add(had, 1.0); ++first; continue; }
+            have = fromFirst(m.draw, d, c.p[0] * (1.0 - m.share.x - m.share.y) + c.p[1] * m.share.x + c.p[2] * m.share.y, x);
+            if (have) ++o.taken;
 #endif
 #ifndef MOTION
-        const float stood = (floor(q.x * float(MOMENTS * TLASES)) + 0.5) / float(MOMENTS * TLASES) * float(S->nsteps);
+            const float stood = (floor(q.x * float(MOMENTS * TLASES)) + 0.5) / float(MOMENTS * TLASES) * float(S->nsteps);
 #else
-        const float stood = at;
+            const float stood = at;
 #endif
-        sum.add(shadeSpot(m.draw, spotOf(d, c, matrixAt(d, stood), m.share, step), step), 1.0);
+            if (!have) x = shadeSpot(m.draw, spotOf(d, c, matrixAt(d, stood), m.share, step), step);
+        }
+        o.sum.add(x, 1.0);
+#if BASE
+        const uint now = m.any ? m.draw + 1u : 0u;
+        if (r == from) had = now;
+        const float bright = shownAs(x);
+        low = min(low, bright), high = max(high, bright);
+        o.mixed = o.mixed || now != had;
+#endif
     }
-    const float by = 1.0 / float(RAYS);
-    outO[xy] = float4(sum.o * by, 1.0);
-    outL[xy] = float4(sum.l * by, sum.a * by);
+    o.mixed = o.mixed || high - low > SPREAD;
+    return o;
+}
+void blurred(uint2 xy) {
+    const uint n = BASE != 0 ? BASE : RAYS;
+    const Seen o = blurOf(xy, 0u, n);
+    const float by = 1.0 / float(n);
+    outO[xy] = float4(o.sum.o * by, 1.0);
+    outL[xy] = float4(o.sum.l * by, o.sum.a * by);
+#if BASE
+    mask[xy] = o.mixed ? 1u : 0u;
+#endif
 #ifdef COUNT
-    InterlockedAdd(p.counts[0], RAYS);
-    InterlockedAdd(p.counts[1], first);
+    InterlockedAdd(p.counts[0], n);
+    InterlockedAdd(p.counts[1], o.taken);
 #endif
 }
+#if BASE
+// The pixels that want the rest of their rays, and those rays.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csWhere(uint3 g : SV_GroupID, uint3 l : SV_GroupThreadID) {
+    uint* to = (uint*)(uint64_t(p.a) | uint64_t(p.b) << 32u);
+    const uint tile = p.list[4u + g.x];
+    const int2 xy = int2(uint2(tile & 0xffffu, tile >> 16u) * 16u + uint2(g.y & 1u, g.y >> 1u) * 8u + l.xy), size = int2(S->width, S->height);
+    if (any(xy >= size)) return;
+    uint some = 0;
+    for (int y = max(xy.y - 1, 0); y <= min(xy.y + 1, size.y - 1); ++y)
+        for (int x = max(xy.x - 1, 0); x <= min(xy.x + 1, size.x - 1); ++x) some |= mask[uint2(x, y)];
+    if (some == 0u) return;
+    uint n;
+    InterlockedAdd(to[3], 1u, n);
+    if (n % 64u == 0u) InterlockedAdd(to[0], 1u);
+    to[4u + n] = uint(xy.x) | uint(xy.y) << 16u;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csMore(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= p.list[3]) return;
+    const uint at = p.list[4u + t.x];
+    const uint2 xy = uint2(at & 0xffffu, at >> 16u);
+    const Seen o = blurOf(xy, BASE, RAYS);
+    const float by = 1.0 / float(RAYS), kept = float(BASE) * by;
+    outO[xy] = float4(outO[xy].rgb * kept + o.sum.o * by, 1.0);
+    const float4 l = outL[xy];
+    outL[xy] = float4(l.rgb * kept + o.sum.l * by, l.a * kept + o.sum.a * by);
+#ifdef COUNT
+    InterlockedAdd(p.counts[0], RAYS - BASE);
+    InterlockedAdd(p.counts[1], o.taken);
+#endif
+}
+#endif
 // The list: tiles of 16, x | y << 16.
 uint2 inTile(uint tile, uint i) { return uint2(tile & 0xffffu, tile >> 16u) * 16u + uint2(i & 15u, i >> 4u); }
 #ifndef MOTION
@@ -521,5 +596,199 @@ void rgBlur() {
     const uint2 at = DispatchRaysIndex().xy;  // 16 across, 16 a tile down
     const uint2 xy = inTile(p.list[4u + at.y / 16u], at.x + 16u * (at.y % 16u));
     if (all(xy < uint2(S->width, S->height))) blurred(xy);
+}
+#endif
+
+#ifndef MOTION
+// ---- one view, looked up at every instant, and rays for what it hides ----------------------------------------------------------
+uint pixelNo(int2 xy) { return uint(xy.y) * S->width + uint(xy.x); }
+float depthOf(Camera c, float3 world) {
+    const float3 out = normalize(cross(c.across, c.down));
+    return dot(world - c.origin, out) / dot(c.ahead, out);
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csNearest(uint3 t : SV_DispatchThreadID) {
+    const int2 xy = int2(t.xy);
+    if (any(t.xy >= uint2(S->width, S->height))) return;
+    const Camera c = S->cams[S->moving != 0u ? p.step : 0u];
+    uint had = kNone;
+    uint2 best = 0u;
+    for (uint s = 0; s < 4u; ++s) {
+        const uint id = ids[0].Load(xy, int(s));
+        if (id == had || id == 0u) continue;
+        had = id;
+        const float2 px = float2(xy) + k4[s];
+        const float depth = depthOf(c, seen(id, px, p.step, lineOf(c, px)).world);
+        if (best.x == 0u || depth < asfloat(best.y)) best = uint2(drawOf(id) + 1u, asuint(depth));
+    }
+    p.m->near[pixelNo(xy)] = best;
+}
+// Where a surface that the view shows at `q` is at an instant, and how deep.
+float3 later(uint draw, float depth, float2 q, uint i) {
+    const uint slot = p.m->slot[draw];
+    if (slot == 0u && p.m->still != 0u) return float3(q, depth);
+    const Line l = lineOf(S->cams[S->moving != 0u ? p.step : 0u], q);
+    const float4 w = float4(l.from + l.way * depth, 1.0);
+    const Clip c = p.m->at[slot * p.m->instants + i];
+    const float z = dot(c.r[3], w);
+    return float3((float2(dot(c.r[0], w), -dot(c.r[1], w)) / z * 0.5 + 0.5) * float2(S->width, S->height), z);
+}
+// The view's light at a place, through the cubic that the engine reads it with; of a surface under the nearest one, from the
+// layer that the rays found but where the view itself shows that surface.
+float4 weights(float f) {
+    const float b = 1.0 - f;
+    return float4(-0.5 * f * b * b, 1.0 + f * f * (1.5 * f - 2.5), 1.0 + b * b * (1.5 * b - 2.5), -0.5 * b * f * f);
+}
+void readAt(float2 at, uint below, inout Sum sum) {
+    const float2 low = floor(at - 0.5), f = at - 0.5 - low;
+    const float4 wx = weights(f.x), wy = weights(f.y);
+    float4 o = 0.0, l = 0.0, oLow = 1e30, oHigh = -1e30, lLow = 1e30, lHigh = -1e30;
+    for (uint j = 0; j < 16u; ++j) {
+        const uint x = j & 3u, y = j >> 2u;
+        const uint2 on = uint2(clamp(int2(low) - 1 + int2(x, y), int2(0), int2(S->width, S->height) - 1));
+        const bool view = below == kNone || p.m->near[pixelNo(int2(on))].x == below || p.m->under[pixelNo(int2(on))].x == kNone;
+        const float4 a = view ? outO[on] : each[on], b = view ? outL[on] : each[on + uint2(S->width, 0u)];
+        const float w = wx[x] * wy[y];
+        o += w * a, l += w * b;
+        if ((x == 1u || x == 2u) && (y == 1u || y == 2u)) oLow = min(oLow, a), oHigh = max(oHigh, a), lLow = min(lLow, b), lHigh = max(lHigh, b);
+    }
+    sum.o += clamp(o, oLow, oHigh).rgb;
+    l = clamp(l, lLow, lHigh);
+    sum.l += l.rgb, sum.a += l.a;
+}
+struct Found { float2 at; float depth; bool any; };
+// What an instant shows at `x`, by the surface found about `q` in the view or in the layer under it.
+Found follow(uint2* from, float2 x, float2 q, uint i, out uint draw) {
+    Found o = { q, 0.0, false };
+    draw = 0u;
+    for (uint k = 0; k < 4u; ++k) {
+        const int2 on = int2(floor(q));
+        if (any(on < 0) || any(on >= int2(S->width, S->height))) return o;
+        const uint2 near = from[pixelNo(on)];
+        if (near.x == kNone) return o;
+        const float3 p = near.x == 0u ? float3(q, 1e30) : later(near.x - 1u, asfloat(near.y), q, i);
+        const float2 off = x - p.xy;
+        if (all(abs(off) < 0.75)) { draw = near.x; o.at = q + off, o.depth = p.z, o.any = true; return o; }
+        q += off;
+    }
+    return o;
+}
+#ifndef UNDER
+#define UNDER 0
+#endif
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csMix(uint3 g : SV_GroupID, uint3 l : SV_GroupThreadID) {
+    const uint tile = p.list[4u + g.x];
+    const uint2 xy = uint2(tile & 0xffffu, tile >> 16u) * 16u + uint2(g.y & 1u, g.y >> 1u) * 8u + l.xy;
+    if (any(xy >= uint2(S->width, S->height))) return;
+    const float2 x = float2(xy) + 0.5;
+    const Moves mv = p.m->moves[g.x];
+    const uint n = p.m->instants;
+    Sum sum = {};
+    uint hidden = 0, lost = 0;
+    float2 last = 0.0, lastUnder = 0.0;  // how far the surface was that the instant before showed
+    const uint cell = (xy.x & 3u) | (xy.y & 3u) << 2u;
+    for (uint i = 0; i < n; ++i) {
+        const float t = 2.0 * (float(i) + 0.5) / float(n) - 1.0;
+        Found best = { x, 1e31, false };
+        uint draw;
+        for (uint m = 0; m <= mv.n; ++m) {
+            const float2 q = x - (m == mv.n ? last : t < 0.0 ? -t * mv.v[m].xy : t * mv.v[m].zw);
+            if (best.any && all(abs(q - best.at) < 0.75)) continue;
+            const Found f = follow(p.m->near, x, q, i, draw);
+            if (f.any && f.depth < best.depth) best = f;
+        }
+        if (best.any) { last = x - best.at; readAt(best.at, kNone, sum); continue; }
+        ++hidden;
+#if UNDER
+        uint which = kNone;
+        for (uint m = 0; m <= mv.n; ++m) {
+            const float2 q = x - (m == mv.n ? lastUnder : t < 0.0 ? -t * mv.v[m].xy : t * mv.v[m].zw);
+            if (best.any && all(abs(q - best.at) < 0.75)) continue;
+            const Found f = follow(p.m->under, x, q, i, draw);
+            if (f.any && f.depth < best.depth) best = f, which = draw;
+        }
+        if (best.any) { lastUnder = x - best.at; readAt(best.at, which, sum); continue; }
+#endif
+        ++lost;
+#ifdef HIDDEN
+        const float4 at = S->pattern[cell * 16u + i % 16u];
+        const float time = (float(i) + 0.5) / float(n);
+        const float stood = (floor(time * float(MOMENTS * TLASES)) + 0.5) / float(MOMENTS * TLASES) * float(S->nsteps);
+        const uint step = min(uint(time * float(S->nsteps)), S->nsteps - 1u);
+        const Met met = trace(lineOf(cameraAt(time * float(S->nsteps)), float2(xy) + at.yz), time);
+        if (!met.any) { sum.add(behind(step), 1.0); continue; }
+        const Draw d = S->draws[met.draw];
+        sum.add(shadeSpot(met.draw, spotOf(d, cornersOf(d, met.prim), matrixAt(d, stood), met.share, step), step), 1.0);
+#else
+        readAt(x, kNone, sum);
+#endif
+    }
+    const float by = 1.0 / float(n);
+    accO[xy] = float4(sum.o * by, 1.0);
+    accL[xy] = float4(sum.l * by, sum.a * by);
+#ifdef COUNT
+    InterlockedAdd(p.counts[0], n);
+    InterlockedAdd(p.counts[1], hidden);
+    InterlockedAdd(p.counts[2], lost);
+    InterlockedAdd(p.counts[3], mv.n);
+#endif
+}
+#if UNDER
+// The layer under the view's nearest surfaces: UNDER rays a pixel, each to the first thing that is not the nearest one there.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csUnder(uint3 g : SV_GroupID, uint3 l : SV_GroupThreadID) {
+    const uint tile = p.list[4u + g.x];
+    const uint2 xy = uint2(tile & 0xffffu, tile >> 16u) * 16u + uint2(g.y & 1u, g.y >> 1u) * 8u + l.xy;
+    if (any(xy >= uint2(S->width, S->height))) return;
+    const uint2 near = p.m->near[pixelNo(int2(xy))];
+    const Camera c = S->cams[S->moving != 0u ? p.step : 0u];
+    Sum sum = {};
+    uint2 first = 0u;
+    uint traced = 0u;
+    if (near.x == 0u) sum.add(behind(p.step), 1.0);
+    else {
+        for (uint r = 0; r < UNDER; ++r) {
+            const Line way = lineOf(c, float2(xy) + (UNDER == 1 ? float2(0.5) : k4[r & 3u]));
+            RayDesc ray = rayOf(way);
+            ray.TMin = asfloat(near.y) * 1.0001;
+            Met m = {};
+            for (uint k = 0; k < 4u; ++k) {
+                RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_FORCE_OPAQUE> q;
+                q.TraceRayInline(tlas[0], RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_FORCE_OPAQUE, 0xffu, ray);
+                while (q.Proceed()) {}
+                ++traced;
+                m.any = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+                if (!m.any) break;
+                m.draw = memberOf(q.CommittedInstanceID(), q.CommittedGeometryIndex());
+                m.prim = q.CommittedPrimitiveIndex();
+                m.share = q.CommittedTriangleBarycentrics();
+                m.depth = q.CommittedRayT();
+                if (m.draw + 1u != near.x) break;
+                ray.TMin = m.depth * 1.0001;
+            }
+            if (!m.any) { sum.add(behind(p.step), 1.0 / float(UNDER)); continue; }
+            if (first.x == 0u || m.depth < asfloat(first.y)) first = uint2(m.draw + 1u, asuint(m.depth));
+            const Draw d = S->draws[m.draw];
+            sum.add(shadeSpot(m.draw, spotOf(d, cornersOf(d, m.prim), matrixAt(d, float(p.step)), m.share, p.step), p.step), 1.0 / float(UNDER));
+        }
+    }
+    p.m->under[pixelNo(int2(xy))] = first;
+    each[xy] = float4(sum.o, 1.0);
+    each[xy + uint2(S->width, 0u)] = float4(sum.l, sum.a);
+#ifdef COUNT
+    InterlockedAdd(p.counts[4], traced);
+#endif
+}
+#endif
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csCopy(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= uint2(S->width, S->height))) return;
+    accO[t.xy] = outO[t.xy];
+    accL[t.xy] = outL[t.xy];
 }
 #endif

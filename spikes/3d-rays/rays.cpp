@@ -7,7 +7,10 @@
 //   truth:MOMENTS,PLACES[,STEP] the exact picture: PLACES places at each of MOMENTS moments (of STEP alone if given)
 //   agree[:STEP]                rays against the raster's numbers at its own places
 //   edge:NAME,SAMPLES,RAYS,NEAR,STEP   one instant; RAYS more at pixels whose samples see several surfaces (NEAR: or beside one)
-//   blur:NAME,RAYS,HOW,FIRST,STAY      the tiles of TILES; HOW: m8, m8xK (K structures of 8 moments) or motion (the driver's)
+//   mix:NAME,INSTANTS,UNDER,HIDDEN,EDGE   the tiles of TILES from one view in the middle of the shutter, each draw where it is at each
+//                               instant; UNDER rays a pixel (0, 1, 4) for the layer under the view; HIDDEN: m8xK, rays at the
+//                               instant itself for what neither shows, or 0; EDGE rays more at the view's edge pixels
+//   blur:NAME,RAYS,HOW,FIRST,STAY,BASE the tiles of TILES; BASE: so many rays at first, the rest where they met several things; HOW: m8, m8xK (K structures of 8 moments) or motion (the driver's)
 // Environment: TILES (a file of x | y << 16), TIMED (seconds of timing for each arm, 0: none), REPEAT, BAKED=1 (all that stands
 // still in one structure), SLANGC, SHADERS. A picture is OUT.NAME.f16: RGBA16F twice, W x H each: display-linear light, then
 // radiance and its share; the truth's are 32-bit floats (.f32). One JSON object a line on standard output.
@@ -397,8 +400,10 @@ struct Gpu {
   }
 };
 
-struct Push { Address scene = 0, list = 0, counts = 0; U step = 0, tiles = 0, a = 0, b = 0; };
-static_assert(sizeof(Push) == 40);
+struct Push { Address scene = 0, list = 0, counts = 0; U step = 0, tiles = 0, a = 0, b = 0; Address mix = 0; };
+static_assert(sizeof(Push) == 48);
+struct Moves { U n; float v[8][4]; };
+struct MixData { Address near, under, at, slot, moves; U instants, still; };
 struct SceneData {
   Address steps, cams, clips, recs, draws, mats, meshes, chunks, members, pattern;
   U nsteps, width, height, lamps;
@@ -523,10 +528,7 @@ class Study {
     const std::string view = d;
     d += " -DRAYS=" + std::to_string(rays) + " -DMOMENTS=1";
     if (rays) {
-      d += " '-DPLACES=";
-      const auto at = more_places(samples, rays);
-      for (U k = 0; k < rays; ++k) d += (k ? "," : "") + std::string("{") + std::to_string(at[k][0]) + "," + std::to_string(at[k][1]) + "}";
-      d += "'";
+      d += places(samples, rays);
       build("m1", step, 0);
     }
     const std::string counted = d + " -DCOUNT=1";
@@ -552,11 +554,13 @@ class Study {
          << ",\"fresh_a_pixel\":" << (n[0] ? double(n[1]) / n[0] : 0) << ",\"id_mb\":" << double(ids[which].bytes) / 1e6 << ",\"depth_mb\":" << double(deep[which].bytes) / 1e6;
     time(name, passes(false), more.str());
   }
-  void blur(const std::string& name, U rays, const std::string& how, bool first, bool stay) {
+  void blur(const std::string& name, U rays, const std::string& how, bool first, bool stay, U base) {
     if (!ntiles) fail("no TILES");
     build(how, 0, 0);
     const bool moves = how == "motion";
     std::string d = "-DRAYS=" + std::to_string(rays) + (first ? " -DFIRST=1" : "") + (stay ? " -DSTAY=1" : "") + (moves ? " -DMOTION=1" : " -DTLASES=" + std::to_string(tops.size()) + " -DMOMENTS=" + std::to_string(top_moments));
+    if (base && moves) fail("a base only with ray queries");
+    if (base) d += " -DBASE=" + std::to_string(base) + (env("SPREAD").empty() ? "" : " -DSPREAD=" + env("SPREAD"));
     choose_pattern(rays);
     const U step = f.steps / 4;
     const auto passes = [&](bool count) {
@@ -576,17 +580,164 @@ class Study {
                      g.vkCmdTraceRaysKHR(c, &t.gen, &t.miss, &t.hit, &t.call, 16, 16 * ntiles, 1);
                      Gpu::barrier(c);
                    }});
+      if (base) {
+        v.push_back({"where", [=, this](VkCommandBuffer c) { zero(c, list.b); Push p = push(step); p.list = tiles.a, p.a = U(list.a), p.b = U(list.a >> 32); indirect(c, g.compute("csWhere", d), p, tiles.b); }});
+        v.push_back({"more", [=, this](VkCommandBuffer c) { Push p = push(step); p.counts = counts.a; indirect(c, g.compute("csMore", d + (count ? " -DCOUNT=1" : "")), p, list.b); }});
+      }
       return v;
     };
-    clear(shown[0]), clear(shown[1]);
+    clear(shown[0]), clear(shown[1]), clear(mask);
     std::memset(counts.p, 0, 64);
     play(passes(true));
     save(name, shown, 8, "f16");
     const U* n = static_cast<const U*>(counts.p);
     std::ostringstream more;
-    more << ",\"rays\":" << rays << ",\"how\":\"" << how << "\",\"first\":" << first << ",\"stay\":" << stay << ",\"tiles\":" << double(ntiles) * 256 / f.width / f.height << ",\"rays_m\":" << double(ntiles) * 256 * rays / 1e6
+    more << ",\"rays\":" << rays << ",\"how\":\"" << how << "\",\"first\":" << first << ",\"stay\":" << stay << ",\"tiles\":" << double(ntiles) * 256 / f.width / f.height << ",\"base\":" << base << ",\"rays_m\":" << n[0] / 1e6 << ",\"rays_a_pixel\":" << double(n[0]) / ntiles / 256
          << ",\"from_first\":" << (n[0] ? double(n[1]) / n[0] : 0) << ",\"instances\":" << instances << ",\"top_mb\":" << double(top_bytes) / 1e6;
     time(name, passes(false), more.str());
+  }
+  // One view of the shutter's middle, looked up.
+  void mix(const std::string& name, U instants, U under, const std::string& hidden, U edge_rays) {
+    if (!ntiles) fail("no TILES");
+    const U step = f.steps / 2, w = f.width, h = f.height, across = (w + 15) / 16, down = (h + 15) / 16;
+    const bool rays = hidden != "0";
+    if (rays && (under || edge_rays)) fail("one structure for rays at a time");
+    build(rays ? hidden : "m1", step, 0);
+    choose_pattern(16);
+    // What moves as one has one slot; what stands still has the first.
+    std::map<std::string, U> slots{{"", 0}};
+    std::vector<U> slot(f.draws.size());
+    std::vector<U> first{~0u};
+    for (U d = 0; d < f.draws.size(); ++d) {
+      const Draw& x = f.draws[d];
+      if (!(x.flags & 4)) continue;
+      const auto [it, fresh] = slots.emplace(std::string(reinterpret_cast<const char*>(&f.matrices[x.first]), f.steps * sizeof(Matrix)), U(first.size()));
+      if (fresh) first.push_back(d);
+      slot[d] = it->second;
+    }
+    const auto blend = [](const auto& a, const auto& b, float t) { auto o = a; for (std::size_t i = 0; i < sizeof(a.r) / 4; ++i) (&o.r[0][0])[i] = (&a.r[0][0])[i] + t * ((&b.r[0][0])[i] - (&a.r[0][0])[i]); return o; };
+    const auto pose = [&](U s, double at) {  // from the world as the view has it to an instant's clip space
+      const U j = std::min(U(at), f.steps - 2);
+      const Clip c = camera_moves ? blend(f.clip(j), f.clip(j + 1), float(at - j)) : f.clip(0);
+      if (!s) return c;
+      const Matrix *m = &f.matrices[f.draws[first[s]].first], now = blend(m[j], m[j + 1], float(at - j)), &a = m[step];
+      double inv[3][3];
+      const double det = a.r[0][0] * (double(a.r[1][1]) * a.r[2][2] - double(a.r[1][2]) * a.r[2][1]) - a.r[0][1] * (double(a.r[1][0]) * a.r[2][2] - double(a.r[1][2]) * a.r[2][0]) + a.r[0][2] * (double(a.r[1][0]) * a.r[2][1] - double(a.r[1][1]) * a.r[2][0]);
+      for (int i = 0; i < 3; ++i) for (int k = 0; k < 3; ++k) { const int p = (k + 1) % 3, q = (k + 2) % 3, u = (i + 1) % 3, v = (i + 2) % 3; inv[i][k] = (double(a.r[p][u]) * a.r[q][v] - double(a.r[p][v]) * a.r[q][u]) / det; }
+      double way[4][4]{};
+      for (int i = 0; i < 3; ++i) {
+        for (int k = 0; k < 3; ++k) for (int n = 0; n < 3; ++n) way[i][k] += now.r[i][n] * inv[n][k];
+        way[i][3] = now.r[i][3];
+        for (int k = 0; k < 3; ++k) way[i][3] -= way[i][k] * a.r[k][3];
+      }
+      way[3][3] = 1;
+      Clip o{};
+      for (int i = 0; i < 4; ++i) for (int k = 0; k < 4; ++k) { double x = 0; for (int n = 0; n < 4; ++n) x += c.r[i][n] * way[n][k]; o.r[i][k] = float(x); }
+      return o;
+    };
+    std::vector<Clip> at(std::size_t(first.size()) * instants);
+    for (U s = 0; s < first.size(); ++s) for (U i = 0; i < instants; ++i) at[s * instants + i] = pose(s, (i + .5) / instants * f.steps);
+    Buffer near = g.buffer(std::size_t(w) * h * 8), below = g.buffer(std::size_t(w) * h * 8), back = g.buffer(std::size_t(w) * h * 8, true);
+    Buffer at_ = g.upload(at), slot_ = g.upload(slot);
+    std::vector<Moves> moves(ntiles);
+    MixData data{near.a, below.a, at_.a, slot_.a, 0, instants, !camera_moves};
+    Buffer first_data = g.upload(std::vector<MixData>{data});
+    const auto pushed = [&](Address mix_at) { Push p = push(step); p.mix = mix_at; return p; };
+    // Which motions reach each tile. The engine has this from its own kernels (sweep and lists); here, once and untimed.
+    g.once([&](VkCommandBuffer c) {
+      raster(c, 0, step);
+      run(c, g.compute("csNearest"), pushed(first_data.a), (w + 7) / 8, (h + 7) / 8);
+      vkCmdFillBuffer(c, below.b, 0, VK_WHOLE_SIZE, ~0u);
+      VkBufferCopy r{0, 0, near.n};
+      vkCmdCopyBuffer(c, near.b, back.b, 1, &r);
+      Gpu::barrier(c);
+    });
+    const U* seen = static_cast<const U*>(back.p);
+    std::vector<U> listed(std::size_t(across) * down, ~0u);
+    { std::ifstream in(env("TILES"), std::ios::binary); for (U k = 0, t; k < ntiles && in.read(reinterpret_cast<char*>(&t), 4); ++k) listed[(t >> 16) * across + (t & 0xffff)] = k; }
+    std::vector<std::vector<Clip>> path(first.size());
+    constexpr U kPath = 9;
+    for (U s = 0; s < first.size(); ++s) for (U i = 0; i < kPath; ++i) path[s].push_back(pose(s, double(i) / (kPath - 1) * f.steps));
+    std::size_t dropped = 0;
+    const auto put = [&](Moves& m, const std::array<float, 4>& v) {
+      for (U k = 0; k < m.n; ++k) { bool same = true; for (int a = 0; a < 4; ++a) same = same && std::fabs(m.v[k][a] - v[a]) < 2; if (same) return; }
+      if (m.n == 8) { ++dropped; return; }
+      std::memcpy(m.v[m.n++], v.data(), 16);
+    };
+    const Camera& eye = f.cameras[camera_moves ? step : 0];
+    for (U ty = 0; ty < down; ++ty)
+      for (U tx = 0; tx < across; ++tx) {
+        Moves own{};
+        std::vector<std::array<std::array<float, 2>, kPath>> ways;
+        for (U y = ty * 16 + 1; y < std::min(h, ty * 16 + 16); y += 2)
+          for (U x = tx * 16 + 1; x < std::min(w, tx * 16 + 16); x += 2) {
+            const U* n = seen + 2 * (std::size_t(y) * w + x);
+            std::array<std::array<float, 2>, kPath> way{};
+            if (n[0] && (slot[n[0] - 1] || camera_moves)) {
+              float depth;
+              std::memcpy(&depth, n + 1, 4);
+              const double px = x + .5, py = y + .5;
+              double p[4] = {0, 0, 0, 1};
+              for (int a = 0; a < 3; ++a) {
+                const double aside = eye.across[a] * px + eye.down[a] * py;
+                p[a] = eye.perspective != 0 ? eye.origin[a] + depth * (eye.ahead[a] + aside) : eye.origin[a] + aside + depth * eye.ahead[a];
+              }
+              for (U i = 0; i < kPath; ++i) {
+                double c[4]{};
+                for (int r = 0; r < 4; ++r) for (int k = 0; k < 4; ++k) c[r] += path[slot[n[0] - 1]][i].r[r][k] * p[k];
+                way[i] = {float((c[0] / c[3] * .5 + .5) * w - px), float((-c[1] / c[3] * .5 + .5) * h - py)};
+              }
+            }
+            const U before = own.n;
+            put(own, {way[0][0], way[0][1], way[kPath - 1][0], way[kPath - 1][1]});
+            if (own.n != before) ways.push_back(way);
+          }
+        for (U m = 0; m < own.n; ++m) {
+          std::vector<U> reached;
+          for (U i = 0; i + 1 < kPath; ++i) {
+            const auto &a = ways[m][i], &b = ways[m][i + 1];
+            const int n = 1 + int(std::max(std::fabs(b[0] - a[0]), std::fabs(b[1] - a[1])) / 8);
+            for (int k = 0; k <= n; ++k) {
+              const float x = tx * 16 + a[0] + (b[0] - a[0]) * float(k) / float(n), y = ty * 16 + a[1] + (b[1] - a[1]) * float(k) / float(n);
+              for (int v = int(std::floor((y + .2f) / 16)); v <= int(std::floor((y + 15.8f) / 16)); ++v)
+                for (int u = int(std::floor((x + .2f) / 16)); u <= int(std::floor((x + 15.8f) / 16)); ++u)
+                  if (u >= 0 && v >= 0 && u < int(across) && v < int(down)) reached.push_back(U(v) * across + U(u));
+            }
+          }
+          std::sort(reached.begin(), reached.end()), reached.erase(std::unique(reached.begin(), reached.end()), reached.end());
+          for (const U r : reached) if (listed[r] != ~0u) put(moves[listed[r]], {own.v[m][0], own.v[m][1], own.v[m][2], own.v[m][3]});
+        }
+      }
+    Buffer moves_ = g.upload(moves);
+    data.moves = moves_.a;
+    Buffer mix_ = g.upload(std::vector<MixData>{data});
+    const std::string d = "-DUNDER=" + std::to_string(under) + (rays ? " -DHIDDEN=1 -DTLASES=" + std::to_string(tops.size()) + " -DMOMENTS=8" : "") + " -DRAYS=16";
+    std::string edges = "-DSAMPLES=4";
+    if (edge_rays) edges += " -DRAYS=" + std::to_string(edge_rays) + " -DMOMENTS=1" + places(4, edge_rays);
+    const auto passes = [&](bool count) {
+      std::vector<Pass> v;
+      const std::string e = d + (count ? " -DCOUNT=1" : "");
+      const auto go = [this, step, &mix_] { Push p = push(step); p.mix = mix_.a, p.counts = counts.a; return p; };
+      v.push_back({"raster", [=, this](VkCommandBuffer c) { raster(c, 0, step); }});
+      v.push_back({"view", [=, this](VkCommandBuffer c) { zero(c, list.b); run(c, g.compute("csView", "-DSAMPLES=4"), push(step), (f.width + 7) / 8, (f.height + 7) / 8); }});
+      if (under || rays || edge_rays) v.push_back({"top", [=, this](VkCommandBuffer c) { rebuild(c); }});
+      v.push_back({"edges", [=, this](VkCommandBuffer c) { indirect(c, g.compute("csEdge", edges), push(step), list.b); }});
+      v.push_back({"nearest", [=, this](VkCommandBuffer c) { run(c, g.compute("csNearest"), go(), (f.width + 7) / 8, (f.height + 7) / 8); }});
+      if (count) v.push_back({"copy", [=, this](VkCommandBuffer c) { run(c, g.compute("csCopy"), go(), (f.width + 7) / 8, (f.height + 7) / 8); }});
+      if (under) v.push_back({"under", [=, this](VkCommandBuffer c) { Push p = go(); p.list = tiles.a; indirect(c, g.compute("csUnder", e), p, tiles.b); }});
+      v.push_back({"lookup", [=, this](VkCommandBuffer c) { Push p = go(); p.list = tiles.a; indirect(c, g.compute("csMix", e), p, tiles.b); }});
+      return v;
+    };
+    std::memset(counts.p, 0, 64);
+    play(passes(true));
+    save(name, sum, 16, "f32");
+    const U* n = static_cast<const U*>(counts.p);
+    std::ostringstream more;
+    const double px = double(ntiles) * 256;
+    more << ",\"instants\":" << instants << ",\"edge_rays\":" << edge_rays << ",\"under\":" << under << ",\"hidden\":\"" << hidden << "\",\"tiles\":" << px / f.width / f.height << ",\"starts_a_pixel\":" << double(n[3]) / px << ",\"dropped\":" << dropped << ",\"hidden_share\":" << double(n[1]) / n[0]
+         << ",\"lost_share\":" << double(n[2]) / n[0] << ",\"under_rays_a_pixel\":" << double(n[4]) / px << ",\"slots\":" << first.size() << ",\"instances\":" << instances << ",\"top_mb\":" << double(top_bytes) / 1e6;
+    time(name, passes(false), more.str());
+    for (Buffer* b : {&near, &below, &back, &at_, &slot_, &first_data, &moves_, &mix_}) g.free(*b);
   }
   void facts() {
     std::printf("{\"what\":\"facts\",\"motion\":%d,\"motion_indirect\":%d,\"clusters\":%d,\"swept_spheres\":%d,\"position_fetch\":%d,\"reorder\":%d}\n", g.motion, g.indirect_motion, g.has("VK_NV_cluster_acceleration_structure"),
@@ -851,6 +1002,12 @@ class Study {
     }
     return {p.begin() + samples, p.end()};
   }
+  static std::string places(U samples, U rays) {
+    std::string d = " '-DPLACES=";
+    const auto at = more_places(samples, rays);
+    for (U k = 0; k < rays; ++k) d += (k ? "," : "") + std::string("{") + std::to_string(at[k][0]) + "," + std::to_string(at[k][1]) + "}";
+    return d + "'";
+  }
   // The blur's rays: for each count, sixteen runs, one for each pixel of a 4 x 4 block. A run is even in time and in place;
   // all runs together are finer in both. Sobol's first three dimensions, each scrambled.
   void pattern() {
@@ -988,7 +1145,8 @@ int main(int argc, char** argv) try {
     else if (what == "truth") s.truth(n(0), n(1), a.size() > 2 ? int(n(2)) : -1);
     else if (what == "agree") s.agree(n(0));
     else if (what == "edge") s.edge(a.at(0), n(1), n(2), n(3), n(4));
-    else if (what == "blur") s.blur(a.at(0), n(1), a.at(2), n(3), n(4));
+    else if (what == "mix") s.mix(a.at(0), n(1), n(2), a.at(3), n(4));
+    else if (what == "blur") s.blur(a.at(0), n(1), a.at(2), n(3), n(4), n(5));
     else fail("no command " + what);
   }
   return 0;
