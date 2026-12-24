@@ -254,7 +254,7 @@ words = [Text("4.5 turns in,", font_size=36, key="in").move_to((-5.35, 1.75, 0))
          Text("1 turn out", font_size=36, key="out").move_to((-5.53, 1.2, 0)),
          MathTex(r"1 + \frac{56}{16} = 4.5", font_size=40, key="ratio").move_to((-5.45, 0.1, 0))]
 
-scene.add(*(Mobject(n) for n in (*still, *moving, view.camera(), *lamps, fill)), *words)
+scene.add(*(Mobject(n) for n in (*still, *moving, view.camera(), fill)), *lamps, *words)
 scene.timeline = Wait(LENGTH, key="length")
 
 if __name__ == "__main__":

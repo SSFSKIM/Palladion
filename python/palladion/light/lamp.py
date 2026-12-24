@@ -444,17 +444,10 @@ def settle(core, compiler) -> None:
 
     reads = _reads_in_scene(core.root, compiler.extra_exprs)
     boxed = {id(r.node) for r in reads if r.channel in ("anchor_box", "points_box")}
-    asked = {(id(r.node), r.property) for r in reads if r.channel == "property"}
     for node in (n.of for n in lit):
         if any(id(n) in boxed for n in _outer(node, None)) or any(c.kind == "warp" for c in node.clips()):
             continue
-        node.bare = True
-        kept = lambda pid: pid in _GROUPS or (id(node), pid) in asked  # noqa: E731, B023
-        node._props = {pid: v for pid, v in node._props.items() if kept(pid)}
-        node._clips = [c for c in node._clips if kept(c.prop.pid)]
-
-
-_GROUPS = frozenset(p.pid for name in dir(N.Group) if isinstance(p := getattr(N.Group, name), N.Prop))
+        node.draws_nothing({r.property for r in reads if r.node is node and r.channel == "property"})
 
 
 def _refuse_flat(lamp: Lamp) -> None:

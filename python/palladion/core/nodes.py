@@ -1282,7 +1282,7 @@ class _Path2D(_Shape):
     # What paints it in place of its fill_color and its stroke_color.
     fill_paint: PaintUse | None = None
     stroke_paint: PaintUse | None = None
-    bare = False  # draws nothing: a place that others stand by, written as a group
+    bare = False  # written as a group, for it draws nothing (`draws_nothing`)
 
     def __init__(self, *children: Node, fill_rule: str = "nonzero", join: str = "miter", cap: str = "butt",
                  miter_limit: float = 4.0, trim_mode: str = "proportion", dash: Dash | None = None, **kw):
@@ -1297,6 +1297,14 @@ class _Path2D(_Shape):
         if dash is not None and not isinstance(dash, Dash):
             raise TypeError("dash= is a Dash")
         self.dash = dash
+
+    def draws_nothing(self, keep=()) -> None:
+        """Makes it, in what is written, a place that others stand by: a group with its transform, its opacity and its clips, and
+        without what is of a drawing, but the properties `keep` (their ids), which something reads."""
+        kept = keep | {p.pid for name in dir(Group) if isinstance(p := getattr(Group, name), Prop)}
+        self.bare = True
+        self._props = {pid: v for pid, v in self._props.items() if pid in kept}
+        self._clips = [c for c in self._clips if c.prop.pid in kept]
 
 
 class Path(_Path2D):

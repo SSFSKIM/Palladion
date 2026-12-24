@@ -52,12 +52,13 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # wire dumps (`pld-ir dump`, its ops by name) equal to the wire before it.
 # foundation_seams' and circle_area's were retaken at schema 37, which puts a narration's text and
 # words in its clip; the other scenes' did not move.
-# foundation_seams' was retaken when its sun got casts_shadows=False.
+# foundation_seams' was retaken when its sun got casts_shadows=False, and when it was said with
+# P.Lamp, whose light has the lamp's place, a bare group, beside it.
 # ranked_dice's and birthday's were retaken when a text took the arrow its face lacks from Noto Sans Math,
 # whose strokes are as heavy as its letters, and no longer from the equations' face.
 DIGESTS = {
     "linux": {
-        "foundation_seams": "8716ac1364e8e59df2d1b8b2ab70b6811e95e2cc4fbded7f690f1726c3b2d257",
+        "foundation_seams": "6c657d8a64df564b7e5731b741cf0462a47629407854a34bccd6c71aefd86abf",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above)
         # Native expressions stay live through the fades. Compared with the previous wire, the
         # only tracks removed were the released translation holds for vertex and rider and the
