@@ -9,6 +9,8 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <span>
@@ -105,6 +107,16 @@ M4 projection(const scene::CameraStep& c, double aspect) {
     p.at(2, 3) = f / (f - n);
     p.at(3, 3) = 1;
   }
+  // Trial: PLD_JITTER="x y", of the picture's half width and height, moves what every sample place sees: the mean over many
+  // such pictures is the picture with that many more places.
+  static const std::array<double, 2> jitter = [] {
+    std::array<double, 2> j{};
+    if (const char* v = std::getenv("PLD_JITTER")) std::sscanf(v, "%lf %lf", &j[0], &j[1]);
+    return j;
+  }();
+  for (int a = 0; a < 2; ++a)
+    if (c.projection == schema::Projection::Perspective) p.at(a, 2) = -jitter[size_t(a)];
+    else p.at(a, 3) = jitter[size_t(a)];
   return p;
 }
 
