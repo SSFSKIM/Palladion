@@ -115,6 +115,11 @@ int main(int argc, char** argv) {
         if (!covers(r, p)) continue;
         std::printf("node %u %s alpha %.4f half width %.4f join %d cap %d colour %.3f %.3f %.3f\n", d.node, r.stroke ? "stroke" : "fill",
                     d.alpha, r.half_width, int(r.join), int(r.cap), d.paint.color[0], d.paint.color[1], d.paint.color[2]);
+        if (d.paint.kind == Paint::Kind::Soft) {
+          const auto& m = d.paint.to_gradient;
+          std::printf("  blurred by %.4f and %.4f pixels, %zu draws\n", d.paint.sigma[0] / std::hypot(m[0], m[2]),
+                      d.paint.sigma[1] / std::hypot(m[1], m[3]), d.paint.source->draws.size());
+        }
         for (const Contour& c : r.contours) {
           if (c.segments.size() > 6) continue;
           std::printf("  %s from %.17g %.17g\n", c.closed ? "closed" : "open", c.start.x, c.start.y);

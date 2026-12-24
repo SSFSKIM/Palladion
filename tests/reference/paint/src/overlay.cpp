@@ -194,8 +194,9 @@ constexpr double kMostPeriods = 12;  // of stripes in a pixel; with more its err
 // The trapezoid is cut where the two rules differ most, until what they differ by adds up to the
 // level's tolerance. Where no cutting resolves a paint (stripes without end about a radial gradient's
 // focus) the count of parts ends it, and the difference between levels says what is left.
+// `periods`: of the finest detail to the pixel's side; `points`: the fewer of the first two rules' along a side.
 template <class F>
-Rgba integral(const Trapezoid& whole, int level, F&& f, double periods) {  // periods: to the pixel's side
+Rgba integral(const Trapezoid& whole, int level, F&& f, double periods, int points) {
   struct Part {
     double off;
     Trapezoid t;
@@ -228,7 +229,7 @@ Rgba integral(const Trapezoid& whole, int level, F&& f, double periods) {  // pe
       }
     std::make_heap(parts.begin(), parts.end());
   } else {
-    parts.push_back(part(whole, std::min(2 + level, 5)));
+    parts.push_back(part(whole, points));
     off = parts.front().off;
     if (off <= enough) return parts.front().value;
   }
@@ -338,6 +339,9 @@ struct Overlay::Impl {
     std::vector<mix::Shader::Line> lines;
     std::vector<mix::Shader::Circle> circles;
   };
+
+  // The cells of a blurred picture are many to a sigma, and their Gaussian mean is what counts.
+  int points(int level) const { return pixels ? std::min(2 + level, 5) : 1; }
 
   bool filled(std::uint32_t region, int wind) const {
     const Region& r = picture.regions[region];
@@ -525,7 +529,7 @@ struct Overlay::Impl {
           }
         }
         const Trapezoid part{ys[k], ys[k + 1], side[0][0], side[0][1], side[1][0], side[1][1]};
-        if (part.area() > 0) sum = sum + integral(part, level, mix, periods);
+        if (part.area() > 0) sum = sum + integral(part, level, mix, periods, points(level));
       }
     };
     const std::function<void(std::vector<P2>, std::size_t)> cut = [&](std::vector<P2> q, std::size_t n) {
@@ -629,7 +633,7 @@ struct Overlay::Impl {
             const bool squares = known && std::any_of(w.covering.begin(), w.covering.end(), [&](std::uint32_t d) { return shaders[d].squares(); });
             sum = sum + (constant(w.covering) ? t.area() * mix(0, 0)
                          : squares            ? by_squares(w, t, level, mix, periods)
-                                              : integral(t, level, mix, periods));
+                                              : integral(t, level, mix, periods, points(level)));
           }
           if (k == sides.size()) break;
           if (sides[k].cut->region != kSeam) w.wind[sides[k].cut->region] += sides[k].cut->dir;
