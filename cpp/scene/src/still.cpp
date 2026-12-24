@@ -134,7 +134,7 @@ void StillFinder::changes_of(std::span<const std::uint32_t> nodes, const Varies:
   for (std::uint32_t n : nodes) {
     const eval::NodePrep& p = e_.nodes[n];
     // Everything of its own but its place, and that by itself.
-    take_of(n, [](const EvalStep& s) {
+    take_of(n, [&](const EvalStep& s) {
       if (alone_ && s.node == space_ && (s.kind == Kind::Paint || (s.kind == Kind::Property && among(s.property, kOfTheLayer)))) return false;
       return s.kind != Kind::Transform && !(s.kind == Kind::Property && among(s.property, kTransformProps));
     });

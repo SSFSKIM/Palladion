@@ -29,6 +29,8 @@ class FrameLayers {
   const std::vector<std::int64_t>& times() const { return times_; }
   /// Whether something stands apart, so that the overlay's walk has nodes to leave out.
   bool any() const { return any_; }
+  /// Whether a layer that is shown stands in the world.
+  bool world() const { return world_; }
   /// Whether node i's draws, with all below it, are none that the overlay's walk writes: a layer that stands in the world,
   /// or flat but not as the view group places it.
   bool apart(std::uint32_t i) const { return any_ && e_.nodes[i].layered && stands_[layer(i)] != Way::Plain; }

@@ -1036,6 +1036,7 @@ std::shared_ptr<const OverlayStep> Writer::layer_content(std::uint32_t node, con
 
 std::vector<SeenLayer> Writer::world_layers(const Scene& sc) {
   std::vector<SeenLayer> out;
+  world_kept_.clear();
   if (!ctx_.stand) return out;
   for (eval::FrameLayers::Picture& p : ctx_.stand->pictures()) {
     SeenLayer l;

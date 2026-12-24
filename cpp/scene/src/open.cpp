@@ -59,6 +59,10 @@ std::vector<ir::Hash> OpenedScene::meshes() const {
 }
 
 bool OpenedScene::draws_3d() const { return impl_->evaluator->draws_3d(); }
+bool OpenedScene::has_world() const { return impl_->e->in_world; }
+bool OpenedScene::shows_world(std::int64_t frame) const {
+  return impl_->e->in_world && impl_->e->grid.frame_in_range(frame) && eval::FrameLayers(*impl_->e, frame, {}).world();
+}
 
 std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
   std::vector<Formula> out;
