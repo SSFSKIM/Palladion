@@ -55,7 +55,7 @@ struct Package {
   // Its frames from `first` on; keyed so that a still run is one position, as the daemon plans them.
   source::Shot shot(std::int64_t first, U count, const eval::Shutter& shutter) const {
     source::Shot s;
-    s.name = name, s.duration = scene->duration();
+    s.name = name, s.duration = scene->duration(), s.draws_3d = scene->draws_3d();
     s.open = [scene = scene] { return std::make_shared<source::SceneWorkers>(scene); };
     if (!count) return s;
     s.frames.resize(count);
@@ -115,7 +115,7 @@ class Program {
     require(job.sinks.back() != nullptr, why);
     job.spec.id = 1;
     if (timed) job.spec.window = 1;
-    job.spec.streams.push_back({film->positions(), 0});
+    job.spec.streams.push_back({.positions = film->positions(), .starts = film->starts()});
     job.source = film;
     const auto start = std::chrono::steady_clock::now();
     engine.add(std::move(job));

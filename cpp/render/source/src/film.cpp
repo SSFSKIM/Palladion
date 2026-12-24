@@ -35,6 +35,16 @@ FilmSource::FilmSource(std::vector<Shot> shots, With with, std::vector<Passage> 
   }
   needed_.assign(shots_.size(), ~0u);
   const auto needs = [&](std::size_t shot) { needed_[shot] = std::min(needed_[shot], std::uint32_t(lengths_.size())); };
+  // The shots in 3D that the last position showed, each as a whole frame or in a mix.
+  std::vector<std::pair<std::size_t, bool>> in_3d;
+  const auto shows = [&](std::initializer_list<std::optional<std::size_t>> of, bool mix) {
+    std::vector<std::pair<std::size_t, bool>> now;
+    for (const auto& shot : of)
+      if (shot && shots_[*shot].draws_3d) now.emplace_back(*shot, mix);
+    const bool fresh = std::ranges::any_of(now, [&](const auto& s) { return std::ranges::find(in_3d, s) == in_3d.end(); });
+    if (fresh && !lengths_.empty()) starts_.push_back(std::uint32_t(lengths_.size()));
+    in_3d = std::move(now);
+  };
   auto passage = passages_.begin();
   const auto put = [&](Part part) { parts_.push_back(part), ends_.push_back(std::uint32_t(lengths_.size())); };
   for (std::size_t i = 0; i <= shots_.size(); ++i) {
@@ -42,6 +52,8 @@ FilmSource::FilmSource(std::vector<Shot> shots, With with, std::vector<Passage> 
       for (const Mix& m : passage->frames) {
         if (m.first) needs(m.first->shot);
         if (m.second) needs(m.second->shot);
+        const auto shot = [](const std::optional<Mix::Frame>& f) { return f ? std::optional<std::size_t>(f->shot) : std::nullopt; };
+        shows({shot(m.first), shot(m.second)}, m.weight < m.of);
         lengths_.push_back(1);
       }
       put({true, std::uint32_t(passage - passages_.begin())});
@@ -51,7 +63,7 @@ FilmSource::FilmSource(std::vector<Shot> shots, With with, std::vector<Passage> 
     if (!s.open || (s.frames.empty() && asked_[i].empty()))
       throw std::invalid_argument(s.name + " has no frames, or no way to open it");
     const auto runs = PackageSource::runs_of(s.frames, s.keys, s.duration);
-    if (!runs.empty()) needs(i);
+    if (!runs.empty()) needs(i), shows({i}, false);
     for (const auto& run : runs) lengths_.push_back(std::uint32_t(run.length));
     left_[i] += std::uint32_t(runs.size());
     put({false, std::uint32_t(i)});

@@ -5649,5 +5649,93 @@ TEST(OpenStream, DryIsNotDone) {
   expectRed(openFromNothing(), Mutation::DryStreamEnds, "progress: job 1 finished with a stream open");
 }
 
+// ---- A shot that begins inside a stream (StreamSpec::starts) ----------------------------------------------------------
+
+// Three positions in one window, and the second begins a shot: the third is described and no more until it is clean.
+WorldConfig startIn(const std::string& name, std::uint64_t room, std::uint32_t positions = 3, std::uint32_t window = 3) {
+  WorldConfig w = world("start/" + name, room);
+  w.jobs.push_back(job(1, positions, 1, 0, window));
+  w.jobs[0].spec.streams[0].starts = {1};
+  return w;
+}
+// What a start is for: it meets a size too small, and its retry is the one that shows the size.
+WorldConfig startOverflows() {
+  WorldConfig w = startIn("overflow", 4);
+  w.jobs[0].positions[1].frame.overflow = true;
+  w.jobs[0].positions[1].frame.demand = 2;
+  return w;
+}
+// The retry finds no room beside the frame before it, so the start goes cold; and all wait for memory in turn.
+WorldConfig startTight() {
+  WorldConfig w = startIn("tight", 2);
+  w.jobs[0].positions[1].frame.overflow = true;
+  w.jobs[0].positions[1].frame.demand = 2;
+  return w;
+}
+// It is thrown out at any point, by a revocation, a cancel of its attempt or a refusal before it records.
+WorldConfig startLost(const std::string& how) {
+  WorldConfig w = startIn(how, 3);
+  if (how == "revoked") w.revokes = 1;
+  else if (how == "cancelled") w.cancels = 1;
+  else w.jobs[0].positions[1].refuseBeforeRecordOnce = true;
+  return w;
+}
+// Its set and the next one's do not fit together, nor beside the first's.
+WorldConfig startLoads() {
+  WorldConfig w = startIn("loads", 3);
+  w.core.residentLimit = 6;
+  for (std::uint32_t p = 0; p < 3; ++p) w.jobs[0].positions[p].ranges = {{RangeId(10 + p), 4}};
+  return w;
+}
+// The third begins another shot: it goes ahead beside the second, and the fourth waits for the third alone.
+WorldConfig startTwice() {
+  WorldConfig w = startIn("twice", 2, 4, 3);
+  w.jobs[0].spec.streams[0].starts = {1, 2};
+  return w;
+}
+// Told of with the positions of a stream that grows.
+WorldConfig startGrows() {
+  WorldConfig w = openStream("start", 1, 3, 3);
+  w.jobs[0].spec.window = 3;
+  w.jobs[0].laterStarts = {1};
+  w.jobs[0].positions[1].frame.overflow = true;
+  w.jobs[0].positions[1].frame.demand = 2;
+  return w;
+}
+// Frames of 3 against a T_q of 4, so that one runs and the others wait: the third, which begins a shot, passes the second.
+WorldConfig startPasses(bool edit) {
+  WorldConfig w = startIn(edit ? "passes/edit" : "passes", 4);
+  w.jobs[0].spec.streams[0].starts = {2};
+  for (PositionPlan& p : w.jobs[0].positions) p.frame.estimate = 3;
+  if (edit) w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+TEST(Start, Worlds) {
+  using Ends = std::set<std::string>;
+  struct Case {
+    WorldConfig w;
+    bool lost = false, ahead = false;
+    Ends ends = {"none;"};
+  };
+  for (const Case& c : {Case{startOverflows()}, Case{startTight(), true}, Case{startLost("revoked"), true}, Case{startLost("cancelled"), true},
+                        Case{startLost("refused"), true}, Case{startLoads()}, Case{startTwice()}, Case{startGrows()},
+                        Case{startPasses(false), false, true}, Case{startPasses(true), false, true, {"none;none;"}}}) {
+    SCOPED_TRACE(c.w.name);
+    const Result r = run(c.w);
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, c.ends);
+    if (!c.ahead) EXPECT_GT(r.witness.behindStarts, 0u);
+    if (c.lost) EXPECT_GT(r.witness.startsLost, 0u);
+    if (c.ahead) EXPECT_GT(r.witness.startsAhead, 0u);
+  }
+}
+TEST(Start, Mutants) {
+  expectRed(startOverflows(), Mutation::StartOpensAtOnce, "start: position 2 is made before");
+  expectRed(startOverflows(), Mutation::StartOpensAtSubmit, "start: position 2 is made before");
+  expectRed(startGrows(), Mutation::ExtendDropsStarts, "start: position 2 is made before");
+  expectRed(startPasses(false), Mutation::StartWaitsItsTurn, "start: position 1 is submitted before");
+}
+
 }  // namespace
 }  // namespace palladion::render::loop::model

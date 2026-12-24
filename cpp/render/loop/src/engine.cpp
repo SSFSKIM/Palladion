@@ -957,6 +957,7 @@ void Engine::extend(JobId job, std::uint32_t stream, StreamMore more) {
   e.stream = stream;
   e.value = more.positions;
   e.flag = more.last;
+  e.starts = std::move(more.starts);
   post(e);
 }
 

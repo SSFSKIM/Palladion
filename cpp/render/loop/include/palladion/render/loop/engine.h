@@ -158,6 +158,7 @@ struct EngineJob {
 struct StreamMore {
   std::uint32_t positions = 0;  // in all, never fewer than before
   bool last = false;            // no more will come
+  std::vector<std::uint32_t> starts = {};  // of the new ones (StreamSpec::starts)
 };
 
 // One submitted segment, as a test playing the GPU needs it (EngineOptions::onSubmitted).

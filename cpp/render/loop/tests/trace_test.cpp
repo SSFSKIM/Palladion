@@ -3286,6 +3286,12 @@ TEST(TraceLoop, AProductTakenAndGoneBetweenTwoWalks) {
   EXPECT_GT(w.of(1).back().units, 1u) << "the frame was not made again with everything published";
 }
 
+bool within(std::chrono::milliseconds bound, const std::function<bool()>& f) {
+  for (const auto until = std::chrono::steady_clock::now() + bound; !f(); std::this_thread::sleep_for(1ms))
+    if (std::chrono::steady_clock::now() > until) return false;
+  return true;
+}
+
 // ---- Room to spare on a learned size --------------------------------------------------------------------------------
 
 constexpr std::uint64_t kMiB = 1 << 20;
@@ -3368,6 +3374,78 @@ TEST(TraceLoop, AFrameIsSizedWhenItsTurnForMemoryComes) {
   const auto rising = run(1.012, 3 * charge);  // two of them, since the last needs 1.4 times the first's
   EXPECT_EQ(redrawn(*rising), first);
   EXPECT_GT(resizes(*rising), 0u);
+}
+
+// A cut into a shot whose frames need four times as much, well inside the stream. Its first frame meets the size that is
+// too small, and only that one: those after it are made once it is clean, which is long before their turn, since it goes
+// ahead of the frames before it. The frames are the same as without. Known from the start, or told of as the stream grows.
+TEST(TraceLoop, AShotsFirstFrameGoesAheadOfItsWindow) {
+  constexpr std::uint32_t kPositions = 44, kCut = 20, kWindow = 12, kFrom = kCut + 1 - kWindow;
+  enum class Told { Never, First, Later };
+  struct Ran {
+    std::vector<std::uint32_t> redrawn, order;  // the positions drawn again, and each round's as the GPU took them
+    std::map<std::uint32_t, std::vector<ir::Hash>> keys;
+    std::vector<std::uint64_t> frames;
+    std::uint64_t charge = 0;
+  };
+  const auto run = [&](Told told, std::uint64_t memory) {
+    gpu::DeviceOptions device;
+    device.budgets.frame = memory;
+    ShotRig w(false, device);
+    Ran out;
+    std::mutex m;
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+      const std::uint32_t pos = segs.front().pos;
+      std::this_thread::sleep_for(1ms);
+      // With room for all, a frame that is just before the cut ends once the first one after it is ready for the GPU.
+      if (!memory && pos >= kFrom && pos < kCut)
+        EXPECT_TRUE(within(10s, [&] {
+          bool ready = false;
+          w.r.engine->read([&](const Core& c) {
+            const AttemptId first = c.current(1, 0, kCut);
+            ready = first && c.phase(first) >= Phase::Recorded;
+          });
+          return ready;
+        }));
+      Decision d;
+      d.used = pos < kCut ? 100'000 : 400'000;
+      std::scoped_lock l(m, w.m);
+      out.order.push_back(pos);
+      for (const ShotRig::Asked& a : w.asked)
+        if (a.pos == pos) d.held = std::uint32_t(std::min(a.nodes.value_or(1024), a.store.value_or(1024)));
+      return d;
+    };
+    const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w.r, 1, Class::Master, 64, kPositions, kWindow, sink);
+    j.source = std::make_shared<ShotSource>(w.r, *j.preset, 4, kPositions, kMoving, kMoving);
+    StreamSpec& s = j.spec.streams[0];
+    if (told == Told::First) s.starts = {kCut};
+    if (told == Told::Later) s.positions = 5, s.open = true;
+    w.r.engine->add(std::move(j));
+    if (told == Told::Later) {
+      w.r.engine->extend(1, 0, {.positions = kCut + 3, .starts = {kCut}});
+      w.r.engine->extend(1, 0, {.positions = kPositions, .last = true});
+    }
+    w.delivered(1, *sink, kPositions);
+    for (const ShotRig::Made& x : w.of(1)) {
+      if (x.retry) out.redrawn.push_back(x.pos);
+      out.keys[x.pos] = x.keys;
+      out.charge = std::max(out.charge, x.charge);
+    }
+    out.frames = sink->keys();
+    return out;
+  };
+  const Ran without = run(Told::Never, 0);
+  EXPECT_GT(without.redrawn.size(), 2u) << "nothing here to spare a film";
+  for (const auto& [told, frames] : {std::pair{Told::First, 0u}, {Told::Later, 0u}, {Told::First, 3u}}) {
+    SCOPED_TRACE(std::to_string(int(told)) + ", room for " + std::to_string(frames));
+    const Ran with = run(told, frames * without.charge);
+    EXPECT_EQ(with.redrawn, (std::vector<std::uint32_t>{0, kCut}));
+    EXPECT_EQ(with.keys, without.keys);
+    EXPECT_EQ(with.frames, without.frames);
+    // The clean one of its two rounds was done with half the frames before it still to come.
+    if (!frames) EXPECT_LT(std::ranges::find(std::ranges::find(with.order, kCut) + 1, with.order.end(), kCut), std::ranges::find(with.order, kCut - 2));
+  }
 }
 
 // A frame that fits its limit without room to spare, and not with it, is made without: in the same attempt, still with
@@ -4221,12 +4299,6 @@ TEST(TraceLoop, ThePoolFollowsTheMachine) {
   EXPECT_EQ(r.engine->poolThreads(), 5u);
   r.reopen([](EngineOptions& o) { o.poolThreads = 0; });
   EXPECT_EQ(r.engine->poolThreads(), defaultPoolThreads(cpus));
-}
-
-bool within(std::chrono::milliseconds bound, const std::function<bool()>& f) {
-  for (const auto until = std::chrono::steady_clock::now() + bound; !f(); std::this_thread::sleep_for(1ms))
-    if (std::chrono::steady_clock::now() > until) return false;
-  return true;
 }
 
 // A job that names no window has twice the pool's threads in flight, and one that names one has that many.

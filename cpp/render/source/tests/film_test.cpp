@@ -417,6 +417,29 @@ TEST_F(FilmTest, AMixOfOnePictureAloneIsThatPicture) {
   EXPECT_EQ(whole->contexts.size(), 1u);
 }
 
+// Where a stream that shows the film meets something in 3D that it didn't show so before (StreamSpec::starts).
+TEST_F(FilmTest, AShotIn3DStartsWhereItIsFirstShown) {
+  const Scene solid = shot_scene(3, 5, 5), flat = flat_shot(13, 14);
+  ASSERT_TRUE(solid && flat);
+  const auto shows = [&](const std::vector<Shot>& shots, const std::vector<Passage>& passages) {
+    return std::vector<std::uint32_t>(FilmSource(shots, mixing(), passages).starts());
+  };
+  // Four frames that move of each.
+  Shot a = shot("a", solid, 0, 4), b = a, two = shot("2D", flat, 0, 4);
+  EXPECT_FALSE(two.draws_3d);
+  a.draws_3d = b.draws_3d = solid->draws_3d();
+  using At = std::vector<std::uint32_t>;
+  EXPECT_EQ(shows({a, b, two, a}, {}), (At{4, 12}));  // the stream's own first position is none
+  EXPECT_EQ(shows({two, two}, {}), At{});
+  const auto frame = [](std::uint32_t shot, std::int64_t f) { return Mix::Frame{shot, f}; };
+  const Passage dissolve{1, {{frame(0, 4), frame(1, 0), {}, 1, 3}, {frame(0, 4), frame(1, 1), {}, 2, 3}}};
+  EXPECT_EQ(shows({two, a}, {dissolve}), (At{4, 6}));
+  EXPECT_EQ(shows({two, two}, {dissolve}), At{});
+  // Through a colour: down from the one shot, then up to the other, whose last mix is its own picture.
+  const Passage fade{1, {{frame(0, 4), {}, {}, 1, 2}, {{}, {}, {}, 1, 2}, {{}, frame(1, 0), {}, 1, 2}, {{}, frame(1, 1), {}, 2, 2}}};
+  EXPECT_EQ(shows({two, a}, {fade}), (At{6, 7}));
+}
+
 // A job of a passage alone: the shot has no frame of its own here, and is let go of after the last mix.
 TEST_F(FilmTest, AShotMayBeThereForAPassageAlone) {
   const Scene scene = shot_scene(2, 6, 4);
