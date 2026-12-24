@@ -2,6 +2,7 @@
 // of each, for the tests on a device and on the trace.
 #pragma once
 #include <cstring>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -113,7 +114,7 @@ struct PicturesWorld {
   schema::PresetSettingsT settings;
   DrawnNow now = std::make_shared<std::shared_ptr<const DrawnLayers>>();
 
-  PicturesWorld(gpu::Device& d, const Options& options) : device(d) {
+  PicturesWorld(gpu::Device& d, const Options& options, bool timed = false) : device(d) {
     graph::Registry r;
     graph::register_graph_tuning(r);
     register_layer2d(r);
@@ -129,6 +130,12 @@ struct PicturesWorld {
     auto p = graph::builtin_preset("preview", *reg);
     if (!p) throw std::runtime_error("no preview preset");
     p->settings->shutter_steps = 1, p->settings->output_width = 16, p->settings->output_height = 16;
+    if (timed) {
+      if (!p->tuning) p->tuning = std::make_unique<schema::TuningT>();
+      auto t = std::make_unique<schema::TuningEntryT>();
+      t->name = "timed", t->value = 1;
+      p->tuning->entries.push_back(std::move(t));
+    }
     settings = *p->settings;
     preset = graph::resolve_preset(*p, *reg, device.deviceClass(), device.facts(), &error);
     if (!preset) throw std::runtime_error(error);
@@ -140,6 +147,7 @@ struct PicturesRun {
   std::vector<uint32_t> pixels, tiles;
   std::vector<std::vector<Y5>> want;  // the pictures as the CPU draws them
   std::string error, member;
+  std::map<std::string, uint64_t> ns;  // of a timed world: by pass, what the node's took; one entry where they are timed together
   uint64_t layer_words = 0;  // a kept layer took more than its first size had: it is run again with this many
   std::vector<Y5> picture(const DrawnLayers::Picture& p) const {
     std::vector<Y5> out(size_t(p.width) * p.height);
@@ -149,7 +157,7 @@ struct PicturesRun {
 };
 
 inline PicturesRun run_pictures(PicturesWorld& w, const std::shared_ptr<const DrawnLayers>& drawn, const CpuResources& resources,
-                                std::shared_ptr<LayerStore> store = {}, bool run = true, uint64_t room = 0) {
+                                std::shared_ptr<LayerStore> store = {}, bool run = true, uint64_t room = 0, bool each_pass = false, bool wanted = true) {
   PicturesRun out;
   *w.now = drawn;
   scene::DescriptionBuilder empty;
@@ -178,7 +186,7 @@ inline PicturesRun run_pictures(PicturesWorld& w, const std::shared_ptr<const Dr
   graph::InstanceContext ic;
   ic.graph = &*built.graph, ic.canonical = &canonical, ic.plan = lowered.plan.get(), ic.registry = w.reg, ic.preset = &*w.preset;
   ic.resolver = &resolver, ic.pipelines = w.pipelines, ic.device = &w.device, ic.frame = context.context();
-  ic.count_dispatches = true;
+  ic.count_dispatches = true, ic.time_each_pass = each_pass;
   if (room)
     for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) ic.demands[{kLayerKind, member, "words", w.preset->key}] = room;
   const auto in = graph::instantiate(ic);
@@ -186,7 +194,7 @@ inline PicturesRun run_pictures(PicturesWorld& w, const std::shared_ptr<const Dr
   for (const graph::Work& work : in.instance->works)
     if (work.implementation.starts_with("coverage2d.layers")) out.member = work.implementation;
   if (!run) return out;
-  if (!room)
+  if (!room && wanted)
     for (size_t i = 0; i < drawn->pictures().size(); ++i) {
       const StepData& step = producers.coverage->build_picture(i, context);
       if (!step.error.empty()) return out.error = step.error, out;
@@ -233,11 +241,22 @@ inline PicturesRun run_pictures(PicturesWorld& w, const std::shared_ptr<const Dr
       else if (const auto done = w.device.wait(last); done.outcome != gpu::Outcome::Completed) out.error = "not completed: " + done.what;
     }
     w.device.wait(w.device.mark());
+    for (uint32_t q = 0, open = UINT32_MAX; rec && q < u.passes.size(); ++q) {
+      if (u.passes[q].kind != graph::PassSite::Kind::Timestamp) continue;
+      if (open == UINT32_MAX) {
+        open = q;
+        continue;
+      }
+      const auto x = rec->timestamp(open), y = rec->timestamp(q);
+      const std::string& label = u.labels.passes[open + 1];
+      if (x && y && !label.starts_with("check.")) out.ns[label] += *y - *x;
+      open = UINT32_MAX;
+    }
     a.frame->release();
     if (!out.error.empty()) return out;
   }
   if (out.layer_words && !room) {
-    PicturesRun again = run_pictures(w, drawn, resources, store, true, out.layer_words);
+    PicturesRun again = run_pictures(w, drawn, resources, store, true, out.layer_words, each_pass);
     again.want = std::move(out.want);
     return again;
   }

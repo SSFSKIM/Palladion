@@ -29,6 +29,10 @@ set_target_properties(pld-n5-compose-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "
 add_executable(pld-n5-layer-make tests/layer_make.cpp)
 target_link_libraries(pld-n5-layer-make PRIVATE pld_coverage2d_node pld_gpu_testkit pld_scene pld_ir_build GTest::gtest)
 set_target_properties(pld-n5-layer-make PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# The layers that change, by one node (engine.layers2d), timed.
+add_executable(pld-n5-layers-times tests/layers_times.cpp)
+target_link_libraries(pld-n5-layers-times PRIVATE pld_coverage2d_node pld_coverage2d_control_shaders pld_overlay2d pld_gpu_testkit pld_scene pld_ir_build GTest::gtest)
+set_target_properties(pld-n5-layers-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # Whole frames that read kept layers, as a render has them: against the CPU's, against one drawn alone, and timed.
 add_executable(pld-n5-layer-frames tests/layer_frames.cpp)
 target_link_libraries(pld-n5-layer-frames PRIVATE pld_coverage2d_node pld_coverage2d_control_shaders pld_overlay2d pld_gpu_testkit pld_scene pld_ir_build GTest::gtest)
