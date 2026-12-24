@@ -69,6 +69,10 @@ Shader::Shader(const Draw& draw) : draw_(&draw) {
     solid_ = {held(p.color[0]) * a, held(p.color[1]) * a, held(p.color[2]) * a, a};
     return;
   }
+  if (p.kind == Paint::Kind::Soft) {
+    field_ = std::make_shared<const soft::Field>(p.source, p.sigma, p.space == Paint::Space::Linear);
+    return;
+  }
   for (const Paint::Stop& s : p.stops) {
     std::array<double, 3> c{held(s.color[0]), held(s.color[1]), held(s.color[2])};
     const double alpha = held(s.color[3]);
@@ -155,8 +159,17 @@ Rgba Shader::color(double t) const {
   return {v[0] * k, v[1] * k, v[2] * k, k};
 }
 
-Rgba Shader::at(double x, double y) const {
+Rgba Shader::at(double x, double y, int level) const {
   if (constant_) return solid_;
+  if (field_) {
+    const Paint& p = draw_->paint;
+    const auto& m = p.to_gradient;
+    const Rgba v = field_->at({m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]}, level);
+    const double k = held(draw_->alpha), f = held(p.fade);
+    if (!p.tinted) return {v.r * f * k, v.g * f * k, v.b * f * k, v.a * f * k};
+    const double a = held(p.inverse ? 1 - f * v.a : f * v.a) * k;
+    return {held(p.color[0]) * a, held(p.color[1]) * a, held(p.color[2]) * a, a};
+  }
   double t;
   return coordinate(x, y, t) ? color(t) : Rgba{};
 }
@@ -179,15 +192,15 @@ void Shader::places(double lo, double hi, std::vector<double>& out) const {
   std::erase_if(out, [&](double t) { return !(t >= lo && t <= hi); });
 }
 
-void Shader::seams(int i, int j, std::vector<Line>& lines, std::vector<Circle>& circles) const {
-  if (constant_) return;
+void Shader::seams(P2 low, P2 high, std::vector<Line>& lines, std::vector<Circle>& circles) const {
+  if (constant_ || field_) return;
   const Paint& p = draw_->paint;
   std::vector<double> at;
   if (p.kind == Paint::Kind::Linear) {
     double lo = INFINITY, hi = -INFINITY;
     for (int c = 0; c < 4; ++c) {
       double t;
-      coordinate(i + (c & 1), j + (c >> 1), t);
+      coordinate(c & 1 ? high.x : low.x, c >> 1 ? high.y : low.y, t);
       lo = std::min(lo, t);
       hi = std::max(hi, t);
     }
@@ -213,7 +226,7 @@ void Shader::seams(int i, int j, std::vector<Line>& lines, std::vector<Circle>& 
   double lo = INFINITY, hi = -INFINITY;
   for (int c = 0; c < 25; ++c) {
     double t;
-    if (!coordinate(i + 0.25 * (c % 5), j + 0.25 * (c / 5), t)) continue;
+    if (!coordinate(low.x + 0.25 * (c % 5) * (high.x - low.x), low.y + 0.25 * (c / 5) * (high.y - low.y), t)) continue;
     lo = std::min(lo, t);
     hi = std::max(hi, t);
   }
@@ -238,14 +251,15 @@ void Mixer::close() {
   open_.pop_back();
   const Group& g = picture_.groups[done.group];
   const double k = held(g.opacity) * (g.masked ? done.mask : 1);
-  const Rgba s{done.sum.r * k, done.sum.g * k, done.sum.b * k, done.sum.a * k};
+  Rgba s{done.sum.r * k, done.sum.g * k, done.sum.b * k, done.sum.a * k};
+  if (g.tinted) s = {held(g.tint[0]) * s.a, held(g.tint[1]) * s.a, held(g.tint[2]) * s.a, s.a};
   if (g.is_mask)
     open_.back().mask = g.luminance ? 0.2126 * s.r + 0.7152 * s.g + 0.0722 * s.b : s.a;
   else
     lay(open_.back().sum, s, g.blend);
 }
 
-Rgba Mixer::operator()(std::span<const std::uint32_t> covering, double x, double y, bool on_background) {
+Rgba Mixer::operator()(std::span<const std::uint32_t> covering, double x, double y, bool on_background, int level) {
   open_.clear();
   const auto& b = picture_.background;
   open_.push_back({0, on_background ? Rgba{b[0], b[1], b[2], 1} : Rgba{}, 0});
@@ -259,7 +273,7 @@ Rgba Mixer::operator()(std::span<const std::uint32_t> covering, double x, double
     std::size_t k = chain_.size();
     if (inmost != 0) k = std::size_t(std::find(chain_.begin(), chain_.end(), inmost) - chain_.begin());
     while (k > 0) open_.push_back({chain_[--k], {}, 0});
-    lay(open_.back().sum, shaders_[d].at(x, y), Blend::Normal);
+    lay(open_.back().sum, shaders_[d].at(x, y, level), Blend::Normal);
   }
   while (open_.size() > 1) close();
   return open_.back().sum;

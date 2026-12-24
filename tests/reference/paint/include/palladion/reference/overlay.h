@@ -54,8 +54,9 @@ class Overlay {
   /// Whether no draw reaches pixel (x, y): the overlay is nothing all over it.
   bool nothing(int x, int y) const;
 
+ struct Impl;  // the renderer's own
+
  private:
-  struct Impl;
   std::unique_ptr<Impl> impl_;
 };
 

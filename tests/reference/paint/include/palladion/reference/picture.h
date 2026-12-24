@@ -8,8 +8,10 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace palladion::reference {
@@ -63,8 +65,10 @@ struct Region {
   bool operator==(const Region&) const = default;
 };
 
+struct Picture;
+
 struct Paint {
-  enum class Kind : std::uint8_t { Solid, Linear, Radial };
+  enum class Kind : std::uint8_t { Solid, Linear, Radial, Soft };
   enum class Spread : std::uint8_t { Pad, Reflect, Repeat };
   enum class Space : std::uint8_t { Encoded, Linear, OkLab };
   struct Stop {
@@ -80,7 +84,14 @@ struct Paint {
   bool premultiplied = false;
   std::array<double, 6> to_gradient{1, 0, 0, 1, 0, 0};  // pixels to the gradient's coordinates, SVG order
   std::array<double, 3> from{}, to{};                   // x, y, radius
-  bool operator==(const Paint&) const = default;
+  // A Soft: the picture `source`, whose coordinates `to_gradient` gives, spread by a Gaussian. `space` says which values
+  // are averaged, Encoded or Linear.
+  std::shared_ptr<const Picture> source;
+  std::array<double, 2> sigma{};  // along x and y of the source's coordinates; both above 0
+  double fade = 1;                // multiplies its alpha
+  bool tinted = false;            // `color` in place of its colours
+  bool inverse = false;           // of a tinted one: one less its alpha
+  bool operator==(const Paint& o) const;
 };
 
 enum class Blend : std::uint8_t { Normal, Plus, Screen, Multiply, Darken, Lighten, Overlay, SoftLight };
@@ -94,6 +105,8 @@ struct Group {
   bool is_mask = false;         // its picture multiplies its parent's, and is not laid down
   bool luminance = false;       // of a mask: its luminance counts, not its alpha
   bool masked = false;          // it has a mask: nothing of it shows where that has nothing
+  bool tinted = false;          // `tint` in place of its colours
+  std::array<double, 3> tint{};
   bool operator==(const Group&) const = default;
 };
 
@@ -115,5 +128,13 @@ struct Picture {
   std::vector<Draw> draws;             // from the lowest up; those of one group stand together, a mask's last in it
   bool operator==(const Picture&) const = default;
 };
+
+inline bool Paint::operator==(const Paint& o) const {
+  const auto rest = [](const Paint& p) {
+    return std::tie(p.kind, p.color, p.stops, p.spread, p.space, p.premultiplied, p.to_gradient, p.from, p.to, p.sigma, p.fade,
+                    p.tinted, p.inverse);
+  };
+  return rest(*this) == rest(o) && (source == o.source || (source && o.source && *source == *o.source));
+}
 
 }  // namespace palladion::reference

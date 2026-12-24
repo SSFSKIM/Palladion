@@ -201,6 +201,21 @@ bool coordinate(const Paint& g, P2 p, double& t) {
     }
   return any;
 }
+// A blurred picture's colour at one point that its Gaussian draws.
+Straight drawn_from(const Paint& g, P2 p, const std::function<double()>* random) {
+  if (random == nullptr) throw Refused("a blurred picture at a point, without random numbers");
+  if (g.space != Paint::Space::Encoded) throw Refused("a blur in linear light, point by point");
+  const auto& m = g.to_gradient;
+  const double r = std::sqrt(-2 * std::log(1 - (*random)())), turn = 2 * M_PI * (*random)();
+  const P2 q{m[0] * p.x + m[2] * p.y + m[4] + g.sigma[0] * r * std::cos(turn), m[1] * p.x + m[3] * p.y + m[5] + g.sigma[1] * r * std::sin(turn)};
+  const Rgba c = at_point(*g.source, q, false, random);
+  if (g.tinted) {
+    const double a = c.a * clip(g.fade);
+    return {{clip(g.color[0]), clip(g.color[1]), clip(g.color[2])}, g.inverse ? 1 - a : a};
+  }
+  if (c.a <= 0) return {{0, 0, 0}, 0};
+  return {{c.r / c.a, c.g / c.a, c.b / c.a}, c.a * clip(g.fade)};
+}
 Straight colour(const Paint& g, P2 p) {
   if (g.kind == Paint::Kind::Solid) return {{clip(g.color[0]), clip(g.color[1]), clip(g.color[2])}, clip(g.color[3])};
   double t = 0;
@@ -265,6 +280,7 @@ Rgba laid(Rgba on, Rgba s, Blend mode) {
 struct Painter {
   const Picture& f;
   P2 p;
+  const std::function<double()>* random;
   std::vector<signed char> known;  // by region: covered, not, or not asked yet (-1)
 
   bool in(std::uint32_t r) {
@@ -286,7 +302,7 @@ struct Painter {
         bool shows = in(d.region);
         for (std::uint32_t c : d.clips) shows = shows && in(c);
         if (!shows) continue;
-        const Straight s = colour(d.paint, p);
+        const Straight s = d.paint.kind == Paint::Kind::Soft ? drawn_from(d.paint, p, random) : colour(d.paint, p);
         const double a = s.a * clip(d.alpha);
         on = laid(on, {s.c[0] * a, s.c[1] * a, s.c[2] * a, a}, Blend::Normal);
         continue;
@@ -301,6 +317,10 @@ struct Painter {
         on = laid(on, s, f.groups[g].blend);
     }
     const double k = clip(f.groups[group].opacity) * (f.groups[group].masked ? mask : 1);
+    if (f.groups[group].tinted) {
+      const auto& t = f.groups[group].tint;
+      return {clip(t[0]) * on.a * k, clip(t[1]) * on.a * k, clip(t[2]) * on.a * k, on.a * k};
+    }
     return {on.r * k, on.g * k, on.b * k, on.a * k};
   }
 };
@@ -347,8 +367,8 @@ bool covers(const Region& r, P2 p) {
   return false;
 }
 
-Rgba at_point(const Picture& f, P2 p, bool on_background) {
-  Painter w{f, p, std::vector<signed char>(f.regions.size(), -1)};
+Rgba at_point(const Picture& f, P2 p, bool on_background, const std::function<double()>* random) {
+  Painter w{f, p, random, std::vector<signed char>(f.regions.size(), -1)};
   const auto& b = f.background;
   return w.picture(0, 0, f.draws.size(), on_background ? Rgba{b[0], b[1], b[2], 1} : Rgba{});
 }

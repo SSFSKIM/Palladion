@@ -13,6 +13,7 @@
 #include "palladion/reference/overlay.h"
 #include "palladion/reference/point_picture.h"
 #include "random_picture.h"
+#include "soft.h"
 
 namespace palladion::reference {
 namespace {
@@ -44,11 +45,12 @@ struct Points {
 template <class Unit>
 Points points(const Picture& f, int i, int j, int side, bool ground, Unit&& unit) {
   double sum[4] = {}, squares[4] = {};
+  const std::function<double()> random = unit;
   for (int b = 0; b < kBatches; ++b) {
     double part[4] = {};
     for (int y = 0; y < side; ++y)
       for (int x = 0; x < side; ++x) {
-        const Rgba v = at_point(f, {i + (x + unit()) / side, j + (y + unit()) / side}, ground);
+        const Rgba v = at_point(f, {i + (x + unit()) / side, j + (y + unit()) / side}, ground, &random);
         part[0] += v.r;
         part[1] += v.g;
         part[2] += v.b;
@@ -154,6 +156,90 @@ TEST(Agree, Fills) { agree({.strokes = false, .gradients = false, .groups = fals
 TEST(Agree, Strokes) { agree({.strokes = true, .gradients = false, .groups = false}, 100001, 300, 12); }
 TEST(Agree, Gradients) { agree({.strokes = false, .gradients = true, .groups = false}, std::getenv("ONE") ? 200015 : 200001, 300, 12); }
 TEST(Agree, Groups) { agree({.strokes = true, .gradients = true, .groups = true}, 300001, 100, 12); }
+
+TEST(Agree, Blurs) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true}, 500001, 60, 12); }
+
+// Blurred half planes have a closed form, whatever part of a cell the edge cuts.
+TEST(Blur, AnEdge) {
+  auto f = std::make_shared<Picture>();
+  const double edge = 0.3137;
+  f->regions.push_back({{{{edge, -1e4}, {{1, {P2{1e4, -1e4}}}, {1, {P2{1e4, 1e4}}}, {1, {P2{edge, 1e4}}}}}}});
+  Draw d;
+  d.paint.color = {1, 0.5, 0, 1};
+  d.alpha = 0.8;
+  f->draws.push_back(d);
+  for (const std::array<double, 2> sigma : {std::array{1.0, 1.0}, std::array{0.07, 3.0}, std::array{40.0, 0.5}})
+    for (int level = 0; level < 3; ++level) {
+      const soft::Field field(f, sigma, false);
+      double worst = 0;
+      for (int k = 0; k < 400; ++k) {
+        const double z = -4 + 8 * (k + 0.37) / 400;
+        const double want = 0.8 * 0.5 * std::erfc(-z / std::sqrt(2.0));
+        const Rgba v = field.at({edge + z * sigma[0], 0.1 * k}, level);
+        worst = std::max({worst, std::fabs(v.a - want), std::fabs(v.r - want), std::fabs(v.g - 0.5 * want)});
+      }
+      std::printf("sigma %.2f %.2f level %d: at most %.5f codes\n", sigma[0], sigma[1], level, 255 * worst);
+      EXPECT_LT(255 * worst, 0.15 / (1 << (2 * level)));
+    }
+}
+
+// Any picture, against the mean of its points where the Gaussian draws them: a grid of its quantiles, jittered.
+double quantile(double u) {
+  double a = -9, b = 9;
+  for (int k = 0; k < 50; ++k) {
+    const double m = 0.5 * (a + b);
+    (0.5 * std::erfc(-m / std::sqrt(2.0)) < u ? a : b) = m;
+  }
+  return 0.5 * (a + b);
+}
+TEST(Blur, AnyPicture) {
+  constexpr int side = 160;
+  double worst = 0;
+  std::mutex mutex;
+  std::atomic<int> next{0};
+  std::vector<std::thread> pool;
+  for (int t = 0; t < 12; ++t)
+    pool.emplace_back([&] {
+      for (int seed; (seed = next.fetch_add(1)) < 48;) {
+        const bool light = seed % 2 != 0;
+        const auto f = std::make_shared<const Picture>(random_picture(600000 + std::uint64_t(seed), {.gradients = false, .groups = false}));
+        std::uint64_t s = std::uint64_t(seed) + 77;
+        const auto unit = [&] { return double(mixed(s += 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53; };
+        const std::array<double, 2> sigma{std::exp(-1 + 3 * unit()), std::exp(-1 + 3 * unit())};
+        const soft::Field field(f, sigma, light);
+        for (int k = 0; k < 3; ++k) {
+          const P2 p{unit() * 24, unit() * 16};
+          double sum[4] = {};
+          for (int j = 0; j < side; ++j)
+            for (int i = 0; i < side; ++i) {
+              const P2 q{p.x + sigma[0] * quantile((i + unit()) / side), p.y + sigma[1] * quantile((j + unit()) / side)};
+              const Rgba c = at_point(*f, q, false);
+              const auto one = [&](double v) {
+                if (!light || c.a <= 0) return v;
+                const double e = v / c.a;
+                return c.a * (e > 0.04045 ? std::pow((e + 0.055) / 1.055, 2.4) : e / 12.92);
+              };
+              sum[0] += one(c.r) / (side * side);
+              sum[1] += one(c.g) / (side * side);
+              sum[2] += one(c.b) / (side * side);
+              sum[3] += c.a / (side * side);
+            }
+          if (light && sum[3] > 0)
+            for (int q = 0; q < 3; ++q) {
+              const double l = sum[q] / sum[3];
+              sum[q] = sum[3] * (l > 0.0031308 ? 1.055 * std::pow(l, 1 / 2.4) - 0.055 : 12.92 * l);
+            }
+          const Rgba v = field.at(p, 1);
+          const double off = 255 * std::max({std::fabs(v.r - sum[0]), std::fabs(v.g - sum[1]), std::fabs(v.b - sum[2]), std::fabs(v.a - sum[3])});
+          std::scoped_lock lock(mutex);
+          worst = std::max(worst, off);
+          EXPECT_LT(off, 0.6) << "seed " << seed << (light ? " in light" : "") << ", alpha " << v.a << " and " << sum[3];
+        }
+      }
+    });
+  for (auto& t : pool) t.join();
+  std::printf("144 blurred points: at most %.3f codes from the points' mean\n", worst);
+}
 
 // `at` is the function whose mean `draw` takes.
 TEST(Overlay, PointsOfItsOwn) {
