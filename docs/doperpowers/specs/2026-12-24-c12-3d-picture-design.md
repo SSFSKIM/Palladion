@@ -14,11 +14,28 @@ Asked for by the owner on 2026-12-24 ([below-package design](2026-12-11-below-pa
 - [x] (2026-12-24) Fifth draft, after the frame loop's lead (what has to be known before a frame is drawn, and what a retry may cost) and an independent critic's first round: light that doesn't move with its surface, what a layer answers when it has depth, bloom from a small picture of its own, a budget that has to add up, fusing as a choice of the plan, rays for what the views lack (study 9). Taken out: the cone of normals, slabs cut at a layer.
 - [x] (2026-12-24) The critic's second round, C4 and 3d-light on the fifth draft: which light bypasses the look, the number of sample places, how the pixel's share is asked, where bloom's level and the exposure act. The critic has no objection left that would force a format to be redone. **Section 2 settled.**
 - [x] (2026-12-24) Study 3 answered; study 1 in its main point.
+- [x] (2026-12-24) Rewritten to levels, the highest first, after the owner's three priorities; studies 11 and 12 begun; one view in place of two as the direction.
 - [ ] The other studies of section 9.
 
 ## 1. What it is for
 
-An author writes a lit scene with glass, glows, drawings on cards and labels, and the camera and the things move. The finished frame should look like film: soft shadows, clean edges, blur without ghosts. It should come as fast as the machine allows.
+An author writes a lit scene with glass, glows, drawings on cards and labels, and the camera and the things move. The finished frame should look like film: soft shadows, clean edges, blur without ghosts, metal that mirrors the room, water that bends light, air that shows it.
+
+**The highest level comes first, and every level is made fast** (the owner, 2026-12-24: visual expression, picture quality and speed are pushed together). So a time budget says how fast a level is to come and never whether it is built. The levels are those of the [below-package design](2026-12-11-below-package-design.md), section 5: *lit*; *with lens and finish*; *rich*; *path traced*. A scene pays for what it holds and for nothing else.
+
+**What the level *rich* holds, and who brings it:**
+
+| Part | Form in this design | Who | Now |
+|---|---|---|---|
+| Polished metal mirrors what is around it | rays along the mirrored lobe, only for surfaces that need them; one mirrored step ([definition](2026-12-24-3d-light-definition.md)); the light at the point a ray meets is taken from the picture where depth and draw agree, and shaded anew elsewhere | 3d-light; `C9` draws the exact pictures first | rays being built; the owner sees the look before the engine has it |
+| Many local lamps | lamps chosen by what they would bring | 3d-light | being built |
+| Images on surfaces, authors' own materials | the material as a description of scattering, a class of tiles of its own | C5-3d-content (#899, #900, #902), C12-package-shaders | offered; being built |
+| Glows, haze, clouds, shafts of light | densities as layers (section 3); the lamps' light in the air on a coarse grid | C12-densities, the grid with 3d-light | first frame |
+| Lens and finish; drawings on floors, walls and turned cards | section 5a | C4-frame-output, C12-cards | finish measured; planes designed |
+| Water and glass that bend light | a ray through the solid, a class of tiles of its own | open | waits for study 11's first figure, a matter of days |
+| Light thrown back by a room | light kept for the room, or paths | open | the same |
+
+**Two studies stand above the parts.** Study 11 measures what one path-traced estimator for all light costs on an L4, with samples shared between neighbouring frames; if that is minutes for a five-minute film, several rows above become one. Study 12 finds what a viewer misses first beside the films that 3D is held up to, in the renderer and outside it; the order of the rows follows it.
 
 | At 1080p60 on an L4, with blur | Aim for five minutes | A frame may take | The closed 48th, new authors' shots |
 |---|---:|---:|---:|
@@ -29,7 +46,7 @@ An author writes a lit scene with glass, glows, drawings on cards and labels, an
 
 **These frames have no lens blur and no finish.** `C4` asks for up to 4 screens of layers laid down in an average frame, 2 of them blurred by the lens, and estimates 5 ms at 1080p for that and 10 to 15 for the busiest. What this design aims at, not measured: at most 1 ms for the lens and 0.5 for bloom, grade and grain in an average frame. Not in that: smearing layers over the shutter (about 0.15 ms a screen for each read, by estimate, and a streak of 20 pixels wants 20 to 40 of them if done plainly) and drawing the layers that change (1 to 2 ms for 20 to 30 figures). Study 8 measures the whole, and the owner gets the figures. *First of them* (`C4`, L4 at a held clock): the whole finish takes 0.15 ms at 1080p and 0.40 at 4K, and bloom's small picture 0.08 and 0.29 more where the fold doesn't write it.
 
-**The budget for the first two rows.** Every row has to come down to its figure, or the aim isn't met; each study reports against its row. Light is the largest item, and nothing is left over: what one row misses, another has to find.
+**The budget for the first two rows, the level *lit*.** Every row has to come down to its figure, or that level's aim isn't met; each study reports against its row. What the level *rich* adds is not in it and is stated on top, part by part. Light is the largest item, and nothing is left over: what one row misses, another has to find.
 
 | ms of GPU a frame, 1080p, blurred | One sun | Three large lamps | Measured so far, parts timed apart |
 |---|---:|---:|---|
@@ -202,7 +219,8 @@ A list entry per pixel and surface is the last resort, not the first form.
 ## 4. Blur
 
 - **Layers need no second view.** They are asked at as many moments as their motion in the tile needs. A card whose *drawing* changes has one drawing for the shutter, as today; only its place is exact.
-- **Solids and fragments** are drawn at a quarter of the shutter, and at three quarters only in the tiles where things move against each other. A moment is then at most a quarter of the shutter away from a view, half of today's way, and what hides something hides it half as long. Elsewhere the moments are looked up along one motion, or copied. Labels and layers are placed and not looked up, so they are described at the opening and the close.
+- **Direction since 2026-12-24, binding once study 9's last rows hold: one view, in the middle of the shutter.** Each thing is looked up by its own pose at 0, 1/2 and 1, with the depth found by secant steps, and a few rays (four a pixel at most) take the instants that nothing shows. No second view, no layer under it, no second slab. First figures, in the tiles that need both views today, worst hundredth: 1.15, 2.19 and 5.16 against 1.28, 2.17 and 4.97, and 3.95 for the last with eight places at edges. What goes is about 1.3 of 3.2 ms in `forces` and 4 of 12.3 in lit `hub_gear`. Open: `hub_gear`'s errors, neighbouring frames, surfaces that change shape, highlights that stay in place while metal turns. Nobody builds anything new around two views.
+- **Today: solids and fragments** are drawn at a quarter of the shutter, and at three quarters only in the tiles where things move against each other. A moment is then at most a quarter of the shutter away from a view, half of today's way, and what hides something hides it half as long. Elsewhere the moments are looked up along one motion, or copied. Labels and layers are placed and not looked up, so they are described at the opening and the close.
 - **In a slow move, one view shows as rougher edges and not as a wrong path.** Where a tile moves by a fraction of a pixel, one view has four places at an edge and two views have eight, and 64 plain steps have 256: in one frame of `kirchhoff` that alone is 0.125 of a step on average against 0.074. A path through three places instead of a straight one brings 0.001 there (study 1). So better edges (section 6) are also what lets a tile live with one view.
 - **The lookup reads columns, not moments** (study 1): one filtered read for each column of texels that the path crosses, with the exact weight that the cubic filter has along the path. The weights pass into the plain pixel as the path shrinks, so nothing changes over, and no number of moments has to be chosen for a tile that moves as one. It costs 20% less than eight reads for paths under a pixel and 58% less at 1.3 to 3.6 pixels, at the same error.
 - **Moments lie in the middle of their intervals.** Eight are then as near to the exact picture as sixteen are today ([page](../ledgers/2026-12-24-speed-kept-back-for-old-pictures.md)).
@@ -287,6 +305,8 @@ Each study answers one question, on a branch, against the closed 48th and the ex
 | 8 | **The lens and the finish** | one lit shot with a focus pull, bloom and captions, against the same shot without them | 1.5 ms for both can't be held in an average frame |
 | 9 | **Rays for what the views lack:** at edges, and in the tiles that need both views | edges as in 4; `kirchhoff`, `forces` and a fast mover against 128 moments. Moments by masks (8) against the driver's structures that move with time | they cost more than eight samples at edges, or than the second view in its tiles, at the same error |
 | 7 | **Clusters** | `container_port`, `reading_room`: in the ordinary raster first, then mesh shaders | the raster of `container_port` doesn't halve |
+| 11 | **The highest level of light, in minutes or hours:** one path-traced estimator for what a room throws back, mirrors, water and glass, shafts, lens and shutter; samples shared with neighbouring frames at stated offsets, as root `I3` allows; a denoiser; and mixed forms, with the raster's first hit and today's shares (`C12-film-light`) | the four lit scenes, water, shafts, and a shot of study 12, against a converged picture, scored in motion | nothing falls: the answer orders the rows of the level *rich* and tells the owner what pulling that part of `P2` forward would bring |
+| 12 | **What cinematic 3D asks of the engine and of authors** (`C5-cinematic-3d`), as the 2D study did | four or five moving shots, each as target, as today, as planned, and once without each ingredient; the owner judges | the same |
 | 10 | **Light only as fine as the eye can see it:** in tiles where the shutter or the lens spreads things over several pixels, shares, sky and unshadowed light are asked on coarser cells, as games do with variable shading rates. The dearest shots would gain most, with nothing lost that shows. Proposed by progress-explainer, nothing measured; after study 0's lean kernels | a fast mover, `hub_gear` and study 8's focus pull, against the full rate and against the exact picture, in motion | the picture goes below its floor, a step shows at a tile's border, or sorting the tiles costs what the rays save |
 
 ## 10. In which order it is built
