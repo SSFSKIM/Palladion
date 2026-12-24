@@ -316,7 +316,11 @@ def copy_at_poses(handle, family, poses: dict, memo: dict, line: int):
         _alias(real, new, memo)
         new._unfilled = not fills(real, line)
 
-    return copy_placed(handle, memo, family=family)
+    new = copy_placed(handle, memo, family=family)
+    for real in () if SHADOW[0] else family:
+        if (late := getattr(real, "_copied_late", None)) is not None and id(real) in poses:
+            late(memo[id(real)], memo)
+    return new
 
 
 def rebind_reads(memo: dict) -> None:
@@ -380,7 +384,7 @@ def rebind_reads(memo: dict) -> None:
         seen.add(id(obj))
         for name, value in vars(obj).items():
             if name.startswith("_") and name not in ("_props", "_pts", "_style", "_background", "_correction",
-                                                                    "_alias", "_alias_closed"):
+                                                                    "_alias", "_alias_closed", "_hands"):
                 continue
             before = len(roots)
             expressions(value, roots)

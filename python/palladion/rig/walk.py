@@ -446,15 +446,18 @@ class Walk(Limbs):
     place x of the figure's own space; the figure was drawn standing on it. `first`: the foot that begins, else the free one.
     `stand`: how it stands before and after; None is as it was drawn. `begins`: how it stands before, if otherwise.
 
+    `row`: the figure's walking numbers (`rows`) at the moment it begins, when it does so in the middle of other steps: its feet
+    are where these have them.
+
     `legs`, `arms` and `back` as in `Limbs`. `facing`: the side the figure looks to, "left" or "right", when it isn't the way it goes; a figure drawn from the side looks to
     that side, and walks backwards to the other."""
 
     def __init__(self, of: Skeleton, by: float | None = None, gait: Gait | str | Sequence[Gait | str] = USUAL, *,
                  falls: Sequence[float] | None = None, stand: Stance | None = None, begins: Stance | None | type(...) = ...,
                  ground: Callable[[float], float] | None = None, sole: Sole | None = None, first: str | None = None,
-                 legs: str | None = None, arms: str | None = None, back: str | None = None, facing: str | None = None):
+                 legs: str | None = None, arms: str | None = None, back: str | None = None, facing: str | None = None, row: dict | None = None):
         super().__init__(of, legs, arms, back)
-        self.ground = ground
+        self.ground, self._row = ground, row
         self.sole = sole or Sole(.10 * self.leg, .07 * self.leg, .15 * self.leg)
         self.stance, self.parts = stand if begins is ... else begins, ()
         self._go(by, gait, falls, first, facing, stand)
@@ -524,6 +527,8 @@ class Walk(Limbs):
         facing = {None: 0, "right": 1, "left": -1}[facing] or self.of.profile or (1 if falls[-1] >= 0 else -1)
         if self.parts:
             start, a = float(self.parts[-1].falls[-1]), self.parts[-1].b
+        elif self._row is not None:
+            start, a = float(self._row["x"]), self._midway(self._row, facing)
         else:
             start, a = 0.0, self._stood(self.stance, 0.0, SIDES[(first or "left") == "left"], facing)
         first = first or SIDES[a.on == "left"]
@@ -549,6 +554,13 @@ class Walk(Limbs):
         slope = (h[-1] - h[0]) / (at[-1] - at[0])
         line = h[0] + slope * (at - at[0])
         return _Down(x, float(h[0] - slope * at[0] + (h - line).max()), math.atan(slope))
+
+    def _midway(self, row: dict, facing: int) -> _Stood:
+        """The figure in the middle of a step, as if it stood there: on the foot that is lower, the other one over the ground."""
+        feet = tuple(self._down(side, float(row[f"{name} foot x"]), facing) for side, name in enumerate(SIDES))
+        up = [float(row[f"{name} foot y"]) - d.y for name, d in zip(SIDES, feet)]
+        return _Stood(feet, 0.0, float(row["y"]), tuple(float(row[f"{n} hip"]) for n in SIDES), tuple(float(row[f"{n} knee"]) for n in SIDES), {},
+                      False, SIDES[up[1] < up[0]])
 
     def _stood(self, how: Stance | None, place: float, carries: str, facing: int) -> _Stood:
         """The figure standing at a place; `carries`: the leg a step has brought it onto."""

@@ -175,8 +175,8 @@ class Drawings(Posed):
         return super().set(**said) if said else self
 
     def _stand(self, what, value) -> None:
-        t = self._value((ALONE, what))
-        (self._vs.view(t) if is_view(self) else t).set_value(value)
+        self._before_edit(self)
+        self._seen(self, self._value((ALONE, what))).set_value(value)
 
     def _has(self, control) -> bool:
         return control != (ALONE, ("drawing", self.names[0]))

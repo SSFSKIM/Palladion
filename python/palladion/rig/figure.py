@@ -76,7 +76,7 @@ class Rig(Posed):
         self._along_chain: dict[str, list] = {}  # the parts on each chain
         self._bending: list = []  # the paths it bends
         self._sets: dict[str, Drawings] = {}  # its parts that are several drawings, by what its poses call them
-        self._bends: dict[str, int | None] = {}
+        self._bends: dict[str, tuple] = {}  # the side an elbow or a knee goes to, where somebody has said it: whether, and which
         self._walks: list = []  # its walks as they were written (`acting.Walk`)
         self._sole, self._limbs = sole if sole is None or isinstance(sole, Sole) else Sole(*sole), None
         super().__init__(key=key, **layer)
@@ -94,6 +94,7 @@ class Rig(Posed):
 
     # -- what it is made of --------------------------------------------------------------
     _TYPE = "Rig"
+    _KEPT = (*Posed._KEPT, "_marks", "_steps", "_bends", "_late", "_breath")
 
     def _copied(self) -> None:
         super()._copied()
@@ -418,13 +419,13 @@ class Rig(Posed):
         if self.alive and self._stands_alive() and self.limbs.back and self.limbs.arm_chains:
             out = out + answer(self.skeleton, out.turn, back=self.limbs.back, arms=self.limbs.arm_chains, much=self.alive, late=self._after)
         held = {r.end: r for r in out.reaches}
-        for end, (much, goals) in self._hands.items():
+        for end, (much, _) in self._hands.items():
             if end in self._marks:
                 continue
             to = self.skeleton.rest[end]
-            for there, share, _ in goals:  # each over those before it
-                to = tuple(a + (b - a) * read(share) for a, b in zip(to, there))
-            mine = Reach(end, to, weight=read(much), bend=self._bends.get(self._elbow(end), self._side(end)),
+            for there, share in self._goals(end):  # each over those before it
+                to = tuple(a + (b - a) * share for a, b in zip(to, there))
+            mine = Reach(end, to, weight=read(much), bend=self._side_said(end),
                          turn=0.0 if self._limbs is not None and any(end == leg[2] for leg in self._limbs.legs) else None)
             held[end] = mine if (walks := held.get(end)) is None else _both(walks, mine)
         return Moves(out.turn, out.swing, out.stretch, out.shift, tuple(held.values()), out.at)
@@ -471,6 +472,32 @@ class Rig(Posed):
             return None
         s = self.skeleton
         return hanging(s.side[end]) if not s.profile and any(end == a[2] for a in arms) else None
+
+    def _bend_to(self, via: Joint, side: int | None) -> None:
+        """Has the elbow or the knee `via` go to a side from this line on; None: the one it goes to by itself."""
+        end = next((n for n in self.skeleton.rest if self._elbow(n) == via.name), None)
+        if end is None:
+            raise ValueError(f"{via!r} is no elbow or knee: `bend` is the side the joint between two bones goes to")
+        self._before_edit(via)
+        itself = self._itself
+        if via.name not in itself._bends:
+            itself._bends[via.name] = self._own(ValueTracker(0.0)), self._own(ValueTracker(float(side or 1)))
+            itself._unsettled = True
+        said, to = itself._bends[via.name]
+        self._seen(via, said).set_value(float(side is not None))
+        if side is not None:
+            self._seen(via, to).set_value(float(side))
+
+    def _side_said(self, end: str):
+        """The side the elbow or the knee goes to, `Reach.bend`: what somebody has said, by how much it holds, over its own."""
+        own, got = self._side(end), self._bends.get(self._elbow(end))
+        if got is None:
+            return own
+        said, to = (t.node.read("value", 0) for t in got)
+        if callable(own):
+            return lambda x, y, m: (lambda v: v + (to - v) * said)(own(x, y, m))
+        own = self.skeleton.drawn_side(end)
+        return own + (to - own) * said
 
     def _elbow(self, end: str) -> str | None:
         """The joint that bends as `end` reaches."""
