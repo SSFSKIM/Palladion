@@ -130,37 +130,39 @@ def lying(path) -> Lying | None:
 
 
 def at_rest(core, node, made: dict) -> RestMesh | None:
-    """The net at rest under a path that a figure bends, in the path's own coordinates and put on the scene that is being written;
-    None for a path that nothing bends. `made` keeps those there are: what a figure bends in one way lies on one, and so do
-    paths of one place in it."""
+    """The net at rest under a path that a figure bends, in the path's own coordinates and put on the scene that is being written,
+    into what keeps the path's time: it bends with the path. None for a path that nothing bends. `made` keeps those there are:
+    what a figure bends in one way lies on one, and so do paths of one place in it."""
     bent = node.__dict__.get("bent")
     if bent is None or (by := bent.by()) is None:
         return None
-    name = by._lies(bent.how)[1]
-    key = id(by), name, bent.M.tobytes(), bent.t.tobytes()
+    name, top = by._lies(bent.how)[1], node
+    while top.parent is not None and not top.keeps_time():
+        top = top.parent
+    key = id(by), name, bent.M.tobytes(), bent.t.tobytes(), id(top)
     if key not in made:
         if id(by) not in made:
             made[id(by)] = _nets(by)
         n, sheet = made[id(by)][name]
-        core.root.add(rest := on_node(n, sheet.values, bent.M, bent.t))  # its place counts nowhere
-        _bring(core, rest)
+        top.add(rest := on_node(n, sheet.values, bent.M, bent.t))  # its place counts nowhere
+        _bring(core.root, top, rest)
         made[key] = rest
     return made[key]
 
 
-def _bring(core, rest: RestMesh) -> None:
-    """Puts on the scene the values that a net goes by and nothing drawn there does: how a head is turned of which only the features
-    are drawn, or show at the one frame that is written."""
+def _bring(root, top, rest: RestMesh) -> None:
+    """Puts beside a net, in `top`, the values that it goes by and nothing drawn there does: how a head is turned of which only the
+    features are drawn, or show at the one frame that is written."""
     from palladion.timeline.presence import _reads_in_scene
 
-    there, todo = {id(n) for n in core.root.children}, [rest]
+    there, todo = {id(n) for n in (*root.children, *top.children)}, [rest]
     while todo:
         for t in {id(r.node): r.node for r in _reads_in_scene(todo.pop(), ())}.values():
-            if isinstance(t, Tracker) and id(t) not in there and t.parent in (None, core.root):
+            if isinstance(t, Tracker) and id(t) not in there and t.parent in (None, root, top):
                 if t.parent is None:
-                    core.root.add(t)
+                    top.add(t)
                 else:  # the frame alone had left it out
-                    core.root.children.append(t)
+                    t.parent.children.append(t)
                 there.add(id(t))
                 todo.append(t)
 

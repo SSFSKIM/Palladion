@@ -531,7 +531,12 @@ def rebind_reads(memo: dict) -> None:
             if len(roots) != before:
                 fields.append((obj, name, value))
     if roots:
-        changes = {id(e): r for e, r in zip(roots, X.replace_leaves(roots, leaf), strict=True) if r is not e}
+        now = X.replace_leaves(roots, leaf)
+        if X.moments_made:
+            from .own_time import of_copies
+
+            now = [of_copies(e, memo) if X.holds(e, X.DRAWN) else e for e in now]
+        changes = {id(e): r for e, r in zip(roots, now, strict=True) if r is not e}
         if changes:
             # The typeset correction and the translation it marks share one tuple.
             containers = {}

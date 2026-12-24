@@ -143,7 +143,7 @@ std::size_t LayerRule::bytes() const {
 }
 
 eval::Mat4 LayerRule::relative(const Scene& sc, std::uint32_t node, std::uint32_t space) const {
-  const auto local = [&](std::int32_t m) { return e_.local_of(sc.node(std::uint32_t(m)), std::uint32_t(m), sc.time, eval::Activation{}); };
+  const auto local = [&](std::int32_t m) { return e_.local_in(sc, std::uint32_t(m)); };
   if (node == space) return kIdentity;
   eval::Mat4 out = local(std::int32_t(node));
   for (std::int32_t m = e_.nodes[node].parent; m >= 0 && std::uint32_t(m) != space; m = e_.nodes[std::size_t(m)].parent)
@@ -152,7 +152,7 @@ eval::Mat4 LayerRule::relative(const Scene& sc, std::uint32_t node, std::uint32_
 }
 
 Affine2d LayerRule::own_place(const Scene& sc, std::int32_t node) const {
-  return eval::affine2(e_.local_of(sc.node(std::uint32_t(node)), std::uint32_t(node), sc.time, eval::Activation{}));
+  return eval::affine2(e_.local_in(sc, std::uint32_t(node)));
 }
 
 LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step, const Scene& sc, std::int64_t frame) {

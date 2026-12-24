@@ -41,7 +41,7 @@
 #     own rest and paints.
 #     BlendMode.Atop. A SoftPicture's own Translation, Angle and Scale.
 # 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
-# 53: a background that changes (Composition.background_of), and a stroke's width at each point of an outline whose points
-#     move (PathVerbs.widths).
+# 53: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
+#     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 version = 53
-fingerprint = "74692139162cfa37516a275785f5950ee2bbf4871fe36234532d29744c56a22d"
+fingerprint = "aa4292528216399069f5c92d27fc4e9ecd10168acfbd5ed5d58bf04ba10154d5"

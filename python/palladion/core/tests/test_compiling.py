@@ -20,6 +20,7 @@ from palladion.core import timing as T
 from palladion.core.shaders import Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
+from palladion.mobject.own_time import Word
 from palladion.timeline.trails import TraceNode
 
 V = fb.PathVerb
@@ -124,8 +125,9 @@ def every_node_class() -> list[type]:
     # A subclass a test defines in its body outlives the test (`__subclasses__` still lists it,
     # through a weak reference, until the garbage collector reclaims it), so which classes are
     # alive depends on the test order: only the package's own classes count, not a private one
-    # or one defined in a test module.
-    return [c for c in out if not c.__name__.startswith("_") and not _in_a_test(c)]
+    # or one defined in a test module, nor one of the second copy that pytest makes of a module
+    # under the name `python.palladion.…` (mobject/guards.py).
+    return [c for c in out if not c.__name__.startswith("_") and not _in_a_test(c) and c.__module__.startswith("palladion.")]
 
 
 def _in_a_test(cls: type) -> bool:
@@ -170,6 +172,7 @@ def one_of(cls: type) -> N.Node:
         N.FormPaint: lambda: N.FormPaint(N.Form([N.FormPiece("swell", (0, 0))], [(0, 0, 0, 1)])),
         N.FormLight: lambda: N.FormLight(N.FormLamp(), N.StopList()),
         Table: lambda: a_table(),
+        Word: lambda: Word(Group(), "speed"),
         ShaderValue: lambda: ShaderValue("tint", 0, 3),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }

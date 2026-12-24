@@ -451,6 +451,8 @@ def _together(src, up, nodes: list) -> Group:
     blurred = any(getattr(n, "casts", None) == "blur" for n in nodes)
     src.group_part, src.blend, src.layout_item = fb.Part.Source if blurred else fb.Part.Content, fb.BlendMode.Normal, None
     src.order_by = ()
+    group.shown_frame, group.own_time = src.shown_frame, src.own_time  # what it casts with it
+    src.shown_frame = src.own_time = None
     for n in nodes:
         n.give(group if n is src else Group(), _taken(up).values())
         n.parent = group
@@ -722,8 +724,13 @@ def _put(ends: list) -> None:
         setattr(n, prop, v if len(v) > 1 else v[0])
 
 
-def restate(h, kind: str, given, changes: dict) -> None:
-    """Says of `h`, a state of an object at a line of the script, what an animation has left it with."""
+def restate(h, kind: str, given, changes: dict, of) -> None:
+    """Says of `h`, the state of the object `of` at a line of the script, what an animation has left it with."""
+    if kind == "time":
+        from .own_time import restate
+
+        restate(h, changes, of)
+        return
     _put(say(h, kind, given, changes, later=False, whole=True))
 
 

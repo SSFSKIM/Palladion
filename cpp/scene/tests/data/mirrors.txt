@@ -29,9 +29,17 @@
 # N1 D2 read (c12/n4-centred-steps): a frame's first step no longer stands at its start. What a frame has once (its 3D
 # draws, materials, cards and what the cards show) is written of its opening, evaluated apart where that differs
 # (worker.cpp State::open, varies.cpp opening_steps); each step's values, the origin and the exposure come from the steps.
-# C2 read (schema 53): a view's background is the fill colour of the node Composition.background_of names, in writer.cpp's view too.
-frame_snapshot.cpp	0f887fbccc451e8553ed10058d6fd8ba
-static_path.cpp	56ca6e4f321018e3fa28370f102ba195
+# C2 read (schema 53): a view's background is the fill colour of the node Composition.background_of names, as the frame's first
+# step has it, in writer.cpp's view too.
+# C2 read (schema 53, a node's own time): a trail and what holds over an interval go by the time of the node's domain
+# (static_path.cpp; varies.cpp and own_times.h ask it in that time); a trail that follows a node of another domain goes
+# by where this one sees that to be, a function of its own time, which the memo's key holds (run_geometry). A snapshot
+# takes a kernel's values and a lattice's from the scene its node sees, as the writer does (Impl::surface_values).
+# C2 read (schema 53): the frame's opening is a scene of its own, so its domains are worked out for it (static_path.cpp run_again;
+# worker.cpp run_all); what a paint has of the scene outside its user's domain is no part of what its step follows
+# (PictureWaits, once own_time.cpp has been through them, which varies.cpp and still.cpp share).
+frame_snapshot.cpp	8be2ba18acf7074b8551329bd1498116
+static_path.cpp	73cb87c14f3812d0389d816882e54ce7
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
@@ -62,6 +70,6 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # no step evaluates that yet.
 # C2 read (schema 50): a Form's marks and a RestMesh's corners are their step's, which no memo holds: they draw nothing.
 # N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
-run_geometry	11563abc9280188f0969bc987366421c
+run_geometry	e0ec42323953b21861e05a886e2319e1
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

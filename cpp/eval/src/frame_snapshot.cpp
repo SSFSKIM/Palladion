@@ -965,7 +965,7 @@ class Realizer {
       std::vector<std::vector<float>> slices;
       for (const EvaluatedScene& sc : steps_.scenes) {  // each step's own time and reads
         std::vector<float> slice;
-        for (double v : leaf_values(k, sc.time, sc.reads)) slice.push_back(f32(v));
+        for (double v : e_.surface_values(i, sc)) slice.push_back(f32(v));
         slices.push_back(std::move(slice));
       }
       const bool held = std::all_of(slices.begin(), slices.end(), [&](const std::vector<float>& s) {
@@ -1543,6 +1543,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   // A spring or morph without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).
   if (!impl_->unbaked.empty() && !impl_->missing_bakes(impl_->snapshot_nodes, diagnostics)) return std::nullopt;
   const std::vector<std::int64_t> times = step_times(frame, shutter);
+  if (!impl_->times_known(times, frame, diagnostics)) return std::nullopt;
   const bool fast = g_static_path.load(std::memory_order_relaxed);
   const std::int64_t opens = impl_->grid.frame_start(frame);
   Realized r = realize(*impl_, opens, times, !fast);
@@ -1560,6 +1561,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
       std::abort();
     }
   }
+  if (!impl_->memos_hold(diagnostics)) return std::nullopt;
   // A draw of a curve that was not resolved, or has no point, says so, and one that cannot be drawn
   // (EvaluatedPath::Refusal) refuses the frame (geometry nothing draws does neither).
   if (!settle_incomplete(r.unresolved, frame, *impl_->pkg->composition(), impl_->grid, diagnostics, loose)) return std::nullopt;

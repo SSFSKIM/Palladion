@@ -115,6 +115,14 @@ struct Activation {
   bool leaves_out(const ClipEval& c) const;
 };
 
+/// A domain's instant as an activation, and the reverse.
+inline Activation activation_of(const DomainState& d) { return {d.before, d.self, d.steps}; }
+inline DomainState state_of(std::int64_t t, const Activation& a) {
+  DomainState out;
+  out.time = t, out.before = a.before, out.self = a.self, out.steps = a.steps, out.made = true;
+  return out;
+}
+
 struct ClipEval {
   std::int64_t start = 0, end = 0;  // Flicks, half-open
   bool absolute = true;
@@ -199,6 +207,29 @@ std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::spa
 
 class FormulaTable;  // formulas.h
 
+/// A node with time of its own and all below it (package.fbs Node.shown_frame, Node.own_time), but for what is in a domain
+/// further in; [0] is the scene's own, whose time is a frame's.
+struct TimeDomain {
+  std::int32_t node = -1;     // that opens it
+  std::uint32_t parent = 0;   // the domain around it, an earlier one
+  std::shared_ptr<const Program> shown, own;  // null where the node has none
+  std::vector<std::uint32_t> shown_reads, own_reads;
+  // From the outermost domain around it to itself, the scene's left out; the place in that of the innermost with a `shown`,
+  // or -1; and whether what its time is made of reads a node.
+  std::vector<std::uint32_t> chain;
+  std::int32_t held = -1;
+  bool by_reads = false;
+  /// Per read, of those its nodes take: kHere where any scene in which this domain stands at the reader's time holds the
+  /// value; else the outermost domain from which the read looks as it does from here. Empty where every one is kHere.
+  std::vector<std::uint32_t> seen_from;
+  /// Per read, of those its nodes take, whether something of it stands in a domain further in. A scene that such a one
+  /// sees has that at the time it is seen at from in there, and not where this domain finds it. Empty where none does.
+  std::vector<char> further_in;
+  /// The reads its nodes take, ascending, where either is there: what DomainState::has_read is asked of.
+  std::vector<std::uint32_t> takes;
+};
+inline constexpr std::uint32_t kHere = 0xFFFFFFFFu;
+
 /// The definition that a fill, a stroke or a surface's map uses (package.fbs PaintUse), and whether it lies in the node's box.
 struct PaintPrep {
   std::uint32_t node = 0;            // the definition
@@ -228,6 +259,8 @@ struct PaintPrep {
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};
   S::Spread wrap_u = S::Spread::Pad, wrap_v = S::Spread::Pad;  // an ImagePaint's
   std::uint32_t rest = 0xFFFFFFFFu;  // the RestMesh it lies on, of one whose unit is Rest
+  std::uint32_t seen_from = kHere;   // TimeDomain::seen_from, of all that it takes from elsewhere (each_taken)
+  bool further_in = false;           // and TimeDomain::further_in
 };
 
 /// A path's source, prepared: a node's own, or one of its PathSwitch's alternates.
@@ -490,6 +523,10 @@ struct NodePrep : SourcePrep {
     each_paint([&](const PaintPrep& use) { any = any || f(use); });
     return any;
   }
+  /// Of a node with time of its own, or below one: the steps of Impl::order, ascending, that its Gradient step waits for and
+  /// has at its own time alone (PaintPrep::seen_from), whatever becomes of them in the scene.
+  std::vector<std::uint32_t> apart;
+  bool takes_apart(std::uint32_t step) const { return std::binary_search(apart.begin(), apart.end(), step); }
   /// Its alternates do not all paint alike, so what it paints with follows its Choice, as its geometry does.
   bool repaints() const {
     return std::any_of(alternates.begin(), alternates.end(), [&](const SourcePrep& a) { return a.fill_paint != fill_paint || a.stroke_paint != stroke_paint; });
@@ -545,13 +582,40 @@ template <class Any>
 bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
   bool follows = geometry && p.repaints();
   p.each_paint([&](const NodePrep::PaintPrep& use) {
-    follows = follows || (use.box && geometry) ||
+    follows = follows || (use.box && geometry);
+    if (use.seen_from != kHere) return;  // at the user's own time alone, whatever becomes of it in the scene (own_time.h)
+    follows = follows ||
               any(use.node, use.image || use.soft ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps)) ||
               (use.field && any(use.node, std::span<const S::PropertyId>(kFieldProps)));
     for (std::uint32_t s : use.stops) follows = follows || any(s, std::span<const S::PropertyId>(kStopProps));
     for (std::uint32_t s : use.sets) follows = follows || any(s, std::span<const S::PropertyId>(kSetProps));
   });
   return follows;
+}
+
+/// What `use`, a paint of node `user`, takes from elsewhere in the scene at its user's time, part by part: `values(node, ids)`
+/// of these properties of a node, `points(node)` of its geometry, and `place(node)` of its place in its parent's coordinates,
+/// a layout pose's or a travel's too. Of a SoftPicture its own alone: what it shows is drawn as that stands in the frame.
+template <class Values, class Points, class Place>
+void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const PaintPrep& use, Values&& values, Points&& points,
+                Place&& place) {
+  using Ids = std::span<const S::PropertyId>;
+  if (use.rest != 0xFFFFFFFFu) points(use.rest);
+  for (const std::uint32_t s : use.stops) values(s, Ids(kStopProps));
+  if (use.form != 0xFFFFFFFFu) {
+    values(use.node, Ids(kFormPaintProps)), values(use.form, Ids(kFormProps)), points(use.form);
+    for (const PaintPrep::LightPrep& l : use.lights) {
+      values(l.node, Ids(kLightProps)), values(l.lamp, Ids(kLampProps));
+      for (const std::uint32_t s : l.stops) values(s, Ids(kStopProps));
+      for (const std::uint32_t from : {user, l.lamp})
+        for (std::int32_t m = std::int32_t(from); m != l.common; m = nodes[std::size_t(m)].parent) place(std::uint32_t(m));
+    }
+    return;
+  }
+  constexpr S::PropertyId blur[] = {S::PropertyId::BlurSigma};
+  values(use.node, use.image || use.soft ? Ids(kImageProps) : use.field ? Ids(kFieldProps) : Ids(kGradientProps));
+  if (use.soft) values(use.node, Ids(blur));
+  for (const std::uint32_t s : use.sets) values(s, Ids(kSetProps));
 }
 
 /// Whether where `o`'s node stands lets it show: every node its picks lead to, one after the other, under parents that
@@ -617,8 +681,8 @@ class StepScene {
  public:
   /// A whole scene, every node its own. Implicit: a caller holding an EvaluatedScene passes it.
   StepScene(EvaluatedScene& whole)  // NOLINT(google-explicit-constructor)
-      : time(whole.time), reads(whole.reads), has_read(whole.has_read), in_frame(whole.in_frame),
-        own_(whole.nodes.data()) {}
+      : state(whole), reader(whole.domain), time(whole.time), reads(whole.reads), has_read(whole.has_read),
+        in_frame(whole.in_frame), own_(whole.nodes.data()) {}
   /// A subset: node i is `owned.nodes[place[i]]` where place[i] >= 0, else base[i], read-only.
   /// Each owned node starts as a copy of its base node; `owned`'s time, reads, has_read and
   /// in_frame are this scene's own, as a whole scene's. `base` (the resident scene's nodes) and
@@ -643,12 +707,25 @@ class StepScene {
     return own_[k];
   }
 
+  /// The same scene as the steps of a node of domain `d` take it (Impl::seen_by): `time` is that domain's, which has been
+  /// worked out, and `reads` those that its nodes take.
+  StepScene seen_from(std::uint32_t d) const { return StepScene(*this, d); }
+  /// The scene, of which only its own nodes are in `nodes`.
+  EvaluatedScene& state;
+  std::uint32_t reader;  // the domain as whose nodes take it this is
+
   std::int64_t& time;  // Flicks
   std::vector<double>& reads;
   std::vector<char>& has_read;
   std::unordered_map<std::uint64_t, Mat4>& in_frame;
 
  private:
+  StepScene(const StepScene& s, std::uint32_t d)
+      : state(s.state), reader(d), time(d == s.state.domain ? s.state.time : s.state.domains[d].time),
+        reads(own_reads(s.state, d) ? s.state.domains[d].reads : s.state.reads),
+        has_read(own_reads(s.state, d) ? s.state.domains[d].has_read : s.state.has_read), in_frame(s.in_frame),
+        own_(s.own_), base_(s.base_), place_(s.place_) {}
+  static bool own_reads(const EvaluatedScene& s, std::uint32_t d) { return d != s.domain && !s.domains[d].reads.empty(); }
   [[noreturn]] static void outside(std::uint32_t i);
   [[noreturn]] static void mismatch(std::size_t base, std::size_t place);
   EvaluatedNode* own_;
@@ -719,9 +796,11 @@ struct FrameSteps {
     for (EvaluatedScene& s : scenes) {
       s.nodes.clear();
       s.in_frame.clear();
+      s.views.reset();
     }
     opening.nodes.clear();
     opening.in_frame.clear();
+    opening.views.reset();
     opens_apart = false;
   }
 
@@ -795,6 +874,8 @@ class PlacedMemo {
 /// surfaces and in-world cards show, what a surface is made of, what lies on a card, a shader's values. Not where a
 /// surface or a card stands, nor what a surface's formula is given: those a frame has for each step.
 bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step);
+
+struct TimeSpan;  // own_time.h
 
 struct SceneEvaluator::Impl {
   const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full
@@ -1011,13 +1092,94 @@ struct SceneEvaluator::Impl {
   /// ancestor of either; the rest of it is not evaluated. It costs the steps those wait for
   /// (ReadGraph::waits), not the scene's. For a package with a Morph (`waits` is there for it); given
   /// back to `scratch` with its last holder, which the evaluator outlives.
+  /// `domain`: the one as whose nodes see it, at its own time `t`.
   std::shared_ptr<const EvaluatedScene> nodes_at(std::int64_t t, InstantState state,
                                                  std::span<const std::uint32_t> whole,
-                                                 std::span<const std::uint32_t> placed) const;
+                                                 std::span<const std::uint32_t> placed, std::uint32_t domain = 0) const;
   /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
-  EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}) const;
+  /// `domain`: the one as whose nodes see it, at its own time `t`.
+  EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}, std::uint32_t domain = 0) const;
   /// The same into `scene`, whose storage it reuses (whatever it held is overwritten).
   void evaluate_into(std::int64_t t, EvaluatedScene& scene) const;
+
+  // Time of its own (own_time.h, own_time.cpp). Both are empty in a package where no node has it, and nothing below is
+  // then looked at.
+  std::vector<TimeDomain> domains;
+  std::vector<std::uint32_t> domain_of;  // per node
+  /// Makes the two from the package, its nodes, tracks and reads prepared.
+  bool prepare_domains(const std::function<std::shared_ptr<const Program>(std::uint32_t output, std::uint32_t params,
+                                                                          std::uint32_t node)>& compile);
+  /// `scene` at instant `t` of domain `d`'s time, in the state `activation` gives: its time and its domains', whose reads
+  /// are all to be taken anew. Its nodes and the values of the reads taken stay as they are. Whoever writes a scene's
+  /// time writes it with this.
+  void stand_at(EvaluatedScene& scene, std::int64_t t, const Activation& activation = {}, std::uint32_t d = 0) const;
+  /// `later`, another instant of the scene `first` holds: its reads' values, to be taken anew at `t`.
+  void follow(EvaluatedScene& later, const EvaluatedScene& first, std::int64_t t) const;
+  /// `to`, a scene that owns some of the nodes of `from` or none: its time and the reads taken in it.
+  void shell_of(const EvaluatedScene& from, EvaluatedScene& to) const;
+  /// Where domain `d` stands in `scene`, worked out if it hasn't been.
+  const DomainState& domain(EvaluatedScene& scene, std::uint32_t d) const;
+  /// `scene` as a step of node `i` takes it: at the node's time, with the reads its domain takes.
+  StepScene seen_by(const StepScene& scene, std::uint32_t i) const {
+    if (domains.empty()) return scene;
+    const std::uint32_t d = domain_of[i];
+    if (d != scene.state.domain) domain(scene.state, d);
+    return scene.seen_from(d);
+  }
+  /// The state of `scene`, evaluated with `activation`, that node `i` is in.
+  Activation activation_at(const StepScene& scene, std::uint32_t i, const Activation& activation) const {
+    if (domains.empty() || domain_of[i] == scene.state.domain) return activation;
+    return activation_of(domain(scene.state, domain_of[i]));
+  }
+  /// The instant of node `i` in `scene`, and its place in its parent's coordinates there (local_of): where a frame shows it.
+  std::int64_t instant_of(const StepScene& scene, std::uint32_t i) const {
+    return domains.empty() || domain_of[i] == scene.state.domain ? scene.time : domain(scene.state, domain_of[i]).time;
+  }
+  Mat4 local_in(const StepScene& scene, std::uint32_t i) const {
+    return local_of(scene.node(i), i, instant_of(scene, i), Activation{});
+  }
+  /// Every domain of `scene` worked out, so that it can be asked without the views.
+  void settle(EvaluatedScene& scene) const {
+    for (std::uint32_t d = 0; d < scene.domains.size(); ++d) domain(scene, d);
+  }
+  /// Whether a step takes something of what lies outside its domain as that is at the domain's own time: nothing in the
+  /// scene says when it changes, and it can where that time does, and not where that stands.
+  bool sees_outside(const EvalStep& step) const;
+  /// The same of read `r`, taken by a node of domain `d`.
+  bool seen_outside(std::uint32_t d, std::uint32_t r) const {
+    return !domains.empty() && !domains[d].seen_from.empty() && domains[d].seen_from[r] != kHere;
+  }
+  /// The domain from which a reader in `scene` takes what its domain has as `seen_from` and `further_in`: kHere where the
+  /// scene itself holds it.
+  std::uint32_t taken_from(const StepScene& scene, std::uint32_t seen_from, bool further_in) const;
+  /// Where domain `d` stands in a scene that domain `from` sees at `at`.
+  DomainState carried(const DomainState& at, std::uint32_t from, std::uint32_t d, DomainViews& views) const;
+  /// Per domain, what of its own time the scene's own time from `t0` to `t1` shows. Empty without domains.
+  std::vector<TimeSpan> domain_spans(std::int64_t t0, std::int64_t t1) const;
+  /// The instants of domain `d`'s own time that `times` of the scene's show, each once and in their order: none where one
+  /// takes a read of the scene to say, or is no time.
+  std::vector<std::int64_t> shown_at(std::uint32_t d, std::span<const std::int64_t> times) const;
+  /// Whether every domain's expressions give a time at each of `times`, instants of frame `frame`: OWN_TIME_INVALID, for
+  /// the first that doesn't, and false otherwise.
+  bool times_known(std::span<const std::int64_t> times, std::int64_t frame, ir::Diagnostics& diagnostics) const;
+  /// Whether nothing that a clip takes once was found to need itself through another time: else EXPR_READ_CYCLE, and false.
+  bool memos_hold(ir::Diagnostics& diagnostics) const;
+  /// The instant and the reads that node `node`'s expressions took in `scene`, which has been evaluated (seen_by, for one
+  /// that has).
+  std::pair<std::int64_t, std::span<const double>> taken_by(std::uint32_t node, const EvaluatedScene& scene) const {
+    if (domains.empty() || domain_of[node] == scene.domain) return {scene.time, scene.reads};
+    const DomainState& at = scene.domains[domain_of[node]];
+    return {at.time, at.reads.empty() ? scene.reads : at.reads};
+  }
+  /// A formula surface's inputs (leaf_values) in `scene`.
+  std::vector<double> surface_values(std::uint32_t node, const EvaluatedScene& scene) const {
+    const auto [time, reads] = taken_by(node, scene);
+    return leaf_values(nodes[node].kernel, time, reads);
+  }
+  /// What a clip takes once is computed one at a time in a package with domains; `making` are those under way.
+  mutable std::recursive_mutex own_memos;
+  mutable std::vector<Memo> making;
+  mutable std::optional<Memo> circular;  // the first found to need itself
 
   // The static path (K1.e, static_path.cpp): the steps of `order` that may vary
   // within a frame, found at creation.
@@ -1027,6 +1189,9 @@ struct SceneEvaluator::Impl {
     struct Track {                     // parallel to `tracks`
       std::vector<std::int64_t> bounds;                            // clip starts and ends, sorted, unique
       std::vector<std::pair<std::int64_t, std::int64_t>> moving;  // [start, end) a moving clip runs, merged
+      // [start, end) of the clips that hold in a frame and may change from one to the next. The scene's own time is in
+      // one frame for a whole shutter; a domain's may pass from one into another.
+      std::vector<std::pair<std::int64_t, std::int64_t>> stepping;
     };
     std::vector<Track> tracks;
   };
@@ -1051,8 +1216,11 @@ struct SceneEvaluator::Impl {
   /// Runs step `s` of `order` at `t` in `scene`, the clips `activation` leaves out left out.
   /// `formulas`: a worker's table of formula values (formulas.h), which gives the step's value where it
   /// holds it, the same bits; null: every value is evaluated here.
+  /// `t` and `activation` are the scene's: a step of a node with time of its own runs at that (run_step_at).
   void run_step(const StepScene& scene, std::size_t s, std::int64_t t, const Activation& activation,
                 FormulaTable* formulas = nullptr) const;
+  void run_step_at(const StepScene& scene, std::size_t s, std::int64_t t, const Activation& activation,
+                   FormulaTable* formulas) const;
   /// Node i's transform in its parent's frame at `t` (EvaluatedNode::local) from its
   /// evaluated properties `n`: T * R * Rz(angle) * K * S, a Glyph's item placement and the
   /// layout origin in force. The one list of the factors the world transform and a read in
