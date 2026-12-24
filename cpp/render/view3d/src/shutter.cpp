@@ -837,7 +837,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   }
   for (const auto& [s, to] : {std::pair{Tables, &p.tables}, {Values, &p.params}, {Refs, &p.views}, {Own, &p.own}, {Counts, &p.counts}, {Over, &p.over},
                               {Given, &p.given}, {Lists, &p.lists}, {Kinds, &p.kinds}, {Queue, &p.queue}})
-    *to = c.names(SlotRef::own(s)) ? address(SlotRef::own(s)) : 0;  // one block for all of them: each pass has its own few
+    *to = c.names(SlotRef::own(s)) ? address(SlotRef::own(s)) : 0;  // one block for many passes: each names its few, unchecked
   const U n = tiles(width) * tiles(height);
   const auto each = [&](auto&& go) {
     for (U k = 0; k < kViews * 2; ++k)

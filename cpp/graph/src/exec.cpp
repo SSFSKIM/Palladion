@@ -61,7 +61,9 @@ std::string slot_ref_name(const Fragment& f, const SlotRef& r) {
       return "own slot " + std::to_string(r.index) + (r.index < f.slots.size() ? " '" + f.slots[r.index].role + "'" : "");
     case SlotRef::Space::Input:
       s = "input " + std::to_string(r.index);
-      if (r.element > 0) s += " (element " + std::to_string(r.element) + ")";
+      if (r.product == Port::Ids) s += "'s ids";
+      if (r.element == SlotRef::kStep) s += " (its step's element)";
+      else if (r.element > 0) s += " (element " + std::to_string(r.element) + ")";
       break;
     case SlotRef::Space::Output: s = r.index == std::uint32_t(Port::Ids) ? "its ids output" : "its main output"; break;
   }

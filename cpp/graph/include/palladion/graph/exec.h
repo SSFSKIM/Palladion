@@ -896,7 +896,8 @@ struct RecordContext {
   ///   - The use became several graph uses (every component of a form that has more, a product in parts, every element),
   ///     and `ask` names no part, or one past the last. Of structures asked for rays part 0 is their own, and the others
   ///     are those that they name (Form::names_inputs).
-  /// Where a template names a slot twice, either use gives the same memory; `use` gives the first.
+  /// Where a template names a slot twice, the first use that has what is asked answers. The two may differ in their
+  /// parts (one of them kPerRepetition), and which of them answered isn't told: name such a slot by its place in `uses`.
   ///
   /// A callback that serves many passes, and gives each what it names, asks `names` first. What it then leaves 0 is its
   /// own to answer for.
