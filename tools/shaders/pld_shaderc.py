@@ -69,7 +69,7 @@ class ShaderError(Exception):
 OP_NAME, OP_EXTENSION, OP_MEMORY_MODEL, OP_ENTRY_POINT, OP_EXECUTION_MODE, OP_CAPABILITY = 5, 10, 14, 15, 16, 17
 OP_DECORATE = 71
 OP_TYPE_INT, OP_CONSTANT, OP_FUNCTION, OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN = 21, 43, 54, 67, 70
-OP_COPY_OBJECT, OP_UCONVERT, OP_SCONVERT, OP_BITCAST, OP_SNEGATE, OP_ISUB, OP_IMUL = 83, 113, 114, 124, 126, 130, 132
+OP_COPY_OBJECT, OP_SCONVERT, OP_BITCAST, OP_SNEGATE, OP_ISUB, OP_IMUL, OP_SDIV = 83, 114, 124, 126, 130, 132, 135
 DEC_COHERENT, DEC_BINDING, DEC_DESCRIPTOR_SET = 23, 33, 34
 EXEC_MODEL_STAGE = {0: "vertex", 4: "fragment", 5: "compute"}
 CAP_SAMPLE_MASK_POST_DEPTH_COVERAGE = 4447
@@ -140,8 +140,10 @@ def check_pointer_steps(module: str, words: list[int]) -> None:
                 negative[ops[1]] = value - (1 << bits)
             elif not value:
                 zeros.add(ops[1])
-        elif (op == OP_SNEGATE or (op == OP_ISUB and ops[2] in zeros) or (op == OP_IMUL and (ops[2] in negative or ops[3] in negative))
-              or (op in (OP_COPY_OBJECT, OP_UCONVERT, OP_SCONVERT, OP_BITCAST) and ops[2] in negative)):
+        # What -O2 makes of a negation: -(n + 1) is -1 - n, -(n * 4) is n * -4, and of a signed n, -(n / 2) is n / -2.
+        elif (op == OP_SNEGATE or (op == OP_ISUB and (ops[2] in zeros or ops[2] in negative))
+              or (op in (OP_IMUL, OP_SDIV) and (ops[2] in negative or ops[3] in negative))
+              or (op in (OP_COPY_OBJECT, OP_SCONVERT, OP_BITCAST) and ops[2] in negative)):
             negative[ops[1]] = None  # by a number that only the run knows
         elif op == OP_FUNCTION:
             function = names.get(ops[1], f"%{ops[1]}")

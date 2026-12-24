@@ -368,7 +368,8 @@ void csBack() { uint* p = g.p; %s = g.n; }
         shaderc.compile_module(tmp_path / "mod.slang", tmp_path / "out", "test", [], SLANGC, SPIRV_VAL, None, SPIRV_CROSS)
 
 
-@pytest.mark.parametrize("target", ["*(p - g.n)", "*(p + g.n - 2u * (g.n - i))", "p[-int(i)]", "*(p + g.n + -4 * int(i))"])
+@pytest.mark.parametrize("target", ["*(p - g.n)", "*(p + g.n - 2u * (g.n - i))", "p[-int(i)]", "*(p + g.n + -4 * int(i))",
+                                    "*(p - (g.n + 1))", "p[-1 - int(i)]", "*(p - g.n - 1)", "*(p - int(i) / 2)"])
 def test_a_step_back_from_a_pointer_by_a_value_is_refused(tmp_path, target):
     kernel = """
 struct Push { uint* p; uint n; };
