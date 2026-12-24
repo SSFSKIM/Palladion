@@ -45,7 +45,7 @@ struct MirrorFrame {
     uint times;
     uint over;         // a bit for each pass of csOver that shares means
     float dulls;       // how much of the lobe before, by the square, widens what a met thing mirrors of the lamps
-    float bound;       // no ray counts for more than this times the mean of those about it; 0: as it is
+    uint pad;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -607,7 +607,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
 
 // A pixel's neighbours in 5 x 5, the outermost by half, hold every one of the 4 x 4 by the same weight, so that a flat surface
 // finds the same light from each of its pixels.
-void take(inout Heard h, Asking v, Mirrors m, AroundLight c, float3 fill, Ray r, float3 at, float beside, float most) {
+void take(inout Heard h, Asking v, Mirrors m, AroundLight c, float3 fill, Ray r, float3 at, float beside) {
     if (r.density <= 0.0) return;
     float3 way = fromOctahedral(r.way, 16);
     const float far = f16tof32(r.far & 0xffffu), through = f16tof32(r.far >> 16);
@@ -618,9 +618,7 @@ void take(inout Heard h, Asking v, Mirrors m, AroundLight c, float3 fill, Ray r,
     if (!(density > 0.0)) return;
     const float weight = beside * min(density / r.density, 2.0);
     if (weight < 1e-3) return;
-    float3 sent = fromSharedExponent(r.sent);
-    sent *= min(1.0, most / max(dot(sent, float3(1.0 / 3.0)), 1e-9));
-    hear(h, c, fill, way, share, through, g.frame->steps != 0u || far > 5.9e4 ? through : leaves(far, g.frame->reach), sent, weight);
+    hear(h, c, fill, way, share, through, g.frame->steps != 0u || far > 5.9e4 ? through : leaves(far, g.frame->reach), fromSharedExponent(r.sent), weight);
 }
 
 static const float kAside = 4.0;
@@ -633,15 +631,14 @@ Heard gather(uint2 p, Surface f, Asking v, Mirrors m, bool all) {
     Heard h = (Heard)0;
     // Where things stand close by, a neighbour a little aside sees past what is in the way here: how close is the harmonic mean of
     // how far the rays about went, and by that a neighbour counts less the further aside it is.
-    float close = 0.0, some = 0.0, bring = 0.0;
+    float close = 0.0, some = 0.0;
     for (int y = -2; y <= 2; ++y)
         for (int x = -2; x <= 2; ++x) {
             const int2 q = int2(p) + int2(x, y);
             if (any(q < 0) || any(q >= int2(size()))) continue;
             const Ray r = g.rays[rayAt(uint2(q), kFirstSurface)];
-            if (r.density > 0.0) close += 1.0 / max(f16tof32(r.far & 0xffffu), 1e-4), some += 1.0, bring += dot(fromSharedExponent(r.sent), float3(1.0 / 3.0));
+            if (r.density > 0.0) close += 1.0 / max(f16tof32(r.far & 0xffffu), 1e-4), some += 1.0;
         }
-    const float most = g.frame->bound > 0.0 ? g.frame->bound * bring / max(some, 1.0) : 1e30;
     h.close = close / max(some, 1.0), close = kAside * h.close;
     for (int y = -2; y <= 2; ++y)
         for (int x = -2; x <= 2; ++x) {
@@ -658,12 +655,12 @@ Heard gather(uint2 p, Surface f, Asking v, Mirrors m, bool all) {
             }
             const float3 aside = (at - v.s.position) * close;
             const float beside = (abs(x) == 2 ? .5 : 1.0) * (abs(y) == 2 ? .5 : 1.0) / (1.0 + dot(aside, aside));
-            for (uint i = 0; i < g.frame->first; ++i) take(h, v, m, c, fill, g.rays[from + i], at, beside, most);
+            for (uint i = 0; i < g.frame->first; ++i) take(h, v, m, c, fill, g.rays[from + i], at, beside);
             if (!all) continue;
             const uint word = g.listed[from / g.frame->first];
             if (word == 0u) continue;
             const uint first = ((word & (1u << kTimes) - 1u) - 1u) * g.frame->own, end = first + ((word >> kTimes) + 1u) * g.frame->own;
-            for (uint i = first; i < end; ++i) take(h, v, m, c, fill, g.more[i], at, beside, most);
+            for (uint i = first; i < end; ++i) take(h, v, m, c, fill, g.more[i], at, beside);
         }
     return h;
 }
