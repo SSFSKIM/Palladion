@@ -502,6 +502,7 @@ class ScriptState:
         self._schedule: list = []  # (the play, the item) of each updater item, in order
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
         self.worn: set[int] = set()  # ids of the sources whose shadow is a copy of their target
+        self.redrawn: set[int] = set()  # ids of what a morph draws from here on, by nodes of its own
         self.plays = 0  # the plays applied
         self.line = 0  # where the last one stands in the order the script made things (`making_order`)
         self.frame = None  # the camera's frame after them, `((x, y), height)`; None: as authored
@@ -1778,13 +1779,16 @@ class ScriptState:
         made: dict = {}
         with Off(), shadowing():
             copy_placed(item.target_mobject, made)
+        follows = type(item).__name__ == "Follows"
         for h, now in item._comes_out_as:
             new = made[id(now)]
+            if not follows:
+                self.redrawn.add(id(h))
             self._wears(h, new)
             if h.node is not None:
                 self.memo[id(h.node)] = new.node
             mark = self.unknown.get(id(h))
-            if type(item).__name__ == "Follows" and mark is not None and (mark.reads is _POINTS or item._unplaced):
+            if follows and mark is not None and (mark.reads is _POINTS or item._unplaced):
                 if mark.fields:
                     mark.fields["translation"] = set(item._unplaced)
             else:
@@ -1827,6 +1831,7 @@ class ScriptState:
                               f"they were: read {target!r}")
         for real in reachable([source])[1:]:
             self._mark(real, mark)
+        self.redrawn.update(id(x) for x in reachable([source]))
         self._mark_above(source, mark)
         self.unknown.pop(id(source), None)  # what an earlier play left unknown of it is overwritten
         self._mark(source, _Unknown(item, f"leaves {source!r} wearing {target!r}'s points aligned to its own, which "

@@ -399,6 +399,188 @@ def test_what_has_a_gradient_is_turned_and_stretched_at_a_line(edit, film):
     np.testing.assert_allclose(films[0], films[1], atol=1e-6)
 
 
+# -- found by random films ---------------------------------------------------------------------------
+def pair_in_a_group():
+    """`H` holds `G`, which holds `a` and `b`, and `f`."""
+    a, b, f = sq("a").shift(3 * LEFT), sq("b", .7).shift(2 * LEFT), sq("f", .8).shift(3 * RIGHT)
+    G = P.VGroup(a, b)
+    return a, b, f, G, P.VGroup(G, f)
+
+
+def test_what_scene_remove_takes_off_leaves_the_foreground(film):
+    a, d = sq("a"), sq("d")
+    s = scene(d)
+    s.add_foreground_mobject(d)
+    s.play(Sequential(Do(s.remove, d), Do(s.add_foreground_mobject, a), Wait(.1), Do(s.add, d), Wait(.1)))
+    assert s.foreground_mobjects == [a]
+    assert shown(film(s)) == "da"
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_member_in_the_foreground_by_itself_stays_there_when_its_group_goes_to_the_back(late, film):
+    a, b, c, d = map(sq, "abcd")
+    s = P.Scene(fps=10)
+    s.add(g := P.VGroup(a, b), c)
+    if late:
+        s.wait(.1)
+    s.add_foreground_mobject(a)
+    s.bring_to_back(g)
+    s.add(d)
+    assert s.foreground_mobjects == [a]
+    s.wait(.1)
+    assert shown(film(s)) == "bcda"
+
+
+def test_what_joins_the_foreground_from_off_the_stage_lies_on_top(film):
+    a, b, f = map(sq, "abf")
+    s = scene(a, b)
+    f.set_order("back")
+    s.wait(.1)
+    s.remove(a)
+    s.add_foreground_mobject(b)
+    s.add_foreground_mobject(a)
+    s.add_foreground_mobject(f)
+    s.wait(.1)
+    assert shown(film(s)) == "baf"
+
+
+def test_lines_and_a_pinned_start_at_one_moment_go_as_listed(film):
+    d, e, f = map(sq, "def")
+    s = scene(f, d, e)
+    s.bring_to_front(d)
+    base = Wait(.3)
+    s.play(Parallel(base, Do(e.set_order, "front").at(base.start), Do(e.set_order, "back")))
+    assert shown(film(s)) == "efd"
+
+
+def test_a_place_said_before_it_comes_holds_until_it_comes(film):
+    a, b, c = map(sq, "abc")
+    s = scene(a, b)
+    c.set_order("back")
+    s.play(Parallel(Wait(.8), Do(c.set_order, "front").at(.7), Do(s.add, c).at(.3)))
+    ev = film(s)
+    assert shown(ev, 4) == "cab" and shown(ev) == "abc"
+
+
+def test_what_is_told_to_show_off_the_stage_does_not(film):
+    a, b = sq("a"), sq("b")
+    s = scene(a)
+    s.play(Sequential(Do(b.set, visible=False), Wait(.1), Do(b.set, visible=True), Wait(.1)))
+    assert shown(film(s)) == "a"
+
+
+def test_a_group_added_with_one_member_there_lies_in_its_own_order(film):
+    a, b, c = map(sq, "abc")
+    s = scene(a, c)
+    s.add(P.VGroup(a, b))
+    s.wait(.1)
+    assert shown(film(s)) == "cab"
+
+
+@pytest.mark.parametrize("off", [lambda s, a, b, G: s.play(FadeOut(a), FadeOut(b), run_time=.2),
+                                 lambda s, a, b, G: s.play(FadeOut(G), run_time=.2)])
+@pytest.mark.parametrize("replaced", [False, True])
+def test_a_group_off_the_stage_shows_nothing_it_gains(off, replaced, film):
+    a, b, f, G, H = pair_in_a_group()
+    s = scene(H)
+    if replaced:
+        n = sq("n", .8)
+        s.play(ReplacementTransform(a, n), run_time=.2)
+        a = n
+    off(s, a, b, G)
+    assert not s._script.facts.on_stage(G) and s._script.facts.on_stage(H)
+    G.add(sq("c"))
+    s.wait(.1)
+    assert shown(film(s)) == "f"
+
+
+def test_a_member_that_took_anothers_place_comes_and_goes_with_the_group(film):
+    a, b, f, G, H = pair_in_a_group()
+    n = sq("n", .8)
+    s = scene(H)
+    s.play(ReplacementTransform(a, n), run_time=.2)
+    s.play(FadeOut(n), run_time=.2)
+    assert not s._script.facts.on_stage(n)
+    s.add(G)
+    assert s._script.facts.on_stage(n) and not s._script.facts.on_stage(a)
+    s.wait(.1)
+    assert shown(film(s)) == "nfb"
+
+
+def test_members_change_after_one_was_replaced(film):
+    a, b, f, G, H = pair_in_a_group()
+    e, n, c = sq("e", .5).shift(RIGHT), sq("n", .8).shift(2 * RIGHT), sq("c", .6).shift(LEFT)
+    s = scene(H)
+    G.add(e)
+    s.play(ReplacementTransform(b, n), run_time=.2)
+    assert G.width == pytest.approx(5.9)
+    G.remove(a)
+    assert G.width == pytest.approx(1.65)
+    G.add(c)
+    assert G.width == pytest.approx(3.7)
+    G.shift(UP)
+    s.wait(.1)
+    ev = film(s)
+    assert shown(ev) == "nfec"
+    assert {k: round(float(ev.points(k, len(ev.frames) - 1)[:, 1].mean()), 3) for k in "fnec"} == {"f": 0, "n": 1, "e": 1, "c": 1}
+
+
+def test_a_group_reads_what_its_member_became_after_another_was_replaced(film):
+    a, b, f, G, H = pair_in_a_group()
+    n = sq("n", .8).shift(2 * RIGHT)
+    s = scene(H)
+    s.play(ReplacementTransform(b, n), run_time=.2)
+    G.shift(UP)
+    a.become(sq("q", 1.5).shift(3 * LEFT))
+    assert G.width == pytest.approx(6.15)
+
+
+def test_a_group_whose_empty_member_lost_its_own_moves_what_took_a_place_in_it(film):
+    a, b, f, G, H = pair_in_a_group()
+    n = sq("n", .8)
+    s = scene(H)
+    G.remove(b)
+    s.play(FadeOut(a), run_time=.2)
+    G.remove(a)
+    s.play(ReplacementTransform(f, n), run_time=.2)
+    H.shift(UP)
+    s.wait(.1)
+    ev = film(s)
+    assert shown(ev) == "n" and ev.points("n", len(ev.frames) - 1)[:, 1].mean() == pytest.approx(1)
+
+
+CHANGED_TWICE = {
+    "a second tip": (lambda: P.Line(LEFT, RIGHT), lambda x: x.add_tip(), lambda x: x.add_tip()),
+    "an arrow's second tip": (lambda: P.Arrow(LEFT, RIGHT), lambda x: x.add_tip(), lambda x: x.shift(UP)),
+    "bent with its tip": (lambda: P.Line(LEFT, RIGHT), lambda x: x.add_tip(), lambda x: x.apply_function(lambda p: p + [0, p[0] ** 2, 0])),
+    "bent after a member joined": (lambda: P.Line(LEFT, RIGHT).add(P.Square(.3)), lambda x: x.apply_function(
+        lambda p: p + [0, p[0] ** 2, 0]).add(P.Dot()), lambda x: x.apply_function(lambda p: p + [0, p[0] ** 2, 0])),
+    "its ends, with a tip": (lambda: P.Line(LEFT, RIGHT), lambda x: x.add_tip(), lambda x: x.put_start_and_end_on(DOWN, UP)),
+    "a circle's own surround": (lambda: P.Circle(.3), lambda x: x.reverse_direction(), lambda x: x.surround(P.Square(1.2))),
+}
+
+
+@pytest.mark.parametrize("case", CHANGED_TWICE)
+def test_what_a_line_drew_anew_is_changed_again(case, film):
+    make, one, two = CHANGED_TWICE[case]
+    got = []
+    for late in (False, True):
+        x = make()
+        s = P.Scene(fps=10)
+        s.add(x)
+        if late:
+            s.wait(.1)
+        one(x)
+        two(x)
+        reads = [np.round(np.asarray(v, float), 3).tolist() for v in (x.get_end(), x.get_start(), x.width)]
+        if getattr(x, "tip", None) is not None:
+            reads.append(np.round(x.tip.get_center(), 3).tolist())
+        s.wait(.1)
+        got.append((reads, boxes(film(s))))
+    assert got[0][0] == got[1][0]
+    np.testing.assert_allclose(got[0][1], got[1][1], atol=.021)
+
+
 # -- layouts ------------------------------------------------------------------------------------------
 @needs_daemon
 @pytest.mark.usefixtures("measured")

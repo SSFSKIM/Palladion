@@ -217,13 +217,14 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
     if (made := _NAMED.get(name)) is not None and (item := made(handle, *args, **kwargs)) is not None:
         return item
     refused = None
-    if name not in _SIZES or scales_plainly(handle):  # an arrow sized keeps its tips
+    redrawn = script() is not None and id(handle) in script().redrawn
+    if (name not in _SIZES or scales_plainly(handle)) and not (redrawn and _its_own(handle, name)):  # an arrow keeps its tips
         chain = handle.animate(run_time=0)
         try:
             chain = chain.set(**{name: args[0]}) if setter else getattr(chain, name)(*args, **kwargs)
             if _paints_what_follows(chain):
                 return _followed(handle, name, args, kwargs, setter)
-            if not _leans(chain):
+            if not _leans(chain) and not (redrawn and chain._ends_nodes):  # a morph has no ends to read
                 return chain
         except (NotImplementedError, TypeError, DiagnosticError) as e:
             refused = e
@@ -255,6 +256,16 @@ def _turned(real) -> bool:
     """Whether a play has turned `real`."""
     node = script().state(real).node
     return any(node.base(p) != real.node.base(p) for p in ("angle", "rotation"))
+
+
+def _its_own(handle, name: str) -> bool:
+    """Whether `handle`'s class says itself what its method `name` does, where what a morph draws knows only what
+    every object's does."""
+    from palladion.morph.results import Result
+
+    from .animate import _View
+
+    return getattr(_View, name, None) is None and getattr(type(handle), name, None) is not getattr(Result, name, None)
 
 
 def _leans(chain) -> bool:

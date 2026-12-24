@@ -78,8 +78,7 @@ class Regrouping:
         for h in groups:
             if h.node is not None and h._owns_members() and ("_taken_by" in vars(h) or self.state.facts.on_stage(h)):
                 refuse_owner(self.group, h)
-        # The groups that are there with it, as its members of now have it: none where it is off the stage itself.
-        self.shown = [h for h in groups if self.state.facts.on_stage(h)] if self.state.facts.on_stage(self.group) else []
+        self.shown = [h for h in groups if self.state.facts.on_stage(h)]  # as its members of now have it
         self.again = _set_apart(self.state, groups)
         self.before = list(self.group._submobjects)
 
@@ -100,7 +99,7 @@ def _comes_and_goes(state, group, before: list, shown: list) -> None:
     scene = state._scene()
     from palladion.animation.remove import Remove
 
-    joins = [m for m in after if not any(m is x for x in before)]
+    joins = [m for m in after if not any(m is x for x in before)] if shown[0] is group else []  # else it is off the stage
     stay = [m for m in after if any(m is x for x in before)]
     moved = [id(m) for m in stay] != [id(m) for m in before if any(m is x for x in after)]
     # What stands before a member in the group lies under it; what joins at the end comes on in front, or, of an

@@ -1154,19 +1154,18 @@ class PresenceMixin:
             p.front = id(p.node) in fg
             writes[id(p.node)] = [p]
         places: dict[int, list] = {}
-        first: dict[int, _Placement] = {}  # node id -> where it comes on, of what was sent somewhere before it did
         for p in placements:
-            if (seq := places.setdefault(id(p.node), [])) == [] and p.edge is not None and p.source is None \
-                    and p.move is None and (said := _order_said(p.node)):
-                p.move = "back" if said[1] == "back" else "top"  # where it comes on the first time
-                first[id(p.node)] = p
-            seq.append(p)
+            places.setdefault(id(p.node), []).append(p)
+        # Where the script sent what is still to come on, before the film: it holds until it comes, or something
+        # else is said of it.
+        sent = {nid: "back" if said[1] == "back" else "top" for nid, (p, *_) in places.items()
+                if p.edge is not None and nid not in writes and (said := _order_said(p.node))}
         events = [(p.edge, p, None) for p in placements if p.edge is not None]
         events += [(e, "front", x) for e, *x in fronts]
         events += [(e, "z", (n, v)) for e, n, v in z]
         # what comes on by itself, having a place already or been told one
-        again = {nid for nid, seq in places.items() if any(p.move is not None for p in seq) or len(seq) > 1 and any(
-            p.source is None and p.edge is not None for p in seq)}
+        again = {nid for nid, seq in places.items() if nid in sent or any(p.move is not None for p in seq)
+                 or len(seq) > 1 and any(p.source is None and p.edge is not None for p in seq)}
         if again or fronts or any(p.family for p in placements):
             for nid, of in (changes or {}).items():
                 events += [(_Event(0.0, self.intervals[id(item)], edge, item, order), kind, nid)
@@ -1208,11 +1207,6 @@ class PresenceMixin:
         def put(p: _Placement, at: int | None = None) -> None:
             stack.insert(len(stack) if at is None else at, p)
             writes.setdefault(id(p.node), []).append(p)
-
-        def told_since(n: Node) -> None:
-            """What the script said of where `n` lies before the film no longer holds, should it still be to come."""
-            if id(n) in first and first[id(n)] not in stack:
-                first[id(n)].move = None
 
         def tail(p: _Placement) -> _Placement:
             while p in last:
@@ -1304,9 +1298,11 @@ class PresenceMixin:
                             put(p)
                         if on:  # one that is away comes on at the front
                             over.pop(id(n), None)
-                            told_since(n)
+                            sent.pop(id(n), None)
                 else:
                     p, n = what, what.node
+                    if (how := sent.pop(id(n), None)) is not None and p.source is None and p.move is None:
+                        p.move = how
                     if p.family:
                         its = [writes[k][-1] for k in p.family[1] if k in writes and (
                             k in here or any(kind == "out" and x == k for _, kind, x in group))]
@@ -1349,7 +1345,6 @@ class PresenceMixin:
                         under = p.move[1] if p.move[0] == "under" else ()
                         over[id(n)] = here if p.move == "back" else frozenset(
                             x for t in under for x in stands.get(id(t), {id(t)}))
-                        told_since(n)
                     if len(writes[id(n)]) > 1:
                         carried(p)
 
