@@ -446,6 +446,18 @@ class Limbs:
         return out
 
 
+def sole_of(leg: float) -> Sole:
+    """The foot of a figure that says nothing of it."""
+    return Sole(.10 * leg, .07 * leg, .15 * leg)
+
+
+def farthest(g: Gait, leg: float, sole: Sole) -> float:
+    """The longest step that drags no foot along. As a foot lands the hips are midway between the two; the one behind leaves
+    when they are `double` of a step on, and stands on its toes by then, its ankle ahead of where it stood."""
+    reach = math.sqrt(1 - DEEP ** 2) * (1 - SOFT) * leg
+    return min((reach + sole.ball * (1 - math.cos(g.toes_off)) + sole.ankle * math.sin(g.toes_off)) / (.5 + g.double), 2 * reach)
+
+
 class Walk(Limbs):
     """The steps of a figure. It goes `by` a distance (below 0: to the left), or puts its feet down at `falls`, how far each
     step has brought it, one after another. `gait`: one, by itself or by name, or one a step. `ground` is the ground's height at a
@@ -464,7 +476,7 @@ class Walk(Limbs):
                  legs: str | None = None, arms: str | None = None, back: str | None = None, facing: str | None = None, row: dict | None = None):
         super().__init__(of, legs, arms, back)
         self.ground, self._row = ground, row
-        self.sole = sole or Sole(.10 * self.leg, .07 * self.leg, .15 * self.leg)
+        self.sole = sole or sole_of(self.leg)
         self.stance, self.parts = stand if begins is ... else begins, ()
         self._go(by, gait, falls, first, facing, stand)
 
@@ -530,7 +542,7 @@ class Walk(Limbs):
         if len(gaits) != len(falls) - 1:
             raise ValueError(f"{len(gaits)} gaits for {len(falls) - 1} steps: give one, or one a step")
         for k, (far, g) in enumerate(zip(np.abs(np.diff(falls)), [*gaits[1:], gaits[-1]])):  # what it lands on leaves in the next step
-            if g.double >= 0 and far > (most := self._farthest(g)):
+            if g.double >= 0 and far > (most := farthest(g, self.leg, self.sole)):
                 raise ValueError(f"step {k + 1} goes {far:g} far, and these legs reach {most:.3g} when the foot behind stays down for {g.double:g} of the "
                                  f"next step: {'a shorter `stride`' if as_many else 'more steps'}, a smaller `double`, or a run")
         facing = {None: 0, "right": 1, "left": -1}[facing] or self.of.profile or (1 if falls[-1] >= 0 else -1)
@@ -544,12 +556,6 @@ class Walk(Limbs):
         last = first if len(gaits) % 2 else SIDES[first == "left"]
         b = self._stood(ends, start + float(falls[-1]), last, facing)
         self._add(_Part(self, start + falls, tuple(gaits), first, facing, a, b), ends)
-
-    def _farthest(self, g: Gait) -> float:
-        """The longest step that drags no foot along. As a foot lands the hips are midway between the two; the one behind leaves
-        when they are `double` of a step on, and stands on its toes by then, its ankle ahead of where it stood."""
-        f, reach = self.sole, math.sqrt(1 - DEEP ** 2) * (1 - SOFT) * self.leg
-        return min((reach + f.ball * (1 - math.cos(g.toes_off)) + f.ankle * math.sin(g.toes_off)) / (.5 + g.double), 2 * reach)
 
     # -- the ground, and a figure that stands on it ----------------------------------------
     def _heights(self, side: int, x, facing: int) -> np.ndarray:

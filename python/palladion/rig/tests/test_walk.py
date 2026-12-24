@@ -14,7 +14,7 @@ from palladion.rig.paces import mix
 from palladion.rig.skeleton import Skeleton
 from palladion.rig.stance import EASY, Stance, answer, leaned
 from palladion.rig.tests.test_drawings import evaluated, number
-from palladion.rig.walk import GAITS, LONGEST, NATURAL, Gait, Sole, Walk
+from palladion.rig.walk import GAITS, LONGEST, NATURAL, Gait, Sole, Walk, farthest
 
 SOLE = Sole(.09, .06, .13)
 
@@ -222,7 +222,7 @@ def test_a_step_is_as_long_as_the_gait_lets_the_legs_reach(name) -> None:
     for by in (1.0, 1.5, 2.0):
         g = GAITS[name].pushed(by)
         w = Walk(s, 4.0, g, sole=SOLE)  # its own stride is no question
-        far = w._farthest(g)
+        far = farthest(g, w.leg, w.sole)
         assert g.stride * w.leg < .8 * far
         if by != 1.5:
             for falls in ([.99 * far * k for k in range(1, 4)], [.99 * far]):
@@ -241,7 +241,7 @@ def test_a_short_walk_takes_steps_as_long_as_a_long_one_does(name) -> None:
         w = Walk(s, far * stride, name, sole=SOLE)
         assert far / w.steps < LONGEST + 1e-6 and (w.steps == max(round(far), 1) or far / round(far) > LONGEST), far
         assert w.rows(w._grid())["y"].min() > 2.2 * low, far  # no lunge, for which the hips would have to drop
-        assert g.double < 0 or far * stride / w.steps < .8 * w._farthest(g)  # so nobody is told of a step he did not say
+        assert g.double < 0 or far * stride / w.steps < .8 * farthest(g, w.leg, w.sole)  # so nobody is told of a step he did not say
     with pytest.raises(ValueError, match="a shorter `stride`"):
         Walk(s, 5.0, NATURAL.but(stride=1.9), sole=SOLE)
 

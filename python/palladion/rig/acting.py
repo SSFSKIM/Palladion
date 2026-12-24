@@ -275,10 +275,15 @@ class Walk(Animation):
         """How it goes, as its legs are told it: on two, of several ways one after the other, a gait for each step."""
         if len(self._how) == 1 or isinstance(self._rig.limbs, Legs):
             return self._how
-        steps, far = [], abs(by) / self._rig.limbs.leg
-        slows = any(a.double < 0 <= b.double for a, b in zip(self._how, self._how[1:]))  # from a run a leg comes down as far out as it reaches
-        while not steps or (long := sum(g.stride for g in steps)) < far - .5 * self._how[-1].stride or far > (1 if slows else G.LONGEST) * long:
+        leg, steps, far = self._rig.limbs.leg, [], abs(by)
+        sole = self._rig._sole or G.sole_of(leg)
+        while True:
             steps = [over(self._how, (k + .5) / (len(steps) + 1)) for k in range(len(steps) + 1)]
+            long = leg * sum(g.stride for g in steps)
+            # A step ends on the foot that the next one leaves, so it goes no farther than that one's gait lets the legs reach.
+            fits = all(leg * g.stride * far / long <= G.farthest(on, leg, sole) for g, on in zip(steps, [*steps[1:], steps[-1]]) if on.double >= 0)
+            if long >= far - .5 * leg * self._how[-1].stride and fits or long > 2 * far + leg * steps[0].stride:
+                break
         return steps
 
     def _stands(self) -> dict:
