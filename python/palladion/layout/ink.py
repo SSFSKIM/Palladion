@@ -72,6 +72,11 @@ class Reads:
         """`mark_of`, which a kind of `Reads` may keep."""
         return mark_of(name, parts, self, room)
 
+    def at_start(self, node, prop, now, clip, frame):
+        """Gives the expressions of `clip` of `node.prop`, which starts at `frame`, where the property is `now`, with
+        what they read as it starts for numbers; as they are, for a kind of `Reads` that does not know it."""
+        return lambda exprs: exprs
+
     def _in_turn(self, a, b) -> bool:
         """Whether clip `a` is known to be over when `b` starts."""
         a, b = self._items.get(id(a.interval)), self._items.get(id(b.interval))

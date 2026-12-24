@@ -8,6 +8,7 @@ from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
 from palladion.layout.areas import Area
+from palladion.layout.columns import apart, stacked
 
 from .test_columns import least_squares
 
@@ -197,23 +198,184 @@ def heights(f, frame, n=2):
     return [f.middle(f"l{k}", frame)[1] for k in range(n)]
 
 
-def test_marks_that_change_places_keep_their_labels_and_the_leaders_cross(film):
+def in_their_marks_order(f, n, between=None, within=.3, fps=20):
+    """At every frame but those about a change of order the labels stand at the best places in the marks' order,
+    and nowhere does one jump. `between` are the ends of the area."""
+    levels = np.array([[f.middle(f"d{k}", frame)[1] for k in range(n)] for frame in range(f.length)])
+    places = np.array([[f.middle(f"l{k}", frame)[1] for k in range(n)] for frame in range(f.length)])
+    orders = [tuple(np.argsort(row, kind="stable")) for row in np.round(levels, 5)]
+    turns = [i for i in range(1, f.length) if orders[i] != orders[i - 1]]
+    looked = 0
+    for frame, order in enumerate(orders):
+        if all(abs(frame - i + .5) > within * fps for i in turns):
+            offsets, size = stacked([.4] * n, .12)  # `apart` is held to `least_squares`, which tries every way
+            best = apart(levels[frame, order], offsets, *((between[0], between[1] - between[0] - size) if between else (0., np.inf)))
+            np.testing.assert_allclose(places[frame, order], best, atol=1e-4, err_msg=f"frame {frame}")
+            looked += 1
+    return turns, looked, np.abs(np.diff(places, axis=0)).max(initial=0.)
+
+
+def test_labels_change_places_with_their_marks(film):
     scene, (a, b), column = pair()
     scene.add(column)
     scene.play(a.animate(run_time=1).shift(2 * P.UP))
     scene.wait(.1)
     f = film(scene)
+    turns, looked, step = in_their_marks_order(f, 2, fps=10)
     last = f.length - 1
-    assert heights(f, 0) == pytest.approx([0, 1])
-    assert heights(f, last)[0] < heights(f, last)[1] and f.middle("d0", last)[1] > f.middle("d1", last)[1]
-    assert f.opacity("c.leader.0", last) == f.opacity("c.leader.1", last) == 1.
-    steps = np.abs(np.diff([heights(f, x) for x in range(f.length)], axis=0)).max()
-    assert steps <= .35  # the mark's own fastest step
+    assert len(turns) == 1 and looked >= 5 and step <= .5
+    assert heights(f, 0) == pytest.approx([0, 1]) and heights(f, last) == pytest.approx([2, 1])
+    assert f.opacity("c.leader.0", last) == f.opacity("c.leader.1", last) == 0.
+
+
+def moved_by(how, scene, dots):
+    everything = P.VGroup(*dots)
+    if how == "a value":
+        t = P.ValueTracker(0.)
+        for d, (start, rate) in zip(dots, ((0, 1), (.8, -.3), (1.6, .5), (2.4, -1.7), (3.2, .1))):
+            d.move_to((0, start + rate * t.value, 0))
+        return [t.animate(run_time=3).set_value(3.), t.animate(run_time=2).set_value(0.)]
+    if how == "their own plays":
+        return [dots[0].animate.shift(2.5 * P.UP), dots[4].animate.move_to((0, .5, 0)),
+                P.AnimationGroup(dots[1].animate.shift(P.UP), dots[2].animate.shift(P.DOWN))]
+    if how == "other objects":
+        return [P.Swap(dots[0], dots[3]), P.CyclicReplace(*dots[1:4]), dots[2].animate.next_to(dots[4], P.UP, buff=.5)]
+    if how == "their group":
+        return [everything.animate.rotate(P.PI), P.Rotate(everything, P.PI, about_point=P.UP), everything.animate.scale(1.5)]
+    if how == "one after another":
+        return [P.LaggedStart(*[d.animate.shift(k * P.UP) for d, k in zip(dots, (4, 1, -1, 2, -3))], lag_ratio=.4)]
+    assert how == "a path"
+    return [P.MoveAlongPath(dots[1], P.Line(dots[1].get_center(), 4 * P.UP))]
+
+
+@pytest.mark.parametrize("how", ["a value", "their own plays", "other objects", "their group", "one after another", "a path"])
+def test_labels_stand_in_their_marks_order_however_those_are_moved(film, how):
+    dots, scene = marks(*[(0, .8 * k) for k in range(5)]), P.Scene(fps=20)
+    animations = moved_by(how, scene, dots)
+    scene.add(*dots, P.LabelColumn(dict(zip(dots, tags(5))), key="c"))
+    for animation in animations:
+        scene.play(animation)
+        scene.wait(.7)
+    f = film(scene)
+    turns, looked, step = in_their_marks_order(f, 5)
+    assert turns and looked >= .2 * f.length and step <= .9
+
+
+def test_many_marks_that_pass_each_other(film):
+    """Ten lines from one side to the other, each pair of which meets, in an area."""
+    dots, t = marks(*[(0, 0)] * 10), P.ValueTracker(-1.)
+    slopes = [.17 * k * k - 1.3 * k for k in range(10)]
+    for k, d in enumerate(dots):
+        d.move_to((0, slopes[k] * .4 * t.value + .05 * k, 0))
+    scene = P.Scene(fps=20)
+    scene.add(*dots, P.LabelColumn(dict(zip(dots, tags(10))), within=Area(1., -4., 3., 4., "a"), key="c"))
+    scene.wait(.5)
+    scene.play(t.animate(run_time=4).set_value(1))
+    scene.wait(.5)
+    turns, looked, step = in_their_marks_order(film(scene), 10, (-4., 4.))
+    assert len(turns) > 8 and looked >= 20 and step <= 1.6
+
+
+def test_marks_that_jump_take_their_labels_at_once(film):
+    dots, scene = marks((0, 0), (0, 1), (0, 2)), P.Scene(fps=10)
+    scene.add(*dots, P.LabelColumn(dict(zip(dots, tags(3))), key="c"))
+    scene.wait(.5)
+    scene.play(dots[0].animate(run_time=0).shift(3 * P.UP))
+    scene.wait(.5)
+    f = film(scene)
+    assert heights(f, 4, 3) == pytest.approx([0, 1, 2]) and heights(f, 5, 3) == pytest.approx([3, 1, 2])
+
+
+@pytest.mark.parametrize("jump_first", [True, False])
+def test_a_jump_beside_a_crossing_moves_no_label_ahead_of_it(film, jump_first):
+    """The turn at the crossing would last past the jump: it ends, or begins, there."""
+    still, passing = (0, 4), ((0, 2.95), (0, 3)) if jump_first else ((0, 2), (0, 2.9))
+    dots, scene = marks(*passing, still), P.Scene(fps=20)
+    scene.add(*dots, P.LabelColumn(dict(zip(dots, tags(3))), gap=0., within=Area(1., -4., 3., 6., "a"), key="c"))
+    cross = dots[0].animate(run_time=.4 if jump_first else 1., rate_func=P.linear).shift(P.UP)
+    jump = dots[2].animate(run_time=0).move_to((0, 1, 0) if jump_first else (0, 0, 0))
+    scene.wait(.5)
+    for animation in (jump, cross) if jump_first else (cross, jump):
+        scene.play(animation)
+    scene.wait(.5)
+    f = film(scene)
+    at = next(i for i in range(1, f.length) if f.middle("d2", i)[1] < 3.)
+    for frame in range(f.length):  # no label is outside its marks' levels, by more than the pushing apart takes
+        levels = [f.middle(f"d{k}", frame)[1] for k in range(3)]
+        assert min(levels) - .41 < min(heights(f, frame, 3)) and max(heights(f, frame, 3)) < max(levels) + .41, frame
+    assert all(heights(f, i, 3)[2] == pytest.approx(4., abs=1e-4) for i in range(at))
+    assert heights(f, at, 3)[2] == pytest.approx(f.middle("d2", at)[1], abs=1e-4)
+
+
+@pytest.mark.parametrize("last", [True, False])
+def test_marks_that_follow_a_value_and_are_shifted_too(film, last):
+    t, dots = P.ValueTracker(0.), marks((0, 0), (0, 2))
+    dots[0].move_to((0, t.value, 0))
+    dots[1].move_to((0, 2 - t.value, 0))
+    scene = P.Scene(fps=20)
+    scene.add(*dots, P.LabelColumn(dict(zip(dots, tags(2))), key="c"))
+    plays = [t.animate.set_value(2.), P.VGroup(*dots).animate.shift(P.LEFT + .5 * P.UP)]
+    for animation in plays if last else plays[::-1]:
+        scene.play(animation)
+        scene.wait(.4)
+    f = film(scene)
+    turns, looked, _ = in_their_marks_order(f, 2)
+    assert turns and looked > 10 and heights(f, f.length - 1) == pytest.approx([2.5, .5])
+
+
+def test_a_mark_made_of_several_things(film):
+    """A dot in a ring, moved by where its box is."""
+    marks_ = [P.VGroup(P.Dot(key=f"d{k}"), P.Circle(.15)).shift(k * P.UP) for k in range(3)]
+    scene = P.Scene(fps=20)
+    scene.add(*marks_, P.LabelColumn(dict(zip(marks_, tags(3))), key="c"))
+    for animation in (marks_[0].animate.move_to((0, 3, 0)), P.Swap(marks_[1], marks_[2]), marks_[1].animate.next_to(marks_[0], P.UP)):
+        scene.play(animation)
+        scene.wait(.4)
+    f = film(scene)
+    turns, looked, _ = in_their_marks_order(f, 3)
+    assert len(turns) >= 3 and looked > 15
+
+
+def test_the_build_does_not_slow_down_with_the_square_of_the_moves():
+    """Each move is worked out once, however many read where it left its object."""
+    from palladion.layout import moving_points
+
+    dots, scene, made = marks(*[(0, k) for k in range(4)]), P.Scene(fps=20), []
+    scene.add(*dots, P.LabelColumn(dict(zip(dots, tags(4)))))
+    for i in range(12):
+        scene.play(P.Swap(dots[i % 4], dots[(i + 1) % 4]))
+    add = moving_points._Track._add
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(moving_points._Track, "_add", lambda self, clip: (made.append(id(clip)), add(self, clip))[1])
+        scene.to_wire()
+    assert made and len(made) == len(set(made))
+
+
+def test_marks_at_one_level_have_the_order_they_part_in(film):
+    dots, t = marks((0, 0), (0, 0), (0, 0)), P.ValueTracker(0.)
+    for d, rate in zip(dots, (1, -1, 0)):
+        d.move_to((0, rate * t.value, 0))
+    scene = P.Scene(fps=10)
+    scene.add(*dots, P.LabelColumn(dict(zip(dots, tags(3))), key="c"))
+    scene.wait(.5)
+    scene.play(t.animate(run_time=1).set_value(1))
+    f = film(scene)
+    assert heights(f, 2, 3) == pytest.approx([.52, -.52, 0]) and heights(f, f.length - 1, 3) == pytest.approx([1, -1, 0])
+
+
+def test_a_mark_that_becomes_another_shape_keeps_the_first_order(film):
+    dots, scene = marks((0, 0), (0, 1), (0, 2)), P.Scene(fps=10)
+    scene.add(*dots, P.LabelColumn(dict(zip(dots, tags(3))), key="c"))
+    scene.play(P.Transform(dots[1], P.Dot((0, 4, 0)), run_time=.5))
+    scene.play(dots[0].animate(run_time=.5).shift(3 * P.UP))
+    scene.wait(.1)
+    f = film(scene)
+    assert heights(f, f.length - 1, 3) == pytest.approx([2.48, 3, 3.52])  # for marks at 3, 4 and 2
 
 
 def test_the_order_is_the_marks_when_the_labels_first_show(film):
     """The first mark passes the second before the column comes in, by a move or by a value
-    it follows; it passes back later, and the labels stay."""
+    it follows; it passes back later, and so do the labels."""
     for follows in (False, True):
         dots, t = marks((0, 0), (0, 1)), P.ValueTracker(0.)
         if follows:
@@ -234,7 +396,7 @@ def test_the_order_is_the_marks_when_the_labels_first_show(film):
         f = film(scene)
         assert heights(f, 7) == pytest.approx([2, 1]), follows
         assert max(f.opacity(f"c.leader.{k}", 7) for k in range(2)) == 0.
-        assert heights(f, f.length - 1)[0] > heights(f, f.length - 1)[1]
+        assert heights(f, f.length - 1) == pytest.approx([0, 1]), follows
 
 
 def test_text_marks_have_an_order_too(film):
@@ -250,16 +412,15 @@ def test_text_marks_have_an_order_too(film):
         assert heights(f, frame)[0] < 1 < heights(f, frame)[1]
 
 
-def test_a_place_no_read_answers_leaves_the_given_order_to_all(film):
-    """In a timeline tree there is no line at which the marks can be read once they moved."""
+def test_the_order_in_a_timeline_given_as_a_tree(film):
+    """There is no line at which the marks can be read once they moved; the build knows their way."""
     dots = marks((0, 0), (0, 1), (0, 3))
     column = P.LabelColumn(dict(zip(dots, tags(3))), key="c")
     scene = P.Scene(fps=10)
     scene.add(*dots)
     scene.timeline = P.Sequential(dots[0].animate(run_time=.5).shift(2 * P.UP), P.FadeIn(column, run_time=.3), P.Wait(.1))
     f = film(scene)
-    got = heights(f, f.length - 1, 3)
-    assert got == sorted(got, reverse=True)
+    assert heights(f, f.length - 1, 3) == pytest.approx([2, 1, 3])
     dots = marks((0, 0), (0, 1), (0, 3))
     still = P.LabelColumn(dict(zip(dots, tags(3))), key="c")
     scene = P.Scene(fps=10)
