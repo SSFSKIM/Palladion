@@ -146,6 +146,8 @@ struct EngineJob {
   std::shared_ptr<JobSource> source;
   std::shared_ptr<const graph::RegistrySnapshot> registry;
   std::shared_ptr<const graph::ResolvedPreset> preset;
+  // They may still be being made (graph::Pipelines::begin): a frame waits for its own, before it takes any room, and one
+  // that the device refuses ends the job by name when a frame needs it.
   std::shared_ptr<const graph::Pipelines> pipelines;
   ir::Hash renderEpoch;
   std::vector<std::shared_ptr<Sink>> sinks;  // per stream
@@ -368,7 +370,12 @@ class Engine {
 
   void doLoad(const Effect& e);
   void doInstantiate(const Effect& e, bool retry);
-  gpu::RoomTicket buildInstance(const Effect& e, bool retry, Event& answer);
+  // The pipelines a new instance's frame needs and its job's set has not made yet.
+  struct Unmade {
+    std::shared_ptr<const graph::Pipelines> of;
+    std::vector<gpu::Pipeline*> pipelines;
+  };
+  gpu::RoomTicket buildInstance(const Effect& e, bool retry, Event& answer, Unmade& unmade);
   void doRecord(const Effect& e);
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);

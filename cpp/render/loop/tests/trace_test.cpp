@@ -2518,6 +2518,123 @@ TEST(TraceLoop, PlacementTokenUncontended) {
   EXPECT_EQ(t.contended, 0u);
 }
 
+// ---- Pipelines made beside the frames (graph::Pipelines::begin) ----------------------------------------------------
+
+// A rig whose engine draws through a device that holds the creation of pipelines.
+struct Held {
+  Rig r;
+  graph::test::HoldingDevice device{r.w.td->device()};
+  std::mutex m;
+  std::map<JobId, std::set<std::string>> needs;  // the labels a job's frames had to wait for
+  std::shared_ptr<const graph::Pipelines> warmed;
+  std::vector<std::shared_ptr<const graph::Pipelines>> begun;  // the last of them to go waits for the creations it holds
+  Held() {
+    r.engine.reset();
+    EngineOptions o;
+    o.publishAll = true;
+    o.poolThreads = 1;
+    o.onSubmitted = [this](gpu::Serial s, const std::vector<SubmittedSegment>& segs) { r.gpu->submitted(s, segs); };
+    o.onInstance = [this](JobId job, std::uint32_t, bool, const graph::Instance& i) {
+      const std::lock_guard l(m);
+      for (const gpu::Pipeline* p : graph::unmade(i, device)) needs[job].insert(p->label());
+    };
+    r.engine = std::make_unique<Engine>(device, std::move(o));
+    r.gpu->start();
+    device.let_all();
+    std::string e;
+    warmed = graph::Pipelines::warm(*r.w.snapshot(), device, nullptr, &e);
+    EXPECT_TRUE(warmed) << e;
+    device.hold_all();
+  }
+  ~Held() {
+    device.let_all();
+    r.engine->settle(10s);
+    r.engine.reset();
+  }
+  std::shared_ptr<const graph::Pipelines> begin(const graph::Pipelines* base = nullptr) {
+    std::string e;
+    auto set = graph::Pipelines::begin(*r.w.snapshot(), device, base, &e, 2);
+    EXPECT_TRUE(set) << e;
+    begun.push_back(set);
+    return set;
+  }
+  std::shared_ptr<TestSink> add(JobId id, std::shared_ptr<const graph::Pipelines> pipelines) {
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(r, id, Class::Master, 64, 4, 2, sink);
+    j.pipelines = std::move(pipelines);
+    j.renderEpoch.bytes[0] = std::uint8_t(id);  // no job reads what another makes, or would wait for
+    r.engine->add(std::move(j));
+    return sink;
+  }
+  std::set<std::string> needed(JobId id) {
+    for (int i = 0; i < 50000; ++i, std::this_thread::sleep_for(100us)) {
+      const std::lock_guard l(m);
+      if (const auto it = needs.find(id); it != needs.end()) return it->second;
+    }
+    ADD_FAILURE() << "job " << id << " needs none";
+    return {};
+  }
+};
+
+// Neither the job nor the pool waits for what no frame uses: the pool's one thread draws another job while the first waits,
+// and the first ends with the rest of its set still held.
+TEST(TraceLoop, AFrameWaitsForItsOwnPipelinesAndNoThreadWaitsWithIt) {
+  Held h;
+  const auto set = h.begin();
+  const auto first = h.add(1, set);
+  const std::set<std::string> needed = h.needed(1);
+  EXPECT_LT(needed.size(), set->size());
+  const auto second = h.add(2, h.warmed);
+  ASSERT_TRUE(h.r.engine->wait(2, 10s));
+  EXPECT_EQ(second->committed().size(), 4u);
+  EXPECT_FALSE(h.r.engine->wait(1, 0ms));
+  EXPECT_TRUE(first->committed().empty());
+  EXPECT_TRUE(h.device.made().empty());
+  h.device.let(needed);
+  ASSERT_TRUE(h.r.engine->wait(1, 10s));
+  EXPECT_EQ(h.r.engine->failure(1), Failure::None) << h.r.engine->failureText(1);
+  EXPECT_EQ(first->committed().size(), 4u);
+  EXPECT_EQ(h.device.made(), needed);
+  EXPECT_FALSE(set->complete());
+  EXPECT_FALSE(h.needs.contains(2));
+}
+
+// One that the device refuses ends the jobs whose frames need it, by name and as an error; the others are drawn, and so is
+// the next job, by a further set.
+TEST(TraceLoop, ARefusedPipelineEndsTheJobsThatNeedItByName) {
+  Held h;
+  const auto set = h.begin();
+  h.add(1, set);
+  const std::string bad = *h.needed(1).begin();
+  h.device.refuse(bad);
+  h.device.let_all();
+  ASSERT_TRUE(h.r.engine->wait(1, 10s));
+  EXPECT_EQ(h.r.engine->failure(1), Failure::Instantiation);
+  EXPECT_TRUE(h.r.engine->faulted(1));
+  const std::string text = h.r.engine->failureText(1);
+  EXPECT_NE(text.find("position 0: "), std::string::npos) << text;
+  EXPECT_NE(text.find("was refused by the device"), std::string::npos) << text;
+  ASSERT_TRUE(h.r.engine->settle(10s));
+  h.device.refuse("");
+  const auto sink = h.add(2, h.begin(set.get()));
+  ASSERT_TRUE(h.r.engine->wait(2, 10s));
+  EXPECT_EQ(h.r.engine->failure(2), Failure::None) << h.r.engine->failureText(2);
+  EXPECT_EQ(sink->committed().size(), 4u);
+}
+
+// A job cancelled while it waits is let go of once what it waited for is there.
+TEST(TraceLoop, AJobCancelledBeforeItsPipelinesAreMadeIsLetGo) {
+  Held h;
+  h.add(1, h.begin());
+  const std::set<std::string> needed = h.needed(1);
+  h.r.engine->cancel(1);
+  ASSERT_TRUE(h.r.engine->wait(1, 10s));
+  EXPECT_FALSE(h.r.engine->settle(20ms));
+  h.device.let_all();
+  EXPECT_TRUE(h.r.engine->settle(10s));
+  EXPECT_EQ(h.r.engine->holding().jobs, 0u);
+}
+
 // ---- What an ended job leaves -------------------------------------------------------------------------------------
 
 // A job with everything it is added with its own, seen through weak pointers once it is added.
