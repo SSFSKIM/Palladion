@@ -1,0 +1,13 @@
+{
+  "format": "palladion.run-report/0",
+  "jobs": [],
+  "client": [],
+  "script": "b.py",
+  "preset": "preview",
+  "size": [
+    0,
+    0
+  ],
+  "daemon_error": "/Users/new/.local/share/c4-camera-words/t/b.py:4: Text 'a tree' could not be measured: no palladiond at /Users/new/Developer/GitHub/Palladion/.claude/worktrees/c4-camera-words/build/release/bin/palladiond: build it (cmake --build --preset release) or name one with $PALLADION_DAEMON",
+  "status": 3
+}

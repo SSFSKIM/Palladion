@@ -66,6 +66,10 @@ def _way(forward, aside, up) -> tuple:
     return tuple(_changing(v, f"camera.travel({n}={v!r})") for n, v in (("forward", forward), ("aside", aside), ("up", up)))
 
 
+def _between(a, b, share):
+    return add(a, mul(share, add(b, mul(-1.0, a))))
+
+
 def _going(axes, by) -> list:
     """The way `by` (forward, aside, up) goes, along the scene's axes."""
     back, right, up = axes
@@ -129,6 +133,7 @@ class Camera(FrameCamera, Mobject):
         self._lens = {}  # what is said of the lens: its trackers, by name
         self._given = {"azimuth": azimuth != self._LEVEL["azimuth"][0], "elevation": elevation != self._LEVEL["elevation"][0]}
         self._to_go = None  # how far it travels before the first frame, and the line that says so
+        self._joined = {}  # per value of the lens that follows one: what the author stated, and what stands for it
         self._said = {}  # the words that need a layer in the world, each with its line
         self._scene = None  # the scene it is given to
         self._posed = False  # whether its 3D pose was used: a scene of 2D things alone holds no 3D camera
@@ -337,11 +342,29 @@ class Camera(FrameCamera, Mobject):
             ahead = 0.5 * float(self._scene.core.frame_size[1]) / math.tan(half)
             if not math.isclose(ahead, 20.0, rel_tol=1e-9):
                 self.node.frame_distance = ahead
+        self._join_lens()
         if self._to_go is not None:
             by, self._to_go = self._to_go, None
             angles = [_at_start(t.base) for t in self._turning()]
             for tracker, way in zip(self._target, _going(_axes(*angles), by), strict=True):
                 tracker.node.value = add(tracker.node.base("value")[0], way), 0.0
+
+    def _join_lens(self) -> None:
+        """Has a value of the lens that goes over to a value which changes go on following it. A clip holds what it ends
+        on, so each such move is a share of its own, by which the tracker's base passes from one value to the next."""
+        for name, tracker in self._lens.items():
+            moves = [m for m in self._scene._timeline_items() if isinstance(m, CameraMove) and tracker in m._ends]
+            if not any(is_expr(fold(m._ends[tracker][0])) for m in moves):
+                continue
+            stated, made = self._joined.get(name, (None, None))
+            base = tracker.node.base("value")[0]
+            value = stated = stated if base is made else base
+            for m in moves:
+                share = m._shares.setdefault(tracker, ValueTracker(0.0)).value
+                end = m._ends[tracker][0]
+                value = 1.0 / _between(1.0 / value, 1.0 / end, share) if name == "focus" else _between(value, end, share)
+            tracker.node.value = value, 0.0
+            self._joined[name] = stated, tracker.node.base("value")[0]
 
     def _without_layers(self, root) -> None:
         """Refuses what acts on nothing in a scene none of which stands in the world."""
@@ -454,6 +477,7 @@ class CameraMove(Animation):
     def __init__(self, view: Camera, **timing):
         super().__init__(*view._target, *view._values.values(), **timing)
         self._view, self._ends, self._by = view, {}, None
+        self._shares = {}  # of a value of the lens that follows one: how far this has brought it (`_join_lens`)
 
     def __call__(self, **timing) -> CameraMove:
         self._guard_recording("__call__")
@@ -505,13 +529,14 @@ class CameraMove(Animation):
             return value
 
         def focused(end):  # evenly in how soft things are, which goes by 1 / distance
-            def value(p, cur):
-                r = self.rate_func(p)
-                return 1.0 / add(1.0 / cur[0], mul(r, 1.0 / end - 1.0 / cur[0])), 0.0
-            return value
+            return lambda p, cur: (1.0 / _between(1.0 / cur[0], 1.0 / end, self.rate_func(p)), 0.0)
+
+        def share(p, cur):
+            return self.rate_func(p), 0.0
 
         view = self._view
-        out = [Change(t.node, "value", focused(end) if t is view._lens.get("focus") else moved(end, by))
+        out = [Change(self._shares[t].node, "value", share) if t in self._shares else
+               Change(t.node, "value", focused(end) if t is view._lens.get("focus") else moved(end, by))
                for t, (end, by) in self._ends.items()]
         if self._by:
             angles = [t.node.read("value", 0, captured=True) for t in view._turning()]

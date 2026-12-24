@@ -70,15 +70,13 @@ def _said(h) -> str:
 
 
 # -- what an author says ---------------------------------------------------------------------------
-def _number(value, what: str) -> float:
+def _distance(value, what: str):
     v = fold(value)
     if is_expr(v):
-        raise NotImplementedError(
-            f"{what} takes a number: it is where the object is laid out, which is said once. For a distance that follows a "
-            "value, lay it out and, after the first play, write x.move_to_distance(value)")
+        return v
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0:
-        raise ValueError(f"{what}: a distance from the camera is a number above 0, in units, not {value!r}; what stands on the "
-                         "frame's own plane is at 20")
+        raise ValueError(f"{what}: a distance from the camera is a number above 0, in units, or a value that changes, not "
+                         f"{value!r}; what is flat is at 20")
     return float(v)
 
 
@@ -105,7 +103,7 @@ def at_distance(h, distance, seen_at=None, shutter=None, bottom=None, top=None):
                                   "floor out as a few strips, each at a distance of its own, the farthest first")
     if distance is None:
         raise ValueError("at_distance(None): to make an object flat again write x.make_flat()")
-    distance = _number(distance, "at_distance(...)")
+    distance = _distance(distance, "at_distance(...)")
     if shutter is not None and not isinstance(shutter, bool):
         raise TypeError(f"at_distance(shutter={shutter!r}): True blurs the layer as it or the camera moves, False keeps it sharp")
     if seen_at is not None:
@@ -130,9 +128,7 @@ def at_distance(h, distance, seen_at=None, shutter=None, bottom=None, top=None):
 def move_to_distance(h, distance):
     from .handle import is_view
 
-    v = fold(distance)
-    if not is_expr(v):
-        v = _number(distance, "move_to_distance(...)")
+    v = _distance(distance, "move_to_distance(...)")
     tracker = h.__dict__.get("_distance")
     if tracker is None:
         if at_line.is_shadow(h):
@@ -185,7 +181,7 @@ def _line(stands: int, method: str):
         _ANY[0] = True
         if stands != WORLD:
             return Stand(h, stands)
-        distance = _number(distance, f"{method}(...)")
+        distance = _distance(distance, f"{method}(...)")
         if seen_at is not None:
             raise ValueError(f"{method}(..., seen_at=...): {h!r} is on the film already and is laid out for the camera of this line, "
                              "so that it does not jump. seen_at is for one that no play has shown")
@@ -194,7 +190,7 @@ def _line(stands: int, method: str):
         if (tracker := h.__dict__.get("_distance")) is None:
             h._distance = ValueTracker(distance)
             return stand
-        return Parallel(tracker.animate(run_time=0).set_value(distance), stand)
+        return Parallel(at_line.change(tracker, "set_value", (distance,)), stand)
 
     return item
 
@@ -202,9 +198,7 @@ def _line(stands: int, method: str):
 def _move(h, distance):
     if h.__dict__.get("_distance") is None:
         return move_to_distance(h, distance)  # refuses
-    if not is_expr(fold(distance)):
-        distance = _number(distance, "move_to_distance(...)")
-    return at_line.change(h._distance, "set_value", (distance,))
+    return at_line.change(h._distance, "set_value", (_distance(distance, "move_to_distance(...)"),))
 
 
 LINES = {"at_distance": _line(WORLD, "at_distance"), "make_flat": _line(FLAT, "make_flat"),
