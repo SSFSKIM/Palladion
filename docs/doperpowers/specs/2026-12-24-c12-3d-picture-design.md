@@ -58,6 +58,21 @@ An author writes a lit scene with glass, glows, drawings on cards and labels, an
 
 About half of what light adds is not light: its surfaces, shading and lookup are nodes of their own. They cost far more than what they compute or move (about 4,000 cycles a pixel for 1.2 ms), so lean kernels by tile class come first, then the light made where the triangle is fetched (gpu-driven-rendering, before the clusters).
 
+**The picture has a floor beside this budget (the owner, 2026-12-24).** Speed and quality are improved together, by better engineering, and neither is bought with the other: a form that is faster because the picture gets visibly worse isn't an improvement. So no row reaches its time by going below its floor. **The floor: at normal size and in motion, nobody notices a difference from the exact picture.**
+
+| Row | Judged against | Known today |
+|---|---|---|
+| Ids and depth: edges | `C9`'s exact picture | 3.2 to 6.1 steps of 255 at edges, all from the four places |
+| Lamps' shares | 1,024 rays a surface; 64 moments where things move | mean 0.02 to 0.10, worst hundredth 0.5 to 2.4 (OKLab times 100, 2 being just visible; #890, 4 shared rays without blur). At two rays with blur: to be stated |
+| Sky and fill | the exact light | 0.36 with key views of half the side, 0.28 with the full side |
+| Layers and fragments | sorted compositing; an integral by many steps | thin films blended out of order: 1 to 3 steps at the very worst |
+| The fold: blur | 64 to 128 moments | two views 2.5 codes RMS where scene and labels both move, eight plain steps 4.1 |
+| The whole frame, with every accepted error in it, in motion | the same, and looked at | not looked at yet: small errors add up, and shimmer, crawl and steps show only in motion |
+
+- *First values:* the worst hundredth of a frame's pixels stays under 2 on that scale, and between neighbouring frames nothing changes that the motion doesn't explain. A study that finds a better measure for its row puts it here.
+- *When time and floor can't both be held,* the default keeps the picture and takes longer. The faster form stays as an option of the preset, and the owner gets both with pictures and figures.
+- *No new gate:* each study and each offer for a landing gives its row's error beside its time, and the second set of unseen shots is judged for both.
+
 *The illustrated film* has 1.7 ms: 0.3 for the drawings that change, 1.0 for laying down cards at all their moments, 0.1 for the overlay, 0.3 for the codes. A see-through card over the whole picture costs 0.13 ms at 1080p where the processor knows the order and 0.2 where each pixel finds it, up to eight of them; from 16 on more. So eight moments of `branch`, 2.6 cards a pixel, are about 2.7 ms, and only tiles that need one or two moments bring this row to its figure (study 2). With blur and #912's cards `branch` stands at 6.3 ms, from 33.2.
 
 The sums hold for a GPU that never waits. What counts is the finished file, so processors have to describe a frame in less than its GPU time.
@@ -258,7 +273,7 @@ Each study answers one question, on a branch, against the closed 48th and the ex
 
 | | Question | Measure | Falls if |
 |---|---|---|---|
-| 0 | **Light within its budget:** lean kernels for its passes by tile class, the unshadowed light made with the surfaces; what the shadows' rays read made in the pass that fetches the corners, fewer rays of a surface's own, one set of rays for both views, key views of half the side; and glass, where light is dearest today (3d-light) | `classroom` and `gearbox`, then the unseen shots, by pass, with clock, power and the error beside the time | the lamps' and the sky's rows stay above their figures. Then the owner hears what the aim costs |
+| 0 | **Light within its budget:** lean kernels for its passes by tile class, the unshadowed light made with the surfaces; what the shadows' rays read made in the pass that fetches the corners, fewer rays of a surface's own, one set of rays for both views, key views of half the side; and glass, where light is dearest today (3d-light) | `classroom` and `gearbox`, then the unseen shots, by pass, with clock, power and the error beside the time | the lamps' and the sky's rows stay above their figures with the picture at its floor (section 1). Then the owner hears what the aim costs; fewer rays below the floor are no answer |
 | 1 | **The last steps by tile class, in three forms:** one fused kernel, lean kernels over the whole picture, lean kernels in bands; against today's chain | `kirchhoff`, `container_port`, `classroom`, then `hub_gear` with slabs, as delivered, 1080p and 4K | the fold's row stays above its figure |
 | 2 | **Cards at the shutter's moments,** within their 1.0 ms; flat shapes by formula (first answer: hardly anything to do) | `branch` with blur; `hub_gear`, `saddle`, `kirchhoff`, against fragments; time by layers a tile and by layers a pixel, apart | fragments are as quick at the counts films have. Else: the count at which a tile falls back to the raster |
 | 3 | **Round things and densities as layers. Answered: yes** | `forces`; a cloud and a glow beside an integral by many steps | triangles are as quick, blur included |
@@ -268,6 +283,7 @@ Each study answers one question, on a branch, against the closed 48th and the ex
 | 8 | **The lens and the finish** | one lit shot with a focus pull, bloom and captions, against the same shot without them | 1.5 ms for both can't be held in an average frame |
 | 9 | **Rays for what the views lack:** at edges, and in the tiles that need both views | edges as in 4; `kirchhoff`, `forces` and a fast mover against 128 moments. Moments by masks (8) against the driver's structures that move with time | they cost more than eight samples at edges, or than the second view in its tiles, at the same error |
 | 7 | **Clusters** | `container_port`, `reading_room`: in the ordinary raster first, then mesh shaders | the raster of `container_port` doesn't halve |
+| 10 | **Light only as fine as the eye can see it:** in tiles where the shutter or the lens spreads things over several pixels, shares, sky and unshadowed light are asked on coarser cells, as games do with variable shading rates. The dearest shots would gain most, with nothing lost that shows. Proposed by progress-explainer, nothing measured; after study 0's lean kernels | a fast mover, `hub_gear` and study 8's focus pull, against the full rate and against the exact picture, in motion | the picture goes below its floor, a step shows at a tile's border, or sorting the tiles costs what the rays save |
 
 ## 10. In which order it is built
 
