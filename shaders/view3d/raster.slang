@@ -5,8 +5,9 @@
 struct Raster {
     StepUniforms* step;
     DrawRec* draws;
+    Run* runs;
     Chunk* chunks;
-    MeshWords* meshes;
+    Mesh* meshes;
     uint first;  // one less than the number of the command's first triangle; of cards, the first vertex
     uint bits;
     CardGlyph* glyphs;
@@ -34,19 +35,20 @@ struct Raster {
 #define gCard gScene
 
 struct RasterCorner {
-    uint draw, triangle;
+    Chunk chunk;
+    uint triangle;
     float* at;  // a position and a normal; none where the chunk has no such triangle
+    Placed placed() { return placeOf(gScene.runs, chunk.places, chunk.place, gScene.step); }
 };
 RasterCorner rasterCorner(uint vid) {
     RasterCorner o;
     o.triangle = gScene.first + vid / 3u;
-    const Chunk chunk = gScene.chunks[o.triangle >> gScene.bits];
+    const Chunk chunk = o.chunk = gScene.chunks[o.triangle >> gScene.bits];
     const uint k = o.triangle & ((1u << gScene.bits) - 1u);
-    o.draw = chunk.draw;
     o.at = nullptr;
     if (k < chunk.triangles) {
-        uint* mesh = gScene.meshes[chunk.mesh].words;
-        o.at = (float*)(mesh + chunk.vertices + 6u * mesh[chunk.indices + 3u * k + vid % 3u]);
+        const Mesh mesh = gScene.meshes[chunk.mesh];
+        o.at = (float*)(mesh.vertices + 6u * mesh.indices[chunk.indices + 3u * k + vid % 3u]);
     }
     return o;
 }
@@ -54,11 +56,8 @@ static const float4 kNowhere = float4(2.0, 2.0, 2.0, 1.0);  // outside every vie
 
 // N2 rasterizes both faces. Keep the same front face when the model mirrors.
 // In the A-buffer pass this test runs after depthPlane's derivatives, before allocation.
-static const uint kFlagDoubleSided = 512u;
-bool culled(uint draw, bool front) {
-    const uint4 meta = gScene.draws[draw].meta;
-    return (meta.x & kFlagDoubleSided) == 0u && front == (meta.y != 0u);
-}
+// Of a draw's faces, whether its front ones are left out, 1, or its back ones, 2; 0 where both are drawn.
+uint culledFaces(Chunk c, Placed place) { return (c.places & kFlagDoubleSided) != 0u ? 0u : place.mirrored ? 1u : 2u; }
 
 // A null link is zero. Node 1 occupies words [0,8) in the pool.
 uint takeNode() {

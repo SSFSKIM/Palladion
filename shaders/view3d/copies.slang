@@ -7,8 +7,7 @@
 static const uint kFold = 32768;  // workgroups along x
 static const uint kNone = 0xFFFFFFFFu, kBlock = 256;
 
-struct Chunk { uint draw, mesh, vertices, indices, triangles; };
-struct CopiedChunk { Chunk chunk; uint place; };
+struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
 struct Place {
     float turn[9];  // where the axes of its space go, one after the other
     float high[3], low[3];  // its origin, as a sum
@@ -33,7 +32,7 @@ struct Step {
 };
 struct Head {
     uint draws, steps, units, bits;
-    uint places, firstPlace;  // the room for places a step, and the number of the first
+    uint places, pad;         // the room for places a step
     uint2 size;
     uint firstUnit[4];        // of each kind: opaque, with holes, seen through; and the end
     uint firstChunk[4];
@@ -192,12 +191,13 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         }
         places[s * head.places + place] = p;
     }
-    CopiedChunk* chunks = (CopiedChunk*)(gPush.out + head.chunksAt);
+    Chunk* chunks = (Chunk*)(gPush.out + head.chunksAt);
     const uint first = head.firstChunk[d.kind] + before()[2 * unit + 1] - before()[2 * head.firstUnit[d.kind] + 1] + rank * d.chunks;
     for (uint c = 0; c < d.chunks; ++c) {
-        CopiedChunk k = {d.chunk, head.firstPlace + place};
-        k.chunk.indices += c * (3u << head.bits);
-        k.chunk.triangles = min(d.chunk.triangles - (c << head.bits), 1u << head.bits);
+        Chunk k = d.chunk;
+        k.place = place;
+        k.indices += c * (3u << head.bits);
+        k.triangles = min(d.chunk.triangles - (c << head.bits), 1u << head.bits);
         chunks[first + c] = k;
     }
 }

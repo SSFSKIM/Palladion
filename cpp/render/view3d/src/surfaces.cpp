@@ -140,10 +140,9 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 }  // namespace
 
 std::vector<std::uint32_t> chunk_draws(const FrameData& f) {
-  const auto& ids = f.triangle_ids();
-  std::vector<U> out{ids.bits};
-  out.reserve(1 + ids.chunks);
-  for (const U draw : f.view3d.list->order) out.insert(out.end(), (Bytes(f.index_count(draw) / 3) + (1u << ids.bits) - 1) >> ids.bits, draw);
+  std::vector<U> out{f.triangle_ids().bits};
+  out.reserve(1 + f.set->chunks.size());
+  for (const abi::Chunk& c : f.set->chunks) out.push_back(c.draw);
   return out;
 }
 

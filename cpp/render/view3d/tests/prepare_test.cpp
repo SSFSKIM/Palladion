@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "placed.h"
 #include "plane_proxy.h"
 #include "palladion/perf/w3d.h"
 #include "palladion/render/view3d/abi.h"
@@ -48,12 +49,13 @@ TEST(View3dPrepare, W3dKeepsBothCoplanarDrawsAndReusesTheLabelOutlines) {
     EXPECT_EQ(listed(p.list->opaque()), (std::vector<uint32_t>{0, 1, 2, 3, 4}));
     EXPECT_EQ(listed(p.list->translucent()), (std::vector<uint32_t>{5, 6, 7, 8, 9, 10, 11, 12}));
     EXPECT_EQ(p.list->meshes[11], p.list->meshes[12]);
-    ASSERT_EQ(p.entities.size(), p.list->meshes.size() + w.summary().glyphs);
+    ASSERT_EQ(p.list->entities.size(), p.list->meshes.size());
+    ASSERT_EQ(p.entities.size(), w.summary().glyphs);
     ASSERT_EQ(p.draw_count, 22u);
     for (uint32_t i = 0; i < p.list->meshes.size(); ++i) {
       EXPECT_EQ(p.list->meshes[i], s.draw(i).mesh);
       EXPECT_FALSE(reads.contains(p.list->meshes[i]));
-      EXPECT_EQ(p.entities[i], i + 1);
+      EXPECT_EQ(p.list->entities[i], i + 1);
       EXPECT_EQ(p.double_sided(i), i >= 5);
     }
     ASSERT_EQ(p.steps3d, settings.shutter_steps);
@@ -62,14 +64,14 @@ TEST(View3dPrepare, W3dKeepsBothCoplanarDrawsAndReusesTheLabelOutlines) {
     EXPECT_NE(p.steps.front().camPos[0], p.steps.back().camPos[0]);
     ASSERT_EQ(p.cards.size(), 9u);
     ASSERT_FALSE(p.glyphs.empty());
-    ASSERT_EQ(p.record_count, 31u + p.glyphs.size());
+    ASSERT_EQ(p.record_count, 1 + 18u + p.glyphs.size());
     ASSERT_EQ(p.records.size(), p.steps3d * p.record_count);
     for (const auto& g : p.glyphs) {
       ASSERT_GE(g.meta[0], 13u);
       ASSERT_LT(g.meta[0], p.draw_count);
-      const auto& r = p.records[g.meta[0]];
-      ASSERT_LT(r.meta[2] + g.meta[1], p.entities.size());
-      EXPECT_EQ(p.entities[r.meta[2] + g.meta[1]], g.meta[0] + 1);
+      const std::uint32_t slot = p.card(0, g.meta[0]).meta[2] + g.meta[1] - 13;
+      ASSERT_LT(slot, p.entities.size());
+      EXPECT_EQ(p.entities[slot], g.meta[0] + 1);
       ASSERT_LT(g.loc[0], p.curves.size() / 8);
       ASSERT_LT(g.loc[1], p.words.size());
       ASSERT_LT(g.loc[3], p.record_count);
@@ -121,6 +123,7 @@ TEST(View3dPrepare, APixelsLineOfSightRunsThroughWhatIsDrawnThere) {
     b.overlay_step({});
     const auto p = prepare_view(*b.finish(), preset(), {});
     const auto range = raster_depth(view.steps[0]);
+    const DrawRecord drawn = record_of(p, 0, 0);
     const SurfaceCamera s = surface_camera(view.steps[0], 200, 100, margin);
     EXPECT_EQ(s.width, 200 + 2 * margin);
     EXPECT_EQ(s.height, 100 + 2 * margin);
@@ -128,7 +131,7 @@ TEST(View3dPrepare, APixelsLineOfSightRunsThroughWhatIsDrawnThere) {
       std::array<float, 4> at{0, 0, 0, 1}, clip{};
       for (int a = 0; a < 3; ++a) at[a] = s.origin[a] + s.ahead[a] * depth + (s.across[a] * x + s.down[a] * y) * (perspective ? depth : 1);
       for (int r = 0; r < 4; ++r)
-        for (int k = 0; k < 4; ++k) clip[r] += p.records[0].mvp[4 * k + r] * at[k];
+        for (int k = 0; k < 4; ++k) clip[r] += drawn.mvp[4 * k + r] * at[k];
       EXPECT_NEAR((clip[0] / clip[3] + 1) * 100, x - margin, 1e-3);
       EXPECT_NEAR((1 - clip[1] / clip[3]) * 50, y - margin, 1e-3);
       // `depth` is in the scene's units, whatever the camera's own are.
@@ -161,17 +164,18 @@ TEST(View3dPrepare, AColourByValueStaysOnTheSurfaceWhateverItsModel) {
   const auto desc = b.finish();
   ASSERT_FALSE(scene::validate_description(*desc, 2).has_errors());
   const auto p = prepare_view(*desc, preset(), {});
-  ASSERT_EQ(p.record_count, 3u + 64u);  // one list, held once
+  ASSERT_EQ(p.record_count, 1 + 64u);  // one list, held once
   for (uint32_t k = 0; k < 2; ++k) {
-    const auto* r = p.records.data() + k * p.record_count;
+    const DrawRecord r[] = {record_of(p, k, 0), record_of(p, k, 1), record_of(p, k, 2)};
+    const auto* table = p.records.data() + k * p.record_count + 1;
     for (const std::array<float, 3> at : {std::array<float, 3>{0, 0, 0}, {1, 2, 3}, {-1, 5, 6}, {4, 0, -2}})
       EXPECT_NEAR(r[0].base[0] * at[0] + r[0].base[1] * at[1] + r[0].base[2] * at[2] + r[0].params[1], (at[2] + 2) / 8, 1e-6);
-    EXPECT_EQ(r[0].meta[3], 3u);
-    EXPECT_EQ(r[1].meta[3], 3u);
+    EXPECT_EQ(r[0].meta[3], 1u);
+    EXPECT_EQ(r[1].meta[3], 1u);
     EXPECT_EQ(r[1].params[1], 0.5f);
     EXPECT_EQ(r[2].meta[3], 0u);
     EXPECT_EQ(r[2].base[1], 0.25f);
-    const auto entry = [&](uint32_t e) { return std::span(r[3 + e / 4].mvp + 4 * (e % 4), 3); };
+    const auto entry = [&](uint32_t e) { return std::span(table[e / 4].mvp + 4 * (e % 4), 3); };
     EXPECT_EQ(entry(0)[0], 1);
     EXPECT_NEAR(entry(51)[1], 0.4f, 1e-6);  // two fifths of the way to green, in linear light
     EXPECT_GT(entry(127)[1], 0.99f);
@@ -200,9 +204,9 @@ TEST(View3dPrepare, WindingIncludesTheViewAndTheMovingModel) {
   ASSERT_FALSE(scene::validate_description(*desc, 2).has_errors());
   const auto p = prepare_view(*desc, preset(), {});
   ASSERT_EQ(p.steps.size(), 2u);
-  ASSERT_EQ(p.records.size(), 2u);
-  EXPECT_TRUE(p.mirrored(0, 0));
-  EXPECT_FALSE(p.mirrored(1, 0));
+  ASSERT_EQ(p.record_count, 1u);
+  EXPECT_EQ(record_of(p, 0, 0).meta[1], 1u);
+  EXPECT_EQ(record_of(p, 1, 0).meta[1], 0u);
   const auto& u = p.steps.back();
   EXPECT_EQ(u.camPos[2], 5);
   EXPECT_EQ(u.camPos[3], 0);
@@ -213,13 +217,13 @@ TEST(View3dPrepare, WindingIncludesTheViewAndTheMovingModel) {
   EXPECT_EQ(u.lightDir[0][1], 0.6f);
   EXPECT_EQ(u.lightDir[0][2], 0.8f);
   EXPECT_EQ(u.lightE[0][1], 2.5f);
-  const auto& r = p.records.back();
+  const auto r = record_of(p, 1, 0);
   EXPECT_EQ(r.normal[0], -0.5f);
   EXPECT_EQ(r.normal[1], 0.5f);
   EXPECT_EQ(r.normal[4], 0);
-  EXPECT_EQ(r.mvp[0], 2.0f / 3);
-  EXPECT_EQ(r.mvp[14], 0.5f);
-  EXPECT_EQ(r.emission[2], 1.25f);
+  EXPECT_FLOAT_EQ(r.mvp[0], 2.0f / 3);
+  EXPECT_FLOAT_EQ(r.mvp[14], 0.5f);
+  EXPECT_FLOAT_EQ(r.emission[2], 1.25f);
   EXPECT_EQ(r.emission[3], 0.75f);
   EXPECT_EQ(r.params[0], 0.25f);
 }
@@ -316,16 +320,17 @@ TEST(View3dPrepare, EmptyOutlinesKeepTheirSlotsAndMapsRetainSubpixelPrecision) {
   const auto p = prepare_view(*desc, preset(), {});
   EXPECT_EQ(p.steps3d, 1u);
   EXPECT_EQ(p.entities, (std::vector<uint32_t>{17, 17, 42, 19}));
+  ASSERT_EQ(p.record_count, 7u);  // nobody's, two cards', their planes, two glyphs'
   ASSERT_EQ(p.cards.size(), 1u);
   EXPECT_EQ(p.cards[0].draw, 1u);
   ASSERT_EQ(p.glyphs.size(), 2u);
   EXPECT_EQ(p.curves.size(), 4u * 8);
   EXPECT_EQ(p.glyphs[0].loc[0], p.glyphs[1].loc[0]);
   EXPECT_EQ(p.glyphs[0].loc[1], p.glyphs[1].loc[1]);
-  ASSERT_EQ(p.records.size(), 6u);
-  const auto& card = p.records[1];
+  ASSERT_EQ(p.records.size(), 7u);
+  const auto& card = p.card(0, 1);
   EXPECT_EQ(card.meta[2], 1u);
-  ASSERT_EQ(card.meta[3], 3u);
+  ASSERT_EQ(card.meta[3], 4u);
   const auto& depth = p.records[card.meta[3]];
   EXPECT_EQ(std::bit_cast<uint32_t>(depth.mvp[10]), (50u << 16) | 100u);
   EXPECT_NEAR(row(depth.mvp, 32, -17), 0.5 + 0.975 / 8, 1e-8);
@@ -336,7 +341,7 @@ TEST(View3dPrepare, EmptyOutlinesKeepTheirSlotsAndMapsRetainSubpixelPrecision) {
     EXPECT_EQ(g.meta[2], 1u);
     EXPECT_EQ(g.color[3], 0.375f);
     EXPECT_FLOAT_EQ(g.box[0], -0.045f);
-    ASSERT_EQ(g.loc[3], 4u + i);
+    ASSERT_EQ(g.loc[3], 5u + i);
     const auto& map = p.records[g.loc[3]];
     // Pixel (132,33) is (.975,.495) on the plane. A map from the rounded float MVP misses by 3e-8.
     const double w = row(map.normal, 32, -17);
@@ -359,7 +364,7 @@ TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
   ASSERT_EQ(p.glyphs.size(), std::size(bases));
   const auto boxes = plane_boxes(p, 64, 64);
   ASSERT_TRUE(boxes);
-  const auto& clip = p.records.at(0).mvp;
+  const auto& clip = p.records.at(1).mvp;
   ASSERT_EQ(clip[0], 1.f/32);
   ASSERT_EQ(clip[5], 1.f/32);
   ASSERT_EQ(clip[15], 1.f);
@@ -396,10 +401,10 @@ TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
     EXPECT_EQ(g.box[2] - g.box[0], 2 + 2*radius);  // Even after shear by 32.
     EXPECT_EQ(g.box[3] - g.box[1], 2 + 2*radius);
   }
-  p.records[0].meta[0] &= ~kFlagDisplay;
+  p.records[1].meta[0] &= ~kFlagDisplay;
   EXPECT_FALSE(plane_boxes(p, 64, 64));
-  p.records[0].meta[0] |= kFlagDisplay;
-  p.records[0].mvp[3] = .25f;
+  p.records[1].meta[0] |= kFlagDisplay;
+  p.records[1].mvp[3] = .25f;
   EXPECT_FALSE(plane_boxes(p, 64, 64));
 }
 
@@ -475,16 +480,16 @@ TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   };
   const auto none = of({d, d, d}), p = of({with({Color, Normal, Occlusion}), d, with({MetalRoughness})});
   EXPECT_TRUE(none.images.empty());
-  EXPECT_EQ(none.record_count, 3u);
+  EXPECT_EQ(none.record_count, 1u);
   ASSERT_EQ(p.images.size(), 2u);
-  EXPECT_EQ(p.record_count, 5u);  // six entries
+  EXPECT_EQ(p.record_count, 3u);  // six entries
   EXPECT_EQ(p.images[0].draw, 0u);
-  EXPECT_EQ(p.images[0].first, 3 * kImagesARecord);
+  EXPECT_EQ(p.images[0].first, kImagesARecord);
   EXPECT_EQ(p.images[1].draw, 2u);
-  EXPECT_EQ(p.images[1].first, 3 * kImagesARecord + 4);
-  EXPECT_EQ(std::memcmp(&p.records[1], &none.records[1], sizeof(DrawRecord)), 0);
-  EXPECT_EQ(p.records[0].meta[0] >> kImageKindsFrom, (1u << 0 | 1u << 2 | 1u << 3) | p.images[0].first << (kFirstImageFrom - kImageKindsFrom));
-  EXPECT_EQ(p.records[2].meta[0] >> kImageKindsFrom, 1u << 1 | p.images[1].first << (kFirstImageFrom - kImageKindsFrom));
+  EXPECT_EQ(p.images[1].first, kImagesARecord + 4);
+  EXPECT_EQ(std::memcmp(&p.looks[1], &none.looks[1], sizeof(abi::Look)), 0);
+  EXPECT_EQ(p.looks[0].meta[0] >> kImageKindsFrom, (1u << 0 | 1u << 2 | 1u << 3) | p.images[0].first << (kFirstImageFrom - kImageKindsFrom));
+  EXPECT_EQ(p.looks[2].meta[0] >> kImageKindsFrom, 1u << 1 | p.images[1].first << (kFirstImageFrom - kImageKindsFrom));
   abi::SurfaceImage e[4];
   std::memcpy(e, reinterpret_cast<const std::byte*>(p.records.data()) + p.images[0].first * sizeof e[0], sizeof e);
   EXPECT_EQ(std::vector(e[1].u, e[1].u + 3), (std::vector<float>{1, 3, 5}));

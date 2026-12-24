@@ -268,7 +268,7 @@ class CopiesOnTheGpu : public ::testing::Test {
 
     // ---- what it must be
     const abi::CopyHead& head = listed->head;
-    const auto* chunks = reinterpret_cast<const abi::CopiedChunk*>(words.data() + head.chunks_at);
+    const auto* chunks = reinterpret_cast<const abi::Chunk*>(words.data() + head.chunks_at);
     const auto* places = reinterpret_cast<const abi::Place*>(words.data() + head.places_at);
     U place = 0, next[3] = {};
     std::size_t left_out = 0, half = 0;
@@ -321,8 +321,8 @@ class CopiesOnTheGpu : public ::testing::Test {
           must |= within(-1. / 32), may |= within(1. / 32);
         }
         const bool is = place < head.places && [&] {  // the next one in the list
-          const abi::CopiedChunk& k = chunks[head.first_chunk[U(t.kind)] + next[U(t.kind)]];
-          return next[U(t.kind)] < words[4 * U(t.kind)] / 3 >> head.bits && k.chunk.draw == draw && k.place == head.first_place + place && places[place].word >> 1 == row;
+          const abi::Chunk& k = chunks[head.first_chunk[U(t.kind)] + next[U(t.kind)]];
+          return next[U(t.kind)] < words[4 * U(t.kind)] / 3 >> head.bits && k.draw == draw && k.place == place && places[place].word >> 1 == row;
         }();
         if (is) ASSERT_TRUE(may) << "draw " << draw << " row " << row << " is listed for no sample";
         else ASSERT_FALSE(must) << "draw " << draw << " row " << row << " is not listed, or not where it should be: " << place;
@@ -332,13 +332,13 @@ class CopiesOnTheGpu : public ::testing::Test {
         }
         half += c.steps == 2 && there[0] != there[1];
         for (U n = 0, got = 0; n < d.draw.chunks; ++n) {
-          const abi::CopiedChunk& k = chunks[head.first_chunk[U(t.kind)] + next[U(t.kind)]++];
-          ASSERT_EQ(k.chunk.draw, draw);
-          ASSERT_EQ(k.place, head.first_place + place);
-          ASSERT_EQ(k.chunk.mesh, d.draw.chunk.mesh);
-          ASSERT_EQ(k.chunk.indices, d.draw.chunk.indices + 3 * got);
-          ASSERT_EQ(k.chunk.triangles, std::min(triangles - got, 1u << head.bits));
-          got += k.chunk.triangles;
+          const abi::Chunk& k = chunks[head.first_chunk[U(t.kind)] + next[U(t.kind)]++];
+          ASSERT_EQ(k.draw, draw);
+          ASSERT_EQ(k.place, place);
+          ASSERT_EQ(k.mesh, d.draw.chunk.mesh);
+          ASSERT_EQ(k.indices, d.draw.chunk.indices + 3 * got);
+          ASSERT_EQ(k.triangles, std::min(triangles - got, 1u << head.bits));
+          got += k.triangles;
           if (n + 1 == d.draw.chunks) ASSERT_EQ(got, triangles);
         }
         for (U k = 0; k < c.steps; ++k) {

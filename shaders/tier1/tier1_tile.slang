@@ -110,7 +110,7 @@ TileCardVSOut vsTileCard(uint vid : SV_VulkanVertexID) {
     o.glyph = c.glyph;
     o.anchor = c.anchor;
     o.xa = c.xa; o.xb = c.xb; o.ya = c.ya; o.yb = c.yb; o.wa = c.wa; o.wb = c.wb; o.cxy = c.cxy; o.cw = c.cw;
-    DrawRec pl = gScene.draws[gScene.draws[gCard.glyphs[c.glyph].meta.x].meta.w];
+    DrawRec pl = gScene.draws[cardOf(gCard.glyphs[c.glyph].meta.x).look.meta.w];
     o.planeA = pl.mvp[0];
     o.planeB = pl.mvp[1];
     o.planeC = float4(pl.mvp[2].x, pl.mvp[2].y, pl.mvp[3].x, pl.mvp[3].y);
@@ -139,7 +139,7 @@ uint4 tileCard(uint gi, int2 p, float4 xa, float4 xb, float4 ya, float4 yb, floa
 // Per light count, as tileTranslucent.
 [ForceInline]
 uint2 opaqueHeader<let NL : int>(float3 world, float3 nrm, float value, uint draw, bool front) {
-    DrawRec d = gScene.draws[draw];
+    Look d = lookOf(draw);
     d.base.rgb = surfaceColour(d, value);
     float3 c = (d.meta.x & kFlagDisplay) != 0 ? d.base.rgb : sceneRadiance<NL>(d, world, nrm, front);
     return uint2(packHalf2(c.r, c.g), f2h(c.b) | ((draw + 1u) << 16));
@@ -174,7 +174,7 @@ uint4 tileEndStack(uint hx, uint hy, inout float4 ow, inout float4 st, inout uin
     a.O = ow.xyz; a.W = ow.w; a.S = st.xyz; a.T = st.w; a.front = front;
     uint od = hy >> 16;
     float3 opaque = float3(unpackHalf2(hx), h2f(hy & 0xFFFFu));
-    bool scene = od != 0u && (gScene.draws[od - 1u].meta.x & kFlagDisplay) == 0;
+    bool scene = od != 0u && !displayReferred(od - 1u);
     uint4 w = endStack(a, od, opaque, scene, gScene.step.background.rgb);
     ow = float4(a.O, a.W); st = float4(a.S, a.T); front = a.front;
     return w;

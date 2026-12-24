@@ -7,7 +7,7 @@
 //   that something is still asked for.
 //   Output, form copies.v1, in bytes, by CopiesLayout: an indirect draw's four words for each of three kinds (opaque ones,
 //   those with holes, those seen through) and 16 bytes of no meaning; the chunks (shaders/view3d/shade.slang) of each kind
-//   from chunk Copies::first_chunk on, each an abi::CopiedChunk; and for every step the place of every copy that is shown,
+//   from chunk Copies::first_chunk on, each an abi::Chunk whose place is one of these; and for every step the place of every copy that is shown,
 //   an abi::Place.
 //
 // A copy is left out where at no step any sample of the picture lies in its box. So the list is a view's own: another
@@ -33,6 +33,13 @@ inline constexpr std::uint32_t kMostCopyUnits = 65536;
 struct Copies {
   /// What the node works out for this view of the frame. Throws std::invalid_argument for copies that it cannot draw.
   static std::shared_ptr<const Copies> of(std::shared_ptr<const FrameData> view, std::uint32_t margin);
+
+  /// The one that a recording's frame holds of this view (regions::Producers::copies). Throws std::invalid_argument where there is none.
+  static const Copies& of_frame(const void* frame, const FrameData& view);
+  /// Where in the product the places of one of the shutter's steps are, in bytes.
+  std::uint64_t places_of(std::uint32_t step) const {
+    return 4 * std::uint64_t(head.places_at) + std::uint64_t(step < steps ? step : steps - 1) * head.places * sizeof(abi::Place);
+  }
 
   std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0, steps = 1;

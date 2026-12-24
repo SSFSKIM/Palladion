@@ -17,7 +17,7 @@ TileOut vsTiles(uint vid : SV_VulkanVertexID, uint instance : SV_VulkanInstanceI
     cell += (float2(corner) * 2.0 - 1.0) / 32.0;
     const CardPicture c = ((CardPicture*)gScene.glyphs)[run.x >> 16];
     TileOut o;
-    o.pos = mulCols(gScene.draws[c.draw].mvp, float3(cell * c.plane.xy + c.plane.zw, 0.0), 1.0);
+    o.pos = mulCols(cardOf(c.draw).mvp, float3(cell * c.plane.xy + c.plane.zw, 0.0), 1.0);
     o.id = c.id;
     return o;
 }

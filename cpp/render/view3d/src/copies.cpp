@@ -113,6 +113,12 @@ void record(RecordContext& c) {
 
 }  // namespace
 
+const Copies& Copies::of_frame(const void* frame, const FrameData& view) {
+  const Copies& c = copies_of(frame);
+  if (c.view.get() != &view) throw std::invalid_argument("copies: the frame's are of another view");
+  return c;
+}
+
 std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, U margin) {
   auto out = std::make_shared<Copies>();
   const FrameData& f = *view;
@@ -123,7 +129,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
   const U bits = f.triangle_ids().bits;
   abi::CopyHead& h = out->head;
   h = {};
-  h.steps = out->steps, h.bits = bits, h.first_place = f.view3d.draw_count, h.size[0] = f.width, h.size[1] = f.height;
+  h.steps = out->steps, h.bits = bits, h.size[0] = f.width, h.size[1] = f.height;
   h.reach[0] = 1 + 2 * float(margin) / f.width, h.reach[1] = 1 + 2 * float(margin) / f.height;
   std::vector<std::pair<U, regions::Box>> boxes;
   Bytes units = 0, chunks = 0, places = 0;
@@ -132,7 +138,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
     const scene::Draw3& draw = s.draw(c.draw);
     if (draw.kind != scene::Draw3::Kind::Mesh)
       throw std::invalid_argument("copies: a surface given as a formula is not drawn as copies yet; a mesh is (entity " + std::to_string(draw.entity) + ")");
-    const DrawSet::Mesh& mesh = f.mesh(c.draw);
+    const FrameData::Mesh mesh = f.mesh(c.draw);
     const U triangles = mesh.index_count / 3;
     if (!triangles) continue;
     for (; kind < U(c.kind); ++kind) h.first_unit[kind + 1] = U(units), h.first_chunk[kind + 1] = U(chunks);
@@ -141,7 +147,9 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
     d.draw.rows = c.rows, d.draw.child = draw.copied->child;
     d.draw.first_unit = U(units), d.draw.units = (c.rows + kRows - 1) / kRows, d.draw.kind = U(c.kind);
     d.draw.first_step = U(boxes.size()) * out->steps;
-    d.draw.chunk = {c.draw, mesh.place, 0, U(mesh.index_offset / 4), triangles};
+    const U run = U(std::ranges::upper_bound(list.runs, c.draw) - list.runs.begin()) - 1, flags = list.flags[c.draw];
+    // The places are one more run, after the scene's (view.cpp, put_table).
+    d.draw.chunk = {c.draw, 0, run << abi::kRunFrom | flags, U(list.runs.size()) << abi::kRunFrom | flags, f.set->mesh_of[c.draw], 0, triangles};
     d.draw.chunks = U((Bytes(triangles) + (Bytes(1) << bits) - 1) >> bits);
     units += d.draw.units, chunks += Bytes(c.rows) * d.draw.chunks, places += c.rows;
     if (units > kMostCopyUnits || ((chunks + f.chunk_count()) << bits) > UINT32_MAX)
@@ -152,7 +160,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
   for (; kind < 3; ++kind) h.first_unit[kind + 1] = U(units), h.first_chunk[kind + 1] = U(chunks);
   h.draws = U(out->draws.size()), h.units = U(units), h.places = U(places);
   h.chunks_at = 16;
-  const Bytes at = (h.chunks_at + chunks * (sizeof(abi::CopiedChunk) / 4) + 3) & ~Bytes(3);
+  const Bytes at = (h.chunks_at + chunks * (sizeof(abi::Chunk) / 4) + 3) & ~Bytes(3);
   if (at > UINT32_MAX) throw std::invalid_argument("copies: too many triangles to list");
   h.places_at = U(at);
   out->places = prepare_copies(*f.source, f.width, f.height, out->steps, boxes);

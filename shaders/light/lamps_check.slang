@@ -85,7 +85,7 @@ void csTotal(uint3 t : SV_DispatchThreadID) {
 void csToday(uint3 t : SV_DispatchThreadID) {
     if (t.x >= gCases.count) return;
     const Case c = gCases.cases[t.x];
-    DrawRec d;
+    Look d;
     d.base = float4(c.base, 1.0);
     d.emission = float4(kEmitted, c.roughness);
     d.params = float4(c.metal, 0.0, 0.0, 0.0);

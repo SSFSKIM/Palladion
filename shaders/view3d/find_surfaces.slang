@@ -31,25 +31,26 @@ float depthAt(float3 at) { return dot(g.shaded->step[0].camPos.xyz - at, g.shade
 
 // A triangle as each of its samples has it.
 struct Seen {
-    DrawRec d;
+    Placed place;
+    bool lit;
     Corners t;
     float3 flat;
 };
 Seen seenOf(uint id, Chunk chunk) {
     Seen o;
-    o.d = g.shaded->draws[chunk.draw];
-    o.t = cornersOf(id, chunk, o.d);
-    const float3 flat = worldNormal(o.d, cross(o.t.pb - o.t.pa, o.t.pc - o.t.pa));
+    o.place = placeOf(chunk);
+    o.lit = (chunk.looks & kFlagDisplay) == 0u;
+    o.t = cornersOf(id, chunk, o.place);
+    const float3 flat = o.place.normal(cross(o.t.pb - o.t.pa, o.t.pc - o.t.pa));
     o.flat = flat / max(length(flat), 1e-30);
-    if (dot(o.flat, toCamera(worldPoint(o.d, o.t.pa))) < 0.0) o.flat = -o.flat;
+    if (dot(o.flat, toCamera(o.place.point(o.t.pa))) < 0.0) o.flat = -o.flat;
     return o;
 }
 // The shading normal, turned as sceneRadiance turns it.
 float3 normalOf(Seen v, float3 shares) {
-    const float3 n = normalize(worldNormal(v.d, v.t.normal(shares)));
-    return v.t.front == (v.d.meta.y != 0u) ? -n : n;
+    const float3 n = normalize(v.place.normal(v.t.normal(shares)));
+    return v.t.front == v.place.mirrored ? -n : n;
 }
-bool litDraw(DrawRec d) { return (d.meta.x & kFlagDisplay) == 0u; }
 
 float2 middle(uint samples) {
     float2 sum = 0.0;
@@ -82,8 +83,8 @@ void find(int2 p) {
     if (alone) {  // most pixels
         const Seen v = seenOf(one, chunkOf(g.shaded, one));
         const float3 w = v.t.shares(float2(p) + middle(covered), pictureSize());
-        g.k.Store(p, packK(depthAt(worldPoint(v.d, v.t.point(w))), v.flat, 1u));
-        g.s.Store(p, packS(normalOf(v, w), covered, 0u, litDraw(v.d), one));
+        g.k.Store(p, packK(depthAt(v.place.point(v.t.point(w))), v.flat, 1u));
+        g.s.Store(p, packS(normalOf(v, w), covered, 0u, v.lit, one));
         return;
     }
 
@@ -101,12 +102,12 @@ void find(int2 p) {
         [ForceUnroll] for (uint s = 0; s < 4; ++s)
             if (id[s] == which) {
                 const float3 w = v.t.shares(float2(p) + kSurfaceSamples[s], pictureSize());
-                at[s] = worldPoint(v.d, v.t.point(w)), flat[s] = v.flat;
+                at[s] = v.place.point(v.t.point(w)), flat[s] = v.flat;
                 t.at += at[s], t.normal += normalOf(v, w), t.flat += v.flat;
                 t.samples |= 1u << s;
             }
         todo &= ~t.samples;
-        if (litDraw(v.d)) lit |= t.samples;
+        if (v.lit) lit |= t.samples;
         const float3 mean = t.at / float(countbits(t.samples)), normal = normalize(t.normal);
         const float near = kNear * camera->pixel * (camera->perspective != 0.0 ? depthAt(mean) : 1.0);
         uint k = 0;

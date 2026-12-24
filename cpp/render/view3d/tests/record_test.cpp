@@ -17,6 +17,7 @@
 #include "../src/pool_bounds.h"
 #include "scratch.h"
 #include "store.h"
+#include "placed.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
@@ -237,7 +238,7 @@ struct Pools {
   bool restart = false;
   U failed = UINT32_MAX, nodes = 0, edges = 0, tickets = 0;
   U carried = 3;  // the views a stored retry carries (check_replay's carried_views)
-  U chunks = 0;   // of triangle numbers, after the records
+  U after = 0;    // bytes, after the records
 
   void inject(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance,
               const PreparedView& view, bool replay) {
@@ -272,7 +273,7 @@ struct Pools {
               ? std::as_bytes(std::span(view.steps).subspan(k, 1))
               : std::as_bytes(std::span(view.records).subspan(std::size_t(k) * view.record_count, view.record_count));
           const auto actual = trace.bytes(rec, i);
-          ASSERT_EQ(actual.size(), expected.size() + (role == "draws" ? chunks * sizeof(abi::Chunk) : 0));
+          ASSERT_EQ(actual.size(), expected.size() + (role == "draws" ? after : 0));
           EXPECT_EQ(std::memcmp(actual.data(), expected.data(), expected.size()), 0) << role << " of step " << k;
           ++uploads;
         }
@@ -545,20 +546,103 @@ TEST(View3dRecord, FramesWhoseObjectsOnlyMoveShareTheirSet) {
   EXPECT_EQ(first->opaque().first, 0u);
   EXPECT_EQ(first->translucent().first, first->opaque().count);
   EXPECT_EQ(first->opaque().count + first->translucent().count, set.ids.chunks);
-  for (const U step : {0u, 1u}) {
-    std::vector<abi::Chunk> chunks(set.ids.chunks);
-    set.put_chunks(step, reinterpret_cast<std::byte*>(chunks.data()));
-    for (const U draw : set.list->order) {
-      const auto* surface = set.list->surface(draw);
-      const U n = set.index_count(draw) / 3, id = set.ids.first[draw];
-      U seen = 0;
-      for (U at = (id - 1) >> set.ids.bits; at < chunks.size() && chunks[at].draw == draw; ++at) {
-        EXPECT_EQ(chunks[at].mesh, surface ? 2u : set.meshes[draw].place) << "the surfaces' come after the two meshes'";
-        EXPECT_EQ(chunks[at].vertices, surface ? surface->vertices(step) / 4 : 0u);
-        EXPECT_EQ(chunks[at].indices, (surface ? surface->triangles(step) : set.meshes[draw].index_offset) / 4 + 3 * seen);
-        seen += chunks[at].triangles;
-      }
-      EXPECT_EQ(seen, n) << "draw " << draw;
+  ASSERT_EQ(set.chunks.size(), set.ids.chunks);
+  for (const U draw : set.list->order) {
+    const auto* surface = set.list->surface(draw);
+    const U n = set.index_count(draw) / 3, id = set.ids.first[draw];
+    U seen = 0;
+    for (U at = (id - 1) >> set.ids.bits; at < set.chunks.size() && set.chunks[at].draw == draw; ++at) {
+      const abi::Chunk& c = set.chunks[at];
+      EXPECT_EQ(c.mesh, surface ? 2u + U(surface - set.list->surfaces.data()) : set.mesh_of[draw]) << "the surfaces' come after the two meshes'";
+      EXPECT_EQ(c.indices, 3 * seen);
+      EXPECT_EQ(c.place, draw);
+      EXPECT_EQ(c.looks & ((1u << abi::kRunFrom) - 1), set.list->flags[draw]);
+      EXPECT_EQ(c.looks >> abi::kRunFrom, 0u) << "all are of one run";
+      EXPECT_EQ(c.places, c.looks);
+      seen += c.triangles;
+    }
+    EXPECT_EQ(seen, n) << "draw " << draw;
+  }
+}
+
+// What holds still from one frame to the next is written to the device once, for both, and no frame writes it again.
+TEST(View3dRecord, RunsThatHoldStillAreKeptFromTheSecondFrameOn) {
+  const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  TestStore store(trace->device());
+  flatbuffers::FlatBufferBuilder fb;
+  const std::vector<double> positions{0, 0, 0, 1, 0, 0, 0, 1, 0};
+  const std::vector<U> indices{0, 1, 2};
+  fb.Finish(schema::CreateMeshDataDirect(fb, &positions, nullptr, nullptr, &indices));
+  const std::vector<std::uint8_t> bytes(fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize());
+  const auto mesh = ir::blake3(bytes);
+  const ResourceFn resources = [&](const ir::Hash&) { return std::span<const std::uint8_t>(bytes); };
+  schema::PresetSettingsT settings;
+  settings.output_width = 64, settings.output_height = 32, settings.shutter_steps = 2, settings.samples_3d = 4;
+  constexpr scene::Mat4 identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  // Two objects of one mesh, at x on.
+  const auto run = [&](std::uint64_t serial, double x, bool moves = false, bool coloured = false) {
+    std::vector<scene::Draw3> draws(2);
+    for (U i = 0; i < 2; ++i) {
+      draws[i].entity = i + 1, draws[i].mesh = mesh, draws[i].model = {identity}, draws[i].model[0].at = {x + i, 1.0 / 3, 0};
+      draws[i].material.base_color = {float(x), 0, 0, 1};
+      if (moves) draws[i].model.push_back(draws[i].model[0]), draws[i].model[1].at[1] = 1;
+      if (coloured) draws[i].color_by = scene::ValueColor{schema::SurfaceValue::X, 0, 1, scene::make_stop_list({{0, {1, 0, 0, 1}}, {1, {0, 1, 0, 1}}}, schema::Interpolation::Linear, false)};
+    }
+    return scene::make_run3(std::move(draws), {}, nullptr, serial);
+  };
+  DrawSets kept;
+  const auto frame = [&](std::vector<std::shared_ptr<const scene::Run3>> runs) {
+    scene::DescriptionBuilder b;
+    scene::View view;
+    view.frame_size = {8, 4};
+    auto& cam = view.steps.emplace_back();
+    cam.view_from_world = identity, cam.view_from_world[14] = -5;
+    cam.projection = schema::Projection::Orthographic, cam.ortho_height = 4, cam.near = 1, cam.far = 9;
+    b.view(view);
+    for (auto& r : runs) b.run3(std::move(r));
+    b.overlay_step({});
+    return std::make_shared<const FrameData>(b.finish(), settings, resources, store, std::vector<loop::ResidentRequest>{}, nullptr, &kept);
+  };
+  const auto still = run(1, 0), other = run(2, 1000.1), colours = run(3, 5, false, true);
+  constexpr std::uint8_t all = kKeptPlaces | kKeptLooks;
+  using Kept = std::vector<std::uint8_t>;
+  const auto first = frame({still, other, colours});
+  EXPECT_TRUE(first->kept.empty()) << "a scene that is drawn once keeps nothing";
+  EXPECT_EQ(first->view3d.places.size(), 6u);
+  const auto second = frame({still, other, colours});
+  EXPECT_EQ(second->set, first->set);
+  EXPECT_EQ(second->kept, (Kept{all, all, kKeptPlaces})) << "the table of a colour by value is in the frame";
+  EXPECT_TRUE(second->view3d.places.empty());
+  EXPECT_EQ(second->view3d.looks.size(), 2u);
+  EXPECT_EQ(second->residents()->size(), 1u + 1 + 3) << "the mesh, the chunks and the runs";
+  EXPECT_EQ(frame({still, other, colours})->residence, second->residence);
+
+  // One starts to move: nothing is asked for, and only its places are written.
+  const auto moving = frame({still, run(0, 1000.1, true), colours});
+  EXPECT_EQ(moving->residence, second->residence);
+  EXPECT_EQ(moving->kept, (Kept{all, 0, kKeptPlaces}));
+  EXPECT_EQ(moving->view3d.step_places, 2u);
+  EXPECT_EQ(moving->view3d.places.size(), 4u);
+  EXPECT_EQ(frame({still, run(7, 1000.1, true), colours})->kept, (Kept{all, 0, kKeptPlaces})) << "one that moves in the same way in each frame moves too";
+  // It comes to rest elsewhere, and is kept as soon as two frames have it.
+  const auto rest = run(8, 2000);
+  EXPECT_EQ(frame({still, rest, colours})->residence, second->residence);
+  const auto rested = frame({still, rest, colours});
+  EXPECT_NE(rested->residence, second->residence);
+  EXPECT_EQ(rested->set, first->set);
+  EXPECT_EQ(rested->kept, (Kept{all, all, kKeptPlaces}));
+
+  // What a kept run's bytes on the device say is what a frame would have written, to the bit.
+  for (U r = 0; r < 2; ++r) {
+    const auto& at = TestStore::range(*rested->residents(), rested->residence->runs[r].place);
+    const auto& draws = rested->source->scene3->runs[r].run->draws;
+    ASSERT_EQ(at->bytes(), 2 * sizeof(abi::Look) + 2 * sizeof(abi::Place));
+    ASSERT_NE(at->cpu(), nullptr);
+    for (U i = 0; i < 2; ++i) {
+      const abi::Look look = look_of(draws[i]);
+      const abi::Place place = place_of(draws[i].model[0]);
+      EXPECT_EQ(std::memcmp(at->cpu() + i * sizeof look, &look, sizeof look), 0);
+      EXPECT_EQ(std::memcmp(at->cpu() + 2 * sizeof look + i * sizeof place, &place, sizeof place), 0);
     }
   }
 }
@@ -790,8 +874,10 @@ TEST(View3dRecord, OrbitKeepsTheBackgroundHeldAndEveryDrawAndCardActive) {
   EXPECT_LT(share, .67);  // the draws' rectangles cover all of them
   const auto& v = data.view->view3d;
   for (U k = 0; k < 8; ++k) {
+    std::vector<DrawRecord> drawn;
+    for (U draw = 0; draw < v.draw_count; ++draw) drawn.push_back(record_of(v, k, draw));
     auto place = [&](U draw, float x, float y, float z) {
-      const float* m = v.records[std::size_t(k) * v.record_count + draw].mvp;
+      const float* m = drawn[draw].mvp;
       const float w = m[3] * x + m[7] * y + m[11] * z + m[15];
       const float px = (.5f + .5f * (m[0] * x + m[4] * y + m[8] * z + m[12]) / w) * width;
       const float py = (.5f - .5f * (m[1] * x + m[5] * y + m[9] * z + m[13]) / w) * height;
@@ -1668,7 +1754,14 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
     carried_views = std::min(failed_step, before_pick);
     Pools pools{fault, failed_step, restart};
     pools.carried = carried_views;
-    pools.chunks = frame->producers.view->triangle_ids().chunks;
+    {
+      const FrameData& data = *frame->producers.view;
+      const PreparedView& view = data.view3d;
+      const U display = U(view.record_count * sizeof(DrawRecord) + view.display.size() * sizeof(U));
+      pools.after = (display + 15) / 16 * 16 - U(view.record_count * sizeof(DrawRecord)) + view.step_places * U(sizeof(abi::Place)) +
+                    U(view.looks.size() * sizeof(abi::Look) + data.triangle_ids().chunks * sizeof(abi::Chunk));
+      EXPECT_TRUE(data.kept.empty());
+    }
     for (bool replay : {false, true}) {
       SCOPED_TRACE(replay ? "replay" : "original");
       const auto& instance = *inst.instance;
@@ -1691,9 +1784,9 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       const auto each = sizeof(StepUniforms) + sizeof(DrawRecord) * view.record_count +
                         sizeof(CardGlyph) * view.glyphs.size() + sizeof(float) * view.curves.size() +
                         sizeof(U) * view.words.size() + 30 * sizeof(U) +  // seven guarded counters and diagnostics
-                        pools.chunks * sizeof(abi::Chunk);
+                        pools.after;
       EXPECT_EQ(attempt.view_stream_bytes, each * (8 - prefix) +
-                (edges_only || (replay && failed_step > 0 && before_pick > 0) ? 0 : sizeof(U) * view.entities.size()));
+                (edges_only || (replay && failed_step > 0 && before_pick > 0) ? 0 : sizeof(U) * (view.list->entities.size() + view.entities.size())));
       EXPECT_EQ(attempt.view_prepares, 0u);
       EXPECT_EQ(attempt.mesh_upload_bytes, 0u);
       // With IDs the pick is never carried (a Readback root is not kept):

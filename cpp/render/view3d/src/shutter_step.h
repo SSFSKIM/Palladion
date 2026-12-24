@@ -141,13 +141,14 @@ Params params_of(const void* frame, U width, U height, U steps, U fits);
 
 // A view's motions as its kernels read them: the draws', then the ends of those that change their shape.
 Address motion_bytes(const ShutterData&, U view);
-void put_motions(const ShutterData&, U view, std::span<std::byte> to);
+// `extent`: of the pictures that the view is drawn into, in which the frame begins a margin in.
+void put_motions(const ShutterData&, U view, std::array<U, 2> extent, std::span<std::byte> to);
 
 // The pass that draws the motion of the draws that change their shape, those that are `translucent` or the others. Its uses
-// in this order: the shapes and their depth, the motions, the view's records, each different surface given as a formula,
+// in this order: the shapes and their depth, the motions, each different surface given as a formula,
 // and for `under` the texture of each pixel's nearest draw: its code (1), or one more than it (2).
 void record_shapes(graph::RecordContext&, gpu::Pipeline*, U view, U steps, U width, U height, bool translucent, U under = 0);
-void shape_uses(graph::PassTemplate&, const graph::NodeShape&);  // the surfaces', after the first four
+void shape_uses(graph::PassTemplate&, const graph::NodeShape&);  // the surfaces', after the first three
 gpu::RenderPipelineDesc shape_pipeline();
 
 /// A pass's uses by what they name.

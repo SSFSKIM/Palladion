@@ -15,9 +15,9 @@ IdOut vsId(uint vid : SV_VertexID) {
     o.pos = kNowhere;
     o.faces = 0u;
     if (corner.at == nullptr) return o;
-    const DrawRec d = gScene.draws[corner.draw];
-    o.pos = mulCols(d.mvp, float3(corner.at[0], corner.at[1], corner.at[2]), 1.0);
-    o.faces = corner.draw << 2 | ((d.meta.x & kFlagDoubleSided) != 0u ? 0u : d.meta.y != 0u ? 1u : 2u);
+    const Placed place = corner.placed();
+    o.pos = clipAt(gScene.step, place.point(float3(corner.at[0], corner.at[1], corner.at[2])));
+    o.faces = corner.chunk.draw << 2 | culledFaces(corner.chunk, place);
     return o;
 }
 [shader("fragment")]
@@ -37,7 +37,7 @@ struct IdCut {
 IdCut fsIdCut(IdOut i, bool front : SV_IsFrontFace) {
     IdCut o;
     o.id = i.id;
-    o.cover = (i.faces & (front ? 1u : 2u)) != 0u ? 0u : coverAt(i.faces >> 2, i.id - 1u, i.pos);
+    o.cover = (i.faces & (front ? 1u : 2u)) != 0u ? 0u : coverAt(i.id - 1u, i.pos);
     if (o.cover == 0u) discard;
 #ifdef VIEW_UNDER
     if (gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y == (i.faces >> 2) + 1u) discard;
