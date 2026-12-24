@@ -91,10 +91,14 @@ struct Elements {
       if (nodes[i]->parent() >= 0 && helper[std::size_t(nodes[i]->parent())] == 2) helper[i] = 2;
   }
 
-  // Whether a text of an axis is its name and not one of the numerals along it.
+  // Whether a text of an axis is its name and not one of the numerals along it, which may be typeset as formulas are.
   bool names_axis(std::uint32_t i) const {
-    return axes[i] >= 0 && nodes[i]->parent() >= 0 && one_of(type_of(nodes[i]->parent()), {"Axes", "ThreeDAxes"}) &&
-           !one_of(type_of(std::int32_t(i)), {"DecimalNumber", "Integer"});
+    if (axes[i] < 0 || nodes[i]->parent() < 0 || !one_of(type_of(nodes[i]->parent()), {"Axes", "ThreeDAxes"}) ||
+        one_of(type_of(std::int32_t(i)), {"DecimalNumber", "Integer"}))
+      return false;
+    const std::string words = this->words(i);
+    constexpr std::string_view digits = "0123456789";
+    return words.find_first_of(digits) == words.npos || words.find_first_not_of("0123456789.,+- ") != words.npos;
   }
 
   std::string_view type_of(std::int32_t i) const {

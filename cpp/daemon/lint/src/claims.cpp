@@ -178,7 +178,7 @@ std::vector<std::string> shown_without(const Elements& e, const S::Composition& 
         const auto axes = std::uint32_t(e.axes[i]);
         if (!said[i] && !below[i]) put("The scale of " + e.name(axes), axes, i);
       } else {
-        put(e.name(i), i, i);
+        put(number ? std::string(e.type_of(std::int32_t(i))) : e.name(i), i, i);
       }
     } else if (kind == S::NodeKind::ImagePaint && e.nodes[i]->parent() >= 0) {
       const auto wearer = std::uint32_t(e.nodes[i]->parent());
