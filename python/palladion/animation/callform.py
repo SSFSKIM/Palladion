@@ -31,8 +31,6 @@ import itertools
 
 import numpy as np
 
-from palladion.core.nodes import redrawn
-
 from . import running
 from .updaters import UpdaterRefused, _where
 
@@ -484,7 +482,7 @@ class Call:
         if h._pts.dtype == object:
             self.refuse(UpdaterRefused(f"{self.who()} reads the points of {h!r}, whose points are expressions, "
                                        "while it steps; the bake reads points that are numbers."))
-        if any(c.prop.name in ("geometry", "trim_start", "trim_end", "dash_offset") for c in node.clips()) or redrawn(node):
+        if any(c.prop.name in ("geometry", "trim_start", "trim_end", "dash_offset") for c in node.clips()) or running.redrawn(self.reads, node):
             self.refuse(self._unserved(f"the points of {h!r}"))
         r = self.view(h)
         if any(ov._ops for ov in r._owner_views()):

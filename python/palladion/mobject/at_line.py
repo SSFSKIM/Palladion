@@ -402,6 +402,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     from palladion import expr as X
     from palladion.animation.follows import Follows, From
     from palladion.core.nodes import ReadTarget
+    from palladion.core.properties import PLACING
     from palladion.tex.changing import ChangeDecimalToValue
     from palladion.tex.numbers import DecimalNumber
     from palladion.timeline.mapped import _apart, _numbers, _Some
@@ -416,6 +417,10 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     if unknown:
         moved.node.translation = tuple(v + float(i in unknown) for i, v in enumerate(was.node.base("translation")))
     families = [x.get_family() for x in (h, was, now)]
+    if len({len(f) for f in families}) > 1:  # it took a shape of other parts than its own
+        raise NotImplementedError(
+            f"{name}(...) gives {h!r} a value to go by from this line on, and an earlier play left it drawn as a shape "
+            "of other parts: write ReplacementTransform(x, y) for that play, and give y the value")
     for x in (now, moved)[:1 + bool(unknown)]:
         if setter:
             setattr(x, name, args[0])
@@ -452,14 +457,16 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
         if type(a) is not type(b) or any(not _same(vars(a).get(k), vars(b).get(k))
                                          for k in (vars(a).keys() | vars(b).keys()) - _IDENTITY if not k.startswith("_palladion")):
             raise _no_binding(h, name)
-        sets += [(owner, real, prop, other) for prop in a.stated_properties().keys() | b.stated_properties().keys()
-                 if not _same(goes_by(a, prop), other := goes_by(b, prop))]
+        its = [(owner, real, prop, other) for prop in a.stated_properties().keys() | b.stated_properties().keys()
+               if not _same(goes_by(a, prop), other := goes_by(b, prop))]
+        had = {prop: goes_by(a, prop) for prop in PLACING} if its and hasattr(type(a), "translation") else {}
+        sets += [(*x, had) for x in its]
     if unknown:
         some, place = _Some(0), was.node.base("translation")
         at, other = (_numbers(goes_by(x.node, "translation"), some.leaf) for x in (now, moved))
         kept = [i for i in unknown if _apart(at, other)[i]]
         sets = [(owner, real, prop, tuple(From(v - place[i]) if real is h.node and prop == "translation" and i in kept
-                                          else v for i, v in enumerate(value))) for owner, real, prop, value in sets]
+                                          else v for i, v in enumerate(value)), had) for owner, real, prop, value, had in sets]
     item = Follows(h, sets, now, list(zip(families[0], families[2])), f"{'always.' if always else ''}{name}")
     item._read_at_line, item._unplaced = name, kept
     return item

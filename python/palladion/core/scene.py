@@ -1079,6 +1079,8 @@ class _Emitter:
             fb.OutlineCaptureAddInterval(b, self.interval_index[id(d.during)])
             fb.OutlineCaptureAddRule(b, d.rule)
             fb.OutlineCaptureAddTurned(b, d.turned)
+            if d.place is not None:
+                fb.OutlineCaptureAddPlace(b, self.node_index[id(d.place)])
             captured = fb.OutlineCaptureEnd(b)
             u0, v0, u1, v1 = map(lift, d.mix)
             zero = lift(0.0)

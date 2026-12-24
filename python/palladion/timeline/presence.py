@@ -392,6 +392,8 @@ class PresenceMixin:
         inner_sources: set[int] = set()  # replacements' sources drawn inside an owner (the build captures them)
 
         def add(n: Node, ev: _Event) -> None:
+            if n.type_name == "Unpaired":
+                return  # what a change of shape draws beside a leaf goes by the leaf (`Shapes.plan`)
             nodes[id(n)] = n
             events.setdefault(id(n), _Presence()).events.append(ev)
 
@@ -507,10 +509,8 @@ class PresenceMixin:
             return True
 
         def remove(h, item: Item, iv, order: int, which: str = "end") -> None:
-            for top in self._nodes_at(item, h):
+            for top in going(item, h) if which == "end" else self._nodes_at(item, h):
                 for n in _subtree(top):  # what an owner draws leaves with it: a later frame-only
-                    if n.type_name == "Unpaired":
-                        continue  # what a change of shape draws beside a leaf goes by the leaf (`Shapes.plan`)
                     add(n, _Event(0.0, iv, which, item, order))  # return of the owner brings none of it
                     removed.add(id(n))
 
@@ -519,7 +519,23 @@ class PresenceMixin:
             if only is not None and name not in only:
                 return []
             # replacements: the compile's one answer per item, which the proof of points reads too
-            return list(self.replacements.of(item)) if name == "replaces" else getattr(item, name)()
+            swaps = self.replacements.of(item) if name in ("replaces", "introduces_at_end", "removes") else ()
+            aside = swaps and getattr(item, "_changes_shape", False) and self.shapes.beside(item)
+            if name == "replaces":
+                return [] if aside else list(swaps)
+            out = getattr(item, name)()
+            if aside:  # what the target comes in the place of draws the change, and gives way at the end
+                out = [*out, *(swaps if name == "introduces_at_end" else (source for _, source in swaps))]
+            return out
+
+        def going(item, h) -> list:
+            """The nodes that leave with `h` at the end of `item`: not those of what takes its place then."""
+            out = self._nodes_at(item, h)
+            if not (swaps := self.replacements.of(item)) or not getattr(item, "_changes_shape", False):
+                return out
+            # each drawn by itself: a node that holds one that stays is left with what it holds
+            stay = {id(x) for target, _ in swaps for n in self._nodes_at(item, target) for x in _subtree(n)}
+            return [x for n in out for x in (_subtree(n) if any(id(y) in stay for y in _subtree(n)) else (n,)) if id(x) not in stay]
 
         # Each top node's own introductions and removals (an owner brought on as a frame only
         # is not introduced), in authored order, to tell whether an introduction finds it on
@@ -539,7 +555,7 @@ class PresenceMixin:
                 # the same source. They observe one departure, not each other.
                 seen = set()
                 for h in hs:
-                    for n in self._nodes_at(item, h):
+                    for n in going(item, h) if (kind, edge) == ("out", "end") else self._nodes_at(item, h):
                         if id(n) in seen:
                             continue
                         seen.add(id(n))
@@ -896,13 +912,16 @@ class PresenceMixin:
             while n.parent is not None:
                 n = n.parent
             acted.add(id(n))
-        for n in self.shapes.ends():
-            while n.parent is not None:
+        for end in self.shapes.ends():
+            n = end
+            while n.parent is not None and n.parent is not self.core.root:
                 n = n.parent
-            if n is not self.core.root and n.type_name != "Scene" and id(n) not in acted:
+            if n.parent is None and n is not self.core.root and n.type_name != "Scene" and id(n) not in acted:
                 self.core.root.add(n)
                 n.visible = 0.0
                 self.__dict__.setdefault("_kept_off", set()).add(id(n))
+            if id(n) in self.__dict__.get("_kept_off", ()):
+                self.__dict__.setdefault("_following", []).append((end, n))
 
     def classify_sub_frame_plays(self) -> None:
         """Once per compile, before every `on_lists` answer: every play whose authored duration
@@ -1784,7 +1803,7 @@ class PresenceMixin:
         self._check_following_kept()
 
     def _check_following_kept(self) -> None:
-        """Refuses each tree kept off for a read of it (`_following`) whose family
+        """Refuses each tree kept off for a change of shape or a read of it (`_following`) whose family
         follows what changes (`_refuse_following`), or whose own layout varies (`_refuse_laid_out`),
         asked once every kept tree is attached, so that what the movement model reads of the
         scene (its poses, avoids and layout lengths) is everything the build lays out, whatever
@@ -1802,23 +1821,29 @@ class PresenceMixin:
             self._refuse_laid_out(n, top, poses)
 
     def _refuse_laid_out(self, n: Node, top: Node, poses) -> None:
-        """Refuses keeping `top` off (for a read of `n`) where a layout of its
+        """Refuses keeping `top` off (for `n`, read or an end of a change of shape) where a layout of its
         own family varies (`_own_layout`): Manim never lays out again an object it never added,
         so `n` stands where its layout put it when made, and kept here the build would move it.
-        At the reader's line (`_reader_site`), naming that layout
+        At the reader's line (`_reader_site`; an end's, at its own), naming that layout
         made fixed where its node is made."""
         own = _own_layout(top, poses)
         if own is None:
             return
         x, why, fix = own
-        site = self._reader_site(top, n)
+        verb = self._taken(n)
+        site = self._reader_site(top, n) if verb == "reads" else n.site
         held = "" if x is n else f", which {_name(x)} lays out"
         raise ReadRefused(
             "MANIM_FORM_UNSUPPORTED",
-            f"this scene reads {_name(n)}, which nothing puts on screen{held}, and the layout of {_name(x)} varies "
+            f"this scene {verb} {_name(n)}, which nothing puts on screen{held}, and the layout of {_name(x)} varies "
             f"({why}): Manim never lays out again an object it never added, so {_name(n)} stands where that layout "
             f"put it when made, and kept off here it would move. Fix that layout where {_name(x)} is made, at "
             f"{x.site[0]}:{x.site[1]}, which every read of it then takes: {fix}", *site[:2])
+
+    def _taken(self, n: Node) -> str:
+        """What the scene does with `n`, which it only keeps."""
+        ends = self.shapes.taken() if "shapes" in self.__dict__ else {}
+        return {"source": "morphs from", "target": "morphs into"}.get(ends.get(id(n)), "reads")
 
     def _reader_site(self, top: Node, n: Node) -> tuple:
         """The line of what reads into `top`'s family: the first node, in the scene's order, whose
@@ -1872,10 +1897,11 @@ class PresenceMixin:
         top.visible = 0.0
 
     def _refuse_following(self, n: Node, top: Node, scene: dict) -> None:
-        """Refuses keeping `top` off (for a read of `n`) where a value of its
+        """Refuses keeping `top` off (for `n`, read or an end of a change of shape) where a value of its
         family follows something that changes (`_follows`): Manim never updates an object it
         never added, so it keeps the values its own lines gave it, and kept here it would move.
-        At `n`'s line, naming those values written as numbers, which every read of it then takes: a tracker's base where it is a number, else the number meant;
+        At `n`'s line, naming those values written as numbers, which every morph from it and
+        read of it then takes: a tracker's base where it is a number, else the number meant;
         the method without `.always` where what it reads moves by a clip or a value; the point
         meant where a layout places what it reads (Python reads no layout that varies), or
         what that reads in turn. `scene`: the facts of the scene with every kept tree attached
@@ -1914,12 +1940,15 @@ class PresenceMixin:
         else:
             what = "time"
             form = "a number in place of the expression"
+        verb = self._taken(n)
+        if verb == "morphs into":
+            form += ". Or write ReplacementTransform there, after which it is on the screen itself and follows on"
         raise ReadRefused(
             "MANIM_FORM_UNSUPPORTED",
-            f"this scene reads {_name(n)}, which nothing puts on screen, and {_name(holder)} holds a value that "
+            f"this scene {verb} {_name(n)}, which nothing puts on screen, and {_name(holder)} holds a value that "
             f"follows {what}: Manim never updates an object it never added, so it keeps the values its own lines "
             "gave it, and kept off here it would move. Write those values as numbers where "
-            f"{_name(holder)} is made or placed, which every read of it then takes: {form}",
+            f"{_name(holder)} is made or placed, which every morph from it and read of it then takes: {form}",
             *n.site[:2])
 
 

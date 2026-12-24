@@ -1318,7 +1318,8 @@ class Captured:
     """An outline the build captures and pairs from two others, which a node draws by its Choice (package.fbs
     OutlineCapture; `Node.draw`): c0 of the one and c1 of the other, two complex numbers given as four
     expressions `(re c0, im c0, re c1, im c1)`, in the coordinates of the node that draws it. `turned` where the imaginary
-    parts are not 0 (an arc). `look`, how the outline is drawn, (fill_rule, join, cap, miter_limit); None: as the node's own."""
+    parts are not 0 (an arc). `look`, how the outline is drawn, (fill_rule, join, cap, miter_limit); None: as the node's own.
+    `place`: a node that stands where the one that draws it stood when the outline was taken; None: that one itself."""
 
     source: OutlineEnd
     target: OutlineEnd
@@ -1328,6 +1329,7 @@ class Captured:
     rule: int = fb.MorphRule.Manim
     look: tuple | None = None
     site: tuple | None = None
+    place: Node | None = None
 
 
 def own_drawing(node: Node) -> int | None:

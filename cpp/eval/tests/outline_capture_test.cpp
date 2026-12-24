@@ -151,11 +151,12 @@ struct Random {
 };
 
 /// One change of shape among nodes of random kinds and places, in a package with it or without: what the ends draw is
-/// the same in both, so the second says where they lie.
+/// the same in both, so the second says where they lie. The node that changes is a path or a letter, and the place it
+/// changes in its own or another node's.
 struct Change {
   Package s;
   HandEquation glyphs;
-  std::uint32_t before, during, node = 0;
+  std::uint32_t before, during, node = 0, place = kNone, item = 0;
   std::array<End, 2> ends;
   std::array<std::array<double, 2>, 2> moves{};
   double angle = 0;  // 0: straight
@@ -165,7 +166,7 @@ struct Change {
     before = s.frames(4), during = s.frames(8);
     const auto now = s.frames(0);
     s.t().root = s.seq({before, now, during, s.frames(2)});
-    const auto place = [&](std::uint32_t i, bool moving) {
+    const auto put = [&](std::uint32_t i, bool moving) {
       const auto at = [&] { return constant({r.real(-3, 3), r.real(-3, 3), 0}); };
       const auto of = [&](double lo, double hi) { return r.real(lo, hi) * (r.one_in(4) ? -1 : 1); };
       s.base(i, P::Translation, at());
@@ -180,9 +181,24 @@ struct Change {
     const auto under = [&]() -> std::uint32_t {
       if (r.one_in(3)) return 0;
       const auto g = s.group();
-      place(g, true);
+      put(g, true);
       return g;
     };
+    glyphs = three_items(s, true, under());
+    put(glyphs.node, true);
+    const std::uint32_t kind = r.upto(8);
+    const bool letter = r.one_in(3);
+    item = r.upto(3);  // that it draws until then
+    if (letter) {  // one of three items, and then outlines
+      node = glyphs.glyphs[r.upto(3)];
+      put(node, true);
+      s.pkg->composition->nodes[glyphs.node]->kind.AsEquation()->source = "xxxxx";
+      for (std::uint32_t k = 3; k < 5; ++k) {
+        glyphs.outlines.push_back(bytes_of(r.path()));
+        glyphs.placements.push_back({r.real(0.3, 1), r.real(-0.2, 0.2), r.real(-0.2, 0.2), r.real(0.3, 1), r.real(-1, 1), r.real(-1, 1)});
+        s.pkg->composition->nodes[node]->kind.AsGlyph()->alternates.emplace_back(k, k + 1, 0, S::GlyphT{}.item);
+      }
+    }
     // An end's node; the choice that draws it where the end states one.
     const auto drawing = [&](End& end) {
       switch (r.upto(6)) {
@@ -216,6 +232,7 @@ struct Change {
         }
         case 3:
           end.node = glyphs.glyphs[r.upto(3)];
+          if (letter && end.node == node) end.choice = item;  // its own, which without a choice would be the outline made
           break;
         case 4: {  // cut and dashed
           S::PathSourceUnion own = resource(s, bytes_of(r.path()));
@@ -234,23 +251,21 @@ struct Change {
           k.push_back(resource(s, bytes_of(r.path())));
           k.push_back(resource(s, bytes_of(r.path())));
           const std::uint32_t c = 1 + r.upto(2);
-          end.node = object(s, under(), std::move(k), with ? 1 + r.upto(2) : c);
-          if (!with) r.upto(2);
+          const std::uint32_t shown = 1 + r.upto(2);
+          end.node = object(s, under(), std::move(k), with && !end.point ? shown : c);
           end.choice = c;
         }
       }
-      if (end.node != glyphs.glyphs[0] && end.node != glyphs.glyphs[1] && end.node != glyphs.glyphs[2]) place(end.node, true);
+      if (end.node != glyphs.glyphs[0] && end.node != glyphs.glyphs[1] && end.node != glyphs.glyphs[2]) put(end.node, true);
     };
-    glyphs = three_items(s, true, under());
-    place(glyphs.node, true);
-    const std::uint32_t kind = r.upto(8);
     const std::uint32_t parent = under();
     for (std::size_t i = 0; i < 2; ++i) {
-      if (i == 0 && kind < 3) continue;  // its own shape
       End& end = ends[i];
-      if (r.one_in(8)) {
+      if (i == 0 && kind < 3) {  // its own shape
+      } else if (r.one_in(8)) {
         end.point = true;
         if (r.one_in(2)) drawing(end), end.choice = kNone;
+        if (letter && end.node == node) end.node = kNone;
       } else {
         drawing(end);
         end.at_end = r.one_in(3);
@@ -261,15 +276,27 @@ struct Change {
       }
     }
     if (r.one_in(2)) angle = r.real(0.3, 3) * (r.one_in(2) ? 1 : -1);
-    std::vector<S::PathSourceUnion> k;
-    k.push_back(resource(s, bytes_of(r.path())));
+    if (r.one_in(2)) place = s.group(under()), put(place, true);
     const E a = progress(s, during);
-    node = std::uint32_t(s.pkg->composition->nodes.size());
-    if (kind < 3) ends[0].node = node, ends[0].choice = 1;
-    if (with) k.push_back(s.captured(ends[0], ends[1], during, angle == 0 ? straight(s, a) : arc(s, a, angle)));
-    object(s, parent, std::move(k));
-    place(node, true);
-    if (with) choose(s, node, now, 2);
+    const auto own = resource(s, bytes_of(r.path()));
+    if (!letter) node = std::uint32_t(s.pkg->composition->nodes.size());
+    if (kind < 3) ends[0].node = node, ends[0].choice = letter ? item : 1;
+    std::vector<S::PathSourceUnion> k;
+    k.push_back(own);
+    if (with) k.push_back(s.captured(ends[0], ends[1], during, angle == 0 ? straight(s, a) : arc(s, a, angle), S::MorphRule::Manim, place));
+    if (letter) {
+      if (with) {
+        auto& outlines = s.pkg->composition->nodes[node]->kind.AsGlyph()->outlines;
+        outlines.push_back(std::make_unique<S::PathAlternateT>());
+        outlines[0]->source = std::move(k[1]);
+      }
+      s.base(node, P::Choice, constant({double(item)}));
+      if (with) choose(s, node, now, 3);
+    } else {
+      object(s, parent, std::move(k));
+      put(node, true);
+      if (with) choose(s, node, now, 2);
+    }
   }
   std::unique_ptr<Built> built() {
     return build_typeset(s, [&](ir::PackageBuild& b) { glyphs.typeset(b); });
@@ -277,7 +304,7 @@ struct Change {
 };
 
 TEST(OutlineCapture, ARandomPairMixesInTheSceneAsItsRuleSays) {
-  int arcs = 0, moved = 0;
+  int arcs = 0, moved = 0, letters = 0, elsewhere = 0;
   for (std::uint64_t seed = 1; seed <= 400; ++seed) {
     SCOPED_TRACE("seed " + std::to_string(seed));
     Change with(seed, true), without(seed, false);
@@ -288,7 +315,23 @@ TEST(OutlineCapture, ARandomPairMixesInTheSceneAsItsRuleSays) {
     const std::int64_t t0 = 4 * with.s.frame, t1 = 12 * with.s.frame;
     ir::Diagnostics d;
     const EvaluatedScene at0 = f->evaluate(t0), at1 = f->evaluate_in(t1, InstantState::LeftLimit, d);
-    // Where the ends lie in the scene when the change starts.
+    // Where the ends lie in the scene when the change starts, its own as if the node stood where the change is made.
+    const EvaluatedScene start = e->evaluate(t0);
+    const Mat4 stands = start.nodes[with.node].world, way = with.place == kNone ? stands : start.nodes[with.place].world;
+    letters += start.nodes[with.node][P::Choice][0] == 3, elsewhere += with.place != kNone;
+    const auto back = [](const Mat4& m, Points p) {
+      const double det = m[0] * m[5] - m[1] * m[4];
+      for (std::size_t k = 0; k + 1 < p.size(); k += 2) {
+        const double x = p[k] - m[12], y = p[k + 1] - m[13];
+        p[k] = (m[5] * x - m[4] * y) / det, p[k + 1] = (m[0] * y - m[1] * x) / det;
+      }
+      return p;
+    };
+    const auto in_scene = [&](std::uint32_t node, Points p) {
+      p = through(at0.nodes[node].world, std::move(p));
+      if (node != with.node || with.place == kNone) return p;
+      return through(way, back(stands, std::move(p)));
+    };
     std::array<Points, 2> ends;
     std::array<std::vector<std::uint32_t>, 2> pieces;
     for (std::size_t i = 0; i < 2; ++i) {
@@ -314,10 +357,12 @@ TEST(OutlineCapture, ARandomPairMixesInTheSceneAsItsRuleSays) {
         continue;
       }
       pieces[i] = o.pieces;
-      ends[i] = through(at0.nodes[end.node].world, curve::manim_points(o.path, pieces[i].empty() ? nullptr : &pieces[i]), less);
+      ends[i] = in_scene(end.node, curve::manim_points(o.path, pieces[i].empty() ? nullptr : &pieces[i]));
+      for (std::size_t k = 0; k < ends[i].size(); ++k) ends[i][k] -= less[k % 2];
     }
-    const curve::Aligned pair = curve::align(ends[0], ends[1], curve::MorphRule::Manim, pieces[0], pieces[1]);
-    const Mat4 way = e->evaluate(t0).nodes[with.node].world;
+    // Paired in the coordinates of the node, whose size counts in what Manim takes for the same point.
+    curve::Aligned pair = curve::align(back(way, ends[0]), back(way, ends[1]), curve::MorphRule::Manim, pieces[0], pieces[1]);
+    pair.source = through(way, pair.source), pair.target = through(way, pair.target);
     arcs += with.angle != 0, moved += !with.ends[0].move.empty() || !with.ends[1].move.empty();
     Random r(seed * 7919);
     for (int k = 0; k < 4; ++k) {
@@ -339,6 +384,8 @@ TEST(OutlineCapture, ARandomPairMixesInTheSceneAsItsRuleSays) {
   }
   EXPECT_GT(arcs, 100);
   EXPECT_GT(moved, 100);
+  EXPECT_GT(letters, 100);
+  EXPECT_GT(elsewhere, 150);
 }
 
 // ------------------------------------------------------------------ one object, its drawings one after another
@@ -413,6 +460,145 @@ TEST(OutlineCapture, ItsOwnEndIsItsOwnPointsToTheLastBit) {
             kStep);
   EXPECT_EQ(e->evaluate(at).nodes[node].geometry.kind, NodeGeometry::Kind::PathResource);
   EXPECT_EQ(e->evaluate(13 * at).nodes[node].geometry.resource, e->evaluate(0).nodes[node].geometry.resource);
+}
+
+TEST(OutlineCapture, ItIsMadeInThePlaceNamedAndKeepsItsOwnShapeThere) {
+  // A line after the change turns the object at the instant the change starts: the change is made where the object stood
+  // before, as `place` stands. Its own end is its own points still, a copy that stands in the same place keeps its points
+  // too, and another's lies where it lay in the coordinates of that place. Without `place`, it is made where the turned one is.
+  for (const bool named : {false, true}) {
+    SCOPED_TRACE(named);
+    Film f;
+    auto& s = f.s;
+    const auto put = [&](std::uint32_t i, double angle) {
+      s.base(i, P::Translation, constant({1, 2, 0}));
+      s.base(i, P::Angle, constant({angle}));
+      s.base(i, P::Scale, constant({1.5, 0.7, 1}));
+      return i;
+    };
+    const auto stood = put(s.group(), 0.4), copy = put(s.path(0, bytes_of(kRing)), 0.4), other = s.path(0, bytes_of(kTriangle));
+    s.base(other, P::Skew, constant({0.3, 0, 0}));
+    const auto during = f.span(2, 4);
+    const E a = progress(s, during);
+    std::array<std::uint32_t, 2> nodes{};
+    const std::array<std::uint32_t, 2> to = {copy, other};
+    for (std::size_t i = 0; i < 2; ++i) {
+      const auto node = nodes[i] = std::uint32_t(s.pkg->composition->nodes.size());
+      std::vector<S::PathSourceUnion> k;
+      k.push_back(resource(s, bytes_of(kSquare)));
+      k.push_back(s.captured({node, 1}, {to[i]}, during, straight(s, a), S::MorphRule::Manim, named ? stood : kNone));
+      put(object(s, 0, std::move(k)), 0.4);
+      s.tween(node, P::Angle, f.span(2, 0), from_current(), constant({2.9}));
+      choose(s, node, f.span(2, 0), 2);
+    }
+    const auto b = f.built(8);
+    ASSERT_TRUE(b);
+    const auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const auto manim = [](const curve::PathD& p) { return curve::manim_points(p); };
+    const curve::Aligned with_copy = curve::align(manim(kSquare), manim(kRing), curve::MorphRule::Manim),
+                         with_other = curve::align(manim(kSquare), manim(kTriangle), curve::MorphRule::Manim);
+    const std::int64_t at = s.frame;
+    EXPECT_TRUE(same_bits(points_at(*e, 2 * at, nodes[0]), with_copy.source));
+    EXPECT_TRUE(same_bits(points_at(*e, 2 * at, nodes[1]), with_other.source));
+    EXPECT_EQ(same_bits(points_at(*e, 6 * at, nodes[0]), with_copy.target), named);
+    const EvaluatedScene end = e->evaluate(6 * at);
+    EXPECT_LT(far_apart(through(end.nodes[named ? stood : nodes[1]].world, drawn(*e, end.nodes[nodes[1]]).path.points),
+                        through(end.nodes[other].world, with_other.target)),
+              kStep);
+  }
+}
+
+TEST(OutlineCapture, ItDoesNotWaitForWhereItsNodeStandsWhenItsPlaceIsNamed) {
+  // The object stands beside the box of the very outline it changes into: its place waits for that outline, and the
+  // outline for no place of the object's.
+  std::int64_t at = 0;
+  const auto build_it = [&at](bool named, ir::Diagnostics& d, std::uint32_t& node) {
+    Film f;
+    auto& s = f.s;
+    const auto stood = s.group(), tri = s.path(0, bytes_of(kTriangle));
+    s.base(tri, P::Translation, constant({0.5, 0, 0}));
+    const auto during = f.span(0, 4);
+    const E a = progress(s, during);
+    node = std::uint32_t(s.pkg->composition->nodes.size());
+    std::vector<S::PathSourceUnion> k;
+    k.push_back(resource(s, bytes_of(kSquare)));
+    k.push_back(s.captured({node, 1}, {tri}, during, straight(s, a), S::MorphRule::Manim, named ? stood : kNone));
+    object(s, 0, std::move(k), 2);
+    s.base(node, P::Translation, expr({read(s, node, C::PointsBox, 3, P::Translation, 2, node).id, s.b.constant(0).id, s.b.constant(0).id}));
+    f.finish(6);
+    at = s.frame;
+    return ir::build_package(s.wire(), d);
+  };
+  ir::Diagnostics refused, d;
+  std::uint32_t node = 0;
+  EXPECT_FALSE(build_it(false, refused, node));
+  EXPECT_TRUE(has(messages(refused), "CYCLE")) << messages(refused);
+  const auto b = build_it(true, d, node);
+  ASSERT_TRUE(b) << messages(d);
+  const auto container = ir::parse_container(b->file, ir::Verify::Full, d);
+  ASSERT_TRUE(container);
+  const auto e = SceneEvaluator::create(*container, d);
+  ASSERT_TRUE(e) << messages(d);
+  EXPECT_NEAR(e->evaluate(0).nodes[node][P::Translation][0], 1, 1e-12);
+  EXPECT_NEAR(e->evaluate(5 * at).nodes[node][P::Translation][0], 2.5, 1e-12);
+}
+
+TEST(OutlineCapture, ItsOwnEndMayMove) {
+  // A letter that fades where it stands while what holds it goes elsewhere: from its own shape to its own shape, which
+  // comes less the way its holder adds.
+  for (const bool named : {false, true}) {
+    SCOPED_TRACE(named);
+    Film f;
+    auto& s = f.s;
+    const auto stood = s.group(), holder = s.group();
+    s.base(stood, P::Angle, constant({1.1}));
+    s.base(stood, P::Scale, constant({2, 0.5, 1}));
+    const auto during = f.span(1, 4);
+    const E a = progress(s, during);
+    const auto node = std::uint32_t(s.pkg->composition->nodes.size());
+    std::vector<S::PathSourceUnion> k;
+    k.push_back(resource(s, bytes_of(kTriangle)));
+    k.push_back(s.captured({node, 1}, {.node = node, .choice = 1, .move = {s.b.constant(2), s.b.constant(-1)}}, during,
+                           straight(s, a), S::MorphRule::Manim, named ? stood : kNone));
+    object(s, holder, std::move(k));
+    s.base(node, P::Angle, constant({0.8}));
+    s.tween(holder, P::Translation, during, constant({0, 0, 0}), constant({2, -1, 0}));
+    choose(s, node, f.span(1, 0), 2);
+    const auto b = f.built(6);
+    ASSERT_TRUE(b);
+    const auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const Points triangle = curve::manim_points(kTriangle), own = curve::align(triangle, triangle, curve::MorphRule::Manim).source;
+    EXPECT_TRUE(same_bits(points_at(*e, s.frame, node), own));
+    // In the coordinates of the place it is made in, moved by what that place makes of (2, -1).
+    const EvaluatedScene end = e->evaluate(5 * s.frame);
+    const Mat4 w = end.nodes[named ? stood : node].world;
+    const std::array<double, 2> by = named ? std::array<double, 2>{2, -1} : std::array<double, 2>{0, 0};
+    Points want = through(named ? w : e->evaluate(0).nodes[node].world, own, by);
+    EXPECT_LT(far_apart(through(w, drawn(*e, end.nodes[node]).path.points), want), kStep);
+  }
+}
+
+TEST(OutlineCapture, OneOutlineAtBothEndsStays) {
+  Film f;
+  auto& s = f.s;
+  const auto ring = s.path(0, bytes_of(kRing));
+  s.base(ring, P::Angle, constant({0.6}));
+  const auto during = f.span(0, 4);
+  const E a = progress(s, during);
+  const End end{.node = ring, .at_end = true, .move = {s.b.constant(1), a * 3.0}};
+  std::vector<S::PathSourceUnion> k;
+  k.push_back(s.captured(end, end, during, arc(s, a, 1.0)));
+  const auto node = object(s, 0, std::move(k));
+  const auto b = f.built(5);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene scene = e->evaluate(0);
+  const Points at = through(scene.nodes[ring].world, curve::manim_points(kRing), {1, 0});
+  const Points want = curve::align(at, at, curve::MorphRule::Manim).source;
+  for (const std::int64_t frame : {0, 1, 3, 4}) EXPECT_LT(far_apart(points_at(*e, frame * s.frame, node), want), kStep) << frame;
 }
 
 TEST(OutlineCapture, AChangeMayBeginInsideAnother) {
@@ -870,17 +1056,31 @@ TEST(OutlineCapture, WhatCannotBeAnEndIsRefusedByName) {
                   "is a point, which no choice draws"));
   EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) { change(f, {a}, {.node = b, .move = {f.s.b.constant(1)}}, d); }),
                   "moves by other than two values"));
-  EXPECT_TRUE(has(refused([](Film& f, R d, R, R b) {
-                    const auto node = R(f.s.pkg->composition->nodes.size()) + 1;
-                    change(f, {.node = node, .choice = 1, .move = {f.s.b.constant(1), f.s.b.constant(1)}}, {b}, d);
-                  }),
-                  "is the node's own, which has no way to another place and so no move"));
   EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) { f.s.base(change(f, {a}, {b}, d), P::Scale, constant({0, 1, 1})); }),
                   "is flattened at the start of the change"));
   EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) {  // a captured outline as a node's own source
                     f.s.path2d(0, f.s.captured({a}, {b}, d, straight(f.s, f.s.b.constant(0))), "Bare");
                   }),
                   "a captured outline is one of a PathSwitch's alternates or of a Glyph's outlines"));
+  // The place it is made in.
+  const auto made_in = [](const std::function<R(Film&)>& place) {
+    return refused([&](Film& f, R d, R a, R b) {
+      const R at = place(f);
+      std::vector<S::PathSourceUnion> k;
+      k.push_back(f.s.captured({a}, {b}, d, straight(f.s, progress(f.s, d)), S::MorphRule::Manim, at));
+      object(f.s, 0, std::move(k));
+    });
+  };
+  EXPECT_TRUE(has(made_in([](Film&) { return R(99); }), "'s place, node 99, does not exist"));
+  EXPECT_TRUE(has(made_in([](Film& f) { return f.s.group(0, S::Embedding::PlanarInWorld); }),
+                  "which is not in the coordinates that node is in"));
+  const std::string flat = made_in([](Film& f) {
+    const R at = f.s.group();
+    f.s.pkg->composition->nodes[at]->key = "flat";
+    f.s.base(at, P::Scale, constant({1, 0, 1}));
+    return at;
+  });
+  EXPECT_TRUE(has(flat, "Group[flat]") && has(flat, "is flattened at the start of the change")) << flat;
   // An outline that is an end of itself, and two that are each other's.
   const std::string self = refused([](Film& f, R d, R, R b) {
     const auto node = R(f.s.pkg->composition->nodes.size()) + 1;
