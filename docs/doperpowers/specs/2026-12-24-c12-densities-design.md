@@ -47,14 +47,16 @@ How much shows is stated for a line of sight through the middle, whatever the si
 
 ### Under motion blur
 
-`engine.shutter` draws two views of the frame and looks up, for each pixel and instant, the surface seen there in one of them. A surface may have moved against the air since the view's instant, and the air may have moved too. So:
+Until the shutter's one view stands (the 3D picture's design, section 4), a frame with something in its air takes a view for every step of the shutter, each seen through the air as it is at that step. That is exact, and dear.
 
-- **Each view's light is what is seen through the air at the view's own instant**, asked for each of a pixel's samples at that sample's depth. Nothing else would do at an edge: a pixel that is half a dark cube and half a bright sky far behind it would be given one distance for both, and an outline would show round every solid thing in a haze.
-- **The lookup turns that light to where the surface now is:** `x` becomes `(x - C) D'/D + C'`, where `C` and `D` are the air's at the place and instant of the view, and `C'` and `D'` those at the pixel and the instant wanted. Instants in a row that see one surface are turned together, for the mean of the air over that time. What stands still against the air is not turned at all, so a held shot under blur is the sharp picture.
-- **A tile says how often it has to ask**, from how fast what lies there passes by its own width, and how fast surfaces pass it. Tiles where nothing changes, an even haze among them, go to the kernels without the question. The others have queues of their own.
-- The transparent layer is seen through the air as each fragment is drawn, and turned as the solid light is, at the depth of its nearest surface.
+In the one view, a pixel looks for the thing that each moment shows it. What is stored of things is their own light, without the air. The air is asked afterwards, for the distance at which the thing was found and for that moment:
+
+- **Moments in a row that find one thing are asked together**, at the middle of their time, as often as what lies there passes by its own width while they last. An even haze before a thing that keeps its distance asks once.
+- **Each of a pixel's samples has its own distance** at an edge. A pixel that is half a dark cube and half a bright sky far behind it would be given one distance for both, and an outline would show round every solid thing in a haze.
+- **A tile whose air changes is never copied** from the sharp picture. One bit for each tile says so.
 - Cards at moments ask directly: each is drawn at each moment anyway.
-- Films are not blended into the solid samples in a frame with air, since those are then seen through the air behind the films.
+
+The same work once stood in the lookup between two views, which now goes (commit 961dcbeec0: the air at moments, how often a tile asks, `SHUTTER_AIR` in `shaders/regions/shutter.slang`): within 0.55 to 1.3 of 255 RMS of 64 steps, about what the lookup itself was off by without air.
 
 ## In Python
 
@@ -83,7 +85,7 @@ self.play(self.camera.animate.move_to((0, 0, 40)))
 ## Order of building
 
 1. The sharp frame: ball, halo and haze, seen through by solids, glass and cards, also in a frame with shadows (`engine.lit3d`).
-2. Blur, in `engine.shutter`. The cards at moments follow `C12-cards`' branch.
+2. Blur, in every step of the shutter; then in its one view, on `c12/one-view`. The cards at moments follow `C12-cards`' branch.
 3. The package's node, its evaluation, the SDK.
 4. Cone, beam, shaft. Clouds: groups, noise, shade toward the lamp on cells of 8 x 8.
 5. Bands in dark gradients on 8-bit outputs (with C4); nothing crawls in motion.
