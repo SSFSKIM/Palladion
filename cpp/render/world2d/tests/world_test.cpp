@@ -164,6 +164,20 @@ TEST(Reads, AKeptPictureTooManyIsDrawnAnew) {
   EXPECT_FALSE(less.world->read.empty());
   EXPECT_NE(less.world->drawn->hash(), at_1080(test::world({test::changing(large, {kHome}), test::standing(small, {kHome})}), store->cells())->drawn->hash());
 
+  // Lens copies count with the pictures, and whatever the share, what is kept stays within it and every layer is shown.
+  const auto lens = test::world({test::standing(large, {kHome}, 30, 40 * 8.f / 1080), test::standing(small, {kHome}, 20, 6 * 8.f / 1080), test::standing(large, {kHome}, 10)});
+  std::uint64_t before = ~std::uint64_t{0};
+  for (int k = 0; k < 14; ++k) {
+    const std::uint64_t most = std::uint64_t{1} << (30 - k);
+    const auto got = read_world(*lens, 1920, 1080, nothing, store, nullptr, nullptr, most);
+    EXPECT_LE(got.bytes, most);
+    EXPECT_LE(got.bytes, before);
+    EXPECT_EQ(got.world->layers, 3u) << most;
+    before = got.bytes;
+  }
+  EXPECT_EQ(before, 0u);
+  EXPECT_GT(read_world(*lens, 1920, 1080, nothing, store).bytes, read_world(*test::world({test::standing(large, {kHome}, 10), test::standing(small, {kHome})}), 1920, 1080, nothing, store).bytes);
+
   // What was laid out on the way is there for the frame that makes the parts.
   const std::shared_ptr<const coverage2d::LayerData> had[] = {all.data, nullptr};
   const auto data = coverage2d::LayerData::make(all.world->contents, store, nullptr, nullptr, had);
