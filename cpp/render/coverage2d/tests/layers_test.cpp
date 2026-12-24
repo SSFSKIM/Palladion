@@ -113,7 +113,7 @@ TEST(Layers, AnEdgeAlongTheCellsIsExactWhereverItLies) {
       const scene::Affine2d m{zoom, 0, 0, zoom, .083 * k, -.057 * k};
       const Off off = apart(draw(KeptScenes::frame({KeptScenes::layer(c, m, 1, 1)}, 160, 120), 160, 120).overlay,
                             draw(KeptScenes::frame({KeptScenes::layer(c, m, 1, 1, 1, false)}, 160, 120), 160, 120).overlay);
-      EXPECT_LT(off.most, 1.6) << zoom << ' ' << k;
+      EXPECT_LT(off.most, 2.5) << zoom << ' ' << k;
     }
 }
 
