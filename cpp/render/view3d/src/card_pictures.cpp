@@ -200,17 +200,16 @@ std::optional<Leaning> leaning(const scene::FrameDescription& d, U card, U step,
   const auto& steps = d.scene3->cards[card].plane;
   const auto& plane = steps[std::min<std::size_t>(step, steps.size() - 1)];
   Leaning out;
-  // Up to half as near again as the camera sees, so that no line shows where it stops.
-  std::array<double, 3> near;
+  std::array<double, 3> near, far;  // what the camera sees
   for (std::size_t k = 0; k < 3; ++k) {
     const std::size_t c = k == 2 ? 12 : 4 * k;
     const double x = m[c], y = m[c + 1], z = m[c + 2], w = m[c + 3];
     out.map.x[k] = (x + w) * .5 * width, out.map.y[k] = (w - y) * .5 * height, out.map.w[k] = w;
-    near[k] = 1.5 * w - z;
+    near[k] = w - z, far[k] = z;
     out.depth[k] = p.depth[k] / p.det;
   }
   if (!std::ranges::all_of(out.depth, [](double v) { return std::isfinite(v); })) return std::nullopt;  // edge on
-  out.map.keep = {near, out.map.w};
+  out.map.keep = {near, far, out.map.w};
   if (plane[3] != 0 || plane[7] != 0) out.map.keep.push_back({plane[3], plane[7], plane[15]});
   return out;
 }
@@ -274,26 +273,22 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
     if (!at[c][0].parallel) {
       const auto lean = leaning(d, c, 0, width, height);
       if (!lean) continue;
-      constexpr double kAround = 2 * LAYER_TILE;  // for the borders of the tiles at the picture's edge
-      const auto drawing = coverage2d::plane_drawing({.draws = card.content->draws, .groups = {}, .hash = card.content->hash}, lean->map,
-                                                     {-kAround, -kAround, width + kAround, height + kAround}, resources);
-      if (!drawing) continue;
-      constexpr Affine kSame{1, 0, 0, 1, 0, 0};
-      const auto& b = drawing->box;
-      const coverage2d::DrawnCard one{drawing->content, kSame, b[0] < b[2] ? coverage2d::drawn_place(b, kSame, int(width), int(height)) : coverage2d::LayerPlace{}};
+      const auto one = coverage2d::plane_card({.draws = card.content->draws, .groups = {}, .hash = card.content->hash}, lean->map, int(width), int(height), resources);
+      if (!one) continue;
       CardPictures::Card o;
-      if (one.place.across) {
-        const std::uint64_t cells_drawn = std::uint64_t(one.place.drawn_across) * one.place.drawn_down * LAYER_TILE * LAYER_TILE;
+      if (one->place.across) {
+        std::uint64_t cells_drawn = std::uint64_t(one->place.drawn_across) * one->place.drawn_down * LAYER_TILE * LAYER_TILE;
+        for (const auto& row : one->rows) cells_drawn += std::uint64_t(row.place.drawn_across) * row.place.drawn_down * LAYER_TILE * LAYER_TILE;
         if (cells_drawn > room) continue;
-        auto input = coverage2d::DrawnCards::lay(one, resources, paths, soft);
+        auto input = coverage2d::DrawnCards::lay(*one, resources, paths, soft);
         if (!input.upload || input.upload.folds) continue;  // the front passes don't take it
         room -= cells_drawn;
-        o = read_drawn(one.place, kSame, {}, U(drawn.size()));
+        o = read_drawn(one->place, {1, 0, 0, 1, 0, 0}, {}, U(drawn.size()));
         const auto depth = depth_of(planes, lean->depth);
         for (std::size_t k = 0; k < 3; ++k) o.plane[k] = float(depth[k]);
         o.card = c, o.leans = true;
         for (const auto& s : o.shown) out->tiles += std::uint64_t(s.x1 - s.x0) * (s.y1 - s.y0);
-        drawn.push_back(one), inputs.push_back(std::move(input));
+        drawn.push_back(*one), inputs.push_back(std::move(input));
         out->cards.push_back(std::move(o));
       }
       out->pictured[c] = true;

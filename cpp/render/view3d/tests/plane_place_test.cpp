@@ -67,7 +67,7 @@ TEST(PlanePlace, APixelFindsThePlaceThatIsDrawnThere) {
       const double step = 1e-3;
       const PlaneSpot right = plane_spot(at, seen.px + step, seen.py), down = plane_spot(at, seen.px, seen.py + step);
       const double loose = 1e-2 * (std::fabs(s.slopes[0]) + std::fabs(s.slopes[1]) + std::fabs(s.slopes[2]) + std::fabs(s.slopes[3])) + 1e-9;
-      if (seen.w > 2) {
+      if (seen.w > 2 && loose < 10 * step * size) {  // where they say something of the slopes
         EXPECT_NEAR(s.slopes[0], (right.x - s.x) / step, loose); EXPECT_NEAR(s.slopes[1], (right.y - s.y) / step, loose);
         EXPECT_NEAR(s.slopes[2], (down.x - s.x) / step, loose); EXPECT_NEAR(s.slopes[3], (down.y - s.y) / step, loose);
       }

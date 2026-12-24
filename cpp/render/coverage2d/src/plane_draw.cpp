@@ -1,6 +1,7 @@
 #include "palladion/render/coverage2d/plane_draw.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -266,6 +267,106 @@ std::optional<PlaneDrawing> plane_drawing(const scene::PictureContent& content, 
     made->draws.push_back(std::move(drawn));
   }
   out.content = std::move(made);
+  return out;
+}
+
+namespace {
+Row cross(const Row& a, const Row& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
+Row sum(double a, const Row& x, double b, const Row& y, double c = 0, const Row& z = {}) {
+  return {a * x[0] + b * y[0] + c * z[0], a * x[1] + b * y[1] + c * z[1], a * x[2] + b * y[2] + c * z[2]};
+}
+}  // namespace
+
+double PlaneStrips::first(size_t i) const { return std::floor(at + (side > 0 ? all[i].from - kOver : -all[i].to - kOver)); }
+double PlaneStrips::cells_down(size_t i) const { return all[i].cells * (std::ceil(at + (side > 0 ? all[i].to + kOver : -all[i].from + kOver)) - first(i)); }
+PlaneMap PlaneStrips::rest(const PlaneMap& m) const {
+  PlaneMap out = m;
+  const Row &along = turned ? m.y : m.x, &over = turned ? m.x : m.y;
+  if (!all.empty()) out.keep.push_back(sum(side, over, -side * slope, along, -side * at - (all[0].to - kOver), m.w));
+  return out;
+}
+PlaneMap PlaneStrips::of(const PlaneMap& m, size_t i) const {
+  const Row &along = turned ? m.y : m.x, &over = turned ? m.x : m.y;
+  const double n = all[i].cells;
+  PlaneMap out{along, sum(n, over, -n * slope, along, -n * first(i), m.w), m.w, m.keep};
+  for (const double k : {1., -1.})
+    out.keep.push_back(sum(k * side, over, -k * side * slope, along, -k * side * at + (k > 0 ? kOver - all[i].from : kOver + all[i].to), m.w));
+  return out;
+}
+
+PlaneStrips plane_strips(const scene::PictureContent& content, const PlaneMap& map, const std::array<double, 4>& window, const CpuResources& resources) {
+  PlaneStrips out;
+  // From a pixel (x, y, 1) back to the drawing: these times its places, summed, are the place and 1, times `det` over w.
+  const std::array<Row, 3> back{cross(map.y, map.w), cross(map.w, map.x), cross(map.x, map.y)};
+  const double det = map.x[0] * back[0][0] + map.x[1] * back[0][1] + map.x[2] * back[0][2];
+  const double A = back[0][2], B = back[1][2], C = back[2][2];
+  if (det == 0 || !(std::hypot(A, B) * 1e6 > std::fabs(C))) return out;  // no horizon, or one too far off to matter
+  out.turned = std::fabs(A) > std::fabs(B);
+  const double down = out.turned ? A : B;
+  out.slope = -(out.turned ? B : A) / down, out.at = -C / down, out.side = down / det > 0 ? 1 : -1;
+  const size_t along = out.turned, over = !out.turned;
+  // d px from the horizon, at x, the drawing's place is a + b(x) / d: so a pixel there is |b| / d^2 deep, and |b'| / d wide.
+  const auto far = [&](double x) {
+    const double y = out.at + out.slope * x;
+    std::array<double, 2> b;
+    for (size_t r = 0; r < 2; ++r) b[r] = (back[along][r] * x + back[over][r] * y + back[2][r]) / down;
+    return b;
+  };
+  const double low = window[along], high = window[2 + along], wide = high - low;
+  const auto left = far(low), right = far(high), middle = far(.5 * (low + high));
+  const double deep = std::max(std::hypot(left[0], left[1]), std::hypot(right[0], right[1])), mean = std::hypot(middle[0], middle[1]);
+  const double lateral = std::hypot(right[0] - left[0], right[1] - left[1]) / wide;
+  if (!(deep > 0 && mean > 0 && lateral > 0) || !std::isfinite(deep)) return out;
+  const std::array<double, 2> way{std::fabs(middle[0]) / mean, std::fabs(middle[1]) / mean};
+
+  // How much of a row, by its distance, what needs so many cells covers. Rows by the root of two: bin k is from 2^((k-1)/2)
+  // to 2^(k/2) px, the first from the horizon on.
+  constexpr int kBins = 21, kLevels = std::countr_zero(kMostCells);
+  std::array<std::array<double, kLevels + 1>, kBins> covered{};
+  const auto end = [](int k) { return k < 0 ? 0. : std::exp2(.5 * k); };
+  const Row &x = out.turned ? map.y : map.x;
+  for (const scene::Draw2& d : content.draws) {
+    if (d.geometry.kind == scene::GeometryRef::Kind::Whole || !(d.color[3] * d.opacity > 0)) continue;
+    maps::Box b{INFINITY, INFINITY, -INFINITY, -INFINITY};
+    const auto take = [&](double u, double v) { b = {std::min(b[0], u), std::min(b[1], v), std::max(b[2], u), std::max(b[3], v)}; };
+    if (d.geometry.path) for (const auto& p : d.geometry.path->points) take(p[0], p[1]);
+    else if (const auto* data = resource_data(resources, d.geometry.hash); data && data->points())
+      for (uint32_t k = 0; k + 1 < data->points()->size(); k += 2) take(double(data->points()->Get(k)), double(data->points()->Get(k + 1)));
+    if (!(b[0] <= b[2])) continue;
+    b = maps::mapped(maps::widen(d.transform), b);
+    if (d.stroke) b = maps::widened(b, .5 * d.stroke->width, .5 * d.stroke->width);
+    const double w = b[2] - b[0], h = b[3] - b[1];
+    if (!(w > 0 && h > 0)) continue;
+    const double depth = std::min(w / std::max(way[0], 1e-9), h / std::max(way[1], 1e-9)), across = w * way[1] + h * way[0];
+    const At c{.5 * (b[0] + b[2]), .5 * (b[1] + b[3])};
+    const double z = at(map.w, c);
+    if (!(z > 0)) continue;  // its middle is behind the eye, so it is large
+    const double away = std::fabs(det / (z * down)), t = mean / away;  // t: how far along the drawing from below the eye
+    const double nearest = mean / (t + .5 * depth), farthest = t > .5 * depth ? mean / (t - .5 * depth) : INFINITY;
+    const double needs = std::sqrt(2 * deep / depth);  // where a pixel is half as deep as it
+    if (nearest >= needs) continue;
+    if (const double place = at(x, c) / z, half = .5 * across * away / lateral; place + half < low || place - half > high) continue;
+    for (int k = 0; k < kBins && end(k - 1) < std::min(needs, farthest); ++k) {
+      const double from = end(k - 1), to = end(k), part = std::min(to, farthest) - std::max(from, nearest);
+      if (!(part > 0)) continue;
+      const double there = std::sqrt(std::max(from, .5) * to);
+      const int level = std::clamp(int(std::ceil(std::log2(2 * deep / (there * there * depth)))), 0, kLevels);
+      covered[size_t(k)][size_t(level)] += part / (to - from) * std::min(1., across * there / lateral / wide);
+    }
+  }
+  constexpr double kEnough = .1;
+  int most = 0;
+  for (int k = kBins; k-- > 0;) {
+    double more = 0;
+    int level = kLevels;
+    for (; level > most && more + covered[size_t(k)][size_t(level)] <= kEnough; --level) more += covered[size_t(k)][size_t(level)];
+    if (level > most || out.all.empty()) {
+      if (level) out.all.push_back({1u << level, end(k - 1), end(k)});
+      most = level;
+    } else {
+      out.all.back().from = end(k - 1);
+    }
+  }
   return out;
 }
 
