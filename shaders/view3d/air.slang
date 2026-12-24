@@ -75,7 +75,10 @@ AirFragment throughFragment(Air a, float3 colour, bool display, float opacity) {
     return o;
 }
 
-float airDistance(AirHead* air, float z) { return air->perspective != 0u ? air->depth.y / (z - air->depth.x) : (z - air->depth.x) / air->depth.y; }
+float airDistance(AirHead* air, float z) {
+    z = z > 0.0 ? min(z, 1.0) : 0.0;  // a sliver's edge can have a depth that is no number
+    return air->perspective != 0u ? air->depth.y / (z - air->depth.x) : (z - air->depth.x) / air->depth.y;
+}
 
 // A row at the time t of the shutter, whose moments stand in the middle of its equal parts: linear between two of them, and
 // before the first and past the last.
