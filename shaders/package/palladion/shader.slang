@@ -137,7 +137,7 @@ public struct FieldGrid {
     static int within(int i, int n, uint past) {
         if (past == 0u) return clamp(i, 0, n - 1);
         const int round = past == 2u ? n : max(2 * (n - 1), 1);
-        int r = i % round;
+        int r = i - i / round * round;  // `%` of a number below 0 is no fixed thing on Vulkan: an L4 takes it as unsigned
         if (r < 0) r += round;
         return past == 2u ? r : min(r, round - r);
     }

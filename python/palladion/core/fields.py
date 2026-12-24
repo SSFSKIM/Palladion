@@ -113,6 +113,8 @@ class SampledField(tables.Table, Tracker):
     def formula(self, name, value, kind="number"):
         raise TypeError("a grid's columns are arrays; a formula reads the field, and is not in it")
 
+    read = Tracker.read  # of its properties, as any node's: a table's reads a row
+
     def sample(self, values: Mapping[str, Sequence], *, count: int = 1) -> None:
         """The next `count` samples of every sampled column, by name, each an array of `count` grids; of one, the grid
         itself will do."""
@@ -124,7 +126,6 @@ class SampledField(tables.Table, Tracker):
         if all(c.name != name for c in self.columns):
             raise ValueError(f"the field has no column {name!r}: it has {', '.join(c.name for c in self.columns) or 'none'}")
         return FieldColumn(self, name)
-
 
     def worked_out(self, target: tables.ColumnTarget, place: Sequence) -> float:
         """What `FieldColumn.at` gives at numbers, the seconds last (cpp/eval/include/palladion/eval/fields.h GridField)."""
