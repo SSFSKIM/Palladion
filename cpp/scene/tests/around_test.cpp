@@ -181,10 +181,10 @@ TEST(SceneAround, GlassIsWhatIsNeverOpaque) {
     const auto d = w.describe(f, {1}, x);
     ASSERT_TRUE(d) << messages(x);
     std::size_t clear = 0;
-    for (const Draw3& draw : d->scene3->draws) {
+    d->scene3->each_draw([&](std::uint32_t, const Draw3& draw) {
       clear += draw.translucent;
       EXPECT_EQ(draw.glass, draw.translucent && want.at(draw.entity)) << f << ": " << draw.entity;
-    }
+    });
     EXPECT_EQ(clear, f == 40 ? 5u : 3u);
     const auto back = describe_snapshot(to_snapshot(*d), x);
     ASSERT_TRUE(back) << messages(x);
