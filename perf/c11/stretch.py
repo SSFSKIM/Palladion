@@ -80,13 +80,15 @@ def file(tree, package, movie, first, count, out, own=None):
         env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(tools/"palladiond"))
         try:
             for k in range(first, first+count):
-                subprocess.run([tools/"palladion", "frame", package, "--preset", "master-1080p", "--size", size, "--shutter-angle", "180", "--frame", str(k if own is None else k-first+own), "--png", out/"drawn"/f"{k}.png", "--no-cache"],
-                               check=True, env=env, stdout=subprocess.DEVNULL)
+                draw = [tools/"palladion", "frame", package, "--preset", "master-1080p", "--size", size, "--frame", str(k if own is None else k-first+own), "--png", out/"drawn"/f"{k}.png", "--no-cache"]
+                run = lambda *flags: json.loads(subprocess.run([*draw, *flags], check=True, env=env, stdout=subprocess.PIPE).stdout.splitlines()[-1])
+                if run()["tier1"]:  # a finished video blurs the frames that have 3D in them, and no others
+                    run("--shutter-angle", "180")
         finally:
             subprocess.run([tools/"palladion", "daemon", "stop", "--wait", "30"], env=env, stdout=subprocess.DEVNULL)
     careful = "flags=bicubic+accurate_rnd+full_chroma_int"
     shown = f"scale=in_color_matrix=bt709:in_range=tv:{careful},format=rgb24"
-    pictures = lambda name: ("-fps_mode", "passthrough", "-start_number", str(first), out/name/"%d.png")
+    pictures = lambda name: ("-fps_mode", "passthrough", "-pred", "up", "-start_number", str(first), out/name/"%d.png")  # a filter that read_png undoes a line at a time
     run = lambda *command: subprocess.run(["ffmpeg", "-nostdin", "-v", "error", *command], check=True)
     run("-i", movie, "-vf", f"select=between(n\\,{first}\\,{first+count-1}),{shown}", *pictures("file"))
     run("-start_number", str(first), "-i", out/"drawn/%d.png", "-vf", f"scale=out_color_matrix=bt709:out_range=tv:{careful},format=yuv420p10le,{shown}", *pictures("halved"))
