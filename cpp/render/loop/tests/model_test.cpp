@@ -5728,17 +5728,20 @@ WorldConfig startHeavy(const std::string& what) {
   w.jobs[0].spec.streams[0].starts = {full + 2};
   for (PositionPlan& p : w.jobs[0].positions) p.frame.estimate = 1;
   w.jobs[0].positions.back().frame.estimate = full;
-  if (edit) w.jobs.push_back(editJob(2, 1, 1, true));
+  if (edit) {
+    w.core.editQuietNs = 100'000;  // steps; only the action ends it
+    w.jobs.push_back(editJob(2, 1, 1, true));
+  }
   return w;
 }
-// Two streams share the backlog: the second's light frames may not keep the first's start out either.
+// Two streams share the backlog: another job's light frames, which come first, may not keep the start out either.
 WorldConfig startHeavyOfTwo() {
   WorldConfig w = startIn("heavy/two-jobs", 8, 2, 2);
   w.core.tq = 2;
-  w.jobs[0].positions[1].frame.estimate = 2;
-  w.jobs.push_back(job(2, 3, 1, 0, 3));
-  for (PositionPlan& p : w.jobs[1].positions) p.frame.estimate = 1;
-  w.jobs[0].positions[0].frame.estimate = 1;
+  w.jobs.insert(w.jobs.begin(), job(2, 3, 1, 0, 3));
+  for (JobPlan& j : w.jobs)
+    for (PositionPlan& p : j.positions) p.frame.estimate = 1;
+  w.jobs[1].positions[1].frame.estimate = 2;
   return w;
 }
 std::vector<Action> toStartHeavy(const WorldConfig& w, std::uint32_t outstanding, std::uint32_t recorded) {
@@ -5775,10 +5778,8 @@ TEST(Start, LightFramesDoNotKeepItWaiting) {
     EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
     expectComplete(r);
     EXPECT_EQ(r.witness.ends, std::set<std::string>{w.jobs.size() > 1 ? "none;none;" : "none;"});
-    if (w.name != startHeavyOfTwo().name) {
-      EXPECT_GT(r.witness.startsRefused, 0u);
-      EXPECT_GT(r.witness.startsAhead, 0u);
-    }
+    EXPECT_GT(r.witness.startsRefused, 0u);
+    EXPECT_GT(r.witness.startsAhead, 0u);
     expectRed(w, Mutation::StartRefusedIsPassed, "start: position", prefix);
   }
 }

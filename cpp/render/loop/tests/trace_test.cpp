@@ -3382,7 +3382,7 @@ TEST(TraceLoop, AFrameIsSizedWhenItsTurnForMemoryComes) {
 // and where the frames before are of another shape, light ones that keep T_q full, whose time is known and the first one's is
 // not.
 TEST(TraceLoop, AShotsFirstFrameGoesAheadOfItsWindow) {
-  constexpr std::uint32_t kPositions = 64, kCut = 32, kWindow = 24, kFrom = kCut + 1 - kWindow;
+  static constexpr std::uint32_t kPositions = 64, kCut = 32, kWindow = 24, kFrom = kCut + 1 - kWindow;
   enum class Told { Never, First, Later };
   struct Ran {
     std::vector<std::uint32_t> redrawn, order;  // the positions drawn again, and each round's as the GPU took them
