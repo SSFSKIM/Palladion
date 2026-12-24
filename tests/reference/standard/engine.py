@@ -45,14 +45,19 @@ def tail(text, lines=6):
     return "\n".join(text.strip().splitlines()[-lines:])
 
 
-def scene(name, about, out, sizes, tool, env):
+# Runs a script with the automatic fill on, on a tree where it is a step of its own (3D light, until it lands).
+FILLED = ("import runpy, sys; import palladion.core.lighting as light; light.DEFAULT_FILL = True; sys.argv = sys.argv[1:]; "
+          "sys.path.insert(0, sys.argv[0].rpartition('/')[0]); runpy.run_path(sys.argv[0], run_name='__main__')")
+
+
+def scene(name, about, out, sizes, tool, env, fill):
     directory = out / name
     record = directory / "frames.json"
     if record.exists():
         row = json.loads(record.read_text())
     else:
         directory.mkdir(parents=True, exist_ok=True)
-        done = subprocess.run([sys.executable, ROOT / about["script"], "--build", "--out", directory / "build"], env=env, cwd=ROOT,
+        done = subprocess.run([sys.executable, *(("-c", FILLED) if fill else ()), ROOT / about["script"], "--build", "--out", directory / "build"], env=env, cwd=ROOT,
                               capture_output=True, text=True)
         row = {"script": about["script"]}
         if done.returncode:
@@ -95,6 +100,7 @@ def main():
     p.add_argument("names", nargs="*")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--bin", type=Path, default=ROOT / "build/release/bin")
+    p.add_argument("--fill", action="store_true", help="scenes that state no fill get the automatic one")
     p.add_argument("--jobs", type=int, default=4)
     a = p.parse_args()
     about = json.loads((HERE / "set.json").read_text())
@@ -108,7 +114,7 @@ def main():
         env["VK_DRIVER_FILES"] = env["PALLADION_LAVAPIPE_ICD"]
         try:
             with ThreadPoolExecutor(a.jobs) as pool:
-                rows = pool.map(lambda n: (n, scene(n, about["scenes"][n], a.out, about["sizes"], a.bin / "palladion", env)), names)
+                rows = pool.map(lambda n: (n, scene(n, about["scenes"][n], a.out, about["sizes"], a.bin / "palladion", env, a.fill)), names)
                 for name, row in rows:
                     said = row.get("not_built") or "; ".join(
                         f"{f['at']} {size}: {'refused, ' + p['refused'].splitlines()[-1] if 'refused' in p else p['renderer']}"
