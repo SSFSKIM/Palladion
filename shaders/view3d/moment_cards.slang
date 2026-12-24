@@ -147,8 +147,7 @@ struct CardReader {
         if (kind == LAYER_ONE && at.word == had && at.part == hadPart) return value;
         LayerSpot spot;
         spot.place = place, spot.word = at.word, spot.words = at.words + (at.word >> 4), spot.q = q - float2(tile * uint(LAYER_TILE));
-        if (still) value = cardLightOf(cardCells<true>(spot));
-        else value = cardLightOf(cardCellsNear(spot));
+        value = cardLightOf(cardCellsNear(spot, still));
         had = at.word, hadPart = at.part;
         return value;
     }

@@ -38,9 +38,10 @@ float4 cardBetween4(uint* cells, float2 q) {
     uint* row = cells + (uint(int(base.y) + LAYER_BORDER) * uint(LAYER_PITCH) + uint(int(base.x) + LAYER_BORDER));
     return lerp(lerp(layerBytes(row[0]), layerBytes(row[1]), t.x), lerp(layerBytes(row[LAYER_PITCH]), layerBytes(row[LAYER_PITCH + 1]), t.x), t.y);
 }
-float4 cardCellsNear(LayerSpot spot) {
+// `exact`: that mean all the same.
+float4 cardCellsNear(LayerSpot spot, bool exact) {
     const float wide = asfloat(spot.place[LAYER_WIDE / 4][LAYER_WIDE % 4]), h = 0.25 * wide;
-    if ((spot.word & 7u) != LAYER_FULL || wide < 1.5) return cardCells<true>(spot);
+    if (exact || (spot.word & 7u) != LAYER_FULL || wide < 1.5) return cardCells<true>(spot);
     const uint4 ends = ((uint4*)spot.words)[0];
     uint* cells = spot.words + 4;
     const float4 b = 0.25 * (cardBetween4(cells, spot.q + float2(-h, -h)) + cardBetween4(cells, spot.q + float2(h, -h)) +
