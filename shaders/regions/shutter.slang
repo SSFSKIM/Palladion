@@ -332,13 +332,13 @@ struct Opening : IVisit {
     }
     [mutating] void beyond() {}
 };
+// Of a tile of a fold: no overlay has anything there; its way is short enough for shutter_fold.slang's groups to hold what it reads.
+static const uint kBare = 1u << 27u, kShort = 1u << 28u;
+static const float kReach = 12.0;
 #ifndef GIVEN
 // A fold's (shutter_fold.slang): the tiles of the first view whose pixels are stored, since other places or other moments read
 // them; their light alone, or their motion and depth too. Those with transparent surfaces are there already.
 static const uint kWhole = 1u << 24u, kLight = 1u << 25u, kKeeps = 1u << 30u /* view3d/motion.slang's */;
-// Of a tile of a fold: no overlay has anything there; its way is short enough for shutter_fold.slang's groups to hold what it reads.
-static const uint kBare = 1u << 27u, kShort = 1u << 28u;
-static const float kReach = 12.0;
 struct Storing : IVisit {
     uint bit;
     [mutating] void at(uint2 tile) {
