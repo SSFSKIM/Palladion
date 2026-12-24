@@ -275,6 +275,18 @@ TEST(SceneCorpus, LightFromAFormAndALamp) {
     paint.stroke_reach = 0.3, paint.stroke_share = 0.5;
     s.paint_with(arm, true, skin, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, 0.1, 0});
     s.paint_with(face, true, plain), s.paint_with(wall, true, still);
+    // The wall's light lies on a gradient that turns, the face's on its colour as it changes.
+    const auto dusk = s.gradient<S::LinearGradientT>(s.stop_list({{0, {0.9, 0.4, 0.2}}, {1, {0.1, 0.2, 0.5}, 0.5}}), {0, 0, 0}, {1, 0, 0});
+    auto& over = *s.pkg->composition->nodes[still]->kind.AsFormPaint();
+    over.base = std::make_unique<S::PaintUseT>(), over.base->node = dusk, over.base->unit = S::PaintUnit::Box, over.shade_sheen = 0.16;
+    for (const auto of : {plain, still}) {
+      auto& l = *s.pkg->composition->nodes[s.form_light(of, moon, stops, 0.3, 0.2)]->kind.AsFormLight();
+      l.on_base = true, l.strength = 0.9, l.power = 2.06, l.sheen = 0.08;
+    }
+    s.tween(dusk, P::GradientTo, span(3, 3), constant({1, 0, 0}), constant({0, 1, 0}));
+    s.tween(moon, P::FillColor, span(8, 3), constant({1, 1, 1}), constant({0.5, 0.7, 1}));
+    s.tween(plain, P::FillColor, span(5, 3), constant({0.2, 0.2, 0.3}), constant({0.6, 0.2, 0.3}));
+    s.tween(still, P::Shade, span(11, 3), constant({1, 1, 1}), constant({0.3, 0.2, 0.4}));
     s.base(lamp, P::LampReach, constant({3}));
     s.tween(lamp, P::Translation, span(2, 4), constant({1, 1, 2}), constant({-1, 1, 2}));
     s.tween(flame, P::Translation, span(7, 3), constant({0, 0, 0}), constant({1, 0, 0}));
@@ -320,7 +332,11 @@ TEST(SceneCorpus, LightFromAFormAndALamp) {
     EXPECT_NEAR(moved[0].lights[0].lamp[0], -4.2, 1e-12);
     EXPECT_NEAR(late[0].lights[0].gain, 0.5, 1e-12);
     EXPECT_EQ(first[0].lights[1].lamp, (std::array<double, 3>{-0.5, 0.5, 0.7}));
-    EXPECT_EQ(first[2].hash, late[2].hash);  // the wall under the moon stays as it is
+    EXPECT_EQ(at(15)[2].hash, late[2].hash);  // the wall stays as its gradient, the moon and the shade have left it
+    EXPECT_TRUE(first[2].surface && first[2].surface->gradient && first[2].lights[1].on_base);
+    EXPECT_FALSE(first[1].surface || first[1].lights[1].on_base);
+    EXPECT_NE(first[2].lights[1].factor, late[2].lights[1].factor);
+    EXPECT_NE(first[2].shade, late[2].shade);
     EXPECT_NE(first[0].hash, lit[0].hash);
   }
 }

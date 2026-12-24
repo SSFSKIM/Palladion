@@ -221,6 +221,13 @@ Draw2 form_draw() {
   f.strokes_u = schema::Spread::Repeat, f.strokes_v = schema::Spread::Reflect;
   f.strokes_place = {0.5, 0.01, -0.02, 0.6, 7, 8.1};
   f.stroke_reach = 0.4, f.stroke_share = 0.55;
+  f.lights[1].on_base = true, f.lights[1].factor = {1.4, 0.9, 1.0 / 3}, f.lights[1].sheen = 0.08;
+  auto under = std::make_shared<FormSurface>();
+  under->paint = PaintKind::Picture, under->color = {0, 0, 0, 0.75f}, under->at_rest = true;
+  auto image = std::make_shared<PictureUse>();
+  image->image = filled(23), image->place = {0.5, 0, 0, -0.5, 1, 2}, image->wrap_u = schema::Spread::Repeat;
+  under->picture = image;
+  f.surface = under, f.shade = {0.3, 0.2, 1.0 / 7}, f.shade_sheen = 0.16;
   d.form = make_form_use(std::move(f));
   return d;
 }
@@ -357,21 +364,30 @@ Pre form_pre(const Form& f) {
   return p;
 }
 
+Pre draw2_pre(const Draw2& d);
 Pre form_use_pre(const FormUse& f) {
   Pre p("palladion.scene.form-use.v1");
   p.hash(ir::blake3(form_pre(*f.form).bytes()));
   for (double v : f.place) p.f64(v);
   p.f32s(f.base).u64(f.lights.size());
   for (const FormLight& l : f.lights) {
-    p.hash(ir::blake3(stop_list_pre(*l.stops).bytes())).u8(std::uint8_t(l.far + 2 * l.add));
+    p.hash(ir::blake3(stop_list_pre(*l.stops).bytes())).u8(std::uint8_t(l.far + 2 * l.add + 4 * l.on_base));
     for (double v : l.lamp) p.f64(v);
     p.f64(l.from).f64(l.to).f64(l.at).f64(l.softness).f64(l.gain).f64(l.cut).f64(l.reach).f64(l.rim_from).f64(l.rim_to).f64(l.grain);
+    if (l.on_base) p.f64(l.factor[0]).f64(l.factor[1]).f64(l.factor[2]).f64(l.sheen);
   }
   p.hash(f.strokes);
-  if (f.strokes == Hash{}) return p;
-  p.u8(std::uint8_t(f.strokes_u)).u8(std::uint8_t(f.strokes_v));
-  for (double v : f.strokes_place) p.f64(v);
-  p.f64(f.stroke_reach).f64(f.stroke_share);
+  if (f.strokes != Hash{}) {
+    p.u8(std::uint8_t(f.strokes_u)).u8(std::uint8_t(f.strokes_v));
+    for (double v : f.strokes_place) p.f64(v);
+    p.f64(f.stroke_reach).f64(f.stroke_share);
+  }
+  if (!f.surface) return p;
+  Draw2 under;  // a draw with nothing but that paint
+  under.paint = f.surface->paint, under.color = f.surface->color, under.opacity = 1;
+  under.gradient = f.surface->gradient, under.picture = f.surface->picture, under.field = f.surface->field;
+  p.hash(ir::blake3(draw2_pre(under).bytes())).u8(f.surface->at_rest);
+  p.f64(f.shade[0]).f64(f.shade[1]).f64(f.shade[2]).f64(f.shade_sheen);
   return p;
 }
 
