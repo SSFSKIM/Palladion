@@ -1104,6 +1104,8 @@ struct Maker {
       case S::NodeKind::FormPaint:
       case S::NodeKind::FormLight:
       case S::NodeKind::RestMesh:
+      case S::NodeKind::Edge:
+      case S::NodeKind::EdgePlace:
       case S::NodeKind::Shader:
       case S::NodeKind::ShaderValue:
       case S::NodeKind::Table: return;
