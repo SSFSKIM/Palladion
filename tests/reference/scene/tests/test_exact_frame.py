@@ -120,6 +120,32 @@ def test_cards(tmp_path):
         assert np.allclose(picture[9, 0], encoded(0.5 * 2 / math.pi), atol=1e-4)
 
 
+def test_2d_that_changes_within_the_shutter(tmp_path):
+    # A square that fades in over the frame. Over the view it mixes in encoded values at each instant, whose light is then
+    # averaged; on a card it is laid as light, and --held keeps the card's drawings as they were at the opening.
+    from palladion.expr import time
+
+    def fading(**kw):
+        s = square(**kw)
+        s.node.fill_opacity = 60 * time()
+        return s
+
+    def decoded(x):
+        return ((x + 0.055) / 1.055) ** 2.4
+
+    color, behind = np.array([1.0, 0.3, 0.6]), 0.5 * 2 / math.pi
+    options = ("--shutter", "exact", "--instants", "32")
+    shares = (np.arange(32) + 0.5)[:, None] / 32
+    _, picture, _ = draw(tmp_path, sheet(), fading(color=color), sun(), camera(), size=WIDE, options=options)
+    want = encoded(np.mean(decoded(shares * color + (1 - shares) * encoded(behind)), axis=0))
+    assert np.allclose(picture[9, 16], want, atol=1e-3)
+    card = lambda: InWorld(fading(color=color), key="card")
+    _, picture, _ = draw(tmp_path, sheet(), card(), sun(), camera(), size=WIDE, options=options)
+    assert np.allclose(picture[9, 16], encoded(0.5 * decoded(color) + 0.5 * behind), atol=2e-3)
+    _, picture, _ = draw(tmp_path, sheet(), card(), sun(), camera(), size=WIDE, options=(*options, "--held"))
+    assert np.allclose(picture[9, 16], encoded(behind), atol=1e-4)
+
+
 def pictured(pixels, key="image", **kw):
     return ImagePaint(np.array(pixels, np.uint8), key=key, **kw)
 
