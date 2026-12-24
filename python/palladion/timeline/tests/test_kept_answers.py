@@ -336,9 +336,9 @@ def test_only_this_packages_rate_functions_are_known_to_be_pure() -> None:
 @pytest.mark.usefixtures("needs_solver")
 @pytest.mark.parametrize("play", [
     lambda g, r: g.animate(rate_func=r).shift(P.RIGHT), lambda g, r: g.animate(rate_func=r, lag_ratio=.2).set_color(P.RED),
-    lambda g, r: P.Indicate(g, rate_func=r), lambda g, r: P.FadeIn(g, rate_func=r, shift=P.UP),
-    lambda g, r: P.Rotating(g, rate_func=r), lambda g, r: P.FadeOut(g, rate_func=r, reverse_rate_function=True, lag_ratio=.1),
-    lambda g, r: P.Create(g, rate_func=r),
+    lambda g, r: g.animate(rate_func=r).set_color(P.RED), lambda g, r: P.Rotating(g, rate_func=r),
+    lambda g, r: P.FadeIn(g, rate_func=r, shift=P.UP, lag_ratio=.2), lambda g, r: P.Create(g, rate_func=r),
+    lambda g, r: P.FadeOut(g, rate_func=r, reverse_rate_function=True, lag_ratio=.1),
 ], ids=range(7))
 def test_an_authors_rate_function_is_called_for_each_member(monkeypatch, play) -> None:
     """One that says something else each time gives each member its own: as often called, and the same wire, as where
@@ -354,9 +354,9 @@ def test_an_authors_rate_function_is_called_for_each_member(monkeypatch, play) -
         g = P.VGroup(*[P.Square(.2).shift(i * P.RIGHT) for i in range(3)])
         s.add(g)
         s.play(play(g, R.smooth if own else drawn))
-        return len(asked), _wire(s)
+        return _wire(s), len(asked)
 
     kept = [made(own) for own in (False, True)]
     monkeypatch.setattr(C, "rates_kept", contextlib.nullcontext)
     assert kept == [made(own) for own in (False, True)]
-    assert kept[0][0] >= 3
+    assert kept[0][1] >= 3
