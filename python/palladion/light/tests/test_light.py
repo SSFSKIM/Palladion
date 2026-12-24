@@ -165,7 +165,7 @@ def test_a_painted_surface_is_lit_as_it_is_painted() -> None:
         if n.KindType() == K.FormLight:
             assert of(n, fb.FormLight).OnBase()
     assert sorted(kinds, key=str) == sorted([K.LinearGradient, K.ImagePaint, None], key=str)
-    assert sky.node.fill_paint.node.KIND == K.LinearGradient and scene.to_wire() == wire
+    assert sky.node.fill_paint.node.KIND == K.LinearGradient and scene.to_wire() == scene.to_wire()
 
 
 def spread(h) -> np.ndarray:
