@@ -188,3 +188,25 @@ def test_the_key_alone_casts_shadows():
         light.Init(n.Kind().Bytes, n.Kind().Pos)
         casts[n.Key().decode()] = light.Kind() == fb.LightKind.Rectangle and light.CastsShadows()
     assert casts == {KEY + "key": True, KEY + "rim": False, KEY + "fill": False}
+
+
+def test_the_lamps_fit_the_whole_of_a_surface_that_create_uncovers():
+    import palladion as P
+
+    def lit(*shown):
+        s = P.Scene()
+        s.play(*shown)
+        return [n for n in wired(s.to_wire()) if n.Key().decode().startswith("palladion.default_light")]
+
+    def sheet():
+        return P.ParametricSurface(lambda u, v: (u, v, u * v), u_range=(-2, 2), v_range=(-2, 2), resolution=(8, 8))
+
+    def sizes(nodes):
+        out = []
+        for n in nodes:
+            light = fb.Light()
+            light.Init(n.Kind().Bytes, n.Kind().Pos)
+            out.append(light.Width())
+        return out
+
+    assert sizes(lit(P.Create(sheet()))) == pytest.approx(sizes(lit(P.FadeIn(sheet()))))

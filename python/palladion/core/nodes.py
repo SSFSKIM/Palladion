@@ -1763,6 +1763,7 @@ class Surface(Node):
     NAMES = ("maps",)
     maps: tuple[SurfaceMap, ...] = ()
     cut = 0.0
+    whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
     base_color = Prop(P.BaseColor, 3)
     metalness = Prop(P.Metalness, 1)

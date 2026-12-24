@@ -94,7 +94,8 @@ class SurfaceHandle(Mobject):
             if self.node.lines is not None:  # they stay where they are on what is there
                 self.node.trim_start, self.node.trim_end = (s.value for s in shares)
             part = X.trace(self._part(shares[0].value, shares[1].value), 2)
-            self._whole, self._shares, self.node.components = self.node.components, shares, part
+            self._whole = self.node.whole = self.node.components
+            self._shares, self.node.components = shares, part
         return [Change(t.node, "value", lambda p, cur, f=f: (f(p), 0.0))
                 for t, f in zip(shares, (start, end), strict=True) if f is not None]
 
