@@ -125,6 +125,8 @@ struct FrameData::Slot {
   StepData data;
   Overlay pixels;
   FrontData front;
+  const DrawnLayers::Picture* picture = nullptr;  // null: it is of the frame's steps
+  std::unique_ptr<const CpuFrame> alone;          // a picture's own
 };
 
 FrameData::FrameData() = default;
@@ -134,7 +136,7 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
                                                  std::shared_ptr<OutlineStore> outlines, std::shared_ptr<CpuReuse> reuse,
                                                  std::shared_ptr<bin::PathStore> paths, LightSteps light,
                                                  std::shared_ptr<SoftStore> soft, const KeepPictures* keep,
-                                                 std::shared_ptr<const FrameLayers> layers) {
+                                                 std::shared_ptr<const FrameLayers> layers, std::shared_ptr<const DrawnLayers> pictures) {
   if (!frame) throw std::invalid_argument("coverage2d: missing frame");
   if (layers && layers->steps.size() != frame->overlay.size()) throw std::invalid_argument("coverage2d: another frame's layers");
   std::shared_ptr<FrameData> out(new FrameData);
@@ -148,20 +150,32 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
     s->data.step = s->front.step = k;
     out->slots_.push_back(std::move(s));
   }
+  if (pictures)
+    for (const DrawnLayers::Picture& p : pictures->pictures()) {
+      auto s = std::make_unique<Slot>();
+      s->hash = p.frame->overlay.at(0)->hash, s->picture = &p;
+      out->picture_slots_.push_back(std::move(s));
+    }
+  out->pictures_ = std::move(pictures);
   out->soft_ = soft ? std::move(soft) : std::make_shared<SoftStore>();
   if (keep) {
     std::vector<std::pair<PictureHistory::Draw, ir::Hash>> names;
     std::vector<Kept> words;
-    for (const auto& s : out->slots_) {
+    const auto look = [&](uint32_t step, const std::vector<DrawnPicture>& drawn) {
       std::map<uint32_t, uint32_t> of;  // an entity's pictures so far
-      for (const DrawnPicture& d : pictures_of(*out->drawn(), s->data.step, keep->width, keep->height, keep->resources, *out->soft_,
-                                                out->read(s->data.step))) {
+      for (const DrawnPicture& d : drawn) {
         const uint32_t nth = of[d.entity]++;
         for (uint32_t k = 0; const auto& w : d.picture.sources()) {
-          if (w) names.push_back({{s->data.step, d.entity, nth, k}, w->name}), words.push_back({w, d.entity});
+          if (w) names.push_back({{step, d.entity, nth, k}, w->name}), words.push_back({w, d.entity});
           ++k;
         }
       }
+    };
+    for (const auto& s : out->slots_)
+      look(s->data.step, pictures_of(*out->drawn(), s->data.step, keep->width, keep->height, keep->resources, *out->soft_, out->read(s->data.step)));
+    for (uint32_t i = 0; i < out->picture_slots_.size(); ++i) {
+      const DrawnLayers::Picture& p = *out->picture_slots_[i]->picture;
+      look(1u << 31 | i, pictures_of(*p.frame, 0, int(p.width), int(p.height), keep->resources, *out->soft_, p.read()));
     }
     const auto stands = keep->history.standing(names);
     std::vector<Kept> kept;
@@ -191,12 +205,21 @@ FrameData::Slot* FrameData::slot(const ir::Hash& step) const {
 
 const StepData* FrameData::build(const ir::Hash& step, const regions::FrameContext& context) const {
   Slot* s = slot(step);
-  if (!s) return nullptr;
+  return s ? &draw(*s, context) : nullptr;
+}
+const StepData& FrameData::build_picture(size_t picture, const regions::FrameContext& context) const { return draw(*picture_slots_.at(picture), context); }
+
+const StepData& FrameData::draw(Slot& own, const regions::FrameContext& context) const {
+  Slot* s = &own;
   if (context.description != frame_) throw std::invalid_argument("coverage2d: another frame's context");
   std::call_once(s->once, [&] {
     auto& d = s->data;
     try {
-      std::call_once(once_, [&] {
+      if (const DrawnLayers::Picture* p = s->picture)
+        s->alone = std::make_unique<const CpuFrame>(p->frame, int(p->width), int(p->height), context.resources, tier0::kFlattenTolerance, Keys::Skip, nullptr,
+                                                    outlines_, soft_.get(),
+                                                    p->layers ? std::shared_ptr<const std::vector<StepLayers>>(p->layers, &p->layers->read) : nullptr);
+      else std::call_once(once_, [&] {
         drawn_ = std::make_unique<const CpuFrame>(drawn(), int(context.settings.output_width), int(context.settings.output_height),
                                                   context.resources, tier0::kFlattenTolerance, Keys::Write, reuse_, outlines_, soft_.get(),
                                                   layers_ ? std::shared_ptr<const std::vector<StepLayers>>(layers_, &layers_->read) : nullptr);
@@ -209,7 +232,7 @@ const StepData* FrameData::build(const ir::Hash& step, const regions::FrameConte
         own = std::make_unique<CpuExecutor>();
         executor = own.get();
       }
-      const CpuStep& drawn = drawn_->sizes(d.step, *executor);
+      const CpuStep& drawn = (s->alone ? *s->alone : *drawn_).sizes(d.step, *executor);
       s->bytes += drawn.kept_bytes();
       d.lists = tile_lists(drawn, &resident_);
       s->bytes += d.lists.tiles.capacity() * 4;
@@ -220,7 +243,7 @@ const StepData* FrameData::build(const ir::Hash& step, const regions::FrameConte
     }
     s->ready.store(true, std::memory_order_release);
   });
-  return &s->data;
+  return s->data;
 }
 
 const StepData* FrameData::find(const ir::Hash& step) const {
@@ -228,16 +251,27 @@ const StepData* FrameData::find(const ir::Hash& step) const {
   return s && s->ready.load(std::memory_order_acquire) ? &s->data : nullptr;
 }
 
+const StepData* FrameData::find_picture(size_t picture) const {
+  const Slot& s = *picture_slots_.at(picture);
+  return s.ready.load(std::memory_order_acquire) ? &s.data : nullptr;
+}
+
 const FrontData* FrameData::front(const ir::Hash& step, const regions::FrameContext& context) const {
   Slot* s = slot(step);
-  if (!s) return nullptr;
+  return s ? &lay_out(*s, context) : nullptr;
+}
+const FrontData& FrameData::front_picture(size_t picture, const regions::FrameContext& context) const { return lay_out(*picture_slots_.at(picture), context); }
+
+const FrontData& FrameData::lay_out(Slot& own, const regions::FrameContext& context) const {
+  Slot* s = &own;
   if (context.description != frame_) throw std::invalid_argument("coverage2d: another frame's context");
   std::call_once(s->front_once, [&] {
     auto& u = s->front.upload;
     try {
-      u = bin::build(*drawn(), s->front.step, int(context.settings.output_width), int(context.settings.output_height),
-                     context.resources, tier0::kFlattenTolerance, paths_.get(), true, soft_.get(), &resident_,
-                     read(s->front.step));
+      const DrawnLayers::Picture* p = s->picture;
+      u = bin::build(p ? *p->frame : *drawn(), s->front.step, int(p ? p->width : context.settings.output_width),
+                     int(p ? p->height : context.settings.output_height), context.resources, tier0::kFlattenTolerance, paths_.get(), true,
+                     soft_.get(), &resident_, p ? p->read() : read(s->front.step), p && pictures_->folds());
     } catch (const std::exception& e) {
       u = {};
       u.refusal = *e.what() ? e.what() : "coverage2d: a step could not be laid out";
@@ -245,7 +279,7 @@ const FrontData* FrameData::front(const ir::Hash& step, const regions::FrameCont
     s->bytes += u.draws.capacity() * sizeof(bin::Draw) + u.tables.capacity() * 4 + u.paths.capacity() * sizeof(bin::Path);
     s->front_ready.store(true, std::memory_order_release);
   });
-  return &s->front;
+  return s->front;
 }
 
 const FrameLayers::Step* FrameData::cut(const ir::Hash& step) const {
@@ -277,6 +311,11 @@ const FrontData* FrameData::find_front(const ir::Hash& step) const {
   return s && s->front_ready.load(std::memory_order_acquire) ? &s->front : nullptr;
 }
 
+const FrontData* FrameData::find_front_picture(size_t picture) const {
+  const Slot& s = *picture_slots_.at(picture);
+  return s.front_ready.load(std::memory_order_acquire) ? &s.front : nullptr;
+}
+
 const Overlay* FrameData::finished(const ir::Hash& step) const {
   Slot* s = slot(step);
   if (!s || !s->ready.load(std::memory_order_acquire) || !s->data.drawn) return nullptr;
@@ -291,7 +330,8 @@ size_t FrameData::steps() const { return slots_.size(); }
 
 size_t FrameData::bytes() const {
   size_t n = sizeof(FrameData);
-  for (const auto& s : slots_) n += sizeof(Slot) + s->bytes.load();
+  for (const auto* all : {&slots_, &picture_slots_})
+    for (const auto& s : *all) n += sizeof(Slot) + s->bytes.load();
   return n;
 }
 
