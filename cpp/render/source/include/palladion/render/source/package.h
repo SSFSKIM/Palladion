@@ -3,10 +3,13 @@
 // for a run of the frames asked for that the scene proves equal, so the
 // job's stream is positions() long and not one for each frame.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -52,6 +55,10 @@ Brought join(std::span<const Brought> all);
 // there and no layer in the world. Then 2D stays sharp but for what lies over 3D that may be blurred. `kept`: of whose scenes
 // what stands still in a space that moves is a kept picture (scene::Worker::describe). It is one decision for a scene, by
 // which its frames are keyed, described and drawn.
+// `size`: the picture's, where engine.shutter may draw it: then a frame that it draws, and one whose 3D stands still, are
+// described at two moments only, a quarter and three quarters into the shutter, and the overlay is placed at as many as it
+// needs (scene/moments.h). `lit`: so are those whose light is drawn. Which frames these are follows from the frame alone.
+// `middle`: such a frame has a third step in the middle of its shutter (scene::with_middle), for one view there.
 enum class Kept : std::uint8_t {
   None,
   Worlds,  // those that may have layers in the world, which are read from such pictures (add_world)
@@ -61,10 +68,15 @@ struct Blur {
   eval::Shutter shutter;
   bool only_3d = false;
   Kept kept = Kept::None;
+  std::array<std::uint32_t, 2> size{};
+  bool lit = false;
+  bool middle = false;
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);
 bool keeps_layers(const graph::ResolvedPreset&);
+// How a job describes its frames; `two_views`: they may have two.
+Blur blur_of(const graph::ResolvedPreset&, const graph::RegistrySnapshot&, bool only_3d, Kept kept, bool two_views);
 
 // A worker that describes frames so. Which of the two a frame takes follows from the frame alone.
 class Describer {
@@ -75,8 +87,13 @@ class Describer {
   std::shared_ptr<const scene::FrameBlocks> blocks() const { return worker_.blocks(); }
 
  private:
+  // Null where the frame has to be described at every step.
+  std::shared_ptr<const scene::FrameDescription> at_two(std::int64_t frame, const Blur&);
+  std::shared_ptr<const scene::FrameDescription> blurred(std::int64_t frame, const Blur&, ir::Diagnostics&);
+  bool keeps(const Blur& b) const { return b.kept == Kept::All || (b.kept == Kept::Worlds && scene_->has_world()); }
   std::shared_ptr<const scene::OpenedScene> scene_;
   scene::Worker worker_;
+  std::map<ir::Hash, std::optional<std::array<float, 4>>> extents_;  // of the paths that moved
   bool flat_ = false;  // the last frame had nothing in the 3D pass: tried first at the next
 };
 
@@ -137,7 +154,7 @@ class FrameMaker final {
   const graph::TodayRoots& roots() const { return roots_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
   // How a frame that it makes is described.
-  Blur blur() const { return {eval::Shutter::of(settings()), flat_ != nullptr, layers_ ? whose_ : Kept::None}; }
+  Blur blur() const { return blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids); }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
 
  private:

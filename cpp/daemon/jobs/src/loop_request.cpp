@@ -415,8 +415,8 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
   device = gpu::backendName(g.device->facts().backend) + (" " + g.device->facts().adapter);
   // Layers in the world are Vulkan's, by N5's 2D function; elsewhere a frame that shows one is refused by name.
   const bool worlds = g.device->deviceClass() == gpu::DeviceClass::VulkanCore && preset->group("engine.overlay2d") == render::coverage2d::kGroup;
-  blur = {eval::Shutter::of(*preset->table.settings), how.only_3d,
-          source::keeps_layers(*preset) ? source::Kept::All : worlds ? source::Kept::Worlds : source::Kept::None};
+  blur = source::blur_of(*preset, *drawing.registry, how.only_3d,
+                         source::keeps_layers(*preset) ? source::Kept::All : worlds ? source::Kept::Worlds : source::Kept::None, how.two_views);
   lap("preset");
 }
 

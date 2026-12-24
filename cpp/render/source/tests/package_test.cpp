@@ -581,7 +581,14 @@ TEST_F(PackageTest, AFrameIsDescribedWithItsLayersInTheWorld) {
   EXPECT_EQ(before->world.size(), 0u);
   EXPECT_EQ(before->overlay.size(), 1u);
   ASSERT_EQ(with->world.size(), 1u);
-  EXPECT_EQ(with->world[0].seen.size(), 3u) << "its map at the opening, in the middle and at the end";
+  // Its map as the shutter opens, in the middle and as it closes, however the frame's steps lie: 3 units go by in 10 frames.
+  for (const Blur& how : {blur, Blur{.shutter = {8, 180}, .size = {1920, 1080}, .lit = true}, Blur{.shutter = {2, 180}}}) {
+    const auto d = describer.describe(5, how, diag);
+    ASSERT_TRUE(d) << eval::test::messages(diag);
+    ASSERT_EQ(d->world.at(0).seen.size(), 3u);
+    const auto x = [&](std::size_t k) { return d->world[0].seen[k].transform[4] / d->world[0].seen[k].transform[0]; };
+    for (const std::size_t k : {0, 1, 2}) EXPECT_NEAR(x(k), .3 * (5 + .25 * double(k)), 1e-6) << k;
+  }
   EXPECT_EQ(describer.describe(5, {}, diag)->world[0].seen.size(), 1u) << "and one without a shutter";
 }
 

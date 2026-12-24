@@ -17,6 +17,7 @@
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/exprnodes/frame_data.h"
+#include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/package/node.h"
@@ -28,6 +29,7 @@
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/render/world2d/node.h"
+#include "palladion/scene/moments.h"
 #include "planned.h"
 
 namespace palladion::render::source {
@@ -75,23 +77,76 @@ bool has_3d(const scene::FrameDescription& d) { return d.scene3 && (!d.scene3->r
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
     : scene_(std::move(scene)), worker_(scene_, options) {}
 
+Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, bool only_3d, Kept kept, bool two_views) {
+  const auto& settings = *preset.table.settings;
+  Blur out{eval::Shutter::of(settings), only_3d, kept};
+  if (!two_views || preset.group(view3d::kShutter).empty()) return out;
+  out.size = {settings.output_width, settings.output_height};
+  out.lit = registry.kind(view3d::kShutterLookup) != nullptr;
+  return out;
+}
+
+// Whether a lit frame's light can be drawn from two moments: rays ask at every eighth of the shutter, and where a thing
+// stands there the two tell; not what shape it has.
+static bool light_of_two(const scene::FrameDescription& d) {
+  return std::ranges::none_of(d.scene3->runs, [](const auto& placed) {
+    return placed.run->formula && placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& w) {
+      return w.domain == schema::RadiometricDomain::SceneReferred && w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1;
+    });
+  });
+}
+
+std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
+  if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return nullptr;
+  ir::Diagnostics later;  // what is wrong is said by the description at every step
+  auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur));
+  if (!two || later.has_errors()) return nullptr;
+  const bool still = scene::scene3_steps(*two) == 1;
+  if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
+  if (!still && scene::light_steps(*two->scene3).value_or(2) > 1) return nullptr;  // both views are lit as at one step
+  if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two))) return nullptr;
+  auto steps = scene::overlay_moments(*two, double(blur.size[1]) / two->view->frame_size[1], [&](const ir::Hash& path) {
+    const auto [at, is_new] = extents_.try_emplace(path);
+    if (is_new) at->second = scene::path_extent(resources_of(scene_)(path));
+    return at->second;
+  });
+  if (steps.empty() && !two->overlay.empty()) return nullptr;
+  // The composite takes one or every step; those that are the same are drawn once.
+  if (still && steps.size() > 1) {
+    std::vector<std::shared_ptr<const scene::OverlayStep>> every;
+    for (std::size_t k = 0; k < blur.shutter.steps; ++k) every.push_back(steps[k * steps.size() / blur.shutter.steps]);
+    steps = std::move(every);
+  }
+  if (steps != two->overlay) {
+    auto placed = std::make_shared<scene::FrameDescription>(*two);
+    placed->overlay = std::move(steps);
+    scene::seal(*placed);
+    two = std::move(placed);
+  }
+  return blur.middle && !still ? scene::with_middle(*two) : two;
+}
+
+std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
+  if (auto two = at_two(frame, blur)) return two;
+  return worker_.describe(frame, blur.shutter, diagnostics, keeps(blur));
+}
+
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
-  const bool layers = blur.kept == Kept::All || (blur.kept == Kept::Worlds && scene_->has_world());
-  if (!blur.only_3d || scene_->shows_world(frame)) return worker_.describe(frame, blur.shutter, diagnostics, layers);
+  if (!blur.only_3d || scene_->shows_world(frame)) return blurred(frame, blur, diagnostics);
   // What lies in the 3D pass is read at the frame's start under any shutter, so both descriptions answer alike.
-  if (!scene_->draws_3d()) return worker_.describe(frame, {}, diagnostics, layers);
+  if (!scene_->draws_3d()) return worker_.describe(frame, {}, diagnostics, keeps(blur));
   if (!flat_) {
     ir::Diagnostics later;  // what is wrong at a later step than the first is nothing to a frame that has the first alone
-    auto out = worker_.describe(frame, blur.shutter, later, layers);
+    auto out = blurred(frame, blur, later);
     if (out && has_3d(*out)) {
       for (const ir::Diagnostic& i : later.items()) diagnostics.add(*i.code, i.message);
       return out;
     }
   }
-  auto out = worker_.describe(frame, {}, diagnostics, layers);
+  auto out = worker_.describe(frame, {}, diagnostics, keeps(blur));
   flat_ = out && !has_3d(*out);
   if (!out || flat_) return out;
-  return worker_.describe(frame, blur.shutter, diagnostics, layers);
+  return blurred(frame, blur, diagnostics);
 }
 
 std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, const Blur& blur,
@@ -264,6 +319,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   auto roots = roots_;
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
+  const bool two = looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup) &&
+                   view3d::shutter_draws(*description, settings.output_width, settings.output_height);
   std::string wrong;  // what a shader asks for and is not made
   const graph::PassesOf passes = [&](const scene::ShaderCall& call) {
     if (!brought.shaders || !wrong.empty()) return graph::ShaderPasses{};
@@ -297,7 +354,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
       choice.bytes = mesh_bytes;
-      casters = rays::Scenes::of(description, settings.shutter_steps, choice);
+      choice.between = two;  // each view asks at every moment; one of a step's own asks at that
+      casters = rays::Scenes::of(description, std::uint32_t(scene::scene3_steps(*description)), choice);
     }
     if (casters.opaque || casters.translucent)
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
@@ -360,8 +418,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return data.view;
   };
   // How far a moving frame's two views reach past it is known before they are nodes.
-  if (looked_up(*description, roots) && (roots.lit || roots.wide[0]) && registry_->kind(view3d::kShutterLookup) &&
-      view3d::shutter_draws(*description, settings.output_width, settings.output_height)) {
+  if (two && (roots.lit || roots.wide[0])) {
     try {
       data.shutter = std::make_shared<const view3d::ShutterData>(view_of(), true);
       roots.wide = {settings.output_width + 2 * data.shutter->margin, settings.output_height + 2 * data.shutter->margin};
@@ -383,7 +440,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const auto& nodes = result->graph->nodes();
   const bool in_3d = std::ranges::any_of(
       nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });
-  const auto light = in_3d ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
+  // An overlay that moves within the shutter is several to the processors, and one submission's passes to the GPU.
+  const bool moving = std::ranges::any_of(description->overlay, [&](const auto& step) { return step->hash != description->overlay[0]->hash; });
+  const auto light = in_3d && !moving ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
   try {
     // A frame's 3D and its shaders read one set, its overlay another, and the loop the two as one.
     std::shared_ptr<const loop::ResidentSet> first;
