@@ -880,7 +880,7 @@ class Runner:
         built = next(j for j in reversed(self.report["jobs"]) if j["job"] == "build")
         rate = Fraction(*built["rate"])
         index, end = _frame_at(at, built["frames"], rate), built["frames"] / rate
-        if at > end:
+        if at > end and not os.environ.get(FILM_FRAME):  # then it is no time that the author gave
             print(f"palladion: --at {float(at):g} is past the scene's end ({float(end):g} s): this is its last frame",
                   file=sys.stderr)
         b = flatbuffers.Builder(256)
@@ -1773,7 +1773,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if flags.at is not None:
                 try:
                     drawn = runner.frame_again(package, picture, flags.preset, size, flags.at, cache=cache)
-                except JobFailed:
+                except DaemonError:
                     if not of_film:
                         raise
                     drawn = False

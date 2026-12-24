@@ -318,6 +318,16 @@ def test_the_films_frame_is_drawn_by_the_scene_that_showed_it_last_time(bench, m
     assert run(film, "1.5")[0] == {"scene": "tall", "frame": 15, "same": False} and asked[0][2] == Fraction(3, 10)
     assert run(P.Film(question, P.Dissolve(.5), tall), "1")[0] is None
 
+    # In a run that makes no film the picture is no answer to `--at`.
+    from palladion.film import run as of_films
+
+    monkeypatch.setattr(of_films, "_drew", lambda out: out == bench.root / "sooner/question")  # as on a host with a device
+    script.write_text(script.read_text().replace("s.wait(1.234)", "raise SystemExit(1)"))
+    capsys.readouterr()
+    assert P.run(film, ["--at", ".5", "--out", str(out)], script=bench.root / "both.py") == runner.EXIT_ERROR
+    assert "both.frame.png is what 0.5 s showed in the last run's film, question at 0.5 s" in capsys.readouterr().err
+    assert json.loads((out / "report.json").read_text())["first_frame"] == {"scene": "question", "frame": 15, "same": None}
+
 
 def test_music_is_a_file_of_the_project_or_one_imported(bench):
     """The film file names it by its bytes, which are in the store; as they are at this run."""

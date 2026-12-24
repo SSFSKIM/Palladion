@@ -448,6 +448,15 @@ def _shown_last(film: Film, flags: argparse.Namespace, out: Path) -> _Place | No
     return _Place(film.shots[what[0]].name, what[1], what[1] / reel.rate)
 
 
+def _drew(out: Path) -> bool:
+    """Whether the run of a scene drew the film's picture."""
+    try:
+        report = json.loads((out / "report.json").read_text())
+        return any(j["job"] == "frame" and j["ok"] for j in [*report["jobs"], *report["first_frame"]["jobs"]])
+    except (OSError, ValueError, KeyError):
+        return False
+
+
 def _build(film: Film, flags: argparse.Namespace, script: Path, out: Path, builder: Builder, ahead: _Ahead | None,
            shown: _Place | None) -> dict[str, Run]:
     """Every scene's run, by its name; `ahead` is told of each as it ends, and which go first. The one of `shown` goes
@@ -620,9 +629,12 @@ def run_film(film: Film, argv: list[str] | None, script) -> int:
                 guess.keep_text(out, script_path, text)
         status = _film(film, flags, runner, script_path, file, runs, size, ahead)
         if shown is not None:
-            now = runner.report.get("at", {})
-            runner.report["first_frame"] = {"scene": shown.scene, "frame": shown.frame, "same": (shown.scene, shown.frame) == (
-                now.get("scene"), now.get("frame"))}
+            now = runner.report.get("at")
+            runner.report["first_frame"] = {"scene": shown.scene, "frame": shown.frame, "same": None if now is None else
+                                            (shown.scene, shown.frame) == (now.get("scene"), now["frame"])}
+            if now is None and _drew(out / shown.scene):
+                _say(f"{stem}.frame.png is what {float(flags.at):g} s showed in the last run's film, {shown.scene} at "
+                     f"{float(shown.seconds):.4g} s: this run made no film")
     finally:
         if ahead is not None:
             ahead.close()
