@@ -2107,11 +2107,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = {refused = "MORPH_OWNED_SOURCE"}
+letter = "builds"
 
 number = "builds"
 
-part = {refused = "MORPH_OWNED_SOURCE"}
+part = "builds"
 
 shape = "builds"
 
