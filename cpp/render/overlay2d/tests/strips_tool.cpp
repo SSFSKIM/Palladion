@@ -1,20 +1,12 @@
-// pld-overlay2d-strips: the adapter's standing proof over built packages (C12 N4's 2D nodes, D4).
+// pld-overlay2d-strips: what the overlay's strips cost, over built packages, a capture or a sweep's log (C12 N4's 2D
+// nodes). On the CPU; nothing here is timed.
 //
-//   pld-overlay2d-strips [--steps 1,8] [--widths 8,16,32,64] [--size 640x360] [--mode hybrid64|analytic|mask64]
-//                        [--frames a:b] [--every N] [--strips-every N] <package>...
-//   pld-overlay2d-strips --pdl <capture.pdl> [--scales 1,2] [--widths ...] [--mode ...] [--frames a:b]
+//   pld-overlay2d-strips --estimate [--steps 1,8] [--widths 8,16,32,64] [--size 640x360]
+//                        [--mode hybrid64|analytic|mask64] [--frames a:b] <package>...
+//   pld-overlay2d-strips --estimate --pdl <capture.pdl> [--scales 1,2] [--widths ...] [--mode ...] [--frames a:b]
+//   pld-overlay2d-strips --sweep-depth <log>
 //
-// For every frame of every package (N1's frame program: OpenedScene and a Worker describe each frame), under each
-// shutter-step count, per logical step and at each wide-tile width: the adapter's strips for the described step against
-// overlay_lists(to_snapshot(d))'s (strips_compare.h). One JSON line per package and step count: the frames and logical
-// steps compared against the count the descriptions say (frames x steps x widths), the differing, the frames N1 refused,
-// the PathData parses per frame (the node's cache, kept across frames, against today's, which parses per frame), and the
-// first difference. Exits 0 when every line reads 0 differing, 0 refused and full coverage.
-// --strips-every N: every logical step's display lists are compared instead, bit for bit (compare_lists), and the strips
-// of the first of each N frames alone, at one of the widths, taken in turn; the line then counts both. --every N: only
-// the first of each N frames is read at all.
-//
-// With --estimate, nothing is compared: per package and step count (or capture scale) and wide-tile width, one JSON
+// --estimate: per package and step count (or capture scale) and wide-tile width, one JSON
 // line of the resolve's estimate under apple_tile's production row (cost.cpp) against the class default, from each
 // built section's Work as N3's lowering computes it (finest.h): the frames with a section whose finest chunk (one
 // group, at its heaviest counts) is over the class's hard ceiling (refused, DispatchBound), the largest finest-chunk
@@ -33,9 +25,8 @@
 // log has totals only (agreement there shows the same totals, not the same tiles).
 //
 // With --pdl, the frames are D20's descriptions of a PDL capture (W-math: wmath.h), one shutter step, at each render
-// scale (1: 1080p, 2: 4K for W-math); its line names the capture only as "pdl", never its path, and prints nothing
+// scale (1: 1080p, 2: 4K for W-math); a line names the capture only as "pdl", never its path, and prints nothing
 // derived from it beyond the counts.
-#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -46,11 +37,12 @@
 #include <string>
 #include <vector>
 
+#include "palladion/render/overlay2d/adapter.h"
+#include "palladion/render/tier0/strips.h"
 #include "palladion/render/tier0/thread_pool.h"
 #include "palladion/scene/frame_program.h"
 #include "finest.h"
 #include "palladion/graph/registry.h"
-#include "strips_compare.h"
 #include "sweep_patterns.h"
 #include "wmath.h"
 
@@ -72,9 +64,9 @@ std::vector<std::uint32_t> list(const std::string& s) {
 }
 
 [[noreturn]] void usage(const char* why) {
-  std::fprintf(stderr, "pld-overlay2d-strips: %s\nusage: pld-overlay2d-strips [--steps 1,8] [--widths 8,16,32,64] "
-                       "[--size WxH] [--mode hybrid64|analytic|mask64] [--frames a:b] [--every N] [--strips-every N] "
-                       "<package>...\n", why);
+  std::fprintf(stderr, "pld-overlay2d-strips: %s\nusage: pld-overlay2d-strips --estimate [--steps 1,8] [--widths 8,16,32,64] "
+                       "[--size WxH] [--mode hybrid64|analytic|mask64] [--frames a:b] <package>... | --pdl <capture> "
+                       "[--scales 1,2]\n       pld-overlay2d-strips --sweep-depth <log>\n", why);
   std::exit(2);
 }
 
@@ -380,7 +372,7 @@ int main(int argc, char** argv) {
   std::vector<std::uint32_t> steps{1, 8}, widths{8, 16, 32, 64};
   int width = 640, height = 360;
   tier0::Mode mode = tier0::Mode::Hybrid64;
-  std::int64_t first = 0, last = -1, every = 1, strips_every = 0;
+  std::int64_t first = 0, last = -1;
   std::vector<std::string> packages;
   std::string pdl;
   std::vector<std::uint32_t> scales{1, 2};
@@ -407,10 +399,6 @@ int main(int argc, char** argv) {
     } else if (a == "--mode") {
       const std::string v = value();
       mode = v == "analytic" ? tier0::Mode::Analytic : v == "mask64" ? tier0::Mode::Mask64 : tier0::Mode::Hybrid64;
-    } else if (a == "--every" || a == "--strips-every") {
-      const std::int64_t n = std::stoll(value());
-      if (n < 1 || n > 1'000'000) usage((a + " N, N from 1 to 1000000").c_str());
-      (a == "--every" ? every : strips_every) = n;
     } else if (a == "--frames") {
       const std::string v = value();
       const std::size_t c = v.find(':');
@@ -425,107 +413,37 @@ int main(int argc, char** argv) {
     tier0::StripBuilder builder(pool);
     return sweep_depth(sweep_log, builder);
   }
+  if (!estimate) usage("--estimate or --sweep-depth");
   if (packages.empty() && pdl.empty()) usage("no package");
-  if ((every != 1 || strips_every) && (estimate || !pdl.empty()))
-    usage("--every and --strips-every are for comparing packages");
   tier0::ThreadPool pool(0);
   tier0::StripBuilder builder(pool);
   bool ok = true;
-  if (estimate) {
-    const auto row = overlay2d::declared_cost(overlay2d::cost_rows(), gpu::DeviceClass::AppleTile);
-    if (!row) {
-      std::printf("{\"estimate\": \"none\", \"error\": \"apple_tile declares no Cost\"}\n");
-      return 1;
-    }
-    if (!pdl.empty()) {
-      const auto run = std::make_unique<overlay2d::test::PdlDescriptions>(perf::pdl::read(pdl));
-      const overlay2d::Resources none = [](const ir::Hash&) { return std::span<const std::uint8_t>{}; };
-      const std::int64_t end = last < 0 ? run->frames() : std::min<std::int64_t>(last, run->frames());
-      for (std::uint32_t scale : scales)
-        for (std::uint32_t wi : widths) {
-          overlay2d::PathCache cache;
-          Estimate e{*row};
-          const int w = run->width(float(scale)), h = run->height(float(scale));
-          for (std::int64_t f = first; f < end; ++f)
-            e.frame(*run->frame(std::uint32_t(f)), 1, w, h, none, int(wi), mode, builder, cache,
-                    "frame " + std::to_string(f));
-          e.print("pdl scale " + std::to_string(scale), w, h, int(wi));
-          ok &= e.error.empty();
-        }
-    }
-    for (const std::string& path : packages) {
-      ir::Diagnostics diags;
-      const auto scene = scene::OpenedScene::open_file(path, diags);
-      if (!scene) {
-        std::printf("{\"estimate\": \"%s\", \"error\": \"does not open\"}\n", escape(path).c_str());
-        ok = false;
-        continue;
-      }
-      const overlay2d::Resources resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> {
-        const auto r = scene->evaluator().resource(h);
-        return r ? *r : std::span<const std::uint8_t>{};
-      };
-      const std::int64_t end = last < 0 ? scene->duration() : std::min<std::int64_t>(last, scene->duration());
-      for (std::uint32_t n : steps)
-        for (std::uint32_t wi : widths) {
-          scene::Worker worker(scene);
-          overlay2d::PathCache cache;
-          Estimate e{*row};
-          for (std::int64_t f = first; f < end; ++f) {
-            ir::Diagnostics fd;
-            const auto d = worker.describe(f, {n}, fd);
-            if (!d) continue;
-            e.frame(*d, n, width, height, resources, int(wi), mode, builder, cache, "frame " + std::to_string(f));
-          }
-          e.print(path + " steps " + std::to_string(n), width, height, int(wi));
-          ok &= e.error.empty();
-        }
-    }
-    return ok ? 0 : 1;
+  const auto row = overlay2d::declared_cost(overlay2d::cost_rows(), gpu::DeviceClass::AppleTile);
+  if (!row) {
+    std::printf("{\"estimate\": \"none\", \"error\": \"apple_tile declares no Cost\"}\n");
+    return 1;
   }
   if (!pdl.empty()) {
-    std::unique_ptr<overlay2d::test::PdlDescriptions> run;
-    try {
-      run = std::make_unique<overlay2d::test::PdlDescriptions>(perf::pdl::read(pdl));
-    } catch (const std::exception&) {
-      std::printf("{\"package\": \"pdl\", \"error\": \"does not open\"}\n");
-      return 1;
-    }
+    const auto run = std::make_unique<overlay2d::test::PdlDescriptions>(perf::pdl::read(pdl));
     const overlay2d::Resources none = [](const ir::Hash&) { return std::span<const std::uint8_t>{}; };
     const std::int64_t end = last < 0 ? run->frames() : std::min<std::int64_t>(last, run->frames());
-    for (std::uint32_t scale : scales) {
-      overlay2d::PathCache cache;
-      overlay2d::test::StripsResult r;
-      std::uint64_t frames = 0, expected = 0;
-      const int w = run->width(float(scale)), h = run->height(float(scale));
-      const auto t0 = std::chrono::steady_clock::now();
-      for (std::int64_t f = first; f < end; ++f) {
-        const auto d = run->frame(std::uint32_t(f));
-        ++frames;
-        expected += widths.size();
-        for (std::uint32_t wi : widths)
-          overlay2d::test::compare_strips(*d, 1, w, h, none, int(wi), mode, builder, cache, r,
-                                          "frame " + std::to_string(f));
+    for (std::uint32_t scale : scales)
+      for (std::uint32_t wi : widths) {
+        overlay2d::PathCache cache;
+        Estimate e{*row};
+        const int w = run->width(float(scale)), h = run->height(float(scale));
+        for (std::int64_t f = first; f < end; ++f)
+          e.frame(*run->frame(std::uint32_t(f)), 1, w, h, none, int(wi), mode, builder, cache,
+                  "frame " + std::to_string(f));
+        e.print("pdl scale " + std::to_string(scale), w, h, int(wi));
+        ok &= e.error.empty();
       }
-      const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-      const bool line_ok = r.differing == 0 && r.steps == expected && r.refused == 0 && r.both_refused == 0;
-      ok &= line_ok;
-      std::printf(
-          "{\"package\": \"pdl\", \"scale\": %u, \"shutter_steps\": 1, \"size\": [%d, %d], \"widths\": %zu, "
-          "\"frames\": %llu, \"frames_expected\": %lld, \"logical_steps_compared\": %llu, "
-          "\"logical_steps_expected\": %llu, \"differing\": %llu, \"refused_one_side\": %llu, \"refused_both\": %llu, "
-          "\"seconds\": %.1f, \"ok\": %s, \"first\": \"%s\"}\n",
-          scale, w, h, widths.size(), (unsigned long long)frames, (long long)(end - first), (unsigned long long)r.steps,
-          (unsigned long long)expected, (unsigned long long)r.differing, (unsigned long long)r.refused,
-          (unsigned long long)r.both_refused, secs, line_ok ? "true" : "false", escape(r.first).c_str());
-      std::fflush(stdout);
-    }
   }
   for (const std::string& path : packages) {
     ir::Diagnostics diags;
     const auto scene = scene::OpenedScene::open_file(path, diags);
     if (!scene) {
-      std::printf("{\"package\": \"%s\", \"error\": \"does not open\"}\n", escape(path).c_str());
+      std::printf("{\"estimate\": \"%s\", \"error\": \"does not open\"}\n", escape(path).c_str());
       ok = false;
       continue;
     }
@@ -534,60 +452,20 @@ int main(int argc, char** argv) {
       return r ? *r : std::span<const std::uint8_t>{};
     };
     const std::int64_t end = last < 0 ? scene->duration() : std::min<std::int64_t>(last, scene->duration());
-    for (std::uint32_t n : steps) {
-      scene::Worker worker(scene);
-      overlay2d::PathCache cache;  // the node's: kept across frames on a worker
-      overlay2d::test::StripsResult r, lists;
-      std::uint64_t frames = 0, refused_frames = 0, expected = 0, lists_expected = 0, today_parses = 0, with_resources = 0;
-      const std::int64_t frames_expected = end > first ? (end - first + every - 1) / every : 0;
-      const auto t0 = std::chrono::steady_clock::now();
-      for (std::int64_t f = first; f < end; f += every) {
-        ir::Diagnostics fd;
-        const auto d = worker.describe(f, {n}, fd);
-        if (!d) {
-          ++refused_frames;
-          continue;
+    for (std::uint32_t n : steps)
+      for (std::uint32_t wi : widths) {
+        scene::Worker worker(scene);
+        overlay2d::PathCache cache;
+        Estimate e{*row};
+        for (std::int64_t f = first; f < end; ++f) {
+          ir::Diagnostics fd;
+          const auto d = worker.describe(f, {n}, fd);
+          if (!d) continue;
+          e.frame(*d, n, width, height, resources, int(wi), mode, builder, cache, "frame " + std::to_string(f));
         }
-        ++frames;
-        if (d->overlay.empty()) continue;
-        std::span<const std::uint32_t> at = widths;  // the strips' widths at this frame
-        if (strips_every) {
-          const std::int64_t i = (f - first) / every;
-          at = i % strips_every ? at.first(0) : at.subspan(std::size_t(i / strips_every) % widths.size(), 1);
-          lists_expected += n;
-          overlay2d::test::compare_lists(*d, n, width, height, resources, cache, lists, "frame " + std::to_string(f));
-        }
-        expected += std::uint64_t(n) * at.size();
-        std::set<std::array<std::uint8_t, 32>> distinct;  // today parses each resource once per frame
-        for (const auto& st : d->overlay)
-          for (const scene::Draw2* dr : st->draws)
-            if (dr->geometry.kind == scene::GeometryRef::Kind::Resource) distinct.insert(dr->geometry.hash.bytes);
-        today_parses += distinct.size();
-        with_resources += !distinct.empty();
-        for (std::uint32_t w : at)
-          overlay2d::test::compare_strips(*d, n, width, height, resources, int(w), mode, builder, cache, r,
-                                          "frame " + std::to_string(f));
+        e.print(path + " steps " + std::to_string(n), width, height, int(wi));
+        ok &= e.error.empty();
       }
-      const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-      const bool line_ok = r.differing == 0 && refused_frames == 0 && r.steps == expected && r.both_refused == 0 &&
-                           lists.differing == 0 && lists.steps == lists_expected && lists.both_refused == 0 &&
-                           frames == std::uint64_t(frames_expected) && frames_expected > 0;
-      ok &= line_ok;
-      std::printf(
-          "{\"package\": \"%s\", \"shutter_steps\": %u, \"size\": [%d, %d], \"widths\": %zu, \"frames\": %llu, "
-          "\"frames_expected\": %lld, \"frames_refused\": %llu, \"logical_steps_compared\": %llu, "
-          "\"logical_steps_expected\": %llu, \"differing\": %llu, \"refused_one_side\": %llu, \"refused_both\": %llu, "
-          "\"lists_compared\": %llu, \"lists_expected\": %llu, \"lists_differing\": %llu, \"lists_refused_both\": %llu, "
-          "\"parses_per_frame\": %.4f, \"parses_per_frame_today\": %.4f, \"seconds\": %.1f, \"ok\": %s, \"first\": \"%s\"}\n",
-          escape(path).c_str(), n, width, height, widths.size(), (unsigned long long)frames, (long long)frames_expected,
-          (unsigned long long)refused_frames, (unsigned long long)r.steps, (unsigned long long)expected,
-          (unsigned long long)r.differing, (unsigned long long)r.refused, (unsigned long long)r.both_refused,
-          (unsigned long long)lists.steps, (unsigned long long)lists_expected, (unsigned long long)lists.differing,
-          (unsigned long long)lists.both_refused, frames ? double(cache.parses()) / double(frames) : 0.0, frames ? double(today_parses) / double(frames) : 0.0,
-          secs, line_ok ? "true" : "false", escape(r.first.empty() ? lists.first : r.first).c_str());
-      std::fflush(stdout);
-      (void)with_resources;
-    }
   }
   return ok ? 0 : 1;
 }

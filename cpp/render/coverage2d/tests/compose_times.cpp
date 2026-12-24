@@ -1,6 +1,6 @@
 // The GPU time of the 2D node on the videos' frames (video_frames.h, from
 // packages.py's packages) and the first frame of captures, 1080p and 4K:
-// N5's and today's, on the same frame in turns. Untimed, it proves nothing:
+// each member's, on the same frame in turns. Untimed, it proves nothing:
 // run it alone on the machine, with the clocks held (tools/measure
 // --hold-clocks), without validation (PALLADION_GPU_NO_VALIDATION=1).
 //
@@ -9,8 +9,8 @@
 // A knot is a line of POINTS turning about inside 40 pixels, so all of it is in
 // a few tiles: the front passes' slowest kernel. COPIES of it are apart.
 //
-// paint:NAME is one of kPaints: gradients and blends over whole frames, which
-// today's node has not, beside the same frame in solid colours.
+// paint:NAME is one of kPaints: gradients and blends over whole frames, beside
+// the same frame in solid colours.
 //
 // FILE.wire may end in :1080 or :2160 for that height alone, and in :gradients or :pictures for a frame that has plain
 // colours in their place.
@@ -44,7 +44,6 @@ namespace {
 
 struct Arm {
   const char* name;
-  const char* group;
   Options::Members members = Options::Members::Records;
 };
 
@@ -67,24 +66,23 @@ int main(int argc, char** argv) try {
 
   palladion::render::view3d::TestStore resident(*device);
   palladion::render::loop::ResidentStore* const store = std::getenv("PLD_N5_UPLOAD") ? nullptr : &resident;
-  const std::vector<Arm> all_arms{{"records", kGroup}, {"front", kGroup, Options::Members::Both}, {"today", "tier0"}};
+  const std::vector<Arm> arms{{"records"}, {"front", Options::Members::Both}};
   struct Warm {
     std::shared_ptr<const graph::RegistrySnapshot> reg;
     std::shared_ptr<const graph::Pipelines> pipelines;
   };
   std::vector<Warm> warm;
-  for (const Arm& a : all_arms) {
+  for (const Arm& a : arms) {
     Options o;
     o.members = a.members, o.front_from = 0;
-    auto reg = test::registry(o, a.group);
+    auto reg = test::registry(o);
     auto pipelines = graph::Pipelines::warm(*reg, *device, nullptr, &why);
     if (!pipelines) throw std::runtime_error(why);
     warm.push_back({std::move(reg), std::move(pipelines)});
   }
 
   const auto measure = [&](const std::string& name, const test::Frame& frame, test::Size size,
-                           const palladion::render::regions::ResourceFn& resources, size_t skip = 0) {
-    const std::span<const Arm> arms(all_arms.data(), all_arms.size() - skip);
+                           const palladion::render::regions::ResourceFn& resources) {
     // Two setups an arm: the node in one bracket, and each pass in its own.
     std::vector<std::array<std::unique_ptr<test::NodeFrame>, 2>> frames;
     std::vector<std::map<std::string, std::vector<uint64_t>>> times(arms.size());
@@ -107,7 +105,7 @@ int main(int argc, char** argv) try {
           if (lap < 0) continue;
           for (const auto& [label, ns] : p.times) {
             if (label.find("capture") != std::string::npos) continue;
-            const auto from = label.find("coverage2d.") != std::string::npos ? label.find("coverage2d.") : label.find("overlay2d.");
+            const auto from = label.find("coverage2d.");
             times[i][each ? label.substr(from == std::string::npos ? 0 : from) : "node"].push_back(ns);
           }
         }
@@ -208,7 +206,7 @@ int main(int argc, char** argv) try {
         for (const bool solid : {false, true}) {
           const auto frame = palladion::render::coverage2d::testing::PaintScenes(5).timed(file.substr(6), int(size.width), int(size.height), solid);
           if (!frame) throw std::runtime_error("no such paint: " + file);
-          measure(file + (solid ? " solid" : ""), frame, size, [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; }, solid ? 0 : 1);
+          measure(file + (solid ? " solid" : ""), frame, size, [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
         }
       continue;
     }
@@ -219,20 +217,20 @@ int main(int argc, char** argv) try {
     if (file.ends_with(".draws")) {
       for (const auto size : kSizes)
         measure(file.substr(file.rfind('/') + 1), palladion::render::coverage2d::testing::read_draws(file, int(size.width), int(size.height)), size,
-                [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; }, 1);
+                [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
       continue;
     }
     if (const auto end = file.find(".form"); end != std::string::npos) {  // a figure half as large again as at 1080p; or six, three far
       const palladion::render::coverage2d::testing::FormStream in(file.substr(0, end + 5));
       const std::vector<std::array<float, 3>> one{{0, 0, 1}}, six{{-850, 0, .8f}, {0, 0, .8f}, {850, 0, .8f}, {-900, 500, .25f}, {0, 550, .25f}, {900, 500, .25f}};
-      for (const auto size : kSizes) measure(file.substr(file.rfind('/') + 1), in.frame(2880, 1620, file.ends_with(":six") ? six : one), size, in.resources(), 1);
+      for (const auto size : kSizes) measure(file.substr(file.rfind('/') + 1), in.frame(2880, 1620, file.ends_with(":six") ? six : one), size, in.resources());
       continue;
     }
     if (file.ends_with(".blurs")) {
       const auto blurs = palladion::render::coverage2d::testing::read_blurs(file);
       for (const auto size : kSizes)
         measure(file.substr(file.rfind('/') + 1), palladion::render::coverage2d::testing::blurs_frame(blurs, int(size.width), int(size.height)), size,
-                [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; }, 1);
+                [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
       continue;
     }
     if (const auto end = file.find(".wire"); end != std::string::npos) {
@@ -243,7 +241,7 @@ int main(int argc, char** argv) try {
                              ? palladion::render::coverage2d::testing::plainer(*wire.frame, has(":gradients"), has(":pictures")) : wire.frame;
       for (const auto size : kSizes)
         if ((!has(":1080") && !has(":2160")) || has((":" + std::to_string(size.height)).c_str()))
-          measure(file.substr(file.rfind('/') + 1), frame, {uint32_t(wire.width(int(size.height))), size.height}, wire.resources(), 1);
+          measure(file.substr(file.rfind('/') + 1), frame, {uint32_t(wire.width(int(size.height))), size.height}, wire.resources());
       continue;
     }
     const corpus::Corpus input(file);

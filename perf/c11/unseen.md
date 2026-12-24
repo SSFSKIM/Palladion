@@ -63,17 +63,24 @@ a second was drawn.
   different pictures, 84% of the first set's. Speech is bought for none: the
   writer writes the words, and `--rehearse` gives them estimated times over silence.
   3D stays without words.
+- **The figure is the first video of a scene,** by a running daemon that has made others and never this one. That is what somebody gets, since every
+  edit makes a new scene. The first set was read by later videos of the same scene, which take as little as half the time; they stand beside it.
 - **Each family's figure is also given for a thousand different pictures,** which
   holds can't improve.
 - **Two makers.** All of the first set was written by one model, and what it finds
   natural to draw is in every figure. In a family of four, the first and third
   topics drawn go to that maker again, the second and fourth to a model of another
   company. So does the film. Both get the same brief, and the page gives each shot's maker.
+  [`unseen_writers.py`](unseen_writers.py) draws the topics, shares them out and writes every brief.
 - **The reading says what each shot leaves idle** (`read --load`): one more video of
   it, beside the two that are timed, while the GPU, its encoder and the processors are watched.
 - **3D has motion blur** in a finished video from the forty-eighth landing on, so a user
   gets it and the reading has it. Beside figures from before it, `read --sharp` makes the same
   videos without.
+- **What the shots can show is read beside their speed and their picture** (added 2026-12-24, when the owner put visual expression beside the other two). Each figure names
+  [the level of picture](../../docs/doperpowers/specs/2026-12-11-below-package-design.md) that its shots hold, for a richer picture that takes longer is no miss. The page lists what the authors
+  wanted and had to leave out, fake or compute themselves, as [the first set's notes](unseen/1/notes.md) do, and which of the earlier sets' wants are gone. And two fresh agents, who
+  see six moments of each shot and nothing of its maker, say what they miss first beside the kinds of film that [the owner named](../../docs/doperpowers/specs/2026-12-05-phase1-studio-visual-core.md).
 - **After the last shot each is made once more** at 1080p, by the daemon that has by then
   made all the others. In the first set's reading one shot slowed those after it.
 - The first set keeps the rules it was read by.
