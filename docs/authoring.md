@@ -691,9 +691,9 @@ P.run(scene)
 ```
 
 - **1 is the natural amount, 0 none, 2 twice that**, of `bloom` (what is bright glows round itself), `halation` (a red rim round what is brighter than white) and `grain`.
-- **`bloom` begins above `bloom_from`**, 1 as it starts, which is white: a lamp glows and a page doesn't. In a flat drawing only light that is added passes white, a thing's `glow=` or `blend="plus"` over something bright; a plain colour ends there. For bright colours to bloom too give it `bloom_from=.7`, and less for a haze over everything.
+- **`bloom` begins above `bloom_from`**, 1 as it starts, which is white: a lamp glows and a page doesn't. A light needs something darker round it to be seen: on white paper it is lost. In a flat drawing only light that is added passes white, a thing's `glow=` or `blend="plus"` over something bright; a plain colour ends there. For bright colours to bloom too give it `bloom_from=.7`, and less for a haze over everything.
 - **`contrast`** and **`saturation`** leave the picture at 1. `contrast` turns about a middle grey, `contrast_around=.18`; on white paper write `contrast_around=.9`, so that the paper stays white and the ink deepens.
-- **`tint_darks`** and **`tint_lights`** lean the dark and the light parts towards a colour, and `tint=.3` leans them farther. They change no brightness.
+- **`tint_darks`** and **`tint_lights`** lean the dark and the light parts towards a colour, and `tint=.3` leans them farther; white paper turns slightly cream under an orange, half as much at `tint=.08`. They change no brightness.
 - **`exposure`** is in stops: 1 is twice the light, -1 half. Animated to -12 it is a fade to black.
 - **What `fix_in_frame()` holds lies over all of this**, so a caption keeps its colours, and stays when the picture fades.
 - Each is a value as any other: `scene.camera.animate.set(bloom=2)`, `scene.camera.exposure = -glow.value`. A film takes them for all its scenes, `P.Film(..., grain=1, contrast=1.1)`, and a scene's own win, word by word.

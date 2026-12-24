@@ -222,7 +222,9 @@ class Camera(FrameCamera, Mobject):
         A colour towards which the dark parts lean, `P.TEAL`; None for none. Only its hue and how strong it is count: it
         makes nothing lighter or darker. Read, it is what is added at a `tint` of 1.""")
     tint_lights = finish.word("tint_lights", """The same for the light parts, `P.ORANGE`.""")
-    tint = finish.word("tint", """How much of `tint_darks` and `tint_lights` is added.""")
+    tint = finish.word("tint", """
+        How much of `tint_darks` and `tint_lights` is added. It starts at 0.15, a lean that is plainly seen: under an orange
+        white paper turns slightly cream and a pale blue nearly neutral. 0.08 moves them half as far, 0.3 is a strong look.""")
     grain = finish.word("grain", """The grain of film, another on each frame: 1 is natural.""")
     exposure = finish.word("exposure", """
         How much light the whole picture gets, in stops: 1 is twice the light, -1 half of it, and
