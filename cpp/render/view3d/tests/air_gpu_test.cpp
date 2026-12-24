@@ -1,9 +1,11 @@
 // Light and mist in the air (air.slang) on a GPU: solids, glass and cards seen through them, against the same scenes on the
 // processor, where each of a pixel's four lines of sight goes through what lies in the air in many small steps.
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <thread>
 
 #include "palladion/gpu/testkit.h"
 #include "palladion/render/view3d/air.h"
@@ -167,7 +169,7 @@ D3 seen(const AirShot& s, double px, double py) {
   D3 O{}, S{};
   double W = 0, clear = 1, from = 0;  // clear: what the glass so far lets through
   for (const Hit& h : hits) {
-    const int n = std::max(1, int(std::ceil((h.at - from) / (from < 18 ? .02 : .2))));
+    const int n = std::max(1, int(std::ceil((h.at - from) / (from < 18 ? .04 : .2))));
     const double step = (h.at - from) / n;
     for (int i = 0; i < n; ++i) {
       const D3 x = l.at(from + (i + .5) * step);
@@ -206,6 +208,24 @@ D3 seen(const AirShot& s, double px, double py) {
     clear *= 1 - alpha;
   }
   return W > 1e-9 ? O + W * neutral(1 / W * S) : O;
+}
+
+// The picture in codes of 255, each pixel the mean of its four lines of sight.
+std::vector<D3> exact(const AirShot& s) {
+  std::vector<D3> out(std::size_t(s.width) * s.height);
+  std::atomic<U> next = 0;
+  std::vector<std::jthread> hands;
+  for (U i = 0; i < std::clamp(std::thread::hardware_concurrency(), 1u, 16u); ++i)
+    hands.emplace_back([&] {
+      for (U y; (y = next++) < s.height;)
+        for (U x = 0; x < s.width; ++x) {
+          D3 c{};
+          for (const auto& [dx, dy] : {std::pair{.375, .125}, {.875, .375}, {.125, .625}, {.625, .875}}) c = c + .25 * seen(s, x + dx, y + dy);
+          for (double& v : c) v = 255 * srgb(std::clamp(v, 0., 1.));
+          out[std::size_t(y) * s.width + x] = c;
+        }
+    });
+  return hands.clear(), out;
 }
 
 struct Drawer {
@@ -257,6 +277,7 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
   const auto low = [](auto domain) { return density(Kind::Haze, true, domain, {.7f, .5f, .4f}, .25f, upward(-1.5), .8f); };
   const auto puff = [](auto domain, double x, double z) { return density(Kind::Ball, true, domain, {.8f, .85f, .9f}, 1.6f, placed({x, 0, z}, {1.8, 1.2, 1.4}, -.5)); };
   const std::vector<std::pair<const char*, AirShot>> shots{
+      {"solids and glass alone", {with_glass(), {}}},
       {"a glow among solids", {kSolids, {glow(kShown, 1.2, .6)}}},
       {"over nothing", {{}, {glow(kShown, 1.2, .6), halo(kShown)}}},
       {"mist", {kSolids, {even(kShown), low(kShown), puff(kShown, -.8, 1), puff(kShown, .4, .3)}}},
@@ -270,29 +291,28 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
   for (const auto& [name, s] : shots) {
     SCOPED_TRACE(name);
     const auto desc = describe(meshes, s);
-    EXPECT_TRUE(scene::validate_description(*desc, 1).items().empty());
+    for (const auto& item : scene::validate_description(*desc, 1).items()) ADD_FAILURE() << item.message;
     std::vector<std::uint8_t> got;
     const auto from = std::chrono::steady_clock::now();
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .transform = "Khronos PBR Neutral"}, got));
+    const auto drawn = std::chrono::steady_clock::now();
+    const auto codes = exact(s);
     double sum = 0, most = 0;
     std::size_t far = 0;
     U mx = 0, my = 0;
     std::vector<std::uint8_t> want(got.size(), 255);
     for (U y = 0; y < s.height; ++y)
-      for (U x = 0; x < s.width; ++x) {
-        D3 c{};
-        for (const auto& [dx, dy] : {std::pair{.375, .125}, {.875, .375}, {.125, .625}, {.625, .875}}) c = c + .25 * seen(s, x + dx, y + dy);
+      for (U x = 0; x < s.width; ++x)
         for (std::size_t k = 0; k < 3; ++k) {
           const std::size_t i = (std::size_t(y) * s.width + x) * 4 + k;
-          const double code = 255 * srgb(std::clamp(c[k], 0., 1.)), by = std::max(std::fabs(got[i] - code) - .5, 0.);
+          const double code = codes[std::size_t(y) * s.width + x][k], by = std::max(std::fabs(got[i] - code) - .5, 0.);
           want[i] = std::uint8_t(std::lround(code));
           sum += by * by, far += by > 2;
           if (by > most) most = by, mx = x, my = y;
         }
-      }
     const double rms = std::sqrt(sum / (.75 * double(got.size())));
-    std::printf("[air] %-28s of 255, beyond rounding: rms %.3f, most %.1f at %u,%u, %zu over 2; %.1f s\n", name, rms, most, mx, my, far,
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count());
+    std::printf("[air] %-28s of 255, beyond rounding: rms %.3f, most %.1f at %u,%u, %zu over 2; drawn in %.1f s, counted in %.1f\n", name, rms, most, mx, my, far,
+                std::chrono::duration<double>(drawn - from).count(), std::chrono::duration<double>(std::chrono::steady_clock::now() - drawn).count());
     if (const char* to = std::getenv("PLD_AIR_OUT"))
       for (const auto& [what, bytes] : {std::pair{"drawn", &got}, {"wanted", &want}}) {
         std::string file = std::string(name) + "." + what + ".ppm";

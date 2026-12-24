@@ -10,12 +10,12 @@ foreach(name opaque build_metal card_build_metal resolve
              tail_32 tail_128 tail_512 tail_4096 tail_parallel32 tail_parallel128 coded motion under open shape
              glass_see glass_cards glass_lists glass_tail_32 glass_tail_128 glass_tail_512 glass_tail_4096
              see cards ids shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128
-             lit opaque_lit shade_cards shade_air shade_cards_air opaque_shade_air see_air cards_air card_ids)
+             lit opaque_lit shade_cards shade_air shade_cards_air see_air cards_air card_ids)
   list(APPEND _modules "${_gen}/view_${name}.slang")
 endforeach()
 # bind.py's SHADES, but for the two that are exact.
 foreach(name opaque coded under see glass_see shade_cards lit opaque_lit shaded_lists
-             count_build_metal requested_build_metal see_air shade_air shade_cards_air opaque_shade_air
+             count_build_metal requested_build_metal see_air shade_air shade_cards_air
              shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128)
   list(APPEND _modules "${_gen}/view_${name}_images.slang")
 endforeach()
@@ -26,7 +26,8 @@ endforeach()
 list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang")
 # Contraction off: a form that reads the raster in this module's place (view3d/raster_outputs.h) gives the same bits.
 set(_exact "${_gen}/view_opaque_resolve.slang" "${_gen}/view_opaque_shade.slang" "${_gen}/view_shade.slang"
-           "${_gen}/view_opaque_shade_images.slang" "${_gen}/view_shade_images.slang")
+           "${_gen}/view_opaque_shade_images.slang" "${_gen}/view_shade_images.slang"
+           "${_gen}/view_opaque_shade_air.slang" "${_gen}/view_opaque_shade_air_images.slang")
 set(_poison "${_gen}/view_poison.slang")
 set(_poison_shade "${_gen}/view_poison_shade.slang")
 # What the kernels of pld_view3d_fused_shaders include: named, or a build that changes it compiles them only the next time.

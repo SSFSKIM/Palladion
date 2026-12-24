@@ -429,7 +429,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
   const U pixel = pixel_fs(apple);
   auto& resolve = f.passes[Resolve];
   resolve.cut = CutAxis{"rows", 1, std::nullopt};
-  resolve.cost = Cost{fixed, {}, {{"pixels", Price::fs(pixel)}}};
+  // Of a frame whose air holds something, the tiles with it and those without.
+  resolve.cost = Cost{fixed, {}, {{"pixels", Price::fs(pixel)}}, shades(pc.device_class) && !lit ? 2u : 1u};
   f.passes[Arguments].cut = CutAxis{"pages", 1, std::nullopt};
   // Provisional: the M2 Pro 4K × 64 pressure run (984a28be2) took
   // 9.959 us for 22 pages, above the generic dispatch overhead.
@@ -674,8 +675,15 @@ Bytes queues(const SizeContext& c, bool apple, Sizes& s, Bytes transparent) {
   return cells * 2;
 }
 
-// The air of a view of one step, behind its uniforms and before the tiles listed there.
-Bytes air_of(const FrameData& f, U width, U height) { return air_bytes(*f.source, {width, height, raster_step::target_of(f, width, height).margin}); }
+// The air of a view of one step, behind its uniforms and before the tiles listed there. Of such a view every tile that it
+// resolves is listed: first those that have something in the air, which alone are worth the kernel that asks for it.
+AirPicture air_picture(const FrameData& f, U width, U height) { return {width, height, raster_step::target_of(f, width, height).margin}; }
+Bytes air_of(const FrameData& f, U width, U height) { return air_bytes(*f.source, air_picture(f, width, height)); }
+Bytes tile_bytes(const void* context, U width, U height, TileResolve choice) {
+  const auto listed = listed_tiles(context, choice).size();
+  if (frame(context).source->scene3->densities.empty()) return listed_bytes(listed);
+  return listed_bytes(listed ? listed : std::size_t((width + 7) / 8) * ((height + 7) / 8)) + (abi::kTilesPerRow - 1) * sizeof(U);
+}
 
 // Films (see_through.slang) are blended where nothing asks which entity a pixel shows.
 bool has_films(const Fragment& fragment, const FrameData& f) {
@@ -718,7 +726,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
     s.error = "light and mist in the air are not drawn yet by what draws this view";
     return s;
   }
-  s.slots = {sizeof(StepUniforms) + air + listed_bytes(listed_tiles(c.frame, choice).size()), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
+  s.slots = {sizeof(StepUniforms) + air + tile_bytes(c.frame, c.width, c.height, choice), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
              v.curves.size() * sizeof(float), v.words.size() * sizeof(U), v.entities.size() * sizeof(U),
              report, report, report, 0, 0, 0};
   if (!apple) {
@@ -779,13 +787,22 @@ void prepare_step(const CpuContext& c, bool apple, bool lists, bool lit, TileRes
   if (limit < (c.width + 7) / 8 || limit < c.height) std::memcpy(c.stream[Step].data() + offsetof(StepUniforms, size) + 2 * sizeof(U), &limit, sizeof limit);
   const U light = light_of(*c.nodes.front());
   if (light != k) raster_step::light_at(c.frame, light, c.stream[Step]);
-  const Bytes air = air_of(f, c.width, c.height);
-  if (air) put_air(*f.source, {c.width, c.height, raster_step::target_of(f, c.width, c.height).margin}, {&k, 1}, v.air_records, c.stream[Step].subspan(sizeof(StepUniforms), air)), written += air;
-  if (const auto tiles = listed_tiles(c.frame, choice); !tiles.empty()) {
-    const auto to = c.stream[Step].subspan(sizeof(StepUniforms) + air, listed_bytes(tiles.size()));
-    std::memcpy(to.data(), tiles.data(), tiles.size_bytes());
-    std::memset(to.data() + tiles.size_bytes(), 0xff, to.size() - tiles.size_bytes());
-    written += to.size();
+  auto behind = c.stream[Step].subspan(sizeof(StepUniforms));
+  const auto list = [&](std::span<const U> tiles) {
+    const auto to = behind.first(listed_bytes(tiles.size()));
+    std::ranges::copy(std::as_bytes(tiles), to.begin());
+    std::ranges::fill(to.subspan(tiles.size_bytes()), std::byte{0xff});
+    behind = behind.subspan(to.size()), written += to.size();
+  };
+  const auto tiles = listed_tiles(c.frame, choice);
+  if (const Bytes air = air_of(f, c.width, c.height)) {
+    const auto picture = air_picture(f, c.width, c.height);
+    put_air(*f.source, picture, {&k, 1}, v.air_records, behind.first(air));
+    behind = behind.subspan(air), written += air;
+    const auto split = air_tiles(*f.source, picture, {&k, 1}, tiles);
+    list(split.some), list(split.none);
+  } else {
+    list(tiles);
   }
   if (const Bytes records = v.record_count * sizeof(DrawRecord); !apple) put_chunks(f, k, c.stream[Draws].data() + records), written += numbered_records(f) - records;
   if (lit) lit_step::put(f, k, light, c.width, c.stream[Draws].data() + numbered_records(f)), written += lit_step::bytes(f);
@@ -1033,18 +1050,30 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
       const auto tiles = restricted && !none && !limited && limit >= 8 * abi::kTilesPerRow ? listed_tiles(c.frame, choice)
                                                                                           : std::span<const U>{};
       const auto box = regions::FrameContext::from(c.frame).middle_bounds();
-      if (!tiles.empty() && regions::Rect{need.x, need.y, need.x + need.width, need.y + need.height} == box) {
+      const bool ours = !tiles.empty() && regions::Rect{need.x, need.y, need.x + need.width, need.y + need.height} == box;
+      if (ours || (airy && !restricted && !limited && limit >= abi::kTilesPerRow)) {
         // Those of the chunk's rows; one that two chunks share is in both, and each resolves its own rows of it.
-        const U across = (c.width + 7) / 8;
-        const auto from = std::ranges::lower_bound(tiles, U(c.chunk.begin) / 8 * across);
-        const auto to = std::ranges::lower_bound(tiles, (U(c.chunk.end) + 7) / 8 * across);
-        const U count = std::max(1u, U(to - from));  // with none, a tile outside the chunk's rows
-        push.first_row = U(from - tiles.begin()) + U(air_of(f, c.width, c.height) / sizeof(U));
+        const U across = (c.width + 7) / 8, listed = pictures ? CardResolve + 2u : lists ? U(ListedResolve) : 3u;
         push.width = U(c.chunk.begin) | U(c.chunk.end) << 16;
-        if (counts) counts->view_resolve_pixels += Bytes(to - from) * 64;
-        e->dispatch(c.pipelines[airy ? air_resolve + 2u : pictures ? CardResolve + 2u : lists ? U(ListedResolve) : 3u], &push, sizeof push,
-                    (threads == Threads::Pixels ? 1 : 8) * std::min(count, abi::kTilesPerRow),
-                    (count + abi::kTilesPerRow - 1) / abi::kTilesPerRow);
+        const auto draw = [&](std::span<const U> of, Bytes place, U pipeline, bool always) {
+          const auto from = std::ranges::lower_bound(of, U(c.chunk.begin) / 8 * across);
+          const auto to = std::ranges::lower_bound(of, (U(c.chunk.end) + 7) / 8 * across);
+          if (from == to && !always) return;
+          const U count = std::max(1u, U(to - from));  // with none, a tile outside the chunk's rows
+          push.first_row = U(from - of.begin()) + U(place / sizeof(U));
+          if (counts) counts->view_resolve_pixels += Bytes(to - from) * 64;
+          e->dispatch(c.pipelines[pipeline], &push, sizeof push, (threads == Threads::Pixels ? 1 : 8) * std::min(count, abi::kTilesPerRow),
+                      (count + abi::kTilesPerRow - 1) / abi::kTilesPerRow);
+        };
+        if (airy) {
+          const U k = c.nodes.front()->params[2].u;
+          const auto split = air_tiles(*f.source, air_picture(f, c.width, c.height), {&k, 1}, tiles);
+          const Bytes air = air_of(f, c.width, c.height);
+          draw(split.some, air, air_resolve + 2, false);
+          draw(split.none, air + listed_bytes(split.some.size()), listed, false);
+        } else {
+          draw(tiles, 0, listed, true);
+        }
         e->end();
         return;
       }

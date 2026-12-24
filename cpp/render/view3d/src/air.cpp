@@ -112,6 +112,34 @@ constexpr U tiles(U px) { return (px + abi::kAirTile - 1) / abi::kAirTile; }
 std::uint64_t bit_words(const scene::Scene3& s, const AirPicture& p) {
   return std::uint64_t(s.densities.size() + 31) / 32 * tiles(p.width) * tiles(p.height);
 }
+// The tiles where a layer may show at any of these moments, half open; none: x0 == x1.
+struct Tiles {
+  U x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+Tiles tiles_of(const Box& b, const AirPicture& p) {
+  if (!(b.lo[0] <= b.hi[0])) return {};
+  // Half a pixel more on each side, for the float arithmetic of whoever asks.
+  const auto range = [](double lo, double hi, U px) {
+    const double a = std::clamp((lo * .5 + .5) * px - .5, 0., double(px)), z = std::clamp((hi * .5 + .5) * px + .5, 0., double(px));
+    return std::pair{U(a) / abi::kAirTile, a < z ? std::min(U(std::ceil(z)) / abi::kAirTile + 1, tiles(px)) : 0};
+  };
+  const auto [x0, x1] = range(b.lo[0], b.hi[0], p.width);
+  const auto [y0, y1] = range(-b.hi[1], -b.lo[1], p.height);
+  return x0 < x1 && y0 < y1 ? Tiles{x0, y0, x1, y1} : Tiles{};
+}
+Tiles tiles_of(const Density& a, const Map* at, std::span<const Sight> eyes, const AirPicture& p) {
+  Box box;
+  if (a.kind == Density::Kind::Haze) box.whole();
+  else
+    for (std::size_t k = 0; k < eyes.size(); ++k)
+      if (Map in; inverse(at[k], in)) ball_bounds(at[k], eyes[k], box);
+  return tiles_of(box, p);
+}
+std::vector<Sight> sights(const scene::View& view, const AirPicture& p, std::span<const U> steps) {
+  std::vector<Sight> out;
+  for (const U k : steps) out.push_back(sight(at_step(view.steps, k), p));
+  return out;
+}
 }  // namespace
 
 std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p, U moments) {
@@ -146,18 +174,17 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<co
     l.a = a->shape[0], l.b = a->shape[1];
     std::memcpy(out, &l, sizeof l), out += sizeof l;
   }
-  std::vector<Sight> eyes;
-  for (const U k : steps) eyes.push_back(sight(at_step(cameras, k), p));
-  std::vector<Box> boxes(n);
-  for (U i = 0; i < n; ++i)
+  const auto eyes = sights(*d.view, p, steps);
+  std::vector<Map> maps(steps.size());
+  std::vector<U> bits(std::size_t(words) * across * down);
+  for (U i = 0; i < n; ++i) {
+    const Density& a = *order[i];
     for (std::size_t k = 0; k < steps.size(); ++k) {
-      const Density& a = *order[i];
       const Sight& e = eyes[k];
-      const Map m = placed(a, s.origin, steps[k]);
+      const Map m = maps[k] = placed(a, s.origin, steps[k]);
       abi::AirRow r{};
       const auto put = [](float (&to)[3], const V3& v) { std::ranges::transform(v, to, [](double x) { return float(x); }); };
       if (a.kind == Density::Kind::Haze) {
-        boxes[i].whole();
         r.at = 1, r.inv = e.perspective ? 1.f : 0.f;
         const double long_ = std::sqrt(dot(m.z, m.z));
         if (const double h = a.shape[0]; h > 0 && long_ > 0) {
@@ -166,7 +193,6 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<co
           put(r.px, {0, 0, dot(up, e.across)}), put(r.py, {0, 0, dot(up, e.up)});
         }
       } else if (Map in; inverse(m, in)) {
-        ball_bounds(m, e, boxes[i]);
         const V3 eye = in.turn(e.eye) + in.at, ahead = in.turn(e.ahead), x = in.turn(e.across), y = in.turn(e.up);
         // The row is stated at the shape's own distance, where rounding matters least; behind the eye or at it, a little before it.
         const double far = -dot(eye, ahead) / dot(ahead, ahead), size = 1 / std::sqrt(dot(ahead, ahead)), at = std::max(far, size / 4);
@@ -178,21 +204,31 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<co
       }
       std::memcpy(out, &r, sizeof r), out += sizeof r;
     }
-  std::vector<U> bits(std::size_t(words) * across * down);
-  for (U i = 0; i < n; ++i) {
-    const Box& b = boxes[i];
-    // Half a pixel more on each side, for the float arithmetic of whoever asks.
-    const auto range = [](double lo, double hi, U px, U count) {
-      const double a = std::clamp((lo * .5 + .5) * px - .5, 0., double(px)), z = std::clamp((hi * .5 + .5) * px + .5, 0., double(px));
-      return std::pair{U(a) / abi::kAirTile, a < z ? std::min(U(std::ceil(z)) / abi::kAirTile + 1, count) : 0};
-    };
-    if (!(b.lo[0] <= b.hi[0])) continue;
-    const auto [x0, x1] = range(b.lo[0], b.hi[0], p.width, across);
-    const auto [y0, y1] = range(-b.hi[1], -b.lo[1], p.height, down);
-    for (U y = y0; y < y1; ++y)
-      for (U x = x0; x < x1; ++x) bits[std::size_t(words) * (y * across + x) + i / 32] |= 1u << (i % 32);
+    const Tiles t = tiles_of(a, maps.data(), eyes, p);
+    for (U y = t.y0; y < t.y1; ++y)
+      for (U x = t.x0; x < t.x1; ++x) bits[std::size_t(words) * (y * across + x) + i / 32] |= 1u << (i % 32);
   }
   std::memcpy(out, bits.data(), bits.size() * sizeof(U));
+}
+
+AirTiles air_tiles(const scene::FrameDescription& d, const AirPicture& p, std::span<const U> steps, std::span<const U> among) {
+  const U across = tiles(p.width), columns = (p.width + 7) / 8, rows = (p.height + 7) / 8;
+  std::vector<bool> has(std::size_t(across) * tiles(p.height));
+  const auto eyes = sights(*d.view, p, steps);
+  std::vector<Map> maps(steps.size());
+  for (const Density& a : d.scene3->densities) {
+    for (std::size_t k = 0; k < steps.size(); ++k) maps[k] = placed(a, d.scene3->origin, steps[k]);
+    const Tiles t = tiles_of(a, maps.data(), eyes, p);
+    for (U y = t.y0; y < t.y1; ++y) std::fill_n(has.begin() + std::ptrdiff_t(y * across + t.x0), t.x1 - t.x0, true);
+  }
+  AirTiles out;
+  const auto put = [&](U x, U y) { (has[y / 2 * across + x / 2] ? out.some : out.none).push_back(y * columns + x); };
+  if (among.empty())
+    for (U y = 0; y < rows; ++y)
+      for (U x = 0; x < columns; ++x) put(x, y);
+  else
+    for (const U t : among) put(t % columns, t / columns);
+  return out;
 }
 
 }  // namespace palladion::render::view3d

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 #include "palladion/scene/description.h"
 
@@ -36,5 +37,11 @@ struct AirPicture {
 std::uint64_t air_bytes(const scene::FrameDescription&, const AirPicture&, std::uint32_t moments = 1);
 /// The air at these steps of the shutter. `records`: PreparedView::air_records.
 void put_air(const scene::FrameDescription&, const AirPicture&, std::span<const std::uint32_t> steps, std::uint32_t records, std::span<std::byte> to);
+/// The picture's tiles of 8 px, by their place in its rows, in order: those whose air may hold something at these steps,
+/// and the others. `among`: these alone, unless there are none.
+struct AirTiles {
+  std::vector<std::uint32_t> some, none;
+};
+AirTiles air_tiles(const scene::FrameDescription&, const AirPicture&, std::span<const std::uint32_t> steps, std::span<const std::uint32_t> among);
 
 }  // namespace palladion::render::view3d
