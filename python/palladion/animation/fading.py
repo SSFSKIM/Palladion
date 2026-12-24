@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from palladion.core import PLACING
 from palladion.mobject.lag import lag_units
 from palladion.mobject.values import is_expr
 from palladion.timeline.animation import Change, _handles_only
@@ -41,6 +42,7 @@ class _Fade(Recorded):
     or a mobject (its centre), where no shift is given: the place it fades in from or out
     to; `scale`: the factor of the faded end, about the subject's centre there."""
 
+    _mapped_props = PLACING  # it is drawn of the object as what that follows has it at each instant
     shift_vector = ScoreValue(vector=True)
     target_position = ScoreValue(vector=True)
 
