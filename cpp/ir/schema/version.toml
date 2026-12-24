@@ -25,5 +25,9 @@
 # 45: shaders the package brings with it: Shader and ShaderValue with ShaderElement and ShaderReach, their source and code
 #     as resources, Composition.effects, Baked.shaders and Baked.shader_build.
 # 46: ExprGraph.tables: a surface's kernel names the tables that it reads along the surface. SampledFunction.corners.
-version = 46
-fingerprint = "01f14daf8af664967b9670aaced7080555b76d06303ea360d94a9317c1c65f47"
+# 47: images on surfaces: Surface.maps (SurfaceMap, SurfaceMapKind) and cut, a mesh's second u, v and its tangents, what
+#     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
+# 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
+#     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
+version = 48
+fingerprint = "03961d3ece09c85e4d2e6557635b6cfb899a3ba8939c49afbba8d62b84e23381"

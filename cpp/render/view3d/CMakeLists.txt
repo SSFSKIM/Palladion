@@ -12,7 +12,7 @@ pld_test(pld_view3d_lights_test SOURCES tests/lights_test.cpp DEPS pld_view3d_pr
 target_include_directories(pld_view3d_lights_test PRIVATE ../tier1/src)
 
 pld_library(pld_view3d SOURCES src/view.cpp src/shutter.cpp src/surfaces.cpp src/lit.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
-  DEPS pld_view3d_shaders pld_view3d_exact_shaders pld_shutter_shaders pld_light)
+  DEPS pld_view3d_shaders pld_view3d_exact_shaders pld_shutter_shaders pld_light pld_render_pictures)
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
 
 # A one-step frame of an opaque view, composed and coded from its raster (raster_outputs.h). On the trace device, which
@@ -20,7 +20,7 @@ pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pl
 pld_library(pld_view3d_raster_outputs SOURCES src/raster_outputs.cpp PUBLIC_DEPS pld_view3d pld_loop_fused_outputs
   DEPS pld_view3d_shaders pld_view3d_fused_shaders)
 set(_raster_deps pld_view3d_raster_outputs pld_loop_outputs pld_loop_output_reference pld_loop_check_shaders
-  pld_motion_composite pld_exprnodes pld_gpu_testkit pld_gpu_trace)
+  pld_motion_composite pld_exprnodes pld_render_pictures pld_gpu_testkit pld_gpu_trace)
 pld_test(pld_view3d_raster_test SOURCES tests/raster_test.cpp DEPS ${_raster_deps})
 pld_test(pld_view3d_raster_gpu_test SOURCES tests/raster_gpu_test.cpp DEPS ${_raster_deps} pld_graph_reuse_check LABELS gpu)
 # A moving shutter from two views (shutter.h): which frames take it, and its picture.
@@ -34,7 +34,9 @@ pld_test(pld_view3d_surfaces_gpu_test SOURCES tests/surfaces_gpu_test.cpp DEPS $
 pld_test(pld_view3d_lit_gpu_test SOURCES tests/lit_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
 # Cards read as pictures (card_pictures.h), against the same drawn from their paths and against a frame of many more pixels.
 pld_test(pld_view3d_cards_gpu_test SOURCES tests/cards_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
-foreach(test pld_view3d_cards_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
+# Images on surfaces, by every path that shades one.
+pld_test(pld_view3d_images_gpu_test SOURCES tests/images_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
+foreach(test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
   target_include_directories(${test} PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
 endforeach()
 set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test PROPERTIES TIMEOUT 600)

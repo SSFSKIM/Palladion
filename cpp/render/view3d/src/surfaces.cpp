@@ -89,7 +89,7 @@ void upload(const CpuContext& c) {
 void record(RecordContext& c) {
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[0]);
-    case Numbers: return id_step::record(c, c.pipelines[1]);
+    case Numbers: return id_step::record(c, {c.pipelines[1], c.pipelines[3]});
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
     default: break;
@@ -176,7 +176,7 @@ void register_surfaces(Registry& r) {
   auto& x = i.exec;
   x.modules = {shaders::addresses(), shaders::view_ids(), shaders::find_surfaces()};
   x.pipelines = {id_step::addresses_pipeline(), id_step::pipeline("surfaces.view"),
-                 gpu::ComputePipelineDesc{x.modules[2], "csFindSurfaces", "surfaces.find"}};
+                 gpu::ComputePipelineDesc{x.modules[2], "csFindSurfaces", "surfaces.find"}, raster_step::cut(id_step::pipeline("surfaces.view"))};
   x.plan = plan;
   x.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{0, 0, 0, rest_records(c) * 16}}; };
   x.sizes = sizes;

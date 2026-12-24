@@ -67,21 +67,67 @@ import palladion.gpu.bump;
     VSIn i;
     i.pos = float3(gScene.vertices[base], gScene.vertices[base + 1], gScene.vertices[base + 2]);
     i.nrm = float3(gScene.vertices[base + 3], gScene.vertices[base + 4], gScene.vertices[base + 5]);""")
-    emit("tier1_geometry", geom)
+    # A fragment knows its draw from the pushed block, and carries its triangle instead: what the images on it need.
+    geom = replace(geom, "    nointerpolation uint draw : DRAWIDX;", "    nointerpolation uint triangle : TRIANGLE;  // of the draw's")
+    geom = replace(geom, "    o.draw = draw;", "    o.triangle = vid / 3u;")
+    geom = replace(geom, '#include "tier1_scene.slang"', '#include "tier1_scene.slang"\n#include "images.slang"')
+    geom = replace(geom, "// A fragment's premultiplied colour:", """// What the images on the draw make of its record and of the normal at a fragment.
+void wearAt(inout DrawRec d, inout VSOut i) {
+    if (!hasImages(d)) return;
+    uint* at = gScene.indices + 3u * i.triangle;
+    const Corners t = cornersAt((uint*)gScene.vertices, uint3(at[0], at[1], at[2]), d);
+    float3 n;
+    if (wearImages(d, gScene.draws, t, floor(i.pos.xy) + 0.5, float2(gScene.step.size.xy), n)) i.nrm = n;
+}
+
+// Which of a pixel's samples see this triangle, of a draw that an image cuts holes into.
+uint coverAt(uint triangle, float4 pos) {
+    const DrawRec d = gScene.draws[gScene.draw];
+    uint* at = gScene.indices + 3u * triangle;
+    return cutCover(d, gScene.draws, cornersAt((uint*)gScene.vertices, uint3(at[0], at[1], at[2]), d), uint2(pos.xy), float2(gScene.step.size.xy), gScene.draw, triangle);
+}
+
+// A fragment's premultiplied colour:""")
+    geom = replace(geom, """    float alpha = d.base.a;
+    d.base.rgb = surfaceColour(d, i.value);
+""", """    d.base.rgb = surfaceColour(d, i.value);
+    wearAt(d, i);
+    float alpha = d.base.a;
+""")
+    emit("tier1_geometry", geom.replace("i.draw", "gScene.draw"))
     # The one shading model, for kernels: from its first function to where fragments begin.
-    model = geom[geom.index("[ForceInline]\nfloat ggxD"):geom.index("// A fragment's premultiplied colour:")]
+    model = geom[geom.index("[ForceInline]\nfloat ggxD"):geom.index("// What the images on the draw")]
     emit("shading", "#pragma once\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
     emit("view_ids", (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit"):
+    for name in ("surfaces", "find_surfaces", "lit", "corners", "images"):
         emit(name, (here / f"{name}.slang").read_text())
-    emit("view_opaque", replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;"))
+    opaque = replace(read("opaque"), "    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    wearAt(d, i);\n")
+    opaque = opaque.replace("i.draw", "gScene.draw") + """
+struct CutOut {
+    float4 color : SV_Target0;
+    uint draw : SV_Target1;
+    uint cover : SV_Coverage;
+};
+[shader("fragment")]
+CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
+    CutOut o;
+    o.cover = coverAt(i.triangle, i.pos);
+    if (o.cover == 0u) discard;
+    const OpaqueOut c = opaque<kLightsDynamic>(i, front);
+    o.color = c.color;
+    o.draw = c.draw;
+    return o;
+}
+"""
+    emit("view_opaque", replace(opaque, "    OpaqueOut o;", "    if (culled(gScene.draw, front)) discard;\n    OpaqueOut o;"))
     # The views of engine.shutter: one target, the draw's number in its alpha.
-    coded = replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;")
+    coded = replace(opaque, "    OpaqueOut o;", "    if (culled(gScene.draw, front)) discard;\n    OpaqueOut o;")
     coded = replace(coded, "    uint draw : SV_Target1;     // r32uint\n", "")
-    coded = replace(coded, "    o.draw = i.draw + 1u;\n", "    o.color.a = drawCode(i.draw, (d.meta.x & kFlagDisplay) != 0);\n")
+    coded = replace(replace(coded, "    uint draw : SV_Target1;\n", ""), "    o.draw = c.draw;\n", "")
+    coded = replace(coded, "    o.draw = gScene.draw + 1u;\n", "    o.color.a = drawCode(gScene.draw, (d.meta.x & kFlagDisplay) != 0);\n")
     emit("view_coded", coded + '\n#include "draw_code.slang"\n')
     # The surfaces under each pixel's nearest one.
-    under = replace(coded, "    OpaqueOut o;", "    if (drawOf(gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y) == i.draw) discard;\n    OpaqueOut o;")
+    under = replace(coded, "    OpaqueOut o;", "    if (drawOf(gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y) == gScene.draw) discard;\n    OpaqueOut o;")
     emit("view_under", "#define VIEW_UNDER\n" + under + '\n#include "draw_code.slang"\n')
     emit("view_open", (here / "open.slang").read_text())
     emit("draw_code", (here / "draw_code.slang").read_text())
@@ -93,7 +139,9 @@ import palladion.gpu.bump;
     emit("glass_pixel", (here / "glass_pixel.slang").read_text())
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
-    build = replace(read("build"), "    int2 p =", "    if (culled(i.draw, front)) return;\n    int2 p =")
+    build = replace(read("build"), "    int2 p =", """    if (culled(i.draw, front)) return;
+    if (isCut(gScene.draws[i.draw])) coverage &= coverAt(i.triangle, i.pos);
+    int2 p =""").replace("i.draw", "gScene.draw")
     cards = read("card_build")
     def variants(name, text, ids=""):
         emit(f"view_{name}", text)
