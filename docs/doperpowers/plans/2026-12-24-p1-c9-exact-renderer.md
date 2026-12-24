@@ -126,3 +126,15 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
 - [x] (2026-12-24) **Under lamps, first look** (`c5/surface-light` 86ed31611 on the L4). The sun, its shadows and lit colours agree within a code. The sky's light does not yet: metal mirrors sky that is blocked (`gearbox`'s brass gear 56, 43, 21 codes too light), a matte floor in shadow is 7 codes too light, `classroom`'s dark walls are blotchy by 4 to 5 codes RMS about the right mean. Each is with a builder of `3d-light`; the floor's was hidden from their own check, which shared the code. RMS over the frame: `diorama` 3.5 to 3.7 (1.3 where nothing changes), `classroom` 5.3 to 6.2, `gearbox` 11 to 12.
 - [x] (2026-12-24) **Images on lit surfaces** (`c5/image-scenes` c0b2225dc): RMS 0.5 to 0.8 code where nothing blocks a light, colour, repeat, turning and filtering at a grazing angle included. That branch draws no shadows, so the rest of the two scenes waits for the head that does.
 - [x] (2026-12-24) `exact-2d`'s lattices and blurred pictures reviewed (six findings, mended), frozen at 5fa0cf321.
+- [x] (2026-12-24) **Paints in 2D** (`c2/picture-paint` 38e08ba1b, 480 by 270, in codes): right in every kind, with one fault. An inner shadow counts its shape's cover twice and so draws a dark line of a pixel round the shape, up to 36 codes; it is with `C2`. Images drawn much smaller and blurs under 1.25 pixels differ on purpose.
+
+  | Scene | Largest mean of a channel | RMS where nothing changes | RMS at edges | 99.9% of pixels within | Largest |
+  |---|---|---|---|---|---|
+  | paint_grad: gradients | 0.01 | 0.29 | 0.32 | 2.6 | 5 |
+  | paint_fx: shadows, glows, blurs | 0.04 | 0.21 | 0.76 | 7.8 | 14 |
+  | paint_note: a layer blurred whole | 0.01 | 0.29 | 0.73 | 3.5 | 11 |
+  | paint_fox: imported, clips and masks | 0.01 | 0.09 | 0.47 | 2.5 | 8 |
+  | paint_paper: images | 0.02 | 0.39 | 0.90 | 10.8 | 20 |
+  | the design's landscape | 0.02 | 0.32 | 0.70 | 7.3 | 22 |
+  | the design's calculus | 0.06 | 0.31 | 0.67 | 6.2 | 14 |
+  | paint_inner: inner shadows | 0.08 | 0.08 | 2.53 | 21.0 | 36 |
