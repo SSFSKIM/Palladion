@@ -372,6 +372,37 @@ P.run(scene)
 - **Numbers and names of axes** (`numbers=True`, `names=`) face the camera and are never hidden, so leave the numbers off where a surface covers the axes.
 - **Light** is there without a word. `casts_shadows=False` takes the shadow of one thing away, `metalness=` and `roughness=` say how it shines, `P.Scene(look=)` how the picture is developed.
 
+### Thousands of one thing
+
+`P.Copies(thing, rows)` draws a solid, a model or a group of them once for each row of a table. A hundred thousand cost a script and a frame hardly more than a few, where a loop of `P.Sphere` is slow from some hundreds on:
+
+```python
+import numpy as np
+import palladion as P
+from palladion import expr as X
+
+rng = np.random.default_rng(4)
+flat = rng.uniform(-9, 9, (6000, 2))
+stones = P.Rows(place=np.c_[flat, np.zeros(6000)], size=rng.uniform(.04, .16, 6000), late=rng.uniform(0, 1, 6000),
+                turn=lambda r: P.quaternion(r.number, P.OUT),
+                tint=lambda r: P.interpolate_color(P.BLUE_E, P.TEAL_A, r.late))
+
+scene = P.Scene()
+ground = P.Box(20, 20, .1, color=P.GREY_E).shift(.05 * P.IN)
+field = P.Copies(lambda r: P.Box(bevel=.1, color=r.tint, roughness=.6), stones)
+scene.camera.set(look_at=field[17], distance=6)
+name = scene.camera.label(P.Text("the 17th", font_size=24), at=field[17], side=P.UP)
+scene.add(ground, field, name)
+scene.play(scene.camera.animate.orbit(60 * P.DEGREES), run_time=4)
+P.run(scene)
+```
+
+- **`P.Rows(name=values, ...)`** has a column for each name: an array with a value a row, one value for all, or a function of the row, worked out at every moment: `place=lambda r: (r.x, r.y, .2*X.sin(X.time() + r.x))`. A row has its columns, `r.tint`, its `r.number` and the `r.count` of them all. The names are yours but for those that say where a copy stands: `place`, `turn` (an angle about z, or `P.quaternion(angle, axis)`), `size` (one number, or three), `shown`, and `which`.
+- **What each has of its own:** make the thing by a function of the row, as here. A colour, a `roughness`, a `metalness` and a light may differ. The shape is one for all: scale it by `size`, or copy a list of things and say `which`, from 0, each row is: `P.Copies([oak, birch], P.Rows(place=spots, which=kinds))`.
+- **A simulation** is `P.Rows.from_samples(fps, dict(place=positions, turn=turns), size=sizes)`, each array moment by row by numbers. Between two moments a copy goes straight on, or by its `velocity=` and `spin=` where they are among the samples: with them 24 a second look smooth. `there=` says which rows exist at a moment, and `time=.25*X.time()` plays it slowly.
+- **The whole field** is an object: move it, turn it, fade it, `P.FadeIn(field)`. One copy, `field[17]`, is there to be read: a label stands beside it, the camera follows it, `field[17].get_center()` places something else.
+- A row may read another, `nodes[r.start].place`, so that the edges of a network follow its nodes.
+
 ## Graphs and flowcharts
 
 In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`), links follow a moved vertex; take its label along: `P.VGroup(f.vertices["B"], f.labels["B"]).animate.shift(2*P.RIGHT)`. They look for no new way around others, so check the crossings. Move a vertex, do not morph it: a morphed one leaves its links behind. In a `Flex` or a `Grid` the links stay as they were laid out.
