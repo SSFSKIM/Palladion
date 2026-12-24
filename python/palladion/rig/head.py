@@ -397,7 +397,7 @@ class Face(Posed):
         off = []
         for t, to in zip(late["at"], (a * ox + c * oy + x, b * ox + d * oy + y)):
             write(t.node, "value", (to, 0.0))
-            t.node._stepped = Stepped(lambda dt, n=t.node, to=to: [(n, following(to, frequency=how.frequency, damping_ratio=how.damping_ratio, dt=dt, far=far * size))])
+            t.node._stepped = Stepped(lambda dt, n=t.node, to=to: following(n, to, frequency=how.frequency, damping_ratio=how.damping_ratio, dt=dt, far=far * size))
             off.append(read(t) - to)
         det = a * d - b * c
         det = X.where(abs(det) > 1e-12, det, 1.0)

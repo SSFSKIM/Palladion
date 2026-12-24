@@ -13,10 +13,14 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from palladion.core import Tracker
 from palladion.expr import lift, where
 
 #: Nearer to its target than this, and as slow a second, it stands on it: a still frame is then one frame, kept.
 SETTLED = 1e-7
+#: By how many seconds it is ahead of a spring in still air: a little of what damps it goes with what it hangs on. It is half a
+#: frame of the 24 a second at which springs were tried and approved, and the same at any number of them.
+LEAD = 1 / 48
 
 
 @dataclass(frozen=True)
@@ -75,7 +79,7 @@ class Spring:
         from palladion import expr as X
         from palladion.timeline.stepped import Stepped
 
-        node._stepped = Stepped(lambda dt: [(node, following(target, frequency=self.frequency, damping_ratio=self.damping_ratio, dt=dt))])
+        node._stepped = Stepped(lambda dt: following(node, target, frequency=self.frequency, damping_ratio=self.damping_ratio, dt=dt))
         v = node.read("value", 0)
         return v if self.limit is None else target + self.limit * X.tanh((v - target) / self.limit)
 
@@ -98,18 +102,29 @@ def over(seconds: float, frequency: float, damping_ratio: float) -> np.ndarray:
     return math.exp(-z * w * t) * np.array([[c + z * w * s, s], [-w * w * s, c - z * w * s]])
 
 
-def following(target, *, frequency: float, damping_ratio: float, dt: float, far=None):
-    """A step for a tracker's two components, the place and the speed: `late.step("value", following(x, ...), during=...)`,
-    `dt` the scene's frame in seconds. What is farther from its target than `far` has been put elsewhere, and is there at once."""
+def behind(frequency: float, damping_ratio: float) -> float:
+    """By how many seconds a spring is late for a target that goes on straight: LEAD less than in still air, never early."""
+    return max(damping_ratio / (math.pi * frequency) - LEAD, 0.0)
+
+
+def following(late, target, *, frequency: float, damping_ratio: float, dt: float, far=None) -> list:
+    """The steps, `[(tracker, step), ...]` of one updater, that make the tracker `late` come after `target`: its two components are
+    the place and the speed, `dt` is the scene's frame in seconds. Over a frame the target goes straight from its last place to its
+    new one, so the motion is the same however the time is cut into frames. What is farther from its target than `far` has been put
+    elsewhere, and is there at once."""
     (a, b), (c, d) = (tuple(map(float, row)) for row in over(dt, frequency, damping_ratio))
-    target = lift(target)
+    target, last = lift(target), Tracker()
+    last.value = (target, 0.0)
+    going = (target - last.read("value", 0)) / dt
+    lag = going * behind(frequency, damping_ratio)
 
     def step(s):
-        was, speed = s.value[0] - target, s.value[1]
-        off, speed = a * was + b * speed, c * was + d * speed
+        # Against a target that goes straight it is a spring about a place `lag` behind it, seen from what goes with it.
+        off, speed = s.value[0] - last.read("value", 0) + lag, s.value[1] - going
+        off, speed = a * off + b * speed - lag, c * off + d * speed + going
         rest = (abs(off) < SETTLED) & (abs(speed) < SETTLED)
         if far is not None:
-            rest = rest | (abs(was) > far)
+            rest = rest | (abs(s.value[0] - target) > far)
         return where(rest, target, target + off), where(rest, 0.0, speed)
 
-    return step
+    return [(late, step), (last, lambda s: (target, 0.0))]

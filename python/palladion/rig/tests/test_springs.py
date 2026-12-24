@@ -35,6 +35,67 @@ def test_a_value_follows_another_on_a_spring(pld_ir, tmp_path) -> None:  # noqa:
     assert np.array_equal(p[-1], p[-2])  # and there it stands
 
 
+def moving(play, *of, fps: int, tmp, pld_ir) -> np.ndarray:  # noqa: F811
+    """A script's figure at so many frames a second: where the joints and marks `of` it are, against the first, every 12th of a second."""
+    f, s = Rig(joints={"hips": (0, 1), "t1": (-.4, 1.2), "t2": (-.8, 1.3), "t3": (-1.2, 1.3)}, chains={"tail": "hips t1 t2 t3"},
+               loose={"tail": Spring(1.6, .25)}), P.Scene(fps=fps)
+    f.mark(tuft=(.2, 1.6), on="hips", loose=Spring(3, .32))
+    s.add(f)
+    seen = watched(s, *(f[n] for n in of))
+    play(s, f)
+    p = np.array([[place(g, k) for k in seen] for g in values(s, tmp, pld_ir)][::fps // 12])
+    return p[:, 1:] - p[:, :1]
+
+
+def test_it_moves_the_same_at_any_number_of_frames_a_second(pld_ir, tmp_path) -> None:  # noqa: F811
+    def dash(s, f):
+        s.play(f.animate.shift(4 * P.RIGHT), run_time=.75)
+        s.wait(2)
+
+    at = {fps: moving(dash, "hips", "t3", "tuft", fps=fps, tmp=tmp_path, pld_ir=pld_ir) for fps in (24, 60, 120)}
+    for k in (0, 1):  # the tail's tip, a tuft of hair
+        far = np.ptp(at[24][:, k], axis=0).max()
+        for fps in (60, 120):
+            n = min(len(at[24]), len(at[fps]))
+            off = np.linalg.norm(at[24][:n, k] - at[fps][:n, k], axis=1)
+            assert far > .05 and off.max() < .07 * far and off.mean() < .035 * far, (k, fps)
+    x = {}
+    for fps in (8, 24, 120):
+        v, s = P.ValueTracker(0), P.Scene(fps=fps)
+        s.add(P.Dot(key="dot").move_to(Spring(2, .3).follow((v.value, 0.0, 0.0))))
+        s.play(v.animate.set_value(2), run_time=.5)
+        s.wait(1)
+        x[fps] = np.array([place(f, "dot")[0] for f in values(s, tmp_path, pld_ir)])[::fps // 8]
+    assert np.abs(x[24] - x[120]).max() < .02 and np.abs(x[8] - x[120]).max() < .11
+    assert abs(x[24][3] - 1.656) < .01  # as it was at 24 a second when a frame's whole step went to the target's new place
+
+
+def test_a_stiff_one_is_as_steady_at_few_frames(pld_ir, tmp_path) -> None:  # noqa: F811
+    for fps in (12, 24):
+        f, s = Rig(joints={"hips": (0, 1), "t1": (-.4, 1.2), "t2": (-.8, 1.3)}, chains={"tail": "hips t1 t2"}, loose={"tail": Spring(40, .02)}), P.Scene(fps=fps)
+        s.add(f)
+        tip, root = watched(s, f["t2"], f["hips"])
+        s.play(f.animate(rate_func=P.linear).shift(5 * P.RIGHT), run_time=.5)
+        s.wait(3)
+        off = np.array([place(g, tip) - place(g, root) for g in values(s, tmp_path, pld_ir)])
+        assert np.abs(off - (-.8, .3)).max() < .1 and np.allclose(off[-1], (-.8, .3), atol=1e-3)
+
+
+@pytest.mark.parametrize("weight", [0, .15, .45, .5, .6, 1])
+def test_a_figure_goes_round_and_its_tail_does_not_whip(weight, pld_ir, tmp_path) -> None:  # noqa: F811
+    f, s = Rig(joints={"hips": (0, 0), "t1": (-.4, .1), "t2": (-.8, .1), "t3": (-1.2, 0)}, chains={"tail": "hips t1 t2 t3"},
+               loose={"tail": Spring(weight=weight)}), P.Scene(fps=30)
+    s.add(f)
+    seen = watched(s, *(f[n] for n in ("hips", "t1", "t2", "t3")))
+    s.play(P.Rotate(f, -2 * P.TAU, about_point=P.ORIGIN), run_time=4, rate_func=P.linear)  # 6 degrees a frame
+    s.wait(4)
+    d = np.diff([[place(g, k) for k in seen] for g in values(s, tmp_path, pld_ir)], axis=1)
+    turn = np.arctan2(d[..., 1], d[..., 0])
+    step = np.abs(np.angle(np.exp(1j * np.diff(turn, axis=0)))) / D
+    assert step.max() < (15 if weight == .45 else 11) and (weight < .5 or step[:, 0].max() < 7)
+    assert np.allclose(np.angle(np.exp(1j * (turn[-1] - turn[0]))), 0, atol=1e-2)  # it hangs as it did before
+
+
 def test_a_tail_feels_the_figure_go_through_the_scene(pld_ir, tmp_path) -> None:  # noqa: F811
     f, s = fox(), P.Scene(fps=FPS)
     s.add(f)
@@ -93,7 +154,7 @@ def test_a_drawing_bends_by_marks_that_go_with_the_joints(pld_ir, tmp_path) -> N
     assert np.allclose(at(0, 5), reads[0], atol=1e-6) and np.allclose(at(1, 5), reads[1], atol=1e-6)
     assert np.allclose(left, reads[0] - (.3, 0), atol=1e-6) and np.allclose(at(0, 15), left, atol=1e-6)
     assert np.allclose(at(0, -1), (.5, .2), atol=1e-9)
-    assert not np.allclose(at(2, 5), reads[2], atol=.005) and np.allclose(at(2, -1), reads[2], atol=1e-4)  # late, and then there
+    assert np.ptp([np.linalg.norm(at(2, k) - at(4, k)) for k in range(6)]) > .01 and np.allclose(at(2, -1), reads[2], atol=1e-4)  # late, and then there
     g = f.copy()
     assert g["hem"].rig is g and np.allclose(g["hem"].get_center(), f["hem"].get_center())
 

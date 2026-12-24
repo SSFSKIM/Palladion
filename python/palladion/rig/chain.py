@@ -24,6 +24,8 @@ from palladion import expr as X
 STATIONS = 9
 #: The share of the radius of curvature that a point may stand from the middle before it is held back.
 FREE = .6
+#: Where the way on at a joint is shorter than this, its bones folded back on one another to within 17 degrees, the fold says where across is.
+FOLD = .15
 #: How far to either side of a joint a part is round, against how far across it reaches: bent by 80 degrees it is not pressed yet.
 ROUND = 2.5
 
@@ -124,13 +126,20 @@ class Chain:
             across, sides = np.interp(stations, self.start[1:-1], self.across), ([], [])
             for w, dw, wide in zip(share, grows, across):
                 x, y = (mixed(w, [v[c] for v in way]) for c in (0, 1))
-                size = m.sqrt(x * x + y * y + 1e-12)
-                nx, ny = normal(x, y, size, mixed(w, long))
-                dx, dy = (mixed(dw, [v[c] for v in way]) for c in (0, 1)) if wide else (0.0, 0.0)
+                folds = w.max() < .5 + 1e-9  # the ways of its bones can cancel, which leaves none for a normal to stand on
+                size, k = m.sqrt(x * x + y * y + 1e-12), mixed(w, long)
+                nx, ny = normal(x, y, size, k)
+                dx, dy = (mixed(dw, [v[c] for v in way]) for c in (0, 1)) if wide or folds else (0.0, 0.0)
                 bend = float(wide) * (x * dy - y * dx) / (size * size * size)
+                if folds:
+                    # Folded all the way both sides go out round the tip, which points against the turn (dx, dy) of the way. The outer
+                    # side is there at any sharp bend; the inner one comes out as the fold closes, and is the outer one past the half turn.
+                    bent = m.minimum(size / (FOLD * k), 1.0)
+                    out_by = (bent - 1) * thin(k, 1.0) / m.sqrt(dx * dx + dy * dy + 1e-12)
+                    nx, ny, tx, ty = bent * nx, bent * ny, out_by * dx, out_by * dy
                 for side, to in zip((1, -1), sides):
                     f = _held(side * bend, m) if wide else 1.0
-                    to.append((f * nx, f * ny))
+                    to.append((f * nx + side * tx, f * ny + side * ty) if folds else (f * nx, f * ny))
             out += sides[0] + sides[1]
         return out
 
