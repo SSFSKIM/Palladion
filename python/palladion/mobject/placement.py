@@ -787,6 +787,8 @@ class Placement:
 
     def rescale_to_fit(self, length, dim: int, stretch: bool = False, **kwargs) -> Placement:
         old_length = fold(self.length_over_dim(dim))
+        if is_expr(old_length) and not _handle.is_view(self) and not (_IN_CALL and CALL.get() is not None):
+            old_length = standing(self, [old_length])[0]
         if not is_expr(old_length):
             if old_length == 0:  # Manim leaves a shape of no extent as it is
                 return self

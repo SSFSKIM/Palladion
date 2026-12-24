@@ -497,6 +497,7 @@ class ScriptState:
         self._schedule: list = []  # (the play, the item) of each updater item, in order
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
         self.worn: set[int] = set()  # ids of the sources whose shadow is a copy of their target
+        self.drawn: dict = {}  # id(handle) -> `mobject.pose.Drawn`, of what a play or a line drew as another object
         self.plays = 0  # the plays applied
         self.line = 0  # where the last one stands in the order the script made things (`making_order`)
         self.frame = None  # the camera's frame after them, `((x, y), height)`; None: as authored
@@ -699,6 +700,15 @@ class ScriptState:
         for real in reachable([h]):
             self._mark(real, mark)
         self._mark_above(h, mark)
+        self._mark_worn(h, mark)
+
+    def _mark_worn(self, h, mark: _Unknown) -> None:
+        """A group that wears another answers for what it holds, which `h` no longer is as it was."""
+        from .regroup import above
+
+        for group in above(h)[1:] if self.worn else ():
+            if id(group) in self.worn:
+                self._mark(group, mark)
 
     def _mark(self, real, mark: _Unknown, marks=None) -> None:
         marks = self.unknown if marks is None else marks
@@ -1379,6 +1389,11 @@ class ScriptState:
                 if "_placements" not in vars(item):
                     raise
                 return _Leaf(item, _Decision.unknown("puts back a layout one of whose items a play replaced"), place, item, end)
+        if "_placements" in vars(item):
+            from palladion.mobject.pose import unsettled
+
+            if why := unsettled(item):
+                return _Leaf(now, _Decision.unknown(why), place, item, end)
         return _Leaf(now, self._decide(now, end), place, item, end)
 
     def _leaves(self, item, out: list, *, end, place=None) -> None:
@@ -1846,11 +1861,14 @@ class ScriptState:
         for h, now in item._comes_out_as:
             was, new = self.memo.get(id(h)), made[id(now)]
             self.memo[id(h)] = new
+            if item._result_source is not None:
+                self._drew(item, h, new)
             if h.node is not None:
                 self.memo[id(h.node)] = new.node
             for shadow in (self.memo.get(id(g)) for g in above(h)[1:]):
                 if shadow is not None:
                     shadow._submobjects = [new if m is was else m for m in shadow._submobjects]
+            self._mark_worn(h, _Unknown(item, f"gives {h!r} another shape, in a group that an earlier play drew as another object"))
             mark = self.unknown.get(id(h))
             if type(item).__name__ == "Follows" and mark is not None and (mark.reads is _POINTS or item._unplaced):
                 if mark.fields:
@@ -1858,6 +1876,11 @@ class ScriptState:
             else:
                 self.unknown.pop(id(h), None)
             self.pinned.append(h)
+
+    def _drew(self, item, h, now) -> None:
+        from palladion.mobject.pose import Drawn, places
+
+        self.drawn[id(h)] = Drawn(item._made_seq, places(now))
 
     def _replaced(self, item) -> None:
         """Manim's source is left wearing the target's state, its points aligned to the
@@ -1879,11 +1902,13 @@ class ScriptState:
         for real in reachable([source])[1:]:
             self._mark(real, mark)
         self._mark_above(source, mark)
+        self._mark_worn(source, mark)
         self.unknown.pop(id(source), None)  # what an earlier play left unknown of it is overwritten
         self._mark(source, _Unknown(item, f"leaves {source!r} wearing {target!r}'s points aligned to its own, which "
                                           "this build does not follow at the script's line", _POINTS))
         self.memo[id(source)] = worn
         self.worn.add(id(source))
+        self._drew(item, source, worn)
         self.pinned.append(source)
 
     # -- the value a number shows ------------------------------------------------------

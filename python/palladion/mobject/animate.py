@@ -238,7 +238,7 @@ class AnimationBuilder(Animation):
         if "_placements" in vars(self):
             from . import pose
 
-            pose.check(self)
+            pose.check(self, compiler)
         refuse_filled_since(compiler, self, self._left_unfilled(), "`.animate.set_opacity`", chain=True)
         for node in dict.fromkeys(self._ends_nodes):
             for w in compiler.writers(node, "geometry"):
