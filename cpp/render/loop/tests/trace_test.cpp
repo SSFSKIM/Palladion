@@ -3437,6 +3437,8 @@ TEST(TraceLoop, AShotsFirstFrameGoesAheadOfItsWindow) {
   };
   const Ran without = run(Told::Never, 0);
   EXPECT_GT(without.redrawn.size(), 2u) << "nothing here to spare a film";
+  std::printf("[trace] a cut into a shot that needs four times as much, a window of %u: %zu of its frames drawn twice when it isn't told of\n",
+              kWindow, without.redrawn.size() - 1);
   for (const auto& [told, frames] : {std::pair{Told::First, 0u}, {Told::Later, 0u}, {Told::First, 3u}}) {
     SCOPED_TRACE(std::to_string(int(told)) + ", room for " + std::to_string(frames));
     const Ran with = run(told, frames * without.charge);
