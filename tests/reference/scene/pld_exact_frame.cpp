@@ -32,7 +32,7 @@ const char* kUsage =
     "  --tolerance CODES     the standard error sought (0.25)\n"
     "  --seed N              another seed gives an independent picture (1)\n"
     "  --samples-times N     N times the points a pixel was found to need (1; a power of two)\n"
-    "  --most N              the most points of a pixel (262144)\n"
+    "  --most N              the most points of a pixel (1048576)\n"
     "  --only FILE           one byte a pixel, non-zero: draw it; the others are written as NaN\n"
     "  --grid                a formula surface as the package's u_samples by v_samples, not as itself\n"
     "  --finer N             a formula surface's triangles N times closer than 0.01 pixel asks (1)\n"
@@ -61,7 +61,7 @@ int run(int argc, char** argv) {
   std::string surface;
   scene::Ask ask{.threads = int(std::max(1u, std::thread::hardware_concurrency() / 2))};
   scene::Choices choices;
-  std::uint32_t most = 262144;
+  std::uint32_t most = 1048576;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     const auto next = [&]() -> std::string {

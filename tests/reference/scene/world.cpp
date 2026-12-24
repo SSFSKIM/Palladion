@@ -120,6 +120,7 @@ struct Stage::Spot {
   Vec bounce;      // B(v)
   const Lobe* lobe = nullptr;
   std::uint32_t body = 0;
+  std::array<double, 2> place{};  // a formula's parameters
   Vec color, emission;
 
   Vec mirrored(const Vec& l) const {  // F D V n·l times B
@@ -140,19 +141,26 @@ struct Stage::Spot {
 /// Whether a ray from a formula's own point meets one of its triangles only because they lie a little beside the formula.
 bool Stage::own_grain(const Spot& s, const Vec& way, const Meeting& m) const {
   if (m.triangle->body != s.body || !(m.at < grain_[s.body])) return false;
-  // The formula met from there (Newton): another place on it, ahead, or the ray's own start.
+  // The formula met from there (Newton): another place on it, ahead, or the ray's own start. Where it is the start, the
+  // other place may still be a little farther on, so the search begins there too.
   const Body& body = world_.bodies[s.body];
   const auto& corner = body.triangles[m.triangle->index];
   const auto &a = body.places[corner[0]], &b = body.places[corner[1]], &c = body.places[corner[2]];
-  double u = a[0] * (1 - m.b - m.c) + b[0] * m.b + c[0] * m.c, v = a[1] * (1 - m.b - m.c) + b[1] * m.b + c[1] * m.c, t = m.at;
-  for (int i = 0; i < 12; ++i) {
-    const auto [p, du, dv] = body.formula->moves(u, v);
-    const Vec off = s.at + way * t - p, side = cross(du, dv);  // du δu + dv δv − way δt = off
-    const double det = -dot(side, way);
-    if (!(std::fabs(det) > 0)) return true;
-    const double dt = dot(side, off) / det, ru = -dot(cross(off, dv), way) / det, rv = -dot(cross(du, off), way) / det;
-    u += ru, v += rv, t += dt;
-    if (std::fabs(dt) < 1e-12 * (1 + largest(p))) return !(t > 1e-6 * grain_[s.body]);
+  const auto place = [&](std::size_t k) { return a[k] * (1 - m.b - m.c) + b[k] * m.b + c[k] * m.c; };
+  const double u0 = place(0), v0 = place(1);
+  for (const double far : {1.0, 2.0, 4.0, 8.0}) {
+    double u = s.place[0] + (u0 - s.place[0]) * far, v = s.place[1] + (v0 - s.place[1]) * far, t = m.at * far;
+    for (int i = 0; i < 12; ++i) {
+      const auto [p, du, dv] = body.formula->moves(u, v);
+      const Vec off = s.at + way * t - p, side = cross(du, dv);  // du δu + dv δv − way δt = off
+      const double det = -dot(side, way);
+      if (!(std::fabs(det) > 0) || !finite(off)) break;
+      const double dt = dot(side, off) / det;
+      u -= dot(cross(off, dv), way) / det, v -= dot(cross(du, off), way) / det, t += dt;
+      if (!(std::fabs(dt) < 1e-12 * (1 + largest(p)))) continue;
+      if (t > 1e-6 * grain_[s.body] && body.formula->has(u, v)) return false;
+      break;
+    }
   }
   return true;
 }
@@ -337,6 +345,7 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
 Stage::Spot Stage::spot(const Meeting& hit, const Vec& v) const {
   const Triangle& t = *hit.triangle;
   const Body& body = world_.bodies[t.body];
+  Spot s;
   const auto& corner = body.triangles[t.index];
   const auto mixed = [&](const auto& of) { return of[corner[0]] * (1 - hit.b - hit.c) + of[corner[1]] * hit.b + of[corner[2]] * hit.c; };
   Vec p = t.a * (1 - hit.b - hit.c) + t.b * hit.b + t.c * hit.c, g = unit(cross(t.b - t.a, t.c - t.a)), n = g;
@@ -344,7 +353,8 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v) const {
   if (body.formula) {
     const auto &a = body.places[corner[0]], &b = body.places[corner[1]], &c = body.places[corner[2]];
     const auto along = [&](std::size_t k) { return a[k] * (1 - hit.b - hit.c) + b[k] * hit.b + c[k] * hit.c; };
-    const Formula::At at = body.formula->at(along(0), along(1));
+    s.place = {along(0), along(1)};
+    const Formula::At at = body.formula->at(s.place[0], s.place[1]);
     if (finite(at.point) && finite(at.normal)) p = at.point, n = g = at.normal, value = at.value, side = dot(g, v) < 0 ? -1 : 1;
   } else {
     if (!body.normals.empty())
@@ -353,7 +363,6 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v) const {
   }
   g = g * side, n = n * side;
 
-  Spot s;
   s.body = t.body, s.at = p + g * (1e-9 * (1 + largest(p))), s.g = g, s.frame = Frame(n), s.lobe = lobes_[t.body].get();
   s.color = body.palette ? body.palette->color(value, body.color) : body.colors.empty() ? body.color : mixed(body.colors);
   s.emission = body.emission;

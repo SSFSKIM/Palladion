@@ -25,6 +25,8 @@ class Formula {
   virtual At at(double u, double v) const = 0;
   /// The point and its two derivatives.
   virtual std::array<Vec, 3> moves(double u, double v) const = 0;
+  /// Whether the surface has the place (u, v).
+  virtual bool has(double, double) const { return true; }
 };
 
 /// A colour by a number (package.fbs ColorBy).

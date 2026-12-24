@@ -49,6 +49,10 @@ class Expression : public Formula {
     // Its front is where S_u × S_v points, carried along by a transform that mirrors.
     return {place_.point(d[0]), n * ((mirrored_ ? -1 : 1) / size), value_ < 0 ? 0 : value_ < 3 ? d[0][value_] : d[3].x};
   }
+  bool has(double u, double v) const override {
+    const auto in = [](double x, double a, double b) { return x >= std::min(a, b) && x <= std::max(a, b); };
+    return in(u, domain_[0], domain_[1]) && in(v, domain_[2], domain_[3]);
+  }
 
  private:
   std::array<Vec, 4> duals(double u, double v) const {
