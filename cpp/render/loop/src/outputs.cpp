@@ -88,7 +88,7 @@ Fragment plan(Out k, const PlanContext& pc) {
     p.uses.push_back({SlotRef::output(), Write, gpu::kStageCompute});
   }
   p.cost = cost_of(k, pc.device_class);
-  p.cut = CutAxis{output_axis(kind_of(k)), linear(k) ? kWideCells.pairs() : 1, std::nullopt};
+  p.cut = CutAxis{output_axis(kind_of(k)), finest_pairs(bits_of(k), linear(k) ? &kWideCells : nullptr), std::nullopt};
   Fragment f;
   if (linear(k)) {
     p.uses.push_back({SlotRef::own(0), Write, gpu::kStageCompute});
@@ -192,7 +192,7 @@ void record(Out k, RecordContext& c) {
       p.output = block;
       p.pitch = linear(k) ? surface_pitch(c.width, bits_of(k)) : x.width;
       const bool packed = linear(k) || (vk && packable(x.width));
-      const auto& group = packed ? abi::kWideGroup : abi::kNv12Group;
+      const auto& group = !packed ? abi::kNv12Group : bits_of(k) == 10 ? abi::kWideGroup10 : abi::kWideGroup;
       const auto threads = packed ? (x.width + 3) / 4 : nv12_threads(x.width);
       e->dispatch(c.pipelines[packed && k == Out::Nv12 ? 1 : 0], &p, sizeof p, groups(threads, group[0]), groups(units, group[1]));
     } else {
@@ -363,13 +363,13 @@ abi::Rows abi::video_rows_block(std::uint32_t bits, ir::OutputTransform output) 
 //     fallback codes each texel twice). These are provisional active-clock estimates, not idle wake-up bounds.
 // One dispatch a chunk (Cost::dispatches 1): record makes exactly one.
 //       linear   pack32's work into device memory instead of Readback: charged as pack32.
-// The 10-bit samples of either surface form are charged as its 8-bit ones: on an L4 they took 84 ps a texel at most.
+//       10 bits  in either surface form 84 ps a texel at most on an L4 as a mean, and SHARPENED.
 //       wide     an output beside sRGB, each texel of which takes a matrix and a table from memory. vulkan_core: nine rounds on
 //                an L4 with its clocks asked for at 2040/6251 MHz, the worst round's median 0.153 / 0.651 ms, so 78 ps
 //                a texel; PQ, whose texels are counted as often as they are coded, 41 ps. apple_tile: 164 ps at most on
-//                the mini beside other work, doubled as the others are.
+//                the mini beside other work, doubled as the others are. Before chroma was sharpened, which is added.
 Cost output_cost(OutputKind k, gpu::DeviceClass c) { return cost_of(out_of(k), c); }
-Cost linear_surface_cost() { return cost_of(Out::Linear, gpu::DeviceClass::VulkanCore); }
+Cost linear_surface_cost(std::uint32_t bits) { return cost_of(bits == 10 ? Out::Linear10 : Out::Linear, gpu::DeviceClass::VulkanCore); }
 Cost wide_surface_cost(bool one_plane, gpu::DeviceClass c) { return cost_of(one_plane ? Out::LinearWide : Out::PlanesWide, c); }
 
 namespace {
@@ -379,12 +379,12 @@ Cost cost_of(Out k, gpu::DeviceClass c) {
   switch (k) {
     case Out::Rgba8: pixel_fs = apple ? 300'000 : 310'000; break;
     case Out::Nv12:
-    case Out::Linear:
-    case Out::Linear10: pixel_fs = apple ? 500'000 : 140'000; break;
-    case Out::LinearWide: pixel_fs = 80'000; break;
-    case Out::Planes:
-    case Out::Planes10: pixel_fs = apple ? 300'000 : 140'000; break;
-    case Out::PlanesWide: pixel_fs = apple ? 330'000 : 80'000; break;
+    case Out::Linear: pixel_fs = apple ? 500'000 : 140'000; break;
+    case Out::Linear10: pixel_fs = 160'000; break;
+    case Out::LinearWide: pixel_fs = 120'000; break;
+    case Out::Planes: pixel_fs = apple ? 300'000 : 140'000; break;
+    case Out::Planes10: pixel_fs = apple ? 400'000 : 160'000; break;
+    case Out::PlanesWide: pixel_fs = apple ? 430'000 : 120'000; break;
   }
   Cost cost;
   cost.fixed = fs(apple ? 6'500 * kNs : 8'000 * kNs);
