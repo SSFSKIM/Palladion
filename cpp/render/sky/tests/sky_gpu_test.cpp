@@ -336,7 +336,8 @@ TEST(SkyGpu, APaneOnAFloorIsNotTheFloor) {
   std::vector<Arrives> got;
   ASSERT_NO_FATAL_FAILURE(w(frame({kFloor, {{0, 0, pixel / 2}, {1, 1, pixel / 4}, false, .9f}}, from(10, 3), {from(10, 3)}), resources(), got));
   const Arrives& middle = got[std::size_t(w.height / 2) * w.width + w.width / 2];
-  EXPECT_NEAR(middle[0], 2. / 3, .02), EXPECT_NEAR(middle[3], 1, .01);
+  EXPECT_NEAR(middle[0], 2. / 3, .02);
+  EXPECT_NEAR(middle[3], 1, .01);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
