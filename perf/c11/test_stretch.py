@@ -186,6 +186,9 @@ def test_the_page_says_what_the_stills_scored():
         v = [v for k, v in d["stills"].items() if k.startswith(scene)]
         assert (f"| `{scene}`, {len(v)} | **{mean(x['whole'] for x in v):.2f}** | **{min(x['tiles'][0]['score'] for x in v):.2f}** | {mean(sum(t['score'] < 9.75 for t in x['tiles']) for x in v):.0f} | "
                 f"{mean(x['parts']['edges'] for x in v):.2f} | {mean(x['parts']['others'] for x in v):.2f} |") in page
+    mirror = json.loads((stretch.HERE.parent/"stretch/mirror.json").read_text())["seen"]
+    for row, name in (("only the sky, the engine", "the engine"), ("only the sky, exact", "only the sky, exact"), ("one neighbour, and the sky in that", "1 neighbour(s)"), ("two neighbours in a row", "2 neighbour(s)")):
+        assert f"| {row} | " + " | ".join("{whole:.2f}, **{place:.2f}**".format(**mirror[f"{s}, {name}"]) for s in ("gearbox", "classroom")) + " |" in page
     for scene, j in json.loads((stretch.HERE.parent/"stretch/moving.json").read_text())["stretches"].items():
         seen, paused, changing = j["seen"], j["seen"]["paused"], j["parts"]["changing"]
         assert (f"| `{scene}` | {seen['whole']:.2f} | **{seen['place']:.2f}** | {paused['whole']:.2f}, {paused['place']:.2f} | {changing['whole']:.2f}, {changing['place']:.2f} | "

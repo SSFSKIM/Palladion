@@ -49,6 +49,17 @@ The first eight frames gave the same figures within 0.3, but for `classroom`'s f
 
 The causes are read from the difference picture and from what 3d-light and C9 know of the code. Every tile's score: [`lit-stills.json`](stretch/lit-stills.json).
 
+**What metal mirrors of its neighbours is the largest thing still missing.** The table above asks for metal that mirrors the sky alone, as the engine draws it today. Against exact pictures whose metal mirrors all that stands round it (frame 300, paused):
+
+| Metal mirrors | `gearbox`: whole, worst place | `classroom`: whole, worst place |
+|---|---:|---:|
+| only the sky, the engine | 8.50, **6.74** | 8.07, **6.32** |
+| only the sky, exact | 8.54, **6.65** | 8.18, **6.32** |
+| one neighbour, and the sky in that | 9.67, **8.84** | 9.79, **9.54** |
+| two neighbours in a row | 9.92, **9.68** | 9.97, **9.87** |
+
+One neighbour isn't enough for the floor: brass that faces brass, between the teeth of a gear, shows the second. [Record](stretch/mirror.json).
+
 **Edges by themselves are at the limit, not over it.** With exact light and nothing else wrong, four places in a pixel leave the worst place of a paused frame at 9.66 to 9.70 (480 by 270; `classroom`, `diorama`, `gearbox`) and 9.75 (`kirchhoff`,
 1920 by 1080); eight places leave 9.80 to 9.89. Bright lines a pixel wide on black are harder: `hub_gear` at 480 by 270, where nothing but edges is wrong, stands at 9.24 and 9.36. At 1080p its spokes are four times as wide. The bright slivers that jump on `gearbox`'s rims while it turns are the hardest case known: 9.65 to 9.87, sharp, at 1080p.
 "Its edges alone" in the first table is lower, because metal that is too light is brightest there.
