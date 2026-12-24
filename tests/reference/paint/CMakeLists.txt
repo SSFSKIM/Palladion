@@ -7,7 +7,7 @@ pld_library(pld_reference_paint_points SOURCES src/point_picture.cpp PUBLIC_DEPS
 pld_test(pld_reference_paint_test
   SOURCES tests/random_picture.cpp tests/agree_test.cpp
   DEPS pld_reference_paint_points LABELS reference)
-# The random pictures take a minute or two each family: side by side.
+# The random pictures take most of the time: a family each, side by side.
 set_tests_properties(pld_reference_paint_test PROPERTIES ENVIRONMENT "GTEST_FILTER=-Agree.*:Blur.AnyPicture")
 foreach(family Agree.Fills Agree.Strokes Agree.Gradients Agree.Groups Agree.Blurs Blur.AnyPicture)
   add_test(NAME pld_reference_paint_${family} COMMAND pld_reference_paint_test --gtest_filter=${family})

@@ -30,7 +30,11 @@ add_custom_command(
   COMMENT "the modules a package's shader is compiled with"
   VERBATIM)
 
-pld_library(pld_shaderc_messages SOURCES "${_gen}/modules.cpp" "${_gen}/palladion/shaderc/wire/shaderc_generated.h" PUBLIC_DEPS flatbuffers::flatbuffers)
+# FlatBuffers' headers alone, which is all that generated code needs. Its library is built without the sanitizers: linked
+# here it stood before pld_ir in some tests, and its copy of std::vector's functions then took the place of ours, which
+# tell ASan what a vector holds.
+pld_library(pld_shaderc_messages SOURCES "${_gen}/modules.cpp" "${_gen}/palladion/shaderc/wire/shaderc_generated.h")
+target_include_directories(pld_shaderc_messages SYSTEM PUBLIC $<TARGET_PROPERTY:flatbuffers::flatbuffers,INTERFACE_INCLUDE_DIRECTORIES>)
 target_include_directories(pld_shaderc_messages PUBLIC "${_gen}")
 target_include_directories(pld_shaderc_messages PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 

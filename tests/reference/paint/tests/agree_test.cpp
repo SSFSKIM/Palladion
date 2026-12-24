@@ -152,12 +152,13 @@ void tell(const Picture& f, P2 p) {
   }
 }
 
-TEST(Agree, Fills) { agree({.strokes = false, .gradients = false, .groups = false}, 1, 200, 12); }
-TEST(Agree, Strokes) { agree({.strokes = true, .gradients = false, .groups = false}, 100001, 300, 12); }
-TEST(Agree, Gradients) { agree({.strokes = false, .gradients = true, .groups = false}, std::getenv("ONE") ? 200015 : 200001, 300, 12); }
-TEST(Agree, Groups) { agree({.strokes = true, .gradients = true, .groups = true}, 300001, 100, 12); }
+// Few pictures of each family, as every landing draws them, under the sanitizers too: agree.sh draws as many as it is told.
+TEST(Agree, Fills) { agree({.strokes = false, .gradients = false, .groups = false}, 1, 100, 12); }
+TEST(Agree, Strokes) { agree({.strokes = true, .gradients = false, .groups = false}, 100001, 100, 12); }
+TEST(Agree, Gradients) { agree({.strokes = false, .gradients = true, .groups = false}, std::getenv("ONE") ? 200015 : 200001, 100, 12); }
+TEST(Agree, Groups) { agree({.strokes = true, .gradients = true, .groups = true}, 300001, 20, 12); }
 
-TEST(Agree, Blurs) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true}, 500001, 60, 12); }
+TEST(Agree, Blurs) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true}, 500001, 20, 12); }
 
 // Blurred half planes have a closed form, whatever part of a cell the edge cuts.
 TEST(Blur, AnEdge) {
@@ -261,7 +262,7 @@ TEST(Blur, AnyPicture) {
   std::vector<std::thread> pool;
   for (int t = 0; t < 12; ++t)
     pool.emplace_back([&] {
-      for (int seed; (seed = next.fetch_add(1)) < 48;) {
+      for (int seed; (seed = next.fetch_add(1)) < 16;) {
         const bool light = seed % 2 != 0;
         const auto f = std::make_shared<const Picture>(random_picture(600000 + std::uint64_t(seed), {.gradients = false, .groups = false}));
         std::uint64_t s = std::uint64_t(seed) + 77;
@@ -299,7 +300,7 @@ TEST(Blur, AnyPicture) {
       }
     });
   for (auto& t : pool) t.join();
-  std::printf("144 blurred points: at most %.3f codes from the points' mean\n", worst);
+  std::printf("48 blurred points: at most %.3f codes from the points' mean\n", worst);
 }
 
 // `at` is the function whose mean `draw` takes.
