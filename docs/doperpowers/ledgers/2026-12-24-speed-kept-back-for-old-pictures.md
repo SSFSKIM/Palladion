@@ -154,6 +154,8 @@ The switches are on this branch, `scratch/old-bytes`, read from the environment 
 pld-frame-stages rate|passes|dump PACKAGE FIRST COUNT WIDTH HEIGHT 1|8|8v
 ```
 
+The comparisons are in `spikes/old-bytes/`: 4:2:0 (`oldbytes-420*.py`), shutter steps (`oldbytes-err.py`), curves (`oldbytes-tolcmp.py`), 3D edges (`oldbytes-3dedge.py`). Each reads such dumps.
+
 **For an L4, about half an hour, in this order:** `PLD_CULL` (5), the filter in the blur (3; the trial has to be written again), `PLD_TOL=0.025` (6), `PLD_PLAIN_VIEW`. No GPU was free for this work on the 24th, so no GPU time on this page is mine.
 
 `PLD_CENTRE` moves the views of the two-view form too, which is wrong there; its figures for that form were left out.
