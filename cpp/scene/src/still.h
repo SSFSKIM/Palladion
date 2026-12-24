@@ -69,6 +69,8 @@ class StillFinder {
   /// When the size changes that the places of a layer's node and of those above it, up to below the view group, give to its
   /// space, or what those above it give to a stroke.
   StillTimes size_of_layer(std::uint32_t layer);
+  /// When a group's own fading changes, or whether its mask is shown.
+  StillTimes find_group(std::uint32_t node);
   /// When the size changes that the node's own place gives to what is under it: its Scale, or where a layout places it, its place.
   StillTimes size(std::uint32_t node);
 
