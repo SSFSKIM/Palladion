@@ -162,24 +162,26 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
         if (wanted(i, j)) return true;
     return false;
   };
-  const auto add = [&](Round& to_round, const Classes& classes, int round, int x, int y, std::uint32_t from, std::uint32_t to, const Stage::Search& search) {
+  const auto add_batch = [&](std::uint32_t b, Round& to_round, const Classes& classes, int round, int x, int y, std::uint32_t from, std::uint32_t to, const Stage::Search& search) {
     const std::uint64_t pixel = mix(mix(ask.seed * 4 + std::uint64_t(round)) ^ at(x, y));
-    for (std::uint32_t b = 0; b < std::uint32_t(kBatches); ++b)
-      for (std::uint32_t i = from; i < to; ++i) {
-        // Of places, each has its own points for the light that arrives there.
-        const std::uint32_t many = std::uint32_t(ask.places.size()), place = many ? i % many : 0;
-        const Point point(mix(pixel + b) + place, many ? i / many : i);
-        const Pair p = many ? ask.places[place] : point.pair(0);
-        const std::size_t k = instant(point), c = b * classes.share.size() + (classes.of.empty() ? 0 : classes.of[k]);
-        if (!ask.covered && covers(classes.paint[c % classes.share.size()])) {
-          ++to_round.points[c];  // whatever is behind it
-          continue;
-        }
-        const Stage::Seen seen = instants[k]->see((x + p.a) / w, (y + p.b) / h, aspect, point, search);
-        ++to_round.points[c];
-        if (const Over* o = over(k)) to_round.tally[c].add(seen, o->alpha(x + p.a, y + p.b));
-        else to_round.tally[c].add(seen);
+    for (std::uint32_t i = from; i < to; ++i) {
+      // Of places, each has its own points for the light that arrives there.
+      const std::uint32_t many = std::uint32_t(ask.places.size()), place = many ? i % many : 0;
+      const Point point(mix(pixel + b) + place, many ? i / many : i);
+      const Pair p = many ? ask.places[place] : point.pair(0);
+      const std::size_t k = instant(point), c = b * classes.share.size() + (classes.of.empty() ? 0 : classes.of[k]);
+      if (!ask.covered && covers(classes.paint[c % classes.share.size()])) {
+        ++to_round.points[c];  // whatever is behind it
+        continue;
       }
+      const Stage::Seen seen = instants[k]->see((x + p.a) / w, (y + p.b) / h, aspect, point, search);
+      ++to_round.points[c];
+      if (const Over* o = over(k)) to_round.tally[c].add(seen, o->alpha(x + p.a, y + p.b));
+      else to_round.tally[c].add(seen);
+    }
+  };
+  const auto add = [&](Round& to_round, const Classes& classes, int round, int x, int y, std::uint32_t from, std::uint32_t to, const Stage::Search& search) {
+    for (std::uint32_t b = 0; b < std::uint32_t(kBatches); ++b) add_batch(b, to_round, classes, round, x, y, from, to, search);
   };
 
   Picture out{.width = w, .height = h};
@@ -263,37 +265,105 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
   };
   std::vector<std::uint32_t> need(pixels, 0);
   std::vector<Ways> ways(pixels);
+  // What a pixel's points need beside their number.
+  struct How {
+    Classes classes;
+    Bend bend, mirrored;
+    Ways many;
+    bool neighbours;
+    Stage::Search search() const { return search(many); }
+    Stage::Search search(const Ways& w) const { return {.ways = w.even, .bend = &bend, .mirrored = w.mirrored, .bend_mirrored = neighbours ? &mirrored : nullptr}; }
+  };
+  const auto how = [&](int x, int y) { return How{classes_of(x, y), bend_of(found, x, y), bend_of(found_mirrored, x, y), ways[at(x, y)], neighbours}; };
+  // A pixel that needs many points is not one thread's: its batches are drawn side by side, after the others.
+  constexpr std::uint32_t kMany = 1024;
+  struct Hard {
+    int x, y;
+    std::uint32_t n;
+    Round round;
+  };
+  std::mutex mutex;
+  std::vector<Hard> hard;
+  // Adds to each of `these` its batches' points from `from(h)` to `h.n`, of a round of points.
+  const auto side_by_side = [&](std::span<Hard> these, int round, auto&& from) {
+    rows(int(these.size()) * kBatches, ask.threads, rays, [&](int k) {
+      Hard& p = these[std::size_t(k / kBatches)];
+      const How h = how(p.x, p.y);
+      add_batch(std::uint32_t(k % kBatches), p.round, h.classes, round, p.x, p.y, from(p), p.n, h.search());
+    });
+  };
+  const auto good = [&](const Round& r, const Classes& classes) { return largest(judged(r, classes, look).error) <= 0.7 * ask.tolerance; };
+  // The first few to look good enough do so partly by luck, and more of the same cost little where they are few.
+  const auto needs = [&](int x, int y, std::uint32_t n) { need[at(x, y)] = n <= 16 * ask.least ? std::min(2 * n, ask.most) : n; };
   rows(h, ask.threads, rays, [&](int y) {
     for (int x = 0; x < w; ++x) {
       if (!near_wanted(x, y)) continue;
-      const Bend bend = bend_of(found, x, y), mirrored = bend_of(found_mirrored, x, y);
-      const Classes classes = classes_of(x, y);
-      const bool hidden = !ask.covered && std::all_of(classes.paint.begin(), classes.paint.end(), covers);
-      const auto good = [&](const Round& r) { return largest(judged(r, classes, look).error) <= 0.7 * ask.tolerance; };
-      const auto look_in = [&](Round& r, const Ways& w, std::uint32_t from, std::uint32_t to) {
-        add(r, classes, 2, x, y, from, to, {.ways = w.even, .bend = &bend, .mirrored = w.mirrored, .bend_mirrored = neighbours ? &mirrored : nullptr});
-      };
-      if (neighbours && !hidden && classes.of.empty()) {
-        Round few(classes.share.size());
-        look_in(few, {}, 0, ask.least);
-        if (good(few)) {
-          need[at(x, y)] = std::min(2 * ask.least, ask.most);
+      How p = how(x, y);
+      const bool hidden = !ask.covered && std::all_of(p.classes.paint.begin(), p.classes.paint.end(), covers);
+      if (neighbours && !hidden && p.classes.of.empty()) {
+        Round few(p.classes.share.size());
+        add(few, p.classes, 2, x, y, 0, ask.least, p.search({}));
+        if (good(few, p.classes)) {
+          needs(x, y, ask.least);
           continue;
         }
       }
-      const Ways many = ways[at(x, y)] = hidden ? Ways{} : ways_of(x, y, bend, mirrored);
-      Round round(classes.share.size());
+      if (!hidden) ways[at(x, y)] = p.many = ways_of(x, y, p.bend, p.mirrored);
+      Round round(p.classes.share.size());
       std::uint32_t n = 0;
+      bool enough = false;
       // Where the overlay changes, every class has points in every batch.
-      for (std::uint32_t next = classes.of.empty() ? ask.least : std::max(ask.least, std::uint32_t(std::bit_ceil(2 * instants.size())));; next *= 2) {
-        look_in(round, many, n, next);
+      for (std::uint32_t next = p.classes.of.empty() ? ask.least : std::max(ask.least, std::uint32_t(std::bit_ceil(2 * instants.size())));; next *= 2) {
+        add(round, p.classes, 2, x, y, n, next, p.search());
         n = next;
-        if (n >= ask.most || good(round)) break;
+        enough = n >= ask.most || good(round, p.classes);
+        if (enough || n >= kMany) break;
       }
-      // The first few to look good enough do so partly by luck, and more of the same cost little where they are few.
-      need[at(x, y)] = n <= 16 * ask.least ? std::min(2 * n, ask.most) : n;
+      if (enough) needs(x, y, n);
+      else {
+        const std::scoped_lock lock(mutex);
+        hard.push_back({x, y, n, std::move(round)});
+      }
     }
   });
+  while (!hard.empty()) {
+    for (Hard& p : hard) p.n *= 2;
+    side_by_side(hard, 2, [](const Hard& p) { return p.n / 2; });
+    std::vector<std::uint8_t> done(hard.size());
+    rows(int(hard.size()), ask.threads, rays, [&](int k) {
+      const Hard& p = hard[std::size_t(k)];
+      if (p.n < ask.most && !good(p.round, classes_of(p.x, p.y))) return;
+      needs(p.x, p.y, p.n), done[std::size_t(k)] = 1;
+    });
+    std::vector<Hard> left;
+    for (std::size_t k = 0; k < hard.size(); ++k)
+      if (!done[k]) left.push_back(std::move(hard[k]));
+    hard = std::move(left);
+  }
+
+  const auto finish = [&](int x, int y, std::uint32_t n, const Round& round, const Classes& classes) {
+    const Value v = judged(round, classes, look);
+    Vec light, spread;
+    double over_error = 0;
+    for (const Over* o : ask.over) over_error = std::max(over_error, o->error(x, y));
+    const auto batch_light = [&](int k) {
+      Vec sum;
+      for (std::size_t c = 0; c < classes.share.size(); ++c) sum += round.tally[std::size_t(k) * classes.share.size() + c].radiance;
+      return sum / double(n);
+    };
+    for (int k = 0; k < kBatches; ++k) light += batch_light(k) / kBatches;
+    for (int k = 0; k < kBatches; ++k) {
+      const Vec off = batch_light(k) - light;
+      spread += off * off / (kBatches * (kBatches - 1));
+    }
+    for (int k = 0; k < 3; ++k) {
+      out.radiance[at(x, y) * 3 + std::size_t(k)] = float(light[k]);
+      out.radiance_error[at(x, y) * 3 + std::size_t(k)] = float(std::sqrt(spread[k]));
+      out.value[at(x, y) * 3 + std::size_t(k)] = float(v.code[k] / 255);
+      out.error[at(x, y) * 3 + std::size_t(k)] = float(v.error[k] + over_error);
+    }
+    out.samples[at(x, y)] = n * kBatches;
+  };
   rows(h, ask.threads, rays, [&](int y) {
     for (int x = 0; x < w; ++x) {
       if (!wanted(x, y)) continue;
@@ -304,31 +374,20 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
       n *= ask.times;
       const Classes classes = classes_of(x, y);
       Round round(classes.share.size());
-      const Bend bend = bend_of(found, x, y), mirrored = bend_of(found_mirrored, x, y);
-      const Ways& many = ways[at(x, y)];
-      add(round, classes, 3, x, y, 0, n, {.ways = many.even, .bend = &bend, .mirrored = many.mirrored, .bend_mirrored = neighbours ? &mirrored : nullptr});
-      const Value v = judged(round, classes, look);
-      Vec light, spread;
-      double over_error = 0;
-      for (const Over* o : ask.over) over_error = std::max(over_error, o->error(x, y));
-      const auto batch_light = [&](int k) {
-        Vec sum;
-        for (std::size_t c = 0; c < classes.share.size(); ++c) sum += round.tally[std::size_t(k) * classes.share.size() + c].radiance;
-        return sum / double(n);
-      };
-      for (int k = 0; k < kBatches; ++k) light += batch_light(k) / kBatches;
-      for (int k = 0; k < kBatches; ++k) {
-        const Vec off = batch_light(k) - light;
-        spread += off * off / (kBatches * (kBatches - 1));
+      if (n > kMany) {
+        const std::scoped_lock lock(mutex);
+        hard.push_back({x, y, n, std::move(round)});
+        continue;
       }
-      for (int k = 0; k < 3; ++k) {
-        out.radiance[at(x, y) * 3 + std::size_t(k)] = float(light[k]);
-        out.radiance_error[at(x, y) * 3 + std::size_t(k)] = float(std::sqrt(spread[k]));
-        out.value[at(x, y) * 3 + std::size_t(k)] = float(v.code[k] / 255);
-        out.error[at(x, y) * 3 + std::size_t(k)] = float(v.error[k] + over_error);
-      }
-      out.samples[at(x, y)] = n * kBatches;
+      const How p = how(x, y);
+      add(round, classes, 3, x, y, 0, n, p.search());
+      finish(x, y, n, round, classes);
     }
+  });
+  side_by_side(hard, 3, [](const Hard&) { return 0u; });
+  rows(int(hard.size()), ask.threads, rays, [&](int k) {
+    const Hard& p = hard[std::size_t(k)];
+    finish(p.x, p.y, p.n, p.round, classes_of(p.x, p.y));
   });
   out.rays = rays;
   out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
