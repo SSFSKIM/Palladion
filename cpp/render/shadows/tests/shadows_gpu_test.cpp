@@ -298,6 +298,38 @@ TEST(ShadowsGpu, AClosedRoomIsDark) {
   }
 }
 
+// An edge narrower than a pixel is the share of the pixel that it leaves in the light, whichever way it goes: rays that start
+// from a part of the pixel alone draw it as steps.
+TEST(ShadowsGpu, ASharpEdgeIsEvenAcrossItsPixels) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 480, w.ask->height = 270, w.ask->exact = 256;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  for (const float turn : {.1f, .5f, 1.2f}) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {16, 9};
+    scene::CameraStep c;
+    const float s = std::sin(turn), o = std::cos(turn);
+    c.view_from_world = {o, s, 0, 0, -s, o, 0, 0, 0, 0, 1, 0, 0, 0, -20, 1};
+    c.projection = schema::Projection::Orthographic;
+    c.ortho_height = 2, c.near = .1f, c.far = 100;
+    v.steps = {c};
+    b.view(v);
+    b.lamp(sun({.3f, .1f, 1}, .004f));
+    b.draw3(box(kFloor)), b.draw3(box({{0, 0, .1f}, {.5f, .4f, .01f}}));
+    const auto d = b.finish();
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    double off = 0;
+    U some = 0;
+    for (const Seen& at : w.seen)
+      if (at.arrived[0] > .1f && at.arrived[0] < .9f && at.picture[3] == 1) off += std::abs(at.arrives[0] - at.arrived[0]), ++some;
+    std::printf("[shadows] an edge turned by %.1f: %.4f off, %u pixels\n", double(turn), off / some, some);
+    EXPECT_GT(some, 100u);
+    EXPECT_LT(off / some, .09);  // .07 by the 16 rays; .15 from between the four samples alone
+  }
+}
+
 // A surface that changes its shape has another at each moment, none of which is to shade the one that the view shows.
 TEST(ShadowsGpu, AShapeThatChangesDoesNotShadeItself) {
   PLD_SHADOWS_OPEN(dev);
