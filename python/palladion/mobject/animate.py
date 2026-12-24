@@ -656,6 +656,11 @@ class AnimationBuilder(Animation):
                          and h.node is not None and not (grouping(h) and any_on(h))]
         self._members_before = members
         self._layout_undo = undo  # this adoption's own undo of what it wrote on the items, or None
+        if shown := next((h for h in self._presence()[0] if id(h) not in seen and any_on(h)), None):
+            from palladion.timeline.facts import refuse_join
+
+            self._unadopt()
+            refuse_join(real, shown, self)
 
     def _unadopt(self) -> None:
         """Undoes this hand-over's adoption (the compile after it failed): the container's

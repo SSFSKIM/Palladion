@@ -43,8 +43,8 @@ def refuse(compiler) -> None:
                 continue
             if id(other) not in changes:
                 changes[id(other)] = _changes(other)
-            changed, looks = changes[id(other)]
-            if found.paint and not looks or not changed or compiler.before(it, other):
+            changed, of = changes[id(other)]
+            if not changed or found.of.isdisjoint(of) or compiler.before(it, other):
                 continue
             if not changed.keys().isdisjoint(ids) or found.functions and reaches(found.functions, set(changed)):
                 name, x = it._read_at_line, it.mobjects[0]
@@ -56,7 +56,7 @@ def refuse(compiler) -> None:
 
 
 def _changes(item) -> tuple:
-    """`({id: object}` of what `item` leaves changed, whether its look is among it`)`."""
+    """`({id: object}` of what `item` leaves changed, what of them: "look", "place"`)`."""
     from palladion.animation.movement import MoveAlongPath
     from palladion.animation.rotation import Rotate, Rotating
     from palladion.mobject.animate import AnimationBuilder
@@ -65,11 +65,14 @@ def _changes(item) -> tuple:
     from .script_state import _NOOP, ScriptState, _touched
 
     if ScriptState._decide(item, None).kind == _NOOP:
-        return {}, False
-    looks = any(v._paint for v in item._views.views.values()) if isinstance(item, AnimationBuilder) else not isinstance(
-        item, (Rotate, Rotating, MoveAlongPath))
+        return {}, ()
+    of = ("place",) if isinstance(item, (Rotate, Rotating, MoveAlongPath)) else ("look", "place")
+    if isinstance(item, AnimationBuilder):
+        views = item._views.views.values()
+        if any(v._paint for v in views) != (moves := any(v._ops or v._values for v in views)):
+            of = ("place",) if moves else ("look",)
     tracker = vars(item).get("tracker")
-    return {id(m): m for m in reachable([*_touched(item), *([] if tracker is None else [tracker])])}, looks
+    return {id(m): m for m in reachable([*_touched(item), *([] if tracker is None else [tracker])])}, of
 
 
 __all__ = ["refuse"]

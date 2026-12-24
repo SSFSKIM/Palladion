@@ -13,6 +13,7 @@ import pytest
 from palladion import timeline as TL
 from palladion.core.nodes import ITEM_ALIGN
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.layout import Flex, Grid
 from palladion.layout.measure import RecordedLayout, layout_request
 from palladion.mobject import Group, VGroup, using_measure_provider
@@ -459,14 +460,14 @@ def test_f3_an_object_on_the_scene_beside_its_container_is_adopted_as_a_plain_it
     assert Package(s.to_wire()).children("t") == pieces(t)
 
 
-def test_f3_an_object_on_screen_joined_on_animate_stays_drawn_over_the_wait() -> None:
+def test_f3_an_object_on_screen_joined_on_animate_is_refused_however_it_joins() -> None:
     for join in (lambda row, t: row.animate.add(t), lambda row, t: row.animate.insert(0, t),
                  lambda row, t: row.animate.add_to_back(t)):
         t, a = table(), rect(key="a")
         row = Flex(a, key="row")
-        p, w = emitted(row, t, timeline=TL.Sequential(TL.Wait(1), join(row, t)))
-        assert sorted(p.children("row")) == ["a", "t"] and p.children("") == ["row"]
-        assert _visible(w, "t") == (None, []) and _visible(w, "t.entry.1.1") == (None, [])
+        with pytest.raises(DiagnosticError, match="at a place of its own"):
+            emitted(row, t, timeline=TL.Sequential(TL.Wait(1), join(row, t)))
+        assert row.submobjects == [a]
 
 
 def test_f4_a_member_that_is_also_a_piece_of_an_object_is_refused() -> None:
@@ -550,18 +551,14 @@ def _visible(w: bytes, key: str):
     return m.base.get((i, P.Visible)), [c.end for c in m.clips(i, P.Visible)]
 
 
-def test_r1_a_plain_item_on_screen_joined_on_animate_stays_drawn() -> None:
-    a, x = rect(key="a"), rect(key="x")
+@pytest.mark.parametrize("make", [lambda: rect(key="x"), table])
+def test_r1_what_is_on_screen_joined_on_animate_is_refused(make) -> None:
+    """It would stand in its slot from the first frame, where the scene shows it at a place of its own."""
+    x, a = make(), rect(key="a")
     row = Flex(a, key="row")
-    _, w = emitted(row, x, timeline=TL.Sequential(TL.Wait(1), row.animate.add(x)))
-    assert _visible(w, "x") == (None, [])  # on screen from frame 0, before the pose and after it
-
-
-def test_r1_an_object_on_screen_joined_on_animate_stays_drawn_as_a_plain_item_does() -> None:
-    t, a = table(), rect(key="a")
-    row = Flex(a, key="row")
-    _, w = emitted(row, t, timeline=TL.Sequential(TL.Wait(1), row.animate.add(t)))
-    assert _visible(w, "t") == (None, []) and _visible(w, "t.entry.1.1") == (None, [])
+    with pytest.raises(DiagnosticError, match=r"joins <Flex.*at a place of its own.*ReplacementTransform\(x, y\)"):
+        emitted(row, x, timeline=TL.Sequential(TL.Wait(1), row.animate.add(x)))
+    assert row.submobjects == [a]
 
 
 def _read_scaled(scale) -> Flex:
@@ -605,7 +602,7 @@ def test_r4_an_alias_of_an_objects_piece_is_refused_by_its_node() -> None:
     assert _groups_of(t) == []
 
 
-def test_f3_an_object_put_on_screen_since_its_last_settlement_stays_drawn_when_joined() -> None:
+def test_f3_an_object_put_on_screen_since_its_last_settlement_is_refused_when_joined() -> None:
     """(a): on screen through a collection the scene holds, added after its last settlement."""
     t, a, g = table(), rect(key="a"), VGroup()
     row = Flex(a, key="row")
@@ -613,9 +610,8 @@ def test_f3_an_object_put_on_screen_since_its_last_settlement_stays_drawn_when_j
     s.add(row, g)
     g.add(t)
     s.timeline = TL.Sequential(TL.Wait(1), row.animate.add(t))
-    w = s.to_wire()
-    assert Package(w).children("row") == ["a", "t"]
-    assert _visible(w, "t") == (None, []) and _visible(w, "t.entry.1.1") == (None, [])
+    with pytest.raises(DiagnosticError, match="at a place of its own"):
+        s.to_wire()
 
 
 def test_f3_an_object_taken_off_the_scene_since_its_last_settlement_joins_on_animate() -> None:

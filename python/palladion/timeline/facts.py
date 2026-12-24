@@ -73,6 +73,17 @@ def own_z(h):
     return h._z_index if h.node is None else h.node.base("z_index")
 
 
+def refuse_join(layout, x, item) -> None:
+    """`item` gives `layout` the object `x`, which the film shows before that at a place of its own."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    raise DiagnosticError(
+        "MANIM_FORM_UNSUPPORTED", f"{x!r} joins {layout!r} here, and the scene shows it before that, at a place of its "
+        "own. A layout holds an item for the whole film, so it would stand in its slot from the first frame. Give the "
+        "layout a copy, which takes its place here: `y = x.copy()`, then `layout.add(y)` and `scene.replace(x, y)`, or, to "
+        "have it fly there, `scene.play(layout.animate.add(y), ReplacementTransform(x, y))`", *item.site[:2])
+
+
 def _family(handles) -> dict:
     """`{id: handle}` of `handles` and what each holds as it stands."""
     from palladion.mobject.animate import _members_as_they_stand
@@ -95,6 +106,8 @@ class Facts:
         self.pinned = _family(scene._handles)  # whatever is named by its id below, alive as long as this
         self.put = {id(h) for h in scene._handles}  # what was put on the stage by itself
         self.here = set(self.pinned)  # what came on, by itself or in a group, and has not left
+        self.seen = set(self.pinned)  # what ever came on
+        self.items: set = set()  # what joined a layout in the film
         self.holder: dict = {}  # id -> what took its place
         self.front = list(scene._foreground)
         self.told: set = set()  # what was given a z_index in the film
@@ -150,6 +163,7 @@ class Facts:
 
     # -- a play --------------------------------------------------------------------------------
     def play(self, leaves, order) -> None:
+        self._refuse_joins(leaves, order)
         said = [s for i, leaf in enumerate(leaves) for s in self._says(i, leaf, order)]
         said, rivals = self._in_time(said, order) if len(leaves) > 1 and len(said) > 1 else (said, {})
         for s in said:
@@ -163,6 +177,24 @@ class Facts:
                     self.unknown[key] = other.item, s.item
                 elif value is not _INHERITED:
                     self.unknown.pop(key, None)
+
+    def _refuse_joins(self, leaves, order) -> None:
+        """A layout holds what is in it for the whole film, so nothing joins one that the film has shown before,
+        at a place of its own (`refuse_join`)."""
+        for leaf in leaves:
+            if not getattr(leaf.item, "_layout_calls", None):
+                continue
+            layout, (joins, _) = leaf.item.mobject, leaf.item._presence()
+            for x in joins:
+                self.pinned[id(x)] = x
+                if id(x) in self.items or any(x is m for m in layout._submobjects):
+                    continue
+                self.items.add(id(x))
+                family = _family([x])
+                if not self.seen.isdisjoint(family) or any(
+                        getattr(other.item, "introducer", False) and not family.keys().isdisjoint(_family(other.item.mobjects))
+                        and order.apart(other.place, leaf.place) for other in leaves if other is not leaf):
+                    refuse_join(layout, x, leaf.item)
 
     def _says(self, i: int, leaf, order) -> list:
         item, out = leaf.written or leaf.item, []
@@ -216,6 +248,7 @@ class Facts:
         self.pinned.update((id(h), h) for h in given)
         self.put.update(map(id, given))
         self.here |= family.keys()
+        self.seen |= family.keys()
 
     def _go(self, family) -> None:
         self.pinned.update(family)

@@ -609,8 +609,9 @@ def test_do_that_cannot_be_made_inside_a_play_is_refused_by_name():
     s.wait(.1)
     with pytest.raises(NotImplementedError, match=r"Do\(add\).*members.*`x\.add\(\.\.\.\)` on a line of its own"):
         Do(g.add, P.Dot())
-    with pytest.raises(DiagnosticError, match=r"Do\(apply_function\).*in the same play.*on a line of its own"):
-        s.play(Sequential(x.animate.shift(UP), Do(x.apply_function, lambda p: 2 * p)))
+    s.play(Sequential(x.animate.shift(UP), Do(x.apply_function, lambda p: 2 * p)))
+    with pytest.raises(DiagnosticError, match=r"Do\(apply_function\).*changes <Square.*before that.*on a line of its own"):
+        s.to_wire()
 
 
 def test_do_of_a_function_stays_what_a_callback_reads():

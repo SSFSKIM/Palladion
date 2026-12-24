@@ -231,8 +231,9 @@ def _set_apart(state, groups: list):
     carriers = state.with_updaters()
     asks = {id(fn): fn for x in carriers for fn in _functions(state, x) if not then(fn) and reaches([fn], ids)}
     dos = [it for it in _items(scene._plays) if type(it).__name__ == "Do" and not then(it.fn) and reaches([it.fn], ids)]
-    held = [h for h in groups if asks or dos or "_taken_by" in vars(h) or any(x is h for x in carriers) or any(
-        id(m.node) in state._read for m in h.get_family())]
+    listed = {id(h) for it in _items(scene._plays) for h in vars(it).get("_subjects_given") or ()}
+    held = [h for h in groups if asks or dos or "_taken_by" in vars(h) or id(h) in listed or any(
+        x is h for x in carriers) or any(id(m.node) in state._read for m in h.get_family())]
     if not held:
         return list
     slots = state._occupants

@@ -8,6 +8,7 @@ import pytest
 import palladion as P
 from palladion import DOWN, LEFT, RIGHT, UP, Do, FadeIn, FadeOut, Parallel, ReplacementTransform, Sequential, Wait
 from palladion.animation.tests.golden import Evaluated, look, paint_key
+from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.layout.tests.test_number_items import measured  # noqa: F401
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
@@ -316,6 +317,7 @@ STALE = {
     "a function of what moved": (moved, lambda x, y, n: Do(x.apply_function, lambda p: p * np.array([1, 2, 1]))),
     "become what moved": (lambda x, y: y.animate(run_time=.2).shift(3 * UP), lambda x, y, n: Do(x.become, y)),
     "become, about a centre that moved": (moved, lambda x, y, n: Do(x.become, y, match_center=True)),
+    "the place beside another, after a turn": (lambda x, y: x.animate(run_time=.2).rotate(.5), lambda x, y, n: Do(x.always.next_to, y, UP)),
     "the style of what was painted": (lambda x, y: y.animate(run_time=.2).set_color(P.GREEN), lambda x, y, n: Do(x.match_style, y)),
 }
 
@@ -351,20 +353,17 @@ def test_do_of_what_the_play_changes_before_it_is_right_or_refused(case, form, f
 
 @needs_daemon
 @pytest.mark.usefixtures("measured")
-def test_a_number_counted_twice_in_a_play_counts_twice_or_is_refused():
+def test_a_number_counted_twice_in_a_play_is_refused_and_twice_at_a_line_is_two():
     n = P.Integer(1)
     s = scene(n)
-    try:
-        s.play(Sequential(Do(n.increment_value, 1), Wait(.1), Do(n.increment_value, 1), Wait(.1)))
-    except DiagnosticError as e:
-        assert "a line of its own" in str(e)
-    else:
-        assert n.get_value() == 3
+    s.play(Sequential(Do(n.increment_value, 1), Wait(.1), Do(n.increment_value, 1), Wait(.1)))
+    with pytest.raises(DiagnosticError, match="a line of its own"):
+        s.to_wire()
     n = P.Integer(1)
     s = scene(n)
     n.increment_value(1)
     n.increment_value(1)
-    assert n.get_value() == 3
+    assert s._script.shown(n) == 3
 
 
 # -- small ------------------------------------------------------------------------------------------
@@ -398,3 +397,50 @@ def test_what_has_a_gradient_is_turned_and_stretched_at_a_line(edit, film):
         s.wait(.1)
         films.append(boxes(film(s), 1 if late else 0))
     np.testing.assert_allclose(films[0], films[1], atol=1e-6)
+
+
+# -- layouts ------------------------------------------------------------------------------------------
+@needs_daemon
+@pytest.mark.usefixtures("measured")
+@pytest.mark.parametrize("shown", ["before the film", "by a play", "and gone", "never"])
+@pytest.mark.parametrize("layout", [lambda *m: P.Flex(*m, gap=.5), lambda *m: P.Grid(*m, columns=3, column_gap=.5)])
+def test_what_the_film_has_shown_joins_a_layout_as_a_copy(layout, shown, pld_ir, tmp_path):
+    x, q = sq("x").shift(3 * LEFT), sq("q")
+    row = layout(q)
+    s = scene(row, x) if shown in ("before the film", "and gone") else scene(row)
+    if shown == "by a play":
+        s.play(FadeIn(x), run_time=.2)
+    elif shown == "and gone":
+        s.remove(x)
+    s.wait(.2)
+    if shown != "never":
+        with pytest.raises(DiagnosticError, match="joins.*at a place of its own"):
+            row.add(x)
+        return
+    row.add(x)
+    s.wait(.2)
+    at = 3
+    ev = _run(s, tmp_path, pld_ir.exe)
+    assert not ev.visible("x", at - 1) and ev.visible("x", at)
+    assert ev.points("q", at - 1)[:, 0].mean() > ev.points("q", at)[:, 0].mean() + .4 and ev.points("x", at)[:, 0].mean() > .4
+
+
+@needs_daemon
+@pytest.mark.usefixtures("measured")
+@pytest.mark.parametrize("fly", [False, True])
+def test_a_copy_takes_its_place_in_a_layout_as_the_refusal_says(fly, pld_ir, tmp_path):
+    x, q = sq("x").shift(3 * LEFT), sq("q")
+    row = P.Flex(q, gap=.5)
+    s = scene(row, x)
+    y = x.copy()
+    y.node.key = "y"
+    if fly:
+        s.play(row.animate(run_time=.2).add(y), ReplacementTransform(x, y, run_time=.2))
+    else:
+        row.add(y)
+        s.replace(x, y)
+    s.wait(.2)
+    ev = _run(s, tmp_path, pld_ir.exe)
+    assert abs(ev.points("x", 0)[:, 0].mean() + 3) < 1e-3 and ev.visible("x", 0)
+    last = len(ev.frames) - 1
+    assert not ev.visible("x", last) and ev.visible("y", last) and ev.points("y", last)[:, 0].mean() > .6

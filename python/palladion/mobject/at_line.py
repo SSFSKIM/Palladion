@@ -348,7 +348,7 @@ def _worked_out(h, name: str, args, kwargs, setter: bool):
     if painted:  # by one item, which paints the whole of `h`
         painted = h.animate(run_time=0)._paint_each([real for real, *_ in painted], [_look(*x) for x in painted])
         item = painted if item is None else Sequential(item, painted)
-    _found(item, h, name, args, kwargs, paint=not items)
+    _found(item, h, name, args, kwargs, of=("look", "place") if items else ("look",))
     if joins is None:
         return item
     return Regrouped(item, h, joins, {k: v for k, v in vars(now).items() if k not in vars(was)})
@@ -478,9 +478,10 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
         kept = [i for i in unknown if _apart(at, other)[i]]
         sets = [(owner, real, prop, tuple(From(v - place[i]) if real is h.node and prop == "translation" and i in kept
                                           else v for i, v in enumerate(value)), had) for owner, real, prop, value, had in sets]
-    item = Follows(h, sets, now, list(zip(families[0], families[2])), f"{'always.' if always else ''}{name}")
+    name = f"{'always.' if always else ''}{name}"
+    item = Follows(h, sets, now, list(zip(families[0], families[2])), name)
     item._unknown, item._unplaced = unknown, kept
-    return _found(item, h, name, args, kwargs)
+    return _found(item, h, name, (), {}, of=("look" if prop in _PAINT else "place" for _, _, prop, *_ in sets))
 
 
 def _hold_points(a, b, h, name: str) -> None:
@@ -629,24 +630,25 @@ def _look(real, now, props) -> tuple:
 
 @dataclass(frozen=True)
 class _Found:
-    """What a change was worked out from as it was written: after how many plays, from which objects and by what
-    functions; `paint`: from how they are painted alone (`timeline.stale`)."""
+    """What a change was worked out from as it was written: after how many plays, from which objects (`of`: from
+    their "look", their "place" or both) and by what functions (`timeline.stale`)."""
 
     plays: int
     objects: tuple
     functions: tuple
-    paint: bool
+    of: frozenset
 
 
-def _found(item, h, name: str, args, kwargs, *, paint: bool = False):
-    """`item`, which gives `h` what `name(...)` was worked out to give it from what is so at this line."""
+def _found(item, h, name: str, args, kwargs, *, of=("look", "place")):
+    """`item`, which gives `h` what `name(...)` was worked out to give it from what is so at this line. What it
+    follows from there on is not among the arguments."""
     from palladion.timeline.script_state import _operands_of
 
     from .handle import Mobject
 
     given, state = (*args, *kwargs.values()), script()
     found = _Found(0 if state is None else state.plays, (*([h] if isinstance(h, Mobject) else h), *_operands_of(given)),
-                   tuple(v for v in given if callable(v) and not isinstance(v, Mobject)), paint)
+                   tuple(v for v in given if callable(v) and not isinstance(v, Mobject)), frozenset(of))
     stack = [item]
     while stack:
         if (it := stack.pop()) is not None:
