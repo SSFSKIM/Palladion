@@ -1974,6 +1974,8 @@ class Compiler(PresenceMixin):
             self._exprs(clip)
             if not release and c.prop in TRANSFORM:
                 self.moves.record(self, c, interval, clip, lambda p, *cur: tuple(c.value(p, cur)))
+            elif c.prop in TRANSFORM:
+                self.moves.record(self, c, interval, None, lambda p, *cur: tuple(c.value(p, cur)), mode.name)
             self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop),
                                begin=_tween_at(FROM_CURRENT if start is None else start, end, rate, c.prop, 0.0))
             return
@@ -1984,11 +1986,15 @@ class Compiler(PresenceMixin):
 
         delta = None
 
-        def fn(p, *cur):
-            nonlocal delta
+        def edit(p, *cur):
             out = tuple(c.value(p, cur))
             if finish is not None:  # the clip ends on what finish() leaves (its end value is at p = 1)
                 out = tuple(_select_end(p, f, v) for f, v in zip(finish(cur), out, strict=True))
+            return out
+
+        def fn(p, *cur):
+            nonlocal delta
+            out = edit(p, *cur)
             if relative:
                 delta = tuple(v - start for v, start in zip(out, cur, strict=True))
                 out = tuple(b + d for b, d in zip(node.base(c.prop), delta, strict=True))
@@ -2002,11 +2008,10 @@ class Compiler(PresenceMixin):
             self.bound[id(node), c.prop] = self.bound.get((id(node), c.prop), 0) + 1
         else:
             clip = self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
-            if mode is _Write.PERSIST and c.prop in TRANSFORM:
-                self.moves.record(self, c, interval, clip, fn)
             if relative:
                 self.maps.offsets.append((node, clip, clip.expr and delta))  # `fn` leaves delta where it is traced
-                self.maps.accents.append((self.current, c))
+        if c.prop in TRANSFORM:
+            self.moves.record(self, c, interval, None if inside else clip, edit, None if mode is _Write.PERSIST else mode.name)
         self._clip_written(node, c.prop, c.by, None if release and mode is not _Write.KEEP else (lambda cur: fn(1.0, *cur)))
 
     def _comes_back(self, c: Change) -> None:
