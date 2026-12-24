@@ -382,7 +382,7 @@ struct Counts {
   double ring_tris = 0, index_tris = 0, index_grown = 0, tile_tris = 0, shades4 = 0, shades8 = 0, shades64 = 0;
   double crowd[9][4] = {};  // by how many triangles the tile's samples see (up to 4, 8, ...): open pixels, and squared codes of four samples, of clip_tile_ring, of ring3
   double ringed[9] = {}, ringed_pixels = 0;  // triangles of its tile, by an open pixel: seen; by sides 1 to 4; with the index's 2 to 4
-  double label[3] = {0, 0, 0}, labels = 0;  // squared codes under a label along the outline: four samples, areas with the label at four, areas with it at 64
+  double label[4] = {0, 0, 0, 0}, labels = 0, cross[4] = {0, 0, 0, 0};  // squared codes under a label along the outline: four samples, areas with the label at four, areas with it at 64, both as averages over the four quarters
   std::vector<U> tiles;  // the triangles that a tile of 8 x 8 with an edge names
   std::array<double, 65> grown_hist{};
   void add(const Counts& o) {
@@ -390,7 +390,7 @@ struct Counts {
       for (const auto& [to, from] : {std::pair(&why[i], &o.why[i]), std::pair(&why_ring[i], &o.why_ring[i])}) to->error += from->error, to->pixels += from->pixels, to->big += from->big, to->size += from->size;
     pixels += o.pixels, edge4 += o.edge4, edge_true += o.edge_true, surfaces += o.surfaces, tiles_edge += o.tiles_edge, own_tris += o.own_tris;
     near_tris += o.near_tris, grown_tris += o.grown_tris, own_grown += o.own_grown, covered += o.covered, near_open += o.near_open;
-    for (U i = 0; i < 3; ++i) label[i] += o.label[i];
+    for (U i = 0; i < 4; ++i) label[i] += o.label[i], cross[i] += o.cross[i];
     labels += o.labels;
     for (U i = 0; i < 9; ++i) ringed[i] += o.ringed[i];
     ringed_pixels += o.ringed_pixels;
@@ -1002,9 +1002,59 @@ class Study {
         cells[k] += q[s] / in[s];
         if (w.surface[T + i] != under) whole[k] += 1, open_places += 1;
       }
+      std::vector<float> quarters(mean.size());
+      float open_in[4] = {0, 0, 0, 0};
+      for (U i = 0; i < 64; ++i) if (w.surface[T + i] != under) open_in[kAt.nearest4[T + i]] += 1;
+      for (U i = 0; i < 64; ++i) {
+        const U k = of(shown[i], px + kAt.x[T + i], py + kAt.y[T + i]), s = kAt.nearest4[T + i];
+        quarters[k] += open_places > 0 ? open_in[s] / in[s] / in[s] / (open_in[0] / in[0] + open_in[1] / in[1] + open_in[2] / in[2] + open_in[3] / in[3]) : 1 / 64.f;
+      }
       if (open_places == 0) whole = cells;
-      const F3 d[3] = {laid(four_way) - right, laid(cells) - right, laid(whole) - right};
-      for (U i = 0; i < 3; ++i) c.label[i] += double(dot(d[i], d[i]));
+      // Each surface's area goes to the samples that see it first, as much as a quarter holds, and what is left to where there
+      // is room: the four parts still add up to the areas, and the label's four samples still meet what lies under them.
+      std::vector<std::array<float, 4>> part(mean.size(), {0, 0, 0, 0});
+      {
+        std::vector<float> has(mean.size());
+        for (U i = 0; i < 64; ++i) has[of(shown[i], px + kAt.x[T + i], py + kAt.y[T + i])] += 1 / 64.f;
+        float room[4] = {.25f, .25f, .25f, .25f};
+        for (U k = 0; k < mean.size(); ++k) {
+          U n = 0;
+          for (U s = 0; s < 4; ++s) n += w.surface[s] == k;
+          if (!n) continue;
+          const float each = std::min(.25f, has[k] / float(n));
+          for (U s = 0; s < 4; ++s) if (w.surface[s] == k) part[k][s] += each, room[s] -= each;
+          has[k] -= each * float(n);
+        }
+        const float all = room[0] + room[1] + room[2] + room[3];
+        if (all > 0) for (U k = 0; k < mean.size(); ++k) for (U s = 0; s < 4; ++s) part[k][s] += std::max(has[k], 0.f) * room[s] / all;
+      }
+      const auto over = [&](const float (&share)[4]) {
+        std::vector<float> weight(mean.size());
+        for (U k = 0; k < mean.size(); ++k) for (U s = 0; s < 4; ++s) weight[k] += 4 * part[k][s] * share[s];
+        return weight;
+      };
+      const F3 d[4] = {laid(four_way) - right, laid(over(q)) - right, laid(whole) - right, laid(quarters) - right};
+      for (U i = 0; i < 4; ++i) c.label[i] += double(dot(d[i], d[i]));
+      // The same of a label whose edge crosses the pixel anywhere.
+      {
+        U h = U(px) * 73856093u ^ U(py) * 19349663u;
+        h ^= h >> 13, h *= 0x5bd1e995u, h ^= h >> 15;
+        const float turn = float(h & 1023) / 1024 * 6.2831853f, off = (float(h >> 10 & 1023) / 1024 - .5f) * .9f, cx = std::cos(turn), sy = std::sin(turn);
+        const auto under_label = [&](U place) { return cx * (kAt.x[place] - .5f) + sy * (kAt.y[place] - .5f) + off > 0; };
+        std::vector<float> truth(mean.size()), today(mean.size()), exact(mean.size());
+        float covered = 0, seen4 = 0, open64 = 0, share[4];
+        for (U i = 0; i < 256; ++i) if (under_label(T + i)) covered += 1 / 256.f; else truth[w.surface[T + i]] += 1;
+        for (U s = 0; s < 4; ++s) seen4 += share[s] = under_label(s) ? 0.f : 1.f;
+        for (float& v : share) v = seen4 > 0 ? v / seen4 : .25f;
+        for (U s = 0; s < 4; ++s) today[w.surface[s]] += share[s];
+        for (U i = 0; i < 64; ++i) if (!under_label(T + i)) exact[of(shown[i], px + kAt.x[T + i], py + kAt.y[T + i])] += 1, open64 += 1;
+        if (open64 == 0) exact = over(share);
+        const auto laid2 = [&](const std::vector<float>& weight) { const F3 b = mixed(weight, mean); return F3{255 * covered + (1 - covered) * b.x, 255 * covered + (1 - covered) * b.y, 255 * covered + (1 - covered) * b.z}; };
+        if (covered < 1) {
+          const F3 r = laid2(truth), e[4] = {laid2(today) - r, laid2(over(share)) - r, laid2(exact) - r, laid2(over({.25f, .25f, .25f, .25f})) - r};
+          for (U i = 0; i < 4; ++i) c.cross[i] += double(dot(e[i], e[i]));
+        }
+      }
       c.labels += 1;
     }
     const bool tile = tile_edge[std::size_t(py / 8) * ((f.s.width + 7) / 8) + std::size_t(px / 8)] != 0;
@@ -1222,7 +1272,7 @@ int main(int argc, char** argv) try {
         << ",\"covered\":" << c.covered / c.pixels << ",\"edge4\":" << c.edge4 / c.pixels << ",\"edge_true\":" << c.edge_true / c.pixels << ",\"near_open\":" << c.near_open / c.pixels
         << ",\"tiles_edge\":" << c.tiles_edge << ",\"own_tris\":" << c.own_tris / c.pixels << ",\"near_tris\":" << c.near_tris / c.pixels << ",\"grown_tris\":" << c.grown_tris / c.pixels
         << ",\"own_grown\":" << c.own_grown / c.pixels << ",\"ring_tris\":" << c.ring_tris / c.pixels << ",\"index_tris\":" << c.index_tris / c.pixels
-        << ",\"index_grown\":" << c.index_grown / c.pixels << ",\"tile_tris\":" << c.tile_tris / c.pixels << ",\"label\":[" << std::sqrt(c.label[0] / (3 * std::max(1., c.labels))) << "," << std::sqrt(c.label[1] / (3 * std::max(1., c.labels))) << "," << std::sqrt(c.label[2] / (3 * std::max(1., c.labels))) << "]"
+        << ",\"index_grown\":" << c.index_grown / c.pixels << ",\"tile_tris\":" << c.tile_tris / c.pixels << ",\"label\":[" << std::sqrt(c.label[0] / (3 * std::max(1., c.labels))) << "," << std::sqrt(c.label[1] / (3 * std::max(1., c.labels))) << "," << std::sqrt(c.label[2] / (3 * std::max(1., c.labels))) << "," << std::sqrt(c.label[3] / (3 * std::max(1., c.labels))) << "],\"cross\":[" << std::sqrt(c.cross[0] / (3 * std::max(1., c.labels))) << "," << std::sqrt(c.cross[1] / (3 * std::max(1., c.labels))) << "," << std::sqrt(c.cross[2] / (3 * std::max(1., c.labels))) << "," << std::sqrt(c.cross[3] / (3 * std::max(1., c.labels))) << "]"
         << ",\"shades\":[" << c.shades4 / c.pixels << "," << c.shades8 / c.pixels << "," << c.shades64 / c.pixels << "]"
         << ",\"open_tiles\":" << c.tiles.size() << ",\"tile_named\":[" << tenth(.5) << "," << tenth(.9) << "," << tenth(.99) << "," << tenth(1) << "],\"tile_named_all\":" << all_named << ",\"grown_hist\":[";
     for (U i = 0; i < 65; ++i) row << (i ? "," : "") << c.grown_hist[i] / c.pixels;
