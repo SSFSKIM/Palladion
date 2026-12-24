@@ -648,9 +648,9 @@ TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
     std::set<std::string> kinds;
     ir::Hash content;
   };
-  const auto drawn = [&](const std::shared_ptr<SceneWorkers>& of, std::int64_t frame, const std::shared_ptr<const graph::RegistrySnapshot>& r) {
+  const auto drawn = [&](const std::shared_ptr<SceneWorkers>& of, std::int64_t frame, const std::shared_ptr<const graph::RegistrySnapshot>& r, Kept whose = Kept::Worlds) {
     PackageSource source(of, {frame}, r, make_preset("preview", *r, *device), engine.residents(), {{graph::OutputKind::Rgba8}, false, false},
-                         ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, Kept::Worlds);
+                         ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, whose);
     const auto made = source.describe(0, 0);
     Drawn out{made->refusal, {}, {}};
     if (!made->graph) return out;
@@ -672,6 +672,13 @@ TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
   EXPECT_EQ(Describer(flat->scene).describe(6, {.kept = Kept::Worlds}, diag)->digest, Describer(flat->scene).describe(6, {}, diag)->digest);
   EXPECT_NE(Describer(flat->scene).describe(6, {.kept = Kept::All}, diag)->digest, Describer(flat->scene).describe(6, {}, diag)->digest)
       << "the case is one that a preset with kept layers draws otherwise";
+  const auto layers = add_layers(*usual);
+  const Drawn kept = drawn(flat, 6, layers, Kept::All), kept_beside = drawn(flat, 6, add_world(*layers), Kept::All);
+  EXPECT_EQ(kept.refusal + kept_beside.refusal, "");
+  EXPECT_TRUE(kept.kinds.contains("engine.layer2d") || kept.kinds.contains("engine.parts2d"));
+  EXPECT_NE(kept.content, alone.content);
+  EXPECT_EQ(kept.kinds, kept_beside.kinds);
+  EXPECT_EQ(kept.content, kept_beside.content);
 
   // Where they are not, such a frame is refused by name, and the others of its scene are drawn.
   EXPECT_NE(drawn(world, 6, usual).refusal.find("LAYER_UNSUPPORTED"), std::string::npos);

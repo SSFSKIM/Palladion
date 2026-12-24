@@ -44,8 +44,7 @@ struct Parts {
   // is in the registry, and "preview" and the masters of that registry name it. By a member's name, "coverage2d.front" or
   // "coverage2d.records", that member alone, the first wherever it fits. Any other name throws std::runtime_error.
   std::string overlay = "tier0";
-  // Whether "coverage2d" keeps pictures of what stands still in a space that moves (Vulkan alone). Off until
-  // the owner's preview of one picture doesn't pay for it (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md).
+  // Whether "coverage2d" keeps pictures of what stands still in a space that moves (Vulkan alone; add_layers).
   bool layers = false;
   // Of the one scene that a program draws (SceneWorkers::brought): add_rows' tables, null for none.
   std::shared_ptr<const rows::Package> rows{};
@@ -72,6 +71,11 @@ std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistryS
 
 // The registry with engine.meter (render/view3d/meter.h), for a job that measures frames (TodayRoots::measured).
 std::shared_ptr<const graph::RegistrySnapshot> add_meter(const graph::RegistrySnapshot&);
+
+// The registry of "coverage2d" with Parts::layers' nodes. Whose frames read them is the preset's (keeps_layers): the video of
+// a preset that has them is as fast as without, or faster, and takes more memory
+// (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md, "Which preset keeps layers").
+std::shared_ptr<const graph::RegistrySnapshot> add_layers(const graph::RegistrySnapshot&);
 
 // The registry with the nodes that draw layers in the world (cpp/render/world2d), for a scene that may have some
 // (Brought::world), and with Parts::layers' own: those are read from kept pictures. All of them are Vulkan's.
