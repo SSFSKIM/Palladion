@@ -19,6 +19,9 @@ constexpr P kOrderProps[] = {P::ZIndex, P::PaintRank, P::LayerOpacity};
 /// (run_geometry), and its other places do not reach it.
 constexpr P kLinearProps[] = {P::Rotation, P::Angle, P::Scale, P::Choice};
 
+/// 64 MB of them.
+constexpr std::size_t kMostChanges = std::size_t(1) << 22;
+
 bool among(P p, std::span<const P> ids) { return std::find(ids.begin(), ids.end(), p) != ids.end(); }
 
 }  // namespace
@@ -31,6 +34,7 @@ StillFinder::StillFinder(const EvalImpl& e, const Varies& varies) : e_(e), v_(va
   std::vector<std::uint32_t> next(at_node_.begin(), at_node_.end() - 1);
   for (std::uint32_t slot = 0; slot < v_.ever_.size(); ++slot) of_node_[next[e.order[v_.ever_[slot]].node]++] = slot;
   seen_.assign(v_.ever_.size(), 0);
+  visits_ = 64 * seen_.size() + (std::size_t(1) << 20);
 }
 
 void StillFinder::take(std::uint32_t slot) {
@@ -94,12 +98,11 @@ void StillFinder::follow(std::uint32_t slot) {
           take_properties(std::uint32_t(m), kLinearProps);
       break;
     case Kind::Gradient:
-      for (const auto& use : {p.fill_paint, p.stroke_paint}) {
-        if (!use) continue;
-        if (use->box) take_of(n, [](const EvalStep& s) { return s.kind == Kind::Geometry; });
-        take_properties(use->node, eval::kGradientProps);
-        for (std::uint32_t stop : use->stops) take_properties(stop, eval::kStopProps);
-      }
+      p.each_paint([&](const eval::NodePrep::PaintPrep& use) {
+        if (use.box) take_of(n, [](const EvalStep& s) { return s.kind == Kind::Geometry; });
+        take_properties(use.node, use.image ? std::span<const P>(eval::kImageProps) : std::span<const P>(eval::kGradientProps));
+        for (std::uint32_t stop : use.stops) take_properties(stop, eval::kStopProps);
+      });
       break;
     case Kind::Content: break;
   }
@@ -110,7 +113,8 @@ void StillFinder::walk() {
   while (!stack_.empty() && !always_) {
     const std::uint32_t slot = stack_.back();
     stack_.pop_back();
-    always_ = v_.own_changes(slot, found_, placed_);
+    always_ = v_.own_changes(slot, found_, placed_) || visits_ == 0 || kept_ + found_.size() > kMostChanges;
+    visits_ -= visits_ > 0;
     if (!always_) follow(slot);
   }
   stack_.clear();
@@ -188,6 +192,7 @@ StillTimes StillFinder::joined() {
     else
       made.changes_.push_back(c);
   made.changes_.shrink_to_fit();
+  kept_ += made.changes_.size();
   return made;
 }
 

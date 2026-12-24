@@ -274,6 +274,32 @@ TEST(SceneStill, AViewGroupMovesWhatStandsUnderIt) {
             (std::vector<Stretch>{{0, 10}} + moved + std::vector<Stretch>{{15, 20}} + wide + std::vector<Stretch>{{25, 30}} + turned + std::vector<Stretch>{{35, kFrames}}));
 }
 
+/// What a shape is painted with moves in it while the shape stands: a gradient's stop and end, a picture.
+TEST(SceneStill, WhatPaintsAShapeCounts) {
+  Package s;
+  Spans span{s, {}};
+  std::array<std::uint32_t, 4> shapes;
+  for (std::uint32_t& n : shapes) n = s.path(0, unit_square()), styled(s, n);
+  std::array<std::uint32_t, 2> stops, ways, images;
+  for (std::size_t k = 0; k < 2; ++k) {
+    stops[k] = s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}});
+    ways[k] = s.gradient<S::LinearGradientT>(stops[k], {0, 0, 0}, {1, 0, 0});
+    images[k] = s.image_paint(eval::test::image_data(2, 1, std::vector<std::uint8_t>(8, 200)));
+    s.paint_with(shapes[k], k == 0, ways[k]);
+    s.paint_with(shapes[2 + k], k == 0, images[k]);
+  }
+  s.tween(stops[0] + 1, P::StopOffset, span(5, 4), constant({0}), constant({0.5}));
+  s.tween(ways[1], P::GradientTo, span(15, 4), constant({1, 0, 0}), constant({2, 1, 0}));
+  s.tween(images[0], P::Translation, span(25, 4), constant({0, 0, 0}), constant({1, 0.5, 0}));
+  s.tween(images[1], P::Angle, span(33, 4), constant({0}), constant({1}));
+  const Opened o = opened(s, span);
+  ASSERT_TRUE(o.scene);
+  for (std::size_t k = 0; k < 4; ++k) {
+    const std::int64_t at = std::array{5, 15, 25, 33}[k];
+    EXPECT_EQ(stretches(o.find({shapes[k]}, eval::kWorldFrame)), (std::vector<Stretch>{{0, at}} + each(at, at + 4) + std::vector<Stretch>{{at + 4, kFrames}})) << k;
+  }
+}
+
 /// A mask that is shown and draws nothing hides its group: its coming counts, and not its shape's alone.
 TEST(SceneStill, AMaskThatIsShownHidesItsGroup) {
   Package s;

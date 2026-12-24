@@ -91,6 +91,9 @@ class StillFinder {
   std::vector<TimeChange> found_, out_;
   std::vector<std::uint32_t> placed_;
   bool always_ = false;
+  // Following is seldom more than a few steps a draw. Once this many are followed or their changes too many to keep, as
+  // where a thousand contents read one long history, whatever is asked is taken to change at every instant.
+  std::size_t visits_ = 0, kept_ = 0;
 };
 
 }  // namespace palladion::scene::detail
