@@ -200,9 +200,11 @@ class Camera(FrameCamera, Mobject):
         node.rotation = L.quaternion(self.azimuth, self.elevation, 0.0)
         self._posed = True  # stated by an author who made it; `_of_scene` makes a scene's own
         if at is not None or turn is not None:
-            made = dict(look_at=(look_at, C.ORIGIN), distance=(distance, 20), azimuth=(azimuth, self._LEVEL["azimuth"][0]),
+            made = dict(distance=(distance, 20), azimuth=(azimuth, self._LEVEL["azimuth"][0]),
                         elevation=(elevation, self._LEVEL["elevation"][0]))
-            said = {k: v for k, (v, unsaid) in made.items() if v is not unsaid and not (np.ndim(v) == 0 and _same(v, unsaid))}
+            said = {k: v for k, (v, unsaid) in made.items() if not _same(v, unsaid)}
+            if look_at is not C.ORIGIN:
+                said["look_at"] = look_at
             self._said_together({**said, **{k: v for k, v in (("at", at), ("roll", roll), ("turn", turn)) if v is not None}})
         stated = at is not None and turn is None and azimuth is not self._LEVEL["azimuth"][0]
         up = {"azimuth": azimuth} if stated else {}

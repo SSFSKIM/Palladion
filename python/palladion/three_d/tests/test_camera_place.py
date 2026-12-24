@@ -140,6 +140,17 @@ def test_it_stands_where_it_is_put_and_looks_where_it_looks(poses):
     assert now(by_angles.at) == pytest.approx(now(by_angles.node.translation))
 
 
+def test_it_looks_at_a_thing_as_that_moves(poses):
+    ball = P.Dot3D((2, 0, 0))
+    s = scene(at=(0, -10, 1), look_at=ball)
+    s.add(ball)
+    s.play(ball.animate.move_to((4, 0, 3)))
+    s.wait(.1)
+    eye, turn = poses(s, 0, 10)
+    assert eye == pytest.approx(np.array([[0, -10, 1]] * 2), abs=1e-4)
+    assert turn[0] == pytest.approx(looking((0, -10, 1), (2, 0, 0)), abs=1e-5) and turn[1] == pytest.approx(looking((0, -10, 1), (4, 0, 3)), abs=1e-5)
+
+
 def test_places_go_straight_and_angles_round_and_each_goes_on_from_the_other(poses):
     s = scene(at=(0, -10, 0))
     s.play(s.camera.animate(rate_func=P.linear).set(at=(10, 0, 5)))
