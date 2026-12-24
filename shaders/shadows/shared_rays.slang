@@ -278,7 +278,12 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
                     if (weight > 0.0) o.arrived = weight * light0[j], o.sent = weight, o.width = width0[j], o.met = width0[j] > 0.0 ? 1.0 : 0.0;
                 }
 #ifdef GLASS
-                if (f->apart != 0u) {
+#ifdef MOVES
+                const bool one = f->rays > 2u;  // of two rays each is of one half of the shutter
+#else
+                const bool one = true;
+#endif
+                if (f->apart != 0u && one) {
                     // What the glass lets by changes little over a lamp: the first ray's stands for all, and neighbours
                     // share theirs as they share the rest.
                     Asked by = {};
@@ -475,12 +480,12 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
 #ifdef GLASS
         if (f->apart != 0u) {
             Asked by = {};
-            for (uint t = 0; t < asks; ++t) ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], o);
-            for (uint t = 0; t < f->apart; ++t) ask<Asks::Glass>(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], by);
+            for (uint t = 0; t < asks; ++t) ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, pointAt(f, table, (16u * set + t) & (64u * f->rays - 1u), spot), o);
+            for (uint t = 0; t < f->apart; ++t) ask<Asks::Glass>(g.scene, g.glass, f, j, spot, pointAt(f, table, (16u * set + t) & (64u * f->rays - 1u), spot), by);
             if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
         } else
 #endif
-        for (uint t = 0; t < asks; ++t) ask(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], o);
+        for (uint t = 0; t < asks; ++t) ask(g.scene, g.glass, f, j, spot, pointAt(f, table, (16u * set + t) & (64u * f->rays - 1u), spot), o);
         light[j] = o.sent > 0.0 ? o.arrived / o.sent : 1.0;
     }
     if (g.spare == nullptr) return keepLight(p, s.index, packLight(light));  // a second view's (from_first.slang)

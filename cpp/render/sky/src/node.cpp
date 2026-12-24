@@ -235,9 +235,9 @@ Sizes sizes(const SizeContext& c, const Quality& quality) {
     const U margin = key || c.width < view.width ? 0 : (c.width - view.width) / 2;  // engine.surfaces.wide's
     if (c.width != view.width + 2 * margin || c.height != view.height + 2 * margin) throw std::invalid_argument("sky: the node's data is of another size");
     if (!key && (!view.source->around || view.source->around->keys.size() < n.inputs[Keys].size())) throw std::invalid_argument("sky: the frame's light from all round is not the node's");
-    const A chunks = key ? 0 : view3d::chunk_draws(view).size();
-    const A through = n.params[kThrough].hash != ir::Hash{} ? view.source->scene3->draws.size() : 0;
-    s.slots = {sizeof(Frame) + 4 * (chunks + through), kTilesHead + 3 * 4 * tiles, kOwnHead + 8 * own, 2 * 16 * (pixels + rest),
+    const A chunks = key ? 0 : (view3d::chunk_draws(view).size() + 3) / 4 * 4;
+    const A through = n.params[kThrough].hash != ir::Hash{} ? taken_by(*view.source->scene3).bytes() : 0;
+    s.slots = {sizeof(Frame) + 4 * chunks + through, kTilesHead + 3 * 4 * tiles, kOwnHead + 8 * own, 2 * 16 * (pixels + rest),
                4 * A((c.width + 3) / 4) * ((c.height + 3) / 4), kOwnHead, sizeof(KeyLights), kOwnHead};
     s.slots.resize(c.fragment.slots.size());
     using namespace rays::parts;
@@ -415,9 +415,9 @@ void put_frame(const CpuContext& c, const Quality& quality) {
       if (d.scene3->draws[after[k]].domain == schema::RadiometricDomain::SceneReferred && !d.around->still[after[k]]) after[k] |= 1u << 31;
   }
   if (n.params[kThrough].hash != ir::Hash{}) {
+    after.resize((after.size() + 3) / 4 * 4);
     f.through = U(after.size());
-    const auto taken = taken_by(*d.scene3);
-    after.insert(after.end(), taken.begin(), taken.end());
+    taken_by(*d.scene3).put(&view, to, sizeof f + after.size() * 4);
   }
   std::memcpy(to, &f, sizeof f);
   std::memcpy(to + sizeof f, after.data(), after.size() * 4);
@@ -426,8 +426,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
 namespace {
 
 ir::Hash through_hash(const scene::Scene3& s) {
-  const auto through = taken_by(s);
-  return through.empty() ? ir::Hash{} : hash_of(through.data(), through.size() * 4);
+  return taken_by(s).hash;
 }
 
 }  // namespace

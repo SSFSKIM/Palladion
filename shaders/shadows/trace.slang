@@ -1,6 +1,7 @@
 // What every kernel of the shadows shares: a frame's lamps and their points, a surface's place, and one ray.
 #pragma once
 #include "../view3d/surfaces.slang"
+#include "../rays/let_by.slang"
 
 // A lamp that casts; shadows.h's CastLamp.
 struct CastLamp {
@@ -24,12 +25,12 @@ struct CastPoint {
 static const uint kMoments = 8u;       // of the shutter: rays::kMoments
 static const uint kNodeLamps = 3u;     // the most of one node
 static const uint kPoints = 256u;
-static const uint kTakes = 1u << 20, kTakesAll = 1u << 30;  // half the light; all of it
 
-// A node's values, in stream memory; frame.h's Frame. After it, in GLASS, a word for each draw, what it takes (kTakes); and
+// A node's values, in stream memory; frame.h's Frame. After it, in GLASS, view3d::Takes (let_by.slang): a word for each draw; and
 // from `moves` on, in MOVES, a uint4 whose x is how many things move, for each of them and each moment the three rows that
 // take a point of it from where this view shows it to where it is then, and by view3d::chunk_draws' chunks which of them a
-// surface is of, from 1, or 0.
+// surface is of, from 1, or 0. With the upper bit it is of a thing that changes its shape: which way its places go is not
+// here, so it is asked about as it stands where the view shows it, at the one moment that the uint4's y names.
 //
 // MOVES: things move in the shutter, and what is asked for is the mean over it. A ray then is of its point's moment: it
 // starts where the surface is at that time, and meets things where they are. Else every ray is of all the view's moments.
@@ -62,6 +63,7 @@ struct Spot {
     float3 across, down;  // the pixel's two sides on the surface's plane
 #ifdef MOVES
     uint mover;           // from 1; 0: it stands still
+    uint only;            // the one moment that all of its rays are of, or kMoments
 #endif
 };
 float3 sight(SurfaceCamera c, float2 px) {  // the way of a line of sight for each unit of depth
@@ -92,7 +94,9 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
-    o.mover = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);
+    const uint whose = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);
+    const bool shapes = (whose >> 31) != 0u;
+    o.mover = shapes ? 0u : whose, o.only = shapes ? moves->y : kMoments;
 #endif
     return o;
 }
@@ -160,22 +164,37 @@ bool stopped(CastScene scene, float3 from, float3 way, float far, uint mask, ino
     return true;
 }
 // How much of the light on a way what is translucent lets by, whatever the order; it counts by the farthest that the way
-// meets. Those things lie in a scene of their own (rays::Scenes). Most ways pass by them all, and asking costs as much as
-// the other scene did: so their box first.
-float letBy(CastScene glass, ShadowFrame* f, float3 from, float3 way, float far, uint mask, inout float hit) {
+// meets, or where one of them ends it by the nearest such. Those things, and those with holes, lie in a scene of their own
+// (rays::Scenes). Most ways pass by them all, and asking costs as much as the other scene did: so their box first.
+// `wide`: how far the rays that share an answer are apart where they begin, and how much more at each metre.
+float letBy(CastScene glass, ShadowFrame* f, float3 from, float3 way, float far, uint mask, float2 wide, inout float hit) {
 #ifdef GLASS
-    uint took = 0u;  // in whole numbers, whose sum is the same in any order
+    uint took = 0u;
     const float3 slope = select(abs(way) < 1e-12, float3(1e-12), way);
     const float3 a = (f->glassLo - from) / slope, b = (f->glassHi - from) / slope, near = min(a, b), beyond = max(a, b);
     if (max(max(near.x, near.y), max(near.z, 0.0)) > min(min(beyond.x, beyond.y), min(beyond.z, far))) return 1.0;
+    float last = 0.0;
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            took = min(took + ((uint*)(f + 1))[q.CandidateInstanceID()], kTakesAll);
-            hit = max(hit, q.CandidateTriangleRayT());
+            const float t = q.CandidateTriangleRayT();
+            uint takes = ((uint*)(f + 1))[q.CandidateInstanceID()];
+            if (imaged(takes)) takes = takenAt(uint64_t(f), takes, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), wide.x + wide.y * t);
+            if (takes == 0u) continue;
+            if (takes >= kTakesAll) {
+                q.CommitNonOpaqueTriangleHit();
+                continue;
+            }
+            took = min(took + takes, kTakesAll);
+            last = max(last, t);
         }
-    return took == 0u ? 1.0 : exp2(-float(took) / float(kTakes));
+    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+        hit = max(hit, q.CommittedRayT());
+        return 0.0;
+    }
+    hit = max(hit, last);
+    return lets(took);
 #else
     return 1.0;
 #endif
@@ -217,7 +236,11 @@ void ask<let what : Asks = Asks::Both>(CastScene scene, CastScene glass, ShadowF
     opaque = opaque && f->solid != 0u;
 #endif
     if (opaque && stopped(scene, from, dir, far - s.off, mask, hit)) v = 0.0;
-    else if (what != Asks::Opaque) v = letBy(glass, f, from, dir, far - s.off, mask, hit);
+    else if (what != Asks::Opaque) {
+        // Of the 64 points of a lamp neighbours are an eighth of its width apart.
+        const float2 wide = float2(sqrt(min(dot(s.across, s.across), dot(s.down, s.down))), max(l.halfU, l.halfV) * .25 * (l.kind == kCastSun ? 1.0 : 1.0 / far));
+        v = letBy(glass, f, from, dir, far - s.off, mask, wide, hit);
+    }
     o.arrived += weight * v;
     o.sent += weight;
     if (hit > 0.0) {
@@ -225,23 +248,32 @@ void ask<let what : Asks = Asks::Both>(CastScene scene, CastScene glass, ShadowF
         o.met += 1.0;
     }
 }
+// Point k of the pattern, as this surface asks it.
+CastPoint pointAt(ShadowFrame* f, uint table, uint k, Spot s) {
+    CastPoint a = f->point[table][k];
+#ifdef MOVES
+    if (s.only < kMoments) a.moment = (float(s.only) + .5) / float(kMoments);
+#endif
+    return a;
+}
 // Point k of the pattern, or the next of its run that the surface can see: a lamp half under a surface's horizon leaves
 // some pixels no point of their own, and "nothing asked" must not count as light.
 CastPoint pointFor(ShadowFrame* f, uint lamp, Spot s, uint k) {
     const uint table = f->lamp[lamp].kind == kCastSun ? 0u : 1u;
-    CastPoint a = f->point[table][k];
+    CastPoint a = pointAt(f, table, k, s);
     for (uint q = 1; q < 16; ++q) {
         float far, weight;
         const Spot then = spotThen(f, s, momentOf(a));
         towards(lampAt(f, lamp, a), then.at, a.lamp, then.normal, far, weight);
         if (weight > 0.0) return a;
-        a = f->point[table][(k & ~63u) | (k + q * 37u & 63u)];
+        a = pointAt(f, table, (k & ~63u) | (k + q * 37u & 63u), s);
     }
     return a;
 }
 // Whether any of the lamp can light the surface at any time that the view shows.
 bool everFaces(ShadowFrame* f, uint lamp, Spot s) {
 #ifdef MOVES
+    if (s.only < kMoments) return faces(f->lamp[f->turning != 0u ? kNodeLamps * s.only + lamp : lamp], s);
     const bool still = f->turning == 0u && s.mover == 0u;
 #else
     const bool still = f->turning == 0u;

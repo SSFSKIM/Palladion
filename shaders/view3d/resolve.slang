@@ -53,6 +53,8 @@ struct GlassLayer {      // as regions/shutter.slang's csRefs stores it
     DescriptorHandle<WTexture2D<float2>> near;     // the nearest one's depth and code
     DescriptorHandle<WTexture2D<float4>> sharpOw;  // the pixel with what lies behind, as a frame of one step has it
     DescriptorHandle<WTexture2D<float4>> sharpS;
+    DescriptorHandle<WTexture2D<float4>> eachOw;   // where the steps have overlays of their own, each sample of it
+    DescriptorHandle<WTexture2D<float4>> eachS;
 };
 #endif
 struct Resolve {

@@ -59,9 +59,9 @@ inline constexpr U kBand = 8;  // rows to a dispatch of many rays
 
 /// Whether rays are asked about glass, and what of the frame moves meanwhile: which of the kernels.
 struct Variant {
-  std::vector<U> taken;
+  view3d::Takes taken;
   Movers m;
-  U index() const { return U(!taken.empty()) + 2 * U(m.any); }
+  U index() const { return U(!taken.words.empty()) + 2 * U(m.any); }
 };
 
 /// What a frame is asked for beside its shares.
@@ -77,8 +77,8 @@ struct Ask {
 
 inline Variant variant(const Ask& ask, const scene::FrameDescription& d, std::size_t scenes) {
   const auto& draws = d.scene3->draws;
-  const bool opaque = std::ranges::any_of(draws, [](const auto& w) { return rays::Casters::blocks(w, false) && !w.translucent; });
-  return {scenes == 2 || !opaque ? taken_by(*d.scene3) : std::vector<U>{}, ask.whole ? movers(d, ask.step) : Movers{}};
+  const bool opaque = std::ranges::any_of(draws, [](const auto& w) { return rays::Casters::blocks(w, false) && !w.translucent && !scene::has_holes(w); });
+  return {scenes == 2 || !opaque ? taken_by(*d.scene3) : view3d::Takes{}, ask.whole ? movers(d, ask.step) : Movers{}};
 }
 
 inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
@@ -133,7 +133,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     const A draws = f.description->scene3->draws.size(), chunks = view3d::chunk_draws(*f.producers.view).size();
     const Variant v = variant(*ask, *f.description, c.nodes[0]->inputs.at(1).size());
     Sizes s;
-    s.slots = {sizeof(Frame) + after_bytes(v.taken.size(), v.m, chunks), sizeof(Looks) + 16 * draws + 4 * chunks, bytes(c.width, c.height)};
+    s.slots = {sizeof(Frame) + after_bytes(v.taken, v.m, chunks), sizeof(Looks) + 16 * draws + 4 * chunks, bytes(c.width, c.height)};
     return s;
   };
   i.exec.cpu = [ask](const CpuContext& c) {
@@ -146,12 +146,12 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     const Variant v = variant(*ask, d, c.nodes[0]->inputs.at(1).size());
     const auto chunks = view3d::chunk_draws(*frame.producers.view);
     std::ranges::fill(f.glass_lo, -1e30f), std::ranges::fill(f.glass_hi, 1e30f);  // asked everywhere: it is what the box is checked by
-    f.solid = v.taken.empty() || c.nodes[0]->inputs.at(1).size() == 2;
-    put_after(d, ask->step, v.taken, v.m, chunks, f, c.stream[0].data() + sizeof f);
+    f.solid = v.taken.words.empty() || c.nodes[0]->inputs.at(1).size() == 2;
+    put_after(d, frame.producers.view.get(), ask->step, v.taken, v.m, chunks, f, c.stream[0].data());
     std::memcpy(c.stream[0].data(), &f, sizeof f);
     Looks l{};
     const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));
-    const auto& fill = d.scene3->fill.at(ask->step);
+    const auto& fill = d.scene3->fill.at(ask->step).color;
     const auto& sky = d.scene3->sky.at(ask->step).overhead;
     for (int k = 0; k < 3; ++k) l.fill[k] = float((fill[k] + sky[k]) * exposure), l.behind[k] = d.view->background[k];
     l.exact = ask->exact, l.draws = U(d.scene3->draws.size());

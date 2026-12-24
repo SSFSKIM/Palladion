@@ -1,5 +1,7 @@
 // The shares on a GPU that has rays, against their closed forms and against themselves drawn in other ways.
+#include <map>
 #include <random>
+#include <span>
 
 #include "scenes.h"
 
@@ -111,6 +113,90 @@ TEST(ShadowsGpu, GlassOfNoSizeTakesNoShadowAway) {
   EXPECT_GT(std::ranges::count_if(want, [](const Seen& s) { return s.arrives[0] < .01f; }), 800);
 }
 
+/// A square sheet with stripes across x, three parts in eight of each solid, by an image that lies over it `times` times:
+/// a mesh, or a formula over u from 0 to 1 or back.
+struct Stripes {
+  std::map<ir::Hash, std::vector<std::uint8_t>> bytes;
+  ir::Hash mesh, plane, image;
+  std::vector<U> outputs, rising;  // the second: as high as its leaf says
+  ir::Hash lift;
+  Stripes() {
+    const auto keep = [&](std::span<const std::uint8_t> b) {
+      const auto h = ir::blake3(b);
+      bytes[h].assign(b.begin(), b.end());
+      return h;
+    };
+    {
+      const std::vector<double> p{-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, uv{0, 0, 1, 0, 1, 1, 0, 1};
+      const std::vector<U> at{0, 1, 2, 0, 2, 3};
+      flatbuffers::FlatBufferBuilder fb;
+      fb.Finish(schema::CreateMeshDataDirect(fb, &p, nullptr, &uv, &at));
+      mesh = keep({fb.GetBufferPointer(), fb.GetSize()});
+    }
+    {
+      std::vector<std::uint8_t> px;
+      for (U i = 0; i < 16 * 4; ++i) px.insert(px.end(), {90, 90, 90, std::uint8_t(i % 8 < 3 ? 255 : 0)});
+      flatbuffers::FlatBufferBuilder fb;
+      fb.Finish(schema::CreateImageDataDirect(fb, 16, 4, &px));
+      image = keep({fb.GetBufferPointer(), fb.GetSize()});
+    }
+    eval::Builder b;
+    const auto x = b.param(0) * 2.0 - 1.0, y = b.param(1) * 2.0 - 1.0;
+    outputs = {x.id, y.id, (b.time() * 0.0).id};
+    plane = keep(eval::serialize(b.graph));
+    eval::Builder c;
+    rising = {(c.param(0) * 2.0 - 1.0).id, (c.param(1) * 2.0 - 1.0).id, (c.time() * 1.0).id};
+    lift = keep(eval::serialize(c.graph));
+  }
+  enum As { Mesh, Plane, Turned };
+  scene::Draw3 sheet(As as, const Box& at, float times, float alpha = 1) const {
+    scene::Draw3 d = box(at);
+    if (as == Mesh) d.mesh = mesh;
+    else d.mesh = {}, d.kind = scene::Draw3::Kind::Kernel, d.kernel = {plane, outputs, 1, {0}, 5, 3, as == Plane ? scene::Vec4{0, 1, 0, 1} : scene::Vec4{1, 0, 0, 1}};
+    d.double_sided = true;
+    scene::SurfaceMap m;
+    m.image = image, m.to_image = {times, 0, 0, -1, 0, 1}, m.wrap_u = schema::Spread::Repeat;
+    if (alpha < 1) m.kind = schema::SurfaceMapKind::Color, m.alpha = true, d.translucent = true, d.material.base_color[3] = alpha;
+    else m.kind = schema::SurfaceMapKind::Cut, d.cut = .5f;
+    d.maps = {m};
+    return d;
+  }
+};
+
+// Light goes through the holes that an image cuts into a sheet, and by its alpha through one that it thins; where the
+// holes are smaller than what a pixel tells apart, by as much of the sheet as is none.
+TEST(ShadowsGpu, LightGoesThroughHoles) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const Stripes s;
+  const auto from = [&](const ir::Hash& h) { const auto it = s.bytes.find(h); return it != s.bytes.end() ? std::span<const std::uint8_t>(it->second) : meshes()(h); };
+  const Box at{{0, 0, .9f}, {.6f, .4f, 1}};
+  const std::vector<scene::Lamp> lamps{sun({.5f, -.3f, 1}, .06f), panel(3, .4f, .4f, .9f)};
+  for (const auto& [as, times, alpha] : {std::tuple{Stripes::Mesh, 1.f, 1.f}, {Stripes::Plane, 1.f, 1.f}, {Stripes::Turned, 1.f, 1.f}, {Stripes::Mesh, 1.f, .5f}, {Stripes::Mesh, 128.f, 1.f}}) {
+    const auto d = above({box(kFloor), s.sheet(as, at, times, alpha)}, lamps);
+    const auto packages = exprnodes::Package::open(from, exprnodes::surfaces_of({&d, 1}));
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, from, packages));
+    for (U j = 0; j < lamps.size(); ++j) {
+      const Off o = off(w, [&, as = as, times = times, alpha = alpha](std::array<double, 2> on) {
+        return summed(cast_lamp(lamps[j], 0), on, [&](const double (&v)[3]) {
+          const double t = at.at[2] / v[2], x = (on[0] + v[0] * t) / at.half[0], y = (on[1] + v[1] * t) / at.half[1];
+          if (std::abs(x) >= 1 || std::abs(y) >= 1) return 1.;
+          if (times > 1) return 1 - 3. / 8;
+          const double u = as == Stripes::Turned ? (1 - x) / 2 : (1 + x) / 2;
+          return std::fmod(u * 2, 1.) < 3. / 8 ? 1. - alpha : 1.;
+        }, 96);
+      }, j);
+      std::printf("[shadows] stripes %d, %.0f times, alpha %.1f, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", int(as), times, alpha, j, o.mean, o.worst, o.pixels, o.half);
+      EXPECT_LT(o.mean, .012);
+      EXPECT_LT(o.worst, .3);
+      EXPECT_GT(o.half, 100u);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A plate that crosses a floor in the shutter: at each moment its shadow is the still one's, and what arrives is their mean.
 TEST(ShadowsGpu, AMovingPlatesShadowIsDrawnOut) {
   PLD_SHADOWS_OPEN(dev);
@@ -163,6 +249,58 @@ TEST(ShadowsGpu, ASurfaceMovesWithItsMoment) {
   EXPECT_LT(lit.arrives[3], 19.9f);
   EXPECT_GT(lit.arrives[0], .99f);
   EXPECT_GT(std::ranges::count_if(rises, [](const Seen& s) { return s.arrives[0] > .1f && s.arrives[0] < .9f; }), 3000);
+}
+
+// A surface that changes its shape has another at each moment, none of which is to shade the one that the view shows.
+TEST(ShadowsGpu, AShapeThatChangesDoesNotShadeItself) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  const Stripes s;
+  const auto from = [&](const ir::Hash& h) { const auto it = s.bytes.find(h); return it != s.bytes.end() ? std::span<const std::uint8_t>(it->second) : meshes()(h); };
+  w.ask->width = 320, w.ask->height = 180, w.ask->whole = true, w.ask->step = 2;
+  ASSERT_NO_FATAL_FAILURE(w.open(8));
+  for (const float alpha : {1.f, .5f}) {
+    scene::Draw3 sheet = box({{0, 0, 0}, {3, 3, 1}, alpha});
+    sheet.mesh = {}, sheet.kind = scene::Draw3::Kind::Kernel, sheet.kernel = {s.lift, s.rising, 1, {}, 5, 3, {0, 1, 0, 1}};
+    for (U k = 0; k < 8; ++k) sheet.kernel.params.push_back(.5f + .05f * float(k));
+    sheet.double_sided = true;
+    const auto d = above({box(kFloor), sheet}, {sun({.1f, 0, 1}, .02f)});
+    const auto packages = exprnodes::Package::open(from, exprnodes::surfaces_of({&d, 1}));
+    for (const auto first : {std::optional<U>{}, std::optional<U>{6}}) {
+      w.ask->from = first;
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, from, packages));
+      // All of the picture shows the sheet; through one that lets half by, the floor under both its sides.
+      const float least = std::ranges::min(w.seen, {}, [](const Seen& v) { return v.arrives[0]; }).arrives[0];
+      if (alpha == 1) EXPECT_EQ(least, 1.f) << (first ? "the second view" : "one view");
+      else EXPECT_NEAR(least, .25f, .02f);
+    }
+  }
+}
+
+// Clear glass that moves is asked about in both halves of the shutter, also where a surface has two rays.
+TEST(ShadowsGpu, TwoRaysSeeClearGlassThroughTheWholeShutter) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 320, w.ask->height = 180, w.ask->whole = true, w.ask->step = 2, w.ask->rays = kRays[1];
+  ASSERT_EQ(w.ask->rays.shared, 2u);
+  ASSERT_NO_FATAL_FAILURE(w.open(8));
+  // A pane as wide as the picture that covers the middle for half of the shutter; and one that never moves is far off it.
+  Box pane{{-3.9f, 0, 1}, {4, 8, 1e-4f}, .15f};
+  pane.speed = -8;  // its right edge passes the middle at the shutter's quarter
+  const auto d = above({box(kFloor), box(pane, 8)}, {sun({0, 0, 1}, .02f)});
+  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+  double most = 0;
+  for (U y = 4; y < 176; ++y)
+    for (U x = 0; x < 320; ++x) {
+      const double at = place(*w.ask, x, y)[0];
+      double want = 0, near = 1;
+      for (U m = 0; m < 8; ++m) {
+        const double edge = .1 - 8 * (m + .5) / 8;
+        want += at < edge ? .85 * .85 / 8 : 1. / 8, near = std::min(near, std::abs(at - edge));
+      }
+      if (near > .1) most = std::max(most, std::abs(w.seen[std::size_t(y) * 320 + x].arrives[0] - want));
+    }
+  EXPECT_LT(most, .04);
 }
 
 // A sun that is under the floor for the shutter's first half is asked about in its second.
