@@ -203,11 +203,11 @@ class _Follow:
     Manim's constructor, centred on the origin at every frame) with `edge_to_fix`, and,
     once declared, its registers, its layout and its nodes. With `even` its digits have one
     width (`arrangement.lay_even`), and `anchor` is on their baseline. `words`: its source is a text's
-    (`following.words`)."""
+    (`following.words`). `own`: its value was made for it, and is not that of what holds it (`Variable`)."""
 
-    def __init__(self, fmt: NumberFormat, value: ValueTracker, anchor, edge, even: bool = False, words=None):
+    def __init__(self, fmt: NumberFormat, value: ValueTracker, anchor, edge, even: bool = False, words=None, own: bool = True):
         self.fmt, self.value, self.anchor, self.edge = fmt, value, anchor, tuple(None if c is None else float(c) for c in edge)
-        self.even = even
+        self.even, self.own = even, own
         self.composition = compose(fmt, words)
         self.registers: list = []
         self.layout = None
@@ -577,7 +577,7 @@ class DecimalNumber(SingleStringMathTex):
             # Its digits stand where they did at the value it was made at, which no play changes.
             side, foot = follow.edge[0] if side is None else side, next(p.y for p in follow.layout.placed if p.role == "digit")
             anchor = follow.anchor[0], float(at_base(foot, "DecimalNumber")) - digit_cell(self._even_cells(follow)[0]).bottom
-        fresh = _Follow(follow.fmt, follow.value, anchor, (side, None, 0.0), True, self._words)
+        fresh = _Follow(follow.fmt, follow.value, anchor, (side, None, 0.0), True, self._words, follow.own)
         fresh.at = at
         saved = follow, self._arranged, [(g.node, g.node.stated_properties()) for g in self._glyphs]
         with settling():
@@ -656,13 +656,44 @@ class DecimalNumber(SingleStringMathTex):
         return None
 
     def _copied(self) -> None:
-        from palladion.mobject.copying import SHADOW
+        from palladion.mobject.copying import LATER, SHADOW
 
         super()._copied()
-        if why := self._copy_refusal():
-            raise NotImplementedError(why + ": make a second number of the same value "
-                                      "(DecimalNumber(number.get_value()))")
         self._shadow = SHADOW[0] > 0  # read and thrown away: its layout stays its original's
+        if why := self._copy_refusal():
+            if not LATER or LATER[-1] is None:  # one that the SDK draws beside the first
+                raise NotImplementedError(why + ": make a second number of the same value "
+                                          "(DecimalNumber(number.get_value()))")
+            LATER[-1].insert(0, self)
+
+    def _complete_copy(self, memo: dict):
+        """In a copy an author makes, once `memo` has all of it: the number's value is a copy of its own, or the copy's of
+        what holds both, and so are the registers that its glyphs read. Returns what is left to do once they read them."""
+        from palladion.mobject.copying import in_copy
+
+        first = self._follow
+        value = memo.get(id(first.value), first.value)
+        if value is first.value:
+            if not first.own:
+                raise NotImplementedError(
+                    f"{type(self).__name__} following {self._describe()}: it follows a value of what holds it, "
+                    f"{first.value!r}, which is not copied with it. Copy what holds both, or make a second number of the "
+                    "same value (DecimalNumber(number.get_value()))")
+            value = plain_reads.deepcopy_at_line(first.value, memo, own=True)
+        self._follow = fresh = _Follow(first.fmt, value, in_copy(first.anchor, memo), first.edge, first.even, self._words, first.own)
+        if hasattr(first, "at"):
+            fresh.at = first.at
+        if self._glyphs is None:
+            return None
+        self._encoded(fresh, self._structure)
+        memo.update((id(a), b) for a, b in zip(first.registers, fresh.registers, strict=True))
+        stood = {i for i, props in _arranged(self._glyphs).items() if self._arranged.get(i) == props}
+
+        def settled() -> None:
+            now = _arranged(self._glyphs)
+            self._arranged = {i: now[i] if i in stood else props for i, props in self._arranged.items()}
+
+        return settled
 
     def _following_box(self) -> tuple:
         """`(left, right, bottom, top)` of the following number, in its own coordinates:
@@ -1035,7 +1066,7 @@ class DecimalNumber(SingleStringMathTex):
         self._select_again()
         return self
 
-    def _become_following(self, tracker: ValueTracker | None, cover, *, what: str | None = None) -> None:
+    def _become_following(self, tracker: ValueTracker | None, cover, *, what: str | None = None, own: bool = True) -> None:
         """Rebuilds the number in the following form, its value `tracker`'s (None: the
         tracker it has, or a new one holding the constant it shows), with slots for
         `value_range` and every constant of `cover`. A constant number keeps the critical
@@ -1069,7 +1100,7 @@ class DecimalNumber(SingleStringMathTex):
                     "range, and the timeline took its value tracker: give value_range= covering every value when "
                     "making it")
             anchor, edge, even = follow.anchor, follow.edge, follow.even
-            tracker = follow.value if tracker is None else tracker
+            tracker, own = (follow.value, follow.own) if tracker is None else (tracker, own)
             cover = (*cover, *(c for c in (follow.value.node.base("value")[0],) if isinstance(c, float)))
         else:
             anchor, edge, even = self._kept_point(), self.edge_to_fix, self._words
@@ -1085,7 +1116,7 @@ class DecimalNumber(SingleStringMathTex):
         try:
             with self._rebuilding():
                 self._revision = old + 1
-                self._follow = _Follow(fmt, tracker, anchor, edge, even, self._words)
+                self._follow = _Follow(fmt, tracker, anchor, edge, even, self._words, own)
                 if follow is None and even:
                     self._follow.at = at
                 self._PARTS = False
@@ -1270,12 +1301,15 @@ class Variable(VGroup):
         # Manim's `value.add_updater(lambda v: v.set_value(tracker.get_value()))`: the left
         # edge where the constructor put it, the value the tracker's.
         try:
-            self.value._become_following(self.tracker, ())
+            self.value._become_following(self.tracker, (), own=False)
         except BaseException:
             self.label.remove(equals)  # the caller's label as it was
             raise
         self.value.number = self.tracker.get_value()
         self.add(self.label, self.value)
+
+    def _copy_companions(self) -> list:
+        return [*super()._copy_companions(), self.tracker]
 
 
 __all__ = ["DecimalNumber", "Integer", "Variable"]

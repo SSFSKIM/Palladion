@@ -10,6 +10,7 @@ its places).
 
 from __future__ import annotations
 
+import copy
 import math
 import numbers
 import warnings
@@ -22,6 +23,7 @@ from palladion.expr import call_site
 from palladion.geometry.arc import Dot
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
+from palladion.mobject.copying import in_copy
 from palladion.mobject.frame import authored
 from palladion.mobject.handle import Mobject, family_nodes, is_view
 from palladion.mobject.in_frame import goes_with
@@ -133,6 +135,10 @@ class _Spot:
             raise TypeError("CurveLabels names a curve, an object drawn as a line such as ax.plot(f), or a point, a Dot or "
                             f"its place (x, y), not {given!r}")
 
+    def in_copy(self, memo):
+        xy = in_copy(self.xy, memo)
+        return self if xy is self.xy else _Spot(in_copy(self.given, memo))
+
     def is_at(self, given) -> bool:
         return given is self.given or isinstance(given, (tuple, list)) and len(given) >= 2 and all(
             map(_same, self.xy, given))
@@ -176,7 +182,8 @@ def _pairs(labels) -> list:
 
 
 class _Plan:
-    """The curves, their labels and what they keep clear of, which the labels' copies share."""
+    """The curves, their labels and what they keep clear of, which the labels' copies share, unless the curves are copied
+    with them."""
 
     def __init__(self, pairs, within, at, side, clear_of, buff):
         self.site, clear_of = call_site(), [clear_of] if isinstance(clear_of, Mobject) else list(clear_of)
@@ -246,6 +253,25 @@ class _Plan:
                 self._put(label, place + scale * off, scale)
             self.state = None if self.standing else self._state(*found[:2])
         self.stood = [_stands(m) for label in self.labels for m in label.get_family() if m.node is not None]
+
+    def in_copy(self, memo):
+        curves = [c.in_copy(memo) if isinstance(c, _Spot) else memo.get(id(c), c) for c in self.curves]
+        if all(a is b for a, b in zip(curves, self.curves)):
+            return self
+        new = copy.copy(self)
+        new.curves, new._asked = curves, None
+        new.labels, new.clear_of, new.drawn = ([memo.get(id(m), m) for m in held] for held in (self.labels, self.clear_of,
+                                                                                                self.drawn))
+        new.within = memo.get(id(self.within), self.within)
+        if self.standing:
+            new.standing = self.standing[0], [(memo.get(id(node), node), prop) for node, prop in self.standing[1]]
+        if self.stores is not None:
+            new.stores, new.follow = [Tracker(label="place") for _ in self.stores], {}
+            for k, (a, b) in enumerate(zip(self.stores, new.stores)):
+                memo[id(a)], b.found_at_build = b, True
+                if k in self.follow:
+                    new.follow[k] = moving_points.Follow(in_copy(self.follow[k].at, memo), b)
+        return new
 
     def _each(self, name, given, check) -> list:
         if not isinstance(given, Mapping):

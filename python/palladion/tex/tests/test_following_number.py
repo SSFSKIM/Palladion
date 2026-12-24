@@ -20,6 +20,7 @@ from palladion.core.nodes import ReadTarget
 from palladion.glyphs.typeset import UnseenColorWarning
 from palladion.expr import Expr, Op, replace_leaves, time
 from palladion.mobject import ValueTracker, VGroup
+from palladion.mobject.plain_reads import deepcopy_at_line
 from palladion.tex import DecimalNumber, Integer, Variable
 from palladion.tex.digits import NUMBERS, rounded
 from palladion.tex import MathTex
@@ -323,7 +324,7 @@ def test_an_expression_deeper_than_python_evaluates_still_follows(fake) -> None:
 
 @pytest.mark.parametrize("what,call,match", [
     ("select_tex", lambda d: d.select_tex("1"), "select_tex"),
-    ("copy", lambda d: d.copy(), "same value tracker"),
+    ("a copy the SDK draws", lambda d: deepcopy_at_line(d, {}, own=False), "same value tracker"),
     ("font_size", lambda d: d.font_size, "font_size"),
     ("slot read", lambda d: d[2].get_center(), "slot of a number that follows"),
     ("slot scale", lambda d: d[2].scale(2), "slot of a number that follows"),

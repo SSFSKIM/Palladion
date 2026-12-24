@@ -237,6 +237,39 @@ def test_a_function_that_holds_nothing_copied_stays_the_one_it_is() -> None:
     assert _attached_now(group.copy()[0]) == [follow]
 
 
+class Slider(P.VGroup):
+    """Its value is only an attribute, or belongs to it, or is in something that it keeps."""
+
+    def __init__(self, how):
+        level = P.ValueTracker(1.)
+        self.values = {"kept": level, "added": level, "in a list": [level], "in an object": SimpleNamespace(level=level)}[how]
+        super().__init__(P.Square(.5).shift(level.value * P.RIGHT))
+        if how == "added":
+            self.add(level)
+
+    @property
+    def level(self):
+        v = self.values
+        return v[0] if isinstance(v, list) else getattr(v, "level", v)
+
+
+@pytest.mark.parametrize("how", ["kept", "added", "in a list", "in an object"])
+def test_a_copy_after_a_play_starts_where_the_plays_left_the_figures_value(pld_ir, how) -> None:
+    f = Slider(how)
+    s = P.Scene(fps=10)
+    s.add(f)
+    s.play(f.level.animate.set_value(3.), run_time=.2)
+    twin = f.copy()
+    f[0].node.key, twin[0].node.key = "a", "b"
+    s.add(twin)
+    s.wait(.1)
+    s.play(twin.level.animate.set_value(5.), f.level.animate.set_value(0.), run_time=.2)
+    s.wait(.1)
+    ev = evaluated(pld_ir, s)
+    assert [[round(centre(ev, k, i)[0], 6) for i in frames] for k, frames in (("a", (0, 2, 3, 5)), ("b", (2, 3, 5)))] == [
+        [1., 3., 3., 0.], [3., 3., 5.]]
+
+
 class Runner(P.VGroup):
     """A part moved by a function and one by a value that follow the clock of the scene and a thing in it, and a value and a
     mark made here that it keeps and was never given."""

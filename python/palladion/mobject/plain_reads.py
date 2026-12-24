@@ -264,15 +264,24 @@ def deepcopy_at_line(handle, memo, own=None):
     from palladion.core import Node
     from palladion.layout.measure import forget_plays
 
-    from .copying import SHADOW, copy_placed, own_values, rebind_reads
+    from .copying import LATER, SHADOW, copy_placed, own_values, plans_in_copy, rebind_reads
 
     if _OFF or _IN_CALL or "_real" in handle.__dict__:
         return copy_placed(handle, memo)
     own = not _internal(sys._getframe(2).f_code.co_filename) if own is None else own
     values = own_values(handle, memo, own)
-    there = _there(handle, "copy", 2, copy_memo=memo)
-    result = copy_placed(handle, memo) if there is None else there
+    LATER.append([] if own else None)
+    try:
+        there = _there(handle, "copy", 2, copy_memo=memo)
+        result = copy_placed(handle, memo) if there is None else there
+    finally:
+        later = LATER.pop()
+    settle = [h._complete_copy(memo) for h in later or ()]
+    if own and not SHADOW[0]:
+        plans_in_copy(memo)
     rebind_reads(memo)
+    for done in filter(None, settle):
+        done()
     if own and not SHADOW[0]:
         from palladion.animation.captured import rebind_functions
 

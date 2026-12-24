@@ -20,8 +20,9 @@ shares nothing between two properties' programs. A store is a `Tracker` node
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import copy
 import math
+from collections.abc import Mapping
 
 import numpy as np
 
@@ -31,6 +32,7 @@ from palladion.expr import call_site
 from palladion.geometry import Line
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VGroup
+from palladion.mobject.copying import in_copy
 from palladion.mobject.frame import frame_of, is_live, matmul3
 from palladion.mobject.handle import Mobject, family_nodes, is_view
 from palladion.mobject.in_frame import goes_with
@@ -160,7 +162,8 @@ class _Row(VGroup):
         super().__init__(*(h for h in (leader, label) if h is not None))
         for h in self:
             # A label may be shown without its row. A copy of it checks its own places.
-            h._column_places = plan, [(m, _stands(m)) for m in h.get_family() if m.node is not None]
+            h._column_places = plan, [(m, _stands(m)) for m in h.get_family() if m.node is not None], [
+                n for n in _numbers(h) if n.value_tracker is not None]
             if getattr(h, "_settle_form", None) is None:
                 h._settle_form = _settle
 
@@ -224,6 +227,17 @@ class _Mark:
                     raise ValueError(f"a mark's numbers must be finite, not {mark!r}")
         self.reads = self.live
 
+    def in_copy(self, memo):
+        """The mark of a copy's labels: this one, or where it is copied, or reads a value that is, the copy's."""
+        moved = isinstance(self.mark, Mobject) and id(self.mark) in memo
+        live = in_copy(self.live, memo)
+        if not moved and live is self.live:
+            return self
+        new = copy.copy(self)
+        new.mark = memo[id(self.mark)] if moved else self.mark if isinstance(self.mark, Mobject) else in_copy(self.mark, memo)
+        new.live = new.reads = live
+        return new
+
     def _read(self, handle) -> tuple:
         axis, out, sign, side = self._at
         return fold(handle.get_center()[axis]), fold(sign * handle.get_critical_point(side)[out])
@@ -265,7 +279,7 @@ class _Mark:
 
 class _Plan:
     """One column's marks, labels, stores and checks, which its copies share: a copied label
-    goes on following the same marks."""
+    goes on following the same marks, unless they are copied with it."""
 
     def __init__(self, pairs, side, within, gap, buff, leaders):
         self.site = call_site()
@@ -291,6 +305,21 @@ class _Plan:
         self.widest = max(_extent(label, self.out) for label in self.labels)
         self.low, self.slack = self._room()
         self._check_lane([m.live[1] for m in self.marks if not isinstance(m.mark, Mobject)], "LabelColumn")
+
+    def in_copy(self, memo):
+        marks = [m.in_copy(memo) for m in self.marks]
+        if all(a is b for a, b in zip(marks, self.marks)):
+            return self
+        new = copy.copy(self)
+        new.marks, new.first = marks, None
+        new.labels, new.live = ([memo.get(id(h), h) for h in held] for held in (self.labels, self.live))
+        if not self.fixed:
+            stores = {id(t): Tracker(label=t.label) for t in (*self._marks, *self._sums, self._line, *self._places, self._gone)}
+            memo.update(stores)
+            new._marks, new._sums, new._places = ([stores[id(t)] for t in ts] for ts in (self._marks, self._sums, self._places))
+            new._line, new._gone = stores[id(self._line)], stores[id(self._gone)]
+            new._wire()
+        return new
 
     def find(self, which) -> int:
         for k, (m, label) in enumerate(zip(self.marks, self.labels)):
@@ -541,7 +570,7 @@ class _Plan:
                                 "leave the column out, and the labels go with them. (One plain shift of all the marks "
                                 "and the whole column, in a play and not inside a group of animations, is the exception)")
             for n in _numbers(h):
-                if n.value_tracker is not None and all(n is not known for known in self.live):
+                if n.value_tracker is not None and all(n is not known for known in h._column_places[2]):
                     raise ValueError(f"{who}: {_named(h)} holds a number that changes, and was a constant when the "
                                      "column was made. Make it follow a value from the start, "
                                      "P.DecimalNumber(tracker.value, value_range=(low, high)), and animate the tracker")

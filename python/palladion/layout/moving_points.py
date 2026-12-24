@@ -42,9 +42,9 @@ OWN, OTHER, OUT = 10., 3., 6.  # and for the whole of the way on its own curve, 
 class Follow:
     """What the label of a point that follows a value is placed by: the point, and the store of its offset."""
 
-    def __init__(self, at):
+    def __init__(self, at, by=None):
         self.at = tuple(map(fold, at))
-        self.by = Tracker(label="place")
+        self.by = Tracker(label="place") if by is None else by
 
     def place(self) -> tuple:
         return tuple(a + self.by.read("value", k) for k, a in enumerate(self.at))

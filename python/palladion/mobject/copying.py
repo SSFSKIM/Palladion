@@ -24,7 +24,7 @@ from palladion.core import Node
 
 from . import stepping as _stepping
 from .stepping import CALL
-from .handle import Mobject
+from .handle import Mobject, is_view
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -124,23 +124,19 @@ def _codes(code) -> list:
     return [code, *(c for x in code.co_consts if isinstance(x, types.CodeType) for c in _codes(x))]
 
 
-def _note_shared(handle, memo: dict) -> None:
-    """What a figure of the author's class keeps as an attribute, and neither holds nor made in its class's code, is not its
-    own: a clock of the whole scene, the thing it looks at. Its copies keep that same one."""
+def _kept(handle) -> tuple[list, list]:
+    """What a figure of the author's class keeps in its attributes: what was made in its class's code, and the rest."""
+    own, others = [], []
     written = _written(type(handle))
     if written is None:
-        return
+        return own, others
     lines, theirs = written
-    family, shared = memo.get(_FAMILY, ()), memo.setdefault(_SHARED, {})
 
     def walk(v):
         if isinstance(v, Mobject):
             file, line = (v.node.site if v.node is not None else v.__dict__.get("_made_at", ("", 0)))[:2]
-            if id(v) not in family and "_made_inside" not in v.__dict__ and \
-                    not any(file == f and first <= line <= last for f, first, last in lines):
-                shared[id(v)] = v
-            else:
-                v.__dict__["_made_inside"] = True  # its copy's line is the copy's
+            inside = "_made_inside" in v.__dict__ or any(file == f and first <= line <= last for f, first, last in lines)
+            (own if inside else others).append(v)
         elif isinstance(v, (list, tuple, set, frozenset)):
             for x in v:
                 walk(x)
@@ -154,8 +150,26 @@ def _note_shared(handle, memo: dict) -> None:
     for name, v in vars(handle).items():
         if name[:1] != "_" and name not in theirs:
             walk(v)
+    return own, others
 
 
+def _note_shared(handle, memo: dict) -> None:
+    """What a figure of the author's class keeps as an attribute, and neither holds nor made in its class's code, is not its
+    own: a clock of the whole scene, the thing it looks at. Its copies keep that same one."""
+    own, others = _kept(handle)
+    family, shared = memo.get(_FAMILY, ()), memo.setdefault(_SHARED, {})
+    for v in others:
+        if id(v) in family:
+            own.append(v)
+        else:
+            shared[id(v)] = v
+    for v in own:
+        v.__dict__["_made_inside"] = True  # its copy's line is the copy's
+
+
+# By copy in progress, what has more to do once all of it is there (`_complete_copy`: numbers that follow a value, then the
+# lines that hold them); None where the copy is not an author's.
+LATER: list = []
 SHADOW = [0]  # > 0 while a copy is made that nothing draws, to be read and thrown away: a copy no author has
 
 
@@ -313,7 +327,8 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
 def own_values(handle, memo: dict, own: bool) -> list:
     """Before `handle` is copied: the values that belong to it or to a part of it, which are copied with it, or (`own` False)
     are the copy's as they are the original's."""
-    values = [t for h in _handles(handle) for t in h.trackers]
+    family = _handles(handle)
+    values = list({id(t): t for t in (*(t for h in family for t in h.trackers), *(h for h in family if h._VALUE))}.values())
     if not own:
         for t in values:
             memo.setdefault(id(t), t)
@@ -423,6 +438,37 @@ def read_in_copy(memo: dict):
     return leaf
 
 
+def in_copy(value, memo: dict):
+    """`value`, an expression or what holds some, as the copy has it."""
+    from palladion import expr as X
+    from palladion.expr.containers import expressions, mapped
+
+    held = expressions(value, [])
+    return mapped(value, {id(e): r for e, r in zip(held, X.replace_leaves(held, read_in_copy(memo)), strict=True) if r is not e})
+
+
+def plans_in_copy(memo: dict) -> None:
+    """Labels are placed by a plan of what they are placed by (`LabelColumn`, `CurveLabels`), which a label's copies share:
+    they go on following the same marks. Where the marks are copied too, or a value that moves them, the copy has a plan of
+    its own (`plan.in_copy`)."""
+    def own(plan):
+        if not hasattr(type(plan), "in_copy"):
+            return plan
+        if id(plan) not in memo:
+            memo[id(plan)] = plan.in_copy(memo)
+        return memo[id(plan)]
+
+    for h in [h for k, h in memo.items() if isinstance(h, Mobject) and k != id(h)]:
+        d = vars(h)
+        if "_plan" in d:
+            d["_plan"] = own(d["_plan"])
+        for name in ("_column_places", "_curve_plan"):
+            if name in d:
+                d[name] = own(d[name][0]), *d[name][1:]
+        if isinstance(settle := d.get("_settle_form"), types.MethodType):
+            d["_settle_form"] = types.MethodType(settle.__func__, own(settle.__self__))
+
+
 def rebind_reads(memo: dict) -> None:
     """Close an author's copy over its own drawing, once all aliases are known.
 
@@ -437,12 +483,12 @@ def rebind_reads(memo: dict) -> None:
     leaf = read_in_copy(memo)
     seen, roots, fields = set(), [], []
     for k, obj in memo.items():
-        if not isinstance(obj, (Mobject, Node)) or id(obj) in seen or k == id(obj):
+        if not (isinstance(obj, (Mobject, Node)) or hasattr(type(obj), "in_copy")) or id(obj) in seen or k == id(obj):
             continue
         seen.add(id(obj))
         for name, value in vars(obj).items():
             if name.startswith("_") and name not in ("_props", "_pts", "_style", "_background", "_correction",
-                                                                    "_alias", "_alias_closed"):
+                                                                    "_alias", "_alias_closed", "_column_places"):
                 continue
             before = len(roots)
             expressions(value, roots)
@@ -459,16 +505,16 @@ def rebind_reads(memo: dict) -> None:
 
 def _handles(handle) -> list:
     """The handles a copy of `handle` copies: its family's, then each one's companions
-    (`Mobject._copy_companions`, copied through its attributes) with their families, and
-    theirs in turn, each once. A companion's owners are not copied, so it is baked as a
-    member of the family is."""
+    (`Mobject._copy_companions`, copied through its attributes, and what a figure of the author's
+    class made and keeps) with their families, and theirs in turn, each once. A companion's
+    owners are not copied, so it is baked as a member of the family is."""
     from .membership import reachable
 
     out = reachable([handle])
     seen = {id(h) for h in out}
     i = 0
     while i < len(out):
-        for c in out[i]._copy_companions():
+        for c in (*out[i]._copy_companions(), *(h for h in _kept(out[i])[0] if not is_view(h))):
             if id(c) in seen:  # reached already, with its family (a typeset every glyph names)
                 continue
             new = [h for h in reachable([c]) if id(h) not in seen]
