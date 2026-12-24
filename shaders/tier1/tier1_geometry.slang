@@ -29,7 +29,7 @@ VSOut vsMesh(VSIn i, uint draw : SV_VulkanInstanceID) {
     o.clip = o.pos;
     o.world = mulCols(d.model, i.pos, 1.0).xyz;
     o.nrm = (d.normal[0] * i.nrm.x + d.normal[1] * i.nrm.y + d.normal[2] * i.nrm.z).xyz;
-    o.value = d.meta.w == 0u ? 0.0 : dot(d.base.rgb, i.pos) + d.params.y;  // before the model, which may flatten it
+    o.value = d.look.meta.w == 0u ? 0.0 : dot(d.look.base.rgb, i.pos) + d.look.params.y;  // before the model, which may flatten it
     o.draw = draw;
     return o;
 }
@@ -87,7 +87,7 @@ void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, flo
 
 // A SceneReferred surface's radiance, pre-exposed, straight (not times alpha), under NL lights.
 [ForceInline]
-float3 sceneRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool front) {
+float3 sceneRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
     float3 n = normalize(nIn);
     if (front == (d.meta.y != 0u)) n = -n;  // seen from behind (a mirroring model winds its front faces clockwise)
     float3 v = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
@@ -116,7 +116,7 @@ static const uint kColours = 256u;
 [ForceInline]
 float3 colourEntry(uint first, uint i) { return gScene.draws[first + (i >> 2)].mvp[i & 3u].rgb; }
 [ForceInline]
-float3 surfaceColour(DrawRec d, float place) {
+float3 surfaceColour(Look d, float place) {
     if (d.meta.w == 0u) return d.base.rgb;
     float at = saturate(place) * float(kColours - 1u);
     uint i = min(uint(at), kColours - 2u);
@@ -124,10 +124,14 @@ float3 surfaceColour(DrawRec d, float place) {
 }
 
 // A material's finished numbers at a point, once every image is multiplied in: what a tween or a formula carries past its
-// range is held there. Every path that shades a surface asks this before it reads them.
+// range is held there. Every path that shades a surface asks this before it reads them. But the colour of a lit surface
+// may be stated past its range: an author who works out a room's light draws it as colours of 60 under a faint sun, and one
+// who wants a teal richer than the screen's own gives it less red than none. Its matte part is as stated, and only the part
+// that it mirrors is held (mirroredStraight).
 [ForceInline]
-void holdMaterial(inout DrawRec d) {
-    d.base = saturate(d.base);
+void holdMaterial(inout Look d) {
+    if ((d.meta.x & kFlagDisplay) != 0u) d.base.rgb = saturate(d.base.rgb);
+    d.base.a = saturate(d.base.a);
     d.params.x = saturate(d.params.x);
     d.emission = float4(max(d.emission.rgb, 0.0), saturate(d.emission.w));
 }
@@ -135,7 +139,7 @@ void holdMaterial(inout DrawRec d) {
 // A fragment's premultiplied colour: display-linear for DisplayReferred, else pre-exposed radiance.
 [ForceInline]
 float4 shade<let NL : int>(VSOut i, bool front) {
-    DrawRec d = gScene.draws[i.draw];
+    Look d = lookOf(i.draw);
     d.base.rgb = surfaceColour(d, i.value);
     holdMaterial(d);
     float alpha = d.base.a;

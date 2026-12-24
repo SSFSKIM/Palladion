@@ -422,7 +422,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     if ((bits&4u)!=0u) tr.z*=om;
     if ((bits&8u)!=0u) tr.w*=om;
   }
-  uint4 y5=packY5(complex ? fr.mean() : sc,tr);
+  uint4 y5=recordOf(complex ? fr.mean() : sc,tr);
   if (g.fault!=0u && touched && all(p==uint2(0u))) {
     if (g.fault==1u) return;
     y5.x ^= 4u;  // more than the one unit that the comparison allows KosmicKrisp

@@ -1,13 +1,15 @@
 // What the images on a surface (package.fbs, SurfaceMap) make of it at a place of the picture: its colour and alpha, its
-// roughness and metalness, the way it faces, how much of the light from all sides arrives, and what it gives off. Every
-// path that shades a triangle asks here.
+// roughness and metalness, the way it faces, how much of the light from all sides arrives, and what it gives off; the
+// lines on it (SurfaceLines); and the colours that its corners have, or that the numbers there stand for. Every path that shades a triangle asks here.
 //
 // A draw's images are entries among the draws' records (abi.h, ImageHead and SurfaceImage): the first is of what its
-// corners hold, and one follows for each kind in meta.x, in the order of the kinds.
+// corners hold, and one follows for each kind in meta.x, in the order of the kinds, and one for the lines. A draw without images has the first one, too, where kFlagMore is set.
 #pragma once
 #include "corners.slang"
 #include "surface_image.slang"
-static const uint kImageKinds = 63u;  // of meta.x >> 2; meta.x >> 9 is the first entry, and bit 8 between them kFlagGlass (prepare.h)
+static const uint kImageKinds = 63u;  // of meta.x >> 2
+static const uint kFlagMore = 2048u;  // of meta.x, and a chunk's: its entries say more than its images
+static const uint kFirstImageFrom = 12u;  // of meta.x, above every flag (prepare.h)
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
 enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 };
 
@@ -15,19 +17,31 @@ struct ImageHead {
     uint uv[2];          // the corners' u and v, in words from the draw's vertices: two sets
     uint tangent;        // likewise four a corner
     uint across, down;   // of a surface given as a formula, the samples of its grid instead; 0 for a mesh
-    uint pad[7];
+    uint lines;          // whether SurfaceLines come after the images
+    uint color;          // as uv: linear r, g, b and opacity at each corner, or 0
+    uint value, stride;  // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
+    float scale, shift;  // which make its place in the colours of it
+    uint pad;
+};
+
+struct SurfaceLines {
+    float3 color;        // in linear light
+    float opacity;
+    float2 every, from;  // a line where every * (u, v) + from is a whole number, u and v from 0 to 1
+    float width;         // px
+    uint pad[3];
 };
 
 // Every module that shades is made twice (bind.py, with_images; cpp's images_step.h), and the one without VIEW_IMAGES is for
 // what has none: asking each surface made frames without an image 7 to 10 % slower on an L4.
-#ifdef VIEW_IMAGES
-bool hasImages(DrawRec d) { return (d.meta.x >> 2 & kImageKinds) != 0u; }
-bool leansBy(DrawRec d) { return (d.meta.x >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
-bool isCut(DrawRec d) { return (d.meta.x >> 2 & kCutKind) != 0u; }
+#ifdef VIEW_IMAGES  // `flags`: a look's meta.x, or a chunk's
+bool hasImages(uint flags) { return (flags & (kImageKinds << 2 | kFlagMore)) != 0u; }  // or what else the entries say
+bool leansBy(uint flags) { return (flags >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
+bool isCut(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
 #else
-bool hasImages(DrawRec d) { return false; }
-bool leansBy(DrawRec d) { return false; }
-bool isCut(DrawRec d) { return false; }
+bool hasImages(uint flags) { return false; }
+bool leansBy(uint flags) { return false; }
+bool isCut(uint flags) { return false; }
 #endif
 
 float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
@@ -35,6 +49,7 @@ float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
     uint* at = vertices + h.uv[set] + 2u * i;
     return float2(asfloat(at[0]), asfloat(at[1]));
 }
+float4 cornerColour(uint* colours, uint i) { return float4(words3(colours + 4u * i), asfloat(colours[4u * i + 3u])); }
 // The way in which u grows, and the side on which v does.
 float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
     if (h.across != 0u) {  // from the samples on both sides
@@ -70,9 +85,9 @@ float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by),
 // them is no hole (pictures.h, Kind::Cut), and so large a share of the samples sees it. Of the sixteen
 // samples of a block of four pixels exactly that share, and which ones another draw, triangle and block has at random, so
 // that what lies behind shows through several layers by as much as it should.
-uint cutCover(DrawRec d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
+uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
     static const float2 kSamples[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
-    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> 9);
+    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
     const ImageHead head = *(ImageHead*)entry;
     const SurfaceImage m = entry[countbits(d.meta.x >> 2 & kImageKinds)];  // the last kind
     const uint set = m.bits & 1u;
@@ -99,16 +114,39 @@ uint cutCover(DrawRec d, DrawRec* draws, Corners t, uint2 pixel, float2 size, ui
     return cover;
 }
 
-// `d` gets what its images say at `place`, in pixels of a picture of `size`; params.z the share of the light from all
+// How much of a square pixel lies on the lines at the whole numbers of `at`, which changes by `by` from this pixel to the
+// next ones: as a stroke's edge has it, by the way across the line. Where the lines come so close that their widths would
+// run together they fade, and are gone before they could beat with the pixels.
+float linesCover(float at, float2 by, float width) {
+    const float apart = 1.0 / max(length(by), 1e-30), off = abs(at - round(at)) * apart, reach = 0.5 * width;
+    const float covered = saturate(min(off + 0.5, reach) - max(off - 0.5, -reach));
+    return covered * smoothstep(2.0, 6.0, apart / max(width, 1.0));
+}
+
+// `d` gets what its images say at `p`, in pixels of a picture of `size`; params.z the share of the light from all
 // sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
-bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2 size, out float3 normal) {
-    float3 wx, wy, w = sharesAt(t, place, size, wx, wy);
+bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal) {
+    float3 wx, wy, w = sharesAt(t, p, size, wx, wy);
+    const float3 past = w;
     w = max(w, 0.0);  // a pixel's centre may lie outside of what it sees
     w /= max(w.x + w.y + w.z, 1e-30);
     normal = 0.0;
 
-    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> 9);
+    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
     const ImageHead head = *(ImageHead*)entry;
+    if (head.value != 0u) {
+        const float3 n = float3(asfloat(t.vertices[head.value + head.stride * t.at.x]), asfloat(t.vertices[head.value + head.stride * t.at.y]),
+                                asfloat(t.vertices[head.value + head.stride * t.at.z]));
+        const float at = saturate(dot(n, w) * head.scale + head.shift) * 255.0;
+        const uint i = min(uint(at), 254u);  // tier1_geometry.slang's colours: 256, four to a record
+        d.base.rgb = lerp(draws[d.meta.w + (i >> 2)].mvp[i & 3u].rgb, draws[d.meta.w + (i + 1u >> 2)].mvp[i + 1u & 3u].rgb, at - float(i));
+    }
+    if (head.color != 0u) {
+        const float4 c = cornerColour(t.vertices + head.color, t.at.x) * w.x + cornerColour(t.vertices + head.color, t.at.y) * w.y +
+                         cornerColour(t.vertices + head.color, t.at.z) * w.z;
+        d.base.rgb *= c.rgb;
+        if ((d.meta.x & 1u) != 0u) d.base.a *= c.a;
+    }
     bool leans = false;
     uint have = 2u;
     float2 uv = 0.0, ux = 0.0, uy = 0.0;
@@ -138,11 +176,11 @@ bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2
                              e = cornerTangent(head, t.vertices, t.at.z);
                 // In the scene, so that a surface that is stretched unevenly leans as far as another.
                 const float3 upright = t.normal(w), on = a.xyz * w.x + b.xyz * w.y + e.xyz * w.z;
-                const float3 up = normalize((d.normal[0] * upright.x + d.normal[1] * upright.y + d.normal[2] * upright.z).xyz);
-                float3 along = (d.model[0] * on.x + d.model[1] * on.y + d.model[2] * on.z).xyz;
+                const float3 up = normalize(place.normal(upright));
+                float3 along = place.way(on);
                 along -= up * dot(up, along);
                 along /= max(length(along), 1e-30);
-                const float side = dot(cross(d.model[0].xyz, d.model[1].xyz), d.model[2].xyz) < 0.0 ? -a.w : a.w;
+                const float side = a.w * place.side;
                 // The image's two ways, by u and v: it leans along them, however it lies.
                 const float2 right = m.u.xy / max(length(m.u.xy), 1e-30), upwards = m.v.xy / -max(length(m.v.xy), 1e-30);
                 const float2 by = (right * lean.x + upwards * lean.y) * m.strength;
@@ -165,6 +203,17 @@ bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2
                 break;
             default: break;
         }
+    }
+    if (head.lines != 0u) {  // a formula's, whose u and v are one set
+        const SurfaceLines l = *(SurfaceLines*)((SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom) + 1 + countbits(d.meta.x >> 2 & kImageKinds));
+        const float2 a = cornerUv(head, t.vertices, t.at.x, 0u), b = cornerUv(head, t.vertices, t.at.y, 0u) - a,
+                     c = cornerUv(head, t.vertices, t.at.z, 0u) - a;
+        // Lines run on past the triangle's edge, or they would break where two meet. Where a triangle is seen so much from
+        // the side that this leads far, they are too close to be seen.
+        const float2 at = (a + b * past.y + c * past.z) * l.every + l.from;
+        const float2 dx = (b * wx.y + c * wx.z) * l.every, dy = (b * wy.y + c * wy.z) * l.every;
+        const float along = linesCover(at.x, float2(dx.x, dy.x), l.width), across = linesCover(at.y, float2(dx.y, dy.y), l.width);
+        d.base.rgb = lerp(d.base.rgb, l.color, (along + across - along * across) * l.opacity);
     }
     return leans;
 }

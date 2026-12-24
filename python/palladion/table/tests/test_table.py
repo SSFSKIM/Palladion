@@ -15,7 +15,7 @@ import pytest
 from palladion import expr as X
 from palladion.animation import FadeIn
 from palladion.core import Node
-from palladion.geometry import Square
+from palladion.geometry import Rectangle, Square
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import InWorld, RecordedBoxes, VGroup, using_measure_provider
 from palladion.table import MathTable, MobjectTable, Table
@@ -534,3 +534,33 @@ def test_ruling_a_table_does_not_snapshot_all_entries_for_each_divider(monkeypat
     assert len(lines) == 12
     assert [id(m) for m in table.submobjects[1:]] == [id(m) for m in lines]
     assert sum(k in cells for k in copied) <= 2 * len(cells)
+
+
+@pytest.mark.parametrize("up", [0, 1, -1])
+def test_even_rows_are_all_as_tall_as_the_tallest_of_the_table(up) -> None:
+    def table(**more) -> MobjectTable:
+        sizes = [[(1, .4), (.5, .4)], [(.6, 2.), (1, .7)], [(.4, .3), (.4, .3)]]
+        return MobjectTable([[Rectangle(width=w, height=h) for w, h in row] for row in sizes],
+                            arrange_in_grid_config={"cell_alignment": up * UP}, **more)
+
+    assert np.ptp([table().get_cell((i, 1)).height for i in (1, 2, 3)]) > 1  # Manim's
+    t = table(even_rows=True, include_outer_lines=True)
+    lines = sorted(float(line.get_y()) for line in t.get_horizontal_lines())
+    assert np.allclose(np.diff(lines), 2. + .8)
+    assert np.allclose(t.get_center(), 0, atol=1e-9)
+    t.scale(.5).shift(RIGHT)
+    for i, j in ((1, 1), (2, 1), (3, 2)):
+        cell, entry = t.get_cell((i, j)), t.get_entries((i, j))
+        assert cell.height == pytest.approx(1.4)
+        by = (cell.get_top() - entry.get_top())[1], (entry.get_bottom() - cell.get_bottom())[1]
+        assert by[0] == pytest.approx(by[1] if up == 0 else .2 if up > 0 else 1.4 - .2 - entry.height)
+
+
+def test_even_rows_leave_an_empty_corner_out_and_refuse_heights_of_the_authors() -> None:
+    labels = dict(row_labels=[Square(.5), Square(.5)], col_labels=[Square(.5), Square(.5)])
+    t = MobjectTable([[Square(1), Square(.3)], [Square(.3), Square(.3)]], even_rows=True, **labels)
+    assert np.allclose(np.diff(sorted(float(line.get_y()) for line in t.get_horizontal_lines())), 1.8)
+    assert np.allclose(sorted(float(line.get_x()) for line in t.get_vertical_lines()),
+                       [t.get_columns()[0][1].get_right()[0] + .65, t.get_columns()[1].get_right()[0] + .65])
+    with pytest.raises(TypeError, match="row_heights"):
+        MobjectTable([[Square()]], even_rows=True, arrange_in_grid_config={"row_heights": [2]})

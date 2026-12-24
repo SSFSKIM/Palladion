@@ -49,6 +49,9 @@ const char* output_kind_id(OutputKind k);
 /// Registers the logical half of today's four kinds (their implementations are N4's and N5's).
 void register_today_kinds(Registry& r);
 
+/// Which of a shutter's `steps`, a multiple of four, each of a pair's two views stands at: the first the one after the middle
+/// of its half, which lies between two of them, and the second the one before its own.
+constexpr std::uint32_t view_step(std::uint32_t view, std::uint32_t steps) { return view ? steps - 1 - steps / 4 : steps / 4; }
 /// The roots asked of today's graph: an output node per kind in `outputs`, each reading the picture under an Output
 /// root; a cache write on the engine.out.rgba8 node (added when `outputs` lacks it, else the same node); the ids root on
 /// the picture. Any set, the empty one included, is a legal ask.
@@ -105,17 +108,27 @@ std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s);
 /// each pixel alone and from those round it, and the texture one makes, a kind for each form it may be stored in.
 inline constexpr char kPackageEffect[] = "package.effect", kPackageFilter[] = "package.filter";
 const char* package_texel_kind(schema::TexelFormat f);
+/// How a call is made at an output's size (package::Package::passes says it): how many passes a shader that has several
+/// runs, 0 for one that runs once, and whether each gives its picture a size of its own.
+struct ShaderPasses {
+  std::uint32_t count = 0;
+  bool sized = false;
+};
+using PassesOf = std::function<ShaderPasses(const scene::ShaderCall&)>;
 /// Whether a call's values are read from memory, as they and its handles are more than a pushed block has room for
 /// (cpp/shaderc/src/wrapper.h block_of).
-bool package_values_in_memory(const scene::ShaderCall& call);
-/// A call's parameters, in its kind's order: its hash, whether its values are in memory, and a texture's extent.
-Params package_params(const scene::ShaderCall& call);
+bool package_values_in_memory(const scene::ShaderCall& call, bool repeats);
+/// A call's parameters, in its kind's order: its hash, then what follows from it and the output (derived): whether its
+/// values are in memory, its passes, and whether those have sizes; and a texture's extent.
+Params package_params(const scene::ShaderCall& call, const ShaderPasses& passes);
 
 /// Whether a description's shutter is one that `two_views` looks up in two views, as far as the graph tells.
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots);
-/// What an overlay step reads: its engine.layer2d nodes, in the order that its paints name them, and the runs that it is cut
+/// What an overlay step reads: its engine.layer2d nodes, in the order that its paints name them, or the engine.parts2d that
+/// make all of them for this frame alone (coverage2d::StepLayers::makers), and the runs that it is cut
 /// into, each a step of draws with layers of its own (coverage2d::layered_steps).
 struct LayeredStep {
+  bool alone = false;  // engine.parts2d
   std::vector<Params> layers;
   struct Run {
     ir::Hash step;
@@ -124,12 +137,33 @@ struct LayeredStep {
   std::vector<Run> runs;
 };
 
+/// What the layers in the world read (cpp/render/world2d, whose kinds these are): engine.world2d lays them down as light,
+/// behind all that is flat; engine.lens2d blurs a kept picture, and engine.lens2d.drawn one of those that the frame's
+/// engine.layers2d draws; engine.over2d lays the overlay on the world's picture.
+inline constexpr char kWorld2d[] = "engine.world2d", kLens2d[] = "engine.lens2d", kLens2dDrawn[] = "engine.lens2d.drawn", kOver2d[] = "engine.over2d";
+struct WorldInputs {
+  ir::Hash hash;               // of all the layers: where they lie, and how they are laid down
+  std::vector<Params> layers;  // the parts of kept pictures that are read as they are (engine.layer2d)
+  struct Copy {
+    Params params;
+    std::vector<Params> layers;  // what it is made from,
+    bool drawn = false;          // or it is a picture drawn for the frame
+  };
+  std::vector<Copy> copies;
+  std::optional<Params> drawn;  // of the engine.layers2d that draws those that change; and what they read
+  std::vector<Params> drawn_layers;
+};
+
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
 /// composite, in the description's order, and the picture is the last one's. `layered`: by overlay step; none: no kept
 /// layer is read. `pictures`: the engine.layer2d nodes of the pictures of cards that the 3D view of a description of one
-/// 3D step reads, and `drawn` the parameters of the engine.cards2d that draws the rest of them, which comes after.
+/// 3D step reads, and `drawn` the parameters of the engine.cards2d that draws the rest of them, which comes after. `world`:
+/// of a description with layers in the world, which is refused without; its frame has no 3D, and one overlay for the whole
+/// shutter. Such a frame has no engine.composite: engine.world2d takes the background's place, and engine.over2d the
+/// composite's, where the overlay draws anything. Without `passes` every
+/// shader runs once, which changes no hash.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
                         std::span<const LayeredStep> layered = {}, std::span<const Params> pictures = {},
-                        const Params* drawn = nullptr);
+                        const Params* drawn = nullptr, const PassesOf& passes = {}, const WorldInputs* world = nullptr);
 
 }  // namespace palladion::graph

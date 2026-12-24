@@ -17,11 +17,14 @@ struct Stretch {
   bool operator==(const Stretch&) const = default;
 };
 
+/// When what each of a scene's cards (Impl::card_roots) shows changes, in the card's own space.
+std::vector<class StillTimes> card_times(const OpenedScene::Impl& o);
+
 /// When one content changes: its own times, whoever asks.
 class StillTimes {
  public:
-  /// The frames around `frame`, itself among them, over which nothing of the content changes from the first shutter step
-  /// of the first to the last step of the last; at most `reach` frames to either side, so what the package holds farther
+  /// The frames around `frame`, itself among them, over which nothing of the content changes from the opening of the
+  /// first to the last shutter step of the last; at most `reach` frames to either side, so what the package holds farther
   /// off has no part in the answer. Empty where the content changes between the steps of `frame` itself.
   ///
   /// Every frame of a still stretch is told one of `reach` + 1 frames or more, or none is: a choice made by
@@ -59,6 +62,13 @@ class StillFinder {
   /// `scaled`: a node whose StrokeScale is no change either, for whoever scales the strokes himself with what it gives
   /// (the view group's, which its overlay step's header has).
   StillTimes find(std::span<const std::uint32_t> nodes, std::uint32_t space, std::uint32_t scaled = eval::kWorldFrame);
+  /// The same of the picture of a layer in the world, which is all that node `layer` holds, in its own space
+  /// (description.h SeenLayer::content): how the layer stands, fades and shines, and what is above it, are no part of it,
+  /// but its StrokeScale is. `nodes`: whatever draws in it.
+  StillTimes find_layer(std::span<const std::uint32_t> nodes, std::uint32_t layer);
+  /// When the size changes that the places of a layer's node and of those above it, up to below the view group, give to its
+  /// space, or what those above it give to a stroke.
+  StillTimes size_of_layer(std::uint32_t layer);
   /// When the size changes that the node's own place gives to what is under it: its Scale, or where a layout places it, its place.
   StillTimes size(std::uint32_t node);
 
@@ -70,6 +80,8 @@ class StillFinder {
   /// the root, else to below the space.
   void take_place(std::uint32_t node, bool scene);
   void take_paint(std::uint32_t node);
+  void take_size(std::uint32_t node);
+  StillTimes found(std::span<const std::uint32_t> nodes);
   template <class Of>
   void take_of(std::uint32_t node, Of&& of);  // the node's steps that `of` picks
   void take_properties(std::uint32_t node, std::span<const S::PropertyId> ids);
@@ -81,6 +93,7 @@ class StillFinder {
   const EvalImpl& e_;
   const Varies& v_;
   std::uint32_t space_ = eval::kWorldFrame, scaled_ = eval::kWorldFrame;
+  bool alone_ = false;  // space_ is a layer's node, and what is above its space is no part of the content
   std::vector<std::uint32_t> of_node_, at_node_;  // node n's slots are of_node_[at_node_[n], at_node_[n + 1])
   std::vector<std::uint32_t> seen_;               // per slot, the last search that took it
   std::uint32_t search_ = 0;
@@ -88,6 +101,9 @@ class StillFinder {
   std::vector<TimeChange> found_, out_;
   std::vector<std::uint32_t> placed_;
   bool always_ = false;
+  // Following is seldom more than a few steps a draw. Once this many are followed or their changes too many to keep, as
+  // where a thousand contents read one long history, whatever is asked is taken to change at every instant.
+  std::size_t visits_ = 0, kept_ = 0;
 };
 
 }  // namespace palladion::scene::detail

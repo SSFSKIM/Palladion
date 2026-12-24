@@ -128,6 +128,7 @@ int main(int argc, char** argv) try {
   gpu::DeviceOptions options;
   options.validation = false;
   const char* asked = std::getenv("PALLADION_GPU_ADAPTER");
+  options.rays = true;  // where it has them, as the daemon's
   options.adapter = asked && *asked ? asked : "llvmpipe";  // equal bytes are the claim, not a rate
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);

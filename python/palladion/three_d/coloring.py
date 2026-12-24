@@ -4,19 +4,19 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
 from palladion import expr as X
 from palladion.core import ColorBy
 from palladion.expr import call_site
-from palladion.mobject import stepping
+from palladion.mobject import frame, stepping
 from palladion.mobject.handle import Mobject
 from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
-from . import placing
 from .images import ImagePaint, lay, lean, shine, shone, uncover, worn
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -30,7 +30,7 @@ class SurfaceHandle(Mobject):
     changes shape answers through `.live`."""
 
     _expression_path = True  # a factor that follows a value may scale it: its node's transform takes one
-    _HULL = None  # its outline in closed form (`placing.Hull`), for one whose size or direction follows a value
+    _HULL = None  # its outline in closed form (`frame.Hull`), for one whose size or direction follows a value
 
     def _points(self) -> np.ndarray:
         """Its own points, n x 3, before its node's transform."""
@@ -38,7 +38,7 @@ class SurfaceHandle(Mobject):
         if node.mesh is not None:
             return node.mesh[0].reshape(-1, 3)
         components = self.__dict__.get("_whole", node.components)
-        if any(c.has_time for c in components):  # a tracker's value, another object's place, the time
+        if any(c.has_time for c in components[:3]):  # a tracker's value, another object's place, the time
             raise TypeError(f"{self!r} changes shape as the scene plays, so it has no one place or size: read it at each "
                             "moment, `surface.live.get_center()`, or place things by numbers")
         kept = self.__dict__.get("_grid_points")
@@ -47,7 +47,7 @@ class SurfaceHandle(Mobject):
         return kept[2]
 
     def _point_groups(self, anchors: bool) -> list:
-        return placing.map_points(self.node, self._points(), self._HULL)
+        return frame.map_points(self.node, self._points(), self._HULL)
 
     def get_critical_point(self, direction):
         from palladion.mobject.handle import is_view
@@ -56,11 +56,11 @@ class SurfaceHandle(Mobject):
         from palladion.mobject.values import point
 
         if (is_view(self) or _IN_CALL and stepping.CALL.get() is not None or self._submobjects or owner_of(self) is not None
-                or placing.numbers(self.node)):
+                or frame.numbers(self.node)):
             return super().get_critical_point(direction)
         toward = np.sign(_direction(direction))  # said outright, so that what follows it stays a short expression
-        low, high = placing.live_box(self.node, self._points(), self._HULL)
-        return point([hi if s > 0 else lo if s < 0 else placing.mul(0.5, placing.add(lo, hi))
+        low, high = frame.live_box(self.node, self._points(), self._HULL)
+        return point([hi if s > 0 else lo if s < 0 else frame.mul(0.5, frame.add(lo, hi))
                       for lo, hi, s in zip(low, high, toward)])
 
     def _has_own_points(self) -> bool:
@@ -76,7 +76,7 @@ class SurfaceHandle(Mobject):
         whole = node.components
 
         def part(u, v):
-            along = placing.mul(high - low, start) + low + (end - start) * (u - low)
+            along = frame.mul(high - low, start) + low + (end - start) * (u - low)
             return X.substitute(whole, {0: along, 1: v})
 
         return part
@@ -90,8 +90,11 @@ class SurfaceHandle(Mobject):
         if shares is None:
             shares = ValueTracker(0), ValueTracker(1)
             uncover(self.node, repr(self), *(s.value for s in shares))
+            if self.node.lines is not None:  # they stay where they are on what is there
+                self.node.trim_start, self.node.trim_end = (s.value for s in shares)
             part = X.trace(self._part(shares[0].value, shares[1].value), 2)
-            self._whole, self._shares, self.node.components = self.node.components, shares, part
+            self._whole = self.node.whole = self.node.components
+            self._shares, self.node.components = shares, part
         return [Change(t.node, "value", lambda p, cur, f=f: (f(p), 0.0))
                 for t, f in zip(shares, (start, end), strict=True) if f is not None]
 
@@ -101,7 +104,7 @@ class SurfaceHandle(Mobject):
         if _IN_CALL and (call := stepping.CALL.get()) is not None:
             call.refuse_edit(self, "the frame")
         _guard_edit(self)
-        placing.edit(self.node, L, about, v)
+        frame.edit(self.node, L, about, v)
 
     def _shine(self, name: str):
         image = shone(self.node, name)
@@ -123,6 +126,34 @@ class SurfaceHandle(Mobject):
     def _set_shine(self, name: str, value) -> None:
         self._free(name)
         shine(self.node, type(self).__name__, getattr(self, "_closes", (False, False)), **{name: value})
+
+    @property
+    def color_by(self):
+        """What number it is coloured by: "height", "x" or "y", "formula" for a function of u and v, "vertex" for a mesh's
+        own, or None for one that has a colour."""
+        by = self.node.color_by
+        return by and {"z": "height"}.get(by.value, by.value)
+
+    @color_by.setter
+    def color_by(self, value) -> None:
+        from palladion.mobject.handle import _guard_edit, is_view
+
+        if is_view(self) or _IN_CALL and stepping.CALL.get() is not None:
+            raise NotImplementedError("a surface keeps the number it is coloured by while the scene plays: give it `color_by=` a function "
+                                      "of u and v that reads a `ValueTracker`, and animate that")
+        _guard_edit(self)
+        if self.node.color_by is None:
+            surface_color(self.node, type(self).__name__, color=None, default="height", color_by=value, palette=None, color_range=None)
+        else:
+            self.node.color_by = replace(self.node.color_by, value=_value(self.node, value, type(self).__name__))
+
+    def set_fill_by_checkerboard(self, *colors, **kwargs):
+        refuse_checkerboard(f"{type(self).__name__}.set_fill_by_checkerboard(...)")
+
+    def set_fill_by_value(self, *args, **kwargs):
+        """Refused: Manim's name for `color_by=` with `palette=`."""
+        _refuse(f"{type(self).__name__}.set_fill_by_value(axes, colorscale=, axis=): a surface is coloured by value as it is made: "
+                "`color_by=\"height\"` (or \"x\", \"y\") with `palette=[(BLUE, -1), (GREEN, 0), (RED, 1)]`, whose numbers are its own heights")
 
     @property
     def roughness(self):
@@ -169,6 +200,15 @@ class SurfaceHandle(Mobject):
 
     @casts_shadows.setter
     def casts_shadows(self, value) -> None:
+        from palladion.mobject.at_line import FilmHolds
+        from palladion.mobject.handle import _guard_edit, is_view
+
+        if is_view(self):
+            raise FilmHolds(f"{self._real!r}: whether it throws a shadow holds for the whole film: say casts_shadows= where it "
+                            "is made, or show a copy that says otherwise in its place")
+        if _IN_CALL and (call := stepping.CALL.get()) is not None:
+            call.refuse_edit(self, "whether it throws a shadow")
+        _guard_edit(self)
         self.node.casts_shadows = bool(value)
 
 
@@ -182,7 +222,7 @@ def grid_points(node, components=None) -> np.ndarray:
     over = _Over([u, v], {})
     with np.errstate(all="ignore"):
         points = np.stack([np.broadcast_to(np.asarray(over.value(c, None), float), u.shape)
-                           for c in components or node.components], 1)
+                           for c in (components or node.components)[:3]], 1)
     return points[np.isfinite(points).all(1)]
 
 
@@ -193,14 +233,32 @@ def _refuse(message: str):
     raise DiagnosticError("SURFACE_COLOR_INVALID", message, file, line)
 
 
-def _value(color_by, what: str) -> str:
-    """`color_by` as a ColorBy's value."""
+def refuse_checkerboard(what: str):
+    _refuse(f"{what}: a surface shows its shape by thin lines, `lines=(32, 32)`, and by its colours. Two colours by turns are a picture: "
+            "`color=P.ImagePaint([[a, b], [b, a]], repeat=16, pixelated=True)`, with a and b as three bytes")
+
+
+def refuse_lines(message: str):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    file, line = call_site()
+    raise DiagnosticError("SURFACE_LINES_INVALID", message, file, line)
+
+
+def _value(node, color_by, what: str) -> str:
+    """`color_by` as a ColorBy's value; `node` gets the numbers it stands for."""
     if isinstance(color_by, str) and color_by in _AXES:
         return _AXES[color_by]
-    if callable(color_by):
-        _refuse(f'{what}(color_by=<function>): a surface is coloured by its "height", "x" or "y" so far, not by a '
-                "function: write one of those")
-    _refuse(f'{what}(color_by={color_by!r}): write "height", "x" or "y"')
+    if callable(color_by) and node.mesh is None:
+        number = X.trace(color_by, 2)
+        if len(number) != 1:
+            _refuse(f"{what}(color_by=<function>): one number for each u and v, and this gives {len(number)}")
+        node.components = (*node.components[:3], *number)
+        return "formula"
+    if node.mesh is not None and node.values is not None:
+        return "vertex"
+    _refuse(f'{what}(color_by={color_by!r}): write "height", "x" or "y", ' +
+            ("a function of u and v that gives a number" if node.mesh is None else "or a number for each vertex"))
 
 
 def surface_color(node, what: str, *, color, default, color_by, palette, color_range, closes=(False, False)) -> None:
@@ -220,7 +278,7 @@ def surface_color(node, what: str, *, color, default, color_by, palette, color_r
     if color is not None:
         node.base_color = srgb_to_linear(_color(color))
         return
-    value = _value(color_by, what)
+    value = _value(node, color_by, what)
     try:
         stops, pairs = palette_stops(DEFAULT_PALETTE if palette is None else palette)
     except (ValueError, TypeError) as e:

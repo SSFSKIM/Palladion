@@ -1,7 +1,6 @@
-// A triangle's corners, and how a place in the picture falls between them. The includer has tier1_scene.slang's records.
+// A triangle's corners, and how a place in the picture falls between them. The includer has places.slang.
 #pragma once
 float3 words3(uint* from) { return float3(asfloat(from[0]), asfloat(from[1]), asfloat(from[2])); }
-float3 clipOf(DrawRec d, float3 p) { return (d.mvp[0] * p.x + d.mvp[1] * p.y + d.mvp[2] * p.z + d.mvp[3]).xyw; }
 
 struct Corners {
     uint* vertices;  // the draw's, six words each: a position and a normal
@@ -21,11 +20,11 @@ struct Corners {
         return words3(vertices + 6u * at.x + 3) * w.x + words3(vertices + 6u * at.y + 3) * w.y + words3(vertices + 6u * at.z + 3) * w.z;
     }
 };
-Corners cornersAt(uint* vertices, uint3 at, DrawRec d) {
+Corners cornersAt(uint* vertices, uint3 at, Placed place, StepUniforms* step) {
     Corners t;
     t.vertices = vertices, t.at = at;
     t.pa = words3(vertices + 6u * at.x), t.pb = words3(vertices + 6u * at.y), t.pc = words3(vertices + 6u * at.z);
-    const float3 a = clipOf(d, t.pa), b = clipOf(d, t.pb), c = clipOf(d, t.pc);
+    const float3 a = clipAt(step, place.point(t.pa)).xyw, b = clipAt(step, place.point(t.pb)).xyw, c = clipAt(step, place.point(t.pc)).xyw;
     t.bc = cross(b, c), t.ca = cross(c, a), t.ab = cross(a, b);
     t.front = dot(a, t.bc) > 0.0;
     return t;

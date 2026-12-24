@@ -93,6 +93,9 @@ class CountingDevice : public gpu::Device {
     ++created;
     return d_->allocateTexture(b, t, std::move(l), retryOf);
   }
+  std::shared_ptr<gpu::ResidentGroup> group(std::span<const std::shared_ptr<gpu::ResidentRange>> r, std::string* why = nullptr) override {
+    return d_->group(r, why);
+  }
   std::unique_ptr<gpu::Staged> stage(const std::shared_ptr<gpu::ResidentRange>& r, gpu::Lineage retryOf = {}) override {
     return d_->stage(r, retryOf);
   }

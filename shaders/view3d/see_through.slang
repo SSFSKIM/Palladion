@@ -1,0 +1,95 @@
+// The raster of see-through surfaces: a fragment is shaded where it lies in front of what is opaque on its pixel, and kept
+// in four words.
+#include "tier1_geometry.slang"
+#include "tier1_abuf.slang"
+
+[shader("vertex")]
+VSOut vsSee(uint vid : SV_VertexID) { return vsMesh(vid); }
+
+// What a fragment shows at the samples m: its straight colour, and its opacity.
+// Each colour is held by itself: one that is below none, or no number, which a mesh whose normals have no length makes and one
+// blend after another would carry on, is none.
+float4 seeColour(VSOut i, bool front, uint m) {
+    Look d = lookAt(i);
+    d.base.rgb = surfaceColour(d, i.value);
+    wearAt(d, i);
+    holdMaterial(d);
+    if ((d.meta.x & kFlagDisplay) != 0u) return d.base;
+#ifdef VIEW_LIT_THROUGH
+    shadingAt(int2(i.pos.xy), i.draw, m);
+#endif
+    const float3 c = sceneRadiance<kLightsDynamic>(d, i.world, i.nrm, front);
+    return float4(select(c >= 0.0, min(c, 65024.0), float3(0.0)), d.base.a);
+}
+// Keeps it for them.
+void keepSeen(VSOut i, float4 seen, DepthPlane dp, uint m) {
+    const int2 p = int2(i.pos.xy);
+    const float z = depthAt(dp, float2(p) + 0.5);
+    const uint opacity = packOpacity(seen.a);
+    if (opacity != 0u) keepFragment(p, uint4(i.draw << 16 | opacity | m, asuint(z), packSlopes(z, dp.slope), packLight(seen.rgb)));
+}
+void see(VSOut i, bool front, uint coverage) {
+    const DepthPlane dp = depthPlane(i.clip, float2(gScene.step.size.xy));
+    if (culled(i.faces, front)) return;
+    if (isCut(chunkAt(i.triangle).looks)) coverage &= coverAt(i.triangle, i.pos);
+    const uint m = buildMask(int2(i.pos.xy), i.draw, coverage, dp);
+    if (m != 0u) keepSeen(i, seeColour(i, front, m), dp, m);
+}
+// Metal: once for each covered sample from its first atomic on, so the first of them alone keeps it (tier1_build.slang).
+#ifdef VIEW_GATED
+[shader("fragment")]
+void fsSeeGated(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage, uint sid : SV_SampleIndex) {
+    if (sid == firstCoveredSample(coverage)) see(i, front, coverage);
+}
+#else
+[shader("fragment")]
+void fsSee(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage) { see(i, front, coverage); }
+#endif
+
+// Films: radiant surfaces of so little opacity (prepare.cpp's kFilm) that their order among themselves cannot be seen. The
+// hardware blends them in the order of their draws. A film may lie behind something nearer that is seen through more
+// clearly: in a pixel that has a list, which the other surfaces' raster before has filled, films go into the list too.
+struct FilmOut {
+    float4 light : SV_Target0;
+    uint samples : SV_Coverage;
+};
+FilmOut film(VSOut i, bool front, uint coverage, bool keeps) {
+    const DepthPlane dp = depthPlane(i.clip, float2(gScene.step.size.xy));
+    if (culled(i.faces, front)) discard;
+    if (isCut(chunkAt(i.triangle).looks)) coverage &= coverAt(i.triangle, i.pos);
+    const int2 p = int2(i.pos.xy);
+#ifdef VIEW_GLASS
+    // They are blended into the coded colours of what is opaque. A pixel that shows the background, whose light is of the
+    // other kind, has its films in its list.
+    const float z = depthAt(dp, float2(p) + 0.5);
+    uint m = 0u;
+    bool listed = false;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+        const float behind = loadMS(gScene.opaqueDepth, p, int(s));
+        if ((coverage >> s & 1u) != 0u && sampleDepthAt(z, dp.slope, s) >= behind) m |= 1u << s;
+        if (behind == 0.0) listed = true;
+    }
+#else
+    const uint m = buildMask(p, i.draw, coverage, dp);
+    const bool listed = false;
+#endif
+    if (m == 0u) discard;
+    const float4 seen = seeColour(i, front, m);
+    FilmOut o;
+    o.light = float4(0.0), o.samples = 0u;
+    if (listed || gScene.heads[cellCount(gScene.step.size.xy) + cellOf(uint2(p), gScene.step.size.x)].load() != 0u) {
+        if (keeps) keepSeen(i, seen, dp, m);
+        return o;
+    }
+    o.light = float4(seen.rgb * seen.a, seen.a), o.samples = m;
+    return o;
+}
+#ifdef VIEW_GATED
+[shader("fragment")]
+FilmOut fsFilmGated(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage, uint sid : SV_SampleIndex) {
+    return film(i, front, coverage, sid == firstCoveredSample(coverage));
+}
+#else
+[shader("fragment")]
+FilmOut fsFilm(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage) { return film(i, front, coverage, true); }
+#endif

@@ -91,10 +91,10 @@ void FrameData::put_ray_images(U draw, std::byte* to) const {
     last = {};
     std::memcpy(&last.image, reinterpret_cast<const std::byte*>(view3d.records.data()) + std::size_t(entry) * sizeof last.image, sizeof last.image);
     last.image.bits = m.kind == schema::SurfaceMapKind::Cut ? image->bits & ~2u : image->bits;
-    last.image.image = residents_->handle(image->place), last.image.sampler = image->sampler;
+    last.image.image = residents()->handle(image->place), last.image.sampler = image->sampler;
     if (d.kind == scene::Draw3::Kind::Mesh) {
-      const Mesh& mesh = meshes_.at(draw);
-      last.mesh = residents_->address(mesh.place);
+      const Mesh mesh = this->mesh(draw);
+      last.mesh = residents()->address(mesh.place);
       last.uv = m.uv_set ? mesh.skin.uv2 : mesh.skin.uv, last.indices = U(mesh.index_offset / 4);
     } else {
       const auto& domain = d.kernel.domain;

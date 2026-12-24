@@ -2026,7 +2026,10 @@
      "m",
      "MoveAlongPath",
      "$fol",
-     "$line"
+     "$line",
+     {
+      "suspend_mobject_updating": false
+     }
     ]
    ],
    "style": {

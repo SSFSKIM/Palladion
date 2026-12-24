@@ -68,7 +68,13 @@ static const float kBits = 8.0 / 8388608.0, kAside = .1;
 struct Spot {
     float3 at, flat, normal;  // the last as answering() has it
     float off;            // how far from the surface its rays begin: past what the bits of its place are worth
+    float3 lift;          // and the way there
     float3 across, down;  // the pixel's two sides on the surface's plane
+    Within within;        // and how much of them is its own
+    float3 start(float2 pixel) {  // of a ray from a place in the pixel, before its lift
+        const float2 o = within.at(pixel);
+        return at + across * o.x + down * o.y;
+    }
 #ifdef MOVES
     uint mover;           // from 1; 0: it stands still
     uint only;            // the one moment that all of its rays are of, or kMoments
@@ -100,6 +106,7 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     sides(c, way, s.depth, s.flat, o.across, o.down);
     const float3 large = max(abs(o.at), abs(c.origin));
     o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
+    o.lift = lifted(way, s.flat, o.off), o.within = within(s);
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
     const uint whose = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);
@@ -122,6 +129,7 @@ Spot spotThen(ShadowFrame* f, Spot s, uint moment) {
         const float3 flat = float3(dot(x, s.flat), dot(y, s.flat), dot(z, s.flat)) * side;
         const float3 normal = float3(dot(x, s.normal), dot(y, s.normal), dot(z, s.normal)) * side;
         if (dot(flat, flat) > 0.0) s.flat = normalize(flat), s.normal = normalize(normal);
+        s.lift = turned(rows, s.lift);
     }
 #endif
     return s;
@@ -134,44 +142,69 @@ bool faces(CastLamp l, Spot s) {
     return dot(d, s.normal) + abs(dot(l.u, s.normal)) * l.halfU + abs(dot(l.v, s.normal)) * l.halfV > 0.0 &&
            (l.kind == kCastTwoSided || dot(d, l.away) < 0.0);
 }
-// A point of a rectangle that is evenly spread as the surface sees it, by solid angle (Urena, Fajardo, King 2013), and not
-// over the lamp: near a long lamp one end gives many times the light of the other, and a share of two rays that weigh so
-// differently is wrong on average, not only by chance. `at`: the rectangle's middle, its third the distance to its plane.
-static const float kLarge = .2;  // half a lamp, of its distance: beyond that a point is as good as another
-float2 seenEvenly(float3 at, float2 half, float2 on) {
-    const float z = at.z, zz = z * z, x0 = at.x - half.x, x1 = at.x + half.x, y0 = at.y - half.y, y1 = at.y + half.y;
-    const float n0 = -y0 / sqrt(zz + y0 * y0), n1 = x1 / sqrt(zz + x1 * x1), n2 = y1 / sqrt(zz + y1 * y1), n3 = -x0 / sqrt(zz + x0 * x0);
-    const float k = 2.0 * 3.14159265 - acos(-n2 * n3) - acos(-n3 * n0), all = acos(-n0 * n1) + acos(-n1 * n2) - k;
-    const float turn = (on.x * .5 + .5) * all + k, f = (cos(turn) * n0 - n2) / sin(turn);
-    const float c = clamp((f > 0.0 ? 1.0 : -1.0) / sqrt(f * f + n0 * n0), -1.0, 1.0);
-    const float x = clamp(c * z / sqrt(max(1.0 - c * c, 1e-12)), x0, x1), d = sqrt(x * x + zz);
-    const float h0 = y0 / sqrt(d * d + y0 * y0), h = lerp(h0, y1 / sqrt(d * d + y1 * y1), on.y * .5 + .5);
-    return float2(x, clamp(h * d / sqrt(max(1.0 - h * h, 1e-12)), y0, y1));
+// A panel's point `on`, from -1 to 1 each way, spread evenly by the angle that the panel is seen under and not over its
+// area: from near it most of its light comes from a small part, and points spread over all of it say little of that part,
+// and too little on the whole; and a share of two rays that weigh so differently is wrong on average, not only by chance.
+// `middle`: the panel's, in its own axes with the surface at 0. Returned: the point in the same axes, and the angle, or 0
+// where it is too small for the arithmetic. (Urena, Fajardo, King: "An Area-Preserving Parametrization for Spherical
+// Rectangles", 2013.)
+static const float kLarge = .2;  // half a panel, of its distance: beyond that a point is as good as another
+float3 byAngle(float3 middle, float2 half, float2 on, out float angle) {
+    const float2 low = middle.xy - half, high = middle.xy + half;
+    const float z = abs(middle.z), square = z * z;
+    const float2 lows = low / sqrt(low * low + square), highs = high / sqrt(high * high + square);
+    const float a = acos(lows.y * highs.x) + acos(-highs.x * highs.y) - 6.28318531, b = acos(highs.y * lows.x) + acos(-lows.x * lows.y);
+    angle = a + b;
+    if (!(angle > 1e-3)) {
+        angle = 0.0;
+        return 0.0;
+    }
+    const float2 u = on * .5 + .5;
+    const float turn = u.x * a + (u.x - 1.0) * b, f = (highs.y + cos(turn) * lows.y) / -sin(turn);
+    const float c = min(1.0 / sqrt(f * f + lows.y * lows.y), .9999999);
+    const float x = clamp((f < 0.0 ? -c : c) * z / sqrt(1.0 - c * c), low.x, high.x);
+    const float away = x * x + square;
+    const float h0 = low.y / sqrt(away + low.y * low.y), h1 = high.y / sqrt(away + high.y * high.y), h = lerp(h0, h1, u.y);
+    return float3(x, h * h < .999999 ? clamp(h * sqrt(away / (1.0 - h * h)), low.y, high.y) : (h < 0.0 ? low.y : high.y), middle.z);
 }
 // Towards a point of the lamp: the direction, the distance, and the weight of its light on the surface.
 float3 towards(CastLamp l, float3 from, float2 on, float3 normal, out float far, out float weight) {
-    const float3 aside = l.u * (on.x * l.halfU) + l.v * (on.y * l.halfV);
     if (l.kind == kCastSun) {
-        const float3 d = normalize(aside - l.away);
+        const float3 d = normalize(l.u * (on.x * l.halfU) + l.v * (on.y * l.halfV) - l.away);
         far = 1e6;
         weight = max(dot(normal, d), 0.0);
         return d;
     }
-    float3 d = l.at - from;
-    const float off = dot(d, l.away);
-    if (max(l.halfU, l.halfV) > kLarge * length(d) && abs(off) > 1e-3 * length(d)) {
-        const float2 at = seenEvenly(float3(dot(d, l.u), dot(d, l.v), abs(off)), float2(l.halfU, l.halfV), on);
-        d = l.u * at.x + l.v * at.y + l.away * off;
-        far = length(d), d /= far;
-        weight = l.kind == kCastTwoSided || off < 0.0 ? max(dot(normal, d), 0.0) : 0.0;
-        return d;
+    // Of a panel that the surface's horizon cuts, the least rectangle that holds what is above it: points that say nothing
+    // would leave their work to the few that do, the same few over the whole picture.
+    float2 half = float2(l.halfU, l.halfV);
+    float3 to = l.at - from;
+    const float2 rise = half * float2(dot(l.u, normal), dot(l.v, normal));
+    const float2 cut = -(dot(to, normal) + abs(rise.yx)) / rise;
+    const float2 first = select(rise > 0.0, max(cut, -1.0), -1.0), last = select(rise < 0.0, min(cut, 1.0), 1.0);
+    if (all(first < last)) {
+        const float2 at = (first + last) * .5 * half;
+        to += l.u * at.x + l.v * at.y;
+        half *= (last - first) * .5;
     }
-    d += aside;
+    const float3 middle = float3(dot(to, l.u), dot(to, l.v), dot(to, l.away));
+    const float3 past = float3(max(abs(middle.xy) - half, 0.0), middle.z);
+    if (max(half.x, half.y) > kLarge * length(past)) {
+        float angle;
+        const float3 p = byAngle(middle, half, on, angle);
+        if (angle > 0.0) {
+            far = max(length(p), 1e-12);
+            const float3 d = (l.u * p.x + l.v * p.y + l.away * p.z) / far;
+            weight = l.kind == kCastTwoSided || p.z < 0.0 ? max(dot(normal, d), 0.0) * angle : 0.0;
+            return d;
+        }
+    }
+    float3 d = to + l.u * (on.x * half.x) + l.v * (on.y * half.y);
     const float square = dot(d, d);
     far = sqrt(square);
     d /= far;
     const float leaves = -dot(l.away, d);
-    weight = max(dot(normal, d), 0.0) * (l.kind == kCastTwoSided ? abs(leaves) : max(leaves, 0.0)) / square;
+    weight = max(dot(normal, d), 0.0) * (l.kind == kCastTwoSided ? abs(leaves) : max(leaves, 0.0)) / square * (4.0 * half.x * half.y);
     return d;
 }
 
@@ -275,11 +308,11 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
     const uint mask = f->mask;
 #endif
     const Spot s = spotThen(f, shown, momentOf(a));
-    const float3 at = s.at + s.across * a.pixel.x + s.down * a.pixel.y;
+    const float3 at = s.start(a.pixel);
     float far, weight;
     const float3 way = towards(l, at, a.lamp, s.normal, far, weight);
     if (weight <= 0.0) return;
-    const float3 from = at + s.flat * s.off, dir = above(way, s.flat);
+    const float3 from = at + s.lift, dir = above(way, s.flat);
     float hit = 0.0, v = 1.0;
     if (!open) v = 0.0;
     else if (what != Asks::Glass && f->solid != 0u && stopped<near>(scene, from, dir, far - s.off, mask, hit)) v = 0.0;

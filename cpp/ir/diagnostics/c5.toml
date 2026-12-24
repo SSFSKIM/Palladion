@@ -22,8 +22,8 @@ fix = "Give lines to a surface made from a formula, how many along u and along v
 
 [LIGHT_INVALID]
 severity = "error"
-summary = "A light holds what its kind has not, or a value outside its bounds, or stands beside one it cannot stand beside: a size that is not above 0, a rectangle that its parents shear, a second sky or fill, a sky and an environment."
-fix = "State what the message names as that kind of light has it; for a sheared rectangle, put the uneven scale on its own node."
+summary = "A light holds what its kind has not, or a value outside its bounds, or stands beside one it cannot stand beside: a size that is not above 0, a rectangle that its parents shear, a second sky or fill, a sky and an environment, or more suns and rectangles shining at once than a frame has room for."
+fix = "State what the message names as that kind of light has it; for a sheared rectangle, put the uneven scale on its own node; of too many lamps, join those that stand side by side into one rectangle."
 
 [NOT_DRAWN_YET]
 severity = "error"

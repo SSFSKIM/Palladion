@@ -30,6 +30,9 @@ inline uint32_t luminance(const C4& c) {  // the weights add up to one
   return t0::mul_fixed(c[0], 13933u << 8) + t0::mul_fixed(c[1], 46871u << 8) + t0::mul_fixed(c[2], 4732u << 8);
 }
 
+// `above`: of colours that are held in units of kAboveWhite. A mask lets through all at most.
+inline uint32_t luminance(const C4& c, bool above) { return above ? std::min(luminance(c) << ABOVE_BITS, t0::kFixedOne) : luminance(c); }
+
 inline C4 put(uint32_t mode, const C4& below, const C4& c) {
   C4 r = blend(mode, below, c);
   for (uint32_t& v : r) v = std::min(v, t0::kFixedOne);
@@ -152,7 +155,7 @@ class PixelWalk {
     Level& top = levels_[levels_.size() - 1 - masked];
     if (masked) {
       const Level& m = levels_.back();
-      const auto read = [&](const C4& c) { return end.mask == MaskKind::Alpha ? c[3] : luminance(c); };
+      const auto read = [&](const C4& c) { return end.mask == MaskKind::Alpha ? c[3] : luminance(c, end.above); };
       if (complex_) {
         for (int f = 0; f < kFragments; ++f)
           if (m.fr.fm[f]) {
@@ -166,10 +169,10 @@ class PixelWalk {
         if (end.mask == MaskKind::Alpha) {
           let[j] = 1.f - m.keep[j];
         } else if (!complex_) {
-          let[j] = float(luminance(m.simple)) * 0x1p-24f;
+          let[j] = float(luminance(m.simple, end.above)) * 0x1p-24f;
         } else {
           for (int f = 0; f < kFragments; ++f)
-            if ((m.fr.fm[f] >> points_[j]) & 1) let[j] = float(luminance(m.fr.fc[f])) * 0x1p-24f;
+            if ((m.fr.fm[f] >> points_[j]) & 1) let[j] = float(luminance(m.fr.fc[f], end.above)) * 0x1p-24f;
         }
       }
     }
@@ -184,7 +187,7 @@ class PixelWalk {
     } else {
       lay(top.simple, [&](const C4& c) { below.simple = put(end.blend, below.simple, c); });
     }
-    if (end.blend != BLEND_PLUS)  // that covers nothing
+    if (!BLEND_KEEPS(end.blend))
       for (size_t j = 0; j < 4; ++j) below.keep[j] *= 1.f - (1.f - top.keep[j]) * let[j] * end.opacity;
     if (top.entity != kNobody && let[0] != 0) below.entity = top.entity;
     levels_.resize(levels_.size() - 1 - masked);

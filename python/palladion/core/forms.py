@@ -1,0 +1,73 @@
+"""How forms, their lamps and their light are written (C2; package.fbs Form, FormLamp, FormPaint, FormLight)."""
+
+from __future__ import annotations
+
+from palladion.ir import schema_fb as fb
+
+from . import nodes as N
+
+
+def _picture(e, piece: N.FormPiece) -> int:
+    height, width = piece.heights.shape
+    return e.resource(e._flat_resource(fb.ImageDataStart, [
+        (fb.ImageDataAddWidth, width), (fb.ImageDataAddHeight, height),
+        (fb.ImageDataAddNumbers, piece.heights.reshape(-1)), (fb.ImageDataAddChannels, 1)], fb.ImageDataEnd))
+
+
+def write(e, n: N.Node) -> tuple[int, int]:
+    """Writes `n` by the emitter `e`: its kind, and where it is."""
+    b = e.b
+    if isinstance(n, N.FormLamp):
+        fb.FormLampStart(b)
+        fb.FormLampAddKind(b, fb.FormLampKind.Far if n.far else fb.FormLampKind.Near)
+        return n.KIND, fb.FormLampEnd(b)
+    if isinstance(n, N.Form):
+        pictures = [None if p.heights is None else _picture(e, p) for p in n.pieces]
+        pieces = []
+        for p, r in zip(n.pieces, pictures, strict=True):
+            fb.FormPieceStart(b)
+            fb.FormPieceAddShape(b, p.shape)
+            fb.FormPieceAddFrom(b, p.ends[0])
+            fb.FormPieceAddTo(b, p.ends[1])
+            fb.FormPieceAddFlat(b, p.flat)
+            if r is not None:
+                fb.FormPieceAddPicture(b, fb.CreateResourceRef(b, r))
+                if p.place is not None:
+                    fb.FormPieceAddPlace(b, fb.CreateAffine2d(b, p.place))
+                fb.FormPieceAddWidth(b, p.size[0])
+                fb.FormPieceAddHeight(b, p.size[1])
+                fb.FormPieceAddLow(b, p.low)
+                fb.FormPieceAddHigh(b, p.high)
+            pieces.append(fb.FormPieceEnd(b))
+        fb.FormStartPiecesVector(b, len(pieces))
+        for p in reversed(pieces):
+            b.PrependUOffsetTRelative(p)
+        pieces, values = b.EndVector(), e.expr_ref(n.components)
+        fb.FormStart(b)
+        fb.FormAddPieces(b, pieces)
+        fb.FormAddValues(b, values)
+        return n.KIND, fb.FormEnd(b)
+    if isinstance(n, N.FormPaint):
+        form, strokes = e.named(n, n.form, "lights the form"), e.paint_use(n, n.strokes)
+        fb.FormPaintStart(b)
+        fb.FormPaintAddForm(b, form)
+        if strokes is not None:
+            fb.FormPaintAddStrokes(b, strokes)
+            fb.FormPaintAddStrokeReach(b, n.reach)
+            fb.FormPaintAddStrokeShare(b, n.share)
+        return n.KIND, fb.FormPaintEnd(b)
+    lamp = e.named(n, n.lamp, "is lit by")
+    stops = e.named(n, next(c for c in n.children if isinstance(c, N.StopList)), "takes its colours from")
+    fb.FormLightStart(b)
+    fb.FormLightAddLamp(b, lamp)
+    fb.FormLightAddStops(b, stops)
+    fb.FormLightAddFrom(b, n.ends[0])
+    fb.FormLightAddTo(b, n.ends[1])
+    fb.FormLightAddInterpolation(b, n.mix)
+    fb.FormLightAddPremultiplied(b, False)
+    fb.FormLightAddCut(b, n.cut)
+    fb.FormLightAddRimFrom(b, n.rim[0])
+    fb.FormLightAddRimTo(b, n.rim[1])
+    fb.FormLightAddGrain(b, n.grain)
+    fb.FormLightAddAdd(b, n.add_)
+    return n.KIND, fb.FormLightEnd(b)

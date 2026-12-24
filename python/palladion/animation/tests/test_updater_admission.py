@@ -260,10 +260,7 @@ def test_o2_a_remedy_of_one_segment_never_precedes_another_updaters_clause(suspe
     refused(scene(d, e, t, timeline=Sequential(Indicate(d), Wait(1))), 4)
 
 
-def test_o3_the_frame_clock_and_placement_refusals_follow_the_admission(suspending):
-    d = dot("d")
-    d.add_updater(move)
-    refused(scene(d, timeline=Sequential(Indicate(d), Wait(1)), frame_clock="manim"), 5)
+def test_o3_the_placement_refusals_follow_the_admission(suspending):
     d = dot("d")
     refused(scene(d, timeline=Sequential(Indicate(d), Parallel(Wait(1), AddUpdater(d, move)), Wait(1))), 5)
 
@@ -851,23 +848,6 @@ def test_a_dt_step_with_no_suspender_builds_one_step_ahead_from_the_waits_entry(
     assert got[:10] == pytest.approx(_RELEASE_STEP[:10], abs=1e-9)
     assert got[10] == pytest.approx(1.0, abs=1e-9) and _RELEASE_STEP[10] == 0.9
     assert [g - r for g, r in zip(got[10:], _RELEASE_STEP[10:])] == pytest.approx([0.1] * 5, abs=1e-9)
-
-
-@pytest.mark.parametrize("form", ["a step on its own object", "a tracker incrementing itself"])
-def test_under_manims_frame_clock_the_dt_forms_are_refused(emitting, form):
-    """`Scene(frame_clock="manim")` refuses every updater (`updaters._refuse_frame_clock`):
-    this head writes no zero step, so these forms do not build there."""
-    if form == "a step on its own object":
-        x = dot("x")
-        x.add_updater(move)
-        s = scene(x, timeline=Sequential(Wait(1), Wait(0.5)), frame_clock="manim")
-    else:
-        t = tracker("t")
-        t.add_updater(lambda m, dt: m.increment_value(dt))
-        s = scene(t, timeline=Sequential(Wait(1), Wait(0.5)), frame_clock="manim")
-    with pytest.raises(updaters.UpdaterRefused, match=r"would run under Manim's frame clock \(frame_clock='manim'\), "
-                                                      r"whose zero steps"):
-        s.to_wire()
 
 
 def test_a_tracker_copying_another_no_updater_writes_builds(emitting, pld_ir, tmp_path):

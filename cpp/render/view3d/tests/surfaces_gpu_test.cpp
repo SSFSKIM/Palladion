@@ -4,8 +4,10 @@
 #include <random>
 
 #include "palladion/gpu/testkit.h"
+#include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_view3d_control_shaders.h"
+#include "placed.h"
 #include "raster_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -263,10 +265,11 @@ struct Oracle {
     const U w = width, h = height;
     for (int a = 0; a < 3; ++a) eye[a] = f.view3d.steps[0].camPos[a];
     const bool front = of == Of::Front || of == Of::Glass;
-    auto draws = f.view3d.opaque;
-    if (front) draws.insert(draws.end(), f.front(of == Of::Glass).begin(), f.front(of == Of::Glass).end());
+    const DrawList& list = *f.view3d.list;
+    std::vector<U> draws(list.opaque().begin(), list.opaque().end());
+    if (front) draws.insert(draws.end(), list.order.begin() + (of == Of::Glass ? list.glass : list.fading), list.order.begin() + (of == Of::Glass ? list.others : list.glass));
     for (const U draw : draws) {
-      const DrawRecord& r = f.view3d.records[draw];
+      const DrawRecord r = record_of(f.view3d, 0, draw);
       const auto* mesh = flatbuffers::GetRoot<schema::MeshData>(meshes(f.source->scene3->draw(draw).mesh).data());
       const auto& p = *mesh->positions();
       const auto& at = *mesh->indices();
@@ -297,7 +300,7 @@ struct Oracle {
         if (behind) continue;  // none here
         const double area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
         const bool front = area < 0;  // counter-clockwise with y down
-        if (!f.view3d.double_sided[draw] && front == (r.meta[1] != 0)) continue;
+        if (!f.view3d.double_sided(draw) && front == (r.meta[1] != 0)) continue;
         if (area == 0) continue;
         V flat = unit(cross(world[1] - world[0], world[2] - world[0]));
         if (dot(flat, eye - world[0]) < 0) flat = flat * -1;
@@ -332,7 +335,7 @@ struct Oracle {
     if (front)
       for (auto& pixel : pixels)
         for (Hit& hit : pixel)
-          if (std::ranges::find(f.view3d.opaque, U(hit.draw)) != f.view3d.opaque.end()) hit.draw = -1;
+          if (std::ranges::contains(list.opaque(), U(hit.draw))) hit.draw = -1;
   }
   // One more than each pixel's nearest draw, 0 for none.
   std::vector<U> nearest() const {
@@ -378,9 +381,12 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
     };
     ASSERT_NO_FATAL_FAILURE(read(describe(meshes, scene, frame_width, frame_height), meshes, frame_width, frame_height, got, ns, margin, of));
     if (of == Of::Front || of == Of::Glass) {  // of describe()'s six see-through things, by the first one's number
-      const U first = U(read.data->source->scene3->draw_count) - 6;
-      const auto drawn = read.data->front(of == Of::Glass);
-      EXPECT_EQ(std::set<U>(drawn.begin(), drawn.end()), of == Of::Glass ? (std::set<U>{first + 1, first + 3}) : (std::set<U>{first, first + 2}));
+      const U first = read.data->source->scene3->draw_count - 6;
+      const ChunkRange range = read.data->front(of == Of::Glass);
+      const std::vector<abi::Chunk>& chunks = read.data->set->chunks;
+      std::set<U> drawn;
+      for (U k = 0; k < range.count; ++k) drawn.insert(chunks[range.first + k].draw);
+      EXPECT_EQ(drawn, of == Of::Glass ? (std::set<U>{first + 1, first + 3}) : (std::set<U>{first, first + 2}));
     }
     const bool tiled = of == Of::Under || of == Of::Opened;
     const Oracle oracle(*read.data, meshes, frame_width, frame_height, margin, of == Of::Opened ? Of::View : of, of == Of::Under ? &nearest : nullptr);

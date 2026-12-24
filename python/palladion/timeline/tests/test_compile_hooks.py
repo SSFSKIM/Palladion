@@ -897,7 +897,7 @@ def test_an_additive_tween_does_not_supply_the_base_of_an_explicit_hold(pld_ir) 
     lighten = Lighten(dot)
     lighten.suspend_mobject_updating = False
     hold = TL.AnimationGroup(TL.Wait(1), group=dot, suspend_mobject_updating=True)
-    s = TL.Scene(fps=30, frame_clock="exact")
+    s = TL.Scene(fps=30)
     s.add(dot)
     s.timeline = TL.Sequential(TL.Parallel(lighten, hold, t.animate(rate_func=linear).set_value(0.4)), TL.Wait(0.1))
     ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
@@ -930,3 +930,20 @@ def test_a_clock_counts_its_whole_frames() -> None:
     s.timeline = TL.Sequential(TL.AnimationGroup(ea, eb, lag_ratio=1, run_time=(1, 2)))  # elastic: 1 s is a bound
     s.to_wire()
     assert ea.clock.frames is eb.clock.frames is None
+
+
+def test_root_child_flattens_sequentials_reached_only_through_sequentials() -> None:
+    from palladion.timeline.compile import Compiler
+
+    x, y = subjects = [M.Mobject(Tracker(key=k)) for k in "xy"]
+    s = TL.Scene(fps=30)
+    s.add(*subjects)
+    a, b, w = Slide(x), Slide(y), TL.Wait(0.5)
+    par = TL.Parallel(a, b)
+    s.timeline = TL.Sequential(TL.Sequential(w, TL.Sequential(par)))
+    c = Compiler(s, for_build=False)
+    assert c._root_children()[0] == [w, par]
+    assert [c.root_child(i) for i in (a, b, par, w, s.timeline)] == [par, par, par, w, w]
+    lone = Slide(x)
+    s.timeline = lone
+    assert Compiler(s, for_build=False).root_child(lone) is lone

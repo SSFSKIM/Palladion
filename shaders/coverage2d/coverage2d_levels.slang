@@ -16,17 +16,21 @@ struct End {
     float opacity;
     uint blend;
     bool luminance;  // how a mask is read
+    bool above;      // colours are held lower than their alphas
 };
 End endOf(uint entry) {
     const uint4 e = ((uint4*)(g.paints + g.ends))[entry & 0x0FFFFFFFu];
-    return End(e.x, asfloat(e.y), e.z & 15u, (e.z >> 4) == 2u);
+    return End(e.x, asfloat(e.y), e.z & 15u, (e.z >> 4) == 2u, e.w != 0u);
 }
 uint luminanceOf(uint4 c) { return mulFixed(c.x, 13933u << 8) + mulFixed(c.y, 46871u << 8) + mulFixed(c.z, 4732u << 8); }
-uint readMask(uint4 c, bool luminance) { return luminance ? luminanceOf(c) : c.w; }
+uint readMask(uint4 c, End e) {
+    if (!e.luminance) return c.w;
+    return e.above ? min(luminanceOf(c) << ABOVE_BITS, kOne) : luminanceOf(c);
+}
 
 // What an end does to the four positions below. `let`: what its mask lets through there.
 void endPoints(inout Points below, Points child, float4 let, End e) {
-    if (e.blend != BLEND_PLUS) below.keep *= 1.0f - (1.0f - child.keep) * let * e.opacity;
+    if (!BLEND_KEEPS(e.blend)) below.keep *= 1.0f - (1.0f - child.keep) * let * e.opacity;
     if (child.entity != kNobody && let.x != 0.0f) below.entity = child.entity;
 }
 Points nobody() {
@@ -85,7 +89,7 @@ void levelsTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
                 float4 let = float4(1.0f);
                 uint seen = kOne;
                 if (top.mask) {
-                    seen = readMask(top.color, e.luminance);
+                    seen = readMask(top.color, e);
                     let = e.luminance ? float4(float(seen) * asfloat(0x33800000u)) : 1.0f - top.at.keep;
                     top = below[--depth];
                 }
@@ -115,7 +119,7 @@ void levelsTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
             }
             if (any(c != 0u)) top.color = blend(mode, top.color, c);
         }
-        const uint4 y5 = packY5(top.color, top.at.keep);
+        const uint4 y5 = recordOf(top.color, top.at.keep);
         if (value) g.records[tile] = y5;
         else if (inside(p)) store<true>(tile, q, p, y5, top.at.entity, opaqueTile(w.record));
     }
@@ -187,7 +191,7 @@ void levelsComplexTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
                     k = 0u;
                     if (!e.luminance) let = 1.0f - top.at.keep;
                     [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) {
-                        const uint seen = readMask(top.f.color[f], e.luminance);
+                        const uint seen = readMask(top.f.color[f], e);
                         m[f] = seen == kOne ? uint2(0u) : top.f.mask[f];
                         d[f] = Drawn(uint4(seen), float4(1.0f), BLEND_SCALE);
                         const uint bits = pointBits(top.f.mask[f]);
@@ -222,7 +226,7 @@ void levelsComplexTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
                 top.f.apply(m[k % 6u], d[k % 6u]);
             }
         }
-        if (inside(p)) store<true>(tile, q, p, packY5(top.f.mean(), top.at.keep), top.at.entity, opaqueTile(w.record));
+        if (inside(p)) store<true>(tile, q, p, recordOf(top.f.mean(), top.at.keep), top.at.entity, opaqueTile(w.record));
 #ifdef COVERAGE2D_FOUND
         read += here;
         most = max(most, here);
