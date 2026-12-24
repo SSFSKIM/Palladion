@@ -67,8 +67,14 @@ struct Region {
 
 struct Picture;
 
+struct Pixels {
+  int width = 0, height = 0;
+  std::vector<std::uint8_t> rgba;  // encoded, straight alpha; rows from the top
+  bool operator==(const Pixels&) const = default;
+};
+
 struct Paint {
-  enum class Kind : std::uint8_t { Solid, Linear, Radial, Soft };
+  enum class Kind : std::uint8_t { Solid, Linear, Radial, Soft, Image };
   enum class Spread : std::uint8_t { Pad, Reflect, Repeat };
   enum class Space : std::uint8_t { Encoded, Linear, OkLab };
   struct Stop {
@@ -89,8 +95,14 @@ struct Paint {
   std::shared_ptr<const Picture> source;
   std::array<double, 2> sigma{};  // along x and y of the source's coordinates; both above 0
   double fade = 1;                // multiplies what is painted, after `inverse`
-  bool tinted = false;            // `color` in place of its colours
+  bool tinted = false;            // `color` in place of its colours; an Image's too
   bool inverse = false;           // of a tinted one: one less its alpha
+  // An Image: `to_gradient` gives its pixels, the first from (0, 0) to (1, 1), the next to the right and the next row
+  // below. In a picture's own pixels a smoothed one is read once for each (the definition page), within a Soft at points
+  // and where `pointwise` says so.
+  std::shared_ptr<const Pixels> image;
+  bool pixelated = false, pointwise = false;
+  std::array<Spread, 2> wrap{};   // past its ends along a row, and along a column
   bool operator==(const Paint& o) const;
 };
 
@@ -105,6 +117,7 @@ struct Group {
   bool is_mask = false;         // its picture multiplies its parent's, and is not laid down
   bool luminance = false;       // of a mask: its luminance counts, not its alpha
   bool masked = false;          // it has a mask: nothing of it shows where that has nothing
+  bool unmasked = false;        // of a masked one: one less the mask counts, and all of it shows where that has nothing
   bool tinted = false;          // `tint` in place of its colours
   std::array<double, 3> tint{};
   bool operator==(const Group&) const = default;
@@ -136,9 +149,10 @@ struct Picture {
 inline bool Paint::operator==(const Paint& o) const {
   const auto rest = [](const Paint& p) {
     return std::tie(p.kind, p.color, p.stops, p.spread, p.space, p.premultiplied, p.to_gradient, p.from, p.to, p.sigma, p.fade,
-                    p.tinted, p.inverse);
+                    p.tinted, p.inverse, p.pixelated, p.pointwise, p.wrap);
   };
-  return rest(*this) == rest(o) && (source == o.source || (source && o.source && *source == *o.source));
+  return rest(*this) == rest(o) && (source == o.source || (source && o.source && *source == *o.source)) &&
+         (image == o.image || (image && o.image && *image == *o.image));
 }
 
 }  // namespace palladion::reference

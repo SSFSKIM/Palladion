@@ -40,7 +40,7 @@ crowd.set_order("back")                      # to the back of the group it is in
 
 **6. Going along with something is not belonging to it.** `cup.attach_to(girl["right hand"])` carries the cup from that moment, keeping how it lies in the hand, and its distance from the camera too; `cup.detach()` leaves it where it is. The order is said apart, by rule 5.
 
-**7. Any layer may keep time of its own.** `frames_held=2`, or a list of holds, or `Do(face.set_frames_held, 1)` from a moment on. It shows exactly what it would show at the held frame, its own place, turn, size and order included, while what drives it, the layers around it and the camera go on every frame. It nests: a face on ones in a body on twos. It is said in the package, since a kept picture's name and motion blur go by the held frame. `C2-rigs` builds it.
+**7. Any layer may keep time of its own.** `frames_held=2`, or a list of holds, or `Do(face.set_frames_held, 1)` from a moment on. It shows exactly what it would show at the held frame, its own place, turn, size and order included, while what drives it, the layers around it and the camera go on every frame. It nests: a face on ones in a body on twos. It is said in the package, since a kept picture's name and motion blur go by the held frame. A copy in a field has its own time by the same record (the interface ledger, "Time of its own"), and so has a layer that comes later than the rest, loops, or runs slower. `C2-rigs` builds it.
 
 ## What limits a general scene today
 
