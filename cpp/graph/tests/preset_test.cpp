@@ -621,6 +621,14 @@ TEST(Builtins, HaveTheirSettingsAndSharedPinsEachKindToOneGroupOnEveryClassThatN
     EXPECT_EQ(s.output_height, uhd ? 2160u : 1080u) << name;
     EXPECT_EQ(s.expr_evaluator, master ? S::ExprEvaluator::Kernel : S::ExprEvaluator::Tape) << name;
     EXPECT_EQ(s.view_transform, "") << name << ": the package's look";
+    EXPECT_EQ(s.output_transform, "sRGB") << name;
+    EXPECT_EQ(s.samples_3d, 4u) << name;
+    EXPECT_EQ(s.shutter_steps, 1u) << name;
+    EXPECT_EQ(s.tier0_mode, S::Tier0Mode::Hybrid64) << name;
+    ASSERT_TRUE(built->tuning) << name;
+    EXPECT_EQ(built->tuning->frames_in_flight, 3u) << name;
+    EXPECT_TRUE(built->tuning->copy_queue) << name;
+    EXPECT_EQ(built->tuning->worker_threads, 0u) << name << ": as many as the machine has";
   }
 }
 

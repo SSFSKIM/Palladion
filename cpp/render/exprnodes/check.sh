@@ -61,7 +61,7 @@ done
 export PLD_EXPRNODES_PACKAGES="$package" PLD_EXPRNODES_STEPS=1,8
 
 suite=Check
-covering="$suite.EverySurfaceIsItsFormulas,$suite.AForcedCutGivesTheSameBytes,$suite.AStraddlingCutGivesTheSameBytes,$suite.AFoldedAxisGivesTheSameBytesAndItsPaddingWritesNothing,$suite.TwoOrdersAndReuseAcrossFrames,$suite.EachNegativeControlFailsItsOwnRegionOnly,$suite.WarmCostPerStructure"
+covering="$suite.EverySurfaceIsItsFormulas,$suite.AForcedCutGivesTheSameBytes,$suite.AStraddlingCutGivesTheSameBytes,$suite.AFoldedAxisGivesTheSameBytesAndItsPaddingWritesNothing,$suite.TwoOrdersAndReuseAcrossFrames,$suite.EachNegativeControlFailsItsOwnRegionOnly,$suite.AMissingFlagAndANonFiniteWordAreSeen,$suite.WarmCostPerStructure"
 identity="$suite.EverySurfaceIsItsFormulas,$suite.AForcedCutGivesTheSameBytes"
 listing=$("$bin/$exe" --gtest_list_tests 2>/dev/null) || { echo 'n4-expr: cannot list tests' >&2; exit 1; }
 listed=$(awk -v s="$suite" '$0 == s "." { on=1; next } /^[^ ]/ { on=0 } on && /^  / { print s "." $1 }' <<<"$listing" \

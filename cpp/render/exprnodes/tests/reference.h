@@ -5,11 +5,14 @@
 // The tolerances are S5's, registered before any GPU ran (docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md):
 // - a position within 1e-4 of the step's largest coordinate, or within twice the bound that the evaluator gives of a
 //   binary32 evaluation's error where that is more, and as far again as the sample's parameters may have been rounded;
+//   Where the evaluator gives no bound (a square root at 0), twice what moving the leaves and parameters as below does;
 // - a normal within 1e-3 rad, or twice its bound; a direction whose bound is above 0.5 rad (the tangents cancel, or
-//   vanish) says nothing, and is counted as undecided;
+//   vanish, or are a coarse table's) is only at right angles to tangents within their bounds, and counted as undecided;
 // - at a decision within 2^-16 of its threshold, the value on either side of it.
 // Flags, triangles, welded positions and the seam's decision are exact, except where a rounding inside those bounds
-// decides one: such a sample's flag or a seam word's bit is undecided and counted.
+// decides one: such a sample's flag or a seam word's bit is undecided and counted. What is not finite in binary64 must be
+// flagged where it stays so with every leaf and parameter moved by 2^-16 of itself, a zero not at all (reads sqrt's
+// slope at an exact 0, but not at a 0 that a rounding moves). No word of the draw stream is NaN or infinite, flagged or not.
 #pragma once
 #include <algorithm>
 #include <array>
@@ -123,8 +126,10 @@ class Reference {
     bool near = false;     // a decision lies at its threshold
     bool bounded = false;  // every number is finite, and so is its bound
     bool nan = false;      // a position is no number
+    V3 most{};             // where it is not bounded: how far moving what the formula reads moves a coordinate, or NaN
     /// How far coordinate k of a binary32 evaluation may be from here, `slack` the parameters' own rounding.
     double reach(int k, const std::array<double, 2>& slack) const {
+      if (!bounded) return kBounds * most[k];
       return kBounds * e[k].v + std::abs(v[k].d[0]) * slack[0] + std::abs(v[k].d[1]) * slack[1];
     }
     V3 p() const { return {v[0].v, v[1].v, v[2].v}; }
@@ -170,6 +175,30 @@ class Reference {
     return out;
   }
 
+  /// The formula with the sample's parameters and the step's leaves each moved down, not and up, by 2^-16 of itself (and a
+  /// parameter by what the kernel's own may be off): `see` has each value, and ends it by false.
+  template <class See>
+  void moved(std::uint32_t s, std::uint32_t x, std::uint32_t y, See see) const {
+    const std::array<double, 2> rounded = slack();
+    const double centre[2] = {parameter(0, x), parameter(1, y)};
+    std::array<double, 2> move;
+    for (int k = 0; k < 2; ++k) {
+      const std::uint32_t i = k ? y : x, last = (k ? gv_ : gu_) - 1;
+      const double a = domain_[2 * k], b = domain_[2 * k + 1];
+      const bool exact = i == 0 || (i == last && double(float(b - a)) == b - a);  // the kernel's parameter is this one
+      move[k] = kNear * std::abs(centre[k]) + (exact ? 0 : rounded[k]);
+    }
+    for (int m = 0; m < 27; ++m) {
+      const double du = m % 3 - 1, dv = m / 3 % 3 - 1, dl = 1 + (m / 9 - 1) * kNear;
+      const double params[2] = {centre[0] + du * move[0], centre[1] + dv * move[1]};
+      std::vector<double> reads = step_[s].reads;
+      for (double& r : reads) r *= dl;
+      std::array<eval::Dual, 3> v;
+      program_.evaluate(eval::Point{step_[s].time * dl, params, reads}, v);
+      if (!see(v)) return;
+    }
+  }
+
   Sample evaluate(std::uint32_t s, std::uint32_t x, std::uint32_t y, eval::Decisions* decisions) const {
     const double params[2] = {parameter(0, x), parameter(1, y)};
     eval::Decisions own;
@@ -184,6 +213,15 @@ class Reference {
       for (const double n : {out.v[k].v, out.v[k].d[0], out.v[k].d[1], out.e[k].v, out.e[k].d[0], out.e[k].d[1]})
         out.bounded &= std::isfinite(n);
       out.bounded &= !out.e[k].unbounded;
+    }
+    if (!out.bounded) {
+      moved(s, x, y, [&](const std::array<eval::Dual, 3>& v) {
+        for (int k = 0; k < 3; ++k) {
+          const double off = std::abs(v[k].v - out.v[k].v);
+          out.most[k] = std::isnan(off) || std::isnan(out.most[k]) ? std::numeric_limits<double>::quiet_NaN() : std::max(out.most[k], off);
+        }
+        return true;
+      });
     }
     return out;
   }
@@ -213,6 +251,15 @@ class Reference {
     }
     const V3 pu = c.d(0), pv = c.d(1), normal = cross(pu, pv);
     const double bound = (length(c.de(0)) * length(pv) + length(pu) * length(c.de(1))) / length(normal) + 0x1p-21;
+    if (c.bounded && !(bound <= kUndecidedDirection) && !(flags & abi::kFlagNormalFallback)) {
+      // n's own rounding, where the tangents nearly cancel.
+      const double own = kDirection + 0x1p-21 * length(pu) * length(pv) / length(normal);
+      for (int t = 0; t < 2; ++t) {
+        double along = 0, reach = own * length(c.d(t));
+        for (int k = 0; k < 3; ++k) along += n[k] * c.d(t)[k], reach += kBounds * std::abs(n[k]) * c.de(t)[k];
+        if (std::abs(along) > reach) return "A: a normal " + number(std::abs(along)) + " along a tangent";
+      }
+    }
     if (c.bounded && bound <= kUndecidedDirection) {
       if (flags & abi::kFlagNormalFallback) return "F: a fallback where the tangents give a normal";
       const double off = angle(normal, n);
@@ -267,11 +314,15 @@ class Reference {
       ++out.samples;
       const std::uint32_t from = (v && y + 1 == gv_ ? 0 : y) * gu_ + (u && x + 1 == gu_ ? 0 : x);
       if (from != i) {
-        ++out.welded;
+        out.welded += !w.out(i);
         const std::uint32_t *a = &got[w.draw + std::uint64_t(i) * abi::kStreamFloats], *b = &got[w.draw + std::uint64_t(from) * abi::kStreamFloats];
         if (!std::equal(a, a + 3, b)) ++out.a, out.say(where + "A: is not welded to its other side");
       }
       const Sample& c = at(s, i);
+      if (!finite(w.p(i)) || !finite(w.n(i))) {
+        ++out.a, out.say(where + "A: a word that is NaN or infinite");
+        continue;
+      }
       std::string why = fault(c, w, i, from != i, extent, floor, &out);
       if (!why.empty() && c.near) {  // either side of a decision at its threshold is right
         eval::Decisions near;
@@ -283,7 +334,7 @@ class Reference {
           if (fault(evaluate(s, x, y, &forced), w, i, from != i, extent, floor, nullptr).empty()) why.clear();
         }
       }
-      if (why.empty() && lost(s, x, y) && !w.out(i)) why = "F: no position flag where there is no surface";
+      if (why.empty()) why = unflagged(c, flags, s, x, y, out);
       if (why.empty()) why = rest(w, i, flags, u, v, out);
       if (why.empty()) continue;
       ++(why[0] == 'F' ? out.f : out.a);
@@ -305,11 +356,36 @@ class Reference {
     }
   }
 
-  /// Whether the formula has no value at the sample nor at any beside it, so that no rounding gives it one.
-  bool lost(std::uint32_t s, std::uint32_t x, std::uint32_t y) const {
-    const std::uint32_t i = y * gu_ + x;
-    return at(s, i).nan && (x == 0 || at(s, i - 1).nan) && (x + 1 == gu_ || at(s, i + 1).nan) && (y == 0 || at(s, i - gu_).nan) &&
-           (y + 1 == gv_ || at(s, i + gu_).nan);
+  static bool finite(const V3& a) { return std::isfinite(a[0]) && std::isfinite(a[1]) && std::isfinite(a[2]); }
+
+  /// The flags that binary64 values ask for, once rounded to binary32. A fallback where the normal has nothing to come
+  /// from: a tangent that is not finite, or no product of two components that is not 0 (a difference of equal products may
+  /// be a rounding's).
+  static std::uint32_t asked(const std::array<eval::Dual, 3>& v) {
+    namespace abi = expr::abi;
+    bool position = true, derivative = true, turned = false;
+    for (int k = 0; k < 3; ++k) {
+      position &= std::isfinite(float(v[k].v)) != 0;
+      for (int t = 0; t < 2; ++t) derivative &= std::isfinite(float(v[k].d[t])) != 0;
+      for (int o = 0; o < 3; ++o) turned |= o != k && v[k].d[0] * v[o].d[1] != 0;
+    }
+    return (position ? 0 : abi::kFlagPosition) | (derivative ? 0 : abi::kFlagDerivative) |
+           (derivative && turned ? 0 : abi::kFlagNormalFallback);
+  }
+
+  /// Whether a flag is missing that every evaluation near the sample asks for.
+  std::string unflagged(const Sample& c, std::uint32_t flags, std::uint32_t s, std::uint32_t x, std::uint32_t y, Judged& out) const {
+    namespace abi = expr::abi;
+    const std::uint32_t here = asked(c.v);
+    if (here & flags & abi::kFlagPosition) ++out.positions;
+    if (here & flags & abi::kFlagNormalFallback) ++out.normals;
+    std::uint32_t missing = here & ~flags;
+    if (!missing) return "";
+    moved(s, x, y, [&](const std::array<eval::Dual, 3>& v) { return (missing &= asked(v)) != 0; });
+    if (missing & abi::kFlagPosition) return "F: no position flag where there is no surface";
+    if (missing & abi::kFlagDerivative) return "F: no derivative flag where a tangent is not finite";
+    if (missing) return "F: no fallback where the tangents give no normal";
+    return "";
   }
 
   /// What abi.h says of a sample's own words: the flags that there are, a unit normal, and the ring's where it fell back.
