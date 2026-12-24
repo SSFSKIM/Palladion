@@ -171,13 +171,14 @@ inline scene::Mat4 model_of(const Shot::Sheet& s) {
   return {{s.wide * c, 0, -s.wide * n, 0, 0, s.high, 0, 0, n, 0, c, 0, s.x, s.y, s.z, 1}};
 }
 
-inline std::shared_ptr<const scene::FrameDescription> describe(const ir::Hash& sheet, const Shot& shot, const Extent& x) {
+/// `way`: how far the camera goes from step to step.
+inline std::shared_ptr<const scene::FrameDescription> describe(const ir::Hash& sheet, const Shot& shot, const Extent& x, float way = .115f) {
   scene::DescriptionBuilder b;
   scene::View v;
   v.background = {.2f, .3f, .4f};
   v.frame_size = {8.f * float(x.width) / float(x.height), 8.f};
   for (U k = 0; k < kGlassSteps; ++k)
-    v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -.115f * float(k), .055f * float(k), -12, 1}, schema::Projection::Perspective, .7f, 0, kNearPlane, kFarPlane});
+    v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -way * float(k), .055f / .115f * way * float(k), -12, 1}, schema::Projection::Perspective, .7f, 0, kNearPlane, kFarPlane});
   b.view(v);
   for (const auto& s : shot.sheets) {
     scene::Draw3 d;
@@ -217,12 +218,13 @@ class Oracle {
     double inverse[3][3];  // from (x, y, 1) of the view's clip space to the sheet's own homogeneous place
     double z[3];           // clip z over the sheet's place
     double colour[4];
-    bool display, opaque, card;
+    bool display, opaque, card, film;
     U draw;
     double lo[2], hi[2];  // px, with three more on each side
   };
   const Extent& x_;
   std::vector<Plane> planes_;
+  bool blends_;  // films into what is opaque (see_through.slang)
 
  public:
   Oracle(const Extent& x, const Shot& shot, const PreparedView& v, U step) : x_(x) {
@@ -252,8 +254,10 @@ class Oracle {
       p.colour[3] = s.colour[3];
       for (int k = 0; k < 3; ++k) p.colour[k] = s.colour[3] * (card ? (s.colour[k] <= .04045 ? s.colour[k] / 12.92 : std::pow((s.colour[k] + .055) / 1.055, 2.4)) : s.display ? r.base[k] : r.emission[k]);
       p.display = card || s.display, p.opaque = s.opaque, p.card = card, p.draw = draw;
+      p.film = !p.display && !p.opaque && s.colour[3] < 1.f / 64;
       planes_.push_back(p);
     };
+    blends_ = std::ranges::none_of(shot.sheets, [](const Shot::Sheet& s) { return s.opaque && s.display; });
     for (U i = 0; i < shot.sheets.size(); ++i) add(i, shot.sheets[i], false);
     for (U i = 0; i < shot.cards.size(); ++i) add(U(shot.sheets.size()) + i, shot.cards[i], true);
   }
@@ -269,9 +273,12 @@ class Oracle {
     double solid[2] = {2, -2};  // the samples' opaque surfaces, the farthest and the nearest
     for (const Plane& p : planes_)
       if (px + 1 > p.lo[0] && px < p.hi[0] && py + 1 > p.lo[1] && py < p.hi[1]) near.push_back(&p);
-    for (const auto& place : places) {
+    std::array<std::vector<Hit>, 4> seen;
+    bool listed = !blends_;  // the pixel has a list, or shows the background: its films are in the list
+    for (U s = 0; s < 4; ++s) {
+      const auto& place = places[s];
       const double sx = ((px + place[0] - x_.margin) / x_.width) * 2 - 1, sy = 1 - ((py + place[1] - x_.margin) / x_.height) * 2;
-      std::vector<Hit> hits;
+      std::vector<Hit>& hits = seen[s];
       for (const Plane* p : near) {
         double q[3];
         for (int i = 0; i < 3; ++i) q[i] = p->inverse[i][0] * sx + p->inverse[i][1] * sy + p->inverse[i][2];
@@ -283,6 +290,11 @@ class Oracle {
         if (edge < 0) hits.push_back({p->z[0] * q[0] + p->z[1] * q[1] + p->z[2] * q[2], p});
       }
       std::ranges::sort(hits, [](const Hit& a, const Hit& b) { return a.z != b.z ? a.z > b.z : a.plane->draw > b.plane->draw; });
+      const auto solid_at = std::ranges::find_if(hits, [](const Hit& h) { return h.plane->opaque; });
+      listed |= solid_at == hits.end() || std::any_of(hits.begin(), solid_at, [](const Hit& h) { return !h.plane->film; });
+    }
+    for (auto& hits : seen) {
+      if (!listed) std::erase_if(hits, [](const Hit& h) { return h.plane->film; });
       double through = 1;
       bool first = true;
       if (const auto it = std::ranges::find_if(hits, [](const Hit& h) { return h.plane->opaque; }); it != hits.end())

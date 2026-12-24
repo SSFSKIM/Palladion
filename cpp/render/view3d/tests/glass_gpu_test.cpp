@@ -114,6 +114,58 @@ TEST(ShutterGlassGpu, KeepsWhatTheGlassAddsAndHidesAndItsNearestSurface) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Films, the surfaces that hardly show, are blended without a list, each view's and a stored view's alike. Against a frame
+// that must name its entities, and so has every film in its list, no value is off by more than the order of two films among
+// each other can make; and the films are there.
+TEST(FilmsGpu, BlendedTheyLookAsInTheirLists) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Drawer draw(*dev);
+  std::mt19937 random(11);
+  const auto to = [&](float lo, float hi) { return lo + (hi - lo) * float(random() >> 8) / float(1u << 24); };
+  Shot s;
+  s.sheets.push_back({-3, 0, -3, 5, 5, 0, {.2f, .3f, .1f, 1}, false, true});
+  for (int i = 0; i < 6; ++i) s.sheets.push_back({to(-7, 7), to(-4, 4), to(-2, 1), 1, .8f, to(-.8f, .8f), {to(0, 1), to(0, 1), to(0, 1), 1}, false, true});
+  for (int i = 0; i < 5; ++i) s.sheets.push_back({to(-7, 7), to(-4, 4), to(-2, 3), 1.2f, 1, to(-.8f, .8f), {to(0, 1), to(0, 1), to(0, 1), to(.2f, .7f)}});
+  Shot bare = s;
+  for (int i = 0; i < 60; ++i) s.sheets.push_back({to(-7, 7), to(-4, 4), to(-4, 3), to(1, 4), to(1, 4), to(-.8f, .8f), {to(0, 12), to(0, 12), to(0, 12), to(.004f, .0155f)}});
+  constexpr U width = 256, height = 144;
+  const auto picture = [&](const Shot& shot, bool ids, bool shutter) {
+    std::vector<std::uint8_t> out;
+    Ask ask{.width = width, .height = height, .steps = kGlassSteps, .ids = ids, .two_views = shutter};
+    if (shutter) ask.shutter = kGlassCheck;
+    const auto desc = describe(draw.sheet, shot, Extent{width, height}, 1e-4f);
+    for (std::size_t known = 1, tries = 0; tries < 8 && known != 0; ++tries) {
+      const std::size_t before = ask.pools.size();
+      Frame f;
+      [&] { ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, draw.reg, draw.pl, desc, draw.meshes, draw.store, ask, f)); }();
+      if (::testing::Test::HasFatalFailure()) return out;
+      EXPECT_EQ(f.ran().contains(kGlassCheck), shutter);
+      [&] { ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, out, nullptr, &ask.pools)); }();
+      known = ask.pools.size() - before;
+    }
+    return out;
+  };
+  const auto listed = picture(s, true, false), without = picture(bare, true, false);
+  ASSERT_GE(listed.size(), A(width) * height * 4);
+  for (const bool shutter : {false, true}) {
+    const auto blended = picture(s, false, shutter);
+    ASSERT_GE(blended.size(), A(width) * height * 4);
+    std::size_t differ = 0, off = 0, shown = 0;
+    int most = 0;
+    for (std::size_t i = 0; i < A(width) * height * 4; ++i) {
+      const int by = std::abs(int(blended[i]) - listed[i]);
+      differ += by > 0, off += by > 2, most = std::max(most, by), shown += std::abs(int(blended[i]) - without[i]) > 8;
+    }
+    std::printf("[films] %s: %zu values of %u differ, %zu by more than 2, %d at most; %zu show the films\n", shutter ? "two views" : "stored views", differ,
+                width * height * 4, off, most, shown);
+    EXPECT_GT(differ, 100u) << "nothing was blended";
+    EXPECT_LE(off, shutter ? 40u : 0u);  // the lookup's own differences at edges
+    EXPECT_GT(shown, 20'000u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // An opaque surface and a transparent one in one place: the later draw is in front, which the fill reads from the
 // raster's alpha.
 TEST(ShutterGlassGpu, OfTwoSurfacesInOnePlaceTheLaterDrawIsInFront) {
