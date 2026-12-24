@@ -28,7 +28,7 @@ A segment with a point that is not finite is left out and the rest is drawn. The
 - The stroke is the union, each point once, of what the normals of half the width sweep on either side of the centre line, the joins and the caps. Where a curve turns tighter than half the width, all that its normals sweep belongs to it. Where its direction turns round at an inner point (a cusp, or a straight curve that doubles back), the disc of half the width around that point belongs to it: that is what every curve near it sweeps, and what Cairo draws.
 - Joins and caps are SVG's. A miter longer than `miter_limit` times the width is bevelled; a limit under 1 counts as 1.
 - *When a subpath is closed* *(choice, Manim's)*: where it has a `Close`, or its first point `(x0, y0)` and last `(x1, y1)` satisfy `|x0 − x1| ≤ 1e-6 + 1e-5 |x1|` and the same in y, in scene units, which is before the scene's camera (`Composition.view_group`) places them. A closed one has a join where it meets itself and no caps. Its last point is taken to be its first where they lie within 1/256 pixel of each other; farther apart, a line joins them.
-- *Subpaths without length:* open, a dot under round caps, a square along the axes under square ones, nothing under butt; closed, a dot under round caps and else nothing.
+- *Subpaths without length* (a closed one whose control points all lie within 1/256 pixel of its first counts as one)*:* open, a dot under round caps, a square along the axes under square ones, nothing under butt; closed, a dot under round caps and else nothing.
 - *A closed subpath that is one line out and back* has flat ends under `Miter` and `Bevel` and half discs under `Round`, whatever its caps.
 
 ## Paints
