@@ -54,6 +54,10 @@ Two things decide whether that is true for an author. **The rules they must know
 | The same | 0.6 / 0.9 / 14 / 48 ms | palladion-l4-spot2, load 18, the GPU to itself |
 | The processor's part of it: plan, make and record | 0.14 / 0.26 / 2.2 / 8.2 ms | mini; 7.0 ms for the 4096 on palladion-eng1 |
 
+| `palladion preview --at 3` of `examples/print` at 960 x 540 with `print.slang` just edited, whole command: asked 0.6 s after the save / at once | 70 / 195 ms | mini, load 5 to 8 |
+| The same at once, its parts: Python, the compiler, the checker, Metal's library and pipeline, the drawing | 25, 60, 21, 80, 7 ms | same |
+| The same before M6, at once | 265 ms | mini, load 16 |
+
 A video beside new shaders took up to 0.1 s longer, which is about what the driver takes for their pipelines. The compile runs on the request's own thread, so what is shared is the driver or the processor; the machine was busy, so which one is still open.
 
 One target takes about 0.1 s warm on that machine and both by `slangc` 0.84 s. For a light effect, from an edited file to a pipeline, that makes 0.12 s where Vulkan draws and 0.2 s on a Mac; what is left is mostly Slang's front end.
