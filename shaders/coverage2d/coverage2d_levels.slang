@@ -26,7 +26,7 @@ uint readMask(uint4 c, bool luminance) { return luminance ? luminanceOf(c) : c.w
 
 // What an end does to the four positions below. `let`: what its mask lets through there.
 void endPoints(inout Points below, Points child, float4 let, End e) {
-    if (e.blend != BLEND_PLUS) below.keep *= 1.0f - (1.0f - child.keep) * let * e.opacity;
+    if (!BLEND_KEEPS(e.blend)) below.keep *= 1.0f - (1.0f - child.keep) * let * e.opacity;
     if (child.entity != kNobody && let.x != 0.0f) below.entity = child.entity;
 }
 Points nobody() {
