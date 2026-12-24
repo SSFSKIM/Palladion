@@ -1,10 +1,10 @@
-"""A stepped read must never silently sample the drawing retired by a Transform."""
+"""A stepped read must never silently sample what an object was before a Transform of it."""
 
 import pytest
 
 import palladion as P
 from palladion.animation import bake
-from palladion.animation.updaters import UpdaterRefused
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
 
@@ -22,13 +22,13 @@ def _scene(play, group, when):
     if when != "after":
         dot.add_updater(follow)
     s.add(a, dot)
-    morph = P.Transform(a, P.Square().shift(4 * P.RIGHT), rate_func=linear)
+    change = P.Transform(a, P.Square().shift(4 * P.RIGHT), rate_func=linear)
     if when == "before":
-        steps = [P.Wait(.5), P.RemoveUpdater(dot, follow), P.Wait(.2), morph]
+        steps = [P.Wait(.5), P.RemoveUpdater(dot, follow), P.Wait(.2), change]
     elif when == "after":
-        steps = [morph, P.AddUpdater(dot, follow), P.Wait(.3)]
+        steps = [change, P.AddUpdater(dot, follow), P.Wait(.3)]
     else:
-        steps = [morph, P.Wait(.3)]
+        steps = [change, P.Wait(.3)]
     if play:
         for step in steps:
             s.play(step)
@@ -40,12 +40,12 @@ def _scene(play, group, when):
 @pytest.mark.parametrize("play", [False, True])
 @pytest.mark.parametrize("group", [False, True])
 @pytest.mark.parametrize("when", ["during", "after"])
-def test_step_cannot_read_the_hidden_source(play, group, when, pld_ir):
-    with pytest.raises(UpdaterRefused, match=r"follow.*Transform.*live"):
+def test_step_cannot_read_the_box_of_a_changing_shape(play, group, when, pld_ir):
+    with pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ.*follow.*anchor box of Square"):
         bake.record(_scene(play, group, when))
 
 
-def test_a_step_finished_before_the_morph_can_still_read_the_role(pld_ir):
+def test_a_step_finished_before_the_change_reads_the_box_as_it_was(pld_ir):
     s = _scene(False, True, "before")
     bake.provide(s, bake.record(s))
     s.to_wire()

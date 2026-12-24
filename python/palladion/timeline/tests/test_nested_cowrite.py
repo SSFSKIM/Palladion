@@ -151,35 +151,22 @@ def test_a_return_after_a_nested_removal_is_not_undone_at_the_groups_end(pld_ir,
         assert ev.style("b", f)[7] == pytest.approx(alpha, abs=1e-9), f
 
 
-def _handoff(morph, nested):
+@pytest.mark.parametrize("change, first", [(P.ReplacementTransform, ["t"]), (P.FadeTransform, ["a", None]),
+                                           (P.TransformMatchingShapes, ["a", "t"])], ids=lambda v: getattr(v, "__name__", ""))
+@pytest.mark.parametrize("nested", [True, False], ids=["succession", "group"])
+def test_a_replacement_in_a_group_hands_over_with_no_frame_between(pld_ir, tmp_path, change, first, nested) -> None:
+    """The square turns into the circle over 1 s beside a 2 s Indicate. The circle of a
+    ReplacementTransform is seen from the first frame, the square never; the other two fade the
+    square (a FadeTransform a stand-in with it) while the circle comes, and leave the circle alone
+    at the change's own end in a Succession, at the group's end as its direct member (Manim's
+    cleanup)."""
     a, t = P.Square(key="a"), P.Circle(key="t").shift(P.RIGHT * 2)
     c = P.Triangle(key="c").shift(P.LEFT * 3)
-    m = morph(a, t)
+    m = change(a, t)
     group = P.AnimationGroup(P.Succession(m, TL.Wait(1)) if nested else m, P.Indicate(c, run_time=2))
-    return _scene(TL.Sequential(group, TL.Wait(0.5)), a, c)
-
-
-@pytest.mark.parametrize("morph", [P.ReplacementTransform, P.FadeTransform, P.TransformMatchingShapes],
-                         ids=lambda m: m.__name__)
-def test_a_morph_in_a_succession_hands_over_at_its_own_end(pld_ir, tmp_path, morph) -> None:
-    """A morph of the square into the circle, the first of a Succession beside a 2 s Indicate:
-    the square (or its stand-in) leaves and the circle comes on together at the morph's own end
-    (1 s), never a frame with neither, and the faded square is not drawn again, released, until
-    the group's end."""
-    ev = Evaluated(pld_ir.exe, _handoff(morph, nested=True), tmp_path)
+    ev = Evaluated(pld_ir.exe, _scene(TL.Sequential(group, TL.Wait(0.5)), a, c), tmp_path)
     for f in range(len(ev.frames)):
-        drawn = ev.drawn(f)
-        assert "c" in drawn and ("t" in drawn) == (f >= 30), (f, drawn)
-        assert ("t" in drawn) != bool({"a", None} & set(drawn)), (f, drawn)
-
-
-def test_a_morph_directly_in_a_group_hands_over_at_the_groups_end(pld_ir, tmp_path) -> None:
-    """The same morph as a member of the group itself, which holds its end state to the group's
-    end: the stand-in stays until the cleanup at 2 s, as Manim's play draws it."""
-    ev = Evaluated(pld_ir.exe, _handoff(P.ReplacementTransform, nested=False), tmp_path)
-    for f in range(len(ev.frames)):
-        drawn = ev.drawn(f)
-        assert "c" in drawn and ("t" in drawn) == (f >= 60) and ("t" in drawn) != (None in drawn), (f, drawn)
+        assert ev.drawn(f) == [*(first if f < (30 if nested else 60) else ["t"]), "c"], f
 
 
 @pytest.mark.parametrize("form", ["group", "parallel", "flat"])
