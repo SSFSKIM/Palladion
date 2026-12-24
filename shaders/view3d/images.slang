@@ -23,9 +23,11 @@ struct ImageHead {
 #ifdef VIEW_IMAGES
 bool hasImages(DrawRec d) { return (d.meta.x >> 2 & kImageKinds) != 0u; }
 bool leansBy(DrawRec d) { return (d.meta.x >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
+bool leansBy(DrawRec d) { return (d.meta.x >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
 bool isCut(DrawRec d) { return (d.meta.x >> 2 & kCutKind) != 0u; }
 #else
 bool hasImages(DrawRec d) { return false; }
+bool leansBy(DrawRec d) { return false; }
 bool isCut(DrawRec d) { return false; }
 #endif
 

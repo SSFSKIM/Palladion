@@ -17,7 +17,7 @@ Module of(const Module& plain) {
   using namespace shaders;
   static const auto pairs = std::to_array<std::array<Module, 2>>({
       {view_opaque(), view_opaque_images()}, {view_coded(), view_coded_images()}, {view_under(), view_under_images()},
-      {view_shape(), view_shape_images()}, {view_lit_build(), view_lit_build_images()},
+      {view_lit_build(), view_lit_build_images()},
       {view_lit_around(), view_lit_around_images()}, {view_opaque_lit_around(), view_opaque_lit_around_images()},
       {view_glass_build(), view_glass_build_images()},
       {view_count_build(), view_count_build_images()}, {view_count_build_metal(), view_count_build_metal_images()},

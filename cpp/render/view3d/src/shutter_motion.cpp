@@ -5,7 +5,6 @@
 #include <string>
 #include <vector>
 
-#include "images_step.h"
 #include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -220,7 +219,7 @@ void record(RecordContext& c, bool shapes) {
   const auto& bytes = c.sizes.output_bytes[0];
   switch (pass) {
     case DrawShapes:
-    case ShapesOfGlass: return record_shapes(c, images_step::of_draws(c.pipelines, DrawShape), view, steps, c.width, c.height, pass == ShapesOfGlass);
+    case ShapesOfGlass: return record_shapes(c, c.pipelines[DrawShape], view, steps, c.width, c.height, pass == ShapesOfGlass);
     case ClearLists: c.list.fill(c.pass, 0, bytes[ViewLists], 0); return;
     case ClearKinds: c.list.fill(c.pass, 0, bytes[ViewKinds], 0); return;
     case ClearTiles: c.list.fill(c.pass, 0, kOpenWords * 4, 0); return;
@@ -345,7 +344,7 @@ void register_shutter_motion(Registry& r, U fits) {
       for (const char* entry : {"csRefs", "csSweep", "csClear", "csAgain", "csLists", "csNeed", "csKinds", "csSearch", "csCount", "csOpen"})
         x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, entry, std::string("shutter.motion.") + entry});
       x.pipelines.push_back(gpu::ComputePipelineDesc{glasses, "csGlassMotion", "shutter.given.csGlassMotion"});
-      if (shapes) x.modules.push_back(shaders::view_shape()), x.pipelines.push_back(shape_pipeline()), images_step::with_images(x);
+      if (shapes) x.modules.push_back(shaders::view_shape()), x.pipelines.push_back(shape_pipeline());
       x.plan = [shapes](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, asked(nodes.front(), shapes)); };
       x.outputs = outputs;
       x.sizes = [shapes](const SizeContext& c) { return sizes(c, shapes); };

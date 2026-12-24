@@ -9,7 +9,7 @@ import sys
 
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
 SHADES = ["opaque", "coded", "under", "glass_build", "shade", "shade_cards", "opaque_shade", "lit", "opaque_lit",
-          "lit_around", "opaque_lit_around", "lit_build", "shape", "shaded_lists",
+          "lit_around", "opaque_lit_around", "lit_build", "shaded_lists",
           *(f"{form}build{end}" for form in ("count_", "requested_") for end in ("", "_metal")),
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
 

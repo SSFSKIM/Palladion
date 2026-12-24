@@ -15,7 +15,7 @@ foreach(name opaque build card_build build_metal card_build_metal resolve
   list(APPEND _modules "${_gen}/view_${name}.slang")
 endforeach()
 # bind.py's SHADES, but for the two that are exact.
-foreach(name opaque coded under shape glass_build shade_cards lit opaque_lit lit_around opaque_lit_around lit_build shaded_lists
+foreach(name opaque coded under glass_build shade_cards lit opaque_lit lit_around opaque_lit_around lit_build shaded_lists
              count_build count_build_metal requested_build requested_build_metal
              shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128)
   list(APPEND _modules "${_gen}/view_${name}_images.slang")

@@ -599,8 +599,8 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case ReportGlass: return glass_step::record_report(c);
     case ClearSeen: c.list.fill(c.pass, 0, 16, 0); return;
     case ShapesOf:
-    case ShapesOfGlass: return record_shapes(c, images_step::of_draws(c.pipelines, DrawShape), view, steps, width, height, pass == ShapesOfGlass);
-    case ShapesUnder: return record_shapes(c, images_step::of_draws(c.pipelines, DrawShape), 0, steps, width, height, false, 1);
+    case ShapesOfGlass: return record_shapes(c, c.pipelines[DrawShape], view, steps, width, height, pass == ShapesOfGlass);
+    case ShapesUnder: return record_shapes(c, c.pipelines[DrawShape], 0, steps, width, height, false, 1);
     case BuildGlass:
       if (!glassy) {
         const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
@@ -863,7 +863,7 @@ gpu::RenderPipelineDesc shape_pipeline() {
   p.module = shaders::view_shape(), p.vertex = "vsShape", p.fragment = "fsShape";
   return p;
 }
-void record_shapes(RecordContext& c, const raster_step::Pipelines& pipelines, U view, U steps, U width, U height, bool translucent, U under) {
+void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U width, U height, bool translucent, U under) {
   const auto& f = regions::FrameContext::from(c.frame);
   const auto& s = *f.producers.shutter;
   const auto& data = *f.producers.view;
@@ -885,7 +885,7 @@ void record_shapes(RecordContext& c, const raster_step::Pipelines& pipelines, U 
                          streams + surface->vertices(p.step), streams + surface->vertices(p.from), streams + surface->vertices(p.to),
                          streams + surface->triangles(p.step), p.scale, draw_code(draw),
                          data.view3d.double_sided[draw] ? 0u : 1u + data.view3d.mirrored(p.step, draw), under, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
-    e->draw(data.view3d.has_images(draw) ? pipelines.images : pipelines.whole, &push, sizeof push, surface->indices());
+    e->draw(pipeline, &push, sizeof push, surface->indices());
   }
   e->end();
 }
