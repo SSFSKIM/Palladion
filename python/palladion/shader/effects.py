@@ -291,7 +291,7 @@ class ShaderMaterial(_Shader):
 
     def __init__(self, file, type_name: str, *, lamps=(), values=None, key: str | None = None, **fields):
         cls = type(self).__name__
-        lamps = [lamps] if isinstance(lamps, Light) else list(lamps)
+        lamps = [n.node if isinstance(n, Mobject) else n for n in ([lamps] if isinstance(lamps, (Light, Mobject)) else lamps)]
         for lamp in lamps:
             if not isinstance(lamp, Light) or lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle):
                 raise TypeError(f"{cls}(lamps=...): a sun or a rectangle, `Light(kind=\"directional\")`, not " + (
@@ -338,7 +338,7 @@ class PaintedMaterial(ShaderMaterial):
         colors = list(color) if many else [] if color is None else [color]
         if many and not 2 <= len(colors) <= _COLOURS:
             raise ValueError(f"PaintedMaterial({len(colors)} colours): one colour, or a list of 2 to {_COLOURS}")
-        self.__dict__["_many"] = len(colors) if many else 0
+        self.__dict__.update(_many=len(colors) if many else 0, _own=not colors)  # how many are its own; the surface's `color=`
         if edges is None:
             edges = [k / len(colors) for k in range(1, len(colors))] if many else [.22, .36, .84]
         super().__init__(_PAINTED, "Painted" if lamp is None else "PaintedByLamp", lamps=() if lamp is None else lamp, key=key, values={
@@ -357,7 +357,7 @@ class PaintedMaterial(ShaderMaterial):
         return given + [1.0] * (_COLOURS - len(given))
 
     def _set_field(self, name: str, value) -> None:
-        if name == "color" and not self._many and self.fields["count"][0].node.base("value")[0] == 1:
+        if name == "color" and not self._many and not self._own:
             name, value = "colors", [value]
         elif name == "colors" and len(value) != (self._many or len(value)):
             raise ValueError(f"set(colors={len(value)} of them): it was made with {self._many}")
@@ -375,7 +375,7 @@ class PaintedMaterial(ShaderMaterial):
     @property
     def color(self):
         """The one colour that it is made of."""
-        if self._many or self.fields["count"][0].node.base("value")[0] != 1:
+        if self._many or self._own:
             raise AttributeError(f"{self!r} is made of " + ("several colours: `colors`" if self._many else "the surface's own colour"))
         return self.value("colors")[0]
 
@@ -385,7 +385,7 @@ class PaintedMaterial(ShaderMaterial):
 
     @property
     def _bounces(self) -> list[tuple]:
-        rows = [r.node.base("value")[:3] for r in self.fields["colors"][:self._many or int(self.fields["count"][0].node.base("value")[0])]]
+        rows = [r.node.base("value")[:3] for r in self.fields["colors"][:0 if self._own else self._many or 1]]
         return [c for c in rows if not any(isinstance(v, Expr) for v in c)]
 
 
