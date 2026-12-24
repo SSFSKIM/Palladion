@@ -33,11 +33,12 @@ scene = Scene(fps=60, background="#f3b79a")
 view = Orbit(eye=(10.6, -13.6, 8.6), look=(0.46, -0.02, 0.22), fov_degrees=34.5, azimuth=0.022 * t)
 
 # ---------------------------------------------------------------- lamps: all of them, in one place
-sun = Light(kind="directional", key="sun")  # becomes a low warm sun, (-0.80, 0.22, 0.52), three degrees wide, with its long shadow
-sun.rotation = facing((-0.45, -0.45, 0.77))
-sun.color, sun.illuminance = (1.0, 0.95, 0.86), 3.0
-ambient = Light(kind="environment", key="ambient")  # becomes a sky, warm low and blue high, and the scene's fill
-ambient.color, ambient.illuminance = (0.78, 0.88, 1.0), 0.42
+sun = Light(kind="directional", key="sun")  # low and warm, with long shadows
+sun.rotation = facing((-0.80, 0.22, 0.52))
+sun.color, sun.illuminance = (1.0, 0.76, 0.50), 7.8
+fill = Light(kind="fill", key="fill")  # what the island and the table send back: its colour and strength follow from theirs and the sun's
+eye = view.camera()
+eye.exposure = -0.643
 
 # ---------------------------------------------------------------- materials, and the creases of what is made of them
 PAINT = {name: dict(colour=c, roughness=r) for name, c, r in (
@@ -326,7 +327,7 @@ for text, at, start, to in (("rain and snow", (-5.35, 1.55, 0), (-4.25, 1.55), (
 
 still = [solid(join(*shapes), key=paint, **PAINT[paint]) for paint, shapes in parts.items()]
 still += [solid(shape, key=key, **PAINT[paint]) for key, paint, shape in (("sea", "water", sea), ("lake", "water", lake), ("river", "river", river), ("fall", "fall", fall))]
-scene.add(*(Mobject(n) for n in (*still, *rotors, boat, *sky, rain, view.camera(), sun, ambient)), *words)
+scene.add(*(Mobject(n) for n in (*still, *rotors, boat, *sky, rain, eye, sun, fill)), *words)
 scene.timeline = Wait(LENGTH, key="length")
 
 if __name__ == "__main__":

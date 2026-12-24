@@ -104,7 +104,6 @@ bool check_drawn(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(d, ir::code("NOT_DRAWN_YET"), pkg, i, what);
       ok = false;
     };
-    if (const S::Surface* s = n.kind_as_Surface(); s && s->lines()) undrawn("has lines, which are not drawn yet");
   });
   return ok;
 }

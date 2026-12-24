@@ -41,11 +41,23 @@ scene = Scene(fps=60, background="#9b928a")
 view = Orbit(eye=(4.1, -9.1, 1.55), look=(0.12, 0, -0.30), fov_degrees=34.5, closer=1 - 0.005 * time())
 
 # ---------------------------------------------------------------- lamps: all of them, in one place
-sun = Light(kind="directional", key="sun")  # becomes three large lamps: a warm key, a cool strip, a card for the metal to reflect
-sun.rotation = facing((-0.35, -0.62, 0.70))
-sun.color, sun.illuminance = (1.0, 0.97, 0.92), 3.4
-ambient = Light(kind="environment", key="ambient")  # becomes the scene's fill, darkened where things are close
-ambient.color, ambient.illuminance = (0.86, 0.92, 1.0), 0.36
+# (what stands where, its size in metres, its lumens and its colour in linear light), each shining at the gears.
+LAMPS = {"key": ((-4.8, -3.0, 4.8), (3.2, 3.2), 1050, (1.0, 0.90, 0.78)),  # warm, high on the left
+         "strip": ((5.2, -2.2, 1.4), (1.0, 5.0), 310, (0.62, 0.80, 1.0)),  # cool and narrow, along the right side
+         "card": ((-6.4, -8.2, 0.9), (2.6, 4.2), 295, (1.0, 0.95, 0.88))}  # beside the camera, for the metal to reflect
+
+
+def panel(name):
+    """One of LAMPS."""
+    at, size, power, colour = LAMPS[name]
+    lamp = Light(kind="rectangle", size=size, key=name)
+    lamp.translation, lamp.power, lamp.color = at, power, colour
+    return lamp.aim((0, 0, -0.2 if name == "strip" else 0))
+
+
+lamps = [panel(name) for name in LAMPS]
+fill = Light(kind="fill", key="fill")  # what the room sends back, darker where things are close
+fill.color, fill.illuminance = (0.95, 0.96, 1.0), 0.10
 
 # ---------------------------------------------------------------- materials
 STEEL = dict(colour="#c2c7cd", metalness=0.9, roughness=0.32)
@@ -244,7 +256,7 @@ words = [Text("4.5 turns in,", font_size=36, key="in").move_to((-5.35, 1.75, 0))
          Text("1 turn out", font_size=36, key="out").move_to((-5.53, 1.2, 0)),
          MathTex(r"1 + \frac{56}{16} = 4.5", font_size=40, key="ratio").move_to((-5.45, 0.1, 0))]
 
-scene.add(*(Mobject(n) for n in (*still, *moving, view.camera(), sun, ambient)), *words)
+scene.add(*(Mobject(n) for n in (*still, *moving, view.camera(), *lamps, fill)), *words)
 scene.timeline = Wait(LENGTH, key="length")
 
 if __name__ == "__main__":

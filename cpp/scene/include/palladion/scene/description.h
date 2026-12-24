@@ -226,6 +226,13 @@ struct SurfaceMap {
   float strength = 1;
 };
 
+/// Thin lines on a kernel surface (package.fbs SurfaceLines).
+struct SurfaceLines {
+  std::uint32_t u = 0, v = 0;  // how many of constant u and v
+  Vec4 color{};                // sRGB-encoded, straight alpha
+  float width = 0;             // frame units
+};
+
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.
 struct Draw3 {
   enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1 };
@@ -237,6 +244,7 @@ struct Draw3 {
   std::optional<ValueColor> color_by;
   std::vector<SurfaceMap> maps;  // by kind; no FrameSnapshot holds one
   float cut = 0;                 // of a Cut's
+  std::optional<SurfaceLines> lines;  // Kind::Kernel alone; no FrameSnapshot holds them
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;

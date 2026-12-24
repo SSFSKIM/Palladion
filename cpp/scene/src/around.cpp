@@ -228,7 +228,7 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
     const float alpha = w.translucent ? w.material.base_color[3] : 1;  // what gets through it
     w.material = {};
     w.material.base_color[3] = alpha;
-    w.color_by.reset();
+    w.color_by.reset(), w.lines.reset();
     w.entity = 0;
     b.draw3(std::move(w));
   }

@@ -481,8 +481,8 @@ TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   EXPECT_EQ(p.images[1].draw, 2u);
   EXPECT_EQ(p.images[1].first, 3 * kImagesARecord + 4);
   EXPECT_EQ(std::memcmp(&p.records[1], &none.records[1], sizeof(DrawRecord)), 0);
-  EXPECT_EQ(p.records[0].meta[0] >> 2, (1u << 0 | 1u << 2 | 1u << 3) | p.images[0].first << 7);
-  EXPECT_EQ(p.records[2].meta[0] >> 2, 1u << 1 | p.images[1].first << 7);
+  EXPECT_EQ(p.records[0].meta[0] >> 2, (1u << 0 | 1u << 2 | 1u << 3) | p.images[0].first << 8);
+  EXPECT_EQ(p.records[2].meta[0] >> 2, 1u << 1 | p.images[1].first << 8);
   // What is never opaque says so in the same word, and is not taken for a draw with an image.
   auto glass = d, pane = with({Color});
   for (auto* g : {&glass, &pane}) g->translucent = g->glass = true, scene::seal(*g);

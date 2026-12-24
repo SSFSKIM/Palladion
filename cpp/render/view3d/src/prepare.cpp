@@ -352,12 +352,12 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   p.record_count += uint32_t(lists.size()) * kColourRecords;
   uint32_t entries = 0;
   for (uint32_t i = 0; i < s.draws.size(); ++i)
-    if (const auto& maps = s.draws[i].maps; !maps.empty()) {
+    if (const auto& d = s.draws[i]; !d.maps.empty() || d.lines) {
       p.images.push_back({i, p.record_count * kImagesARecord + entries});
-      entries += uint32_t(maps.size()) + 1;
+      entries += uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0);
     }
   p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
-  if (entries && p.record_count > (1u << (32 - kFirstImageFrom)) / kImagesARecord) throw std::invalid_argument("view3d: too many images on surfaces");
+  if (entries && p.record_count > (1u << (32 - kFirstImageFrom)) / kImagesARecord) throw std::invalid_argument("view3d: too many images and lines on surfaces");
   p.records.resize(size_t(p.steps3d) * p.record_count);
   for (uint32_t k = 0; k < p.steps3d; ++k)
     for (const auto& on : p.images) {
@@ -367,6 +367,16 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         const float strength = m.kind == schema::SurfaceMapKind::Cut ? (float(least_alpha(s.draws[on.draw].cut)) - .5f) / 255 : m.strength;
         const abi::SurfaceImage e{{t[0], t[2], t[4]}, strength, {t[1], t[3], t[5]}, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u), 0, 0};
         std::memcpy(to += sizeof e, &e, sizeof e);
+      }
+      if (const auto& lines = s.draws[on.draw].lines) {
+        abi::SurfaceLines l{};
+        for (size_t c = 0; c < 3; ++c) l.color[c] = float(srgb_decode(lines->color[c]));
+        l.opacity = lines->color[3];
+        // From one end to the other, both with a line; one alone runs through the middle.
+        const uint32_t count[2] = {lines->u, lines->v};
+        for (size_t a = 0; a < 2; ++a) l.every[a] = float(count[a] == 1 ? 1 : count[a] ? count[a] - 1 : 0), l.from[a] = count[a] < 2 ? .5f : 0;
+        l.width = float(double(lines->width) / view.frame_size[1] * height);
+        std::memcpy(to + sizeof l, &l, sizeof l);
       }
     }
   for (std::size_t l = 0; l < lists.size(); ++l) {
@@ -410,6 +420,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     }
     for (const auto& on : p.images) {
       for (const scene::SurfaceMap& m : s.draws[on.draw].maps) records[on.draw].meta[0] |= 1u << kImageKindsFrom << uint32_t(m.kind);
+      if (s.draws[on.draw].lines) records[on.draw].meta[0] |= kFlagLines;
       records[on.draw].meta[0] |= on.first << kFirstImageFrom;
     }
 

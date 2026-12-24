@@ -279,6 +279,13 @@ struct NodePrep {
     S::Interpolation interpolation = S::Interpolation::OkLab;
   };
   std::shared_ptr<const ColorByPrep> color_by;
+  /// Thin lines on a ParametricSurface (package.fbs SurfaceLines): how many, sRGB-encoded with straight alpha, frame units.
+  struct LinesPrep {
+    std::uint32_t u = 0, v = 0;
+    std::array<float, 4> color{};
+    float width = 0;
+  };
+  std::optional<LinesPrep> lines;
 
   // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
   // (glyph_nodes.h); `glyph` is set for a Glyph node.

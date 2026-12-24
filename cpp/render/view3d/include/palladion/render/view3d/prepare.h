@@ -17,9 +17,9 @@
 namespace palladion::render::view3d {
 
 inline constexpr std::uint32_t kMaxLights = 8;
-// DrawRecord::meta[0]: two flags, a bit for each kind of image on the draw (1 << kImageKindsFrom + its kind), a third flag,
-// and from kFirstImageFrom on the first image's entry.
-inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kImageKindsFrom = 2, kFlagGlass = 256, kFirstImageFrom = 9;
+// DrawRecord::meta[0]: two flags, a bit for each kind of image on the draw (1 << kImageKindsFrom + its kind), two more
+// flags, and from kFirstImageFrom on the first entry of its images and lines.
+inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kImageKindsFrom = 2, kFlagGlass = 256, kFlagLines = 512, kFirstImageFrom = 10;
 static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::MAX) < 8);
 
 // Shader records. The band and pool fields not known until recording are zero.
@@ -91,12 +91,12 @@ struct PreparedView {
   // As many where the frame says how much light arrives from all round (scene::Around), else none.
   std::vector<AroundLight> around;
   // Per entry of `steps`: every mesh and card draw, every card's depth plane, each visible glyph's map, then the colours of the
-  // surfaces coloured by value, each list once, and the images on surfaces (abi.h, SurfaceImage), kImagesARecord to a record.
+  // surfaces coloured by value, each list once, and the images and lines on surfaces (abi.h, SurfaceImage), kImagesARecord to a record.
   std::uint32_t record_count = 0;
   std::vector<std::uint32_t> colours;  // per 3D draw, its list's first record, or 0
   std::vector<DrawRecord> records;
 
-  // The draws with images on them, and the first entry of each. What an entry holds of the image itself, and of where the
+  // The draws with images or lines on them, and the first entry of each. What an entry holds of the image itself, and of where the
   // corners' coordinates lie, only what reads the frame's content on the device knows: FrameData::put_images.
   struct Images {
     std::uint32_t draw, first;

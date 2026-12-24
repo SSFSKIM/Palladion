@@ -45,7 +45,13 @@ struct SurfaceImage {
   std::uint32_t bits;
   std::uint64_t image, sampler;  // handles
 };
-static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48);
+struct SurfaceLines {  // after the images'
+  float color[3], opacity;  // in linear light
+  float every[2], from[2];  // a line where every * (u, v from 0 to 1) + from is a whole number; 0 and a half for none
+  float width;              // px
+  std::uint32_t pad[3];
+};
+static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48 && sizeof(SurfaceLines) == 48);
 // shaders/rays/let_by.slang: an image that lets light through its surface, for a kernel that asks rays.
 struct RayImage {
   SurfaceImage image;
