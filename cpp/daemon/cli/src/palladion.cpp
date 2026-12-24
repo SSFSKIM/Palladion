@@ -54,9 +54,9 @@
 // Both take a film as well (cpp/daemon/cli/film.h), a list of packages: one video, its frames counted from the first
 // shot's first, its sound mixed once.
 // --bits: of the video's samples. 10 (HEVC Main 10) shows slow gradients without bands, on players that know it, and is
-// drawn so by the frame loop alone. Without the option a hardware video of preset master-1080p or master-4k has 10, but
-// for a Mac's present renderer, and every other one 8. What the loop refuses then has the present renderer's pictures of 8
-// bits in a stream of 10. TEN_BITS_REFUSED says why one of 10 became one of 8, and --json's "bits" what it has. Asked for by name, 10 bits
+// drawn so by the frame loop alone. Without the option a hardware video of preset master-1080p or master-4k has 10, and
+// every other one 8. What the loop refuses then has the present renderer's pictures of 8 bits in a stream of 10; on a Mac,
+// where that one writes streams of 8 alone, the video has 8. TEN_BITS_REFUSED says why one of 10 became one of 8, and --json's "bits" what it has. Asked for by name, 10 bits
 // are the loop's or fail.
 // --output-transform: what the video's samples are, and its tags with them: sRGB (the default), Rec.709 (gamma 2.4, for
 // whoever is told to deliver that), "Display P3" or PQ (HDR10: graphics white at 203 nits, the peak at 1,000). All but sRGB
@@ -65,13 +65,12 @@
 // The frame loop draws master's video, or the present renderer where the loop does not (FRAME_LOOP_REFUSED says why, and
 // --json's "renderer" who drew); $PALLADION_FRAME_PATH=loop or =present names one, and chunks goes by the same rule
 // (ipc/frame_path.h). --cache-write asks for the present one, whose frame cache it fills.
-// frame, sheet and storyboard go by that rule too, and leave the present renderer's keys and cache to render and keys: on
-// Linux the render_key that frame prints is the loop's, and keys gives the same with PALLADION_FRAME_PATH=loop alone.
-// A package with something that only the loop draws (a gradient, a group that shows as one, ...) is the loop's in all of
-// these with the variable unset, on a Mac too.
+// frame, sheet and storyboard go by that rule too, and leave the present renderer's keys and cache to render and keys: the
+// render_key that frame prints is the loop's, and keys gives the same with PALLADION_FRAME_PATH=loop alone, or for a package
+// with something that only the loop draws (a gradient, a group that shows as one, ...), whose render and keys are its too.
 // chunks is a worker's half of master: it encodes into DIR the chunks of the video that start in
 // frames A to B - 1 (default: all), so ranges that meet cover every chunk once wherever they are
-// cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash", "renderer", "bits"}. It keeps no
+// cut, a film's passage being whole that range's which has its first frame, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash", "renderer", "bits"}. It keeps no
 // state but DIR: run again, it makes what is missing there. master --chunks DIR joins what workers
 // made, given the same package, preset, size, look, shutter, sink, bits and output, and encodes only what no DIR has. A chunk of
 // another backend, shader pack or colour configuration is refused, and one of another engine build
@@ -527,7 +526,7 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   if (a.sink == "nv12") throw Usage("palladion chunks encodes: --sink takes hardware or readback");
   const auto start = std::chrono::steady_clock::now();
   cli::PictureOptions o;
-  std::vector<cli::Film::Shot> shots;
+  cli::Film shown;  // or a package, as its one shot
   std::string what;  // the JSON's word for what was encoded
   {
     std::ifstream in(a.package, std::ios::binary);
@@ -543,11 +542,11 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
                      film ? "--package-hash is a package's, and this is a film" : error.c_str());
         return kError;
       }
-      shots = std::move(film->shots);
-      what = "\"shots\": " + std::to_string(shots.size());
+      shown = *std::move(film);
+      what = "\"shots\": " + std::to_string(shown.shots.size());
     } else {
-      shots.push_back({"", a.package, a.expected_hash.empty() ? package_hash(a) : a.expected_hash, 0, 0, 0});
-      what = "\"package_hash\": " + escape(shots[0].package_hash);
+      shown.shots.push_back({.name = "", .package = a.package, .package_hash = a.expected_hash.empty() ? package_hash(a) : a.expected_hash});
+      what = "\"package_hash\": " + escape(shown.shots[0].package_hash);
     }
   }
   o.preset = a.preset, o.look = a.look, o.sink = a.sink, o.width = a.width, o.height = a.height;
@@ -565,7 +564,7 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   }
   std::optional<std::vector<cli::Picture>> pictures;
   try {
-    pictures = cli::make_pictures(c, o, shots);
+    pictures = cli::make_pictures(c, o, shown);
   } catch (...) {
     if (a.cache) palladion::media::boundStore(o.store, palladion::media::storeBound());
     throw;

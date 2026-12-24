@@ -18,8 +18,8 @@ double held(double v) { return v > 0 ? std::min(v, 1.0) : 0; }
 FrameLayers::FrameLayers(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter, bool whole)
     : e_(e), whole_(whole) {
   for (std::uint32_t s = 0; s < shutter.steps; ++s) times_.push_back(step_time(e.grid, frame, shutter, s));
+  opens_ = middle_ = closes_ = e.grid.frame_start(frame);
   if (e.layers.empty()) return;
-  opens_ = middle_ = closes_ = times_.front();
   const EvaluatedScene& sc = at(opens_);
   for (std::uint32_t l = 0; l < e.layers.size(); ++l) {
     const EvaluatedNode& n = sc.nodes[e.layers[l].node];

@@ -9,10 +9,11 @@ namespace palladion::scene {
 
 static_assert(sizeof(Vec2) == 8 && sizeof(Mat4) == 64, "points and matrices are hashed as stored");
 
-Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage) {
+Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage, std::span<const float> widths) {
   Encoder e(kPath32Domain, preimage);
   e.count(verbs).raw(verbs.data(), verbs.size());
   e.count(points).raw(points.data(), points.size() * sizeof(Vec2));
+  if (!widths.empty()) e.count(widths).raw(widths.data(), widths.size_bytes());
   return e.done();
 }
 
@@ -32,7 +33,7 @@ void draw2_parts(Encoder& e, const Draw2& d) {
       e.f32s(d.transform);
       break;
   }
-  e.u8(std::uint8_t(d.fill_rule));
+  e.u8(rule_byte(d));
   e.present(d.stroke.has_value());
   if (d.stroke) {
     if (d.place == Place::InView)
@@ -54,6 +55,9 @@ void draw2_parts(Encoder& e, const Draw2& d) {
     e.hash(u.soft ? u.soft->hash : u.image).u8(picture_byte(u)).raw(u.place.data(), sizeof u.place);
     if (u.kept != 0) e.f32(u.kept);
   }
+  if (d.field) e.hash(d.field->hash);
+  if (d.form) e.hash(d.form->hash);
+  if (d.rest) e.hash(d.rest->hash);
 }
 
 void groups_parts(Encoder& e, std::span<const DrawGroup> groups) {

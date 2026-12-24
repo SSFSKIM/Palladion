@@ -42,6 +42,9 @@ struct Picture<'a> {
     elements: Vec<Element<'a>>,
     /// Verbs and points of each outline, which lie one after another.
     outlines: Vec<[usize; 2]>,
+    /// Of an outline whose stroke has one: its width at each point, as a share of the stroke's.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    widths: Vec<(usize, Vec<f32>)>,
     images: Vec<[u32; 2]>,
     remarks: Vec<Remarked>,
 }
@@ -202,12 +205,16 @@ impl Import {
             }))
         };
         let (mut verbs, mut points, mut outlines) = (Vec::new(), Vec::new(), Vec::new());
+        let mut widths = Vec::new();
         let (mut images, mut sizes) = (Vec::new(), Vec::new());
         // Each resource's place among those of its kind.
         let mut at = Vec::with_capacity(out.resources.len());
         for data in std::mem::take(&mut out.resources) {
             match data {
-                Data::Path { verbs: v, points: p } => {
+                Data::Path { verbs: v, points: p, widths: w } => {
+                    if !w.is_empty() {
+                        widths.push((outlines.len(), w));
+                    }
                     at.push(outlines.len());
                     outlines.push([v.len(), p.len() / 2]);
                     verbs.extend(v);
@@ -237,7 +244,7 @@ impl Import {
         };
         let remarks = self.remarks(lowered, &out.refused);
         let picture =
-            Picture { page: boxed(page), drawing: boxed(seen), nodes, elements, outlines, images: sizes, remarks };
+            Picture { page: boxed(page), drawing: boxed(seen), nodes, elements, outlines, widths, images: sizes, remarks };
         let json = serde_json::to_string(&picture).map_err(|e| Unreadable(e.to_string()))?;
         Ok((Parts { json, verbs, points, images }, lowered.limited || out.limited))
     }

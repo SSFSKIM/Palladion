@@ -87,8 +87,8 @@ class Shot final : public loop::JobSource {
     auto out = std::make_shared<loop::Described>();
     out->residents = data.view->residents();
     const auto bounds = view3d::footprint(data.view);
-    out->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
-                                                                std::move(data), bounds, true);
+    out->contexts = {std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
+                                                                  std::move(data), bounds, true)};
     out->graph = std::make_shared<const graph::Graph>(std::move(*built.graph));
     out->canonical = std::move(shaped.canonical);
     out->plan = std::move(shaped.plan);

@@ -76,6 +76,8 @@ void writePixel(uint tile, uint lid, uint2 p, uint4 y5, uint entity, bool opaque
 }
 // The colour that the draws lie on; its alpha is none where they lie on nothing.
 uint4 baseColor() { return FOLDS != 0 ? uint4(cU(C_BASE),cU(C_BASE+1),cU(C_BASE+2),cU(C_BASE+3)) : uint4(0u); }
+// A pixel's record, from colours that may be held lower than their alphas.
+uint4 recordOf(uint4 c, float4 keep) { return packY5(FOLDS != 0 ? uint4(c.xyz << cU(C_ABOVE),c.w) : c,keep); }
 float baseKeep() { return FOLDS != 0 && cU(C_BASE+3) != 0u ? 0.0f : 1.0f; }
 // Whether all of a tile is opaque, whose shown entries begin with `solid`: a draw that covers it, or none.
 bool opaqueTile(uint draw, bool solid) {

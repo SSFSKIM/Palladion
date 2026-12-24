@@ -273,13 +273,16 @@ def test_an_edit_after_a_read_changes_the_room_as_if_nothing_had_been_read(edit)
     np.testing.assert_allclose(box(True), box(False), atol=1e-6)
 
 
-def test_a_base_edit_after_a_play_is_refused_by_name() -> None:
-    v = P.ValueTracker(5.)
-    n = number(v)
-    row = P.Flex(P.Square(1.), n, gap=1.)
-    s = P.Scene()
-    s.add(row)
-    s.play(v.animate.set_value(9.))
-    with pytest.raises(DiagnosticError) as e:
-        row.remove(n)
-    assert e.value.code == "BASE_EDIT_AFTER_TIMELINE"
+def test_an_item_removed_at_a_line_after_a_play_is_the_pose_a_play_makes(pld_ir, tmp_path) -> None:
+    films = []
+    for late in (lambda s, row, n: row.remove(n), lambda s, row, n: s.play(row.animate(run_time=0).remove(n))):
+        v = P.ValueTracker(5.)
+        n = number(v)
+        row = P.Flex(P.Square(1.), n, gap=1.)
+        s = P.Scene(fps=10)
+        s.add(row)
+        s.play(v.animate(run_time=.2).set_value(9.))
+        late(s, row, n)
+        s.wait(.2)
+        films.append(s.to_wire())
+    assert films[0] == films[1]

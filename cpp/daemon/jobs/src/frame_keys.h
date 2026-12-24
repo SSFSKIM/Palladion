@@ -4,11 +4,14 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
+#include "palladion/eval/loose_curves.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/exprnodes/package.h"
@@ -35,6 +38,10 @@ struct PackageFile {
 // The same from there. JobError too where it is not open and the file is another package's by now.
 std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile&);
 
+// The scene of a package's file, by a name that its edits keep (loop::Described, sizedAs): the file's path. The package an
+// edit's first picture is drawn from, `.<stem>.<process>.frame.pldn` (python/palladion/runner/first.py), is of `<stem>.pldn`.
+std::string scene_name(const std::filesystem::path& package);
+
 struct Shown {
   // The description's digest. Frames share one when their pictures are the same; their snapshots then differ at most in
   // the last place of a product (scene/compose.h).
@@ -43,9 +50,19 @@ struct Shown {
 };
 Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&);
 
-// Each of `frames`, on as many threads as help. Nothing, with the reason, when one has no description.
+// Each of `frames`, on as many threads as help. Nothing, with the reason, when one has no description. The curves they draw
+// unresolved go to `loose`.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>&,
-                                                  std::span<const std::int64_t> frames, const render::source::Blur&, ir::Diagnostics&);
+                                                  std::span<const std::int64_t> frames, const render::source::Blur&, ir::Diagnostics&,
+                                                  eval::LooseCurves& loose);
+void add_loose(const scene::FrameDescription&, std::int64_t frame, eval::LooseCurves& to);
+// What is said of them, once for each curve (PLOT_APPROXIMATE), over the frames of [first, end).
+void report_loose(const dl::PackageFrames&, const eval::LooseCurves&, ir::Diagnostics&, std::int64_t first = 0,
+                  std::int64_t end = std::numeric_limits<std::int64_t>::max());
+void report_loose(const scene::OpenedScene&, const eval::LooseCurves&, ir::Diagnostics&, std::int64_t first = 0,
+                  std::int64_t end = std::numeric_limits<std::int64_t>::max());
+// Of a package that may not be open: only one with something to say is opened for it.
+void report_loose(const PackageFile&, const eval::LooseCurves&, ir::Diagnostics&, std::int64_t first, std::int64_t end);
 
 // What a video asks of its packages before one of their frames is drawn. A plan leaves it here for the chunks that follow
 // it and for the next plan.
@@ -56,6 +73,7 @@ struct PackageFacts {
   std::vector<std::int64_t> beats = {};   // the frames where one starts or ends
   bool light = false;                     // it has 3D that light falls on or that gives light, in some frame or none
   std::string loop_only = {};             // what it holds that only the frame loop draws (loop_only below); "": nothing
+  bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
   bool draws_3d = false;
 };
 PackageFacts facts_of(const dl::PackageFrames&);
@@ -67,9 +85,25 @@ std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the la
 // shadow, once the loop draws them: Tier 1 never reads who casts one). What the loop refuses of such a package is handed on
 // to the present renderer today, which is right only while that one refuses it too: a shadow has to stop there.
 std::string loop_only(const schema::ScenePackage&);
+// Whether the present renderer draws the package's frames in less time than the loop: where nobody named a renderer it draws
+// them then, unless loop_only finds something. By time alone, so a rough answer costs time and never a picture.
+// On a Mac, a package with 20 see-through layers in 3D or more, and over 5 of them to 4 surfaces given as formulas. The loop
+// spends more on such a layer there; the present renderer evaluates each formula in a pass of its own at every frame, which
+// the loop shares out among a few nodes and keeps. Whole videos on an M2 Pro: from 49 layers and 1.5 a formula on the loop
+// took 1.3 to 2.4 times as long as the present renderer; at one a formula or less 0.4 to 0.5 times, and with two layers 0.2.
+// It goes, with layers_3d, once Metal draws those layers in a form of its own.
+bool sooner_by_present(const schema::ScenePackage&);
+struct Layers3D {
+  std::size_t see_through = 0;  // surfaces that rest at an opacity between 0 and 1, or may (their own or an ancestor's
+                                // Opacity is such a constant, changes to or from one, or follows an expression), and
+                                // everything drawn on a card. One that only fades in and out is solid otherwise: not counted
+  std::size_t formulas = 0;     // surfaces given as a formula
+};
+Layers3D layers_3d(const schema::ScenePackage&);
 
 struct PlannedFrames {
   std::vector<ir::Hash> keys;  // of every frame (Shown::key)
+  eval::LooseCurves loose;          // the curves they draw unresolved
   render::source::Brought brought;  // render/source's brought_by
 };
 using PackagePlan = std::shared_ptr<const PlannedFrames>;

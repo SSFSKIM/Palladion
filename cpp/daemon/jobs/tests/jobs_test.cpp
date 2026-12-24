@@ -11,14 +11,19 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <optional>
+#include <set>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <flatbuffers/flatbuffers.h>
 
+#include "chunk_path.h"
 #include "frame_files.h"
 #include "frame_keys.h"
 #include "jobs_fixture.h"
+#include "mixed.h"
 #include "palladion/graph/key.h"
 #include "palladion/ir/keys.h"
 
@@ -30,6 +35,17 @@ using palladion::daemon::JobRegistry;
 using palladion::daemon::Lane;
 using palladion::daemon::Patient;
 using palladion::daemon::jobs::register_jobs;
+using palladion::daemon::jobs::detail::mixed_key;
+using palladion::daemon::jobs::detail::scene_name;
+
+// The names a run of a script gives the package of its first picture and the scene's (python/palladion/runner/first.py).
+TEST(Jobs, APackagesSceneKeepsItsNameThroughEdits) {
+  EXPECT_EQ(scene_name("/a/scene.out/scene.pldn"), "/a/scene.out/scene.pldn");
+  EXPECT_EQ(scene_name("/a/scene.out/.scene.4711.frame.pldn"), "/a/scene.out/scene.pldn");
+  EXPECT_EQ(scene_name("/a/film.out/.film.intro.12.frame.pldn"), "/a/film.out/film.intro.pldn");
+  for (const char* other : {"/a/.frame.pldn", "/a/.12.frame.pldn", "/a/..12.frame.pldn", "/a/.scene.x1.frame.pldn", "/a/scene.12.frame.pldn"})
+    EXPECT_EQ(scene_name(other), other);
+}
 
 TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
   Daemon daemon;
@@ -459,6 +475,132 @@ TEST(Jobs, ASheetOfPartsThatCannotBeShownIsRefusedByName) {
   EXPECT_FALSE(fs::exists(daemon.dir / "sheet.png.json"));
 }
 
+// Where no renderer is named. By time alone no shot of a film with a passage may go to the present renderer, since the
+// passage beside it is then refused.
+TEST(Jobs, TimeDecidesNothingInAFilmWithPassages) {
+  using palladion::daemon::jobs::detail::the_loops;
+  EXPECT_TRUE(the_loops({}));
+  EXPECT_FALSE(the_loops({.sooner_by_present = true}));
+  EXPECT_TRUE(the_loops({.sooner_by_present = true, .passages = true}));
+  EXPECT_TRUE(the_loops({.needed = true, .cache_write = true, .sooner_by_present = true}));
+  EXPECT_FALSE(the_loops({.cache_write = true, .passages = true})) << "asked for, and said as the reason";
+}
+
+// A film's passage, by the jobs that show one: what is wrong with the request is said before a device is opened. Film-check
+// has them drawn.
+TEST(Jobs, AFrameMadeOfTwoPicturesIsRefusedByWhatIsWrongWithIt) {
+  Daemon daemon;
+  const fs::path one = daemon.dir / "one.pldn", two = daemon.dir / "two.pldn", out = daemon.dir / "out.png";
+  const std::string first = write_package(one, sliding_square(20)), second = write_package(two, sliding_square(9));
+  const std::string no_hash(64, '0');
+  using M = W::MixedFrame;
+  const auto P = W::Over::Picture, C = W::Over::Color;
+  const auto refs = [&](flatbuffers::FlatBufferBuilder& b, const std::string& its = {}) {
+    return std::vector{W::CreatePackageRefDirect(b, one.c_str(), first.c_str()),
+                       W::CreatePackageRefDirect(b, two.c_str(), its.empty() ? second.c_str() : its.c_str())};
+  };
+  const auto plan = [&](const std::vector<M>& mixed, const char* renderer = "", const char* package = nullptr, const std::string& its = {}) {
+    flatbuffers::FlatBufferBuilder b;
+    const auto packages = refs(b, its);
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), package, nullptr, 0, "readback", renderer, false, 0, 0, 0, &packages, &mixed));
+    return daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+  };
+  const M good(19, 8, 1, 3, 0, 1, 0, P);
+  expect_refused([&] { plan({good}, "present"); }, "only the frame loop");
+  expect_refused([&] { plan({good}, "", one.c_str()); }, "it names one package");
+  expect_refused([&] { plan({good, M(20, 0, 1, 1, 0, 0, 0, C)}); }, "frame 1 of the mixed ones: its package has no frame 20");
+  expect_refused([&] { plan({M(0, 9, 1, 2, 0, 1, 0, P)}); }, "no frame 9");
+  expect_refused([&] { plan({M(0, 0, 1, 2, 0, 2, 0, P)}); }, "names 2 packages, and it is of number 2");
+  for (const auto& [num, den] : {std::pair(0, 3), {4, 3}, {1, 0}, {-1, -3}})
+    expect_refused([&] { plan({M(0, 0, num, den, 0, 1, 0, P)}); }, "is not above 0 and at most 1");
+  expect_refused([&] { plan({M(0, 0, 1, 1, 0, 0, 0x1000000, C)}); }, "0xRRGGBB");
+  const auto* changed = plan({good}, "", nullptr, no_hash);
+  EXPECT_TRUE(!changed->outcome()->ok() && has_code(changed->outcome(), "PACKAGE_CHANGED"));
+
+  const auto frame = [&](const M& m, const char* renderer = "") {
+    flatbuffers::FlatBufferBuilder b;
+    const auto packages = refs(b);
+    b.Finish(W::CreateFrameRequestDirect(b, schema_id(), nullptr, nullptr, 0, 0, out.c_str(), false, renderer, &packages, &m));
+    daemon.call<W::FrameReply>("frame", b);
+  };
+  expect_refused([&] { frame(M(0, 9, 1, 2, 0, 1, 0, P)); }, "no frame 9");
+  expect_refused([&] { frame(good, "present"); }, "only the frame loop");
+  expect_refused([&] { frame(M(0, 0, 1, 2, 5, 0, 0, C)); }, "of number 5");
+  const auto sheet = [&](const std::vector<M>& mixed, const std::vector<std::string>& labels, bool frames = false) {
+    flatbuffers::FlatBufferBuilder b;
+    const std::vector<std::int64_t> own = {3};
+    std::vector<flatbuffers::Offset<flatbuffers::String>> says;
+    for (const std::string& l : labels) says.push_back(b.CreateString(l));
+    const auto packages = refs(b);
+    const std::vector parts{W::CreateSheetPartDirect(b, one.c_str(), first.c_str(), &own),
+                            W::CreateSheetPartDirect(b, nullptr, nullptr, frames ? &own : nullptr, &says, &packages, &mixed)};
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), nullptr, 0, out.c_str(), 12, 4, 160, nullptr, false, nullptr, true, 1, 0, -1, &parts));
+    daemon.call<W::SheetReply>("sheet", b);
+  };
+  expect_refused([&] { sheet({good}, {"a", "b"}); }, "part 2 of the sheet has 2 labels for 1 frames");
+  expect_refused([&] { sheet({good}, {"a"}, true); }, "and frames of one package");
+  EXPECT_FALSE(fs::exists(out));
+}
+
+// A video's plan says which curves its frames draw unresolved, the second time too, when the daemon has the plan and the
+// package's frames in mind and opens nothing; and a passage's says those of the frames it shows.
+TEST(Jobs, APlanTheDaemonRemembersSaysTheCurvesItCouldNotResolve) {
+  using namespace palladion::daemon::jobs::detail;
+  Daemon daemon;
+  et::Package s;
+  const std::uint32_t iv = s.frames(8);
+  s.t().root = iv;
+  const auto t = s.b.param(0);
+  s.curve(0, t, sin(t * 3294198.0 + s.b.time()), 0, 1);  // finer than any sampling, and another at every frame
+  ir::Diagnostics said;
+  const std::optional<ir::BuiltPackage> built = ir::build_package(s.wire(), said);
+  ASSERT_TRUE(built) << et::messages(said);
+  const fs::path path = daemon.dir / "noise.pldn";
+  const PackageFile file{path, *ir::Hash::from_hex(write_package(path, built->file))};
+  const palladion::render::source::Blur sharp;
+  EXPECT_FALSE(planned(file.hash, sharp));
+  for (const bool again : {false, true}) {
+    ir::Diagnostics d;
+    const PackagePlan plan = again ? planned(file.hash, sharp) : plan_of(file, sharp, d);
+    ASSERT_TRUE(plan) << again;
+    EXPECT_FALSE(plan->loose.empty());
+    report_loose(file, plan->loose, d, 2, 5);
+    ASSERT_EQ(d.items().size(), 1u) << again;
+    EXPECT_EQ(d.items()[0].code->code, "PLOT_APPROXIMATE");
+    EXPECT_NE(d.items()[0].message.find("frames 2 to 4"), std::string::npos) << d.items()[0].message;
+    report_loose(file, plan->loose, d, 5, 5);  // no frame of it
+    EXPECT_EQ(d.items().size(), 1u);
+  }
+}
+
+TEST(Jobs, APassageShowsARunOfEachShotsFrames) {
+  using palladion::daemon::jobs::detail::frames_shown;
+  using M = W::MixedFrame;
+  const std::vector<M> mixed = {M(17, 3, 1, 3, 0, 1, 0, W::Over::Picture), M(18, 4, 2, 3, 0, 1, 0, W::Over::Picture),
+                                M(5, 9, 1, 2, 1, 0, 0, W::Over::Color)};
+  EXPECT_EQ(frames_shown(0, mixed), std::pair(std::int64_t(17), std::int64_t(19)));
+  EXPECT_EQ(frames_shown(1, mixed), std::pair(std::int64_t(3), std::int64_t(6)));
+  EXPECT_EQ(frames_shown(2, mixed), std::pair(std::int64_t(0), std::int64_t(0)));
+}
+
+// A mix is named by its formula, its pictures' digests or the colour, and its weight as a fraction.
+TEST(Jobs, AMixIsNamedByItsPicturesAndItsWeight) {
+  using M = W::MixedFrame;
+  const auto P = W::Over::Picture, C = W::Over::Color;
+  const auto digest = [](std::uint8_t v) { return ir::blake3(std::span(&v, 1)); };
+  const ir::Hash a = digest(1), b = digest(2), none;
+  const ir::Hash key = mixed_key(M(3, 4, 1, 2, 0, 1, 0, P), a, b);
+  EXPECT_EQ(key, mixed_key(M(7, 9, 8, 16, 5, 2, 0, P), a, b)) << "wherever they stand";
+  const std::vector<ir::Hash> all = {key,
+                                     mixed_key(M(3, 4, 1, 3, 0, 1, 0, P), a, b),
+                                     mixed_key(M(3, 4, 1, 2, 0, 1, 0, P), b, a),
+                                     mixed_key(M(3, 0, 1, 2, 0, 0, 0, C), a, none),
+                                     mixed_key(M(3, 0, 1, 2, 0, 0, 1, C), a, none),
+                                     mixed_key(M(3, 0, 1, 2, 0, 0, 0, C), b, none),
+                                     a, b};
+  EXPECT_EQ(std::set<ir::Hash>(all.begin(), all.end()).size(), all.size());
+}
+
 TEST(Jobs, TheStoryboardNamesTheFramesItsSheetsShow) {
   Daemon daemon;
   const fs::path pkg = daemon.dir / "scene.pldn";
@@ -639,8 +781,8 @@ TEST(Jobs, AReusedFrameIsALinkOrItsOwnBytes) {
   EXPECT_FALSE(fs::exists(daemon.dir / "000002.rgba.link.tmp"));
 }
 
-// What sends a package to the frame loop whatever the platform's default is: each kind of thing that it alone
-// draws, by the node that holds it. Nothing where there is none, or every scene of a Mac's would change its renderer.
+// What sends a package to the frame loop for its `render` and `keys` too: each kind of thing that it alone
+// draws, by the node that holds it. Nothing where there is none, or every scene's keys would change.
 TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   const auto what = [](const std::function<void(et::Package&, std::uint32_t)>& change) {
     et::Package p;
@@ -662,6 +804,47 @@ TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::Brightness, et::constant({0.5})); }).find("has a brightness"), std::string::npos);
   EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).world.push_back(std::make_unique<S::WorldLayerT>()); }), "");
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.paint_with(i, false, 0); }).find("is painted by"), std::string::npos);
+}
+
+// What a Mac's choice of the renderer that takes less time counts (sooner_by_present): the 3D that shows through, whoever
+// makes it so, against the surfaces that are given as formulas.
+TEST(Layers3D, CountsWhatShowsThroughAndWhatIsAFormula) {
+  using P = S::PropertyId;
+  const auto count = [](const std::function<void(et::Package&)>& fill) {
+    et::Package p;
+    fill(p);
+    p.pkg->composition->expr = palladion::eval::to_schema(p.b.graph);
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(S::ScenePackage::Pack(b, p.pkg.get()));
+    const auto n = palladion::daemon::jobs::detail::layers_3d(*flatbuffers::GetRoot<S::ScenePackage>(b.GetBufferPointer()));
+    return std::pair(n.see_through, n.formulas);
+  };
+  const auto formula = [](et::Package& p) { return p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0)); };
+  const auto fades = [&](std::optional<double> from, double to) {
+    return count([&](et::Package& p) {
+      p.tween(p.mesh(0), P::Opacity, 0, from ? et::constant({*from}) : et::from_current(), et::constant({to}));
+    }).first;
+  };
+  using Two = std::pair<std::size_t, std::size_t>;
+  EXPECT_EQ(count([](et::Package&) {}), Two(0, 0));
+  EXPECT_EQ(count([&](et::Package& p) { p.mesh(0), formula(p), p.path(0, et::unit_square()); }), Two(0, 1)) << "solid, and flat";
+  EXPECT_EQ(count([&](et::Package& p) { p.base(p.mesh(0), P::Opacity, et::constant({1})); }), Two(0, 0));
+  EXPECT_EQ(count([&](et::Package& p) { p.base(formula(p), P::Opacity, et::constant({0.4})); }), Two(1, 1));
+  EXPECT_EQ(count([&](et::Package& p) {
+              const std::uint32_t outer = p.group();
+              p.base(outer, P::Opacity, et::constant({0.4}));
+              const std::uint32_t inner = p.group(outer);
+              p.mesh(inner), p.mesh(inner), p.path(inner, et::unit_square());
+            }), Two(2, 0)) << "what an ancestor makes see-through; a path that isn't on a card is not in 3D";
+  EXPECT_EQ(count([&](et::Package& p) {
+              const std::uint32_t card = p.group(0, S::Embedding::PlanarInWorld);
+              p.path(p.group(card), et::unit_square()), p.path(card, et::unit_square());
+            }), Two(2, 0)) << "what a card shows, and not the card";
+  EXPECT_EQ(fades(0, 1), 0u);
+  EXPECT_EQ(fades({}, 0), 0u);
+  EXPECT_EQ(fades({}, 0.4), 1u) << "it stays at 0.4";
+  EXPECT_EQ(fades(0.4, 1), 1u);
+  EXPECT_EQ(count([&](et::Package& p) { p.expr_clip(p.mesh(0), P::Opacity, 0, {p.b.param(0).id}); }), Two(1, 0)) << "a formula's opacity may be anything";
 }
 
 }  // namespace

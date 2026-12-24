@@ -39,12 +39,14 @@ struct Residents::Set final : ResidentSet {
   std::vector<gpu::Pin> pin(const graph::RecordContext& ctx) const override {
     std::vector<gpu::Pin> out;
     out.reserve(contents.size());
-    for (const auto& c : contents) {
-      if (!c->range)
-        throw std::logic_error("resident content " + c->key.content.hex() + " read by a frame that did not name it");
-      out.push_back(ctx.pin(c->range));
-    }
+    for (std::uint32_t p = 0; p < contents.size(); ++p) out.push_back(pin(ctx, p));
     return out;
+  }
+  gpu::Pin pin(const graph::RecordContext& ctx, std::uint32_t p) const override {
+    const auto& c = contents.at(p);
+    if (!c->range)
+      throw std::logic_error("resident content " + c->key.content.hex() + " read by a frame that did not name it");
+    return ctx.pin(c->range);
   }
   std::uint64_t handle(std::uint32_t p) const override {
     const auto& range = contents.at(p)->range;

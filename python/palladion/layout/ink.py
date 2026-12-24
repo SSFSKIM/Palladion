@@ -72,6 +72,11 @@ class Reads:
         """`mark_of`, which a kind of `Reads` may keep."""
         return mark_of(name, parts, self, room)
 
+    def at_start(self, node, prop, now, clip, frame):
+        """Gives the expressions of `clip` of `node.prop`, which starts at `frame`, where the property is `now`, with
+        what they read as it starts for numbers; as they are, for a kind of `Reads` that does not know it."""
+        return lambda exprs: exprs
+
     def _in_turn(self, a, b) -> bool:
         """Whether clip `a` is known to be over when `b` starts."""
         a, b = self._items.get(id(a.interval)), self._items.get(id(b.interval))
@@ -335,6 +340,7 @@ def _placed(part) -> tuple[list[list], bool]:
     try:
         groups = (to_scene(part, frame_of(part).map_groups([(part._vertices, _NONE)])) if corners else
                   part._placed_groups(False))
+        groups = [(np.asarray(points), moved) for points, moved in groups]
     except (NotImplementedError, TypeError, ValueError) as e:
         raise Unread(f"it cannot be read as numbers ({e})") from None
     if not corners and isinstance(part.node, ExprPath) and not any(

@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "palladion/shaderc/client.h"
+#include "palladion/shaderc/passes.h"
 #include "palladion/shaderc/spirv.h"
 
 namespace {
@@ -150,6 +151,39 @@ TEST(Shaderc, WhatIsShippedIsValid) {
   }
 }
 
+TEST(Shaderc, TexturesThatDifferBetweenThreadsAreMarked) {
+  const auto r = client().ask(compile(effect("return p.t.Load(int3(at.pixel, 0)) + p.t.SampleLevel(p.s, at.uv, 0.0) * p.u.SampleGrad(p.s, at.uv, 0.1, 0.1);", "Tex2D t; Tex2D u; Sampler s;"), "E"));
+  ASSERT_EQ(said(r->compiled->messages), "");
+  std::vector<std::uint32_t> w(r->compiled->examined.size() / 4);
+  std::memcpy(w.data(), r->compiled->examined.data(), w.size() * 4);
+  Fault why;
+  const auto m = parse(w, why);
+  ASSERT_TRUE(m) << why.what;
+  const auto marks = [&](bool differ) {
+    const auto code = shipped(*m, differ);
+    const std::string path = ::testing::TempDir() + "pld_differ_" + std::to_string(::getpid()) + ".spv";
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(code.data()), std::streamsize(code.size() * 4));
+    EXPECT_EQ(std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 " + path).c_str()), 0);
+    std::remove(path.c_str());
+    const auto again = parse(code, why);
+    EXPECT_TRUE(again) << why.what;
+    std::set<std::uint32_t> marked;
+    for (const Instruction& i : again->instructions)
+      if (i.op == 71 && again->operands(i)[1] == 5300) marked.insert(again->operands(i)[0]);
+    // Each texel read is through one that is marked.
+    std::size_t reads = 0;
+    for (const Instruction& i : again->instructions)
+      if (i.op == 95 || i.op == 88) {
+        ++reads;
+        EXPECT_EQ(marked.count(again->operands(i)[0]), differ ? 1u : 0u);
+      }
+    EXPECT_EQ(reads, 3u);
+    return marked.size();
+  };
+  EXPECT_EQ(marks(false), 0u);
+  EXPECT_GE(marks(true), 8u);
+}
+
 TEST(Shaderc, WhatIsShippedIsWhatWasReadWithoutItsLines) {
   const auto r = client().ask(compile(effect("return c * p.x + at.step;"), "E"));
   ASSERT_EQ(said(r->compiled->messages), "");
@@ -185,7 +219,7 @@ TEST(Shaderc, AFaultIsToldAtTheAuthorsLine) {
   EXPECT_EQ(compiled_says("import palladion.shader;\nstruct E : IFrameEffect {\n struct Params {};\n static float4 eval(Params p, float4 c) { return c; }\n};\n"),
             "look.slang:4: member 'eval' does not match interface requirement\n");
   EXPECT_EQ(compiled_says(effect("return c;"), "F"), "look.slang:0: has no type F; its types are E\n");
-  EXPECT_EQ(compiled_says("import palladion.shader;\nstruct E { struct Params {}; };\n"), "look.slang:2: E is neither an IFrameEffect nor an IFrameFilter, which an effect is\n");
+  EXPECT_EQ(compiled_says("import palladion.shader;\nstruct E { struct Params {}; };\n"), "look.slang:2: E is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is\n");
   EXPECT_EQ(compiled_says(effect("float4 v; return v;")), "look.slang:5: use of uninitialized variable 'v'\n");
   EXPECT_NE(compiled_says("import palladion.shader;\nimport nowhere;\n" + effect("return c;")).find("look.slang:2: cannot open file 'nowhere"), std::string::npos);
   // What Params may hold.
@@ -202,6 +236,7 @@ TEST(Shaderc, AFaultIsToldAtTheAuthorsLine) {
   // A file that marks what is public marks the shader too.
   EXPECT_NE(compiled_says("module look;\nimport palladion.shader;\nstruct E : IFrameEffect { struct Params { float x; }; static float4 eval(Params p, FramePoint at, float4 c, uint s) { return c; } };\n").find("public"), std::string::npos);
   EXPECT_NE(compiled_says(effect("return c;", "float x;", "import palladion.graph.package;\n")).find("the engine's own"), std::string::npos);
+  EXPECT_NE(compiled_says(effect("return c;", "float x;", "// import palladion.graph.forms\nimport \"palladion/graph/rounding\";\n")).find("the engine's own"), std::string::npos);
 }
 
 TEST(Shaderc, AShaderReadsOnlyWhatItWasGiven) {
@@ -412,6 +447,156 @@ TEST(Shaderc, TheRunIsTheArithmeticOfTheShader) {
   EXPECT_EQ(value(0), 14.0f + 10 * 32);         // rows (1 2 3), (4 5 6) by (1 2 3)
   EXPECT_EQ(value(1), 30.0f + 10 * 36);         // columns (1 4 7), (2 5 8)
   EXPECT_EQ(value(2), float(-3 * 5 + 2 + 31));  // towards zero; the sign's bit
+}
+
+// ---- Several passes ----
+
+const std::string kPasses = R"(import palladion.shader;
+struct Glow : IFramePasses, IPassSize {
+    struct Params { [Range(0.0, 2.0)] float radius; float amount; Sampler smooth; };
+    static int levels(Params p, float step) { return clamp(int(ceil(log2(max(p.radius / step, 1.0)))), 1, 10); }
+    static int passes(Params p, int2 extent, float step) { return 2 * levels(p, step) + 1; }
+    static int2 size(Params p, Pass pass, int2 extent) { return max(extent >> min(pass.index + 1, pass.count - 1 - pass.index), 1); }
+    static float4 eval(Params p, FramePoint at, Pass pass, Picture before, Picture frame, uint seed) {
+        const float2 h = 0.5 / float2(before.extent);
+        const float4 s = 0.25 * (before.sample(p.smooth, at.uv + h) + before.sample(p.smooth, at.uv - h) + before.sample(p.smooth, at.uv + float2(h.x, -h.y)) + before.sample(p.smooth, at.uv - float2(h.x, -h.y)));
+        return pass.last ? frame.load(at.pixel) + p.amount * float4(s.rgb, 0.0) : s;
+    }
+};
+struct Grow : IDataPasses {
+    struct Params { int steps; float feed; };
+    typealias Texel = float2;
+    static int passes(Params p, int2 extent) { return p.steps; }
+    static float2 eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<float2> before, uint seed) {
+        const int2 q = int2(xy);
+        if (pass.first) return float2(1.0, random(seed, 0, int3(q / 8, 0)) > 0.9 ? 1.0 : 0.0);
+        const float2 c = before.load(q);
+        const float2 l = before.load(q + int2(1, 0)) + before.load(q - int2(1, 0)) + before.load(q + int2(0, 1)) + before.load(q - int2(0, 1)) - 4.0 * c;
+        const float r = c.x * c.y * c.y;
+        return c + float2(0.2 * l.x - r + p.feed * (1.0 - c.x), 0.1 * l.y + r - (p.feed + 0.06) * c.y);
+    }
+};
+)";
+/// A frame shader E of several passes with these bodies.
+std::string in_passes(const std::string& passes, const std::string& eval, const std::string& fields = "float x;") {
+  return "import palladion.shader;\nstruct E : IFramePasses {\n struct Params { " + fields + " };\n static int passes(Params p, int2 extent, float step) {\n" + passes +
+         "\n }\n static float4 eval(Params p, FramePoint at, Pass pass, Picture before, Picture frame, uint seed) {\n" + eval + "\n }\n};\n";
+}
+std::unique_ptr<PassRule> rule(const wire::CompiledT& c, std::uint32_t numbers) {
+  std::vector<std::uint32_t> code(c.passes.size() / 4);
+  std::memcpy(code.data(), c.passes.data(), code.size() * 4);
+  Fault why;
+  return PassRule::open(code, numbers, {}, why);
+}
+
+TEST(ShadercPasses, TheAuthorsRuleSaysHowOftenAndHowLarge) {
+  const auto r = client().ask(compile(kPasses, "Glow", false, true));
+  ASSERT_EQ(said(r->compiled->messages), "");
+  EXPECT_EQ(r->compiled->point, 2);
+  EXPECT_EQ(r->compiled->kernel, "frame_passes");
+  EXPECT_EQ(r->compiled->codes.size(), 2u);
+  const auto glow = rule(*r->compiled, 2);
+  ASSERT_TRUE(glow);
+  Fault why;
+  const std::uint32_t values[] = {bits(0.5f), bits(1.0f)};
+  // Half a unit of 8 is 67.5 pixels of 1080 and 135 of 2160: seven halvings and eight.
+  const auto full = glow->run(values, 1920, 1080, 8.0f / 1080, why), twice = glow->run(values, 3840, 2160, 8.0f / 2160, why);
+  ASSERT_TRUE(full && twice) << why.what;
+  EXPECT_TRUE(full->sized);
+  EXPECT_EQ(twice->each.size(), 17u);
+  ASSERT_EQ(full->each.size(), 15u);
+  using E = std::array<std::uint32_t, 2>;
+  EXPECT_EQ(full->each[0], (E{960, 540}));
+  EXPECT_EQ(full->each[6], (E{15, 8}));
+  EXPECT_EQ(full->each[7], (E{15, 8}));
+  EXPECT_EQ(full->each[13], (E{960, 540}));
+  EXPECT_EQ(full->each[14], (E{1920, 1080}));
+
+  const auto g = client().ask(compile(kPasses, "Grow", true));
+  ASSERT_EQ(said(g->compiled->messages), "");
+  EXPECT_EQ(g->compiled->kernel, "data_passes.half");
+  const auto grow = rule(*g->compiled, 2);
+  ASSERT_TRUE(grow);
+  for (const std::int32_t n : {1, 2000, 4096}) {
+    const std::uint32_t steps[] = {std::uint32_t(n), bits(0.04f)};
+    const auto all = grow->run(steps, 512, 256, 0, why);
+    ASSERT_TRUE(all) << why.what;
+    EXPECT_FALSE(all->sized);
+    EXPECT_EQ(all->each, std::vector<E>(std::size_t(n), E{512, 256}));
+  }
+  for (const std::int32_t n : {-3, 0, 4097}) {
+    const std::uint32_t steps[] = {std::uint32_t(n), bits(0.04f)};
+    EXPECT_FALSE(grow->run(steps, 512, 256, 0, why));
+    EXPECT_EQ(why.what, "asks for " + std::to_string(n) + " passes at 512 x 256; it has 1 to 4096");
+  }
+  // One that runs once has none.
+  EXPECT_TRUE(client().ask(compile(effect("return c;"), "E"))->compiled->passes.empty());
+}
+
+TEST(ShadercPasses, WhatIsWrongWithThemIsToldAtTheLine) {
+  EXPECT_NE(compiled_says(in_passes("while (extent.x > 1) extent.x -= 0; return extent.x;", "return before.load(at.pixel);")).find("look.slang:5: "), std::string::npos);
+  const std::string reads = compiled_says(in_passes("return int(p.t.Load(int3(0, 0, 0)).x);", "return before.load(at.pixel);", "Tex2D t;"));
+  EXPECT_NE(reads.find("look.slang:5: "), reads.npos) << reads;
+  EXPECT_NE(compiled_says("import palladion.shader;\nstruct E : IFrameEffect, IPassSize {\n struct Params { float x; };\n static int2 size(Params p, Pass pass, int2 extent) { return extent; }\n"
+                          " static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return c; }\n};\n").find("is an IPassSize, and runs once"), std::string::npos);
+  EXPECT_NE(compiled_says(kPasses, "Grow").find("Grow is no IFrameEffect"), std::string::npos);
+  EXPECT_NE(compiled_says(kPasses, "Glow", true).find("Glow is no IDataTexel and no IDataPasses"), std::string::npos);
+}
+
+TEST(ShadercPasses, EachPassIsRunOnWhatTheOneBeforeItWrote) {
+  std::uint32_t runs = 0;
+  std::vector<std::uint32_t> later;  // of another moment
+  const auto tried = [&](const std::string& text, const char* type, bool texel, std::vector<std::uint32_t> words) {
+    const auto r = client().ask(compile(text, type, texel));
+    EXPECT_EQ(said(r->compiled->messages), "");
+    auto q = check(*r->compiled, std::move(words));
+    q.check->passes = r->compiled->passes;
+    q.check->operations = r->compiled->operations;
+    q.check->frame_height = 8;
+    q.check->format = r->compiled->format;
+    q.check->width = 64, q.check->height = 36;
+    if (!later.empty()) {
+      q.check->scene.push_back(std::make_unique<wire::CheckValuesT>(*q.check->scene[0]));
+      q.check->scene[1]->words = later;
+    }
+    const auto c = client().ask(q);
+    EXPECT_EQ(c->ended, wire::Ended::Well);
+    runs = c->checked->runs;
+    EXPECT_LT(c->checked->steps, 20'000'000u);
+    return said(c->checked->messages);
+  };
+  EXPECT_EQ(tried(kPasses, "Glow", false, {bits(0.5f), bits(0.5f)}), "");
+  EXPECT_GT(runs, 100u);
+  EXPECT_EQ(tried(kPasses, "Grow", true, {2000, bits(0.04f)}), "");
+  EXPECT_GT(runs, 50u);  // of its 2000 passes, as many as the steps last for
+  // One that reads such a texture.
+  const auto grow = client().ask(compile(kPasses, "Grow", true)), laid = client().ask(compile(effect("return p.t.SampleLevel(p.s, at.uv, 0.0);", "Tex2D t; Sampler s;"), "E"));
+  auto q = check(*laid->compiled, {});
+  auto maker = check(*grow->compiled, {4000, bits(0.04f)});
+  maker.check->passes = grow->compiled->passes;
+  maker.check->format = grow->compiled->format;
+  q.check->scene[0]->textures[0]->maker = std::move(maker.check);
+  q.check->scene[0]->textures[0]->maker->width = 448, q.check->scene[0]->textures[0]->maker->height = 252;
+  const auto both = client().ask(q);
+  EXPECT_EQ(both->ended, wire::Ended::Well);
+  EXPECT_EQ(said(both->checked->messages), "");
+  // The first pass has the frame before it, the third what the second made of it: 1 - 1 here, and so a division by 0.
+  const std::string wrong = tried(in_passes("return 5;", "const float4 b = before.load(at.pixel + int2(pass.index, 0));\nif (pass.index == 0) return float4(1.0, 1.0, 1.0, 1.0);\n"
+                                            "if (pass.index == 1) return b - 1.0;\nreturn float4(1.0 / b.x, 0.0, 0.0, 1.0);"), "E", false, {bits(1)});
+  EXPECT_NE(wrong.find("look.slang:11: returns an infinite number, from a division by 0 in line 11 (in pass 2 of 5"), wrong.npos) << wrong;
+  // Only the last pass gives a colour, whose alpha is 0 to 1.
+  EXPECT_EQ(tried(in_passes("return 3;", "if (!pass.last) return float4(float2(at.pixel), -7.0, 9.0);\nreturn float4(before.load(at.pixel).xyz, 1.0);"), "E", false, {bits(1)}), "");
+  const std::string dear = tried(in_passes("return 4096;", "float4 s = 0.0;\nfor (int k = 0; k < 14000; ++k) s += before.load(at.pixel + k) * p.x;\nreturn s / 1e9;"), "E", false, {bits(1)});
+  EXPECT_NE(dear.find("in its 4096 passes, which no GPU draws in a time worth waiting for"), dear.npos) << dear;
+  // One moment is dear and a later one too dear: the refusal is what is said.
+  later = {bits(4096)};
+  const std::string grows = tried(in_passes("return int(p.x);", "float4 s = 0.0;\nfor (int k = 0; k < 14000; ++k) s += before.load(at.pixel + k) * p.x;\nreturn s / 1e9;"), "E", false, {bits(1500)});
+  EXPECT_NE(grows.find("in its 4096 passes, which no GPU draws in a time worth waiting for"), grows.npos) << grows;
+  EXPECT_EQ(grows.find("in its 1500 passes"), grows.npos) << grows;
+  later.clear();
+  // A rule that gives no passes in the small frame it is tried on, and some in every film.
+  EXPECT_EQ(tried(in_passes("return int(p.x / step);", "return pass.first ? frame.load(at.pixel) : before.load(at.pixel);"), "E", false, {bits(0.1f)}), "");
+  EXPECT_GT(runs, 20u);
 }
 
 TEST(Shaderc, WhatAShaderDoesToTheCompilerEndsThere) {

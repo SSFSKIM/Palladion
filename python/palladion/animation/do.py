@@ -27,6 +27,12 @@ class Do(ManimAnimation):
 
     _no_play = True  # V3's scene-list model plays no Do: it changes no list
 
+    def __new__(cls, fn, *args, **kwargs):
+        from palladion.mobject import at_line
+
+        made = at_line.item_of(fn, args, kwargs)
+        return super().__new__(cls) if made is None else made
+
     def __init__(self, fn, *args, **kwargs):
         if not callable(fn):
             raise TypeError(f"Do takes a function to call, not {type(fn).__name__}")

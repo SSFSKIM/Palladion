@@ -233,6 +233,7 @@ impl Builder<'_> {
 
     fn path(&mut self, p: &usvg::Path, defs: &mut Defs) -> Node {
         let own = p.bounding_box();
+        let widths = p.element().and_then(|e| self.names.get(&e)).and_then(|s| s.widths.clone());
         let mut paint = |paint: &usvg::Paint, server: Option<&usvg::ServerUse>| match server {
             Some(s) if s.definition < defs.source.len() => {
                 let mut u = self.definition_use(s.definition, defs);
@@ -248,6 +249,7 @@ impl Builder<'_> {
             even_odd: f.rule() == usvg::FillRule::EvenOdd,
         });
         let stroke = p.stroke().map(|s| Stroke {
+            widths,
             paint: paint(s.paint(), s.server()),
             opacity: wide(s.server().map_or(s.opacity(), |s| s.opacity).get()),
             width: wide(s.width().get()),

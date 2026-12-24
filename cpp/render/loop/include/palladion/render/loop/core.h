@@ -40,6 +40,7 @@
 #include <set>
 #include <tuple>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "palladion/render/loop/counted.h"
@@ -259,6 +260,7 @@ enum class Mutation : std::uint8_t {
   DryStreamEnds,             // an open stream ends once every position it has is committed                    -> progress
   KeepFinishedClaims,        // a claim stays when its generation has ended and nobody names it                -> claims
   GenerationStartsOver,      // a key whose claim left comes back at its first generation                      -> claims
+  TakenOverUnnamed,          // a generation the winner takes over at its resolve is not named as passed       -> passed
   LoadRefusedAsBudget,       // a load the device refused waits as for resident room                          -> progress
   LoadBesideFrames,          // no frame is revoked for a load the device refused                            -> return
   EvictPinnedRange,          // a range is evicted though an attempt's set holds it                          -> lease
@@ -295,6 +297,11 @@ enum class Mutation : std::uint8_t {
   WindowOpensAtOnce,         // a stream's later positions start beside its first                        -> window
   WindowOpensAtSubmit,       // ... once the first one's round is submitted                              -> window
   WindowOpensAtRetry,        // ... once its first retry is made, whatever that one has yet to learn      -> window
+  StartOpensAtOnce,          // what follows a start (StreamSpec::starts) is made beside it              -> start
+  StartOpensAtSubmit,        // ... once the start's round is submitted                                  -> start
+  StartWaitsItsTurn,         // a start is submitted after the frames before it                          -> start
+  StartRefusedIsPassed,      // ... goes first, but where it gets no credit they take what there is       -> start
+  ExtendDropsStarts,         // a stream that grows doesn't hear which of its new positions are starts   -> start
   SecondWaits,               // a second master submission waits beyond T_q                              -> credit
   WaitsBesideEdit,           // one waits beyond T_q while an edit job is live                           -> credit
   WaitsInQuiet,              // ... or before editQuietNs have passed since the last one                 -> credit
@@ -481,6 +488,10 @@ struct StreamSpec {
   std::uint32_t positions = 0;
   std::uint32_t ring = 0;  // surfaces in the sink's ring (0: the sink reads bytes)
   bool open = false;       // `positions` are its first ones, and Extend tells of more
+  // The positions, rising, whose frames begin something of a size nobody has learned: a film's cut into a shot in 3D. What
+  // follows one, up to the next, is described and no more until a round of it is clean, and it is submitted before
+  // every other frame of its class but the winner's. The stream's own first position is Config::firstAlone's.
+  std::vector<std::uint32_t> starts = {};
 };
 
 struct JobSpec {
@@ -583,7 +594,8 @@ struct Event {
     HoldReleased,    // att, frame: the readback holds it kept for its output out of that (released) frame are dropped, its
                      // commit's I/O ended or DiscardHold ran; value = the charge that came back; reported after the drop
     LetGoIdle,       // every resident range that no described position names and no attempt holds is given up
-    Extend,          // job, stream (of the job); an open stream has value positions in all; flag: no more will come
+    Extend,          // job, stream (of the job); an open stream has value positions in all; flag: no more will come;
+                     // starts: of the new ones (StreamSpec::starts)
   };
   Kind kind = Kind::AddJob;
   JobId job = 0;
@@ -609,6 +621,7 @@ struct Event {
   // SegmentDone: the readback hold of the unit's output was refused, not for good (gpu.h: ReadsInHook, AHolderEnds;
   // text: the position, the slot and the action). Released's value is the charge its attempt's kept holds leave.
   bool holdRefused = false;
+  bool fault = false;  // Instantiated: `text` is an error, and not something the job asks for (Engine::faulted)
   std::uint64_t value = 0, tag = 0, demand = 0, errors = 0;
   FrameId frame = 0;
   JobSpec spec;
@@ -616,6 +629,7 @@ struct Event {
   std::shared_ptr<const RangeSet> set;  // Described: null where the position needs none
   std::vector<Req> detached;  // Reclaimed: no Room was or can still be posted for these obsolete subscriptions
   std::vector<Req> copies;
+  std::vector<std::uint32_t> starts;  // Extend
   std::string text;
   std::vector<IncidentNote> incidents;  // CountRead under final settlement: the incidents counted since the last read
   std::uint64_t ns = 0;  // when the world saw it (the record's timestamps; the core reads no clock)
@@ -653,7 +667,7 @@ struct Effect {
     Reclaim,      // req: Device::reclaim(); flag: winner's Device pressure (evict first, then take one snapshot)
     SetLimit,     // value: the master class's frame budget limit (S5's edit reserve: Budget::setLimit on its child)
     // Pool (each holds its attempt's effect lease until answered)
-    Describe,     // job, stream, pos
+    Describe,     // job, stream, pos; flag = its attempt waits for the start before it (StreamSpec::starts)
     Instantiate,  // job, att, req; flag = cold (demands first); lastAsk
     Retry,        // job, att, req
     Prepare,      // att, req, unit
@@ -898,7 +912,7 @@ struct Config {
   std::uint64_t reserveBytes = 0;
   std::uint64_t reserveLingerNs = 0;
   Mutation mutation = Mutation::None;
-  bool log = false;                 // keep the per-event log (the model keeps it off: it is no state)
+  bool log = false;                 // keep the per-event log: for a test, since it grows with every event
 };
 
 enum class Phase : std::uint8_t {
@@ -950,6 +964,10 @@ class Core {
   std::uint64_t renewFailedProducer(AttemptId att, Key key);
   // Called under the same store lock as resolve. A trusted generation is evictable only after its last instance.
   bool evictProduct(Key key, std::uint64_t generation);
+  // The generations that passed since the last call: failed, abandoned, taken over or evicted, each once. A store lets go
+  // of what it keeps of these and need look at nothing else, as long as it adds a generation only under the lock its
+  // productAsk was answered under: that one stands.
+  std::vector<std::pair<Key, std::uint64_t>> takePassed() { return std::exchange(passed_, {}); }
 
   // ---- Reads (the model's invariants and the engine) ----
   std::uint64_t processed() const { return processed_; }
@@ -1166,6 +1184,7 @@ class Core {
     AttemptId current = 0;
     bool described = false, describing = false, committed = false, stopped = false;
     bool tried = false;  // an attempt of it was started: the next is cold
+    bool shown = false;  // a round of it was clean, so what its frame needs is learned, whatever becomes of the attempt
     SetId set = 0;  // the ranges its frame needs; live (sets_) until the position is committed or stopped
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
     std::uint32_t refusals = 0;  // attempts refused before recording (not placement refusals)
@@ -1205,6 +1224,7 @@ class Core {
     Counted<std::vector<Position>> positions;
     std::uint32_t head = 0, committed = 0;  // the first position not committed; how many are
     bool open = false;                      // more positions may come (StreamSpec::open)
+    std::vector<std::uint32_t> starts;      // StreamSpec::starts, and what Extend added
     std::uint32_t ring = 0;
     enum class Surf : std::uint8_t { Free, Held, Bound, Consumer } ;
     std::vector<Surf> surfaces;
@@ -1446,6 +1466,10 @@ class Core {
   void commitHeads();
   void startAttempts();
   bool windowOpen(const Stream& st, std::uint32_t end) const;  // Config::firstAlone
+  // StreamSpec::starts: whether `pos` waits for the verdict of the start before it, and whether `a` is one others wait for.
+  bool behindStart(const Stream& st, std::uint32_t pos) const;
+  bool leadsShot(const Attempt& a) const;
+  bool passedByStart(const Attempt& a) const;  // ... and whether one that is recorded is submitted before `a`
   bool winnerCover(Attempt& w, std::uint64_t need);  // revoke others for `need` bytes; false: nothing independent
   void coverWinner();  // the winner's outstanding waits, judged again
   void onLoad(const Event&);
@@ -1489,6 +1513,7 @@ class Core {
   void releaseFrames(Attempt& a);
   void abandonClaims(Attempt& a);
   void dropClaimsKeepingAdopted(Attempt& a);  // a re-resolve: every claim but those it took over
+  void pass(Key key, Claim& c, ClaimState state);  // `c` to `state`; a generation that stood until now is named (passed_)
   void wakeWaiters(Claim& c);
   void stopWaiting(const Attempt& a);  // it waits on no claim it reads any more
   void letNames(const Attempt& a);     // it is about to name none of its generations: their claims may be finished
@@ -1537,6 +1562,7 @@ class Core {
   std::set<JobId> openJobs_;
   std::set<std::uint32_t> openStreams_;
   Counted<std::map<AttemptId, Attempt>> attempts_;
+  std::uint32_t editsAlive_ = 0;  // the edits' among them that nothing ended
   mutable std::vector<AttemptId> order_;  // priority(), while orderStands_ and orderOf_ is the winner; not hashed
   mutable AttemptId orderOf_ = 0;
   mutable bool orderStands_ = false;
@@ -1547,6 +1573,7 @@ class Core {
   // its next generation is above every one a claim left with, so a generation is never named twice.
   Counted<std::map<Key, Claim>> claims_;
   std::uint64_t genFloor_ = 0;
+  std::vector<std::pair<Key, std::uint64_t>> passed_;  // for takePassed; decides nothing, so not in the state's hash
   std::vector<Key> loose_;  // keys whose claim may be finished: a generation of theirs ended, or an attempt let it go
   Counted<std::map<RangeId, Range>> ranges_;  // those there or on their way, and the rest of the live sets'
   std::map<SetId, Set> sets_;

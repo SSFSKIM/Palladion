@@ -929,9 +929,10 @@ struct TopView {
     const StructureDesc* desc = nullptr;
     StructureView into;
     BuildBytes scratch, records;
-    std::byte* recordsCpu = nullptr;  // where the backend writes the records
+    std::byte* recordsCpu = nullptr;  // where the backend writes the records; null: the graph's passes wrote `count`
+    uint32_t count = 0;
     std::span<const Instance> instances;
-    std::span<const StructureView> structures;  // one an instance
+    std::span<const StructureView> structures;  // one an instance, or all that the records may name
 };
 
 // A command list's native recording, made by the backend on the thread that records the list and used by that thread
@@ -958,6 +959,7 @@ public:
     // driver refuses is noted (noteRefusal), and the core refuses the recording.
     virtual void buildBottom(std::span<const BottomView>) {}
     virtual void buildTop(const TopView&) {}
+    virtual void references(std::span<const StructureView>, std::byte* to) { (void)to; }  // a uint64 each
     virtual void compactedSizes(std::span<const StructureView>, const BuildBytes& to) { (void)to; }
     virtual void compact(const StructureView& from, const StructureView& into) { (void)from, (void)into; }
     virtual uint64_t structureHandle(const StructureView&) { return 0; }

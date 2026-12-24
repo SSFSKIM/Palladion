@@ -69,7 +69,12 @@ pub struct Source {
     /// Inkscape's `groupmode="layer"`.
     pub layer: bool,
     pub line: u32,
+    /// `data-widths`, as `P.trace` writes it: the stroke's width at each point of the path, control points included, as
+    /// a share of `stroke-width`. Empty where it can't be read.
+    pub widths: Option<Widths>,
 }
+
+pub type Widths = Arc<[f32]>;
 
 #[derive(Clone, Debug)]
 pub enum Kind {
@@ -146,6 +151,8 @@ pub struct Stroke {
     pub dash_offset: f64,
     pub cap: Cap,
     pub join: Join,
+    /// At each point of the outline, a share of `width`; so many as the file says.
+    pub widths: Option<Widths>,
 }
 
 pub use usvg::LineCap as Cap;

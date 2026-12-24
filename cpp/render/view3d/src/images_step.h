@@ -1,0 +1,25 @@
+// The code that reads the images on surfaces is in modules of its own, one beside each that shades (shaders/view3d/images.slang).
+#pragma once
+#include <array>
+#include <memory>
+#include <span>
+
+#include "palladion/graph/exec.h"
+#include "palladion/render/view3d/raster_step.h"
+
+namespace palladion::render::view3d::images_step {
+
+/// After all of an executable's pipelines, each of them once more: from the module with images where there is one.
+/// `more`: those of another library, each with its own.
+void with_images(graph::Executable&, std::span<const std::array<std::shared_ptr<const gpu::ShaderModule>, 2>> more = {});
+/// Without what with_images added of this library's.
+void without_images(graph::Executable&);
+
+using Pipelines = std::span<gpu::Pipeline* const>;
+/// Those for a kernel that shades a frame's surfaces: with images where any has one.
+Pipelines of_frame(const graph::RecordContext&, bool images);
+/// A raster's three, by their places among the executable's own.
+raster_step::Pipelines of_draws(Pipelines all, std::size_t whole, std::size_t cut);
+inline raster_step::Pipelines of_draws(Pipelines all, std::size_t whole) { return of_draws(all, whole, whole); }
+
+}  // namespace palladion::render::view3d::images_step

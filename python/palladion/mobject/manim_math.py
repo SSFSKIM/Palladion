@@ -64,6 +64,10 @@ def rotation_matrix(angle: float, axis) -> np.ndarray:
                      [2 * (xz - yw), 2 * (yz + xw), -x2 - y2 + z2 + w2]])
 
 
+def cross(v1, v2) -> np.ndarray:
+    return np.array([v1[1] * v2[2] - v1[2] * v2[1], v1[2] * v2[0] - v1[0] * v2[2], v1[0] * v2[1] - v1[1] * v2[0]])
+
+
 def angle_between_vectors(v1, v2) -> float:
     return 2 * np.arctan2(np.linalg.norm(normalize(v1) - normalize(v2)),
                           np.linalg.norm(normalize(v1) + normalize(v2)))
@@ -75,6 +79,25 @@ def rotate_vector(vector, angle: float, axis=OUT) -> np.ndarray:
     if len(vector) == 2:
         vector = np.append(vector, 0)
     return rotation_matrix(angle, axis) @ vector
+
+
+def onto_ends(curr_start, curr_end, start, end) -> tuple:
+    """Manim's `put_start_and_end_on` between these ends, all numbers and the first two apart: the factor and the angle
+    and axis of the turn, both about `curr_start`."""
+    curr_vect, target_vect = curr_end - curr_start, end - start
+    normal = cross(curr_vect, target_vect)
+    axis = normalize(normal) if np.linalg.norm(normal) != 0 else OUT
+    return (np.linalg.norm(target_vect) / np.linalg.norm(curr_vect), angle_between_vectors(curr_vect, target_vect), axis)
+
+
+def put_on_ends(points: np.ndarray, curr_start, start, size, angle, axis) -> np.ndarray:
+    """`points` taken by what `onto_ends` gives, and to `start`: a scale, a turn and a shift, each as an edit of its own
+    makes it."""
+    points = size * (points - curr_start)
+    points += curr_start
+    points = np.dot(points - curr_start, rotation_matrix(angle, axis).T)
+    points += curr_start
+    return points + (start - curr_start)
 
 
 def get_unit_normal(v1, v2, tol: float = 1e-6) -> np.ndarray:
@@ -310,14 +333,41 @@ def get_smooth_cubic_bezier_handle_points(anchors, alias: frozenset = frozenset(
 
 
 def _closed_memo(n: int):
-    cp = np.empty(n)
-    up = np.empty(n)
-    if n:
-        cp[0] = up[0] = 1 / 3
-    for i in range(1, n):
-        cp[i] = 1 / (4 - cp[i - 1])
-        up[i] = -cp[i] * up[i - 1]
-    return cp, up
+    cp, up = [1 / 3], [1 / 3]
+    for _ in range(1, n):
+        cp.append(1 / (4 - cp[-1]))
+        up.append(-cp[-1] * up[-1])
+    return np.array(cp[:n]), np.array(up[:n])
+
+
+def _swept(rows: np.ndarray, cp) -> None:
+    """`rows[i] = cp[i] * (rows[i] - rows[i - 1])` from the second row on, in place, a row after the one it needs."""
+    if rows.dtype == object:
+        for i in range(1, len(cp)):
+            rows[i] = cp[i] * (rows[i] - rows[i - 1])
+        return
+    cp = cp.tolist()
+    for column in rows.T:  # by numbers of Python's own: the same operations without an array for each
+        values = column.tolist()
+        last = values[0]
+        for i in range(1, len(cp)):
+            values[i] = last = cp[i] * (values[i] - last)
+        column[:] = values
+
+
+def _swept_back(rows: np.ndarray, cp) -> None:
+    """`rows[i] = rows[i] - cp[i] * rows[i + 1]` from the last row but one to the first, in place."""
+    if rows.dtype == object:
+        for i in range(len(cp) - 1, -1, -1):
+            rows[i] = rows[i] - cp[i] * rows[i + 1]
+        return
+    cp = cp.tolist()
+    for column in rows.T:
+        values = column.tolist()
+        last = values[len(cp)]
+        for i in range(len(cp) - 1, -1, -1):
+            values[i] = last = values[i] - cp[i] * last
+        column[:] = values
 
 
 def _smooth_closed(anchors):
@@ -330,18 +380,16 @@ def _smooth_closed(anchors):
     up_last = cp_last_division * (1 - up[N - 2])
     q = np.empty((N, dim))
     filled = object if A.dtype == object else float  # expressions among the anchors (C3 AD6)
+    q[:N - 1] = up[:, None]
     q[N - 1] = up_last
-    for i in range(N - 2, -1, -1):
-        q[i] = up[i] - cp[i] * q[i + 1]
-    Dp = np.empty((N, dim), dtype=filled)
+    _swept_back(q, cp)
     AUX = 4 * A[:N] + 2 * A[1:]
+    Dp = AUX.astype(filled)
     Dp[0] = AUX[0] / 3
-    for i in range(1, N - 1):
-        Dp[i] = cp[i] * (AUX[i] - Dp[i - 1])
+    _swept(Dp, cp)
     Dp[N - 1] = cp_last_division * (AUX[N - 1] - Dp[N - 2])
     Y = Dp
-    for i in range(N - 2, -1, -1):
-        Y[i] = Dp[i] - cp[i] * Y[i + 1]
+    _swept_back(Y, cp)
     H1 = Y - 1 / (1 + q[0] + q[N - 1]) * q * (Y[0] + Y[N - 1])
     H2 = np.empty((N, dim), dtype=filled)
     H2[0:N - 1] = 2 * A[1:N] - H1[1:N]
@@ -350,12 +398,10 @@ def _smooth_closed(anchors):
 
 
 def _open_memo(n: int):
-    cp = np.empty(n)
-    if n:
-        cp[0] = 0.5
-    for i in range(1, n):
-        cp[i] = 1 / (4 - cp[i - 1])
-    return cp
+    cp = [0.5]
+    for _ in range(1, n):
+        cp.append(1 / (4 - cp[-1]))
+    return np.array(cp[:n])
 
 
 def _smooth_open(anchors):
@@ -366,13 +412,11 @@ def _smooth_open(anchors):
     filled = object if A.dtype == object else float  # expressions among the anchors (C3 AD6)
     Dp = np.empty((N, dim), dtype=filled)
     Dp[0] = 0.5 * A[0] + A[1]
-    AUX = 4 * A[1:N - 1] + 2 * A[2:N]
-    for i in range(1, N - 1):
-        Dp[i] = cp[i] * (AUX[i - 1] - Dp[i - 1])
+    Dp[1:N - 1] = 4 * A[1:N - 1] + 2 * A[2:N]
+    _swept(Dp, cp)
     Dp[N - 1] = (1 / (7 - 2 * cp[N - 2])) * (8 * A[N - 1] + A[N] - 2 * Dp[N - 2])
     H1 = Dp
-    for i in range(N - 2, -1, -1):
-        H1[i] = Dp[i] - cp[i] * H1[i + 1]
+    _swept_back(H1, cp)
     H2 = np.empty((N, dim), dtype=filled)
     H2[0:N - 1] = 2 * A[1:N] - H1[1:N]
     H2[N - 1] = 0.5 * (A[N] + H1[N - 1])

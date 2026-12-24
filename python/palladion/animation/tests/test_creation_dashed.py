@@ -399,31 +399,12 @@ def test_apply_matrix_before_builds_where_cutting_commutes_with_it() -> None:
         _wire(ApplyMatrix(stretch, d), Create(d))
 
 
-def test_dashes_with_round_caps_are_refused_and_butt_or_square_caps_build() -> None:
+def test_dashes_with_any_ends_appear_one_after_another() -> None:
     """Manim's dash not yet begun is a curve of no length, which Cairo's round cap draws as
-    a dot and its square cap as nothing (pinned Manim: a square-capped three-dash line
-    draws no pixel at progress 0, and only the dash being drawn at 0.1); the trim draws
-    nothing past it. One dash has none such."""
-    from palladion.core.nodes import CAPS
-    from palladion.theme import Theme, set_theme
-
-    previous = set_theme(Theme(line_cap="round"))
-    try:
-        d = _dashed_circle()
-        _refused(Create(d), r"whose stroke has round caps.*butt or square caps.*"
-                            r"`set_theme\(Theme\(line_cap=\"butt\"\)\)`")
-        set_theme(Theme(line_cap="butt"))  # the remedy as worded
-        _wire(Create(_dashed_circle()))
-    finally:
-        set_theme(previous)
-    for cap in ("butt", "square"):
-        d = _dashed_circle()
-        d.node.cap = CAPS[cap]
-        _wire(Create(d))
-    one = _dashed_circle(num_dashes=1)
-    one.node.cap = CAPS["round"]
-    _wire(Create(one))
-
+    a dot; here the trim draws nothing past it (a named difference)."""
+    plain = _wire(Create(_dashed_circle()))
+    for cap in ("round", "square"):
+        assert _wire(Create(_dashed_circle(cap_style=cap))) != plain
 
 def test_a_rate_function_that_meets_one_within_roundoff_builds() -> None:
     """`ease_in_sine(1)` is 0.9999999999999999: its last dash is whole to a sliver no frame

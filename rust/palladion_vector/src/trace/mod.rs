@@ -8,6 +8,7 @@ mod lines;
 mod map;
 mod names;
 mod regions;
+mod widths;
 
 use std::fmt::Write;
 
@@ -122,6 +123,8 @@ struct Stroke {
     color: usize,
     part: usize,
     width: f64,
+    /// Of the width at each point of the path, where it is not the same all along.
+    shares: Option<Vec<f64>>,
     path: BezPath,
     beside: Vec<u32>,
 }
@@ -308,6 +311,7 @@ impl Traced {
             let mut curves: Vec<Cubic> = f.curves.iter().map(|c| c.1).collect();
             let within = drawn(&curves).bounding_box();
             keep_in(f.begins, &mut curves, within);
+            let shares = widths::widths(l, f.begins, &mut curves);
             let mut path = drawn(&curves);
             if l.closed {
                 path.close_path();
@@ -315,7 +319,7 @@ impl Traced {
             let beside = beside(l, &ids);
             // Of the parts it lies in or between, the front one, which would cover it.
             let part = beside.iter().map(|&a| part(a as usize)).max().unwrap_or(0);
-            lines.push(Stroke { color: ink, part, width: l.width, path, beside });
+            lines.push(Stroke { color: ink, part, width: l.width, shares, path, beside });
         }
         let inks = inks.into_iter().map(|i| (i.0, names.line(i.0))).collect();
         let parts = options.parts.iter().map(|p| p.0.clone()).collect();
@@ -353,9 +357,11 @@ impl Traced {
                 for (i, l) in lines {
                     let (color, class) = &self.inks[l.color];
                     let beside: String = l.beside.iter().filter_map(|a| names.get(a)).map(|a| format!(" beside-{a}")).collect();
+                    let shares: Vec<String> = l.shares.iter().flatten().map(|&s| number(s)).collect();
+                    let shares = if shares.is_empty() { String::new() } else { format!(" data-widths=\"{}\"", shares.join(" ")) };
                     let _ = writeln!(
                         out,
-                        "{pad}  <path id=\"line-{}\" class=\"{class}{beside}\" stroke=\"{}\" stroke-width=\"{}\" d=\"{}\"/>",
+                        "{pad}  <path id=\"line-{}\" class=\"{class}{beside}\" stroke=\"{}\" stroke-width=\"{}\"{shares} d=\"{}\"/>",
                         i + 1,
                         hex(*color),
                         number(l.width),

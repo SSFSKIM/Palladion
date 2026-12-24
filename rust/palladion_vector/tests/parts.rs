@@ -164,3 +164,23 @@ fn a_file_that_hides_all_of_itself_has_its_parts() {
     let told = serde_json::from_str(&made.json).unwrap();
     assert_eq!(hidden(&told).1, ["a"]);
 }
+
+#[test]
+fn a_line_keeps_its_widths() {
+    let line = |more: &str| format!(r##"<path id="line" fill="none" stroke="#000" stroke-width="4" {more} d="M10 10C20 10 30 20 40 20L60 20"/>"##);
+    let (_, told) = read(&line(r#"data-widths="0 .5 1 1.5 0.25""#));
+    let one = nodes(&told).iter().find(|n| id(&told, n) == Some("line")).unwrap();
+    assert_eq!(told["widths"], serde_json::json!([[one["outline"], [0.0, 0.5, 1.0, 1.5, 0.25]]]));
+    assert!(told["remarks"].as_array().unwrap().is_empty());
+    // What can't be kept is said.
+    for (more, said) in [
+        (r#"data-widths="1 2""#, "one for each point"),
+        (r#"data-widths="1 1 1 1 -1""#, "one for each point"),
+        (r#"data-widths="0 .5 1 1.5 0.25" stroke-dasharray="3""#, "dashed or stretched"),
+        (r#"data-widths="0 .5 1 1.5 0.25" transform="scale(1 2)""#, "dashed or stretched"),
+    ] {
+        let (_, told) = read(&line(more));
+        assert!(told.get("widths").is_none(), "{more}");
+        assert!(told["remarks"].to_string().contains(said), "{more}: {}", told["remarks"]);
+    }
+}

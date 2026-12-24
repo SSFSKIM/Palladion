@@ -16,6 +16,7 @@
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/fused_outputs.h"
+#include "palladion/render/loop/mix.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/package/node.h"
@@ -83,6 +84,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     loop::register_fused_outputs(r);
     view3d::register_raster_outputs(r);
   }
+  loop::register_mix(r);  // for whom it mixes nothing too: a film's shot and its passages then share what is stored
   return r.freeze();
 }
 
@@ -123,15 +125,29 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
   return std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
 }
 
+namespace {
+std::shared_ptr<const graph::Pipelines> pipelines_by(decltype(graph::Pipelines::warm)& make, const graph::RegistrySnapshot& registry,
+                                                     const graph::ResolvedPreset& preset, gpu::Device& device,
+                                                     const graph::Pipelines* base, std::uint32_t threads) {
+  std::string why;
+  auto pipelines = make(registry, device, base, &why, threads, &preset);
+  if (!pipelines) throw std::runtime_error(why);
+  return pipelines;
+}
+}  // namespace
+
 std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot& registry,
                                                        const graph::ResolvedPreset& preset, gpu::Device& device,
                                                        const graph::Pipelines* base, std::uint32_t threads) {
   // All of them from cold on an M2 Pro: 12.2 s on one thread, 5.1 on four, 3.9 on eight.
-  if (!threads) threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
-  std::string why;
-  auto pipelines = graph::Pipelines::warm(registry, device, base, &why, threads, &preset);
-  if (!pipelines) throw std::runtime_error(why);
-  return pipelines;
+  return pipelines_by(graph::Pipelines::warm, registry, preset, device, base, threads ? threads : std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
+}
+
+std::shared_ptr<const graph::Pipelines> begin_pipelines(const graph::RegistrySnapshot& registry,
+                                                        const graph::ResolvedPreset& preset, gpu::Device& device,
+                                                        const graph::Pipelines* base, std::uint32_t threads) {
+  // Few, for the running frames lose them: on an L4's 16 processors a video drew 1% slower beside 2, and 7% beside 8.
+  return pipelines_by(graph::Pipelines::begin, registry, preset, device, base, threads ? threads : std::max(std::thread::hardware_concurrency() / 8, 1u));
 }
 
 ir::Hash render_epoch(const ir::Hash& build, const graph::RegistrySnapshot& registry, gpu::Device& device) {

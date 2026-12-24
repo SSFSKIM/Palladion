@@ -166,6 +166,53 @@ At 1080p the memory is cured. At 4K it is not: a frame's unit may write products
 
 Of the 98 ms at 1080p most were the processor's: laying out (that host needs about 2 ms a part) and the driver, which gives memory to an engine that has none yet. The parts are laid out on up to 8 threads since (6fdbef275: 114 parts of a 4K frame in 4.5 ms and not 28, on palladion-cpu).
 
+## One picture alone (2026-12-24)
+
+An author's preview, `orbits` where 27 parts are new, the L4 with its host in use, warm:
+
+| | drawn | layers |
+|---|---|---|
+| 1080p | 17 to 20 ms | 64 to 67 ms |
+| 4K | 15 to 21 ms | 108 to 270 ms |
+| an engine's first picture, 1080p and 4K | | 84 to 101, 253 to 262 ms |
+
+A preview has 0.1 s, and one of a scene that is being edited finds few of its parts made. **So layers stay off** until a picture alone pays little for them: by making only the cells that it reads, by leaving out what an opaque draw hides, or by many parts in one run of the passes, which `engine.layers2d` and `engine.cards2d` have shown to work.
+
+## Layers that change: `engine.layers2d` (2026-12-24)
+
+A layer in the world (`2026-12-24-c4-world-layers-engine-design.md`) that changes in this frame can't be kept, yet the lens and the world's pass need it as a picture of its own. One node draws them all:
+
+- **What it is given** (`DrawnLayers`, on the frame's `FrameData`): for each picture a step, a width and height in cells, and how many cells a unit is. `layer_picture` makes one of a content in its own space and a map to cells. `LayerCells::box` says what a content reaches, for the caller to trim by.
+- **What it gives:** for each picture the bytes that `engine.overlay2d` gives that step alone at that size, in half floats. The product has `motion.overlay.v2`'s two components with one picture's tiles behind another's. A reader takes picture `i` by its first tile F alone: `overlayRecord(pixels + 256 F, tiles + F, xy, width of the picture)`.
+- **Why one node:** each front pass dispatches once for every picture, so the waits between the passes, which are most of a small picture's cost, are paid once.
+- **Kept pictures inside a changing layer** are read from their parts, which are the node's inputs, once each however many pictures read them.
+- **Members:** the front passes for solid pictures, the same for pictures with groups or paints (one such sends all through it), and the CPU's records where the front passes refuse a picture or the device has none (Metal). No picture is ever left out: what none can draw refuses the frame by name.
+- **Shown** by `CoverageCompose.TheLayersPicturesAreTheCpus`: 202 pictures of the test scenes, seven to a node, 655 kept parts, on an NVIDIA L4: no word differs from the CPU's, by the front passes and by the records.
+
+**What it costs** on an L4 at held clocks, GPU time, layers of an illustrated scene (gradients, blurs, groups), 2026-12-24:
+
+| | in one node | a node each |
+|---|---|---|
+| 1 of 640 x 1080 | 0.25 ms | 0.24 ms |
+| 8 of 640 x 1080 | 1.12 ms | 2.42 ms |
+| 25 of 640 x 1080 | 1.98 ms | 8.65 ms |
+| 1 of 1920 x 1080 | 0.49 ms | 0.49 ms |
+| 8 of 1920 x 1080 | 1.25 ms | 2.55 ms |
+
+Of the 25, coverage and the levels of groups take 0.7 ms each. The host lists them in 0.1 ms.
+
+### Colours above white
+
+The lens and the world's pass add light, so a small lamp must reach them as bright as it is, and a glow added to a lit wall must not stop at white. A flat overlay still does, to the byte.
+
+- **A second unit, not a second arithmetic.** The kernels hold colours as whole numbers up to 2^24, one being white. Where a colour of a picture may pass white (`scene::may_pass_white`: something is added, or a brightness is above 1), all of the node's pictures hold their colours in units of 64 times white, and their alphas as before. Normal, Plus, Atop, Darken, Lighten, coverage, fades and the means over a pixel are the same sums in any unit, so they are the same code. The colours are multiplied back where a pixel is written.
+- **What it costs in exactness:** 2^-18 of white, which a half float cannot hold above 1/128. **The most it holds** is 64 in encoded values, about 20,000 times white.
+- **What knows the unit:** Screen, Multiply, Overlay and SoftLight, under names of their own (`BLEND_ABOVE`), and a mask by luminance, which lets through all at most. Above white a formula takes what of each colour lies up to white, and the rest is added (the camera page's "Blend modes above white").
+- **A draw's `brightness`** is `encode(b)` on its encoded premultiplied colour, from 0 to 1 in every overlay. It lies in the colour of a solid and in the tint of a picture, an image, a field and a form; a gradient has a word for it behind its place, which only the kernel for rare paints reads.
+- **Not yet:** sums inside a blurred picture stop at white before they are blurred. Its cells are whole numbers of 16 bits, in light, and light 64 times white would leave them too few steps for the darks; they need half floats. The same holds for kept parts, so a content that may pass white isn't kept.
+
+Not there yet: which entity each cell shows (a second product, wanted by picks), its use in a frame (`C4`), and pixel memory by what is stored: it is 16 bytes a cell of the picture's whole size, 33 MB for a full frame at 1080p, so a caller should trim.
+
 ## Open, and what settles it
 
 | | |
@@ -175,8 +222,10 @@ Of the 98 ms at 1080p most were the processor's: laying out (that host needs abo
 | 9 cells of a spline at 1.5 cells a pixel, on a picture sharpened once (`cinematic-2d`'s test) | the same table; it would nearly halve memory and reads |
 | A zoom makes the layers again at each step of √2: `orbits` zooms 1 : 28 in 600 frames, about ten times | smaller parts, so that only what a frame sees is made; and leaving out what an opaque draw hides |
 | Scratch and time of the frames that make layers in a 4K video | the loop's row on work ahead of a frame. Off by default until then |
-| What one picture alone pays (a preview, 0.1 s) | the same run: the first frame with layers, whose parts are all new. Drawn anew it would be another picture than the video's frame, by a few codes at edges |
-| Many layers made in one run of the passes | worth doing if first frames prove slow: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
+| What one picture alone pays | measured above: too much, so it decides whether layers are switched on |
+| Many layers made in one run of the passes | the picture alone: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
+| The 1.5 GB counts the parts at the size first asked for | a part that takes more is made again, and with it all that the frame's unit makes, each with the room of the largest: a spike of memory and a frame drawn twice. Counting by what the pack passes report, or room by part, cures it |
+| A straight edge that lies level or upright breathes by 0.07 to 0.09 of a pixel's cover as a slow pan carries it across the cells (`C4`, `pld-world2d edge 270 TILT DIR`) | cells of 1/1.5 pixel with a spline, or a read that is sharpened along the edge; `world_frames.cpp` has the scene |
 | Layers under a draw that multiplies or screens, as a film's shadows do | the other draws' overlay would have to hold a factor by channel, not one; until then those layers are binned, as before |
 
 ## Order of building
