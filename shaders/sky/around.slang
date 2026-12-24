@@ -871,9 +871,9 @@ float2 openness(Found v) {
 // off is else found by a few of 256 directions, by more or fewer of them from place to place, and that shows as blotches.
 uint inFour(uint2 p) { return p.x & 3u | (p.y & 3u) << 2; }
 // The ways that light came along to a key view's tile, no more than kWays of them and evenly from all that did: how many, and
-// each in 32 bits; and by csAskMore a cosine of how near the others are to each. That and csOwnAll look along these again.
+// each in 32 bits; and by csAskMore two words of each, an ellipse about it (Cone). That and csOwnAll look along these again.
 static const uint kWays = 32u;
-uint* waysOf(uint2 tile) { return (uint*)(g.work + 2u * besides()) + (2u * kWays + 1u) * (tile.y * tilesOf().x + tile.x); }
+uint* waysOf(uint2 tile) { return (uint*)(g.work + 2u * besides()) + (3u * kWays + 1u) * (tile.y * tilesOf().x + tile.x); }
 uint toldWay(float3 w) {
     const float2 p = w.xy / (abs(w.x) + abs(w.y) + abs(w.z));
     const float2 q = w.z >= 0.0 ? p : (1.0 - abs(p.yx)) * select(p >= 0.0, float2(1.0), float2(-1.0));
@@ -972,14 +972,18 @@ void csAskFresh(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at
 
 // Where a key view's tile gets little of the sky, as deep in a room, what gets there comes through small openings, which a
 // few of all directions meet by chance; and what is missing or too much there shows as blotches, in the dark from a third of
-// a code on. So its pixels' first surfaces ask again: kEven rays over the half sphere and kAlong near ways that light came
+// a code on. So its pixels' first surfaces ask again: kEven rays over the half sphere and kAlong near the ways that light came
 // along to this tile and those about it, each ray counted by how likely either sort was to go its way (Veach's balance), which
 // takes nothing from what a way brings and adds nothing.
-static const uint kEven = 8u, kAlong = 24u;
+static const uint kEven = 8u, kAlong = 40u;
 static const float kDark = .2;
 groupshared float2 groupGets[64];  // of the sky's light; and of the half sphere
 groupshared uint groupRaw[64];
-groupshared float4 groupWay[64];  // and the cosine to its fifth neighbour
+// About a way an ellipse on the plane that touches the sphere there, along the ways beside it: a window's or a slit's part.
+struct Cone {
+    float3 way, x, y;  // the ellipse's axes, each as long as one over its half axis
+};
+groupshared Cone groupWay[64];
 struct Along {
     float4 aside;
     uint first, rays, many;  // of the sequence, and how many of it; and how many ways
@@ -993,15 +997,43 @@ Along along(uint seed, uint first, uint rays, uint many) {
     o.first = first, o.rays = rays, o.many = many;
     return o;
 }
-// How high the cone about a way is, of a sphere of 1: half as large again as the one that reaches its fifth neighbour, so
-// that they cover what is open several times over, be it a window or a slit.
-float coneTo(float fifth) { return clamp(1.5 * (1.0 - fifth), 1e-4, .08); }
-float4 wayOf<let Group : bool>(uint* ways, uint k) { return Group ? groupWay[k] : float4(wayTold(ways[1u + k]), asfloat(ways[1u + kWays + k])); }
-void nearer(inout float best[5], float c) {
-    [ForceUnroll] for (uint i = 0; i < 5; ++i) {
-        const float was = best[i];
-        best[i] = max(was, c), c = min(was, c);
+Cone wayOf<let Group : bool>(uint* ways, uint k) {
+    if (Group) return groupWay[k];
+    Cone o;
+    const float2 over = floats(ways[1u + 2u * kWays + k]);
+    o.way = wayTold(ways[1u + k]);
+    const float3 x = wayTold(ways[1u + kWays + k]);
+    o.x = x * over.x, o.y = cross(o.way, x) * over.y;
+    return o;
+}
+static const uint kBeside = 8u;
+struct Beside {
+    float cosine[kBeside];
+    uint which[kBeside];
+};
+void beside(inout Beside best, float c, uint k) {  // the nearest, the last of them the furthest
+    [ForceUnroll] for (uint i = 0; i < kBeside; ++i) {
+        const float was = best.cosine[i];
+        const uint one = best.which[i];
+        const bool nearer = c > was;
+        best.cosine[i] = nearer ? c : was, best.which[i] = nearer ? k : one;
+        c = nearer ? was : c, k = nearer ? one : k;
     }
+}
+// Twice as far as the ways beside it lie in the mean, that ellipses cover what is open several times over.
+Cone coneOf(float3 way, float4 of, float3x3 axes) {
+    float3 spread = of.xyz / max(of.w, 1.0);
+    if (of.w < 3.0) spread.xy += .002;  // too few to tell
+    const float middle = (spread.x + spread.y) * .5, off = length(float2((spread.x - spread.y) * .5, spread.z));
+    const float2 half = clamp(2.0 * sqrt(max(float2(middle + off, middle - off), 0.0)), .002, .8);
+    const float t = .5 * atan2(2.0 * spread.z, spread.x - spread.y);
+    const float3 x = cos(t) * axes[0] + sin(t) * axes[1];
+    Cone o = { way, x / half.x, cross(way, x) / half.y };
+    return o;
+}
+float3 spreadBy(float3 way, float3 other, float3x3 axes) {
+    const float2 p = float2(dot(axes[0], other), dot(axes[1], other)) / max(dot(way, other), .1);
+    return float3(p * p, p.x * p.y);
 }
 // A surface's light by `rays` of `points` and by those of `f` along `ways`, or the group's; `has`: what is known of it. Of the
 // group's, which thousands of rays looked for, a way that none of them comes near is left out: one of a few rays that finds it
@@ -1021,9 +1053,9 @@ Found again<let Group : bool>(Spot spot, Found has, uint* ways, Along f, SkyPoin
         } else {
             const uint4 step = uint4(0xdb4f0b91u, 0xbbe05633u, 0xa0f2ec75u, 0x89e18285u);  // of the sequence R4
             const float4 u = frac(f.aside + float4((step * (f.first + n - rays + 1u)) >> 8) / 16777216.0);
-            const float4 cone = wayOf<Group>(ways, min(uint(u.x * float(f.many)), f.many - 1u));
-            const float z = 1.0 - u.y * cone.w, r = sqrt(max(1.0 - z * z, 0.0)), t = 6.28318531 * u.z;
-            way = mul(float3(r * cos(t), r * sin(t), z), openFrame(cone.xyz));
+            const Cone c = wayOf<Group>(ways, min(uint(u.x * float(f.many)), f.many - 1u));
+            const float r = sqrt(u.y), t = 6.28318531 * u.z;
+            way = normalize(c.way + c.x * (r * cos(t) / dot(c.x, c.x)) + c.y * (r * sin(t) / dot(c.y, c.y)));
             about = mul(axes, way), off = float2(u.w, frac(u.x * float(f.many))) - .5;
         }
         const Opens says = opensAlong(about);
@@ -1040,11 +1072,13 @@ Found again<let Group : bool>(Spot spot, Found has, uint* ways, Along f, SkyPoin
         if (past <= 0.0) continue;
         float near = 0.0;
         for (uint k = 0; k < f.many; ++k) {
-            const float4 cone = wayOf<Group>(ways, k);
-            near += dot(way, cone.xyz) >= 1.0 - cone.w ? 1.0 / cone.w : 0.0;
+            const Cone c = wayOf<Group>(ways, k);
+            const float d = dot(way, c.way);
+            const float2 e = float2(dot(way, c.x), dot(way, c.y));
+            if (d > 0.0 && dot(e, e) <= 1.0002 * d * d) near += sqrt(dot(c.x, c.x) * dot(c.y, c.y)) / (d * d * d);
         }
         if (Group && near == 0.0) continue;
-        const float likely = float(rays) * (2.0 * about.z + 1.0) / 12.5663706 + float(f.rays) * near / (6.28318531 * float(f.many));
+        const float likely = float(rays) * (2.0 * about.z + 1.0) / 12.5663706 + float(f.rays) * near / (3.14159265 * float(f.many));
         out += band * (past * about.z / 3.14159265 / likely), opens = plus(opens, says, past / likely);
     }
     // What says nothing of the ways that light came along, both times' rays say together.
@@ -1084,21 +1118,32 @@ void csAskMore(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at
     if (raw != 0u) groupRaw[before] = raw;
     GroupMemoryBarrierWithGroupSync();
     if (many == 0u || sum.x > kDark * of) return;
-    float best[5] = { -1.0, -1.0, -1.0, -1.0, -1.0 };
     if (at < many) {
         const float3 way = wayTold(groupRaw[at]);
+        Beside best;
+        [ForceUnroll] for (uint i = 0; i < kBeside; ++i) best.cosine[i] = -1.0, best.which[i] = 64u;
         for (uint k = 0; k < many; ++k)
-            if (k != at) nearer(best, dot(way, wayTold(groupRaw[k])));
-        groupWay[at] = float4(way, coneTo(best[4]));
+            if (k != at) beside(best, dot(way, wayTold(groupRaw[k])), k);
+        const float3x3 axes = openFrame(way);
+        float4 spread = 0.0;
+        for (uint i = 0; i < kBeside; ++i)
+            if (best.which[i] != 64u) spread += float4(spreadBy(way, wayTold(groupRaw[best.which[i]]), axes), 1.0);
+        groupWay[at] = coneOf(way, spread, axes);
     }
     // And the tile's own, for csOwnAll.
     uint* ways = waysOf(group.xy);
     if (at < min(ways[0], kWays)) {
         const float3 way = wayTold(ways[1u + at]);
-        [ForceUnroll] for (uint i = 0; i < 5; ++i) best[i] = -1.0;
+        Beside best;
+        [ForceUnroll] for (uint i = 0; i < kBeside; ++i) best.cosine[i] = -1.0, best.which[i] = 64u;
         for (uint k = 0; k < ways[0]; ++k)
-            if (k != at) nearer(best, dot(way, wayTold(ways[1u + k])));
-        ways[1u + kWays + at] = asuint(coneTo(best[4]));
+            if (k != at) beside(best, dot(way, wayTold(ways[1u + k])), k);
+        const float3x3 axes = openFrame(way);
+        float4 spread = 0.0;
+        for (uint i = 0; i < kBeside; ++i)
+            if (best.which[i] != 64u) spread += float4(spreadBy(way, wayTold(ways[1u + best.which[i]]), axes), 1.0);
+        const Cone c = coneOf(way, spread, axes);
+        ways[1u + kWays + at] = toldWay(normalize(c.x)), ways[1u + 2u * kWays + at] = halves(float2(length(c.x), length(c.y)));
     }
     GroupMemoryBarrierWithGroupSync();
     if (has.whole <= 0.0) return;

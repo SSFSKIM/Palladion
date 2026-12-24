@@ -47,7 +47,7 @@ static_assert(sizeof(Push) == shaders::push::around::g::size && sizeof(PushKeep)
               sizeof(PushTake) == shaders::push::around_take::g::size);
 constexpr A kTilesHead = 64, kOwnHead = 64;  // bytes
 constexpr U kOwnCount = 4, kOwnRest = 5;     // words of the latter
-constexpr U kWays = 65;                       // words of a key view's tile: how many ways, they, and about each
+constexpr U kWays = 97;                       // words of a key view's tile: how many ways, they, and about each
 constexpr U kKeptWords = 6;                  // of one of a key view's other surfaces
 
 // The nodes' own slots, in this order, and what else a pass uses.
