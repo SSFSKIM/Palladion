@@ -54,7 +54,8 @@ struct LayerInput {
 };
 
 // Of the contents and parts that a render's frames named, by their names, so that a frame that only reads a layer lays
-// nothing out; and the threads that lay out the many parts of a frame that makes them. Shared by its workers. Bounded: once a table is full another starts, and what is still found is copied.
+// nothing out; and the threads that lay out the many parts of a frame that makes them. Shared by its workers. Bounded: once
+// a table is full another starts, and what is still found is copied.
 class LayerStore {
  public:
   explicit LayerStore(size_t most = 4096);
@@ -93,9 +94,10 @@ class LayerData {
   mutable std::vector<std::unique_ptr<Slot>> slots_;
 };
 
-// What a frame reads, and what makes it. The layers that it reads take at most `most` bytes: where all of them would take
-// more, the largest are drawn in the frame. So what is kept still follows from the package, the frame and its size, and a
-// frame never needs more of the store of products than this. Null where it reads none.
+// What a frame reads, and what makes it. The layers that it reads take at most `most` bytes by their parts' first sizes:
+// where all of them would take more, the largest are drawn in the frame. So what is kept still follows from the package,
+// the frame and its size. A part that turns out larger (LayerFacts::most_words) may take a frame past it while the frame
+// is made again. Null where it reads none.
 struct FrameReads {
   std::shared_ptr<const FrameLayers> layers;
   std::shared_ptr<const LayerData> data;
