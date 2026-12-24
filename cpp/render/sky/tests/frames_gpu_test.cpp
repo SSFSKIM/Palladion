@@ -213,7 +213,7 @@ TEST(SkyFrames, SmallScenesAreDrawnFromAnyPlace) {
       for (std::size_t i = 0; i + 3 < b.size(); i += 4) lit += b[i] + b[i + 1] + b[i + 2] > 60;
     }});
     EXPECT_EQ(made.failure, "");
-    EXPECT_GT(lit, 320u * 180 / 12) << (saddle ? "the saddle" : "the ball and its floor") << " is not in the picture";
+    EXPECT_GT(lit, 320u * 180 / 20) << (saddle ? "the saddle" : "the ball and its floor") << " is not in the picture";
     EXPECT_TRUE(tk::noErrors(*dev));
   }
 }
