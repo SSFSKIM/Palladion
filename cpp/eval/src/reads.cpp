@@ -110,6 +110,7 @@ struct Roots {
           append_node(g, ps->x());
           append_node(g, ps->y());
           append_node(g, ps->z());
+          if (const S::ColorBy* c = s->color_by(); c && c->value() == S::SurfaceValue::Formula) append_node(g, c->formula());
         }
       } else if (const S::Form* f = n.kind_as_Form()) {
         append(g, f->values());

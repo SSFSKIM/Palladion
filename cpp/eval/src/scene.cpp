@@ -927,7 +927,7 @@ bool Preparer::node(std::uint32_t i) {
       if (p.light == S::LightKind::Directional) p.angular_size = float(l.angular_size());
       p.width = float(l.width()), p.height = float(l.height());
       p.two_sided = l.two_sided();
-      if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area()};
+      if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area(), {l.middle()->x(), l.middle()->y(), l.middle()->z()}, l.reach()};
       return true;
     }
     case S::NodeKind::Path2D:
@@ -1306,6 +1306,8 @@ bool Preparer::geometry(std::uint32_t i) {
       p.double_sided = s.double_sided();
       p.casts_shadows = s.casts_shadows();
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
+      if (const S::SurfaceLines* l = s.lines())
+        p.lines = NodePrep::LinesPrep{l->u(), l->v(), {float(l->color()->x()), float(l->color()->y()), float(l->color()->z()), float(l->opacity())}, float(l->width())};
       if (const S::ParametricSurface* ps = s.source_as_ParametricSurface()) return surface(i, *ps);
       if (const S::MeshResource* mr = s.source_as_MeshResource()) {
         ir::Hash hash;
@@ -1313,8 +1315,11 @@ bool Preparer::geometry(std::uint32_t i) {
         if (!mesh) return false;
         if (auto why = mesh_data_problem(e_.container->resource(mr->data()->index())); !why.empty())
           return invalid(name + ": its mesh resource " + why, std::int32_t(i));
-        if (mesh->colors() && mesh->colors()->size())
-          return unsupported(name + ": a mesh's colours per vertex are not drawn yet", std::int32_t(i));
+        p.vertex_colors = mesh->colors() && mesh->colors()->size();
+        if (p.color_by && p.color_by->value == S::SurfaceValue::Vertex && (!mesh->values() || !mesh->values()->size())) {
+          d_.add(ir::code("SURFACE_COLOR_INVALID"), name + "'s colour by value reads Vertex, and its mesh has no numbers");
+          return false;
+        }
         for (std::uint32_t k = 0; s.maps() && k < s.maps()->size(); ++k) {
           const S::SurfaceMap& m = *s.maps()->Get(k);
           const auto* uvs = m.uv_set() ? mesh->uvs2() : mesh->uvs();
@@ -1600,9 +1605,6 @@ Graph extract(const Graph& graph, std::span<const NodeFacts> facts, std::span<co
 
 /// check_colors (validate.cpp) holds what a ColorBy may be; here is what this version draws of it.
 bool Preparer::color_by(std::uint32_t i, const S::ColorBy& c) {
-  if (c.value() > S::SurfaceValue::Z)
-    return unsupported(node_name(i) + ": colour by " + S::EnumNameSurfaceValue(c.value()) + " is not drawn yet; colour by X, Y or Z",
-                       std::int32_t(i));
   auto out = std::make_shared<NodePrep::ColorByPrep>();
   out->value = c.value();
   out->interpolation = c.interpolation();
@@ -1614,6 +1616,11 @@ bool Preparer::color_by(std::uint32_t i, const S::ColorBy& c) {
   out->low = float(low), out->high = float(high);
   for (const S::PaletteStop* s : *c.palette())
     out->stops.push_back({float(s->place()), {float(s->color().x()), float(s->color().y()), float(s->color().z())}});
+  if (c.value() == S::SurfaceValue::Formula) {
+    const std::uint32_t outputs[] = {c.formula()};
+    out->formula = compile(outputs, 2, [&] { return node_name(i) + "'s colour"; }, std::int32_t(i));
+    if (!out->formula) return false;
+  }
   e_.nodes[i].color_by = std::move(out);
   return true;
 }
@@ -1626,20 +1633,24 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   const std::uint32_t outputs[3] = {s.x(), s.y(), s.z()};
   p.surface = compile(outputs, 2, [&] { return name + "'s surface"; }, std::int32_t(i));
   if (!p.surface) return false;
-  p.surface_varies = varies(outputs);
-  p.surface_time = timed(outputs);
+  // The number its colour follows is one more output of its kernel, in the same leaves.
+  std::vector<std::uint32_t> all(std::begin(outputs), std::end(outputs));
+  if (const S::ColorBy* c = comp_->nodes()->Get(i)->kind_as_Surface()->color_by(); c && c->value() == S::SurfaceValue::Formula) all.push_back(c->formula());
+  p.surface_varies = varies(all);
+  p.surface_time = timed(all);
   p.surface_reads = reads_of(e_.graph, outputs);
 
   std::vector<std::uint32_t> renumbered, values;
   KernelInfo& k = p.kernel;
-  std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, facts_, outputs, e_.container->resources, renumbered, k.leaves, values));
+  std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, facts_, all, e_.container->resources, renumbered, k.leaves, values));
   if (!values.empty()) {
     k.values = compile(values, 0, [&] { return name + "'s surface, the tables it reads"; }, std::int32_t(i));
     if (!k.values) return false;
   }
   k.hash = ir::blake3(bytes);
   e_.derived.emplace(k.hash, std::move(bytes));
-  std::copy(renumbered.begin(), renumbered.end(), k.outputs.begin());
+  std::copy_n(renumbered.begin(), 3, k.outputs.begin());
+  if (all.size() > 3) k.value = renumbered[3];
   k.u_samples = s.u_samples();
   k.v_samples = s.v_samples();
   k.domain = {s.u_min(), s.u_max(), s.v_min(), s.v_max()};
@@ -3271,6 +3282,10 @@ bool SceneEvaluator::draws_3d() const {
   for (std::size_t i = 0; i < impl_->nodes.size(); ++i)
     if (const NodePrep& p = impl_->nodes[i]; p.kind == schema::NodeKind::Surface || p.card == std::int32_t(i)) return true;
   return false;
+}
+std::int32_t SceneEvaluator::colored_by_vertices() const {
+  const auto at = std::ranges::find_if(impl_->nodes, [](const NodePrep& p) { return p.vertex_colors; });
+  return at == impl_->nodes.end() ? -1 : std::int32_t(at - impl_->nodes.begin());
 }
 std::uint32_t SceneEvaluator::entity(std::uint32_t node) const {
   return node < impl_->nodes.size() ? impl_->nodes[node].entity : 0;

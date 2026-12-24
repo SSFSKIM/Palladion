@@ -6,7 +6,7 @@
 // blocks of 256 (copiesBlocks, copiesStarts, copiesBefore); copiesWrite, one unit a group; copiesArguments.
 static const uint kFold = 32768;  // workgroups along x
 static const uint kNone = 0xFFFFFFFFu, kBlock = 256;
-static const uint kFlagOwnLook = 2048u;  // of Chunk::looks
+static const uint kRunFrom = 12;  // of Chunk::looks and places
 
 struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
 struct Place {
@@ -212,7 +212,7 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         for (uint k = 0; k < 3; ++k) moves = moves || p.high[k] != start.high[k] || p.low[k] != start.low[k];
     }
     for (uint s = 0; moves && s < head.steps; ++s) places[s * head.places + place].word |= 2;
-    if ((d.chunk.looks & kFlagOwnLook) != 0) {
+    if (((d.chunk.looks ^ d.chunk.places) >> kRunFrom) == 0) {  // it has a look of its own, by its place
         Look look = d.look;
         for (uint k = 0; k < 3; ++k) {
             if (d.own[0] != kNone) look.base[k] = d.values[d.own[0] + 3 * row + k];

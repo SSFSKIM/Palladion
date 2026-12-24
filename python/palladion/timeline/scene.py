@@ -98,8 +98,8 @@ class Scene:
         of lamps for its first view (`core/lighting.py`); stating any lamp, or
         `default_lights=False`, leaves the light to you. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
-        "soft"; not given, its film's, else "film". `fill_light=0` leaves out the even light that a scene
-        with a lamp gets (none does yet). `camera` is a `Camera` to see it by; without one it has its own."""
+        "soft"; not given, its film's, else "film". `fill_light=0` leaves out the faint light from all
+        round that is part of that set (a scene with a lamp of its own gets none yet). `camera` is a `Camera` to see it by; without one it has its own."""
         idioms.refuse_arguments("Scene", gone)
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "

@@ -332,6 +332,7 @@ struct ValueColor {
   float low = 0, high = 0;
   std::shared_ptr<const StopList> stops;
   float share = 1;
+  std::uint32_t output = 0xFFFFFFFFu;  // Formula: the number's place among the outputs of the draw's own kernel; no FrameSnapshot holds it
 };
 
 /// An image on a surface (package.fbs SurfaceMap), and where on it a point of the surface is.
@@ -343,6 +344,14 @@ struct SurfaceMap {
   bool pixelated = false, alpha = false;
   std::uint8_t uv_set = 0;
   float strength = 1;
+};
+
+/// Thin lines on a kernel surface (package.fbs SurfaceLines).
+struct SurfaceLines {
+  std::uint32_t u = 0, v = 0;  // how many of constant u and v
+  Vec4 color{};                // sRGB-encoded, straight alpha
+  float width = 0;             // frame units
+  Vec2 part{0, 1};             // the surface's shares of the u range that the lines are counted over
 };
 
 /// Where an object stands in the world at one shutter step: its matrix without the translation (those
@@ -389,6 +398,8 @@ struct Draw3 {
   std::vector<SurfaceMap> maps;  // by kind; no FrameSnapshot holds one
   float cut = 0;                 // of a Cut's
   std::shared_ptr<const Copied> copied;  // null: drawn once. No FrameSnapshot holds one
+  std::optional<SurfaceLines> lines;  // Kind::Kernel alone; no FrameSnapshot holds them
+  bool vertex_colors = false;    // its mesh has a colour at each vertex, which multiplies base_color; no FrameSnapshot holds one
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;
@@ -429,7 +440,7 @@ struct Run3 {
   bool display = false;      // is display-referred,
   bool formula = false;      // is a kernel surface,
   bool coloured = false;     // has a colour by value,
-  bool images = false;       // or images on it,
+  bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
   bool copied = false;       // is drawn for the rows of a table
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
   /// Of a run that frames share, a number no other run of this process has; 0 of a frame's own. What a
