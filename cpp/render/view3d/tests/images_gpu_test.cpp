@@ -68,7 +68,7 @@ scene::Draw3 sheet(ir::Hash mesh, bool lit = true) {
   return d;
 }
 
-std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Draw3> draws, U steps = 1, float sky = 1) {
+std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Draw3> draws, U steps = 1, float sky = 1, float sun = 1) {
   scene::DescriptionBuilder b;
   scene::View v;
   v.background = {.13f, .27f, .41f};
@@ -76,7 +76,7 @@ std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Draw3> dr
   // 4 units high at the squares' depth, so a pixel is 1 / 16.
   for (U k = 0; k < steps; ++k) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1e-4f * float(k), 0, -4, 1}, schema::Projection::Orthographic, 1, 4, .1f, 100.f});
   b.view(v);
-  b.light({{.3f, .5f, 1}, {1, .9f, .8f}, 3});  // from in front
+  b.light({{.3f, .5f, 1}, {1, .9f, .8f}, 3 * sun});  // from in front
   b.environment({.35f * sky, .3f * sky, .4f * sky});
   for (auto& d : draws) b.draw3(d);
   return b.finish();
@@ -92,7 +92,7 @@ class Films {
   struct How {
     bool fused = false, two_views = false;
     U steps = 1;
-    float sky = 1;
+    float sky = 1, sun = 1;
   };
   Bytes picture(const Meshes& meshes, std::vector<scene::Draw3> draws, How how) {
     Frame f;
@@ -103,7 +103,7 @@ class Films {
     // More than a first view of so few pixels is given, so that a surface in the lists is whole at once.
     ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"lists", A(kWidth) * kHeight}};
     [&] {
-      ASSERT_NO_FATAL_FAILURE(instantiate_frame(dev_, reg_, pl_, show(std::move(draws), how.steps, how.sky), meshes, store_, ask, f));
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(dev_, reg_, pl_, show(std::move(draws), how.steps, how.sky, how.sun), meshes, store_, ask, f));
       ASSERT_NO_FATAL_FAILURE(run(dev_, nullptr, f, out));
     }();
     EXPECT_EQ(out.size(), kWidth * kHeight * 4u);
@@ -249,7 +249,8 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// Numbers past their range, as a tween that overshoots makes them, are held to it: after an image's are multiplied in.
+// Numbers past their range, as a tween that overshoots makes them, are held to it: after an image's are multiplied in. But
+// not the colour of a lit surface that is no metal, which may be brighter than one.
 TEST(ImagesGpu, WhatPassesItsRangeIsHeld) {
   PLD_GPU_OPEN(dev, tk::options());
   Films films(*dev);
@@ -265,14 +266,15 @@ TEST(ImagesGpu, WhatPassesItsRangeIsHeld) {
     bool lit = true, clear = false;
   };
   const std::vector<Row> rows = {
-      {"over", {}, {{1.4f, .5f, 1.1f, 1}, .4f, 1.7f, {.1f, 0, .2f}}, {{1, .5f, 1, 1}, .4f, 1, {.1f, 0, .2f}}},
+      {"over", {}, {{1, .5f, .9f, 1}, .4f, 1.7f, {.1f, 0, .2f}}, {{1, .5f, .9f, 1}, .4f, 1, {.1f, 0, .2f}}},
+      {"a metal over", {}, {{1.4f, .5f, 1.1f, 1}, 1, .4f, {}}, {{1, .5f, 1, 1}, 1, .4f, {}}},
       {"metal over, the rest under", {}, {{.6f, -.3f, .5f, 1}, 1.6f, .5f, {-.3f, .1f, 0}}, {{.6f, 0, .5f, 1}, 1, .5f, {0, .1f, 0}}},
       {"metal and roughness under", {}, {{.6f, .3f, .5f, 1}, -.8f, -.6f, {}}, {{.6f, .3f, .5f, 1}, 0, 0, {}}},
       {"unlit", {}, {{1.4f, -.3f, .5f, 1}, 0, 0, {}}, {{1, 0, .5f, 1}, 0, 0, {}}, false},
       {"times an image",
        {alpha, on(Kind::MetalRoughness, s.plain(0, 128, 51))},
-       {{1.5f, 3, .5f, 1.75f}, 2, 1.5f, {}},
-       {{1.5f * grey, 1, .5f * grey, .7f}, .4f, 1.5f * 128 / 255, {}},
+       {{1.5f, 1.9f, .5f, 1.75f}, 2, 1.5f, {}},
+       {{1.5f * grey, 1.9f * grey, .5f * grey, .7f}, .4f, 1.5f * 128 / 255, {}},
        true,
        true}};
   for (const Path& path : paths(*dev))
@@ -282,6 +284,32 @@ TEST(ImagesGpu, WhatPassesItsRangeIsHeld) {
       a.material = row.past, a.maps = row.maps, b.material = row.held;
       a.translucent = b.translucent = row.clear || path.lists;
       EXPECT_LE(most(films.picture(s, {a}, path.how), films.picture(s, {b}, path.how)), row.maps.empty() ? 0 : 1);
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// An author may state colours brighter than one under light that is as much fainter, so that nothing of it is mirrored: what
+// they send on is what was meant.
+TEST(ImagesGpu, AColourAboveOneIsLitAsItIsStated) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto bare = s.square({0, 0, 1}, false), mesh = s.square({0, 0, 1}, true);
+  const auto half = on(Kind::Color, s.plain(188, 188, 188, 255));
+  const float grey = float(linear_of(188 / 255.));
+  for (const Path& path : paths(*dev))
+    for (const bool image : {false, true}) {
+      SCOPED_TRACE(std::string(path.name) + (image ? " with an image" : ""));
+      scene::Draw3 a = sheet(image ? mesh : bare), b = sheet(bare);
+      const float by = 60 / (image ? grey : 1);
+      a.material = {{.6f * by, .3f * by, .2f * by, 1}, 0, 1, {}}, b.material = {{.6f, .3f, .2f, 1}, 0, 1, {}};
+      if (image) a.maps.push_back(half);
+      a.translucent = b.translucent = path.lists;
+      Films::How faint = path.how;
+      faint.sky = faint.sun = 1 / 60.f;
+      const Bytes stated = films.picture(s, {a}, faint), meant = films.picture(s, {b}, path.how);
+      EXPECT_LE(most(stated, meant), 12);  // what the bright light mirrors, 4% of it, the faint one has not
+      EXPECT_GT(most(stated, films.picture(s, {b}, faint)), 60);
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
