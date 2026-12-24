@@ -212,6 +212,8 @@ std::string refusal(FusedOutput o, const SizeContext& c) {
     return std::string(name(o)) + " needs one contiguous slot of " + std::to_string(bytes) + " bytes, past the slot limit";
   // The word kernel counts bytes in 32 bits. The chain never gets there: its picture is a texture.
   if (bytes > UINT32_MAX) return std::string(name(o)) + " of " + std::to_string(bytes) + " bytes";
+  // The word that says where its block lies is the exposure's then. A frame with one has a finish between the two.
+  if (wide(o) && c.frame && static_cast<const regions::CompositeFrame*>(c.frame)->exposed()) return std::string(name(o)) + " of a picture before its exposure";
   return {};
 }
 

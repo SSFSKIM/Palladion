@@ -383,7 +383,7 @@ table FinishSection {
   grain:float (id: 8);
   exposure:float = 1 (id: 9);            // what light is multiplied by, over 0
   time:long (id: 10);                    // the frame's start, by which its grain is its own; 0 without grain
-  /// The drawings that lie over the finished picture, in the middle of the shutter; absent for none. They are not in the
+  /// The drawings that lie over the finished picture, at step n / 2 of the shutter's n; absent for none. They are not in the
   /// overlay. Without a base; each blends by Normal or Plus.
   fixed:OverlayStep (id: 11);
   /// The picture may hold light above white before its finish, which the conversion for a screen then bends to what that

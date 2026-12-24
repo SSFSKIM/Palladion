@@ -275,6 +275,7 @@ struct Ask {
   std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
   std::string view;  // the member of engine.view3d to draw with, or the device's
   enum class Cards { Paths, Pictures, PicturesUnordered } cards = Cards::Paths;  // the last: each pixel puts them in order
+  FinishBy finish;  // with it, a glow starts from the frame's first view
   const char* shutter = "shutter.lookup";  // the member of engine.shutter that the preset names
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
 };
@@ -388,11 +389,11 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   }
   const auto drawn = producers.drawn ? std::optional(producers.drawn->params()) : std::nullopt;
   producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store, std::vector<loop::ResidentRequest>{}, pictures);
-  if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view, ask.wide);
+  if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view, ask.wide, bool(ask.finish));
   TodayRoots roots{{kind_of(ask.form)}, false, ask.ids, ask.two_views};
   roots.lit = ask.lit;
   if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
-  f.built = build_today(*desc, *reg, roots, {}, kept, drawn ? &*drawn : nullptr);
+  f.built = build_today(*desc, *reg, roots, {}, kept, drawn ? &*drawn : nullptr, {}, nullptr, ask.finish);
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
   f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);

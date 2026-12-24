@@ -35,15 +35,17 @@ struct Params {
   U drawn = 0;
   float depth[4]{};
   float past[2]{};
-  std::uint64_t ow = 0, s = 0, edge = 0, glass_near = 0, glass_ow = 0, glass_s = 0, glass_edge = 0, motion = 0, glass_motion = 0, near = 0, away = 0;
+  std::uint64_t ow = 0, s = 0, edge = 0, glass_near = 0, glass_ow = 0, glass_s = 0, glass_edge = 0, motion = 0, glass_motion = 0, near = 0, away = 0, glass_light = 0, glass_display = 0;
+  float range = 0;
+  U pad = 0;
 };
-static_assert(sizeof(Params) == 192);
+static_assert(sizeof(Params) == 216);
 struct Push {
   std::uint64_t params = 0;
   U row0 = 0, rows = 0;
 };
 static_assert(sizeof(Push) == loop::shaders::push::finish_light::gPush::size);
-constexpr U kHasOverlay = 2, kGlass = 4, kGlassMoves = 8, kAbove = 16, kLookShift = 8;  // finish_light.slang's
+constexpr U kHasOverlay = 2, kGlass = 4, kGlassMoves = 8, kAbove = 16, kGlassDisplay = 32, kLookShift = 8;  // finish_light.slang's
 constexpr std::uint64_t kSumWords = 10;
 
 constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
@@ -91,7 +93,7 @@ Implementation implementation(bool two) {
     }
     if (moves) {
       read(Motion, ViewMotion);
-      if (present(n, Glass)) read(Motion, ViewGlass);
+      if (present(n, Glass)) read(Motion, ViewGlass), read(Glass, GlassLight), read(Glass, GlassDisplay);
       read(Motion, ViewNear);
       p.uses.push_back({SlotRef::own(Away), gpu::Access::Read, gpu::kStageCompute});
       p.uses.push_back({SlotRef::own(Sums), gpu::Access::ReadWrite, gpu::kStageCompute});
@@ -161,7 +163,11 @@ Implementation implementation(bool two) {
         const auto q = shutter_step::part(0, U(scene::scene3_steps(*f.description)));
         p.past[0] = -q.at / (q.end - q.begin), p.past[1] = (1 - q.at) / (q.end - q.begin);
         p.motion = handle();
-        if (given(Glass)) p.glass_motion = handle(), p.flags |= kGlassMoves;
+        if (given(Glass)) {
+          p.glass_motion = handle(), p.glass_light = handle(), p.glass_display = handle();
+          p.flags |= kGlassMoves | (shutter_step::display_glass(c.frame) ? kGlassDisplay : 0);
+          p.range = shutter_step::depth_range(c.frame, q.step);
+        }
         p.near = handle();
         p.away = e->address(c.uses[use++][0]);
         p.drawn = U(f.producers.shutter->motions[0].size());

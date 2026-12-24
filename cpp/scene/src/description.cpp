@@ -131,8 +131,9 @@ std::shared_ptr<const OverlayStep> own_overlay_step(std::vector<Draw2> draws, st
 }
 
 std::shared_ptr<const OverlayStep> take_over_finish(std::vector<std::shared_ptr<const OverlayStep>>& steps,
-                                                    const std::function<bool(std::uint32_t)>& fixed) {
-  std::shared_ptr<const OverlayStep> over;
+                                                    const std::function<bool(std::uint32_t)>& fixed,
+                                                    std::shared_ptr<const OverlayStep>* earlier) {
+  std::shared_ptr<const OverlayStep> over, first;
   const std::size_t middle = steps.size() / 2;
   bool taken = false;
   for (std::size_t k = 0; k < steps.size(); ++k) {
@@ -166,7 +167,9 @@ std::shared_ptr<const OverlayStep> take_over_finish(std::vector<std::shared_ptr<
     };
     steps[k] = part(0, from, false);
     if (k == middle) over = part(from, count, true);
+    else if (earlier && steps.size() == 2) first = part(from, count, true);
   }
+  if (earlier && first && over && first->hash != over->hash) *earlier = std::move(first);
   if (taken && std::ranges::all_of(steps, [&](const auto& s) { return s->hash == steps[0]->hash; })) steps.resize(1);
   return over;
 }

@@ -620,9 +620,12 @@ class Writer {
   /// them (stroke_shows on the width with the group's factor). `map`: the draw's scene map, and
   /// `relative` the view map it was narrowed from (view_map, made once by draws()), which the
   /// seams' decisions and a Written draw's scene map read.
-  /// `light`: what the node's Brightness and all above it give; `within_white`: one above 1 is 1.
+  /// What a draw's light may be: in a layer of the world anything, in the overlay what it is there (Impl::overlay_light), and
+  /// in a picture that a draw paints with, which holds no light above white, up to 1.
+  enum class LightOf { World, Overlay, Picture };
+  /// `light`: what the node's Brightness and all above it give.
   bool painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
-               const std::array<double, 2>* q0, double light, bool within_white = true);
+               const std::array<double, 2>* q0, double light, LightOf light_of = LightOf::Overlay);
   /// painted() with a SoftPicture: `place` its use's, over the geometry as re-based; `sc`: the scene of the draw.
   void blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,
                float alpha, const Scene& sc);
@@ -638,11 +641,11 @@ class Writer {
   /// All that `source` holds, drawn in its own space into `out`; its groups.
   std::vector<DrawGroup> content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out);
   /// What goes down the tree to a node of a content: its place in the content's space, and what multiplies its alphas, its
-  /// light and its stroke's width. `held`: a light above 1 is 1.
+  /// light and its stroke's width. `light_of`: where a light above 1 goes.
   struct Passed {
     eval::Mat4 place;
     double opacity = 1, light = 1, scale = 1;
-    bool held = true;
+    LightOf light_of = LightOf::Picture;
   };
   /// The draws of `source` and all below it into `out`, in paint order, on the nodes' own values: `drawn(i, passed, count)`
   /// after node i's. `beside`: who stands beside whom in `sc`.

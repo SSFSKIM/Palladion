@@ -36,4 +36,4 @@ pld_gpu_shader_library(pld_loop_finish_shaders NAMESPACE palladion::render::loop
 
 # What bloom and halation start from in a frame with 3D, from the composite's own views (cpp/render/view3d's glow.h).
 pld_gpu_shader_library(pld_loop_light_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT SOURCES finish_light.slang
-  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common")
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common" "${CMAKE_SOURCE_DIR}/shaders/tier1")

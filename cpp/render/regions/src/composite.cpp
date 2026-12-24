@@ -274,7 +274,7 @@ Address upload_tables(const Node& node, std::span<std::byte> to) {
     const double linear = a <= .04045 ? a / 12.92 : std::pow((a + .055) / 1.055, 2.4);
     background[i] = float(_Float16(float(std::copysign(std::min(linear, 65504.0), v))));
   }
-  if (const float exposure = graph::look_exposure(node.params[2].u); exposure != 1) background[3] = exposure;
+  background[3] = graph::look_exposure(node.params[2].u);  // read where EXPOSED is set, and by no other
   std::memcpy(to.data(), background, sizeof background);
   const auto lut_bytes = to.size() - sizeof background;
   if (lut_bytes) std::memcpy(to.data() + sizeof background, kOcio.table, lut_bytes);

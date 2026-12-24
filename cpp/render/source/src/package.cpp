@@ -31,6 +31,7 @@
 #include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/render/world2d/node.h"
+#include "palladion/scene/hashes.h"
 #include "palladion/scene/moments.h"
 #include "planned.h"
 
@@ -129,21 +130,30 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
   if (!still && scene::light_steps(*two->scene3).value_or(2) > 1) return nullptr;  // both views are lit as at one step
   if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two))) return nullptr;
-  auto steps = scene::overlay_moments(*two, double(blur.size[1]) / two->view->frame_size[1], [&](const ir::Hash& path) {
+  const scene::PathExtent extent = [&](const ir::Hash& path) {
     const auto [at, is_new] = extents_.try_emplace(path);
     if (is_new) at->second = scene::path_extent(resources_of(scene_)(path));
     return at->second;
-  });
+  };
+  auto steps = scene::overlay_moments(*two, double(blur.size[1]) / two->view->frame_size[1], extent);
   if (steps.empty() && !two->overlay.empty()) return nullptr;
+  std::shared_ptr<scene::Finish> finish;  // where what is fixed over it moves, as it is in the middle
+  if (two->finish && two->finish->earlier) {
+    finish = std::make_shared<scene::Finish>(*two->finish);
+    finish->fixed = scene::overlay_middle(finish->earlier, finish->fixed, extent);
+    if (!finish->fixed) return nullptr;
+    finish->earlier = nullptr, finish->hash = scene::finish_hash(*finish);
+  }
   // The composite takes one or every step; those that are the same are drawn once.
   if (still && steps.size() > 1) {
     std::vector<std::shared_ptr<const scene::OverlayStep>> every;
     for (std::size_t k = 0; k < blur.shutter.steps; ++k) every.push_back(steps[k * steps.size() / blur.shutter.steps]);
     steps = std::move(every);
   }
-  if (steps != two->overlay) {
+  if (finish || steps != two->overlay) {
     auto placed = std::make_shared<scene::FrameDescription>(*two);
     placed->overlay = std::move(steps);
+    if (finish) placed->finish = std::move(finish);
     scene::seal(*placed);
     two = std::move(placed);
   }
@@ -452,7 +462,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // in all its frames: its glow reads one.
   if (two && (roots.lit || roots.wide[0] || brought.glows)) {
     try {
-      data.shutter = std::make_shared<const view3d::ShutterData>(view_of(), true);
+      data.shutter = std::make_shared<const view3d::ShutterData>(view_of(), true, description->finish && (description->finish->bloom > 0 || description->finish->halation > 0));
       roots.wide = {settings.output_width + 2 * data.shutter->margin, settings.output_height + 2 * data.shutter->margin};
     } catch (const std::exception& e) {
       return failed(e);

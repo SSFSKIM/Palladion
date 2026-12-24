@@ -680,10 +680,11 @@ struct SeenLayer {
 /// A layer with its hash.
 SeenLayer make_seen_layer(SeenLayer l);
 /// What is done to the whole picture at the frame's start (package.fbs FrameFinish), in a frame where it changes something.
-/// `fixed`: the drawings that lie over it, taken out of the overlay, as they are in the middle of the shutter; null for
-/// none. It has no base and is not over_scene.
+/// `fixed`: the drawings that lie over it, taken out of the overlay, as they are at the shutter's step in its middle or just
+/// after that; null for none. It has no base and is not over_scene. `earlier`: of a frame described at two steps, where what is
+/// fixed moves, the same at the first, by which the middle is found (moments.h); in no hash.
 struct Finish : eval::FinishNumbers {
-  std::shared_ptr<const OverlayStep> fixed;
+  std::shared_ptr<const OverlayStep> fixed, earlier;
   Hash hash;
 };
 
@@ -827,9 +828,11 @@ std::shared_ptr<const OverlayStep> with_header(std::shared_ptr<const OverlayStep
                                                std::optional<OverlayHeader> header);
 
 /// Takes what lies over a finish out of `steps`, one of a frame's or its shutter's: `fixed` tells its draws by their entity
-/// (eval/finish.h over_finish). Steps that are equal then are stored once. Gives those of the middle one, or null for none.
+/// (eval/finish.h over_finish). Steps that are equal then are stored once. Gives those of step n / 2 of the n, or null for none;
+/// in `earlier`, where it is given, those of the first of two that differ.
 std::shared_ptr<const OverlayStep> take_over_finish(std::vector<std::shared_ptr<const OverlayStep>>& steps,
-                                                    const std::function<bool(std::uint32_t)>& fixed);
+                                                    const std::function<bool(std::uint32_t)>& fixed,
+                                                    std::shared_ptr<const OverlayStep>* earlier = nullptr);
 
 /// Whether the frame's steps lie on a base (OverlayStep::base).
 bool needs_base(const FrameDescription& d);

@@ -136,6 +136,15 @@ bool LayerRule::blends(std::span<const Listed> nodes, const OverlayStep& step, s
   });
 }
 
+bool LayerRule::adds(std::span<const Listed> nodes, const OverlayStep& step) const {
+  return std::ranges::any_of(nodes, [&](const Listed& l) {
+    if (std::ranges::any_of(step.draws.subspan(l.first, l.count), [](const Draw2* d) { return d->blend == S::BlendMode::Plus; })) return true;
+    for (std::int32_t h = e_.grouped.empty() ? -1 : e_.group_of[l.node]; h >= 0; h = e_.group_up[std::size_t(h)])
+      if (e_.nodes[e_.grouped[std::size_t(h)]].blend == S::BlendMode::Plus) return true;
+    return false;
+  });
+}
+
 std::vector<DrawGroup> LayerRule::groups(const eval::GroupRuns& runs, const Scene& sc, std::int64_t frame, std::int32_t alone) const {
   // What fades a group's picture: in the frame as the node has it; in a content of its own from below `alone` down.
   const auto within = [&](std::uint32_t i) {
@@ -422,6 +431,8 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
       if (g >= 0 && inside(at.space, e_.grouped[std::size_t(g)])) at.space = -1;  // the group is more than what moves
       // Any but a normal blend stays in a group that is always apart.
       if (at.space >= 0 && blends(all.subspan(n, end - n), *step, -1)) at.space = -1;
+      // Nor does a kept part hold the light above white that sums make where the overlay may have it.
+      if (at.space >= 0 && e_.shines && adds(all.subspan(n, end - n), *step)) at.space = -1;
     }
     if (at.space < 0) {
       open = false;
