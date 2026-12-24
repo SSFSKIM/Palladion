@@ -35,6 +35,7 @@ progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
 facts_through_reads	96f52c4618a2869465d7f670be122c69
 # N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
 # and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
+# C2 read: a SoftPicture's own transform joins what its step follows (gradient_follows, which varies.cpp uses, and presence).
 # C2 read (schema 50): a field's paint waits for its offset and softness and its sets' weights (gradient_follows, which
 # varies.cpp shares). A form's light waits for its marks, its lights and its lamps' places, which PictureWaits carries to
 # varies.cpp and still.cpp as a SoftPicture's.

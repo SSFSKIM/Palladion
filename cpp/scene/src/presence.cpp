@@ -557,9 +557,9 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
         p.each_paint([&](const eval::NodePrep::PaintPrep& use) {
           const auto of = [&](std::uint32_t node, P q) { at(prop_step[std::size_t(node) * K + std::size_t(q)]); };
           for (P q : eval::kGradientProps)
-            if (!use.image) of(use.node, q);
+            if (!use.image && !use.soft) of(use.node, q);
           for (P q : eval::kImageProps)
-            if (use.image) of(use.node, q);
+            if (use.image || use.soft) of(use.node, q);
           for (std::uint32_t stop : use.stops)
             for (P q : eval::kStopProps) of(stop, q);
         });

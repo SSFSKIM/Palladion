@@ -1035,7 +1035,7 @@ class PaintUse:
 
     def __post_init__(self):
         if not isinstance(self.node, _Paint):
-            raise TypeError(f"a paint is a gradient, a SoftPicture or an ImagePaint, not {type(self.node).__name__}")
+            raise TypeError(f"a paint is a gradient, a SoftPicture, an ImagePaint or a FormPaint, not {type(self.node).__name__}")
         if self.unit not in UNITS:
             raise ValueError(f'unit is "user" or "box", not {self.unit!r}')
         if not (self.place is None or callable(self.place)):
@@ -1124,7 +1124,8 @@ class RadialGradient(_Gradient):
 
 
 class SoftPicture(_Paint):
-    """The picture of what `source` and its subtree draw, blurred by `blur_sigma`, as a paint (package.fbs SoftPicture)."""
+    """The picture of what `source` and its subtree draw, blurred by `blur_sigma`, as a paint (package.fbs SoftPicture).
+    Its translation, angle and scale move it from where its source lies, in the coordinates of what it paints."""
 
     KIND = fb.NodeKind.SoftPicture
     NAMES = ("source",)
@@ -1153,6 +1154,79 @@ class ImagePaint(_Paint):
         if pixels.dtype != np.uint8 or pixels.ndim != 3 or pixels.shape[2] != 4 or not pixels.size:
             raise ValueError(f"an image is height by width by 4 bytes, not {pixels.shape} of {pixels.dtype}")
         self.pixels, self.pixelated, self.tinted = np.ascontiguousarray(pixels), bool(pixelated), bool(tinted)
+
+
+class FormPiece:
+    """A piece of a Form (package.fbs FormPiece): `shape` one of FORM_SHAPES, `ends` the places of its marks in the form's
+    list. A picture: `heights`, rows of whole numbers from 0 to 65535, the first row along the picture's upper side, which
+    stand for `low` to `high`; it fills (0, 0) to `size`, which `place` takes to the form's own space."""
+
+    __slots__ = ("shape", "ends", "flat", "heights", "size", "place", "low", "high")
+
+    def __init__(self, shape: str, ends: tuple[int, int], *, flat: float = 1.0, heights=None, size=(1.0, 1.0), place=None,
+                 low: float = 0.0, high: float = 1.0):
+        self.shape, self.ends, self.flat = FORM_SHAPES[shape], ends, float(flat)
+        self.heights = None if heights is None else np.ascontiguousarray(heights, np.uint16)
+        self.size, self.place, self.low, self.high = size, place, float(low), float(high)
+
+
+FORM_SHAPES = {"capsule": fb.FormShape.Capsule, "swell": fb.FormShape.Swell, "picture": fb.FormShape.Picture}
+
+
+class Form(_Paint):
+    """The form of a shape, for light (package.fbs Form): `pieces` between marks, `components` the marks' x, y, z and r, each a
+    number or an Expr, in the coordinates of what is painted with it. It paints nothing itself."""
+
+    KIND = fb.NodeKind.Form
+    melt = Prop(P.FormMelt, 1)
+
+    def __init__(self, pieces, marks, *children: Node, **kw):
+        super().__init__(*children, **kw)
+        self.pieces = tuple(pieces)
+        self.components = tuple(lift(v) for m in marks for v in m)
+        if not self.pieces or len(self.components) != 4 * len(marks):
+            raise ValueError("a form is pieces between marks of four numbers")
+
+
+class FormLamp(_Paint):
+    """Where light on forms comes from (package.fbs FormLamp): from the node's place, or where it is `far` from the direction
+    that its translation is."""
+
+    KIND = fb.NodeKind.FormLamp
+    reach = Prop(P.LampReach, 1)
+    gain = Prop(P.LightGain, 1)
+
+    def __init__(self, *children: Node, far: bool = False, **kw):
+        super().__init__(*children, **kw)
+        self.far = bool(far)
+
+
+class FormPaint(_Paint):
+    """`fill_color` under the lights of `form`, its FormLight children in order (package.fbs FormPaint). `strokes`: the use of
+    an ImagePaint whose colours are numbers, `reach` how far they lead, `share` how much of the light is a stroke's."""
+
+    KIND = fb.NodeKind.FormPaint
+    NAMES = ("form", "strokes")
+    fill_color = Prop(P.FillColor, 3)
+
+    def __init__(self, form: Form, *children: Node, strokes: PaintUse | None = None, reach: float = 0.0, share: float = 0.0, **kw):
+        super().__init__(*children, **kw)
+        self.form, self.strokes, self.reach, self.share = form, strokes, float(reach), float(share)
+
+
+class FormLight(Node):
+    """A light of the FormPaint it lies under (package.fbs FormLight), its colours those of its StopList child."""
+
+    KIND = fb.NodeKind.FormLight
+    NAMES = ("lamp",)
+    gain = Prop(P.LightGain, 1)
+    at = Prop(P.LightAt, 1)
+    softness = Prop(P.LightSoftness, 1)
+
+    def __init__(self, lamp: FormLamp, stops: StopList, *, ends: tuple[float, float] = (-.5, .5), cut: float = 0.0,
+                 rim: tuple[float, float] = (0.0, 0.0), grain: float = 0.0, add: bool = False, mix: str = "srgb", **kw):
+        super().__init__(stops, **kw)
+        self.lamp, self.ends, self.cut, self.rim, self.grain, self.add_, self.mix = lamp, ends, cut, rim, grain, add, MIXES[mix]
 
 
 class _Path2D(_Shape):

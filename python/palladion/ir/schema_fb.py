@@ -53,7 +53,8 @@ class Interpolation(object):
 
 
 # How a 2D draw meets what lies below it, in sRGB-encoded values: over it (Normal); its light added, the alpha below
-# kept (Plus); or the W3C compositing document's mode of that name. A step's sum saturates at white.
+# kept (Plus); on it alone, as far as it covers, its alpha kept (Atop: a shadow inside a shape, whose outline then counts
+# once); or the W3C compositing document's mode of that name. A step's sum saturates at white.
 class BlendMode(object):
     Normal = 0
     Plus = 1
@@ -63,6 +64,7 @@ class BlendMode(object):
     Lighten = 5
     Overlay = 6
     SoftLight = 7
+    Atop = 8
 
 
 # What a group's picture is multiplied by: its mask's alpha, or its mask's luminance times its alpha, the luminance
@@ -3175,8 +3177,8 @@ def RadialGradientEnd(builder):
 # one picture.
 #
 # It lies where its source lies: the source's place is carried into the user's coordinates at every instant through the
-# nearest node above both (the user itself, where it holds the source), and PaintUse.place acts after that, in the
-# user's coordinates; its unit is User. The Opacity and LayerOpacity of the source and of the nodes above it, up to
+# nearest node above both (the user itself, where it holds the source), and its own Translation, turn about z (Angle) and
+# Scale and then PaintUse.place act after that, in the user's coordinates; its unit is User. The Opacity and LayerOpacity of the source and of the nodes above it, up to
 # that nearest node, multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a
 # blend mode above the source does not act on it.
 #

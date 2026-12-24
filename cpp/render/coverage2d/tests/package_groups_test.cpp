@@ -117,6 +117,29 @@ TEST(PackageGroups, FadeClipMaskAndBlendAsOne) {
   expect(p, 6.2, {1, 0, 0, 1}, "magenta times yellow");
 }
 
+// A shadow laid on a shape by Atop, uncut: at the shape's edge the ground is what the shape alone lets through, and what
+// covers it is the shape with its shadow. Drawn as Normal, inside the same outline, it would count the outline twice.
+TEST(PackageGroups, WhatLiesAtopAShapeAddsNoEdge) {
+  Art s;
+  s.square(0, {1, 1, 1}, 0, 1, 12);
+  const auto alone = s.group_at(0, 0.013);
+  s.node(alone).isolate = true;
+  s.square(alone, {1, 0, 0});
+  s.node(s.square(alone, {0, 0, 0}, 0, 0.5, 3)).blend = S::BlendMode::Atop;
+  const auto frames = drawn(s);
+  ASSERT_EQ(frames.size(), 1u);
+  const Pixels& p = frames[0];
+  expect(p, 0, {0.5, 0, 0, 1}, "the shape in its shadow");
+  expect(p, 2, {1, 1, 1, 1}, "the ground, beside the shape");
+  int edges = 0;
+  for (int k = 0; k < 90; ++k) {
+    const Color c = p.at(k / 22.5);
+    EXPECT_NEAR(c[0], c[1] + (1 - c[1]) * 0.5, 0.004) << k;
+    edges += c[1] > 0.1 && c[1] < 0.9;
+  }
+  EXPECT_EQ(edges, 1);
+}
+
 // A lamp goes from one place to another in ten frames: one border, that moves, as sharp all the way.
 TEST(PackagePaints, ALightTravelsBetweenThePlacesOfALamp) {
   Art s;

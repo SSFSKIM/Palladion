@@ -19,6 +19,7 @@ import numpy as _np
 
 from .animate import at_start
 from .collection import CurvesAsSubmobjects, Group, VDict, VGroup
+from .cast_shadow import CastShadow
 from .effects import Glow, Shadow
 from .embed import InWorld
 from .layer import Layer
@@ -43,4 +44,4 @@ from .vmobject import VectorizedPoint, VMobject
 np = _np
 
 __all__ = ["Mobject", "VMobject", "VectorizedPoint", "Group", "VGroup", "VDict", "CurvesAsSubmobjects",
-           "InWorld", "Layer", "Shadow", "Glow", "SVGMobject", "ImageMobject", "trace", "ValueTracker", "ComplexValueTracker", "np", *_helpers]
+           "InWorld", "Layer", "Shadow", "Glow", "CastShadow", "SVGMobject", "ImageMobject", "trace", "ValueTracker", "ComplexValueTracker", "np", *_helpers]
