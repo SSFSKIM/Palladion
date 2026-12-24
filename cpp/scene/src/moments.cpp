@@ -425,7 +425,8 @@ static Mat4 narrow(const Between::Place& m) {
 EyeBetween::EyeBetween(const std::vector<CameraStep>& steps) : a_(steps.front()), b_(steps.back()), still_(reversed(wide(a_.view_from_world))) {
   if (steps.size() < 2) return;
   way_.emplace(still_, reversed(wide(b_.view_from_world)));
-  zooms_ = a_.vertical_fov != b_.vertical_fov || a_.ortho_height != b_.ortho_height || a_.near != b_.near || a_.far != b_.far;
+  zooms_ = a_.vertical_fov != b_.vertical_fov || a_.ortho_height != b_.ortho_height || a_.near != b_.near || a_.far != b_.far ||
+           a_.shift != b_.shift || a_.aperture != b_.aperture || a_.focus != b_.focus;
 }
 CameraStep EyeBetween::lens(double sixteenths) const {
   CameraStep out = a_;
@@ -434,6 +435,10 @@ CameraStep EyeBetween::lens(double sixteenths) const {
   const auto between = [&](float a, float b) { return a == b ? a : float(shown<double>(a, b, t)); };
   out.vertical_fov = between(a_.vertical_fov, b_.vertical_fov), out.ortho_height = between(a_.ortho_height, b_.ortho_height);
   out.near = between(a_.near, b_.near), out.far = between(a_.far, b_.far);
+  for (std::size_t k = 0; k < 2; ++k) out.shift[k] = mix(a_.shift[k], b_.shift[k], t);
+  out.aperture = between(a_.aperture, b_.aperture);
+  // A step without a lens has no focus: that of the other then.
+  out.focus = out.aperture == 0 ? 0 : a_.aperture == 0 ? b_.focus : b_.aperture == 0 ? a_.focus : between(a_.focus, b_.focus);
   return out;
 }
 Between::Place EyeBetween::world_from_view(double sixteenths) const { return way_ ? way_->at(sixteenths) : still_; }

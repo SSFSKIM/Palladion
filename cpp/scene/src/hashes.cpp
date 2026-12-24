@@ -185,6 +185,8 @@ Hash view_hash(const View& v, Bytes* preimage) {
   e.count(v.steps);
   for (const CameraStep& s : v.steps)
     e.f32s(s.view_from_world).u8(std::uint8_t(s.projection)).f32(s.vertical_fov).f32(s.ortho_height).f32(s.near).f32(s.far);
+  if (std::ranges::any_of(v.steps, &CameraStep::lens))  // after the steps, whose number says that it follows
+    for (const CameraStep& s : v.steps) e.f32(s.shift[0]).f32(s.shift[1]).f32(s.aperture).f32(s.focus);
   return e.done();
 }
 

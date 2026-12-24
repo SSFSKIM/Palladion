@@ -113,6 +113,7 @@
 #include "palladion/ir/self_check.h"
 #include "palladion/ir/snapshot.h"
 #include "frame_light.h"
+#include "lens.h"
 #include "frame_layers.h"
 #include "groups.h"
 #include "scene_impl.h"
@@ -1200,6 +1201,9 @@ class Realizer {
         step->ortho_height = f32(n[S::PropertyId::OrthoHeight][0]);
       step->near = f32(n[S::PropertyId::NearClip][0]);
       step->far = f32(n[S::PropertyId::FarClip][0]);
+      const Lens lens = lens_of(p.projection, n, e_.frame_size[1]);
+      if (lens.shift != std::array<float, 2>{}) step->shift = std::make_unique<S::Vec2f>(lens.shift[0], lens.shift[1]);
+      if (lens.aperture != 0) step->aperture = lens.aperture, step->focus = lens.focus;
       steps.push_back(std::move(step));
     }
     auto equal = [](const S::CameraStepT& a, const S::CameraStepT& b) {
@@ -1210,7 +1214,9 @@ class Realizer {
       };
       return same(*a.view_from_world, *b.view_from_world) && a.projection == b.projection &&
              bits(a.vertical_fov) == bits(b.vertical_fov) && bits(a.ortho_height) == bits(b.ortho_height) &&
-             bits(a.near) == bits(b.near) && bits(a.far) == bits(b.far);
+             bits(a.near) == bits(b.near) && bits(a.far) == bits(b.far) && !a.shift == !b.shift &&
+             (!a.shift || (bits(a.shift->x()) == bits(b.shift->x()) && bits(a.shift->y()) == bits(b.shift->y()))) &&
+             bits(a.aperture.value_or(0)) == bits(b.aperture.value_or(0)) && bits(a.focus.value_or(0)) == bits(b.focus.value_or(0));
     };
     if (std::all_of(steps.begin(), steps.end(), [&](const auto& s) { return equal(*s, *steps[0]); })) steps.resize(1);
     v->steps = std::move(steps);

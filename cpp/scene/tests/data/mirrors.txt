@@ -33,7 +33,7 @@
 # C4 read (schema 54): a draw's brightness beside its opacity (static_path.cpp, writer.cpp painted); the layers of
 # Node.world, whose instants, maps and order both writers take from cpp/eval/src/frame_layers.h, and what they show
 # (writer.cpp content_walk, world_layers, apart_draws). What a Seen or a PlaceIn read waits for: varies.cpp has both.
-frame_snapshot.cpp	51184d662d36f265e66461444dd6c4ab
+frame_snapshot.cpp	b32b696a60783d05e1f52e8046007c80
 static_path.cpp	56ca6e4f321018e3fa28370f102ba195
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits

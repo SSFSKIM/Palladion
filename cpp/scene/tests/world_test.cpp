@@ -150,6 +150,30 @@ TEST(SceneWorld, ALayerPassesBetweenItsWaysOnAFrame) {
   EXPECT_EQ(after->overlay[0]->hash, later->overlay[0]->hash);
 }
 
+TEST(SceneWorld, ASolidIsSeenThroughTheCamerasLens) {
+  World w;
+  w.s.mesh(0);
+  w.s.base(w.camera, P::NearClip, constant({2}));
+  w.s.tween(w.camera, P::LensShift, w.span(0, 4), constant({0, 0}), constant({0, 4}));
+  w.s.tween(w.camera, P::Aperture, w.span(4, 4), constant({0}), constant({0.5}));
+  w.s.tween(w.camera, P::FocusDistance, w.span(4, 4), constant({4}), constant({0}));
+  w.span.finish(8);
+  const auto built = build(w.s);
+  ASSERT_TRUE(built);
+  expect_same("a lens", *built);
+  ir::Diagnostics d;
+  Opened o;
+  o.scene = OpenedScene::open(built->file, d);
+  const auto at = [&](std::int64_t f) { return described(o, f)->view->steps.at(0); };
+  EXPECT_FALSE(at(0).lens());
+  EXPECT_EQ(at(2).shift, (Vec2{0, 0.25f})) << "in heights of the picture, which is 8 units high";
+  EXPECT_EQ(at(2).aperture, 0);
+  EXPECT_EQ(at(2).focus, 0) << "without a lens there is none";
+  EXPECT_EQ(at(6).aperture, 0.25f);
+  EXPECT_EQ(at(6).focus, 2) << "no nearer than the near clip";
+  EXPECT_NE(described(o, 5)->view->hash, described(o, 6)->view->hash);
+}
+
 TEST(SceneWorld, TheLensAndTheNearFade) {
   World w;
   const auto far = w.layer(40), near = w.layer(0.75), sharp = w.layer(10), behind = w.layer(0.3);

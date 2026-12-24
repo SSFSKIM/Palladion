@@ -172,7 +172,8 @@ Hash card_leaf(const Card& c, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.view.v1", f32x3 background, f32x2 frame_size, f32 exposure_ev100,
 ///   vec(f32x16 view_from_world, u8 projection, f32 vertical_fov, f32 ortho_height, f32 near,
-///   f32 far)). The look is not in it (sections_digest).
+///   f32 far)), and where one of its steps has a lens (CameraStep::lens), of each f32x2 shift, f32 aperture, f32 focus. The
+/// look is not in it (sections_digest).
 Hash view_hash(const View& v, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.scene3.v3", vec(f32x3 direction, f32x3 color, f32 illuminance),

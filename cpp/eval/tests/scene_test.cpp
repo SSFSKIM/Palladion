@@ -2098,6 +2098,9 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   s.t().root = all;
   const auto cam = s.camera();
   s.tween(cam, P::Translation, all, constant({0, -5, 0}), constant({0, -4, 0}));
+  s.base(cam, P::LensShift, constant({0.5, 0.25}));
+  s.base(cam, P::Aperture, constant({0.1}));
+  s.base(cam, P::FocusDistance, constant({4}));
   s.pkg->composition->look = S::Look::Soft;
   s.tween(s.light(), P::Illuminance, all, constant({1}), constant({2}));
   const auto panel = s.light(0, S::LightKind::Rectangle);

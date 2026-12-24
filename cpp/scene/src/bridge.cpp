@@ -230,7 +230,8 @@ class Reader {
         const S::CameraStep& c = *steps->Get(k);
         const S::Mat4f* m = need(c.view_from_world(), "view.steps[" + std::to_string(k) + "].view_from_world");
         if (!m) return std::nullopt;
-        r.steps.push_back({mat(*m), c.projection(), c.vertical_fov(), c.ortho_height(), c.near(), c.far()});
+        r.steps.push_back({mat(*m), c.projection(), c.vertical_fov(), c.ortho_height(), c.near(), c.far(),
+                           c.shift() ? vec(*c.shift()) : Vec2{}, c.aperture().value_or(0), c.focus().value_or(0)});
       }
     return r;
   }
@@ -535,6 +536,8 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       step->ortho_height = c.ortho_height;
       step->near = c.near;
       step->far = c.far;
+      if (c.shift != Vec2{}) step->shift = std::make_unique<S::Vec2f>(c.shift[0], c.shift[1]);
+      if (c.aperture != 0) step->aperture = c.aperture, step->focus = c.focus;
       s.view->steps.push_back(std::move(step));
     }
   }
