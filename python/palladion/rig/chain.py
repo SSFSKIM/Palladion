@@ -161,17 +161,21 @@ class Chain:
         What lies past an end is measured along that end's bone."""
         P = np.asarray(points, dtype=float).reshape(-1, 2)
         whole, room = self.start[-1], self.start[-1] + np.linalg.norm(P - self.joints.mean(0), axis=1).max(initial=0)
-        grid = np.r_[-room, np.linspace(0, whole, 400), whole + room]
+        grid = np.r_[-room, np.linspace(0, whole, 160), whole + room]
         c = self.middle(grid)[0]
-        a, d = c[:-1], np.diff(c, axis=0)
-        t = np.clip(((P[:, None] - a) * d).sum(-1) / (d * d).sum(-1), 0, 1)
-        k = np.argmin(((P[:, None] - a - t[..., None] * d) ** 2).sum(-1), axis=1)
+        (ax, ay), (dx, dy) = c[:-1].T, np.diff(c, axis=0).T
+        x, y = P[:, :1] - ax, P[:, 1:] - ay
+        t = np.clip((x * dx + y * dy) / (dx * dx + dy * dy), 0, 1)
+        k = np.argmin((x - t * dx) ** 2 + (y - t * dy) ** 2, axis=1)
         s = grid[k] + t[np.arange(len(P)), k] * np.diff(grid)[k]
         for _ in range(12):
             p, on, size, bend = self.middle(s)
             e = P - p
             off = -e[:, 0] * on[:, 1] + e[:, 1] * on[:, 0]
-            s = s + np.clip((e * on).sum(1) / (size * np.maximum(1 - bend * off, .2)), -.02 * whole, .02 * whole)
+            step = np.clip((e * on).sum(1) / (size * np.maximum(1 - bend * off, .2)), -.02 * whole, .02 * whole)
+            s = s + step
+            if np.abs(step).max(initial=0) < 1e-13 * whole:
+                break
         p, on, _, _ = self.middle(s)
         e = P - p
         return s, -e[:, 0] * on[:, 1] + e[:, 1] * on[:, 0]

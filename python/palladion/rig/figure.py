@@ -23,7 +23,7 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
 from palladion.timeline.stepped import Stepped
 
-from .bend import TOLERANCE, Marks, bendable
+from .bend import TOLERANCE, Marks, bendables
 from .chain import Chain
 from .drawn import ALONE, Drawings
 from .loose import Stage, bone
@@ -290,8 +290,8 @@ class Rig(Posed):
         way, values = self._columns[how]
         moves = way.poses() if isinstance(way, Chain) else None
         columns = [(v.node.read("value", 0), v.node.read("value", 1)) for v in values]
-        for h, verbs, pts, M, t in paths:
-            shape = bendable(verbs, pts, way, moves=moves, tolerance=self._tolerance)
+        shapes = bendables([(verbs, pts) for _, verbs, pts, *_ in paths], way, moves=moves, tolerance=self._tolerance)
+        for (h, _, _, M, t), shape in zip(paths, shapes):
             bend(h, Bent(self, how, M, t), shape, shape.weights, columns)
             self._bending.append(h)
 

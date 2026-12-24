@@ -226,32 +226,43 @@ def bendable(verbs, points, marks: Marks, *, reach: float | None = None, moves: 
     longer reach costs little, the pieces growing with its fourth root); or, where it is known how the marks move, under
     each of `moves` (marks x 2), which takes fewer pieces. A chain, and what goes from one way of bending to another, have
     no such distance and need `moves`."""
+    return bendables([(verbs, points)], marks, reach=reach, moves=moves, tolerance=tolerance)[0]
+
+
+def bendables(outlines: Sequence[tuple], marks: Marks, *, reach: float | None = None, moves: Sequence[np.ndarray] | None = None,
+              tolerance: float = TOLERANCE) -> list[Bendable]:
+    """`bendable` of many outlines, (verbs, points) each, worked out together, which takes far less time than one by one."""
     if reach is None and moves is None and not hasattr(marks, "spread"):
         raise ValueError(f"bendable: a {type(marks).__name__} is cut for the poses it will take: give some of them as `moves`, "
                          f"each from its `moved(...)`" + (", or `chain.poses()`" if hasattr(marks, "poses") else ""))
     if reach is None:
         reach = marks.spread / 4 if moves is None else 0.0
-    out_verbs, out_points, pieces, weights = [], [], [], []
-    for c, closed in cubics(verbs, points):
-        if len(c) == 1 and np.all(c == c[0, 0]):
-            n = np.ones(1, dtype=int)
-        else:
-            n = np.ones(len(c), dtype=int)
-            for _ in range(8):  # an error falls with the fourth power of the count: two or three rounds settle it
-                e = np.maximum.reduceat(_error(marks, _cut(c, n), reach, moves), np.r_[0, np.cumsum(n)[:-1]])
-                more = (e > tolerance) & (n < MOST)
-                if not more.any():
-                    break
-                grown = np.ceil(n * (e / tolerance) ** .25 * 1.02).astype(int)
-                n = np.where(more, np.clip(grown, n + 1, MOST), n)
-            c = _cut(c, n)
-        rows = _rows(marks, c)
-        out_verbs.append(np.r_[_V.MoveTo, np.full(len(c), _V.CubicTo), [_V.Close] * closed])
-        out_points += [c[:1, 0], c[:, 1:].reshape(-1, 2)]
-        weights += [rows[:1, 0], rows[:, 1:].reshape(-1, len(marks))]
-        pieces.append(n)
-    empty = np.zeros((0, 2))
-    return Bendable(np.concatenate(out_verbs).astype(np.uint8) if out_verbs else np.zeros(0, np.uint8),
-                    np.concatenate(out_points) if out_points else empty,
-                    np.concatenate(pieces).astype(np.uint32) if pieces else np.zeros(0, np.uint32),
-                    np.concatenate(weights) if weights else np.zeros((0, len(marks))))
+    parts = [cubics(verbs, points) for verbs, points in outlines]
+    curves = [c for part in parts for c, _ in part]
+    if not curves:
+        return [Bendable(np.zeros(0, np.uint8), np.zeros((0, 2)), np.zeros(0, np.uint32), np.zeros((0, len(marks)))) for _ in parts]
+    whole = np.concatenate(curves)
+    n = np.ones(len(whole), dtype=int)
+    left = np.flatnonzero(np.any(whole != whole[:, :1], axis=(1, 2)))  # but for points
+    for _ in range(8):  # an error falls with the fourth power of the count: two or three rounds settle it
+        if not len(left):
+            break
+        e = np.maximum.reduceat(_error(marks, _cut(whole[left], n[left]), reach, moves), np.r_[0, np.cumsum(n[left])[:-1]])
+        more = (e > tolerance) & (n[left] < MOST)
+        left, e = left[more], e[more]
+        n[left] = np.clip(np.ceil(n[left] * (e / tolerance) ** .25 * 1.02).astype(int), n[left] + 1, MOST)
+    cut = _cut(whole, n)
+    rows, ends = _rows(marks, cut), np.r_[0, np.cumsum(n)]
+    out, at = [], 0
+    for part in parts:
+        verbs, points, pieces, weights = [np.zeros(0, np.uint8)], [np.zeros((0, 2))], [np.zeros(0, np.uint32)], [np.zeros((0, len(marks)))]
+        for c, closed in part:
+            own, r = slice(ends[at], ends[at + len(c)]), n[at:at + len(c)]
+            at += len(c)
+            p, w = cut[own], rows[own]
+            verbs.append(np.r_[_V.MoveTo, np.full(len(p), _V.CubicTo), [_V.Close] * closed].astype(np.uint8))
+            points += [p[:1, 0], p[:, 1:].reshape(-1, 2)]
+            weights += [w[:1, 0], w[:, 1:].reshape(-1, len(marks))]
+            pieces.append(r.astype(np.uint32))
+        out.append(Bendable(*map(np.concatenate, (verbs, points, pieces, weights))))
+    return out

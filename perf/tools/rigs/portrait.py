@@ -6,11 +6,10 @@ traced into shapes (`P.trace`'s SVG); the features are drawn here, from places r
     python3 perf/tools/rigs/portrait.py --sheet faces.svg [--turn]  # expressions side by side, or one face turned, in numbers
 """
 import argparse
+import re
 from pathlib import Path
 
 import numpy as np
-
-from boy import shapes  # the shapes of a traced SVG
 
 from palladion import expr as X
 from palladion.core import Group, Path as Outline, Scene, Tracker
@@ -24,6 +23,26 @@ from palladion.rig.skin import Added, Between, Later, OnJoint, Pull
 from palladion.rig.spring import following
 
 ART, FPS = Path(__file__).parent / "portrait", 24
+
+
+def shapes(svg: str):
+    """(fill, stroke, its width, verbs, points) of each path, back to front."""
+    colour = lambda m: m and tuple(int(m.group(1)[j:j + 2], 16) / 255 for j in (0, 2, 4))  # noqa: E731
+    for tag in re.findall(r"<path[^>]*>", svg):
+        fill, stroke = colour(re.search(r'fill="#(\w{6})"', tag)), colour(re.search(r'stroke="#(\w{6})"', tag))
+        width, d = re.search(r'stroke-width="([\d.]+)"', tag), re.search(r' d="([^"]*)"', tag)
+        verbs, points, words, i, cmd = [], [], re.findall(r"[A-Za-z]|-?[\d.]+", d.group(1)), 0, ""
+        while i < len(words):
+            if words[i].isalpha():
+                cmd, i = words[i], i + 1
+                if cmd in "Zz":
+                    verbs.append(4)
+                    continue
+            verbs.append({"M": 0, "L": 1, "Q": 2, "C": 3}[cmd])
+            for _ in range({"M": 1, "L": 1, "Q": 2, "C": 3}[cmd]):
+                points.append((float(words[i]), float(words[i + 1])))
+                i += 2
+        yield fill, stroke, float(width.group(1)) if width else 0.0, verbs, np.array(points)
 
 
 def at(*p):

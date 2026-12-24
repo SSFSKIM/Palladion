@@ -200,7 +200,7 @@ def test_she_walks_and_her_feet_stay_where_they_are_put(pld_ir, tmp_path) -> Non
     s.play(Walk(g, to=(2, 0, 0), run_time=2))
     assert g["hips"].get_center()[0] == pytest.approx(2, abs=1e-6)
     s.play(Walk(g, by=-3, mood="tired"), Act(g, {.5: {"right shoulder": 120 * D}, 1.5: g.rest.only("right arm")}))
-    assert g["hips"].get_center()[0] == pytest.approx(.5, abs=1e-6)
+    assert g["hips"].get_center()[0] == pytest.approx(-1, abs=1e-6)  # three units of the scene, whatever her size
     assert np.allclose(g["left foot"].get_center() - g["hips"].get_center(), (.11, -.89, 0), atol=1e-6)
     ground = g["left foot"].get_center()[1]
     s.play(g.animate.set_pose({"left knee": 40 * D}))
