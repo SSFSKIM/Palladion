@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -283,10 +284,10 @@ def test_where_the_order_is_not_known_any_value_may_meet_any(monkeypatch):
 
 def test_the_moments_a_label_shows_at_rest():
     def route(first, *moves):
-        r = object.__new__(moving_points._Route)
-        r.clips = [(a, b, np.linspace(v, w, len(moving_points.PARTS))) for a, b, v, w in moves]
-        r.first, r.moves, r.known = first, [moving_points._Move(*clip) for clip in r.clips], True
-        return r
+        clips = [(a, b, [np.linspace(v, w, len(moving_points.PARTS))]) for a, b, v, w in moves]
+        legs = [[[moving_points._Move(a, b, way)]] for a, b, (way,) in clips]
+        track = SimpleNamespace(first=[first], clips=clips, legs=legs, sure=[[True]] * (len(clips) + 1))
+        return moving_points._Route(track, 0, len(clips))
 
     always, inf = [(-math.inf, math.inf)], math.inf
     a, b = route(0., (30, 60, 0., 1.), (60, 90, 1., 2.)), route(0., (75, 120, 0., 3.))

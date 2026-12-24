@@ -1373,7 +1373,12 @@ class ScriptState:
         if self._occupants is not None:
             from .lens import at_script_cut
 
-            now = at_script_cut(item, self._occupants)
+            try:
+                now = at_script_cut(item, self._occupants)
+            except NotImplementedError:
+                if "_placements" not in vars(item):
+                    raise
+                return _Leaf(item, _Decision.unknown("puts back a layout one of whose items a play replaced"), place, item, end)
         return _Leaf(now, self._decide(now, end), place, item, end)
 
     def _leaves(self, item, out: list, *, end, place=None) -> None:

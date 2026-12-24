@@ -1287,6 +1287,14 @@ class WholePicture(_Path2D):
         self.fill_paint = PaintUse(picture)
 
 
+def object_of(node: Node) -> Node:
+    """`node`, or the object's of which it is a shadow, a glow or a blur (`Node.casts`)."""
+    if node.casts is None:
+        return node
+    draw = node.children[0] if type(node) is Group else node
+    return draw.fill_paint.node.source if isinstance(draw, WholePicture) and draw.fill_paint is not None else node
+
+
 class ExprPath(_Path2D):
     """A 2D path whose control points are expressions (C3 AD6): verbs (PathVerb
     values, a resource) and points, (x, y) per point, each a number or an Expr.

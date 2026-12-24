@@ -20,6 +20,7 @@ from palladion.core import Group as _CoreGroup
 from palladion.core import Tracker
 from palladion.expr import Expr
 from palladion.glyphs.structure import ask_structure
+from palladion.mobject.baseline import MIDDLE
 from palladion.mobject.copying import SHADOW
 from palladion.mobject.frame import Placed, frame_of
 from palladion.mobject.handle import Mobject, is_taken, is_view
@@ -37,7 +38,6 @@ from .fitting import _scene_scale
 from .rooms import Room, corners
 
 SPACE, TOUCH = .28, .07  # of an em: between two parts, and where the words written end without a space
-MIDDLE = .34             # of an em above the baseline: where a drawing among the words has its middle
 
 
 class Readout(Owner):

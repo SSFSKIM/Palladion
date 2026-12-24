@@ -349,7 +349,7 @@ class AnimationGroup(Animation):
             out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
                               stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws),
                               deepens=any(c.deepens for _, c in ws), rigid=any(c.rigid for _, c in ws),
-                              level=all(c.level for _, c in ws),
+                              level=all(c.level for _, c in ws), places=ws[-1][1].places, keeps=ws[-1][1].keeps,
                               chain=_one_chain_of(ws), by=by, conflict=conflict))
         return out
 
