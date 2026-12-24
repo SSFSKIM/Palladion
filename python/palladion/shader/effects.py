@@ -91,15 +91,14 @@ class _Shader(Mobject):
                                  f"values={{{name!r}: ...}}, and read it as value({name!r})")
         fields = {**(values or {}), **fields}
         site = call_site()[0]
-        directory = Path(site).absolute().parent if os.path.exists(site) else Path.cwd()
-        made = source.closure(source.found(file, f"{cls}'s first argument", directory))
+        made = source.closure(source.found(file, f"{cls}'s first argument", site))
         kinds, rows, reads, textures, samplers = {}, {}, {}, {}, {}
         for name, value in fields.items():
             what = f"{cls}({name}=...)"
             if isinstance(value, ShaderTexture):
                 reads[name], textures[name] = value, value.node
             elif isinstance(value, os.PathLike) or isinstance(value, str) and Path(value).suffix.lower() in source.PICTURES:
-                textures[name] = source.pixels(source.found(value, what, directory), what)
+                textures[name] = source.pixels(source.found(value, what, site), what)
             elif isinstance(value, np.ndarray) and value.ndim == 3:
                 textures[name] = source.checked(value, what)
             elif isinstance(value, ShaderSampler):
