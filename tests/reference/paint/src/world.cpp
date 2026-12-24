@@ -299,12 +299,18 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
   for (const Layer& l : layers) first = std::max(first, l.moments);
   const bool moves = std::any_of(layers.begin(), layers.end(), [](const Layer& l) { return l.moves; });
 
-  std::vector<double> light;
-  for (int level = 0; level <= std::max(1, options.max_level); ++level) {
-    const int moments = moves ? first << level : 1;
-    light.assign(pixels * 3, 0);
+  // Three things are halved, each on its own: the time between moments, the cells and chords, and the distance of the
+  // points of a pixel that a disc is taken about. The light of the pixels in `wanted`, so many times halved:
+  using Halved = std::array<int, 3>;  // Time, Cells, Points
+  enum { Time, Cells, Points };
+  Halved kept{-1, -1, -1};
+  const auto render = [&](const Halved& h) {
+    const int moments = moves ? first << h[Time] : 1;
+    std::vector<double> light(pixels * 3, 0);
+    const bool again = kept[Cells] != h[Cells] || kept[Points] != h[Points];
+    kept = h;
     for (Layer& l : layers) {
-      if (l.moves) continue;
+      if (l.moves || !again) continue;
       l.kept.resize(pixels);
       l.there.assign(pixels, 0);
     }
@@ -318,7 +324,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
         const auto back = inverse(to);
         if (!back) throw Refused("node " + std::to_string(l.of->node) + ": a layer in the world that turns through its own edge");
         backs[std::size_t(k)] = *back;
-        if (l.blurred < 1) laid[std::size_t(k)] = std::make_unique<Laid>(l.ready, to, *back, width, height, level);
+        if (l.blurred < 1) laid[std::size_t(k)] = std::make_unique<Laid>(l.ready, to, *back, width, height, h[Cells]);
       });
       area::parallel_for_rows(height, options.threads, [&](int j) {
         const std::size_t at = std::size_t(j) * std::size_t(width), w = std::size_t(width);
@@ -344,13 +350,13 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
               sharp.resize(w);
               const Window& window = laid[k]->window();
               Window::Work work(window);
-              window.row(work, level, j, false, need.data(), sharp.data(), [&](int i) { unsure[at + std::size_t(i)] = 1; });
+              window.row(work, h[Cells], j, false, need.data(), sharp.data(), [&](int i) { unsure[at + std::size_t(i)] = 1; });
             }
             for (std::size_t i = 0; i < w; ++i) {
               if (need[i] == 0) continue;
               Rgba c;
               if (l.blurred < 1) c = (1 - l.blurred) * area::layer_light(sharp[i], l.plus);
-              if (l.blurred > 0) c = c + l.blurred * l.lit->mean(backs[k], 0.5 * l.of->blur, int(i), j, level, l.points << level);
+              if (l.blurred > 0) c = c + l.blurred * l.lit->mean(backs[k], 0.5 * l.of->blur, int(i), j, h[Cells], l.points << h[Points]);
               const double a = l.of->opacity, b = a * l.of->brightness;
               v[i] = {b * c.r, b * c.g, b * c.b, a * c.a};
             }
@@ -371,24 +377,67 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
           for (std::size_t q = 0; q < 3; ++q) light[(at + i) * 3 + q] += (sum[i][q] + left[i][q] * behind[q]) / moments;
       });
     }
+    return light;
+  };
+
+  // A pixel's value is as if all three were halved once more than at `at`, by what each of them alone changes; its error is
+  // the sum of those changes. What still changes too much is halved for good, for the pixels where any does.
+  const bool lens = std::any_of(layers.begin(), layers.end(), [](const Layer& l) { return l.blurred > 0; });
+  const std::array<bool, 3> counts{moves, true, lens};
+  Halved at{0, 0, 0};
+  std::vector<double> base = render(at);
+  std::array<std::vector<double>, 3> next;       // with each halved once more
+  std::array<std::vector<double>, 3> change;     // what that changes, of each pixel as it was last seen
+  std::array<bool, 3> stale = counts;
+  while (true) {
+    for (std::size_t n = 0; n < 3; ++n) {
+      if (!stale[n]) continue;
+      Halved h = at;
+      ++h[n];
+      next[n] = render(h);
+      change[n].resize(pixels * 3);
+      for (std::size_t v = 0; v < pixels * 3; ++v)
+        if (wanted[v / 3] != 0) change[n][v] = next[n][v] - base[v];
+    }
+    std::array<bool, 3> halve{false, false, false};
     bool more = false;
     for (std::size_t p = 0; p < pixels; ++p) {
       if (wanted[p] == 0) continue;
-      bool fine = true;
+      std::array<double, 3> most{0, 0, 0};
+      double worst = 0;
       for (std::size_t q = 0; q < 3; ++q) {
-        const double was = out.light[p * 3 + q], is = light[p * 3 + q];
-        const double off = level == 0 ? 0 : 255 * std::fabs(area::encoded(is) - area::encoded(was));
-        out.light[p * 3 + q] = is;
-        out.error[p * 3 + q] = off <= 255 && unsure[p] == 0 ? float(off) : 255.0F;  // no NaN is
-        fine = fine && off <= options.tolerance_codes;
+        const std::size_t v = p * 3 + q;
+        double is = base[v], off = 0;
+        for (std::size_t n = 0; n < 3; ++n) {
+          if (!counts[n]) continue;
+          const double codes = 255 * std::fabs(area::encoded(base[v] + change[n][v]) - area::encoded(base[v]));
+          is += change[n][v];
+          off += codes;
+          most[n] = std::max(most[n], codes);
+        }
+        out.light[v] = std::max(is, 0.0);
+        out.error[v] = off <= 255 && unsure[p] == 0 ? float(off) : 255.0F;  // no NaN is
+        worst = std::max(worst, off <= 255 ? off : 255);
       }
-      out.level[p] = std::uint8_t(level);
-      if (level > 0 && (fine || unsure[p] != 0)) wanted[p] = 0;
-      more = more || wanted[p] != 0;
+      out.level[p] = std::uint8_t(1 + *std::max_element(at.begin(), at.end()));
+      if (worst <= options.tolerance_codes || unsure[p] != 0) {
+        wanted[p] = 0;
+        continue;
+      }
+      more = true;
+      for (std::size_t n = 0; n < 3; ++n) halve[n] = halve[n] || most[n] > options.tolerance_codes / 4;
     }
-    if (moves) out.moments = moments;
-    if (!more) break;
+    for (std::size_t n = 0; n < 3; ++n) halve[n] = halve[n] && at[n] + 1 < std::max(1, options.max_level);
+    const auto many = std::count(halve.begin(), halve.end(), true);
+    if (!more || many == 0) break;
+    for (std::size_t n = 0; n < 3; ++n) at[n] += halve[n];
+    if (many == 1)
+      base = std::move(next[std::size_t(std::find(halve.begin(), halve.end(), true) - halve.begin())]);
+    else
+      base = render(at);
+    stale = halve;
   }
+  if (moves) out.moments = first << (at[Time] + 1);
   return out;
 }
 

@@ -4,8 +4,9 @@
 //
 // A sharp layer is drawn at each moment as overlay.h draws a picture, by exact area on the frame's pixels. Of a blurred one
 // the light is worked out once on cells much smaller than the disc, by exact area too, and a pixel is the mean of cells over
-// the disc about points of it. A level halves the chords, the cells, those points' distance and the time between moments; a
-// pixel is drawn at two levels and more, as in overlay.h, and the difference is its error.
+// the disc about points of it. The time between moments, the cells and chords, and those points' distance are each halved on
+// their own; what that changes in a pixel, added up, is its error, and where it is over the tolerance they stay halved and
+// are halved again.
 #pragma once
 #include <array>
 #include <cstdint>
