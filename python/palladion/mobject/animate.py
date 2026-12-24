@@ -1799,6 +1799,20 @@ class _View:
     def _set_tracked(self, components: tuple) -> None:
         self._values["value"] = tuple(fold(c) for c in components)
 
+    # A surface's roughness and metalness (three_d/coloring.py), the same way.
+    def _shine(self, name: str):
+        if name in self._values:
+            return self._values[name][0]
+        return self._real.node.read(name, 0, captured=self._vs.captured)
+
+    def _set_shine(self, name: str, value) -> None:
+        from palladion.three_d.images import shone
+
+        if self._real._shine(name) is None or shone(self._real.node, name) is not None or not (isinstance(fold(value), (int, float)) or is_expr(fold(value))):
+            raise NotImplementedError(f"`.animate` sets the {name} of {self._real!r}: from a number to a number, not from or "
+                                      f"to an image yet. Give it the image before the timeline, `it.set({name}=...)`")
+        self._values[name] = (fold(value),)
+
     # -- the clips ----------------------------------------------------------------------------
     def _changes(self, builder: AnimationBuilder, index: int, count: int) -> list[Change]:
         out = []
@@ -1829,6 +1843,9 @@ class _View:
             if material:
                 name = MATERIAL_PAINT[name]
                 if name == "base_color":
+                    if any(m.kind == "color" for m in self.node.maps):
+                        raise NotImplementedError("a surface's colour is an image, which does not change into one colour yet: "
+                                                  "show another surface in its place (`P.FadeTransform`), or `.set_color(...)` at once")
                     if self.node.color_by is not None:  # its colours give way to the one
                         out.append(("color_by_share", (0.0,)))
                     target = tuple(srgb_to_linear(target))

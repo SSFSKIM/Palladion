@@ -30,7 +30,7 @@ constexpr U kGlass = id_step::kSlots, kLayer = kGlass + glass_step::kSlots, kSlo
 constexpr glass_step::Own kOwn{kGlass, 0, 1, id_step::kIds, raster_step::kDepth, id_step::kAddresses};
 enum Pass : U { Addresses, Solid, ClearHeads, InitPools, ClearTiles, ClearLayer, Build, Route, Arguments, Layer, Resolve, Report, kPasses };
 constexpr const char* kNames[] = {"addresses", "solid", "clear.heads", "pools", "clear.tiles", "clear", "build", "route", "arguments", "layer", "lists", "report"};
-enum Pipeline : U { CsAddresses, DrawIds, CsRoute, CsRefs, GlassStep };
+enum Pipeline : U { CsAddresses, DrawIds, CsRoute, CsRefs, DrawCutIds, GlassStep };
 
 // resolve.slang's GlassLayer.
 struct GlassLayer {
@@ -157,7 +157,7 @@ void record(RecordContext& c) {
   const U step = c.nodes.front()->params[2].u;
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[CsAddresses], true);
-    case Solid: return id_step::record(c, c.pipelines[DrawIds], {}, true);
+    case Solid: return id_step::record(c, {c.pipelines[DrawIds], c.pipelines[DrawCutIds]}, {}, true);
     case ClearHeads: return glass_step::record_clear(c);
     case InitPools: return glass_step::record_initialize(c);
     case Report: return glass_step::record_report(c);
@@ -249,6 +249,7 @@ void register_shutter_glass(Registry& r) {
   x.modules = {shaders::addresses(), shaders::view_ids(), motion, refs};
   x.pipelines = {id_step::addresses_pipeline(), id_step::pipeline("shutter.given.glass.solid"), gpu::ComputePipelineDesc{motion, "csRoute", "shutter.given.glass.route"},
                  gpu::ComputePipelineDesc{refs, "csRefs", "shutter.given.glass.csRefs"}};
+  x.pipelines.push_back(raster_step::cut(std::get<gpu::RenderPipelineDesc>(x.pipelines[DrawIds])));
   std::ranges::copy(glass_step::pipelines(true), std::back_inserter(x.pipelines));
   std::ranges::copy(glass_step::modules(true), std::back_inserter(x.modules));
   x.plan = plan;

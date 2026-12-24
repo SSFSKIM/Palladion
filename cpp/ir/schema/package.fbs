@@ -502,11 +502,15 @@ table SoftPicture {
 }
 
 /// An image as a paint: it fills (0, 0) to (1, 1) of its own space upright, its first row along y = 1. PaintUse.place and
-/// unit act as on a gradient. Past its edge its outermost pixels go on.
+/// unit act as on a gradient. Before them its own Translation, turn about z (Angle) and Scale act, x and y alone, so that
+/// it slides, turns and grows as anything else does; the other transform properties are not read.
 table ImagePaint {
   data:ResourceRef (id: 0);  // an ImageData
   pixelated:bool (id: 1);    // its pixels are squares, not smoothed
   tinted:bool (id: 2);       // the user's own colour, times the image's alpha
+  /// What lies past its edges across and along: its outermost pixels (Pad), itself again, or itself mirrored.
+  wrap_u:Spread (id: 3);
+  wrap_v:Spread (id: 4);
 }
 
 /// Where the engine calls a shader of the package: each is an interface of the module authors import (palladion.shader,
@@ -791,6 +795,24 @@ table SurfaceLines {
   width:double (id: 4);    // frame units, as StrokeWidth
 }
 
+/// What an image is on a surface. Color multiplies BaseColor, MetalRoughness Roughness by its green and Metalness by its
+/// blue, Emission multiplies Emission; all three are at 1 where the image alone should count. Color and Emission are
+/// colours; the others hold numbers. Normal leans the normal: 2 rgb - 1, along the tangent, across it (MeshData.tangents)
+/// and along the normal. Occlusion holds, in its red, the share of the light from all sides that arrives. Cut is an
+/// opacity, its alpha: the surface is there where that is at least Surface.cut.
+enum SurfaceMapKind : ubyte { Color = 0, MetalRoughness = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 }
+
+/// An image on a surface: a paint in the plane of the surface's own coordinates, (u, v) with v upwards, so an ImagePaint
+/// whose place is not stated lies upright over (0, 0) to (1, 1). A ParametricSurface has u and v from 0 to 1 over its
+/// domain; a mesh those it brings. Its unit is User, and it is not tinted.
+table SurfaceMap {
+  kind:SurfaceMapKind (id: 0);
+  paint:PaintUse (id: 1);
+  uv_set:ubyte (id: 2);         // of a mesh: 0 for uvs, 1 for uvs2
+  strength:double = 1 (id: 3);  // of Normal, how far it leans; of Occlusion, how much of it counts. Else 1
+  alpha:bool (id: 4);           // of Color: its alpha is the surface's, times Opacity; else it is not read
+}
+
 /// A lit 3D surface; its material is its properties (BaseColor, Metalness, ...).
 table Surface {
   source:SurfaceSource (id: 1);
@@ -799,6 +821,8 @@ table Surface {
   lines:SurfaceLines (id: 4);
   /// Throws a shadow. Display-referred content neither throws nor takes one, whatever it says.
   casts_shadows:bool = true (id: 5);
+  maps:[SurfaceMap] (id: 6);          // by kind, one at most of each; a Color not beside color_by
+  cut:double (id: 7);                 // of a Cut map, over 0 and at most 1; else 0
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }

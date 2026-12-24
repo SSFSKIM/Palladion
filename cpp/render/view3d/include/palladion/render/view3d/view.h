@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 #include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/mesh.h"
 #include "palladion/render/view3d/prepare.h"
 
@@ -26,15 +27,16 @@ TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint3
 struct FrameData final {
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&,
             const ResourceFn&, loop::ResidentStore&, std::vector<loop::ResidentRequest> also = {});
-  /// Of another view that reads no mesh `of` does not read, from the set that `of` has, so that a frame which draws both
+  /// Of another view that reads no mesh and no image `of` does not read, from the set that `of` has, so that a frame which draws both
   /// reads one. Throws std::invalid_argument, by the mesh's name, for one that is not in it.
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, const FrameData& of);
   const std::shared_ptr<const scene::FrameDescription> source;
   const std::uint32_t width, height, steps;
   const PreparedView view3d;
   // The meshes the frame reads, each once and in the order of their names, so that frames which draw the same ones in
-  // another order or number read the same set. Null: it reads none.
+  // another order or number read the same set; after them `also`, and then the images on its surfaces. Null: it reads none.
   const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }
+  std::size_t first_also() const { return first_also_; }  // of `also`'s contents, among residents()'s
   struct Mesh : PackedMesh {
     std::uint32_t place;  // in residents()
   };
@@ -50,15 +52,25 @@ struct FrameData final {
   // uploads a chunk or more for each; a graph that has the node later finds the numbers as they are.
   std::span<const std::uint32_t> numbered() const { return numbered_; }
   std::span<const std::uint32_t> front(bool glass) const { return glass ? numbered().subspan(glass_) : numbered().subspan(view3d.opaque.size(), glass_ - view3d.opaque.size()); }
+  // The images' part of a step's records that only the CPU work of a frame's attempt can write (residency.h, handle).
+  void put_images(std::span<std::byte> records) const;
 
  private:
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, loop::ResidentStore*, const FrameData*,
             std::vector<loop::ResidentRequest> also);
   std::shared_ptr<const loop::ResidentSet> residents_;
+  std::size_t first_also_ = 0;
   std::vector<Mesh> meshes_;
   std::vector<std::uint32_t> numbered_;
   std::size_t glass_ = 0;  // where those of glass begin
   TriangleIds ids_;
+  std::vector<std::pair<std::uint32_t, abi::ImageHead>> heads_;  // by entry
+  struct Image {
+    std::uint32_t entry, place, bits;
+    std::uint64_t sampler;
+    gpu::SamplerDesc desc;
+  };
+  std::vector<Image> images_;
 };
 
 // Optional bounds for restricted composition. Same draws, every shutter step.
