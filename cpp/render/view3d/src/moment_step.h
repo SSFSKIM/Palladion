@@ -36,7 +36,6 @@ struct Shape {
 };
 /// Of the slots from `base` on.
 void sizes(const CardPictures&, const Shape&, U base, graph::Sizes&);
-/// `range`: draw_code.slang's, of the two views.
 void upload(const CardPictures&, const Shape&, std::span<std::byte> to);
 
 enum Pipeline : U { WriteAddresses, SortBins, RankPixels, RankUnder, AskLight, kPipelines };
@@ -44,12 +43,14 @@ std::vector<gpu::ComputePipelineDesc> pipelines();
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules();
 
 inline constexpr U kMostSorts = 4096;  // dispatches of the pass that fills the bins: one for each part in view
+/// What `ranks` has where a view shows nothing, or was not drawn.
+U rank_of_nothing(const CardPictures&);
 Bytes bin_bytes(const CardPictures&, const Shape&);
 /// Their addresses by Slot, as far as Spans; `products`: of the pictures' products, in the order of their numbers.
 void record_addresses(gpu::PassEncoder&, gpu::Pipeline*, const CardPictures&, const Shape&, std::span<const Bytes> slots, std::span<const Bytes> products, std::span<const float> range);
 void record_bins(gpu::PassEncoder&, gpu::Pipeline*, const CardPictures&, Bytes ref);
 struct RankPush {  // card_moments.slang's
-  Bytes cards, tiles;
+  Bytes cards, tiles;  // `tiles`: those that the dispatch is for, or null for all
   U width, height, view;
   float range;
   U glass, pad;

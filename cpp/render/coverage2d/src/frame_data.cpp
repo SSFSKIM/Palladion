@@ -287,6 +287,12 @@ const FrameLayers::Step* FrameData::cut(const ir::Hash& step) const {
   return nullptr;
 }
 
+const StepLayers* FrameData::reads(const ir::Hash& step) const {
+  for (size_t k = 0; layers_ && k < layers_->read.size(); ++k)
+    if (layers_->drawn->overlay[k] && layers_->drawn->overlay[k]->hash == step) return &layers_->read[k];
+  return nullptr;
+}
+
 std::optional<Overlay> FrameData::laid(const ir::Hash& step, const regions::FrameContext& context) const {
   const FrameLayers::Step* of = cut(step);
   if (!of) return std::nullopt;

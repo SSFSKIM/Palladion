@@ -35,10 +35,16 @@ Bytes places_at(const CardPictures& p) { return (depths_at(p) + p.cards.size() *
 std::vector<graph::SlotTemplate> slots() {
   const auto texture = [](const char* role, gpu::Format format) { return graph::SlotTemplate{role, gpu::SlotKind::Texture, gpu::Memory::Scratch, format, gpu::kTexSampled | gpu::kTexStorage}; };
   std::vector<graph::SlotTemplate> out{{"cards", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"cards.addresses"}, {"cards.bins"}, {"cards.tiles"}, {"cards.light"}, {"cards.spans"}};
-  for (int v = 0; v < 2; ++v) out.push_back(texture("cards.ranks", gpu::Format::R32Uint)), out.push_back(texture("cards.front", gpu::Format::RGBA16Float));
+  for (int v = 0; v < 2; ++v) {
+    out.push_back(texture("cards.ranks", gpu::Format::R32Uint));
+    if (v) out.back().usage |= gpu::kTexColorTarget;  // cleared as one: the second view is drawn in some tiles
+    out.push_back(texture("cards.front", gpu::Format::RGBA16Float));
+  }
   out.push_back(texture("cards.ranks.under", gpu::Format::R32Uint));
   return out;
 }
+
+U rank_of_nothing(const CardPictures& p) { return U(p.cards.size()) << 11 | U(p.cards.size()); }  // moment_cards.slang's kRankBits
 
 Bytes bin_bytes(const CardPictures& p, const Shape& s) {
   const U n = words(p);

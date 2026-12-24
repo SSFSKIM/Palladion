@@ -22,7 +22,7 @@ struct CardDraws {
     uint ordered;   // whether the records are in the order of depth at every pixel, the nearest first
 };
 CardDraws* cardDraws(Shaded* v, CardPicture first) { return (CardDraws*)((uint64_t*)(v + 1) + first.rest); }
-CardPicture* cardPictures(Shaded* v) { return (CardPicture*)(v->chunks + v->count); }
+CardPicture* cardPictures(Shaded* v) { return (CardPicture*)(v->more + v->pictures); }
 uint64_t* cardProducts(Shaded* v, CardPicture c) { return (uint64_t*)(v + 1) + c.products; }
 
 LayerSpot cardSpot(Shaded* v, CardPicture* all, CardPicture c, uint2 p) { return layerSpot((uint*)all, cardProducts(v, c), c.place, p); }
