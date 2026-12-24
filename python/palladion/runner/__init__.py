@@ -563,6 +563,7 @@ class Runner:
     handed: int = 0  # how many of the client lines a run's report has taken (`take_lines`)
     provider: DaemonMeasure | None = None  # the default measure provider's, the one made over its client
     first: object = None  # the process drawing `--at`'s frame, while it runs (`first_frame`)
+    _later: tuple = ()  # where that frame is noted as one that what comes later changes, and under which name
     # The usage status of a manifest refused while the body's raise was being reported
     # (`_constructed`): the run's status, as the exit hook's is, whatever the raise.
     refused: int | None = None
@@ -952,11 +953,12 @@ class Runner:
         self._record("keys", dt, oc, {"frame": index})
         return r.RenderKeys(0).decode() if oc and oc.Ok() else ""
 
-    def first_frame(self, to_wire, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
+    def first_frame(self, scene, script: Path, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
                     cache: bool = True, plays: int | None = None) -> None:
-        """Starts on the frame at `at` seconds, whose wire `to_wire(at=at)` gives, before the scene is
-        built whole, in a copy of this process (`runner/first.py`). `plays`: how many the scene has so
-        far, where its script still runs (`early.py`)."""
+        """Starts on `scene`'s frame at `at` seconds before the scene is built whole, in a copy of this process
+        (`runner/first.py`) and without what comes after it (`early.py`). `plays`: how many the scene has so
+        far, where its script still runs."""
+        from . import early
         from .first import FirstFrame
 
         peer = self.peer
@@ -968,8 +970,13 @@ class Runner:
             return
         finally:
             self.peer = peer
+        # An earlier run of the script found that what comes later changes this frame: the whole of it is asked.
+        self._later = self.measured(script).open(self.client.build_id), ("later", str(at))
+        whole = self._later[0].get(self._later[1]) is not None
+        if whole and plays is not None:
+            return
         clients = [r for r in (self, self.peer, _measuring) if r is not None]
-        self.first = FirstFrame(self, to_wire, at, clients,
+        self.first = FirstFrame(self, functools.partial(early.wire, scene, self, whole=whole), at, clients,
                                 lambda package: self.frame(package, out, preset, size, at, cache=cache),
                                 {} if plays is None else {"plays": plays})
 
@@ -984,6 +991,7 @@ class Runner:
         """The frame at `at` of the whole scene: the one `first_frame` drew, where its render key is
         this one's; else drawn in its place, the difference reported."""
         first, jobs = self.first_over(), self.report["jobs"]
+        later = "plays" in first or "left_out" in first
         drawn = next((j for j in first["jobs"] if j["job"] == "frame" and j["ok"]), None)
         if drawn is not None:
             self.report["jobs"] = first["jobs"]
@@ -996,9 +1004,13 @@ class Runner:
                 jobs.append(drawn)
                 first["jobs"].remove(drawn)
                 return True
-            print("palladion: the script goes on to change this frame; drawing it again" if "plays" in first else
+            print("palladion: what comes later changes this frame; drawing it again" if later else
                   "palladion: the first picture was not this frame's; drawing it again (please report the scene)",
                   file=sys.stderr)
+        if later:
+            kept, name = self._later
+            kept.put(name, True)
+            kept.save()
         return self.frame(package, out, preset, size, at, cache=cache)
 
     def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, narrated: bool,
@@ -1729,8 +1741,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if measuring is not None and runner.client is not None:  # connected by the plays, maybe before it
                 runner._same_build(runner.client)
             if flags.at is not None and (runner.first is None or runner.first.failed()):  # else begun by the plays
-                alone = to_wire if scene is core else functools.partial(to_wire, last=True)  # its copy ends with it
-                runner.first_frame(alone, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)
+                runner.first_frame(scene, script_path, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
             wire = to_wire()
         _tell_the_time(runner.report)

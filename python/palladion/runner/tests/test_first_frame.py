@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -91,7 +92,65 @@ def test_a_frame_that_the_rest_of_the_script_changes_is_drawn_again(run) -> None
     status, report, drawn, said, *_ = run("Scene.wait(s, 1); a.node.opacity = .5\n", *AT)
     assert status == 0, said
     assert [who for who, _ in drawn] == ["False", "True"] and drawn[0][1] != drawn[1][1]
-    assert report["first_frame"]["same"] is False and "the script goes on to change this frame" in said
+    assert report["first_frame"]["same"] is False and "what comes later changes this frame" in said
+
+
+LATER = """import palladion
+from palladion import *
+s = Scene(fps=10)
+x = ValueTracker(0.)
+wall = Square(); wall.shift(RIGHT * x.value)
+label = avoid(Square(side_length=.5), wall, candidates=[(3, 0), (0, 3)], clearance=.1)
+b = Circle()
+s.add(x, wall, label)
+s.timeline = Sequential(Wait(1), %s, FadeIn(b), Wait(1))
+palladion.run(s)
+"""
+
+
+def test_what_starts_after_the_frame_is_left_out(run) -> None:
+    script = LATER % "wall.animate.shift(DOWN)"
+    status, report, drawn, said, _, package = run("", *AT, script=script)
+    assert status == 0 and [who for who, _ in drawn] == ["False"], said
+    assert report["first_frame"]["left_out"] == 3 and report["first_frame"]["same"] is True
+    assert package == run("", script=script)[5]
+
+
+def test_a_frame_that_what_comes_later_changes_is_asked_whole_the_next_time(run) -> None:
+    script = LATER % "x.animate.set_value(3.)"  # the label's place is clear of the wall's whole way
+    status, report, drawn, said, *_ = run("", *AT, script=script)
+    assert status == 0 and [who for who, _ in drawn] == ["False", "True"] and drawn[0][1] != drawn[1][1]
+    assert report["first_frame"]["same"] is False and "what comes later changes this frame" in said
+    status, report, again, said, *_ = run("", *AT, "--no-cache", script=script + "# edited\n")
+    assert status == 0 and [who for who, _ in again[2:]] == ["False"] and again[2][1] == drawn[1][1], said
+    assert "left_out" not in report["first_frame"] and report["first_frame"]["same"] is True
+
+
+@pytest.mark.parametrize("tree, left", [
+    ("Sequential(Wait(1), Wait(1), Wait(1))", 2),
+    ("Sequential(Parallel(Wait(2), a.at(.2), b.at(.8)), c)", 2),
+    ("Parallel(a.at(.1), Sequential(Wait(.8), b, c))", 2),
+    ("Sequential(Wait(.8), Parallel(b, c.at(b.end)))", 3),
+    ("Sequential(a, Wait(1))", 0),  # what starts with the frame before it is over
+    ("Parallel(Wait(1), a.at(b.start - .5), Sequential(Wait(.8), b))", 0),  # an item held to one of those
+    ("Sequential(Hold(), a.at(2), b, c)", 2),  # how long it holds follows from `a`
+    ("Sequential(Hold(), a, b.at(2), c)", 1),
+    ("Sequential(Parallel(Hold(), Wait(.2)), a.at(2), b)", 1),
+    ("Sequential(Hold(), Sequential(a, b.at(2), c))", 1),
+    ("Sequential(Hold(), Parallel(a.at(2), b))", 0),
+    ("Sequential(Hold(), a, b)", 0),
+    ("Parallel(Hold(), a.at(2))", 0),
+    ("Sequential(Wait(1), Hold(), a.at(2))", 2),
+    ("AnimationGroup(a, b, lag_ratio=1)", 0),
+])
+def test_which_items_are_left_out(tree, left) -> None:
+    import palladion as P
+    from palladion.timeline.later import leave_out_later
+
+    s, names = P.Scene(fps=10), {k: P.Wait(.5) for k in "abc"}
+    s.timeline = root = eval(tree, vars(P) | names)
+    assert leave_out_later(s, Fraction(1, 2)) == left
+    assert not left or type(root.items[-1]) is P.Wait  # in case the frame is in a gap
 
 
 def test_the_picture_is_the_scene_that_is_run(run) -> None:
