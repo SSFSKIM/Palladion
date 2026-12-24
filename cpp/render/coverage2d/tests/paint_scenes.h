@@ -135,7 +135,7 @@ class PaintScenes {
       d.gradient = gradient(d.paint == scene::PaintKind::Radial, r);
       d.color = {0, 0, 0, pick(3) ? 1 : float(unit())};
     } else d.color = colour(pick(2));
-    if (blends && pick(2)) d.blend = schema::BlendMode(1 + pick(7));
+    if (blends && pick(2)) d.blend = schema::BlendMode(1 + pick(8));
     return d;
   }
   // Paints `d` with a blurred picture of a few draws, now and then with one inside: from far below a pixel to a third of

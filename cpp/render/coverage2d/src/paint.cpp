@@ -766,7 +766,7 @@ C4 colour_at(const Paint& p, const Paints& of, int px, int py) {
 std::array<float, 4> keep_of(const Paint& p, const Paints& of, const C4& c, int px, int py) {
   const auto all = [](float v) { return std::array{v, v, v, v}; };
   if (p.plain()) return all(1.f - p.color[3]);
-  if (p.blend() == BLEND_PLUS) return all(1);
+  if (BLEND_KEEPS(p.blend())) return all(1);
   const auto rest = [](uint32_t alpha) { return float(kOne - alpha) * 0x1p-24f; };
   if (p.kind() != PAINT_PICTURE || !(p.what & PICTURE_POINTS)) return all(rest(c[3]));
   const auto [x, y, turn] = place_of(p, of, px, py);
@@ -792,6 +792,11 @@ C4 blend(uint32_t mode, const C4& d, const C4& s) {
   }
   if (mode == BLEND_PLUS) {
     for (size_t k = 0; k < 3; ++k) r[k] = std::min(d[k] + s[k], kOne);
+    r[3] = d[3];
+    return r;
+  }
+  if (mode == BLEND_ATOP) {
+    for (size_t k = 0; k < 3; ++k) r[k] = std::min(mul_fixed(s[k], d[3]) + mul_fixed(d[k], kOne - s[3]), kOne);
     r[3] = d[3];
     return r;
   }

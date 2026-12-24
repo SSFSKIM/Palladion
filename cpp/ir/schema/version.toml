@@ -39,5 +39,6 @@
 #     FormPaint and its FormLights (FormMelt, LampReach, LightGain, LightAt, LightSoftness).
 #     Paints that lie on a drawing at rest: RestMesh with its RestPlaces, PaintUnit.Rest, Path2D.rest, and an alternate's
 #     own rest and paints.
+#     BlendMode.Atop.
 version = 51
-fingerprint = "7c9202004537b3627af1865577fa354c750a2e10f7edfc24d58d15d00b6d3165"
+fingerprint = "7c31a5411a4989539b6a792601961ee95b378e35579728ac7c0a37914ec42ed9"

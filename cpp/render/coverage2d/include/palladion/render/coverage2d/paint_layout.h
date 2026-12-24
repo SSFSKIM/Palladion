@@ -54,6 +54,8 @@
 #define BLEND_LIGHTEN 5u
 #define BLEND_OVERLAY 6u
 #define BLEND_SOFT_LIGHT 7u
+#define BLEND_ATOP 8u
+#define BLEND_KEEPS(mode) ((mode) == BLEND_PLUS || (mode) == BLEND_ATOP)  // the alpha below: it covers nothing
 #define SPREAD_PAD 0u
 #define SPREAD_REFLECT 1u
 #define SPREAD_REPEAT 2u
