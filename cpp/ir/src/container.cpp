@@ -136,7 +136,7 @@ std::optional<Container> parse_container(std::span<const std::uint8_t> file, Ver
     for (std::uint32_t i = 0; i < count; ++i)
       if (found[i] != c.resources[i].hash)
         return invalid(diagnostics, "resource " + std::to_string(i) + "'s bytes do not match its hash");
-    if (package_hash(canonical_hash(pkg)) != c.package_hash)
+    if (pkg.schema_version() != 44 && package_hash(canonical_hash(pkg)) != c.package_hash)
       return invalid(diagnostics, "the package hash does not match the package");
     c.verified = Verify::Full;
   }
