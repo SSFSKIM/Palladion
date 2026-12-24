@@ -1,5 +1,7 @@
 #include "expr_line.h"
 
+#include "palladion/eval/fields.h"
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -13,8 +15,8 @@ bool finite(const Interval& a) { return std::isfinite(a.lo) && std::isfinite(a.h
 
 /// The table's enclosure of an operation, as Program's evaluators take it.
 IntervalDual enclosed(const OpRow& row, const IntervalDual* x, const OpContext& ctx) {
-  Interval v[3];
-  for (int k = 0; k < 3; ++k) v[k] = x[k].v;
+  Interval v[kMostOperands];
+  for (int k = 0; k < kMostOperands; ++k) v[k] = x[k].v;
   Interval r = row.interval(v, ctx);
   if (r.is_point() && !r.may_be_nan) r.may_jump = false;  // constant over the box
   return {r, row.interval_derivative(x, r, ctx)};
@@ -40,7 +42,7 @@ struct LineProgram::Writer {
   struct Written {
     const Node* node;
     std::uint8_t count;
-    Name in[3];
+    Name in[kMostOperands];
   };
   struct Frame {
     std::vector<Name>* slots;
@@ -123,17 +125,17 @@ struct LineProgram::Writer {
       default: break;
     }
     const OpRow& row = op_row(n.op);
-    const OpContext ctx{n.value, n.index, -1, n.table};
-    Name x[3];
+    const OpContext ctx = n.context();
+    Name x[kMostOperands];
     bool constant = true;
     for (std::uint32_t k = 0; k < n.count; ++k) {
       x[k] = slot(p.operands_[n.first + k], f);
       constant &= x[k].constant();
     }
-    const IntervalDual boxes[3] = {x[0].box, x[1].box, x[2].box};
+    const IntervalDual boxes[kMostOperands] = {x[0].box, x[1].box, x[2].box, x[3].box};
     const IntervalDual box = enclosed(row, boxes, ctx);
     if (constant) {
-      const double v[3] = {x[0].value, x[1].value, x[2].value};
+      const double v[kMostOperands] = {x[0].value, x[1].value, x[2].value, x[3].value};
       out = constant_of(row.value(v, ctx), box);
       return;
     }
@@ -162,7 +164,7 @@ struct LineProgram::Writer {
       case ExprOp::Add: r.zero = x[0].zero && x[1].zero; break;
       default: break;
     }
-    written.push_back({&n, static_cast<std::uint8_t>(n.count), {x[0], x[1], x[2]}});
+    written.push_back({&n, static_cast<std::uint8_t>(n.count), {x[0], x[1], x[2], x[3]}});
     out = r;
   }
 };
@@ -196,7 +198,7 @@ std::optional<LineProgram> LineProgram::make(const Program& program, double seco
   for (std::int32_t i = 0; i < end; ++i) {
     if (last[std::size_t(i)] == kNever) continue;
     const Writer::Written& o = w.written[std::size_t(i)];
-    Op op{o.node->op, o.count, o.node->index, 0, {0, 0, 0}, o.node->table};
+    Op op{o.node->op, o.count, o.node->context(), 0, {}};
     for (int k = 0; k < o.count; ++k) op.in[k] = ref(o.in[k]);
     if (free.empty()) free.push_back(static_cast<std::int32_t>(out.registers_++));
     op.out = at[std::size_t(i)] = free.back();  // no operand's: those are given back after
@@ -243,9 +245,9 @@ void LineProgram::point_op(const Op& op, std::size_t n) {
     default: break;
   }
   const ValueRule rule = op_row(op.op).value;
-  const OpContext ctx{0, op.index, -1, op.table};
+  const OpContext& ctx = op.context;
   for (std::size_t i = 0; i < n; ++i) {
-    double x[3] = {0, 0, 0};
+    double x[kMostOperands] = {};
     for (int k = 0; k < op.count; ++k)
       x[k] = op.in[k] >= 0 ? values_[std::size_t(op.in[k]) * kLanes + i] : constants_[std::size_t(~op.in[k])].value;
     r[i] = rule(x, ctx);
@@ -268,7 +270,7 @@ void LineProgram::points(std::span<const double> t, double* out) {
 /// One lane by the table's rules.
 void LineProgram::enclose_one(const Op& op, std::size_t i) {
   using E = EnclosureLanes;
-  IntervalDual x[3];
+  IntervalDual x[kMostOperands];
   for (int k = 0; k < op.count; ++k) {
     if (op.in[k] < 0) {
       x[k] = constants_[std::size_t(~op.in[k])].box;
@@ -279,7 +281,7 @@ void LineProgram::enclose_one(const Op& op, std::size_t i) {
     x[k] = {{a.lo[i], a.hi[i], (m & E::kValueJump) != 0, (m & E::kValueNan) != 0},
             {a.dlo[i], a.dhi[i], (m & E::kSlopeJump) != 0, (m & E::kSlopeNan) != 0}};
   }
-  const IntervalDual r = enclosed(op_row(op.op), x, OpContext{0, op.index, -1, op.table});
+  const IntervalDual r = enclosed(op_row(op.op), x, op.context);
   const E to = lanes(op.out);
   to.lo[i] = r.v.lo;
   to.hi[i] = r.v.hi;
@@ -442,7 +444,7 @@ void LineProgram::enclose(std::span<const double> lo, std::span<const double> hi
 
 std::vector<double> LineProgram::knots_between(double lo, double hi) const {
   std::vector<double> out;
-  if (std::none_of(ops_.begin(), ops_.end(), [](const Op& op) { return op.op == ExprOp::Sampled; })) return out;
+  if (std::none_of(ops_.begin(), ops_.end(), [](const Op& op) { return op.op == ExprOp::Sampled || op.op == ExprOp::Field; })) return out;
   struct Affine {  // a + b t, where it is one
     double a = 0, b = 0;
     bool is = false;
@@ -463,7 +465,7 @@ std::vector<double> LineProgram::knots_between(double lo, double hi) const {
         break;
       case ExprOp::Div: r = {x.a / y.a, x.b / y.a, both && y.b == 0 && y.a != 0}; break;
       case ExprOp::Sampled: {
-        const SampledTable& table = *op.table;
+        const SampledTable& table = *op.context.table;
         const double last = double(table.count()) - 1, step = (table.domain_max - table.domain_min) / last;
         if (!x.is || x.b == 0 || !(last >= 1)) break;
         const double from = (x.a + x.b * lo - table.domain_min) / step, to = (x.a + x.b * hi - table.domain_min) / step;
@@ -471,6 +473,23 @@ std::vector<double> LineProgram::knots_between(double lo, double hi) const {
         if (!(end - first < kMostKnots)) break;
         for (double k = first; k <= end; ++k)
           if (const double t = (table.domain_min + k * step - x.a) / x.b; lo < t && t < hi) out.push_back(t);
+        break;
+      }
+      case ExprOp::Field: {  // where the line crosses from one cell to the next; what a flow has moved is not among them
+        const FieldReading& field = *op.context.field;
+        for (std::uint32_t a = 0; a < field.field->axes(); ++a) {
+          const GridField::Axis& axis = field.field->axis(a);
+          const Affine p = of(int(a));
+          if (!p.is || p.b == 0) continue;
+          const double from = (p.a + p.b * lo - axis.first) / axis.step, to = (p.a + p.b * hi - axis.first) / axis.step;
+          const bool pad = axis.past == schema::Spread::Pad, whole = field.field->kind(field.column) == schema::ColumnKind::Whole;
+          const double half = whole ? 0.5 : 0;
+          double first = std::ceil(std::min(from, to) - half), end = std::floor(std::max(from, to) - half);
+          if (pad) first = std::max(first, 0.0), end = std::min(end, double(axis.count) - 1);
+          if (!(end - first < kMostKnots)) continue;
+          for (double k = first; k <= end; ++k)
+            if (const double t = (axis.first + (k + half) * axis.step - p.a) / p.b; lo < t && t < hi) out.push_back(t);
+        }
         break;
       }
       default: break;

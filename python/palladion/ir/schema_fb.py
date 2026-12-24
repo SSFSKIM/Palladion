@@ -156,6 +156,7 @@ class ExprOp(object):
     Mod = 39
     Sampled = 40
     Column = 41
+    Field = 42
 
 
 # Tuple is a Loop's type: several values that only LoopResult reads.
@@ -238,16 +239,17 @@ class PropertyId(object):
     LensShift = 58
     EdgeSoftness = 59
     Grain = 60
-    Bloom = 61
-    BloomFrom = 62
-    Halation = 63
-    Contrast = 64
-    ContrastAround = 65
-    Saturation = 66
-    TintDarks = 67
-    TintLights = 68
-    FilmGrain = 69
-    Exposure = 70
+    SampleTime = 61
+    Bloom = 62
+    BloomFrom = 63
+    Halation = 64
+    Contrast = 65
+    ContrastAround = 66
+    Saturation = 67
+    TintDarks = 68
+    TintLights = 69
+    FilmGrain = 70
+    Exposure = 71
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -551,7 +553,8 @@ class NodeKind(object):
     Edge = 35
     EdgePlace = 36
     Copies = 37
-    FrameFinish = 38
+    SampledField = 38
+    FrameFinish = 39
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -679,6 +682,7 @@ class LayoutState(object):
 
 
 # What a field of a shader's Params holds.
+# Field1 to Field3: numbers on a grid of as many axes, `size` to a place.
 class ShaderFieldType(object):
     Float = 0
     Int = 1
@@ -687,6 +691,9 @@ class ShaderFieldType(object):
     Texture = 4
     TextureUint = 5
     Sampler = 6
+    Field1 = 7
+    Field2 = 8
+    Field3 = 9
 
 
 class ShaderTarget(object):
@@ -4173,7 +4180,8 @@ def FormLightEnd(builder):
 
 
 
-# The texture a field of a shader's Params reads: an image, or what a DataTexel Shader node makes; one of the two.
+# The texture a field of a shader's Params reads: an image, or what a DataTexel Shader node makes; one of the two. Or, for a
+# Field1, Field2 or Field3 of it, a column of the SampledField that `node` is.
 # Whether an image holds colours or numbers is the field's own mark, so it is in the source.
 class ShaderTexture(object):
     __slots__ = ['_tab']
@@ -4221,8 +4229,15 @@ class ShaderTexture(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # ShaderTexture
+    def Column(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def ShaderTextureStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def ShaderTextureAddField(builder, field):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(field), 0)
@@ -4232,6 +4247,9 @@ def ShaderTextureAddImage(builder, image):
 
 def ShaderTextureAddNode(builder, node):
     builder.PrependUint32Slot(2, node, 4294967295)
+
+def ShaderTextureAddColumn(builder, column):
+    builder.PrependUint32Slot(3, column, 4294967295)
 
 def ShaderTextureEnd(builder):
     return builder.EndObject()
@@ -7445,8 +7463,230 @@ def TableEnd(builder):
 
 
 
+# One axis of a SampledField's grid: sample i lies at first + i * step, i from 0 to count - 1. Past its ends Pad keeps the
+# end sample, Repeat starts again after `count` steps (so a longitude closes on itself), Reflect runs back from it.
+class FieldAxis(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = FieldAxis()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsFieldAxis(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def FieldAxisBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # FieldAxis
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # FieldAxis
+    def Count(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # FieldAxis
+    def Past(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # FieldAxis
+    def First(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FieldAxis
+    def Step(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def FieldAxisStart(builder):
+    builder.StartObject(4)
+
+def FieldAxisAddCount(builder, count):
+    builder.PrependUint32Slot(0, count, 0)
+
+def FieldAxisAddPast(builder, past):
+    builder.PrependUint8Slot(1, past, 0)
+
+def FieldAxisAddFirst(builder, first):
+    builder.PrependFloat64Slot(2, first, 0.0)
+
+def FieldAxisAddStep(builder, step):
+    builder.PrependFloat64Slot(3, step, 0.0)
+
+def FieldAxisEnd(builder):
+    return builder.EndObject()
+
+
+
+# Numbers on a regular grid, still or over time: a Table whose rows are the places of the grid. It is a definition, as a
+# Table is, and says nothing of what its numbers are for or where it lies: its coordinates are its own, and whoever reads
+# it works out the place it asks for.
+#
+# Between places the samples round one are mixed along the first axis, then the second, then the third, by the column's
+# kind as two samples in time are; a Whole is the nearest place's, and of a Light whose mixed alpha is 0 the colour is 0. Between two moments a column is mixed as a Table's is.
+# With a `flow` it is followed: the value at x, a share w of the way through a step of h seconds, is the mix by w of
+# sample k at x - v w h and of sample k + 1 at x + v' (1 - w) h, v and v' the flow at x in k and in k + 1.
+class SampledField(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = SampledField()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsSampledField(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def SampledFieldBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # SampledField
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SampledField
+    def Axes(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = FieldAxis()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SampledField
+    def AxesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SampledField
+    def AxesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # SampledField
+    def Columns(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = Column()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SampledField
+    def ColumnsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SampledField
+    def ColumnsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+    # SampledField
+    def Samples(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = TableSamples()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SampledField
+    def SamplesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SampledField
+    def SamplesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+    # SampledField
+    def SampleStep(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # The Sampled Number column that holds how fast the stuff itself moves, along each axis in the axis' units per second
+    # along the samples, as wide as there are axes; 0xFFFFFFFF for none. No column has a `rate` beside it.
+    # SampledField
+    def Flow(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def SampledFieldStart(builder):
+    builder.StartObject(5)
+
+def SampledFieldAddAxes(builder, axes):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(axes), 0)
+
+def SampledFieldStartAxesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SampledFieldAddColumns(builder, columns):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(columns), 0)
+
+def SampledFieldStartColumnsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SampledFieldAddSamples(builder, samples):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(samples), 0)
+
+def SampledFieldStartSamplesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SampledFieldAddSampleStep(builder, sampleStep):
+    builder.PrependInt64Slot(3, sampleStep, 0)
+
+def SampledFieldAddFlow(builder, flow):
+    builder.PrependUint32Slot(4, flow, 4294967295)
+
+def SampledFieldEnd(builder):
+    return builder.EndObject()
+
+
+
 # What a Column leaf (expr.fbs) reads, a component of a column. A component of 0xFFFFFFFE is the row itself and one of
-# 0xFFFFFFFF its author's number, of any column.
+# 0xFFFFFFFF its author's number, of any column. What a Field leaf reads: a component of a SampledField's column.
 class ColumnRead(object):
     __slots__ = ['_tab']
 
@@ -13378,7 +13618,7 @@ def ImageDataEnd(builder):
 
 
 
-# Values of a Column (package.fbs), row after row and in a row component after component: one of the two, the other empty.
+# Values of a Column (package.fbs), row after row and in a row component after component: one of the three, the others empty.
 # All are finite.
 class ColumnData(object):
     __slots__ = ['_tab']
@@ -13456,8 +13696,35 @@ class ColumnData(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         return o == 0
 
+    # ColumnData
+    def Halves(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint16Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 2))
+        return 0
+
+    # ColumnData
+    def HalvesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint16Flags, o)
+        return 0
+
+    # ColumnData
+    def HalvesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ColumnData
+    def HalvesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
 def ColumnDataStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def ColumnDataAddSingles(builder, singles):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(singles), 0)
@@ -13470,6 +13737,12 @@ def ColumnDataAddDoubles(builder, doubles):
 
 def ColumnDataStartDoublesVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def ColumnDataAddHalves(builder, halves):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(halves), 0)
+
+def ColumnDataStartHalvesVector(builder, numElems):
+    return builder.StartVector(2, numElems, 2)
 
 def ColumnDataEnd(builder):
     return builder.EndObject()

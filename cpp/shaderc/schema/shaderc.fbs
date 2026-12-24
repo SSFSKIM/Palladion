@@ -58,6 +58,12 @@ table CheckTexture {
   /// The shader that makes it, or none for an image.
   maker:Check;
   smooth:bool = true;
+  /// Of a field that is numbers on a grid, one of its four: its size in texels, and between what the numbers of each
+  /// component lie.
+  width:uint;
+  height:uint;
+  least:[float];
+  greatest:[float];
 }
 table CheckSampler { smooth:bool = true; wrap_u:ubyte; wrap_v:ubyte; }
 table Check {

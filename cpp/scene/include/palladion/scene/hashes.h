@@ -58,6 +58,7 @@ inline constexpr std::string_view kSeenLayerDomain = "palladion.scene.seen-layer
 inline constexpr std::string_view kSectionsDomain = "palladion.scene.sections.v1";
 inline constexpr std::string_view kShaderProgramDomain = "palladion.scene.shader-program.v1";
 inline constexpr std::string_view kShaderSeedDomain = "palladion.scene.shader-seed.v1";
+inline constexpr std::string_view kFieldSampleDomain = "palladion.scene.field-sample.v1";
 inline constexpr std::string_view kShaderCallDomain = "palladion.scene.shader-call.v1";
 inline constexpr std::string_view kFinishDomain = "palladion.scene.finish.v1";
 inline constexpr std::string_view kLeafGroupDomain = "palladion.scene.leaf-group.v1";
@@ -210,10 +211,13 @@ Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage = nullptr);
 /// compiled with. Not in it: the code, which differs by target, and what the engine wrote round it (Baked.shader_build).
 Hash shader_program_hash(const Hash& source, std::string_view type_name, const Hash& module, std::string_view compiler,
                          Bytes* preimage = nullptr);
+/// H("palladion.scene.field-sample.v1", values, u8 bits, u8 width, u32x3 counts, u32 across): a sample of a field as it lies in
+/// a texture. `values` is the hash of its numbers.
+Hash field_sample_hash(const FieldSample& sample, const Hash& values, Bytes* preimage = nullptr);
 /// The first four bytes, little-endian, of H("palladion.scene.shader-seed.v1", source, u64-counted type name): the author's
 /// own files alone, so that no change to the module moves the grain of a film.
 std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes* preimage = nullptr);
-/// H("palladion.scene.shader-call.v1", u8 point, program, vec(u32 value), vec(u8 1 and the call, or u8 0 and the image),
+/// H("palladion.scene.shader-call.v1", u8 point, program, vec(u32 value), vec(u8 1 and the call, or u8 0 and the image or the field's sample),
 ///   vec(u8 smooth, u8 u, u8 v)); a DataTexel's then u8 format, u32 width, u32 height; a FrameFilter's u8 reach_unit, f32
 ///   reach. The seed follows from the program's own parts, and is not in it.
 Hash shader_call_hash(const ShaderCall& c, Bytes* preimage = nullptr);

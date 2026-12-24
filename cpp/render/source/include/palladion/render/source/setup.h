@@ -25,6 +25,8 @@ namespace palladion::render::source {
 struct Parts {
   // ActiveTiles: the view's storage goes back tile by tile, and the folds read only what is there.
   regions::ViewReads reads = regions::ViewReads::Whole;
+  // On Apple's GPUs a view's transparent layers in tile memory (view3d::Layers::TileMemory).
+  bool tile_layers = false;
   // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
   bool under = true;  // register_shutter's

@@ -369,12 +369,18 @@ std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes*
   return std::uint32_t(h.bytes[0]) | std::uint32_t(h.bytes[1]) << 8 | std::uint32_t(h.bytes[2]) << 16 | std::uint32_t(h.bytes[3]) << 24;
 }
 
+Hash field_sample_hash(const FieldSample& s, const Hash& values, Bytes* preimage) {
+  Encoder e(kFieldSampleDomain, preimage);
+  e.hash(values).u8(s.bits).u8(s.width).u32(s.count[0]).u32(s.count[1]).u32(s.count[2]).u32(s.across);
+  return e.done();
+}
+
 Hash shader_call_hash(const ShaderCall& c, Bytes* preimage) {
   Encoder e(kShaderCallDomain, preimage);
   e.u8(std::uint8_t(c.point)).hash(c.program).count(c.values);
   for (const std::uint32_t v : c.values) e.u32(v);
   e.count(c.textures);
-  for (const ShaderCall::Texture& t : c.textures) e.present(bool(t.made)).hash(t.made ? t.made->hash : t.image);
+  for (const ShaderCall::Texture& t : c.textures) e.present(bool(t.made)).hash(t.made ? t.made->hash : t.sample ? t.sample->hash : t.image);
   e.count(c.samplers);
   for (const ShaderCall::Sampler& s : c.samplers) e.present(s.smooth).u8(std::uint8_t(s.u)).u8(std::uint8_t(s.v));
   if (c.point == schema::ShaderPoint::DataTexel) e.u8(std::uint8_t(c.format)).u32(c.width).u32(c.height);

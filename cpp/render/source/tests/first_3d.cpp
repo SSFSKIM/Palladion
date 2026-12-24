@@ -136,6 +136,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   parts.under = !arm.ends_with("views2-");
   parts.two_views = !parts.under || arm.ends_with("2");
   parts.lit = arm.ends_with("lit") || arm.ends_with("given2");
+  if (arm.ends_with("tiles")) parts.tile_layers = true;
   if (arm == "regions") parts.reads = regions::ViewReads::ActiveTiles;
   // Every view stored and read back, whatever a frame of one step could do without it.
   if (arm.ends_with("stored"))
@@ -248,6 +249,7 @@ int main(int argc, char** argv) try {
   // stay on the device, as an encoder there takes them, with no encoder running.
   // views2, surface-views2: a moving shutter from two views and a lookup in place of one view for every step. With a -:
   // what both views hide is not looked for.
+  // tiles, surface-tiles: on Apple, a view's layers kept in tile memory.
   // given2, surface-given2: the same from views that nodes of their own draw and light, as a frame with shadows has them.
   // lit, surface-lit: each view shaded from its surfaces, with no shadow.
   const std::string_view arm = argc >= 10 ? argv[9] : "";

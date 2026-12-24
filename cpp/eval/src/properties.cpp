@@ -81,6 +81,7 @@ constexpr PropertyInfo kRows[] = {
     {P::LensShift, "lens_shift", 2, {0, 0}},
     {P::EdgeSoftness, "edge_softness", 1, {0}},
     {P::Grain, "grain", 1, {0}},
+    {P::SampleTime, "sample_time", 1, {0}},
     {P::Bloom, "bloom", 1, {0}},
     {P::BloomFrom, "bloom_from", 1, {1}},
     {P::Halation, "halation", 1, {0}},
