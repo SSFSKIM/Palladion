@@ -2,8 +2,8 @@
 // exactly rounded samples at edges; the summary averages are not an equivalent source when overlay coverage varies.
 //
 // For a kernel in a module with NO_CONTRACT, compiled after the generated views.slang (ocioViewTransform). It declares
-// its push block `g` with `float* tables` (four floats of linear background, then the view transforms' tables) and
-// `uint flags` (HAS_VIEW, HAS_OVERLAY; bits 8 to 15 the view transform). composite.h's composite_step::Inputs has the values.
+// its push block `g` with `float* tables` (the linear background, the exposure where there is one, then the view transforms'
+// tables) and `uint flags` (HAS_VIEW, HAS_OVERLAY; bits 8 to 14 the view transform; EXPOSED). composite.h's composite_step::Inputs has the values.
 #include "../tier1/half16.slang"
 #include "overlay_record.slang"
 
@@ -17,7 +17,7 @@ struct View {
     DescriptorHandle<Texture2D<uint>> edge;
 };
 
-static const uint HAS_VIEW = 1u, HAS_OVERLAY = 2u;
+static const uint HAS_VIEW = 1u, HAS_OVERLAY = 2u, EXPOSED = 0x8000u;
 float ocioTableAt(uint i) { return g.tables[4u + i]; }
 float srgbEncode1(float x) {
     float a = abs(x);
@@ -33,9 +33,15 @@ float3 srgbEncode(float3 v) { return float3(srgbEncode1(v.x), srgbEncode1(v.y), 
 float3 srgbDecode(float3 v) { return float3(srgbDecode1(v.x), srgbDecode1(v.y), srgbDecode1(v.z)); }
 
 float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
+float3 viewTransform(float3 x) {
+    if ((g.flags >> 8 & 0x7fu) == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
+    return srgbDecode(ocioViewTransform(g.flags >> 8 & 0x7fu, x));
+}
+// Under a finish's exposure the look sees its light so, and gives it back as light that has none: whoever finishes the picture
+// (finish_picture.slang) multiplies all of it by that, what is drawn too.
 float3 toneMap(float3 x) {
-    if ((g.flags >> 8 & 0xffu) == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
-    return srgbDecode(ocioViewTransform(g.flags >> 8 & 0xffu, x));
+    if ((g.flags & EXPOSED) == 0u) return viewTransform(x);
+    return viewTransform(x * g.tables[3]) / g.tables[3];
 }
 
 struct OverlayRec {

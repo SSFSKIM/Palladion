@@ -31,11 +31,13 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <vector>
 
+#include "palladion/eval/finish.h"
 #include "palladion/eval/loose_curves.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/draw_groups.h"
@@ -608,6 +610,14 @@ struct ShaderCall {
   Hash hash;
 };
 
+/// What is done to the whole picture at the frame's start (package.fbs FrameFinish), in a frame where it changes something.
+/// `fixed`: the drawings that lie over it, taken out of the overlay, as they are in the middle of the shutter; null for
+/// none. It has no base and is not over_scene.
+struct Finish : eval::FinishNumbers {
+  std::shared_ptr<const OverlayStep> fixed;
+  Hash hash;
+};
+
 struct FrameDescription {
   std::shared_ptr<const View> view;
   std::shared_ptr<const Scene3> scene3;
@@ -615,6 +625,9 @@ struct FrameDescription {
   std::vector<std::shared_ptr<const OverlayStep>> overlay;
   /// What is done to the whole frame then, in order, at its first instant. One that changes nothing is not here.
   std::vector<std::shared_ptr<const ShaderCall>> effects;
+  std::shared_ptr<const Finish> finish;
+  /// One for all frames of a scene: the picture may be brighter than white before its finish (snapshot.fbs).
+  bool above_white = false;
   /// sections_digest over the above.
   Hash digest;
   /// What the producer pins beyond the sections (the opened scene).
@@ -685,6 +698,9 @@ class DescriptionBuilder {
                     std::optional<Vec3> base = std::nullopt, std::vector<DrawGroup> groups = {}, bool over_scene = false);
   /// The frame's next effect. A call is sealed here, and what it reads before it (seal).
   void effect(ShaderCall c);
+  /// The frame's finish. Its hash is made here.
+  void finished(Finish f);
+  void above_white(bool may) { above_white_ = may; }
   void pin(std::shared_ptr<const void> p);
 
   /// The description; the builder is left empty.
@@ -698,6 +714,8 @@ class DescriptionBuilder {
   Vec3d origin_{};
   std::vector<std::shared_ptr<const OverlayStep>> overlay_;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;
+  std::shared_ptr<const Finish> finish_;
+  bool above_white_ = false;
   std::vector<std::shared_ptr<const void>> pins_;
 };
 
@@ -719,6 +737,15 @@ std::shared_ptr<const OverlayStep> make_overlay_step(std::span<const Draw2* cons
 /// list that holds still).
 std::shared_ptr<const OverlayStep> with_header(std::shared_ptr<const OverlayStep> step,
                                                std::optional<OverlayHeader> header);
+
+/// An overlay step that owns `draws`, in resolved paint order, with `groups` over them.
+std::shared_ptr<const OverlayStep> own_overlay_step(std::vector<Draw2> draws, std::vector<DrawGroup> groups = {},
+                                                    std::optional<OverlayHeader> header = std::nullopt);
+
+/// Takes what lies over a finish out of `steps`, one of a frame's or its shutter's: `fixed` tells its draws by their entity
+/// (eval/finish.h over_finish). Steps that are equal then are stored once. Gives those of the middle one, or null for none.
+std::shared_ptr<const OverlayStep> take_over_finish(std::vector<std::shared_ptr<const OverlayStep>>& steps,
+                                                    const std::function<bool(std::uint32_t)>& fixed);
 
 /// Whether the frame's steps lie on a base (OverlayStep::base).
 bool needs_base(const FrameDescription& d);

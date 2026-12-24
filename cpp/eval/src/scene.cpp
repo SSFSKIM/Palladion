@@ -17,6 +17,7 @@
 #include <unordered_map>
 
 #include "palladion/eval/bake.h"
+#include "palladion/eval/finish.h"
 #include "palladion/eval/plot.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/properties.h"
@@ -499,6 +500,10 @@ bool Preparer::run() {
   if (const S::Vec3* bg = comp_->background()) e_.background = {bg->x(), bg->y(), bg->z()};
   e_.look = comp_->look();
   e_.effects = comp_->effects() && comp_->effects()->size() > 0;
+  if (comp_->nodes() && comp_->finish() < comp_->nodes()->size()) {
+    e_.finish = std::int32_t(comp_->finish());
+    e_.above_white = may_pass_white(*comp_), e_.grain = may_have_grain(*comp_);
+  }
   if (const S::Vec2* fs = comp_->frame_size()) e_.frame_size = {fs->x(), fs->y()};
   e_.view_group = comp_->view_group();  // a node, or none (validate_expressions' check_view_group)
   // Curves are flattened to 2^-16 of the frame's height, in frame units (0.033 px at
@@ -576,6 +581,15 @@ bool Preparer::run() {
                                  comp_->nodes()->Get(en->node())->kind_type() == S::NodeKind::Glyph))
         e_.nodes[en->node()].entity = k;
     }
+  if (const auto* over = e_.finish >= 0 ? comp_->nodes()->Get(std::uint32_t(e_.finish))->kind_as_FrameFinish()->over() : nullptr;
+      over && over->size() && pkg.entities()) {
+    std::vector<char> fixed(count, 0);  // the nodes named, and those under them
+    for (const std::uint32_t i : *over) fixed[i] = 1;
+    for (std::uint32_t i = 0; i < count; ++i) fixed[i] = fixed[i] || (e_.nodes[i].parent >= 0 && fixed[std::size_t(e_.nodes[i].parent)]);
+    e_.fixed_entity.resize(pkg.entities()->size(), 0);
+    for (std::uint32_t k = 1; k < pkg.entities()->size(); ++k)
+      if (const std::uint32_t n = pkg.entities()->Get(k)->node(); n < count) e_.fixed_entity[k] = fixed[n];
+  }
   bool ok = true;
   for (std::uint32_t i = 0; i < count; ++i) ok = node(i) && ok;
   if (!ok) return false;
@@ -744,6 +758,7 @@ bool Preparer::run() {
         }
       });
     }
+    if (e_.finish >= 0) e_.snapshot_nodes.push_back(std::uint32_t(e_.finish));
     for (const Ordered& o : e_.ordered)  // where it is painted, and whether what holds that place shows
       e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), o.reach.begin(), o.reach.end());
     if (three_d) {
@@ -821,6 +836,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::FormPaint:
     case S::NodeKind::FormLight:
     case S::NodeKind::Table:
+    case S::NodeKind::FrameFinish:
       return true;
     case S::NodeKind::Form: {  // its marks, as an ExprPath's points
       ExprPathPrep& x = p.expr_path;

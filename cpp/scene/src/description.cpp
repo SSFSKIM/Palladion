@@ -113,6 +113,49 @@ std::shared_ptr<const OverlayStep> make_overlay_step(std::span<const Draw2* cons
   return s;
 }
 
+std::shared_ptr<const OverlayStep> own_overlay_step(std::vector<Draw2> draws, std::vector<DrawGroup> groups,
+                                                    std::optional<OverlayHeader> header) {
+  auto block = std::make_shared<std::vector<Draw2>>(std::move(draws));
+  std::vector<const Draw2*> order;
+  order.reserve(block->size());
+  for (const Draw2& d : *block) order.push_back(&d);
+  auto step = make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}, header);
+  return groups.empty() ? step : with_groups(std::move(step), std::move(groups));
+}
+
+std::shared_ptr<const OverlayStep> take_over_finish(std::vector<std::shared_ptr<const OverlayStep>>& steps,
+                                                    const std::function<bool(std::uint32_t)>& fixed) {
+  std::shared_ptr<const OverlayStep> over;
+  const std::size_t middle = steps.size() / 2;
+  bool taken = false;
+  for (std::size_t k = 0; k < steps.size(); ++k) {
+    const std::shared_ptr<const OverlayStep> whole = steps[k];
+    const std::size_t count = whole->draws.size();
+    const std::size_t from = eval::over_finish(count, [&](std::size_t i) { return fixed(whole->draws[i]->entity); }, [&](const auto& group) {
+      for (const DrawGroup& g : whole->groups) group(g.first, g.last);
+    });
+    if (from == count) continue;
+    taken = true;
+    const auto part = [&](std::size_t first, std::size_t last) {
+      std::vector<const Draw2*> draws(whole->draws.begin() + std::ptrdiff_t(first), whole->draws.begin() + std::ptrdiff_t(last));
+      std::vector<DrawGroup> groups;
+      for (DrawGroup g : whole->groups)
+        if (g.first >= first && g.last <= last && g.first < g.last) {
+          g.first -= std::uint32_t(first), g.last -= std::uint32_t(first);
+          if (g.mask != MaskKind::None) g.mask_first -= std::uint32_t(first);
+          groups.push_back(g);
+        }
+      const bool in_view = std::ranges::any_of(draws, [](const Draw2* d) { return d->place == Place::InView; });
+      auto step = make_overlay_step(std::move(draws), {whole}, in_view ? whole->header : std::nullopt);
+      return groups.empty() ? step : with_groups(std::move(step), std::move(groups));
+    };
+    steps[k] = part(0, from);
+    if (k == middle) over = part(from, count);
+  }
+  if (taken && std::ranges::all_of(steps, [&](const auto& s) { return s->hash == steps[0]->hash; })) steps.resize(1);
+  return over;
+}
+
 namespace {
 Hash step_hash(const OverlayStep& s) { return overlay_step_hash(s.header, s.list, nullptr, s.base, s.groups, s.over_scene); }
 
@@ -258,19 +301,19 @@ void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain
 
 void DescriptionBuilder::overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header,
                                       std::optional<Vec3> base, std::vector<DrawGroup> groups, bool over_scene) {
-  auto block = std::make_shared<std::vector<Draw2>>(std::move(draws));
-  std::vector<const Draw2*> order;
-  order.reserve(block->size());
-  for (const Draw2& d : *block) order.push_back(&d);
-  overlay_.push_back(make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}, header));
+  overlay_.push_back(own_overlay_step(std::move(draws), std::move(groups), header));
   if (base) overlay_.back() = with_base(std::move(overlay_.back()), *base);
-  if (!groups.empty()) overlay_.back() = with_groups(std::move(overlay_.back()), std::move(groups));
   if (over_scene) overlay_.back() = with_over_scene(std::move(overlay_.back()));
 }
 
 void DescriptionBuilder::effect(ShaderCall c) {
   seal(c);
   effects_.push_back(std::make_shared<const ShaderCall>(std::move(c)));
+}
+
+void DescriptionBuilder::finished(Finish f) {
+  f.hash = finish_hash(f);
+  finish_ = std::make_shared<const Finish>(std::move(f));
 }
 
 void DescriptionBuilder::pin(std::shared_ptr<const void> p) { pins_.push_back(std::move(p)); }
@@ -290,7 +333,8 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   steps.reserve(d->overlay.size());
   for (const auto& s : d->overlay) steps.push_back(s->hash);
   d->effects = std::move(effects_);
-  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look, d->effects);
+  d->finish = std::move(finish_), d->above_white = above_white_;
+  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look, d->effects, d->finish.get(), d->above_white);
   *this = DescriptionBuilder{};
   return d;
 }
@@ -629,6 +673,18 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       in.fail("tier1", "its lights do not name their values at the same shutter steps");
   }
   for (std::size_t k = 0; k < d.effects.size(); ++k) in.shader("effects[" + std::to_string(k) + "]", d.effects[k].get(), true);
+  if (d.finish) {
+    if (const OverlayStep* s = d.finish->fixed.get()) {
+      for (std::size_t j = 0; j < s->draws.size(); ++j)
+        if (s->draws[j]) in.draw2("finish.fixed.draws[" + std::to_string(j) + "]", *s->draws[j]);
+      in.check("finish.fixed.list", s->list, overlay_list_hash(s->draws), "list hash");
+      in.check("finish.fixed", s->hash, step_hash(*s), "hash");
+      in.groups("finish.fixed", *s);
+      if (s->header || s->over_scene || std::ranges::any_of(s->draws, [](const Draw2* x) { return x->place == Place::InView; }))
+        in.fail("finish.fixed", "holds what the camera moves, or is said to lie over 3D");
+    }
+    in.check("finish", d.finish->hash, finish_hash(*d.finish), "hash");
+  }
   std::vector<Hash> steps;
   bool steps_whole = true;
   const bool based = needs_base(d);
@@ -682,11 +738,11 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
   else if (n > 1 && steps_whole && std::all_of(steps.begin() + 1, steps.end(), [&](const Hash& h) { return h == steps[0]; }))
     count.fail("overlay.steps", std::to_string(n) + " bit-identical entries; store them once (one frame has one encoding)");
   if (d.view && d.scene3 && steps_whole)
-    in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps, nullptr, d.view->look, d.effects), "sections digest");
+    in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps, nullptr, d.view->look, d.effects, d.finish.get(), d.above_white), "sections digest");
   if (out.items().empty()) {  // else the snapshot would read what is absent or misnamed
     FrameDescription bare = d;  // a snapshot has no pictures yet: a colour of each one's own stands for it
-    for (auto& step : bare.overlay) {
-      if (std::none_of(step->draws.begin(), step->draws.end(), [](const Draw2* x) { return x->picture || x->field || x->form || x->rest; })) continue;
+    const auto plain = [](std::shared_ptr<const OverlayStep>& step) {
+      if (std::none_of(step->draws.begin(), step->draws.end(), [](const Draw2* x) { return x->picture || x->field || x->form || x->rest; })) return;
       auto block = std::make_shared<std::vector<Draw2>>();
       std::vector<const Draw2*> order;
       block->reserve(step->draws.size());
@@ -703,6 +759,12 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       auto stand = make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}, step->header);
       if (step->base) stand = with_base(std::move(stand), *step->base);
       step = with_groups(std::move(stand), step->groups);
+    };
+    for (auto& step : bare.overlay) plain(step);
+    if (bare.finish && bare.finish->fixed) {
+      Finish f = *bare.finish;
+      plain(f.fixed);
+      bare.finish = std::make_shared<const Finish>(std::move(f));
     }
     ir::Diagnostics snap = ir::validate_snapshot(to_snapshot(bare), shutter_steps, ir::SnapshotChecks::Full);
     std::swap(out, snap);

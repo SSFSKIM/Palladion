@@ -141,6 +141,16 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
   std::shared_ptr<FrameData> out(new FrameData);
   out->frame_ = std::move(frame);
   out->layers_ = std::move(layers);
+  if (const auto& finish = out->frame_->finish; finish && finish->fixed) {
+    auto all = std::make_shared<scene::FrameDescription>(*out->drawn());
+    all->overlay.push_back(finish->fixed);
+    out->all_ = std::move(all);
+    if (out->layers_) {
+      auto with = std::make_shared<FrameLayers>(*out->layers_);
+      with->drawn = out->all_, with->read.emplace_back();
+      out->layers_ = std::move(with);
+    }
+  }
   const auto& steps = out->drawn()->overlay;
   for (uint32_t k = 0; k < steps.size(); ++k) {
     if (!steps[k] || out->slot(steps[k]->hash)) continue;

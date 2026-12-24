@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -491,6 +492,38 @@ struct Checker {
     }
   }
 
+  /// The frame's finish (snapshot.fbs FinishSection).
+  void finish(const At& at, const S::FinishSection& f) {
+    const auto held = [&](const char* name, float v, float low, float high = std::numeric_limits<float>::max()) {
+      if (!(v >= low && v <= high)) fail(at(name), "outside its range, or no number");
+    };
+    held(".bloom", f.bloom(), 0, 1), held(".bloom_from", f.bloom_from(), 0), held(".halation", f.halation(), 0);
+    held(".contrast", f.contrast(), 0), held(".contrast_around", f.contrast_around(), std::numeric_limits<float>::min());
+    held(".saturation", f.saturation(), 0), held(".grain", f.grain(), 0), held(".exposure", f.exposure(), std::numeric_limits<float>::min());
+    bool tints = false;
+    const auto tint = [&](const char* name, const S::Vec3f* v) {
+      if (!present(at(name), v)) return;
+      for (const float x : {v->x(), v->y(), v->z()}) held(name, x, -1, 1), tints = tints || x != 0;
+    };
+    tint(".tint_darks", f.tint_darks()), tint(".tint_lights", f.tint_lights());
+    const S::FinishSectionT base;
+    const bool spreads = f.bloom() > 0 || f.halation() > 0, grain = f.grain() > 0;
+    if (!spreads && f.bloom_from() != base.bloom_from) fail(at(".bloom_from"), "stated where nothing glows");
+    if (f.contrast() == 1 && f.contrast_around() != base.contrast_around) fail(at(".contrast_around"), "stated without a contrast");
+    if (!grain && f.time() != 0) fail(at(".time"), "stated without grain");
+    if (!spreads && !tints && !grain && f.contrast() == 1 && f.saturation() == 1 && f.exposure() == 1)
+      fail(at, "changes nothing; the section is then absent");
+    const S::OverlayStep* s = f.fixed();
+    if (!s) return;
+    const At fixed = at(".fixed");
+    if (!s->draws() || s->draws()->size() == 0) return fail(fixed(".draws"), "none; the step is then absent");
+    draws2d(fixed(".draws"), s->draws());
+    groups(fixed(".groups"), *s);
+    if (s->base()) fail(fixed(".base"), "present; these draws lie on the finished picture");
+    for (flatbuffers::uoffset_t i = 0; i < s->draws()->size(); ++i)
+      if (s->draws()->Get(i)->scene_map()) fail(fixed(".draws")[i](".scene_map"), "on a draw that the camera does not move");
+  }
+
   void overlay(const At& at, const S::OverlaySection& o) {
     tables<S::OverlayStep>(at(".steps"), o.steps());
     if (const auto* steps = o.steps())
@@ -539,6 +572,7 @@ Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t sh
   const bool lit = t != nullptr && (scene_referred(t->draws()) || scene_referred(t->cards()));
   if (c.present(view, snapshot.view())) c.view(view, *snapshot.view(), tier1_empty, lit);
   if (c.present(tier1, t)) c.tier1(tier1, *t, lit);
+  if (snapshot.finish()) c.finish(At{nullptr, "finish"}, *snapshot.finish());
   if (c.present(overlay, snapshot.overlay())) {
     c.overlay(overlay, *snapshot.overlay());
     if (const auto* steps = snapshot.overlay()->steps()) {

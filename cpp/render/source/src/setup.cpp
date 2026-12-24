@@ -15,6 +15,7 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
+#include "palladion/render/loop/finish.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/mix.h"
 #include "palladion/render/loop/outputs.h"
@@ -99,6 +100,12 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
                                                            std::shared_ptr<const package::Package> shaders) {
   graph::Registry r(base);
   package::add_shaders(r, std::move(shaders));
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  loop::register_finish(r);
   return r.freeze();
 }
 

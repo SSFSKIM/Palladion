@@ -185,6 +185,8 @@ class OpenedScene {
 
   /// Whether something of the scene may lie in the 3D pass, at whatever frame: a surface, or content on a plane in the world.
   bool draws_3d() const;
+  /// Whether a frame may have a finish, or be marked as one whose picture may pass white (description.h).
+  bool may_finish() const;
 
   /// Whether frames `a` and `b` under `shutter` have the same description because nothing
   /// the frame program evaluates can vary from the opening of the earlier's shutter to the last

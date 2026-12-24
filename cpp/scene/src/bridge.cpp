@@ -193,6 +193,14 @@ class Reader {
     return out;
   }
 
+  std::vector<DrawGroup> groups(const flatbuffers::Vector<const S::DrawGroup*>* v) {
+    std::vector<DrawGroup> out;
+    if (v)
+      for (const S::DrawGroup* g : *v)
+        out.push_back({g->first(), g->last(), g->mask_first(), g->mask(), g->clipped(), g->isolate(), g->blend(), g->opacity()});
+    return out;
+  }
+
   std::optional<View> view(const S::ViewSection& v) {
     View r;
     const S::Vec3f* background = need(v.background(), "view.background");
@@ -466,14 +474,24 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
       auto draws = in.draws2(steps->Get(k)->draws(), "overlay.steps[" + std::to_string(k) + "].draws");
       if (!draws) return nullptr;
       const S::Vec3f* base = steps->Get(k)->base();
-      std::vector<DrawGroup> groups;
-      if (const auto* v = steps->Get(k)->groups())
-        for (const S::DrawGroup* g : *v)
-          groups.push_back({g->first(), g->last(), g->mask_first(), g->mask(), g->clipped(), g->isolate(), g->blend(),
-                            g->opacity()});
       out.overlay_step(std::move(*draws), std::nullopt, base ? std::optional(vec(*base)) : std::nullopt,
-                       std::move(groups));
+                       in.groups(steps->Get(k)->groups()));
     }
+  if (const S::FinishSection* x = snapshot.finish()) {
+    Finish f;
+    f.bloom = x->bloom(), f.bloom_from = x->bloom_from(), f.halation = x->halation();
+    f.contrast = x->contrast(), f.contrast_around = x->contrast_around(), f.saturation = x->saturation();
+    if (x->tint_darks()) f.tint_darks = vec(*x->tint_darks());
+    if (x->tint_lights()) f.tint_lights = vec(*x->tint_lights());
+    f.grain = x->grain(), f.exposure = x->exposure(), f.time = x->time();
+    if (const S::OverlayStep* s = x->fixed()) {
+      auto draws = in.draws2(s->draws(), "finish.fixed.draws");
+      if (!draws) return nullptr;
+      f.fixed = own_overlay_step(std::move(*draws), in.groups(s->groups()));
+    }
+    out.finished(std::move(f));
+  }
+  out.above_white(snapshot.above_white());
   return out.finish();
 }
 
@@ -589,7 +607,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
   }
   s.overlay = std::make_unique<S::OverlaySectionT>();
   bool dropped = false;  // a draw, by composing
-  for (const auto& step : d.overlay) {
+  const auto written = [&](const std::shared_ptr<const OverlayStep>& step) {
     auto o = std::make_unique<S::OverlayStepT>();
     if (step) {
       std::vector<std::uint32_t> at;  // for the groups: where each draw is among those left
@@ -610,8 +628,20 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
                                  g.mask, g.clipped, g.isolate, g.blend, g.opacity);
       if (step->base) o->base = vec3f(*step->base);
     }
-    s.overlay->steps.push_back(std::move(o));
+    return o;
+  };
+  for (const auto& step : d.overlay) s.overlay->steps.push_back(written(step));
+  if (d.finish) {
+    const Finish& f = *d.finish;
+    s.finish = std::make_unique<S::FinishSectionT>();
+    S::FinishSectionT& x = *s.finish;
+    x.bloom = f.bloom, x.bloom_from = f.bloom_from, x.halation = f.halation;
+    x.contrast = f.contrast, x.contrast_around = f.contrast_around, x.saturation = f.saturation;
+    x.tint_darks = vec3f(f.tint_darks), x.tint_lights = vec3f(f.tint_lights);
+    x.grain = f.grain, x.exposure = f.exposure, x.time = f.time;
+    if (f.fixed) x.fixed = written(f.fixed);
   }
+  s.above_white = d.above_white;
   const auto blends = [](const auto& o) {
     return ir::blends_with_ground(
         o->draws.size(), [&](std::size_t i) { return o->draws[i]->blend.value_or(S::BlendMode::Normal); },

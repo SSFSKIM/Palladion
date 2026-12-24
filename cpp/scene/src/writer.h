@@ -288,6 +288,8 @@ class Writer {
   bool overlay_finite() const { return finite_; }
   /// Whether every value of an effect is a finite number.
   bool effects_finite() const { return effects_finite_; }
+  /// The name of a number of the scene's finish that is none at the frame's start, or nothing.
+  const std::string& finish_fault() const { return finish_fault_; }
 
  private:
   static constexpr std::size_t kResident = std::size_t(-1);  // a scene index: the resident scene
@@ -568,6 +570,8 @@ class Writer {
   float exposure_ = 0;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening
   bool effects_finite_ = true;
+  std::optional<eval::FinishNumbers> finish_;  // at the opening
+  std::string finish_fault_;
   std::optional<eval::LightSteps> light_;  // a frame with a 3D draw or card: its light, step by step
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none
   std::vector<std::uint32_t> chain_;  // exact_values' scratch: a node and its ancestors below the group

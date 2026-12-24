@@ -298,14 +298,30 @@ Hash list_root(std::string_view domain, std::uint64_t leaves, std::span<const Ha
 }
 
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps, Bytes* preimage,
-                     schema::Look look, std::span<const std::shared_ptr<const ShaderCall>> effects) {
+                     schema::Look look, std::span<const std::shared_ptr<const ShaderCall>> effects, const Finish* finish,
+                     bool above_white) {
   Encoder e(kSectionsDomain, preimage);
   e.hash(view).hash(scene3).count(overlay_steps).hashes(overlay_steps);
-  if (look != schema::Look::Film || !effects.empty()) e.u8(std::uint8_t(look));
-  if (!effects.empty()) {
+  const bool finished = finish || above_white, more = !effects.empty() || finished;
+  if (look != schema::Look::Film || more) e.u8(std::uint8_t(look));
+  if (more) {
     e.count(effects);
     for (const auto& c : effects) e.hash(c ? c->hash : Hash{});
   }
+  if (finished) {
+    e.u8(above_white).present(finish != nullptr);
+    if (finish) e.hash(finish->hash);
+  }
+  return e.done();
+}
+
+Hash finish_hash(const Finish& f, Bytes* preimage) {
+  Encoder e(kFinishDomain, preimage);
+  for (const float v : {f.bloom, f.bloom_from, f.halation, f.contrast, f.contrast_around, f.saturation}) e.f32(v);
+  for (const auto& tint : {f.tint_darks, f.tint_lights})
+    for (const float v : tint) e.f32(v);
+  e.f32(f.grain).f32(f.exposure).u64(std::uint64_t(f.time)).present(f.fixed != nullptr);
+  if (f.fixed) e.hash(f.fixed->hash);
   return e.done();
 }
 

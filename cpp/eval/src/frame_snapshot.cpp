@@ -106,6 +106,7 @@
 #include <utility>
 
 #include "palladion/eval/curve_clip.h"
+#include "palladion/eval/finish.h"
 #include "palladion/eval/loose_curves.h"
 #include "palladion/ir/draw_groups.h"
 #include "palladion/ir/hash.h"
@@ -1203,6 +1204,74 @@ Realized realize(const SceneEvaluator::Impl& e, std::int64_t opens, std::span<co
   return out;
 }
 
+/// A step's bytes but for its entities, by which two are told apart.
+std::vector<std::uint8_t> encoded(const S::OverlayStepT& step) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::OverlayStep::Pack(fbb, &step));
+  return ir::canonical_encoding(ir::object_of<S::OverlayStep>(), *flatbuffers::GetRoot<flatbuffers::Table>(fbb.GetBufferPointer()));
+}
+
+/// The snapshot `bytes` under the finish of the frame that starts at `opens` (package.fbs FrameFinish): what is fixed to the frame
+/// is taken out of the overlay and laid over it. The frame program does the same to a description (writer.cpp).
+std::vector<std::uint8_t> finished(const SceneEvaluator::Impl& e, std::int64_t opens, std::vector<std::uint8_t> bytes, std::string& fault) {
+  const EvaluatedScene at = e.evaluate(opens);
+  const std::optional<FinishNumbers> n =
+      finish_at([&](S::PropertyId id, std::size_t x) { return at.nodes[std::size_t(e.finish)][id][x]; }, opens, &fault);
+  if (!n && !e.above_white) return bytes;
+  const std::unique_ptr<S::FrameSnapshotT> s(flatbuffers::GetRoot<S::FrameSnapshot>(bytes.data())->UnPack());
+  s->above_white = e.above_white;
+  if (n) {
+    s->finish = std::make_unique<S::FinishSectionT>();
+    S::FinishSectionT& f = *s->finish;
+    f.bloom = n->bloom, f.bloom_from = n->bloom_from, f.halation = n->halation;
+    f.contrast = n->contrast, f.contrast_around = n->contrast_around, f.saturation = n->saturation;
+    f.tint_darks = std::make_unique<S::Vec3f>(n->tint_darks[0], n->tint_darks[1], n->tint_darks[2]);
+    f.tint_lights = std::make_unique<S::Vec3f>(n->tint_lights[0], n->tint_lights[1], n->tint_lights[2]);
+    f.grain = n->grain, f.exposure = n->exposure, f.time = n->time;
+    auto& steps = s->overlay->steps;
+    const std::size_t middle = steps.size() / 2;
+    bool taken = false;
+    for (std::size_t k = 0; k < steps.size(); ++k) {
+      S::OverlayStepT& step = *steps[k];
+      const std::size_t count = step.draws.size();
+      const std::size_t from = over_finish(count, [&](std::size_t i) { return e.fixed(step.draws[i]->entity); }, [&](const auto& group) {
+        for (const S::DrawGroup& g : step.groups) group(g.first(), g.last());
+      });
+      if (from == count) continue;
+      taken = true;
+      auto over = std::make_unique<S::OverlayStepT>();
+      over->draws.assign(std::make_move_iterator(step.draws.begin() + std::ptrdiff_t(from)), std::make_move_iterator(step.draws.end()));
+      step.draws.resize(from);
+      const auto by = std::uint32_t(from);
+      for (const S::DrawGroup& g : step.groups)
+        if (g.first() >= from)
+          over->groups.emplace_back(g.first() - by, g.last() - by, g.mask() == S::MaskKind::None ? g.mask_first() : g.mask_first() - by, g.mask(),
+                                    g.clipped(), g.isolate(), g.blend(), g.opacity());
+      std::erase_if(step.groups, [&](const S::DrawGroup& g) { return g.first() >= from; });
+      if (k == middle) f.fixed = std::move(over);
+    }
+    const auto blends = [](const auto& step) {
+      return ir::blends_with_ground(
+          step->draws.size(), [&](std::size_t i) { return step->draws[i]->blend.value_or(S::BlendMode::Normal); },
+          [&](const auto& take) {
+            for (const S::DrawGroup& g : step->groups)
+              take(g.first(), g.last(), ir::isolates(g.isolate(), g.opacity(), g.blend(), g.mask()), g.blend());
+          });
+    };
+    if (taken && std::ranges::none_of(steps, blends))
+      for (auto& step : steps) step->base.reset();
+    if (taken && steps.size() > 1) {
+      const std::vector<std::uint8_t> first = encoded(*steps[0]);
+      if (std::all_of(steps.begin() + 1, steps.end(), [&](const auto& step) { return encoded(*step) == first; })) steps.resize(1);
+    }
+  }
+  flatbuffers::FlatBufferBuilder fbb(bytes.size());
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::FrameSnapshot::Pack(fbb, s.get()));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
 }  // namespace
 
 /// A path's points narrowed to float32 for the snapshot's InlinePath (declared in
@@ -1560,6 +1629,12 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   // (EvaluatedPath::Refusal) refuses the frame (geometry nothing draws does neither).
   if (!settle_incomplete(r.unresolved, frame, *impl_->pkg->composition(), impl_->grid, diagnostics, loose)) return std::nullopt;
   std::vector<std::uint8_t> bytes = std::move(r.bytes);
+  if (impl_->finish >= 0) {
+    std::string fault;
+    bytes = finished(*impl_, opens, std::move(bytes), fault);
+    if (!fault.empty()) finish_fault(frame, fault, diagnostics);
+    if (!fault.empty()) return std::nullopt;
+  }
   // Every snapshot leaves in its one encoding. A non-finite transform (an overflowing
   // scale, a camera of zero scale) or a package value no snapshot holds is the scene's;
   // any other failure is the evaluator's defect. The self-check (ir/self_check.h) adds

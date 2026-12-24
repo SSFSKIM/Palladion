@@ -930,6 +930,13 @@ struct SceneEvaluator::Impl {
   /// The scene has effects (Composition.effects), which none holds either.
   bool effects = false;
   bool has_snapshots() const { return !pictures && !effects; }
+  /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
+  /// over_finish), empty for none.
+  std::int32_t finish = -1;
+  std::vector<char> fixed_entity;
+  bool fixed(std::uint32_t entity) const { return entity < fixed_entity.size() && fixed_entity[entity]; }
+  /// The mark of every frame of the scene (finish.h may_pass_white), and whether one may have grain.
+  bool above_white = false, grain = false;
   // Scenes the computations of captures.h run their steps in, reused: a free one
   // has every node blank and no read taken.
   struct Scratch {

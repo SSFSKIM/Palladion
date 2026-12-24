@@ -56,6 +56,7 @@ inline constexpr std::string_view kSectionsDomain = "palladion.scene.sections.v1
 inline constexpr std::string_view kShaderProgramDomain = "palladion.scene.shader-program.v1";
 inline constexpr std::string_view kShaderSeedDomain = "palladion.scene.shader-seed.v1";
 inline constexpr std::string_view kShaderCallDomain = "palladion.scene.shader-call.v1";
+inline constexpr std::string_view kFinishDomain = "palladion.scene.finish.v1";
 inline constexpr std::string_view kLeafGroupDomain = "palladion.scene.leaf-group.v1";
 inline constexpr std::string_view kLeafPieceDomain = "palladion.scene.leaf-piece.v1";
 
@@ -207,10 +208,15 @@ std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes*
 ///   reach. The seed follows from the program's own parts, and is not in it.
 Hash shader_call_hash(const ShaderCall& c, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film or there are effects,
-/// and vec(shader call) where there are.
+/// H("palladion.scene.finish.v1", f32 bloom, f32 bloom_from, f32 halation, f32 contrast, f32 contrast_around, f32 saturation,
+///   f32x3 tint_darks, f32x3 tint_lights, f32 grain, f32 exposure, u64 time, u8 0, or u8 1 and the step of what lies over it).
+Hash finish_hash(const Finish& f, Bytes* preimage = nullptr);
+
+/// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film or anything follows;
+/// then vec(shader call), and where there is a finish or the mark, u8 above_white and u8 0, or u8 1 and the finish.
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps,
                      Bytes* preimage = nullptr, schema::Look look = schema::Look::Film,
-                     std::span<const std::shared_ptr<const ShaderCall>> effects = {});
+                     std::span<const std::shared_ptr<const ShaderCall>> effects = {}, const Finish* finish = nullptr,
+                     bool above_white = false);
 
 }  // namespace palladion::scene

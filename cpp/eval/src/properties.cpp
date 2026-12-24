@@ -72,6 +72,16 @@ constexpr PropertyInfo kRows[] = {
     {P::LightGain, "light_gain", 1, {1}},
     {P::LightAt, "light_at", 1, {0}},
     {P::LightSoftness, "light_softness", 1, {0}},
+    {P::Bloom, "bloom", 1, {0}},
+    {P::BloomFrom, "bloom_from", 1, {1}},
+    {P::Halation, "halation", 1, {0}},
+    {P::Contrast, "contrast", 1, {1}},
+    {P::ContrastAround, "contrast_around", 1, {0.18}},
+    {P::Saturation, "saturation", 1, {1}},
+    {P::TintDarks, "tint_darks", 3, {0, 0, 0}},
+    {P::TintLights, "tint_lights", 3, {0, 0, 0}},
+    {P::Grain, "grain", 1, {0}},
+    {P::Exposure, "exposure", 1, {0}},
 };
 
 constexpr bool in_order() {

@@ -965,6 +965,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
           own.add(*x.code, "frame " + std::to_string(frame) + ": " + x.message);
       }
     }
+    if (d && !w.finish_fault().empty()) eval::finish_fault(frame, w.finish_fault(), own);
     if (d && !own.has_errors()) out = std::move(d);
     if (out && layers) layered = w.layered(out);
   }

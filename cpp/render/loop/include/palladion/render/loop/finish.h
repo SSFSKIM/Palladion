@@ -2,7 +2,9 @@
 // a whole frame. In this order: bloom and halation, the grade, an author's effects, the bend of light above white towards the
 // screen's peak, grain, what is fixed to the frame, the output's codes. Light is not clamped before the bend.
 //
-// It reads the composed light: display-linear, sRGB's primaries, white at 1, exposure in it, without what is fixed to the frame.
+// It reads the composed light: display-linear, sRGB's primaries, white at 1, without what is fixed to the frame, and multiplies it
+// by the exposure first. What is said of light below is of that light. (The look of 3D has seen its light by the exposure, and
+// divided what it made of it again: graph::look_param.)
 // Bloom and halation read a small picture beside it, one record for each 4x4 pixels (shaders/common/palladion/
 // glow_source.slang), which the frame's last drawing step writes, or engine.finish.source makes of the light.
 //
@@ -33,6 +35,7 @@ namespace palladion::render::loop {
 
 /// What is asked of a frame's finish. Every number may move during a shot, from any value to any other without a jump.
 struct Finish {
+  float exposure = 1;        // what all light is multiplied by, over 0
   float bloom = 0;           // how much of the light a lens scatters, 0 to 1
   float bloom_from = 0;      // 0: of all light, which veils the darks, as a lens does; above: of what is brighter than this alone
   float halation = 0;        // how much of the light above white comes back red through the film
@@ -46,7 +49,7 @@ struct Finish {
   bool spreads() const { return bloom > 0 || halation > 0; }
   bool grades() const { return contrast != 1 || saturation != 1 || shadows != std::array<float, 3>{} || lights != std::array<float, 3>{}; }
   /// Whether it changes nothing.
-  bool none() const { return !spreads() && !grades() && !(grain > 0); }
+  bool none() const { return exposure == 1 && !spreads() && !grades() && !(grain > 0); }
   bool operator==(const Finish&) const = default;
 };
 
@@ -80,7 +83,7 @@ void register_finish(graph::Registry& r, const std::function<bool(graph::FusedFo
 graph::NodeRef add_finish(graph::GraphBuilder& b, graph::NodeRef light, std::optional<graph::NodeRef> source, std::optional<graph::NodeRef> fixed,
                           const Finish& finish, const FinishFrame& frame,
                           const std::function<graph::NodeRef(graph::NodeRef)>& effects = {});
-/// The small picture of `light`, for `finish`'s level.
+/// The small picture of `light`, for `finish`'s level and exposure.
 graph::NodeRef add_finish_source(graph::GraphBuilder& b, graph::NodeRef light, const Finish& finish);
 
 // ---- The spread's design ----
@@ -116,7 +119,7 @@ struct alignas(16) FinishRow {
   std::uint32_t glow_shift;
   std::uint32_t flags;
   float bloom, level, contrast, pivot, saturation, grain_amount, dither, peak;
-  float shadows[4], lights[4];
+  float shadows[4], lights[4];  // the exposure after the shadows
   std::uint32_t width, seed;
   std::uint64_t glow_read_at;  // of glow_read, which the shader's struct ends before
   float to_output[3][4], from_output[3][4];

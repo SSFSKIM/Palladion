@@ -40,6 +40,7 @@ enum class Positions { Runs, Frames };
 struct Brought {
   std::shared_ptr<const exprnodes::Package> formulas;  // its surfaces given as a formula, lowered; never null once made
   std::shared_ptr<const package::Package> shaders;     // its shaders; null for none
+  bool finish = false;                                 // whether a frame may have a finish: the engine's own (add_finish)
 };
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);
 // Of all of them, each once: for the one registry of a job over several scenes.

@@ -44,7 +44,7 @@ struct SourcePush {
     uint width, height;
     uint row0, rows;  // the chunk, in cells
     float level;
-    uint pad;
+    float exposure;
     DescriptorHandle<Texture2D<float4>> picture;
 };
 [[vk::push_constant]] ConstantBuffer<SourcePush> gSource;
@@ -59,7 +59,7 @@ void csGlowSource(uint3 t : SV_DispatchThreadID) {
     for (uint k = 0; k < 16u; ++k) {
         const uint2 at = uint2(k & 3u, k >> 2u), xy = cell * 4u + at;
         if (all(xy < uint2(gSource.width, gSource.height)))
-            sum.add(at, glowOf(gSource.picture.Load(int3(int2(xy), 0)).rgb, gSource.level));
+            sum.add(at, glowOf(gSource.picture.Load(int3(int2(xy), 0)).rgb * gSource.exposure, gSource.level));
     }
     gSource.records[cell.y * across + cell.x] = sum.record();
 }

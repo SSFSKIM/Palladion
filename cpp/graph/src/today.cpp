@@ -108,6 +108,12 @@ const char* output_kind_id(OutputKind k) {
   return "?";
 }
 
+Value look_param(schema::Look look, float exposure) {
+  const auto half = std::bit_cast<std::uint16_t>(_Float16(std::clamp(exposure, 0x1p-24f, 65504.f)));
+  return Value::u32(std::uint32_t(look) | (exposure == 1 ? 0u : std::uint32_t(half) << 16));
+}
+float look_exposure(std::uint32_t param) { return param >> 16 ? float(std::bit_cast<_Float16>(std::uint16_t(param >> 16))) : 1; }
+
 std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {
   std::vector<Input> out;
   for (const render::exprnodes::Group& g : render::exprnodes::groups_of(s))
@@ -141,7 +147,7 @@ void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::o
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
                         std::span<const LayeredStep> layered, std::span<const Params> pictures, const Params* drawn,
-                        const PassesOf& passes) {
+                        const PassesOf& passes, const FinishBy& finish) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
   const scene::Scene3& s3 = *d.scene3;
@@ -203,7 +209,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     view_in.push_back(at(v3, k));
     overlay_in.push_back(d.overlay.empty() ? Input::absent() : at(ov, k));
   }
-  const Value look = Value::u32(std::uint32_t(view.look));
+  const Value look = look_param(view.look, has3d && d.finish ? d.finish->exposure : 1);
   NodeRef comp;
   if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
@@ -221,9 +227,12 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (t.made) all.push_back(Input::of(b.add(package_texel_kind(t.made->format), params(*t.made), {made(*t.made)})));
     return all;
   };
-  NodeRef shown = comp;
-  for (const auto& e : d.effects)
-    shown = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, params(*e), {{Input::of(shown)}, made(*e)});
+  const std::function<NodeRef(NodeRef)> effects = [&](NodeRef over) {
+    for (const auto& e : d.effects)
+      over = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, params(*e), {{Input::of(over)}, made(*e)});
+    return over;
+  };
+  const NodeRef shown = finish ? finish(b, comp, effects) : effects(comp);
   b.picture(shown);
   add_roots(b, shown, roots, comp);
   return b.build();

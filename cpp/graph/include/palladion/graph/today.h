@@ -74,6 +74,11 @@ struct TodayRoots {
 /// is another: a picture that shaders of the package changed since.
 void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::optional<NodeRef> ids = {});
 
+/// The parameter "look" of the composite and of engine.shutter: the look, and in its upper half the exposure by which that sees
+/// light (a half; 0 for 1), which it then gives back as without: a finish multiplies all of the picture by it (add_finish).
+Value look_param(schema::Look look, float exposure = 1);
+float look_exposure(std::uint32_t param);
+
 /// Adds the nodes of the surfaces given as a formula: the list that every reader of them takes as its input.
 std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s);
 
@@ -88,6 +93,9 @@ struct ShaderPasses {
   bool sized = false;
 };
 using PassesOf = std::function<ShaderPasses(const scene::ShaderCall&)>;
+/// What finishes a frame's picture (loop::add_finish over the description's): given the composite, and what adds the
+/// package's effects over a picture, it returns what is shown.
+using FinishBy = std::function<NodeRef(GraphBuilder&, NodeRef light, const std::function<NodeRef(NodeRef)>& effects)>;
 /// Whether a call's values are read from memory, as they and its handles are more than a pushed block has room for
 /// (cpp/shaderc/src/wrapper.h block_of).
 bool package_values_in_memory(const scene::ShaderCall& call, bool repeats);
@@ -110,9 +118,9 @@ struct LayeredStep {
 /// composite, in the description's order, and the picture is the last one's. `layered`: by overlay step; none: no kept
 /// layer is read. `pictures`: the engine.layer2d nodes of the pictures of cards that the 3D view of a description of one
 /// 3D step reads, and `drawn` the parameters of the engine.cards2d that draws the rest of them, which comes after. Without
-/// `passes` every shader runs once, which changes no hash.
+/// `passes` every shader runs once, which changes no hash. `finish`: for a description that has one or may pass white.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
                         std::span<const LayeredStep> layered = {}, std::span<const Params> pictures = {},
-                        const Params* drawn = nullptr, const PassesOf& passes = {});
+                        const Params* drawn = nullptr, const PassesOf& passes = {}, const FinishBy& finish = {});
 
 }  // namespace palladion::graph

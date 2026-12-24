@@ -157,7 +157,7 @@ Affine2d LayerRule::own_place(const Scene& sc, std::int32_t node) const {
 
 LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step, const Scene& sc, std::int64_t frame) {
   const eval::NodePrep& p = e_.nodes[l.node];
-  if (p.lattice || p.clipped_curve || p.whole) return {};
+  if (p.lattice || p.clipped_curve || p.whole || e_.fixed(p.entity)) return {};  // the last: it may lie over a finish
   bool strokes = false;
   for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
     if (d->place == Place::Own || d->geometry.kind == GeometryRef::Kind::Whole) return {};

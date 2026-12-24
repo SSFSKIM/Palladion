@@ -55,6 +55,9 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
 std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::RegistrySnapshot&,
                                                            std::shared_ptr<const package::Package> shaders);
 
+// The registry with the finish (render/loop/finish.h), for frames of scenes that have one (Brought::finish).
+std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistrySnapshot&);
+
 // The registry with the node that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&);

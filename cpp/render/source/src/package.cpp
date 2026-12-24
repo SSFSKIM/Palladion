@@ -16,6 +16,7 @@
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/exprnodes/frame_data.h"
+#include "palladion/render/loop/finish.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/package/node.h"
@@ -39,11 +40,29 @@ static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene
   };
 }
 
+// The finish of a described frame, in its graph: `bits` of a sample of the outputs.
+static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescription& d, ir::OutputTransform output, std::uint32_t bits,
+                               graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects) {
+  loop::Finish f;
+  std::optional<graph::NodeRef> fixed, source;
+  if (d.finish) {
+    const scene::Finish& s = *d.finish;
+    f.exposure = s.exposure, f.bloom = s.bloom, f.bloom_from = s.bloom_from, f.halation = s.halation;
+    f.contrast = s.contrast, f.pivot = s.contrast_around, f.saturation = s.saturation;
+    f.shadows = s.tint_darks, f.lights = s.tint_lights, f.grain = s.grain;
+    if (s.fixed && !s.fixed->draws.empty())
+      fixed = b.add("engine.overlay2d", {graph::Value::of(s.fixed->hash), graph::Value::f32s(d.view->frame_size)}, {{}, {}});
+    if (f.spreads()) source = loop::add_finish_source(b, light, f);
+  }
+  return loop::add_finish(b, light, source, fixed, f, {loop::finish_seed(d.finish ? d.finish->time : 0), output, d.above_white, bits},
+                          d.effects.empty() ? nullptr : effects);
+}
+
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
   if (!scene) throw std::invalid_argument("scene workers require an opened scene");
   std::vector<exprnodes::SurfaceKey> keys;
   for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs)});
-  return {exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container())};
+  return {exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container()), scene->may_finish()};
 }
 
 Brought join(std::span<const Brought> all) {
@@ -51,7 +70,7 @@ Brought join(std::span<const Brought> all) {
   std::vector<std::shared_ptr<const exprnodes::Package>> formulas;
   std::vector<std::shared_ptr<const package::Package>> shaders;
   for (const Brought& b : all) formulas.push_back(b.formulas), shaders.push_back(b.shaders);
-  return {exprnodes::Package::join(formulas), package::Package::join(shaders)};
+  return {exprnodes::Package::join(formulas), package::Package::join(shaders), std::ranges::any_of(all, &Brought::finish)};
 }
 
 SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named)
@@ -280,7 +299,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } catch (const std::exception& e) {
     return refuse(std::string("frame preparation failed: ") + e.what());
   }
-  auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr, passes);
+  const std::uint32_t bits = roots.outputs.contains(graph::OutputKind::Surface10) ? 10 : 8;
+  graph::FinishBy finish;
+  if (description->finish || description->above_white)
+    finish = [&](graph::GraphBuilder& b, graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects) {
+      return finished(b, *description, *output, bits, light, effects);
+    };
+  auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr, passes, finish);
   if (!wrong.empty()) return refuse(wrong);
   if (const std::string why = plan_into(*result, std::move(built), *plans_, preset, *registry_); !why.empty())
     return refuse(why);

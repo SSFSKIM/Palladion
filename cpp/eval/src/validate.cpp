@@ -19,6 +19,7 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lights.h"
+#include "palladion/eval/finish.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 #include "palladion/eval/morph_bake.h"
@@ -471,6 +472,16 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::LightGain: return kind != schema::NodeKind::FormLamp && kind != schema::NodeKind::FormLight;
     case schema::PropertyId::LightAt:
     case schema::PropertyId::LightSoftness: return kind != schema::NodeKind::FormLight;
+    case schema::PropertyId::Bloom:
+    case schema::PropertyId::BloomFrom:
+    case schema::PropertyId::Halation:
+    case schema::PropertyId::Contrast:
+    case schema::PropertyId::ContrastAround:
+    case schema::PropertyId::Saturation:
+    case schema::PropertyId::TintDarks:
+    case schema::PropertyId::TintLights:
+    case schema::PropertyId::Grain:
+    case schema::PropertyId::Exposure: return kind != schema::NodeKind::FrameFinish;
     default: return false;
   }
 }
@@ -534,6 +545,10 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              : id == P::LightGain ? " is a FormLamp's or a FormLight's"
                                   : " is a FormLight's",
              "");
+      continue;
+    }
+    if (id >= P::Bloom && id <= P::Exposure) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), " is a FrameFinish's", "");
       continue;
     }
     if (id == P::ShaderElement || id == P::ShaderReach) {
@@ -2724,6 +2739,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_maps(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;
   members = check_shaders(pkg, diagnostics) && members;
+  members = check_finish(pkg, diagnostics) && members;
   members = check_tables(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;

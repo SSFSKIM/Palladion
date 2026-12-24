@@ -138,6 +138,29 @@ TEST(FinishGpu, EqualsItsReference) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// The light twice as bright, to the bit, or half: what glows, the grade and the bend all see it so.
+TEST(FinishGpu, AnExposureIsAnotherLight) {
+  PLD_GPU_OPEN(dev, tk::options());
+  World w{*dev, {}};
+  for (const double by : {2.0, 0.5}) {
+    Light l = picture(161, 97), lit = l;
+    for (Rgb3& p : lit.px)
+      for (double& c : p) c *= by;
+    FinishShot s;
+    s.light = &lit;
+    s.finish = everything();
+    s.prepare();
+    const Light want = w.light(s);
+    s.light = &l;
+    s.finish.exposure = float(by);
+    s.prepare();
+    EXPECT_LE(most(want, w.light(s)).codes, 0.1) << by;  // the least halves have no half
+    s.halves = true;
+    EXPECT_LE(most(want, w.light(s)).codes, 1) << by;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(FinishGpu, TheGlowIsThatOfItsDefinition) {
   PLD_GPU_OPEN(dev, tk::options());
   World w{*dev, {}};

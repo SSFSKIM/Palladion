@@ -22,8 +22,7 @@ namespace spread_push = shaders::push::finish_spread;
 struct SourcePush {
   std::uint64_t records;
   U width, height, row0, rows;
-  float level;
-  U pad;
+  float level, exposure;
   std::uint64_t picture;
 };
 static_assert(sizeof(SourcePush) == spread_push::gSource::size);
@@ -56,7 +55,7 @@ constexpr U kBoth = kLight | kFilm;
 
 enum Port : U { kPicturePort, kSourcePort, kFixedPort };
 enum Param : U { kStages, kSpreads, kGrains, kValues, kSeed, kOutput };
-enum Value_ : U { kBloom, kLevel, kHalation, kContrast, kPivot, kSaturation, kShadows, kLights = kShadows + 3, kGrain = kLights + 3, kDither, kValueCount };
+enum Value_ : U { kBloom, kLevel, kHalation, kContrast, kPivot, kSaturation, kShadows, kLights = kShadows + 3, kGrain = kLights + 3, kDither, kExposure, kValueCount };
 
 constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
 void require(bool ok, const std::string& why) {
@@ -273,6 +272,7 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
   r.bloom = v[kBloom], r.level = v[kLevel];
   r.contrast = v[kContrast], r.pivot = v[kPivot], r.saturation = v[kSaturation];
   std::copy_n(v + kShadows, 3, r.shadows);
+  r.shadows[3] = v[kExposure];
   std::copy_n(v + kLights, 3, r.lights);
   Finish grade;
   grade.contrast = r.contrast, grade.saturation = r.saturation;
@@ -441,7 +441,7 @@ Implementation source() {
   i.exec.record = [](RecordContext& c) {
     auto* e = c.open();
     if (!e) return;
-    const SourcePush p{e->address(c.uses[1][0]), c.width, c.height, U(c.chunk.begin), U(c.chunk.end - c.chunk.begin), c.nodes[0]->params[0].f[0], 0, e->handle(c.uses[0][0])};
+    const SourcePush p{e->address(c.uses[1][0]), c.width, c.height, U(c.chunk.begin), U(c.chunk.end - c.chunk.begin), c.nodes[0]->params[0].f[0], c.nodes[0]->params[1].f[0], e->handle(c.uses[0][0])};
     e->dispatch(c.pipelines[0], &p, sizeof p, groups(groups(c.width, 4), 16), groups(p.rows, 4));
     e->end();
   };
@@ -486,7 +486,7 @@ void register_finish(Registry& r, const std::function<bool(FusedForm&)>& fit) {
   small.stage = Stage::Data;
   small.conversion = Conversion::RenderToTexture;
   small.inputs = {port("picture", Domain::DisplayLinear, Structure::PerPixel, Coverage::None, false)};
-  small.params = {param("level", ParamType::F32)};
+  small.params = {param("level", ParamType::F32), param("exposure", ParamType::F32)};
   small.output = fixed(table);
   require(r.add_kind(std::move(small), &error), error);
   NodeKind k;
@@ -515,7 +515,7 @@ void register_finish(Registry& r, const std::function<bool(FusedForm&)>& fit) {
   }
 }
 
-NodeRef add_finish_source(GraphBuilder& b, NodeRef light, const Finish& f) { return b.add(kFinishSource, {Value::f32(f.bloom_from)}, {{Input::of(light)}}); }
+NodeRef add_finish_source(GraphBuilder& b, NodeRef light, const Finish& f) { return b.add(kFinishSource, {Value::f32(f.bloom_from), Value::f32(f.exposure)}, {{Input::of(light)}}); }
 
 NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source, std::optional<NodeRef> fixed, const Finish& f, const FinishFrame& frame,
                    const std::function<NodeRef(NodeRef)>& effects) {
@@ -523,8 +523,9 @@ NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source
   const auto node = [&](NodeRef over, U stages) {
     const bool first = stages & kLight, last = stages & kFilm, spreads = first && f.spreads(), grains = last && f.grain > 0;
     std::array<float, kValueCount> v{};
-    v[kContrast] = v[kSaturation] = 1, v[kPivot] = Finish{}.pivot;
+    v[kExposure] = v[kContrast] = v[kSaturation] = 1, v[kPivot] = Finish{}.pivot;
     if (first) {
+      v[kExposure] = f.exposure;
       v[kBloom] = f.bloom, v[kLevel] = f.bloom_from, v[kHalation] = f.halation;
       v[kContrast] = f.contrast, v[kPivot] = f.pivot, v[kSaturation] = f.saturation;
       std::ranges::copy(f.shadows, v.begin() + kShadows);
@@ -538,7 +539,7 @@ NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source
                  {{Input::of(over)}, {spreads && source ? Input::of(*source) : Input::absent()}, {last && fixed ? Input::of(*fixed) : Input::absent()}});
   };
   if (!effects) return node(light, kBoth);
-  const bool first = f.spreads() || f.grades();
+  const bool first = f.exposure != 1 || f.spreads() || f.grades();
   const NodeRef shown = effects(first ? node(light, kLight) : light);
   return node(shown, kFilm);
 }

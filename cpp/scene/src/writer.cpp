@@ -232,6 +232,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     inline_.clear();  // a card is drawn at this one instant
     tier1_opening(sc);
     if (o_.shaders) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc.node(i)[id][x]; }, effects_finite_);
+    if (e_.finish >= 0) finish_ = eval::finish_at([&](S::PropertyId id, std::size_t x) { return sc.node(std::uint32_t(e_.finish))[id][x]; }, ctx_.opens, &finish_fault_);
     gather(0, sc);
     ctx_.counts->sections_ns +=
         std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
@@ -294,6 +295,14 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   ctx_.counts->sections_ns +=
       std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
   d->overlay = overlay();
+  if (finish_) {
+    auto f = std::make_shared<Finish>();
+    static_cast<eval::FinishNumbers&>(*f) = *finish_;
+    if (!e_.fixed_entity.empty()) f->fixed = take_over_finish(d->overlay, [&](std::uint32_t entity) { return e_.fixed(entity); });
+    f->hash = finish_hash(*f);
+    d->finish = std::move(f);
+  }
+  d->above_white = e_.above_white;
   if (std::any_of(incomplete_.begin(), incomplete_.end(), [](const eval::IncompleteDraw& x) { return !x.drawn; }))
     return nullptr;
   if (e_.blends && needs_base(*d))
@@ -303,7 +312,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   steps.reserve(d->overlay.size());
   for (const auto& s : d->overlay) steps.push_back(s->hash);
   d->effects = std::move(effects_);
-  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look, d->effects);
+  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look, d->effects, d->finish.get(), d->above_white);
   if (pin) d->pins.push_back(std::move(pin));
   if (ctx_.block) d->pins.push_back(ctx_.block);
   return d;
@@ -2862,12 +2871,14 @@ std::shared_ptr<const FrameDescription> Writer::layered(const std::shared_ptr<co
     const auto& before = d->overlay[std::min(k, d->overlay.size() - 1)];
     if (k == out->overlay.size()) out->overlay.push_back(before);
     if (!layered_[k]) continue;
-    out->overlay[k] = before->base ? with_base(layered_[k], *before->base) : layered_[k];
+    std::vector<std::shared_ptr<const OverlayStep>> step{layered_[k]};
+    if (d->finish && !e_.fixed_entity.empty()) take_over_finish(step, [&](std::uint32_t entity) { return e_.fixed(entity); });
+    out->overlay[k] = before->base ? with_base(std::move(step[0]), *before->base) : std::move(step[0]);
   }
   if (std::ranges::all_of(out->overlay, [&](const auto& s) { return s->hash == out->overlay[0]->hash; })) out->overlay.resize(1);
   std::vector<Hash> steps;
   for (const auto& s : out->overlay) steps.push_back(s->hash);
-  out->digest = sections_digest(out->view->hash, out->scene3->hash, steps, nullptr, out->view->look, out->effects);
+  out->digest = sections_digest(out->view->hash, out->scene3->hash, steps, nullptr, out->view->look, out->effects, out->finish.get(), out->above_white);
   return out;
 }
 
