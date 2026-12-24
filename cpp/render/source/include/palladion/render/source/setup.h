@@ -16,7 +16,6 @@
 #include "palladion/render/package/package.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/regions/composite.h"
-#include "palladion/render/view3d/view.h"
 
 namespace palladion::render::source {
 
@@ -24,8 +23,8 @@ namespace palladion::render::source {
 struct Parts {
   // ActiveTiles: the view's storage goes back tile by tile, and the folds read only what is there.
   regions::ViewReads reads = regions::ViewReads::Whole;
-  // Where Apple's GPUs keep the layers of a view.
-  view3d::Layers layers = view3d::Layers::Lists;
+  // On Apple's GPUs a view's transparent layers in tile memory (view3d::Layers::TileMemory).
+  bool tile_layers = false;
   // The node that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
   bool under = true;  // register_shutter's

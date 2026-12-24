@@ -157,7 +157,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   parts.under = !arm.ends_with("views2-");
   parts.two_views = !parts.under || arm.ends_with("views2");
   parts.lit = arm.ends_with("lit");
-  if (arm.ends_with("tiles")) parts.layers = view3d::Layers::TileMemory;
+  if (arm.ends_with("tiles")) parts.tile_layers = true;
   if (arm == "regions") parts.reads = regions::ViewReads::ActiveTiles;
   // The controls restore the arithmetic of the composite or the output, which a form holds in one kernel of its own.
   if (mode == "default-contraction" || mode == "both") {

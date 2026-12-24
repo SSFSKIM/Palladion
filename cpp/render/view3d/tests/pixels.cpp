@@ -338,6 +338,9 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
     if (instance.works[j.work].implementation.ends_with(".opaque")) {
       ASSERT_EQ(b.size(), 6 * sizeof(U));
       std::memcpy(b.data(), report + 4, b.size());
+    } else if (instance.works[j.work].implementation.ends_with(".tile")) {
+      std::ranges::fill(b, std::byte{});  // its nodes' counters and then the same
+      std::memcpy(b.last(6 * sizeof(U)).data(), report + 4, 6 * sizeof(U));
     } else {
       ASSERT_EQ(b.size(), sizeof report);
       std::memcpy(b.data(), report, sizeof report);
@@ -1162,7 +1165,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     // Copying counts out for the audit makes heads ineligible for
     // Vulkan's normal scratch aliasing (#343). Check the uninstrumented
     // layout on the retry and large-colour controls, not these copies.
-    if (trace && !cycle.audit && !cycle.memo) {
+    if (trace && !cycle.audit && !cycle.memo && !cycle.in_tiles) {  // whose passes are others
       const U sizes = cycle.fail != UINT32_MAX && unit.judged.size() > 1 ? 2 : 1;
       ASSERT_NO_FATAL_FAILURE(testing::check_scratch(*inst.instance, control, sizes));
     }
