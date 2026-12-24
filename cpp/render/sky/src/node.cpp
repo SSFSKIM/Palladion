@@ -52,7 +52,7 @@ struct From {  // a row of its pass's table
   U draws, pad;
   A linear;
 };
-static_assert(sizeof(From) == 256);
+static_assert(sizeof(From) == 256 && offsetof(From, places) == 160);  // around.slang's placesOf
 static_assert(sizeof(Push) == shaders::push::around::g::size && sizeof(PushKeep) == shaders::push::around_keep::g::size &&
               sizeof(PushTake) == shaders::push::around_take::g::size);
 constexpr A kTilesHead = 64, kOwnHead = 64;  // bytes

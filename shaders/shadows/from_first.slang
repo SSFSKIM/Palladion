@@ -1,3 +1,4 @@
+//! targets spirv
 // The second view of a blurred frame takes the first one's light (cpp/render/shadows): each surface goes to where it stood
 // in the first view and takes what arrives at the up to four pixels about it there that lie on its plane. One that finds
 // none is listed, and csOwn asks for it.
@@ -24,7 +25,6 @@ struct FromFirst {
     uint* wasRest;
     uint after;          // bytes from `frame` to Was
     uint wasRoom;        // records of `wasRest`
-    uint* turn;          // kTileHead words: of shared_rays.slang's `tiles` what csOwn takes, kTurn
     DescriptorHandle<RWTexture2D<uint>> light;
     DescriptorHandle<Texture2D<uint>> wasLight;
     DescriptorHandle<Texture2D<uint2>> k;
