@@ -20,7 +20,7 @@ int main(int argc, char** argv) try {
       for (uint32_t i = 0; i < count; ++i) try {
         auto [list, maps, desc] = input.picture(i, float(scale));
         c::Output ref;
-        c::Model(pool).render(list, ref, {}, .05f, maps);
+        c::Model(pool).render(list, ref, {}, c::kCurveTolerance, maps);
         for (auto* executor : {&one, &many}) {
           c::CpuFrame frame(desc, list.width, list.height);
           c::corpus::compare(frame.sizes(0, *executor), ref);
