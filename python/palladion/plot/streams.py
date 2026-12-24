@@ -121,6 +121,7 @@ class StreamLines(KeyedGroup):
         return self
 
     def _flows(self, *how) -> None:
+        self._flow = how  # of the copy too, by which a script knows it after the line
         width = how[3]
         for line, along in zip(self._submobjects, self._along(*how), strict=True):
             along = along(_clock(how[0]))
@@ -200,6 +201,14 @@ class _FlowEnds(ManimAnimation):
             ends = (X.where(passing, X.maximum(at - width, 0.0), 0.0),), (X.where(passing, X.minimum(at, 1.0), drawn),)
             out += [Change(node, prop, lambda p, cur, v=v: v) for prop, v in zip(("trim_start", "trim_end"), ends, strict=True)]
         return out
+
+    def _leaves(self, shadow) -> None:
+        """What a script finds when it is over (`timeline.script_state`), of the objects it knows them by."""
+        lines = self.mobjects[0]
+        shadow(lines)._flow = None
+        for m in lines._submobjects:
+            node = shadow(m).node
+            node.trim_start, node.trim_end = 0.0, 1.0
 
 
 def _as_it_goes(t):

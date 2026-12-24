@@ -146,6 +146,34 @@ def test_a_flow_begins_where_the_script_says_so_and_ends_with_whole_lines(pld_ir
         lines.end_animation()
 
 
+def test_after_a_flow_the_lines_are_read_placed_copied_and_set_flowing_again(pld_ir, tmp_path) -> None:  # noqa: F811
+    scene, lines = P.Scene(fps=FPS), one(lambda p: (1, 0, 0), virtual_time=1)
+    dot = P.Dot(key="dot")
+    scene.add(lines)
+    scene.play(lines.animate.shift(P.UP), run_time=.1)
+    lines.start_animation(warm_up=False)
+    scene.wait(.3)
+    other = lines.copy()
+    other.stream_lines[0].node.key = "other"
+    scene.add(other.shift(P.DOWN))
+    scene.play(lines.end_animation(), other.end_animation())
+    dot.next_to(lines, P.UP, buff=0)
+    assert float(lines.width) == pytest.approx(1) and dot.get_y() == pytest.approx(1.08)
+    whole = lines.copy().shift(P.UP)
+    whole.stream_lines[0].node.key = "whole"
+    scene.add(dot, whole)
+    lines.start_animation(warm_up=False)
+    scene.wait(.5)
+    ev = Evaluated(pld_ir, scene, tmp_path)
+    last = len(ev.frames) - 1
+    assert [ev.prop("other", p, last)[0] for p in ("trim_start", "trim_end")] == pytest.approx([0, 1])
+    assert [ev.prop("whole", p, last)[0] for p in ("trim_start", "trim_end")] == [0, 1]
+    assert trims(ev, last - 11) == pytest.approx([0, 1], abs=1e-6) and trims(ev, last)[0] > .02
+    assert np.ptp([ev.prop("other", "trim_end", f)[0] for f in range(9, 20)]) > .3
+    with pytest.raises(ValueError, match="has not begun one"):
+        whole.end_animation()
+
+
 def test_lines_are_drawn_one_after_another_in_half_as_long_again(pld_ir, tmp_path) -> None:  # noqa: F811
     lines = P.StreamLines(lambda p: (1, 0, 0), x_range=(-2, 2, 1), y_range=(-2, 2, 1), virtual_time=1, key="s")
     play = lines.create()
