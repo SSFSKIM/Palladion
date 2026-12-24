@@ -1505,6 +1505,11 @@ class Build {
         }
         made_alone_ = f;
         main_side_.clear();
+        // A retry: what a unit of its own failed to make was promised to the store, whether or not what is named reads it.
+        if (carry_)
+          for (const auto& [id, ui] : carry_->continues)
+            if (id != kFrameUnit)
+              if (std::string e = come_to(id); !e.empty()) return e;
       } else {
         if (const std::optional<std::uint32_t> q = picture_start()) f.push_back(*q);
         for (const Root& r : P.roots)
@@ -5291,7 +5296,8 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
   if (prev.only) {  // but those left out: read from the store, or refused room in it
     carry.only.emplace();
     for (std::uint32_t q : *prev.only)
-      if (!prev.answers[q].asked || prev.answers[q].answer == Answer::Publish) carry.only->push_back(q);
+      if (const ProductAnswer& a = prev.answers[q]; a.asked ? a.answer == Answer::Publish : !a.names_private)
+        carry.only->push_back(q);
   }
   for (std::uint32_t ui = 0; ui < prev.units.size(); ++ui) {
     const Unit& u = prev.units[ui];

@@ -304,6 +304,9 @@ TEST(Only, OneAnsweredKeepIsMadeOnlyForAnotherThatReadsIt) {
 // first; and named where the frame keeps one of those, they are left out as if answered Keep, and no one is asked.
 TEST(Only, StructuresThatNameTheirInputsAskForThoseFirst) {
   World w;
+  gpu::DeviceOptions o;
+  o.rays = true;
+  w.td = gpu::trace::TraceDevice::create(w.cls, o);
   for (const bool whole : {false, true}) {
     Component c;
     c.name = "structures", c.kind = gpu::SlotKind::Structure;
@@ -395,11 +398,25 @@ TEST(Only, StructuresThatNameTheirInputsAskForThoseFirst) {
       if (kept) {
         EXPECT_EQ(asked.labels, (std::vector<std::string>{"t.part", "t.part"}));
         EXPECT_TRUE(a.names_private && a.answer == Answer::Keep);
+        ASSERT_EQ(in.instance->units.size(), 1u) << "the other part, promised to the store";
+        EXPECT_EQ(in.instance->units[0].kind, Unit::Kind::Producer);
+        const std::optional<std::uint32_t> part = in.instance->units[0].product;
+        // It fails: the retry makes it again, and not what was left out, though nothing is kept by then.
+        std::vector<UnitOutcome> failed(1, UnitOutcome(in.instance->units[0].graph.segments.size()));
+        failed[0][0].submitted = false;
+        res.policy = {};
+        asked.labels.clear();
+        const Instantiated rt = retry(*in.instance, failed, ctx);
+        ASSERT_TRUE(rt.instance) << rt.error;
+        EXPECT_TRUE(rt.instance->only && rt.instance->only->empty());
+        EXPECT_EQ(asked.labels, std::vector<std::string>{"t.part"});
+        ASSERT_EQ(rt.instance->units.size(), 1u);
+        EXPECT_EQ(rt.instance->units[0].product, part);
         continue;
       }
       EXPECT_EQ(asked.labels, (std::vector<std::string>{"t.part", "t.part", "t.whole"}));
       EXPECT_EQ(a.answer, Answer::Publish);
-      EXPECT_EQ(in.instance->units.size(), own ? 3u : 1u);
+      ASSERT_EQ(in.instance->units.size(), own ? 3u : 1u);
       EXPECT_EQ(in.instance->units.back().products.size(), own ? 1u : 3u);
     }
 }

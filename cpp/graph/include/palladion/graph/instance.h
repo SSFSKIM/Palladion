@@ -341,6 +341,8 @@ struct InstanceContext {
   ///     (ProductRequest::elidable): what is named here has a reader elsewhere. One answered Read, or Keep (the store has
   ///     no room for it, say), is left out, as Instance::answers shows, and an instance with none left has no unit. Where
   ///     another that is named is made from one answered Keep, it is made and kept for that one, as any product is.
+  ///     Structures that name their inputs' (Form::names_inputs) drop out too where one of those inputs is kept; the
+  ///     others of them, promised to the store by then, are still made, each in a unit of its own.
   ///   - The frame's unit hosts those that the resolver permits (Resolution::own_unit) by the rules it always goes by
   ///     (L4), so that a pack of them shares one unit's scratch and has one verdict. One that a rule turns away has a
   ///     unit of its own, and Instance::reports names the rule.
