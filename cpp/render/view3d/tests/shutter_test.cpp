@@ -48,7 +48,7 @@ TEST(Shutter, ANullListOfKindsIsRefusedToTheKernelsThatReadItAlone) {
   b.compute({{b.scratch(), gpu::Access::Write, gpu::kStageCompute}});
   const gpu::PassGraph graph = b.build();
   for (const auto& [entry, reads] : {std::pair{"csSweep", true}, {"csKinds", true}, {"csPlain", true}, {"csGeneral", true}, {"csClear", false},
-                                     {"csAgain", false}, {"csLists", false}, {"csStill", false}}) {
+                                     {"csAgain", false}, {"csLists", true}, {"csStill", false}}) {
     SCOPED_TRACE(entry);
     const auto pipeline = d->computePipeline({regions::shaders::shutter(), entry, entry});
     ASSERT_TRUE(pipeline);
