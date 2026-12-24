@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -39,6 +40,9 @@ std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile&);
 
 // What such a cache may take of the host's memory: a thirty-second, from half a gigabyte to four.
 std::size_t memory_share();
+// The scene of a package's file, by a name that its edits keep (loop::Described, sizedAs): the file's path. The package an
+// edit's first picture is drawn from, `.<stem>.<process>.frame.pldn` (python/palladion/runner/first.py), is of `<stem>.pldn`.
+std::string scene_name(const std::filesystem::path& package);
 
 struct Shown {
   // The description's digest. Frames share one when their pictures are the same; their snapshots then differ at most in

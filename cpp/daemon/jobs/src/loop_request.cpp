@@ -33,7 +33,9 @@ constexpr auto kSettles = 60s;
 // preset's are all made, each request that ends saves what there is (~LoopRequest), for a daemon may end any time.
 std::string pipelines_folder([[maybe_unused]] const std::filesystem::path& cache_root) {
 #ifndef __APPLE__  // whose system keeps a program's by itself, and whose layer would save them only at a close
-  constexpr std::uintmax_t kBound = 32u << 20;  // a preset's are 5 MB, and the driver reads all at a daemon's start
+  // One preset's are 21 MB on an L4, a build's whole set about 40, and the driver reads all at a daemon's start. Too low
+  // a bound for one build has every other daemon compile all of them again.
+  constexpr std::uintmax_t kBound = 160u << 20;
   if (cache_root.empty()) return {};
   namespace fs = std::filesystem;
   const fs::path dir = cache_root / "pipelines";
@@ -310,7 +312,7 @@ void Presence::step_in() {
 
 Running::~Running() {
   if (jobs_.empty()) return;
-  bool well = true, learned = true;
+  bool well = true;
   for (const loop::JobId id : jobs_) {
     const bool ended = engine.wait(id, 0ms);
     if (!ended) engine.cancel(id);
@@ -319,12 +321,7 @@ Running::~Running() {
   // Of a job that ended well nothing is left that could fail. Any other may have frames on the device yet, whose errors
   // would be the next request's.
   if (!well) settle();
-  for (const loop::JobId id : jobs_) {
-    const loop::Failure failure = engine.failure(id);
-    learned &= failure != loop::Failure::Impossible && failure != loop::Failure::Instantiation;
-  }
-  // Where others are under way, what their frames needed so far counts as an earlier request's from here on.
-  engine.requestEnded(learned);
+  engine.requestEnded();
   const char* mine = by_.job;
   by_.g.held.compare_exchange_strong(mine, nullptr);
 }
@@ -345,12 +342,12 @@ loop::JobId Running::add(loop::EngineJob job) {
   return jobs_.back();
 }
 
-void Running::extend(loop::JobId id, std::uint32_t had, std::uint32_t positions) {
+void Running::extend(loop::JobId id, std::uint32_t had, loop::StreamMore more) {
   {
     const std::lock_guard l(by_.g.m);
-    by_.g.positions += positions - had;
+    by_.g.positions += more.positions - had;
   }
-  engine.extend(id, 0, {.positions = positions});
+  engine.extend(id, 0, std::move(more));
 }
 
 void Running::wait() {

@@ -10,6 +10,7 @@
 #include <functional>
 #include <list>
 #include <mutex>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -89,6 +90,18 @@ void PlannedFrames::tell(std::size_t frame, const ir::Hash& key) {
   keys_[frame] = key;
   state_[frame].store(kKnown, std::memory_order_release);
   known_.fetch_add(1, std::memory_order_acq_rel);
+}
+
+std::string scene_name(const std::filesystem::path& package) {
+  constexpr std::string_view kFirst = ".frame.pldn";
+  const std::string file = package.filename().string();
+  if (file.starts_with('.') && file.ends_with(kFirst)) {
+    const std::string_view rest = std::string_view(file).substr(1, file.size() - 1 - kFirst.size());  // <stem>.<process>
+    const std::size_t dot = rest.rfind('.');
+    if (dot != rest.npos && dot && dot + 1 < rest.size() && rest.find_first_not_of("0123456789", dot + 1) == rest.npos)
+      return (package.parent_path() / (std::string(rest.substr(0, dot)) + ".pldn")).string();
+  }
+  return package.string();
 }
 
 Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d) {

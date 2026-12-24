@@ -265,6 +265,16 @@ struct Maker {
     return {};
   }
 
+  // Whether the path's points say that a stroke is not as wide everywhere.
+  bool varies(std::uint32_t i) const {
+    const eval::NodeGeometry& g = scene.nodes[i].geometry;
+    const auto off = [](double w) { return w != 1; };
+    if (g.kind == eval::NodeGeometry::Kind::Path) return std::any_of(g.path->widths.begin(), g.path->widths.end(), off);
+    if (g.kind != eval::NodeGeometry::Kind::PathResource) return false;
+    const auto* widths = flatbuffers::GetRoot<S::PathData>(evaluator.resource(g.resource)->data())->widths();
+    return widths && std::any_of(widths->begin(), widths->end(), off);
+  }
+
   static Contour contour(const Run& r, const Affine& m) {
     Contour k;
     k.start = on(m, r.points[0]);
@@ -351,7 +361,7 @@ struct Maker {
       case Kind::None: return std::nullopt;
       case Kind::Solid: p.color = used->color; return p;
       case Kind::Soft: return blurred(i, *used, own, m);
-      case Kind::Image: refuse(i, "painted with an image");
+      case Kind::Image: return imaged(i, *used, own, m);
       case Kind::Linear:
       case Kind::Radial: break;
     }
@@ -525,14 +535,20 @@ struct Maker {
 
   // Opacity and StrokeScale as a drawing has them: down the whole tree, or in a blurred picture from its source down, the
   // source's own Opacity left out. A mask takes no opacity from above it.
+  // It ends at a group whose draws blend among themselves alone (but for a blend mode's), whose picture has what is above.
   double opacity_of(std::uint32_t i) const {
-    if (of != Of::Soft) return scene.nodes[i].opacity;
+    if (of != Of::Soft) return scene.nodes[i].within;
     double v = 1;
     for (std::uint32_t k = i; k != card; k = std::uint32_t(node(k).parent())) {
+      if (k != i && fades(k)) break;
       v *= property(k, S::PropertyId::Opacity);
       if (node(k).part() == S::Part::Mask) break;
     }
     return v;
+  }
+  bool fades(std::uint32_t i) const {
+    const bool masked = std::any_of(children[i].begin(), children[i].end(), [&](std::uint32_t k) { return node(k).part() == S::Part::Mask; });
+    return node(i).kind_type() == S::NodeKind::Group && (node(i).isolate() || masked || !solid_layer(i));
   }
   double stroke_scale_of(std::uint32_t i) const {
     if (of != Of::Soft) return scene.nodes[i].stroke_scale;
@@ -581,11 +597,43 @@ struct Maker {
     if (p.source->draws.empty() && !p.inverse) return std::nullopt;
     return p;
   }
+  std::optional<Paint> imaged(std::uint32_t i, const eval::EvaluatedPaint& used, S::PropertyId own, const Affine& m) const {
+    if (of == Of::Card) refuse(i, "painted with an image, on a card");
+    finite_or_refuse(i, {used.alpha}, "an image's alpha");
+    for (double v : used.place) finite_or_refuse(i, {v}, "an image's place");
+    const auto back = inverse(times(m, used.place));
+    if (!back) {  // it is seen edge on
+      if (own == S::PropertyId::StrokeColor) refuse(i, "a stroke with an image whose plane is seen edge on");
+      return std::nullopt;  // and so is a fill
+    }
+    const auto bytes = evaluator.resource(used.image);
+    if (!bytes) refuse(i, "its image is not in the package");
+    const S::ImageData& data = *flatbuffers::GetRoot<S::ImageData>(bytes->data());
+    auto image = std::make_shared<Pixels>();
+    image->width = int(data.width());
+    image->height = int(data.height());
+    if (image->width < 1 || image->height < 1) return std::nullopt;
+    image->rgba.assign(data.pixels()->begin(), data.pixels()->end());
+    Paint p;
+    p.kind = Paint::Kind::Image;
+    const auto& v = scene.nodes[i][own];
+    p.color = {v[0], v[1], v[2], 1};
+    p.image = std::move(image);
+    // It fills (0, 0) to (1, 1), its first row along y = 1.
+    p.to_gradient = times(Affine{double(data.width()), 0, 0, -double(data.height()), 0, double(data.height())}, *back);
+    p.fade = used.alpha;
+    p.tinted = used.tinted;
+    p.pixelated = used.pixelated;
+    const auto wrap = [](S::Spread s) {
+      return s == S::Spread::Pad ? Paint::Spread::Pad : s == S::Spread::Reflect ? Paint::Spread::Reflect : Paint::Spread::Repeat;
+    };
+    p.wrap = {wrap(used.wrap_u), wrap(used.wrap_v)};
+    return p;
+  }
   // A picture that isn't blurred at all is itself, sharp: a group of the source's drawings inside the user's region.
   void sharp(std::uint32_t i, const eval::EvaluatedPaint& used, S::PropertyId own, const Affine& m, std::uint32_t region,
              double alpha, std::uint32_t group, std::vector<std::uint32_t> clips, bool whole) {
     if (of == Of::Card) refuse(i, "a blurred picture on a card");
-    if (used.inverse) refuse(i, "painted with one less a picture that is not blurred");
     const Affine a = times(m, used.place);
     const auto back = inverse(a);
     if (!back) return;
@@ -597,14 +645,27 @@ struct Maker {
     if (!alike && std::any_of(inner.regions.begin(), inner.regions.end(), [](const Region& r) { return r.stroke; }))
       refuse(i, "painted with a stretched picture of strokes that is not blurred");
     if (!whole) clips.push_back(region);
-    const std::uint32_t regions = std::uint32_t(out.regions.size()), groups = std::uint32_t(out.groups.size());
+    const std::uint32_t regions = std::uint32_t(out.regions.size());
     Group g;
     g.parent = group;
     g.node = i;
     g.opacity = alpha * std::clamp(used.alpha, 0.0, 1.0);
-    g.tinted = used.tinted;
     const auto& v = scene.nodes[i][own];
-    g.tint = {v[0], v[1], v[2]};
+    if (used.inverse) {  // the user's own colour, but for where the picture is
+      g.masked = g.unmasked = true;
+      Draw all{i, region, std::uint32_t(out.groups.size()), {}, 1, clips};
+      all.paint.color = {v[0], v[1], v[2], 1};
+      out.draws.push_back(std::move(all));
+      out.groups.push_back(g);
+      g = Group{};
+      g.parent = std::uint32_t(out.groups.size() - 1);
+      g.node = i;
+      g.is_mask = true;
+    } else {
+      g.tinted = used.tinted;
+      g.tint = {v[0], v[1], v[2]};
+    }
+    const std::uint32_t groups = std::uint32_t(out.groups.size());
     out.groups.push_back(g);
     for (std::size_t k = 1; k < inner.groups.size(); ++k) {
       Group q = inner.groups[k];
@@ -626,6 +687,7 @@ struct Maker {
       for (std::uint32_t& q : d.clips) q += regions;
       d.clips.insert(d.clips.end(), clips.begin(), clips.end());
       d.paint.to_gradient = times(d.paint.to_gradient, *back);
+      d.paint.pointwise = d.paint.kind == Paint::Kind::Image;  // a picture of a drawing is a function of the point
       out.draws.push_back(std::move(d));
     }
   }
@@ -683,6 +745,7 @@ struct Maker {
     if (fill > 0)
       add(fill_region(runs, m, p && p->fill_rule() == S::FillRule::EvenOdd), n.paints ? &n.paints->fill : nullptr,
           S::PropertyId::FillColor, fill);
+    if (stroke > 0 && width > 0 && varies(i)) refuse(i, "a line whose width varies along it");
     if (stroke > 0 && width > 0)
       add(stroke_region(i, runs, m, width), n.paints ? &n.paints->stroke : nullptr, S::PropertyId::StrokeColor, stroke);
   }
@@ -722,7 +785,10 @@ struct Maker {
       case S::NodeKind::LinearGradient:
       case S::NodeKind::RadialGradient:
       case S::NodeKind::SoftPicture:
-      case S::NodeKind::ImagePaint: return;
+      case S::NodeKind::ImagePaint:
+      case S::NodeKind::Shader:
+      case S::NodeKind::ShaderValue:
+      case S::NodeKind::Table: return;
       case S::NodeKind::Surface:
         if (of == Of::Soft || (of == Of::Flat && n.opacity > 0)) refuse(i, "a surface: 3D");
         break;
@@ -751,13 +817,15 @@ struct Maker {
     const std::size_t before = out.draws.size();
     const std::uint32_t outer = group;
     const bool source = of == Of::Soft && i == card;  // whose own blend mode and LayerOpacity are not in its picture
-    if ((!source && (s.blend() != S::BlendMode::Normal || !solid_layer(i))) || s.isolate() || mask) {
+    if ((!source && (s.blend() != S::BlendMode::Normal || !solid_layer(i))) || s.isolate() || mask || fades(i)) {
       Group g;
       g.parent = group;
       g.node = i;
       g.opacity = source ? 1 : property(i, S::PropertyId::LayerOpacity);
       g.blend = source ? Blend::Normal : blend(s.blend());
-      finite_or_refuse(i, {g.opacity}, "a LayerOpacity");
+      if (fades(i)) g.opacity = std::clamp(g.opacity, 0.0, 1.0) * std::clamp(opacity_of(i), 0.0, 1.0);
+      finite_or_refuse(i, {g.opacity}, "a group's opacity");
+      if (!(g.opacity > 0)) return;
       g.masked = mask.has_value();
       group = std::uint32_t(out.groups.size());
       out.groups.push_back(g);
@@ -805,6 +873,9 @@ struct Maker {
     if (!(std::fabs(width / fw - unit) <= 1e-6 * unit))
       throw Refused("a size of another shape than the scene's frame, " + std::to_string(fw) + " by " + std::to_string(fh));
     frame = {width / fw, 0, 0, -unit, 0.5 * width, 0.5 * height};
+    if (c.effects())
+      for (std::uint32_t k : *c.effects())
+        if (property(k, S::PropertyId::Visible) != 0) refuse(k, "an effect on the whole frame, by a shader of the package's own");
     for (std::uint32_t i : roots) subtree(i, 0, {});
   }
 
@@ -840,7 +911,8 @@ struct Maker {
       const bool acts = std::any_of(children[k].begin(), children[k].end(), [&](std::uint32_t q) {
         return (node(q).part() == S::Part::Clip || node(q).part() == S::Part::Mask) && scene.nodes[q].visible;
       });
-      if (acts || node(k).blend() != S::BlendMode::Normal || property(k, S::PropertyId::LayerOpacity) != 1)
+      if (acts || node(k).blend() != S::BlendMode::Normal || property(k, S::PropertyId::LayerOpacity) != 1 ||
+          (fades(k) && scene.nodes[k].within != 1))
         refuse(i, "a card in a group that shows as one (" + name(k) + ")");
     }
     // Each draw reaches as far as its shape; the whole is moved so that it starts at the picture's corner.

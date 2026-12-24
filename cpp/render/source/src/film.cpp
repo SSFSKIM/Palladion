@@ -10,6 +10,10 @@
 
 namespace palladion::render::source {
 
+namespace {
+constexpr std::uint32_t kOwnScene = 1u << 31;  // beside the shot's index, where it names none (Shot::scene)
+}
+
 FilmSource::FilmSource(With with) : with_(std::move(with)) {
   if (with_.roots.ids) throw std::invalid_argument("a film's source gives no entity ids");
 }
@@ -55,6 +59,17 @@ std::uint32_t FilmSource::append(std::vector<Shot> shots, std::vector<Passage> p
   open_.resize(all);
   needed_.resize(all, ~0u);
   const auto needs = [&](std::size_t shot) { needed_[shot] = std::min(needed_[shot], std::uint32_t(lengths_.size())); };
+  // `of` this call's shots and those before it.
+  const auto shows = [&](std::initializer_list<std::optional<std::size_t>> of, bool mix) {
+    std::vector<std::pair<std::uint32_t, bool>> now;
+    for (const auto& n : of) {
+      const Shot* const shot = !n ? nullptr : *n < shots_.size() ? &shots_[*n] : &shots[*n - had];
+      if (shot && shot->draws_3d) now.emplace_back(shot->scene.value_or(kOwnScene | std::uint32_t(*n)), mix);
+    }
+    const bool fresh = std::ranges::any_of(now, [&](const auto& s) { return std::ranges::find(in_3d_, s) == in_3d_.end(); });
+    if (fresh && !lengths_.empty()) starts_.push_back(std::uint32_t(lengths_.size()));
+    in_3d_ = std::move(now);
+  };
   const auto put = [&](Part part) { parts_.push_back(part), ends_.push_back(std::uint32_t(lengths_.size())); };
   auto passage = passages.begin();
   for (std::size_t i = had; i <= all; ++i) {
@@ -62,15 +77,17 @@ std::uint32_t FilmSource::append(std::vector<Shot> shots, std::vector<Passage> p
       for (const Mix& m : passage->frames) {
         if (m.first) needs(m.first->shot);
         if (m.second) needs(m.second->shot);
+        const auto shot = [](const std::optional<Mix::Frame>& f) { return f ? std::optional<std::size_t>(f->shot) : std::nullopt; };
+        shows({shot(m.first), shot(m.second)}, m.weight < m.of);
         lengths_.push_back(1);
       }
       passages_.push_back(std::move(*passage));
       put({true, std::uint32_t(passages_.size() - 1)});
     }
     if (i == all) break;
-    shots_.push_back(std::move(shots[i - had]));
     const auto& its = runs[i - had];
-    if (!its.empty()) needs(i);
+    if (!its.empty()) needs(i), shows({i}, false);
+    shots_.push_back(std::move(shots[i - had]));
     for (const auto& run : its) lengths_.push_back(std::uint32_t(run.length));
     left_[i] += std::uint32_t(its.size());
     put({false, std::uint32_t(i)});
@@ -83,6 +100,11 @@ FilmSource::~FilmSource() = default;  // a future of std::async's waits for its 
 std::uint32_t FilmSource::positions() const {
   const std::lock_guard l(m_);
   return std::uint32_t(lengths_.size());
+}
+
+std::vector<std::uint32_t> FilmSource::starts() const {
+  const std::lock_guard l(m_);
+  return starts_;
 }
 
 std::uint32_t FilmSource::frames(std::uint32_t stream, std::uint32_t pos) const {
@@ -180,6 +202,9 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, const std::
     pictures[side] = graph::Input::of(b.graft(*frame->graph, std::uint32_t(out->contexts.size())));
     flat[out->contexts.size()] = frame->preset != nullptr;
     out->contexts.push_back(frame->contexts.at(0));
+    // Two pictures are sized as a pair. Their views are drawn in turn, and the pool of see-through layers is one memory for
+    // both only where it has one size: so both take the larger need, which is no size for either shot alone.
+    if (out->sizedAs != frame->sizedAs) out->sizedAs += (out->sizedAs.empty() ? "" : "\n") + frame->sizedAs;
     residents.push_back(frame->residents);
   }
   if (!out->refusal.empty()) return out;

@@ -119,7 +119,7 @@ class LastScene {
       scene = scene_;
     }
     if (here) try {
-        opened.set_value(std::make_shared<source::SceneWorkers>(opened_scene(from.file), brought, std::move(ahead)));
+        opened.set_value(std::make_shared<source::SceneWorkers>(opened_scene(from.file), brought, scene_name(from.file.path), std::move(ahead)));
       } catch (...) {
         opened.set_exception(std::current_exception());
       }
@@ -338,6 +338,7 @@ class LoopChunks final : public ChunkPath {
       source::Shot& s = shots.emplace_back();
       if (a_.packages.size() > 1) s.name = of.file.path.string();
       s.duration = of.facts.frames;
+      s.draws_3d = of.facts.draws_3d, s.scene = package;
       s.open = [scenes = scenes_, package, of, brought = brought[package], &from] {
         return scenes->get(package, of, brought, [&from, package](std::int64_t frame) { return from.description(package, frame); });
       };
@@ -361,6 +362,12 @@ class LoopChunks final : public ChunkPath {
       for (std::uint32_t k = 0; k < film.source->frames(0, pos); ++k)
         f.sources.push_back(k ? W::ChunkFrameSource::Reused : W::ChunkFrameSource::Rendered);
     return now;
+  }
+
+  loop::EngineJob job_of(const LoopRequest::Making& by, const Film& film, std::uint32_t positions, const std::shared_ptr<loop::Sink>& sink) const {
+    loop::EngineJob out = by_.job_of(by, film.source, positions, sink);
+    out.spec.streams.at(0).starts = film.source->starts();
+    return out;
   }
 
   // For the one registry that a job has.
@@ -389,7 +396,7 @@ class LoopChunks final : public ChunkPath {
       if (!sink) throw JobError("no readback sink: " + why);
       Film one = film(by, run.engine, graph::OutputKind::Rgba8);
       const std::uint32_t positions = append(one, files, brought, order.files[i]);
-      const loop::JobId id = run.add(by_.job_of(by, one.source, positions, sink));
+      const loop::JobId id = run.add(job_of(by, one, positions, sink));
       run.wait();
       one.refuse_failure(run, id);
       if (sink->finish() != order.files[i].count || !sink->failure().empty())
@@ -478,8 +485,12 @@ class LoopChunks final : public ChunkPath {
       s.parts.add(f->path);
       s.sink->addPart(std::uint32_t(f->count));
       const std::uint32_t had = std::exchange(s.positions, append(s.film, from, brought, *f));
-      if (s.id) return run.extend(s.id, had, s.positions);
-      loop::EngineJob job = by_.job_of(by, s.film.source, s.positions, s.sink);
+      if (s.id) {
+        std::vector<std::uint32_t> starts = s.film.source->starts();
+        starts.erase(starts.begin(), std::ranges::lower_bound(starts, had));
+        return run.extend(s.id, had, {.positions = s.positions, .starts = std::move(starts)});
+      }
+      loop::EngineJob job = job_of(by, s.film, s.positions, s.sink);
       job.spec.window = LoopRequest::window();
       job.spec.streams[0].open = true;
       s.id = run.add(std::move(job));

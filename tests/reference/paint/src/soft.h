@@ -21,6 +21,8 @@ class Field {
   /// How many sigmas a box of the source's coordinates is wide or high, the more of the two; 0 where it is seen to have
   /// one colour.
   double sigmas(P2 low, P2 high) const;
+  /// Whether anything of it is seen in a box of the source's coordinates; true where that isn't plain to see.
+  bool reaches(P2 low, P2 high) const;
 
  private:
   struct Impl;

@@ -1,4 +1,5 @@
 // Pictures drawn by the frame loop (picture_path.h, loop_request.h): one job, its frames read back in order.
+#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <map>
@@ -25,8 +26,9 @@ class LoopPictures final : public PicturePath {
  public:
   explicit LoopPictures(const PictureAsk& a)
       : mixed_(a.mixed), by_(a.q, a.job, a.settings, LoopRequest::For::Pictures, a.laps) {
-    if (a.mixed.empty()) packages_.push_back({&a.package, nullptr});
-    for (const auto& p : a.packages) packages_.push_back({p.get(), nullptr});
+    if (a.mixed.empty()) packages_.push_back({&a.package, {}, nullptr});
+    for (const auto& p : a.packages) packages_.push_back({p.get(), {}, nullptr});
+    for (std::size_t i = 0; i < std::min(packages_.size(), a.files.size()); ++i) packages_[i].name = scene_name(a.files[i]);
     if (a.entity) refuse_elsewhere(std::string(a.job) + ": the frame loop gives no entity ids yet");
     m_ = {by_.render_epoch, by_.preset->key, by_.device, by_.preset->table.settings->output_width,
           by_.preset->table.settings->output_height};
@@ -75,8 +77,8 @@ class LoopPictures final : public PicturePath {
 
   // Opened at the first call.
   const std::shared_ptr<source::SceneWorkers>& scene(std::uint32_t package = 0) {
-    auto& [of, scene] = packages_[package];
-    if (!scene) scene = std::make_shared<source::SceneWorkers>(opened_scene(*of));
+    auto& [of, name, scene] = packages_[package];
+    if (!scene) scene = std::make_shared<source::SceneWorkers>(opened_scene(*of), source::Brought{}, name);
     return scene;
   }
 
@@ -223,6 +225,7 @@ class LoopPictures final : public PicturePath {
 
   struct Of {
     const dl::PackageFrames* package = nullptr;
+    std::string name;
     std::shared_ptr<source::SceneWorkers> scene;
   };
   std::vector<Of> packages_;
