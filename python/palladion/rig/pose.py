@@ -18,6 +18,7 @@ from .skeleton import SIDES, Skeleton, _list
 #: A control's value where nothing says otherwise.
 _REST = {"turn": 0.0, "swing": 0.0, "stretch": 1.0}
 _OUT = {"x": 0.0, "y": 0.0}  # of a mark
+_ANGLES = {("number", "turn"), ("number", "nod"), ("number", "tilt")}  # of a head
 
 
 class Controls:
@@ -25,15 +26,18 @@ class Controls:
     each with its drawings' names, the one it is at rest first. `pairs`: names for two parts at once, `{"eyes": ("right eye",
     "left eye")}`. `whole`: names for a whole of parts, each with what may be said of it, `{"face": EXPRESSIONS}`. `rows`: for a part
     whose drawings stand along one value, that value's name and each drawing's place, `{"head": ("turn", {"front": 0, "side": 1})}`.
-    `alone`: the one part there is, whose name may be left out."""
+    `alone`: the one part there is, whose name may be left out. `numbers`: for a whole, the plain numbers it has besides, each with
+    what it is at rest, `{"face": {"turn": 0, "blink": 0}}`; two that end in " x" and " y" are said as one, `{"look": (.5, .1)}`."""
 
     def __init__(self, skeleton: Skeleton | None = None, drawings: Mapping[str, Sequence[str]] | None = None, *,
                  pairs: Mapping[str, Sequence[str]] | None = None, whole: Mapping[str, Mapping[str, Mapping]] | None = None,
-                 rows: Mapping[str, tuple[str, Mapping]] | None = None, alone: str | None = None):
+                 rows: Mapping[str, tuple[str, Mapping]] | None = None, alone: str | None = None, numbers: Mapping[str, Mapping[str, float]] | None = None):
         self.skeleton = Skeleton({"root": (0, 0)}) if skeleton is None else skeleton
         self.drawings = {p: tuple(d) for p, d in (drawings or {}).items()}
         self.pairs, self.whole = {n: tuple(p) for n, p in (pairs or {}).items()}, dict(whole or {})
-        self.rows, self.alone = dict(rows or {}), alone
+        self.rows, self.alone, self.numbers = dict(rows or {}), alone, {n: dict(v) for n, v in (numbers or {}).items()}
+        #: The parts that a whole is of.
+        self.parts = {n: tuple(self.drawings) for n in self.whole}
         self.marks: tuple[str, ...] = ()  # places a drawing bends by: a pose says how far each is out of its own
         if both := {*self.drawings, *self.pairs, *self.whole} & {*self.skeleton.rest, *self.skeleton.chains}:
             raise ValueError(f"{sorted(both)[0]!r} is a joint or a chain and a part with drawings: a pose would not say which it means")
@@ -46,7 +50,12 @@ class Controls:
         what came before."""
         out: dict = {}
         says = {self.alone: says} if isinstance(says, str) and self.alone else {**(says or {}), **more}
-        if self.alone:
+        if self.alone in self.whole:
+            mine = {n: v for n, v in says.items() if n != self.alone}
+            says = {n: v for n, v in says.items() if n == self.alone}
+            if mine:
+                says[self.alone] = {**_told(says.get(self.alone)), **mine}
+        elif self.alone:
             mine = {n: v for n, v in says.items() if n in self.drawings[self.alone] or n == self.rows.get(self.alone, ("",))[0]}
             if mine and mine.keys() != {self.alone}:
                 says = {n: v for n, v in says.items() if n not in mine} | {self.alone: mine}
@@ -91,7 +100,7 @@ class Controls:
     def named(self, name: str) -> tuple[str, ...]:
         """The joints and parts a name stands for, any name a pose may say."""
         if name in self.whole:
-            return tuple(self.drawings)
+            return (*self.parts[name], *([name] if name in self.numbers else ()))
         if name in self.marks:
             return (name,)
         if name in self.pairs or name in self.drawings:
@@ -100,14 +109,31 @@ class Controls:
         return self.skeleton.find(name)
 
     def _expression(self, whole: str, v) -> dict:
-        names, out = self.whole[whole], {}
-        given = {v: 1.0} if isinstance(v, str) else {k: _number(whole, x) for k, x in dict(v).items()}
-        for n, much in given.items():
-            if n not in names:
-                raise KeyError(f"{whole!r} knows no {n!r}; there are {_list(names)}")
-            for (part, d), w in self.pose(names[n])._says.items():
-                out[part, d] = out.get((part, d), 0.0) + much * (w - self.value_at_rest((part, d)))
-        return {c: v + self.value_at_rest(c) for c, v in out.items()}
+        names, numbers, out, over = self.whole[whole], self.numbers.get(whole, {}), {}, {}
+        own = (*self.parts[whole], *(p for p, two in self.pairs.items() if set(two) <= set(self.parts[whole])))
+        for n, much in _told(v).items():
+            if n in numbers:
+                over[whole, ("number", n)] = _number(n, much)
+            elif f"{n} x" in numbers:
+                if isinstance(much, (str, _Mapping)) or np.shape(much) not in ((2,), (3,)):
+                    raise TypeError(f"{n!r} is two numbers, (x, y), not {much!r}")
+                over.update({(whole, ("number", f"{n} {k}")): _number(n, x) for k, x in zip("xy", much)})
+            elif n in names:
+                much = _number(whole, much)
+                for part, says in names[n].items():
+                    for p in self.pairs.get(part, (part,)):
+                        for c, w in self._drawing(p, says).items():
+                            out[c] = out.get(c, 0.0) + much * (w - self.value_at_rest(c))
+            elif n in own:
+                for p in self.pairs.get(n, (n,)):
+                    over.update(self._drawing(p, much))
+            else:
+                import difflib
+
+                there = [*names, *own, *dict.fromkeys(k.removesuffix(" x").removesuffix(" y") for k in numbers)]
+                near = difflib.get_close_matches(str(n), there, 3, .5)
+                raise KeyError(f"{whole!r} knows no {n!r}: " + (f"did you mean {_list(near)}?" if near else f"there are {_list(there)}"))
+        return {c: v + self.value_at_rest(c) for c, v in out.items()} | over
 
     def _known(self, name: str) -> None:
         if name not in self.skeleton.chains and name not in self.skeleton.rest:
@@ -160,12 +186,15 @@ class Controls:
         out |= {(n, k): 0.0 for n in self.marks for k in "xy"}
         for p in self.drawings:
             out |= self._drawing(p, self.drawings[p][0])
+        out |= {(w, ("number", n)): float(v) for w, among in self.numbers.items() for n, v in among.items()}
         return Pose(out, self)
 
     def value_at_rest(self, control) -> float:
         name, what = control
         if isinstance(what, str):
             return {**_REST, **_OUT}[what]
+        if what[0] == "number":
+            return float(self.numbers[name][what[1]])
         return next(iter(self.rows[name][1].values())) if what[0] == "along" else float(self.drawings[name][0] == what[1])
 
 
@@ -222,14 +251,14 @@ class Pose(_Mapping):
         out = {}
         for (name, what), v in self._says.items():
             to = swapped(name, what)
-            other_way = what == "x" or to == name and what in ("turn", "swing")
+            other_way = what == "x" or to == name and what in ("turn", "swing") or what[0] == "number" and what[1] in ("turn", "tilt", "look x")
             out[to, what] = -v if other_way and not self.of.skeleton.profile else v
         return Pose(out, self.of)
 
     def __repr__(self) -> str:
         def one(c, v):
             what = "" if c[1] == "turn" else f" {c[1] if isinstance(c[1], str) else c[1][1]}"
-            return f"{c[0]}{what} {math.degrees(v):.4g} deg" if c[1] in ("turn", "swing") else f"{c[0]}{what} {v:.4g}"
+            return f"{c[0]}{what} {math.degrees(v):.4g} deg" if c[1] in ("turn", "swing", *_ANGLES) else f"{c[0]}{what} {v:.4g}"
 
         return "<Pose " + ", ".join(one(c, v) for c, v in self._says.items()) + ">"
 
@@ -239,6 +268,11 @@ def mix(a: Pose, b: Pose, share: float) -> Pose:
     a._same(b)
     at = a.of.value_at_rest
     return Pose({c: (1 - share) * a.get(c, at(c)) + share * b.get(c, at(c)) for c in {**a._says, **b._says}}, a.of)
+
+
+def _told(v) -> dict:
+    """What is said of a whole: an expression's name, or several things with how much of each."""
+    return {} if v is None else {v: 1.0} if isinstance(v, str) else dict(v)
 
 
 def _number(name: str, v) -> float:

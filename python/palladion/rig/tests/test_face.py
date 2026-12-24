@@ -11,7 +11,7 @@ import pytest
 from palladion.core import Scene
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig.bend import once
-from palladion.rig.face import BROWS, EXPRESSIONS, EYES, MOUTHS, Face
+from palladion.rig.face import BROWS, EXPRESSIONS, EYES, MOUTHS, Features
 from palladion.rig.form import Alike, Form, Turn
 from palladion.rig.pose import Controls, act, mix
 from palladion.rig.skeleton import Placed
@@ -24,12 +24,12 @@ BROW = np.array([(-.60, .42), (-.47, .52), (-.32, .55), (-.22, .53), (-.16, .49)
 MIRROR = (-1, 1)
 
 
-def face(form: Form = FORM) -> Face:
-    return Face(form, eyes={"right": form.seen(EYE), "left": form.seen(EYE * MIRROR)}, brows={"right": form.seen(BROW), "left": form.seen(BROW * MIRROR)},
+def face(form: Form = FORM) -> Features:
+    return Features(form, eyes={"right": form.seen(EYE), "left": form.seen(EYE * MIRROR)}, brows={"right": form.seen(BROW), "left": form.seen(BROW * MIRROR)},
                 mouth=form.seen([(-.22, -.44), (0, -.47), (.22, -.44)]))
 
 
-def controls(f: Face) -> Controls:
+def controls(f: Features) -> Controls:
     return Controls(None, f.drawings, pairs=f.pairs, whole={"face": EXPRESSIONS})
 
 
@@ -106,7 +106,7 @@ def test_features_the_wrong_way_round_are_named() -> None:
                          ({"eyes": {"right": good["eyes"]["right"][:7], "left": good["eyes"]["left"]}}, "eyes: the right one has 7 places and not 8"),
                          ({"brows": {"right": good["brows"]["right"]}}, "brows: one for the \"left\" side"), ({"shapes": {"mouths": {}}}, "not 'mouths'")):
         with pytest.raises(ValueError, match=words):
-            Face(FORM, **{**good, **given})
+            Features(FORM, **{**good, **given})
 
 
 def test_an_expression_is_a_pose() -> None:

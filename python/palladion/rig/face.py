@@ -247,17 +247,18 @@ def ellipse(at, radii, turn: float = 0.0) -> tuple[list, np.ndarray]:
     return [_V.MoveTo, *[_V.CubicTo] * 4, _V.Close], p @ np.array([[c, s], [-s, c]]) + at
 
 
-class Face:
+class Features:
     """The features of one character, where they lie in its drawing when it is at rest.
 
     `eyes`, for each side: eight places round the eye, five over the upper lid from the outer corner to the inner one and three
     along the lower lid the same way. `brows`: five along each from its outer end. `mouth`: from its right corner to its left one,
     three places or more. A side is the character's own: its right eye is on the left of a face that looks at us. `shapes`: more
-    shapes or others by feature ("eyes", "brows", "mouth"), as `EYES`, `BROWS` and `MOUTHS` give them."""
+    shapes or others by feature ("eyes", "brows", "mouth"), as `EYES`, `BROWS` and `MOUTHS` give them. `own`: a brow's own drawing,
+    `{"left brow": ((verbs, points, colour), ...)}`, which is bent as its line goes, in place of the usual."""
 
     def __init__(self, form: Form, *, eyes: Mapping[str, Sequence], brows: Mapping[str, Sequence], mouth: Sequence, ink: Ink = Ink(),
-                 shapes: Mapping[str, Mapping[str, dict]] | None = None):
-        self.form, self.ink, more = form, ink, shapes or {}
+                 shapes: Mapping[str, Mapping[str, dict]] | None = None, own: Mapping[str, Sequence[tuple]] | None = None):
+        self.form, self.ink, more, self._own = form, ink, shapes or {}, dict(own or {})
         if odd := set(more) - {"eyes", "brows", "mouth"}:
             raise ValueError(f'shapes: a face has "eyes", "brows" and a "mouth", not {sorted(odd)[0]!r}')
         for what, given, count in (("eyes", eyes, 8), ("brows", brows, 5)):
@@ -324,7 +325,13 @@ class Face:
         (at, size), out = self._frame(own, rest), 1.0 if own[-1, 0] > own[0, 0] else -1.0
         on = lambda p: at + np.asarray(p, float) * (out * size, size)  # noqa: E731
         off, ink = own - on(rest), self.ink
-        self._add(part, part, lambda s: line(on(s["line"]) + off, np.array(s["thick"]) * size), shapes, ink.line)
+        if part in self._own:
+            carry = Marks({str(i): p for i, p in enumerate(own)})
+            for k, (verbs, points, colour) in enumerate(self._own[part]):
+                at_front = self.form.front(points)
+                self._add(part if k == 0 else f"{part} {k}", part, lambda s, v=verbs, p=at_front: (v, carry.bent(p, on(s["line"]) + off - own)), shapes, colour)
+        else:
+            self._add(part, part, lambda s: line(on(s["line"]) + off, np.array(s["thick"]) * size), shapes, ink.line)
         for k, (x, y, long) in enumerate(((.20, .10, .40), (.36, .22, .26))):
 
             def furrow(s, x=x, y=y, long=long):
@@ -369,6 +376,9 @@ class Face:
         self._add("lower lip", part, lambda s: line(s["lower"], np.array([.55, .9, 1, 1, 1, .9, .55]) * thick), made, ink.line)
         self._add("upper lip", part, lambda s: line(s["upper"], np.array([.6, .95, 1, 1, 1, .95, .6]) * thick), made, ink.line)
         self._add("chin fold", part, lambda s: line(s["chin"], np.array([.0, .6, .0]) * thick * s["s"].get("chin", 0.0)), made, ink.fold)
+
+    def __deepcopy__(self, memo) -> "Features":
+        return self  # never changed
 
     # -- in a pose -------------------------------------------------------------------------
     def jaw(self, pose: Mapping):

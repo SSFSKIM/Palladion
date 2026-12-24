@@ -52,7 +52,7 @@ class Form:
         if len(r) not in (2, 3) or min(r) <= 0:
             raise ValueError(f"radii: a form is some width, height and perhaps depth, all above 0, not {tuple(radii)}")
         self.radii, self.raised = np.array([*r, r[0]][:3]), tuple((np.array(tuple(p)[:2], float) - self.centre, float(h), float(w)) for p, h, w in raised)
-        self.upright = float(upright)
+        self.upright, self.soft = float(upright), False
         self._rest = np.array(rotation(*self.view))
         self._back = np.linalg.inv(np.vstack([self._rest, np.cross(*self._rest)]))
         self.neck = self.centre if neck is None else np.array(tuple(neck)[:2], float)
@@ -62,9 +62,9 @@ class Form:
         return 4
 
     def larger(self, by: float) -> "Form":
-        """The form of what lies over it, hair or a hat."""
+        """The form of what lies over it, hair or a hat. What stands out past its rim, as hair does, bends on without a kink."""
         out = object.__new__(Form)
-        out.__dict__.update(self.__dict__, radii=self.radii * by, raised=())
+        out.__dict__.update(self.__dict__, radii=self.radii * by, raised=(), soft=True)
         return out
 
     def frame(self, turn: Sequence = Turn(), m=np) -> tuple[list, list]:
@@ -81,9 +81,14 @@ class Form:
         an ellipsoid's front, but for its rim, where an ellipsoid falls away without end and this meets 0 at a slope."""
         (a, b, c), k = self.radii, self.upright
         s = (p[:, 0] / a) ** 2 + np.abs(p[:, 1] / b) ** k
-        inside = s < 1
-        z = np.where(inside, c * (1 - .5 * s - .125 * s ** 2 - .375 * s ** 4), 0.0)
-        d = np.where(inside, c * (-.5 - .25 * s - 1.5 * s ** 3), 0.0)[:, None] * np.stack([2 * p[:, 0] / a ** 2, k * np.abs(p[:, 1] / b) ** (k - 1) * np.sign(p[:, 1]) / b], 1)
+        if self.soft:
+            z = c * np.exp(-.5 * s - .9 * s * s)
+            d = z * (-.5 - 1.8 * s)
+        else:
+            inside = s < 1
+            z = np.where(inside, c * (1 - .5 * s - .125 * s ** 2 - .375 * s ** 4), 0.0)
+            d = np.where(inside, c * (-.5 - .25 * s - 1.5 * s ** 3), 0.0)
+        d = d[:, None] * np.stack([2 * p[:, 0] / a ** 2, k * np.abs(p[:, 1] / b) ** (k - 1) * np.sign(p[:, 1]) / b], 1)
         for at, high, wide in raised:
             g = high * np.exp(-((p - at) ** 2).sum(1) / (2 * wide * wide))
             z, d = z + g, d - g[:, None] * (p - at) / (wide * wide)
