@@ -225,9 +225,18 @@ class Move:
         if prop == "translation" and not already.all():
             out = self._own_place(node, fn, progress, out, inputs)
         held = live
-        if prop == "translation" and already.any() and len(self.moves[id(node)][1]) > 1:
+        if prop == "translation" and already.any() and self._turns_or_sizes(node):
             held = self._in_place(node, fn, progress, live, inputs)
         return tuple(x if a else v for x, v, a in zip(held, out, already, strict=True)), inputs
+
+    def _turns_or_sizes(self, node) -> bool:
+        """Whether the move turns or sizes `node` itself, and not only what it takes its turn and its size from."""
+        for prop, c in self.moves[id(node)][1].items():
+            live = tuple(X.param(i + 1) for i in range(getattr(type(node), prop).components))
+            if prop != "translation" and any(v is not x and not a for v, x, a in zip(
+                    map(X.lift, c.value(X.param(), live)), live, self._already(node, prop), strict=True)):
+                return True
+        return False
 
     def _in_place(self, node, fn, progress, live, inputs) -> tuple:
         """Where `node` goes when the move turns or sizes it and something it follows places it: its
