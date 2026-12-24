@@ -50,6 +50,8 @@ const char* name(Action::Kind k) {
     case Action::Kind::ReclaimStep: return "reclaim-step";
     case Action::Kind::SchedIdlePoint: return "sched-idle-point";
     case Action::Kind::SchedOutgrown: return "sched-outgrown";
+    case Action::Kind::Extend: return "extend";
+    case Action::Kind::Close: return "close";
   }
   return "?";
 }
@@ -104,6 +106,7 @@ World::World(const WorldConfig& config) : cfg(config) {
       events.push_back(e);
     }
     for (const StreamSpec& s : j.spec.streams) {
+      if (s.open) open[{j.spec.id, std::uint32_t(&s - j.spec.streams.data())}] = {s.positions};
       surfaces.emplace_back(s.ring);
       ++streams;
     }
@@ -500,6 +503,13 @@ std::vector<Action> World::actions(const Core& core) const {
         break;
       }
   }
+  for (std::uint32_t i = 0; i < cfg.jobs.size(); ++i)
+    for (std::uint32_t s = 0; s < cfg.jobs[i].spec.streams.size(); ++s) {
+      const auto o = open.find({cfg.jobs[i].spec.id, s});
+      if (o == open.end() || o->second.closed || core.jobDone(o->first.first)) continue;
+      if (o->second.positions < cfg.jobs[i].positions.size()) v.push_back({Action::Kind::Extend, i << 8 | s});
+      v.push_back({Action::Kind::Close, i << 8 | s});
+    }
   // The load: a spike is an injection; while the load is high a calmer sample is an ordinary action (the load falls
   // again in every run, so a paused master is not a final state).
   const bool spikeAllowed = cfg.spikesBeforeArrival < 0 || lateAdded > 0 || !lateToCome() ||
@@ -542,26 +552,29 @@ bool World::lateToCome() const {
   return lateAdded < late;
 }
 
+// What a run may do without: no state is left unfinished for it.
+static bool injection(Action::Kind k) {
+  switch (k) {
+    case Action::Kind::InjectSubmission:
+    case Action::Kind::InjectLate:
+    case Action::Kind::InjectRecording:
+    case Action::Kind::InjectIdle:
+    case Action::Kind::InjectDone:
+    case Action::Kind::Revoke:
+    case Action::Kind::CancelAttempt:
+    case Action::Kind::CancelJob:
+    case Action::Kind::LetGoIdle:
+    case Action::Kind::LoadHigh:
+    case Action::Kind::EvictProduct:
+    case Action::Kind::Learn:
+    case Action::Kind::ReturnInWindow: return true;
+    default: return false;  // a late job yet to arrive is not a final state, nor is an open stream
+  }
+}
+
 bool World::final(const Core& core) const {
   if (cfg.spikesBeforeArrival >= 0 && lateAdded == 0 && lateToCome()) return false;  // its arrival is still to come
-  for (const Action& a : actions(core))
-    switch (a.kind) {
-      case Action::Kind::InjectSubmission:
-      case Action::Kind::InjectLate:
-      case Action::Kind::InjectRecording:
-      case Action::Kind::InjectIdle:
-      case Action::Kind::InjectDone:
-      case Action::Kind::Revoke:
-      case Action::Kind::CancelAttempt:
-      case Action::Kind::CancelJob:
-      case Action::Kind::LetGoIdle:
-      case Action::Kind::LoadHigh:
-      case Action::Kind::EvictProduct:
-      case Action::Kind::Learn:
-      case Action::Kind::ReturnInWindow: continue;
-      default: return false;  // a late job yet to arrive is not a final state
-    }
-  return true;
+  return std::ranges::all_of(actions(core), [](const Action& a) { return injection(a.kind); });
 }
 
 // ---- Memory ----------------------------------------------------------------------------------------------------
@@ -1806,6 +1819,10 @@ void World::execPool(Core& core, const Effect& e) {
             recorded |= rr.att == e.att && rr.round == e.round && rr.unit == k && rr.state != Rec::State::Refused;
           if (!recorded && violation.empty()) violation = "order: a unit prepared before its round's producer unit recorded";
         }
+      // graph::prepare writes what the frame's passes read on the GPU, and the layer waits for nobody.
+      for (const Rec& rr : recs)
+        if (rr.frame == e.frame && rr.submitted > rr.delivered && violation.empty())
+          violation = "frame data: a unit is prepared on a frame whose submitted work has not completed";
       preparing.push_back(e);
       break;
     }
@@ -3167,6 +3184,22 @@ void World::apply(Core& core, const Action& a) {
       post(l);
       break;
     }
+    case Action::Kind::Extend:
+    case Action::Kind::Close: {
+      const JobId j = cfg.jobs[a.index >> 8].spec.id;
+      Open& o = open.at({j, a.index & 0xff});
+      Event x;
+      x.kind = Event::Kind::Extend;
+      x.job = j;
+      x.stream = a.index & 0xff;
+      const bool dry = core.committed(j, x.stream) == o.positions;
+      (a.kind == Action::Kind::Close ? witness_.closedDry : witness_.extendedDry) += dry;
+      if (a.kind == Action::Kind::Close) o.closed = x.flag = true;
+      else ++o.positions;
+      x.value = o.positions;
+      post(x);
+      break;
+    }
     case Action::Kind::LetGoIdle: {
       ++usedLetGoes;
       Event g;
@@ -3870,6 +3903,7 @@ std::string World::check(const Core& core) const {
     if (core.pinsSet(id) && core.phase(id) >= Phase::Eligible && core.phase(id) <= Phase::Committed)
       return "resident: attempt " + std::to_string(id) + " is finished and still holds its set";
   if (std::string v = core.indexFault(); !v.empty()) return "index: " + v + " are not what a step walks";
+  if (std::string v = checkDry(core); !v.empty()) return v;
   if (const auto left = core.finishedClaims(); !left.empty())
     return "claims: key " + std::to_string(left.front()) + "'s generation has ended and no attempt names it, and its claim stands";
   if (cfg.requireKeptRetry && counters(core).cold) return "device retry: judged final before a completed return's Room";
@@ -4006,11 +4040,14 @@ std::string World::checkFinal(const Core& core) const {
     switch (f) {
       case Failure::None:
         for (std::uint32_t s = 0; s < jp.spec.streams.size(); ++s) {
-        if (core.committed(j, s) != jp.spec.streams[s].positions)
+        const auto o = open.find({j, s});
+        if (o != open.end() && !o->second.closed) return "progress: job " + std::to_string(j) + " finished with a stream open";
+        const std::uint32_t planned = o == open.end() ? jp.spec.streams[s].positions : o->second.positions;
+        if (core.committed(j, s) != planned)
           return "progress: job " + std::to_string(j) + " finished without every position committed";
         // The record: each position delivered by the attempt that committed it, its GPU completion, its commit check
         // and its sink's completion all recorded (their order is judged as each is written: recordStep).
-        for (std::uint32_t p = 0; p < jp.spec.streams[s].positions; ++p) {
+        for (std::uint32_t p = 0; p < planned; ++p) {
           const auto it = core.positionRecords().find(Core::positionKey(j, s, p));
           if (it == core.positionRecords().end()) return "record: a committed position has no record";
           const PositionRecord& r = it->second;
@@ -4051,7 +4088,7 @@ std::string World::checkFinal(const Core& core) const {
     // refused at the stop is judged in that step, refusedEnd: what it reads is final from then on, recordStep.)
     if (f != Failure::None) {
       for (std::uint32_t s = 0; s < jp.spec.streams.size(); ++s)
-        for (std::uint32_t p = 0; p < jp.spec.streams[s].positions; ++p) {
+        for (std::uint32_t p = 0; p < core.positions(j, s); ++p) {
           const Commit* won = nullptr;
           for (const Commit& c : commits)
             if (c.job == j && c.stream == streamOfJob(j) + s && c.pos == p) won = &c;
@@ -4071,6 +4108,38 @@ std::string World::checkFinal(const Core& core) const {
         }
     }
   }
+  if (std::string v = checkNothingHeld(core); !v.empty()) return v;
+  std::uint64_t loads = 0;
+  for (const auto& [id, n] : loadedTimes) loads += n;
+  if (loads > cfg.loadsAtMost) return "resident: loaded again what was there";
+  // Shutdown can precede the device owner's last resident release. This
+  // late delivery is no longer an action on the scheduler's FIFO.
+  if (residentUsed && lateAccess == LateAccess::Borrowed)
+    return "lifetime: use-after-free of the retired inbox by a late product callback";
+  return {};
+}
+
+// An open stream with nothing left to draw: a state that only more of it, its end or an injection leaves. All it was
+// given is drawn, and nothing is held for it.
+std::string World::checkDry(const Core& core) const {
+  if (open.empty()) return {};
+  bool waits = false;
+  for (const Action& a : actions(core)) {
+    if (a.kind == Action::Kind::Extend || a.kind == Action::Kind::Close) waits = true;
+    else if (!injection(a.kind)) return {};
+  }
+  if (!waits) return {};
+  for (const JobPlan& jp : cfg.jobs)
+    for (std::uint32_t s = 0; s < jp.spec.streams.size(); ++s) {
+      const auto o = open.find({jp.spec.id, s});
+      if (core.jobDone(jp.spec.id) || (o != open.end() && core.committed(jp.spec.id, s) == o->second.positions)) continue;
+      if (o == open.end() && core.committed(jp.spec.id, s) == jp.spec.streams[s].positions) continue;
+      return "progress: stream " + std::to_string(s) + " of job " + std::to_string(jp.spec.id) + " stands with a position to draw";
+    }
+  return checkNothingHeld(core);
+}
+
+std::string World::checkNothingHeld(const Core& core) const {
   if (!frames.empty()) return "no leak: a frame was never released";
   if (!outHolds.empty()) return "no leak: a readback hold was never dropped";
   for (const auto& ss : surfaces)
@@ -4082,16 +4151,9 @@ std::string World::checkFinal(const Core& core) const {
       !deviceLoads.empty())
     return "no leak: a room waiter the layer keeps was never called";
   if (core.ledger().backlog || !core.ledger().grants.empty()) return "no leak: credit was never returned";
-  if (!core.quiescent()) return "no leak: an attempt still holds something";
+  if (!core.atRest()) return "no leak: an attempt still holds something";
   if (core.liveSets()) return "no leak: a set nobody names or holds is live";
   if (core.residentHeld() != residentUsed) return "charge: the core counts other resident bytes than the budget";
-  std::uint64_t loads = 0;
-  for (const auto& [id, n] : loadedTimes) loads += n;
-  if (loads > cfg.loadsAtMost) return "resident: loaded again what was there";
-  // Shutdown can precede the device owner's last resident release. This
-  // late delivery is no longer an action on the scheduler's FIFO.
-  if (residentUsed && lateAccess == LateAccess::Borrowed)
-    return "lifetime: use-after-free of the retired inbox by a late product callback";
   for (const Rec& r : recs)
     if (!r.doneSent && r.state != Rec::State::Refused) return "no leak: a recording never ended";
   return {};
@@ -4407,6 +4469,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     w.insert(w.end(), {f ^ 0x91ac0000000ull, std::get<0>(o), std::uint64_t(std::get<1>(o)) << 32 | std::get<2>(o)});
   for (Req r : masterWaiters) w.push_back(0x3a5000000000ull), R(r);
   w.push_back(lateAdded);
+  for (const auto& [k, o] : open) w.push_back(std::uint64_t(o.positions) << 1 | o.closed);
   for (const auto& [r, b] : roomWaiters) R(r), w.push_back(b);
   w.push_back(0x7777);
   for (Req r : residentWaiters) R(r);
