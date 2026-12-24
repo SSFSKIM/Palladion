@@ -200,6 +200,29 @@ def test_a_shape_that_is_filled_later_is_a_body_of_its_own() -> None:
         scene.to_wire()
 
 
+@pytest.mark.parametrize("at", [(0, 0, 0), (-3.42818519, -.88488889, 0)])
+def test_what_draws_nothing_takes_no_light(at) -> None:
+    lamp, man, point = P.Lamp((2, 2)), bar(), P.VectorizedPoint(at)
+    P.VGroup(man, point).set_light(lamp)
+    P.VGroup(dot := P.Dot(at, radius=1e-3), P.Rectangle(width=9, height=.2, fill_opacity=1)).set_light(lamp)
+    scene = P.Scene()
+    scene.add(man, point, dot)
+    assert len(written(scene)[fb.NodeKind.FormPaint]) == 2 and "lit" not in vars(point.node)
+
+
+def test_what_follows_a_value_is_lit_as_that_begins() -> None:
+    lamp, still, by = P.Lamp((2, 2)), bar().scale(2), P.ValueTracker(2)
+    still.set_light(lamp)
+    goes = bar()
+    goes.scale(by.value).shift(by.value * P.UP)
+    goes.set_light(lamp)
+    assert np.allclose(goes.node.lit.body.grid.size, still.node.lit.body.grid.size)
+    scene = P.Scene()
+    scene.add(by, goes)
+    scene.play(by.animate.set_value(1))
+    assert scene.to_wire()
+
+
 def test_what_holds_a_lamp_comes_on_as_ever() -> None:
     """Neither an animation that is prepared late nor what holds a lamp is touched for the light of something else."""
     def timeline(lit: bool, play) -> P.Scene:

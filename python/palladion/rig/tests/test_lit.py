@@ -12,7 +12,7 @@ import pytest
 import palladion as P
 from palladion.core import nodes as N
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
-from palladion.rig import Drawings, Limb, sheet
+from palladion.rig import Drawings, Limb, Rig, sheet
 from palladion.rig.reads import now
 from palladion.rig.sheet import lying
 
@@ -73,6 +73,51 @@ def test_each_limb_is_a_body_and_what_lies_on_it_shares_its_net() -> None:
     as_written(shares, g)
     assert not paints(g) and not nets_of(g)  # what is written is not the script's
     assert as_written(lambda: paints(g) + nets_of(g), g.set_light(None)) == []
+
+
+def test_what_was_lit_before_it_joined_a_figure_keeps_its_light() -> None:
+    lamp, D = P.Lamp((2, 2)), P.DEGREES
+    marks = lambda q: {"l": q.get_left(), "r": q.get_right(), "t": q.get_top()}  # noqa: E731
+
+    def drawings(before: bool, marked: bool, **how) -> int:
+        two = {k: P.VGroup(P.Square(w, fill_opacity=1), P.Dot((.2, 0, 0))) for k, w in (("a", 1), ("b", 1.2))}
+        for q in two.values() if before else ():
+            q.set_light(lamp)
+        d = P.Drawings(two, **how | ({"marks": {k: marks(q) for k, q in two.items()}} if marked else {}))
+        if not before:
+            d.set_light(lamp)
+        s = P.Scene(fps=10)
+        s.add(d)
+        s.play(d.animate.set(**{"turn" if how else "b": .5}))
+        many = as_written(lambda: len(paints(d)), scene=s)
+        assert s.to_wire(at=.5)
+        return many
+
+    for how in ({}, {"along": "turn"}):
+        for marked in (False, True):
+            assert drawings(True, marked, **how) == drawings(False, marked, **how) >= 2
+    arm = Rig(joints={"a": (0, 1), "b": (0, 0), "c": (0, -1)}, chains={"arm": "a b c"})
+    ball, plate, cuff = P.Circle(1, fill_opacity=1).stretch(.3, 0), P.Rectangle(width=.4, height=2, fill_opacity=1), P.Circle(.2, fill_opacity=1)
+    for m in (ball, plate, cuff):
+        m.set_light(lamp)
+    ball.scale(.8).shift(.1 * P.UP)  # its curves are cut to bend, and its light goes by where it was lit
+    arm.add(ball, plate, on="arm").add(cuff.shift(P.DOWN), on="c")
+    s = P.Scene(fps=10)
+    s.add(arm)
+    s.play(P.Act(arm, {.5: {"b": 40 * D}}))
+    middles = lambda: [_middle(m.node) for m in (ball, plate, cuff)]  # noqa: E731
+    assert np.allclose(as_written(middles, scene=s), [(0, .1), (0, 0), (0, 0)], atol=1e-6)  # the cuff's from its joint
+    head = P.Face(**PLACES, round=((0, 0), 2, 2.6)).add(P.Circle(1, color=P.RED, fill_opacity=1).set_light(lamp))
+    assert as_written(lambda: len(paints(head)), head) == 1
+
+
+def _middle(node) -> tuple:
+    """Where on the shape, as it was drawn, the middle of its form is."""
+    (piece,) = next(c for c in node.children if isinstance(c, N.Form)).pieces
+    (a, b, c, d, e, f), (w, h) = piece.place, piece.size
+    x, y = (a * w + c * h) / 2 + e, (b * w + d * h) / 2 + f
+    bent = node.__dict__.get("bent")
+    return (x + node.base("translation")[0], y + node.base("translation")[1]) if bent is None else tuple(bent.M @ (x, y) + bent.t)
 
 
 def test_a_net_goes_where_its_drawing_goes() -> None:

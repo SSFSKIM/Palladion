@@ -223,7 +223,7 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush) -> Ligh
         if (on := lying(m)) is not None:
             figures.append(on)
             continue
-        place = _paint._scene_from_local(m.node, "light", "light the object before it follows, or give it `form=`")
+        place = _paint._scene_from_local(m.node, "light", "light the object before it follows")
         lines = [] if not isinstance(m.node, Path) or isinstance(m.node.points, tuple) else F.flattened(m.node.verbs, m.node.points)
         a, b, c, d, e, f = place
         alone.append(Placed(m.node, place, [np.stack([a * p[:, 0] + c * p[:, 1] + e, b * p[:, 0] + d * p[:, 1] + f], 1) for p in lines]))
@@ -254,7 +254,7 @@ class Body:
     A shape without a fill as the script left it is no part of the body: it is one of its own, if something fills it later."""
 
     def __init__(self, placed: Sequence[Placed], beside: Sequence = (), relief: Callable | None = None, across: float | None = None, alone: bool = False):
-        self.placed = [p for p in placed if not p.lines or np.ptp(np.vstack(p.lines), 0).min() > 0]  # a level line holds nothing
+        self.placed = [p for p in placed if not p.lines or _holds(np.vstack(p.lines))]
         self.nodes, self.lines = [p.node for p in self.placed], [p.lines for p in self.placed]
         self.evenodd = [_evenodd(n) for n in self.nodes]
         self.beside, self.relief, self.across = beside, relief, across
@@ -331,6 +331,18 @@ class Body:
         return self.turned[turn], reach * far
 
 
+def _holds(points: np.ndarray) -> bool:
+    """Whether an outline holds anything: a level line doesn't, nor does a point."""
+    return bool(np.ptp(points, 0).min() > 1e-9 * (1 + np.abs(points).max()))
+
+
+def _outline(node) -> tuple:
+    """A shape's own verbs and points, as it was drawn if something bends it."""
+    if node.__dict__.get("bent"):
+        return node.verbs, np.asarray(node.terms[0][0], float).reshape(-1)
+    return getattr(node, "verbs", None), getattr(node, "points", None)
+
+
 def _evenodd(node) -> bool:
     return bool(getattr(node, "fill_rule", 0))
 
@@ -362,7 +374,7 @@ def _bodies(figures: list[Lying]) -> list[Body]:
 class Lit:
     """How a node is lit, written on it as `lit`: as part `k` of `body`, its form the swell of that or `form`. `place` took its
     own coordinates to the drawing's when it was lit, and `verbs` and `points` were its outline then, None for one that a figure
-    bends, which nothing edits."""
+    bent, which nothing edits."""
 
     body: Body
     k: int
@@ -383,23 +395,25 @@ class Lit:
     def now(self, node) -> tuple:
         """The map from the node's own coordinates to the drawing's as it was lit. An edit since, or a copy placed elsewhere,
         has moved its points."""
-        points = getattr(node, "points", None)
-        if points is self.points or self.points is None:
+        if self.points is None or getattr(node, "points", None) is self.points:
             return self.place
+        verbs, points = _outline(node)
         moved = None
         if isinstance(points, tuple) and isinstance(self.points, tuple) and len(points) == len(self.points):
             if all(a is b or not (is_expr(a) or is_expr(b)) and a == b for a, b in zip(points, self.points)):
                 return self.place
         if isinstance(points, np.ndarray) and isinstance(self.points, np.ndarray):
             old, new = self.points.reshape(-1, 2), points.reshape(-1, 2)
-            if not np.array_equal(self.verbs, node.verbs):  # the same curves said otherwise
-                old, new = F.corners(self.verbs, old), F.corners(node.verbs, new)
+            if not np.array_equal(self.verbs, verbs):  # the same curves said otherwise
+                old, new = F.corners(self.verbs, old), F.corners(verbs, new)
             if len(old) == len(new):
                 if np.array_equal(old, new):
                     return self.place
                 m = _paint.affine(old, new)
                 if np.abs(old @ np.reshape(m[:4], (2, 2)) + m[4:] - new).max() <= 1e-4 * np.ptp(new, 0).max():
                     moved = m
+            elif node.__dict__.get("bent"):  # its curves were cut, to bend
+                moved = F.resized(F.flattened(self.verbs, self.points), F.flattened(verbs, points))
         if moved is None or abs(moved[0] * moved[3] - moved[1] * moved[2]) < 1e-12:
             raise SceneInvalid(f"{_paint._named(node)} has another outline than when it was lit: say `set_light` after the edit", node.site)
         return _paint._through(self.place, _paint._inverse(moved))
@@ -414,7 +428,7 @@ def light_body(body: Body, form: Form | None, said: Light, grain: float, brush: 
     global _ANY
     _ANY = True
     for k, (node, place, *_) in enumerate(body.placed):
-        verbs, points = (None, None) if node.__dict__.get("bent") else (getattr(node, "verbs", None), getattr(node, "points", None))
+        verbs, points = (None, None) if node.__dict__.get("bent") else _outline(node)
         node.lit = Lit(body, k, place, verbs, points, said.lamps, form, said, grain, brush)
 
 
