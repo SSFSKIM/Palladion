@@ -229,7 +229,7 @@ struct Checker {
       one_of(at(".mask"), g.mask(), {S::MaskKind::None, S::MaskKind::Alpha, S::MaskKind::Luminance});
       one_of(at(".blend"), g.blend(),
              {S::BlendMode::Normal, S::BlendMode::Plus, S::BlendMode::Screen, S::BlendMode::Multiply, S::BlendMode::Darken,
-              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight});
+              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight, S::BlendMode::Atop});
       std::uint8_t flags[2];  // read as they are stored: the accessor takes any byte but 0 as true
       std::memcpy(flags, reinterpret_cast<const std::uint8_t*>(&g) + 13, 2);
       if (flags[0] > 1 || flags[1] > 1) fail(at, "a bool is stored as 0 or 1");
@@ -267,7 +267,7 @@ struct Checker {
     if (d.blend())
       one_of(path(".blend"), *d.blend(),
              {S::BlendMode::Plus, S::BlendMode::Screen, S::BlendMode::Multiply, S::BlendMode::Darken,
-              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight});
+              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight, S::BlendMode::Atop});
     if (const S::Stroke* st = d.stroke()) {
       const At stroke = path(".stroke");
       one_of(stroke(".join"), st->join(), {S::LineJoin::Miter, S::LineJoin::Round, S::LineJoin::Bevel});

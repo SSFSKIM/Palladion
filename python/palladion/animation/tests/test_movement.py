@@ -10,9 +10,7 @@ from palladion.timeline import Parallel, Scene, Sequential
 from . import golden
 from ..movement import WALKS_BUILT_SHAPE, WALKS_WHOLE_PATH
 
-# The compile plans each move (`_plan`: whether its path may change during it), and a move
-# that suspends nothing writes no clip on a position that follows something (V3's
-# suspension-off rule), so a dot that follows a tracker keeps following it, as in Manim.
+# The compile plans each move (`_plan`: whether its path may change during it).
 CASES = golden.load("v5_movement")
 
 
@@ -229,3 +227,26 @@ def test_a_move_along_a_plot_that_changes_says_what_to_write(axes, drawn, pld_ir
     start = np.array([-2., -2.]) if axes else np.zeros(2)
     at = np.asarray(ev.points("dot", len(ev.frames) - 1))[:, :2].mean(axis=0)
     np.testing.assert_allclose(at, start + [3 + 1, 3 + 1], atol=1e-6)
+
+
+@pytest.mark.parametrize("given", ["a place", "a turn", "a size", "a place and a turn"])
+def test_a_move_takes_its_subject_off_the_value_that_places_it(given, pld_ir, tmp_path) -> None:
+    """The middle runs along the path and stays at its end, whatever the value does since."""
+    import numpy as np
+
+    P, s, k = palladion, Scene(fps=10), palladion.ValueTracker(.7)
+    x = P.Square(1., key="x")
+    if "place" in given:
+        x.shift((k.value, 0, 0))
+    if "turn" in given:
+        x.rotate(k.value, about_point=(.4, 0, 0))
+    if "size" in given:
+        x.scale(k.value, about_point=(.4, 0, 0))
+    s.add(k, x)
+    s.play(P.MoveAlongPath(x, P.Line(P.ORIGIN, (1, 2, 0)), run_time=.4, rate_func=P.linear), k.animate(run_time=.4).set_value(1.))
+    s.play(k.animate(run_time=.2).set_value(1.7))
+    s.wait(.1)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    for frame in range(len(ev.frames)):
+        pts, p = ev.points("x", frame), min(frame / 4, 1.)
+        np.testing.assert_allclose((pts.min(0) + pts.max(0)) / 2, (p, 2 * p, 0), atol=1e-6)

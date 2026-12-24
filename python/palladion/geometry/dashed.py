@@ -28,7 +28,9 @@ of the dashes and of the path can differ by what the voids leave out). The sourc
 other members (a rectangle's grid lines) are kept whole, once, where each of Manim's
 dashes carries a copy of them. The engine measures a path in its plane, so a path whose
 z varies is dashed by the length of its projection, where Manim measures it in space;
-the reads are Manim's.
+the reads are Manim's. Paint given to `DashedVMobject` (`color=`, `stroke_width=`, ...) is the
+dashes', and `color=` its tips' too; Manim takes the source's for all of it. What isn't given
+is the source's, the ends and corners of its stroke included.
 """
 
 from __future__ import annotations
@@ -46,10 +48,10 @@ from palladion.mobject import VMobject
 from palladion.mobject import manim_math as mm
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import CALL
+from palladion.mobject.style import STROKE_FORMS, STYLE_KEYWORDS
 from palladion.mobject.frame import linear_of
 from palladion.mobject.values import constant, split_constant
 from palladion.mobject.vmobject import _identity
-from palladion.theme.colors import WHITE
 
 from ._params import classified
 
@@ -389,13 +391,24 @@ def _is_plot(vmobject) -> bool:
     return not isinstance(vmobject, VMobject) and hasattr(vmobject, "_drawn_path")
 
 
-def _dashed_plot(plot, num_dashes: int = 15, dashed_ratio: float = 0.5, dash_offset=0, color=WHITE,
+def _paint_given(dashed, color, style: dict) -> None:
+    """The paint given to the dashes, over the source's."""
+    given = {k: v for k, v in style.items() if k in (*STYLE_KEYWORDS, *STROKE_FORMS) and v is not None}
+    if color is not None:
+        dashed.set_color(color)
+    if given:
+        dashed.set_style(**given, family=False)
+
+
+def _dashed_plot(plot, num_dashes: int = 15, dashed_ratio: float = 0.5, dash_offset=0, color=None,
                  equal_lengths: bool = True, *, key=None, z_index=None, **style):
     """`plot`, whose function or range reads a value that varies, drawn in dashes: the plot
     itself, its node given the dash, since it has no one path to cut. The engine lays the
     `num_dashes` dashes along the curve as it is at each instant, so they spread and close with it
-    (Manim has no such shape: its dashes are cut once). Its paint is the plot's, as the paint of
-    every dashed shape is its source's."""
+    (Manim has no such shape: its dashes are cut once). Paint that isn't given is the plot's."""
+    unknown = set(style) - {*STYLE_KEYWORDS, *STROKE_FORMS}
+    if unknown:
+        raise TypeError(f"DashedVMobject got unexpected keyword arguments {sorted(unknown)}")
     dashed = plot.copy()
     if key is not None:
         dashed.node.key = str(key)
@@ -403,13 +416,15 @@ def _dashed_plot(plot, num_dashes: int = 15, dashed_ratio: float = 0.5, dash_off
         dashed.z_index = z_index
     dashed.node.dash = Dash(count=max(0, int(num_dashes)), ratio=float(dashed_ratio), equal_lengths=bool(equal_lengths))
     dashed.node.dash_offset = dash_offset
+    _paint_given(dashed, color, style)
     return dashed
 
 
 class DashedVMobject(_Dashed, VMobject):
     """`vmobject`'s path drawn in `num_dashes` dashes, `dashed_ratio` of it dashed. Its
     tips are kept whole as `tip` and `start_tip`, and its other members whole (none with
-    no dashes); each is keyed as its source is under the source's key, else by its role.
+    no dashes). Its paint is `vmobject`'s, but for what is given here (`color=RED`, `stroke_width=6`,
+    `cap_style="round"`). Each member is keyed as its source is under the source's key, else by its role.
 
     A plot whose function or range reads a value that varies comes back as that plot, dashed
     (`_dashed_plot`): its dashes follow the curve."""
@@ -430,7 +445,7 @@ class DashedVMobject(_Dashed, VMobject):
         inert=("color",),
     )
     def __init__(self, vmobject, num_dashes: int = 15, dashed_ratio: float = 0.5, dash_offset: float = 0,
-                 color=WHITE, equal_lengths: bool = True, **kwargs) -> None:
+                 color=None, equal_lengths: bool = True, **kwargs) -> None:
         self.dashed_ratio = dashed_ratio
         self.num_dashes = num_dashes
         source = _dashed_source(vmobject)  # a plot: a path of its control points
@@ -449,6 +464,7 @@ class DashedVMobject(_Dashed, VMobject):
             self._T = base._T
         self._set_dash(num_dashes, dashed_ratio, dash_offset, equal_lengths)
         self.match_style(vmobject, family=False)
+        self._take_stroke_form(vmobject)
         if "z_index" not in kwargs:  # Manim draws its dashes, copies of the source, at the source's
             self.z_index = vmobject.z_index
         # The source's other members are drawn whole with the dashes (in Manim each dash
@@ -460,6 +476,7 @@ class DashedVMobject(_Dashed, VMobject):
             if role in ("tip", "start_tip"):  # the others' roles are `member<i>`
                 setattr(self, role, member)
             self.add(member)
+        _paint_given(self, color, kwargs)
 
     def _key_members(self, vmobject, kept) -> None:
         """Keys the kept members' nodes as their sources are under the source's key

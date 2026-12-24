@@ -584,8 +584,8 @@ void upload(const CpuContext& c, U fits, const Member& member) {
     const Part p = part(v, steps);
     const auto room = target(f.width(), f.height(), margin);
     raster_step::upload(c.frame, p.step, room, c.stream[slot(v, Uniforms)], c.stream[slot(v, Records)]);
-    // Both by the light of the shutter's middle: most tiles are the first view's alone, and beside one that takes from both
-    // they would stand out where a lamp dims.
+    // Both by one light: most tiles are the first view's alone, and beside one that takes from both they would stand out
+    // where a lamp dims. It is the step's after the shutter's middle, half a step late.
     raster_step::light_at(c.frame, steps / 2, c.stream[slot(v, Uniforms)]);
     put_motions(*f.producers.shutter, v, {room.width, room.height}, c.stream[slot(v, Motions)]);
   }
@@ -927,7 +927,7 @@ bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
 ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : view(std::move(data)) {
   const auto& f = *view;
   const auto& v = f.view3d;
-  double longest = 0;
+  double longest = 0;  // of the ways from a view's instant to its half's ends
   bool unknown = false;
   const auto still = [](const DrawMotion& m) { return std::ranges::all_of(std::as_bytes(std::span(&m, 1)), [](std::byte b) { return b == std::byte{}; }); };
   for (U k = 0; k < kViews; ++k) {
@@ -935,7 +935,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
     motions[k] = prepare_motion(*f.source, f.width, f.height, p.step, p.from, p.to);
     const ClipOf clip(*f.source, f.width, f.height, p.step);
     const auto longest_of = [&](const regions::Box& box, const float (&to)[16], const DrawMotion& m) {
-      longest = std::max(longest, longest_motion(box, to, m, p.scale, f.width, f.height));
+      longest = std::max(longest, longest_motion(box, to, m, p.scale * p.reach(), f.width, f.height));
     };
     for (U draw : v.list->order) {
       const auto& m = motions[k][draw];
@@ -962,8 +962,8 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
       longest_of(box, v.card(p.step, card.draw).mvp, m);
     }
   }
-  // A view stands for as long before its instant as after it. Two px more, for the reads between pixels.
-  margin = std::min(most_margin(f.height), tiles(U(std::min(longest / 2 + 2, 65535.))) * kTile);
+  // Two px more, for the reads between pixels.
+  margin = std::min(most_margin(f.height), tiles(U(std::min(longest + 2, 65535.))) * kTile);
   if (unknown) margin = std::max(margin, usual_margin(f.height));
   if (wide) margin = margin <= usual_margin(f.height) ? usual_margin(f.height) : most_margin(f.height);
   // The same motions where the frame begins `margin` px in: with x = x' - margin, and all of it moved by as much.
