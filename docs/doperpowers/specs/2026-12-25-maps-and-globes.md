@@ -67,11 +67,13 @@ The trial, in 8 steps of one play, is in `~/.local/share/palladion-maps/look/unr
 
 *The camera may also be the scene's own* (the schema owner's condition): perspective, place and lens of `scene.camera`, the ball a `P.Sphere`'s place and radius. Then borders, routes and names lie on a globe lit in 3D, with its clouds and air.
 
-**The ground goes through the same formula the other way:** a shader finds for each pixel the place on the Earth that it shows, so the sea, the relief or a field lies exactly under the borders at any zoom, on the ball, half unrolled and flat.
+**The ground goes through the same formula the other way:** a shader finds for each pixel the place on the Earth that it shows (near the horizon the mean over what the pixel covers, so that relief doesn't shimmer as the globe turns; with the scene's own ball it is the `P.Sphere`'s picture instead), so the sea, the relief or a field lies exactly under the borders at any zoom, on the ball, half unrolled and flat.
 
 **Why in the plane and not as solids.** Borders stay sharp at any size, one screen width at any zoom, and every word that a drawing has works on a country. The light on the ball is a picture of its own: the sea and the relief below the countries, and the light above them multiplied, which is what a lit surface of that colour gives. It stands in a page beside words like any drawing. What this can't do is stand among solids and go behind one; a ball with a picture on it (`P.Sphere`) does that.
 
-**Detail comes with the zoom,** without a step. Each country has a few outlines, each simplified to a known error a third of the one before, and a frame draws the coarsest that is good enough. The points of each bring a second place, the one they have on the next coarser outline, and go from that to their own as the zoom rises through the outline's range. So where one outline takes over from another the two are the same line. An island grows from a point. An outline that is behind the horizon or outside the frame is not worked out at all. Which one it is, is known at the build. Islands too small to be seen are left out of the coarse ones.
+**Detail comes with the zoom,** without a step and without levels. Each point of a border brings the error that leaving it out would make (Douglas and Peucker's order, measured on the ball, so that a border along a parallel is a curve there), and its place on the coarser line that it comes from. A second formula, `keep`, says how large an error can't be seen here now: about half a pixel of a 1080-line frame, more beyond the frame, the farther out it is. A point that is worth less isn't there; one that is worth a little more has gone part of its way from the coarser line to its own place. So nothing appears at once, two neighbours keep the same points of the line between them, and a flight from the globe to one town costs about as much in every frame. A small island comes from its middle. What lies wholly behind the globe isn't there either.
+
+The few numbers that `keep` reads hold for a whole frame (trackers stepped once a frame while the view moves), so an outline has the same points at the opening and the close of the shutter.
 
 ## The record
 
@@ -83,10 +85,11 @@ table MappedPath {
   verbs:ResourceRef (id: 0);   // a PathVerbs
   data:ResourceRef (id: 1);    // a LinearData: a row for each point, whose columns are Params 0, 1, 2, ... of `map`
   map:ExprRef (id: 2);         // x, y in local units, and with a third output the stroke's width there as a share (PathData.widths)
+  keep:ExprRef (id: 3);        // absent, or one output: a row where it is not above 0 is left out, and `map` not worked out for it
 }
 ```
 
-It stands between an `ExprPath`, which has a formula for every point (10,000 points would be a graph of a million nodes), and a `LinearPath`, which has a sum. What doesn't depend on a Param is worked out once an instant, the rest over all points in lanes. It may be one of a `PathSwitch`'s alternates, which gives the detail and the leaving out. A warp can't do this work: it is a clip, it runs point by point through the interpreter, and it can't stand under a `PathSwitch`.
+It stands between an `ExprPath`, which has a formula for every point (10,000 points would be a graph of a million nodes), and a `LinearPath`, which has a sum. What doesn't depend on a Param is worked out once an instant, the rest over all points in lanes. With `keep` the outline is of lines, and a trim or a dash goes by length. A warp can't do this work: it is a clip, it runs point by point through the interpreter, and it can't stand under a `PathSwitch`.
 
 ## Data
 
