@@ -81,6 +81,52 @@ TEST(Errors, ARuleBrokenWhileRecordingIsDeliveredByOnDoneWhenNoSegmentCarriesIt)
     f->release();
 }
 
+// An indirect call whose arguments' use is past the pass's uses is refused by name before the driver is handed it: the
+// use a caller has from a slot that its pass doesn't name (RecordContext::kNoUse, ~0u), and the first past the end.
+TEST(Errors, AnIndirectCallWhoseArgumentsAreNoUseOfItsPassIsRefusedByName) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    auto draw = k.render(shaders::basics(), "vsFull", "fsValue", Format::R32Uint);
+    ASSERT_TRUE(write && draw);
+    Builder b;
+    const uint32_t args = b.stream(64), out = b.scratch(kN * 4), target = b.texture(kTexColorTarget, Format::R32Uint, 16, 16);
+    b.compute({{args, R, kStageIndirect}, {out, W, kStageCompute}});
+    b.render({{args, R, kStageIndirect}, {target, W, kStageColorTarget}});
+    b.lists({0, 1});
+    const PassGraph g = b.build();
+    size_t refused = 0;
+    for (const uint32_t use : {~0u, 2u})
+        for (const uint32_t pass : {0u, 1u}) {
+            SCOPED_TRACE("use " + std::to_string(use) + (pass ? ", drawIndirect" : ", dispatchIndirect"));
+            auto f = testkit::admit(*d, g);
+            const auto bytes = f->stream(g.slots[args].key, 64).bytes;
+            std::memset(bytes.data(), 0, bytes.size());
+            auto r = d->record(f, g);
+            EXPECT_FALSE(recordList(*r, g, pass, *f, [&](List& l, uint32_t p, Frame&) {
+                Attachment to;
+                to.use = 1;
+                PassEncoder* e = p ? l.render(p, {&to, 1}) : l.compute(p);
+                if (!e) return false;
+                WritePush w{};
+                DrawPush at{};
+                if (p) e->drawIndirect(draw.get(), &at, sizeof at, use, 0);
+                else e->dispatchIndirect(write.get(), &w, sizeof w, use, 0);
+                e->end();
+                return true;
+            }));
+            EXPECT_EQ(r->state(), RecordingState::Refused);
+            EXPECT_NE(r->refusal().find(std::string(pass ? "drawIndirect" : "dispatchIndirect") + ": pass " + std::to_string(pass) +
+                                        ": its arguments' use " + std::to_string(use) + " is not one of the pass's 2"),
+                      std::string::npos)
+                << r->refusal();
+            ++refused;
+            d->wait(d->mark());
+            EXPECT_EQ(d->errorCount(), refused);
+            f->release();
+        }
+}
+
 // An error with nothing in scope (a validation message on a driver thread) fails every submission outstanding when it
 // is seen, or the next one if none is; the failed submission's readback is refused.
 TEST(Errors, AnErrorWithNothingInScopeFailsWhatIsOutstandingOrTheNextSubmission) {

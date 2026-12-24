@@ -199,7 +199,19 @@ std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
     if (n.geometry.kind != eval::NodeGeometry::Kind::Kernel) continue;
     Formula f{n.kernel.hash, {n.kernel.outputs.begin(), n.kernel.outputs.end()}};
     if (seen.insert(f).second) out.push_back(std::move(f));
+    if (n.kernel.value == eval::kNone) continue;
+    Formula number{n.kernel.hash, {n.kernel.value, n.kernel.value, n.kernel.value}};
+    if (seen.insert(number).second) out.push_back(std::move(number));
   }
+  return out;
+}
+
+std::vector<std::shared_ptr<const eval::RowAsk>> OpenedScene::row_asks() const {
+  std::vector<std::shared_ptr<const eval::RowAsk>> out;
+  for (const auto& n : impl_->e->nodes)
+    if (n.copies)
+      for (const auto& ask : {n.copies->places, n.copies->looks})
+        if (ask) out.push_back(ask);
   return out;
 }
 
@@ -288,7 +300,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     return nullptr;
   }
 
-  if (e.effects) {
+  if (e.effects || e.materials) {
     auto plan = detail::shader_plan(e, diagnostics);
     if (!plan) return nullptr;
     o.shaders = std::make_shared<const detail::ShaderPlan>(std::move(*plan));
@@ -313,7 +325,11 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.card == std::int32_t(i)) o.card_roots.push_back(i);
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
   }
-  o.parts3.part(o.varies->nodes_varying());
+  const std::span<const char> varying = o.varies->nodes_varying();
+  std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for
+  for (const std::uint32_t i : o.parts3.nodes)
+    if (e.nodes[i].copied >= 0) drawn_varying[i] |= varying[std::size_t(e.nodes[i].copied)];
+  o.parts3.part(drawn_varying);
   o.varies->index_presence(o.resident, &o.parts3);
   o.card_times = std::make_shared<const std::vector<detail::StillTimes>>(detail::card_times(o));
   o.stages.presence_ms = ms_since(t);

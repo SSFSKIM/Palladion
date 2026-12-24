@@ -28,6 +28,7 @@ pub mod outline;
 mod paragraph;
 #[doc(hidden)]
 pub mod phases;
+mod runs;
 mod spec;
 mod syntax;
 mod dots_table;

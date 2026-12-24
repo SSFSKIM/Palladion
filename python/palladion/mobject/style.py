@@ -335,6 +335,10 @@ class StyleMixin:
 
     def _set_material(self, name: str, value) -> None:
         node = self.node
+        if name == "fill_color" and node.shader is not None:
+            from palladion.three_d.materials import refuse_beside
+
+            refuse_beside(type(self).__name__, "color", node.shader)
         if isinstance(value, Paint):
             if name == "fill_color":
                 from palladion.three_d.images import wear
@@ -582,6 +586,15 @@ class StyleMixin:
     def _prepare_family_paint(self) -> None:
         """Settle deferred member colours before a read, not a whole-family replacement."""
 
+    def _paint_each(self, members, looks):
+        """Gives each of `members`, of its family, a paint of its own: `looks` has the keywords of `set_fill` and
+        those of `set_stroke` for each (`at_line`, by `.animate`)."""
+        for m, (fill, stroke) in zip(members, looks, strict=True):
+            if fill:
+                m.set_fill(**fill)
+            if stroke:
+                m.set_stroke(**stroke)
+
     def match_style(self, vmobject, family: bool = True):
         if family and self._submobjects and isinstance(vmobject, StyleMixin):
             vmobject._prepare_family_paint()
@@ -718,8 +731,8 @@ class StyleMixin:
         baked call, the frame's."""
         if _IN_CALL and (call := CALL.get()) is not None:
             return call.z_index(self)
-        now = at_line.now(self)
-        return now._z_index if self.node is None else now.node.base("z_index")
+        now = at_line.now(self, "z_index")
+        return now._z_index if now.node is None else now.node.base("z_index")
 
     @z_index.setter
     def z_index(self, value) -> None:

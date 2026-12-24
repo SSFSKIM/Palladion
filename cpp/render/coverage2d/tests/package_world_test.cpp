@@ -98,5 +98,40 @@ TEST(PackageWorld, AKeptLayerShowsWhatTheFrameWouldDraw) {
   }
 }
 
+TEST(PackageWorld, AGlowAddedInsideALayerPassesWhite) {
+  World w;
+  const auto plain = w.layer(12, -4), glow = w.layer(12, 0), group_glow = w.layer(12, 4);
+  for (const std::uint32_t l : {plain, glow, group_glow}) w.square(l, {0.9, 0.9, 0.9}, 0, 0.1);
+  w.square(plain, {0.8, 0.8, 0.8}, 0, 0);
+  w.pkg->composition->nodes[w.square(glow, {0.8, 0.8, 0.8}, 0, 0)]->blend = S::BlendMode::Plus;
+  const auto g = w.group(group_glow);
+  w.pkg->composition->nodes[g]->blend = S::BlendMode::Plus;
+  w.square(g, {0.8, 0.8, 0.8}, 0, 0);
+  const auto built = build(w);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto opened = scene::OpenedScene::open(built->file, d);
+  ASSERT_TRUE(opened) << messages(d);
+  const CpuResources resources = [&](const ir::Hash& h) { return opened->evaluator().resource(h).value(); };
+  scene::Worker worker(opened);
+  const auto shown = worker.describe(0, {8, 180}, d, true);
+  ASSERT_TRUE(shown) << messages(d);
+  ASSERT_EQ(shown->world.size(), 3u);
+  // Kept parts stop at white, so what may pass it is drawn by the frame.
+  std::vector<bool> kept;
+  for (const scene::SeenLayer& l : shown->world) kept.push_back(l.content->draws[0]->picture != nullptr);
+  EXPECT_EQ(kept, (std::vector<bool>{true, false, false}));
+  const WorldPicture out = draw_world(*shown, kWidth, kHeight, resources, {.instants = 16});
+  const auto lit = [&](int from, int to) {
+    double most = 0;
+    for (int y = 0; y < kHeight; ++y)
+      for (int x = from; x < to; ++x) most = std::max(most, out.at(x, y)[1]);
+    return most;
+  };
+  EXPECT_LE(lit(0, kWidth * 3 / 8), 1);
+  EXPECT_GT(lit(kWidth * 3 / 8, kWidth * 5 / 8), 1.5);
+  EXPECT_GT(lit(kWidth * 5 / 8, kWidth), 1.5);
+}
+
 }  // namespace
 }  // namespace palladion::render::coverage2d

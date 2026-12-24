@@ -2,6 +2,9 @@
 // What engine.lamp_shares gave a frame, beside the same light asked with many rays a surface: for its tests and
 // measurements (cpp/render/shadows/tests/world.h). Lambert's light on the draws' plain colours is all the shading here.
 #include "trace.slang"
+#ifdef MOVES
+uint* copies() { return nullptr; }
+#endif
 #include "arrives.slang"
 
 struct Looks {
@@ -82,9 +85,11 @@ float exactly(ShadowFrame* f, uint lamp, Spot spot, uint2 p, uint rays) {
 // Of a panel, what its middle would give if it were small.
 float3 given(ShadowFrame* f, uint lamp, Spot spot, float4 light) {
     const CastLamp l = f->lamp[lamp];
-    float far, weight;
-    towards(l, spot.at, 0.0, spot.normal, far, weight);
-    return light.rgb * weight * (l.kind == kCastSun ? 0.318309886 : 1.27323954 * l.halfU * l.halfV);
+    const float3 to = l.at - spot.at, way = l.kind == kCastSun ? -l.away : normalize(to);
+    const float faces = max(dot(spot.normal, way), 0.0);
+    if (l.kind == kCastSun) return light.rgb * faces * 0.318309886;
+    const float leaves = -dot(l.away, way);
+    return light.rgb * faces * (l.kind == kCastTwoSided ? abs(leaves) : max(leaves, 0.0)) / dot(to, to) * 1.27323954 * l.halfU * l.halfV;
 }
 
 [shader("compute")]

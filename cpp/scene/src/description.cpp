@@ -1,5 +1,6 @@
 #include "palladion/scene/description.h"
 
+#include <set>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -9,6 +10,7 @@
 #include <string>
 #include <utility>
 
+#include "palladion/eval/tables.h"
 #include "palladion/ir/snapshot.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/hashes.h"
@@ -65,7 +67,9 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     r.opaque += !d.translucent;
     r.steps = std::max(r.steps, std::uint32_t(d.model.size()));
     const bool scene = d.domain == schema::RadiometricDomain::SceneReferred;
-    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.images |= !d.maps.empty();
+    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader != nullptr;
+    r.images |= !d.maps.empty() || d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
+    if (d.copied) r.copied = true, r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
     if (d.kind == Draw3::Kind::Kernel) {
       r.formula = true;
       if (d.kernel.leaf_count) r.steps = std::max(r.steps, std::uint32_t(d.kernel.params.size() / d.kernel.leaf_count));
@@ -189,6 +193,8 @@ std::vector<Section> sections(const FrameDescription& d) {
 }
 
 bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark(); }
+
+bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }
 
 std::size_t moving_steps(const FrameDescription& d) {
   std::size_t n = d.view ? std::max<std::size_t>(d.view->steps.size(), 1) : 1;
@@ -364,6 +370,15 @@ class Integrity {
     if (d.paint == PaintKind::Linear && (g.from_radius != 0 || g.to_radius != 0))
       fail(path + ".gradient", "a radius on a linear gradient");
     stop_list(path + ".gradient.stops", g.stops.get());
+    grain(path + ".gradient.grain", g.grain);
+  }
+
+  void grain(const std::string& path, const Grain& g) {
+    if (g.image.is_zero() != (g.strength == 0)) fail(path, "without a strength, or a strength without one");
+    if (!(g.strength >= 0 && g.strength <= 1)) fail(path + ".strength", "outside [0, 1]");
+    if (!std::all_of(g.place.begin(), g.place.end(), [](double x) { return std::isfinite(x); })) fail(path, "holds a number that is not finite");
+    if (g.wrap_u > schema::Spread::MAX || g.wrap_v > schema::Spread::MAX) fail(path, "goes on past its edges in no way there is");
+    check(path, g.hash, grain_hash(g), "hash");
   }
 
   void stop_list(const std::string& path, const StopList* l) {
@@ -435,10 +450,25 @@ class Integrity {
     check(at, f.hash, form_use_hash(f), "hash");
   }
 
+  void edge(const std::string& path, const Draw2& d) {
+    const EdgeUse& e = *d.edge;
+    const std::string at = path + ".edge";
+    if (d.stroke || d.geometry.kind == GeometryRef::Kind::Whole) fail(at, "present on a draw that is no fill of a path");
+    bool finite = std::isfinite(e.softness) && std::isfinite(e.from) && std::isfinite(e.to);
+    for (const EdgePlace& p : e.places) finite = finite && std::isfinite(p.at[0]) && std::isfinite(p.at[1]) && std::isfinite(p.softness);
+    if (!finite) fail(at, "holds a number that is not finite");
+    grain(at + ".grain", e.grain);
+    if (e.stops) {
+      if (!(e.from < e.to)) fail(at + ".to", "is not past `from`");
+      stop_list(at + ".stops", e.stops.get());
+    }
+    check(at, e.hash, edge_hash(e), "hash");
+  }
+
   void rest(const std::string& path, const Draw2& d) {
     const Rest& r = *d.rest;
     const std::string at = path + ".rest";
-    if (d.paint == PaintKind::Solid || d.geometry.kind == GeometryRef::Kind::Whole) fail(at, "present on a draw whose paint has no place");
+    if ((d.paint == PaintKind::Solid && !d.edge) || d.geometry.kind == GeometryRef::Kind::Whole) fail(at, "present on a draw whose paint has no place");
     if (!std::all_of(r.place.begin(), r.place.end(), [](double x) { return std::isfinite(x); })) fail(at + ".place", "holds a number that is not finite");
     if (!r.net) return fail(at + ".net", "absent");
     const RestNet& n = *r.net;
@@ -489,18 +519,20 @@ class Integrity {
     groups(at + ".content", inside);
   }
 
-  void shader(const std::string& path, const ShaderCall* c, bool effect) {
+  enum class For { Effect, Surface, Texture };
+  void shader(const std::string& path, const ShaderCall* c, For what) {
     using P = schema::ShaderPoint;
     if (!c) return fail(path, "absent");
-    if (effect ? c->point != P::FrameEffect && c->point != P::FrameFilter : c->point != P::DataTexel)
-      fail(path + ".point", effect ? "is not one that takes the whole frame" : "makes no texture");
+    if (what == For::Effect ? c->point != P::FrameEffect && c->point != P::FrameFilter : c->point != (what == For::Surface ? P::SurfaceMaterial : P::DataTexel))
+      fail(path + ".point", what == For::Effect ? "is not one that takes the whole frame" : what == For::Surface ? "gives no surface its material" : "makes no texture");
+    if (!c->finite) fail(path, "was given a number that is not finite");
     if (c->point == P::DataTexel ? !c->width || !c->height : c->width || c->height) fail(path, "a texture's size where it makes none, or none where it does");
     if (!(c->reach >= 0) || !std::isfinite(c->reach) || (c->point != P::FrameFilter && c->reach != 0)) fail(path + ".reach", "below 0, not finite, or on what has none");
     for (std::size_t k = 0; k < c->textures.size(); ++k) {
       const ShaderCall::Texture& t = c->textures[k];
       const std::string at = path + ".textures[" + std::to_string(k) + "]";
       if (t.image.is_zero() != bool(t.made)) fail(at, "neither an image nor what a shader makes, or both");
-      if (t.made) shader(at, t.made.get(), false);
+      if (t.made) shader(at, t.made.get(), For::Texture);
     }
     check(path, c->hash, shader_call_hash(*c), "hash");
   }
@@ -606,6 +638,7 @@ class Integrity {
       fail(path + ".form", d.form ? "present on a paint that is none" : "absent on a form's");
     else if (d.form)
       form(path, d);
+    if (d.edge) edge(path, d);
     if (d.rest) rest(path, d);
     if (d.blend > schema::BlendMode::MAX) fail(path + ".blend", "value " + std::to_string(unsigned(d.blend)) + " is not a blend mode");
     // The fields of its place and no other (description.h Draw2): what a place does not use holds
@@ -658,15 +691,18 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         const std::string at = "tier1.draws[" + std::to_string(number++) + "]";
         if (x.kind != Draw3::Kind::Mesh && x.kind != Draw3::Kind::Kernel)
           in.fail(at + ".geometry", "kind " + std::to_string(unsigned(x.kind)) + " is not a Draw3 kind");
+        if (x.copied && (!x.copied->places || !x.copied->places->ask->placing || x.copied->below.empty()))
+          in.fail(at + ".copied", "copies without places");
         for (const Pose& p : x.model)
           if (p.turn[12] != 0 || p.turn[13] != 0 || p.turn[14] != 0) in.fail(at + ".model", "a translation beside its place");
+        if (x.shader) in.shader(at + ".shader", x.shader.get(), Integrity::For::Surface);
       }
       const auto made = make_run3(r.draws, {}, nullptr, r.serial);
       in.check(rj, r.hash, made->hash, "hash");
       if (r.leaves != made->leaves) in.fail(rj + ".leaves", "are not its draws' hashes, or its pieces not theirs");
       if (r.opaque != made->opaque || r.steps != made->steps || r.meshes != made->meshes || r.casts != made->casts ||
           r.lit != made->lit || r.display != made->display || r.formula != made->formula ||
-          r.coloured != made->coloured || r.images != made->images || r.reach != made->reach)
+          r.coloured != made->coloured || r.images != made->images || r.shaded != made->shaded || r.copied != made->copied || r.reach != made->reach)
         in.fail(rj, "what it says of its draws is not theirs");
     }
     if (t.draw_count != number) in.fail("tier1.draw_count", "is not the draws of its runs");
@@ -698,7 +734,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       in.fail("tier1", "its lights do not name their values at the same shutter steps");
   }
   for (std::size_t k = 0; k < d.world.size(); ++k) in.world("world[" + std::to_string(k) + "]", d.world[k]);
-  for (std::size_t k = 0; k < d.effects.size(); ++k) in.shader("effects[" + std::to_string(k) + "]", d.effects[k].get(), true);
+  for (std::size_t k = 0; k < d.effects.size(); ++k) in.shader("effects[" + std::to_string(k) + "]", d.effects[k].get(), Integrity::For::Effect);
   std::vector<Hash> steps;
   bool steps_whole = true;
   const bool based = needs_base(d);
@@ -758,18 +794,18 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
   if (out.items().empty()) {  // else the snapshot would read what is absent or misnamed
     FrameDescription bare = d;  // a snapshot has no pictures yet: a colour of each one's own stands for it
     const auto plain = [](std::shared_ptr<const OverlayStep>& step) {
-      if (std::none_of(step->draws.begin(), step->draws.end(), [](const Draw2* x) { return x->picture || x->field || x->form || x->rest; })) return;
+      if (std::none_of(step->draws.begin(), step->draws.end(), [](const Draw2* x) { return needs_pictures(*x) || x->rest; })) return;
       auto block = std::make_shared<std::vector<Draw2>>();
       std::vector<const Draw2*> order;
       block->reserve(step->draws.size());
       for (const Draw2* x : step->draws) {
         Draw2& s = block->emplace_back(*x);
         order.push_back(&s);
-        if (!x->picture && !x->field && !x->form && !x->rest) continue;
+        if (!needs_pictures(*x) && !x->rest) continue;
         const Hash own = draw2_hash(*x);
         s.paint = PaintKind::Solid;
         s.color = {float(own.bytes[0]) / 255, float(own.bytes[1]) / 255, float(own.bytes[2]) / 255, x->color[3]};
-        s.picture = nullptr, s.gradient = nullptr, s.field = nullptr, s.form = nullptr, s.rest = nullptr;
+        s.picture = nullptr, s.gradient = nullptr, s.field = nullptr, s.form = nullptr, s.edge = nullptr, s.rest = nullptr;
         if (x->geometry.kind == GeometryRef::Kind::Whole) s.geometry = GeometryRef::generated(make_path32({}, {}));
       }
       auto stand = make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}, step->header);
@@ -785,6 +821,16 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     if (std::none_of(out.items().begin(), out.items().end(), [&](const ir::Diagnostic& o) { return o.message == c.message; }))
       out.add(*c.code, c.message);
   return out;
+}
+
+std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3& s) {
+  std::vector<std::shared_ptr<const ShaderCall>> all;
+  std::set<Hash> had;
+  for (const Scene3::Placed& p : s.runs)
+    if (p.run->shaded)
+      for (const Draw3& d : p.run->draws)
+        if (d.shader && had.insert(d.shader->hash).second) all.push_back(d.shader);
+  return all;
 }
 
 }  // namespace palladion::scene
