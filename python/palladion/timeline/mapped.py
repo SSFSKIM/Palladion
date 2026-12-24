@@ -60,10 +60,11 @@ def _numbers(exprs, leaf) -> np.ndarray:
 
 
 class _Numbers:
-    """`_numbers` of one `leaf`, asked again and again: what expressions share is worked out once."""
+    """`_numbers` of one `leaf`, asked again and again: what expressions share is worked out once. `fixed(id)`, if given,
+    is the number of all that no parameter has a part in, whatever that is: a group's box."""
 
-    def __init__(self, leaf):
-        self.leaf, self.run, self.seen, self.held = leaf, X._Eval(), set(), []
+    def __init__(self, leaf, fixed=None):
+        self.leaf, self.fixed, self.run, self.seen, self.held = leaf, fixed, X._Eval(), set(), []
 
     def __call__(self, exprs) -> np.ndarray:
         exprs = [X.lift(e) for e in exprs]
@@ -81,6 +82,8 @@ class _Numbers:
                 self.seen.add(id(e))
                 if e.op in (X.Op.Param, X.Op.Read, X.Op.Time):
                     self.run.memo[id(e)] = np.float64(self.leaf(e))
+                elif self.fixed is not None and e.args and not (e.has_param or e.has_loop) and e.type == X.Type.F64:
+                    self.run.memo[id(e)] = np.float64(self.fixed(id(e)))
                 elif e.args:
                     stack.append((e, True))
                     stack.extend((a, False) for a in reversed(e.args))
@@ -374,7 +377,8 @@ def _joined(node, place, known, goes) -> np.ndarray | None:
     plain. `known`: what each outline depends on, by its node."""
     source = node.terms if isinstance(node, N.LinearPath) else _outline_of(node)
     held = known.get(id(node))
-    if held is None or held[1] is not source or any(a is not b for a, b in zip(held[2], place)):
+    if held is None or held[1] is not source or any(
+            a is not b and (isinstance(a, X.Expr) or isinstance(b, X.Expr)) for a, b in zip(held[2], place)):
         exprs, boxes, upto = [X.lift(e) for e in _outline_of(node)], {}, []
         for given in exprs, [v for v in place if isinstance(v, X.Expr)]:
             for e in X.leaves(*given):
@@ -422,7 +426,8 @@ class Along:
         self.moves, self.base, self.held, self.tries, self.known, self.touched = moves, base, held, {}, {}, {}
         self.outlines, self.goes, self.stands, self.plain = {} if outlines is None else outlines, {}, {}, {}
         self.joined, self.alike = {}, {}
-        self.may, self.some = drawings or (lambda r: [r.node]), [_Numbers(partial(_at_clock, _Some(1), p)) for p in _CLOCK]
+        self.may = drawings or (lambda r: [r.node])
+        self.some, self.found = ([_Numbers(partial(_at_clock, _Some(1), p), fixed) for p in _CLOCK] for fixed in (None, _Some(3)))
 
     def _drawings(self, r) -> list:
         """What draws there as the edit begins: of the nodes that ever do, the ones it moves."""
@@ -486,7 +491,8 @@ class Along:
         if v is x:
             return True
         if (key := (id(v), id(x))) not in self.alike:  # one expression for all that the edit takes about one point
-            self.alike[key] = v, x, not any(_apart(some([v]), some([x])).any() for some in self.some)
+            # First with what the two share as it is, and only then with all of it worked out.
+            self.alike[key] = v, x, any(not any(_apart(some([v]), some([x])).any() for some in tries) for tries in (self.found, self.some))
         return self.alike[key][2]
 
     def touches(self, node) -> np.ndarray:

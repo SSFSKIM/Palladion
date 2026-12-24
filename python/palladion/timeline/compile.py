@@ -1967,7 +1967,7 @@ class Compiler(PresenceMixin):
         self._touch(node)
         if c.prop in TRANSFORM and (c := mapped.left_to(
                 c, c.by or (self.current,), Node.base, self.held, self.lens.box_drawings if "lens" in vars(self) else None,
-                self.__dict__.setdefault("_outlines", {}))) is None:
+                self.__dict__.setdefault("_outlines", {}) if self.s._script is None else self.s._script.outlines)) is None:
             return
         # A scale about a captured centre can write translation even for an
         # accent that never asked to move the object. Apply only the displacement
