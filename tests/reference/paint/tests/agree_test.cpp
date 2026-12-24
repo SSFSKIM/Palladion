@@ -122,21 +122,8 @@ void judge(std::uint64_t seed, const Wants& wants, int pixels, Tally& tally) {
   }
 }
 
-// Under a sanitizer a picture takes some ten times as long, and a few of them reach the same code.
-#if defined(__SANITIZE_ADDRESS__)
-constexpr int kShare = 5;
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
-constexpr int kShare = 5;
-#else
-constexpr int kShare = 1;
-#endif
-#else
-constexpr int kShare = 1;
-#endif
-
 void agree(const Wants& wants, std::uint64_t first, int count, int pixels) {
-  count = (count + kShare - 1) / kShare;
+  count = (count + testing::kShare - 1) / testing::kShare;
   if (const char* more = std::getenv("PALLADION_EXACT_CASES")) count = std::atoi(more);
   if (const char* one = std::getenv("PALLADION_EXACT_SEED")) first = std::uint64_t(std::atoll(one));
   std::setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -150,11 +137,10 @@ void agree(const Wants& wants, std::uint64_t first, int count, int pixels) {
   for (auto& t : pool) t.join();
   EXPECT_EQ(tally.failed, 0) << tally.failures.str();
   ASSERT_GT(tally.n, 0);
-  // The mean over 16 batches spreads as Student's t with 15 degrees of freedom: a variance of 15 / 13.
   const double spread = std::sqrt(tally.z2 / double(tally.n));
   std::printf("%d pictures, %ld values: spread %.3f of the points' own error (1.07 expected), worst %.2f of the bound, %d taken again\n",
               count, tally.n, spread, tally.worst, tally.again);
-  if (tally.n >= 1000) EXPECT_LT(spread, 1.25);  // of fewer values it strays by itself
+  EXPECT_LT(spread, testing::most_spread(tally.n));
 }
 
 void tell(const Picture& f, P2 p) {
@@ -320,7 +306,7 @@ double quantile(double u) {
   return 0.5 * (a + b);
 }
 TEST(Blur, AnyPicture) {
-  constexpr int side = 160, pictures = (16 + kShare - 1) / kShare;
+  constexpr int side = 160, pictures = (16 + testing::kShare - 1) / testing::kShare;
   double worst = 0;
   std::mutex mutex;
   std::atomic<int> next{0};

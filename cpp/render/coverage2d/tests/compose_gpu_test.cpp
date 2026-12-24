@@ -467,7 +467,24 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
   std::vector<Input> all = made();
   std::erase_if(all, [](const Input& in) { return in.steps != 1 || in.frame->overlay.size() != 1 || !in.frame->overlay[0] || in.size.width > 1920; });
-  for (const bool front : {true, false}) {
+  // Lit ones have draws of every brightness up to 40 times white, and of every blend.
+  const auto lit = [](const Input& in) {
+    const scene::OverlayStep& s = *in.frame->overlay[0];
+    auto draws = std::make_shared<std::vector<scene::Draw2>>();
+    draws->reserve(s.draws.size());
+    std::vector<const scene::Draw2*> order;
+    std::mt19937 rng(uint32_t(s.draws.size()));
+    for (const scene::Draw2* from : s.draws) {
+      scene::Draw2& to = draws->emplace_back(*from);
+      order.push_back(&to);
+      if (rng() % 3 == 0) to.brightness = std::array{.3f, 1.5f, 4.f, 40.f}[rng() % 4];
+      if (rng() % 3 == 0) to.blend = schema::BlendMode(rng() % 9);
+    }
+    auto step = scene::make_overlay_step(std::move(order), {draws, in.frame}, s.header);
+    if (s.base) step = scene::with_base(std::move(step), *s.base);
+    return s.groups.empty() ? step : scene::with_groups(std::move(step), s.groups);
+  };
+  for (const auto [front, bright] : {std::pair{true, false}, {false, false}, {true, true}, {false, true}}) {
     test::PicturesWorld world(*d, front ? fronted() : records());
     std::map<std::string, size_t> by;
     size_t pictures = 0, parts = 0, wrong = 0;
@@ -475,7 +492,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
     for (size_t at = 0; at < all.size(); at += 7) {
       const std::span<const Input> some = std::span(all).subspan(at, std::min<size_t>(7, all.size() - at));
       std::vector<LayerPicture> list;
-      for (const Input& in : some) list.push_back({in.frame->overlay[0], in.size.width, in.size.height, float(in.size.width) / in.frame->view->frame_size[0]});
+      for (const Input& in : some) list.push_back({bright ? lit(in) : in.frame->overlay[0], in.size.width, in.size.height, float(in.size.width) / in.frame->view->frame_size[0]});
       const regions::ResourceFn any = [&](const ir::Hash& h) {
         for (const Input& in : some)
           try {
@@ -486,6 +503,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
       };
       const auto store = std::make_shared<LayerStore>();
       const auto drawn = DrawnLayers::make(list, any, store->cells());
+      if (bright) EXPECT_TRUE(drawn->above());
       const auto got = test::run_pictures(world, drawn, any, store);
       ASSERT_EQ(got.error, "") << some[0].name;
       ++by[got.member], parts += drawn->names().size();
@@ -494,13 +512,19 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
         ASSERT_EQ(have.size(), got.want[i].size());
         const auto* a = reinterpret_cast<const uint32_t*>(have.data());
         const auto* b = reinterpret_cast<const uint32_t*>(got.want[i].data());
-        size_t off = 0;
-        for (size_t k = 0; k < 4 * have.size(); ++k) off += !rounds_alike(a[k], b[k]);
-        if (off && first.empty()) first = some[i].name + ": " + std::to_string(off) + " words";
+        size_t off = 0, at0 = 0;
+        for (size_t k = 0; k < 4 * have.size(); ++k)
+          if (!rounds_alike(a[k], b[k]) && !off++) at0 = k;
+        if (off && first.size() < 2000) {
+          char s[160];
+          std::snprintf(s, sizeof s, ": %zu words, word %zu of %zu,%zu is 0x%08x for 0x%08x; ", off, at0 % 4, at0 / 4 % some[i].size.width,
+                        at0 / 4 / some[i].size.width, a[at0], b[at0]);
+          first += some[i].name + s;
+        }
         wrong += off;
       }
     }
-    std::printf("{\"arm\": \"layers2d %s\", \"pictures\": %zu, \"layer_parts\": %zu, \"words\": %zu", front ? "front" : "records", pictures, parts, wrong);
+    std::printf("{\"arm\": \"layers2d %s%s\", \"pictures\": %zu, \"layer_parts\": %zu, \"words\": %zu", front ? "front" : "records", bright ? " lit" : "", pictures, parts, wrong);
     for (const auto& [name, n] : by) std::printf(", \"%s\": %zu", name.c_str(), n);
     std::printf("}\n");
     EXPECT_EQ(wrong, 0u) << first;

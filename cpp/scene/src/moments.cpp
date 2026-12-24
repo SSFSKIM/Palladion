@@ -107,6 +107,7 @@ Draw2 between(const Pair& pair, int sixteenths) {
   d.width_in_view = shown(a.width_in_view, b.width_in_view, t);
   for (std::size_t k = 0; k < 4; ++k) d.color[k] = std::clamp(k == 3 ? shown(a.color[k], b.color[k], t) : mix(a.color[k], b.color[k], t), 0.f, 1.f);
   d.opacity = std::min(shown(a.opacity, b.opacity, t), 1.f);
+  d.brightness = std::clamp(mix(a.brightness, b.brightness, t), 0.f, 1.f);
   if (a.gradient) {
     const Gradient &x = *a.gradient, &y = *b.gradient;
     d.gradient = std::make_shared<const Gradient>(Gradient{x.stops, x.spread, mix(x.place, y.place, t), mix(x.from, y.from, t), mix(x.to, y.to, t),
@@ -214,7 +215,7 @@ struct Reach {
 
 /// How much the light that a draw gives or takes changes.
 double fades(const Draw2& a, const Draw2& b) {
-  double most = std::fabs(a.opacity - b.opacity);
+  double most = std::max(std::fabs(a.opacity - b.opacity), std::fabs(a.brightness - b.brightness));
   for (std::size_t k = 0; k < 4; ++k) most = std::max<double>(most, std::fabs(a.color[k] - b.color[k]));
   return most;
 }

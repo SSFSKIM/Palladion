@@ -1,0 +1,50 @@
+// The nodes of the layers in the world (C4; docs/doperpowers/specs/2026-12-24-c4-world-layers-engine-design.md, "The graph";
+// their logical halves are named in palladion/graph/today.h):
+//
+//   engine.lens2d   (content, cells, cell, disc, part)  <- the parts of the kept picture; a part of its copy as the lens
+//                   blurs it. Shared: nothing of a frame is in its name.
+//   engine.lens2d.drawn  the same of a picture of engine.layers2d. Its frame's alone.
+//   engine.world2d  (the layers' hash, the background, the frame's size)  <- kept parts, copies, pictures drawn for the
+//                   frame; the picture in light, opaque, not cut at white: kPackagePicture, halves.
+//   engine.over2d   <- that picture, the overlay; the picture with the overlay on it, as engine.composite lays one.
+//
+// The frame's data is regions::Producers::world (frame_world). Vulkan alone, as the kept pictures' own node.
+#pragma once
+#include <cstdint>
+
+#include "palladion/graph/registry.h"
+#include "palladion/render/coverage2d/layer.h"
+#include "palladion/render/world2d/world.h"
+
+namespace palladion::render::world2d {
+
+inline constexpr char kGroup[] = "world2d";
+inline constexpr char kCopyForm[] = "world2d.copy.v1";
+inline constexpr char kFindPass[] = "world2d.find", kLayPass[] = "world2d.lay", kOverPass[] = "world2d.over";
+inline constexpr char kLensPasses[][16] = {"lens2d.light", "lens2d.gather", "lens2d.tiles"};
+
+/// What the frame's graph reads (graph::build_today).
+graph::WorldInputs world_inputs(const FrameWorld&);
+/// frame_world, whose kept pictures take at most `most` bytes: where all of them would take more, the largest are drawn for
+/// the frame, as coverage2d::read_layers has it. With what it laid out of them on the way.
+struct WorldReads {
+  std::shared_ptr<const FrameWorld> world;  // null: no layer is in the world
+  std::shared_ptr<const coverage2d::LayerData> data;
+};
+WorldReads read_world(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
+                      const std::shared_ptr<coverage2d::LayerStore>& store, std::shared_ptr<coverage2d::bin::PathStore> paths = nullptr,
+                      std::shared_ptr<coverage2d::SoftStore> soft = nullptr, std::uint64_t most = coverage2d::kMostLayerBytes);
+
+struct Options {
+  /// Test-only: every pixel by itself, all layers at each of this many instants. 0: as the tiles share it.
+  std::uint32_t exact = 0;
+  /// Test-only, for the time it saves: each layer's mean over the shutter by itself, and then one on another.
+  bool alone = false;
+};
+/// The kinds, their forms and members, and the presets' lines. On a registry with the composite's forms
+/// (regions::register_composite), engine.layer2d's (coverage2d::register_coverage2d) and add_package_picture's.
+void register_world2d(graph::Registry& r, const Options& options = {});
+
+graph::Implementation lens_member(const char* kind);
+
+}  // namespace palladion::render::world2d
