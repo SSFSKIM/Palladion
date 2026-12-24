@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <limits>
 
+#include "palladion/ir/soft_reach.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/pictures.h"
 #include "writer.h"
@@ -40,6 +41,7 @@ bool deep(const eval::Mat4& m) { return m[2] != 0 || m[6] != 0 || m[14] != 0; }
 // The box of `b` through `m`.
 std::array<double, 4> box_of(const eval::Bounds& b, const Affine2d& m, double grown) {
   std::array<double, 4> out{INFINITY, INFINITY, -INFINITY, -INFINITY};
+  if (b.empty()) return out;
   for (const double x : {b.min[0], b.max[0]})
     for (const double y : {b.min[1], b.max[1]}) {
       const double u = m[0] * x + m[2] * y + m[4], v = m[1] * x + m[3] * y + m[5];
@@ -235,6 +237,25 @@ LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step
   return out;
 }
 
+std::array<double, 4> LayerRule::box(std::uint32_t node, const Affine2d& m, const Scene& sc, double grown) const {
+  const EvaluatedNode& n = sc.node(node);
+  if (!e_.nodes[node].whole || !n.paints || !n.paints->fill) return box_of(n.local_bounds, m, grown);
+  const eval::EvaluatedPaint& blurred = *n.paints->fill;
+  eval::Bounds all;
+  const auto below = [&](const auto& self, std::uint32_t x) -> void {
+    const eval::NodePrep& p = e_.nodes[x];
+    if (x != blurred.source && p.part != S::Part::Content) return;
+    if (p.draws_2d()) {
+      const auto own = box(x, eval::affine2(relative(sc, x, blurred.source)), sc, sc.node(x)[P::StrokeWidth][0] / 2);
+      for (std::size_t k = 0; k < 2; ++k) all.min[k] = std::min(all.min[k], own[k]), all.max[k] = std::max(all.max[k], own[k + 2]);
+    }
+    for (const std::uint32_t c : p.children) self(self, c);
+  };
+  below(below, blurred.source);
+  for (std::size_t k = 0; k < 2; ++k) all.min[k] -= ir::kSoftReach * blurred.sigma[k], all.max[k] += ir::kSoftReach * blurred.sigma[k];
+  return box_of(all, composed_affine(m, blurred.place), 0);
+}
+
 std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, bool alone) const {
   const auto [in_view, size] = widths;
   const std::int32_t stop = alone ? outside(space) : -1;
@@ -262,7 +283,7 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
     const Affine2d& m = places.back();
     for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
       const double width = d->stroke ? (widths.in_view ? d->width_in_view : double(d->stroke->width)) / size : 0;
-      const auto box = boxes.emplace_back(box_of(sc.node(l.node).local_bounds, m, width / 2));
+      const auto box = boxes.emplace_back(box(l.node, m, sc, width / 2));
       const double area = std::max(0., box[2] - box[0]) * std::max(0., box[3] - box[1]);
       all = {std::min(all[0], box[0]), std::min(all[1], box[1]), std::max(all[2], box[2]), std::max(all[3], box[3])};
       const auto& path = d->geometry.path;

@@ -131,6 +131,8 @@ class LayerRule {
     bool in_view = false;  // it is Draw2::width_in_view
     double size = 1;
   };
+  /// What a node draws covers this of the space that `m` takes its own to, a blurred picture by what it is of.
+  std::array<double, 4> box(std::uint32_t node, const Affine2d& m, const Scene& sc, double grown) const;
   /// `alone`: `nodes` are all of the layer in the world `space`, whose own groups alone count.
   std::shared_ptr<const LayerPictures> pictures(std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, bool alone) const;
   /// Those that are held for `key`, else made (LayerRule::pictures's arguments).

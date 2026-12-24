@@ -275,12 +275,54 @@ TEST(SceneLayers, AGroupThatMovesItselfIsOneWithItsEffects) {
   nodes[shape]->part = S::Part::Source;
   s.whole_picture(inner, s.soft_picture(shape, {0.1, 0.1}));
   sheet(s, inner);
+  const auto mask = s.group(page);
+  nodes[mask]->part = S::Part::Mask, nodes[page]->mask_kind = S::MaskKind::Alpha;
+  sheet(s, mask);
   s.tween(page, P::LayerOpacity, span(30, 10), constant({0.5}), constant({1}));
   const auto got = frames_of(told(s, span, 90), "a page");
   ASSERT_EQ(got.size(), 90u);
-  EXPECT_EQ(got[10], Sizes{5});
+  EXPECT_EQ(got[10], Sizes{6});
   EXPECT_EQ(got[35], Sizes{}) << "it fades as a whole";
-  EXPECT_EQ(got[60], Sizes{5});
+  EXPECT_EQ(got[60], Sizes{6});
+}
+
+// A camera that zooms scales the strokes of a masked page too, which its header says beside the picture.
+TEST(SceneLayers, AMaskedGroupIsKeptWhileTheCameraZooms) {
+  Package s;
+  Spans span{s, {}};
+  auto& nodes = s.pkg->composition->nodes;
+  const auto view = s.group(), page = s.group(view), mask = s.group(page);
+  const auto at = span(0, 40);
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::StrokeScale, at, constant({1}), constant({3}));
+  s.tween(view, P::Scale, at, constant({1, 1, 1}), constant({3, 3, 1}));
+  s.tween(page, P::Translation, at, constant({0, 0, 0}), constant({3, 1, 0}));
+  nodes[mask]->part = S::Part::Mask, nodes[page]->mask_kind = S::MaskKind::Luminance;
+  for (int k = 0; k < 4; ++k) sheet(s, page);
+  sheet(s, mask);
+  const auto got = frames_of(told(s, span, 40), "a masked page");
+  ASSERT_EQ(got.size(), 40u);
+  for (const Sizes& f : got) EXPECT_EQ(f, Sizes{5});
+}
+
+// A blurred picture has no outline: it covers what it is of and its blur's reach.
+TEST(SceneLayers, BlurredPicturesCountByWhatTheyCover) {
+  for (const auto& [angle, size, count, want] : {std::tuple{0., 1., 3, Sizes{3}}, {0., 1., 60, Sizes{48, 12}}, {0.3, .02, 30, Sizes{}}}) {
+    Package s;
+    Spans span{s, {}};
+    const auto world = s.group(), shape = sheet(s, world);
+    s.pkg->composition->nodes[shape]->part = S::Part::Source;
+    s.base(world, P::Angle, constant({angle}));
+    s.tween(world, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3, 1, 0}));
+    const auto picture = s.soft_picture(shape, {0.05, 0.05});
+    for (int k = 0; k < count; ++k) {
+      const auto n = s.whole_picture(world, picture);
+      s.base(n, P::Scale, constant({9 * size, 5 * size, 1}));
+    }
+    const auto got = frames_of(told(s, span, 40), "glows");
+    ASSERT_EQ(got.size(), 40u);
+    EXPECT_EQ(got[10], want) << size;
+  }
 }
 
 TEST(SceneLayers, OneThatLiesTooDeepSomewhereIsSeveral) {
@@ -381,6 +423,13 @@ TEST(SceneLayers, AnyTreeIsLaidAsWithoutThem) {
         if (pick(5) == 0) s.tween(g, P::Opacity, any(), constant({1}), constant({real(0, 1)}));
         if (pick(6) == 0) s.pkg->composition->nodes[g]->isolate = true;
         if (pick(6) == 0) s.pkg->composition->nodes[sheet(s, g)]->part = S::Part::Clip;
+        if (pick(6) == 0) {
+          const auto mask = s.group(g);
+          s.pkg->composition->nodes[mask]->part = S::Part::Mask, s.pkg->composition->nodes[g]->mask_kind = pick(2) ? S::MaskKind::Alpha : S::MaskKind::Luminance;
+          sheet(s, mask), sheet(s, mask, 0, .5);
+          if (pick(3) == 0) s.base(mask, P::Visible, expr({select(lt(s.b.time(), s.b.constant(real(0, .8))), s.b.constant(1), s.b.constant(0)).id}));
+          if (pick(3) == 0) s.tween(mask, P::Opacity, any(), constant({1}), constant({0.5}));
+        }
         if (pick(4) == 0) {
           const auto shape = sheet(s, g, 0, .4);
           s.pkg->composition->nodes[shape]->part = S::Part::Source;
