@@ -8,6 +8,10 @@ pld_test(pld_render_rays_gpu_test SOURCES tests/rays_gpu_test.cpp
   DEPS pld_render_rays pld_rays_check_shaders pld_exprnodes pld_coverage2d_node pld_motion_composite pld_loop_engine pld_gpu_trace pld_gpu_testkit LABELS gpu)
 target_include_directories(pld_render_rays_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
 set_tests_properties(pld_render_rays_gpu_test PROPERTIES TIMEOUT 600)
+if(APPLE)  # Metal reads its validation switches when the process starts
+  set_tests_properties(pld_render_rays_gpu_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+endif()
 # A package's own frames: rays against the CPU's answer, and what each part costs. Run by hand (tests/scene_main.cpp).
 add_executable(pld-scene-rays tests/scene_main.cpp)
 target_include_directories(pld-scene-rays PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
