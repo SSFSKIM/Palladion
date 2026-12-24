@@ -201,7 +201,7 @@ struct Gpu {
     VK(vkCreateCommandPool(device, &pci, nullptr, &pool));
     const VkDescriptorType sampled = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, storage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     std::vector<VkDescriptorSetLayoutBinding> b{{0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 32, VK_SHADER_STAGE_ALL, nullptr}, {1, sampled, 2, VK_SHADER_STAGE_ALL, nullptr}, {2, sampled, 1, VK_SHADER_STAGE_ALL, nullptr}};
-    for (U k = 3; k < 11; ++k) b.push_back({k, storage, 1, VK_SHADER_STAGE_ALL, nullptr});
+    for (U k = 3; k < 14; ++k) b.push_back({k, storage, 1, VK_SHADER_STAGE_ALL, nullptr});
     std::vector<VkDescriptorBindingFlags> flags(b.size(), VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT);
     VkDescriptorSetLayoutBindingFlagsCreateInfo bf{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO, nullptr, U(flags.size()), flags.data()};
     VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, &bf, 0, U(b.size()), b.data()};
@@ -209,7 +209,7 @@ struct Gpu {
     VkPushConstantRange range{VK_SHADER_STAGE_ALL, 0, 48};
     VkPipelineLayoutCreateInfo plc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0, 1, &layout, 1, &range};
     VK(vkCreatePipelineLayout(device, &plc, nullptr, &pipes));
-    VkDescriptorPoolSize ps[] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 32}, {sampled, 3}, {storage, 10}};
+    VkDescriptorPoolSize ps[] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 32}, {sampled, 3}, {storage, 11}};
     VkDescriptorPoolCreateInfo dpc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0, 1, 3, ps};
     VK(vkCreateDescriptorPool(device, &dpc, nullptr, &sets));
     VkDescriptorSetAllocateInfo sa{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, sets, 1, &layout};
@@ -413,11 +413,12 @@ struct Gpu {
 
 struct Push { Address scene = 0, list = 0, counts = 0; U step = 0, tiles = 0, a = 0, b = 0; Address mix = 0; };
 static_assert(sizeof(Push) == 48);
-struct Moves { U n; float way; float v[8][4]; U of[8]; };
-struct ViewData { Address near = 0, at = 0, moves = 0; U step = 0; float when = 0, from = 0, to = 1; U pad[2]{}; };
+struct Moves { U n; float way; float v[8][4]; U of[8]; float z[8]; };
+struct Warp { float r[3][4]; };
+struct ViewData { Address there = 0, back = 0, moves = 0; U step = 0; float when = 0, from = 0, to = 1; U pad[2]{}; };
 static_assert(sizeof(ViewData) == 48);
-struct LookData { ViewData view[2]; Address under = 0, slot = 0; U views = 1, still = 0; float apart = 2.5f, close = 1; U least = 8, pad = 0; };
-static_assert(sizeof(LookData) == 136);
+struct LookData { ViewData view[2]; Address slot = 0; U views = 1, still = 0; float apart = 2.5f, close = 1; U least = 8, pad = 0; };
+static_assert(sizeof(LookData) == 128);
 constexpr U kColumns = 129;
 struct SceneData {
   Address steps, cams, clips, recs, draws, mats, meshes, chunks, members, pattern;
@@ -443,6 +444,7 @@ class Study {
     const Image* all[] = {&shown[0], &shown[1], &sum[0], &sum[1], &mask, &each};
     for (U k = 0; k < 6; ++k) g.bind(3 + k, 0, *all[k], VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
     for (U k = 0; k < 2; ++k) second[k] = g.image(f.width, f.height, f16, store), g.bind(9 + k, 0, second[k], VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+    for (U k = 0; k < 3; ++k) nearest[k] = g.image(f.width, f.height, VK_FORMAT_R32G32_UINT, store), g.bind(11 + k, 0, nearest[k], VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
 
     // Draws of one kind of culling side by side, triangles numbered in chunks of 64.
     std::vector<U> chunks;
@@ -618,6 +620,7 @@ class Study {
   // One view or two, looked up.
   void look(const std::string& name, U views, U fine, U under, U hidden, const std::string& path_) {
     const bool by_thing = path_.ends_with('+');
+    by_thing_ = by_thing;
     const std::string path = by_thing ? path_.substr(0, path_.size() - 1) : path_;
     if (!ntiles) fail("no TILES");
     const U w = f.width, h = f.height, across = (w + 15) / 16, down = (h + 15) / 16, half = f.steps / 2;
@@ -636,28 +639,50 @@ class Study {
       if (fresh) first.push_back(d);
       slot[d] = it->second;
     }
-    const auto blend = [](const auto& a, const auto& b, float t) { auto o = a; for (std::size_t i = 0; i < sizeof(a.r) / 4; ++i) (&o.r[0][0])[i] = (&a.r[0][0])[i] + t * ((&b.r[0][0])[i] - (&a.r[0][0])[i]); return o; };
-    // From the world as a view has it to the clip space of a moment.
-    const auto pose = [&](U s, double at, U view) {
+    // From a place and a depth in the view to those at a moment, and back.
+    if (f.cameras[0].perspective == 0) fail("only cameras in perspective");
+    using M = std::array<std::array<double, 4>, 4>;
+    const auto times = [](const M& a, const M& b) { M o{}; for (int i = 0; i < 4; ++i) for (int k = 0; k < 4; ++k) for (int n = 0; n < 4; ++n) o[i][k] += a[i][n] * b[n][k]; return o; };
+    const auto inverse = [](M a) {  // by elimination
+      M o{};
+      for (int i = 0; i < 4; ++i) o[i][i] = 1;
+      for (int c = 0; c < 4; ++c) {
+        int best = c;
+        for (int r = c + 1; r < 4; ++r) if (std::fabs(a[r][c]) > std::fabs(a[best][c])) best = r;
+        std::swap(a[c], a[best]), std::swap(o[c], o[best]);
+        const double d = a[c][c];
+        for (int k = 0; k < 4; ++k) a[c][k] /= d, o[c][k] /= d;
+        for (int r = 0; r < 4; ++r) if (r != c) { const double by = a[r][c]; for (int k = 0; k < 4; ++k) a[r][k] -= by * a[c][k], o[r][k] -= by * o[c][k]; }
+      }
+      return o;
+    };
+    const auto pixels = [&](const Camera& c) {  // (x z, y z, z, 1) to the world
+      M o{};
+      for (int a = 0; a < 3; ++a) o[a] = {c.across[a], c.down[a], c.ahead[a], c.origin[a]};
+      o[3][3] = 1;
+      return o;
+    };
+    const auto moment = [&](U s, double at) {  // a thing's own pixels at a moment, in its own space's terms: world to (x z, y z, z, 1) after its pose
       double lo = std::min(U(at), f.steps - 2), hi = lo + 1;
       if (path == "three") lo = at < half ? 0 : half, hi = at < half ? half : f.steps - 1;
-      const float t = float((at - lo) / (hi - lo));
-      const U j = U(lo), k = U(hi);
-      const Clip c = camera_moves ? blend(f.clip(j), f.clip(k), t) : f.clip(0);
-      if (!s) return c;
-      const Matrix *m = &f.matrices[f.draws[first[s]].first], now = blend(m[j], m[k], t), &a = m[view];
-      double inv[3][3];
-      const double det = a.r[0][0] * (double(a.r[1][1]) * a.r[2][2] - double(a.r[1][2]) * a.r[2][1]) - a.r[0][1] * (double(a.r[1][0]) * a.r[2][2] - double(a.r[1][2]) * a.r[2][0]) + a.r[0][2] * (double(a.r[1][0]) * a.r[2][1] - double(a.r[1][1]) * a.r[2][0]);
-      for (int i = 0; i < 3; ++i) for (int k = 0; k < 3; ++k) { const int p = (k + 1) % 3, q = (k + 2) % 3, u = (i + 1) % 3, v = (i + 2) % 3; inv[i][k] = (double(a.r[p][u]) * a.r[q][v] - double(a.r[p][v]) * a.r[q][u]) / det; }
-      double way[4][4]{};
-      for (int i = 0; i < 3; ++i) {
-        for (int k = 0; k < 3; ++k) for (int n = 0; n < 3; ++n) way[i][k] += now.r[i][n] * inv[n][k];
-        way[i][3] = now.r[i][3];
-        for (int k = 0; k < 3; ++k) way[i][3] -= way[i][k] * a.r[k][3];
+      const double t = (at - lo) / (hi - lo);
+      Camera c = f.cameras[camera_moves ? U(lo) : 0];
+      if (camera_moves) {
+        const Camera& e = f.cameras[U(hi)];
+        for (int a = 0; a < 3; ++a) c.across[a] += float(t * (e.across[a] - c.across[a])), c.down[a] += float(t * (e.down[a] - c.down[a])), c.ahead[a] += float(t * (e.ahead[a] - c.ahead[a])), c.origin[a] += float(t * (e.origin[a] - c.origin[a]));
       }
-      way[3][3] = 1;
-      Clip o{};
-      for (int i = 0; i < 4; ++i) for (int k = 0; k < 4; ++k) { double x = 0; for (int n = 0; n < 4; ++n) x += c.r[i][n] * way[n][k]; o.r[i][k] = float(x); }
+      M pose{};
+      for (int i = 0; i < 4; ++i) pose[i][i] = 1;
+      if (s) {
+        const Matrix* m = &f.matrices[f.draws[first[s]].first];
+        for (int i = 0; i < 3; ++i) for (int k = 0; k < 4; ++k) pose[i][k] = m[U(lo)].r[i][k] + t * (double(m[U(hi)].r[i][k]) - m[U(lo)].r[i][k]);
+      }
+      return times(inverse(pixels(c)), pose);
+    };
+    const auto warp = [&](const M& from, const M& to) {
+      const M m = times(to, inverse(from));
+      Warp o;
+      for (int i = 0; i < 3; ++i) for (int k = 0; k < 4; ++k) o.r[i][k] = float(m[i][k]);
       return o;
     };
     std::vector<Buffer> own;
@@ -665,18 +690,19 @@ class Study {
     LookData data;
     data.views = views, data.still = !camera_moves, data.slot = keep_(g.upload(slot)).a;
     data.apart = std::stof(env("APART", "2.5")) * float(h) / 1080, data.close = float(h) / 1080, data.least = U(std::stoul(env("LEAST", "8")));
-    Buffer below = keep_(g.buffer(std::size_t(w) * h * 8)), back = keep_(g.buffer(std::size_t(w) * h * 8, true));
-    data.under = below.a;
+    Buffer back = keep_(g.buffer(std::size_t(w) * h * 8, true));
     std::vector<U> listed(std::size_t(across) * down, ~0u);
     for (U k = 0; k < ntiles; ++k) if ((tile_list[k] >> 16) < down) listed[(tile_list[k] >> 16) * across + (tile_list[k] & 0xffff)] = k;
-    std::size_t dropped = 0;
-    std::vector<Buffer> near;
+    std::size_t dropped = 0, table_bytes = 0;
     for (U v = 0; v < views; ++v) {
-      std::vector<Clip> at(first.size() * kColumns);
-      for (U s = 0; s < first.size(); ++s) for (U i = 0; i < kColumns; ++i) at[s * kColumns + i] = pose(s, std::min(i / 128. * f.steps, f.steps - 1.), stand[v]);
-      near.push_back(keep_(g.buffer(std::size_t(w) * h * 8)));
-      data.view[v].near = near[v].a, data.view[v].at = keep_(g.upload(at)).a, data.view[v].step = stand[v];
+      std::vector<Warp> there(first.size() * kColumns), again(there.size());
+      for (U s = 0; s < first.size(); ++s) {
+        const M view = moment(s, stand[v]);
+        for (U i = 0; i < kColumns; ++i) { const M now = moment(s, std::min(i / 128. * f.steps, f.steps - 1.)); there[s * kColumns + i] = warp(view, now), again[s * kColumns + i] = warp(now, view); }
+      }
+      data.view[v].there = keep_(g.upload(there)).a, data.view[v].back = keep_(g.upload(again)).a, data.view[v].step = stand[v];
       data.view[v].when = views == 1 ? .5f : v ? .75f : .25f, data.view[v].from = views == 1 ? 0 : v * .5f, data.view[v].to = views == 1 ? 1 : v * .5f + .5f;
+      table_bytes += (there.size() + again.size()) * sizeof(Warp);
     }
     // Which motions reach each tile. The engine has this from its own kernels (sweep and lists); here, once and untimed.
     for (U v = 0; v < views; ++v) {
@@ -686,14 +712,14 @@ class Study {
         Push p = push(stand[v]);
         p.mix = so_far.a;
         run(c, g.compute("csNearest", v ? "-DWHICH=1" : ""), p, (w + 7) / 8, (h + 7) / 8);
-        vkCmdFillBuffer(c, below.b, 0, VK_WHOLE_SIZE, ~0u);
-        VkBufferCopy r{0, 0, near[v].n};
-        vkCmdCopyBuffer(c, near[v].b, back.b, 1, &r);
+        VkBufferImageCopy r{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {}, {w, h, 1}};
+        vkCmdCopyImageToBuffer(c, nearest[v].i, VK_IMAGE_LAYOUT_GENERAL, back.b, 1, &r);
         Gpu::barrier(c);
       });
-      const auto moves = reaching(static_cast<const U*>(back.p), slot, U(first.size()), [&](U s, double t) { return pose(s, std::min(t * f.steps, f.steps - 1.), stand[v]); }, data.view[v].when, f.cameras[camera_moves ? stand[v] : 0], listed, dropped);
+      const auto moves = reaching(static_cast<const U*>(back.p), U(first.size()), [&](U s, double t) { return warp(moment(s, stand[v]), moment(s, std::min(t * f.steps, f.steps - 1.))); }, listed, dropped);
       data.view[v].moves = keep_(g.upload(moves)).a;
     }
+    { g.once([&](VkCommandBuffer c) { const VkClearColorValue none{.uint32 = {~0u, ~0u, ~0u, ~0u}}; const VkImageSubresourceRange r{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}; vkCmdClearColorImage(c, nearest[2].i, VK_IMAGE_LAYOUT_GENERAL, &none, 1, &r); }); }
     Buffer look_ = keep_(g.upload(std::vector<LookData>{data}));
     const std::string d = "-DUNDER=" + std::to_string(under) + " -DHIDDEN=" + std::to_string(hidden) + (hidden ? " -DMOMENTS=8 -DTLASES=" + std::to_string(kept) : "") + " -DRAYS=16 -DALONE=" + std::to_string(alone) + (path == "line" ? " -DLINE=1" : "") + (by_thing ? " -DBYTHING=1" : "");
     const auto passes = [&](bool count) {
@@ -740,26 +766,25 @@ class Study {
     const double px = double(ntiles) * 256;
     more << ",\"views\":" << views << ",\"places\":" << fine << ",\"under\":" << under << ",\"hidden\":" << hidden << ",\"path\":\"" << path_ << "\",\"tiles\":" << px / w / h << ",\"instants\":" << n[0] / px << ",\"dropped\":" << dropped
          << ",\"hidden_share\":" << double(n[1]) / n[0] << ",\"lost_share\":" << double(n[2]) / n[0] << ",\"lost_pixels\":" << n[5] / px << ",\"hidden_rays_a_pixel\":" << n[3] / px << ",\"under_rays_a_pixel\":" << n[4] / px
-         << ",\"slots\":" << first.size() << ",\"instances\":" << instances << ",\"top_mb\":" << double(top_bytes) / 1e6;
+         << ",\"table_mb\":" << double(table_bytes) / 1e6 << ",\"slots\":" << first.size() << ",\"instances\":" << instances << ",\"top_mb\":" << double(top_bytes) / 1e6;
     if (fine == 64) std::printf("{\"what\":\"arm\",\"name\":\"%s\",\"size\":\"%ux%u\"%s}\n", name.c_str(), w, h, more.str().c_str()), std::fflush(stdout);
     else time(name, passes(false), more.str());
     for (Buffer& b : own) g.free(b);
   }
   // For each listed tile, how far off the surfaces that reach it at some moment are as the shutter opens and closes.
   template <class Pose>
-  std::vector<Moves> reaching(const U* seen, const std::vector<U>& slot, U slots, const Pose& pose, double when, const Camera& eye, const std::vector<U>& listed, std::size_t& dropped) {
+  std::vector<Moves> reaching(const U* seen, U slots, const Pose& pose, const std::vector<U>& listed, std::size_t& dropped) {
     const U w = f.width, h = f.height, across = (w + 15) / 16, down = (h + 15) / 16;
     constexpr U kPath = 9;
     std::vector<Moves> moves(ntiles);
-    std::vector<std::vector<Clip>> path(slots);
+    std::vector<std::vector<Warp>> path(slots);
     for (U s = 0; s < slots; ++s) for (U i = 0; i < kPath; ++i) path[s].push_back(pose(s, double(i) / (kPath - 1)));
-    (void)when;
     // Motions of one thing that are alike count once; those of two things never do, so that what creeps by a px is found.
-    struct Start { U of; std::array<float, 4> v; float way; };
-    const float like = std::stof(env("LIKE", "2"));
+    struct Start { U of; std::array<float, 4> v; float way, z; };
+    const float like = std::stof(env("LIKE", "2")), close_ = std::stof(env("CLOSE", ".02"));
     const auto far = [](const Start& a, const Start& b) { float d = 0; for (int k = 0; k < 4; ++k) d = std::max(d, std::fabs(a.v[k] - b.v[k])); return d; };
     const auto put = [&](std::vector<Start>& to, const Start& x) {
-      for (Start& y : to) if (y.of == x.of && far(x, y) < like) { y.way = std::max(y.way, x.way); return false; }
+      for (Start& y : to) if (y.of == x.of && (by_thing_ ? std::fabs(x.z - y.z) < close_ * std::min(x.z, y.z) || x.z == y.z : far(x, y) < like)) { y.way = std::max(y.way, x.way); return false; }
       to.push_back(x);
       return true;
     };
@@ -772,25 +797,32 @@ class Study {
           for (U x = tx * 16 + 1; x < std::min(w, tx * 16 + 16); x += 2) {
             const U* n = seen + 2 * (std::size_t(y) * w + x);
             std::array<std::array<float, 2>, kPath> way{};
-            if (n[0] && (slot[n[0] - 1] || camera_moves)) {
-              float depth;
-              std::memcpy(&depth, n + 1, 4);
-              const double px = x + .5, py = y + .5;
-              double p[4] = {0, 0, 0, 1};
-              for (int a = 0; a < 3; ++a) {
-                const double aside = eye.across[a] * px + eye.down[a] * py;
-                p[a] = eye.perspective != 0 ? eye.origin[a] + depth * (eye.ahead[a] + aside) : eye.origin[a] + aside + depth * eye.ahead[a];
-              }
-              for (U i = 0; i < kPath; ++i) {
-                double c[4]{};
-                for (int r = 0; r < 4; ++r) for (int k = 0; k < 4; ++k) c[r] += path[slot[n[0] - 1]][i].r[r][k] * p[k];
-                way[i] = {float((c[0] / c[3] * .5 + .5) * w - px), float((-c[1] / c[3] * .5 + .5) * h - py)};
-              }
-            }
+            const U of = n[0] ? n[0] >> 16 : ~0u;
+            float z = 1e30f;
+            if (n[0]) std::memcpy(&z, n + 1, 4);
+            const double px = x + .5, py = y + .5;
+            const auto off = [&](U i, float depth) {
+              const auto& r = path[of][i].r;
+              double c[3];
+              for (int k = 0; k < 3; ++k) c[k] = (r[k][0] * px + r[k][1] * py + r[k][2]) * depth + r[k][3];
+              return std::array<float, 2>{float(c[0] / c[2] - px), float(c[1] / c[2] - py)};
+            };
+            const bool goes = n[0] && (of || camera_moves);
+            if (goes) for (U i = 0; i < kPath; ++i) way[i] = off(i, z);
             float length = 0;
             for (U i = 0; i + 1 < kPath; ++i) length += std::hypot(way[i + 1][0] - way[i][0], way[i + 1][1] - way[i][1]);
-            const U of = n[0] ? slot[n[0] - 1] : ~0u;
-            if (own.size() < 64 && put(own, {of, {way[0][0], way[0][1], way[kPath - 1][0], way[kPath - 1][1]}, length})) ways.push_back(way);
+            // By things a start is a thing and a depth: that another's depth would lead there counts as the same.
+            if (by_thing_ && goes) {
+              bool same = false;
+              for (Start& s : own) {
+                if (s.of != of) continue;
+                const auto a = off(0, s.z), b = off(kPath - 1, s.z);
+                if (std::max({std::fabs(a[0] - way[0][0]), std::fabs(a[1] - way[0][1]), std::fabs(b[0] - way[kPath - 1][0]), std::fabs(b[1] - way[kPath - 1][1])}) < like) { s.way = std::max(s.way, length), same = true; break; }
+              }
+              if (!same && own.size() < 64) own.push_back({of, {way[0][0], way[0][1], way[kPath - 1][0], way[kPath - 1][1]}, length, z}), ways.push_back(way);
+              continue;
+            }
+            if (own.size() < 64 && put(own, {of, {way[0][0], way[0][1], way[kPath - 1][0], way[kPath - 1][1]}, length, z})) ways.push_back(way);
           }
         for (U m = 0; m < own.size(); ++m) {
           std::vector<U> reached;
@@ -818,7 +850,7 @@ class Study {
       std::vector<float> off(all.size(), 1e30f);
       for (U k = 0; k < std::min<std::size_t>(8, all.size()); ++k) {
         const U best = U(std::max_element(off.begin(), off.end()) - off.begin());
-        m.of[m.n] = all[best].of, std::memcpy(m.v[m.n++], all[best].v.data(), 16);
+        m.of[m.n] = all[best].of, m.z[m.n] = all[best].z, std::memcpy(m.v[m.n++], all[best].v.data(), 16);
         for (U j = 0; j < all.size(); ++j) off[j] = j == best ? -1 : std::min(off[j], far(all[j], all[best]) + (all[j].of != all[best].of ? 4 * like : 0));
       }
     }
@@ -836,11 +868,12 @@ class Study {
   Gpu& g;
   Frame& f;
   const std::string out_;
-  Image ids[3], deep[3], shown[2], second[2], sum[2], mask, each;
+  Image ids[3], deep[3], shown[2], second[2], nearest[3], sum[2], mask, each;
   Buffer commands_, geometry, scene, list, counts, tiles, placed, scratch;
   std::vector<Buffer> keep;
   std::vector<std::array<Address, 2>> mesh_at;
   std::size_t triangles = 0, blas_bytes = 0, top_bytes = 0;
+  bool by_thing_ = false;
   std::vector<U> tile_list;
   U runs[3][2]{}, ntiles = 0, instances = 0, top_moments = 8;
   bool camera_moves = false;
