@@ -85,7 +85,7 @@ struct RefPush {
   Address to = 0;
   Address ow = 0, s = 0, motion = 0, glass_motion = 0, near = 0, glass_near = 0, glass = 0, display = 0, raster = 0, sharp_ow = 0, sharp_s = 0;
   float at = 0, from = 0, until = 0, range = 0;
-  Address depth = 0;  // the first of what csRefs stores
+  Address depth = 0, none = 0;  // the first of what csRefs stores
 };
 static_assert(sizeof(RefPush) == regions::shaders::push::shutter::ref::size);
 struct OverlayPush { Address to = 0, pixels = 0, tiles = 0; };
