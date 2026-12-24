@@ -97,11 +97,11 @@ def test_a_stretch_is_judged_and_shown(tmp_path, monkeypatch):
         stretch.write_png(drawn/"delivered"/f"{f}.png", (p+1).round().astype("u1"))
     seen = dict(whole=9.5, place=9., paused=dict(whole=9.4, place=8.))
     monkeypatch.setattr(stretch, "visible", lambda exact, engine, fps, dark=False: seen)
-    monkeypatch.setattr(stretch, "viewer", lambda fps: lambda a, b: 9.9 if np.array_equal(a, b) else 9.1)
+    monkeypatch.setattr(stretch, "viewer", lambda fps, dark=False: lambda a, b: 9.9 if np.array_equal(a, b) else 9.1)
     result = stretch.judge(tmp_path/"gearbox", drawn)
     row = result["judged"]["delivered"]
     assert row["difference"]["rms"] == pytest.approx(1, abs=.08) and result["unlike"] == {}
-    assert "| `gearbox`, 8 from 300 | delivered | **9.50, 9.00** | 9.50, 9.00 | 9.40, 8.00 | 9.10, " in stretch.table([result])
+    assert "| `gearbox`, 8 from 300 | delivered | **9.50, 9.00** | 9.50, 9.00 | 9.10, 9.10 | 9.40, 8.00 | 9.10, " in stretch.table([result])
     probe = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=width,height,nb_read_frames", "-of", "csv=p=0", drawn/"gearbox-delivered.mp4"],
                            check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
     assert probe == f"{4*W},{4*H},{8*N}"
@@ -145,3 +145,7 @@ def test_the_page_says_what_the_stills_scored():
         cells = [f"{mean(v['whole'] for v in old):.2f} → **{mean(v['whole'] for v in new):.2f}**", f"{min(v['worst'] for v in old):.2f} → **{min(v['tiles'][0]['score'] for v in new):.2f}**",
                  f"{mean(v['under'] for v in old):.0f} → {mean(map(under, new)):.0f}", *(f"{mean(v['parts'][k] for v in old):.2f} → {mean(v['parts'][k] for v in new):.2f}" for k in ("edges", "others"))]
         assert f"| `{scene}`, {len(new)} | " + " | ".join(cells) + " |" in page
+    for scene, j in json.loads((stretch.HERE.parent/"stretch/moving.json").read_text())["stretches"].items():
+        seen, paused, changing = j["seen"], j["seen"]["paused"], j["parts"]["changing"]
+        assert (f"| `{scene}` | {seen['whole']:.2f} | **{seen['place']:.2f}** | {paused['whole']:.2f}, {paused['place']:.2f} | {changing['whole']:.2f}, {changing['place']:.2f} | "
+                f"{j['perfect']['place']:.2f} |") in page

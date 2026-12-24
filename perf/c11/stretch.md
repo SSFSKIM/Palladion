@@ -16,7 +16,22 @@ the light learnt where the sky is hidden. The floor's first value is 9.75:
 | `classroom`, 4 | 8.06 → **8.46** | 5.83 → **6.54** | 18 → 18 | 8.48 → 8.76 | 8.74 → 9.13 |
 
 Means of the frames, and the worst place of any. The branches `c5/surface-light` at 70b9ef0e7 and `c5/sky-key-views` at dfcfb2201, a trial head; neither is on `main`, which draws no shadow from the sky at all.
-The moving stretches with blur follow.
+
+**In motion the same faults are seen sooner, and one scene flickers.** The first eight frames of two stretches at 60 a second, with blur as a finished video has it, on the same trial head:
+
+| Eight frames from 300 | Whole picture | Worst place | the same frames paused | What flickers or crawls, by itself | a perfect picture of 8 bits |
+|---|---:|---:|---:|---:|---:|
+| `gearbox` | 8.73 | **7.28** | 9.21, 8.29 | 9.56, 8.96 | 9.96 |
+| `classroom` | 7.43 | **4.96** | 8.41, 6.99 | 8.33, 5.84 | 9.99 |
+
+- **Matte surfaces are clean in both:** floor, walls, board and painted housing neither flicker nor crawl, and no place's brightness steps.
+- **`classroom` flickers at thin bright edges in the dark.** A slit of light by the window stands at 54 to 57 codes in all eight exact frames, and jumps between 0 and 105 in the engine's: a line thinner than a pixel, seen by
+  four places in it. Exact areas at edges of visible contrast are [decided on](../../docs/doperpowers/specs/2026-12-24-c12-3d-picture-design.md).
+- **The dotted edge of a patch of sun** on the front chair's back changes in every frame. It is the soft shadow's.
+- **On `gearbox` the wheels' metal turns its error along with them:** bright and dark sectors on the discs.
+- **A steady error scores lower in motion than paused,** 7.28 against 8.29 on `gearbox`: one looks at it longer. So the table of paused frames is too friendly where it is bad.
+
+Each stretch has a film to look at: exact and engine above, their difference and its change below. [Record](stretch/moving.json).
 
 ## The worst places, and who cures them
 
@@ -82,11 +97,12 @@ The per-pixel numbers stand beside the viewer's all the same: flat places and ed
 
 ## How to take one
 
-    python3 perf/c11/stretch.py take HOST COMMIT ~/.local/share/palladion-exact/stretch/gearbox --out DIR
+    tools/env python3 perf/c11/stretch.py draw TREE gearbox 300 24 --size 480x270 --out DIR    # on a host with a GPU, where TREE's release build is
+    uv run perf/c11/stretch.py judge ~/.local/share/palladion-exact/stretch/gearbox DIR --partly    # anywhere: two minutes for eight frames on eight threads
 
-It builds the commit on the host, draws the frames, judges them there and fetches the result: `judged.json`, and for each form a film to look at, the exact stretch and the engine's
+It says the table's row and writes `judged.json` and for each form a film: the exact stretch and the engine's
 above, their difference and its change below, sixteen times as large, looped at full speed and at a quarter of it. `--form NAME="FLAGS"` judges another way of drawing beside or instead of the delivered one, such as
-`--form eight="--shutter-steps 8"`. On a host with a queue of its own `--under` names the command that waits in it.
+`--form eight="--shutter-steps 8"`. `compare` does the same with two folders of pictures that somebody else drew.
 
 An exact stretch is good for a tree while the scene is the same, so the command compares what `pld-ir evaluate` says of both packages and names what differs. A new definition of light needs new exact pictures.
 
@@ -95,5 +111,5 @@ An exact stretch is good for a tree while the scene is the same, so the command 
 - The viewer is a model. It was fitted to other people's videos, mostly of compression, noise, blur and flicker, and to none with a renderer's sampling errors at edges.
 - One screen and one distance: 200 cd/m², a contrast of 1000, an office's light. 4K at twice the picture's height is easier, since a pixel is half as large to the eye; at once its height
   (65 inches from 0.8 m) a pixel is as large as here. The paused frames have a score of their own.
-- Two stretches of 24 frames at 480 by 270. Fine shadows and thin wires are coarser there than in a 1080p video of the same scene.
+- Two stretches at 480 by 270, eight frames each so far, 24 to come. Fine shadows and thin wires are coarser there than in a 1080p video of the same scene.
 - What the video's encoder adds to a real shot is not in it yet: at 1080p the finished files of flat shots are 54 to 56 dB from the exact picture ([unseen shots](unseen-1.md)).

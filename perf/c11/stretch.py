@@ -5,9 +5,8 @@
 # ///
 """A stretch of neighbouring frames beside the exact pictures of them, as a viewer meets it: at normal size and in motion. See stretch.md.
 
-    python3 perf/c11/stretch.py take HOST COMMIT EXACT/SCENE --out DIR [--form NAME="FLAGS"] ... [--under COMMAND]    # both of these, there
     tools/env python3 perf/c11/stretch.py draw TREE SCENE FIRST COUNT --size WxH --out DIR [--form ...]    # with TREE's release build, on its GPU
-    uv run perf/c11/stretch.py judge EXACT/SCENE DIR    # any machine; some minutes with a GPU, an hour without
+    uv run perf/c11/stretch.py judge EXACT/SCENE DIR    # any machine, two minutes for 480 by 270; 1080p wants a GPU
     tools/env python3 perf/c11/stretch.py file TREE PACKAGE MOVIE FIRST COUNT --out DIR    # a finished file beside the pictures it was made from: drawn/, halved/, file/
     uv run perf/c11/stretch.py compare ORIGINAL OTHER --out DIR    # two folders of pictures and no scene: NUMBER.png, or NUMBER/ as pld-exact-frame writes it
 
@@ -22,14 +21,12 @@ import shlex
 import subprocess
 import sys
 import tempfile
-import time
 
 import numpy as np
 
 HERE = Path(__file__).resolve()
-if len(HERE.parents) > 2 and (standards := HERE.parents[2]/"tests/reference/standard").exists():  # `take` sends this file alone to draw with
-    sys.path.insert(0, str(standards))
-    from compare import flat, oklab, read_exact, read_png, write_png
+sys.path.insert(0, str(HERE.parents[2]/"tests/reference/standard"))
+from compare import flat, oklab, read_exact, read_png, write_png
 
 SCENES = {n: f"examples/{n}/scene.py" for n in ("gearbox", "classroom", "diorama")}
 DISPLAY = "standard_fhd"  # 24 inches of 1920x1080 at 0.6 m, twice the picture's height; a pixel here is a pixel there
@@ -125,6 +122,11 @@ def edges(exact):
     return ~np.stack([flat(f) for f in exact])
 
 
+def a_perfect_one(exact, error):
+    """What a perfect renderer would give: the exact value within its stated error, as the nearest of 256 codes."""
+    return np.round(exact+np.where(np.isfinite(error), error, 0)*np.random.default_rng(1).standard_normal(exact.shape))
+
+
 def numbers(exact, error, engine):
     """`exact` and `engine` in codes of 255, `error` the standard error of each exact value: frames, lines, pixels, channels."""
     known = np.isfinite(error).all(-1)
@@ -134,8 +136,7 @@ def numbers(exact, error, engine):
     both = np.hypot(e[1:], e[:-1])
     lab = lambda pictures: 100*oklab(pictures)
     true, moved = lab(exact), lambda x: x[1:]-x[:-1]
-    # What a perfect renderer would get: the exact value within its stated error, as the nearest of 256 codes.
-    perfect = lab(np.round(exact+e*np.random.default_rng(1).standard_normal(exact.shape)))-true
+    perfect = lab(a_perfect_one(exact, e))-true
     off = lab(engine)-true
     say = lambda x: dict(median=round(float(np.median(x)), 2), worst=round(float(x.max()), 2))
     return dict(
@@ -232,15 +233,20 @@ def visible(exact, engine, fps, dark=False):
                 paused=dict(whole=stills[t], place=at[0], frame=t, at=at[1]))
 
 
+def least(exact, engine, fps, dark=False):
+    """The whole picture, and the place that is lowest to the eye at rest."""
+    score = viewer(fps, dark)
+    place, at = min((score(engine[around(y, x)], exact[around(y, x)]), [x, y]) for y, x in tiles(*exact.shape[1:3]))
+    return dict(whole=score(engine, exact), place=place, at=at)
+
+
 def parts(exact, engine, fps):
     """What the edges cost: the exact pictures with the engine's pixels where a pixel or a neighbour of it is an edge in them, and with the engine's others.
     And what flickers or crawls: the exact pictures with the engine's error but for what a pixel has of it all along, whole and in the place where that is lowest."""
     score, edge = viewer(fps), edges(exact)[..., None]
     out = dict(share=round(float(edge.mean()), 3), edges=score(np.where(edge, engine, exact), exact), others=score(np.where(edge, exact, engine), exact))
     if len(exact) > 1:
-        changing = exact + (engine-exact) - np.median(engine-exact, 0)
-        place, at = min((score(changing[around(y, x)], exact[around(y, x)]), [x, y]) for y, x in tiles(*exact.shape[1:3]))
-        out["changing"] = dict(whole=score(changing, exact), place=place, at=at)
+        out["changing"] = least(exact, exact + (engine-exact) - np.median(engine-exact, 0), fps)
     return out
 
 
@@ -297,7 +303,9 @@ def unlike(exact_values, drawn_values):
 def verdict(exact, error, engine, fps, film_to):
     film(exact, engine, fps, film_to.with_suffix(".mp4"))
     write_png(film_to.with_suffix(".png"), engine[len(engine)//2].round().clip(0, 255).astype("u1"))
-    return dict(seen=visible(exact, engine, fps), dark_room=visible(exact, engine, fps, dark=True), parts=parts(exact, engine, fps), **numbers(exact, error, engine))
+    perfect = a_perfect_one(exact, error)
+    return dict(seen=visible(exact, engine, fps), dark_room=visible(exact, engine, fps, dark=True), parts=parts(exact, engine, fps),
+                perfect=least(exact, perfect, fps), perfect_in_a_dark_room=least(exact, perfect, fps, dark=True), **numbers(exact, error, engine))
 
 
 def judge(standard, drawn, partly=False):
@@ -344,65 +352,32 @@ def compare(original, other, fps, out):
 
 
 def table(results):
-    lines = ["| Stretch | Form | **Seen: whole, worst place** | in a dark room | paused | its edges alone, the rest alone | what changes alone | Largest step of a tile | Difference | Its change | RMS flat, edges | Change flat, edges |",
-             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    lines = ["| Stretch | Form | **Seen: whole, worst place** | in a dark room | a perfect picture of 8 bits: in the office, in the dark | paused | its edges alone, the rest alone | what changes alone | Largest step of a tile | Difference | Its change | RMS flat, edges | Change flat, edges |",
+             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     pair = lambda x: f"{x['whole']:.2f}, {x['place']:.2f}"
     for r in results:
         for name, j in r["judged"].items():
             d, c, p, s = j["difference"], j["change"], j["parts"], j["step"]
-            cells = [f"`{r['scene']}`, {r['frames']} from {r['first']}", name, f"**{pair(j['seen'])}**", pair(j["dark_room"]), pair(j["seen"]["paused"]), f"{p['edges']:.2f}, {p['others']:.2f}", pair(p["changing"]) if "changing" in p else "–",
+            cells = [f"`{r['scene']}`, {r['frames']} from {r['first']}", name, f"**{pair(j['seen'])}**", pair(j["dark_room"]), f"{j['perfect']['place']:.2f}, {j['perfect_in_a_dark_room']['place']:.2f}", pair(j["seen"]["paused"]), f"{p['edges']:.2f}, {p['others']:.2f}", pair(p["changing"]) if "changing" in p else "–",
                      f"{s['oklab']:.2f} at {r['first']+s['to_frame']}, {tuple(s['at'])}" if s else "–", f"{d['oklab']['worst']:.1f}", f"{c['oklab']['worst']:.1f}" if c else "–",
                      f"{d['flat']}, {d['edges']}", f"{c['flat']}, {c['edges']}" if c else "–"]
             lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
 
-def take(a):
-    """On a host with a GPU: the commit's build, its pictures, and the verdict, in a directory that is fetched whole but for the package."""
-    root, base = HERE.parents[2], ".local/share/palladion-c11-stretch"
-    frames = sorted(int(f.name) for f in a.exact.iterdir() if f.name.isdigit())
-    record, there = json.loads((a.exact/str(frames[0])/"record.json").read_text()), f"{base}/{a.commit[:12]}-{a.exact.name}"
-
-    def run(*command):  # 255 and 12: the connection is gone, and what was built or copied stays
-        for _ in range(6):
-            if (code := subprocess.run(command, cwd=root).returncode) not in (255, 12):
-                break
-            time.sleep(20)
-        if code:
-            raise SystemExit(f"{command[0]} on {a.host}: {code}")
-    on = lambda command, *flags: run(root/"tools/on", a.host, *flags, command)
-    on("cmake --preset release >/dev/null && nice cmake --build --preset release --target palladion palladiond pld-ir palladion_expr palladion_wire palladion_solve 2>&1 | tail -1; "
-       f"rm -rf ~/{there}; mkdir -p ~/{there} ~/{base}/exact; cd ~/{base}; [ -x venv/bin/python ] || (uv venv -q --python 3.12 venv && uv pip install -q --python venv/bin/python cvvdp==0.5.8)",
-       "--commit", a.commit)
-    run("rsync", "-aR", *(f"./{p}" for p in ("perf/c11/stretch.py", "tests/reference/standard/compare.py", "tests/parity/measure.py")), f"{a.host}:{there}/code/")
-    run("rsync", "-a", "--delete", a.exact, f"{a.host}:{base}/exact/")
-    forms = [w for f in a.form for w in ("--form", f)]
-    draw_ = shlex.join(["draw", a.exact.name, str(frames[0]), str(len(frames)), "--size", f"{record['width']}x{record['height']}", "--out", "drawn", *forms]).replace("draw ", 'draw "$T" ', 1)
-    script = f'T=$PWD; cd ~/{there}; python3 code/perf/c11/stretch.py {draw_} && MPLCONFIGDIR=/tmp/c11-mpl ../venv/bin/python code/perf/c11/stretch.py judge ../exact/{a.exact.name} drawn --partly'
-    on(f"{a.under} bash -c {shlex.quote(script)}", "--no-sync")
-    a.out.parent.mkdir(parents=True, exist_ok=True)
-    run("rsync", "-a", "--exclude=build", f"{a.host}:{there}/drawn/", a.out)
-
-
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
-    t, d, j, c, f = (sub.add_parser(n) for n in ("take", "draw", "judge", "compare", "file"))
+    d, j, c, f = (sub.add_parser(n) for n in ("draw", "judge", "compare", "file"))
     f.add_argument("tree", type=Path), f.add_argument("package", type=Path), f.add_argument("movie", type=Path), f.add_argument("first", type=int), f.add_argument("count", type=int), f.add_argument("--out", type=Path, required=True)
     c.add_argument("original", type=Path), c.add_argument("other", type=Path), c.add_argument("--fps", type=float, default=60), c.add_argument("--out", type=Path, required=True)
-    t.add_argument("host"), t.add_argument("commit"), t.add_argument("exact", type=Path)
-    t.add_argument("--under", default="", metavar="COMMAND", help="what the GPU's part is run by there: a host's queue")
     d.add_argument("tree", type=Path), d.add_argument("scene", choices=SCENES), d.add_argument("first", type=int), d.add_argument("count", type=int), d.add_argument("--size", required=True)
     j.add_argument("exact", type=Path), j.add_argument("drawn", type=Path), j.add_argument("--partly", action="store_true", help="with the first eight frames or more")
-    for q in (t, d):
-        q.add_argument("--out", type=Path, required=True)
-        q.add_argument("--form", action="append", default=[], metavar="NAME=FLAGS")
+    d.add_argument("--out", type=Path, required=True), d.add_argument("--form", action="append", default=[], metavar="NAME=FLAGS")
     a = p.parse_args()
     if a.command == "draw":
         forms = {n: shlex.split(f) for n, _, f in (s.partition("=") for s in a.form)}
         return draw(a.tree.resolve(), a.scene, a.first, a.count, a.size, a.out.resolve(), forms or {"delivered": ["--shutter-angle", "180"]})
-    if a.command == "take":
-        return take(a)
     if a.command == "file":
         return file(a.tree.resolve(), a.package.resolve(), a.movie.resolve(), a.first, a.count, a.out.resolve())
     result = compare(a.original, a.other, a.fps, a.out) if a.command == "compare" else judge(a.exact, a.drawn, a.partly)
