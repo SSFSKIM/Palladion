@@ -7,6 +7,7 @@
 #include <optional>
 #include <queue>
 #include <string>
+#include <utility>
 
 #include "lease.h"
 #include "palladion/eval/expr_program.h"
@@ -121,6 +122,14 @@ TimeDomains TimeDomains::of_composition(const S::Composition& comp) {
     out.node.push_back(std::int32_t(i));
   }
   return out;
+}
+
+void TimeDomains::add_times(const S::Composition& comp, std::uint32_t i, std::vector<std::uint32_t>& outputs) const {
+  for (std::uint32_t d = empty() ? 0 : of[i]; d != 0; d = parent[d]) {
+    const S::Node& n = *comp.nodes()->Get(std::uint32_t(node[d]));
+    for (const S::ExprRef* e : {n.shown_frame(), n.own_time()})
+      if (e && e->outputs()) outputs.insert(outputs.end(), e->outputs()->begin(), e->outputs()->end());
+  }
 }
 
 // ------------------------------------------------------------------ preparation
@@ -345,7 +354,10 @@ DomainState SceneEvaluator::Impl::carried(const DomainState& at, std::uint32_t f
     std::vector<double> reads;
     if (!taken.empty()) {
       reads.assign(read_entries.size(), 0.0);
-      for (const std::uint32_t r : taken) reads[r] = views.read(domains[x].parent, in, r);
+      for (const std::uint32_t r : taken) {
+        if (views.has && !views.has(domains[x].parent, in, r)) return std::numeric_limits<double>::quiet_NaN();
+        reads[r] = views.read(domains[x].parent, in, r);
+      }
     }
     double out = 0;
     program.evaluate(Point{FrameGrid::seconds(in.time), params, reads}, std::span<double>(&out, 1));
@@ -457,8 +469,13 @@ bool SceneEvaluator::Impl::memos_hold(ir::Diagnostics& d) const {
 bool SceneEvaluator::own_times_hold(ir::Diagnostics& d) const {
   const Impl& e = *impl_;
   if (e.domains.empty()) return true;
-  for (std::int64_t f = 0; f < e.duration; ++f)
-    if (const std::int64_t at[1] = {e.grid.frame_start(f)}; !e.times_known(at, f, d)) return false;
+  for (std::int64_t f = 0; f < e.duration; ++f) {
+    ir::Diagnostics none;
+    if (const std::int64_t at[1] = {e.grid.frame_start(f)}; e.times_known(at, f, none)) continue;
+    if (e.memos_hold(d))  // else a clip that needs itself is why
+      for (const ir::Diagnostic& x : none.items()) d.add(*x.code, x.message) = x;
+    return false;
+  }
   // A clip that needs its own memo needs it by a circle of what its value is made of, whatever the instants, that passes
   // from one domain into another. What lies on no circle falls away from both ends; most often that is all.
   if (!e.clip_graph || e.clip_graph->steps().waits.empty()) return true;
@@ -600,15 +617,17 @@ EvaluatedScene& DomainViews::scene(std::uint32_t d, const DomainState& at, std::
     view->scene = Lease::take(e_, at.time, activation_of(at), d);
     view->scene->views = std::shared_ptr<DomainViews>(std::shared_ptr<DomainViews>{}, this);  // one set for them all
     view->done.assign(graph.order.size(), 0);
+    view->met.assign(graph.order.size(), 0);
   }
-  // Marked before they run: a step that asks this view for another, through another domain, asks for one that it waits for,
-  // which is then before it here and has run.
+  // The order of the steps says nothing of what a domain's time waits for: a step of one may stand before what says when
+  // it is. It asks for that as it runs (Impl::domain), here again where that is said at this view's own instant, and what
+  // ran for it then is left out below. No step so asked for waits for the one that asks (check_own_times).
   std::vector<std::uint32_t> run, stack(positions.begin(), positions.end());
+  const std::uint32_t asked = ++view->asked;
   while (!stack.empty()) {
     const std::uint32_t q = stack.back();
     stack.pop_back();
-    if (view->done[q]) continue;
-    view->done[q] = 1;
+    if (view->done[q] || std::exchange(view->met[q], asked) == asked) continue;
     run.push_back(q);
     stack.insert(stack.end(), graph.waits[q].begin(), graph.waits[q].end());
   }
@@ -616,6 +635,7 @@ EvaluatedScene& DomainViews::scene(std::uint32_t d, const DomainState& at, std::
   const StepScene steps(*view->scene);
   const Activation activation = activation_of(view->at);
   for (const std::uint32_t q : run) {
+    if (std::exchange(view->done[q], char(1))) continue;
     const std::int32_t s = e_.order_of[q];
     if (s < 0) continue;  // a property evaluation drops: blank
     view->touched.push_back(e_.order[std::size_t(s)].node);

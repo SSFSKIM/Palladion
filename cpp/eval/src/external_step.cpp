@@ -358,7 +358,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     const bool box = re.channel == S::ReadChannel::AnchorBox || re.channel == S::ReadChannel::PointsBox;
     bool ok = true;
     ir::Diagnostics why;
-    if (!reaches_no_later_bake(evaluator, re.node, box, why)) {
+    if (!reaches_no_later_bake(evaluator, at.node, re.node, box, why)) {
       for (const ir::Diagnostic& x : why.items())
         at_clip(d, *x.code, comp, at, as + read_name(r) + " reaches a bake made after the step stage: " + x.message);
       ok = false;
@@ -465,7 +465,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
   for (const Piece& pc : pieces) {
     const StepClipPlan& p = pc.plan->clip;
     ir::Diagnostics why;
-    if (!reaches_no_later_bake(evaluator, p.node, false, why)) {
+    if (!reaches_no_later_bake(evaluator, p.node, p.node, false, why)) {
       for (const ir::Diagnostic& x : why.items())
         at_clip(d, *x.code, comp, p,
                 "the external StepClip on " + subject(comp, p.node, p.property) + " at " +

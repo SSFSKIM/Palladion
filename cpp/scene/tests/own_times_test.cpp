@@ -137,7 +137,15 @@ std::unique_ptr<Built> any_scene(std::uint64_t seed, std::int64_t frames, int& d
     auto& node = *s.pkg->composition->nodes[n];
     if (node.part == S::Part::Clip && std::exchange(clipped[std::size_t(node.parent)], char(1))) node.part = S::Part::Content;
   }
-  domains = 0;
+  // A tracker written after all else, as the SDK writes one that nothing places: it says times, and a thing on twos reads
+  // what goes by them beside what it says.
+  const auto last = tracker(s), twos = s.group();
+  s.base(last, P::Value, expr({(t * 0.5 - 0.1).id, zero.id}));
+  hold(s, twos, 2);
+  const auto held = s.path(twos, unit_square()), on = s.path(0, unit_square());
+  s.base(on, P::Translation, expr({(read(s, all.back(), C::Property, 0) + read(s, last, C::Property, 0, P::Value)).id, zero.id, zero.id}));
+  s.base(held, P::Translation, expr({read(s, on, C::Property, 0).id, one.id, zero.id}));
+  domains = 1;
   for (const std::uint32_t n : all) {
     if (below(3)) continue;
     ++domains;
@@ -146,7 +154,7 @@ std::unique_ptr<Built> any_scene(std::uint64_t seed, std::int64_t frames, int& d
     if (how == 2 || how == 3) own_time(s, n, t - real(-0.3, 0.5));
     if (how == 4) own_time(s, n, t * real(0.2, 2.5));
     if (how == 5) own_time(s, n, t - floor(t / 0.25) * 0.25);
-    if (how == 6) own_time(s, n, read(s, trackers[0], C::Property, 0, P::Value));  // outside every group
+    if (how == 6) own_time(s, n, read(s, seed % 2 ? last : trackers[0], C::Property, 0, P::Value));  // outside every group
   }
   span.finish(frames);
   ir::Diagnostics d;

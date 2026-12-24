@@ -17,6 +17,7 @@
 // across domains, so they are made one at a time (Impl::own_memos) and one that needs itself is found then.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <vector>
@@ -39,6 +40,9 @@ struct TimeDomains {
     return of_which == d;
   }
   static TimeDomains of_composition(const schema::Composition& comp);
+  /// Appends the expressions that say at which time node `node` is, by the domains that hold it (none of them for a node of
+  /// the scene's own).
+  void add_times(const schema::Composition& comp, std::uint32_t node, std::vector<std::uint32_t>& outputs) const;
   /// The same of an evaluator's domains; true without any.
   static bool holds(const SceneEvaluator::Impl& e, std::uint32_t d, std::uint32_t of_which) {
     while (of_which > d) of_which = e.domains[of_which].parent;
@@ -58,13 +62,18 @@ class DomainViews {
   /// Read `r` in it.
   double read(std::uint32_t d, const DomainState& at, std::uint32_t r);
   void clear();  // their scenes back to the evaluator's
+  /// Where it is there: whether a read that says a domain's time has its value yet (step_bake.cpp). A time said by one that
+  /// has none is not known.
+  std::function<bool(std::uint32_t d, const DomainState& at, std::uint32_t r)> has;
 
  private:
   struct View {
     std::uint32_t domain = 0;
     DomainState at;
     std::unique_ptr<EvaluatedScene> scene;
-    std::vector<char> done;  // per position of the read graph's order
+    std::vector<char> done;  // per position of the read graph's order: whether it has run, or is running
+    std::vector<std::uint32_t> met;  // per position, the last request of the scene that came by it
+    std::uint32_t asked = 0;         // how many there were
     std::vector<std::uint32_t> touched;
   };
   const SceneEvaluator::Impl& e_;

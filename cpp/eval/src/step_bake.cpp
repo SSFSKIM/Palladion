@@ -194,7 +194,6 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
   };
 
   // The defect of row 10 (C3 AD13, BUILD_INTERNAL): a read reached a sample not yet written.
-  bool together = false;  // the batch steps several domains (batches_of)
   auto defect = [&](const Run& reader, std::int64_t k) {
     if (!e.step_defect.set) return false;
     const auto& x = e.step_defect;
@@ -262,13 +261,46 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
     return st.scene->reads[r];
   };
 
-  // Whether what read `r` takes at instant `at` of domain `from`'s time is written: the samples of the domains that go
-  // with this one, at the times where it finds them.
-  std::set<std::tuple<std::uint32_t, std::int64_t, std::uint32_t>> asked;
+  // Whether run `i` can find a sample at another time than its own by its read `r`: one of a node in another domain, or one
+  // that says such a node's time.
+  std::map<std::pair<std::size_t, std::uint32_t>, bool> elsewhere;
+  const auto by_other_times = [&](std::size_t i, std::uint32_t r) {
+    if (e.domains.empty()) return false;
+    const auto [at, fresh] = elsewhere.try_emplace({i, r}, false);
+    if (!fresh) return at->second;
+    const std::uint32_t own = domain_of(runs[i]);
+    std::vector<char> seen(graph.steps().order.size(), 0);
+    std::vector<std::uint32_t> stack;
+    const auto take = [&](std::uint32_t read) {
+      stack.insert(stack.end(), graph.steps().read_steps[read].begin(), graph.steps().read_steps[read].end());
+    };
+    take(r);
+    bool other = false, sample = false;
+    while (!stack.empty()) {
+      const std::uint32_t q = stack.back();
+      stack.pop_back();
+      if (seen[q]) continue;
+      seen[q] = 1;
+      const EvalStep& step = graph.steps().order[q];
+      stack.insert(stack.end(), graph.steps().waits[q].begin(), graph.steps().waits[q].end());
+      for (std::uint32_t d = e.domain_of[step.node]; !TimeDomains::holds(e, d, own); d = e.domains[d].parent) {
+        other = true;
+        std::ranges::for_each(e.domains[d].shown_reads, take), std::ranges::for_each(e.domains[d].own_reads, take);
+      }
+      if (step.kind != EvalStep::Kind::Property) continue;
+      if (const std::int32_t t = graph.track_of(step.node, step.property); t >= 0)
+        for (const ClipEval& c : e.tracks[std::size_t(t)].clips) sample = sample || c.store >= 0;
+    }
+    return at->second = other && sample;
+  };
+  // Whether all that read `r` may take at instant `at` of domain `from`'s time is written: the samples at the times where
+  // it finds them, and those by which such a time goes. `own`: `from` is the reader's and `at` its frame, where the order
+  // of the steps has said it of what stands in it.
+  std::set<std::tuple<std::uint32_t, std::int64_t, std::int64_t, bool, std::uint32_t>> asked;
   DomainViews views(e);
-  const std::function<bool(std::uint32_t, const DomainState&, std::uint32_t)> written =
-      [&](std::uint32_t from, const DomainState& at, std::uint32_t r) {
-        if (!asked.insert({from, at.time, r}).second) return true;  // answered on the way here
+  const std::function<bool(std::uint32_t, const DomainState&, std::uint32_t, bool)> written =
+      [&](std::uint32_t from, const DomainState& at, std::uint32_t r, bool own) {
+        if (!asked.insert({from, at.time, at.before, at.steps, r}).second) return true;  // answered on the way here
         std::vector<char> seen(graph.steps().order.size(), 0);
         std::vector<std::uint32_t> stack(graph.steps().read_steps[r].begin(), graph.steps().read_steps[r].end());
         while (!stack.empty()) {
@@ -278,20 +310,21 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
           seen[q] = 1;
           const EvalStep& step = graph.steps().order[q];
           const std::uint32_t d2 = e.domain_of[step.node];
+          const DomainState there = d2 == from ? at : e.carried(at, from, d2, views);
+          if (!there.known) return false;  // it is said by a sample that isn't written
+          if (step.kind == EvalStep::Kind::Property && !(own && d2 == from))
+            if (const std::int32_t t = graph.track_of(step.node, step.property); t >= 0)
+              for (const ClipEval& c : e.tracks[std::size_t(t)].clips) {
+                if (c.store < 0 || there.time <= c.start) continue;
+                const auto& samples = e.step_samples[std::size_t(c.store)].values;
+                const std::int64_t dims = e.tracks[std::size_t(t)].components, local = std::min(there.time, c.end) - c.start;
+                if ((local + (c.copies ? 0 : F - 1)) / F >= std::int64_t(samples.size()) / dims) return false;
+              }
           if (d2 == from) {
             stack.insert(stack.end(), graph.steps().waits[q].begin(), graph.steps().waits[q].end());
           } else {
-            const DomainState there = e.carried(at, from, d2, views);
             for (const std::uint32_t r2 : step.reads)
-              if (!written(d2, there, r2)) return false;
-            if (step.kind == EvalStep::Kind::Property)
-              if (const std::int32_t t = graph.track_of(step.node, step.property); t >= 0)
-                for (const ClipEval& c : e.tracks[std::size_t(t)].clips) {
-                  if (c.store < 0 || there.time <= c.start) continue;
-                  const auto& samples = e.step_samples[std::size_t(c.store)].values;
-                  const std::int64_t dims = e.tracks[std::size_t(t)].components, local = std::min(there.time, c.end) - c.start;
-                  if ((local + (c.copies ? 0 : F - 1)) / F >= std::int64_t(samples.size()) / dims) return false;
-                }
+              if (!written(d2, there, r2, false)) return false;
             for (const std::uint32_t w : graph.steps().waits[q])  // besides what it reads: of itself and of its parent
               if (const std::uint32_t m = graph.steps().order[w].node;
                   m == step.node || std::int32_t(m) == e.nodes[step.node].parent)
@@ -300,6 +333,7 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
         }
         return true;
       };
+  views.has = [&](std::uint32_t d, const DomainState& at, std::uint32_t r) { return written(d, at, r, false); };
 
   std::vector<double> reads(e.read_entries.size(), 0.0);
   std::vector<std::size_t> group;
@@ -307,11 +341,9 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
   const bool reversed = groups_reversed.load(std::memory_order_relaxed);
   for (const std::vector<std::size_t>& batch : batches_of(e, runs)) {
   std::int64_t first = std::numeric_limits<std::int64_t>::max(), last = std::numeric_limits<std::int64_t>::min();
-  together = false;
   for (const std::size_t i : batch) {
     first = std::min(first, runs[i].plan->f0 + 1);
     last = std::max(last, runs[i].plan->f1);
-    together = together || domain_of(runs[i]) != domain_of(runs[batch[0]]);
   }
   for (std::int64_t k = first; k <= last; ++k) {
     // The clips advancing at k; none, the next frame where one does.
@@ -327,6 +359,7 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
       k = next - 1;
       continue;
     }
+    views.clear();  // of the frames before
     for (const std::size_t i : batch) states[domain_of(runs[i])];
     for (auto& [domain, st] : states) {
       if (st.cur->frame == k - 1) std::swap(st.cur, st.prev);
@@ -372,8 +405,11 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
           if (mis.on && mis.track == p.track && mis.clip == p.clip && mis.frame == k && mis.read == r) now = !now;
           // What stands at a time of its own is reached at that time, whichever is stepped first: at this frame where
           // its samples there are written, else as the frame before shows it.
-          if (now && together)
-            asked.clear(), now = written(domain, state_of(e.grid.frame_start(k), {}), r);
+          if (now && by_other_times(i, r)) {
+            const std::int64_t t = e.grid.frame_start(k);
+            asked.clear();
+            now = written(domain, state_of(t, at_end ? Activation{t, nullptr, true} : Activation{}), r, true);
+          }
           if (now && at_end) {
             if (left->frame != k) left->reset(e, k, domain, Activation{e.grid.frame_start(k), nullptr, true});
             reads[r] = take(*left, k, true, r, run);
@@ -496,7 +532,8 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
   const S::Composition& comp = *e.pkg->composition();
   // Refusal 7: a step clip on a node that reaches a bake made after this stage (a Morph), or
   // whose step reads such a node, before any step is taken. A node is taken with what it
-  // reaches (its ancestors and its values' reads: NodeReach), not its children: a step clip on
+  // reaches (its ancestors and its values' reads: NodeReach; and what says at which time the step
+  // finds it, own_time.h), not its children: a step clip on
   // a group never reads its morph child. A box read takes its target's subtree, as
   // check_springs_before_steps does. A read's frame is its target or an ancestor of it
   // (validation), so the target's reach covers it.
@@ -505,7 +542,7 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
     if (e.unbaked.empty()) break;
     auto refuse = [&](std::uint32_t node, bool subtree, const std::string& how) {
       ir::Diagnostics why;
-      if (reaches_no_later_bake(*evaluator, node, subtree, why)) return;
+      if (reaches_no_later_bake(*evaluator, p.node, node, subtree, why)) return;
       ok = false;
       for (const ir::Diagnostic& x : why.items())
         at_clip(d, *x.code, comp, p,

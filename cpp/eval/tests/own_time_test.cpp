@@ -8,10 +8,13 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <map>
 #include <numbers>
 #include <random>
+#include <set>
 #include <sstream>
 #include <thread>
+#include <utility>
 
 #include "../src/own_time.h"
 #include "../src/scene_impl.h"
@@ -242,6 +245,44 @@ TEST(OwnTime, ATimeByATrackerIsReadAroundTheNode) {
     const std::int64_t by = f < 12 ? 3 : 2, shown = f / by * by;
     const double delay = shown < 12 ? 0.3 : 0.2;  // read at the frame shown, the time around `own_time`
     EXPECT_NEAR(e->evaluate(f * s.frame).nodes[x].world[12], double(shown) * F - delay, 1e-8) << f;
+  }
+}
+
+TEST(OwnTime, ATimeByANodeWrittenLaterIsReadOnceThatHasRun) {
+  // `on` stands on a square whose layer is as late as a tracker says, and adds what that says; a square on twos reads it.
+  // The tracker is the last node, as the SDK writes one that nothing places. On the frames that are held `on` is worked
+  // out in a view of the scene, in which the square's steps come before the tracker's.
+  for (const bool shown : {false, true}) {
+    Package s(24);
+    const auto late = s.group();
+    const auto x = square(s, late, s.b.time());
+    const auto twos = s.group();
+    hold(s, twos, 2);
+    const auto held = s.path(twos, unit_square());
+    const auto on = s.path(0, unit_square());
+    const auto by = tracker(s);
+    s.base(by, P::Value, expr({(s.b.time() * 0.25).id, s.b.constant(0).id}));
+    const auto at = [&](std::uint32_t n, E v) { s.base(n, P::Translation, expr({v.id, s.b.constant(0).id, s.b.constant(0).id})); };
+    at(on, read(s, x, C::World, 12) + value_of(s, by) * 8.0);
+    at(held, read(s, on, C::Property, 0));
+    if (shown) shown_frame(s, late, s.b.param(0) - value_of(s, by) * 23.0);
+    else own_time(s, late, s.b.time() - value_of(s, by));
+    s.t().root = s.frames(24);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const double F = FrameGrid::seconds(s.frame);
+    for (std::int64_t f = 0; f < 24; ++f) {
+      const EvaluatedScene sc = e->evaluate(f * s.frame);
+      const auto seen = [&](std::int64_t k) {  // where `on` is on frame k
+        const double t = double(k) * F;
+        return (shown ? std::nearbyint(double(k) - t * 0.25 * 23) * F : t * 0.75) + t * 2;
+      };
+      EXPECT_NEAR(sc.nodes[on].world[12], seen(f), 1e-8) << f;
+      EXPECT_NEAR(sc.nodes[held].world[12], seen(f / 2 * 2), 1e-8) << f;
+      EXPECT_EQ(key_of(*e, f, 4), key_of(*e, f, 4)) << f;
+    }
   }
 }
 
@@ -550,6 +591,28 @@ TEST(OwnTime, StepsInsideAndOutsideAHeldNodeReadOneAnother) {
   }
 }
 
+TEST(OwnTime, AStepReadsAThingWhoseTimeIsSteppedAsTheFrameBeforeShowsItUntilThatStepIsMade) {
+  // A follower steps after a square whose layer is as late as a stepped tracker says: with the tracker stepped first it is
+  // taken at the same frame, and with the follower first at the one before, as anything else that is stepped after it.
+  for (const bool first : {false, true}) {
+    Package s(24);
+    const auto late = s.group();
+    const auto x = square(s, late, s.b.time() * 24.0);
+    const auto by = tracker(s), after = tracker(s);
+    own_time(s, late, s.b.time() - value_of(s, by) / 24.0);
+    for (const auto t : {by, after}) s.base(t, P::Value, constant({0, 0}));
+    const auto iv = s.frames(12);
+    s.t().root = s.seq({iv, s.frames(4)});
+    s.step(by, P::Value, iv, {(s.b.param(1) + 0.25).id, s.b.param(2).id}, first ? 0 : 1);  // in frames
+    s.step(after, P::Value, iv, {read(s, x, C::World, 12).id, s.b.param(2).id}, first ? 1 : 0);
+    auto built = build(s);
+    ASSERT_TRUE(built) << first;
+    const auto got = baked(*built, after);
+    ASSERT_EQ(got.size(), 26u);
+    for (std::size_t j = 1; j <= 12; ++j) EXPECT_NEAR(got[2 * j], double(first ? j : j - 1) * 0.75, 1e-6) << first << " " << j;
+  }
+}
+
 // ------------------------------------------------------------------ every kind of node, against the same without a hold
 
 TEST(OwnTime, EveryKindOfNodeIsAsInTheSceneWithoutItsOwnTime) {
@@ -632,6 +695,83 @@ TEST(OwnTime, EveryKindOfNodeIsAsInTheSceneWithoutItsOwnTime) {
   }
 }
 
+/// The morph of one into the other over `iv`.
+std::uint32_t morph(Package& s, std::uint32_t from, std::uint32_t to, std::uint32_t iv) {
+  S::MorphT m;
+  m.source = from, m.target = to, m.interval = iv;
+  S::PathSourceUnion source;
+  source.Set(std::move(m));
+  const auto n = s.path2d(0, std::move(source), "Morph");
+  s.tween(n, P::MorphProgress, iv, constant({0}), constant({1}));
+  return n;
+}
+auto wide_square() {  // of half width 3
+  return path_data(std::vector<S::PathVerb>{S::PathVerb::MoveTo, S::PathVerb::LineTo, S::PathVerb::LineTo, S::PathVerb::LineTo,
+                                            S::PathVerb::Close}, {-3, -1, 3, -1, 3, 1, -3, 1});
+}
+double right_of(const EvaluatedScene& sc, std::uint32_t n) {
+  double right = -1e9;
+  if (const auto& path = sc.nodes[n].geometry.path)
+    for (std::size_t k = 0; k < path->points.size(); k += 2) right = std::max(right, path->points[k]);
+  return right;
+}
+
+TEST(OwnTime, AMorphOfAThingWhoseTimeIsSaidByAnotherMorphIsBakedAfterThatOne) {
+  // The first morph turns a square of half width 1 into one of 3, and the layer's time is how wide it is. The second takes
+  // its source from that layer: where its own begins, the source is drawn as at 3 s.
+  Package s(24);
+  s.camera();
+  const auto one = s.frames(12), two = s.frames(12);
+  s.t().root = s.seq({one, two});
+  const auto small = s.path(0, unit_square()), large = s.path(0, wide_square()), late = s.group();
+  const auto from = square(s, late, s.b.time() * 10.0), to = s.path(0, unit_square());
+  const auto second = morph(s, from, to, two), first = morph(s, small, large, one);
+  own_time(s, late, read(s, first, C::PointsBox, 3));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(12 * s.frame);
+  EXPECT_NEAR(e->time_of(from, sc), 3 * kFlicksPerSecond, 2);
+  EXPECT_NEAR(right_of(sc, second), 31, 1e-6);
+
+  // A step is made before any morph: one that reads what is in the layer is refused, and one in it doesn't ask for its time.
+  for (const bool inside : {true, false}) {
+    const auto step = tracker(s, inside ? late : 0);
+    s.base(step, P::Value, constant({0, 0}));
+    s.step(step, P::Value, two, {read(s, from, C::World, 12, P::Translation, false, inside ? late : 0xFFFFFFFFu).id, s.b.param(2).id});
+    if (inside) {
+      EXPECT_TRUE(build(s));
+      continue;
+    }
+    const auto d = refused(s);
+    ASSERT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << messages(d);
+    EXPECT_NE(messages(d).find("Morph (node " + std::to_string(first) + ")"), std::string::npos) << messages(d);
+  }
+}
+
+TEST(OwnTime, AMorphOfAThingThatFollowsAnotherMorphAtATimeOfItsOwnIsBakedAfterThatOne) {
+  // The source of the second is in a layer that shows what is a second and a half ahead. There a clip has been, by which it
+  // follows the first; at the scene's own time that hasn't begun.
+  Package s(24);
+  s.camera();
+  const auto one = s.frames(12), two = s.frames(12), three = s.frames(12);
+  s.t().root = s.seq({one, two, three});
+  const auto small = s.path(0, unit_square()), large = s.path(0, wide_square()), early = s.group();
+  const auto from = s.path(early, unit_square()), to = s.path(0, unit_square());
+  const auto second = morph(s, from, to, two), first = morph(s, small, large, one);
+  own_time(s, early, s.b.time() + 1.5);
+  const auto still = s.b.constant(0);
+  go(s, from, P::Translation, three, {{still, read(s, first, C::PointsBox, 3) * 10.0}, {still, still}, {still, still}});
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(12 * s.frame);
+  EXPECT_NEAR(sc.nodes[from][P::Translation][0], 30, 1e-9);
+  EXPECT_NEAR(right_of(sc, second), 31, 1e-6);
+}
+
 // ------------------------------------------------------------------ random scenes, against a second evaluator
 
 /// A scene of points along a line, evaluated twice: by the engine, and here from the schema's words alone, recursively and
@@ -664,6 +804,7 @@ struct Toy {
   std::int64_t frame = 0;
   std::vector<std::vector<double>> samples;
   bool ahead = false;  // a step needed a sample past the frame that is being made
+  bool lacks = false;  // a time was asked for that is said by such a one
 
   bool opens(std::uint32_t n) const { return nodes[n].hold || nodes[n].own; }
   std::int32_t domain(std::int32_t n) const {
@@ -672,18 +813,23 @@ struct Toy {
   }
   static double seconds(std::int64_t t) { return double(t) / double(kFlicksPerSecond); }
 
-  double value_own(std::uint32_t d, std::int64_t t) {
+  double value_own(std::uint32_t d, At at) {
     const Node& n = nodes[d];
-    const double r = (*n.own)[2] == 0 ? 0 : value(n.own_read, carried(n.parent, std::int32_t(n.own_read), {t}));
-    return (*n.own)[0] * seconds(t) + (*n.own)[1] + (*n.own)[2] * r;
+    double r = 0;
+    if ((*n.own)[2] != 0) {
+      const At there = carried(n.parent, std::int32_t(n.own_read), at);
+      if (!made(n.own_read, there)) return lacks = true, 0;
+      r = value(n.own_read, there);
+    }
+    return (*n.own)[0] * seconds(at.t) + (*n.own)[1] + (*n.own)[2] * r;
   }
-  std::int64_t own(std::uint32_t d, std::int64_t t) { return std::int64_t(std::nearbyint(value_own(d, t) * double(kFlicksPerSecond))); }
+  std::int64_t own(std::uint32_t d, At at) { return std::int64_t(std::nearbyint(value_own(d, at) * double(kFlicksPerSecond))); }
   At through(std::uint32_t d, At in) {
     if (!nodes[d].own) return in;
-    const std::int64_t t = own(d, in.t);
+    const std::int64_t t = own(d, in);
     if (in.state == State::Shown) return {t};
     if (in.state == State::Steps) return {t, t == in.t ? State::Steps : State::Shown};
-    const std::int64_t w = own(d, in.t - 1);
+    const std::int64_t w = own(d, {in.t - 1});
     if (std::abs(t - w) > kFlicksPerSecond / 1000) return {w + 1, State::Limit};
     return {t, t <= w ? State::Shown : State::Limit};
   }
@@ -734,6 +880,7 @@ struct Toy {
     const std::int64_t into = over ? t1 - t0 : at.t - t0, k = into / frame;
     const double part = double(into - k * frame) / double(frame);
     const std::size_t last = std::size_t(k) + (part > 0 ? 1 : 0);
+    if (last == 0 && v.empty()) return base(i, {t0, State::Steps});
     if (last >= v.size()) return ahead = true, 0;
     return part > 0 ? v[std::size_t(k)] + (v[std::size_t(k) + 1] - v[std::size_t(k)]) * part : v[std::size_t(k)];
   }
@@ -755,26 +902,96 @@ struct Toy {
     }
     return out.str();
   }
-  /// The samples, frame by frame and in a frame in node order, every read of an earlier one.
+  /// Whether the samples are made that node `i` can take at `at`, whether it is a clip that holds there or not.
+  bool made(std::uint32_t i, At at) {
+    const Node& n = nodes[i];
+    if (n.clip == Node::Clip::Step) {
+      const std::int64_t into = std::min(at.t, n.to * frame) - n.from * frame;
+      if (into > 0 && std::size_t((into + frame - 1) / frame) >= samples[i].size()) return false;
+    }
+    return (!n.read || made(*n.read, i, at)) && (n.clip != Node::Clip::Tween || made(*n.end, i, at));
+  }
+  /// The same of what `reader` reads there, and of what says at which times it finds it.
+  bool made(const Read& r, std::uint32_t reader, At at) {
+    for (std::int32_t n = std::int32_t(r.node); n >= 0; n = r.world ? nodes[std::size_t(n)].parent : -1) {
+      const bool before = std::exchange(lacks, false);
+      const At there = carried(std::int32_t(reader), n, at);
+      if (std::exchange(lacks, before) || !made(std::uint32_t(n), there)) return false;
+    }
+    return true;
+  }
+
+  /// The nodes that `i`'s value can be made of at one instant, and what says at which times they are; `once`: what a clip
+  /// takes once too; `steps`: and what its steps are made of.
+  std::set<std::uint32_t> reached(std::uint32_t i, bool once, bool steps) const {
+    std::set<std::uint32_t> out;
+    std::vector<std::uint32_t> stack{i};
+    const auto take = [&](const std::optional<Read>& r) {
+      for (std::int32_t n = r ? std::int32_t(r->node) : -1; n >= 0; n = r->world ? nodes[std::size_t(n)].parent : -1)
+        if (out.insert(std::uint32_t(n)).second) stack.push_back(std::uint32_t(n));
+    };
+    while (!stack.empty()) {
+      const std::uint32_t k = stack.back();
+      stack.pop_back();
+      take(nodes[k].read);
+      if (steps || nodes[k].clip != Node::Clip::Step) take(nodes[k].end);
+      if (once) take(nodes[k].start);
+      for (std::int32_t d = domain(std::int32_t(k)); d >= 0; d = domain(nodes[std::size_t(d)].parent))
+        if (nodes[std::size_t(d)].own && (*nodes[std::size_t(d)].own)[2] != 0) take(Read{nodes[std::size_t(d)].own_read});
+    }
+    return out;
+  }
+  bool circle(bool once) const {
+    for (std::uint32_t i = 0; i < nodes.size(); ++i)
+      if (reached(i, once, false).contains(i)) return true;
+    return false;
+  }
+
+  /// The samples: the steps of a domain whole before those of a domain that can reach them, and of domains that can reach
+  /// one another frame by frame, in a frame in node order. What isn't made then is taken as the frame before shows it.
   void bake() {
     samples.assign(nodes.size(), {});
-    const auto stepped = [&](std::uint32_t i) { return nodes[i].clip == Node::Clip::Step; };
-    // A node whose steps need another's that isn't made yet waits for it; what is left waits for itself.
-    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
-      if (!stepped(i)) continue;
-      const Node& n = nodes[i];
-      const std::int64_t t0 = n.from * frame;
-      samples[i].push_back(base(i, {t0, State::Steps}));
-      for (std::int64_t j = 1; j <= n.to - n.from; ++j) {
-        const At at{t0 + j * frame, n.from + j == n.to ? State::Limit : State::Shown};
-        samples[i].push_back(samples[i].back() * 0.5 + n.gain * read_at(*n.end, i, at));
-      }
+    std::map<std::int32_t, std::set<std::int32_t>> reach;  // by domain
+    std::vector<std::uint32_t> steps;
+    for (std::uint32_t i = 0; i < nodes.size(); ++i)
+      if (nodes[i].clip == Node::Clip::Step) steps.push_back(i);
+    for (const std::uint32_t i : steps) {
+      const auto all = reached(i, true, true);
+      for (const std::uint32_t k : steps)
+        if (k == i || all.contains(k)) reach[domain(std::int32_t(i))].insert(domain(std::int32_t(k)));
     }
+    for (const auto& [by, _] : reach)
+      for (auto& [d, to] : reach)
+        if (to.contains(by)) to.insert(reach[by].begin(), reach[by].end());
+    std::set<std::int32_t> done;
+    while (done.size() < reach.size())
+      for (const auto& [d, to] : reach) {
+        const auto together = [&](std::int32_t x) { return x == d || (to.contains(x) && reach[x].contains(d)); };
+        if (done.contains(d) || !std::ranges::all_of(to, [&](std::int32_t x) { return done.contains(x) || together(x); })) continue;
+        for (std::int64_t k = 1; k <= 32; ++k)
+          for (const std::uint32_t i : steps)
+            if (together(domain(std::int32_t(i))) && nodes[i].from < k && k <= nodes[i].to) step(i, k);
+        for (const auto& [x, _] : reach)
+          if (together(x)) done.insert(x);
+      }
+  }
+  void step(std::uint32_t i, std::int64_t k) {
+    const Node& n = nodes[i];
+    if (samples[i].empty()) {
+      samples[i].push_back(base(i, {n.from * frame, State::Steps}));
+      ahead = ahead || lacks;
+    }
+    At at{k * frame, k == n.to ? State::Limit : State::Shown};
+    if (!made(*n.end, i, at)) {
+      at = {(k - 1) * frame};
+      ahead = ahead || !made(*n.end, i, at);
+    }
+    samples[i].push_back(samples[i].back() * 0.5 + n.gain * read_at(*n.end, i, at));
   }
 };
 
 TEST(OwnTime, RandomScenesAreAsASecondEvaluatorFindsThem) {
-  int compared = 0, domains = 0;
+  int compared = 0, domains = 0, circles = 0, behind = 0;
   for (std::uint32_t seed = 0; seed < 600; ++seed) {
     std::mt19937_64 rng(seed);
     const auto below = [&](std::uint64_t n) { return std::uint32_t(rng() % n); };
@@ -805,7 +1022,7 @@ TEST(OwnTime, RandomScenesAreAsASecondEvaluatorFindsThem) {
       if (below(3) == 0) n.hold = double(1 + below(4));
       if (below(3) == 0) {
         n.own = {pick({1, 0.5, 2, -1}), pick({0, 0.25, -0.125}), 0};
-        if (below(3) == 0) (*n.own)[2] = 0.125, n.own_read = below(i);
+        if (below(3) == 0) (*n.own)[2] = 0.125, n.own_read = below(3) ? below(i) : below(count);  // a later one too
       }
       domains += n.hold || n.own;
       toy.nodes.push_back(n);
@@ -842,10 +1059,17 @@ TEST(OwnTime, RandomScenesAreAsASecondEvaluatorFindsThem) {
     ir::Diagnostics d;
     const auto wire = s.wire();
     auto made = ir::build_package(wire, d);
+    // A time that depends on itself, or a clip whose start does by way of one.
+    if (toy.circle(false) || d.contains("EXPR_READ_CYCLE")) {
+      EXPECT_TRUE(!made && d.contains("EXPR_READ_CYCLE") && toy.circle(true)) << seed << ": " << messages(d) << toy.text();
+      ++circles;
+      continue;
+    }
     toy.bake();
     if (!made) {
       // A step that asks for a frame of another that is not worked out yet.
-      EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << seed << ": " << messages(d) << toy.text();
+      EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE") && toy.ahead) << seed << ": " << messages(d) << toy.text();
+      ++behind;
       continue;
     }
     if (toy.ahead) continue;
@@ -872,14 +1096,16 @@ TEST(OwnTime, RandomScenesAreAsASecondEvaluatorFindsThem) {
         const EvaluatedScene sc = e->evaluate(t);
         for (std::uint32_t i = 1; i < count; ++i) {
           const Toy::At at = toy.carried(0, std::int32_t(i), {t});
-          ASSERT_EQ(e->time_of(i, sc), at.t) << "seed " << seed << " frame " << f << " node " << i;
+          // To the nearest Flick, by sums in another order where a read says it.
+          ASSERT_LE(std::abs(e->time_of(i, sc) - at.t), 1) << "seed " << seed << " frame " << f << " node " << i << toy.text();
           const double want = toy.value(i, at), got = sc.nodes[i][P::Translation][0];
           ASSERT_NEAR(got, want, 1e-7 * (1 + std::fabs(want))) << "seed " << seed << " frame " << f << " node " << i << toy.text();
         }
       }
   }
-  std::printf("own time: %d random scenes compared, %d domains\n", compared, domains);
-  EXPECT_GT(compared, 550);
+  std::printf("own time: %d random scenes compared, %d domains; %d with a circle, %d with a step ahead of another\n", compared,
+              domains, circles, behind);
+  EXPECT_GT(compared, 500);
 }
 
 TEST(OwnTime, WhatADomainShowsOverAStretchIsKnownToTheFlick) {
@@ -973,6 +1199,18 @@ TEST(OwnTime, WhatAClipTakesOnceThatNeedsItselfThroughAnotherTimeIsRefused) {
     ASSERT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
     EXPECT_NE(messages(d).find("depends on that same clip"), std::string::npos) << messages(d);
   }
+  // And where a time is said by the clip, which starts from a thing that is shown at that time.
+  Package s(24);
+  const auto g = s.group(), h = s.group(g);
+  const auto in = square(s, h, s.b.time()), by = square(s, 0, s.b.constant(0));
+  const auto iv = s.frames(6);
+  s.t().root = s.par({iv, s.frames(48)});
+  const E y = s.b.param(2), z = s.b.param(3);
+  go(s, by, P::Translation, iv, {{read(s, in, C::World, 12, P::Translation, true), s.b.constant(5)}, {y, y}, {z, z}});
+  own_time(s, g, s.b.time() + 1.0);
+  own_time(s, h, s.b.time() + read(s, by, C::Property, 0) * 0.125);
+  const auto d = refused(s);
+  EXPECT_TRUE(d.contains("EXPR_READ_CYCLE") && !d.contains("OWN_TIME_INVALID")) << messages(d);
 }
 
 TEST(OwnTime, ATimeThatIsNoneIsRefusedWithItsFrame) {
