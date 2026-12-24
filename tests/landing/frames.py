@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""The frame loop's pictures of this landing against those of the landing before (docs/doperpowers/specs/
+2026-12-11-below-package-design.md, `NA1`): which frames of a fixed set of scenes changed, by how much and where, and,
+where the exact renderer draws the frame, which of the two is nearer to the exact picture.
+
+    tools/env python3 tests/landing/frames.py --out DIR [--before REF|CHECKOUT] [--after REF|CHECKOUT] [SCENE ...]
+
+Runs on the machine whose GPU is asked about. `--before` is what `main` holds on GitHub, unless a branch, a commit there
+or a built checkout on this machine is named; it is built here, in a checkout kept from run to run
+(~/.local/share/palladion-landing), so that a landing's build compiles what the last landing changed. `--after` is this
+checkout's release build. Each side makes the packages of the same scripts (set.json) with its own SDK and draws them with
+its own daemon, raw, before any encoder.
+
+Writes DIR/report.md, DIR/report.json (every frame's hash too) and, for changed frames, DIR/pictures/<frame>/: before.png,
+after.png, difference.png (mid grey where nothing changed, 16 steps for each code) and close.png, the place that changed
+most, enlarged. Exit status: 1 where a changed frame is clearly further from the exact picture than before
+(pictures.py says what that is), or a frame drawn before isn't any more. That something changed is no failure.
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path[:0] = [str(HERE), str(ROOT / "tests/parity")]
+import pictures  # noqa: E402
+from measure import write_png  # noqa: E402
+
+REPOSITORY = "https://github.com/SSFSKIM/Palladion.git"
+HOME = Path(os.environ.get("PALLADION_LANDING_HOME") or Path.home() / ".local/share/palladion-landing")
+TARGETS = ("palladion", "palladiond", "pld-ir")
+SCRIPTS = ("examples", "perf/c11/unseen/1", "perf/workloads/counts", "tests/landing/scenes")  # what set.json's lie in
+PRESET = "master-1080p"
+PICTURES_MB = 44  # of the 64 that a gate node may hand back
+KEPT = ("HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "SSL_CERT_FILE", "VK_DRIVER_FILES", "VK_ADD_LAYER_PATH", "PALLADION_DEPS",
+        "PALLADION_MACHINE_ENV", "PALLADION_GPU_ADAPTER", "PALLADION_BUILD_LOAD")
+
+
+def say(text: str) -> None:
+    print(text, flush=True)
+
+
+def tail(text: str, lines: int = 6) -> str:
+    return "\n".join(text.strip().splitlines()[-lines:])
+
+
+@dataclass
+class Tree:
+    """One landing: a checkout with a release build, and a daemon of its own."""
+    side: str
+    root: Path
+    commit: str
+    work: Path
+    runtime: Path
+    env: dict[str, str] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.bin = self.root / "build/release/bin"
+        self.work.mkdir(parents=True)
+        self.runtime.mkdir(mode=0o700)
+        # Nothing of the caller's tools/env: another checkout's install, SDK and daemon.
+        self.env = {k: os.environ[k] for k in KEPT if k in os.environ} | {
+            "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "PALLADION_FRAME_PATH": "loop",
+            "PALLADION_RUNTIME_DIR": str(self.runtime), "PALLADION_CACHE_DIR": str(self.work / "cache"),
+            "PALLADION_DAEMON": str(self.bin / "palladiond"), "PYTHONDONTWRITEBYTECODE": "1"}
+
+    def run(self, *cmd, **kw) -> subprocess.CompletedProcess:
+        return subprocess.run([str(self.root / "tools/env"), *map(str, cmd)], env=self.env, capture_output=True, text=True, **kw)
+
+    def scripts(self) -> Path:
+        """This landing's SDK beside the new landing's scripts, which find it from where they lie."""
+        at = self.work / "scripts"
+        if not at.exists():
+            for d in SCRIPTS:
+                shutil.copytree(ROOT / d, at / d, ignore=shutil.ignore_patterns("out", "*.render", "__pycache__"))
+            (at / "python").symlink_to(self.root / "python")
+        return at
+
+    def package(self, name: str, about: dict) -> tuple[Path | None, str]:
+        """The scene's package, or why there is none."""
+        out = self.work / "packages" / name
+        done = self.run("python3", self.scripts() / about["script"], *about.get("args", ()), "--build", "--out", out)
+        if done.returncode and (own := self.root / about["script"]).exists() and own.read_bytes() != (ROOT / about["script"]).read_bytes():
+            shutil.rmtree(out, ignore_errors=True)  # a script changed with the SDK: this landing has the one that goes with it
+            done = self.run("python3", own, *about.get("args", ()), "--build", "--out", out)
+        package = out / "scene.pldn"
+        return (package, "") if done.returncode == 0 and package.exists() else (None, tail(done.stderr or done.stdout))
+
+    def draw(self, package: Path, ask: Ask, out: Path) -> dict:
+        """Raw frames of a package: {"hashes": {frame: hash}, "at": directory}, or {"refused": why}."""
+        done = self.run(self.bin / "palladion", "render", package, "--preset", ask.preset, "--size", ask.size, *ask.shutter(),
+                        "--frames", ",".join(map(str, ask.frames)), "--no-cache", "--out", out)
+        if done.returncode:
+            return {"refused": tail(done.stderr or done.stdout, 3)}
+        rows = json.loads((out / "frames.json").read_text())["frames"]
+        return {"files": {r["frame"]: str(out / r["file"]) for r in rows}, "hashes": {r["frame"]: r["blake3"] for r in rows}}
+
+    def stop(self) -> None:
+        self.run(self.bin / "palladion", "daemon", "stop")
+
+
+@dataclass(frozen=True)
+class Ask:
+    scene: str
+    size: str
+    frames: tuple[int, ...]
+    angle: int = 0  # degrees of shutter; 0: sharp
+    preset: str = PRESET
+
+    def shutter(self) -> list[str]:
+        return ["--shutter-angle", str(self.angle)] if self.angle else ["--shutter-steps", "1"]
+
+    def name(self, frame: int) -> str:
+        return f"{self.scene}-{frame}-{self.size}" + (f"-blur{self.angle}" if self.angle else "") + (f"-{self.preset}" if self.preset != PRESET else "")
+
+
+def asks(scenes: dict) -> list[Ask]:
+    return [Ask(name, draw["size"], tuple(draw.get("frames", about["frames"])), draw.get("angle", 0), draw.get("preset", PRESET))
+            for name, about in scenes.items() for draw in about["draws"]]
+
+
+# ---------------------------------------------------------------- a landing's checkout
+def git(*args, at: Path) -> str:
+    done = subprocess.run(["git", *args], cwd=at, capture_output=True, text=True)
+    if done.returncode:
+        raise SystemExit(f"git {' '.join(args)}: {tail(done.stderr)}")
+    return done.stdout.strip()
+
+
+def boot() -> str:
+    linux = Path("/proc/sys/kernel/random/boot_id")
+    return linux.read_text() if linux.exists() else subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True).stdout
+
+
+def built(ref: str, slot: str, log: Path) -> tuple[Path, str]:
+    """`ref` of the repository on GitHub, checked out and built in this machine's checkout for `slot`."""
+    at = HOME / slot
+    at.mkdir(parents=True, exist_ok=True)
+    if not (at / ".git").exists():
+        git("init", "-q", at=at)
+    git("fetch", "-q", "--depth", "1", REPOSITORY, ref, at=at)
+    git("checkout", "-q", "-f", "--detach", "FETCH_HEAD", at=at)
+    said = git("log", "-1", "--format=%h %s", at=at)
+    # A build cut off by the machine going down can leave files of zeros that ninja takes for finished ones.
+    build, cut = at / "build", at / ".building"
+    if cut.exists() and cut.read_text() != boot():
+        shutil.rmtree(build, ignore_errors=True)
+    cut.write_text(boot())
+    env = {k: os.environ[k] for k in KEPT if k in os.environ} | {"PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}
+    load = ["--", "-l", env["PALLADION_BUILD_LOAD"]] if env.get("PALLADION_BUILD_LOAD") else []
+    steps = [["tools/env", "cmake", "--preset", "release"], ["nice", "-n", "10", "tools/env", "cmake", "--build", "--preset", "release", "--target", *TARGETS, *load]]
+    install = subprocess.run(["tools/env", "--install-dir"], cwd=at, env=env, capture_output=True, text=True).stdout.strip()
+    if not (Path(install) / "env.sh").exists():
+        steps.insert(0, ["tools/bootstrap"])
+    for again in (False, True):
+        with log.open("w") as f:
+            if all(subprocess.run(s, cwd=at, env=env, stdout=f, stderr=subprocess.STDOUT).returncode == 0 for s in steps):
+                break
+        if again:
+            raise SystemExit(f"{ref} ({said}) does not build:\n{tail(log.read_text(errors='replace'), 30)}")
+        shutil.rmtree(build, ignore_errors=True)  # once more from nothing, in case the tree itself was the fault
+    cut.unlink()
+    return at, said
+
+
+def described(root: Path) -> str:
+    synced = root / ".pld-sync-commit"
+    if synced.exists():
+        return synced.read_text().strip()[:10]
+    done = subprocess.run(["git", "log", "-1", "--format=%h %s"], cwd=root, capture_output=True, text=True)
+    return done.stdout.strip() or "a checkout"
+
+
+# ---------------------------------------------------------------- what is compared
+def raw(path: str, size: str) -> np.ndarray:
+    w, h = map(int, size.split("x"))
+    return np.fromfile(path, np.uint8).reshape(h, w, 4)[..., :3]
+
+
+def exact_picture(tool: Path, env: dict, package: Path, ask: Ask, frame: int, out: Path) -> tuple[np.ndarray | None, str]:
+    """The defined picture in codes, or why there is none."""
+    steps = ["--steps", "8", "--angle", str(ask.angle)] if ask.angle else []
+    done = subprocess.run([tool, package, "--frame", str(frame), "--size", ask.size, *steps, "--out", out], env=env, capture_output=True, text=True)
+    if done.returncode:
+        return None, (done.stderr.strip().splitlines() or ["no word"])[-1].removeprefix("refused: ")
+    w, h = map(int, ask.size.split("x"))
+    return np.fromfile(out / "picture.f32", "<f4").astype(np.float64).reshape(h, w, 3) * 255, ""
+
+
+def compared(job: tuple) -> dict:
+    """One changed frame, in a process of its own: its numbers, its pictures on disk, the exact renderer's verdict."""
+    ask, frame, before, after, package, tool, env, out = job
+    a, b = raw(before, ask.size), raw(after, ask.size)
+    row = pictures.change(a, b)
+    if not row["pixels"]:
+        return row  # in the alpha channel alone, which no video has
+    exact, why = exact_picture(tool, env, package, ask, frame, out / "exact") if tool else (None, "no exact renderer here")
+    if exact is None:
+        row["no_exact"] = why
+    else:
+        row["exact"] = pictures.judge(a, b, exact)
+        row["verdict"] = pictures.word(row["exact"])
+    at = row["exact"]["worst"]["at"] if row.get("verdict") == "clearly further" else row["at"]
+    out.mkdir(parents=True, exist_ok=True)
+    write_png(out / "close.png", pictures.close(a, b, exact, at))
+    write_png(out / "before.png", a)
+    write_png(out / "after.png", b)
+    write_png(out / "difference.png", pictures.difference(a, b))
+    shutil.rmtree(out / "exact", ignore_errors=True)
+    return row
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("scenes", nargs="*")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--before", default="main")
+    p.add_argument("--after", default=str(ROOT))
+    p.add_argument("--set", type=Path, default=HERE / "set.json")
+    p.add_argument("--exact", type=Path, help="the directory of the exact renderer (default: the new landing's build)")
+    p.add_argument("--keep", type=Path, help="leave the packages and the raw frames in this new directory")
+    a = p.parse_args()
+    a.out = a.out.resolve()
+    a.out.mkdir(parents=True, exist_ok=True)
+    scenes = json.loads(a.set.read_text())["scenes"]
+    if unknown := set(a.scenes) - set(scenes):
+        p.error(f"no scene {', '.join(sorted(unknown))} in {a.set}")
+    scenes = {n: s for n, s in scenes.items() if not a.scenes or n in a.scenes}
+    HOME.mkdir(parents=True, exist_ok=True)
+    clock = {}
+
+    def lap(name: str, since: float) -> None:
+        clock[name] = round(time.monotonic() - since, 1)
+        say(f"-- {name}: {clock[name]} s")
+
+    with (HOME / "lock").open("w") as lock:  # one run at a time: the checkout is one
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        scratch = a.keep or Path(tempfile.mkdtemp(prefix="pld-landing-"))
+        runtime = Path(tempfile.mkdtemp(prefix="pld-lf-", dir="/tmp"))  # short: a socket's path has 104 bytes
+        trees: dict[str, Tree] = {}
+        try:
+            t = time.monotonic()
+            for side, asked in (("before", a.before), ("after", a.after)):
+                root, commit = (Path(asked).resolve(), "") if "/" in asked and Path(asked).is_dir() else built(asked, side, a.out / f"build-{side}.log")
+                trees[side] = Tree(side, root, commit or described(root), scratch / side, runtime / side)
+                say(f"{side}: {trees[side].commit}")
+            lap("the landings built", t)
+            return report(a, scenes, trees, scratch, clock, lap)
+        finally:
+            for tree in trees.values():
+                tree.stop()
+            shutil.rmtree(runtime, ignore_errors=True)
+            if not a.keep:
+                shutil.rmtree(scratch, ignore_errors=True)
+
+
+def report(a: argparse.Namespace, scenes: dict, trees: dict[str, Tree], scratch: Path, clock: dict, lap) -> int:
+    t = time.monotonic()
+    made: dict[tuple[str, str], tuple[Path | None, str]] = {}
+    for tree in trees.values():
+        tree.scripts()
+    with ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 3)) as pool:
+        jobs = {(side, n): pool.submit(tree.package, n, about) for n, about in scenes.items() for side, tree in trees.items()}
+        made = {k: j.result() for k, j in jobs.items()}
+    lap("packages", t)
+
+    t = time.monotonic()
+    todo = asks(scenes)
+    drawn: dict[tuple[str, Ask], dict] = {}
+    for side, tree in trees.items():
+        for ask in todo:
+            package, why = made[side, ask.scene]
+            drawn[side, ask] = tree.draw(package, ask, scratch / side / "frames" / ask.name(0)) if package else {"refused": f"no package: {why}"}
+    # Where a landing's SDK writes another package, the new renderer's picture of the old package tells the two apart.
+    crossed: dict[Ask, dict] = {}
+    same_package = {n: None not in (x := made["before", n][0], y := made["after", n][0]) and x.read_bytes() == y.read_bytes() for n in scenes}
+    for ask in todo:
+        old = drawn["before", ask]
+        if "files" in old and not same_package[ask.scene] and old["hashes"] != drawn["after", ask].get("hashes"):
+            crossed[ask] = trees["after"].draw(made["before", ask.scene][0], ask, scratch / "crossed" / ask.name(0))
+    lap("frames", t)
+
+    t = time.monotonic()
+    tool = next((x for x in [(a.exact or trees["after"].bin) / "pld-exact-flat"] if x.exists()), None)
+    rows, changed = [], {}
+    with ProcessPoolExecutor(max(2, (os.cpu_count() or 4) // 2)) as pool:
+        for ask in todo:
+            old, new = drawn["before", ask], drawn["after", ask]
+            for f in ask.frames:
+                row = {"name": ask.name(f), "scene": ask.scene, "frame": f, "size": ask.size, "angle": ask.angle, "same_package": same_package[ask.scene],
+                       "before": old.get("hashes", {}).get(f), "after": new.get("hashes", {}).get(f)}
+                rows.append(row)
+                if "refused" in new:
+                    row["state"], row["why"] = ("lost" if "files" in old else "drawn by neither"), new["refused"]
+                elif "refused" in old:
+                    row["state"], row["why"] = "new", old["refused"]
+                elif row["before"] == row["after"]:
+                    row["state"] = "same"
+                else:
+                    row["state"] = "changed"
+                    if ask in crossed:
+                        across = crossed[ask].get("hashes", {}).get(f)
+                        row["by"] = ("the renderer or the SDK: the new one doesn't open the old package" if across is None else
+                                     "the SDK" if across == row["before"] else "the renderer" if across == row["after"] else "both")
+                    else:
+                        row["by"] = "the renderer"
+                    changed[row["name"]] = pool.submit(compared, (ask, f, old["files"][f], new["files"][f], made["after", ask.scene][0], tool,
+                                                                  trees["after"].env, scratch / "pictures" / row["name"]))
+        for row in rows:
+            if row["state"] == "changed":
+                row |= changed[row["name"]].result()
+    lap("comparison", t)
+
+    # The pictures that fit: each frame's close-up, then whole pictures, the ones that show most first.
+    first = sorted((r for r in rows if r.get("pixels")), key=lambda r: (r.get("verdict") != "clearly further", -r["shows_most"], -r["pixels"]))
+    left = PICTURES_MB * 2**20
+    for files in (("close.png",), ("before.png", "after.png", "difference.png")):
+        for r in first:
+            at = scratch / "pictures" / r["name"]
+            need = sum((at / f).stat().st_size for f in files)
+            if need <= left:
+                left -= need
+                (a.out / "pictures" / r["name"]).mkdir(parents=True, exist_ok=True)
+                for f in files:
+                    shutil.copyfile(at / f, a.out / "pictures" / r["name"] / f)
+            else:
+                r["pictures_left_out"] = True
+    device = next((d["device"] for d in [device_of(trees["after"])] if d), "")
+    said = {"before": trees["before"].commit, "after": trees["after"].commit, "device": device, "seconds": clock, "rows": rows}
+    (a.out / "report.json").write_text(json.dumps(said, indent=1) + "\n")
+    text = table(said, first)
+    (a.out / "report.md").write_text(text)
+    say(text)
+    failed = [r for r in rows if r["state"] == "lost" or r.get("verdict") == "clearly further"]
+    return 1 if failed else 0
+
+
+def device_of(tree: Tree) -> dict:
+    for log in tree.runtime.rglob("*.log"):
+        for line in log.read_text(errors="replace").splitlines():
+            if "device: " in line:
+                return {"device": line.split("device: ", 1)[1][:120]}
+    return {}
+
+
+def table(said: dict, changed: list[dict]) -> str:
+    rows = said["rows"]
+    count = {s: sum(r["state"] == s for r in rows) for s in ("same", "changed", "new", "lost", "drawn by neither")}
+    unproven = [r for r in changed if "no_exact" in r]
+    out = [f"# Frames against the landing before\n\nBefore: {said['before']}. After: {said['after']}. {said['device']}\n",
+           f"{len(rows)} frames: {count['same']} the same bytes, {count['changed']} changed" +
+           "".join(f", {count[s]} {w}" for s, w in (("new", "not drawn before"), ("lost", "**drawn before and not now**"), ("drawn by neither", "drawn by neither")) if count[s]) + "."]
+    if further := [r["name"] for r in changed if r.get("verdict") == "clearly further"]:
+        out.append(f"\n**Clearly further from the exact picture than before: {', '.join(further)}.**")
+    if changed:
+        out += [f"\nOf the changed ones {sum(r['shown'] >= pictures.FEW for r in changed)} can be told from the old ones by eye; "
+                f"{len(unproven)} have no exact picture to be judged by.\n",
+                "| Frame | Pixels | Largest, mean (codes) | Mean of R, G, B | Pixels where it shows | Most, at | Changed by | RMS from the exact picture | Verdict |",
+                "|---|---|---|---|---|---|---|---|---|"]
+        for r in changed:
+            e = r.get("exact")
+            exact = f"{e['rms'][0]:.3f} → {e['rms'][1]:.3f}" if e else ""
+            seen = f"; visibly off {e['worse']} px more, {e['better']} px less" if e and (e["worse"] or e["better"]) else ""
+            out.append(f"| {r['name']} | {r['pixels']} | {r['largest']}, {r['mean']} | {', '.join(f'{v:+.2f}' for v in r['signed'])} | {r['shown']} | "
+                       f"{r['shows_most']} at {r['at'][0]}, {r['at'][1]} | {r['by']} | {exact}{seen} | {r.get('verdict') or 'no exact picture: ' + r['no_exact'][:90]} |")
+    for state, title in (("lost", "Drawn before and not now"), ("new", "Not drawn before"), ("drawn by neither", "Drawn by neither")):
+        if some := [r for r in rows if r["state"] == state]:
+            why: dict[str, list[str]] = {}
+            for r in some:
+                why.setdefault(" ".join(r["why"].split())[:300], []).append(r["name"])
+            out += [f"\n{title}:", *(f"- {', '.join(names)}: {reason}" for reason, names in why.items())]
+    out.append("\n" + ", ".join(f"{k} {v:.0f} s" for k, v in said["seconds"].items()) + ".")
+    return "\n".join(out) + "\n"
+
+
+if __name__ == "__main__":
+    sys.exit(main())

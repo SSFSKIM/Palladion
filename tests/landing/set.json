@@ -1,0 +1,383 @@
+{
+ "scenes": {
+  "orbits": {
+   "script": "perf/c11/unseen/1/orbits/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "accumulation": {
+   "script": "perf/c11/unseen/1/accumulation/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "fourier": {
+   "script": "perf/c11/unseen/1/fourier/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "vector_spaces": {
+   "script": "perf/c11/unseen/1/vector_spaces/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "rotation": {
+   "script": "perf/c11/unseen/1/rotation/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "forces": {
+   "script": "perf/c11/unseen/1/forces/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "ivt": {
+   "script": "perf/c11/unseen/1/ivt/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "cats": {
+   "script": "perf/c11/unseen/1/cats/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "kirchhoff": {
+   "script": "perf/c11/unseen/1/kirchhoff/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "saddle": {
+   "script": "perf/c11/unseen/1/saddle/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "container_port": {
+   "script": "perf/c11/unseen/1/container_port/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "hub_gear": {
+   "script": "perf/c11/unseen/1/hub_gear/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "reading_room": {
+   "script": "perf/c11/unseen/1/reading_room/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "expr_surface": {
+   "script": "examples/expr_surface/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "gearbox": {
+   "script": "examples/gearbox/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "diorama": {
+   "script": "examples/diorama/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "classroom": {
+   "script": "examples/classroom/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "ripple": {
+   "script": "examples/ripple/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "print": {
+   "script": "examples/print/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "tangent_zoom": {
+   "script": "examples/tangent_zoom/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "camera_pixels": {
+   "script": "examples/camera_pixels/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "live_tangent": {
+   "script": "examples/live_tangent/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "disc_method": {
+   "script": "examples/disc_method/scene.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "letters_1024": {
+   "script": "perf/workloads/counts/scenes.py",
+   "args": [
+    "letters:1024"
+   ],
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "shapes_4096": {
+   "script": "perf/workloads/counts/scenes.py",
+   "args": [
+    "shapes:4096"
+   ],
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "curves_64": {
+   "script": "perf/workloads/counts/scenes.py",
+   "args": [
+    "curves:64"
+   ],
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "films_256": {
+   "script": "perf/workloads/counts/scenes.py",
+   "args": [
+    "films:256"
+   ],
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "films_deep_16": {
+   "script": "perf/workloads/counts/scenes.py",
+   "args": [
+    "films_deep:16"
+   ],
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "cards_64": {
+   "script": "perf/workloads/counts/scenes.py",
+   "args": [
+    "cards:64"
+   ],
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "surfaces_32": {
+   "script": "perf/workloads/counts/scenes.py",
+   "args": [
+    "surfaces:32"
+   ],
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "labels_32": {
+   "script": "perf/workloads/counts/scenes.py",
+   "args": [
+    "labels:32"
+   ],
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  },
+  "panels_4": {
+   "script": "perf/workloads/counts/scenes.py",
+   "args": [
+    "panels:4"
+   ],
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
+  }
+ }
+}
