@@ -25,7 +25,7 @@ constexpr double kFar = double(std::int64_t(1) << 52) / double(kFlicksPerSecond)
 /// The nearest Flick to `seconds`, or nothing where that is no time.
 std::optional<std::int64_t> flick(double seconds) {
   if (!(std::fabs(seconds) <= kFar)) return std::nullopt;
-  return std::llround(seconds * double(kFlicksPerSecond));
+  return std::int64_t(std::nearbyint(seconds * double(kFlicksPerSecond)));
 }
 
 /// The properties a node's points follow, its curves' stretch not among them (reads.cpp each_source).
@@ -390,7 +390,7 @@ DomainState SceneEvaluator::Impl::carried(const DomainState& at, std::uint32_t f
     const double shown = value(*domains[x].shown, domains[x].shown_reads, x, around, param);
     const double seconds = shown * FrameGrid::seconds(grid.frame_start(1));
     if (!flick(seconds)) return lost(now);
-    const std::int64_t t = grid.frame_start(std::llround(shown));
+    const std::int64_t t = grid.frame_start(std::int64_t(std::nearbyint(shown)));
     now = at.before == at.time && !at.steps && t == at.time ? now : state_of(t, {});
   }
   for (const std::uint32_t x : chain) now = through(x, now);
@@ -566,7 +566,7 @@ std::vector<TimeSpan> SceneEvaluator::Impl::domain_spans(std::int64_t t0, std::i
       const auto v = around ? over(*domains[chain[held - 1]].shown, *around, frames) : std::nullopt;
       const double frame = FrameGrid::seconds(grid.frame_start(1));
       if (!v || !flick(v->lo * frame) || !flick(v->hi * frame)) continue;
-      now = TimeSpan{grid.frame_start(std::llround(v->lo)), grid.frame_start(std::llround(v->hi))};
+      now = TimeSpan{grid.frame_start(std::int64_t(std::nearbyint(v->lo))), grid.frame_start(std::int64_t(std::nearbyint(v->hi)))};
     }
     for (const std::uint32_t x : chain) now = through(x, now);
     if (now) out[d] = *now;

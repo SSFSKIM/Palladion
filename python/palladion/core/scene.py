@@ -1501,6 +1501,7 @@ class _Emitter:
         item = self.layout_table("LayoutItem", n.layout_item) if n.layout_item else None
         avoid = self.avoid(n) if n.avoid is not None else None
         order_by = self.order_by(n) if n.order_by else None
+        shown, own = (None if e is None else self.expr_ref([e]) for e in (n.shown_frame, n.own_time))
         fb.NodeStart(b)
         fb.NodeAddId(b, 0)
         fb.NodeAddParent(b, parent)
@@ -1530,6 +1531,10 @@ class _Emitter:
             fb.NodeAddMaskKind(b, n.mask_kind)
         if order_by is not None:
             fb.NodeAddOrderBy(b, order_by)
+        if shown is not None:
+            fb.NodeAddShownFrame(b, shown)
+        if own is not None:
+            fb.NodeAddOwnTime(b, own)
         return fb.NodeEnd(b)
 
     def order_by(self, n: N.Node) -> int:
@@ -1639,6 +1644,7 @@ class _Emitter:
             values = [x for v in n._props.values() if not isinstance(v, N.FromCurrent) for x in flat(v)]
             values += [x for attr in ("points", "components") if isinstance(getattr(n, attr, None), tuple)
                        for x in getattr(n, attr)]
+            values += [e for e in (n.shown_frame, n.own_time) if e is not None]
             if reaches(values):
                 return n.site
         for n in nodes:

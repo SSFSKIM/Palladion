@@ -14,7 +14,7 @@ import pytest
 
 from palladion.core import nodes as N
 from palladion.core import Scene
-from palladion.expr import maximum, minimum, sin, time, where
+from palladion.expr import floor, maximum, minimum, sin, time, where
 
 ROOT = Path(__file__).resolve().parents[4]
 PLD_IR = Path(os.environ.get("PALLADION_PLD_IR") or ROOT / "build/release/cpp/ir/pld-ir")
@@ -232,6 +232,36 @@ def test_a_frame_of_paints_and_groups_by_itself_is_the_whole_scenes(seed, tmp_pa
     assert got == []
 
 
+def timed(s: Scene, seed: int) -> Scene:
+    """Gives some of what `s` holds time of its own."""
+    r = random.Random(seed)
+    nodes = [n for n in every(s.root) if n is not s.root]
+    clock = N.Tracker()
+    s.add(clock)
+    beats = [iv for iv in s.intervals() if not iv.children]
+    clock.tween("value", start=(0., 1.), to=(1., 0.), during=r.choice(beats))
+    for n in r.sample(nodes, min(len(nodes), r.randrange(1, 4))):
+        late, pace, hold = r.randrange(-9, 10) / 10, r.choice([.3, .5, 1, 2, -1]), r.randrange(2, 5)
+        if (how := r.random()) < .7:
+            n.shown_frame = r.choice([lambda k: hold * floor(k / hold), lambda k: k - k % hold + 1, 3, lambda k: 9 - k])
+        if how > .4:
+            n.own_time = r.choice([lambda t: t - late, lambda t: t * pace + late, lambda t: t % (hold / 4), .35, lambda t: t * t,
+                                   lambda t: 2 * clock.read("value"), lambda t: t + clock.read("value", 1) / 3])
+    return s
+
+
+def every(n: N.Node) -> list:
+    return [n, *(m for c in n.children for m in every(c))]
+
+
+@pytest.mark.parametrize("seed", range(150))
+def test_a_frame_of_things_with_time_of_their_own_by_itself_is_the_whole_scenes(seed, tmp_path) -> None:
+    got = wrong(timed(scene(seed, painted=seed % 2 == 1), seed), tmp_path, seed)
+    if isinstance(got, str):
+        pytest.skip(got[:300])
+    assert got == []
+
+
 def _captured(s, first, second, third, a, b) -> None:
     """What a clip took at its start, from a change that another has since replaced."""
     a.tween("opacity", start=1., to=.3, during=first)
@@ -346,7 +376,33 @@ def _in_a_row(s, first, second, third, a, b) -> None:
     b.opacity = before.read("opacity")
 
 
-@pytest.mark.parametrize("made", [_captured, _hidden, _off, _morphed, _lit, _ranged, _shared, _at_its_end, _masked, _in_a_row])
+def _late(s, first, second, third, a, b) -> None:
+    """What isn't there yet, or no more, by the scene's time, and is by its own; and what reads it from outside."""
+    s.add(late := N.Group(dot := N.Path([0, 1, 1, 4], [(0., 0.), (1., 0.), (0., 1.)])))
+    late.own_time = lambda t: t - .5
+    dot.fill_opacity = 1.
+    dot.tween("visible", start=0., to=1., during=first)
+    dot.tween("translation", start=(0., 0., 0.), to=(2., 0., 0.), during=first)
+    dot.tween("visible", start=1., to=0., during=second)
+    dot.tween("translation", start=(2., 0., 0.), to=(5., 1., 0.), during=third)
+    a.translation = (dot.read("translation", 0), 0., 0.)
+    b.translation = (dot.read_world(3), 1., 0.)
+
+
+def _held(s, first, second, third, a, b) -> None:
+    """A face on ones in a body on threes that comes round, and what each reads outside."""
+    s.add(clock := N.Tracker(), body := N.Group(face := N.Group(dot := N.Path([0, 1, 1, 4], [(0., 0.), (1., 0.), (0., 1.)]))))
+    dot.fill_opacity = 1.
+    clock.tween("value", start=(0., 0.), to=(1., 0.), during=second)
+    body.shown_frame, body.own_time = (lambda k: 3 * floor(k / 3)), (lambda t: t % .5)
+    face.shown_frame = lambda k: k
+    body.translation = (clock.read("value"), time(), 0.)
+    face.translation = (clock.read("value"), a.read("translation", 1), 0.)
+    a.tween("translation", start=(0., 0., 0.), to=(0., 3., 0.), during=first)
+
+
+@pytest.mark.parametrize("made", [_captured, _hidden, _off, _morphed, _lit, _ranged, _shared, _at_its_end, _masked, _in_a_row,
+                                  _late, _held])
 def test_what_a_frame_takes_from_elsewhere(made, tmp_path) -> None:
     s = Scene(fps=10)
     beats = [s.beat(.4) for _ in range(3)]

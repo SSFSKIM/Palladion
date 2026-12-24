@@ -420,6 +420,8 @@ def _together(src, up, nodes: list) -> Group:
     blurred = any(getattr(n, "casts", None) == "blur" for n in nodes)
     src.group_part, src.blend, src.layout_item = fb.Part.Source if blurred else fb.Part.Content, fb.BlendMode.Normal, None
     src.order_by = ()
+    group.shown_frame, group.own_time = src.shown_frame, src.own_time  # what it casts with it
+    src.shown_frame = src.own_time = None
     for n in nodes:
         n.give(group if n is src else Group(), _taken(up).values())
         n.parent = group

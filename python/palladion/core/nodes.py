@@ -31,7 +31,7 @@ import numpy as np
 from palladion.core import meshes
 from palladion.core.properties import UNSET
 from palladion.core.timing import site_of
-from palladion.expr import Expr, Op, call_site, lift, maximum, param, read, trace
+from palladion.expr import Expr, Op, call_site, lift, maximum, param, read, reads_in, time, trace
 from palladion.ir import schema_fb as fb
 
 P = fb.PropertyId
@@ -400,6 +400,41 @@ class DeferredClip(Clip):
                     additive=self.additive, release=self.release, site=self.site, **fields)
 
 
+class OwnTime:
+    """`Node.shown_frame` or `Node.own_time`: one expression of the time around the node, or None. It is kept among the
+    node's own attributes by its name, so that what passes over the expressions a node holds meets it there."""
+
+    def __init__(self, of: Callable, what: str):
+        self.of, self.what = of, what  # what a function is given, and what that is
+
+    def __set_name__(self, owner, name):
+        self.name = name
+
+    def __get__(self, node, owner=None):
+        return self if node is None else vars(node).get(self.name)
+
+    def __set__(self, node, value):
+        what = f"{node.type_name}.{self.name}"
+        if value is None:
+            vars(node).pop(self.name, None)
+            return
+        if callable(value) and not isinstance(value, Expr):
+            value = value(self.of())
+        if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating, Expr)):
+            raise TypeError(f"{what} is a number, an expression, or a function of {self.what} that gives one, not "
+                            f"{type(value).__name__}")
+        e = lift(value)
+        if e.type != fb.ExprType.F64:
+            raise TypeError(f"{what} is a number, not a condition: `where(condition, 1, 0)` makes one of it")
+        if e.op == Op.Const and not math.isfinite(e.value):
+            raise ValueError(f"{what} is a finite number, not {e.value}")
+        for r in reads_in([e]):
+            if r.captured:
+                raise ValueError(f"{what} reads {r!r}, which is taken once, at the start of a clip: this is worked out at "
+                                 "every frame and no clip holds it. Read it as it is, without `captured=True`")
+        vars(node)[self.name] = e
+
+
 def _copied_value(v):
     """`v` with its containers and arrays new, nested ones included; anything else
     (an Expr, a number, a frozen style, a node it names) shared."""
@@ -599,6 +634,22 @@ class Node:
                 return k
         self.order_by = (*self.order_by, entry)
         return len(self.order_by)
+
+    # -- time of its own (package.fbs Node.shown_frame, Node.own_time) ----------------------
+    # The frame at whose moment the node and all it holds are worked out, of the number of the frame: a drawing on twos is
+    # `n.shown_frame = lambda k: 2 * floor(k / 2)`. It holds still through a shutter, and the camera moves past it.
+    shown_frame = OwnTime(param, "the number of the frame")
+    # The seconds at which they are, of the time around the node: `n.own_time = lambda t: t - .4` is .4 s late.
+    # It shows then what it would show at that time: its own place, turn, size, paint and presence too, its clips, and what
+    # it reads. What reads it from outside gets what is drawn. With both, the frame is taken first. In one another, the
+    # innermost `shown_frame` counts, and the `own_time`s go one through the other. A time that depends on itself the
+    # build refuses (`EXPR_READ_CYCLE`), and one that is no number (`OWN_TIME_INVALID`).
+    own_time = OwnTime(time, "the time in seconds")
+
+    def keeps_time(self) -> bool:
+        """Whether it has time of its own."""
+        own = vars(self)
+        return "own_time" in own or "shown_frame" in own
 
     # -- as an item of a layout container (C3 V8) ------------------------------------
     # What the node states as an item of its parent flex or grid container (package.fbs

@@ -677,7 +677,7 @@ struct Toy {
     const double r = (*n.own)[2] == 0 ? 0 : value(n.own_read, carried(n.parent, std::int32_t(n.own_read), {t}));
     return (*n.own)[0] * seconds(t) + (*n.own)[1] + (*n.own)[2] * r;
   }
-  std::int64_t own(std::uint32_t d, std::int64_t t) { return std::llround(value_own(d, t) * double(kFlicksPerSecond)); }
+  std::int64_t own(std::uint32_t d, std::int64_t t) { return std::int64_t(std::nearbyint(value_own(d, t) * double(kFlicksPerSecond))); }
   At through(std::uint32_t d, At in) {
     if (!nodes[d].own) return in;
     const std::int64_t t = own(d, in.t);
