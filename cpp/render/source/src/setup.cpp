@@ -12,6 +12,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/drawn_cards.h"
+#include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
@@ -44,12 +45,12 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
   else if (name == coverage2d::kFront) n5.front_from = 0;
   else if (name != coverage2d::kGroup) throw std::runtime_error("no 2D function \"" + name + "\"");
   coverage2d::register_coverage2d(r, n5);
-  if (layers) coverage2d::register_layer2d(r, n5);
+  if (layers) coverage2d::register_layer2d(r, n5), coverage2d::register_parts2d(r, n5);
   if (layers && cards) coverage2d::register_cards2d(r, n5);
   std::string why;
   for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
     if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
-  for (const char* kind : {coverage2d::kLayerKind, coverage2d::kCardsKind})
+  for (const char* kind : {coverage2d::kLayerKind, coverage2d::kPartsKind, coverage2d::kCardsKind})
     if (layers && (cards || kind != coverage2d::kCardsKind))
       if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
@@ -130,12 +131,6 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
   }
   if (change) change(*preset);
   loop::choose_output(*preset);
-  // Where a pixel is that small two shared rays are as near the truth as four (shadows.h's kRays), whatever a preset's name.
-  if (std::uint64_t(preset->settings->output_width) * preset->settings->output_height > 2560 * 1440)
-    for (auto& line : preset->class_preferences)
-      if ((line->node == shadows::kLampSharesKind || line->node == shadows::kLampSharesFromFirst) &&
-          line->implementations == std::vector{shadows::group_of(shadows::kRays[0])})
-        line->implementations = {shadows::group_of({2, 16})};
   std::string why;
   auto resolved = graph::resolve_preset(*preset, registry, device.deviceClass(), device.facts(), &why);
   if (!resolved) throw std::runtime_error(why);

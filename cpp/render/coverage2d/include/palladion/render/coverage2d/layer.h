@@ -21,6 +21,7 @@
 
 namespace palladion::render::coverage2d {
 
+class FrameParts;
 inline constexpr char kLayerKind[] = "engine.layer2d";
 inline constexpr char kLayerForm[] = "motion.layer2d.v1";
 inline constexpr char kLayerPack[] = "coverage2d.pack";
@@ -34,7 +35,7 @@ inline constexpr char kLayersForm[] = "motion.layers2d.v1";
 graph::Params layer_params(const LayerName&);
 LayerName layer_name(std::span<const graph::Value>);
 // What the frame's graph reads (graph::build_today).
-std::vector<graph::LayeredStep> layered_steps(const FrameLayers&);
+std::vector<graph::LayeredStep> layered_steps(const FrameLayers&, const FrameParts* made = nullptr);
 
 // What the graph asks of a part in every frame that reads it, whether or not it is made there.
 struct LayerFacts {
@@ -82,6 +83,9 @@ class LayerData {
   std::shared_ptr<const LayerFacts> facts(const LayerName&, const CpuResources&) const;  // null: the frame has no such content
   const LayerInput* build(const LayerName&, const CpuResources&) const;  // null: the frame has no such content
   const LayerInput* find(const LayerName&) const;                        // null: not built
+  // What a part is laid out as, `window` of it; `known`: what is known of the part, or null.
+  static LayerInput lay_out(const LayerName&, const std::shared_ptr<const scene::PictureContent>&, const CpuResources&, LayerCells&, bin::PathStore*,
+                            SoftStore*, const LayerFacts* known, const LayerPlace* window = nullptr);
 
  private:
   struct Slot;
@@ -101,10 +105,13 @@ class LayerData {
 struct FrameReads {
   std::shared_ptr<const FrameLayers> layers;
   std::shared_ptr<const LayerData> data;
+  std::shared_ptr<const FrameParts> parts;  // the nodes that make them, where they are made for this frame alone
 };
 inline constexpr uint64_t kMostLayerBytes = uint64_t(3) << 29;  // a sixteenth of a 24 GB device, half of its store
+// `alone`: no other frame is drawn with this one, so it makes what it reads of them by itself (frame_parts.h), and it is the
+// same picture; not where the front passes refuse a part.
 FrameReads read_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources, const std::shared_ptr<LayerStore>& store,
-                       std::shared_ptr<bin::PathStore> paths = nullptr, std::shared_ptr<SoftStore> soft = nullptr, uint64_t most = kMostLayerBytes);
+                       std::shared_ptr<bin::PathStore> paths = nullptr, std::shared_ptr<SoftStore> soft = nullptr, uint64_t most = kMostLayerBytes, bool alone = false);
 
 // The kind, its form and its members: the front passes of engine.overlay2d, for solid steps and for those that fold,
 // drawing into scratch, and the pass that packs it; and for a part that they refuse, the CPU, whose words are uploaded.

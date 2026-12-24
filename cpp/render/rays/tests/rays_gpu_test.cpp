@@ -19,7 +19,7 @@ scene::Mat4 turned(float angle, float x, float y, float z, float size = 1, float
 
 /// Movers, stills, glass over glass, a mesh in both ways, a mirrored one, one that lies past another's edge, and surfaces
 /// that stand still or bend.
-std::shared_ptr<const scene::FrameDescription> crowd(U steps) {
+std::shared_ptr<const scene::FrameDescription> crowd(U steps, U around = 33, U along = 17) {
   const auto moving = [&](float turn, float x, float y, float z, float size, float mirror = 1) {
     std::vector<scene::Mat4> out;
     for (U k = 0; k < steps; ++k) out.push_back(turned(turn + .07f * float(k), x + .11f * float(k), y, z - .05f * float(k), size, mirror));
@@ -31,7 +31,7 @@ std::shared_ptr<const scene::FrameDescription> crowd(U steps) {
                                   draw(meshes().cube, moving(.3f, .1f, .2f, 2.6f, .8f), true),
                                   draw(meshes().cube, {turned(.9f, -.4f, -.3f, 3.4f, .7f)}, true),
                                   draw(meshes().hills, {turned(.15f, .2f, -.3f, -1, 4.4f)}),
-                                  draw(meshes().hills, moving(.6f, -3, 1, 2, 1.1f), true), ring(steps), ring(1)};
+                                  draw(meshes().hills, moving(.6f, -3, 1, 2, 1.1f), true), ring(steps, .1f, around, along), ring(1)};
   const auto turning = moving(.5f, 2.5f, 1.5f, 1, .9f);
   draws.back().model.assign(turning.begin(), turning.end());
   // The parts of one still thing and of one moving, among them one mesh twice and one that casts nothing.
@@ -89,6 +89,23 @@ TEST(SceneRaysGpu, RaysMeetWhatTheDescriptionHasHoweverItIsBuilt) {
     ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, d, s + ", kept, surfaces rebuilt"));
     w.chooser.name = kRefitted;
     ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, d, s + ", kept, surfaces refitted"));
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A large surface's structures are refitted from a flat grid's, which no frame has a say in.
+TEST(SceneRaysGpu, RaysMeetALargeSurfaceHoweverItIsBuilt) {
+  PLD_RAYS_OPEN(dev);
+  for (const U steps : {1u, 8u}) {
+    World w(*dev, nullptr, steps);
+    ASSERT_NO_FATAL_FAILURE(w.open());
+    const auto d = crowd(steps, 97, 65);
+    ASSERT_GE(96u * 64u, kSheetFrom);
+    for (const char* way : {kRefitted, kRebuilt}) {
+      w.chooser.name = way;
+      ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, d, std::to_string(steps) + " steps, " + way));
+      w.resolver.forget();
+    }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
