@@ -2,11 +2,13 @@
 // frame's description.
 #include <atomic>
 #include <mutex>
+#include <random>
 #include <set>
 
 #include "oracle.h"
 #include "palladion/render/loop/engine.h"
 #include "scenes.h"
+#include "table_build.h"
 
 namespace palladion::render::rays::test {
 namespace {
@@ -126,6 +128,153 @@ TEST(SceneRaysGpu, AGroupIsMetWhereItsPartsAre) {
               nearest.size(), met, draws.size(), other, tied);
   EXPECT_GT(met, 2000u);
   EXPECT_EQ(other, 0u);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Copies for the rows of a table are met where the same things are, each drawn by itself: those that move, that show
+// something else at some steps, that are mirrored, that have no thickness, and those that light goes through.
+TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
+  PLD_RAYS_OPEN(dev);
+  namespace table = eval::test;
+  namespace S = schema;
+  constexpr U kRows = 150;
+  for (const bool moving : {false, true}) {
+    SCOPED_TRACE(moving ? "moving" : "standing");
+    const U steps = 8, samples = moving ? 2 : 1;
+    struct Field : table::Rows {
+      U table, copies;
+    } field;
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<double> u(-1, 1);
+    field.table = field.Rows::table(kRows);
+    std::vector<float> turn, size;
+    std::vector<double> place(3 * kRows), which(kRows);
+    for (U r = 0; r < kRows; ++r) {
+      double q[4], n = 0;
+      for (double& x : q) x = u(rng), n += x * x;
+      for (const double x : q) turn.push_back(float(x / std::sqrt(n)));
+      size.push_back(float(.2 + .25 * std::abs(u(rng))));
+      for (U k = 0; k < 3; ++k) place[3 * r + k] = 1e4 + 3.2 * u(rng);
+      which[r] = std::floor(1.5 + 1.5 * u(rng));
+    }
+    field.column(field.table, "place", table::Kind::Place, 3, S::ColumnSource::Sampled);
+    field.constants(field.table, "turn", table::Kind::Turn, 4, turn);
+    field.constants(field.table, "size", table::Kind::Number, 1, size);
+    field.column(field.table, "which", table::Kind::Whole, 1, S::ColumnSource::Sampled);
+    for (U k = 0; k < samples; ++k) {
+      field.samples(field.table, {place, which});
+      for (double& x : place) x += .25 * u(rng);
+      for (U r = 0; r < kRows; r += 5) which[r] = std::floor(1.5 + 1.5 * u(rng));
+    }
+    {
+      S::CopiesT c;
+      c.table = field.table, c.place = 0, c.turn = 1, c.size = 2, c.which = 3;
+      S::NodeKindUnion k;
+      k.Set(std::move(c));
+      field.copies = field.add(std::move(k), 0, "Copies");
+      field.camera();
+      for (int i = 0; i < 3; ++i) field.mesh(field.copies);
+    }
+    const auto built = table::build(field);
+    ASSERT_TRUE(built);
+    const ir::Container& container = *built->container;
+    const eval::PackageResources from{[&](U i) { return container.resource(i); }, U(container.resources.size())};
+    std::string why;
+    auto opened = eval::RowTables::open(*container.package(), eval::package_graph(*container.package(), from), from, why);
+    ASSERT_TRUE(opened) << why;
+    const auto tables = std::make_shared<const eval::RowTables>(std::move(*opened));
+    const auto ask = std::make_shared<const eval::RowAsk>(tables->placing(*container.package()->composition()->nodes()->Get(field.copies)->kind_as_Copies(), 3));
+    std::vector<eval::RowTables::Instant> at;
+    for (U k = 0; k < steps; ++k) at.push_back({std::int64_t(double(table::kStep) * (moving ? (k + .5) / steps : .5)), {}});
+    const auto work = std::make_shared<const eval::RowWork>(eval::RowTables::work(tables, ask, at));
+    EXPECT_EQ(work->steps, moving ? steps : 1u);
+    const auto& origin = ask->placing->origin;
+
+    std::vector<scene::Draw3> draws{draw(meshes().hills, {turned(.15f, .2f, -.3f, -4, 4.4f)})}, each = draws;
+    std::vector<U> of{0};  // of each thing by itself, the draw
+    const std::vector<ir::Hash> shapes{meshes().cube, meshes().fan, meshes().cube, meshes().hills};
+    const std::vector<scene::Mat4> below{turned(.3f, .1f, 0, 0, 1), turned(.8f, 0, .2f, 0, 1.4f, -1), {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1}, turned(0, 0, 0, 0, 1)};
+    for (U i = 0; i < shapes.size(); ++i) {
+      scene::Draw3 d = draw(shapes[i], {}, i == 1);
+      std::vector<scene::Pose> own;
+      for (U k = 0; k < (i < 2 ? steps : 1); ++k) {
+        scene::Pose p(turned(.2f + .01f * float(k), 0, 0, 0));
+        for (int r = 0; r < 3; ++r) {
+          p.at[r] = .02 * k;
+          for (int c = 0; c < 3; ++c) p.at[r] += double(p.turn[c * 4 + r]) * (origin[c] - 1e4);
+        }
+        own.push_back(p);
+      }
+      d.model.assign(own.begin(), own.end());
+      auto copied = std::make_shared<scene::Copied>();
+      copied->places = work, copied->child = i % 3, copied->below = {below[i]};
+      for (U r = 0; r < kRows; ++r) {
+        scene::Draw3 one = draw(shapes[i], {}, i == 1);
+        std::vector<scene::Pose> poses;
+        for (U k = 0; k < steps; ++k) {
+          double p[3], q[4], s, w;
+          tables->value(field.table, 0, r, at[k], p), tables->value(field.table, 1, r, at[k], q);
+          tables->value(field.table, 2, r, at[k], {&s, 1}), tables->value(field.table, 3, r, at[k], {&w, 1});
+          if (U(std::floor(w + .5)) != copied->child) {
+            poses.push_back(scene::Pose(scene::Mat4{}));
+            continue;
+          }
+          const double t[9] = {1 - 2 * (q[1] * q[1] + q[2] * q[2]), 2 * (q[0] * q[1] + q[2] * q[3]), 2 * (q[0] * q[2] - q[1] * q[3]),
+                               2 * (q[0] * q[1] - q[2] * q[3]), 1 - 2 * (q[0] * q[0] + q[2] * q[2]), 2 * (q[1] * q[2] + q[0] * q[3]),
+                               2 * (q[0] * q[2] + q[1] * q[3]), 2 * (q[1] * q[2] - q[0] * q[3]), 1 - 2 * (q[0] * q[0] + q[1] * q[1])};
+          const scene::Pose& m = own[std::min<std::size_t>(k, own.size() - 1)];
+          scene::Mat4 all{};
+          all[15] = 1;
+          for (int c = 0; c < 4; ++c) {  // the thing's own, the row's, the Copies'
+            double x[3], y[3];
+            for (int a = 0; a < 3; ++a) {
+              x[a] = c == 3 ? p[a] - origin[a] : 0;
+              for (int b = 0; b < 3; ++b) x[a] += s * t[3 * b + a] * below[i][4 * c + b];
+            }
+            for (int a = 0; a < 3; ++a) {
+              y[a] = c == 3 ? m.at[a] : 0;
+              for (int b = 0; b < 3; ++b) y[a] += double(m.turn[4 * b + a]) * x[b];
+              all[4 * c + a] = float(y[a]);
+            }
+          }
+          poses.push_back(scene::Pose(all));
+        }
+        one.model.assign(poses.begin(), poses.end());
+        each.push_back(std::move(one)), of.push_back(U(draws.size()));
+      }
+      d.copied = std::move(copied);
+      draws.push_back(std::move(d));
+    }
+    World w(*dev, nullptr, steps);
+    w.tables = rows::Package::open({&ask, 1});
+    w.also = [&](Registry& r) { rows::register_kind(r), rows::add_rows(r, w.tables); };
+    ASSERT_NO_FATAL_FAILURE(w.open());
+    const auto copied = frame(draws), alone = frame(each);
+    const auto casters = Casters::of(copied, steps);
+    ASSERT_EQ(casters->instances, 1 + kRows * (moving ? 4 * 8 : 2 * 8 + 2));
+    for (const auto answer : {Answer::Publish, Answer::Keep}) {
+      w.resolver.forget();
+      w.resolver.policy = [=](const ProductRequest&) { return answer; };
+      w.ask->rays = Rays(5).from_camera(*copied->view, 20000);
+      ASSERT_NO_FATAL_FAILURE(w.frame(alone, resources(), formulas(alone)));
+      const std::vector<Hit> want = w.ask->hits;
+      ASSERT_NO_FATAL_FAILURE(w.frame(copied, resources(), formulas(copied)));
+      std::vector<U> met(draws.size());
+      U wrong = 0, glass = 0;
+      for (std::size_t r = 0; r < want.size(); ++r) {
+        const Hit &a = want[r], &b = w.ask->hits[r];
+        const bool same = (a.draw ? of[a.draw - 1] + 1 : 0) == b.draw && (!a.draw || std::abs(a.at - b.at) < 1e-3f * a.at) && a.layers == b.layers &&
+                          std::abs(a.through - b.through) < 1e-3f;
+        wrong += !same, glass += b.layers > 0;
+        if (b.draw) ++met[b.draw - 1];
+      }
+      std::printf("[rays] copies: of %zu rays %u meet something else than each thing by itself; %u go through some, %u %u %u %u end at one\n", want.size(), wrong,
+                  glass, met[1], met[2], met[3], met[4]);
+      EXPECT_LT(wrong, want.size() / 500);  // at edges, by a float's last bits
+      EXPECT_GT(glass, want.size() / 50);
+      for (const U i : {1u, 3u, 4u}) EXPECT_GT(met[i], want.size() / 200) << i;
+    }
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

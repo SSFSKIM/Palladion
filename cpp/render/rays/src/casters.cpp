@@ -11,6 +11,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/rays/rays.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/scene/encoder.h"
 
 namespace palladion::render::rays {
@@ -34,14 +35,15 @@ bool plainly_solid(const scene::Mat4& m) {
   return volume * volume > 1e-12f * longest * longest * longest && moved == 0;
 }
 
+void rows_of(const scene::Mat4& m, float (&out)[12]) {
+  for (int r = 0; r < 3; ++r)
+    for (int k = 0; k < 4; ++k) out[4 * r + k] = m[4 * k + r];
+}
+
 // The matrix as an instance takes it, which has to have an inverse. One that flattens a thing still casts: it keeps a
 // millionth of a thickness. One that leaves a line or a point does not: false.
 bool instance_transform(const scene::Mat4& m, float (&out)[12]) {
-  if (plainly_solid(m)) {
-    for (int r = 0; r < 3; ++r)
-      for (int k = 0; k < 4; ++k) out[4 * r + k] = m[4 * k + r];
-    return true;
-  }
+  if (plainly_solid(m)) return rows_of(m, out), true;
   std::array<Vec, 3> c;
   float most = 0, sum = 0;
   for (int k = 0; k < 4; ++k)
@@ -108,7 +110,7 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::function<std:
   std::vector<Seen> table(std::bit_ceil(2 * draws.size() + 2));
   for (std::uint32_t i = 0; i < draws.size(); ++i) {
     const scene::Draw3& draw = *draws[i];
-    if (draw.kind != scene::Draw3::Kind::Mesh || draw.translucent || draw.model.empty() || !takes(i)) continue;
+    if (draw.kind != scene::Draw3::Kind::Mesh || draw.copied || draw.translucent || draw.model.empty() || !takes(i)) continue;
     const std::size_t size = bytes ? bytes(draw.mesh) : 0;
     if (size > kTogether / 4) continue;
     std::uint64_t words[sizeof(scene::Pose) / 8], hash = draw.model.size();
@@ -151,7 +153,6 @@ std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t momen
 }
 
 bool Casters::blocks(const scene::Draw3& d, bool blockers) {
-  if (d.copied) return false;  // rays have no instances of copies yet
   return d.domain == schema::RadiometricDomain::SceneReferred && (d.casts_shadows || (blockers && !d.translucent));
 }
 
@@ -213,6 +214,30 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       out->parts.push_back(std::move(part));
     };
     if (!mesh) at = moment_steps(of_leaves, moments);
+    if (draw.copied) {
+      const scene::Copied& c = *draw.copied;
+      const rows::Layout l = rows::layout_of(*c.places);
+      if (!l.rows || !mesh) continue;
+      name();
+      const std::uint32_t work = std::uint32_t(std::ranges::find(out->works, c.places->hash, [](const auto& w) { return w->hash; }) - out->works.begin());
+      if (work == out->works.size()) out->works.push_back(c.places);
+      const auto step = [&](std::uint32_t m, std::size_t of) { return std::min<std::uint32_t>(of > 1 ? moment_step(m, steps, moments) : 0, std::uint32_t(of) - 1); };
+      const auto shows = [&](std::uint32_t m) { return std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size())}; };
+      for (std::uint32_t m = 0; m < kMoments;) {
+        const auto now = shows(m);
+        std::uint32_t mask = 0;
+        for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
+        CopiesOf p{};
+        rows_of(seen_from(draw.model.at(now[1]), origin), p.space);
+        rows_of(c.below.at(now[2]), p.below);
+        if (l.matrices_of(now[0]) + l.rows * rows::kMatrixWords > ~0u || l.which_of(now[0]) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
+        p.matrices = std::uint32_t(l.matrices_of(now[0])), p.which = std::uint32_t(l.which_of(now[0]));
+        p.rows = l.rows, p.child = c.child, p.work = work;
+        p.index = i | mask << 24, p.what = first | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
+        out->copies.push_back(p);
+      }
+      continue;
+    }
     const std::size_t from = out->placed.size();
     for (std::uint32_t m = 0; m < kMoments;) {
       const auto shows = [&](std::uint32_t at_moment) {
@@ -235,13 +260,19 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       else out->placed.push_back(p);
     }
   }
-  if (out->placed.empty()) return nullptr;
+  if (out->placed.empty() && out->copies.empty()) return nullptr;
+  std::uint64_t instances = out->placed.size();
+  for (CopiesOf& c : out->copies) c.first = std::uint32_t(instances), instances += c.rows;
+  if (instances > (1u << 24)) throw std::length_error("rays: " + std::to_string(instances) + " things and copies of things in one frame, over the 16,777,216 that rays can meet");
+  out->instances = std::uint32_t(instances);
   if (out->structures.size() > (1u << 24)) throw std::length_error("rays: more structures than an instance's 24 bits name");
   // Which structure of which part each place in `structures` is, and then every instance.
   scene::Encoder e("palladion.rays.placed.v1");
   e.u64(out->structures.size());
   for (const Casters::Structure& s : out->structures) e.u32(s.part).u32(s.ordinal);
   e.u64(out->placed.size()).raw(out->placed.data(), out->placed.size() * sizeof(Placed));
+  for (const auto& w : out->works) e.hash(w->hash);
+  for (const CopiesOf& c : out->copies) e.raw(&c, sizeof c);
   out->key = e.done();
   out->description = std::move(d);
   return out;
@@ -273,7 +304,8 @@ void register_kinds(Registry& r) {
   scene.id = kSceneRays;
   data.name = "parts";
   data.list = true;
-  scene.inputs = {data};
+  scene.inputs = {data, data};
+  scene.inputs[1].name = "rows";
   scene.params = {param("placed", ParamType::Hash), param("instances", ParamType::U32)};
   add(std::move(scene));
 }
@@ -309,7 +341,9 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
                                       {{evaluated.at(at.node)}})));
     }
   }
-  return b.add(kSceneRays, {Value::of(c.key), Value::u32(std::uint32_t(c.placed.size()))}, {std::move(parts)});
+  std::vector<Input> rows;
+  for (const auto& w : c.works) rows.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
+  return b.add(kSceneRays, {Value::of(c.key), Value::u32(c.instances)}, {std::move(parts), std::move(rows)});
 }
 
 Scenes Scenes::of(const std::shared_ptr<const scene::FrameDescription>& d, std::uint32_t steps, Casters::Choice choice) {
@@ -339,7 +373,9 @@ FrameData::FrameData(std::vector<std::shared_ptr<const Casters>> s, std::shared_
   }
   constexpr float kFar = 1e30f;
   translucent_.lo.fill(kFar), translucent_.hi.fill(-kFar);
-  for (const auto& c : scenes)
+  for (const auto& c : scenes) {
+    if (std::ranges::any_of(c->copies, [&](const CopiesOf& at) { return !c->parts[c->structures[at.what & 0xffffff].part].opaque; }))
+      translucent_.lo.fill(-kFar), translucent_.hi.fill(kFar);  // where they are is the GPU's to know
     for (const Placed& at : c->placed) {
       const Casters::Part& p = c->parts[c->structures[at.what & 0xffffff].part];
       if (p.opaque) continue;
@@ -359,6 +395,7 @@ FrameData::FrameData(std::vector<std::shared_ptr<const Casters>> s, std::shared_
         translucent_.hi[r] = std::max(translucent_.hi[r], float(std::min(hi + more, double(kFar))));
       }
     }
+  }
 }
 
 const Casters& FrameData::casters(const ir::Hash& key) const {

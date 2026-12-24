@@ -1,6 +1,7 @@
 // What cpp/render/rays builds its structures from, where a build cannot read it as it lies.
 //   csPlace    the frame's instances (rays.h, Placed) as the records the top structure is built from
 //              (gpu::InstanceRecord), each with the address of its structure.
+//   csCopies   the instances of a draw's copies (rays.h, CopiesOf), one for each row of their table, after those.
 //   csCorners  a formula surface's triangles at one step as their corners alone, so that a structure is refitted from
 //              step to step: a refit may move corners and change nothing else, and the surface's own indices
 //              (expr.streams.v1) change where a point of it comes to be or ceases to.
@@ -22,6 +23,75 @@ void csPlace(uint3 id: SV_DispatchThreadID) {
     uint* from = gPlace.placed + 14 * id.x;
     const uint what = from[13];
     writeInstance(gPlace.records, id.x, from, from[12], what, gPlace.structures[what & 0xFFFFFFu]);
+}
+
+struct CopiesOf {
+    float space[12], below[12];  // rows of four: from where the rows' matrices lead to the scene, and from the mesh to where they begin
+    uint matrices, which;        // words in the rows' product
+    uint rows, child;
+    uint first;                  // its first record
+    uint index, what;            // a placed one's last two words
+    uint work;
+};
+struct CopiesPush {
+    CopiesOf* of;
+    uint* rows;            // a product of engine.rows
+    uint64_t* structures;
+    uint* records;
+};
+[[vk::push_constant]] ConstantBuffer<CopiesPush> gCopies;
+
+typedef float Matrix[12];
+Matrix through(Matrix a, Matrix b) {
+    Matrix o;
+    for (uint r = 0; r < 3; ++r)
+        for (uint k = 0; k < 4; ++k) o[4 * r + k] = a[4 * r] * b[k] + a[4 * r + 1] * b[4 + k] + a[4 * r + 2] * b[8 + k] + (k == 3 ? a[4 * r + 3] : 0.0);
+    return o;
+}
+// What casters.cpp's instance_transform makes of a matrix without an inverse. False where it leaves a line or a point.
+bool thick(inout Matrix m) {
+    float most = 0;
+    for (uint r = 0; r < 3; ++r)
+        for (uint k = 0; k < 3; ++k) most = max(most, abs(m[4 * r + k]));
+    if (!(most > 1e-37 && most < 1e37)) return false;
+    float3 u[3];
+    for (uint k = 0; k < 3; ++k) u[k] = float3(m[k], m[4 + k], m[8 + k]) / most;
+    static const float kThin = 1e-6;
+    const float volume = dot(cross(u[0], u[1]), u[2]);
+    if (abs(volume) >= kThin) return true;
+    uint flat = 0;
+    float widest = -1;
+    float3 normal = 0;
+    for (uint k = 0; k < 3; ++k) {
+        const float3 n = cross(u[(k + 1) % 3], u[(k + 2) % 3]);
+        const float w = dot(n, n);
+        if (w > widest) widest = w, normal = n, flat = k;
+    }
+    if (!(widest > 1e-24)) return false;
+    normal *= (volume < 0 ? -most : most) * kThin / sqrt(widest);
+    for (uint r = 0; r < 3; ++r) m[4 * r + flat] += normal[r];
+    return true;
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csCopies(uint3 id: SV_DispatchThreadID) {
+    const CopiesOf of = *gCopies.of;
+    const uint row = id.x;
+    if (row >= of.rows) return;
+    const uint64_t structure = gCopies.structures[of.what & 0xFFFFFFu];
+    if (gCopies.rows[of.which + row] == of.child) {
+        Matrix m;
+        for (uint k = 0; k < 12; ++k) m[k] = asfloat(gCopies.rows[of.matrices + 12 * row + k]);
+        m = through(through(of.space, m), of.below);
+        if (thick(m)) {
+            uint words[12];
+            for (uint k = 0; k < 12; ++k) words[k] = asuint(m[k]);
+            writeInstance(gCopies.records, of.first + row, words, of.index, of.what, structure);
+            return;
+        }
+    }
+    writeNoInstance(gCopies.records, of.first + row, float3(of.space[3], of.space[7], of.space[11]), structure);
 }
 
 struct CornersPush {

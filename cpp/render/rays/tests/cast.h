@@ -26,6 +26,7 @@
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/shaders/pld_rays_check_shaders.h"
 #include "scratch.h"
 #include "store.h"
@@ -226,6 +227,7 @@ struct World {
   std::function<void(InstanceContext&)> change;  // of a frame's context
   std::function<void(Registry&)> also;           // registers more, before open
   std::string asker = kCast;                     // the kind that asks the scene
+  std::shared_ptr<const rows::Package> tables;   // of the frames' copies
   bool ids = false;                              // with an ids root on it
   /// Of the last frame: its instances, first attempt first, and each pass's name and nanoseconds where it was timed.
   std::vector<Instance> attempts;
@@ -296,6 +298,11 @@ struct World {
       for (U k = 0; p.mesh && k <= p.more.size(); ++k) place_of[p.draw_of(k)] = U(named.size()), named.push_back(desc->scene3->draw(p.draw_of(k)).mesh);
     if (!named.empty()) m.residents = view3d::resident_meshes(meshes, named, resources);
     regions::Producers producers;
+    if (const auto works = rows::works_of(*desc->scene3); !works.empty()) {
+      auto held = std::make_shared<rows::Residents>(works, desc);
+      held->found(meshes.request(held->requests()), 0);
+      producers.rows = std::make_shared<const rows::FrameData>(rows::FrameData{tables, works, std::move(held)});
+    }
     producers.expressions = exprnodes::FrameData::make(*desc, std::move(formulas));
     producers.rays = std::make_shared<const FrameData>(std::vector{casters}, m.residents, [&](U draw) {
       const U place = m.residents->place(place_of.at(draw));
@@ -329,7 +336,8 @@ struct World {
       inst = retry(attempts.back(), outcomes, ctx);
     }
     std::map<U, const Casters::Part*> parts;  // by an instance's index
-    for (const Placed& p : m.casters->placed) parts[p.index & 0xFFFFFF] = &m.casters->parts[m.casters->structures[p.what & 0xFFFFFF].part];
+    const auto part = [&](const auto& p) { parts[p.index & 0xFFFFFF] = &m.casters->parts[m.casters->structures[p.what & 0xFFFFFF].part]; };
+    std::ranges::for_each(m.casters->placed, part), std::ranges::for_each(m.casters->copies, part);
     for (Hit& h : ask->hits)
       if (h.draw && parts.at((h.draw & 0xFFFF) - 1)->draw == (h.draw & 0xFFFF) - 1) h.draw = parts.at((h.draw & 0xFFFF) - 1)->draw_of(h.draw >> 16) + 1;
   }

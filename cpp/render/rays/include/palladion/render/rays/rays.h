@@ -20,6 +20,9 @@
 // groups of about kTogether by what the meshes are, so that the cuts stay where they are as things come and go. No hit
 // changes with the grouping: a mesh is met through the same corners and the same transform.
 //
+// Copies (scene::Copied) are instances too, one for each row of their table at each step of theirs, made on the GPU from what
+// engine.rows works out: a row that shows another thing there is one that no ray meets. All of a draw's have its index.
+//
 // Both sides of every triangle are hit. In-world cards are not here: a card's shape is a curve's coverage, which only a
 // kernel that draws it knows.
 //
@@ -76,6 +79,17 @@ struct Placed {
 };
 static_assert(sizeof(Placed) == 56);
 
+/// The copies of one draw at one of their steps, as the same stream holds them after those, for csCopies.
+struct CopiesOf {
+  float space[12], below[12];     // from where the rows' matrices lead to the scene; from the mesh to where they begin
+  std::uint32_t matrices, which;  // words in the product of engine.rows, of that step (rows::Layout)
+  std::uint32_t rows, child;
+  std::uint32_t first;            // its first instance
+  std::uint32_t index, what;      // Placed's
+  std::uint32_t work;             // of Casters::works
+};
+static_assert(sizeof(CopiesOf) == 128);
+
 /// What casts in a frame, from its description alone.
 struct Casters {
   struct Part {  // a node of bottom-level structures
@@ -94,6 +108,9 @@ struct Casters {
   std::vector<Part> parts;
   std::vector<Structure> structures;
   std::vector<Placed> placed;
+  std::vector<CopiesOf> copies;  // their instances come after `placed`
+  std::vector<std::shared_ptr<const eval::RowWork>> works;  // of the copies: each a node's product (engine.rows)
+  std::uint32_t instances = 0;   // of all
   ir::Hash key;  // of what is above, but for the parts' own hashes
   std::shared_ptr<const scene::FrameDescription> description;
   /// Which draws. Without `blockers`, those that cast a shadow; with them, for light from all round, every one that is

@@ -109,6 +109,8 @@ std::vector<std::shared_ptr<const eval::RowWork>> works_of(const scene::Scene3& 
 
 /// Declares the kind and its form. Throws std::logic_error when the registry refuses.
 void register_kind(graph::Registry& r);
+/// The form alone, for kinds that read it, where it is not declared yet.
+void ensure_form(graph::Registry& r);
 /// Its implementation for a package, by the package hook: every package, also one without tables, has one. The number of
 /// kernels added.
 std::size_t add_rows(graph::Registry& r, std::shared_ptr<const Package> package);

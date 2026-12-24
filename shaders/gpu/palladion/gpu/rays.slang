@@ -7,6 +7,11 @@ module rays;
 // its mask in the upper 8 bits. `flags`: gpu.h's instanceFlags in the upper 8 bits; the rest is passed over.
 // `structure`: what PassEncoder::references wrote.
 public void writeInstance(uint* records, uint i, uint* rows, uint indexAndMask, uint flags, uint64_t structure) {
+    uint words[12];
+    for (uint k = 0; k < 12; ++k) words[k] = rows[k];
+    writeInstance(records, i, words, indexAndMask, flags, structure);
+}
+public void writeInstance(uint* records, uint i, uint rows[12], uint indexAndMask, uint flags, uint64_t structure) {
     __target_switch {
     case spirv: {
         uint* to = records + 16 * i;
@@ -28,5 +33,20 @@ public void writeInstance(uint* records, uint i, uint* rows, uint indexAndMask, 
         to[17] = uint(structure >> 32);
         return;
     }
+    }
+}
+
+// One that no ray meets, in place of a thing that is not there. Vulkan leaves it out of the build. Metal takes it as an
+// instance of `structure` that no mask reaches, a millionth in size, `at` a place among the others'.
+public void writeNoInstance(uint* records, uint i, float3 at, uint64_t structure) {
+    uint rows[12];
+    for (uint k = 0; k < 12; ++k) rows[k] = asuint(k % 5 == 0 ? 1e-6 : k % 4 == 3 ? at[k / 4] : 0.0);
+    __target_switch {
+    case spirv:
+        writeInstance(records, i, rows, 0, 0, 0);
+        return;
+    case metal:
+        writeInstance(records, i, rows, 0, 0, structure);
+        return;
     }
 }
