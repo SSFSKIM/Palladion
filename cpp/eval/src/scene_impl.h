@@ -156,7 +156,7 @@ struct ClipEval {
   /// asks of a running clip, and no more. A ProgressClip that reads neither time, its
   /// progress nor its elapsed time (progress_clip_varies): it is constant. A StepClip of a
   /// discrete property (C3 AD13) or a held one (`copies`): it changes at every frame's start and nowhere else, and so
-  /// holds only because shutter steps start at the frame's start (step_times; the preparer
+  /// holds from a frame's opening to its last shutter step, wherever the steps stand between (the preparer
   /// says so where it sets this). Every other running clip varies: a Tween, an ExprClip, a
   /// Spring's bake, a warp, a StepClip of any other property (mixed as a tween between its
   /// samples).
@@ -569,6 +569,26 @@ bool place_shows(const std::vector<NodePrep>& nodes, const Ordered& o, const Nod
   return true;
 }
 
+/// The node whose Opacity reaches node i: its parent, but for a mask or a clip (package.fbs Part).
+inline std::int32_t faded_by(const std::vector<NodePrep>& nodes, std::uint32_t i) {
+  return takes_room(nodes[i].part) ? nodes[i].parent : -1;
+}
+/// EvaluatedNode::within of `o`'s node where it stands beside another: what fades that one's pictures fades it there.
+/// `at` as place_shows takes it, with the Opacity of every node above the node.
+template <class NodeAt>
+double within_place(const std::vector<NodePrep>& nodes, const Ordered& o, const NodeAt& at) {
+  const auto host = [&](std::uint32_t i) -> std::optional<std::uint32_t> {
+    const Ordered* x = nodes[i].ordered;
+    const Ordered::Entry* e = x ? x->at(at(i)[S::PropertyId::Order][0]) : nullptr;
+    return e ? std::optional(e->node) : std::nullopt;
+  };
+  const auto fades = [&](std::uint32_t i) { return nodes[i].fades; };
+  const auto above = [&](std::uint32_t i) { return faded_by(nodes, i); };
+  std::vector<std::uint32_t> around;
+  opacities_around(o.node, [&](std::uint32_t i) { return nodes[i].parent; }, host, fades, above, around);
+  return opacity_apart(o.node, around, true, fades, above, [&](std::uint32_t i) { return at(i)[S::PropertyId::Opacity][0]; });
+}
+
 /// Whether that follows something that varies: `order(node)`, the node's Order; `shows(node)`, of its paint step, whether
 /// it is visible.
 template <class OrderVaries, class ShowsVaries>
@@ -647,8 +667,20 @@ struct FrameSteps {
   std::vector<EvaluatedScene> scenes;
   std::vector<std::int32_t> place;    // node -> its index in a later scene's `nodes`, else -1
   std::vector<std::uint32_t> rerun;   // the steps of `order` each later step ran again (varying_steps)
+  /// The frame's opening where what is read there differs from the first step's (evaluate_opening): owning, as a later
+  /// step does, the nodes of the steps that vary between the two (`opening_place`, empty for a whole scene).
+  EvaluatedScene opening;
+  std::vector<std::int32_t> opening_place;
+  bool opens_apart = false;
 
   std::size_t size() const { return scenes.size(); }
+  /// Node i at the opening, for what is read there (read_at_opening).
+  const EvaluatedNode& opened(std::uint32_t i) const {
+    if (!opens_apart) return scenes[0].nodes[i];
+    if (opening_place.empty()) return opening.nodes[i];
+    const std::int32_t at = opening_place[i];
+    return at >= 0 ? opening.nodes[std::size_t(at)] : scenes[0].nodes[i];
+  }
   /// Node i at step k.
   const EvaluatedNode& node(std::size_t k, std::uint32_t i) const {
     if (k == 0 || place.empty()) return scenes[k].nodes[i];
@@ -688,6 +720,9 @@ struct FrameSteps {
       s.nodes.clear();
       s.in_frame.clear();
     }
+    opening.nodes.clear();
+    opening.in_frame.clear();
+    opens_apart = false;
   }
 
  private:
@@ -755,6 +790,11 @@ class PlacedMemo {
   mutable std::size_t hand_ = 0, bytes_ = 0, live_ = 0;
   mutable std::uint64_t made_ = 0;
 };
+
+/// Whether `step` writes what a frame has once, whatever its shutter's steps, and reads as the shutter opens: which
+/// surfaces and in-world cards show, what a surface is made of, what lies on a card, a shader's values. Not where a
+/// surface or a card stands, nor what a surface's formula is given: those a frame has for each step.
+bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step);
 
 struct SceneEvaluator::Impl {
   const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full
@@ -983,6 +1023,7 @@ struct SceneEvaluator::Impl {
   // within a frame, found at creation.
   struct StaticPlan {
     std::vector<std::uint32_t> maybe;  // positions in `order`, ascending
+    bool opening = false;              // one of them is read_at_opening
     struct Track {                     // parallel to `tracks`
       std::vector<std::int64_t> bounds;                            // clip starts and ends, sorted, unique
       std::vector<std::pair<std::int64_t, std::int64_t>> moving;  // [start, end) a moving clip runs, merged
@@ -998,6 +1039,9 @@ struct SceneEvaluator::Impl {
   /// later one owning only the nodes of the varying steps, which it runs again over the
   /// first's; the first alone when no step varies (the others would equal it).
   void evaluate_steps(std::span<const std::int64_t> times, FrameSteps& out) const;
+  /// `steps`, evaluated for a frame that opens at `t`, with the opening's values (FrameSteps::opened): a scene of its own
+  /// only where a step read there varies between it and the first step's instant.
+  void evaluate_opening(std::int64_t t, FrameSteps& steps) const;
   /// The same with every later scene whole: the first's nodes with the later step's own over them.
   void evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const;
   /// A scene with every node blank and no read taken, for `run_step`.

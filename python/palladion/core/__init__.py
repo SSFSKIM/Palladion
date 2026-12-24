@@ -20,5 +20,6 @@ __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "Sampled
            "SCENE_START",
            "ExprPath", "LinearPath", "PathSwitch", "LatticeLines", "Morph", "Dash", "Glyph", "Tracker", "GridTrack", "LayoutPose", "Avoid", "Updater",
            "StepTrail", "ColorBy", "PaintUse", "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture",
-           "WholePicture", "object_of", "ImagePaint", "LINEAR", "PLACING", "UNPLACED", "Form", "FormPiece", "FormLamp", "FormPaint", "FormLight",
-           "RestMesh", "Shader", "ShaderValue", "Table"]
+           "WholePicture", "object_of", "ImagePaint", "LINEAR", "PLACING", "UNPLACED",
+           "Form", "FormPiece", "FormLamp", "FormPaint", "FormLight", "RestMesh",
+           "Shader", "ShaderValue", "Table"]

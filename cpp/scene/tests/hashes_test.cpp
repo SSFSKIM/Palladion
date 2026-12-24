@@ -400,7 +400,7 @@ Pre draw2_pre(const Draw2& d) {
   else
     p.f32s(d.transform);
   if (d.place == Place::Own) p.f32s(*d.scene_map);
-  p.u8(std::uint8_t(d.fill_rule));
+  p.u8(std::uint8_t(std::uint8_t(d.fill_rule) + (d.rest ? 128 : 0)));  // bit 7 of a paint at rest
   if (d.stroke) {
     p.u8(1);
     if (d.place == Place::InView)
@@ -411,8 +411,8 @@ Pre draw2_pre(const Draw2& d) {
   } else {
     p.u8(0);
   }
-  // The paint kind (0 solid, 1 linear, 2 radial, 3 picture, 4 field, 5 form), the blend mode in bits 4 to 6 (0 Normal), bit 7 of a paint at rest.
-  p.u8(std::uint8_t(std::uint8_t(d.paint) + 16 * std::uint8_t(d.blend) + (d.rest ? 128 : 0))).f32s(d.color).f32(d.opacity);
+  // The paint kind (0 solid, 1 linear, 2 radial, 3 picture, 4 field, 5 form), the blend mode from bit 4 on (0 Normal).
+  p.u8(std::uint8_t(std::uint8_t(d.paint) + 16 * std::uint8_t(d.blend))).f32s(d.color).f32(d.opacity);
   if (d.gradient) {
     const Gradient& g = *d.gradient;
     p.hash(ir::blake3(stop_list_pre(*g.stops).bytes())).u8(std::uint8_t(g.spread));
@@ -727,6 +727,26 @@ TEST(SceneHashes, EachPreimageIsTheContractsAndHashesToItsHash) {
     EXPECT_EQ(hex(draw2_encoding(*d)), hex(encoding(*d)));
   }
   EXPECT_EQ(w.b.geometry.hash, path32_hash(kVerbs, kPoints));
+}
+
+/// A draw's fill rule, its paint's kind, its blend mode and whether its paint lies at rest share two bytes of its hash:
+/// no two of them take one bit.
+TEST(SceneHashes, DrawsOfUnlikeModesAndPlacesAtRestHashApart) {
+  const World w;
+  std::set<Hash> seen;
+  std::size_t n = 0;
+  for (const bool rest : {false, true})
+    for (const S::FillRule rule : {S::FillRule::NonZero, S::FillRule::EvenOdd})
+      for (const S::BlendMode blend : S::EnumValuesBlendMode()) {
+        Draw2 d = w.f;
+        if (!rest) d.rest = nullptr;
+        d.fill_rule = rule, d.blend = blend;
+        seen.insert(draw2_hash(d)), ++n;
+        std::uint8_t a[2 * kRecordMax];
+        const std::size_t size = encode_draw2(d, a);
+        EXPECT_EQ(hex(Bytes(a, a + size)), hex(draw2_encoding(d)));
+      }
+  EXPECT_EQ(seen.size(), n);
 }
 
 /// What light can be beyond those suns is hashed by what each step sees, whatever numbers name it.

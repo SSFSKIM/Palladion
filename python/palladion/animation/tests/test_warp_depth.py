@@ -219,28 +219,32 @@ READS_Z = [lambda s: Homotopy(W.sink, s, run_time=1), lambda s: ApplyPointwiseFu
 READS_IDS = ["Homotopy", "ApplyPointwiseFunction", "PhaseFlow"]
 
 
-def _turned_first(make, axis, pld_ir=None, tmp=None) -> None:
-    """`make(square)` on a square whose points lie at depth 2, turned by 0.4 about `axis`
+def _turned_first(make, axis, pld_ir=None, tmp=None, played=False):
+    """`make(square)` on a square whose points lie at depth 2, or that a play moved there, turned by 0.4 about `axis`
     on the timeline first."""
     from palladion import Rotate
     from palladion.timeline import Wait
 
-    s = Square().shift((0.0, 0.0, 2.0))
+    s, away = Square(key="s"), (0.0, 0.0, 2.0)
     scene = Scene(fps=30)
     scene.add(s)
-    scene.timeline = Sequential(Rotate(s, 0.4, axis=axis, run_time=1 / 3), make(s), Wait(1 / 30))
-    wire = scene.to_wire()
-    if pld_ir is not None:
-        built(wire, pld_ir, tmp)
+    sinks = [s.animate(run_time=1 / 30).shift(away)] if played else [Wait(1 / 30)]
+    if not played:
+        s.shift(away)
+    scene.timeline = Sequential(*sinks, Rotate(s, 0.4, axis=axis, run_time=1 / 3), make(s), Wait(1 / 30))
+    return scene.to_wire() if pld_ir is None else golden.Evaluated(pld_ir, scene, tmp, f"played{played}")
 
 
 @pytest.mark.parametrize("make", READS_Z, ids=READS_IDS)
-def test_a_map_that_reads_z_on_points_at_a_depth_turned_out_of_the_plane_is_refused(make) -> None:
-    """The engine draws and warps a node's points without their own depth: once a turn
-    brings that depth into x and y, the map would read x and y that are not Manim's. Turned
-    about z alone, it builds."""
-    with pytest.raises(NotImplementedError, match="reads z.*depth of their own.*turned out of the plane"):
-        _turned_first(make, (1.0, 0.0, 0.0))
+def test_a_map_that_reads_z_reads_it_of_points_at_a_depth_that_were_turned_out_of_the_plane(make, pld_ir, tmp_path) -> None:
+    """The points' own depth is the node's before the turn, as the depth that a play gives is."""
+    a, b = (_turned_first(make, (1.0, 0.0, 0.0), pld_ir, tmp_path, played) for played in (False, True))
+    for frame in (1, 5, 11, 20, len(a.frames) - 1):
+        np.testing.assert_allclose(a.points("s", frame), b.points("s", frame), atol=1e-6)
+    if make is not READS_Z[2]:
+        f = (lambda p: W.sink(*p, 1.0)) if make is READS_Z[0] else W.tilt
+        before, after = a.points("s", 11), a.points("s", len(a.frames) - 1)
+        np.testing.assert_allclose(after[:, :2], [f(p)[:2] for p in before], atol=1e-6)
     _turned_first(make, (0.0, 0.0, 1.0))
 
 

@@ -54,6 +54,7 @@ class LayerCells {
   explicit LayerCells(size_t bytes = size_t(512) << 20);
   ~LayerCells();
   std::optional<std::array<double, 4>> box(const scene::PictureContent&, const CpuResources&);  // content_box
+  std::optional<std::array<double, 4>> box(const scene::OverlayStep&, const CpuResources&);     // of a layer's draws, all Direct
   std::shared_ptr<const LayerWords> words(const LayerName&, const std::shared_ptr<const scene::PictureContent>&, const CpuResources&);
 
  private:

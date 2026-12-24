@@ -142,18 +142,49 @@ struct OrderScene {
     return out;
   }
 
-  /// What fades what node i draws by Opacity, up to the nearest node above it that takes the fade itself; or, of a
-  /// picture's draws, up to a node `end` holds.
-  double within(std::uint32_t i, std::size_t f, std::int64_t end = -1) const {
-    double out = 1;
-    for (std::int64_t a = i; a >= 0 && (end < 0 || !holds(std::uint32_t(a), std::uint32_t(end))); a = nodes[std::size_t(a)].parent) {
-      const Node& n = nodes[std::size_t(a)];
-      if (a != i && n.fades()) break;
-      out *= n.opacity[f];
-      if (n.part == S::Part::Mask) break;  // none from above its group
+  // What fades by Opacity, as sets of nodes: whatever is in one fades once.
+  using Nodes = std::set<std::uint32_t>;
+  /// Node i and those above it whose Opacity reaches it (none from above a mask's group), up to the nearest above it
+  /// that fades as one; `far`: from that one on.
+  Nodes near(std::uint32_t i, bool far = false) const {
+    Nodes out;
+    bool past = false;
+    for (std::int32_t a = std::int32_t(i); a >= 0; a = nodes[std::size_t(a)].parent) {
+      past = past || (a != std::int32_t(i) && nodes[std::size_t(a)].fades());
+      if (past == far) out.insert(std::uint32_t(a));
+      if (nodes[std::size_t(a)].part == S::Part::Mask) break;
     }
     return out;
   }
+  /// Those that fade the pictures node i stands in: of each group that holds its place and fades as one, all that
+  /// reach it; of each node there that is beside another, those that fade its part of the pictures it left.
+  Nodes around(std::uint32_t i, std::size_t f) const {
+    Nodes out;
+    const std::vector<std::uint32_t> held = place(i, f);
+    for (std::size_t k = 1; k < held.size(); ++k) {
+      if (nodes[held[k]].fades()) out.merge(near(held[k]));
+      if (nodes[held[k]].fades() || beside(held[k], f)) out.merge(near(held[k], true));
+    }
+    return out;
+  }
+  /// All that fade what node i draws.
+  Nodes over(std::uint32_t i, std::size_t f) const {
+    Nodes out = around(i, f);
+    out.merge(near(i)), out.merge(near(i, true));
+    return out;
+  }
+  /// The Opacity of those in `of` that fade node i itself: not those that fade what it stands in, nor, in the picture
+  /// of node `source`, those that fade that one, which are its user's.
+  double fade_of(const Nodes& of, std::uint32_t i, std::size_t f, std::int64_t source = -1) const {
+    Nodes known = around(i, f);
+    if (source >= 0) known.merge(over(std::uint32_t(source), f));
+    double out = 1;
+    for (std::uint32_t a : of)
+      if (!known.count(a)) out *= nodes[a].opacity[f];
+    return out;
+  }
+  /// What fades each draw of node i.
+  double within(std::uint32_t i, std::size_t f, std::int64_t source = -1) const { return fade_of(near(i), i, f, source); }
   /// Whether something that may ever lie in node g, and in nothing in it that isolates, blends otherwise than normally:
   /// where nothing does, that g isolates changes nothing.
   bool mixes(std::uint32_t g) const {
@@ -192,8 +223,8 @@ struct OrderScene {
     bool left = false;  // its node left a layer that isolates or fades
   };
   /// The layers over `draws` (drawn(f)), an outer one before those inside it: each node's picture is of the draws whose
-  /// place it holds. A node beside another leaves those above it that do not hold it there, each with its fade, but for
-  /// the fades that act on it there: those of what holds its place, and of whatever is above one of these. `of`: the
+  /// place it holds. A node beside another leaves those above it that do not hold it there, each with its LayerOpacity,
+  /// but for those that act on it there: of what holds its place, and of whatever is above one of these. `of`: the
   /// draws are those of its picture (drawn(f, of)), which nothing above it fades.
   std::vector<Group> groups(const std::vector<std::uint32_t>& draws, std::size_t f, std::int64_t of = -1) const {
     std::vector<std::vector<std::uint32_t>> places;
@@ -219,10 +250,8 @@ struct OrderScene {
       }
       g.isolate = n.isolates;
       g.blend = n.blend;
-      const auto fade = [&](std::uint32_t a) {
-        return (nodes[a].layer.empty() ? 1 : nodes[a].layer[f]) * (nodes[a].fades() ? within(a, f, of) : 1);
-      };
-      double opacity = fade(i);
+      const auto layer = [&](std::uint32_t a) { return nodes[a].layer.empty() ? 1 : nodes[a].layer[f]; };
+      double opacity = layer(i) * (n.fades() ? within(i, f, of) : 1);
       const std::vector<std::uint32_t> held = place(i, f);
       const auto acts = [&](std::uint32_t a) {
         return std::any_of(held.begin() + 1, held.end(), [&](std::uint32_t h) { return holds(a, h); });
@@ -233,8 +262,9 @@ struct OrderScene {
           if (acts(std::uint32_t(a))) continue;
           g.left = g.left || up.isolates;
           g.isolate = g.isolate || up.isolates;
-          opacity *= fade(std::uint32_t(a));
+          opacity *= layer(std::uint32_t(a));
         }
+      if (beside(i, f)) opacity *= fade_of(near(i, true), i, f, of);
       g.isolate = g.isolate && (g.clipped || mixes(i));
       g.opacity = float(opacity);
       if (g.clipped || g.isolate || g.opacity != 1 || g.blend != S::BlendMode::Normal || g.mask != S::MaskKind::None)

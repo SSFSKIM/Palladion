@@ -47,9 +47,11 @@ inline constexpr std::size_t kChunkBytes = 1024;
 /// One record's encoding at `out`; its length (at most kRecordMax).
 using RecordEncoder = std::function<std::size_t(std::size_t record, std::uint8_t* out)>;
 
-/// A record's paint kind, with its blend mode in the three bits from 4 on (none for Normal), and in the last whether its
-/// paint lies at rest.
-inline std::uint8_t paint_byte(const Draw2& d) { return std::uint8_t(unsigned(d.paint) | unsigned(d.blend) << 4 | unsigned(bool(d.rest)) << 7); }
+/// A record's paint kind, and its blend mode in the high four bits (none for Normal).
+inline std::uint8_t paint_byte(const Draw2& d) { return std::uint8_t(unsigned(d.paint) | unsigned(d.blend) << 4); }
+
+/// Its fill rule, and in the highest bit whether its paint lies at rest.
+inline std::uint8_t rule_byte(const Draw2& d) { return std::uint8_t(unsigned(d.fill_rule) | unsigned(bool(d.rest)) << 7); }
 
 /// What a picture's use is, its place apart.
 inline std::uint8_t picture_byte(const PictureUse& u) {

@@ -611,15 +611,15 @@ TEST(SceneCorpus, PicturesOfNodes) {
 }
 
 TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
-  // TrimEnd from 1 (the identity: the resource by its hash) to 0.5 over a span starting at frame
-  // 10, so frame 10's first shutter step draws the resource and its later ones its cut: the frame
-  // goes out inline at every step (Impl::ops_on_resources).
+  // TrimEnd is 1 (the identity: the resource by its hash) up to a tenth into frame 10, and falls to 0.5
+  // over ten frames, so frame 10's first shutter step (a sixteenth into it) draws the resource and its
+  // later ones its cut: the frame goes out inline at every step (Impl::ops_on_resources).
   Package s;
   Spans span{s, {}};
   const auto r = s.path(0, eval::test::path_data({V::MoveTo, V::LineTo, V::CubicTo, V::Close},
                                                  {0, 0, 1.5, 0.25, 1.7, 1, 0.4, 1.3, -0.3, 0.9}));
   styled(s, r);
-  s.tween(r, P::TrimEnd, span(10, 10), constant({1}), constant({0.5}));
+  s.base(r, P::TrimEnd, expr({(1.0 - min(max(s.b.time() * 3.0 - 0.505, s.b.constant(0.0)), s.b.constant(0.5))).id}));
   S::PathResourceT res;
   res.data = std::make_unique<S::ResourceRef>(
       s.ref(eval::test::path_data({V::MoveTo, V::LineTo, V::QuadTo}, {-2, -1, 0, -1.5, 1, -1.6, 2, 0.5})));
@@ -2092,7 +2092,45 @@ TEST(SceneCorpus, NodesDrawnBesideOthersInRandomTrees) {
   EXPECT_GT(at_rest, 0u);
 }
 
-/// The same with layers (Node.part, isolate, blend, LayerOpacity), and pictures of some of the nodes, Sources first: a
+/// A picture of a mask, and in it a node from outside: what fades the mask's group and the node alike fades whoever paints
+/// with the picture, and nothing in the picture (package.fbs SoftPicture).
+TEST(SceneCorpus, APictureOfAMaskIsFadedOnceByWhatIsAboveItsGroupAndANodeInIt) {
+  Package s;
+  Spans span{s, {}};
+  const auto p = s.group(), g = s.group(p);
+  s.tween(p, P::Opacity, span(2, 8), constant({1}), constant({0.25}));
+  styled(s, s.path(g, unit_square()));
+  const auto mask = s.group(g), hole = s.path(mask, unit_square()), other = s.path(p, unit_square());
+  s.pkg->composition->nodes[g]->mask_kind = S::MaskKind::Alpha;
+  s.pkg->composition->nodes[mask]->part = S::Part::Mask;
+  styled(s, hole, 0), styled(s, other, 0);
+  s.pkg->composition->nodes[other]->order_by.emplace_back(hole, S::OrderSide::InFront);
+  s.base(other, P::Order, constant({1}));
+  const auto user = s.whole_picture(0, s.soft_picture(mask, {0.1, 0.1}));
+  span.finish(12);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("mask-picture", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  const auto e = eval::SceneEvaluator::create(*built->container, d);
+  ASSERT_TRUE(o && e) << messages(d);
+  Worker w(o);
+  for (std::int64_t f = 0; f < 12; ++f) {
+    const auto desc = w.describe(f, {1}, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const Draw2* use = nullptr;
+    for (const Draw2* x : desc->overlay[0]->draws)
+      if (x->entity == e->entity(user)) use = x;
+    ASSERT_TRUE(use) << f;
+    EXPECT_FLOAT_EQ(use->color[3], float(e->evaluate(f * s.frame).nodes[p][P::Opacity][0])) << f;
+    const PictureContent& c = *use->picture->soft->content;
+    ASSERT_EQ(c.draws.size(), 2u) << f;
+    for (const Draw2& x : c.draws) EXPECT_EQ(x.opacity, 1.0f) << f;
+  }
+}
+
+/// Nodes beside others among layers (Node.part, isolate, blend, LayerOpacity), and pictures of some of the nodes, Sources first: a
 /// picture holds the draws whose places its source holds, in their order and in the layers between, each where it is
 /// from the source and as faded as it is under it; and it shows and fades as its source does where that stands.
 TEST(SceneCorpus, LayersAndPicturesHoldWhatStandsInThem) {
@@ -2138,8 +2176,8 @@ TEST(SceneCorpus, LayersAndPicturesHoldWhatStandsInThem) {
         ASSERT_EQ(use != nullptr, o.shown(source, std::size_t(f))) << where << " source " << source;
         if (!use) continue;
         double fade = 1;
-        for (std::int32_t a = std::int32_t(source); a > 0; a = o.nodes[std::size_t(a)].parent)
-          fade *= value(std::uint32_t(a), P::Opacity);
+        for (std::uint32_t a : o.over(source, std::size_t(f)))
+          if (a) fade *= value(a, P::Opacity);  // but the root's, which is its user's too
         std::set<std::uint32_t> over;  // each layer above its place, or above one that holds its place
         for (std::uint32_t p : o.place(source, std::size_t(f)))
           for (std::int32_t a = std::int32_t(p); a > 0; a = o.nodes[std::size_t(a)].parent) over.insert(std::uint32_t(a));
@@ -2621,7 +2659,7 @@ TEST(SceneCorpus, PlotsWithNoPointAreDrawnAsNothingAndSaidAsProductionSaysThem) 
     }
     styled(s, s.curve(parent, x, log(-1.0 - x * x), 0, 1), 0.02, 0);
     if (!alone) {
-      const E h = floor(s.b.time() * 60.0 + 0.25) - 3.0;
+      const E h = floor(s.b.time() * 60.0 + 0.1) - 3.0;
       const auto secant = s.curve(parent, x, (sin(h + 1.0) - std::sin(1.0)) / h * x, 0, 1);
       styled(s, secant, 0.02, 0);
       s.tween(secant, P::Scale, span(0, 4), constant({1, 1, 1}), constant({3, 3, 1}));

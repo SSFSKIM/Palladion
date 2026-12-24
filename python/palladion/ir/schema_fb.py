@@ -3186,7 +3186,7 @@ def RadialGradientEnd(builder):
 # has no box and takes no part in a layout.
 #
 # Refused: a source that holds the user, directly or through other pictures; one with 3D content or LatticeLines, or
-# that is a clip; a user on an in-world card; the interpolation OkLab.
+# that is a clip; a user on an in-world card; the interpolation OkLab; a Skew but a constant 0.
 class SoftPicture(object):
     __slots__ = ['_tab']
 
@@ -3260,7 +3260,7 @@ def SoftPictureEnd(builder):
 
 # An image as a paint: it fills (0, 0) to (1, 1) of its own space upright, its first row along y = 1. PaintUse.place and
 # unit act as on a gradient. Before them its own Translation, turn about z (Angle) and Scale act, x and y alone, so that
-# it slides, turns and grows as anything else does; the other transform properties are not read.
+# it slides, turns and grows as anything else does. Its Rotation is not read, and a Skew but a constant 0 is refused.
 class ImagePaint(object):
     __slots__ = ['_tab']
 
@@ -4248,7 +4248,7 @@ class Shader(object):
     def Init(self, buf, pos):
         self._tab = flatbuffers.table.Table(buf, pos)
 
-    # On the wire an effect may be a FrameEffect though its type is an IFrameFilter: the build reads the type.
+    # On the wire an effect may be a FrameEffect though its type is another: the build reads the type.
     # Shader
     def Point(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
@@ -11422,8 +11422,21 @@ class BakedShader(object):
             return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
         return 0
 
+    # Of a type that runs in several passes, each reading what the one before it wrote (IFramePasses, IDataPasses): its own
+    # `passes` and `size`, as SPIR-V that the engine runs itself to plan a frame (cpp/shaderc passes.h). How often it runs
+    # then follows from the source, the values and the size of what is made, and enters a frame key as those three do.
+    # BakedShader
+    def Passes(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def BakedShaderStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def BakedShaderAddSource(builder, source):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(source), 0)
@@ -11454,6 +11467,9 @@ def BakedShaderAddOperations(builder, operations):
 
 def BakedShaderAddTextureReads(builder, textureReads):
     builder.PrependUint64Slot(7, textureReads, 0)
+
+def BakedShaderAddPasses(builder, passes):
+    builder.PrependStructSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(passes), 0)
 
 def BakedShaderEnd(builder):
     return builder.EndObject()

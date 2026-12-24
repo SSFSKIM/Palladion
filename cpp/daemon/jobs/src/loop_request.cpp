@@ -7,15 +7,19 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <future>
 #include <set>
 #include <system_error>
 #include <thread>
 #include <utility>
 
 #include "loop_seam.h"
+#include "saved_shaders.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/outline.h"
+#include "palladion/ir/container.h"
+#include "palladion/render/package/package.h"
 
 namespace palladion::daemon::jobs::detail {
 namespace {
@@ -33,7 +37,9 @@ constexpr auto kSettles = 60s;
 // preset's are all made, each request that ends saves what there is (~LoopRequest), for a daemon may end any time.
 std::string pipelines_folder([[maybe_unused]] const std::filesystem::path& cache_root) {
 #ifndef __APPLE__  // whose system keeps a program's by itself, and whose layer would save them only at a close
-  constexpr std::uintmax_t kBound = 32u << 20;  // a preset's are 5 MB, and the driver reads all at a daemon's start
+  // One preset's are 21 MB on an L4, a build's whole set about 40, and the driver reads all at a daemon's start. Too low
+  // a bound for one build has every other daemon compile all of them again.
+  constexpr std::uintmax_t kBound = 160u << 20;
   if (cache_root.empty()) return {};
   namespace fs = std::filesystem;
   const fs::path dir = cache_root / "pipelines";
@@ -423,6 +429,28 @@ void open_ahead(const std::filesystem::path& cache_root, std::string_view build_
 }
 
 void LoopRequest::warm() { pipelines(); }
+
+SavedShaders& saved_shaders() {
+  // Made and let go of again: the device finds what it has made once when it is asked for the same code.
+  static SavedShaders& all = *new SavedShaders([](const ir::BuiltPackage& built) {
+    LoopGpu& g = loop_state();
+    {
+      const std::lock_guard l(g.m);
+      if (!g.device) return;
+    }
+    ir::Diagnostics d;
+    const auto c = ir::parse_container(built.file, ir::Verify::Structure, d);
+    const auto package = c ? render::package::Package::open(*c) : nullptr;
+    if (!package) return;
+    std::vector<std::future<void>> made;
+    for (const auto& s : package->shaders())
+      made.push_back(std::async(std::launch::async, [&] { g.device->computePipeline({s.module, s.module->entries[0].name, "ahead." + s.name, true}); }));
+    for (auto& m : made) m.get();
+  }, true);
+  static const bool once = (end_at_once(), true);  // its thread may be anywhere in a build
+  (void)once;
+  return all;
+}
 
 LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   Making out;

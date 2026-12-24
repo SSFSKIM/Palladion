@@ -246,16 +246,8 @@ JobReply chunk_plan_job(const JobRequest& q) {
     plans.push_back(std::move(plan));
   }
   for (std::uint32_t i = 0; i < packages.size(); ++i) {
-    if (plans[i]->loose.empty()) continue;
-    std::int64_t from = mixing ? packages[i].facts.frames : first, to = mixing ? 0 : end;
-    const auto shows = [&](std::uint32_t package, std::int64_t frame) {  // a passage shows one run of a shot's frames
-      if (package == i) from = std::min(from, frame), to = std::max(to, frame + 1);
-    };
-    for (const W::MixedFrame& m : mixed) {
-      shows(m.package(), m.frame());
-      if (m.over() == W::Over::Picture) shows(m.over_package(), m.over_frame());
-    }
-    if (from < to) report_loose(*opened_scene(packages[i].file), plans[i]->loose, d, from, to);
+    const auto [from, to] = mixing ? frames_shown(i, mixed) : std::pair(first, end);
+    report_loose(packages[i].file, plans[i]->loose, d, from, to);
   }
   const std::vector<ir::Hash> made = keys_of(mixed, plans);
   const std::span<const ir::Hash> keys =

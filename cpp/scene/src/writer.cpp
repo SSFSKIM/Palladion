@@ -225,11 +225,23 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   // it would after any other frame: its route is in its keep test (Kept::Node::inline_).
   const std::size_t m = scenes_.size();
   std::vector<std::uint32_t> found;
+  // What the frame has once, before its steps move the scene on.
+  {
+    const Scene& sc = ctx_.opening ? *ctx_.opening() : *step_(0);
+    const auto t0 = std::chrono::steady_clock::now();
+    inline_.clear();  // a card is drawn at this one instant
+    tier1_opening(sc);
+    if (o_.shaders) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc.node(i)[id][x]; }, effects_finite_);
+    gather(0, sc);
+    ctx_.counts->sections_ns +=
+        std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+  }
+  const std::size_t once = unresolved_.size(), once_incomplete = incomplete_.size();
   std::vector<std::uint32_t> guess;  // the guess only chooses whether the frame is written again
   if (m > 1 && ctx_.inline_guess) guess = *ctx_.inline_guess;
   for (int pass = 0;; ++pass) {
-    unresolved_.clear();
-    incomplete_.clear();
+    unresolved_.resize(once);
+    incomplete_.resize(once_incomplete);
     finite_ = true;
     steps_.clear();
     layered_.clear();
@@ -240,7 +252,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
       header_range_.clear();  // keyed by scene, and the scene now stands at another instant
       if (m > 1)
         for (std::uint32_t i : e_.ops_on_resources)
-          if (node(*sc, i).geometry.kind == NodeGeometry::Kind::Path) found.push_back(i);
+          if (prep(i).card < 0 && node(*sc, i).geometry.kind == NodeGeometry::Kind::Path) found.push_back(i);
       const std::size_t u = unresolved_.size();
       const auto t0 = std::chrono::steady_clock::now();
       if (k == 0) {
@@ -251,13 +263,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
           std::sort(inline_.begin(), inline_.end());
           inline_.erase(std::unique(inline_.begin(), inline_.end()), inline_.end());
         }
-        if (e_.camera >= 0) {
-          const eval::Mat4& cam = world(at(*sc, std::uint32_t(e_.camera)), Reader::W9);
-          origin_ = {cam[12], cam[13], cam[14]};
-        }
         tier1_first();
-        effects_finite_ = true;
-        if (o_.shaders) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc->node(i)[id][x]; }, effects_finite_);
       }
       sections_at(*sc);
       ctx_.counts->sections_ns +=
@@ -346,7 +352,7 @@ void Writer::sections_at(const Scene& sc) {
   for (std::uint32_t i : own3_) poses3_.push_back(pose(sc, i));
   for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params);
   for (Placed& p : cards3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
-  if (scene3_ && (!runs3_.empty() || !scene3_->cards.empty())) {
+  if (shows3_) {
     const std::uint32_t cam = std::uint32_t(e_.camera);
     const eval::NodePrep& p = prep(cam);
     const EvaluatedNode& n = node(sc, cam);
@@ -1094,7 +1100,7 @@ std::shared_ptr<const PictureContent> Writer::make_content(std::uint32_t source,
   };
   // A node beside one in here, by the nodes above it: from the source where it lies under it, and else from the nearest
   // node above both, in the source's coordinates and by its stroke scale there.
-  const auto from_above = [&](std::uint32_t i) {
+  const auto from_above = [&](std::uint32_t i) -> std::optional<Stands> {
     std::vector<std::uint32_t> path;
     std::int32_t a = std::int32_t(i);
     for (; !over(a); a = parent(std::uint32_t(a))) path.push_back(std::uint32_t(a));
@@ -1109,14 +1115,26 @@ std::shared_ptr<const PictureContent> Writer::make_content(std::uint32_t source,
       }
       const Affine2d s = eval::affine2(x.m);
       const double det = s[0] * s[3] - s[1] * s[2];
-      if (det == 0) return Stands{kIdentity, 0, 0};  // a source that is a line shows nothing
+      if (det == 0) return std::nullopt;  // a source that is a line shows nothing
       x.m = kIdentity;
       x.m[0] = s[3] / det, x.m[1] = -s[1] / det, x.m[4] = -s[2] / det, x.m[5] = s[0] / det;
       x.m[12] = (s[2] * s[5] - s[3] * s[4]) / det, x.m[13] = (s[1] * s[4] - s[0] * s[5]) / det;
       x.scale = x.scale == 0 ? 0 : 1 / x.scale;
     }
-    for (std::size_t k = path.size(); k-- > 0;) x = below(k + 1 < path.size() ? held_by(path[k + 1], x) : x, path[k]);
+    for (std::size_t k = path.size(); k-- > 0;) x = below(x, path[k]);
     return x;
+  };
+  // What fades the own draws of such a node, or of any in here, as a product of its own: neither what fades a group in
+  // here that its place lies in, nor what whoever paints with the picture has of it.
+  const auto host_of = [&](std::uint32_t i) { return beside.host(i); };
+  const auto fades = [&](std::uint32_t i) { return prep(i).fades; };
+  const auto fader = [&](std::uint32_t i) { return eval::faded_by(e_.nodes, i); };
+  const std::vector<std::uint32_t> users =
+      beside.empty() ? std::vector<std::uint32_t>() : eval::opacities_over(source, parent, host_of, fades, fader);
+  const auto opacity_there = [&](std::uint32_t i) {
+    std::vector<std::uint32_t> around = users;
+    eval::opacities_around(i, parent, host_of, fades, fader, around);
+    return eval::opacity_apart(i, around, true, fades, fader, [&](std::uint32_t a) { return at(a)[P::Opacity][0]; });
   };
   // Its own visibility, as the evaluator's paint step has it, up to the source or to the nearest node above both.
   const std::function<bool(std::uint32_t)> held = [&](std::uint32_t i) {
@@ -1142,10 +1160,11 @@ std::shared_ptr<const PictureContent> Writer::make_content(std::uint32_t source,
       [&](std::uint32_t i) {
         auto up = above.end();
         while (up != above.begin() && std::prev(up)->first != std::uint32_t(parent(i))) --up;
-        if (up == above.begin()) return draw(i, from_above(i));
-        const Stands x = below(std::prev(up)->second, i);
+        const bool anew = up == above.begin();  // it is beside a node of another branch, or comes after such a one
+        std::optional<Stands> x = anew ? from_above(i) : below(std::prev(up)->second, i);
         above.erase(up, above.end());
-        draw(i, x);
+        if (x && (anew || beside.away(i))) x->opacity = opacity_there(i);
+        draw(i, x.value_or(Stands{kIdentity, 0, 0}));
       });
   std::vector<DrawGroup> groups;
   if (!e_.grouped.empty())
@@ -2799,9 +2818,15 @@ void Writer::overlay_at(std::size_t k) {
 
 void Writer::layer(std::size_t k) {
   layered_.push_back(nullptr);
-  if (o_.overlay_resident || !scene3_ || !scene3_->runs.empty() || !runs3_.empty() || !scene3_->cards.empty()) return;  // nothing moves, or 3D, over which none is read
+  if (o_.overlay_resident || shows3_) return;  // nothing moves, or 3D, over which none is read
   // What stands beside a node elsewhere is in that one's pictures, and a layer's are by the nodes above it (layers.cpp).
-  if (!eval::Beside(e_.ordered, [&](std::uint32_t i) -> const EvaluatedNode& { return node(*scenes_[k], i); }).empty()) return;
+  // One that isn't there is asked nothing: which steps ran for it depends on the frames drawn before.
+  if (std::ranges::any_of(e_.ordered, [&](const eval::Ordered& o) {
+        if (!o_.varies->present_at(o.node, ctx_.frame)) return false;
+        const EvaluatedNode& n = node(*scenes_[k], o.node);
+        return n.visible && o.at(n[P::Order][0]);
+      }))
+    return;
   std::vector<LayerRule::Listed> nodes;
   std::uint32_t at = 0;
   for (const Kept::Piece& p : ctx_.kept[k]->pieces) {
@@ -2872,10 +2897,16 @@ std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
 
 // -- Tier 1 (Realizer::tier1, draw3d, in_card_frame, card) --------------------------------------------
 
+bool Writer::shares_run3(std::uint32_t x) const {
+  if (ctx_.held3.empty()) return false;
+  std::int64_t from = 0, to = 0;
+  return ctx_.held3[x].covers(ctx_.opens, times_.back()) || o_.parts3.holds(x, ctx_.opens, times_.back(), from, to);
+}
+
 const Stretch3* Writer::shared_run3(std::uint32_t x) {
   if (ctx_.held3.empty()) return nullptr;
   WorkerCounts& counts = *ctx_.counts;
-  const std::int64_t t0 = times_.front(), t1 = times_.back();
+  const std::int64_t t0 = ctx_.opens, t1 = times_.back();
   Stretch3& held = ctx_.held3[x];
   if (held.covers(t0, t1)) {
     ++counts.runs3_kept;
@@ -2895,7 +2926,7 @@ const Stretch3* Writer::shared_run3(std::uint32_t x) {
       for (std::uint32_t k = p.begin; k < p.end; ++k) {
         const std::uint32_t i = o_.parts3.nodes[k];
         if (!node(sc, i).visible) continue;
-        std::optional<Draw3> d = draw3d(i);
+        std::optional<Draw3> d = draw3d(sc, i);
         if (!d) continue;
         d->model.push_back(pose(sc, i));
         if (d->kind == Draw3::Kind::Kernel) kernel_slice(sc, i, d->kernel.params);
@@ -2918,22 +2949,16 @@ const Stretch3* Writer::shared_run3(std::uint32_t x) {
   return &held;
 }
 
-void Writer::tier1_first() {
-  // What Tier 1 reads at the frame's instant (its first step's scene): which nodes draw, their
-  // materials and the cards' content; each own draw's and card's transform per step, a kernel's
-  // parameters and the light are taken at each step (sections_at), and sealed in tier1().
+void Writer::tier1_opening(const Scene& s0) {
+  // Which nodes draw, their materials and the cards' content; each own draw's and card's transform per step, a kernel's
+  // parameters and the light are taken at each step (sections_at), and sealed in tier1(). A run that frames share has
+  // transforms in it, which `s0` may not have (Varies::opening_steps): it is taken at the first step (tier1_first).
+  // Nothing of it changes in the frame.
   scene3_ = std::make_shared<Scene3>();
-  runs3_.clear();
-  own3_.clear();
-  poses3_.clear();
-  kernels3_.clear();
-  cards3_.clear();
-  camera_steps_.clear();
-  const Scene& s0 = *scenes_[0];
   Scene3& t = *scene3_;
   for (std::uint32_t x = 0; x < o_.parts3.parts.size(); ++x) {
-    if (const Stretch3* held = shared_run3(x)) {
-      if (held->run) runs3_.push_back({held->run, {}});
+    if (shares_run3(x)) {
+      runs3_.push_back({.part = std::int32_t(x)});
       continue;
     }
     const Parts3::Part& p = o_.parts3.parts[x];
@@ -2941,7 +2966,7 @@ void Writer::tier1_first() {
     for (std::uint32_t k = p.begin; k < p.end; ++k) {
       const std::uint32_t i = o_.parts3.nodes[k];
       if (!node(s0, i).visible) continue;
-      std::optional<Draw3> d = draw3d(i);
+      std::optional<Draw3> d = draw3d(s0, i);
       if (!d) continue;
       if (draws.empty()) {
         if (ctx_.blocks) draws = BlockArray<Draw3>(BlockAllocator<Draw3>(&block()));
@@ -2952,21 +2977,36 @@ void Writer::tier1_first() {
       own3_.push_back(i);
       draws.push_back(std::move(*d));
     }
-    if (!draws.empty()) runs3_.push_back({nullptr, std::move(draws)});
+    if (!draws.empty()) runs3_.push_back({.draws = std::move(draws)});
   }
   for (std::size_t k = 0; k < o_.card_roots.size(); ++k) {
     const std::uint32_t i = o_.card_roots[k];
     if (!node(s0, i).visible) continue;
-    if (auto c = card(i)) {
+    if (auto c = card(s0, i)) {
       cards3_.push_back({i, {}, ctx_.layers && ctx_.layers->still_card(k, ctx_.frame)});
       t.cards.push_back(std::move(*c));
     }
   }
-  if (!runs3_.empty() || !t.cards.empty()) {
-    if (light_) light_->clear();
-    else light_.emplace(e_, o_.lights);
-    exposure_ = f32(node(s0, std::uint32_t(e_.camera))[P::ExposureEv100][0]);
-  }
+}
+
+void Writer::tier1_first() {
+  poses3_.clear();
+  for (Kernel3& kd : kernels3_) kd.params.clear();
+  for (Placed& p : cards3_) p.per_step.clear();
+  camera_steps_.clear();
+  for (Run& r : runs3_)
+    if (r.part >= 0 && !r.shared) r.shared = shared_run3(std::uint32_t(r.part))->run;
+  shows3_ = !scene3_->cards.empty() || std::ranges::any_of(runs3_, &Run::shows);
+  if (!shows3_) return;
+  if (light_) light_->clear();
+  else light_.emplace(e_, o_.lights);
+  // Nothing needs these two to be the opening's, so they cost no evaluation there: every place in the frame counts from the
+  // one origin, and the exposure is one number.
+  const Scene& s0 = *scenes_[0];
+  const std::uint32_t camera = std::uint32_t(e_.camera);
+  const eval::Mat4& cam = world(at(s0, camera), Reader::W9);
+  origin_ = {cam[12], cam[13], cam[14]};
+  exposure_ = f32(node(s0, camera)[P::ExposureEv100][0]);
 }
 
 namespace {
@@ -2996,6 +3036,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   // The worker's hasher; one of the writer's own only where it has none (a tool's or a test's writer).
   std::optional<PathHasher> local;
   PathHasher& hasher = ctx_.paths ? *ctx_.paths : local.emplace();
+  std::erase_if(runs3_, [](const Run& r) { return !r.shows(); });  // after the kernels' places in it were used
   for (Run& r : runs3_) {
     if (r.shared) continue;
     r.leaves = BlockArray<Hash>(r.draws.size(), BlockAllocator<Hash>(memory));
@@ -3039,10 +3080,10 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   return std::move(scene3_);
 }
 
-std::optional<Draw3> Writer::draw3d(std::uint32_t i) {
-  // At the frame's instant; its model and a kernel's parameters per step are added by tier1().
+std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
+  // At the opening; its model and a kernel's parameters per step are added by tier1().
   const eval::NodePrep& p = prep(i);
-  const EvaluatedNode& n = node(*scenes_[0], i);
+  const EvaluatedNode& n = node(sc, i);
   const float alpha = f32(clamp01(n.opacity));
   if (!(alpha > 0)) return std::nullopt;
   Draw3 d;
@@ -3093,9 +3134,8 @@ std::optional<Draw3> Writer::draw3d(std::uint32_t i) {
   return d;
 }
 
-std::optional<Card> Writer::card(std::uint32_t root) {
-  // At the frame's instant; its plane per step and its leaf are added by tier1().
-  const Scene& s0 = *scenes_[0];
+std::optional<Card> Writer::card(const Scene& s0, std::uint32_t root) {
+  // At the opening; its plane per step and its leaf are added by tier1().
   // Node i's transform in the frame of `root`: the locals from just below the root down to i,
   // composed (the identity for the root), never an inverse.
   auto in_card_frame = [&](std::uint32_t i) {
@@ -3108,7 +3148,7 @@ std::optional<Card> Writer::card(std::uint32_t root) {
   paint(s0, self, [&](std::uint32_t i) {
     if (!prep(i).draws_2d() || prep(i).card != std::int32_t(root)) return;
     const eval::Mat4 frame = in_card_frame(i);
-    draws(at(s0, i), times_[0], content->draws, nullptr, kCard, &frame);  // the frame's instant: s0 may be the resident scene
+    draws(at(s0, i), ctx_.opens, content->draws, nullptr, kCard, &frame);  // s0 may be the resident scene, or the first step's
   });
   ctx_.counts->records_made += content->draws.size();  // a card's content is written in every frame (D3)
   if (content->draws.empty()) return std::nullopt;

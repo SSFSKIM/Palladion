@@ -34,12 +34,14 @@
 #     (Node.order_by, OrderBy, Order); an outline that is a sum of constant columns times values (LinearPath, LinearTerm,
 #     LinearData), one source of several by the node's Choice (PathSwitch, PathAlternate), and the pieces a curve was cut
 #     into (PathVerbs.pieces).
-#     Light mixed between the places of a lamp: FieldPaint and its FieldSets (FieldOffset, FieldSoftness, FieldWeight), and
+# 51: light mixed between the places of a lamp: FieldPaint and its FieldSets (FieldOffset, FieldSoftness, FieldWeight), and
 #     pictures of numbers (ImageData.numbers, channels). And light from a form and a lamp: Form and its FormPieces, FormLamp,
 #     FormPaint and its FormLights (FormMelt, LampReach, LightGain, LightAt, LightSoftness).
 #     Paints that lie on a drawing at rest: RestMesh with its RestPlaces, PaintUnit.Rest, Path2D.rest, and an alternate's
 #     own rest and paints.
-# 51: a SoftPicture's own Translation, Angle and Scale; BlendMode.Atop. A background that changes (Composition.background_of).
-#     A stroke's width at each point of an outline whose points move (PathVerbs.widths).
-version = 51
+#     BlendMode.Atop. A SoftPicture's own Translation, Angle and Scale.
+# 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
+# 53: a background that changes (Composition.background_of), and a stroke's width at each point of an outline whose points
+#     move (PathVerbs.widths).
+version = 53
 fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"

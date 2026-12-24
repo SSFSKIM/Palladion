@@ -1,6 +1,7 @@
 # shaders/graph/ — owner N3 (C12; the plan docs/doperpowers/plans/2026-12-11-p1-c12-n3-frame-graph.md, request 6):
 #   palladion/graph/forms.slang    the forms' rounding functions, shared by every fused kernel (N4's, N5's)
 #   palladion/graph/package.slang  NX6's package-kernel signatures per extension point
+#   palladion/graph/rounding.slang the rounding round an author's shader (cpp/shaderc, whose own it is)
 # and N3's test kernels (graph-check, cpp/graph/check/). Built through tools/shaders' pld_gpu_shader_library; the
 # helper modules (testops.slang, pkgtypes.slang, encodeover.slang and the two above) are imported, not listed.
 #
