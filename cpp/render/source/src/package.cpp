@@ -328,6 +328,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       return graph::ShaderPasses{};
     }
   };
+  // What is seen where needs no light and no frame filter.
+  const bool ids_alone = roots.ids_alone(), effects = !description->effects.empty() && !ids_alone;
   // Of all the scenes for rays, so that they cut what stands together in the same way and share its structures.
   const auto mesh_bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
   rays::Scenes casters;
@@ -335,7 +337,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // A registry without a kind draws the lamps without their shadows and the light from all round with nothing in its way,
   // and the job says so (the daemon's tell_shadows).
   std::optional<sky::Lit> lit;
-  if (description->around && registry_->kind(sky::kSkyLight)) {
+  if (!ids_alone && description->around && registry_->kind(sky::kSkyLight)) {
     roots.lit = true;
     try {
       lit = sky::Lit::of(description, preset, mesh_bytes);
@@ -345,7 +347,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest,
                        const graph::TodayRoots::FirstView* first) { return lit->add(b, surfaces, step, whole, opacity, nearest, first); };
   }
-  if (registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3))) {
+  if (!ids_alone && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3))) {
     roots.lit = true;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
@@ -395,7 +397,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const auto& shaders = brought.shaders;
   std::vector<loop::ResidentRequest> also;
   try {
-    if (!description->effects.empty() && shaders) also = package::pictures(*description, *shaders, resources);
+    if (effects && shaders) also = package::pictures(*description, *shaders, resources);
   } catch (const std::exception& e) {
     return failed(e);
   }
@@ -466,7 +468,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });
-    if (!description->effects.empty())
+    if (effects)
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
     const std::array both{first, data.coverage ? data.coverage->residents() : nullptr};

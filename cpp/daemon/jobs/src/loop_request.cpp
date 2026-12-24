@@ -181,7 +181,7 @@ std::string overlay_of(const W::RenderSettings* s) {
 // blur.
 constexpr std::uint32_t kFilmAngle = 180;
 LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const W::RenderSettings* s) {
-  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps())) return {};
+  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps()) || what == LoopRequest::For::Openings) return {};
   if (s && s->shutter_angle()) return {.two_views = true};
   const bool film = what == LoopRequest::For::Video && finished(s);
   return {.two_views = film, .only_3d = film};
@@ -402,7 +402,7 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
                          bool draws_3d)
     : q(request), job(name), g(timed(laps, "device", loop_gpu(q.roots.cache))), in(g.presence, what), settings(settings),
       how(blur_of(*g.device, what, settings)), drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), how.two_views))),
-      laps_(laps), draws_3d_(draws_3d), errors_(g.device->errorCount()) {
+      laps_(laps), what_(what), draws_3d_(draws_3d), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
@@ -423,6 +423,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
         throw std::runtime_error("output size " + std::to_string(width) + "x" + std::to_string(height) + " is outside this "
                                  "device's 2D texture limit: each side from 1 to " + std::to_string(most) + " pixels");
       set_shutter(*p.settings, settings);
+      if (what_ == For::Openings) eval::choose_shutter(*p.settings, 1, 0);
       if (how.only_3d) eval::choose_shutter(*p.settings, flat ? 1 : 0, kFilmAngle);
       set_look(*p.settings, settings);
       set_output(*p.settings, settings);

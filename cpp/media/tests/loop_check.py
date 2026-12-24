@@ -401,11 +401,15 @@ def main() -> int:
         hold(all(turns) and len(set(new)) == len(new) and pid(env) == before,
              f"pictures, sheets and a video of four packages in turn, one of them edited, are a new daemon's ({turns.count(True)} of "
              f"{len(turns)})")
-        for command in (("render", packages["shapes"], "--entity", "--out", scratch / "ids"),
-                        ("pick", packages["shapes"], "--frame", 0, "--at", "5,5")):
-            p = run(*command)
-            hold(p.returncode == 1 and "PALLADION_FRAME_PATH=loop" in p.stderr and not (scratch / "ids").exists(),
-                 f"`{command[0]}{' --entity' * (command[0] == 'render')}` on this daemon: refused by name")
+        for name in ("both", "shapes"):
+            at, sized = [(x, y) for y in range(10, 180, 20) for x in range(10, 320, 20)], ("--preset", "preview", "--size", "320x180")
+            p = run("render", packages[name], "--entity", *sized, "--frames", "60", "--out", scratch / name)
+            q = run("pick", packages[name], *sized, "--frame", 60, *(f for x, y in at for f in ("--at", f"{x},{y}")))
+            hold(p.returncode == q.returncode == 0, f"{name}: `render --entity` and `pick` {(p.stderr + q.stderr).strip()[-300:]}")
+            ids = np.fromfile(scratch / name / "frames/000060.entity", np.uint32).reshape(180, 320)
+            picked = json.loads(q.stdout)["picked"]
+            hold([k["entity"] for k in picked] == [int(ids[y, x]) for x, y in at] and len({k["node"] for k in picked}) > 1,
+                 f"{name}: `pick` names what `render --entity` has at {len(at)} pixels, {len({k['node'] for k in picked})} nodes")
         # 90 frames of motion, then 60 that hold. One daemon plans them all, so the frame keys it remembers are asked for too.
         small, small_at = "320x180", (320, 180)
 

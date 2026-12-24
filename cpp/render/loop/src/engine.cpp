@@ -1154,26 +1154,31 @@ Engine::Holding Engine::holding() {
 }
 
 namespace {
-// The plan's node of the Output root a bytes sink reads: the one in the form of its layout (Sink::bytesLayout). A frame
-// can ask for several outputs at once (S16), one a layout. None, with why, when no root or more than one is that.
-std::optional<std::uint32_t> bytesRoot(const graph::Plan& p, BytesLayout layout, std::string* why) {
-  const std::string form = layout == BytesLayout::Nv12 ? kNv12Form : kRgba8Form;
+// The plan's product a bytes sink reads: the one in the form of its layout (Sink::bytesLayout) that an Output root names,
+// or the ids of the ids root. A frame can ask for several at once (S16), one a layout. None, with why, when no root or more
+// than one is that.
+std::optional<std::uint32_t> bytesProduct(const graph::Plan& p, BytesLayout layout, std::string* why) {
+  const bool ids = layout == BytesLayout::Ids;
+  const std::string form = ids ? "" : layout == BytesLayout::Nv12 ? kNv12Form : kRgba8Form;
   std::vector<std::uint32_t> named;
   std::string forms;
   for (const graph::Root& r : p.roots) {
-    if (r.kind != graph::RootKind::Output || !p.nodes[r.node].main) continue;
-    const std::string& f = p.products[*p.nodes[r.node].main].form;
-    if (f == form) named.push_back(r.node);
+    if (r.kind != (ids ? graph::RootKind::Ids : graph::RootKind::Output)) continue;
+    const auto product = ids ? p.nodes[r.node].ids : p.nodes[r.node].main;
+    if (!product) continue;
+    const std::string& f = p.products[*product].form;
+    if (ids || f == form) named.push_back(*product);
     forms += (forms.empty() ? "" : ", ") + f;
   }
   if (named.size() == 1) return named.front();
-  *why = "the sink reads its output's bytes in form '" + form + "', and the plan's outputs are " +
-         (forms.empty() ? "none" : "in " + forms);
+  *why = ids ? "the sink reads which entity each pixel is of, and the plan has " + std::string(named.empty() ? "no ids" : "several nodes' ids")
+             : "the sink reads its output's bytes in form '" + form + "', and the plan's outputs are " +
+                   (forms.empty() ? "none" : "in " + forms);
   return std::nullopt;
 }
 }  // namespace
 
-// The production rule: the Readback product slot, in the unit, of the Output root the sink reads (bytesRoot; the output
+// The production rule: the slot, in the unit, of the Readback product the sink reads (bytesProduct; the output
 // kinds write their bytes there, S16). A slot written nowhere in the unit (a retry that carries it) has no segment and takes no hold.
 std::vector<Engine::OutputSlot> Engine::outputSlots(const Described* d, BytesLayout layout, const graph::Unit& u,
                                                     AttemptId att, std::uint32_t round) const {
@@ -1182,11 +1187,11 @@ std::vector<Engine::OutputSlot> Engine::outputSlots(const Described* d, BytesLay
     slots = options_.outputSlots(att, round, u);
   } else if (d && d->plan) {
     std::string why;
-    const std::optional<std::uint32_t> root = bytesRoot(*d->plan, layout, &why);
+    const std::optional<std::uint32_t> read = bytesProduct(*d->plan, layout, &why);
     for (std::uint32_t s = 0; s < u.slots.size() && s < u.graph.slots.size(); ++s) {
       const graph::SlotSite& site = u.slots[s];
       const gpu::SlotDecl& decl = u.graph.slots[s];
-      if (site.role == graph::SlotSite::Role::Product && !site.shadow && site.node == root &&
+      if (site.role == graph::SlotSite::Role::Product && !site.shadow && site.index == read &&
           decl.kind == gpu::SlotKind::Bytes && decl.memory == gpu::Memory::Readback)
         slots.push_back(options_.heldSlotOf ? options_.heldSlotOf(u, s) : s);
     }
@@ -2844,7 +2849,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
                              ", and the job renders " + std::to_string(ours.width) + " x " + std::to_string(ours.height);
               if (surfaceWhy.empty()) c.surfaces.push_back(std::move(s));
             }
-        if (sink && sink->readsBytes() && ds.plan && !options_.outputSlots) bytesRoot(*ds.plan, sink->bytesLayout(), &bytesWhy);
+        if (sink && sink->readsBytes() && ds.plan && !options_.outputSlots) bytesProduct(*ds.plan, sink->bytesLayout(), &bytesWhy);
         if (options_.onContext) options_.onContext(c);
         it = atts_.emplace(e.att, std::move(rt)).first;
       }

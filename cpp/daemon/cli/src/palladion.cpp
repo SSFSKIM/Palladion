@@ -699,7 +699,8 @@ int pick(cli::Client& c, const Args& a) {
   if (a.frame < 0 || a.at.empty()) throw Usage("palladion pick takes --frame N and at least one --at X,Y");
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreatePickRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                      a.frame, &a.at, package_hash(a).c_str()));
+                                      a.frame, &a.at, package_hash(a).c_str(),
+                                      palladion::daemon::ipc::renderer_from_env().c_str()));
   const cli::Reply reply = c.call("pick", bytes(b));
   const auto* r = reply_as<W::PickReply>(reply);
   if (!print_outcome(r->outcome())) return kError;

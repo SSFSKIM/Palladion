@@ -285,6 +285,7 @@ table PickRequest {
   frame: long;
   points: [uint];   // x, y pairs
   package_hash: string;
+  renderer: string;  // as FrameRequest's: whose frame it is
 }
 table Picked {
   x: uint;
@@ -305,6 +306,7 @@ table PickReply {
   picked: [Picked];
   typeset_calls: ulong;
   backend_errors: uint;
+  renderer: string;  // "loop" or "present"
 }
 
 // encode: frames of a built package (every frame when `frames` is empty) to a video file at

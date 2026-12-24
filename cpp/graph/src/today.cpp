@@ -164,7 +164,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const bool still = all > 1 && scene::moving_steps(d) == 1, one_overlay = d.overlay.size() <= 1;
   const bool lamps_alone = roots.two_views && !roots.ids && still && one_overlay;
   const std::size_t light = scene::only_dims(s3) ? all : all / 2;
-  const std::size_t steps3 = lamps_alone ? 1 : all;
+  const std::size_t steps3 = lamps_alone || roots.ids_alone() ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);
   const std::vector<Input> surfaces = formula_surfaces(b, s3);
   std::vector<Input> cards;
@@ -227,8 +227,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     }
 
   // The overlay: one node per step with draws (equal hashes become one node).
-  std::vector<std::optional<NodeRef>> ov(d.overlay.size());
-  for (std::size_t k = 0; k < d.overlay.size(); ++k) {
+  std::vector<std::optional<NodeRef>> ov(roots.ids_alone() ? std::min<std::size_t>(1, d.overlay.size()) : d.overlay.size());
+  for (std::size_t k = 0; k < ov.size(); ++k) {
     if (d.overlay[k]->draws.empty()) continue;
     const auto node = [&](const ir::Hash& step, std::span<const Params> layers, std::vector<Input> runs) {
       std::vector<Input> read;
@@ -242,7 +242,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   }
 
   // The composite, per shutter step; a list of one holds for every step.
-  const std::size_t steps = std::max<std::size_t>({steps3, d.overlay.size(), 1});
+  const std::size_t steps = std::max<std::size_t>({steps3, ov.size(), 1});
   const auto at = [&](const std::vector<std::optional<NodeRef>>& v, std::size_t k) {
     const std::optional<NodeRef>& n = v.size() == 1 ? v[0] : v[k];
     return n ? Input::of(*n) : Input::absent();
@@ -260,7 +260,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     for (const auto& n : ov) overlay_in.push_back(n ? Input::of(*n) : Input::absent());
   for (std::size_t k = 0; k < steps && !pair; ++k) {
     view_in.push_back(at(v3, k));
-    overlay_in.push_back(d.overlay.empty() ? Input::absent() : at(ov, k));
+    overlay_in.push_back(ov.empty() ? Input::absent() : at(ov, k));
   }
   if (overlay_in.empty()) overlay_in.push_back(Input::absent());
   const Value look = Value::u32(std::uint32_t(view.look));
@@ -321,8 +321,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     return all;
   };
   NodeRef shown = comp;
-  for (const auto& e : d.effects)
+  for (const auto& e : d.effects) {
+    if (roots.ids_alone()) break;
     shown = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, params(*e), {{Input::of(shown)}, made(*e)});
+  }
   b.picture(shown);
   add_roots(b, shown, roots, comp);
   return b.build();
