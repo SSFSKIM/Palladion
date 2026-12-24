@@ -88,7 +88,8 @@ struct ShutterData {
 ///   near           as surfaces.h says, and in x one over the nearest surface's distance along the view's axis, as a float's
 ///                  bits; nothing where the view was not drawn
 ///   motion, glass  of what is solid and of the transparent layer
-///   lists, kinds   of the tiles, for the lookup alone, which files them once more by its overlay; queue: motion()'s own
+///   lists, kinds   of the tiles, for the lookup alone, which files them once more by its overlay; queue: motion()'s own, and
+///                  need()'s, of a view with a transparent layer, the tiles whose finished picture some tile reads
 ///
 /// With transparent surfaces or cards there is an engine.shutter.glass over each of the two lit views: their layer by itself,
 /// lit as engine.lit3d lights what is transparent. Its ports are engine.lit3d's, of which it reads the formulas and the last

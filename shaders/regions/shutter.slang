@@ -54,7 +54,10 @@ struct ViewRef {
     uint wholeRecords;
     uint layered;
     uint4* wholeSamples;
-    uint4 pad;
+    // The finished picture, the layer with it, in the tiles that some ALONG_GLASS tile reads (view3d/motion.slang's
+    // csFinishGiven): the first view's alone.
+    DescriptorHandle<Texture2D<float4>> sharpOw;
+    DescriptorHandle<Texture2D<float4>> sharpS;
     DescriptorHandle<Texture2D<float4>> ow;
     // `s` has the coverage beside the radiance, so that with one light only it is read
     DescriptorHandle<Texture2D<float4>> s;
@@ -779,11 +782,6 @@ float integral(float x) {  // the cubic filter's, from 0 to x
     const float r = a < 1.0 ? a * (1.0 + a * a * (0.375 * a - 0.8333333)) : -0.16666667 + a * (2.0 + a * (-2.0 + a * (0.8333333 - 0.125 * a)));
     return x < 0.0 ? -r : r;
 }
-#ifdef GIVEN
-static const bool kFinishes = false;  // nobody stores the finished picture of a given view as yet
-#else
-static const bool kFinishes = true;
-#endif
 struct Filter { DescriptorHandle<SamplerState> between; };  // after the overlays' records
 static const int kColumns = 128;
 // What a kernel leaves of a pixel.
@@ -824,7 +822,7 @@ void codes(uint2 tile, uint i) {
 #else
 void leave(uint2 out, float3 linear) { g.picture[out] = roundHalf4(float4(linear, 1)); }
 #endif
-// `whole`: the finished picture, what is transparent with it, which is stored where such a tile reads (motion.slang's csFinish).
+// `whole`: the finished picture, what is transparent with it, which is stored where such a tile reads (motion.slang's csFinish, csFinishGiven).
 void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, out float4 ow, out float3 s) {
     // Where what is seen here at the shutter's two ends is in the view: `time` as along() has it.
     float2 a = at - 0.5 + r.time.x / (r.time.z - r.time.y) * motion, b = at - 0.5 - (1.0 - r.time.x) / (r.time.z - r.time.y) * motion;
@@ -847,7 +845,9 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, out float
         const float place = row + slope * (clamp(column, low, high) - low);
         const float2 on = ((steep ? float2(place, column) : float2(column, place)) + 0.5) * texel;
 #ifdef GIVEN
-        const float4 c = oneLight() ? r.s.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0);
+        float4 c;
+        if (oneLight()) c = whole ? r.sharpS.SampleLevel(between, on, 0.0) : r.s.SampleLevel(between, on, 0.0);
+        else c = whole ? r.sharpOw.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0);
 #else
         const float4 c = whole ? r.sharpOw.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0);
 #endif
@@ -855,11 +855,7 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, out float
         sum.low = min(sum.low, c);
         sum.high = max(sum.high, c);
         if (oneLight()) continue;
-#ifdef GIVEN
-        const float3 d = r.s.SampleLevel(between, on, 0.0).xyz;
-#else
         const float3 d = whole ? r.sharpS.SampleLevel(between, on, 0.0).xyz : r.s.SampleLevel(between, on, 0.0).xyz;
-#endif
         sum.d += w * d;
         sum.lowS = min(sum.lowS, d);
         sum.highS = max(sum.highS, d);
@@ -895,7 +891,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     float4 ow = float4(0);
     float3 s = float3(0);
     bool moved = false;
-    if (kind == ALONG || (kind == ALONG_GLASS && kFinishes)) {
+    if (kind == ALONG || kind == ALONG_GLASS) {
         const float2 motion = oneMotion<kind == ALONG_GLASS ? 1u : 0u>(tile, at);
         moved = any(motion != 0.0);
         if (moved) lightAlong<kind == ALONG_GLASS>(g.views[0], at, motion, ow, s);
