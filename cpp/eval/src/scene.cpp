@@ -2792,6 +2792,10 @@ bool SceneEvaluator::draws_3d() const {
     if (const NodePrep& p = impl_->nodes[i]; p.kind == schema::NodeKind::Surface || p.card == std::int32_t(i)) return true;
   return false;
 }
+std::int32_t SceneEvaluator::colored_by_vertices() const {
+  const auto at = std::ranges::find_if(impl_->nodes, [](const NodePrep& p) { return p.vertex_colors; });
+  return at == impl_->nodes.end() ? -1 : std::int32_t(at - impl_->nodes.begin());
+}
 std::uint32_t SceneEvaluator::entity(std::uint32_t node) const {
   return node < impl_->nodes.size() ? impl_->nodes[node].entity : 0;
 }

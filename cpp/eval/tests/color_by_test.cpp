@@ -210,6 +210,27 @@ TEST(ColorBy, AMeshIsMeasuredByTheNumbersOfItsVertices) {
   }
 }
 
+TEST(ColorBy, ASceneTellsWhichMeshHasColoursAtItsVertices) {
+  for (const bool colored : {true, false}) {
+    Package s;
+    s.mesh(0);
+    const std::uint32_t n = s.mesh(0);
+    s.camera();
+    s.t().root = s.frames(1);
+    S::MeshDataT mesh;
+    mesh.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0}, mesh.indices = {0, 1, 2};
+    if (colored) mesh.colors = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    flatbuffers::FlatBufferBuilder fb;
+    fb.Finish(S::MeshData::Pack(fb, &mesh));
+    surface_of(s, n).source.AsMeshResource()->data = std::make_unique<S::ResourceRef>(s.ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
+    const auto b = build(s);
+    ASSERT_TRUE(b);
+    const auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    EXPECT_EQ(e->colored_by_vertices(), colored ? std::int32_t(n) : -1);
+  }
+}
+
 TEST(ColorBy, AMeshIsMeasuredByItsVerticesAndAStatedRangeIsKept) {
   Package s;
   const std::uint32_t a = s.mesh(0);

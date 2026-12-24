@@ -279,8 +279,10 @@ std::string the_loops_alone(const PackageFacts& f, const std::function<bool()>& 
 
 PackageFacts facts_of(const dl::PackageFrames& package) {
   const schema::ScenePackage& scene = *package.container().package();
-  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package), beats_of(scene), loop_only(scene),
-                         lamp_that_casts(scene), package.evaluator().draws_3d()};
+  PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package), beats_of(scene), loop_only(scene),
+                   lamp_that_casts(scene), package.evaluator().draws_3d()};
+  if (const std::int32_t at = package.evaluator().colored_by_vertices(); out.loop_only.empty() && at >= 0)
+    out.loop_only = "node " + std::to_string(at) + " has a colour at each vertex, which only the frame loop draws";
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
   std::lock_guard lock(f.m);

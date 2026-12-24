@@ -380,6 +380,8 @@ class SceneEvaluator {
   std::int64_t duration() const;
   /// Whether it has a node that is drawn in the 3D pass: a surface, or a card.
   bool draws_3d() const;
+  /// The first node whose mesh has a colour at each vertex, which the package's own table does not say; -1: none.
+  std::int32_t colored_by_vertices() const;
 
   /// The entity a frame's entity buffer and its snapshot's draws hold for `node` (FD5; the
   /// entries are package.fbs's table Entity): the lowest entry naming the node with sub_element
