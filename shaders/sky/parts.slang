@@ -62,6 +62,7 @@ float4 ofBytes4(uint w) { return float4(w & 0xffu, w >> 8 & 0xffu, w >> 16 & 0xf
 struct Round {
     float4 part;
     Opens opens;
+    float3 about;  // the normal that the two are told about
 };
 // Two halves in a word, with no type of 16 bits, which the device is not asked for.
 uint halves(float2 v) { return packHalf2x16(v); }

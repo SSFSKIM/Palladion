@@ -23,7 +23,7 @@ struct FrontArrives : IArriving {
     float share(uint lamp) { return found ? lampArrives(front->shares[side], sPixel, at, lamp) : 1.0; }
     Round around(Lit* lit, float up) {
         if (!found) return allArrives(up);
-        return roundIn(front->around[side], sPixel, at.index, leans, at.normal.z, up);
+        return roundIn(front->around[side], sPixel, at, leans, up);
     }
 }
 float3 litRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool front) {

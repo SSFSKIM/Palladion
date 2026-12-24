@@ -11,7 +11,7 @@ struct Arriving : IArriving {
     bool leans;  // an image leans the surface from its normal
     float share(uint lamp) { return lampArrives(shares, p, at, lamp); }
 #ifdef VIEW_AROUND
-    Round around(Lit* lit, float up) { return roundIn(lit->around, p, at.index, leans, at.normal.z, up); }
+    Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
 #endif
 };
 

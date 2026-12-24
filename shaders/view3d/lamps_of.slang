@@ -32,22 +32,23 @@ struct Lit {
 };
 #ifdef VIEW_ALL_ROUND
 Round allArrives(float up) {
-    Round o = { float4(openSky(up), 1.0), { float4(kAllOpen, 0, 0, 0), 0.0 } };
+    Round o = { float4(openSky(up), 1.0), { float4(kAllOpen, 0, 0, 0), 0.0 }, float3(0, 0, 1) };
     return o;
 }
-// Of surface `index` of pixel `p`, whose normal's z is `even`; an image leans it to `up`. Of one past the room for the others,
-// whose frame is drawn again, nothing is known.
-Round roundIn(LitRound at, int2 p, uint index, bool leans, float even, float up) {
+// Of a surface of pixel `p`; where an image leans it, its normal's z is `up`. Of one past the room for the others, whose frame
+// is drawn again, nothing is known.
+Round roundIn(LitRound at, int2 p, Surface s, bool leans, float up) {
     if (uint64_t(at.rest) == 0u) return allArrives(up);
     Round o = (Round)0;
-    if (index == kFirstSurface) {
+    o.about = facing(s.normal, s.flat);
+    if (s.index == kFirstSurface) {
         const int3 t = int3(p, 0);
         o.part = at.part.Load(t), o.opens = opensOf(at.a.Load(t), at.b.Load(t));
-    } else if (index < at.room) {
-        const uint4 r = at.rest[index];
+    } else if (s.index < at.room) {
+        const uint4 r = at.rest[s.index];
         o.part = aroundOf(r.xy), o.opens = opensOf(r.zw);
     }
-    if (leans) o.part = leantSky(o.part, even, up);
+    if (leans) o.part = leantSky(o.part, s.normal.z, up);
     return o;
 }
 #endif
@@ -77,13 +78,16 @@ struct AllArrives : IArriving {
 }
 
 #ifdef VIEW_ALL_ROUND
-// The sky and the fill, of which `part` arrives. The mirrored part of the sky is darkened as the whole of the sky is.
+// The sky and the fill, of which what `round` says arrives: of the mirrored part of the sky as much as its lobe finds open. Where
+// the shaded normal is not the one that this is told about, the eye is put where that one would mirror it alike.
 float3 allRound(AroundLight* c, Scattering s, Lobe lobe, Round round) {
     const float4 part = round.part;
     const float3 even = c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z;
     const float3 mirrored = skyLight(s, lobe, c->overhead.rgb, c->horizon.rgb, c->ground.rgb).mirrored;
     const float3 fill = c->fill.rgb * max(1.0 + dot(c->lean.xyz, s.normal), 0.0);
-    return lobe.matte * even + mirrored * saturate(part.x + part.y + part.z) + evenLight(s, lobe, fill).total() * part.w;
+    const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
+    const float3 open = mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b);
+    return lobe.matte * even + mirrored * open + evenLight(s, lobe, fill).total() * part.w;
 }
 #endif
 
