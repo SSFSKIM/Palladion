@@ -1,4 +1,4 @@
-// The expression nodes' test world (C12 N4's 2D nodes, M3), shared by the trace-device tests and the identity harness:
+// The expression nodes' test world (C12 N4's 2D nodes, M3), shared by the trace-device tests and pld-exprnodes-check:
 // the registry (N3's tuning, engine.expr_surface, the Tape evaluator or a package's Kernel evaluator, and a test-only
 // consumer), a frame of kernel draws and its graph, its instance on a device, and the products read back.
 //
@@ -356,7 +356,7 @@ inline graph::PassCut priced(Pass p, const Coefficients& c, const std::vector<Wo
 struct Products {
   std::vector<std::vector<std::uint32_t>> words;
   std::string error;
-  /// One surface's streams, as today's Prepass writes them for it alone. Empty where the capture does not hold them.
+  /// One surface's streams. Empty where the capture does not hold them.
   std::span<const std::uint32_t> of(const FrameSetup::Placed& s) const {
     const std::span<const std::uint32_t> w(words.at(s.group));
     const std::uint64_t first = s.offset / 4, count = s.layout.bytes() / 4;
