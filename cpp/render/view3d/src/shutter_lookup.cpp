@@ -148,7 +148,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
         return p;
       }
       case Shade: {
-        auto p = picture(tile_step::lists({asked.glass}), Write);
+        auto p = picture(tile_step::lists(tile_step::with_overlays({asked.glass}, overlays)), Write);
         if (asked.several) p.uses.push_back(own(Varied, ReadWrite, cs));
         if (member.bits) codes_step::add_uses(p, codes, Write);
         return p;
@@ -158,7 +158,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
         p.uses.push_back(own(Varied, Read, indirect));
         return p;
       }
-      case Codes: return codes_step::pass(codes, SlotRef::own(Values), SlotRef::own(Queue), {asked.glass});
+      case Codes: return codes_step::pass(codes, SlotRef::own(Values), SlotRef::own(Queue), {asked.glass, false, !overlays.empty()});
     }
     throw std::logic_error("shutter lookup: no such pass");
   };
@@ -307,7 +307,7 @@ void record(RecordContext& c, const Member& member) {
   }
   const U codes = member.codes_slots();
   if (pass == Codes) {
-    codes_step::record(by, c.pipelines[member.codes_pipelines() + codes_step::kPipelines - 1], codes, SlotRef::own(Values), SlotRef::own(Queue), {asked.glass});
+    codes_step::record(by, c.pipelines[member.codes_pipelines() + codes_step::kPipelines - 1], codes, SlotRef::own(Values), SlotRef::own(Queue), {asked.glass, false, overlays > 0});
     e->end();
     return;
   }
@@ -327,9 +327,10 @@ void record(RecordContext& c, const Member& member) {
   else {
     Push coded;
     if (member.bits) coded = codes_step::at_once(by, codes, p);
+    const auto drawn = tile_step::with_overlays({asked.glass}, by, Overlay, overlays);
     for (U k = 0; k < tile_step::kKinds; ++k)
       for (const bool bare : {false, true}) {
-        if (!tile_step::listed(k, bare, {asked.glass})) continue;
+        if (!tile_step::listed(k, bare, drawn)) continue;
         const bool codes_too = member.bits && codes_step::at_once(k, bare);
         Push& q = codes_too ? coded : p;
         q.which = bare ? tile_step::kKinds + k : k;

@@ -390,7 +390,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
   const SlotRef drawn = member.bits ? SlotRef::own(codes + codes_step::kPicture) : SlotRef::output();
   const auto& pictures = nodes.front().inputs[Pictures];
   const U cards = cards_slot(member, several);
-  const tile_step::Has has{glassy, !pictures.empty()};
+  const tile_step::Has has = tile_step::with_overlays({glassy, !pictures.empty()}, overlays);
   const std::optional<SlotRef> tile_words = pictures.empty() ? std::nullopt : std::optional(SlotRef::own(cards + moment_step::Tiles));
   if (!pictures.empty()) std::ranges::copy(moment_step::slots(), std::back_inserter(f.slots));
   // What a kernel reads the cards themselves by.
@@ -783,7 +783,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   const bool one = one_light(c.frame), glassy = member.glass && has_glass(c.frame);
   const CardPictures* pictures = pictures_of(c.frame);
   const U cards = cards_slot(member, overlays > 1), card_first = card_pipelines(member);
-  const tile_step::Has has{glassy, pictures != nullptr};
+  const tile_step::Has has{glassy, pictures != nullptr, overlays > 0};
   const moment_step::Shape cards_shape{c.width, c.height, margin, room.width, room.height};
   const auto glass_pipelines = [&] { return c.pipelines.subspan(GlassStep); };
   switch (pass) {
@@ -1061,9 +1061,10 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   else {
     Push coded;
     if (member.bits) coded = codes_step::at_once({c, e}, codes, p);
+    const auto drawn = tile_step::with_overlays(has, {c, e}, Overlay, overlays);
     for (U k = 0; k < tile_step::kKinds; ++k)
       for (const bool bare : {false, true}) {
-        if (!tile_step::listed(k, bare, has)) continue;
+        if (!tile_step::listed(k, bare, drawn)) continue;
         const bool codes_too = member.bits && codes_step::at_once(k, bare);
         Push& q = codes_too ? coded : p;
         q.which = bare ? tile_step::kKinds + k : k;

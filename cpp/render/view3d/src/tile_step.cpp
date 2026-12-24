@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "palladion/render/regions/composite.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
 
 namespace palladion::render::view3d::tile_step {
@@ -32,6 +33,20 @@ std::vector<gpu::ComputePipelineDesc> pipelines() {
   std::vector<gpu::ComputePipelineDesc> out;
   for (const char* entry : kEntries) out.push_back({module(), entry, std::string("shutter.tiles.") + entry});
   return out;
+}
+
+Has with_overlays(Has has, std::span<const InputShape> overlays) {
+  has.laden = false;
+  for (const InputShape& o : overlays)
+    if (o.type) has.laden = true, has.bare = has.bare && o.form == regions::kOverlayTiled;
+  return has;
+}
+Has with_overlays(Has has, const Named& by, U port, U overlays) {
+  has.laden = false;
+  for (U k = 0; k < overlays; ++k)
+    if (by.address(SlotRef::input(port, std::int32_t(k), regions::OverlayPixels)))
+      has.laden = true, has.bare = has.bare && by.address(SlotRef::input(port, std::int32_t(k), regions::OverlayTiles));
+  return has;
 }
 
 PassTemplate uses(Pass pass, const Where& at, U layers, bool kept) {

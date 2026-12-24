@@ -27,16 +27,23 @@ static_assert(std::size(kPictures) == kKinds);
 /// What a frame has beyond solid things. Which lists can have a tile then, and how many those are.
 struct Has {
   bool glass = false, cards = false;  // cards that are read as pictures
+  // Tiles that have something of an overlay, and tiles that have nothing: with none all are bare, and none is where one keeps
+  // a record of every pixel. A kernel that no tile can need is not asked for, so that no frame waits for it to be compiled.
+  bool laden = true, bare = true;
 };
 constexpr bool listed(U kind, bool bare, Has has) {
   if (kind >= kBoth) return has.cards && !bare;
-  return has.glass || (kind != kAlongGlass && kind != kGlass);
+  if (!has.glass && (kind == kAlongGlass || kind == kGlass)) return false;
+  return bare ? has.bare : has.laden || has.cards;
 }
 constexpr U lists(Has has) {
   U n = 0;
   for (U k = 0; k < kKinds; ++k) n += listed(k, false, has) + listed(k, true, has);
   return n;
 }
+/// The same with the frame's overlays: by their shapes, or by what a pass that reads them is given.
+Has with_overlays(Has, std::span<const graph::InputShape> overlays);
+Has with_overlays(Has, const shutter_step::Named&, U port, U overlays);
 
 /// In the order in which a view's are run, Need of the first view alone and Kinds after the last; and of the pipelines.
 enum class Pass : U { Sweep, Clear, Again, Lists, Need, Kinds, File };
