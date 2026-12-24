@@ -43,6 +43,7 @@ struct Look {
     uint views, still;  // still: the camera, too
     float apart, close; // px between a tile's instants, and where they are few
     uint least, pad;
+    float* turn;   // [slot]: by how many degrees it turns while the shutter is open
     float4* bend;  // [2 a pixel of the view]: how far off in px, and how deep, is what bends there, as the shutter opens and closes
 };
 static const uint kBends = 0x8000u;  // slots from here on: surfaces whose own points move
@@ -785,9 +786,42 @@ float4 weights(float f) {
 }
 struct Found { float2 at; float depth; bool any; uint near; float seen; bool whole; };  // near, seen: as the view has them; whole: all pixels about it are its own
 bool within(int2 on) { return all(on >= 0) && all(on < int2(S->width, S->height)); }
+#ifdef COUNT
+static uint sRelit = 0u;
+#endif
+// What turns fast has other light at the instant than in the view: how much more, at the point that is seen there. RELIGHT: from
+// so many degrees in the shutter on.
+float4 relit(uint k, Found f, float t) {
+#ifdef RELIGHT
+    if (k != 0u || f.near == 0u || p.m->turn[slotOf(f.near)] < RELIGHT) return 0.0;
+    const int2 xy = clamp(int2(floor(f.at)), int2(0), int2(S->width, S->height) - 1);
+    uint id = 0u;
+    float off = 9.0;
+    for (uint s = 0; s < 4u; ++s) {
+        const uint at = ids[0].Load(xy, int(s));
+        if (at == 0u || p.m->slot[drawOf(at)] != slotOf(f.near)) continue;
+        const float e = distance(float2(xy) + k4[s], f.at);
+        if (e < off) off = e, id = at;
+    }
+    if (id == 0u) return 0.0;
+    const Draw d = S->draws[drawOf(id)];
+    const uint view = p.m->view[0].step, now = min(uint(t * float(S->nsteps)), S->nsteps - 1u);
+    const Corners c = cornersOf(d, primOf(id, d), view);
+    const Matrix m = matrixAt(d, float(view));
+    const float2 share = sharesAt(lineOf(S->cams[S->moving != 0u ? view : 0u], f.at), placed(m, c.p[0]), placed(m, c.p[1]), placed(m, c.p[2]));
+    const Light a = shadeSpot(drawOf(id), spotOf(d, c, m, share, view), view), b = shadeSpot(drawOf(id), spotOf(d, c, matrixAt(d, t * float(S->nsteps)), share, now), now);
+#ifdef COUNT
+    ++sRelit;
+#endif
+    return a.lit > 0.0 && b.lit > 0.0 ? float4(b.c - a.c, 0.0) : float4(0.0);
+#else
+    return 0.0;
+#endif
+}
 // The light at a place of a view, through the cubic that the engine reads it with. In the layer under the first view, that of
 // the view itself where it shows the same surface. BYTHING: what lies behind something is read without the pixels of that.
-void readAt(uint k, Found f, inout Sum sum) {
+void readAt(uint k, Found f, float t, inout Sum sum) {
+    const float4 more = relit(k, f, t);
     const float2 low = floor(f.at - 0.5), in_ = f.at - 0.5 - low;
     const float4 wx = weights(in_.x), wy = weights(in_.y);
     float4 o = 0.0, l = 0.0, oLow = 1e30, oHigh = -1e30, lLow = 1e30, lHigh = -1e30, oOwn = 0.0, lOwn = 0.0;
@@ -822,11 +856,11 @@ void readAt(uint k, Found f, inout Sum sum) {
         if (sort) { const float v = max(w, 0.0); oOwn += v * a, lOwn += v * b, own += v; if (w > most) most = w, oMost = a, lMost = b; }
         if ((x == 1u || x == 2u) && (y == 1u || y == 2u)) oLow = min(oLow, a), oHigh = max(oHigh, a), lLow = min(lLow, b), lHigh = max(lHigh, b);
     }
-    if (others && own <= 1e-3) { sum.o += oMost.rgb, sum.l += lMost.rgb, sum.a += lMost.a; return; }
-    if (others) { sum.o += oOwn.rgb / own, sum.l += lOwn.rgb / own, sum.a += lOwn.a / own; return; }
+    if (others && own <= 1e-3) { sum.o += oMost.rgb, sum.l += lMost.rgb + more.rgb * lMost.a, sum.a += lMost.a; return; }
+    if (others) { sum.o += oOwn.rgb / own, sum.l += (lOwn.rgb + more.rgb * lOwn.a) / own, sum.a += lOwn.a / own; return; }
     sum.o += clamp(o, oLow, oHigh).rgb;
     l = clamp(l, lLow, lHigh);
-    sum.l += l.rgb, sum.a += l.a;
+    sum.l += max(l.rgb + more.rgb * saturate(l.a), 0.0), sum.a += l.a;
 }
 Found nothing(float2 x) { return { x, 1e31, false, 0u, 0.0, true }; }
 #ifndef LOOSE
@@ -1116,11 +1150,11 @@ void csLook(uint3 g : SV_GroupID, uint3 l : SV_GroupThreadID) {
             if (other && f.any && (!met.any || f.depth < met.depth)) InterlockedAdd(p.counts[15], 1u);
         }
 #endif
-        if (f.any) { readAt(k, f, sum); continue; }
+        if (f.any) { readAt(k, f, t, sum); continue; }
         ++hidden;
 #if UNDER
         f = lookIn(LAYER, first, x, t, lastUnder);
-        if (f.any) { readAt(LAYER, f, sum); continue; }
+        if (f.any) { readAt(LAYER, f, t, sum); continue; }
 #endif
         wanting[i >> 5u] |= 1u << (i & 31u);
         ++lost;
@@ -1157,7 +1191,7 @@ void csLook(uint3 g : SV_GroupID, uint3 l : SV_GroupThreadID) {
             const uint2 own = nearAt(k, int2(xy));
             f.at = 2.0 * x - later(k, slotOf(own.x), asfloat(own.y), x, t).xy, f.near = own.x, f.whole = true;
 #endif
-            readAt(k, f, sum);
+            readAt(k, f, t, sum);
         }
 #endif
     }
@@ -1169,7 +1203,7 @@ void csLook(uint3 g : SV_GroupID, uint3 l : SV_GroupThreadID) {
     InterlockedAdd(p.counts[1], hidden);
     InterlockedAdd(p.counts[2], lost);
     InterlockedAdd(p.counts[3], traced);
-    InterlockedAdd(p.counts[8], sTried), InterlockedAdd(p.counts[9], sSteps), InterlockedAdd(p.counts[10], sFound), InterlockedAdd(p.counts[11], first->n);
+    InterlockedAdd(p.counts[8], sTried), InterlockedAdd(p.counts[9], sSteps), InterlockedAdd(p.counts[10], sFound), InterlockedAdd(p.counts[11], first->n), InterlockedAdd(p.counts[12], sRelit);
     if (lost != 0u) InterlockedAdd(p.counts[5], 1u);
 #endif
 }

@@ -424,8 +424,8 @@ struct Moves { U n; float way; float v[8][4]; U of[8]; float z[8][3]; float low[
 struct Warp { float r[3][4]; };
 struct ViewData { Address there = 0, back = 0, moves = 0; U step = 0; float when = 0, from = 0, to = 1; U pad[2]{}; };
 static_assert(sizeof(ViewData) == 48);
-struct LookData { ViewData view[2]; Address slot = 0; U views = 1, still = 0; float apart = 2.5f, close = 1; U least = 8, pad = 0; Address bend = 0; };
-static_assert(sizeof(LookData) == 136);
+struct LookData { ViewData view[2]; Address slot = 0; U views = 1, still = 0; float apart = 2.5f, close = 1; U least = 8, pad = 0; Address turn = 0, bend = 0; };
+static_assert(sizeof(LookData) == 144);
 constexpr U kBends = 0x8000;  // slots from here on: surfaces whose own points move
 constexpr U kColumns = 129;
 struct SceneData {
@@ -703,6 +703,14 @@ class Study {
     if (bending && views != 1) fail("a surface that bends: one view only");
     Buffer back = keep_(g.buffer(std::size_t(w) * h * 8, true)), bend = keep_(g.buffer(bending ? std::size_t(w) * h * 32 : 32, true));
     data.bend = bend.a;
+    std::vector<float> turns(0x10000, 0);
+    for (U s = 1; s < first.size(); ++s) {
+      const Matrix &a = f.matrices[f.draws[first[s]].first], &z = f.matrices[f.draws[first[s]].first + f.steps - 1];
+      double trace = 0, size = 0;  // of the turn from one to the other, for poses that scale all ways alike
+      for (int i = 0; i < 3; ++i) for (int k = 0; k < 3; ++k) trace += double(z.r[i][k]) * a.r[i][k], size += double(a.r[i][k]) * a.r[i][k];
+      turns[s] = float(std::acos(std::clamp((3 * trace / size - 1) / 2, -1., 1.)) * 57.29578);
+    }
+    data.turn = keep_(g.upload(turns)).a;
     std::vector<U> listed(std::size_t(across) * down, ~0u);
     for (U k = 0; k < ntiles; ++k) if ((tile_list[k] >> 16) < down) listed[(tile_list[k] >> 16) * across + (tile_list[k] & 0xffff)] = k;
     std::size_t dropped = 0, table_bytes = 0;
@@ -733,7 +741,7 @@ class Study {
     }
     { g.once([&](VkCommandBuffer c) { const VkClearColorValue none{.uint32 = {~0u, ~0u, ~0u, ~0u}}; const VkImageSubresourceRange r{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}; vkCmdClearColorImage(c, nearest[2].i, VK_IMAGE_LAYOUT_GENERAL, &none, 1, &r); }); }
     Buffer look_ = keep_(g.upload(std::vector<LookData>{data}));
-    const std::string d = "-DUNDER=" + std::to_string(under) + " -DHIDDEN=" + std::to_string(hidden) + (hidden ? " -DMOMENTS=8 -DTLASES=" + std::to_string(kept) : "") + " -DRAYS=16 -DALONE=" + std::to_string(alone) + (path == "line" ? " -DLINE=1" : "") + (by_thing ? " -DBYTHING=1" : "") + (env("LOOSE").empty() ? "" : " -DLOOSE=" + env("LOOSE")) + (layered ? " -DLAYERED=1" : "") + (env("PROBE").empty() ? "" : " -DPROBE=1");
+    const std::string d = "-DUNDER=" + std::to_string(under) + " -DHIDDEN=" + std::to_string(hidden) + (hidden ? " -DMOMENTS=8 -DTLASES=" + std::to_string(kept) : "") + " -DRAYS=16 -DALONE=" + std::to_string(alone) + (path == "line" ? " -DLINE=1" : "") + (by_thing ? " -DBYTHING=1" : "") + (env("LOOSE").empty() ? "" : " -DLOOSE=" + env("LOOSE")) + (layered ? " -DLAYERED=1" : "") + (env("PROBE").empty() ? "" : " -DPROBE=1") + (env("RELIGHT").empty() ? "" : " -DRELIGHT=" + env("RELIGHT"));
     const auto passes = [&](bool count) {
       std::vector<Pass> list_;
       const std::string e = d + (count ? " -DCOUNT=1" : "");
@@ -779,7 +787,7 @@ class Study {
     const double px = double(ntiles) * 256;
     more << ",\"views\":" << views << ",\"places\":" << fine << ",\"under\":" << under << ",\"hidden\":" << hidden << ",\"path\":\"" << path_ << "\",\"tiles\":" << px / w / h << ",\"instants\":" << n[0] / px << ",\"dropped\":" << dropped
          << ",\"hidden_share\":" << double(n[1]) / n[0] << ",\"lost_share\":" << double(n[2]) / n[0] << ",\"lost_pixels\":" << n[5] / px << ",\"hidden_rays_a_pixel\":" << n[3] / px << ",\"under_rays_a_pixel\":" << n[4] / px << ",\"things_a_tile\":" << n[11] / px << ",\"tried_an_instant\":" << double(n[8]) / n[0] << ",\"steps_an_instant\":" << double(n[9]) / n[0] << ",\"found_an_instant\":" << double(n[10]) / n[0]
-         << ",\"probed\":" << n[12] << ",\"other_thing\":" << double(n[13]) / std::max(1u, n[12]) << ",\"other_part\":" << double(n[14]) / std::max(1u, n[12]) << ",\"other_is_nearer\":" << double(n[15]) / std::max(1u, n[12])
+         << ",\"relit_an_instant\":" << double(n[12]) / n[0] << ",\"probed\":" << n[12] << ",\"other_thing\":" << double(n[13]) / std::max(1u, n[12]) << ",\"other_part\":" << double(n[14]) / std::max(1u, n[12]) << ",\"other_is_nearer\":" << double(n[15]) / std::max(1u, n[12])
          << ",\"contrast\":" << contrast << ",\"edges\":" << n[6] << ",\"edges_with_rays\":" << n[7]
          << ",\"table_mb\":" << double(table_bytes) / 1e6 << ",\"slots\":" << first.size() << ",\"bending\":" << bending << ",\"instances\":" << instances << ",\"top_mb\":" << double(top_bytes) / 1e6;
     if (fine == 64) std::printf("{\"what\":\"arm\",\"name\":\"%s\",\"size\":\"%ux%u\"%s}\n", name.c_str(), w, h, more.str().c_str()), std::fflush(stdout);
