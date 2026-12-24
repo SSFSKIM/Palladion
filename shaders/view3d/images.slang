@@ -3,13 +3,15 @@
 // lines on it (SurfaceLines); and the colours that its corners have, or that the numbers there stand for. Every path that shades a triangle asks here.
 //
 // A draw's images are entries among the draws' records (abi.h, ImageHead and SurfaceImage): the first is of what its
-// corners hold, and one follows for each kind in meta.x, in the order of the kinds, and one for the lines. A draw without images has the first one, too, where kFlagMore is set.
+// corners hold, and one follows for each kind in meta.x, in the order of the kinds, one for the lines, and those of the
+// cutters that take part of it away. A draw without images has the first one, too, where kFlagMore or kFlagOpened is set.
 #pragma once
 #include "corners.slang"
 #include "surface_image.slang"
 static const uint kImageKinds = 63u;  // of meta.x >> 2
 static const uint kFlagMore = 2048u;  // of meta.x, and a chunk's: its entries say more than its images
-static const uint kFirstImageFrom = 12u;  // of meta.x, above every flag (prepare.h)
+static const uint kFlagOpened = 4096u;  // likewise: cutters take part of it away
+static const uint kFirstImageFrom = 13u;  // of meta.x, above every flag (prepare.h)
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
 enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 };
 
@@ -21,7 +23,14 @@ struct ImageHead {
     uint color;          // as uv: linear r, g, b and opacity at each corner, or 0
     uint value, stride;  // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
     float scale, shift;  // which make its place in the colours of it
-    uint pad;
+    uint cutters;        // how many cutters take part of the draw away: CutterShapes and as many CutterPlaces come last
+};
+struct CutterShapes {
+    uint shape[4];  // package.fbs, CutterShape
+    uint pad[8];
+};
+struct CutterPlace {
+    float4 rows[3];  // from the draw's own space to the cutter's
 };
 
 struct SurfaceLines {
@@ -37,10 +46,14 @@ struct SurfaceLines {
 #ifdef VIEW_IMAGES  // `flags`: a look's meta.x, or a chunk's
 bool hasImages(uint flags) { return (flags & (kImageKinds << 2 | kFlagMore)) != 0u; }  // or what else the entries say
 bool leansBy(uint flags) { return (flags >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
-bool isCut(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
+bool isHoled(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
+bool isOpened(uint flags) { return (flags & kFlagOpened) != 0u; }
+bool isCut(uint flags) { return isHoled(flags) || isOpened(flags); }  // not all its samples show
 #else
 bool hasImages(uint flags) { return false; }
 bool leansBy(uint flags) { return false; }
+bool isHoled(uint flags) { return false; }
+bool isOpened(uint flags) { return false; }
 bool isCut(uint flags) { return false; }
 #endif
 
@@ -80,13 +93,14 @@ float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 
 // Past a few images a pixel the smallest copy is read whatever the number.
 float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by), dot(m.v.xy, by)), -8.0, 8.0); }
 
+static const float2 kSamplePlaces[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
+
 // Which of a pixel's four samples see the triangle, where an image cuts holes into its surface. Seen from near, a sample
 // sees it where the image's alpha is over the threshold; where a sample covers many texels, the image also says how much of
 // them is no hole (pictures.h, Kind::Cut), and so large a share of the samples sees it. Of the sixteen
 // samples of a block of four pixels exactly that share, and which ones another draw, triangle and block has at random, so
 // that what lies behind shows through several layers by as much as it should.
 uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
-    static const float2 kSamples[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
     const ImageHead head = *(ImageHead*)entry;
     const SurfaceImage m = entry[countbits(d.meta.x >> 2 & kImageKinds)];  // the last kind
@@ -106,10 +120,54 @@ uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint 
     const uint block = ((pixel.x ^ pixel.y) & 1u) * 2u + (pixel.y & 1u);
     uint cover = 0u;
     for (uint s = 0u; s < 4u; ++s) {
-        const float3 w = t.shares(float2(pixel) + kSamples[s], size);
+        const float3 w = t.shares(float2(pixel) + kSamplePlaces[s], size);
         const float2 over = nonuniform(m.image).SampleGrad(nonuniform(m.sampler), imageAt(m, a + b * w.y + c * w.z), dx, dy).rg;
         const float some = (float((s ^ turn & 3u) * 4u + (block ^ turn >> 2)) + 0.5) / 16.0;
         if (lerp(over.r, over.g, far) >= lerp(m.strength, some, far)) cover |= 1u << s;
+    }
+    return cover;
+}
+
+// Whether a place lies in a cutter by more than `least` a direction, and so far in that it does even a little beside its
+// place on the screen, over which it changes by `x` and `y`: the skin goes on for a 64th of a pixel under the edge of the
+// cut face, whose corners are rounded otherwise than the skin's, so that no sample falls between the two.
+bool withinCutter(uint shape, float3 q, float3 x, float3 y, float3 least) {
+    static const float kRim = 1.0 / 64.0;
+    if (shape == 0u) return q.z > least.z + kRim * length(float2(x.z, y.z));
+    if (shape == 1u) return all(0.5 - abs(q) > least + kRim * sqrt(x * x + y * y));
+    const float3 way = shape == 2u ? q : float3(q.xy, 0.0);
+    const float off = length(way), by = 1.0 / max(off, 1e-30);
+    if (!(0.5 - off > max(max(least.x, least.y), least.z) + kRim * by * length(float2(dot(way, x), dot(way, y))))) return false;
+    return shape == 2u || 0.5 - abs(q.z) > least.z + kRim * length(float2(x.z, y.z));
+}
+
+// Which of a pixel's four samples see the triangle, of a draw that cutters take part of away.
+uint openCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size) {
+    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
+    const ImageHead head = *(ImageHead*)entry;
+    entry += 1u + countbits(d.meta.x >> 2 & kImageKinds) + (head.lines != 0u ? 1u : 0u);
+    const CutterShapes shapes = *(CutterShapes*)entry;
+    CutterPlace* places = (CutterPlace*)(entry + 1);
+    float3 wx, wy;
+    sharesAt(t, float2(pixel) + 0.5, size, wx, wy);
+    const float3 px = t.pa * wx.x + t.pb * wx.y + t.pc * wx.z, py = t.pa * wy.x + t.pb * wy.y + t.pc * wy.z;
+    uint cover = 15u;
+    for (uint c = 0u; c < head.cutters && cover != 0u; ++c) {
+        const float4 r0 = places[c].rows[0], r1 = places[c].rows[1], r2 = places[c].rows[2];
+        const uint shape = shapes.shape[c];
+        // What the sums below can be off by: a skin that lies in the cutter's own surface stays.
+        const float3 far = max(max(abs(t.pa), abs(t.pb)), abs(t.pc));
+        const float3 least = 2e-6 * float3(dot(abs(r0), float4(far, 1.0)), dot(abs(r1), float4(far, 1.0)), dot(abs(r2), float4(far, 1.0)));
+        #define INTO(p) float3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w)
+        // Every shape is convex.
+        if (withinCutter(shape, INTO(t.pa), 0.0, 0.0, least) && withinCutter(shape, INTO(t.pb), 0.0, 0.0, least) && withinCutter(shape, INTO(t.pc), 0.0, 0.0, least)) return 0u;
+        const float3 x = float3(dot(r0.xyz, px), dot(r1.xyz, px), dot(r2.xyz, px)), y = float3(dot(r0.xyz, py), dot(r1.xyz, py), dot(r2.xyz, py));
+        for (uint s = 0u; s < 4u; ++s) {
+            if ((cover >> s & 1u) == 0u) continue;
+            const float3 p = t.point(t.shares(float2(pixel) + kSamplePlaces[s], size));
+            if (withinCutter(shape, INTO(p), x, y, least)) cover &= ~(1u << s);
+        }
+        #undef INTO
     }
     return cover;
 }

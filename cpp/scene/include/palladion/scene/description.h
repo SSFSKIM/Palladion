@@ -739,7 +739,7 @@ std::vector<Section> sections(const FrameDescription& d);
 /// The number of distinct 3D shutter steps: the largest count among the per-step vectors of the
 /// view and the 3D section, which the one encoding collapses to one entry when their steps are
 /// equal: the view's camera `steps`, every run's `steps` (each Draw3's `model`, and a kernel's `params`
-/// counted in slices of `leaf_count`), every Card's `plane`, and the steps of every lamp, the sky and the
+/// counted in slices of `leaf_count`), the places of the cutters that a draw names, every Card's `plane`, and the steps of every lamp, the sky and the
 /// fill. So 1 when each holds one entry, else the preset's count. (An overlay step's count is the description's `overlay.size()`.)
 std::size_t scene3_steps(const FrameDescription& d);
 /// The same without the light: 1 where the camera, the draws and the cards all hold still.
@@ -772,6 +772,7 @@ class DescriptionBuilder {
   /// The next draw, in one run with those before it since the last run3().
   void draw3(Draw3 d);
   void run3(std::shared_ptr<const Run3> run);
+  void cutters(std::vector<Cutter> c);
   /// Where the camera stands (Scene3::origin): zero until told, so that a draw given by a matrix is seen as given.
   void origin(const Vec3d& at);
   /// A card and its content, in paint order.

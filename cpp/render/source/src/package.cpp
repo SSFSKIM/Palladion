@@ -16,6 +16,7 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/coverage2d/soft.h"
+#include "palladion/render/cuts/in_frame.h"
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/loop/outputs.h"
@@ -29,6 +30,7 @@
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/render/world2d/node.h"
+#include "palladion/scene/cutting.h"
 #include "palladion/scene/moments.h"
 #include "planned.h"
 
@@ -101,6 +103,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   ir::Diagnostics later;  // what is wrong is said by the description at every step
   auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur));
   if (!two || later.has_errors()) return nullptr;
+  if (scene::cutters_slide(*two)) return nullptr;  // each step has cut faces of its own
   const bool still = scene::scene3_steps(*two) == 1;
   if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
   if (!still && scene::light_steps(*two->scene3).value_or(2) > 1) return nullptr;  // both views are lit as at one step
@@ -173,10 +176,10 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
 
 OverlayStores OverlayStores::make() {
   return {std::make_shared<coverage2d::OutlineStore>(), std::make_shared<coverage2d::bin::PathStore>(),
-          std::make_shared<coverage2d::SoftStore>(), std::make_shared<coverage2d::LayerStore>()};
+          std::make_shared<coverage2d::SoftStore>(), std::make_shared<coverage2d::LayerStore>(), std::make_shared<cuts::Faced>()};
 }
 
-std::size_t OverlayStores::bytes() const { return outlines->bytes() + paths->bytes() + soft->bytes() + soft->images().bytes(); }
+std::size_t OverlayStores::bytes() const { return outlines->bytes() + paths->bytes() + soft->bytes() + soft->images().bytes() + cuts->bytes(); }
 
 // The resident bytes that the pictures of a frame's overlay may take beside its 3D and its shaders' pictures: half of what that leaves, so that there is room
 // for the staging of a copy, and beside one shot's for the next's. Without room they go with the frame.
@@ -266,7 +269,8 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
                        std::shared_ptr<const graph::ResolvedPreset> flat, Kept whose)
     : registry_(std::move(registry)), preset_(std::move(preset)), flat_(std::move(flat)), store_(std::move(store)),
       roots_(std::move(roots)), bounds_(bounds), whose_(whose), plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()),
-      key_views_(std::make_shared<sky::KeptViews>()), draw_sets_(std::make_shared<view3d::DrawSets>()) {
+      key_views_(std::make_shared<sky::KeptViews>()), draw_sets_(std::make_shared<view3d::DrawSets>()),
+      cuts_(kept.cuts ? kept.cuts : std::make_shared<cuts::Faced>()) {
   if (!registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("a frame is made with a registry, preset settings and a resident store");
   if (preset_->group("engine.overlay2d") == coverage2d::kGroup) {
@@ -311,6 +315,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     std::string why = "frame description failed";
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();
     return refuse(why);
+  }
+  try {
+    auto faced = cuts_->of(std::move(description), std::move(resources), preset_->table.settings->output_height);
+    description = std::move(faced.description), resources = std::move(faced.resources);
+  } catch (const std::invalid_argument& e) {
+    return refuse(e.what());
   }
   if (*output == ir::OutputTransform::Pq && shows_light(*description)) return no_output(std::string(ir::kNoPqSceneLight));
   if (flat_ && !has_3d(*description)) result->preset = flat_;

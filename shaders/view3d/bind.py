@@ -145,13 +145,18 @@ void wearAt(inout Look d, inout VSOut i) {
     if (wearImages(d, place, gScene.draws, t, floor(i.pos.xy) + 0.5, float2(gScene.step.size.xy), n)) i.nrm = n;
 }
 
-// Which of a pixel's samples see this triangle, of a draw that an image cuts holes into.
+// Which of a pixel's samples see this triangle, of a draw that an image or a cutter cuts holes into.
 uint coverAt(uint triangle, float4 pos) {
     const Chunk chunk = chunkAt(triangle);
     const Placed place = placeOf(gScene.runs, chunk.places, chunk.place, gScene.step);
     uint own;
     const Corners t = cornersIn(triangle, chunk, place, own);
-    return cutCover(lookOf(gScene.runs, chunk.looks, chunk.draw, gScene.step), gScene.draws, t, uint2(pos.xy), float2(gScene.step.size.xy), chunk.place, own);
+    const Look d = lookOf(gScene.runs, chunk.looks, chunk.draw, gScene.step);
+    const uint2 pixel = uint2(pos.xy);
+    const float2 size = float2(gScene.step.size.xy);
+    uint cover = isOpened(chunk.looks) ? openCover(d, gScene.draws, t, pixel, size) : 15u;
+    if (cover != 0u && isHoled(chunk.looks)) cover &= cutCover(d, gScene.draws, t, pixel, size, chunk.place, own);
+    return cover;
 }
 
 // A fragment's premultiplied colour:""")

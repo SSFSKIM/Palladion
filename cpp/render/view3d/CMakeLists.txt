@@ -36,13 +36,15 @@ pld_test(pld_view3d_lit_gpu_test SOURCES tests/lit_gpu_test.cpp DEPS ${_raster_d
 pld_test(pld_view3d_cards_gpu_test SOURCES tests/cards_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
 # Images on surfaces, by every path that shades one.
 pld_test(pld_view3d_images_gpu_test SOURCES tests/images_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
-foreach(test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
+# Solids cut open, against the same cut beforehand.
+pld_test(pld_view3d_cuts_gpu_test SOURCES tests/cuts_gpu_test.cpp DEPS ${_raster_deps} pld_cuts LABELS gpu)
+foreach(test pld_view3d_cards_gpu_test pld_view3d_cuts_gpu_test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
   target_include_directories(${test} PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
 endforeach()
 set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test PROPERTIES TIMEOUT 600)
 if(APPLE)  # Metal reads its validation switches when the process starts
   set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test pld_view3d_surfaces_gpu_test
-    pld_view3d_lit_gpu_test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test PROPERTIES ENVIRONMENT
+    pld_view3d_lit_gpu_test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test pld_view3d_cuts_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 

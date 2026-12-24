@@ -452,6 +452,7 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
   std::vector<std::uint32_t> seen(e_.order.size(), 0), stack, placed;
   for (std::uint32_t n = 0; n < nodes.size(); ++n) {
     stack = own[nodes[n]];
+    for (const std::uint32_t c : e_.nodes[nodes[n]].cut_by) stack.insert(stack.end(), own[c].begin(), own[c].end());
     while (!stack.empty() && !out[n].always) {
       const std::uint32_t s = stack.back();
       stack.pop_back();

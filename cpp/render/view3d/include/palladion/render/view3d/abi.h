@@ -22,7 +22,7 @@ struct Run {
   std::uint32_t first, pad;  // the draw of the first of each
 };
 static_assert(sizeof(Run) == 24);
-inline constexpr std::uint32_t kRunFrom = 12;  // of Chunk::looks and places: the run, over the flags of its draw
+inline constexpr std::uint32_t kRunFrom = 13;  // of Chunk::looks and places: the run, over the flags of its draw
 inline constexpr std::uint32_t kMostRuns = 1u << (32 - kRunFrom);
 
 // Per recording only. Handles follow pointers and scalars in both Slang targets.
@@ -93,7 +93,7 @@ struct ImageHead {
   std::uint32_t color;           // as uv: linear r, g, b and opacity at each corner, or 0
   std::uint32_t value, stride;   // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
   float scale, shift;            // which make its place in the colours of it
-  std::uint32_t pad;
+  std::uint32_t cutters;         // how many cutters take part of the draw away: their shapes and as many CutterPlaces come last
 };
 struct SurfaceImage {
   float u[3], strength, v[3];
@@ -106,7 +106,14 @@ struct SurfaceLines {  // after the images'
   float width;              // px
   std::uint32_t pad[3];
 };
-static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48 && sizeof(SurfaceLines) == 48);
+struct CutterShapes {
+  std::uint32_t shape[4];  // schema::CutterShape
+  std::uint32_t pad[8];
+};
+struct CutterPlace {
+  float rows[3][4];  // from the draw's own space to the cutter's; one that takes nothing at the step is a half space far off
+};
+static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48 && sizeof(SurfaceLines) == 48 && sizeof(CutterShapes) == 48 && sizeof(CutterPlace) == 48);
 // shaders/rays/let_by.slang: an image that lets light through its surface, for a kernel that asks rays.
 struct RayImage {
   SurfaceImage image;

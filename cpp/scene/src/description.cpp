@@ -195,7 +195,12 @@ bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.
 std::size_t moving_steps(const FrameDescription& d) {
   std::size_t n = d.view ? std::max<std::size_t>(d.view->steps.size(), 1) : 1;
   if (d.scene3) {
-    for (const Scene3::Placed& p : d.scene3->runs) n = std::max<std::size_t>(n, p.run->steps);
+    for (const Scene3::Placed& p : d.scene3->runs) {
+      n = std::max<std::size_t>(n, p.run->steps);
+      if (!p.run->cut) continue;
+      for (const Draw3& w : p.run->draws)
+        for (const std::uint32_t c : w.cut_by) n = std::max(n, d.scene3->cutters.at(c).place.size());
+    }
     for (const Card& c : d.scene3->cards) n = std::max(n, c.plane.size());
   }
   return n;
@@ -264,6 +269,8 @@ void DescriptionBuilder::run3(std::shared_ptr<const Run3> run) {
   scene3_->add(std::move(run));
 }
 
+void DescriptionBuilder::cutters(std::vector<Cutter> c) { scene3_->cutters = std::move(c); }
+
 void DescriptionBuilder::origin(const Vec3d& at) { origin_ = at; }
 
 void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
@@ -307,6 +314,7 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   if (!view_) view(View{});
   close_run();
   if (!scene3_->runs.empty()) scene3_->origin = origin_;
+  else scene3_->cutters.clear();
   scene3_->hash = scene3_hash(*scene3_);
   d->view = std::move(view_);
   d->scene3 = std::move(scene3_);

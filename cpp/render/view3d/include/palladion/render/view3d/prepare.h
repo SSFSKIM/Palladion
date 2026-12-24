@@ -25,8 +25,10 @@ inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlas
 inline constexpr std::uint32_t kFlagColoured = 1u << 10;
 // Whether its entries say more than its images: lines, a colour at each corner, or a number there that its colour follows (ImageHead).
 inline constexpr std::uint32_t kFlagMore = 1u << 11;
+// Whether cutters take part of it away, which its entries tell too.
+inline constexpr std::uint32_t kFlagOpened = 1u << 12;
 // Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first of its entries.
-inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 12;
+inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 13;
 inline bool says_more(const scene::Draw3& d) {
   return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
 }
@@ -119,7 +121,7 @@ struct DrawList {
   std::vector<std::uint32_t> order;
   std::uint32_t fading = 0, glass = 0, others = 0;  // where in it each part after the opaque ones begins
   std::uint32_t films = 0, films_end = 0, other_films = 0;  // where the films begin and end, and where those of the last part do
-  // Whether a draw has images, and whether one cuts holes into it, which take other pipelines. It keeps its place among the
+  // Whether a draw has images, and whether one, or a cutter, cuts holes into it, which take other pipelines. It keeps its place among the
   // others: of two surfaces at one depth the later one is in front.
   enum class Images : std::uint8_t { None, Some, Holes };
   Images images(std::uint32_t draw) const;
