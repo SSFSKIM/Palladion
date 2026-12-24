@@ -11,14 +11,27 @@ A layer today is an upright card that faces the camera. This adds one thing: **a
 - **As seen:** a floor drawn in perspective, as a painter draws it. It looks as laid out until the camera moves.
 - **In plan:** paving, a map, a sign's lettering, a river, a door, drawn face-on in true lengths. The plane puts it into perspective. Both grounds of the approved shot are of this kind.
 
+The words, by `C3` (2026-12-24), with one rule for authors: **`at_distance` and `stand_on` never change what is seen; `lay_flat` and `lay_on` take a plan and put it there in true size; a card turns by Manim's `rotate`.**
+
 ```python
-square = paving.lay_flat(eye=1.6)                        # in plan, on level ground 1.6 below the camera
-houses.at_distance(left=6, right=60)                     # as seen: its left edge is 6 ahead, its right edge 60
-boy.stands_on(square);  shadow.lies_on(square)
-door.animate.turn(80*DEGREES, about=LEFT)                # a card that opens
+houses.at_distance(left=6, right=60)            # as seen: a wall
+floor.at_distance(bottom=2, top=60)             # as seen: a floor or a ramp painted in perspective
+floor.at_distance(below=1.6)                    # as seen, level: 1.6 under the eye (above=3: a ceiling)
+shadow.at_distance(on=square)                   # as seen, on the square's plane
+boy.stand_on(square)                            # as seen, upright, at the distance of the ground under his foot
+boy.stand_on(square, at=(3, 12))                # at a place of the plan, in his own size
+
+square = paving.lay_flat(below=1.6, near=2)     # a plan: its bottom edge 2 ahead, its up away from us
+cover.lay_on(square)                            # a plan, in the square's own drawing
+ground = P.Ground(below=1.6)                    # a ground without a drawing, to stand and lie on
+scene.play(door.animate.rotate(-80*P.DEGREES, axis=P.UP, about_edge=P.LEFT))
 ```
 
-The words are a proposal; `C3` settles them. Two distances name a plane but not always the one meant (a square meant to be level can come out as a ramp of 2 degrees), so for a floor the author says "level" and one number.
+- `below` and `above` count from the eye's height where the camera first stood, as distances do; `near` is 0 by default, the camera's feet. For a floor the author so says "level" and one number: two distances name a plane, but not always the one meant (a square meant to be level can come out as a ramp of 2 degrees).
+- In a plan one unit drawn is one unit on the plane: the SDK takes the scale of the anchor's distance out in the entry's `L`. For a card that turns it stays in, since a card looks unchanged until it turns.
+- `rotate` about an edge that isn't the anchor also moves the anchor along the arc. A flat object keeps Manim's squash without perspective.
+- `stand_on` sets the distance once; that he comes before his ground holds. On level ground he stays on it as he walks. `always.stand_on(ramp)` comes second; until then a walk along a plane that isn't level is refused. `lay_on` a ground painted as seen is refused, with `at_distance(on=floor)` as the line to write.
+- **What a script reads** from a thing on a plane is what is drawn, by the nine numbers, live while the camera moves: `square.get_top()`, `next_to(door)`; and `square.point_at((3, 12))` is a spot on it, for a label, an arrow, a focus or a move. Whatever of this isn't built yet is refused by name.
 
 ## The record
 
@@ -55,23 +68,26 @@ At an instant, `(u, v)` stands at `A + PlaneTurn · (u, v, 0)` in the axes of `P
 
 ## The picture
 
-1. **A pixel is a mean in light** of what lies under it, everywhere and at every size. An upright layer averages encoded values while it is sharp; a plane shows sharp, soft and distant parts at once, and two kinds of mean would lay a darker strip over the paving that runs along with the focus (a fine hatch reads 128 in the one and 188 in the other). So at its layout's own camera a drawing on a plane has its places and its flat colours exactly, and slightly other edges than a flat one.
-2. **Blur:** each point spreads evenly over its own disc, as each point of the lens sees it. With `r` the disc's radius, signed across the line of focus, a pixel `q` gathers the points `p` with `|p − q| ≤ |r(p)|`, weighted by `(1 + u · ∇r) / (π r²)`, `u = (q − p) / r`. The region is an ellipse in closed form, and the weights sum to 1, so an opaque floor stays opaque. There is no ladder of widths and so no ring around a lamp. `|∇r|` is held to 0.9 (the lens would otherwise cut the plane), and `r` to the engine page's cap.
-3. **Over the shutter** as for every layer: three instants, a parabola through each of `H`'s nine numbers, divided afterwards. (Held at a last number of 1, a wall would flash when the origin of its layout passes the eye.)
-4. **What covers what.** The picture is the mean, over the points of the lens and the instants of the shutter, of all layers laid in the order of their distances along that ray. For upright layers this is today's order. A plane so changes its place among them across the screen, by its `z` at the pixel. Two relations stand above distance:
+1. **A plane's drawing is taken in light,** at every size and at every point; images and smoothed pixels too, as in a blurred upright layer. An upright layer averages encoded values while it is sharp; a plane shows sharp, soft and distant parts at once, and two kinds of mean would lay a darker strip over the paving that runs along with the focus (a fine hatch reads 128 in the one and 188 in the other). So at its layout's own camera a drawing on a plane has its places and its flat colours exactly, and slightly other edges than a flat one.
+2. **Blur:** at a place `q` of the picture, the mean over lens places `ω`, uniform on the unit disc, of the drawing at the one point `p` with `p + ω · r(p) = q`, `r` being the disc's radius, signed across the line of focus. As a gather that is all `p` with `|p − q| ≤ |r(p)|`, weighted by `(1 + ω · ∇r) / (π r²)`: an ellipse in closed form, with weights that sum to 1, so an opaque floor stays opaque. There is no ladder of widths and so no ring around a lamp. `r` is held to the engine page's cap (there `∇r = 0`). Where the eye comes so near to a plane that `|∇r|` would pass 0.9, the plane's whole `r` is scaled down to that, as if the lens were smaller for it; the line of focus stays.
+3. **Over the shutter** by pose and camera at each moment. Between moments the nine numbers are mixed in their natural scale and divided afterwards. (Held at a last number of 1, a wall would flash when the origin of its layout passes the eye.)
+4. **What covers what.** A layer's light and alpha at a pixel are its own means, as on the engine page. **Only the order is taken along the ray:** the picture is the mean, over the lens's places, the pixel and the instants of the shutter, of those values laid in the order of distance that holds there. For upright layers alone that is today's rule to the bit. A plane so changes its place among them across the screen. Two relations stand above distance:
    - what **lies** on a plane comes right after it, by paint order;
-   - what **stands** on a ground comes before it wherever it covers the pixel: the ground then takes the place just behind it. So toes drawn below the line where a figure stands are never cut (a running child's foot reaches 13% of his height below it), and a wall or a table still covers who is behind it.
+   - what **stands** on a ground comes before it, as far as it covers the pixel: with the figure's alpha `a` there, the ground is just behind the figure with the weight `a`, and at its place by distance with the weight `1 − a`. Of several that stand on it, the ground goes behind the farthest, by the same shares. What stands on something that lies on a ground stands on that ground.
+
+   So toes drawn below the line where a figure stands are never cut (a running child's foot reaches 13% of his height below it), a soft figure's rim shows no jump, and a wall or a table still covers who is behind it.
 
    Water that hides legs is a layer on which nobody `stands`.
 
 ## In the engine
 
-- **`engine.plane2d`**, one run for all planes of a frame: from kept parts to pictures on the screen at the shutter's middle, with a margin for blur and movement, sharp first and then gathered over the ellipse, in cells of an eighth to a quarter of the disc, chosen by tile. `world2d` lays such a picture down with a projective map for the movement away from the middle.
+- **One object with the cards of a 3D scene** *(agreed with `C12-cards` and `Palladion-advisor`, 2026-12-24)*. In the frame's description a layer on a plane is a `scene::Card`: its content, its pose at each step of the shutter, and as an addition the constant map `M`, nine numbers. The camera is the view's, with the lens's shift added; the frame's zoom, shift and roll go into its pose. `C12-cards` builds the sharp plane, after its shutter branch: for each of eight moments of the shutter the CPU works out the map from the pixel to the drawing and `1/z`, and one function answers which place of the drawing is at a pixel, how large the pixel is there, and `1/z`. `C4` builds the package, the evaluator, the blur over the ellipse (from that sharp picture, in cells of an eighth to a quarter of the disc, chosen by tile), the relations and the order, and lays it down in `world2d` where there is no 3D.
 - **The order in one pass:** a pixel's list of upright layers is sorted; a plane with one place in it is inserted there; near the line where it changes places, the result is the mean over its possible places, with shares that sum to 1. Two planes that cross are treated by their line in the same way; the exact mean of more than that is the reference's.
-- **Kept parts of different cells:** each part takes the cells that its nearest visible edge needs, in steps of 2, and reads mix two steps. While the camera travels, a part is drawn again only when its step changes.
-- **A layer that changes** comes from `engine.layers2d` in bands whose scale changes by at most 2, since a map to cells is affine there.
-- **`Seen`** gets nine numbers for a node on a plane, so that a label on a sign and a focus on a spot of the floor are right away from the anchor. **`PlaceIn`** takes the lamp's height along the plane's normal. **`Order`** by a named object is refused between different planes.
-- **3D:** a plane stands in the fold's list with `1/z` as three numbers. The fold's ranges of blur are cut at one distance over the whole frame today, and a floor has none: a cut has to be a plane too. To be agreed with the [3D picture's design](2026-12-24-c12-3d-picture-design.md); until then a plane with blur beside 3D is refused by name.
+- **Kept parts of different cells** (`C12-cards`' read, rules 3 and 4 of its [card pictures](2026-12-23-c12-card-pictures-design.md)): two numbers of cells, one an axis, since a pixel's footprint 60 units away on a floor is 37 times as deep as wide. The pixel picks the step and not the part, so no change of cells lies on a part's border; a narrow band mixes two steps; a skewed footprint takes up to 16 reads along it. Steps are √2 as today, or 2 if a measurement of the read allows it.
+- **The mean in light doesn't come out of kept parts by themselves,** since a cell holds a mean of encoded cover (`render-research`). So a part for a plane is drawn at `n` times its cells and averaged down in light, a form of its own in the part's name; `n` by measurement against `exact-2d`'s floor, 4 to begin with. It costs `n²` of that part's drawing, once. `render-research` adds it to `engine.layer2d`.
+- **A layer that changes** comes from `engine.layers2d` in bands with an affine map each, whose scale changes by at most 2 along either axis: about ten for a floor from the eye's feet to 60 units, fewer where the picture's lower edge cuts it. Each is trimmed to what is seen. It may keep a mean of encoded cover where its cells are below its own detail.
+- **`Seen`** gets nine numbers for a node on a plane, so that a label on a sign and a focus on a spot of the floor are right away from the anchor. **`PlaceIn`** *(agreed with `light-transport`)* gives a lamp's place for a part on a plane in plan as `PlaneTurn⁻¹ · (lamp − A)`, the height along the normal, in the plane's units; a far lamp, which has a direction and no place, answers with that direction turned the same way. For a part drawn as seen, as for an upright one, the axes are the upright card's at the anchor, since a painter drew it as it looks from the layout's eye. The back keeps the front's light. **`Order`** by a named object is refused between different planes.
+- **3D:** a plane stands in the fold's list with `1/z` as three numbers. The fold's ranges of blur are cut by planes too, `1/z` evaluated at the pixel, at most three such cuts; a solid that is marked as standing on a ground comes before it, one that isn't goes into it by geometry (agreed, the [3D picture's design](2026-12-24-c12-3d-picture-design.md), section 5a).
 
 **Expected on an L4 at 1080p, not measured:** 0.3 to 0.5 ms for a full-screen floor, half of it blurred.
 
@@ -86,5 +102,5 @@ At an instant, `(u, v)` stands at `A + PlaneTurn · (u, v, 0)` in the axes of `P
 
 ## Open
 
-- The words, with `C3`: how a plane is said (`lay_flat`, `left=`/`right=`, `turn`), and `stands_on`, `lies_on`.
+- A sharp plane whose drawing changes could be covered on the frame's own pixels: a homography takes lines to lines, so its flattened outlines can be projected exactly, with no cells or bands. Missing are a gradient's place by such a map and the cut at `z = 0`, and its cover would be a mean of encoded values (`render-research`'s idea, for later).
 - Shadows that standing figures cast on a ground: drawn by the author as a layer that lies on it. Cast by the engine only with 3D, or by `light-transport`'s light from a form.
