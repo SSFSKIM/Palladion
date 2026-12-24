@@ -20,7 +20,7 @@ constexpr std::uint32_t kNoNode = 0xFFFFFFFFu;
 
 std::string_view text(const flatbuffers::String* s) { return s ? s->string_view() : std::string_view(); }
 
-std::string quoted(std::string_view s) { return "\"" + std::string(s) + "\""; }
+std::string in_quotes(std::string_view s) { return "\"" + std::string(s) + "\""; }
 
 std::string name_of(const S::Composition& comp, std::uint32_t node) {
   const auto* nodes = comp.nodes();
@@ -119,12 +119,12 @@ class Check {
     std::set<std::string_view> named;
     const auto once = [&](std::string_view f) {
       if (f.empty()) field(i, "gives a field without a name");
-      else if (!named.insert(f).second) field(i, "gives its field " + quoted(f) + " twice");
+      else if (!named.insert(f).second) field(i, "gives its field " + in_quotes(f) + " twice");
     };
     if (s.textures())
       for (const S::ShaderTexture* t : *s.textures()) {
         once(text(t->field()));
-        const std::string what = "gives its texture " + quoted(text(t->field())) + " ";
+        const std::string what = "gives its texture " + in_quotes(text(t->field())) + " ";
         if ((t->image() != nullptr) == (t->node() != kNoNode)) {
           field(i, what + (t->image() ? "an image and a node, of which it reads one" : "neither an image nor a node"));
           continue;
@@ -139,9 +139,9 @@ class Check {
     for (const std::uint32_t v : values_[i]) {
       const S::ShaderValue& x = *nodes_.Get(v)->kind_as_ShaderValue();
       const std::string_view f = text(x.field());
-      if (f.empty() || x.size() < 1 || x.size() > 4) field(v, f.empty() ? "gives a field without a name" : "gives " + quoted(f) + " in " + std::to_string(x.size()) + " numbers; an element has 1 to 4");
-      else if (named.count(f)) field(v, "gives " + quoted(f) + ", which its shader has as a texture or a sampler");
-      else if (!given.insert({f, x.element()}).second) field(v, "gives " + quoted(element_name(f, x.element(), x.element() > 0)) + " a second time");
+      if (f.empty() || x.size() < 1 || x.size() > 4) field(v, f.empty() ? "gives a field without a name" : "gives " + in_quotes(f) + " in " + std::to_string(x.size()) + " numbers; an element has 1 to 4");
+      else if (named.count(f)) field(v, "gives " + in_quotes(f) + ", which its shader has as a texture or a sampler");
+      else if (!given.insert({f, x.element()}).second) field(v, "gives " + in_quotes(element_name(f, x.element(), x.element() > 0)) + " a second time");
     }
     if (const std::int64_t row = baked_shader(pkg_, i); row >= 0) against(i, s, *pkg_.baked()->shaders()->Get(std::uint32_t(row)));
   }
@@ -192,7 +192,7 @@ class Check {
       for (const S::ShaderField* f : *b.fields()) {
         const std::string_view name = text(f->name());
         fields += (fields.empty() ? "" : ", ") + std::string(name);
-        const std::string is = quoted(name) + ", a " + type_name(*f);
+        const std::string is = in_quotes(name) + ", a " + type_name(*f);
         if (f->type() == S::ShaderFieldType::Sampler) {
           if (!samplers.erase(name)) field(i, "gives no sampler for " + is);
         } else if (!holds_numbers(f->type())) {
@@ -226,7 +226,7 @@ class Check {
         }
       }
     const auto unknown = [&](std::uint32_t node, std::string_view f, const char* what) {
-      field(node, std::string("gives a ") + what + " for " + quoted(f) + ", which " + quoted(text(s.type_name())) + "'s Params does not have as one" +
+      field(node, std::string("gives a ") + what + " for " + in_quotes(f) + ", which " + in_quotes(text(s.type_name())) + "'s Params does not have as one" +
                       (fields.empty() ? "; it has no field" : "; its fields are " + fields));
     };
     for (const auto& [f, list] : numbers) unknown(list.front().node, f, "value");
@@ -335,8 +335,8 @@ std::string shader_source_problem(std::span<const std::uint8_t> bytes) {
   for (std::uint32_t k = 0; k < files->size(); ++k) {
     const std::string_view path = text(files->Get(k)->path());
     if (path.empty() || path.front() == '/' || path.find('\\') != path.npos || ("/" + std::string(path) + "/").find("/../") != std::string::npos)
-      return "names a file " + quoted(path) + ", which is not a path an import finds";
-    if (k > 0 && path == text(files->Get(0)->path())) return "holds " + quoted(path) + " twice";
+      return "names a file " + in_quotes(path) + ", which is not a path an import finds";
+    if (k > 0 && path == text(files->Get(0)->path())) return "holds " + in_quotes(path) + " twice";
     if (k > 1 && !(before < path)) return "does not hold its imported files in order of their paths, each once";
     before = path;
   }
