@@ -159,7 +159,9 @@ TEST(Form, LightFallsOffIsAddedAndKeepsToTheRim) {
   l.add = true;
   EXPECT_NEAR(at(l, 80, 60)[0], .2 + .25, .003);
   EXPECT_NEAR(at(l, 80, 60)[3], 1, 1e-6);
-  l.add = false, l.reach = 0, l.gain = 1, l.cut = 0, l.rim_from = .2, l.rim_to = .4;  // n.z .8 to .6, which is 24 to 32 from the middle
+  l.add = false, l.reach = 1e-6;  // too short for the kernel's numbers: dark, and the rest is there
+  for (size_t k = 0; k < 3; ++k) EXPECT_NEAR(at(l, 80, 60)[k], f.base[k], .003);
+  l.reach = 0, l.gain = 1, l.cut = 0, l.rim_from = .2, l.rim_to = .4;  // n.z .8 to .6, which is 24 to 32 from the middle
   EXPECT_NEAR(at(l, 80, 60)[0], .2, .003);
   EXPECT_NEAR(at(l, 80 + 34, 60)[0], 1, .003);
   const double r = 28.5, z = std::sqrt(1 - r * r / 1600);

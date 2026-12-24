@@ -2145,6 +2145,75 @@ TEST(SceneCorpus, LightThatIsNotFiniteIsRefusedWithOneMessage) {
   });
 }
 
+// 0/0, at the first frame, in the colours of the paints that hold a list of stops of their own (C2).
+TEST(SceneCorpus, APaintWhoseColourIsNoNumberIsRefusedWithOneMessage) {
+  const auto refused = [](const char* name, const std::function<void(Package&, std::uint32_t, std::uint32_t, std::vector<std::uint32_t>)>& with) {
+    Package s;
+    Spans span{s, {}};
+    const auto n = s.path(0, unit_square());
+    styled(s, n);
+    const E t = s.b.time(), none = t / t;
+    with(s, n, s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}}), {none.id, none.id, none.id});
+    span.finish(3);
+    auto built = build(s, {}, true);
+    ASSERT_TRUE(built) << name;
+    const auto results = expect_same(name, *built);
+    ASSERT_FALSE(results.empty()) << name;
+    EXPECT_EQ(results[0].refused_both, 1u) << name;
+  };
+  using Ids = std::vector<std::uint32_t>;
+  const auto form = [](Package& s, std::uint32_t n, std::uint32_t stops) {
+    const E zero = s.b.constant(0), one = s.b.constant(1);
+    const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1});
+    s.form_light(paint, s.form_lamp({1, 1, 2}), stops);
+    s.paint_with(n, true, paint);
+    return paint;
+  };
+  refused("form-base-no-number", [&](Package& s, std::uint32_t n, std::uint32_t stops, Ids none) { s.base(form(s, n, stops), P::FillColor, expr(none)); });
+  refused("form-stop-no-number", [&](Package& s, std::uint32_t n, std::uint32_t stops, Ids none) { form(s, n, stops), s.base(stops + 1, P::FillColor, expr(none)); });
+  refused("form-stop-nowhere", [&](Package& s, std::uint32_t n, std::uint32_t stops, Ids none) { form(s, n, stops), s.base(stops + 2, P::StopOffset, expr({none[0]})); });
+  refused("field-stop-no-number", [&](Package& s, std::uint32_t n, std::uint32_t stops, Ids none) {
+    const auto light = s.field_paint(stops, {4, 4});
+    s.field_set(light, eval::test::line_data(8, 4, 1), {-1, 1});
+    s.paint_with(n, true, light);
+    s.base(stops + 1, P::FillColor, expr(none));
+  });
+}
+
+// A lamp that grows from nothing lights nothing at first; one without a reach lights as far as ever (C2).
+TEST(SceneCorpus, ALampGrownFromNothingIsDarkAtFirst) {
+  Package s;
+  Spans span{s, {}};
+  const auto n = s.path(0, unit_square()), flame = s.group();
+  styled(s, n);
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1});
+  const auto stops = s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}});
+  const auto near = s.form_lamp({1, 1, 2}, flame), wide = s.form_lamp({1, 1, 2}, flame);
+  s.base(near, P::LampReach, constant({3}));
+  s.form_light(paint, near, stops), s.form_light(paint, wide, stops);
+  s.paint_with(n, true, paint);
+  s.tween(flame, P::Scale, span(0, 2), constant({0, 0, 1}), constant({1, 1, 1}));
+  span.finish(5);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("lamp-from-nothing", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  const auto lights = [&](std::int64_t f) {
+    const auto desc = w.describe(f, {1}, d);
+    EXPECT_TRUE(desc) << messages(d);
+    return desc->overlay[0]->draws[0]->form->lights;
+  };
+  const auto first = lights(0), late = lights(4);
+  ASSERT_EQ(first.size(), 1u);  // the one without a reach
+  EXPECT_EQ(first[0].reach, 0);
+  ASSERT_EQ(late.size(), 2u);
+  EXPECT_EQ(late[0].reach, 3);
+}
+
 TEST(SceneCorpus, AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt) {
   // A stroke-only plot no sampling resolves, under a view group whose StrokeScale tweens to 0 and
   // back: production draws it, and refuses the frame, only where its stroke shows at the width the

@@ -288,6 +288,13 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("without the picture it is", [&](Pkg& s, const Made& m) { piece(s, m).shape = S::FormShape::Picture; });
   says("holds colours, where numbers are read", [&](Pkg& s, const Made& m) { heights(s, m, image_data(1, 1, {1, 2, 3, 4})); });
   says("not the one it names", [&](Pkg& s, const Made& m) { heights(s, m, line_data(8, 4, 2)), piece(s, m).channel = 1; });
+  says("whose picture has no area", [&](Pkg& s, const Made& m) {
+    heights(s, m, line_data(8, 4, 2));
+    static constexpr std::array<double, 6> kFlat{1, 2, 2, 4, 0, 0};
+    piece(s, m).place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(kFlat));
+  });
+  says("has a grain, which is its FormPaint's strokes'", [&](Pkg& s, const Made& m) { light(s, m).grain = 0.5; });
+  says("", [&](Pkg& s, const Made& m) { strokes(s, m, 255), light(s, m).grain = 0.5; });
   says("which is no Form", [&](Pkg& s, const Made& m) { paint(s, m).form = m.lamp; });
   says("which is no FormLamp", [&](Pkg& s, const Made& m) { light(s, m).lamp = m.form; });
   says("has no StopList", [&](Pkg& s, const Made& m) { light(s, m).stops = 0xFFFFFFFFu; });

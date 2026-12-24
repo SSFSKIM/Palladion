@@ -196,6 +196,32 @@ TEST(SceneStill, WhatIsReadOutsideCounts) {
   holds(o.find({a, b}, c.root), contents(o));
 }
 
+// A form's marks count as what they read counts: at every instant only while that moves, or where they follow the time.
+TEST(SceneStill, LightFromAFormStandsWithItsMarksAndItsLamp) {
+  Card c;
+  Package& s = c.s;
+  const auto joint = tracker(s);
+  s.tween(joint, P::Value, c.span(10, 5), constant({0, 0}), constant({1, 0}));
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto lamp = s.form_lamp({1, 1, 2});
+  s.tween(lamp, P::Translation, c.span(20, 5), constant({1, 1, 2}), constant({-1, 1, 2}));
+  const auto moon = s.form_lamp({1, 1, 2}, 0, S::FormLampKind::Far);
+  const auto stops = s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}});
+  const auto lit = [&](E x, std::uint32_t by) {
+    const auto n = c.square(c.root), paint = s.form_paint(s.form({x.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1});
+    s.form_light(paint, by, stops);
+    s.paint_with(n, true, paint);
+    return n;
+  };
+  const auto follows = lit(read(s, joint, C::Property, 0, P::Value), moon), stands = lit(zero, lamp), runs = lit(s.b.time(), moon);
+  const Opened o = opened(s, c.span);
+  ASSERT_TRUE(o.scene);
+  EXPECT_EQ(stretches(o.find({follows}, c.root)), (std::vector<Stretch>{{0, 10}} + each(10, 15) + std::vector<Stretch>{{15, kFrames}}));
+  EXPECT_EQ(stretches(o.find({stands}, c.root)), (std::vector<Stretch>{{0, 20}} + each(20, 25) + std::vector<Stretch>{{25, kFrames}}));
+  EXPECT_EQ(stretches(o.find({runs}, c.root)), each(0, kFrames));
+  holds(o.find({follows, stands}, c.root), contents(o));
+}
+
 TEST(SceneStill, ACurveIsSampledByTheScaleItStandsAt) {
   Card c;
   c.s.tween(c.above, P::Translation, c.span(0, kFrames), constant({0, 0, 0}), constant({4, 0, 1}));
