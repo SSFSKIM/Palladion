@@ -570,3 +570,61 @@ def test_a_group_that_a_transform_drew_and_that_took_a_member_since_says_nothing
     a.add(P.Dot())
     with pytest.raises(NotImplementedError, match="its members have been changed since"):
         a.placement  # noqa: B018
+
+
+@pytest.mark.parametrize("live", ["a follower", "a line", "a number"])
+def test_a_placement_taken_of_a_group_with_a_live_member_and_one_that_a_transform_drew(film, live):
+    a, c, scene = square(), square("c").shift(2 * P.RIGHT), P.Scene(fps=10)
+    third = {"a follower": lambda: P.Text("w", key="t").always.next_to(a, P.UP),
+             "a line": lambda: P.Line(a.live.get_center(), c.live.get_center(), key="t"),
+             "a number": lambda: P.DecimalNumber(a.live.get_x(), key="t").shift(2 * P.UP)}[live]()
+    group = P.VGroup(a, third, c)
+    scene.add(group)
+    keys = dots(scene, a, c)
+    scene.play(P.Transform(c, P.Circle(.3).shift(2 * P.RIGHT + P.DOWN)))
+    scene.wait(.2)
+    home = group.placement
+    scene.play(group.animate.shift(P.UP))
+    scene.play(c.animate.shift(P.RIGHT))
+    scene.play(group.animate.set(placement=home))
+    ev = film(scene)
+    last = len(ev.frames) - 1
+    for key in keys:
+        np.testing.assert_allclose(middle(ev, key, last), middle(ev, key, 11), atol=1e-4, err_msg=key)
+
+
+@pytest.mark.parametrize("paints", [lambda x, s: s.play(x.animate.set_color(P.RED)), lambda x, s: s.play(P.FadeToColor(x, P.RED)),
+                                    lambda x, s: s.play(x.animate.set_opacity(.5)), lambda x, s: x.set_color(P.RED)])
+def test_a_colour_leaves_where_a_drawn_group_stands_known(paints):
+    group, scene = P.VGroup(square(), square("b").shift(2 * P.RIGHT)), P.Scene(fps=10)
+    scene.add(group)
+    scene.play(P.Transform(group, group.copy().shift(P.UP)))
+    paints(group[0], scene)
+    np.testing.assert_allclose(group.get_center(), [1, 1, 0], atol=1e-9)
+    scene.play(group[0].animate.shift(P.UP))
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        group.get_center()
+
+
+@pytest.mark.parametrize("edit", [lambda b, g: b.stretch(1.5, 0), lambda b, g: b.apply_matrix([[1, .5], [0, 1]]),
+                                  lambda b, g: b.stretch(1.5, 0).stretch(2, 1), lambda b, g: g.stretch(1.5, 0)])
+@pytest.mark.parametrize("line", [False, True])
+def test_what_a_line_sheared_since_goes_back(film, edit, line):
+    a, b, scene = square(), square("b").shift(2 * P.RIGHT), P.Scene(fps=10)
+    group = P.VGroup(a, b)
+    scene.add(group)
+    keys = dots(scene, a, b)
+    home = group.placement
+    scene.wait(.2)
+    scene.play(P.Rotate(group, .7))
+    edit(b, group)
+    scene.play(b.animate.shift(P.UP))
+    if line:
+        group.set(placement=home)
+    else:
+        scene.play(group.animate.set(placement=home))
+    scene.wait(.2)
+    ev = film(scene)
+    last = len(ev.frames) - 1
+    for key in keys:
+        np.testing.assert_allclose(middle(ev, key, last), middle(ev, key, 1), atol=1e-4, err_msg=key)

@@ -251,3 +251,88 @@ def test_a_line_between_two_of_its_group_joins_them_at_every_frame(film, animati
     for frame in range(len(ev.frames)):
         ends = ev.points("l", frame)[[0, -1]]
         np.testing.assert_allclose(ends, [ev.points(k, frame)[::4].mean(axis=0) for k in "ab"], atol=1e-3, err_msg=str(frame))
+
+
+def between(a, b, key="l"):
+    return P.Line(a.live.get_center(), b.live.get_center(), key=key)
+
+
+@pytest.mark.parametrize("line", [False, True])
+@pytest.mark.parametrize("shape, change", [
+    (between, lambda x: x.animate.shift(P.UP)), (between, lambda x: x.animate.scale(.5)), (between, lambda x: P.Rotate(x, 1.)),
+    (lambda a, b: P.SurroundingRectangle(a.live, key="l"), lambda x: x.animate.scale(2).shift(P.UP)),
+    (lambda a, b: P.Circle(radius=b.live.get_x() - a.live.get_x(), key="l").shift(3 * P.RIGHT), None),
+    (lambda a, b: P.Rectangle(width=a.live.width, height=.2, key="l").shift(2 * P.UP), None),
+    (lambda a, b: P.Line(P.ORIGIN, a.live.get_center(), key="l"), "a")])
+def test_a_shape_drawn_from_others_goes_back_with_its_group(film, shape, change, line):
+    """A placement says where a thing is to be, not by how much it moves."""
+    a, b, scene = P.Square(1., key="a").shift(2 * P.LEFT), P.Square(1., key="b"), P.Scene(fps=10)
+    g = P.VGroup(a, b, shape(a, b))
+    scene.add(g)
+    home = g.placement
+    scene.play(a.animate.shift(P.UP) if change == "a" else g.animate.shift(P.UP) if change is None else change(g[2]))
+    if line:
+        g.set(placement=home)
+    else:
+        scene.play(g.animate.set(placement=home))
+    scene.wait(.2)
+    ev = film(scene)
+    for key in "abl":
+        np.testing.assert_allclose(ev.points(key, len(ev.frames) - 1), ev.points(key, 0), atol=1e-4, err_msg=key)
+
+
+@pytest.mark.parametrize("shape, move", [
+    (lambda d: P.Line([d.live.get_x(), 0, 0], [0, 0, 0], key="l"), lambda g: g.shift(P.UP)),
+    (lambda d: P.Line([d.live.get_x(), 0, 0], [0, 0, 0], key="l"), lambda g: g.to_edge(P.UP)),
+    (lambda d: P.Circle(radius=d.live.get_y(), key="l"), lambda g: g.shift(P.RIGHT)),
+    (lambda d: P.Circle(radius=d.live.get_x(), key="l"), lambda g: g.shift(P.UP))])
+def test_a_shape_that_follows_on_an_axis_the_move_leaves_alone(film, shape, move):
+    drawn = []
+    for played in (False, True):
+        d, scene = P.Dot(2 * P.RIGHT + P.UP, key="d"), P.Scene(fps=10)
+        g = P.VGroup(d, shape(d))
+        scene.add(g)
+        scene.play(move(g.animate)) if played else move(g)
+        scene.wait(.2)
+        ev = film(scene)
+        drawn.append(boxes(ev, len(ev.frames) - 1, "dl"))
+    d = P.Dot(2 * P.RIGHT + P.UP, key="d")
+    scene = P.Scene(fps=10)
+    scene.add(P.VGroup(d, shape(d)))
+    scene.wait(.2)
+    went = drawn[0] - (was := boxes(film(scene), 0, "dl"))
+    assert np.abs(went).max() > .5 and was.shape == (2, 4)
+    np.testing.assert_allclose(went[0], went[1], atol=1e-4)  # both by the same
+    np.testing.assert_allclose(drawn[0], drawn[1], atol=1e-4)
+
+
+@pytest.mark.parametrize("animation", [lambda g: P.FadeIn(g, shift=P.UP), lambda g: P.GrowFromCenter(g), lambda g: P.Indicate(g),
+                                       lambda g: P.Wiggle(g), lambda g: P.FadeOut(g, shift=P.DOWN), lambda g: P.FadeOut(g, scale=.5)])
+def test_an_effect_that_does_not_last_is_no_reason_to_refuse_a_group(film, animation):
+    d, scene = P.Dot(2 * P.RIGHT + P.UP, key="d"), P.Scene(fps=10)
+    g = P.VGroup(d, P.Line(P.ORIGIN, d.live.get_center(), key="l"))
+    play = animation(g)
+    if not isinstance(play, (P.FadeIn, P.GrowFromPoint)):
+        scene.add(g)
+    scene.play(play)
+    scene.wait(.2)
+    ev = film(scene)
+    if not isinstance(play, P.FadeOut):
+        np.testing.assert_allclose(ev.points("l", len(ev.frames) - 1)[[0, -1], :2], [[0, 0], [2, 1]], atol=1e-4)
+
+
+def OFF(g, scene):
+    scene.play(P.FadeOut(g, shift=P.UP))
+
+
+@pytest.mark.parametrize("move", [lambda g, s: s.play(g.animate.shift(P.UP)), lambda g, s: g.shift(P.UP), OFF])
+def test_a_line_whose_end_a_transform_drew_anew(film, move):
+    a, b, scene = P.Square(1., key="a").shift(2 * P.LEFT), P.Square(1., key="b"), P.Scene(fps=10)
+    g = P.VGroup(a, b, between(a, b))
+    scene.add(g)
+    scene.play(P.Transform(a, P.Circle(.3).shift(P.DOWN)))
+    move(g, scene)
+    scene.wait(.2)
+    ev = film(scene)
+    up = 0 if move is OFF else 1  # what has gone off stands where it did
+    np.testing.assert_allclose(ev.points("l", len(ev.frames) - 1)[[0, -1], :2], [[0, up - 1], [0, up]], atol=1e-4)

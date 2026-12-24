@@ -533,7 +533,7 @@ class Placement:
             refuse_bent_glyph_edit(m)  # each before any moves
         for _, group in moved:
             group.offset(total)
-        along = Followers(carriers, [c for item, _ in moved for c in item._carriers()]) \
+        along = Followers(carriers, [c for item, _ in moved for c in item._carriers()], v=total) \
             if call is None and not is_view(self) else None
         for m in carriers:
             if call is not None:  # journalled in the scene's coordinates, once per carrier

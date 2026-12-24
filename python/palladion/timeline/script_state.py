@@ -700,7 +700,7 @@ class ScriptState:
         for real in reachable([h]):
             self._mark(real, mark)
         self._mark_above(h, mark)
-        self._mark_worn(h, mark)
+        self._mark_worn(h, _Unknown(item, why, _PAINT, remedy) if _paints_only(item) else mark)
 
     def _mark_worn(self, h, mark: _Unknown) -> None:
         """A group that wears another answers for what it holds, which `h` no longer is as it was."""
@@ -1882,7 +1882,8 @@ class ScriptState:
     def _drew(self, item, h, now) -> None:
         from palladion.mobject.pose import Drawn, places
 
-        self.drawn[id(h)] = Drawn(item._made_seq, places(now))
+        by, was = item._made_seq, self.drawn.get(id(h))
+        self.drawn[id(h)] = Drawn(by, places(now), by if "_read_at_line" not in vars(item) else was and was.of)
 
     def _replaced(self, item) -> None:
         """Manim's source is left wearing the target's state, its points aligned to the

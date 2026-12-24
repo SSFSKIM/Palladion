@@ -61,13 +61,13 @@ def standing(mob, values) -> np.ndarray:
 
 class Followers:
     """What of `carriers`, the parts of one object that an edit reaches, follows others of them, `moved` with them:
-    a shift, or by the matrix `L`."""
+    a shift by `v`, or by the matrix `L`."""
 
-    def __init__(self, carriers: list, moved=(), L=None):
+    def __init__(self, carriers: list, moved=(), L=None, v=None):
         self.L, self.found, self.drawn = L, {}, {}  # (`drawn`: whose outline is drawn from the others)
         if len(carriers) + len(moved) < 2 or not any(_reads_another(m) or _drawn_from_another(m.node) for m in carriers):
             return
-        from palladion.timeline.mapped import _Moved, drawn_along
+        from palladion.timeline.mapped import Along, _Moved
 
         along = None if L is None else along_axes(L)
         props = ["translation"]
@@ -78,6 +78,8 @@ class Followers:
         same = [_is(k, 1.0) for k in along or ()]  # a stretch upwards leaves how wide and how far to the right a thing is
         moves = {id(m.node): (m.node, {p: _away(same if p != "angle" and _upright(m.node) else ()) for p in props})
                  for m in (*carriers, *moved)}
+        acts = [not (_is(x, 0.0) if L is None else k) for x, k in zip((1.0,) * 3 if v is None else v, same or (False,) * 3)]
+        goes_along = Along(moves, lambda node, name: node.current(name))
         tries = [_Moved(moves, lambda node, name: node.current(name), lambda r: [r.node], (), seed) for seed in range(2)]
         for m in carriers:
             if _reads_another(m):
@@ -85,12 +87,12 @@ class Followers:
                 if any(v.any() for v in goes.values()):
                     self.found[id(m)] = goes
             if _drawn_from_another(m.node):
-                drawn = drawn_along(m.node, moves, lambda node, name: node.current(name), sizes="scale" in props, turns="angle" in props)
+                drawn = goes_along.left_alone(m.node, acts, sizes="scale" in props, turns="angle" in props)
                 if drawn is not None:
                     self.drawn[id(m)] = self._checked(m, drawn)
 
     def _checked(self, m, drawn):
-        """`drawn` (`mapped.drawn_along`), where the edit can be made of what goes along and what does not."""
+        """`drawn` (`mapped.Along`), where the edit can be made of what goes along and what does not."""
         from palladion.timeline.mapped import ITS_PLACE, drawn_partly
 
         why = drawn if isinstance(drawn, str) and drawn is not ITS_PLACE else None

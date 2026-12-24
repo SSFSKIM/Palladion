@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import math
-from functools import partial
+from functools import partial, reduce
 from typing import NamedTuple
 
 import numpy as np
@@ -34,6 +34,7 @@ class Drawn(NamedTuple):
 
     by: int  # the animation, by its place among all that were made
     at: list  # the transforms of the drawing's parts as that left them
+    of: int | None = None  # `by` of the drawing it is, whose points lines of the script have edited since; None for `h`'s own
 
 
 class _Part(NamedTuple):
@@ -47,6 +48,7 @@ class _Part(NamedTuple):
     above: object  # the node that held it, in whose coordinates `at` is; None for the scene
     by: int | None = None  # `Drawn.by`, of a part of what a play had drawn anew
     left: dict | None = None  # and the transform that play left it
+    of: int | None = None  # `Drawn.of`
 
 
 class _Unit(NamedTuple):
@@ -82,8 +84,9 @@ def taken(h) -> Pose:
         # Refused here where what the plays did to it is not known: asked of the parts where a play drew one anew, since a
         # group is not known by the members that such a one has.
         boxes = [h] if all(drawn is None or m is h for m, drawn, _ in stands) else [m for m, *_ in stands]
-        ends = [np.stack([x.get_critical_point(np.full(3, side)) for x in boxes]) for side in (-1.0, 1.0)] if len(boxes) > 1 else []
-        middle = pack((ends[0].min(axis=0) + ends[1].max(axis=0)) / 2) if ends else boxes[0].get_center()
+        low, high = (zip(*(x.get_critical_point(np.full(3, side)) for x in boxes)) for side in (-1.0, 1.0))
+        middle = boxes[0].get_center() if len(boxes) == 1 else pack([
+            (reduce(X.minimum, a) + reduce(X.maximum, b)) / 2 if is_live(*a, *b) else (min(a) + max(b)) / 2 for a, b in zip(low, high)])
     with plain_reads.Off():
         found = _drawings(stands)
         places = [_place(x) for _, _, x, _ in found]
@@ -93,7 +96,7 @@ def taken(h) -> Pose:
         for (m, drawn, x, left), at in zip(found, places, strict=True):
             x = m if drawn is None else x
             parts.append(_Part(m, x, _outline(x), at, _middle(x, at, middle, alone=len(found) == 1), _above(x.node),
-                               drawn and drawn.by, left))
+                               drawn and drawn.by, left, drawn and drawn.of))
     return Pose(h, parts, call_site())
 
 
@@ -260,8 +263,10 @@ def _targets(real, pose) -> list:
                 stands = [(box, None, [_now(box)]), *(x for x in stands if id(x[0]) not in inside)]
     if any(id(m) in held for m, *_ in stands):
         found = []
-        for m, drawn, _ in stands:
+        for m, drawn, shapes in stands:
             parts = held.get(id(m))
+            if parts is not None and drawn is not None and parts[0].by != drawn.by and parts[0].of == drawn.of:
+                parts = _edited(parts, drawn, shapes)
             if parts is None or parts[0].by != (drawn and drawn.by):
                 found.append((m, None))  # it came since, or was drawn as another: it goes along with the others
             else:
@@ -284,6 +289,17 @@ def _targets(real, pose) -> list:
     if all(target is None for _, target in found):
         raise _drawn_anew(real)
     return found
+
+
+def _edited(parts, drawn, shapes) -> list | None:
+    """`parts` for the drawing that a line has made of them since by another set of points: a stretch of what stands turned,
+    a shear. None where no move, turn or size takes those back."""
+    if not len(parts) == len(shapes) == len(drawn.at) or not all(isinstance(p.outline, np.ndarray) for p in parts):
+        return None
+    try:
+        return [_since(x, p)._replace(by=drawn.by, left=left) for x, p, left in zip(shapes, parts, drawn.at)]
+    except ValueError:
+        return None
 
 
 def _there(m, part):
