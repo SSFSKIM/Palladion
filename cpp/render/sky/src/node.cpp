@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -769,7 +770,7 @@ void register_sky(Registry& r) {
       x.cpu = [quality](const CpuContext& c) { put_frame(c, quality); };
       require(r.add_implementation(std::move(i), &error));
     }
-    require(r.prefer(id, gpu::DeviceClass::VulkanCore, {group_of(key ? kKeyQuality : kQualities[0])}, &error));
+    require(r.prefer(id, gpu::DeviceClass::VulkanCore, {key && std::getenv("KEYQ") ? std::string(std::getenv("KEYQ")) : group_of(key ? kKeyQuality : kQualities[0])}, &error));
   }
 }
 
