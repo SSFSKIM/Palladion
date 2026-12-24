@@ -157,3 +157,8 @@ def test_a_fill_reads_a_row_that_reads_another_table() -> None:
     edges = P.Rows(start=[2, 0], size=lambda r: nodes[r.start].size)
     at = [c.name for c in edges.table.columns].index("size")
     assert [float(_OfRow(edges.table, r).read(at, 0)) for r in range(2)] == [3, 1]
+
+
+def test_a_mesh_may_let_light_through() -> None:
+    glass = P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)], opacity=.5)
+    assert np.allclose(glass.node.base("opacity"), .5)
