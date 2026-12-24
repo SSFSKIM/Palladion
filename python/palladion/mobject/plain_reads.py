@@ -52,6 +52,7 @@ import weakref
 
 import numpy as np
 
+from palladion.core import PLACING
 from palladion.expr import _internal
 
 # Each import here names a module, never the package (`from . import x` waits on the package's
@@ -89,13 +90,12 @@ SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", 
                 "get_nth_curve_function", "get_nth_curve_function_with_length", "get_nth_curve_length",
                 "get_nth_curve_length_pieces", "get_curve_functions", "get_curve_functions_with_lengths",
                 "get_direction", "proportion_from_point", "get_subcurve", "get_gradient_start_and_end_points",
-                "_plot_pose", "_plot_data")
+                "_plot_pose", "_plot_data", "_words_height")
 PROPERTY_READS = ("color", "fill_color", "stroke_color", "points")
 # The play form's script state while a play-form scene answers reads (`script_state.ScriptState`),
 # else None: set by the scene at its first play.
 HOOK: list = [None]
-_PLACING = ("translation", "rotation", "angle", "scale")  # a node above the handle moves it by these
-_SHAPING = _PLACING + ("geometry",)  # a node of its family by these and its points
+_SHAPING = PLACING + ("geometry",)  # a node of its family by these and its points
 
 _READS: dict[int, tuple] = {}  # id(handle) -> (weakref to it, [Read])
 _OFF = 0  # compiles running (`Compiler.compile`): their reads are the engine's, not the author's
@@ -221,6 +221,8 @@ def note(handle, name: str, args: tuple, kwargs: dict, value, depth: int) -> Non
     if _OFF or _IN_CALL or HOOK[0] is not None or "_real" in handle.__dict__:
         return
     caller = sys._getframe(depth)
+    if caller.f_code.co_filename.endswith("/mobject/at_line.py"):  # which stands before the method that read
+        caller = caller.f_back
     if _internal(caller.f_code.co_filename):
         return
     number = _number(value)
@@ -255,18 +257,35 @@ def _there(handle, name: str, depth: int, *, copy_memo=None):
     return None
 
 
-def deepcopy_at_line(handle, memo):
-    """All handle copies read the whole pose and share one alias map per operation."""
+def deepcopy_at_line(handle, memo, own=None):
+    """All handle copies read the whole pose and share one alias map per operation. Whether the copy has values of its
+    `own` in the place of those that belong to it is asked of the caller where it isn't said: an author's has, and one the
+    SDK draws beside the original follows what that does."""
     from palladion.core import Node
     from palladion.layout.measure import forget_plays
 
-    from .copying import SHADOW, copy_placed, rebind_reads
+    from .copying import LATER, SHADOW, copy_placed, own_values, plans_in_copy, rebind_reads
 
     if _OFF or _IN_CALL or "_real" in handle.__dict__:
         return copy_placed(handle, memo)
-    there = _there(handle, "copy", 2, copy_memo=memo)
-    result = copy_placed(handle, memo) if there is None else there
+    own = not _internal(sys._getframe(2).f_code.co_filename) if own is None else own
+    values = own_values(handle, memo, own)
+    LATER.append([] if own else None)
+    try:
+        there = _there(handle, "copy", 2, copy_memo=memo)
+        result = copy_placed(handle, memo) if there is None else there
+    finally:
+        later = LATER.pop()
+    settle = [h._complete_copy(memo) for h in later or ()]
+    if own and not SHADOW[0]:
+        plans_in_copy(memo)
     rebind_reads(memo)
+    for done in filter(None, settle):
+        done()
+    if own and not SHADOW[0]:
+        from palladion.animation.captured import rebind_functions
+
+        rebind_functions(memo, values)
     for v in () if SHADOW[0] else memo.values():
         if isinstance(v, Node):
             forget_plays(v)
@@ -427,7 +446,7 @@ def _nodes(handle):
     node = getattr(handle, "node", None)
     n = node
     while n is not None:
-        out.setdefault(id(n), (n, set()))[1].update(_PLACING)
+        out.setdefault(id(n), (n, set()))[1].update(PLACING)
         n = n.parent
     for m in handle.get_family():
         mn = getattr(m, "node", None)

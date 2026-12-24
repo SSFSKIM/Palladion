@@ -339,7 +339,12 @@ inline Recorded record_unit(NodeFrame& f, const graph::Instance& in, uint32_t u,
         return r;
       }
   } else {
+    // Where the system leaves the pool less, a large frame has to wait for the memory of the frames before it to be freed.
     auto a = f.device.admit(f.device.frameBudget(), unit.reservation);
+    for (int i = 0; i < 1000 && !a.frame && a.refused.waits(); ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      a = f.device.admit(f.device.frameBudget(), unit.reservation);
+    }
     if (!a.frame) {
       r.error = "not admitted: " + a.what;
       return r;

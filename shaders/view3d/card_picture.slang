@@ -24,7 +24,7 @@ struct CardDraws {
     uint ordered;   // whether the records are in the order of depth at every pixel, the nearest first
 };
 CardDraws* cardDraws(Shaded* v, CardPicture first) { return (CardDraws*)((uint64_t*)(v + 1) + first.rest); }
-CardPicture* cardPictures(Shaded* v) { return (CardPicture*)(v->chunks + v->count); }
+CardPicture* cardPictures(Shaded* v) { return (CardPicture*)(v->more + v->pictures); }
 uint64_t* cardProducts(Shaded* v, CardPicture c) { return (uint64_t*)(v + 1) + c.products; }
 
 float cardDecode1(float x) { return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4); }

@@ -23,6 +23,13 @@ struct PolylineWriter {
     out.points.push_back(y);
     open = true;
   }
+  /// A cubic from the point last written to `to`, by its two control points; a point where nothing is
+  /// open or a control point is not finite.
+  void cubic(const double (&c1)[2], const double (&c2)[2], const double (&to)[2]) {
+    if (!open || !std::isfinite(c1[0] + c1[1] + c2[0] + c2[1] + to[0] + to[1])) return point(to[0], to[1]);
+    out.verbs.push_back(std::uint8_t(schema::PathVerb::CubicTo));
+    out.points.insert(out.points.end(), {c1[0], c1[1], c2[0], c2[1], to[0], to[1]});
+  }
   void lift() { open = false; }
 };
 

@@ -1,7 +1,8 @@
 // The clip of a plotted curve to a box about the view (C3 V7, M2): a pole's far
 // vertices never reach the strip builder. Owner: C3's V7.
 //
-// A ParametricCurve's or SampledCurve's complete polyline, in its node's local units,
+// A ParametricCurve's or SampledCurve's path, in its node's local units (lines, and the
+// cubics of a ParametricCurve or a warp, which are cut as their paragraph below says),
 // is cut to the box of half extents `half` (frame units) about the frame's centre, the
 // origin of Screen overlay coordinates (render/tier0/overlay.h): 2^7 frames each way,
 // grown, when a stroke's reach exceeds it, to the frame plus twice that reach
@@ -182,8 +183,8 @@
 // are held by float32 (its finite points are held by float32 and lie within the bound
 // of the box; the bounds skip a point that is not finite, so such a point between
 // in-box points comes back as it was given: AReturnedPathIsTheCallersOwnANaNIncluded);
-// an incomplete path, and one with a verb other than MoveTo and LineTo, of which nothing
-// is promised (an incomplete path holding 1e39 is returned with it). The snapshot's
+// a path that is not drawable, and one with a quadratic or a Close, of which nothing
+// is promised (such a path holding 1e39 is returned with it). The snapshot's
 // writer leaves out a segment touching a point float32 does not hold
 // (frame_snapshot.cpp `geometry()`; TheSnapshotLeavesOutASegmentFloat32CannotHold). A
 // ParametricCurve's sampling and a SampledCurve's resource are written through
@@ -191,10 +192,8 @@
 // (scene_test.cpp ASampledCurveEvaluatesFromItsResource,
 // ASampledPlotReachesTheClipWithFinitePointsOnly); it passes a finite point float32
 // cannot hold, which the clip then does not write. A warp writes what its map gives, a
-// point that is not finite included: as cubics, which the clip passes whole, and a lone
-// point as a MoveTo alone, so a warped plot of lone points only reaches the clip as
-// MoveTos and, with its finite points in the box, is returned whole, its NaN included;
-// the writer leaves such a point out (AWarpedPlotsPointThatIsNotFiniteIsLeftOutByTheSnapshot).
+// point that is not finite included: a path whose finite points lie in the box is
+// returned whole, its NaN included, and the writer leaves such a point out (AWarpedPlotsPointThatIsNotFiniteIsLeftOutByTheSnapshot).
 // A morph is never clipped.
 //
 // Domain: a segment is drawn when neither end is extreme, at least one end is not far,
@@ -263,17 +262,19 @@
 // the whole curve before the cut (the evaluator trims, the snapshot cuts), so a trimmed
 // curve is cut after its trim and its ends do not slide
 // (ATrimmedCurveUnderAMovingViewDrawsAsTheSameVisiblePolylineUntrimmed). Left whole,
-// then: a curve that can show a fill, a dashed curve, and a warped one (below).
+// then: a curve that can show a fill, and a dashed curve.
 //
-// Open polylines only (MoveTo and LineTo): a path with any other verb passes as it is,
-// and a filled region is clipped where it is built (python/palladion/plot/graphing.py).
-// A warp writes its result as cubics (path_ops.h apply_warp), so a warped curve is not
-// clipped (one of lone points only, MoveTos alone, is): it reaches the renderer whole,
-// as it did before the clip. An identity warp (scene_impl.h ClipEval::warp_identity) is its
-// start path in its own verbs, so it is cut, or not, as that path is. Nothing refuses
-// it: through the CPU mirror a warped 1/x on default axes, its cubics reaching 2.3e8
-// units, draws (V7 M2's report). Clipping cubic outlines (warped and filled plots,
-// expression paths) is on the Phase 1 backlog (issue #2).
+// Cubics (a ParametricCurve's own, plot.h CurveForm, and what a warp writes) are cut as
+// view_cut (below) cuts a stroke's: a piece whose points' images all lie in the box is kept,
+// one whose all lie beyond one edge ends the run, and any other is halved until it spans no more
+// than a quarter of the box's half extent on each axis; what then still crosses an edge, over a
+// hundred frames from the frame, is cut as its chord. So the bounds above hold of every point
+// written. The closure is lines' alone: a path with cubics of which a subpath may close is
+// drawn in chords first, within half a curve's tolerance on the frame, and cut as they are; not
+// one whose ends both lie beyond one edge (a plot's branch between two poles), whose closing line shows
+// nothing. An identity warp (scene_impl.h ClipEval::warp_identity) is its start path in its own
+// verbs. A path with a quadratic or a Close passes as it is, and a filled region is clipped where it
+// is built (python/palladion/plot/graphing.py).
 // A segment with an end that is not finite is dropped and the run starts again at the
 // next point, as the snapshot narrows such a point without the clip.
 #pragma once
@@ -343,9 +344,8 @@ struct CutSeam {
 bool same_seams(std::span<const CutSeam> a, std::span<const CutSeam> b);
 
 /// `path` cut to the box. `local_bounds` are `path`'s bounds (held with it): when
-/// their corners lie in the box through `world`, `path` itself is returned. An
-/// incomplete path (PLOT_UNRESOLVED) is returned as it is: the clip never makes one
-/// drawable. A run that leaves the box and comes back becomes two runs, except across a
+/// their corners lie in the box through `world`, `path` itself is returned. A path that is
+/// not drawable (scene.h EvaluatedPath) is returned as it is: the clip never makes one so. A run that leaves the box and comes back becomes two runs, except across a
 /// closed subpath's seam (the closure, above). Where
 /// `grown_box_drops` is given, it counts the segments dropped because a cut imaged beyond
 /// the grown box (for the sweep, which asserts there are none in the ordinary range).

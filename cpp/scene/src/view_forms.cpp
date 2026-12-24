@@ -85,7 +85,7 @@ std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> pac
         bool written = false;
         switch (n.geometry.kind) {
           case NodeGeometry::Kind::Path: {
-            if (!n.geometry.path || !n.geometry.path->complete) break;
+            if (!n.geometry.path || !n.geometry.path->drawable()) break;
             const std::shared_ptr<const eval::EvaluatedPath> drawn = eval::drawn_path(e, n, i, map);
             written = drawn && !eval::narrowed_path(*drawn).verbs.empty();
             break;

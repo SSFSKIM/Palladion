@@ -113,7 +113,8 @@ struct MorphBaked {
 /// Bakes the morphs `nodes` (one level of plan_morphs) on `package`, the package built so
 /// far and closed (solved, resolved, spring bakes, and the morphs of earlier levels). In the
 /// order of `nodes`. Nothing, with the diagnostics, when the package does not evaluate, an
-/// endpoint's curve is not resolved (PLOT_UNRESOLVED) or has a partial trim under a warp
+/// endpoint's curve is not resolved (PLOT_UNRESOLVED: a line of a quarter of a million points, which is
+/// drawn, is too many to align and to move) or has a partial trim under a warp
 /// (PLOT_TRIM_UNDER_WARP, scene.h EvaluatedPath::Refusal), an endpoint has no finite place in
 /// the morph's parent space at its instant (PACKAGE_INVALID), an endpoint is drawn in a plane
 /// the morph is not (MORPH_ENDPOINT: one on the screen and one on an in-world card, or cards

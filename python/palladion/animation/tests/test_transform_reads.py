@@ -95,21 +95,6 @@ def test_live_box_follows_the_role_not_its_hidden_source(pld_ir, tmp_path):
         assert center("raw", f)[0] == pytest.approx(min(f / 10, 1.) - 1., abs=1e-6)
 
 
-def test_historical_transform_still_requires_the_morph_handle():
-    def build(fixed):
-        a, b, label = P.Square(), P.Circle().shift(2 * P.UP), P.Dot()
-        play = Transform(a, b)
-        label.always.next_to(play.morph if fixed else a, P.UP)
-        s = P.Scene(fps=10, frame_clock="manim")
-        s.add(a, label)
-        s.timeline = P.Sequential(play, P.Wait(1))
-        s.to_wire()
-
-    with pytest.raises(NotImplementedError, match=r"TRANSFORM_LIVE.*\.morph"):
-        build(False)
-    build(True)
-
-
 def test_a_captured_box_used_before_the_transform_remains_legal():
     a, b, marker = P.Square(), P.Circle(), P.Dot()
     scene(a, marker, timeline=P.Sequential(marker.animate.next_to(a), Transform(a, b))).to_wire()

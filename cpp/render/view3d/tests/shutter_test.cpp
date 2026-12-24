@@ -24,7 +24,7 @@ TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
   EXPECT_TRUE(ran({}, 8).contains(lookup));
   EXPECT_FALSE(ran({}, 8, false).contains(lookup)) << "no caller asked for it";
   EXPECT_TRUE(ran({.steps = 4}, 4).contains(lookup));
-  EXPECT_FALSE(ran({.steps = 6}, 6).contains(lookup)) << "no step lies in the middle of its half";
+  EXPECT_FALSE(ran({.steps = 6}, 6).contains(lookup)) << "it takes four or a multiple";
   EXPECT_TRUE(ran({.overlay = true}, 8).contains(lookup));
   EXPECT_TRUE(ran({.moving_overlay = true}, 8).contains(lookup));
   for (const Shutter& s : {Shutter{.glass = true}, {.cards = true}, {.shapes = true}}) {
@@ -82,8 +82,8 @@ TEST(Shutter, TheMarginHoldsWhatComesIn) {
     return ShutterData(std::make_shared<const FrameData>(desc, s, resources, store)).margin;
   };
   // The fastest thing moves 1.8 units in a shutter, at 9 units' distance: 1080 / (2 * 9 * tan(.45)) px a unit, and its
-  // near side a little more. A view needs a quarter of that.
-  const float px = 1.8f * 1080 / (2 * 9 * std::tan(.45f)) / 4;
+  // near side a little more. A view needs 5/16 of that: it is that far from its half's farther end.
+  const float px = 1.8f * 1080 / (2 * 9 * std::tan(.45f)) * 5 / 16;
   EXPECT_GE(margin(1), px);
   EXPECT_LE(margin(1), 1.5f * px + 16);
   EXPECT_EQ(margin(.01f), 16u);

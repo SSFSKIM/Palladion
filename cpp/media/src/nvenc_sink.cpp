@@ -5,6 +5,7 @@
 #include "convert.h"
 #include "output.h"
 #include "palladion/media/sink.h"
+#include "quantizer.h"
 
 #include <ffnvcodec/dynlink_loader.h>
 
@@ -222,7 +223,9 @@ private:
         c.gopLength = gop;
         c.frameIntervalP = 1;  // I and P only: frames leave in presentation order
         c.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CONSTQP;
-        c.rcParams.constQP = {o_.qp, o_.qp, o_.qp};
+        const Quantizer q = quantizer(o_.qp, f);
+        c.rcParams.constQP = {q.qp, q.qp, q.qp};
+        c.rcParams.cbQPIndexOffset = c.rcParams.crQPIndexOffset = q.chroma;
         c.rcParams.enableLookahead = 0;
         auto& h = c.encodeCodecConfig.hevcConfig;
         h.idrPeriod = gop;

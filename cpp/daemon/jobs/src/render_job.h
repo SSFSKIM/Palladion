@@ -102,7 +102,8 @@ void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// The same of the output.
 void set_output(schema::PresetSettingsT& settings, const W::RenderSettings* s);
-rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
+/// `opening`: with one step, whatever shutter the request has.
+rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s, bool opening = false);
 /// The caller holds Gpu::use, for as long as it draws.
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);
 std::string device_name(const rhi::Device& dev);
@@ -164,6 +165,12 @@ std::optional<dl::FrameCache> cache_of(const JobRequest& q, bool wanted, const i
 dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& epoch,
                                  const std::optional<dl::FrameCache>& cache);
 void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d);
+/// Whether the frame loop's device traces rays, which is what it draws lamps' shadows with. Opens the device, but for a
+/// Mac's, which has none for this yet.
+bool loop_traces_rays(const std::filesystem::path& cache_root);
+struct PackageFacts;  // frame_keys.h
+/// A warning where a package's lamps cast shadows and its pictures show none.
+void tell_shadows(const JobRequest&, const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
 void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 // ------------------------------------------------------------------ frames into a sink

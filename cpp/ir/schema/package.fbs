@@ -28,7 +28,7 @@ table FromCurrent {}
 union Value { Constant, ExprRef, FromCurrent }
 
 /// Animatable properties. Component count and meaning in the comment; the evaluator
-/// (K1.d) composes a node's local transform as T * R * Rz(angle) * S.
+/// (K1.d) composes a node's local transform as T * R * Rz(angle) * K * S, K the matrix of Skew.
 enum PropertyId : ushort {
   Translation = 0,    // 3: metres in world; frame units for Screen content (z orders nothing)
   Rotation = 1,       // 4: unit quaternion x, y, z, w
@@ -94,6 +94,22 @@ enum PropertyId : ushort {
                       // space. 0 blurs nothing along that axis; below 0 counts as 0.
   ShaderElement = 41, // 4: of a ShaderValue, the numbers it gives; those past its `size` are not read
   ShaderReach = 42,   // 1: of a Shader that is a FrameFilter, how far from a pixel it reads, in its `reach_unit`
+  Skew = 43,          // 3: xy, xz, yz of K, the unit upper triangular map between the size and the turn:
+                      // (x + xy y + xz z, y + yz z, z). With it a node holds every linear map whose determinant is
+                      // not 0. Base 0, where K is not in the product at all. A constant 0 on the composition's view
+                      // group and what holds it.
+  Order = 44,         // 1: which entry of the node's order_by places it in the paint order: k for entry k - 1; any
+                      // other value (0, a fraction, NaN) for none, its own place among its siblings. Base 0. Discrete,
+                      // as Visible is. A constant is an integer from 0 to the number of entries; a track holds steps
+                      // (tweens over an interval of no length), step, expression and progress clips, none additive.
+  FieldOffset = 45,   // 1: of a FieldPaint, what is added to the distance, in its own lengths: below 0 the light swells
+  FieldSoftness = 46, // 1: of a FieldPaint, what is added to the softness, in its own lengths
+  FieldWeight = 47,   // 1: of a FieldSet, how much of the mix it is. Base 1
+  FormMelt = 48,      // 1: of a Form, how far apart two pieces' heights may be and still melt into one. Below 0 counts as 0
+  LampReach = 49,     // 1: of a FormLamp, how far from it, in its own units, its light is half as strong. 0: it doesn't fall off
+  LightGain = 50,     // 1: of a FormLamp and of a FormLight, multiplied: how strong it is before `cut`. Base 1
+  LightAt = 51,       // 1: of a FormLight, where between -1 and 1 its border lies (FormPaint's q)
+  LightSoftness = 52, // 1: of a FormLight, how wide that border is, in q. Below 0 counts as 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -372,9 +388,63 @@ table PathChoice {
   alternates:[PathAlt] (id: 0);
 }
 
+/// A term of a LinearPath's sum: a LinearData resource, one row per point of the path, and two outputs of
+/// `values`, x then y, for each of its columns.
+table LinearTerm {
+  data:ResourceRef (id: 0);
+  values:ExprRef (id: 1);
+}
+
+/// An outline that is a sum: control point i is
+///   p(i) = sum over the terms, in order, over each term's columns k, in order, of M(i, k) v(k),
+/// M(i, k) the term's constant matrix and v(k) = (x, y) its values at the instant. M is a real number, so x and y are
+/// two separate sums, in binary64, every product and every addition rounded by itself (none is fused): a column whose
+/// value's coordinate is 0 (of either sign) is left out of that coordinate's sum, the sum starts as the first product
+/// that is not left out, and is +0 where all are. (A coordinate of 1 therefore takes the entry's own bits, and an
+/// outline whose x and y are the two columns, under (1, 0) and (0, 1), is that outline's bits.) The values may read
+/// time and other nodes live, as an ExprPath's points may; a captured read is refused.
+///
+/// `verbs` names a PathVerbs resource. Everything after the points is as for an ExprPath: evaluated on the CPU into
+/// the snapshot's inline path, made once when no value varies, a point that is not finite no error, trims, dashes and
+/// warps on the points. Refused: a term whose LinearData has another number of rows than the verbs consume points, or
+/// whose values are not two per column; a path with points and no term.
+table LinearPath {
+  verbs:ResourceRef (id: 0);
+  terms:[LinearTerm] (id: 1);
+}
+
+/// One of several sources of a path in one node. The node's Choice property selects alternates[k - 1] at an instant
+/// where it is k, 1 <= k <= the number of alternates; at 0 (the base) the node draws nothing, has no geometry and adds
+/// nothing to a box. The path is the chosen source's as if it were the node's own: its points, then the node's warps,
+/// dash and trim. Only the chosen source is evaluated at an instant, and the values of its live reads alone say whether
+/// the outline is another one. Which nodes the package counts as read, for order and for cycles, is over every
+/// alternate.
+///
+/// Choice holds for whole frames, so that a frame's shutter steps show one drawing. Its base is a Constant, its clips are
+/// zero-length Tweens to a value (an instant's write) and StepClips; a write whose value is an expression stands where a
+/// StepClip starts, and gives its sample 0. Refused at load (PACKAGE_INVALID): any other clip there; a constant, or a
+/// StepClip's sample, that is not an integer from 0 to the number of alternates; an alternate that is a Morph,
+/// LatticeLines, a StepTrail, a PathChoice or a PathSwitch, whose geometry is made for the node it stands in; a Geometry
+/// track on a node whose Choice has a track (a warp takes the points at its clip's start, which are one alternate's); a
+/// Morph whose source or target is such a node with a tracked Choice.
+table PathSwitch {
+  alternates:[PathAlternate] (id: 0);
+}
+
 /// Geometry sources are an extensible union (FD4): a path deformed through ExprIR
 /// is an appended member, and what a path is does not change.
-union PathSource { PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines, StepTrail, PathChoice }
+union PathSource {
+  PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines, StepTrail, PathChoice, LinearPath, PathSwitch
+}
+
+/// An alternate of a PathSwitch. What it has of the rest is in place of the Path2D's own while it is chosen; absent, the
+/// Path2D's counts.
+table PathAlternate {
+  source:PathSource (id: 1);
+  rest:uint = 4294967295 (id: 2);
+  fill_paint:PaintUse (id: 3);
+  stroke_paint:PaintUse (id: 4);
+}
 
 /// How TrimStart and TrimEnd measure a path (C3 AD8). Both clamp to [0, 1]. The path is drawn whole where
 /// TrimStart <= 0 and TrimEnd >= 1, and not at all where either is NaN.
@@ -382,7 +452,8 @@ union PathSource { PathResource, ParametricCurve, SampledCurve, ExprPath, Morph,
 /// TrimEnd = TrimStart; NaN stays empty.
 enum TrimMode : ubyte {
   /// A proportion of the source's own curves: Manim's proportion of curves (pointwise_become_partial), for
-  /// a source whose curves are its verbs (a PathResource, an ExprPath, a Morph, a SampledCurve's segments).
+  /// a source whose curves are its verbs (a PathResource, an ExprPath, a Morph, a SampledCurve's segments). Where the
+  /// source's PathVerbs says how many pieces each curve was cut into, the curves counted are the ones before the cut.
   ///
   /// (schema 32) A ParametricCurve has no curves of its own: its chords are the evaluator's (FD11) and
   /// change with the view. On one, TrimStart and TrimEnd are positions s on its parameter range, in the
@@ -484,8 +555,8 @@ table RadialGradient {
 /// one picture.
 ///
 /// It lies where its source lies: the source's place is carried into the user's coordinates at every instant through the
-/// nearest node above both (the user itself, where it holds the source), and PaintUse.place acts after that, in the
-/// user's coordinates; its unit is User. The Opacity and LayerOpacity of the source and of the nodes above it, up to
+/// nearest node above both (the user itself, where it holds the source), and its own Translation, turn about z (Angle) and
+/// Scale and then PaintUse.place act after that, in the user's coordinates; its unit is User. The Opacity and LayerOpacity of the source and of the nodes above it, up to
 /// that nearest node, multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a
 /// blend mode above the source does not act on it.
 ///
@@ -493,7 +564,7 @@ table RadialGradient {
 /// has no box and takes no part in a layout.
 ///
 /// Refused: a source that holds the user, directly or through other pictures; one with 3D content or LatticeLines, or
-/// that is a clip; a user on an in-world card; the interpolation OkLab.
+/// that is a clip; a user on an in-world card; the interpolation OkLab; a Skew but a constant 0.
 table SoftPicture {
   source:uint = 4294967295 (id: 0);
   tinted:bool (id: 1);   // the user's own FillColor or StrokeColor, times the picture's alpha, in place of its colours
@@ -504,7 +575,7 @@ table SoftPicture {
 
 /// An image as a paint: it fills (0, 0) to (1, 1) of its own space upright, its first row along y = 1. PaintUse.place and
 /// unit act as on a gradient. Before them its own Translation, turn about z (Angle) and Scale act, x and y alone, so that
-/// it slides, turns and grows as anything else does; the other transform properties are not read.
+/// it slides, turns and grows as anything else does. Its Rotation is not read, and a Skew but a constant 0 is refused.
 table ImagePaint {
   data:ResourceRef (id: 0);  // an ImageData
   pixelated:bool (id: 1);    // its pixels are squares, not smoothed
@@ -514,12 +585,131 @@ table ImagePaint {
   wrap_v:Spread (id: 4);
 }
 
+/// A paint by the distance from a border that several pictures give together: light drawn for several places of a lamp and
+/// mixed for a place between them, one light at every moment. Its FieldSet children are those pictures, their FieldWeight the
+/// mix, which is expected to add up to 1. At a point
+///   d = sum of weight x distance + FieldOffset           below 0 in the light
+///   s = sum of |weight| x softness + FieldSoftness       how wide the edge is there, at least 0
+///   t = d / (s r)                                        -1/2 where the edge begins in the light, 0 on the border
+/// and the colour is its StopList's, whose offset 0 stands for t = `from` and 1 for t = `to`, as the mean over the pixel. r,
+/// 1/8 to 1, is how much of its sets' slopes the mix keeps, so an edge stays as wide as asked between two of them.
+///
+/// Its pictures fill (0, 0) to (width, height) of its own space upright, the first row along y = height, and every length of
+/// it is one of that space. PaintUse.place and unit act as on a gradient. A weight, an offset or a softness that is not
+/// finite paints nothing. It is a definition as a gradient is.
+table FieldPaint {
+  stops:uint = 4294967295 (id: 0);  // a StopList, its own or another's
+  from:double = -0.5 (id: 1);
+  to:double = 0.5 (id: 2);
+  interpolation:Interpolation (id: 3);
+  premultiplied:bool (id: 4);
+  width:double = 1 (id: 5);
+  height:double = 1 (id: 6);
+  /// An ImagePaint, of which only the image counts: within the edge the mean g of its three colours moves t by
+  /// grain_strength (g - 1/2) (1 - 4 t^2). Its unit is User: it lies in the user's coordinates.
+  grain:PaintUse (id: 7);
+  grain_strength:double (id: 8);
+  /// False: r is 1, for numbers that are no distances, such as a form's slopes, whose mix is as steep as it is.
+  keeps_width:bool = true (id: 9);
+}
+
+/// A picture of distances, and of softnesses, of the FieldPaint it lies under. Its numbers are the coefficients of a
+/// quadratic B-spline over the picture's cells, which is held to one cell inside the picture's edge.
+table FieldSet {
+  data:ResourceRef (id: 0);           // an ImageData of numbers, 3 by 3 at least
+  distance:ubyte (id: 1);             // its channel of distances, whose number 0 is `distance_low` and 1 `distance_high`
+  distance_low:double (id: 2);
+  distance_high:double = 1 (id: 3);
+  softness:ubyte = 255 (id: 4);       // its channel of softnesses, from 0 to `softness_high`; 255: none
+  softness_high:double (id: 5);
+}
+
+/// What a piece of a Form is.
+enum FormShape : ubyte {
+  Capsule = 0,  // a ball drawn from one mark to another, its radius and height going from the one's to the other's
+  Swell = 1,    // z (1 - d^2 / r^2)^3 added to what is there, d the distance from its mark: a cheek, or a hollow where z < 0
+  Picture = 2,  // heights from a picture of numbers, added to its mark's z
+}
+
+/// A piece of a Form. `from` and `to` are places in the form's list of marks; a ball has one mark twice, a Swell and a
+/// Picture have `from` alone (a Picture only its z). One whose mark has a radius below 0 isn't there.
+table FormPiece {
+  shape:FormShape (id: 0);
+  from:uint (id: 1);
+  to:uint (id: 2);
+  flat:double = 1 (id: 3);        // of a Capsule: how high it stands, in its radius; above 0
+  picture:ResourceRef (id: 4);    // an ImageData of numbers, whose 0 and 1 stand for `low` and `high`
+  channel:ubyte (id: 5);
+  place:Affine2d (id: 6);         // takes (0, 0) to (width, height), its first row along y = height, to the form's space
+  width:double = 1 (id: 7);
+  height:double = 1 (id: 8);
+  low:double (id: 9);
+  high:double = 1 (id: 10);
+}
+
+/// The form of a part of a drawing, a height over it at each of its places: the pieces in their order, each melted into
+/// those before it (docs/doperpowers/specs/2026-12-24-c2-form-light-design.md has the formulas). Two pieces that meet name
+/// one mark. A definition as a gradient is; FormPaints light it.
+table Form {
+  pieces:[FormPiece] (id: 0);
+  values:ExprRef (id: 1);  // four outputs a mark, in the marks' order: x, y, z and r, in the coordinates of who paints with it
+}
+
+enum FormLampKind : ubyte {
+  Near = 0,  // it is at its node's origin, whose z is a height over the picture
+  Far = 1,   // it shines from its Translation as a direction, whose length is its strength; the node's other properties
+             // place nothing
+}
+
+/// Where light comes from, for the forms of a drawing. A definition with a place: it is moved, animated, read and held by
+/// a group as any node, and one lamp lights every part that names it. A height counts the square root of the area that a
+/// map gives a unit square, and so do a reach and a direction on their way into a part.
+table FormLamp {
+  kind:FormLampKind (id: 0);
+}
+
+/// A colour under the lights of a form: FillColor, its alpha Opacity, and over it its FormLight children in their order. At
+/// a place P of the form, n its normal there,
+///   q = n . (lamp - P) / |lamp - P|, or n . direction of a Far lamp
+///   t = (LightAt - q) / LightSoftness
+/// and a light's colour is its StopList's, whose offset 0 stands for t = `from` and 1 for t = `to`, as the mean over the
+/// pixel, times
+///   clamp(gain / (1 + (|lamp - P| / reach)^2) - cut, 0, 1)     and, unless both are 0,
+///   clamp((1 - n.z - rim_from) / (rim_to - rim_from), 0, 1).
+/// PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
+/// paints the colour alone. It is a definition as a gradient is.
+table FormPaint {
+  form:uint = 4294967295 (id: 0);  // a Form
+  /// An ImagePaint, of which only the image and its sides count, read as numbers: red and green are the way from a place to
+  /// the middle of the stroke that covers it, 128 none and 127 more `stroke_reach` along the user's axes; blue is the
+  /// hairs. n is then the place's own and `stroke_share` of the middle's. Its unit is User, and it has no alpha.
+  strokes:PaintUse (id: 1);
+  stroke_reach:double (id: 2);
+  stroke_share:double (id: 3);
+}
+
+/// A light of the FormPaint it lies under.
+table FormLight {
+  lamp:uint = 4294967295 (id: 0);   // a FormLamp
+  stops:uint = 4294967295 (id: 1);  // a StopList, its own or another's
+  from:double = -0.5 (id: 2);
+  to:double = 0.5 (id: 3);
+  interpolation:Interpolation (id: 4);
+  premultiplied:bool (id: 5);
+  cut:double (id: 6);
+  rim_from:double (id: 7);
+  rim_to:double (id: 8);
+  grain:double (id: 9);             // how far the strokes' blue moves t within the edge
+  add:bool (id: 10);                // added to what is there, not laid over it
+}
+
 /// Where the engine calls a shader of the package: each is an interface of the module authors import (palladion.shader,
 /// shaders/package/). A point the reader does not know is refused by name.
 enum ShaderPoint : ubyte {
-  DataTexel = 0,    // IDataTexel: it makes a texture, which other shaders read
+  DataTexel = 0,    // IDataTexel, or IDataPasses in several passes: it makes a texture, which other shaders read
   FrameEffect = 1,  // IFrameEffect: the whole frame, each pixel from its own colour
-  FrameFilter = 2,  // IFrameFilter: the same from the pixels round it too, as far as its reach
+  FrameFilter = 2,  // IFrameFilter: the same from the pixels round it too, as far as its reach; or IFramePasses, from
+                    // all of them, in several passes, which states no reach
 }
 
 /// What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -558,7 +748,7 @@ table ShaderSampler {
 ///
 /// Its values are those at the frame's own instant, whatever the shutter.
 table Shader {
-  /// On the wire an effect may be a FrameEffect though its type is an IFrameFilter: the build reads the type.
+  /// On the wire an effect may be a FrameEffect though its type is another: the build reads the type.
   point:ShaderPoint (id: 0);
   source:ResourceRef (id: 1);  // a ShaderSource
   type_name:string (id: 2);
@@ -587,6 +777,19 @@ enum PaintUnit : ubyte {
   Box = 1,   // (0, 0) to (1, 1) is the user's box, from its lowest x and y: the tight box of its source's points at that
              // instant, morphed and warped but not trimmed or dashed, without its stroke. For a gradient a side of
              // nothing, a level line's, is as long as the other, about the line
+  Rest = 2,  // the user's coordinates while its drawing is at rest: Path2D.rest says where each place of it is now. Not of a
+             // SoftPicture. Of a FormPaint only its strokes and its pictures of heights lie there, the pictures through
+             // `place`; its marks and lamps are where they are now
+}
+
+/// Where a drawing's points lie at rest: a net of triangles that is bent with it, so that a paint is read where a point
+/// lay before the bend. A definition as a gradient is: it draws nothing, only what names it (Path2D.rest) reads it, and
+/// its node's own place counts nowhere. Its corners now are a sum as a LinearPath's points are, a row a corner, in the
+/// user's coordinates. Past all triangles the paint goes on as a near one has it. A triangle without an area now, or with
+/// a corner that is not finite, is left out; with none left the paint shows nothing.
+table RestMesh {
+  mesh:ResourceRef (id: 0);    // a RestPlaces
+  terms:[LinearTerm] (id: 1);  // at least one
 }
 
 /// A use of a definition: `place` takes its coordinates on, before `unit` does (absent: as they are).
@@ -609,11 +812,13 @@ table Path2D {
   miter_limit:double = 4.0 (id: 5);
   trim_mode:TrimMode (id: 6);
   dash:Dash (id: 7);
-  /// A gradient, a SoftPicture or an ImagePaint in place of FillColor, or of StrokeColor; FillOpacity and StrokeOpacity still apply. As SVG has it, a
+  /// A gradient, a SoftPicture, an ImagePaint or a FieldPaint in place of FillColor, or of StrokeColor; FillOpacity and StrokeOpacity still apply. As SVG has it, a
   /// gradient of one stop, one whose ends are the same point, or a radial one whose end radius is 0 paints its last
   /// colour, and one with no stop, or in a Box without width or height, paints nothing.
   fill_paint:PaintUse (id: 8);
   stroke_paint:PaintUse (id: 9);
+  /// A RestMesh, for the paints whose unit is Rest: a WarpClip on such a path is refused. Several paths may name one.
+  rest:uint = 4294967295 (id: 10);
 }
 
 table TextStyle {
@@ -966,7 +1171,7 @@ union NodeKind {
   Group, Path2D, Text, Equation, FlexContainer, GridContainer, Surface, Camera, Light,
   SubdivMesh, VolumeField, PointSplatCloud, ImplicitExpr, Sliced4D, SpaceDescriptor, AudioStemNode,
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
-  Shader, ShaderValue, Table,
+  Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -989,6 +1194,17 @@ enum Part : ubyte {
   /// It is not painted: only the SoftPictures that name it, or a node under it, show it. It counts in its group's box and
   /// layout as Content does, and may be a root.
   Source = 3,
+}
+
+enum OrderSide : ubyte {
+  InFront = 0,  // painted directly after the whole of the named node
+  Behind = 1,   // painted directly before it
+}
+
+/// A node another may be ordered by (Node.order_by), and on which side of it.
+struct OrderBy {
+  node:uint;
+  side:OrderSide;
 }
 
 table Node {
@@ -1023,6 +1239,26 @@ table Node {
   isolate:bool (id: 15);
   /// What of its Mask child counts; never None.
   mask_kind:MaskKind = Alpha (id: 16);
+  /// The nodes this one may be ordered by; its Order picks one, or none. While one is picked, what the node draws, all
+  /// it holds included, is painted directly after the whole of the named node (InFront) or directly before it (Behind),
+  /// wherever that node is painted then, whatever either's ZIndex. Several on one side of one node are painted by their
+  /// own ZIndex, PaintRank and node order. The node's transform, Opacity and stroke scale stay its parents'. It is
+  /// hidden where its parents hide it, and where a parent of the named node, or of a node that one is ordered by in
+  /// turn, is hidden; a named node that is itself hidden keeps its place, and hides nothing beside it.
+  ///
+  /// It is then in every picture the named node's place is in, and shows as they do: faded, clipped, masked, blended, and
+  /// drawn into the SoftPictures of whatever holds that place; and in none of the nodes above itself that do not hold the
+  /// place. Of those it keeps the LayerOpacity, and the Opacity of a group that isolates, which fade what it and its
+  /// subtree draw as one, and, where one isolates, that they blend among themselves. None of them fades it twice: one that
+  /// a node holding the place keeps in the same way fades it there.
+  ///
+  /// Refused by name (ORDER_INVALID): an entry that names the node itself, a node it holds or one that holds it, or
+  /// what the composition does not have; a circle of any length, each node followed to its parent and to every node it
+  /// lists; a side that is not one of the two; for the node and for the named one, anything but 2D content of the
+  /// overlay: Screen content of a kind that draws or groups, with no Surface and no in-world card in it, that is no Clip,
+  /// Mask or Source itself; and a node above it, but not above the named one, with a clip, a mask or a blend mode, or that
+  /// is a Mask or a Source, which act on the picture it would leave.
+  order_by:[OrderBy] (id: 17);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose
@@ -1560,8 +1796,8 @@ table TypesetResult {
 /// when the leaf has padding). Evaluation reads `origin` and requires it.
 ///
 /// `min` and `max` are the border box of the node's extent under its measured linear
-/// part, R * Rz(angle) * S in PropertyId's composition order. Each of Rotation, Angle
-/// and Scale is taken at its base value where that value's binding time is Constant,
+/// part, R * Rz(angle) * K * S in PropertyId's composition order. Each of Rotation, Angle,
+/// Skew and Scale is taken at its base value where that value's binding time is Constant,
 /// and as the identity otherwise. The extent is projected onto the container's plane
 /// (its x and y), as Manim's `arrange` reads a 3D box. Translation is never measured:
 /// a base translation offsets the node from its slot. The dump and lint take drawn
@@ -1704,6 +1940,10 @@ table BakedShader {
   /// in additions, and reads of a texture. What a frame's cost is planned with; no pixel depends on it.
   operations:ulong (id: 6);
   texture_reads:ulong (id: 7);
+  /// Of a type that runs in several passes, each reading what the one before it wrote (IFramePasses, IDataPasses): its own
+  /// `passes` and `size`, as SPIR-V that the engine runs itself to plan a frame (cpp/shaderc passes.h). How often it runs
+  /// then follows from the source, the values and the size of what is made, and enters a frame key as those three do.
+  passes:ResourceRef (id: 8);    // a ShaderBinary
 }
 
 /// What compiled the package's shaders. `module` and `compiler` are in every frame key of a frame that a shader draws, as
