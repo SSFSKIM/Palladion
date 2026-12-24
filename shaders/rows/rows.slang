@@ -32,6 +32,7 @@ struct Mix {
     uint at;         // its words in `values`
 };
 enum Kind : uint { Number, Place, Turn, Color, Light, Whole };  // package.fbs ColumnKind
+static const uint kConstant = 8;  // in Mix::kind beside it: what is stored is one value for each row
 
 uint found(uint* places, uint row) {
     if (places == nullptr) return row;
@@ -73,9 +74,10 @@ void rowsMix(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         to[0] = asuint(float(m.numbers == nullptr ? row : m.numbers[row]));
         return;
     }
-    float4 x = at(m.x, here, m.width);
+    const uint kind = m.kind & ~kConstant;
+    float4 x = at(m.x, (m.kind & kConstant) != 0 ? row : here, m.width);  // a constant is there for every row
     const float4 given = x;
-    const bool turn = m.kind == Kind::Turn;
+    const bool turn = kind == Kind::Turn;
     if (turn) x /= length(x);
     const uint after = m.y == nullptr ? kNone : found(m.yPlaces, row);
     if (after != kNone) {
@@ -90,7 +92,7 @@ void rowsMix(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
                 if (dot(x, y) < 0) y = -y;
                 if (slopes) from = turning(from.xyz, x), to4 = turning(to4.xyz, y);
             }
-            if (m.kind == Kind::Light && m.width == 4) {
+            if (kind == Kind::Light && m.width == 4) {
                 const float alpha = x.w + (y.w - x.w) * w;
                 if (alpha != 0) x.xyz = (x.xyz * x.w + (y.xyz * y.w - x.xyz * x.w) * w) / alpha;
                 x.w = alpha;

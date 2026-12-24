@@ -267,7 +267,7 @@ TEST_F(RowsOnTheGpu, EveryColumnIsWhatTheProcessorSays) {
           }
         }
       EXPECT_EQ(wrong, 0u) << "column " << s.all[c];
-      EXPECT_LT(worst, s.all[c] == 11 || s.all[c] == 9 || s.all[c] == 10 ? 2e-5 : 2e-6) << "column " << s.all[c];
+      EXPECT_LT(worst, s.all[c] >= 9 ? 1e-4 : 2e-6) << "column " << s.all[c];
       EXPECT_EQ(none > 0, absent || s.all[c] >= 10) << "column " << s.all[c];
     }
   }

@@ -22,6 +22,7 @@ using U = std::uint32_t;
 using Bytes = std::uint64_t;
 using exprnodes::kFold;
 constexpr U kThreads = 64;
+constexpr U kConstant = 8;  // rows.slang's
 
 // rows.slang's.
 struct Mix {
@@ -111,7 +112,7 @@ Prepared prepare(const eval::RowWork& w, const Package& package, U levels) {
       if (absolute && v.of == Of::Stored)
         for (int k = 0; k < 3; ++k) x.mix.add[k] = float(t.origin(v.column)[k]);
       x.mix.share = float(x.moment.share), x.mix.seconds = float(t.seconds());
-      x.mix.first = U(p.units[0]), x.mix.rows = v.rows, x.mix.width = v.width, x.mix.kind = U(v.kind);
+      x.mix.first = U(p.units[0]), x.mix.rows = v.rows, x.mix.width = v.width, x.mix.kind = U(v.kind) | (v.of == Of::Stored && !t.sampled(v.column) ? kConstant : 0);
       x.mix.at = to + s * v.rows * v.width;
       p.units[0] += groups(v.rows);
       p.mixes.push_back(x);
