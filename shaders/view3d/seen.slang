@@ -1,6 +1,6 @@
-// A see-through fragment of a pixel, from the place of its four words (places.slang) in gRes.nodes.
+// A see-through fragment of a pixel, from the place of its four words (fragments.slang) in gRes.nodes.
 #pragma once
-#include "places.slang"
+#include "fragments.slang"
 struct Seen {
     float z;
     float2 slope;

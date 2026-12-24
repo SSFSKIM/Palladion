@@ -149,7 +149,7 @@ void flatsOver(int2 p, inout uint4 words[4]) {
     }
 }
 // Where the pixel has a list they join it, in any order: how many links they add. They take the places that are left
-// (places.slang), and what is over takes nodes, eight at a time
+// (fragments.slang), and what is over takes nodes, eight at a time
 // (abi.h's kFlatNodes); their counter lies before the report, and a negative step from a pointer reaches other memory on
 // an L4, so its address is worked out in 64 bits.
 static const uint kFlatNodes = 8u;

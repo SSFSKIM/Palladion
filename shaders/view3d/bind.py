@@ -163,7 +163,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
         raise ValueError("sample-rate entry in a VulkanCore module")
     emit("view_cards", ids + cards)
     emit("view_see", ids + (here / "see_through.slang").read_text())
-    for name in ("places", "place_build", "seen"):
+    for name in ("fragments", "place_build", "seen"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("view_glass_see", "#define VIEW_GLASS\n#define VIEW_PLACES\n" + (here / "see_through.slang").read_text())
     emit("view_glass_cards", "#define VIEW_GLASS\n#define VIEW_PLACES\n" + cards)

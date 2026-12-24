@@ -8,7 +8,7 @@
 #include "distinct.slang"
 #include "tail_route.slang"
 #include "tail_enqueue.slang"
-#include "places.slang"
+#include "fragments.slang"
 import palladion.gpu.bump;
 
 // Where the draw's surface at p = (x px, y px, depth, 1) is at one end of the interval: (x + dot(dx, p), y + dot(dy, p))

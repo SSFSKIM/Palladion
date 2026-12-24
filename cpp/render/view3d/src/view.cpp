@@ -619,7 +619,7 @@ void put_chunks(const FrameData& f, U step, std::byte* to) {
   std::memcpy(to, f.pictures->words.data(), f.pictures->words.size() * sizeof(U));
 }
 
-// Where a kernel shades (places.slang): the pixels in whole blocks, each with a head and a count; and the bytes of the
+// Where a kernel shades (fragments.slang): the pixels in whole blocks, each with a head and a count; and the bytes of the
 // places that their first see-through fragments have, in front of the pool for the others.
 Bytes list_cells(U width, U height) { return Bytes(32) * ((width + 7) / 8) * ((height + 3) / 4); }
 Bytes place_bytes(U width, U height) { return list_cells(width, height) * 4 * abi::kNear * sizeof(U); }
