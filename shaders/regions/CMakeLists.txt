@@ -49,9 +49,14 @@ file(CONFIGURE OUTPUT "${_gen}/shutter_given.slang" CONTENT
   "#define GIVEN\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 file(CONFIGURE OUTPUT "${_gen}/shutter_given_one.slang" CONTENT
   "#define GIVEN\n#define ONE_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+# Their picture's kernels again, for the tiles that no overlay has anything in.
+foreach(_name shutter shutter_one shutter_given shutter_given_one)
+  file(CONFIGURE OUTPUT "${_gen}/${_name}_bare.slang" CONTENT "#define BARE\n#include \"${_name}.slang\"\n")
+endforeach()
 file(CONFIGURE OUTPUT "${_gen}/shutter_motion.slang" CONTENT
   "#define MOTION\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 pld_gpu_shader_library(pld_shutter_shaders NAMESPACE palladion::render::regions::shaders NO_CONTRACT
   SOURCES "${_gen}/shutter.slang" "${_gen}/shutter_one.slang" "${_gen}/shutter_given.slang" "${_gen}/shutter_given_one.slang"
-          "${_gen}/shutter_motion.slang")
+          "${_gen}/shutter_motion.slang" "${_gen}/shutter_bare.slang" "${_gen}/shutter_one_bare.slang" "${_gen}/shutter_given_bare.slang"
+          "${_gen}/shutter_given_one_bare.slang")
 add_dependencies(pld_shutter_shaders pld_motion_shaders)
