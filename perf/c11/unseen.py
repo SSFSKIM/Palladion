@@ -175,13 +175,13 @@ def shot(source, directory, env, size, watched=False, flags=()):
 @contextmanager
 def warm(directory, size, blobs):
     """The environment of a private daemon that has made one short film: its root is `TMPDIR` there. What stands in for the shots' speech
-    is kept in `blobs`, which outlives the daemon, since another one masters the same packages. That film's speech was recorded, and is in the host's store."""
+    is kept in `blobs`, which outlives the daemon, since another one masters the same packages. That film's speech was recorded, and is heard where the host's store has it."""
     from . import executor, film
     with tempfile.TemporaryDirectory(prefix="c11-unseen-", dir="/tmp") as root:
         env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(suite.BIN/"palladiond"), PALLADION_DAEMON_IDLE_EXIT="600")
         try:
             (directory/"film").mkdir(parents=True)
-            film.finish(film.stage(directory/"film", ("area_scale_native",))[0], directory/"out", env, size, "--no-cache")
+            film.finish(film.stage(directory/"film", ("area_scale_native",))[0], directory/"out", env, size, "--no-cache", "--rehearse")
             yield dict(env, PALLADION_BLOB_ROOT=str(blobs), TMPDIR=root)
         finally:
             executor.stop_private(suite.BIN/"palladion", env)
