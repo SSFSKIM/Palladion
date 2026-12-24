@@ -9,6 +9,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -21,7 +22,9 @@ namespace palladion::render::loop {
 // By name (Described::sizedAs) and capacity: the most that a frame needed of the last four jobs whose frames used it. A
 // need that has fallen, as after an edit, is so forgotten with the jobs that had it. Where a first frame's guess is not
 // known to be too small for that, it says nothing: the guess leaves room for the frames to come, and this does not. The
-// names used last are kept; one that has gone is drawn as one never seen. Read and learned from pool threads, and from the
+// names used last are kept; one that has gone is drawn as one never seen. A name may be of several scenes, one to a line: a
+// frame of all their pictures, which are drawn with one size. Until such frames have shown what they need themselves, that
+// is the most that the scenes' own frames did, and it teaches those nothing. Read and learned from pool threads, and from the
 // hooks of a recording, which may outlive the engine.
 class Capacities {
  public:
@@ -30,8 +33,7 @@ class Capacities {
 
   std::optional<std::uint64_t> get(std::string_view name, const graph::CapacityId& id) const {
     std::lock_guard l(m_);
-    const Needs* n = find(name, id);
-    return n ? n->past_guess(std::ranges::max(n->by, {}, &Need::most).most) : std::nullopt;
+    return size_of(name, id, [](const Needs& n) { return std::ranges::max(n.by, {}, &Need::most).most; });
   }
   // What a node's own capacity takes (Fragment::node_capacities): not an estimate from other frames, so it has no spare,
   // no history and no name: the node's hash says whose it is. Forgotten, it costs the node one more retry.
@@ -43,10 +45,10 @@ class Capacities {
   // What this job's own frames needed alone.
   std::optional<std::uint64_t> own(std::string_view name, JobId job, const graph::CapacityId& id) const {
     std::lock_guard l(m_);
-    const Needs* n = find(name, id);
-    if (!n) return std::nullopt;
-    const auto it = std::ranges::find(n->by, job, &Need::job);
-    return it == n->by.end() ? std::nullopt : n->past_guess(it->most);
+    return size_of(name, id, [job](const Needs& n) {
+      const auto it = std::ranges::find(n.by, job, &Need::job);
+      return it == n.by.end() ? 0 : it->most;
+    });
   }
   // What a frame's size did not hold.
   void learn(std::string_view name, JobId job, const graph::CapacityId& id, std::uint64_t demand) {
@@ -91,12 +93,21 @@ class Capacities {
       }
       by.front().most = std::max(by.front().most, demand);
     }
-    std::optional<std::uint64_t> past_guess(std::uint64_t most) const { return most >= past ? std::optional(most) : std::nullopt; }
   };
   struct Name {
     std::map<graph::CapacityId, Needs> needs;
     std::uint64_t used = 0;
   };
+  // `most`: of what a name's frames needed, 0 for nothing.
+  std::optional<std::uint64_t> size_of(std::string_view name, const graph::CapacityId& id, const auto& most) const {
+    std::uint64_t of_name = 0, of_scenes = 0, past = ~std::uint64_t(0);
+    if (const Needs* n = find(name, id)) of_name = most(*n), past = n->past;
+    if (name.contains('\n'))
+      for (const auto scene : std::views::split(name, '\n'))
+        if (const Needs* n = find(std::string_view(scene), id)) of_scenes = std::max(of_scenes, most(*n)), past = std::min(past, n->past);
+    const std::uint64_t size = of_name ? of_name : of_scenes;
+    return size >= past ? std::optional(size) : std::nullopt;
+  }
   const Needs* find(std::string_view name, const graph::CapacityId& id) const {
     const auto of = names_.find(name);
     if (of == names_.end()) return nullptr;

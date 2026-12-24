@@ -104,7 +104,8 @@ struct Described {
   // What the position reads from resident memory: one set, of this engine's store (Engine::residents()); null: nothing.
   std::shared_ptr<const ResidentSet> residents;
   // Whose frames' buffer sizes it starts from and teaches: its scene by a name that an edit leaves as it is, so that an
-  // edit's first picture starts from what the one before needed. Frames of no name share theirs. Two scenes of one name
+  // edit's first picture starts from what the one before needed. A frame of several scenes' pictures names them all, one to a
+  // line, and starts from the largest of theirs. Frames of no name share theirs. Two scenes of one name
   // cost each other at most a frame drawn twice, or memory for a while: a size is in no picture and no key.
   std::string sizedAs;
   std::uint64_t frameKey = 0;     // the record's join key beside the position

@@ -77,6 +77,30 @@ TEST(Capacities, AJobThatAskedForTooMuchIsForgotten) {
   EXPECT_EQ(c.get("b", kNodes), std::nullopt);
 }
 
+// A frame of two scenes' pictures starts from the larger of their sizes, and goes by its own once it has shown them.
+TEST(Capacities, AFrameOfTwoScenesStartsFromTheirs) {
+  Capacities c;
+  c.learn("heavy", 1, kNodes, 5000);
+  c.learn("light", 1, kNodes, 200);
+  c.learn("light", 2, kEdges, 300);
+  for (const char* pair : {"heavy\nlight", "light\nheavy"}) {
+    EXPECT_EQ(c.get(pair, kNodes), Size(5000)) << pair;
+    EXPECT_EQ(c.get(pair, kEdges), Size(300)) << pair;
+    EXPECT_EQ(c.own(pair, 1, kNodes), Size(5000)) << pair;
+    EXPECT_EQ(c.own(pair, 1, kEdges), std::nullopt) << pair;
+  }
+  EXPECT_EQ(c.get("light\nother", kNodes), Size(200));
+  EXPECT_EQ(c.get("other\nanother", kNodes), std::nullopt);
+  c.learn("heavy\nlight", 1, kNodes, 6000);
+  EXPECT_EQ(c.get("heavy\nlight", kNodes), Size(6000));
+  EXPECT_EQ(c.get("heavy", kNodes), Size(5000));
+  // Frames that the scenes' sizes held say what they need, and that a guess is too small is known from the scenes.
+  c.needed("light\nheavy", 1, kNodes, 5200);
+  EXPECT_EQ(c.get("light\nheavy", kNodes), Size(5200));
+  c.needed("light\nother", 1, kNodes, 150);
+  EXPECT_EQ(c.get("light\nother", kNodes), std::nullopt) << "a need that the guess may hold";
+}
+
 // The scenes drawn last stay, each whole; one that had gone starts as one never seen.
 TEST(Capacities, TheTableIsBounded) {
   constexpr std::size_t kMost = 20;
