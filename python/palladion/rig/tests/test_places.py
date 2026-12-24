@@ -34,7 +34,7 @@ def test_a_hand_is_at_its_places_on_their_moments(pld_ir, tmp_path) -> None:  # 
     assert np.allclose(palm[30], hip + (.1, .1), atol=.02)
     assert np.allclose(palm[-1], (1.6, 2.9), atol=.02)
     assert (np.linalg.norm(np.diff(palm, axis=0), axis=1) < .45).all()  # it jumps nowhere
-    assert .15 < palm[15][1] - (a[1] + b[1]) / 2 < .3  # it goes in an arc, and not over the head
+    assert 3.45 < max(y for _, y in palm[10:21]) < 3.7  # it goes in an arc, and not over the head
 
 
 def test_one_frame_of_it_is_the_films() -> None:

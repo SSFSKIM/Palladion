@@ -191,7 +191,7 @@ class Light:
 
 
 def _empty(node) -> bool:
-    """Whether it has no fill, nor ever will."""
+    """Whether it has no fill: at the end of a compile, whether it never has one."""
     v = node.base("fill_opacity")
     return not isinstance(v, Expr) and float(v) == 0 and not node.clips("fill_opacity")
 
@@ -206,10 +206,10 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush) -> Ligh
         return None
     if not all(isinstance(lamp, Lamp) for lamp in lamps):
         raise TypeError(f"light comes from lamps, `P.Lamp(candle)`, not from {next(v for v in lamps if not isinstance(v, Lamp))!r}")
-    if not (shapes := [m for m in shapes if not _empty(m.node)]):
+    if not shapes:
         if h.node is not None:
             _refuse(h, "light")
-        raise NotImplementedError(f"{h!r} has no filled shapes, and light is on shapes: a text or an image has none yet")
+        raise NotImplementedError(f"{h!r} has no shapes, and light is on shapes: a text or an image has none yet")
     if form is not None and not isinstance(form, Form):
         raise TypeError(f"form= is a `P.Form(...)`, not {form!r}")
     if palette is not None and not isinstance(palette, Palette):
@@ -249,26 +249,48 @@ class Body:
     """Shapes lit as one. What is worked out of them serves every copy. `beside`: the lines of more that belong to it and aren't lit
     with it, each with whether it fills by even and odd. `relief`: how much higher it is at places of the drawing than its outline
     swelled. `across`: how large the whole is of which it is a part, in its own lengths: a painter's brush is as wide on a hand as on
-    a coat."""
+    a coat.
 
-    def __init__(self, placed: Sequence[Placed], beside: Sequence = (), relief: Callable | None = None, across: float | None = None):
+    A shape without a fill as the script left it is no part of the body: it is one of its own, if something fills it later."""
+
+    def __init__(self, placed: Sequence[Placed], beside: Sequence = (), relief: Callable | None = None, across: float | None = None, alone: bool = False):
         self.placed = [p for p in placed if not p.lines or np.ptp(np.vstack(p.lines), 0).min() > 0]  # a level line holds nothing
         self.nodes, self.lines = [p.node for p in self.placed], [p.lines for p in self.placed]
         self.evenodd = [_evenodd(n) for n in self.nodes]
         self.beside, self.relief, self.across = beside, relief, across
+        self.alone, self.apart = alone, {}
         self.owns: dict = {}
         self.turned: dict = {}
 
     @functools.cached_property
+    def filled(self) -> list[bool]:
+        return [self.alone or not _empty(n) for n in self.nodes]
+
+    def part(self, k: int) -> tuple:
+        """The body that the k-th shape is a part of, and which."""
+        if self.filled[k]:
+            return self, k
+        if k not in self.apart:
+            self.apart[k] = Body([self.placed[k]], across=self.across, alone=True)
+        return self.apart[k], 0
+
+    @functools.cached_property
+    def drawn(self) -> bool:
+        """Whether an outline is known to swell and to lay brush marks round."""
+        return any(lines for lines, filled in zip(self.lines, self.filled) if filled) or any(lines for lines, _ in self.beside)
+
+    @functools.cached_property
     def grid(self) -> F.Grid:
-        every = np.vstack([p for lines in (*self.lines, *(lines for lines, _ in self.beside)) for p in lines])
+        every = [*(lines for lines, filled in zip(self.lines, self.filled) if filled), *(lines for lines, _ in self.beside)]
+        every = np.vstack([p for lines in every for p in lines])
         return F.Grid((*every.min(0), *every.max(0)), 128, 4)
 
     @functools.cached_property
     def whole(self) -> np.ndarray:
         inside = np.zeros((self.grid.rows, self.grid.cols), bool)
-        for lines, evenodd in (*zip(self.lines, self.evenodd), *self.beside):
-            inside |= self.grid.inside(lines, evenodd)
+        for lines, evenodd, filled in (*zip(self.lines, self.evenodd, self.filled), *((*b, True) for b in self.beside)):
+            if filled:
+                inside |= self.grid.inside(lines, evenodd)
         z = F.swelled(self.grid, inside)
         if self.relief is not None:
             x, y = np.meshgrid(*self.grid.middles())
@@ -331,7 +353,7 @@ def _bodies(figures: list[Lying]) -> list[Body]:
         by_body.setdefault(on.body, {}).setdefault(on.one, (on.by, []))[1].append(placed)
     for ones in by_body.values():
         for one, (by, placed) in ones.items():  # a lid lies on the head that it is drawn for, and what is on no other drawing with each
-            beside = [(p.lines, _evenodd(p.node)) for p in ones.get((), (by, []))[1]] if one else []
+            beside = [(p.lines, _evenodd(p.node)) for p in ones.get((), (by, []))[1] if not _empty(p.node)] if one else []
             out.append(Body(placed, beside, by._relief, across / sizes.get(id(by), (1.0, 0))[0]))
     return out
 
@@ -421,12 +443,12 @@ def _light(lamp, name: str, border: tuple, said: Light, grain: float) -> FormLig
 def _made(node) -> None:
     """Gives a node the nodes of its light."""
     lit = node.lit
-    body, said, place = lit.body, lit.said, lit.now(node)
+    (body, k), said, place = lit.body.part(lit.k), lit.said, lit.now(node)
     inner = _paint._inverse(place)
-    form = lit.form._on(node, place) if lit.form is not None else _swelled(body, lit.k, inner)
+    form = lit.form._on(node, place) if lit.form is not None else _swelled(body, k, inner)
     strokes, reach = None, 0.0
     node.add(form)
-    if (lit.brush > 0 or lit.grain > 0) and any(body.lines):
+    if (lit.brush > 0 or lit.grain > 0) and body.drawn:
         pixels, reach = body.strokes(inner)
         node.add(drawn := ImagePaint(pixels))
         grid = body.grid
@@ -467,33 +489,37 @@ def place(core, compiler) -> None:
     if not _ANY:
         return
     from palladion.mobject.membership import reachable
-    from palladion.timeline.animation import manim_flags
 
     lit = [n for n in _under(core.root, *compiler.outside()) if n.__dict__.get("lit") is not None]
     if not lit:
         return
     for node in lit:
         _made(node)
-    comes = [h for item in compiler.items for h in (item._handles() if manim_flags(item)[0] else getattr(item, "introduces", tuple)())]
-    comes = {id(h.node) for h in reachable(comes) if h.node is not None}
+    comes = {id(h.node) for h in reachable([h for item in compiler.items for h in _brought(item) if h is not None]) if h.node is not None}
     for lamp in {id(lamp): lamp for n in lit for lamp in n.lit.lamps}.values():
-        top = _top(lamp.node)
-        if top is not core.root and id(lamp.node) not in comes and id(top) not in comes:
-            _shine(core, lamp, top)
+        if lamp.node.parent is None and id(lamp.node) not in comes:  # what holds one is not shown for it (`settle`)
+            core.root.add(lamp.node)
     core.enroll(*compiler.outside())  # what the lamps follow
 
 
-def _shine(core, lamp, top) -> None:
-    core.root.add(top)
-    if top is not lamp.node:  # what it was made one group with was not put on the scene
-        top.visible = 0.0
+def _brought(item) -> list:
+    """What a timeline's item brings on the scene. One that is prepared only as the compile comes to it is not asked."""
+    from palladion.timeline.animation import manim_flags
+    from palladion.timeline.composition import AnimationGroup
+
+    if item.__dict__.get("_deferred") or not hasattr(item, "introduces"):
+        return []
+    if isinstance(item, AnimationGroup):  # its members are asked by themselves
+        return item._handles() if manim_flags(item)[0] else []
+    return [*(item._handles() if manim_flags(item)[0] else item.introduces()), *(h for h, _ in item.introduces_at_end()),
+            *(h for h, _ in item.replaces())]
 
 
 def settle(core, nets: dict) -> None:
     """Has the light on each shape take the place of the shape's colour. `nets` keeps those that it lies on (`rig.sheet.at_rest`)."""
     if not _ANY:
         return
-    nodes, kept = _under(core.root), []
+    nodes, kept, bare, shone = _under(core.root), [], {}, set()
     lit = {id(n) for n in nodes if n.__dict__.get("lit") is not None}
     for node in nodes if lit else ():
         if isinstance(node, Morph) and any(id(n) in lit for n in (node.source, node.target)):
@@ -506,6 +532,11 @@ def settle(core, nets: dict) -> None:
             kept.append(_paint._named(node))
             _unmade(node)
             continue
+        if _empty(node):
+            bare.setdefault(id(node.lit.said), node)
+            _unmade(node)
+            continue
+        shone.add(id(node.lit.said))
         paint = next((c for c in node.children if isinstance(c, FormPaint)), None)
         if paint is None:  # it came with the compile
             _made(node)
@@ -513,7 +544,9 @@ def settle(core, nets: dict) -> None:
         for lamp in paint.by.lamps:
             top = _top(lamp.node)
             if top is not core.root:
-                _shine(core, lamp, top)
+                core.root.add(top)
+                if top is not lamp.node:  # what holds it was not put on the scene
+                    top.visible = 0.0
             if not lamp.far and isinstance(lamp.node, Path) and not isinstance(lamp.node.points, tuple):
                 p = np.asarray(lamp.node.points).reshape(-1, 2)
                 x, y = (p.min(0) + p.max(0)) / 2
@@ -521,6 +554,9 @@ def settle(core, nets: dict) -> None:
         _colour(node, paint, paint.by)
         node.rest = at_rest(core, node, nets)
         node.fill_paint = PaintUse(paint, unit="user" if node.rest is None else "rest")
+    if bare := [_paint._named(n) for said, n in bare.items() if said not in shone]:
+        warnings.warn(f"set_light: {', '.join(sorted(bare))} never has a fill, and light is on what is filled: give it `fill_opacity=1`",
+                      stacklevel=2)
     if kept:
         warnings.warn(f"set_light: {', '.join(sorted(set(kept)))} keep their gradient or picture and are not lit: give a shape one "
                       "colour to light it", stacklevel=2)
