@@ -401,6 +401,29 @@ struct Storing : IVisit {
     [mutating] void beyond() {}
 };
 #endif
+#ifndef GIVEN
+// Only counted (PLD_FOLD_SHOW): the tiles that turn or grow, whose fit is that of all they meet, though their motions are not one.
+static const uint kTurns = 1u << 28u;
+struct Turning : IVisit {
+    Fit fit;
+    uint2 here;
+    bool off;
+    [mutating] void at(uint2 tile) {
+        const uint t = tile.y * g.p->tiles.x + tile.x, n = g.own[t].n;
+        if ((n & VOID) != 0u && (n & 0xffu) == 1u && g.own[t].v[0] == 0u) return;
+        if ((n & UNFIT) != 0u) { off = true; return; }
+        const Fit theirs = ((Fit*)(g.own + 4u * tileCount()))[t];
+        const float2 from = (float2(tile) - float2(here)) * 2.0;  // in eighths of 8 px: a tile is two steps of the fit
+        for (uint c = 0; c < 4u; ++c) {
+            const float2 to = float2(c & 1u, c >> 1u) * 2.0 - 1.0;
+            const float2 a = unpacked(theirs.middle) + unpacked(theirs.across) * to.x + unpacked(theirs.down) * to.y;
+            const float2 b = unpacked(fit.middle) + unpacked(fit.across) * (from.x + to.x) + unpacked(fit.down) * (from.y + to.y);
+            if (2.0 * distance(a, b) > kAlike) off = true;
+        }
+    }
+    [mutating] void beyond() { off = true; }
+};
+#endif
 bool ofPicture(uint tile) {
     const int2 lo = int2(tile % g.p->tiles.x, tile / g.p->tiles.x) * int(kTile), margin = int2(g.p->margin);
     return all(lo + int(kTile) > margin) && all(lo < int2(g.p->size) - margin);
@@ -465,6 +488,16 @@ void need<let fold : bool>(uint tile) {
             const Fit fit = {packed(0.5 * (meet.met.low + meet.met.high)), 0u, 0u};
             ((Fit*)(g.own + 4u * tileCount()))[tile] = fit;
         } else if ((own & UNFIT) != 0u && (g.which & 4u) == 0u) InterlockedOr(g.kinds[tile], kOff);
+    }
+#endif
+#ifndef GIVEN
+    if (fold && !held && !one && sorts && layers == 1u && (g.own[tile].n & 0xffu) != 0u) {
+        const uint2 here = uint2(tile % g.p->tiles.x, tile / g.p->tiles.x);
+        Turning turn = {((Fit*)(g.own + 4u * tileCount()))[tile], here, (g.own[tile].n & VOID) != 0u && (g.own[tile].n & 0xffu) == 1u && g.own[tile].v[0] == 0u};
+        turn.at(here);
+        const List all = g.lists[slotOf(0, 0, 1, tile)];
+        for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) along(time, tile, unpacked(all.v[m]), 0.0, turn);
+        if (!turn.off) InterlockedOr(g.kinds[tile], kTurns);
     }
 #endif
     if (held) InterlockedOr(g.kinds[tile], kHeld);
@@ -537,7 +570,7 @@ void kinds<let fold : bool>(uint tile) {
     // Where nothing moves the picture is the first view's, so that a held shot stays as it is when something elsewhere
     // begins to move.
     const bool still = max(longest[0], longest[1]) < kStill && (!fold || (g.which & 1u) == 0u);
-    uint code = had & (kSees | kSecond);
+    uint code = had & (kSees | kSecond | 1u << 28u);
     bool plain = !see && (!fold || (g.which & 1u) == 0u);
     for (uint k = 0; k < g.p->views && !still; ++k) {
         if (alike(k, 0, tile)) code |= 1u << (16u + 2u * k);
