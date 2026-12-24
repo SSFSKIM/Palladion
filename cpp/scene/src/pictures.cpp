@@ -31,6 +31,7 @@ std::optional<Vec3> one_colour(const PictureContent& c, const std::vector<Seen>&
     if (seen[i] != Seen::Shown) continue;
     if (d.blend != schema::BlendMode::Normal) return std::nullopt;
     if (d.color[3] == 0 || d.opacity == 0) continue;
+    if (d.brightness != 1) return std::nullopt;  // what it shows is no colour of its own
     if (d.paint != PaintKind::Solid && !(d.picture && d.picture->tinted)) return std::nullopt;
     const Vec3 colour{d.color[0], d.color[1], d.color[2]};
     if (one && *one != colour) return std::nullopt;
@@ -50,6 +51,8 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
     Draw2& d = draws[i];
     same = same && d.color[0] == 0 && d.color[1] == 0 && d.color[2] == 0;
     d.color = {0, 0, 0, d.color[3]};
+    same = same && d.brightness == 1;
+    d.brightness = 1;
     if (d.gradient) {
       auto g = std::make_shared<Gradient>(*d.gradient);
       std::vector<GradientStop> stops = g->stops->stops;

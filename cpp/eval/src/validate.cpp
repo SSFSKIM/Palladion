@@ -873,8 +873,6 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const std::int32_t up = nodes->Get(i)->parent();
     return up < std::int32_t(i) ? up : -1;
   };
-  for (std::uint32_t i = 0; i < count; ++i)  // until the evaluator reads them
-    if (has(i) || brightness[i]) refuse(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"), i, name(i) + " has entries in Node.world, or a brightness, which are not evaluated yet");
   const std::uint32_t view = comp->view_group();
   // Per node: on an in-world card; whether it shows as one with what is under it; the nearest node with entries at or
   // above it, and whether one of its entries stands in the world; whether it is in the view group.
@@ -1000,6 +998,48 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (e.anchor() && !(std::isfinite(e.anchor()->x()) && std::isfinite(e.anchor()->y())))
         refuse(ir::code("LAYER_INVALID"), i, entry + " has an anchor that is not finite");
     }
+  }
+  return ok;
+}
+
+/// The PlaceIn reads: of two 2D nodes that may stand alike.
+bool check_places(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  const schema::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  if (!nodes || !comp->reads()) return true;
+  for (std::uint32_t i = 0; i < nodes->size(); ++i)
+    if (nodes->Get(i)->parent() >= std::int32_t(i)) return true;  // refused by another check
+  bool ok = true;
+  const auto solid = [&](std::uint32_t i) {
+    if (nodes->Get(i)->kind_type() != schema::NodeKind::Group && !shows_in_2d(nodes->Get(i)->kind_type())) return true;
+    std::int32_t m = std::int32_t(i);
+    while (m >= 0 && nodes->Get(std::uint32_t(m))->embedding() == schema::Embedding::Inherit) m = nodes->Get(std::uint32_t(m))->parent();
+    return m >= 0 && nodes->Get(std::uint32_t(m))->embedding() != schema::Embedding::Screen;
+  };
+  // The ways it may stand, a bit each.
+  const auto ways = [&](std::uint32_t i) {
+    const auto bit = [](schema::Stands s) { return 1u << unsigned(s); };
+    const std::int32_t l = layer_holding(*comp, i);
+    if (l < 0) return bit(comp->view_group() < nodes->size() && layout_space(*comp, i) == kWorldFrame ? schema::Stands::Fixed : schema::Stands::Flat);
+    unsigned out = bit(schema::Stands::Flat);
+    for (const schema::WorldLayer* e : *nodes->Get(std::uint32_t(l))->world()) out |= bit(e->stands());
+    return out;
+  };
+  for (std::uint32_t r = 0; r < comp->reads()->size(); ++r) {
+    const schema::Read& e = *comp->reads()->Get(r);
+    if (e.channel() != schema::ReadChannel::PlaceIn || e.node() >= nodes->size() || e.frame() >= nodes->size()) continue;  // the shape's (read_entry_invalid)
+    const auto refuse = [&](const std::string& what) {
+      ir::Diagnostic& x = d.add(ir::code("LAYER_INVALID"), "Composition.reads[" + std::to_string(r) + "] asks for the place of node " + std::to_string(e.node()) +
+                                                               " in node " + std::to_string(e.frame()) + ", " + what);
+      Context ctx;
+      ctx.node = e.node();
+      locate(x, pkg, ctx);
+      ok = false;
+    };
+    if (const bool lamp = solid(e.node()); lamp || solid(e.frame()))
+      refuse("and node " + std::to_string(lamp ? e.node() : e.frame()) + " is not drawn in 2D on the screen; in 3D, World reads give places");
+    else if ((ways(e.node()) & ways(e.frame())) == 0)
+      refuse("which never stand alike: two that both stand in the world, both lie flat or are both fixed have a place for one another");
   }
   return ok;
 }
@@ -2363,6 +2403,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_property_kinds(pkg, diagnostics) && members;
   members = check_paints(pkg, diagnostics) && members;
   members = check_layers(pkg, diagnostics) && members;
+  members = check_places(pkg, diagnostics) && members;
   members = check_colors(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;
   members = check_shaders(pkg, diagnostics) && members;

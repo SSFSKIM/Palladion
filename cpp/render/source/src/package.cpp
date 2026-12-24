@@ -57,9 +57,23 @@ Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scen
     : scene_(std::move(scene)), worker_(scene_, options) {}
 
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
+  auto out = under(frame, blur, diagnostics);
+  if (!out) return out;
+  // Until the passes that draw them are here (C4's engine.world2d; the paints' factor).
+  const char* what = nullptr;
+  if (!out->world.empty()) what = "a layer stands in the world";
+  for (const auto& step : out->overlay)
+    if (std::ranges::any_of(step->draws, [](const scene::Draw2* d) { return d->brightness != 1; })) what = "a drawing has a brightness of its own";
+  if (!what) return out;
+  diagnostics.add(ir::code("LAYER_UNSUPPORTED"), "frame " + std::to_string(frame) + ": " + what + ", which no pass draws yet");
+  return nullptr;
+}
+
+std::shared_ptr<const scene::FrameDescription> Describer::under(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
   if (!blur.only_3d) return worker_.describe(frame, blur.shutter, diagnostics, blur.layers);
   // What lies in the 3D pass is read at the frame's start under any shutter, so both descriptions answer alike.
-  if (!scene_->draws_3d()) return worker_.describe(frame, {}, diagnostics, blur.layers);
+  if (!scene_->draws_3d())
+    return worker_.describe(frame, scene_->shows_world(frame) ? blur.shutter : eval::Shutter{}, diagnostics, blur.layers);
   if (!flat_) {
     ir::Diagnostics later;  // what is wrong at a later step than the first is nothing to a frame that has the first alone
     auto out = worker_.describe(frame, blur.shutter, later, blur.layers);
@@ -225,11 +239,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   auto roots = roots_;
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
-  std::shared_ptr<const coverage2d::FrameLayers> layers;  // null: no step reads any
+  coverage2d::FrameReads kept;  // null: no step reads any
   std::vector<graph::LayeredStep> read;
   try {
-    if (layers_) layers = coverage2d::frame_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers_->cells());
-    if (layers) read = coverage2d::layered_steps(*layers);
+    if (layers_) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers_, paths_, soft_);
+    if (kept.layers) read = coverage2d::layered_steps(*kept.layers);
   } catch (const std::exception& e) {
     return refuse(std::string("frame preparation failed: ") + e.what());
   }
@@ -270,12 +284,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         if (outlines_) {
           const coverage2d::KeepPictures keep{*store_, *pictures_, int(settings.output_width), int(settings.output_height), resources,
                                               room_beside(first.get(), store_->limit())};
-          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, &keep, layers);
+          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, &keep, kept.layers);
         } else {
           data.overlay = overlay2d::FrameData::make(*description);
         }
       }
-      if (node.kind->id == coverage2d::kLayerKind && !data.layers) data.layers = coverage2d::LayerData::make(layers->contents, layers_, paths_, soft_);
+      if (node.kind->id == coverage2d::kLayerKind && !data.layers) data.layers = kept.data;
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);

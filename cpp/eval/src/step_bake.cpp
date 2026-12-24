@@ -311,6 +311,30 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
   return rows;
 }
 
+/// Refuses a step that asks how a layer is seen which is laid out later than the step begins, where that layout follows a
+/// step clip too (ClipGraph::later_layout).
+static bool layouts_before_steps(const SceneEvaluator& evaluator, ir::Diagnostics& d) {
+  const SceneEvaluator::Impl& e = impl_of(evaluator);
+  if (!e.clip_graph) return true;
+  const S::Composition& comp = *e.pkg->composition();
+  bool ok = true;
+  const auto& tracks = e.clip_graph->tracks();
+  for (std::uint32_t t = 0; t < tracks.size(); ++t)
+    for (std::uint32_t c = 0; c < tracks[t].clips.size(); ++c) {
+      if (tracks[t].clips[c].kind != S::ClipContent::StepClip) continue;
+      const std::optional<Memo> m = e.clip_graph->later_layout(t, c);
+      if (!m) continue;
+      const ClipGraph::Layer& l = e.clip_graph->layers()[m->track];
+      at_clip(d, ir::code("LAYER_UNSUPPORTED"), comp, {.track = t, .clip = c, .node = tracks[t].node, .property = tracks[t].property},
+              subject(comp, tracks[t].node, tracks[t].property) + " is stepped from frame " + std::to_string(tracks[t].clips[c].start) +
+                  " and may ask how " + node_name(comp, l.node) + " is seen, whose entry " + std::to_string(m->clip + 1) +
+                  " is laid out at frame " + std::to_string(l.entries[m->clip].moment) +
+                  " for a camera that follows a step clip too: a step cannot know what the steps make later");
+      ok = false;
+    }
+  return ok;
+}
+
 std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsigned threads, ir::Diagnostics& d,
                                             StepBakeStats* stats, StepCallout* callout, ExternalOutcome* external) {
   (void)threads;  // sequential (the header): the bytes do not depend on it
@@ -331,6 +355,7 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
     options.step_stage = true;
     auto evaluator = SceneEvaluator::create(package, d, options);
     if (!evaluator) return std::nullopt;
+    if (!layouts_before_steps(*evaluator, d)) return std::nullopt;
     ExternalOutcome o = run_external_steps(*evaluator, xplan, *callout, d, stats);
     if (o.kind != ExternalOutcome::Kind::Baked) {
       if (external) *external = std::move(o);
@@ -346,6 +371,7 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
   options.step_stage = true;
   auto evaluator = SceneEvaluator::create(package, d, options);
   if (!evaluator) return std::nullopt;
+  if (!layouts_before_steps(*evaluator, d)) return std::nullopt;
   const SceneEvaluator::Impl& e = impl_of(*evaluator);
   const S::Composition& comp = *e.pkg->composition();
   // Refusal 7: a step clip on a node that reaches a bake made after this stage (a Morph), or

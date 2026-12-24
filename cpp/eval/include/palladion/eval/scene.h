@@ -217,6 +217,7 @@ struct EvaluatedPaint {
   std::uint32_t source = 0;
   std::array<double, 2> sigma{};
   double alpha = 1;  // what its source's fades leave of it
+  double brightness = 1;  // of a Soft that is not tinted: its source's, as EvaluatedNode::brightness has it
   bool tinted = false, inverse = false, pixelated = false;
   ir::Hash image;
   std::array<std::uint32_t, 2> size{};  // the image's, in pixels
@@ -236,6 +237,9 @@ struct EvaluatedNode {
   std::array<std::array<double, 4>, kPropertyCount> properties{};
   bool visible = true;
   double opacity = 1;
+  /// The product of Brightness over the node and its ancestors, each below 0 as 0: not held to 1, which what is drawn
+  /// flat is (drawn_brightness).
+  double brightness = 1;
   /// The product of StrokeScale over the node and its ancestors, root-down as
   /// opacity's: what its stroke width is multiplied by (stroke_width).
   double stroke_scale = 1;

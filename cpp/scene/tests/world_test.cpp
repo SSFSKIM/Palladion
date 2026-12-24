@@ -1,0 +1,453 @@
+// Layers that stand in the world, or flat in a way of their own (package.fbs Node.world), as frames are described with them:
+// where they lie, in which order, at which instants, and what is no part of the overlay then. The arithmetic itself is
+// judged in cpp/eval/tests/world_layers_test.cpp; that the writer, the full evaluation and the snapshot agree, by
+// expect_same and the self-check that every description here runs under.
+#include <algorithm>
+#include <cmath>
+#include <random>
+
+#include "layers.h"
+#include "palladion/ir/snapshot.h"
+#include "palladion/scene/compose.h"
+#include "world_scene.h"
+
+namespace palladion::scene::test {
+namespace {
+
+struct Opened {
+  std::unique_ptr<Built> built;
+  std::shared_ptr<const OpenedScene> scene;
+};
+Opened opened(World& w, std::int64_t frames) {
+  w.span.finish(frames);
+  Opened out;
+  out.built = build(w.s);
+  ir::Diagnostics d;
+  if (out.built) out.scene = OpenedScene::open(out.built->file, d);
+  EXPECT_TRUE(out.scene) << messages(d);
+  return out;
+}
+std::shared_ptr<const FrameDescription> described(const Opened& o, std::int64_t frame, std::uint32_t steps = 1, bool layers = false) {
+  if (!o.scene) return nullptr;
+  Worker w(o.scene);
+  ir::Diagnostics d;
+  auto out = w.describe(frame, {steps, steps > 1 ? 180u : 360u}, d, layers);
+  EXPECT_TRUE(out) << "frame " << frame << ": " << messages(d);
+  return out;
+}
+std::string refusal(const Opened& o, std::int64_t frame, std::uint32_t steps = 1) {
+  if (!o.scene) return "";
+  Worker w(o.scene);
+  ir::Diagnostics d;
+  EXPECT_FALSE(w.describe(frame, {steps}, d)) << frame;
+  return messages(d);
+}
+/// The step's draws as the frame shows them.
+std::vector<Draw2> composed(const OverlayStep& s) {
+  std::vector<Draw2> out;
+  for (const Draw2* d : s.draws)
+    if (auto c = composed_draw(*d, s.header)) out.push_back(*std::move(c));
+  return out;
+}
+
+TEST(SceneWorld, EachLiesWhereItsDistanceMovesIt) {
+  World w;
+  w.square(w.view);
+  const auto near = w.layer(10), far = w.layer(40);
+  for (const std::uint32_t l : {near, far}) w.square(l, 0.1);
+  w.s.tween(w.camera, P::Translation, w.span(0, 10), constant({0, 0, 20}), constant({2, 0, 20}));
+  const Opened o = opened(w, 20);
+  for (const std::int64_t f : {0, 5, 15}) {
+    const auto d = described(o, f);
+    if (!d) return;
+    const double moved = std::min(1.0, double(f) / 10) * 2;
+    ASSERT_EQ(d->world.size(), 2u) << f;
+    // The farther first, whatever the tree says; each seen as far to the side as its depth says.
+    for (std::size_t k = 0; k < 2; ++k) {
+      const double depth = k == 0 ? 40 : 10;
+      const SeenLayer& l = d->world[k];
+      EXPECT_FLOAT_EQ(l.z, float(depth));
+      ASSERT_EQ(l.seen.size(), 1u);
+      EXPECT_NEAR(l.seen[0].transform[4], -moved * 20 / depth, 1e-12) << f;
+      EXPECT_NEAR(l.seen[0].transform[0], 1, 1e-12);
+      EXPECT_NEAR(l.seen[0].stroke_scale, 1, 1e-12);
+      EXPECT_EQ(l.content->draws.size(), 2u);
+    }
+    ASSERT_EQ(d->overlay.size(), 1u);
+    EXPECT_EQ(d->overlay[0]->draws.size(), 1u);
+  }
+}
+
+TEST(SceneWorld, ItsContentHoldsWhateverTheCameraDoes) {
+  World w;
+  const auto l = w.layer(10);
+  w.square(l, 0.1);
+  w.s.tween(l, P::Opacity, w.span(0, 10), constant({0}), constant({1}));
+  w.s.tween(l, P::Brightness, w.span(0, 10), constant({1}), constant({30}));
+  w.s.tween(l, P::Translation, w.span(0, 10), constant({0, 0, 0}), constant({1, 1, 0}));
+  w.s.tween(w.view, P::Scale, w.span(0, 10), constant({1, 1, 1}), constant({1.5, 1.5, 1}));
+  const Opened o = opened(w, 12);
+  const auto a = described(o, 5), b = described(o, 11);
+  if (!a || !b) return;
+  ASSERT_EQ(a->world.size(), 1u);
+  EXPECT_EQ(a->world[0].content->hash, b->world[0].content->hash);
+  EXPECT_FLOAT_EQ(a->world[0].opacity, 0.5f);
+  EXPECT_FLOAT_EQ(a->world[0].brightness, 15.5f);
+  for (const Draw2* d : a->world[0].content->draws) {
+    EXPECT_EQ(d->opacity, 1);
+    EXPECT_EQ(d->brightness, 1);
+  }
+  EXPECT_TRUE(a->overlay[0]->draws.empty());
+}
+
+// Over an open shutter a frame with a layer in the world is taken once, in the middle; what it smears has its map at the
+// shutter's first, middle and last instants too.
+TEST(SceneWorld, AnOpenShutterGivesThreeMapsAndOneInstantOfEverythingElse) {
+  World w;
+  const auto l = w.layer(10), sharp = w.layer(15), still = w.square(l), flat = w.square(w.view);
+  w.square(sharp);
+  w.node(sharp).world[0]->shutter = S::LayerShutter::Sharp;
+  w.s.tween(w.camera, P::Translation, w.span(0, 10), constant({0, 0, 20}), constant({10, 0, 20}));
+  w.s.tween(flat, P::Translation, w.span(0, 10), constant({0, 0, 0}), constant({10, 0, 0}));
+  w.s.tween(still, P::Translation, w.span(0, 10), constant({0, 0, 0}), constant({10, 0, 0}));
+  const Opened o = opened(w, 20);
+  const auto d = described(o, 4, 8);
+  if (!d) return;
+  ASSERT_EQ(d->world.size(), 2u);
+  const SeenLayer &s = d->world[0], &m = d->world[1];
+  EXPECT_EQ(s.seen.size(), 1u);
+  EXPECT_NEAR(s.seen[0].transform[4], -4.25 * 20 / 15, 1e-9);
+  ASSERT_EQ(m.seen.size(), 3u);
+  EXPECT_NEAR(m.seen[0].transform[4], -4.0 * 2, 1e-9);
+  EXPECT_NEAR(m.seen[1].transform[4], -4.25 * 2, 1e-9);
+  EXPECT_NEAR(m.seen[2].transform[4], -4.5 * 2, 1e-6);
+  EXPECT_FLOAT_EQ(m.content->draws[0]->transform[4], 4.25f);
+  ASSERT_EQ(d->overlay.size(), 1u);
+  EXPECT_FLOAT_EQ(composed(*d->overlay[0])[0].transform[4], 4.25f);
+  const auto rest = described(o, 15, 8);
+  ASSERT_EQ(rest->world.size(), 2u);
+  EXPECT_EQ(rest->world[1].seen.size(), 1u) << "nothing moves";
+}
+
+TEST(SceneWorld, ALayerPassesBetweenItsWaysOnAFrame) {
+  World w;
+  const auto l = w.layer(10);
+  w.square(l);
+  const auto then = w.span(12, 6);
+  w.s.tween(w.camera, P::Translation, w.span(0, 20), constant({0, 0, 20}), constant({4, 0, 20}));
+  w.entry(l, S::Stands::Fixed, then, true);
+  w.choose(l, 12, 2);
+  const Opened o = opened(w, 24);
+  const auto before = described(o, 11, 4), after = described(o, 12, 4), later = described(o, 20, 4);
+  if (!before || !after || !later) return;
+  EXPECT_EQ(before->world.size(), 1u);
+  ASSERT_TRUE(after->world.empty() && later->world.empty());
+  // Fixed as it was seen at frame 12, and there it stays.
+  const auto at = composed(*after->overlay[0]);
+  ASSERT_EQ(at.size(), 1u);
+  EXPECT_NEAR(at[0].transform[4], -(12.0 / 20 * 4) * 2, 1e-6);
+  EXPECT_EQ(after->overlay[0]->hash, later->overlay[0]->hash);
+}
+
+TEST(SceneWorld, TheLensAndTheNearFade) {
+  World w;
+  const auto far = w.layer(40), near = w.layer(0.75), sharp = w.layer(10), behind = w.layer(0.3);
+  for (const std::uint32_t l : {far, near, sharp, behind}) w.square(l);
+  w.s.base(w.camera, P::Aperture, constant({0.1}));
+  w.s.base(w.camera, P::FocusDistance, constant({10}));
+  const auto d = described(opened(w, 2), 0);
+  if (!d) return;
+  ASSERT_EQ(d->world.size(), 3u) << "what is nearer than half a unit shows nothing";
+  EXPECT_FLOAT_EQ(d->world[0].blur, float(0.1 * 20 * 30 / (40 * 10)));
+  EXPECT_EQ(d->world[1].blur, 0);
+  EXPECT_FLOAT_EQ(d->world[2].opacity, 0.5f);
+}
+
+// A run of frames that are proven alike is alike, though such a frame reads its layers later than its shutter's last step.
+TEST(SceneWorld, FramesThatAreProvenAlikeAreAlike) {
+  World w;
+  const auto l = w.layer(10);
+  w.square(l);
+  w.square(w.view);
+  w.s.tween(w.camera, P::Translation, w.span(3, 4), constant({0, 0, 20}), constant({1, 0, 20}));
+  w.s.tween(w.camera, P::Translation, w.span(15, 4), constant({1, 0, 20}), constant({5, 0, 20}));
+  const Opened o = opened(w, 30);
+  if (!o.scene) return;
+  const eval::Shutter shutter{4, 180};
+  std::vector<ir::Hash> keys;
+  for (std::int64_t f = 0; f < 30; ++f) keys.push_back(described(o, f, 4)->digest);
+  std::size_t held = 0;
+  for (std::int64_t a = 0; a < 30; ++a)
+    for (std::int64_t b = a + 1; b < 30 && o.scene->holds_between(a, b, shutter); ++b, ++held) EXPECT_EQ(keys[std::size_t(a)], keys[std::size_t(b)]) << a << " " << b;
+  for (const OpenedScene::Run& r : o.scene->runs(0, 30, shutter))
+    for (std::int64_t f = r.first; f < r.first + r.length; ++f) EXPECT_EQ(keys[std::size_t(f)], keys[std::size_t(r.first)]) << f;
+  EXPECT_GT(held, 40u);
+}
+
+// ---- refusals of a frame, by name -------------------------------------------------------------------------------------
+
+TEST(SceneWorld, AFrameThatCannotBeShownIsNamed) {
+  {
+    World w;
+    const auto l = w.layer(10);
+    w.square(l);
+    w.s.tween(l, P::Distance, w.span(0, 10), constant({10}), constant({-10}));
+    const Opened o = opened(w, 20);
+    EXPECT_TRUE(described(o, 2));
+    EXPECT_NE(refusal(o, 8).find("distance"), std::string::npos) << refusal(o, 8);
+  }
+  {
+    World w;
+    const auto l = w.layer(10);
+    w.square(l);
+    w.s.tween(l, P::WorldChoice, w.span(4, 4), constant({1}), constant({0}));
+    const Opened o = opened(w, 20);
+    EXPECT_NE(refusal(o, 6).find("world_choice"), std::string::npos) << refusal(o, 6);
+  }
+  {
+    World w;
+    const auto l = w.layer(10), over = w.square(w.view);
+    w.square(l);
+    w.node(over).blend = S::BlendMode::Multiply;
+    const Opened o = opened(w, 4);
+    EXPECT_NE(refusal(o, 1).find("BLEND_UNSUPPORTED"), std::string::npos) << refusal(o, 1);
+  }
+  {
+    World w;
+    const auto l = w.layer(10), over = w.square(w.view);
+    w.square(l);
+    w.node(over).blend = S::BlendMode::Plus;  // it adds its light to a world as to anything
+    EXPECT_TRUE(described(opened(w, 4), 1));
+  }
+}
+
+// ---- the writer, the snapshot and the full evaluation agree -----------------------------------------------------------
+
+TEST(SceneWorld, EveryWayOfStandingIsTheEvaluatorsOwn) {
+  World w;
+  Package& s = w.s;
+  const auto turn = w.span(10, 0);
+  // Groups with a clip and a mask, movers, a soft picture and a gradient inside; strokes throughout.
+  const auto rich = w.layer(12);
+  const auto clipped = s.group(rich);
+  s.pkg->composition->nodes[w.square(clipped, 0, 0.5)]->part = S::Part::Clip;
+  const auto mover = w.square(clipped, 0.1);
+  s.tween(mover, P::Translation, w.span(3, 10), constant({0, 0, 0}), constant({2, 0, 0}));
+  const auto faded = s.group(rich);
+  s.tween(faded, P::LayerOpacity, w.span(2, 6), constant({1}), constant({0.5}));
+  w.square(faded, 0.05), w.square(faded);
+  s.tween(faded, P::ZIndex, w.span(5, 0), constant({0}), constant({-1}));
+  const auto lamp = w.square(rich);
+  s.tween(lamp, P::Brightness, w.span(0, 10), constant({1}), constant({70}));
+  s.base(rich, P::StrokeScale, constant({2}));
+  // Between a flat start, the world and a fixed end.
+  const auto passing = s.group(w.view);
+  s.base(passing, P::Distance, constant({8}));
+  w.entry(passing, S::Stands::World, turn);
+  w.entry(passing, S::Stands::Fixed, w.span(16, 2), true);
+  w.square(passing, 0.1);
+  w.choose(passing, 10, 1), w.choose(passing, 16, 2);
+  // One that adds and one that multiplies; opacity and brightness from above them.
+  const auto above = s.group(w.view);
+  s.tween(above, P::Opacity, w.span(0, 12), constant({1}), constant({0.2}));
+  s.base(above, P::Brightness, constant({0.5}));
+  s.base(above, P::StrokeScale, constant({1.5}));
+  s.tween(above, P::Translation, w.span(0, 8), constant({0, 0, 0}), constant({0, 1, 0}));
+  for (const auto mode : {S::BlendMode::Plus, S::BlendMode::Multiply}) {
+    const auto l = w.layer(mode == S::BlendMode::Plus ? 9 : 14, above);
+    w.square(l);
+    w.node(l).blend = mode;
+  }
+  const auto flat = s.group(w.view);
+  s.base(flat, P::Brightness, constant({0.25}));
+  w.square(flat, 0.1);
+  // The camera moves, turns, zooms and pulls its focus; the frame pans and zooms.
+  s.tween(w.camera, P::Translation, w.span(0, 14), constant({0, 0, 20}), constant({3, 1, 18}));
+  s.tween(w.camera, P::Angle, w.span(6, 10), constant({0}), constant({0.2}));
+  s.tween(w.camera, P::VerticalFov, w.span(4, 6), constant({2 * std::atan(4.0 / 20)}), constant({0.3}));
+  s.base(w.camera, P::Aperture, constant({0.05}));
+  s.tween(w.camera, P::FocusDistance, w.span(1, 9), constant({8}), constant({14}));
+  s.tween(w.view, P::Translation, w.span(2, 9), constant({0, 0, 0}), constant({1, -1, 0}));
+  s.tween(w.view, P::Scale, w.span(5, 9), constant({1, 1, 1}), constant({1.4, 1.4, 1}));
+  s.tween(w.view, P::StrokeScale, w.span(5, 9), constant({1}), constant({1.4}));
+  w.span.finish(20);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  expect_same("world", *b);
+}
+
+TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
+  std::size_t world = 0, shown = 0;
+  for (std::uint32_t seed = 0; seed < (kSanitized ? 4u : 40u); ++seed) {
+    std::mt19937 rng(seed);
+    const auto pick = [&](int n) { return int(rng() % std::uint32_t(n)); };
+    const auto real = [&](double a, double b) { return a + (b - a) * double(rng() % 1000) / 1000; };
+    World w;
+    Package& s = w.s;
+    constexpr std::int64_t kLength = 24;
+    const auto any = [&] {
+      const std::int64_t from = pick(20);
+      return w.span(from, pick(5) == 0 ? 0 : 1 + pick(int(kLength - from)));
+    };
+    const auto moving = [&](std::uint32_t n) {
+      if (pick(3) == 0) s.tween(n, P::Translation, any(), constant({0, 0, 0}), constant({real(-2, 2), real(-2, 2), 0}));
+      if (pick(5) == 0) s.tween(n, P::Angle, any(), constant({0}), constant({real(-1, 1)}));
+      if (pick(5) == 0) s.tween(n, P::Scale, any(), constant({1, 1, 1}), constant({real(0.5, 2), pick(2) ? 1.5 : 0.7, 1}));
+      if (pick(5) == 0) s.tween(n, P::Opacity, any(), constant({1}), constant({real(0, 1)}));
+      if (pick(6) == 0) s.tween(n, P::StrokeScale, any(), constant({1}), constant({real(0.5, 2)}));
+      if (pick(6) == 0) s.tween(n, P::Visible, any(), constant({1}), constant({0}));
+      if (pick(6) == 0) s.tween(n, P::ZIndex, any(), constant({0}), constant({real(-2, 2)}));
+    };
+    if (pick(2)) s.tween(w.camera, P::Translation, any(), constant({0, 0, 20}), constant({real(-4, 4), real(-4, 4), real(12, 26)}));
+    if (pick(3) == 0) s.tween(w.camera, P::Angle, any(), constant({0}), constant({real(-0.4, 0.4)}));
+    if (pick(2)) s.base(w.camera, P::Aperture, constant({0.05}));
+    if (pick(2)) s.tween(w.view, P::Translation, any(), constant({0, 0, 0}), constant({real(-2, 2), real(-2, 2), 0}));
+    if (pick(2)) {
+      const auto at = any();
+      const double to = real(0.5, 2);
+      s.tween(w.view, P::Scale, at, constant({1, 1, 1}), constant({to, to, 1}));
+      s.tween(w.view, P::StrokeScale, at, constant({1}), constant({to}));
+    }
+    const auto fill = [&](std::uint32_t g, bool bright) {
+      std::vector<std::uint32_t> groups{g};
+      for (int n = 0; n < 5; ++n) {
+        const std::uint32_t parent = groups[std::size_t(pick(int(groups.size())))];
+        if (pick(4) == 0) {
+          groups.push_back(s.group(parent));
+          moving(groups.back());
+          if (pick(3) == 0) s.tween(groups.back(), P::LayerOpacity, any(), constant({1}), constant({real(0, 1)}));
+          if (pick(3) == 0) s.pkg->composition->nodes[w.square(groups.back(), 0, 0.7)]->part = S::Part::Clip;
+          continue;
+        }
+        const auto d = w.square(parent, pick(2) ? 0.1 : 0);
+        moving(d);
+        if (pick(4) == 0) s.base(d, P::Brightness, constant({bright ? real(0, 5) : real(0, 1)}));
+      }
+    };
+    for (int n = 0; n < 5; ++n) {
+      std::uint32_t parent = w.view;
+      if (pick(3) == 0) parent = s.group(w.view), moving(parent);
+      const auto g = s.group(parent);
+      moving(g);
+      if (pick(4) == 0) {
+        fill(g, false);
+        continue;
+      }
+      s.base(g, P::Distance, constant({real(1, 40)}));
+      if (pick(3) == 0) s.tween(g, P::Distance, any(), constant({real(1, 40)}), constant({real(1, 40)}));
+      if (pick(4) == 0) w.node(g).blend = S::BlendMode::Plus;
+      const int entries = 1 + pick(2);
+      bool stands = false;
+      std::vector<std::int64_t> at;
+      for (int k = 0; k < entries; ++k) {
+        const std::int64_t from = pick(20);
+        const auto way = S::Stands(pick(3));
+        stands = stands || way == S::Stands::World;
+        w.entry(g, way, w.span(from, 1));
+        w.node(g).world.back()->shutter = pick(2) ? S::LayerShutter::Blurred : S::LayerShutter::Sharp;
+        at.push_back(from);
+      }
+      if (pick(2))
+        s.base(g, P::WorldChoice, constant({double(1 + pick(entries))}));
+      else
+        w.choose(g, 1 + pick(18), 1 + pick(entries));
+      fill(g, stands);
+    }
+    w.span.finish(kLength);
+    const auto b = build(s);
+    ASSERT_TRUE(b) << seed;
+    // A layer that begins to be fixed while the camera rests is where the frame had it, by another record.
+    expect_same("seed " + std::to_string(seed), *b, true);
+    ASSERT_FALSE(testing::Test::HasFailure()) << "seed " << seed;
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(b->file, d);
+    Worker worker(o);
+    for (std::int64_t f = 0; f < kLength; ++f) {
+      ir::Diagnostics x;
+      if (const auto y = worker.describe(f, {4}, x)) ++shown, world += !y->world.empty();
+    }
+  }
+  EXPECT_GT(world, shown / 4) << "of " << shown;
+}
+
+// ---- pictures that are kept --------------------------------------------------------------------------------------------
+
+bool kept(const OverlayStep& s) {
+  return !s.draws.empty() && std::ranges::all_of(s.draws, [](const Draw2* d) { return d->picture && d->picture->kept > 0 && d->geometry.kind == GeometryRef::Kind::Whole; });
+}
+
+/// Each layer kept or not in frame `f`, from back to front; and what is kept laid out against what the frame would draw.
+std::vector<bool> kept_in(const Opened& o, std::int64_t f, std::uint32_t steps = 1) {
+  std::vector<bool> out;
+  const auto a = described(o, f, steps, true), b = described(o, f, steps, false);
+  if (!a || !b) return out;
+  EXPECT_EQ(a->world.size(), b->world.size());
+  for (std::size_t k = 0; k < a->world.size(); ++k) {
+    const SeenLayer &x = a->world[k], &y = b->world[k];
+    out.push_back(kept(*x.content));
+    if (!out.back()) {
+      EXPECT_EQ(x.content->hash, y.content->hash);
+      continue;
+    }
+    std::vector<Draw2> inside;  // one of one colour is that colour, by the picture's alpha
+    const Affine2d& m = x.seen[0].transform;
+    for (const Draw2* d : x.content->draws)
+      for (const Draw2& c : d->picture->soft->content->draws) {
+        inside.push_back(c);
+        if (d->picture->tinted) inside.back().color = {d->color[0], d->color[1], d->color[2], c.color[3]};
+      }
+    EXPECT_EQ(inside.size(), y.content->draws.size());
+    for (std::size_t n = 0; n < std::min(inside.size(), y.content->draws.size()); ++n) {
+      const Draw2 &p = inside[n], &q = *y.content->draws[n];
+      EXPECT_EQ(p.geometry.hash, q.geometry.hash);
+      EXPECT_EQ(p.transform, q.transform);
+      EXPECT_EQ(p.color, q.color);
+      EXPECT_EQ(p.stroke.has_value(), q.stroke.has_value());
+      // A picture's strokes grow with it; a frame's by the scale that its map comes with.
+      if (p.stroke) EXPECT_NEAR(p.stroke->width * std::hypot(m[0], m[1]), q.stroke->width * y.seen[0].stroke_scale, 1e-6);
+    }
+  }
+  return out;
+}
+
+TEST(SceneWorld, WhatHoldsStillIsKeptWhileTheCameraMoves) {
+  World w;
+  const auto blurred = w.layer(40), sharp = w.layer(10), busy = w.layer(5);
+  for (const std::uint32_t l : {blurred, sharp, busy}) w.square(l, 0.1);
+  w.s.base(blurred, P::Scale, constant({3, 3, 1}));
+  w.s.base(w.camera, P::Aperture, constant({0.1}));
+  w.s.base(w.camera, P::FocusDistance, expr({read(w.s, sharp, C::Seen, 6).id}));
+  const auto mover = w.square(busy, 0, 0.5);
+  w.s.tween(mover, P::Translation, w.span(0, 60), constant({0, 0, 0}), constant({1, 0, 0}));
+  w.s.tween(w.camera, P::Translation, w.span(0, 60), constant({0, 0, 20}), constant({1, 0, 18}));
+  w.s.tween(w.view, P::Scale, w.span(0, 60), constant({1, 1, 1}), constant({1.1, 1.1, 1}));
+  w.s.tween(blurred, P::Opacity, w.span(20, 20), constant({1}), constant({0.2}));
+  w.s.tween(blurred, P::Brightness, w.span(20, 20), constant({1}), constant({9}));
+  const Opened o = opened(w, 60);
+  std::shared_ptr<const PictureContent> first;
+  for (std::int64_t f = 0; f < 60; f += 7) {
+    // The sharp one is a square and its outline, less than two covers, and is drawn; smeared it is kept.
+    EXPECT_EQ(kept_in(o, f), (std::vector<bool>{true, false, false})) << f;
+    EXPECT_EQ(kept_in(o, f, 4), (std::vector<bool>{true, true, false})) << f;
+    const auto d = described(o, f, 1, true);
+    const auto now = d->world[0].content->draws[0]->picture->soft->content;
+    if (!first) first = now;
+    EXPECT_EQ(first->hash, now->hash) << "no camera is in a kept picture, nor how its layer fades and shines";
+  }
+}
+
+TEST(SceneWorld, ADeepLayerIsKeptAsSeveralAndOneThatAnswersToItsSizeIsNot) {
+  World w;
+  const auto deep = w.layer(30), grows = w.layer(20);
+  for (int n = 0; n < 60; ++n) w.square(deep);
+  w.square(grows, 0.1);
+  w.s.base(w.camera, P::Aperture, constant({0.1}));
+  w.s.base(w.camera, P::FocusDistance, constant({10}));
+  w.s.tween(grows, P::Scale, w.span(0, 40), constant({1, 1, 1}), constant({2, 2, 1}));  // its stroke keeps its width
+  const Opened o = opened(w, 40);
+  EXPECT_EQ(kept_in(o, 20), (std::vector<bool>{true, false}));
+  EXPECT_EQ(described(o, 20, 1, true)->world[0].content->draws.size(), 2u);
+}
+
+}  // namespace
+}  // namespace palladion::scene::test

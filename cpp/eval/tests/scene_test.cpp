@@ -2123,6 +2123,7 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   s.base(view, P::Scale, constant({1.5, 1.5, 1}));
   const auto framed = s.path(view, unit_square());
   s.base(framed, P::Translation, constant({0.5, 0, 0}));
+  s.base(framed, P::Brightness, constant({0.5}));
   s.pkg->composition->background = std::make_unique<S::Vec3>(0.1, 0.2, 0.3);
   b = build(s, {}, true);
   if (!b) return {};
@@ -2152,8 +2153,7 @@ TEST(FrameKeys, EverySemanticSnapshotFieldChangesTheKeyAndEntityIdsDoNot) {
   // Nor may a layer in the world stand beside 3D: cpp/scene's bridge_test.cpp flips its bytes and key_contract.h its key.
   std::erase_if(all, [](const std::string& f) {
     return f.starts_with("palladion.schema.WorldSection.") || f.starts_with("palladion.schema.SeenLayer.") ||
-           f.starts_with("palladion.schema.LayerMap.") || f == "palladion.schema.FrameSnapshot.world" ||
-           f == "palladion.schema.Draw2D.brightness";
+           f.starts_with("palladion.schema.LayerMap.") || f == "palladion.schema.FrameSnapshot.world";
   });
   for (const std::string& f : all) EXPECT_TRUE(fields.count(f)) << f << " is not held by the test's frame";
   // Every snapshot field is semantic but the entity ids (snapshot.fbs).

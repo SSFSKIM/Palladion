@@ -642,6 +642,9 @@ std::shared_ptr<const OverlayStep> with_header(std::shared_ptr<const OverlayStep
 /// Whether the frame's steps lie on a base (OverlayStep::base).
 bool needs_base(const FrameDescription& d);
 
+/// Whether a step that lies on light, as over a world, blends with it otherwise than by Normal or Plus.
+bool blends_with_light(const OverlayStep& s);
+
 /// `step` lying on `base` (OverlayStep::base), its order shared and not copied.
 std::shared_ptr<const OverlayStep> with_base(std::shared_ptr<const OverlayStep> step, const Vec3& base);
 

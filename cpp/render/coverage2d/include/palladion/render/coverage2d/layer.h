@@ -84,6 +84,17 @@ class LayerData {
   mutable std::vector<std::unique_ptr<Slot>> slots_;
 };
 
+// What a frame reads, and what makes it. The layers that it reads take at most `most` bytes: where all of them would take
+// more, the largest are drawn in the frame. So what is kept still follows from the package, the frame and its size, and a
+// frame never needs more of the store of products than this. Null where it reads none.
+struct FrameReads {
+  std::shared_ptr<const FrameLayers> layers;
+  std::shared_ptr<const LayerData> data;
+};
+inline constexpr uint64_t kMostLayerBytes = uint64_t(3) << 29;  // a sixteenth of a 24 GB device, half of its store
+FrameReads read_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources, const std::shared_ptr<LayerStore>& store,
+                       std::shared_ptr<bin::PathStore> paths = nullptr, std::shared_ptr<SoftStore> soft = nullptr, uint64_t most = kMostLayerBytes);
+
 // The kind, its form and its members: the front passes of engine.overlay2d, for solid steps and for those that fold,
 // drawing into scratch, and the pass that packs it; and for a part that they refuse, the CPU, whose words are uploaded.
 void register_layer2d(graph::Registry& r, const Options& options = {});

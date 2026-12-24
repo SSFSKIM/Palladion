@@ -99,7 +99,8 @@ enum PropertyId : ushort {
                       // entry that stands in the world holds. Its value at an entry's moment sets the entry's scale. Base 0,
                       // so a layer in the world states it
   Brightness = 45,    // 1: multiplies the light of the node and its subtree, inherited as Opacity is. Below 0 counts as
-                      // 0; above 1 only under an entry that stands in the world. Base 1
+                      // 0; above 1 only under an entry that stands in the world: a stated one is refused elsewhere, and
+                      // what an animation takes above 1 counts as 1 while its layer is flat. Base 1
   FocusDistance = 46, // 1: of a Camera, how far ahead of the eye it is sharp, in units; below 1 counts as 1. Base 20
   Aperture = 47,      // 1: of a Camera, its lens's diameter in units. Base 0, no blur
   LensShift = 48,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
@@ -135,6 +136,17 @@ enum ReadChannel : ubyte {
   /// By the same arithmetic that draws a layer, so a focus on it blurs it by 0. It follows the camera's pose and lens,
   /// the view group, WorldChoice and Distance, and neither focus nor aperture.
   Seen = 4,
+  /// The place of `node`'s origin, a lamp's, for the 2D node `frame`, a part that it lights: in the part's own space,
+  /// whether the one is above the other or not. 0 and 1 across, through every transform between the two; 2 towards the
+  /// viewer: how much nearer the lamp's layer stands than the part's, and before it the lamp's own Translation z with
+  /// those of the nodes above it, up to below its layer or the view group, each in its parent's units. All three are in
+  /// the part's units, of an uneven one the third in those of its area's square root.
+  ///
+  /// Two layers in the world stand on the planes that they were laid down on, at their Distances, wherever the camera has
+  /// gone since: so this follows no camera, and a picture lit by it stays as it is while the camera moves. Two that
+  /// are both flat, or both fixed, lie on one plane. Any other two have no place for one another (NaN; refused where that
+  /// is so by the package, or in a frame that uses the read).
+  PlaceIn = 5,
 }
 
 /// An entry of Composition.reads, which a Read leaf names by its index.
@@ -158,7 +170,7 @@ table Read {
   /// nothing at or above `frame`. A captured read takes that product at the clip's
   /// start. 0xFFFFFFFF (the default) is the world, as without the field. Refused at
   /// validation (PACKAGE_INVALID) on a Property read and when `frame` is not the node or
-  /// an ancestor of it.
+  /// an ancestor of it. Of a PlaceIn read it is the part, any node.
   frame:uint = 4294967295 (id: 5);
 }
 
