@@ -137,16 +137,17 @@ def load():
 
 def shot(source, directory, env, size, watched=False, flags=()):
     """One shot's reading. What fails is its result, beside whatever came before it. At 4K only the videos: a heavy film is hours.
-    With `watched` one more video like the timed two is made while load() looks on. `flags` go to `palladion master`."""
+    With `watched` one more video like the timed two is made while load() looks on. `flags` go to `palladion master`.
+    What is said over it nobody has recorded: `--rehearse` has silence of an estimated length for each sentence, and does nothing to a silent shot."""
     from . import film
     row, script = {}, directory/"scene.py"
     shutil.copytree(source, directory)
     whole = lambda r: {k: r[k] for k in ("wall_s", "plan_s", "draw_s", "join_s", "rendered", "kept")}
     try:
         if size in WHOLE:
-            row["nothing"] = whole(film.finish(script, directory/"out", env, size))
+            row["nothing"] = whole(film.finish(script, directory/"out", env, size, "--rehearse"))
         else:
-            done = subprocess.run([sys.executable, script, "--build", "--out", directory/"out"], env=env, capture_output=True, text=True, timeout=1800)
+            done = subprocess.run([sys.executable, script, "--build", "--rehearse", "--out", directory/"out"], env=env, capture_output=True, text=True, timeout=1800)
             require(done.returncode == 0, f"no package: {done.stderr[-1500:]}")
         kept = directory/"written"  # the change is built into the same place
         shutil.copytree(directory/"out", kept, ignore=shutil.ignore_patterns("*.mp4"))
@@ -165,7 +166,7 @@ def shot(source, directory, env, size, watched=False, flags=()):
         for _ in range(2):  # the first opens its encoders anew
             row["eight_bits"] = video(package, directory/"eight_bits.mp4", env, size, "--bits", "8", *flags)
         shutil.copyfile(source/"changed.py", script)
-        row["changed"] = whole(film.finish(script, directory/"out", env, size))
+        row["changed"] = whole(film.finish(script, directory/"out", env, size, "--rehearse"))
     except (ValueError, subprocess.SubprocessError, OSError) as e:
         row["failed"] = str(e)[-2000:]
     return row
@@ -186,6 +187,7 @@ def read(which, directory, sizes, names=None, watched=False, sharp=False):
             try:
                 (directory/size/"warm").mkdir(parents=True)
                 film.finish(film.stage(directory/size/"warm", ("area_scale_native",))[0], directory/size/"warm-out", env, size, "--no-cache")
+                env["PALLADION_BLOB_ROOT"] = f"{root}/blobs"  # what stands in for their speech goes with the reading; the film before them has recorded speech in the host's store
                 for name in chosen["shots"]:
                     own = Path(root)/"own"/name  # a script may keep its work in the system's temporary directory: its first run finds nothing there
                     own.mkdir(parents=True)
