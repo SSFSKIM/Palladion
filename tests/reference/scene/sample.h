@@ -1,8 +1,11 @@
 // The points at which a pixel is asked: Sobol's sequence, each batch scrambled by itself (Owen's scrambling, as Laine
 // and Karras compute it), so that every point is uniform by itself and the batches are independent.
 #pragma once
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <utility>
 
 namespace palladion::reference::scene {
 
@@ -42,11 +45,14 @@ struct Pair {
 class Point {
  public:
   Point(std::uint64_t seed, std::uint32_t index) : seed_(seed), index_(index) {}
-  Pair pair(std::uint32_t k) const {
+  /// The k-th pair of the point; or the `j`-th of `of` such pairs, which together fill the square as `of` times as many
+  /// points do.
+  Pair pair(std::uint32_t k, std::uint32_t j = 0, std::uint32_t of = 1) const {
+    const std::uint32_t index = index_ * of + j;
     // Past the sequence's dimensions they are used again, with the batch's points in another order.
     const std::uint32_t round = k / (kDimensions / 2), d = k % (kDimensions / 2) * 2;
     const std::uint64_t s = mix(seed_ + round);
-    const std::uint32_t i = round ? scrambled(index_, std::uint32_t(s >> 32)) : index_;
+    const std::uint32_t i = round ? scrambled(index, std::uint32_t(s >> 32)) : index;
     return {value(i, d, mix(s ^ d)), value(i, d + 1, mix(s ^ (d + 1)))};
   }
 
@@ -61,6 +67,50 @@ class Point {
   }
   std::uint64_t seed_;
   std::uint32_t index_;
+};
+
+/// Where in the unit square a pixel's light was found, and points that go there oftener: a density learnt from points
+/// that are thrown away, never less than a share of the even one, by which what a point brings is divided.
+class Bend {
+ public:
+  static constexpr int kSide = 16;
+  /// What a point at `p` brought is taken in; `made` of such bends, once all is in, gives the density.
+  void take(Pair p, double brought) { cell_[row(p.a)][row(p.b)] += float(brought * brought); }
+  void add(const Bend& b) {
+    for (int i = 0; i < kSide; ++i)
+      for (int j = 0; j < kSide; ++j) cell_[i][j] += b.cell_[i][j];
+  }
+  void make() {
+    constexpr double kEven = 0.35;
+    double all = 0;
+    for (auto& r : cell_)
+      for (float& c : r) all += c = std::sqrt(c);
+    for (int i = 0; i < kSide; ++i) {
+      double line = 0;
+      for (float& c : cell_[i]) line += c = float(kEven / (kSide * kSide) + (all > 0 ? (1 - kEven) * c / all : (1 - kEven) / (kSide * kSide)));
+      rows_[i] = float(line);
+    }
+  }
+  /// `p` moved to where light is; `density` is that of the place it is moved to.
+  Pair operator()(Pair p, double& density) const {
+    const auto [i, a] = pick(rows_.data(), p.a);
+    const auto [j, b] = pick(cell_[i].data(), p.b);
+    density = double(cell_[i][j]) * kSide * kSide;
+    return {(i + a) / kSide, (j + b) / kSide};
+  }
+
+ private:
+  static std::size_t row(double x) { return std::size_t(std::min(kSide - 1, int(x * kSide))); }
+  static std::pair<std::size_t, double> pick(const float* share, double x) {
+    double all = 0;
+    for (int k = 0; k < kSide; ++k) all += double(share[k]);
+    x *= all;
+    std::size_t k = 0;
+    while (k + 1 < std::size_t(kSide) && x >= double(share[k])) x -= double(share[k++]);
+    return {k, std::clamp(x / double(share[k]), 1e-12, 1 - 1e-12)};
+  }
+  std::array<std::array<float, kSide>, kSide> cell_{};
+  std::array<float, kSide> rows_{};
 };
 
 }  // namespace palladion::reference::scene

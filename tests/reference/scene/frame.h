@@ -27,6 +27,8 @@ struct Picture {
   std::vector<float> value;              // RGB, sRGB-encoded, 0 to 1; NaN where not asked for
   std::vector<float> error;              // RGB, the standard error of each in codes
   std::vector<std::uint32_t> samples;    // points of each pixel, all batches together
+  std::vector<float> radiance;           // RGB, the pixel's mean scene-referred light before exposure and look
+  std::vector<float> radiance_error;     // its standard error, absolute
   std::uint64_t rays = 0;
   double seconds = 0;
 };

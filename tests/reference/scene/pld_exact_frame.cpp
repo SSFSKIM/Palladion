@@ -24,7 +24,8 @@ const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
     "\n"
     "Writes DIR/picture.f32 (RGB float32, row-major from the top left, sRGB-encoded, 0 to 1, not rounded),\n"
-    "DIR/error.f32 (the standard error of each value, in codes), DIR/picture.png and DIR/record.json.\n"
+    "DIR/error.f32 (the standard error of each value, in codes), DIR/points.u32, DIR/picture.png and\n"
+    "DIR/record.json.\n"
     "What it does not draw it refuses by name (exit status 3).\n"
     "\n"
     "  --look NAME           film, vivid or soft, in place of the scene's; none: light as it is\n"
@@ -33,6 +34,13 @@ const char* kUsage =
     "  --samples-times N     N times the points a pixel was found to need (1; a power of two)\n"
     "  --most N              the most points of a pixel (262144)\n"
     "  --only FILE           one byte a pixel, non-zero: draw it; the others are written as NaN\n"
+    "  --grid                a formula surface as the package's u_samples by v_samples, not as itself\n"
+    "  --finer N             a formula surface's triangles N times closer than 0.01 pixel asks (1)\n"
+    "  --surface KIND        matte: every surface is base / pi alone; mirror: D V alone, F = 1\n"
+    "  --linear              also radiance.f32 and radiance_error.f32 (absolute): light before exposure and look\n"
+    "  --fill-reach METRES   how far off a thing darkens the fill (1.2)\n"
+    "  --fill-lean G         how far an automatic fill leans against the lamps (0)\n"
+    "  --threads N           (half of the processors)\n"
     "  --leave-out A,B       kinds of content to draw the frame without, named in the record:\n";
 
 struct Refused : std::runtime_error {
@@ -49,6 +57,8 @@ int run(int argc, char** argv) {
   std::string file, out, look, only;
   std::int64_t frame = -1;
   std::set<std::string> leave_out;
+  bool linear = false;
+  std::string surface;
   scene::Ask ask{.threads = int(std::max(1u, std::thread::hardware_concurrency() / 2))};
   scene::Choices choices;
   std::uint32_t most = 262144;
@@ -71,7 +81,13 @@ int run(int argc, char** argv) {
     else if (a == "--threads") ask.threads = std::stoi(next());
     else if (a == "--fill-reach") choices.fill_reach = std::stod(next());
     else if (a == "--fill-lean") choices.fill_lean = std::stod(next());
-    else if (a == "--leave-out") {
+    else if (a == "--grid") choices.grid = true;
+    else if (a == "--finer") choices.finer = std::stoi(next());
+    else if (a == "--linear") linear = true;
+    else if (a == "--surface") {
+      surface = next();
+      if (surface != "matte" && surface != "mirror") throw std::invalid_argument("--surface takes matte or mirror");
+    } else if (a == "--leave-out") {
       std::stringstream s(next());
       for (std::string k; std::getline(s, k, ',');) {
         if (!scene::may_leave_out().contains(k)) throw std::invalid_argument("--leave-out does not know '" + k + "'");
@@ -95,23 +111,31 @@ int run(int argc, char** argv) {
   if (!evaluator) refuse_with(said);
   if (frame >= evaluator->duration()) throw std::invalid_argument("the scene has " + std::to_string(evaluator->duration()) + " frames");
 
+  choices.width = ask.width, choices.height = ask.height, choices.threads = ask.threads;
   scene::Reading reading = scene::read(package->container(), *evaluator, evaluator->grid().frame_start(frame), choices);
   std::string refused;
   for (const auto& [kind, nodes] : reading.undrawn)
     if (!leave_out.contains(kind)) refused += "\n  " + kind + ": " + joined(nodes);
   if (!refused.empty()) throw Refused("this frame holds what is not drawn yet:" + refused);
 
+  if (!surface.empty()) reading.world.surfaces = surface == "matte" ? scene::Surfaces::Matte : scene::Surfaces::Mirror;
+  if (choices.grid && reading.formulas) reading.undrawn["formula-between-samples"];
+  if (surface == "matte") reading.undrawn["gloss"];
+  if (surface == "mirror") reading.undrawn["matte"];
   const std::size_t pixels = std::size_t(ask.width) * std::size_t(ask.height);
   if (!only.empty()) ask.only = read_raw_u8(only, ask.width, ask.height, 1).v;
   const scene::Look view(look.empty() ? reading.world.look : look, PALLADION_AGX_OCIO);
-  std::vector<double> roughness;
-  for (const auto& b : reading.world.bodies) roughness.push_back(b.roughness);
   const scene::Stage stage(std::move(reading.world), ask.threads);
   const scene::Picture picture = scene::draw(stage, view, ask);
 
   std::filesystem::create_directories(out);
   write_raw(out + "/picture.f32", picture.value.data(), picture.value.size() * sizeof(float));
   write_raw(out + "/error.f32", picture.error.data(), picture.error.size() * sizeof(float));
+  write_raw(out + "/points.u32", picture.samples.data(), picture.samples.size() * sizeof(std::uint32_t));
+  if (linear) {
+    write_raw(out + "/radiance.f32", picture.radiance.data(), picture.radiance.size() * sizeof(float));
+    write_raw(out + "/radiance_error.f32", picture.radiance_error.data(), picture.radiance_error.size() * sizeof(float));
+  }
   ImageU8 png{ask.width, ask.height, 3, std::vector<std::uint8_t>(pixels * 3)};
   std::uint32_t fewest = 0xFFFFFFFFu, highest = 0;
   double points = 0;
@@ -130,13 +154,14 @@ int run(int argc, char** argv) {
   j.obj();
   j.kv("package", package->container().package_hash.hex()).kv("scene", std::filesystem::path(file).stem().string());
   j.kv("frame", (long long)frame).kv("width", ask.width).kv("height", ask.height);
-  j.key("shutter").obj().kv("steps", 1).kv("angle", 360).end();
+  j.key("shutter").obj().kv("steps", 1).end();
   j.kv("look", view.name()).kv("held_at_opening", true).kv("renderer", kRenderer);
   j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean);
   j.kv("seed", (unsigned long long)ask.seed).kv("tolerance", ask.tolerance).kv("samples_times", int(ask.times));
   j.key("samples").obj().kv("min", drawn ? int(fewest) : 0).kv("mean", drawn ? points / double(drawn) : 0).kv("max", int(highest)).end();
   j.kv("pixels", drawn).kv("pixels_above_tolerance", above);
   j.key("step_change").obj().end();
+  j.kv("formula_surfaces", reading.formulas).kv("formula_departure_pixels", reading.departure).kv("formula_finer", choices.finer);
   j.key("left_out").obj();
   for (const auto& [kind, nodes] : reading.undrawn) j.kv(kind, nodes.size());
   j.end();

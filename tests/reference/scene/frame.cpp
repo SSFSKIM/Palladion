@@ -70,13 +70,13 @@ Picture draw(const Stage& stage, const Look& look, const Ask& ask) {
         if (wanted(i, j)) return true;
     return false;
   };
-  const auto add = [&](Sums (&batch)[kBatches], int round, int x, int y, std::uint32_t from, std::uint32_t to) {
-    const std::uint64_t pixel = mix(mix(ask.seed * 2 + std::uint64_t(round)) ^ at(x, y));
+  const auto add = [&](Sums (&batch)[kBatches], int round, int x, int y, std::uint32_t from, std::uint32_t to, const Stage::Search& search) {
+    const std::uint64_t pixel = mix(mix(ask.seed * 4 + std::uint64_t(round)) ^ at(x, y));
     for (std::uint32_t b = 0; b < std::uint32_t(kBatches); ++b)
       for (std::uint32_t i = from; i < to; ++i) {
         const Point point(mix(pixel + b), i);
         const Pair p = point.pair(0);
-        batch[b].add(stage.see((x + p.a) / w, (y + p.b) / h, aspect, point));
+        batch[b].add(stage.see((x + p.a) / w, (y + p.b) / h, aspect, point, search));
       }
   };
 
@@ -85,18 +85,61 @@ Picture draw(const Stage& stage, const Look& look, const Ask& ask) {
   out.value.assign(pixels * 3, std::numeric_limits<float>::quiet_NaN());
   out.error.assign(pixels * 3, std::numeric_limits<float>::quiet_NaN());
   out.samples.assign(pixels, 0);
+  out.radiance = out.radiance_error = out.value;
   std::atomic<std::uint64_t> rays = 0;
+  const double exposure = stage.world().camera.exposure();
 
-  // First how many points each pixel needs, by points that are thrown away: a number chosen by the points that are kept
-  // would favour those that happen to agree. It aims lower than asked, since the kept points' error differs a little.
-  std::vector<std::uint32_t> need(pixels, 0);
+  // Before the points that are kept, two rounds that are thrown away. The first finds where the light from all round
+  // comes from, which in a room is a window's worth of directions. The second finds how many points each pixel needs: a
+  // number chosen by the points that are kept would favour those that happen to agree. It aims lower than asked, since
+  // the kept points' error differs a little.
+  const auto around = [&](int x, int y, auto&& f) {
+    for (int j = std::max(0, y - 1); j <= std::min(h - 1, y + 1); ++j)
+      for (int i = std::max(0, x - 1); i <= std::min(w - 1, x + 1); ++i) f(at(i, j));
+  };
+  std::vector<Bend> found(pixels);
   rows(h, ask.threads, rays, [&](int y) {
     for (int x = 0; x < w; ++x) {
       if (!near_wanted(x, y)) continue;
       Sums batch[kBatches];
+      add(batch, 0, x, y, 0, ask.least, {.learnt = &found[at(x, y)]});
+    }
+  });
+  const auto bend_of = [&](int x, int y) {
+    Bend b;
+    around(x, y, [&](std::size_t k) { b.add(found[k]); });
+    b.make();
+    return b;
+  };
+  // How many directions to look in from each point: as many more as they, and not the place in the pixel or the lamps,
+  // are what makes the points differ, against what each costs in rays.
+  const double rays_else = 1 + 1.5 * double(stage.world().lamps.size()), rays_way = 2;
+  const auto ways_of = [&](int x, int y, const Bend& bend) -> std::uint32_t {
+    double parted = 0, all = 0, mean = 0;
+    std::uint32_t n = 0;
+    const std::uint64_t pixel = mix(mix(ask.seed * 4 + 1) ^ at(x, y));
+    for (std::uint32_t i = 0; i < ask.least * 4; ++i, ++n) {
+      const Point point(pixel, i);
+      const Pair p = point.pair(0);
+      const double l = luminance(stage.see((x + p.a) / w, (y + p.b) / h, aspect, point, {.ways = 2, .bend = &bend, .parted = &parted}).light);
+      all += l * l, mean += l;
+    }
+    parted /= n, mean /= n, all = std::max(0.0, all / n - mean * mean);  // `parted`: the variance of the two ways' mean
+    const double rest = std::max(all - parted, 0.02 * all);
+    if (!(parted > 0)) return 1;
+    const double best = std::sqrt(2 * parted / rest * rays_else / rays_way);
+    return best < 1.5 ? 1 : best < 3 ? 2 : best < 6 ? 4 : best < 12 ? 8 : 16;
+  };
+  std::vector<std::uint32_t> need(pixels, 0), ways(pixels, 1);
+  rows(h, ask.threads, rays, [&](int y) {
+    for (int x = 0; x < w; ++x) {
+      if (!near_wanted(x, y)) continue;
+      const Bend bend = bend_of(x, y);
+      const std::uint32_t many = ways[at(x, y)] = ways_of(x, y, bend);
+      Sums batch[kBatches];
       std::uint32_t n = 0;
       for (std::uint32_t next = ask.least;; next *= 2) {
-        add(batch, 0, x, y, n, next);
+        add(batch, 2, x, y, n, next, {.ways = many, .bend = &bend});
         n = next;
         if (n >= ask.most || largest(judged(batch, n, look).error) <= 0.7 * ask.tolerance) break;
       }
@@ -106,14 +149,24 @@ Picture draw(const Stage& stage, const Look& look, const Ask& ask) {
   rows(h, ask.threads, rays, [&](int y) {
     for (int x = 0; x < w; ++x) {
       if (!wanted(x, y)) continue;
-      std::uint32_t n = 0;  // as many as a neighbour needs: what one pixel's points missed another's may have met
-      for (int j = std::max(0, y - 1); j <= std::min(h - 1, y + 1); ++j)
-        for (int i = std::max(0, x - 1); i <= std::min(w - 1, x + 1); ++i) n = std::max(n, need[at(i, j)]);
+      // As many as were found, and not under a quarter of a neighbour's: what one pixel's points missed, a thin wire or a
+      // glint, another's may have met.
+      std::uint32_t n = need[at(x, y)];
+      around(x, y, [&](std::size_t k) { n = std::max(n, need[k] / 4); });
       n *= ask.times;
       Sums batch[kBatches];
-      add(batch, 1, x, y, 0, n);
+      const Bend bend = bend_of(x, y);
+      add(batch, 3, x, y, 0, n, {.ways = ways[at(x, y)], .bend = &bend});
       const Value v = judged(batch, n, look);
+      Vec light, spread;
+      for (const Sums& b : batch) light += b.light / (double(n) * kBatches * exposure);
+      for (const Sums& b : batch) {
+        const Vec off = b.light / (double(n) * exposure) - light;
+        spread += off * off / (kBatches * (kBatches - 1));
+      }
       for (int k = 0; k < 3; ++k) {
+        out.radiance[at(x, y) * 3 + std::size_t(k)] = float(light[k]);
+        out.radiance_error[at(x, y) * 3 + std::size_t(k)] = float(std::sqrt(spread[k]));
         out.value[at(x, y) * 3 + std::size_t(k)] = float(v.code[k] / 255);
         out.error[at(x, y) * 3 + std::size_t(k)] = float(v.error[k]);
       }

@@ -1,8 +1,10 @@
 #include "package.h"
 
+#include <atomic>
 #include <stdexcept>
+#include <thread>
 
-#include "palladion/eval/lights.h"
+#include "palladion/eval/expr_program.h"
 
 namespace palladion::reference::scene {
 namespace {
@@ -24,6 +26,127 @@ std::string name_of(const schema::Node& n, std::size_t index) {
   return s.empty() ? "node " + std::to_string(index) : s;
 }
 
+/// A ParametricSurface as its expressions give it, in binary64 (Param 0 = u, Param 1 = v).
+class Expression : public Formula {
+ public:
+  Expression(eval::Program program, const Place& place, double time, const std::vector<double>& reads, std::array<double, 4> domain, int value)
+      : program_(std::move(program)), place_(place), time_(time), reads_(reads), domain_(domain), value_(value), mirrored_(place.determinant() < 0) {}
+
+  std::array<Vec, 3> moves(double u, double v) const override {
+    const auto d = duals(u, v);
+    return {place_.point(d[0]), place_.direction(d[1]), place_.direction(d[2])};
+  }
+  At at(double u, double v) const override {
+    const auto d = duals(u, v);
+    Vec n = cross(place_.direction(d[1]), place_.direction(d[2]));
+    // A pole, where one of the two directions has no length: its limit from inside the domain.
+    for (double step = 1e-7; step < 1e-2 && !(dot(n, n) > 1e-24 * std::pow(dot(d[1], d[1]) + dot(d[2], d[2]), 2)); step *= 10) {
+      const auto in = duals(u + (0.5 * (domain_[0] + domain_[1]) - u) * step, v + (0.5 * (domain_[2] + domain_[3]) - v) * step);
+      n = cross(place_.direction(in[1]), place_.direction(in[2]));
+      n = n / std::max(length(n), 1e-300);
+    }
+    const double size = length(n);
+    // Its front is where S_u × S_v points, carried along by a transform that mirrors.
+    return {place_.point(d[0]), n * ((mirrored_ ? -1 : 1) / size), value_ < 0 ? 0 : value_ < 3 ? d[0][value_] : d[3].x};
+  }
+
+ private:
+  std::array<Vec, 4> duals(double u, double v) const {
+    const std::array<double, 2> params{u, v};
+    std::array<eval::Dual, 4> out;
+    program_.evaluate({.time = time_, .params = params, .reads = reads_}, std::span<eval::Dual>(out.data(), program_.output_count()));
+    return {Vec{out[0].v, out[1].v, out[2].v}, Vec{out[0].d[0], out[1].d[0], out[2].d[0]}, Vec{out[0].d[1], out[1].d[1], out[2].d[1]}, Vec{out[3].v, 0, 0}};
+  }
+  eval::Program program_;
+  Place place_;
+  double time_;
+  std::vector<double> reads_;
+  std::array<double, 4> domain_;
+  int value_;  // 0 to 2 a local coordinate, 3 the fourth output, -1 none
+  bool mirrored_;
+};
+
+template <class F>
+void each(std::size_t n, int threads, F&& f) {
+  std::atomic<std::size_t> next = 0;
+  std::vector<std::jthread> pool;
+  for (int i = 0; i < std::max(1, threads); ++i)
+    pool.emplace_back([&] {
+      for (std::size_t k; (k = next++) < n;) f(k);
+    });
+}
+
+/// A formula's triangles, close enough that none lies `kDeparture` of a pixel from it, or the package's grid. Returns how
+/// far they do lie, in pixels.
+double take_formula(const schema::ParametricSurface& s, const Camera& camera, const Choices& choices, Body& body) {
+  constexpr double kDeparture = 0.01;
+  constexpr std::size_t kMost = std::size_t(1) << 22;  // corners
+  std::size_t nu = std::max(2u, s.u_samples()) - 1, nv = std::max(2u, s.v_samples()) - 1;
+  const double u0 = s.u_min(), du = s.u_max() - s.u_min(), v0 = s.v_min(), dv = s.v_max() - s.v_min();
+  const auto point = [&](double i, double j) { return body.formula->moves(u0 + du * (i / double(nu)), v0 + dv * (j / double(nv)))[0]; };
+  const auto pixels = [&](const Vec& p) {  // of a metre at p
+    const double depth = std::max(camera.near, dot(camera.place.at - p, camera.place.z));
+    return choices.height / (camera.height * (camera.perspective ? depth : 1));
+  };
+  double worst = 0;
+  for (bool last = choices.grid;;) {
+    // How far each cell's edges and middle lie from the straight ones.
+    std::vector<std::array<double, 2>> off(nv, {0, 0});
+    each(nv, choices.threads, [&](std::size_t j) {
+      for (std::size_t i = 0; i < nu; ++i) {
+        const double x = double(i), y = double(j);
+        const Vec a = point(x, y), b = point(x + 1, y), c = point(x + 1, y + 1), d = point(x, y + 1);
+        const auto departs = [&](const Vec& p, const Vec& q, double at, double jt) {
+          const Vec m = point(at, jt), e = m - (p + q) * 0.5;
+          return finite(e) ? length(e) * pixels(m) : 0;
+        };
+        const double middle = departs(a, c, x + 0.5, y + 0.5);
+        const double along_u = departs(a, b, x + 0.5, y), along_v = departs(a, d, x, y + 0.5);
+        off[j][0] = std::max({off[j][0], along_u, along_u >= along_v ? middle : 0}), off[j][1] = std::max({off[j][1], along_v, along_v >= along_u ? middle : 0});
+      }
+    });
+    double u = 0, v = 0;
+    for (const auto& o : off) u = std::max(u, o[0]), v = std::max(v, o[1]);
+    worst = std::max(u, v);
+    if (last || worst <= kDeparture || nu * nv * 2 > kMost) {
+      if (last || choices.finer == 1) break;
+      nu *= std::size_t(choices.finer), nv *= std::size_t(choices.finer), last = true;
+      continue;
+    }
+    if (u > kDeparture) nu *= 2;
+    if (v > kDeparture) nv *= 2;
+  }
+  const std::size_t row = nu + 1;
+  body.points.resize(row * (nv + 1)), body.places.resize(body.points.size());
+  if (choices.grid) body.normals.resize(body.points.size()), body.values.resize(body.points.size());
+  each(nv + 1, choices.threads, [&](std::size_t j) {
+    for (std::size_t i = 0; i <= nu; ++i) {
+      const double u = u0 + du * (double(i) / double(nu)), v = v0 + dv * (double(j) / double(nv));
+      const std::size_t k = j * row + i;
+      body.places[k] = {u, v};
+      const Formula::At at = body.formula->at(u, v);
+      body.points[k] = at.point;
+      if (choices.grid) body.normals[k] = finite(at.normal) ? at.normal : Vec{}, body.values[k] = at.value;
+    }
+  });
+  const bool turned = [&] {  // corners run counter-clockwise from the front, which is S_u × S_v's side
+    return (du < 0) != (dv < 0);
+  }();
+  const auto add = [&](std::size_t a, std::size_t b, std::size_t c) {
+    if (finite(body.points[a]) && finite(body.points[b]) && finite(body.points[c]))
+      body.triangles.push_back({std::uint32_t(a), std::uint32_t(turned ? c : b), std::uint32_t(turned ? b : c)});
+  };
+  for (std::size_t j = 0; j < nv; ++j)
+    for (std::size_t i = 0; i < nu; ++i) {
+      const std::size_t a = j * row + i;
+      add(a, a + 1, a + row + 1), add(a, a + row + 1, a + row);
+    }
+  for (Vec& p : body.points)
+    if (!finite(p)) p = {};  // no triangle has it
+  if (choices.grid) body.formula.reset(), body.places.clear();
+  return worst;
+}
+
 void take_mesh(const schema::MeshData& mesh, const Place& place, Body& body) {
   const auto& p = *mesh.positions();
   for (std::uint32_t i = 0; i + 2 < p.size(); i += 3) body.points.push_back(place.point({p[i], p[i + 1], p[i + 2]}));
@@ -38,6 +161,25 @@ void take_mesh(const schema::MeshData& mesh, const Place& place, Body& body) {
     for (std::uint32_t i = 0; i + 2 < c->size(); i += 3) body.colors.push_back(held({(*c)[i], (*c)[i + 1], (*c)[i + 2]}, 1));
 }
 
+Palette palette_of(const schema::ColorBy& by, double share, const schema::ScenePackage& package, std::uint32_t node) {
+  Palette p{.low = by.low(), .high = by.high(), .share = std::clamp(share, 0.0, 1.0)};
+  switch (by.interpolation()) {
+    case schema::Interpolation::Encoded: p.space = Palette::Space::Encoded; break;
+    case schema::Interpolation::Linear: p.space = Palette::Space::Linear; break;
+    case schema::Interpolation::OkLab: p.space = Palette::Space::OkLab; break;
+  }
+  for (const schema::PaletteStop* s : *by.palette()) p.stops.push_back({s->place(), {s->color().x(), s->color().y(), s->color().z()}});
+  if (by.automatic()) {
+    const schema::ColorRange* found = nullptr;
+    if (package.baked() && package.baked()->color_ranges())
+      for (const schema::ColorRange* r : *package.baked()->color_ranges())
+        if (r->node() == node) found = r;
+    if (!found) throw std::runtime_error("an automatic colour range that the package does not hold");
+    p.low = found->low(), p.high = found->high();
+  }
+  return p;
+}
+
 }  // namespace
 
 const std::map<std::string, std::string>& may_leave_out() {
@@ -45,10 +187,7 @@ const std::map<std::string, std::string>& may_leave_out() {
       {"overlay", "2D over the 3D view"},
       {"card", "2D in the world"},
       {"see-through", "surfaces that are not opaque"},
-      {"formula-surface", "parametric surfaces"},
-      {"color-by", "surfaces coloured by a number"},
       {"surface-lines", "lines on a surface"},
-      {"display-referred", "surfaces that show their own colour"},
   };
   return kinds;
 }
@@ -68,6 +207,8 @@ Reading read(const ir::Container& package, const eval::SceneEvaluator& evaluator
   }
   if (scene.generated() && scene.generated()->size()) out.undrawn["generated-video"].push_back("the composition's generated clips");
 
+  std::optional<eval::Graph> graph;
+  std::vector<std::pair<const schema::ParametricSurface*, std::size_t>> formulas;  // and which body
   const schema::Light* automatic = nullptr;
   std::size_t automatic_node = 0;
   bool has_camera = false;
@@ -150,12 +291,9 @@ Reading read(const ir::Container& package, const eval::SceneEvaluator& evaluator
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
-        if (float(e.opacity) < 1) not_drawn("see-through");
-        if (surface.color_by()) not_drawn("color-by");
         if (surface.lines() && (surface.lines()->u() || surface.lines()->v())) not_drawn("surface-lines");
-        if (e.domain == schema::RadiometricDomain::DisplayReferred) not_drawn("display-referred");
-        if (e.geometry.kind == eval::NodeGeometry::Kind::Kernel) not_drawn("formula-surface");
-        else if (e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
+        const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
+        if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
         if (!drawn) break;
         Body body{.name = name,
                   .color = held(vec(e[PropertyId::BaseColor]), 1),
@@ -164,9 +302,32 @@ Reading read(const ir::Container& package, const eval::SceneEvaluator& evaluator
                   .emission = held(vec(e[PropertyId::Emission]), 1e300),
                   .double_sided = surface.double_sided(),
                   .casts_shadows = surface.casts_shadows()};
-        const auto bytes = evaluator.resource(e.geometry.resource);
-        if (!bytes) throw std::runtime_error(name + ": a mesh the package does not hold");
-        take_mesh(*flatbuffers::GetRoot<schema::MeshData>(bytes->data()), place, body);
+        body.opacity = std::clamp(e.opacity, 0.0, 1.0);
+        body.display_referred = e.domain == schema::RadiometricDomain::DisplayReferred;
+        const schema::ColorBy* by = surface.color_by();
+        if (by) body.palette = palette_of(*by, e[PropertyId::ColorByShare][0], *package.package(), i);
+        if (formula) {
+          const schema::ParametricSurface& p = *surface.source_as_ParametricSurface();
+          std::vector<std::uint32_t> outputs{p.x(), p.y(), p.z()};
+          int value = by ? int(by->value()) : -1;
+          if (by && by->value() == schema::SurfaceValue::Formula) outputs.push_back(by->formula());
+          if (!graph)
+            graph = eval::package_graph(*package.package(), {.bytes = [&](std::uint32_t r) { return package.resource(r); }, .count = std::uint32_t(package.resources.size())});
+          std::string error;
+          auto program = eval::Program::compile(*graph, outputs, 2, error);
+          if (!program) throw std::runtime_error(name + ": " + error);
+          body.formula = std::make_shared<Expression>(std::move(*program), place, eval::FrameGrid::seconds(flicks), now.reads,
+                                                      std::array{p.u_min(), p.u_max(), p.v_min(), p.v_max()}, value);
+          formulas.push_back({&p, world.bodies.size()});
+        } else {
+          const auto bytes = evaluator.resource(e.geometry.resource);
+          if (!bytes) throw std::runtime_error(name + ": a mesh the package does not hold");
+          const schema::MeshData& mesh = *flatbuffers::GetRoot<schema::MeshData>(bytes->data());
+          take_mesh(mesh, place, body);
+          if (by)  // a coordinate in the surface's own space, or the mesh's numbers
+            for (std::uint32_t k = 0; k < body.points.size(); ++k)
+              body.values.push_back(by->value() == schema::SurfaceValue::Vertex ? (*mesh.values())[k] : (*mesh.positions())[k * 3 + std::uint32_t(by->value())]);
+        }
         world.bodies.push_back(std::move(body));
         break;
       }
@@ -174,6 +335,9 @@ Reading read(const ir::Container& package, const eval::SceneEvaluator& evaluator
     }
   }
   if (!has_camera && !world.bodies.empty()) throw std::runtime_error("a scene with surfaces and no camera");
+  for (const auto& [surface, body] : formulas)  // now that the camera is known
+    out.departure = std::max(out.departure, take_formula(*surface, world.camera, choices, world.bodies[body]));
+  out.formulas = formulas.size();
   world.fill.reach = choices.fill_reach;
   if (automatic) {
     const double reach = world.fill.reach;

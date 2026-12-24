@@ -1,8 +1,10 @@
 // A scene at one instant, as the light definition (docs/doperpowers/specs/2026-12-24-3d-light-definition.md) speaks of
 // it: surfaces, what lights them, a camera. Made from a package (package.h) or by hand, for a closed form.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -12,6 +14,32 @@
 
 namespace palladion::reference::scene {
 
+/// A surface given by a formula of two parameters, in the world.
+class Formula {
+ public:
+  struct At {
+    Vec point, normal;  // the normal towards the front, unit
+    double value = 0;   // the number its colour is read by, where it has one
+  };
+  virtual ~Formula() = default;
+  virtual At at(double u, double v) const = 0;
+  /// The point and its two derivatives.
+  virtual std::array<Vec, 3> moves(double u, double v) const = 0;
+};
+
+/// A colour by a number (package.fbs ColorBy).
+struct Palette {
+  enum class Space : std::uint8_t { Encoded, Linear, OkLab } space = Space::OkLab;
+  struct Stop {
+    double place;
+    Vec color;  // sRGB-encoded
+  };
+  std::vector<Stop> stops;
+  double low = 0, high = 1, share = 1;
+  /// Linear, `share` of the way from `base`.
+  Vec color(double value, const Vec& base) const;
+};
+
 struct Body {
   std::string name;
   // Corners in the world, counter-clockwise seen from the front whatever the transform mirrors.
@@ -19,7 +47,13 @@ struct Body {
   std::vector<std::array<std::uint32_t, 3>> triangles;
   std::vector<Vec> normals;  // per corner, towards the front, of any length; empty: flat
   std::vector<Vec> colors;   // per corner, linear, in place of `color`; or empty
+  std::vector<double> values;  // per corner: what `palette` is read by, where there is no formula
+  std::optional<Palette> palette;
+  std::shared_ptr<const Formula> formula;       // what the triangles stand for
+  std::vector<std::array<double, 2>> places;    // its parameters per corner
   Vec color{0.5, 0.5, 0.5};
+  double opacity = 1;
+  bool display_referred = false;  // shows `color` as it is, unlit, and is in no light's way
   double metalness = 0, roughness = 0.5;
   Vec emission;
   bool double_sided = false, casts_shadows = true;
@@ -59,7 +93,15 @@ struct Camera {
   double exposure() const { return 1 / (1.2 * std::exp2(ev100)); }
 };
 
+/// The surface of the light definition, or half of it, by which another renderer can be compared.
+enum class Surfaces : std::uint8_t {
+  Defined,
+  Matte,   // base / π alone
+  Mirror,  // D V alone: F = 1, B = 1, no matte part
+};
+
 struct World {
+  Surfaces surfaces = Surfaces::Defined;
   std::vector<Body> bodies;
   std::vector<Lamp> lamps;
   Sky sky;
@@ -85,21 +127,36 @@ class Stage {
     double scene = 0;  // the weight of what is scene-referred: W
     Vec light;         // its radiance, weighted: S
   };
+  /// How the light from all round is looked for at a point.
+  struct Search {
+    std::uint32_t ways = 1;      // so many directions of each kind for one ray from the camera
+    const Bend* bend = nullptr;  // where they go oftener
+    Bend* learnt = nullptr;      // takes in where it was found, without a bend
+    double* parted = nullptr;    // with two ways: adds the square of half the difference between what the two brought
+  };
   /// Of the picture's point (x, y), both 0 to 1 from its top left corner, `aspect` its width over its height.
-  Seen see(double x, double y, double aspect, const Point& point) const;
+  Seen see(double x, double y, double aspect, const Point& point, const Search& search) const;
 
   /// Rays traced so far by the calling thread.
   static std::uint64_t& rays();
 
  private:
   struct Spot;
-  Vec shade(const Spot& spot, const Point& point) const;
+  Vec shade(const Spot& spot, const Point& point, std::uint32_t pair, const Search& search) const;
   Vec lamp_light(const Spot& spot, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const;
-  double open(const Vec& from, const Vec& way, double reach) const;
-  double nearest(const Vec& from, const Vec& way) const;
+  Spot spot(const Meeting& meeting, const Vec& v) const;
+  /// What a lamp `reach` away still sends through all that stands before it.
+  double open(const Spot& spot, const Vec& way, double reach) const;
+  /// What of the sky and of the fill comes along `way`.
+  struct Around {
+    double sky = 1, fill = 1;
+  };
+  Around around(const Spot& spot, const Vec& way) const;
+  bool own_grain(const Spot& spot, const Vec& way, const Meeting& meeting) const;
   World world_;
   Tree tree_;
   std::vector<std::shared_ptr<const Lobe>> lobes_;  // by body
+  std::vector<double> grain_;                       // by body: how far off a formula's triangles may meet its own points
   bool skylit_ = false, filled_ = false;
 };
 
