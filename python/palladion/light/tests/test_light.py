@@ -9,9 +9,10 @@ import palladion as P
 from palladion.core import nodes as N
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
-from palladion.light import _made
+from palladion.light import STUFFS, Stuff, _made
 from palladion.light import form as F
 from palladion.mobject.frame import linear_of
+from palladion.rig.reads import as_it_begins
 
 
 def disc(n: int = 200) -> np.ndarray:
@@ -63,11 +64,50 @@ def test_the_colours_are_the_painters() -> None:
     assert max(max(eye[k]) for k in ("shade", "light")) < .19
 
 
-def test_strokes_lead_to_the_middle_of_their_marks() -> None:
-    grid = F.Grid((-1, -1, 1, 1), 64, 3)
-    image, reach = F.strokes(grid, F.swelled(grid, grid.inside([disc()], False)), pixels=256)
-    assert image.shape == (256, 256, 4) and (image[..., 3] == 255).all()
-    assert .02 < reach < .2 and image[..., 2].std() > 20 and (image[..., :2] != 128).mean() > .8
+def test_brush_marks_run_along_the_outlines_each_of_one_tone() -> None:
+    c, d = np.cos(.5), np.sin(.5)
+    line = np.array([(-1, -.4), (1, -.4), (1, .4), (-1, .4)]) @ [(c, d), (-d, c)]
+    grid = F.Grid((*line.min(0), *line.max(0)), 64, 3)
+    inside = grid.inside([line], False)
+    x, y = F.way(grid, [[line]])
+    assert np.median(np.abs(x * c + y * d)[inside]) > .95
+    image, reach = F.strokes(grid, [[line]], inside, 2, 400)
+    size = 2 / 400  # of a pixel
+    assert image.shape == (round(grid.size[1] / size), round(grid.size[0] / size), 4) and (image[..., 3] == 255).all()
+    assert .5 < reach / (2 * F.MARKS[0][0] / 2) < 1.4
+    v, u = np.mgrid[:image.shape[0], :image.shape[1]]
+    to = (image[..., :2].astype(float) - 128) / 127 * reach / size
+    middles = np.rint(np.dstack([u + to[..., 0], v - to[..., 1]]) / 2).astype(int).reshape(-1, 2)  # of the marks, each its pixels'
+    _, of, many = np.unique(middles, axis=0, return_inverse=True, return_counts=True)
+    tone, along, over = image[..., 2].ravel().astype(float), (to @ (c, d)).ravel(), (to @ (-d, c)).ravel()
+    marks = [np.flatnonzero(of.ravel() == k) for k in np.flatnonzero(many > 60)]
+    assert len(marks) > 100
+    assert np.mean([tone[m].std() for m in marks]) < .6 * np.std([tone[m].mean() for m in marks])
+    assert np.median([np.abs(along[m]).mean() / np.abs(over[m]).mean() for m in marks]) > 1.8  # longer than wide, along the outline
+
+
+def pictures(*roots) -> list:
+    """The pictures of brush marks that the light of what is lit has, one of each."""
+    out = {}
+    for m in (m for h in roots for m in h.get_family() if m.node is not None and m.node.__dict__.get("lit") is not None):
+        _made(m.node)
+        out |= {id(c.pixels): c.pixels for c in m.node.children if isinstance(c, N.ImagePaint)}
+    return list(out.values())
+
+
+def lights(h) -> dict:
+    """The lights on a shape by what they are."""
+    paint = next(c for c in h.node.children if isinstance(c, N.FormPaint))
+    return {c.part: c for c in paint.children if isinstance(c, N.FormLight)}
+
+
+def test_a_picture_of_marks_is_as_large_as_a_frame_shows_it() -> None:
+    lamp, disc = P.Lamp((0, 0)), lambda r: P.Circle(r, fill_opacity=1)  # noqa: E731
+    small, large, huge = (max(pictures(disc(r).set_light(lamp))[0].shape) for r in (.1, .5, 40))
+    assert .9 < small / (.2 * 270) < 1.3 and 4.5 < large / small < 5.5 and huge < 800
+    man = lambda **how: P.VGroup(disc(1), disc(.4), P.Square(.5, fill_opacity=1)).set_light(lamp, **how)  # noqa: E731
+    one = man()
+    assert len(pictures(one, one.copy())) == 1 and len(pictures(man(), man())) == 2 and not pictures(man(grain=0, brush=0))
 
 
 def test_a_lit_drawing_in_the_package() -> None:
@@ -101,6 +141,30 @@ def test_a_form_said_by_hand_follows_what_it_names() -> None:
     scene.add(face, eye)
     scene.play(eye.animate.shift(P.UP))
     assert scene.to_wire()
+
+
+def test_each_colour_of_a_body_is_of_a_stuff_of_its_own() -> None:
+    lamp, skin, robe = P.Lamp((2, 2)), "#c98a5a", P.Color("#8a3030")
+    man = P.VGroup(P.Circle(1, color=skin, fill_opacity=1), P.Square(.5, color="#8b3131", fill_opacity=1), P.Dot(color="#efe7d6"))
+    night = P.Palette("#111111", "#222222", "#333333", "#444444")
+    man.set_light(lamp, stuff={skin: "skin", robe: "fur"}, palette={skin: night}, form={robe: P.Form(P.Ball((0, 0), 1))}, brush=.5)
+    assert len(pictures(man)) == 2 and len({id(m.node.lit.body) for m in man}) == 1  # fur has one of its own
+    face, coat, eye = (m.node.lit for m in man)
+    assert [m.stuff for m in (face, coat, eye)] == [STUFFS["skin"], STUFFS["fur"], Stuff()] and face.brush == .5 * STUFFS["skin"].brush
+    assert np.allclose(face.palette.hot[:3], 4 / 15)
+    assert coat.palette is eye.palette is None and coat.form is not None and face.form is eye.form is None
+    soft, _, usual = (as_it_begins(lights(m)["light"].softness) for m in man)
+    assert soft == pytest.approx(STUFFS["skin"].edge * usual)
+    scene = P.Scene()
+    scene.add(man.copy())
+    assert scene.to_wire()
+    for wrong, match in (({"stuff": "silk"}, "'skin', 'hair', 'cloth', 'fur'"), ({"stuff": {"#00ff00": "skin"}}, "#00ff00, and nothing here .* #8b3131"),
+                         ({"stuff": {skin: 3}}, "stuff= is one of")):
+        with pytest.raises(ValueError, match=match):
+            man.copy().set_light(lamp, **wrong)
+    for wrong in ({"palette": {skin: "#111111"}}, {"form": {skin: P.Ball((0, 0), 1)}}):
+        with pytest.raises(TypeError, match="one for each colour"):
+            man.copy().set_light(lamp, **wrong)
 
 
 def test_what_has_no_light_is_said() -> None:
@@ -168,7 +232,7 @@ def test_brush_marks_turn_with_the_shape() -> None:
     c = a.copy().scale(3)
     for m in (a, b, c):
         _made(m.node)
-    assert next(n for n in c.node.children if isinstance(n, N.ImagePaint)).pixels is a.node.lit.body.image[0]
+    assert next(n for n in c.node.children if isinstance(n, N.ImagePaint)).pixels is a.node.lit.body.image()[0]
     ways, turned = pixels(a)[..., :2] - 128, pixels(b)[..., :2] - 128  # a quarter turn: (x, y) is (-y, x)
     assert np.abs(turned[..., 0] + ways[..., 1]).max() <= 1 and np.abs(turned[..., 1] - ways[..., 0]).max() <= 1
 

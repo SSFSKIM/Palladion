@@ -223,3 +223,17 @@ def test_copies_of_a_figure_share_the_nets_it_was_drawn_on(monkeypatch) -> None:
             as_written(lambda: None, g)
         its = as_written(lambda: nets_of(g), g, *[g.copy().shift(k * P.RIGHT) for k in range(4)])
         assert len(made) == len({id(n) for n in its}) == 5  # two arms, two legs and the body
+
+
+def test_a_limb_is_painted_with_a_smaller_brush_than_the_body() -> None:
+    """One that is smaller by the root of how much smaller the limb is, and its picture is as large as a frame shows it."""
+    def bodies(g) -> dict:
+        nodes = [(m, m.node.__dict__.get("lit")) for m in g.set_light(P.Lamp((2, 3))).get_family() if m.node is not None]
+        return {on.body[1]: lit.body for m, lit in nodes if lit and lit.body.drawn and (on := lying(m))}
+
+    whole, small = bodies(girl()), bodies(girl().scale(.2))
+    size, reach = ({k: f(b) for k, b in whole.items()} for f in (lambda b: max(b.grid.size), lambda b: b.image()[1]))
+    for limb in ("left arm", "right leg"):
+        assert size[limb] < size["body"] and reach[limb] / reach["body"] == pytest.approx((size[limb] / size["body"]) ** .5, rel=.25)
+        assert max(whole[limb].image()[0].shape) <= 270 * size[limb] + 1
+        assert max(small[limb].image()[0].shape) == pytest.approx(270 * .2 * size[limb], abs=1)
