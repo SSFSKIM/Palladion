@@ -454,7 +454,9 @@ def test_a_pose_after_an_items_morph_says_what_to_write(morph) -> None:
 def pair():
     """The same three objects at the same places, held by a stack and by a group."""
     def cast():
-        return P.MathTex("a+b", font_size=50, key="line"), P.Text("under", font_size=36), P.Square(.5)
+        text = P.Text("under", font_size=36)
+        text[0]  # drawn letter by letter in both
+        return P.MathTex("a+b", font_size=50, key="line"), text, P.Square(.5)
 
     stack = P.Flex(*cast(), direction="column", gap=.3).shift((-1.5, .3, 0))
     return stack, P.VGroup(*[x.move_to(centre(m)) for x, m in zip(cast(), stack, strict=True)])

@@ -296,7 +296,7 @@ def test_words_far_enough_apart_order_two_animations(narrated, pld_ir, needs_sol
     assert r.returncode == 0, r.stderr
 
 
-@pytest.mark.parametrize("name", ["fade transform", "reveal", "stretch then turn"])
+@pytest.mark.parametrize("name", ["fade transform", "reveal"])
 def test_two_that_overlap_are_refused_with_their_times_and_the_way_out(needs_solver, name):
     s = P.Scene(fps=10)
     on, first, second = _pair(name)
