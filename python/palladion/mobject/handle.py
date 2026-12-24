@@ -646,6 +646,12 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         else:
             cls.__init__ = cls._original__init__
 
+    @classmethod
+    def _defaults_changed(cls) -> bool:
+        """Whether `set_default` stands on this class or one it is made from: a shape worked out without its object
+        would miss it."""
+        return any(c.__init__ is not c._original__init__ for c in cls.__mro__ if "_original__init__" in vars(c))
+
     # -- pickling: the links to parents are weak, and are made again from the members -----
     def __getstate__(self):
         state = dict(self.__dict__)

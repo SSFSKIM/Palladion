@@ -23,8 +23,8 @@ std::vector<class StillTimes> card_times(const OpenedScene::Impl& o);
 /// When one content changes: its own times, whoever asks.
 class StillTimes {
  public:
-  /// The frames around `frame`, itself among them, over which nothing of the content changes from the first shutter step
-  /// of the first to the last step of the last; at most `reach` frames to either side, so what the package holds farther
+  /// The frames around `frame`, itself among them, over which nothing of the content changes from the opening of the
+  /// first to the last shutter step of the last; at most `reach` frames to either side, so what the package holds farther
   /// off has no part in the answer. Empty where the content changes between the steps of `frame` itself.
   ///
   /// Every frame of a still stretch is told one of `reach` + 1 frames or more, or none is: a choice made by
