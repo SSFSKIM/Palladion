@@ -235,6 +235,18 @@ TEST(SceneStill, WhatIsReadOutsideCounts) {
   holds(o.find({a, b}, c.root), contents(o));
 }
 
+/// The curve (x, y) and the one with the two exchanged, for a switch.
+std::vector<S::PathSourceUnion> two_curves(E x, E y) {
+  std::vector<S::PathSourceUnion> out(2);
+  for (std::size_t k = 0; k < 2; ++k) {
+    S::ParametricCurveT c;
+    c.x = (k ? y : x).id, c.y = (k ? x : y).id;
+    c.t_max = 1;
+    out[k].Set(std::move(c));
+  }
+  return out;
+}
+
 TEST(SceneStill, ACurveIsSampledByTheScaleItStandsAt) {
   Card c;
   c.s.tween(c.above, P::Translation, c.span(0, kFrames), constant({0, 0, 0}), constant({4, 0, 1}));
@@ -251,6 +263,27 @@ TEST(SceneStill, ACurveIsSampledByTheScaleItStandsAt) {
   const auto shown = contents(o);
   EXPECT_NE(shown[9], shown[15]);
   holds(times, shown);
+}
+
+/// By a skew too, and where a switch picks the curve.
+TEST(SceneStill, ASwitchedCurveIsSampledByTheSkewItStandsAt) {
+  for (const P by : {P::Skew, P::Scale}) {
+    Card c;
+    const bool skewed = by == P::Skew;
+    c.s.tween(c.root, by, c.span(10, 5), constant(skewed ? std::vector<double>{0, 0, 0} : std::vector<double>{1, 1, 1}),
+              constant(skewed ? std::vector<double>{9, 0, 0} : std::vector<double>{9, 9, 1}));
+    const auto t = c.s.b.param(0);
+    const auto curve = skewed ? c.s.curve(c.root, t, sin(3 * t), 0, 1) : c.s.path_switch(c.root, two_curves(t, sin(3 * t)));
+    if (!skewed) c.s.base(curve, P::Choice, constant({2}));
+    styled(c.s, curve);
+    const Opened o = opened(c.s, c.span);
+    ASSERT_TRUE(o.scene);
+    const StillTimes times = o.find({curve}, c.root);
+    EXPECT_EQ(stretches(times), (std::vector<Stretch>{{0, 10}} + each(10, 15) + std::vector<Stretch>{{15, kFrames}})) << skewed;
+    const auto shown = contents(o);
+    EXPECT_NE(shown[9], shown[15]) << skewed;
+    holds(times, shown);
+  }
 }
 
 /// D19 leaves a node under a view group without a step of its own where only the group moves.
@@ -385,7 +418,7 @@ TEST(SceneStill, RandomCardsHoldOverTheirStretches) {
     std::mt19937_64 random(seed);
     const auto pick = [&](std::uint64_t n) { return std::uint32_t(random() % n); };
     Card c;
-    std::vector<std::uint32_t> groups{c.root}, drawn;
+    std::vector<std::uint32_t> groups{c.root}, drawn, switches;
     std::vector<std::uint32_t> trackers{tracker(c.s), tracker(c.s)};
     std::map<std::pair<std::uint32_t, P>, std::int64_t> free_from;
     const auto tween = [&](std::uint32_t n, P p, std::vector<double> a, std::vector<double> b) {
@@ -397,10 +430,14 @@ TEST(SceneStill, RandomCardsHoldOverTheirStretches) {
     };
     const auto value = [&] { return double(pick(8)) / 4 + 0.25; };
     for (int k = 0; k < 2; ++k) groups.push_back(c.s.group(groups[pick(groups.size())]));
-    const E u = c.s.b.param(0);
+    const E u = c.s.b.param(0), high = u * u * u * u * u;  // no cubic has it: its pieces follow the scale it stands at
     for (int k = 0; k < 5; ++k) {
       const auto parent = groups[pick(groups.size())];
-      const auto n = pick(4) == 0 ? c.s.curve(parent, u, u * u, 0, 1) : c.s.path(parent, unit_square());
+      const auto kind = pick(6);
+      const auto n = kind == 0   ? c.s.curve(parent, u, high, 0, 1)
+                     : kind == 1 ? c.s.path_switch(parent, two_curves(u, high))
+                                 : c.s.path(parent, unit_square());
+      if (kind == 1) c.s.base(n, P::Choice, constant({1})), switches.push_back(n);
       styled(c.s, n);
       if (pick(3) == 0)
         c.s.base(n, P::Translation, expr({read(c.s, trackers[pick(2)], C::Property, 0, P::Value).id, c.s.b.constant(0.0).id, c.s.b.constant(0.0).id}));
@@ -413,7 +450,16 @@ TEST(SceneStill, RandomCardsHoldOverTheirStretches) {
     any.push_back(c.above);
     for (int k = 0; k < 7; ++k) {
       const auto n = any[pick(any.size())];
-      switch (pick(7)) {
+      switch (pick(9)) {
+        case 7: tween(n, P::Skew, {value() - 1, 0, 0}, {value() - 1, 0, 0}); break;
+        case 8:
+          if (!switches.empty()) {
+            const auto at = c.s.frames(0);
+            c.span.roots.push_back(c.s.seq({c.s.frames(16 + k), at}));
+            const double turns = pick(3);
+            c.s.tween(switches[pick(switches.size())], P::Choice, at, constant({turns}), constant({turns}));
+          }
+          break;
         case 0: tween(n, P::Scale, {value(), value(), 1}, {value(), value(), 1}); break;
         case 1: tween(n, P::Angle, {value()}, {value()}); break;
         case 2: tween(n, P::Opacity, {value() / 4}, {value() / 4}); break;
