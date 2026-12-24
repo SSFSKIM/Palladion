@@ -24,7 +24,7 @@ struct Bands {
   std::uint32_t count;
   std::uint64_t nodes;
 };
-inline constexpr std::uint32_t kMostBands = 16;
+inline constexpr std::uint32_t kMostBands = 64;
 Bands bands_of(std::uint64_t wanted, std::uint64_t most_bytes);
 }  // namespace tile_step
 
