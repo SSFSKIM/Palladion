@@ -69,8 +69,9 @@ class Shot:
 def kinds() -> dict:
     from scenes import KINDS, Kind
 
-    # Debris's field: every count has the same 1.28 million triangles over the same share of the picture.
-    return {**KINDS, "objects": Kind(None, (1000, 4000, 16000), (64000,), True, "holds_3d", what="solid object")}
+    def objects():
+        """Rocks of one mesh each (perf/workloads/debris): 1.28 million triangles in all, whatever their count."""
+    return {**KINDS, "objects": Kind(objects, (1000, 4000, 16000), (64000,), True, "holds_3d", what="solid object")}
 
 
 def plan(a) -> list[tuple[Shot, tuple[str, ...]]]:
@@ -79,8 +80,8 @@ def plan(a) -> list[tuple[Shot, tuple[str, ...]]]:
     for name, k in kinds().items():
         if a.kinds and name not in a.kinds:
             continue
-        counts = k.counts + (k.more if a.long else ())
-        if a.quick and len(counts) > 3:
+        counts = tuple(a.counts) or k.counts + (k.more if a.long else ())
+        if a.quick and not a.counts and len(counts) > 3:
             counts = (counts[0], counts[len(counts) // 2], counts[-1])
         for way in a.ways:
             for n in counts:
@@ -282,12 +283,17 @@ def read(out: Path) -> dict:
 CLOCKS = {"describe": "describing", "record": "writing and recording", "rest": "the loop's own work", "gpu": "the GPU"}
 
 
+def cost(f: dict, v: dict | None) -> float:
+    """What a frame adds to a long video, in milliseconds: `palladion master` describes every frame once for its plan, on
+    all processors, and then the loop describes and draws it."""
+    return f["frame_ms"] + (1000 * v["plan_s"] / v["frames"] if v and "failed" not in v else 0)
+
+
 def clocks(f: dict, v: dict | None) -> dict[str, float]:
-    """What a frame of the video would take, in milliseconds, if each clock were the only one: the processors' work is
-    shared by the loop's threads."""
-    pool = f["pool"]
-    describe, record = f["loop_describe_ms"], f["write_ms"] + f["place_ms"] + f["encode_ms"]
-    return {"describe": describe / pool, "record": record / pool, "rest": max(0.0, f.get("cpu_ms", {}).get("pool", 0) - describe - record) / pool, "gpu": f["gpu_ms"]}
+    """The same if each clock were the only one: the processors' work is shared by the loop's threads."""
+    pool, describe, record = f["pool"], f["loop_describe_ms"], f["write_ms"] + f["place_ms"] + f["encode_ms"]
+    rest = max(0.0, f.get("cpu_ms", {}).get("pool", 0) - describe - record)
+    return {"describe": describe / pool + cost(f, v) - f["frame_ms"], "record": record / pool, "rest": rest / pool, "gpu": f["gpu_ms"]}
 
 
 def wrong(r: dict) -> str:
@@ -297,9 +303,8 @@ def wrong(r: dict) -> str:
         return ""
     if r.get("covered", 1) == 0:
         return "its picture is empty"
-    if k.holds and round(r[k.holds] / k.each) != r["count"] + (r["way"] == "still" and k.holds in ("holds_2d",) and not k.space):
-        return f"a frame holds {r[k.holds] / k.each:g} of them"
-    return ""
+    want = k.drawings(r["count"], r["way"] == "moving")
+    return "" if want is None or r[k.holds] == want else f"a frame holds {r[k.holds]:g} of them, not {want}"
 
 
 def text(v, digits: int = 2) -> str:
@@ -307,7 +312,7 @@ def text(v, digits: int = 2) -> str:
         return "–"
     if isinstance(v, str):
         return v
-    return f"{v:,.0f}" if abs(v) >= 100 else f"{v:.{digits}g}" if abs(v) < 10 else f"{v:.0f}"
+    return "0" if abs(v) < .005 else f"{v:,.0f}" if abs(v) >= 100 else f"{v:.{digits}g}" if abs(v) < 10 else f"{v:.0f}"
 
 
 def lines(head: list[str], body: list[list]) -> list[str]:
@@ -332,12 +337,12 @@ def crossing(steps: list[tuple[int, float]], limit: float) -> str:
 
 def table(out: Path) -> tuple[str, bool]:
     rows, all_kinds = read(out), kinds()
-    summary, tables, bad = [], [], []
+    summary, tables, bad, beside = [], [], [], []
     for kind, k in all_kinds.items():
         counts = sorted({r["count"] for r in rows.values() if r["kind"] == kind})
         if not counts:
             continue
-        tables += ["", f"### {kind}", "", f"{k.make.__doc__.strip().splitlines()[0] if k.make else 'Rocks of one mesh each (perf/workloads/debris): 1.28 million triangles in all, whatever their count.'}", ""]
+        tables += ["", f"### {kind}", "", f"{' '.join(k.make.__doc__.split())}", ""]
         made = [rows.get(("author", kind, n, "moving", "")) or rows.get(("author", kind, n, "still", "")) for n in counts]
         opened = [next((r["open_ms"] for (row, a, b, *_), r in rows.items() if (row, a, b) == ("frame", kind, n) and "open_ms" in r), None) for n in counts]
         tables += lines(["count", "script, s", "build, s", "package, MB", "open, ms", "picture covered"],
@@ -352,24 +357,29 @@ def table(out: Path) -> tuple[str, bool]:
                     f, v = rows.get(("frame", kind, n, way, steps)), rows.get(("video", kind, n, way, steps))
                     if not f:
                         continue
+                    if f["others"] > 3:
+                        beside.append(f"{kind} {n} {way} {steps}")
                     if why := wrong(f):
                         bad.append(f"{kind} {n} {way} {steps}: {why}")
                     if "failed" in f:
-                        body.append([f"{n:,}", way, "sharp" if steps == "1" else "blur", f"not drawn: {f['failed'][:160]}"] + [None] * 10)
+                        body.append([f"{n:,}", way, "sharp" if steps == "1" else "blur", f"not drawn: {f['failed'][:160]}"] + [None] * 11)
                         rungs.append((n, None, v))
                         continue
                     top = sorted(f.get("pass_us", {}).items(), key=lambda i: -i[1][0])[:2]
                     all_us = sum(x[0] for x in f.get("pass_us", {}).values()) or 1
                     whole = None if not v or "failed" in v else v["wall_s"] * 1000 / v["frames"]
                     body.append([f"{n:,}", way, "sharp" if steps == "1" else "blur", f["describe_ms"], f["make_ms"], f["loop_describe_ms"], f["write_ms"], f["place_ms"] + f["encode_ms"],
-                                 f.get("cpu_ms", {}).get("pool"), f["gpu_ms"], f["frame_ms"], f["held_frame_ms"], whole,
+                                 f.get("cpu_ms", {}).get("pool"), f["gpu_ms"], f["frame_ms"], f["held_frame_ms"], cost(f, v) - f["frame_ms"], whole,
                                  ", ".join(f"`{name}` {us[0] / all_us:.0%}" for name, us in top)
                                  + ("" if not v or v.get("renderer") in (None, "loop") else f"; the video by the {v['renderer']} renderer")])
                     rungs.append((n, f, v))
                 summary += judge(kind, k, way, steps, rungs)
-        tables += ["", *lines(["count", "", "", "describe", "make", "both, in the loop", "write", "record", "threads in all", "GPU", "a frame", "described before", "video", "the largest passes"], body)]
-    head = ["Milliseconds a frame at 1080p. Budgets: " + f"{BUDGET['1']:.2g} ms a frame sharp, {BUDGET['film']:.2g} with a film's blur.", ""]
-    head += lines(["kind", "", "", "within the budget up to", "twice its smallest at", "what limits it there", "a thing more costs, µs: describe", "make", "record", "GPU"], summary)
+        tables += ["", *lines(["count", "", "", "describe", "make", "both, in the loop", "write", "record", "threads in all", "GPU", "a frame", "described before", "the plan", "the video", "the largest passes"], body)]
+    head = [f"Milliseconds a frame adds to a video at 1080p: the video's plan and the loop's drawing. The budget is {BUDGET['1']:.2g} ms sharp and {BUDGET['film']:.2g} "
+            "with a film's blur. The last four columns are microseconds of one processor, or of the GPU, for one thing more.", ""]
+    head += lines(["kind", "", "", "within the budget up to", "twice its smallest at", "what limits it there", "describe", "make", "record", "GPU"], summary)
+    if beside:
+        head += ["", f"Beside more than three processors' work of other programs: {len(beside)} rows, {', '.join(beside[:40])}."]
     if bad:
         head += ["", "**Not measurements:** " + "; ".join(bad)]
     return "\n".join(head + tables), bool(bad)
@@ -384,17 +394,17 @@ def judge(kind: str, k, way: str, steps: str, rungs: list) -> list[list]:
     refused = next((n for n, f, _ in rungs if not f), None)
     if not good:
         return [label + [f"not drawn at {refused:,}"] + [None] * 6]
-    cost = [(n, f["frame_ms"]) for n, f, _ in good]
-    within = crossing(cost, BUDGET[steps])
+    costs = [(n, cost(f, v)) for n, f, v in good]
+    within = crossing(costs, BUDGET[steps])
     if refused and within.endswith("more"):
         within = f"{good[-1][0]:,}; not drawn at {refused:,}"
-    double = crossing(cost, 2 * cost[0][1])
+    double = crossing(costs, 2 * costs[0][1])
     # At the first step over the budget, or else the last one: the largest clock, and whether it explains the frame.
-    at = next((g for g in good if g[1]["frame_ms"] > BUDGET[steps]), good[-1])
-    each = clocks(at[1], at[2])
+    at = next((g for g in good if cost(*g[1:]) > BUDGET[steps]), good[-1])
+    each, whole = clocks(*at[1:]), cost(*at[1:])
     first = max(each, key=each.get)
-    why = f"{CLOCKS[first]}, {text(each[first])} of {text(at[1]['frame_ms'])} ms at {at[0]:,}"
-    if each[first] < .6 * at[1]["frame_ms"]:
+    why = f"{CLOCKS[first]}, {text(each[first])} of {text(whole)} ms at {at[0]:,}"
+    if each[first] < .5 * whole:
         why = f"no one clock: {why}"
     slope = [None] * 4
     if len(good) > 1:
@@ -407,6 +417,7 @@ def main() -> int:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--out", type=Path, required=True)
     a.add_argument("--kinds", nargs="+", default=[])
+    a.add_argument("--counts", nargs="+", type=int, default=[], help="of --kinds, in place of the ladder's own")
     a.add_argument("--ways", nargs="+", default=["moving", "still"], choices=("moving", "still"))
     a.add_argument("--steps", nargs="+", default=["1", "film"], choices=("1", "film"), help="1: sharp; film: what a finished video has of itself")
     a.add_argument("--quick", action="store_true", help="three counts a kind, sharp")

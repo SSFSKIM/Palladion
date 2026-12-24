@@ -71,13 +71,13 @@ def shapes(n: int, moving: bool):
 
 WORDS = ("The river keeps no memory of the rain, yet every bend it cuts was drawn by water that is long since gone; what we "
          "call a valley is only the sum of a thousand quiet afternoons. Look closely at one stone and it will tell you how "
-         "fast the current ran, which way it turned, and when it finally let go. ")
+         "fast the current ran, which way it turned, and when it let go at last. ")
 
 
 def letters(n: int, moving: bool):
-    """A page of prose; moving, each letter bobs on a wave that runs through the lines."""
+    """A page of prose, whose lines are drawn whole where they stand; moving, each letter bobs on a wave through them."""
     s = P.Scene(fps=FPS, background="#f7f3ea")
-    text = (WORDS * (n // len(WORDS) + 2))
+    text = WORDS * (2 * n // len(WORDS) + 1)
     said, kept = 0, []
     for word in text.split():  # whole words, up to n letters
         if said + len(word) > n:
@@ -318,11 +318,14 @@ class Kind:
     counts: tuple[int, ...]  # the rungs of the standard ladder
     more: tuple[int, ...]    # and those above them, for a longer one
     space: bool              # whether it is in 3D, and so blurred by a film camera's shutter unless asked
-    holds: str               # which of pld-frame-stages' counts of a frame says how many there are
-    each: float = 1.0        # and how many of those a thing is
-    fixed: int = 0           # with so many more
+    holds: str               # which of pld-frame-stages' counts of a frame says how many there are, if any does
     what: str = ""           # one of them, in words
-    note: str = ""
+
+    def drawings(self, count: int, moving: bool) -> int | None:
+        """How many of `holds` a frame has; None where that says nothing of the count."""
+        if not self.holds or self.make is letters and not moving:  # a line that stands is one drawing
+            return None
+        return count + (not moving and not self.space)  # with the one thing that moves
 
 
 KINDS: dict[str, Kind] = {
@@ -335,7 +338,7 @@ KINDS: dict[str, Kind] = {
     "surfaces": Kind(surfaces, (4, 32, 256, 2048), (8192,), True, "holds_formulas", what="surface"),
     "suns": Kind(suns, (1, 2, 4, 8, 16), (), True, "holds_lamps", what="sun"),
     "panels": Kind(panels, (1, 4, 16), (64,), True, "holds_lamps", what="panel"),
-    "labels": Kind(labels, (4, 16, 64, 256), (1024,), True, "holds_2d", each=4, what="label"),
+    "labels": Kind(labels, (4, 16, 64, 256), (1024,), True, "holds_2d", what="label"),
 }
 
 
