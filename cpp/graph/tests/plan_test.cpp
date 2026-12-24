@@ -1595,6 +1595,7 @@ std::vector<FirstSameCase> first_same_cases() {
 /// Re-pinned with the look film as the presets' own view transform: the memo key's preset part moved, nothing else.
 /// Again with the look the frame's own, the presets' empty, and a parameter of engine.composite: the preset and the
 /// registry parts moved.
+/// And with y10.v2, a form more: the registry part alone.
 TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   std::vector<std::string> got;
   for (const FirstSameCase& c : first_same_cases()) {
@@ -1613,10 +1614,11 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   // `dispatch_ns` joined the tuning and the registry's tuning names (the memo key's tuning and registry parts moved);
   // the plan hash is taken without it and without the passes' estimates, and holds, as do the shape and preset parts.
   // `abreast_bytes` joined the tuning the same way.
+  // `engine.view3d`'s stored view without its depth is another form of the registry (its part moved).
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view 207862e9f777753a key 207862e9ab33b9b7a4681a60b001db34 cf98db4399a58b59",
-                     "today 3d at eight steps 7e26f27936d3b3ca key 7e26f279ab33b9b7a4681a60b001db34 ea211508231d0596",
-                     "partial repeat 2ef71a6609c989cd key 2ef71a66ab33b9b7a4681a60b001db34 d99b6b570fa2a527",
+                     "moving overlay, one view 207862e9f777753a key 207862e9ab33b9b7a4681a600fc64b63 cf98db4399a58b59",
+                     "today 3d at eight steps 7e26f27936d3b3ca key 7e26f279ab33b9b7a4681a600fc64b63 ea211508231d0596",
+                     "partial repeat 2ef71a6609c989cd key 2ef71a66ab33b9b7a4681a600fc64b63 d99b6b570fa2a527",
                      "other frames, still 373907566b37022b key 373907563f4f26fda4681a60f848a93c 839c7032862f8dd7",
                  }));
 }
