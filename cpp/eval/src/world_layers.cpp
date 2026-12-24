@@ -49,10 +49,6 @@ Place place_of(const LaidOut& l, double distance) {
 
 }  // namespace
 
-const char* stands_name(schema::Stands s) {
-  return s == schema::Stands::World ? "in the world" : s == schema::Stands::Flat ? "flat" : "fixed";
-}
-
 std::array<double, 6> after(const std::array<double, 6>& a, const std::array<double, 6>& b) {
   return {a[0] * b[0] + a[2] * b[1],        a[1] * b[0] + a[3] * b[1],
           a[0] * b[2] + a[2] * b[3],        a[1] * b[2] + a[3] * b[3],

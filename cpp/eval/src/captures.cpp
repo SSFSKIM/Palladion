@@ -1205,7 +1205,7 @@ std::array<double, 7> SceneEvaluator::Impl::seen(std::uint32_t node, const StepS
 }
 
 std::array<double, 3> SceneEvaluator::Impl::place_in(std::uint32_t lamp, std::uint32_t part, const StepScene& scene,
-                                                     const Activation& activation, std::string* why) const {
+                                                     const Activation& activation) const {
   constexpr double nan = std::numeric_limits<double>::quiet_NaN();
   const S::Composition& comp = *pkg->composition();
   struct Side {
@@ -1224,21 +1224,17 @@ std::array<double, 3> SceneEvaluator::Impl::place_in(std::uint32_t lamp, std::ui
     if (s.layer < 0) return s;
     const EvaluatedNode& l = scene.node(std::uint32_t(s.layer));
     const std::uint32_t k = std::uint32_t(clip_graph->layer_of(std::uint32_t(s.layer)));
-    const std::optional<std::uint32_t> choice = choice_of(k, l);
-    if (!choice) return std::nullopt;
-    if (*choice == 0) return s;
-    const LayoutMemo& memo = layout_of(k, *choice - 1);
+    const std::uint32_t choice = choice_of(k, l).value_or(0);  // one shown with none is refused by its frame (FrameLayers)
+    if (choice == 0) return s;
+    const LayoutMemo& memo = layout_of(k, choice - 1);
     if (!memo.fault.empty()) return std::nullopt;
     s.stands = memo.laid.stands;
     s.plane = laid_plane(memo.laid, l[S::PropertyId::Distance][0]);
     return s;
   };
-  const std::optional<Side> from = side(lamp), to = side(part);
+  std::optional<Side> from = side(lamp), to = side(part);
   if (!from || !to) return {nan, nan, nan};
-  if (from->stands != to->stands) {
-    if (why) *why = std::string("one is ") + stands_name(from->stands) + " and the other " + stands_name(to->stands);
-    return {nan, nan, nan};
-  }
+  if (from->stands != to->stands) from->plane = to->plane = {};  // each as its layout has it, on one plane
   // The lamp's own height over its layout: what each node adds, in the units of the one above it.
   double height = 0;
   const std::uint32_t space = layout_space(comp, lamp);
@@ -1440,15 +1436,7 @@ void SceneEvaluator::Impl::make_captures(const TrackEval& tr, const ClipEval& c)
     const std::vector<std::uint32_t>& captured = captured_reads(tr, c);
     take_reads(captured, sc, activation);
     c.memo->captured.clear();
-    c.memo->apart.clear();
-    for (std::uint32_t r : captured) {
-      c.memo->captured.push_back(sc.reads[r]);
-      if (const ReadEntry& e = read_entries[r]; e.channel == S::ReadChannel::PlaceIn && std::isnan(sc.reads[r])) {
-        std::string why;  // said in the frames that show it (FrameLayers)
-        (void)place_in(e.node, e.frame, sc, activation, &why);
-        if (!why.empty()) c.memo->apart.push_back({r, std::move(why)});
-      }
-    }
+    for (std::uint32_t r : captured) c.memo->captured.push_back(sc.reads[r]);
     if (warp) {  // its node's points then (its source's live reads taken), and their frame
       const std::size_t g = clip_graph->steps().position[step_index(tr.node, EvalStep::Kind::Geometry)];
       take_reads(order[std::size_t(order_of[g])], sc, activation);

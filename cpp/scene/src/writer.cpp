@@ -792,7 +792,7 @@ std::shared_ptr<const StopList> Writer::kept_list(std::shared_ptr<const StopList
 /// What `d` paints with, a draw of node `n` with this colour property and alpha, and how it blends; false where its
 /// gradient paints nothing. `q0`: the point its geometry is re-based about, as its maps are.
 bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color, float alpha,
-                     const std::array<double, 2>* q0, double light, bool held) {
+                     const std::array<double, 2>* q0, double light, bool within_white) {
   d.blend = prep(i).draw_blend();
   if (prep(i).part == S::Part::Clip) {  // its paint shows nowhere, so it is always the same one
     d.color = {0, 0, 0, 1};
@@ -803,7 +803,7 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
   // A blurred picture has the light of its source too; a tinted one, as a glow, that of whoever shows it alone
   // (EvaluatedPaint::brightness is 1).
   if (use && *use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft) light *= (*use)->brightness;
-  d.brightness = f32(held ? clamp01(light) : light);
+  d.brightness = f32(within_white ? clamp01(light) : light);
   if (!use || !*use) {
     const auto& c = n[color];
     d.color = {f32(c[0]), f32(c[1]), f32(c[2]), alpha};
