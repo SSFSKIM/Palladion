@@ -56,7 +56,7 @@ struct Lit {
   Surfaces surfaces;
   LampShares shares;
   Round around;
-  U pad[2]{};
+  Bytes mirror[5]{};
 };
 static_assert(sizeof(Lit) == kLitWords * sizeof(Bytes));
 struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces)
