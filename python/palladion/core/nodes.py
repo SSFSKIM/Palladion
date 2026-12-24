@@ -480,6 +480,8 @@ class Node:
     waits = False
     # Of a picture of another object laid beside it (`mobject/effects.py`): "shadow", "glow" or "blur".
     casts: str | None = None
+    # What is stated of where its numbers or its picture are from, each with a column of a Table (`palladion/claims.py`).
+    claims: tuple = ()
 
     def __init__(self, *children: Node, key: str | None = None, type_name: str | None = None,
                  label: str = "", embedding: str = "inherit", domain: str = "inherit"):

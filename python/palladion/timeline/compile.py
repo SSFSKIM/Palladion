@@ -178,6 +178,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
                 trails.bind_boxes(core.root)
             gather(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
+            core._claims = [(c, tuple((getattr(x, "node", x), k) for x, k in about)) for c, about in scene._claims]
             out = core.to_wire()
             compiler.check_solve(out)  # after presence and every other writer (the solve page's B3)
             compiler.__dict__["_compiled"] = True  # the table is rolled back from here: no solve to read

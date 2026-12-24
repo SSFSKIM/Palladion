@@ -1801,6 +1801,48 @@ table LayoutPose {
   provenance:Provenance (id: 4, non_semantic);
 }
 
+// ---------------------------------------------------------------- what the film claims
+
+/// How a thing itself is known, before anything in Claim.changed.
+enum Grounds : ubyte {
+  NotSaid = 0,
+  Measured = 1,
+  Computed = 2,
+  Between = 3,         // staged between two measured ends
+  Staged = 4,
+  NotEstablished = 5,
+  LeftOut = 6          // what is really there and this film doesn't show
+}
+table ClaimSource {
+  name:string (id: 0);
+  version:string (id: 1);
+  address:string (id: 2);
+  licence:string (id: 3);
+}
+/// What shows a claim: a node, or one column of a Table.
+table ClaimSubject {
+  node:uint (id: 0);
+  column:uint = 4294967295 (id: 1);
+}
+
+/// Something a viewer will take as true, and on what grounds (root H5). For people and agents: nothing drawn depends on
+/// it, no key holds it, and nothing about it is refused; a reader passes over a subject that the package doesn't have.
+/// One thing may stand on two grounds, its place computed and its look staged: two claims with one subject.
+table Claim {
+  says:string (id: 0);            // the sentence a viewer would believe; empty where only a source or a unit is stated
+  grounds:Grounds (id: 1);
+  sources:[ClaimSource] (id: 2);
+  model:string (id: 3);           // what computed it
+  holds:string (id: 4);           // the range in which that model is good
+  leaves:string (id: 5);          // where this film goes outside that range; empty: nowhere
+  value:string (id: 6);
+  unit:string (id: 7);
+  checked:string (id: 8);         // the check that was made, and its figure
+  changed:[string] (id: 9);       // each thing the film alters on purpose, and by how much
+  about:[ClaimSubject] (id: 10);  // what shows it; none for something left out
+  provenance:Provenance (id: 11);
+}
+
 // ---------------------------------------------------------------- package
 
 table Composition {
@@ -1849,6 +1891,8 @@ table Composition {
   effects:[uint] (id: 14);
   /// What the scene's Column leaves read, by their `index`.
   column_reads:[ColumnRead] (id: 15);
+  /// What the film presents as true and how that is known, in the order the script says it.
+  claims:[Claim] (id: 16, non_semantic);
 }
 
 /// A resource of the package. Its bytes live in the container; `hash` is their

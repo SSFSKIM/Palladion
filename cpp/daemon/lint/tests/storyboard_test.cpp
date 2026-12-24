@@ -314,6 +314,47 @@ TEST(Storyboard, ASoundIsARowAtItsEvent) {
   EXPECT_TRUE(grows < tap && tap < rise && rise < late && late != std::string::npos) << md;
 }
 
+TEST(Storyboard, WhatTheFilmClaimsIsListedByWhatShowsItTheOpenFirst) {
+  et::Package p;
+  const std::uint32_t oval = panel(p, 0, 0, 2, 1), late = panel(p, 3, 0, 1, 1), away = panel(p, 30, 0, 1, 1);
+  const char* names[] = {"oval", "late", "away"};
+  for (const std::uint32_t n : {oval, late, away}) p.pkg->composition->nodes[n]->key = names[n - oval];
+  const std::uint32_t rest = p.frames(2 * kSecond), more = p.frames(2 * kSecond);
+  p.t().root = p.seq({rest, more});
+  p.base(late, P::Visible, constant({0}));
+  p.tween(late, P::Visible, more, constant({1}), constant({1}));
+  auto claim = [&](const char* says, S::Grounds grounds, std::vector<std::uint32_t> about) -> S::ClaimT& {
+    auto c = std::make_unique<S::ClaimT>();
+    c->says = says, c->grounds = grounds;
+    for (const std::uint32_t n : about) c->about.push_back(std::make_unique<S::ClaimSubjectT>()), c->about.back()->node = n;
+    p.pkg->composition->claims.push_back(std::move(c));
+    return *p.pkg->composition->claims.back();
+  };
+  const std::string without = markdown(p);
+  EXPECT_FALSE(has(without, "## Claims"));
+  S::ClaimT& place = claim("Its place\nis tonight's.", S::Grounds::Computed, {oval, 999});
+  place.model = "T96", place.holds = ".5 to 10 nPa", place.leaves = "below .5", place.changed = {"height x 2.5", "slowed"};
+  claim("Its look.", S::Grounds::Staged, {oval, late});
+  claim("Water.", S::Grounds::LeftOut, {});
+  claim("It weighs so much.", S::Grounds::Measured, {late}).value = "3";
+  p.pkg->composition->claims.back()->unit = "kg";
+  S::ClaimT& data = claim("", S::Grounds::NotSaid, {away});
+  data.unit = "K", data.sources.push_back(std::make_unique<S::ClaimSourceT>());
+  data.sources[0]->name = "ERA5", data.sources[0]->licence = "CC BY 4.0";
+  const std::string md = markdown(p), listed = md.substr(md.find("## Claims"), md.find("## Findings") - md.find("## Claims"));
+  EXPECT_TRUE(has(listed, "5 claims, 1 open")) << listed;
+  // The late panel first, for its open claim; what is said of two things is written once.
+  EXPECT_TRUE(has(listed, "\"late\", scene.py:")) << listed;
+  EXPECT_TRUE(has(listed, "Cells: 2.\n\n1. **Open.** Measured: \"It weighs so much.\", 3 kg\n2. Staged: \"Its look.\"\n")) << listed;
+  EXPECT_TRUE(has(listed, "Cells: 1-2.\n\n3. Computed: \"Its place is tonight's.\"\n   - Model: T96\n   - Valid for: .5 to 10 nPa\n"
+                          "   - Outside that here: below .5\n   - Changed on purpose: height x 2.5\n   - Changed on purpose: slowed\n"
+                          "- See 2: \"Its look.\"\n")) << listed;
+  EXPECT_TRUE(has(listed, "### Of nothing named on screen\n\n4. Left out: \"Water.\"\n")) << listed;
+  EXPECT_TRUE(has(listed, "No cell shows it.\n\n5. In K\n   - Source: ERA5; CC BY 4.0\n")) << listed;
+  // Nothing else of the storyboard says otherwise for them.
+  EXPECT_EQ(md.substr(0, md.find("\n## Claims")), without.substr(0, without.find("\n## Findings")));
+}
+
 TEST(Storyboard, TheWordsBesideThePicturesAndTheWordAnActionIsPinnedTo) {
   for (const bool measured : {true, false}) {
     et::Package p;
