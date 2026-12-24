@@ -227,7 +227,7 @@ TEST(Groups, OpacityFadesAGroupThatBlendsAsOne) {
   s.base(g, P::Opacity, constant({0.5}));
   square(s, g), square(s, g);
   const Bytes f = snapshots(s)[0];
-  EXPECT_EQ(groups(f), "0-2 50 Multiply");
+  EXPECT_EQ(groups(f), "0-2 Multiply 50");
   EXPECT_EQ(step(f).draws()->Get(0)->opacity(), 1.0f);
 }
 
