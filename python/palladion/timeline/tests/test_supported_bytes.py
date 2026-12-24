@@ -59,7 +59,7 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # whose strokes are as heavy as its letters, and no longer from the equations' face.
 DIGESTS = {
     "linux": {
-        "foundation_seams": "6c657d8a64df564b7e5731b741cf0462a47629407854a34bccd6c71aefd86abf",
+        "foundation_seams": "4fb71b103b795f9b4dcd0b92f3bd5f3b136f5ec79484c47c71ca09f3dcc57327",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above)
         # Native expressions stay live through the fades. Compared with the previous wire, the
         # only tracks removed were the released translation holds for vertex and rider and the
