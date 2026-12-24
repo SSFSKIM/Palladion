@@ -1,394 +1,170 @@
 {
  "scenes": {
   "orbits": {
+   "shows": "illustration of a sky with planets",
    "script": "perf/c11/unseen/1/orbits/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "accumulation": {
-   "script": "perf/c11/unseen/1/accumulation/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
+   "frames": [430, 1655, 2700],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180, "frames": [1655]}, {"size": "3840x2160", "frames": [1655]}]
   },
   "fourier": {
+   "shows": "plots, sums of waves, formulas",
    "script": "perf/c11/unseen/1/fourier/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
+   "frames": [550, 1500, 2600],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180, "frames": [1500]}]
+  },
+  "accumulation": {
+   "shows": "areas under curves, labels",
+   "script": "perf/c11/unseen/1/accumulation/scene.py",
+   "frames": [954, 2100, 2701],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180, "frames": [2100]}]
   },
   "vector_spaces": {
+   "shows": "grids, arrows, text",
    "script": "perf/c11/unseen/1/vector_spaces/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
+   "frames": [700, 1800, 2900],
+   "draws": [{"size": "1920x1080"}]
   },
   "rotation": {
+   "shows": "a turning machine, dials",
    "script": "perf/c11/unseen/1/rotation/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "forces": {
-   "script": "perf/c11/unseen/1/forces/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "ivt": {
-   "script": "perf/c11/unseen/1/ivt/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "cats": {
-   "script": "perf/c11/unseen/1/cats/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "kirchhoff": {
-   "script": "perf/c11/unseen/1/kirchhoff/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "saddle": {
-   "script": "perf/c11/unseen/1/saddle/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "container_port": {
-   "script": "perf/c11/unseen/1/container_port/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "hub_gear": {
-   "script": "perf/c11/unseen/1/hub_gear/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "reading_room": {
-   "script": "perf/c11/unseen/1/reading_room/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "expr_surface": {
-   "script": "examples/expr_surface/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "gearbox": {
-   "script": "examples/gearbox/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "diorama": {
-   "script": "examples/diorama/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "classroom": {
-   "script": "examples/classroom/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "ripple": {
-   "script": "examples/ripple/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "print": {
-   "script": "examples/print/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
+   "frames": [396, 1500, 2456],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180, "frames": [1500]}]
   },
   "tangent_zoom": {
+   "shows": "a curve magnified a thousand times",
    "script": "examples/tangent_zoom/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "camera_pixels": {
-   "script": "examples/camera_pixels/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
+   "frames": [60, 110, 160],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180, "frames": [110]}]
   },
   "live_tangent": {
+   "shows": "a moving graph and its tangent",
    "script": "examples/live_tangent/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
+   "frames": [50, 120],
+   "draws": [{"size": "1920x1080"}, {"size": "640x360", "preset": "preview"}]
   },
-  "disc_method": {
-   "script": "examples/disc_method/scene.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "letters_1024": {
+  "letters": {
+   "shows": "a page of letters, each moving",
    "script": "perf/workloads/counts/scenes.py",
-   "args": [
-    "letters:1024"
-   ],
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
+   "args": ["letters:1024"],
+   "frames": [40, 90],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180, "frames": [40]}]
   },
-  "shapes_4096": {
+  "shapes": {
+   "shows": "a thousand small shapes, each moving",
    "script": "perf/workloads/counts/scenes.py",
-   "args": [
-    "shapes:4096"
-   ],
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
+   "args": ["shapes:1024"],
+   "frames": [40, 90],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180, "frames": [40]}]
   },
-  "curves_64": {
+  "curves": {
+   "shows": "64 ridge lines given by formulas",
    "script": "perf/workloads/counts/scenes.py",
-   "args": [
-    "curves:64"
-   ],
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "films_256": {
-   "script": "perf/workloads/counts/scenes.py",
-   "args": [
-    "films:256"
-   ],
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "films_deep_16": {
-   "script": "perf/workloads/counts/scenes.py",
-   "args": [
-    "films_deep:16"
-   ],
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "cards_64": {
-   "script": "perf/workloads/counts/scenes.py",
-   "args": [
-    "cards:64"
-   ],
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "surfaces_32": {
-   "script": "perf/workloads/counts/scenes.py",
-   "args": [
-    "surfaces:32"
-   ],
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "labels_32": {
-   "script": "perf/workloads/counts/scenes.py",
-   "args": [
-    "labels:32"
-   ],
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
-  },
-  "panels_4": {
-   "script": "perf/workloads/counts/scenes.py",
-   "args": [
-    "panels:4"
-   ],
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
+   "args": ["curves:64"],
+   "frames": [40, 90],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180, "frames": [40]}]
   },
   "paints": {
+   "shows": "gradients, images, blends, clips, masks, blurs, shadows, glows",
    "script": "tests/landing/scenes/paints.py",
-   "frames": [
-    0
-   ],
-   "draws": [
-    {
-     "size": "1920x1080"
-    }
-   ]
+   "frames": [12, 30, 48],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180, "frames": [30]}, {"size": "3840x2160", "frames": [30]}]
+  },
+  "print": {
+   "shows": "a whole-frame shader over a landscape",
+   "script": "examples/print/scene.py",
+   "frames": [40, 120, 200],
+   "draws": [{"size": "1920x1080"}]
+  },
+  "kirchhoff": {
+   "shows": "unlit 3D with labels",
+   "script": "perf/c11/unseen/1/kirchhoff/scene.py",
+   "frames": [294, 1500, 2515],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}]
+  },
+  "cats": {
+   "shows": "a drawn cat on cards in the scene",
+   "script": "perf/c11/unseen/1/cats/scene.py",
+   "shot": "trick",
+   "frames": [300, 900],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}]
+  },
+  "hub_gear": {
+   "shows": "a machine of many meshes under light",
+   "script": "perf/c11/unseen/1/hub_gear/scene.py",
+   "frames": [600, 2400],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}]
+  },
+  "expr_surface": {
+   "shows": "a formula surface with its formulas",
+   "script": "examples/expr_surface/scene.py",
+   "frames": [120, 270, 430],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}]
+  },
+  "gearbox": {
+   "shows": "metal gears and glass under light",
+   "script": "examples/gearbox/scene.py",
+   "frames": [100, 300],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}, {"size": "3840x2160", "frames": [300]}]
+  },
+  "diorama": {
+   "shows": "an island, trees and water",
+   "script": "examples/diorama/scene.py",
+   "frames": [100, 300],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}]
+  },
+  "ripple": {
+   "shows": "waves on a formula surface",
+   "script": "examples/ripple/scene.py",
+   "frames": [150, 400],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}]
+  },
+  "classroom": {
+   "shows": "a furnished room, moving camera",
+   "script": "examples/classroom/scene.py",
+   "frames": [60, 146],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}]
+  },
+  "films": {
+   "shows": "256 see-through films, two deep",
+   "script": "perf/workloads/counts/scenes.py",
+   "args": ["films:256"],
+   "frames": [40, 90],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}]
+  },
+  "films_deep": {
+   "shows": "512 films, 16 over one another",
+   "script": "perf/workloads/counts/scenes.py",
+   "args": ["films_deep:16"],
+   "frames": [40],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}]
+  },
+  "cards": {
+   "shows": "64 drawn cards that swing",
+   "script": "perf/workloads/counts/scenes.py",
+   "args": ["cards:64"],
+   "frames": [40, 90],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}]
+  },
+  "surfaces": {
+   "shows": "32 sheets given by formulas",
+   "script": "perf/workloads/counts/scenes.py",
+   "args": ["surfaces:32"],
+   "frames": [40],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}]
+  },
+  "labels": {
+   "shows": "a globe with 32 names beside their places",
+   "script": "perf/workloads/counts/scenes.py",
+   "args": ["labels:32"],
+   "frames": [40, 90],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}]
+  },
+  "panels": {
+   "shows": "a hall under four lamps",
+   "script": "perf/workloads/counts/scenes.py",
+   "args": ["panels:4"],
+   "frames": [40],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}]
   }
  }
 }
