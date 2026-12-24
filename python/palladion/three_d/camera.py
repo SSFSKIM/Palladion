@@ -154,7 +154,7 @@ class Camera(FrameCamera, Mobject):
     it looks at. `scene.camera.animate.set(at=(4, -6, 3))` goes there straight, a move of the angles goes round, and each
     goes on from where the one before it ended. Straight above, the azimuth stated last says which way is up, as if the
     camera had come from that side: with none stated x runs to the right. On its way over the top the picture turns
-    gradually. `roll` turns the picture counterclockwise, on top of all else. For a camera that was flown or tracked,
+    gradually, but play no two moves at once there. `roll` turns the picture counterclockwise, on top of all else. For a camera that was flown or tracked,
     `Camera(at=motion[3].place, turn=motion[3].turn)` stands and is turned as the data has it (`turn`).
 
     All of these are read and set, and may follow a value:
