@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import unicodedata
+from bisect import bisect
 from dataclasses import replace
 
 import numpy as np
@@ -272,8 +273,9 @@ def _one_text(letters: list, what: str, subject) -> list:
     return [own[0] for own in letters]
 
 
-def _set(letters: list) -> list:
-    """The item of each letter as the picture has it: on the lines that a container's width sets its text on."""
+def _set(letters: list) -> tuple[list, list]:
+    """The item of each letter as the picture has it, on the lines that a container's width sets its text on, and the number of
+    that line."""
     from palladion.layout.lettered import wrapped
     from palladion.layout.reach import width_reaches
 
@@ -283,9 +285,22 @@ def _set(letters: list) -> list:
     if source == letters[0]._typeset_from:
         if width_reaches(text) is not None and not getattr(text, "ONE_LINE", False) and wrapped(text) is None:
             text._letter_read()  # refuses: the lines are not known
-        return [g.item for g in letters]
-    items = ask_structure(replace(request, source=source)).items
-    return [items[g.index] for g in letters]
+        items = [g.item for g in letters]
+    else:
+        there = ask_structure(replace(request, source=source)).items
+        items = [there[g.index] for g in letters]
+    ends = [i for i, b in enumerate(source.encode()) if b == 10] if text._structure.syntax == () else []  # an equation is one line
+    return items, [bisect(ends, it.source[0]) if it.source else 0 for it in items]
+
+
+def _places(letters: list, items: list, lines: list) -> np.ndarray:
+    """`_at` of each. The baseline is the one most letters of its line stand on: a figure raised in it takes no cursor up."""
+    at = np.array([_at(g, it) for g, it in zip(letters, items, strict=True)])
+    for n in set(lines):
+        its = [i for i, line in enumerate(lines) if line == n]
+        stand = [round(float(at[i, 4]), 6) for i in its]
+        at[its, 4] = max(dict.fromkeys(stand), key=stand.count)
+    return at
 
 
 def _leftward(letters: list, items: list) -> list[bool]:
@@ -320,8 +335,8 @@ def _at(glyph, it) -> np.ndarray:
 def _bar(letters: list) -> Rectangle:
     """A bar as high as a line of the text, before its first letter."""
     text, em = letters[0]._equation, letters[0]._em()
-    first = _set(letters[:1])
-    x, base = _at(letters[0], first[0])[[2 if _leftward(letters[:1], first)[0] else 0, 4]]
+    items, on = _set(letters)
+    x, base = _places(letters, items, on)[0, [2 if _leftward(letters, items)[0] else 0, 4]]
     lines = text.copy()  # where it stands now, which an animation may have moved
     (at, off), = to_scene(lines, lines._members_frame().map_groups(
         [(np.array([[x, base + _MIDDLE * em, 0.0], [x + 1, base + _MIDDLE * em, 0.0]]), (None, None, None))]))
@@ -341,8 +356,8 @@ class _Way:
 
     def __init__(self, letters: list, cursor, buff: float, keep_y: bool, a_bar: bool):
         self.text, self.cursor, self.buff, self.keep_y = letters[0]._equation, cursor, buff, keep_y
-        items = _set(letters)
-        at, leftward = np.array([_at(g, it) for g, it in zip(letters, items)]), np.array(_leftward(letters, items))
+        items, on = _set(letters)
+        at, leftward = _places(letters, items, on), np.array(_leftward(letters, items))
         near, far = np.where(leftward, at[:, 2], at[:, 0]), np.where(leftward, at[:, 0], at[:, 2])
         across = np.concatenate([near[:1], far])
         up = np.concatenate([at[:1], at])

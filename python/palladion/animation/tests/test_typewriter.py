@@ -160,6 +160,19 @@ def test_the_cursor_goes_from_line_to_line_where_a_width_sets_them(film, measure
         assert np.ptp(away[:, 1]) < 1e-3
 
 
+@pytest.mark.parametrize("make", [
+    lambda: P.Text("E = mc² yes\nand H₂O", font="Palladion Text"),
+    lambda: P.MarkupText("mc<sup>2</sup> yes\nand H<sub>2</sub>"),
+])
+def test_a_raised_figure_takes_no_cursor_up(film, make) -> None:
+    text, cursor = make(), bar()
+    scene = P.Scene(fps=FPS)
+    scene.play(P.TypeWithCursor(text, cursor))
+    seen = film(scene, [text], {"cursor": cursor})
+    up = [round(float(seen.moved("cursor", 2 * k + 1)[1]), 3) for k in range(len(text))]
+    assert len(set(up)) == 2 and up == sorted(up, reverse=True), up
+
+
 def test_the_cursor_is_on_the_left_of_a_letter_written_from_the_right(film, tmp_path, monkeypatch) -> None:
     for name in ("Outfit", "Amiri"):
         shutil.copy(ROOT / f"rust/palladion_typeset/tests/fonts/{name}-subset.ttf", tmp_path)
