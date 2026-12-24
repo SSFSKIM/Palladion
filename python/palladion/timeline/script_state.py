@@ -1550,8 +1550,10 @@ class ScriptState:
         from palladion.animation.rotation import Rotate, Rotating
         from palladion.animation.specialized import Broadcast
         from palladion.animation.transform import FadeToColor, ScaleInPlace
+        from palladion.animation.typewriter import AddTextLetterByLetter, TypeWithCursor
         from palladion.layout.avoidance import Rechoose
         from palladion.mobject.animate import AnimationBuilder
+        from palladion.mobject.world import Stand
         from palladion.morph.fade import FadeTransform, FadeTransformPieces
         from palladion.morph.kin import TransformFromCopy
         from palladion.morph.terms import TransformMatchingTex
@@ -1566,7 +1568,7 @@ class ScriptState:
         # Nothing to end: a wait, an add (on screen as it stands), a statement between plays
         # (an edit of a handle's base inside it is refused: test_play_form's base-edit test).
         # Cases "wait", "add".
-        if kind in (Wait, Hold, _add.Add, _add._Say, _remove.Remove, _do.Do):
+        if kind in (Wait, Hold, _add.Add, _add._Say, Stand, _remove.Remove, _do.Do):
             return _NOOP_DECISION
         # A re-choice writes no authored translation: where its label stands is the
         # build's, and a read of that is refused as any read of a placed object is (`_placed`).
@@ -1669,6 +1671,14 @@ class ScriptState:
                 return _uncovered(r, (1,))
             return _Decision.partial(_touched(item), _PAINT, "sets its members' opacity as it shows them, which this "
                                                              "build does not follow at the script's line")
+        if isinstance(item, AddTextLetterByLetter):
+            # A text typed whole, or taken off, is as it was; its cursor is where the last letter left it.
+            r = _ends(item, 1.0, end, rate_only=True)
+            if r not in (0.0, 1.0):
+                return _uncovered(r, (0, 1))
+            if not item.remover and r == (1.0 if item.reverse_rate_function else 0.0):
+                return _Decision.partial(_touched(item), _PAINT, "leaves letters of it hidden")
+            return _Decision.edit(item.cursor, [item.mobjects[0]]) if isinstance(item, TypeWithCursor) else _NOOP_DECISION
         if kind is Wiggle:
             # Scaled by there_and_back and turned by a wiggle of its progress, both 0 at
             # progress 0 and 1. Cases "wiggle", "wiggle_there_and_back".
@@ -1685,7 +1695,11 @@ class ScriptState:
             # "transform_from_copy", "transform_from_copy_there_and_back"; refused
             # "transform_from_copy_reversed" (the target left at the source, the source as it was).
             r = _ends(item, 0.0, None)
-            return _NOOP_DECISION if r == 0.0 else _partway(r)
+            if r != 0.0:
+                return _partway(r)
+            return _NOOP_DECISION
+        if hasattr(kind, "_leaves"):  # what the item says it leaves
+            return _Decision(_POINTS_MOVED, item.mobjects[0])
         if hasattr(kind, "_points_at_end"):  # the subject's own points, each where the item says
             r = _ends(item, 1.0, end)
             if r == 0.0:
@@ -2328,7 +2342,8 @@ class _InPlace:
 
 
 class _Moved:
-    """A path's own points at the places an animation leaves them, its paint as it was."""
+    """A path's own points at the places an animation leaves them, its paint as it was; or what the animation itself says it
+    leaves (`_leaves`)."""
 
     def __init__(self, state, subject, item):
         self.state, self.subject, self.item = state, subject, item
@@ -2342,6 +2357,8 @@ class _Moved:
         from palladion.mobject.plain_reads import Off
 
         with settling(), Off():
+            if (leaves := getattr(self.item, "_leaves", None)) is not None:
+                return leaves(self.state.touch)
             shadow, points = self.state.touch(self.subject), self.item._points_at_end()
             keep_laid_out_path(shadow.node)
             if (above := scene_affine(shadow)) is not None:  # drawn in a layout: in its coordinates

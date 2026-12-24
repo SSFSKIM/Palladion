@@ -1,5 +1,6 @@
 #include "palladion/eval/outline_capture.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -266,6 +267,32 @@ struct Taking {
       refuse(what(k) + " does not read (" + error.what() + ")");
     }
   }
+  /// Whether node `n` is seen elsewhere before the camera than the node that draws the outline.
+  bool seen_elsewhere(std::uint32_t n, EvaluatedScene& scene) const {
+    const auto a = e.seen(n, scene), b = e.seen(o.node, scene);
+    for (std::size_t k = 0; k < a.size(); ++k)  // NaN where a layout is refused by its own name (check_layouts)
+      if (std::fabs(a[k] - b[k]) > 1e-9 * std::max({1.0, std::fabs(a[k]), std::fabs(b[k])})) return true;
+    return false;
+  }
+  /// Refuses an end, or the place the outline is made in, that is seen elsewhere than the outline is, which is seen as its
+  /// node (ClipGraph::Outline::held). At the start of the change; at its end, where what is there from then on takes its
+  /// place, the target.
+  void check_seen(EvaluatedScene& scene, bool at_end) const {
+    for (std::size_t k = 0; k < 3; ++k) {
+      const std::uint32_t n = o.held[k];
+      if (n == kNone || (at_end && k != 1)) continue;
+      const std::int32_t l = layer_holding(comp, n);
+      // A target that is plain flat lends its shape: it is laid out like the rest, and seen as what turns into it is.
+      if (k == 1 && (l < 0 || e.choice_of(std::uint32_t(e.clip_graph->layer_of(std::uint32_t(l))), scene.nodes[std::size_t(l)]) == 0u))
+        continue;
+      if (!seen_elsewhere(n, scene)) continue;
+      refuse(ir::code("MORPH_ENDPOINT"),
+             (k < 2 ? what(k) : outline_name(comp, o) + "'s place " + name_of(comp, n)) +
+                 " stands before the camera in another way than " + name_of(comp, o.node) + ", which draws the outline, does at the " +
+                 (at_end ? "end" : "start") + " of the change (one is at a distance, or fixed to the frame, where the other is "
+                 "not or is at another), so the shape would jump: put the two at one distance, or fade from one to the other");
+    }
+  }
   void check_finite(std::size_t k) const {
     for (double v : memo.ends[k].points)
       if (!std::isfinite(v))
@@ -287,6 +314,7 @@ void SceneEvaluator::Impl::make_places(std::uint32_t k) const {
       const auto placed = [&](std::uint32_t node, std::uint32_t in, std::int32_t drawing = 0) {
         return affine2(place_of(scene, as_drawing(scene, node, drawing, activation), node, in, activation));
       };
+      t.check_seen(scene, false);
       memo.way = placed(t.place(), frame);
       take_reads(o.at_start.reads, scene, activation);
       for (std::size_t i = 0; i < t.ends(); ++i) {
@@ -337,6 +365,7 @@ void SceneEvaluator::Impl::make_outline(std::uint32_t k) const {
   try {
     if (!t.o.at_end.empty())
       in_state({Memo::Kind::Outline, k, 0}, [&](EvaluatedScene& scene, const Activation& activation) {
+        t.check_seen(scene, true);
         for (std::size_t i = 0; i < t.ends(); ++i)
           if (t.end(i).at_end() && t.end(i).node() != kNone) t.take(i, scene, activation);
       });

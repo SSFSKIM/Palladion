@@ -472,12 +472,21 @@ def test_a_mobject_moving_between_an_owner_and_an_equation_in_it_stays_where_it_
     assert np.allclose(marker.points, drawn)
 
 
-def test_an_attachment_that_fails_leaves_the_tree_as_it_was(fake) -> None:
+def test_an_attachment_that_fails_leaves_the_tree_as_it_was(fake, monkeypatch) -> None:
+    from palladion.glyphs import typeset
+
     outer = MathTex("a+b").stretch(2, 0)
     inner = MathTex("c")
     inner.add(VMobject().set_points_as_corners([(0, 3, 0), (1, 3, 0)]))  # converting it re-enters inner's sync
-    turned = MathTex("d").rotate(PI / 4)  # would shear under the stretched equation
-    with pytest.raises(TypeError, match="shear"):
+    turned, apply = MathTex("d").rotate(PI / 4), typeset._apply
+
+    def fails(h, L, t):
+        if h is turned:
+            raise TypeError("this one cannot")
+        apply(h, L, t)
+
+    monkeypatch.setattr(typeset, "_apply", fails)
+    with pytest.raises(TypeError, match="this one cannot"):
         outer.add(inner, turned)
     assert outer.node.children == [] and inner.node.parent is None and turned.node.parent is None
 

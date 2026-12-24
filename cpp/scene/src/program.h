@@ -26,6 +26,7 @@
 namespace palladion::scene::detail {
 
 struct LayerTimes;   // layers.h
+class StillTimes;    // still.h
 class SharedLayers;
 namespace S = palladion::schema;
 using EvalImpl = eval::SceneEvaluator::Impl;
@@ -84,9 +85,7 @@ struct Parts3 {
     std::uint32_t first = 0, last = 0;    // its changes, in `changes`: when anything of it can change, disjoint, in order
     bool always = false;                  // not known when: written in every frame
   };
-  struct Change {
-    std::int64_t first, last;  // Varies::Change
-  };
+  using Change = TimeChange;
   std::vector<std::uint32_t> nodes;  // the Surfaces, in node order
   std::vector<Part> parts;
   std::vector<Change> changes;
@@ -101,18 +100,25 @@ struct Drawn3 {
   std::uint32_t node = 0;
   eval::Bounds box;
 };
-/// A part's run over the stretch of time [from, to), over which nothing of it changes.
-struct Stretch3 {
-  std::int64_t from = 0, to = 0;    // none yet where they are equal
-  std::shared_ptr<const Run3> run;  // null: nothing of it shows
-  std::shared_ptr<const std::vector<Drawn3>> drawn;  // by draw of the run; null where nothing asks for it
+/// What frames share of a part (D21): its run, and by draw of it what Around asks, where the scene has a light it is for.
+struct Shown3 {
+  std::shared_ptr<const Run3> run;
+  std::vector<Drawn3> drawn;
+};
+/// Something of a frame over the stretch of time [from, to), over which nothing of it changes: a part's run (D21), or
+/// what a card shows (D24).
+template <class T>
+struct Standing {
+  std::int64_t from = 0, to = 0;  // none yet where they are equal
+  std::shared_ptr<const T> made;  // null: nothing of it shows
   bool covers(std::int64_t t0, std::int64_t t1) const { return from <= t0 && t1 < to; }
 };
-/// A part's run as the workers share it: the stretch made last. One that needs another stretch makes it in its place, and
-/// what holds the old one keeps it.
-struct Shared3 {
+/// It as the workers share it: the stretch made last. One that needs another stretch makes it in its place, and what
+/// holds the old one keeps it.
+template <class T>
+struct SharedStanding {
   std::mutex mutex;
-  Stretch3 last;
+  Standing<T> last;
 };
 
 /// The plan's D5: per evaluation step of Impl::order, whether it can vary over a span. It is
@@ -475,14 +481,16 @@ class Slot {
 /// frame, and the frame's description holds it, so emptying never frees what a held description
 /// references (B13).
 struct Resident {
-  Resident(std::size_t nodes, std::size_t runs, std::size_t parts3)
+  Resident(std::size_t nodes, std::size_t runs, std::size_t parts3, std::size_t cards)
       : records(new Slot<NodeRecords>[nodes]), geometry(new Slot<ConstantGeometry>[nodes]), runs(new Slot<RunRecords>[runs]),
-        run_forms(new Slot<RunForm>[runs]), shared3(new Shared3[parts3]), count(nodes) {}
+        run_forms(new Slot<RunForm>[runs]), shared3(new SharedStanding<Shown3>[parts3]),
+        shared_cards(new SharedStanding<CardContent>[cards]), count(nodes) {}
   std::unique_ptr<Slot<NodeRecords>[]> records;        // per node with record_resident
   std::unique_ptr<Slot<ConstantGeometry>[]> geometry;  // per node with constant_geometry
   std::unique_ptr<Slot<RunRecords>[]> runs;            // per run of OpenedScene::Impl::walk
   std::unique_ptr<Slot<RunForm>[]> run_forms;          // D19: per such run
-  std::unique_ptr<Shared3[]> shared3;                  // D21: per part of OpenedScene::Impl::parts3
+  std::unique_ptr<SharedStanding<Shown3>[]> shared3;   // D21: per part of OpenedScene::Impl::parts3
+  std::unique_ptr<SharedStanding<CardContent>[]> shared_cards;  // D24: per OpenedScene::Impl::card_roots
   Slot<ResidentOverlay> overlay;
   std::size_t count = 0;
   std::atomic<std::uint64_t> made{0}, dropped{0}, draws{0}, paths{0};
@@ -502,9 +510,10 @@ struct Resident {
 struct alignas(128) ResidentHold {
   std::shared_ptr<const OpenedScene> scene;
   std::shared_ptr<Resident> generation;
-  /// D21: per part of the 3D objects, the run the worker's last frame shared. The worker's alone to read and write; a
-  /// description that has a run holds it by itself.
-  mutable std::vector<Stretch3> held3;
+  /// D21, D24: per part of the 3D objects the run that the worker's last frame shared, and per card what it showed. The
+  /// worker's alone to read and write; a description that has one holds it by itself.
+  mutable std::vector<Standing<Shown3>> held3;
+  mutable std::vector<Standing<CardContent>> held_cards;
 };
 
 /// The resident scene as a worker and the writer read it (D6): a view that owns no node over the
@@ -560,6 +569,7 @@ struct OpenedScene::Impl {
   // Tier 1's nodes, each in node order: the Surfaces in their parts, the cards' roots (a node may be both), and lights.
   detail::Parts3 parts3;
   std::vector<std::uint32_t> card_roots;
+  std::shared_ptr<const std::vector<detail::StillTimes>> card_times;  // when what each shows changes, in its own space
   std::vector<std::uint32_t> lights;
   /// The scene's shaders (shaders.h); null in one without effects.
   std::shared_ptr<const detail::ShaderPlan> shaders;
@@ -704,7 +714,8 @@ struct OpenedScene::Impl {
   /// rewrite: they mark it moved, and its writer keeps its records unless a property step ran on
   /// it or an ancestor below the view group, or an Opacity or Visible step on the group or above,
   /// since they were written (Kept). Not a lattice, a curve a frame may cut to the view, or a node with a
-  /// layout pose or travel on its chain below the group (each reads what moves).
+  /// layout pose or travel on its chain below the group (each reads what moves), and none that may stand beside another
+  /// node (Node.order_by), itself or by what holds it: what fades it changes with its place.
   std::vector<char> moves_only;
   /// Per node: the view group or one of its ancestors (whose Opacity and Visible steps a draw in
   /// view reads; their transform and stroke scale are the header's).
@@ -733,7 +744,8 @@ struct OpenedScene::Impl {
   mutable std::mutex resident_mutex;
   mutable std::shared_ptr<detail::Resident> resident_set;
   std::shared_ptr<detail::Resident> empty_generation() const {
-    return std::make_shared<detail::Resident>(e->nodes.size(), run_starts.empty() ? 0 : run_starts.size() - 1, parts3.parts.size());
+    return std::make_shared<detail::Resident>(e->nodes.size(), run_starts.empty() ? 0 : run_starts.size() - 1, parts3.parts.size(),
+                                              card_roots.size());
   }
   mutable std::atomic<std::uint64_t> resident_epoch{0};
   mutable std::atomic<std::uint64_t> resident_emptied{0};
@@ -754,6 +766,11 @@ struct OpenedScene::Impl {
   /// Takes the worker's hold (`held`, the one hold() gave it) out of resident_holds, when the
   /// worker ends: a description made from it keeps it.
   void release(const std::weak_ptr<const detail::ResidentHold>& held) const;
+
+  /// The worker that describes the key views' scenes (worker.cpp), made for the first: its evaluated scene is large, and a
+  /// film has few of them. Last here, so it ends while what it gives back its hold to is there.
+  mutable std::mutex key_scenes_mutex;
+  mutable std::shared_ptr<void> key_scenes;
 };
 
 }  // namespace palladion::scene

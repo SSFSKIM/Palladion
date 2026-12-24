@@ -260,7 +260,7 @@ class _Matched(Morphing):
     def _families(self, tree):
         return self._ends
 
-    def _progress(self, p, index: int, count: int):
+    def _progress(self, p, index: int, count: int, when=None):
         i, n = self._slots[index]
         return self.alpha(p, i, n)
 

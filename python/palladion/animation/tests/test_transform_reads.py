@@ -57,6 +57,23 @@ def test_a_later_play_of_the_source_is_that_of_the_target_that_took_its_place(ef
     assert max(max(apart(drawn(got, f), drawn(want, f))) for f in range(1, len(got.frames))) <= TOL
 
 
+def test_a_method_of_its_class_moves_the_parts_it_has_after_a_transform(pld_ir, tmp_path):
+    class Pair(P.VGroup):
+        def part(self, by):
+            self[0].shift(P.LEFT * by)
+            return self
+
+    x, b = Pair(P.Square(key="a"), P.Square(key="b")), Pair(P.Circle(), P.Circle(), P.Circle())
+    s = P.Scene(fps=10)
+    s.add(x)
+    s.play(Transform(x, b))
+    s.play(x.animate.part(1))
+    s.wait(.1)
+    film = Evaluated(pld_ir, s, tmp_path)
+    was, now = ([film.points(k, f)[:, 0].mean() for k in "ab"] for f in (10, len(film.frames) - 1))
+    assert now == pytest.approx([was[0] - 1, was[1]], abs=1e-6)
+
+
 def test_a_spring_brings_the_changed_shape_to_its_target(pld_ir, tmp_path):
     a = P.Square(key="a")
     s = scene(a, timeline=P.Sequential(Transform(a, P.Circle().shift(2 * P.RIGHT)),

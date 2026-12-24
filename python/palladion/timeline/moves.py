@@ -56,7 +56,9 @@ _NEAR = 1e-12  # of a move's length: a clock made of another's ends no later tha
 _ORIGIN = (0., 0., 0.)
 _ONE = X.const(1.)
 
-When = namedtuple("When", "at frame")  # the frame `frame`, or (not `at`) any moment, with every clock held from there on
+# The frame `frame`, or (not `at`) any moment until then; with a `since`, from there on, so that what is over by then is
+# over, and what starts at `frame` has not begun.
+When = namedtuple("When", "at frame since", defaults=(-math.inf,))
 NOW, END = When(False, math.inf), When(True, math.inf)
 _Carried = namedtuple("_Carried", "linear away")  # how what a move read has been mapped, and how far its middle went
 
@@ -241,15 +243,15 @@ class Edit:
         return self._kinds[key]
 
     def _elsewhere(self, prop, n, some, k):
-        """Numbers for a template at its end, with its object found elsewhere (`k`), or larger."""
+        """Numbers for a template at its end, with its object found elsewhere (`k`), or, where it is a size, that larger: one
+        that comes from the box, which it reads as it is at its end, goes on from there by itself."""
         def leaf(e):
             if e.op == X.Op.Param and (e.index == 0 or e.index > n):
                 return k * some(("away", e.index - n)) if e.index else 1.
             v = some.leaf(e)
             if prop != "scale":
                 return v + k * some(("away", e.index)) if e.op == X.Op.Param else v
-            own = e.op == X.Op.Param or id(e.owner.node) in self.own and e.owner.channel != "property"
-            return v * (1 + k) if own else v
+            return v * (1 + k) if e.op == X.Op.Param else v
 
         return leaf
 
@@ -319,7 +321,7 @@ class Together:
     def _progress(self, e, when):
         limit = min(when.frame, self.stops.get(id(e), math.inf))
         share = float(limit >= e.first if e.instant else min(max((limit - e.first) / (e.last - e.first), 0), 1))
-        if when.at or e.instant and self.clock != (e.first, e.last):
+        if when.at or min(e.ends, limit) <= when.since or e.instant and self.clock != (e.first, e.last):
             return share
         first, last = self.clock
         if (e.first, e.last) == (first, last):
@@ -338,7 +340,7 @@ class Together:
             if edits:
                 before, e = edits[:-1], edits[-1]
                 out = self.pose(before, when)
-                if not when.at or e.first < when.frame or e.instant and e.first == when.frame:
+                if (e.first if when.at else e.begins) < when.frame or e.instant and e.first == when.frame and when.since < 0:
                     out = self._applied(e, before, out, when)
             self.known[key] = out
         return self.known[key]
@@ -356,49 +358,70 @@ class Together:
             if goes_on and placed.any():  # that comes on top of where this one ends
                 then = When(when.at, e.ends)
                 if prop == "translation":
-                    left = self._going_on(e, before, goes_on, {**cur, **out}, when, then)
+                    left = self._going_on(e, before, goes_on, when, then)
                 else:
                     held = self.pose(before, then)[prop]
                     left = [mul(a, _ratio(x, h)) if prop == "scale" else add(a, less(x, h)) for a, x, h in zip(
                         self.pose((*before, e), then)[prop], cur[prop], held, strict=True)]
                 new = [x if still else v for v, still, x in zip(new, placed, left, strict=True)]
-            if not when.at and e.first > self.clock[0]:
+            if not when.at and e.first > max(self.clock[0], when.since):
                 new = [v if v is x else X.where(self.of.begun(e), v, x) for v, x in zip(new, cur[prop], strict=True)]
             out[prop] = tuple(new)
         return out
 
-    def _going_on(self, e, before, goes_on, now, when, then) -> list:
-        """Where the node is once `e` has put its object at a place, by its end (`then`): the earlier moves that go on from
-        there turn and size their own object about the middle where it now stands, and take that the rest of its way. `now`
-        has the turn and the size the node has with that."""
-        there, origin = self.pose((*before, e), then), self._origin(e, self.node)
-
+    def _going_on(self, e, before, goes_on, when, then) -> list:
+        """Where the node is once `e` has put its object at a place, by its end (`then`): as it would be without `e`, but as
+        `e` has it turned and sized, about where the middle of `e`'s object goes from there. The earlier moves that go on
+        turn and size their own object about the middle where that now stands, and take it the rest of its way."""
         def stands(j, edits, at):
             carried = self._carried(j, edits, at)
             return self._middle(j) if carried is None else [add(c, d) for c, d in zip(self._middle(j), carried.away, strict=True)]
 
-        first = middle = stands(e, (*before, e), then)
-        earlier = {id(j): before[:before.index(j)] for j in goes_on}
-        turns = {id(j): _since(self.found, self._applied(j, b, self.pose(b, when), then), self.pose((*b, j), when), j)
-                 for j in goes_on for b in [earlier[id(j)]]}
+        goes_on = [j for j in goes_on if e.nodes.keys() <= j.nodes.keys()]  # of a part: where that is without `e` says it
+        same = {id(j) for j in goes_on if j.nodes.keys() == e.nodes.keys() and self._boxes(e)}  # about this very middle
+        turns = {id(j): self._turns_on(e, j, before[:before.index(j)], when, then) for j in goes_on if id(j) not in same}
         self.goes_on |= {i for i, by in turns.items() if by is not None}
-        about = {id(j): stands(j, (*before, e), then) for j in goes_on}
+        middle = stands(e, (*before, e), then)
+        about = {id(j): stands(j, (*before, e), then) for j in goes_on if id(j) in turns}
         for i, j in enumerate(goes_on):
-            by, had = turns[id(j)], earlier[id(j)]
+            by, had, its = turns.get(id(j)), before[:before.index(j)], e if id(j) in same else j
             way = [less(less(a, b), less(c, d)) for a, b, c, d in zip(*(
-                stands(j, edits, at) for at in (when, then) for edits in ((*had, j), had)), strict=True)]
+                stands(its, edits, at) for at in (when, then) for edits in ((*had, j), had)), strict=True)]
 
-            def rest(x, about=about[id(j)], by=by, way=way):
+            def rest(x, about=about.get(id(j)), by=by, way=way):
                 x = x if by is None else [add(c, d) for c, d in zip(about, affine_vector(by, [
                     less(a, c) for a, c in zip(x, about, strict=True)], _ORIGIN), strict=True)]
                 return [add(a, d) for a, d in zip(x, way, strict=True)]
 
             middle = rest(middle)
-            about.update({id(k): rest(about[id(k)]) for k in goes_on[i + 1:] if k.nodes.keys() <= j.nodes.keys()})
-        arm = [less(add(x, o), c) for x, o, c in zip(there["translation"], origin, first, strict=True)]
-        if (by := _since(self.found, there, now, e)) is not None:
+            about.update({id(k): rest(about[id(k)]) for k in goes_on[i + 1:] if id(k) in about and k.nodes.keys() <= j.nodes.keys()})
+        there, origin = self.pose(before, when), self._origin(e, self.node)
+        arm = [less(add(x, o), c) for x, o, c in zip(there["translation"], origin, stands(e, before, when), strict=True)]
+        if (by := _since(self.found, *self._its_own(e, before, (None, when)), e)) is not None:
             arm = affine_vector(by, arm, _ORIGIN)
         return [less(add(c, a), o) for c, a, o in zip(middle, arm, origin, strict=True)]
+
+    def _turns_on(self, e, j, had, when, then):
+        """How `j`, which moves more than `e` does, turns and sizes that once `e` has put its own object at a place."""
+        found, now = self._its_own(j, had, (then, when))
+        if _flat(found):
+            raise OverlapRefused(
+                "MANIM_FORM_UNSUPPORTED", f"{_called(e.item)} puts a part of what {_called(j.item)} has flat on that frame at a "
+                "place: nothing there says how far from the middle that is to go on. Let the one end a frame sooner or later, or "
+                "play the two in a Sequential", *(e.item.site or (None, None))[:2])
+        return _since(self.found, found, now, j)
+
+    def _its_own(self, e, before, moments) -> list:
+        """The turn and the size that `e` gives the node at `moments` (None: before it), were that as large as its points
+        are: what others have flat for a moment, `e` still sizes."""
+        out = []
+        for when in moments:
+            cur = self.pose(before, moments[-1])
+            if not e.placed(self.node, "scale").any():
+                cur = {**cur, "scale": (1.,) * 3}
+            out.append(cur if when is None else {**cur, **{
+                p: tuple(self._value(e, p, before, cur, when)) for p in _LINEAR if (id(self.node), p) in e.values}})
+        return out
 
     def _value(self, e, prop, before, cur, when) -> list:
         """The edit `e` of `prop` where the node is `cur`, as `before` have left it."""
@@ -484,6 +507,8 @@ class Together:
 
     def _carried_read(self, e, r, before, when):
         """What `r`, a read of its own object where `e` found it, is once that object has been taken along."""
+        if e.returns and when == NOW:  # before and after it does nothing
+            when = When(False, e.ends, e.begins)
         found = self._read(e, r, r.component)
         world = r.channel == "world"
         if _property(r) is not None and (_property(r) != "translation" or r.node.parent is not self.node.parent):
@@ -602,7 +627,7 @@ def _since(start, found, now, e) -> np.ndarray | None:
                    for a, b in zip(found[p], now[p], strict=True)) for p in _LINEAR}
     if all(same.values()):
         return None
-    if any(not isinstance(v, X.Expr) and v == 0. for v in found["scale"]):
+    if _flat(found):
         raise OverlapRefused(
             "MANIM_FORM_UNSUPPORTED", f"{_called(e.item)} starts on the frame where an earlier animation has its object "
             "flat (a flip is, halfway): nothing there says how large it is or which way it goes on. Start it a frame "
@@ -623,6 +648,11 @@ def _upright_again(pose) -> np.ndarray:
     """What takes the pose's lean back."""
     xy, xz, yz = pose["skew"]
     return np.array([[1., mul(-1., xy), less(mul(xy, yz), xz)], [0., 1., mul(-1., yz)], [0., 0., 1.]], dtype=object)
+
+
+def _flat(pose) -> bool:
+    """Whether it has its object flat, however large that is made."""
+    return any(all(abs(_numbers((v,), _Some(seed).leaf)[0]) < 1e-9 for seed in range(3)) for v in pose["scale"])
 
 
 def _ratio(a, b):
@@ -743,22 +773,16 @@ class Moves:
     @staticmethod
     def _passing(edits) -> dict:
         """The accents and entrances that have a part of a move's object elsewhere, or larger, for a moment as the move
-        reads its box: `{id(edit): {id(the node read of): [what moves that node, by where it starts]}}`."""
+        reads its box: `{id(edit): {id(the node read of, or drawn in that): [what moves that node, by where it starts]}}`."""
         out, on = {}, []
         for e in sorted(edits, key=lambda e: e.first):
             on = [x for x in on if x.last > e.first]
             for x in on:
                 if not (x.begins < e.first < x.ends and x.own & e.own) or x.nodes.keys() >= e.nodes.keys() or not x.returns:
                     continue
-                for n, by_box in {(id(r.node), e._own_box(r)): (r.node, e._own_box(r)) for m in e.nodes.values()
-                                  for r in e.reads(m)}.values():
-                    if by_box and any(id(m) in x.nodes for m in [*_subtree(n)][1:]):
-                        raise OverlapRefused(
-                            "MANIM_FORM_UNSUPPORTED", f"{_called(e.item)} goes by the box of {_named(n)} on a frame where "
-                            f"{_called(x.item)} has a part of it elsewhere, or of another size, for the moment. Start it before "
-                            "that or once that is over, or play the two in a Sequential", *(e.item.site or (None, None))[:2])
-                    if id(n) in x.nodes:
-                        out.setdefault(id(e), {})[id(n)] = [j for j in edits if id(n) in j.nodes and j.first < e.first]
+                for n in {id(m): m for of in e.nodes.values() for r in e.reads(of)
+                          for m in (_subtree(r.node) if e._own_box(r) else [r.node]) if id(m) in x.nodes}.values():
+                    out.setdefault(id(e), {})[id(n)] = [*_earlier([j for j in edits if id(n) in j.nodes], e)]
             on.append(e)
         return out
 
@@ -809,11 +833,26 @@ class Moves:
         def at_start(e, x):
             if x.op not in (X.Op.Read, X.Op.Time) or (e.first, e.last) == (first, last) or (
                     e.first == first and x.op == X.Op.Read and x.owner.captured):
-                return x
-            return over(e).read(x)
+                return calm(e, x)
+            return over(e).read(calm(e, x))
 
         def kept(e, x):
-            return over(e).read(x) if x.op in (X.Op.Read, X.Op.Time) else x
+            return over(e).read(calm(e, x)) if x.op in (X.Op.Read, X.Op.Time) else x
+
+        def calm(e, x):
+            """The read `x`, of a box that parts of are elsewhere for a moment as `e` starts: of a copy without that."""
+            r = x.owner if x.op == X.Op.Read and id(e) in passing else None
+            return x if r is None or r.channel in ("property", "world") else X.read(calmed(e, r))
+
+        def calmed(e, r):
+            parts = [m for m in [*_subtree(r.node)][1:] if id(m) in passing.get(id(e), ())]
+            if not parts:
+                return r
+            if (key := (id(e), id(r.node))) not in seen:
+                seen[key] = posed.copy_with(r.node, {id(m): one.pose(before, When(True, e.first)) for m in parts
+                                                     for one, _, before in [without(e, m, kept)]})
+            copy, within = seen[key]
+            return replace(r, node=copy, frame=within.get(id(r.frame), r.frame))
 
         def without(e, n, leaf):
             """Of `n`, a node that an accent or an entrance of a part of `e`'s object has elsewhere as `e` starts: what has
@@ -843,13 +882,13 @@ class Moves:
             """The box that `r` tells of with `linear` made on its node, about where that is."""
             n = r.node
             if as_it_is or id(n) not in passing.get(id(e), ()):
-                return leaf(e, posed.box(e, r, linear))
+                return leaf(e, posed.box(e, calmed(e, r), linear))
             one, alone, before = without(e, n, leaf)
             back = one._carried(alone, before, When(True, e.first)).linear
             away = [less(a, b) for a, b in zip(place(e, n, partial(capture, leaf=leaf)), place(e, n, leaf), strict=True)]
             if (Q := one._above(alone, None)[0]) is not None:
                 away = affine_vector(Q, away, _ORIGIN)
-            return add(leaf(e, posed.box(e, r, linear if back is None else matmul3(linear, back))), away[r.component % 3])
+            return add(leaf(e, posed.box(e, calmed(e, r), linear if back is None else matmul3(linear, back))), away[r.component % 3])
 
         def clips(node, prop, run=run):
             return [w.clip for w in self.of[id(node)] if w.change.prop == prop and w.alone is None and any(
@@ -1009,7 +1048,7 @@ class _Posed:
         if (id(node), turn) not in self.made:
             letter = isinstance(node, Glyph)  # which has its place only in its text, beside every other letter of it
             top = node.parent if letter else node
-            whole = letter and self.made.get((id(top), turn, "letters")) or self._copy(top)
+            whole = letter and self.made.get((id(top), turn, "letters")) or self._copy(top)[0]
             if letter:
                 self.made[id(top), turn, "letters"] = whole
             copy = whole.children[next(i for i, n in enumerate(top.children) if n is node)] if letter else whole
@@ -1017,20 +1056,28 @@ class _Posed:
             self.made[id(node), turn] = copy
         return X.read(replace(r, node=self.made[id(node), turn]))
 
-    def _copy(self, node):
-        """A copy of `node`, in groups that stand as what holds it does."""
+    def copy_with(self, node, poses) -> tuple:
+        """`_copy`, with those of its nodes that are in `poses` by id as that says."""
+        copy, within = self._copy(node)
+        for old, new in zip(_subtree(node), _subtree(copy), strict=True):
+            for prop, value in poses.get(id(old), {}).items():
+                setattr(new, prop, value if len(value) > 1 else value[0])
+        return copy, within
+
+    def _copy(self, node) -> tuple:
+        """A copy of `node`, in groups that stand as what holds it does, and those by the ids of what they stand for."""
         root = self.compiler.core.root
         copy = out = node.copy(keep_clip=lambda c: c.prop is not Node.visible and c.prop.name not in _PLACE)
         for old, new in zip(_subtree(node), _subtree(copy), strict=True):
             self._pose_as(new, old)
-        above = node.parent
+        above, within = node.parent, {}
         while above is not None and above is not root:
-            held = Group()
+            held = within[id(above)] = Group()
             self._pose_as(held, above)
             out, above = held.add(out), above.parent
         out.visible = False
         root.add(out)
-        return copy
+        return copy, within
 
     @staticmethod
     def _pose_as(new, old) -> None:

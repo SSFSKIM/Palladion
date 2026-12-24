@@ -113,7 +113,7 @@ class Shape:
 
     def at(self, p, index: int):
         """The progress of pair `index` at the animation's own progress `p`."""
-        return settled(self.by._progress(p, index, len(self.pairs)))
+        return settled(self.by._progress(p, index, len(self.pairs), self.pairs[index].source.when))
 
     def shares(self, p, index: int) -> tuple:
         return shares(self.at(p, index), self.by._path_arc())
@@ -126,9 +126,14 @@ class Shape:
     def last(self, index: int) -> float:
         return float(self.at(1.0, index))
 
+    @property
+    def staggered(self) -> bool:
+        """Whether each part has a progress of its own, so that the object goes there by no one way."""
+        return bool(self.by.lag_ratio) or any(p.source.when is not None for p in self.pairs)
+
     def goes(self, node) -> set:
         """Along which axes its way moves `node`, before any clip is written: both where that is not known then."""
-        if node not in self.nodes or self.by.lag_ratio:
+        if node not in self.nodes or self.staggered:
             return set()
         apart, _ = self.shapes._apart(self, lay=False)
         return {k for k, x in enumerate(apart or ()) if isinstance(x, Expr) or abs(x) > NOWHERE}
@@ -138,12 +143,13 @@ class Shape:
 class _Version:
     """What an object is made of once `shape` has begun: `points`, whether it draws an outline of its own, and
     `members`, `(handle, whether it is there when the change is over)` each; `edits`, how often a replacement had
-    changed its members by then."""
+    changed its members by then; `shows`, whose outline it draws then."""
 
     shape: Shape
     points: tuple
     members: tuple
     edits: int
+    shows: object = None
 
 
 def settled(r):
@@ -180,6 +186,7 @@ class Shapes:
         self.compiler = compiler
         self.all: list[Shape] = []
         self._of: dict[int, list[Pair]] = {}  # node id -> the pairs it draws, in time
+        self._movers: dict[int, list[Shape]] = {}  # node id -> the changes whose way moves it
         self._versions: dict[int, list[_Version]] = {}  # handle id -> what it is made of, in time
         self._pending: dict[int, list] = {}  # handle id -> the Transforms of it, until they are planned
         self._carriers: dict[int, list[Shape]] = {}  # handle id -> the Transforms of it that draw it in a group of theirs
@@ -252,9 +259,12 @@ class Shapes:
 
     # -- what an object is made of ----------------------------------------------------------------
     def _version(self, item, h) -> _Version | None:
-        for play in list(self._pending.get(id(h), ())):
-            if self.began(play, item):
-                self.compiler.plan(play)
+        if waiting := self._pending.get(id(h)):
+            planned = self.compiler.__dict__.get("_planned", ())
+            for play in waiting:
+                if id(play) not in planned and self.began(play, item):
+                    self.compiler.plan(play)
+            self._pending[id(h)] = [play for play in waiting if id(play) not in planned]
         return next((v for v in reversed(self._versions.get(id(h), ())) if self.began(v.shape.item, item)
                      and (v.shape.stays or not self.over(v.shape.item, item))), None)
 
@@ -291,7 +301,8 @@ class Shapes:
                 if id(h) in seen:
                     raise duplicate(handle, h, seen[id(h)], path, what, site)
                 seen[id(h)] = path
-            return _Mob(h, points, [walk(m, f"{path}[{i}]") for i, m in enumerate(members)])
+            return _Mob(h, points, [walk(m, f"{path}[{i}]") for i, m in enumerate(members)],
+                        shows=vars(h).get("_shows") if v is None else v.shows)
 
         return walk(handle, "")
 
@@ -315,7 +326,7 @@ class Shapes:
     def _give(self, shape: Shape, tree) -> None:
         """What the object is made of from here on, read off its aligned tree: a handle stands for its first
         occurrence, and each copy the alignment made has a handle of its own, on the node that draws it."""
-        from palladion.mobject.collection import projection
+        from palladion.mobject.collection import VGroup, projection
 
         pairs, first = iter(shape.pairs), set()
 
@@ -325,30 +336,41 @@ class Shapes:
             r = shape.last(pair.index)
             return not (pair.source.faded and r == 0.0 or pair.target.faded and r == 1.0)
 
+        def shows(pair):
+            end = pair.target if not shape.stays or shape.last(pair.index) >= .5 else pair.source
+            return end.handle if end.shows is None else end.shows
+
+        def drawn(pair):
+            out = _Drawn(pair.node)
+            out._shows = shows(pair)
+            return out
+
         def build(m, copied: bool):
             """`(what stands for it, whether it is there when the change is over)`."""
             h = m.handle
             pair = next(pairs) if m.points else None
-            copied = copied or m.faded or m.point or id(h) in first
+            nameless = h is None  # a group that the pairing made
+            copied = copied or m.faded or m.point or not nameless and id(h) in first
             if not copied:
                 first.add(id(h))
             kids = [build(k, copied) for k in m.kids]
             stays = pair is not None and there(pair)
-            if copied:
-                if not m.kids:
-                    return _Drawn(pair.node), stays
+            if copied or nameless:
+                if not m.kids and pair is not None:
+                    return drawn(pair), stays
                 now = [k for k, _ in kids]
-                rep = _Drawn(pair.node) if pair is not None else projection(h, now)
+                rep = drawn(pair) if pair is not None else projection(VGroup() if nameless else h, now)
                 rep._submobjects = now
-                self._versions.setdefault(id(rep), []).append(_Version(shape, (pair is not None, stays), tuple(kids), 0))
+                self._versions.setdefault(id(rep), []).append(_Version(
+                    shape, (pair is not None, stays), tuple(kids), 0, vars(rep).get("_shows")))
                 return rep, stays or any(s for _, s in kids)
             held = self.compiler.owners.held(shape.item, h)
             own = pair is not None and (pair.own or pair.node is h.node)
             if pair is not None and not own:  # a child draws it
-                kids.insert(0, (_Drawn(pair.node), stays))
+                kids.insert(0, (drawn(pair), stays))
             self._versions.setdefault(id(h), []).append(_Version(
                 shape, (own, own and stays or pair is not None and not shape.stays), tuple(kids),
-                len(held.edges) if held is not None else 0))
+                len(held.edges) if held is not None else 0, shows(pair) if own else None))
             return h, stays or any(s for _, s in kids) or not m.kids and pair is None
 
         build(tree, False)
@@ -416,6 +438,8 @@ class Shapes:
         self._room(shape)
         if by._moves:
             shape.nodes = tuple(m.node for m in c.lens.at(item, handle).tree._carriers())
+            for n in shape.nodes:
+                self._movers.setdefault(id(n), []).append(shape)
         self._casting(shape)
         shape.shapes = self
         self.all.append(shape)
@@ -569,14 +593,12 @@ class Shapes:
     def _place(self, pair: Pair) -> None:
         """`pair` among those its node draws, in time."""
         its, item = self._of.setdefault(id(pair.node), []), pair.shape.item
-        for k, other in enumerate(its):
-            play = other.shape.item
-            if self.began(item, play):
-                its.insert(k, pair)
-                return
-            if not self.began(play, item):
+        k = len(its)
+        while k and not self.began(play := its[k - 1].shape.item, item):
+            if not self.began(item, play):
                 raise self._both(play, item, pair.node)
-        its.append(pair)
+            k -= 1
+        its.insert(k, pair)
 
     def _at_once(self, shape: Shape) -> None:
         """Refuses an object that changes its shape and gives its place to another from one instant on."""
@@ -963,18 +985,23 @@ class Shapes:
 
         def frames(iv):
             nonlocal mine
-            got = c._solved_pair(whole, iv)
-            if got is None:
-                return None
-            mine = got[0]
-            return got[1]
+            if mine is None:
+                if (got := c._solved_pair(whole, whole)) is None:
+                    return None
+                mine = got[0]
+            return c._interval_frames(iv, c._solved)
 
         stop = None  # (frame, interval)
         clips = [clip for clip in node.clips(prop) if not any(clip is x for x in but)]
         others = [clip.interval for clip in clips if clip.interval is not whole and id(clip.interval) not in self._begins]
         if any(clip.interval is whole for clip in clips):
             return None
-        others += [p.shape.clock.interval for p in self._of.get(id(leaf), ()) if self.began(shape.item, p.shape.item)]
+        its = self._of.get(id(leaf), ())
+        after = next((k for k in range(len(its) - 1, -1, -1) if its[k].shape is shape), None)
+        if after is None:
+            others += [p.shape.clock.interval for p in its if self.began(shape.item, p.shape.item)]
+        else:  # they lie in time: the next one
+            others += [p.shape.clock.interval for p in its[after + 1:after + 2]]
         for iv in others:
             span = frames(iv)
             if span is None:
@@ -1154,7 +1181,7 @@ class Shapes:
         from palladion.mobject.lowering import _solve, member_frame
 
         item, c = shape.item, self.compiler
-        apart, stands = (None, False) if not shape.nodes or shape.by.lag_ratio or self._brief(shape) else self._apart(shape)
+        apart, stands = (None, False) if not shape.nodes or shape.staggered or self._brief(shape) else self._apart(shape)
         what = type(item).__name__
         # What begins at this instant reads where the object stands, and so does what follows a part of it: `b` is put in
         # the other one's place first.
@@ -1177,8 +1204,8 @@ class Shapes:
                 0.0 if there else v for v, there in zip(pair.captured.source.move if taken_there else (), with_it)))
         for node in shape.nodes:
             earlier = None
-            for s in self.all:
-                if node in s.nodes and self.began(s.item, item) and (earlier is None or self.began(earlier, s.item)):
+            for s in self._movers[id(node)]:
+                if self.began(s.item, item) and (earlier is None or self.began(earlier, s.item)):
                     earlier = s.item
             along = across = None
             stood = (None, None, None)
@@ -1529,7 +1556,7 @@ class Shapes:
             return
         from palladion.mobject.animate import RoleBox
 
-        from .view import _replace_reads
+        from .view import replace_reads
 
         above, made = {id(n) for its in coming.values() for n in _above(its[0].node)}, self.made
 
@@ -1602,7 +1629,7 @@ class Shapes:
                     out = X.where(X.eq(choice, float(p.choice)), of(p.choice), out)
             return out
 
-        _replace_reads(self.compiler.core.root, leaf)
+        replace_reads(self.compiler.core.root, leaf)
 
     @staticmethod
     def _ends_as_nothing(pair: Pair) -> bool:

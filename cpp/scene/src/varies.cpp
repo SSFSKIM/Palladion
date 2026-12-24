@@ -28,6 +28,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "frame_layers.h"
 #include "program.h"
 
 namespace palladion::scene::detail {
@@ -39,7 +40,7 @@ using P = S::PropertyId;
 
 constexpr P kShows = P(eval::kPropertyCount);  // in Scratch::properties, the bit beyond the last property
 
-constexpr P kFadeProps[] = {P::Visible, P::Opacity};
+constexpr P kFadeProps[] = {P::Visible, P::Opacity, P::Brightness};
 constexpr PropertySet kTransformSet = [] {
   PropertySet out(kTransformProps);
   out.add(P::Choice);
@@ -117,9 +118,10 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
             // What a record holds of the formula are the values of what reads a table (KernelInfo::values). Where the time is
             // in it besides, that is for the GPU to work out in binary32, whose clamps and comparisons turn at other
             // instants, and each frame's record is its own.
-            const std::uint32_t xyz[3] = {ps->x(), ps->y(), ps->z()};
+            const auto* by = sf->color_by();
+            const std::uint32_t all[4] = {ps->x(), ps->y(), ps->z(), by && by->value() == schema::SurfaceValue::Formula ? by->formula() : ps->x()};
             const auto& leaves = p.kernel.leaves;
-            time = std::find(leaves.begin(), leaves.end(), eval::kTimeLeaf) != leaves.end() ? own.of(xyz) : timed(geometry_at(i), xyz);
+            time = std::find(leaves.begin(), leaves.end(), eval::kTimeLeaf) != leaves.end() ? own.of(all) : timed(geometry_at(i), all);
           }
         } else if (const auto* form = node->kind_as_Form()) {
           const auto* o = form->values() ? form->values()->outputs() : nullptr;
@@ -243,6 +245,11 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     }
     switch (entry.channel) {
       case S::ReadChannel::Property:  // that property's step
+        break;
+      case S::ReadChannel::Seen:  // the steps of the eye and of the node's place; a layout is a constant
+        break;
+      case S::ReadChannel::PlaceIn:  // as World in a frame, of both nodes
+        for (const std::uint32_t n : {entry.node, entry.frame}) chain(std::int32_t(n), eval::layout_space(*e.pkg->composition(), n), d.placed);
         break;
       case S::ReadChannel::World:
         // In the world frame, the node's transform step. In a frame, the locals of the node and
@@ -731,14 +738,14 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
       if (!C || !under_[i]) {
         out = out || (up >= 0 && sc.paint[std::size_t(up)]);
         sc.paint[at] = out;
-        // The Visible and Opacity part, which a node under the group inherits as a real change.
+        // The part of Visible, Opacity and Brightness, which a node under the group inherits as a real change.
         if (C)
           sc.paint_vo[at] = own || props.any(kFadeSet) ||
                             (up >= 0 && sc.paint_vo[std::size_t(up)]);
         break;
       }
       // D19, under the group: the group's (or an ancestor's) StrokeScale alone is carried; its
-      // Visible and Opacity, and any paint property below the group, are real.
+      // Visible, Opacity and Brightness, and any paint property below the group, are real.
       const bool child = std::uint32_t(p.parent) == group_;
       out = out || (up >= 0 && (child ? sc.paint_vo[std::size_t(up)] : sc.paint[std::size_t(up)]));
       sc.paint[at] = out;
@@ -988,7 +995,7 @@ void Varies::runs(std::int64_t first, std::int64_t end, const eval::Shutter& shu
   for (std::int64_t f = first; f < end; ++f) {
     bool holds = !never && f > first && grid.frame_in_range(f - 1) && grid.frame_in_range(f);
     if (holds) {
-      const std::int64_t from = grid.frame_start(f - 1), to = eval::step_time(grid, f, shutter, shutter.steps - 1);
+      const std::int64_t from = grid.frame_start(f - 1), to = eval::last_instant(e_, f, shutter);
       if (!presence_) {
         while (at < changes_.size() && changes_[at].last <= from) ++at;
         holds = at == changes_.size() || changes_[at].first > to;

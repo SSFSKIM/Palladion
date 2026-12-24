@@ -482,3 +482,45 @@ def test_what_leaves_its_card_is_named(tmp_path):
     leaves.translation = (0., 0., .5)
     frame = made(tmp_path, N.Group(leaves, embedding="planar_in_world"), N.Camera())
     assert "off its card's plane" in ran(JUDGE, *frame, "--cards", 10, "--local", "0,0", status=3)
+
+
+def test_a_node_painted_beside_another(tmp_path):
+    # A sword of two parts, faded as one, goes between a palm and its thumb.
+    palm, thumb = box(-6, 1, -3, 3, (1, 1, 1)), box(-5, 1, -4, 3, (0, 0, 1))
+    sword = N.Group(box(-7, 1, -4.5, 3, (1, 0, 0)), box(-7, 1, -5.5, 3, (0, 1, 0)), key="sword")
+    sword.isolate, sword.opacity, sword.z_index = True, .5, 7
+    hand = N.Group(palm, thumb)
+    sword.paint_order = sword.beside(thumb, behind=True)
+    # It shows as the group does in which it stands, and keeps what fades the one that it left.
+    a, c = box(-1, 1, 1, 3, (1, 0, 0)), box(0, 1, 2, 3, (0, 1, 0))
+    picture, own = N.Group(a), N.Group(c)
+    picture.layer_opacity = own.layer_opacity = .5
+    c.paint_order = c.beside(a)
+    # What holds both fades it once, whether its place is in a group of its own or it comes from one.
+    h, k = box(3, 1, 5, 3, (1, 0, 0)), box(4, 1, 6, 3, (0, 1, 0))
+    into, out = N.Group(h), N.Group(k)
+    into.isolate = out.isolate = True
+    k.paint_order = k.beside(h)
+    both = N.Group(out, into)
+    both.opacity = .5
+    m, n = box(3, -3, 5, -1, (1, 0, 0)), box(4, -3, 6, -1, (0, 1, 0))
+    left = N.Group(n)
+    left.isolate = True
+    n.paint_order = n.beside(m)
+    open_one = N.Group(left, N.Group(m))
+    open_one.opacity = .5
+    # A hidden node keeps the place.
+    gone, seen, last = box(-6, -3, -4, -1), box(-6, -3, -4, -1, (1, 0, 0)), box(-6, -3, -5, -1, (0, 0, 1))
+    gone.visible = 0
+    last.paint_order = last.beside(gone)
+    image = drawn(tmp_path, sword, hand, own, picture, both, open_one, last, gone, seen)
+    close(at(image, -6.5, 2), over((0, 1, 0), .5))
+    close(at(image, -5.8, 2), over((0, 1, 0), .5, (1, 1, 1)))
+    close(at(image, -5.2, 2), over((1, 0, 0), .5, (1, 1, 1)))
+    close(at(image, -4.8, 2), (0, 0, 1))
+    close(at(image, .5, 2), over((.5, .5, 0), .5))
+    close(at(image, 1.5, 2), over((0, 1, 0), .25))
+    close(at(image, 4.5, 2), over((0, 1, 0), .5))
+    close(at(image, 5.5, 2), over((0, 1, 0), .5))
+    close(at(image, 4.5, -2), over((0, 1, 0), .5, over((1, 0, 0), .5)))
+    close(at(image, -5.5, -2), (1, 0, 0))

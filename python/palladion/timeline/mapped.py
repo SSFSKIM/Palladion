@@ -221,11 +221,11 @@ class Move:
             out = X.replace_leaves(out, lambda e: self._live_input(node, e, inputs))
         already = self._already(node, prop)
         if already.any():
-            self._check_apart(c, out, already)
+            self._check_apart(c, out, already, [self._already(node, p)[i] for _, p, i in inputs])
         if prop == "translation" and not already.all():
             out = self._own_place(node, fn, progress, out, inputs)
         held = live
-        if prop == "translation" and already.any() and len(self.moves[id(node)][1]) > 1:
+        if prop == "translation" and already.any() and self._turns_or_sizes(node):
             held = self._in_place(node, fn, progress, live, inputs)
         return tuple(x if a else v for x, v, a in zip(held, out, already, strict=True)), inputs
 
@@ -240,6 +240,25 @@ class Move:
         if key not in inputs:
             inputs.append(key)
         return X.param(inputs.index(key) + 1)
+
+    def _turns_or_sizes(self, node) -> bool:
+        """Whether the move turns, leans or sizes `node` itself, and not only what it takes its turn and its size from."""
+        def found(e):  # of `node` itself, as the move finds it
+            r = e.owner if e.op == X.Op.Read else None
+            if r is None or not r.captured or r.node is not node or r.channel != "property":
+                return None
+            return X.lift(_components(self.base(node, node.property_names()[r.property]))[r.component])
+
+        for prop, c in self.moves[id(node)][1].items():
+            if prop == "translation" or (moved := self._already(node, prop)).all():
+                continue
+            base = _components(self.base(node, prop))
+            out = X.replace_leaves(tuple(map(X.lift, c.value(X.param(), base))), found)
+            for p in _CLOCK:
+                then = X.substitute(out, {0: X.const(p)})
+                if any((_apart(t.both(base)[0], t.both(then)[0]) & ~moved).any() for t in self.tries):
+                    return True
+        return False
 
     def _in_place(self, node, fn, progress, live, inputs) -> tuple:
         """Where `node` goes when the move turns or sizes it and something it follows places it: its
@@ -266,9 +285,9 @@ class Move:
             out |= _apart(*t.both(base, but=node))
         return out
 
-    def _check_apart(self, c, out, already) -> None:
+    def _check_apart(self, c, out, already, moved) -> None:
         """Refuses a map that takes a free coordinate from one that follows something: that one has
-        been moved already, and where it was is not held anywhere."""
+        been moved already, and where it was is not held anywhere. `moved`: which of its inputs have."""
         def mixes(seed, p) -> bool:
             some = _Some(seed)
 
@@ -276,7 +295,7 @@ class Move:
                 def leaf(e):
                     if e.op == X.Op.Param and e.index == 0:
                         return p
-                    return some.leaf(e) + (shift if e.op == X.Op.Param and already[e.index - 1] else 0.)
+                    return some.leaf(e) + (shift if e.op == X.Op.Param and moved[e.index - 1] else 0.)
 
                 return _numbers(out, leaf)
 

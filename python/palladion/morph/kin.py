@@ -51,7 +51,7 @@ class TransformFromCopy(Morphing):
         # what a group holding it gathers and suspends (V3's hook): Manim's subject, the target
         return [self.target_mobject]
 
-    def _progress(self, p, index: int, count: int):
+    def _progress(self, p, index: int, count: int, when=None):
         # Manim's interpolate(1 - alpha), from the target back toward the source's copy:
         # read from the source, that is the pair's progress 1 - alpha(1 - p)
         return 1 - self.alpha(1 - p, index, count)
