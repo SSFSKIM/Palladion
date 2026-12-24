@@ -133,7 +133,10 @@ class Program {
     require(!device_.errorCount() && out.frames == asked, "GPU errors, or frames missing");
     out.works = works.drawn(), out.again = works.again(1), out.stored = works.stored(), out.lacked = works.lacked(1);
     if (times) times->finish(), out.gpu_ns = times->busy();
-    if (around) std::tie(out.idle_ns, out.longest_ns) = times->idle(around - std::min(around, 10u), std::min(around + 20, film->positions() - 1));
+    if (around) {
+      const U last = film->positions() - 1, at = std::min(around, last);  // equal frames are one position
+      std::tie(out.idle_ns, out.longest_ns) = times->idle(at - std::min(at, 10u), std::min(at + 20, last));
+    }
     return out;
   }
 
