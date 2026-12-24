@@ -25,6 +25,11 @@ inline constexpr U kGeneral = 2, kGlass = 3;  // the kinds of tile that search
 inline constexpr Address kList = 8 + 4 * kMost;
 inline constexpr U kOverlays = 8;  // the most that a shutter has
 inline constexpr Address kOverlayRef = 16;
+// The picture's kernels, twice, for tiles with an overlay and without: a kind's, and one for what one view is enough for.
+inline constexpr const char* kPictures[] = {"csStill", "csPlain", "csGeneral", "csGlass", "csPlainGlass", "csAlong"};
+inline constexpr U kShades = std::size(kPictures), kAlong = 5;
+inline bool has_kernel(U picture, bool glass) { return glass || picture < kGlass || picture == kAlong; }
+inline constexpr Address kRefsEnd = kOverlays * kOverlayRef + 16;  // after the views': the overlays, then the filter between texels
 struct Params {
   U width, height, tiles_across, tiles_down;
   float apart, tolerance;

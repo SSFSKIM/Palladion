@@ -29,7 +29,6 @@ enum LitComponent : U { Ow, S, Edge, Depth, Store };  // graph::kY10's
 enum Slot : U { Tables, Values, Refs, Motions, Chunks, BelowMotion, BelowNear, Varied, Split, kPlain, Records = kPlain, Shapes, ShapeDepth, kShaped };
 enum Pass : U { ShapesBelow, MoveBelow, Views, ClearSplit, SplitTiles, ClearVaried, Shade, ShadeOver };
 constexpr const char* kNames[] = {"shapes.under", "moved.under", "views.given", "clear.split", "split", "clear.varied", "picture", "overlays"};
-constexpr U kShades = 5;  // still, plain, general, and with a transparent layer general and plain
 enum Pipeline : U { CsRefs, CsOverlays, CsMovedUnder, CsStill, CsOver = CsStill + kShades, CsOverGlass, CsOne = kShades + 2 /* to the one for one light */,
                     CsSplit = CsStill + 2 * CsOne, CsBare /* the picture's for bare tiles, with two lights and with one */, DrawShape = CsBare + 2 * kShades };
 
@@ -118,7 +117,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool shapes) {
         return p;
       }
       case Views: {
-        auto p = compute({own(Refs, Write, cs)}, 2 * views + (asked.several ? U(overlays.size()) : 0), 0);
+        auto p = compute({own(Refs, Write, cs)}, 2 * views + 1 + (asked.several ? U(overlays.size()) : 0), 0);
         seen(p);
         return p;
       }
@@ -130,7 +129,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool shapes) {
         return p;
       }
       case Shade: {
-        auto p = picture(2 * (asked.glass ? kShades : kGeneral + 1), Write);
+        auto p = picture(2 * (asked.glass ? kShades : kGeneral + 2), Write);
         if (asked.several) p.uses.push_back(own(Varied, ReadWrite, cs));
         return p;
       }
@@ -179,11 +178,11 @@ Sizes sizes(const SizeContext& c, bool shapes) {
   s.extents.assign(s.slots.size(), {0, 0});
   s.slots[Tables] = regions::composite_step::table_bytes(f);
   s.slots[Values] = sizeof(Params);
-  s.slots[Refs] = (kViews + 1) * kGivenRef + kOverlays * kOverlayRef;
+  s.slots[Refs] = (kViews + 1) * kGivenRef + kRefsEnd;
   s.slots[Motions] = asked.below ? motion_bytes(*f.producers.shutter, 0) : 4;
   s.slots[Chunks] = asked.below ? (1 + Address(f.producers.view->triangle_ids().chunks)) * 4 : 4;
   s.extents[BelowMotion] = s.extents[BelowNear] = asked.below ? std::array<U, 2>{width, height} : std::array<U, 2>{1, 1};
-  s.slots[Split] = 2 * (4 + Address(tiles(width)) * tiles(height)) * kKinds * 4;
+  s.slots[Split] = (4 + Address(tiles(width)) * tiles(height)) * 2 * kShades * 4;
   s.slots[Varied] = asked.several ? 16 + Address(c.width) * c.height * 4 : 16;
   if (shapes) {
     s.slots[Records] = std::max<Address>(1, view_records(f)) * sizeof(DrawRecord);
@@ -226,7 +225,7 @@ void record(RecordContext& c, bool shapes) {
   const U width = c.width + 2 * data.margin, height = c.height + 2 * data.margin;
   switch (pass) {
     case ClearVaried: c.list.fill(c.pass, 0, 16, 0); return;
-    case ClearSplit: c.list.fill(c.pass, 0, 32 * kKinds, 0); return;
+    case ClearSplit: c.list.fill(c.pass, 0, 32 * kShades, 0); return;
     case ShapesBelow: return record_shapes(c, c.pipelines[DrawShape], 0, steps, width, height, false, 2);
     default: break;
   }
@@ -268,6 +267,8 @@ void record(RecordContext& c, bool shapes) {
       p.near = by.handle(below ? SlotRef::own(BelowNear) : moved(v, ViewNear));
       put_record(*e, c.pipelines[CsRefs], refs + v * kGivenRef, p);
     }
+    const OverlayPush between{refs + (kViews + 1) * kGivenRef + kOverlays * kOverlayRef, c.device.samplerHandle({})};
+    e->dispatch(c.pipelines[CsOverlays], &between, sizeof between, 1);
     for (U k = 0; asked.several && k < overlays; ++k) {
       const OverlayPush p{refs + (kViews + 1) * kGivenRef + k * kOverlayRef, by.address(SlotRef::input(Overlay, std::int32_t(k), regions::OverlayPixels)),
                           by.address(SlotRef::input(Overlay, std::int32_t(k), regions::OverlayTiles))};
@@ -299,9 +300,11 @@ void record(RecordContext& c, bool shapes) {
   if (pass == ShadeOver) {
     e->dispatchIndirect(c.pipelines[(asked.glass ? CsOverGlass : CsOver) + one], &p, sizeof p, by.use(SlotRef::own(Varied)), 0);
   } else {
-    for (U k = 0; k < (asked.glass ? kShades : kGeneral + 1); ++k)
+    p.overlays = refs + (kViews + 1) * kGivenRef;
+    for (U k = 0; k < kShades; ++k)
       for (const bool bare : {false, true}) {
-        p.which = bare ? kKinds + k : k;
+        if (!has_kernel(k, asked.glass)) continue;
+        p.which = bare ? kShades + k : k;
         e->dispatchIndirect(c.pipelines[bare ? CsBare + k + (one ? kShades : 0) : CsStill + k + one], &p, sizeof p, by.use(SlotRef::own(Split)), 16 * p.which);
       }
   }
@@ -344,12 +347,14 @@ void register_shutter_lookup(Registry& r, U fits) {
     x.modules = {moves, lookup, lookup_one, bare, bare_one};
     x.pipelines = {gpu::ComputePipelineDesc{lookup, "csRefs", "shutter.given.csRefs"}, gpu::ComputePipelineDesc{lookup, "csOverlays", "shutter.given.csOverlays"},
                    gpu::ComputePipelineDesc{moves, shapes ? "csMovedUnderShapes" : "csMovedUnder", "shutter.moved.under"}};
-    for (const auto& module : {lookup, lookup_one})
-      for (const char* entry : {"csStill", "csPlain", "csGeneral", "csGlass", "csPlainGlass", "csOver", "csOverGlass"})
-        x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string(module == lookup ? "shutter.given." : "shutter.given.one.") + entry});
+    for (const auto& module : {lookup, lookup_one}) {
+      const std::string of = module == lookup ? "shutter.given." : "shutter.given.one.";
+      for (const char* entry : kPictures) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, of + entry});
+      for (const char* entry : {"csOver", "csOverGlass"}) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, of + entry});
+    }
     x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, "csSplit", "shutter.given.csSplit"});
     for (const auto& module : {bare, bare_one})
-      for (const char* entry : {"csStill", "csPlain", "csGeneral", "csGlass", "csPlainGlass"})
+      for (const char* entry : kPictures)
         x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string(module == bare ? "shutter.given.bare." : "shutter.given.one.bare.") + entry});
     if (shapes) x.modules.push_back(shaders::view_shape()), x.pipelines.push_back(shape_pipeline());
     x.plan = [shapes](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, shapes); };

@@ -116,7 +116,6 @@ std::vector<Placed> order(const Member& m, bool overlays) {
   return out;
 }
 
-constexpr U kShades = 5;  // still, plain, general, and with transparent surfaces general and plain
 enum Pipeline : U { DrawView, CsMotion, CsMotionOne, DrawUnder, DrawOpen, CsUnder, CsUnderOne, CsRefs, CsSweep, CsClear, CsAgain, CsLists, CsNeed, CsKinds, CsStill,
                     CsHidden = CsStill + kShades, CsHiddenGlass, CsOver, CsOverGlass,
                     CsOne = kShades + 4 /* from a picture's kernel to the one for one light */,
@@ -126,9 +125,7 @@ enum Pipeline : U { DrawView, CsMotion, CsMotionOne, DrawUnder, DrawOpen, CsUnde
 U overlays_pipeline(bool glass) { return glass ? GlassStep + glass_step::kPipelines : U(CsMotionGlass); }
 // After it and the two cut rasters: csSplit, then the picture's kernels for bare tiles, with two lights and with one.
 U split_pipeline(bool glass) { return overlays_pipeline(glass) + 3; }
-constexpr const char* kPictures[] = {"csStill", "csPlain", "csGeneral", "csGlass", "csPlainGlass"};
-static_assert(std::size(kPictures) == kShades && kShades == kKinds);
-constexpr const char* kKernels[] = {"csRefs", "csSweep", "csClear", "csAgain", "csLists", "csNeed", "csKinds", "csStill", "csPlain", "csGeneral", "csGlass", "csPlainGlass", "csHidden", "csHiddenGlass", "csOver", "csOverGlass"};
+constexpr const char* kKernels[] = {"csRefs", "csSweep", "csClear", "csAgain", "csLists", "csNeed", "csKinds", "csStill", "csPlain", "csGeneral", "csGlass", "csPlainGlass", "csAlong", "csHidden", "csHiddenGlass", "csOver", "csOverGlass"};
 
 bool has_glass(const void* frame) {
   const auto& v = regions::FrameContext::from(frame).producers.view->view3d;
@@ -399,7 +396,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
       }
       case ReportGlass: return glass_step::report(o);
       case Views: {
-        auto p = compute({own(Refs, v ? ReadWrite : Write, cs)}, 1 + (several && !v ? U(overlays.size()) : 0), 0);
+        auto p = compute({own(Refs, v ? ReadWrite : Write, cs)}, (v ? 1 : 2) + (several && !v ? U(overlays.size()) : 0), 0);
         seen(p.uses, v);
         if (several && !v) overlay_uses(p);
         return p;
@@ -431,7 +428,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
         return compute(with({own(Own, Read, cs), own(Counts, Read, cs), own(Given, Read, cs), own(Kinds, Read, cs), own(Lists, v ? ReadWrite : Write, cs)}, false), layers, 40'000);
       case Sort: return compute(with({own(Own, Read, cs), own(Lists, Read, cs), own(Kinds, ReadWrite, cs), own(Queue, ReadWrite, cs)}, false), 1, 10'000);
       case Shade: {
-        auto p = picture(2 * (glassy ? kShades : kGeneral + 1), Write);
+        auto p = picture(2 * (glassy ? kShades : kGeneral + 2), Write);
         if (several) p.uses.push_back(own(varied_slot(member), ReadWrite, cs));
         if (!under) return p;
         std::ranges::find(p.uses, SlotRef::own(Kinds), &UseTemplate::slot)->access = ReadWrite;
@@ -527,7 +524,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   }
   s.slots[Tables] = regions::composite_step::table_bytes(f);
   s.slots[Values] = sizeof(Params);
-  s.slots[Refs] = (kViews + 1) * kRef + kOverlays * kOverlayRef;
+  s.slots[Refs] = (kViews + 1) * kRef + kRefsEnd;
   if (under) {
     s.slots[Opened] = 32 + n * 4;
     s.slots[Hidden] = 16 + Address(c.width) * c.height * 4;
@@ -541,7 +538,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   s.slots[Lists] = lists * kList;
   s.slots[Kinds] = n * 4;
   s.slots[Queue] = (4 + n) * kKinds * 4;
-  s.slots[Split] = 2 * s.slots[Queue];
+  s.slots[Split] = (4 + n) * 2 * kShades * 4;
   s.slots[Second] = 32 + n * 4;
   if (member.glass) {
     const bool display = display_glass(c.frame), any = has_glass(c.frame);
@@ -643,7 +640,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case ClearOpened: c.list.fill(c.pass, 0, 32, 0); return;
     case ClearHidden:
     case ClearVaried: c.list.fill(c.pass, 0, 16, 0); return;
-    case ClearSplit: c.list.fill(c.pass, 0, 32 * kKinds, 0); return;
+    case ClearSplit: c.list.fill(c.pass, 0, 32 * kShades, 0); return;
     default: break;
   }
   const auto use = [&](SlotRef s) { return Named{c}.use(s); };
@@ -742,6 +739,10 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     }
     p.at = q.at, p.from = q.begin, p.until = q.end;
     e->dispatch(c.pipelines[CsRefs], &p, sizeof p, 1);
+    if (!view) {
+      const OverlayPush p{address(SlotRef::own(Refs)) + (kViews + 1) * kRef + kOverlays * kOverlayRef, c.device.samplerHandle({})};
+      e->dispatch(c.pipelines[overlays_pipeline(member.glass)], &p, sizeof p, 1);
+    }
     for (U k = 0; !view && overlays > 1 && k < overlays; ++k) {
       const OverlayPush p{address(SlotRef::own(Refs)) + (kViews + 1) * kRef + k * kOverlayRef,
                           address(SlotRef::input(Overlay, std::int32_t(k), regions::OverlayPixels)), address(SlotRef::input(Overlay, std::int32_t(k), regions::OverlayTiles))};
@@ -802,9 +803,11 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
         break;
       }
       p.queue = address(SlotRef::own(Split));
-      for (U k = 0; k < (glassy ? kShades : kGeneral + 1); ++k)
+      p.overlays = address(SlotRef::own(Refs)) + (kViews + 1) * kRef;
+      for (U k = 0; k < kShades; ++k)
         for (const bool bare : {false, true}) {
-          p.which = bare ? kKinds + k : k;
+          if (!has_kernel(k, glassy)) continue;
+          p.which = bare ? kShades + k : k;
           e->dispatchIndirect(c.pipelines[bare ? split_pipeline(member.glass) + 1 + k + (one ? kShades : 0) : CsStill + k + (one ? CsOne : 0)], &p, sizeof p,
                               use(SlotRef::own(Split)), 16 * p.which);
         }
