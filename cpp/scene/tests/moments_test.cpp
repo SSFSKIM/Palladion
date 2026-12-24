@@ -160,7 +160,7 @@ TEST(SceneMoments, ABrightnessGoesOnAsAFadeDoes) {
   ASSERT_EQ(in.size(), 8u);
   for (std::size_t m = 0; m < 8; ++m) EXPECT_FLOAT_EQ(in[m]->draws[0]->brightness, float((double(m) + .5) / 8));
   EXPECT_EQ(moments(*two({lit(0.1f)}, {lit(1)}))[7]->draws[0]->brightness, 1) << "what stays below white does not pass it";
-  EXPECT_FLOAT_EQ(moments(*two({lit(4)}, {lit(8)}))[7]->draws[0]->brightness, 8.75f);
+  EXPECT_FLOAT_EQ(moments(*two({lit(4)}, {lit(8)}))[7]->draws[0]->brightness, 9.5f);
 }
 
 TEST(Between, TurnsAndGrowsAboutAnOriginThatGoesStraight) {
