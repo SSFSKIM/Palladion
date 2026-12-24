@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,6 +13,8 @@ import pytest
 import palladion as P
 from palladion.core import nodes as N
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
 from palladion.rig import Drawings, Limb, Rig, sheet
 from palladion.rig.reads import now
 from palladion.rig.sheet import lying
@@ -196,6 +199,43 @@ def test_one_frame_of_a_lit_figure_is_the_films(pld_ir, tmp_path) -> None:  # no
     for k in (0, 7):
         whole, one = evaluated(s, k, pld_ir, tmp_path), evaluated(s, k, pld_ir, tmp_path, at=Fraction(k, 10))
         assert len(one) > 30 and all(n["geometry"] == whole[i]["geometry"] and n["world"] == whole[i]["world"] for i, n in one.items())
+
+
+def _figure():
+    g = girl().set_light(P.Lamp((2, 3)), P.Lamp(direction=(-1, .5, .3)))
+    return [g], lambda s: s.play(g.animate.set_pose({"left elbow": 1.2}))
+
+
+def _copy():
+    a = P.VGroup(P.Circle(1, fill_opacity=1), P.Square(.5, fill_opacity=1)).set_light(P.Lamp((2, 3)))
+    return [a], lambda s: (s.play(P.FadeIn(a.copy().shift(2 * P.RIGHT))), s.play(a.animate.scale(3)))
+
+
+def _grows():
+    v, a = P.ValueTracker(0), P.Circle(1, fill_opacity=1)
+    a.scale(v.value).set_light(P.Lamp((2, 3)))
+    return [a], lambda s: s.play(v.animate.set_value(2))
+
+
+@pytest.mark.parametrize("made", [_figure, _copy, _grows])
+def test_one_frame_of_what_is_lit_is_drawn_as_in_the_film(made, pld_ir, tmp_path) -> None:  # noqa: F811
+    things, play = made()
+    s = P.Scene(fps=10)
+    s.add(*things)
+    play(s)
+    whole, one = (fb.ScenePackage.GetRootAs(container.read(w).ir, 0).Composition() for w in (s.to_wire(), s.to_wire(at=Fraction(9, 10))))
+    stops = [sum(c.Nodes(k).KindType() == fb.NodeKind.GradientStop for k in range(c.NodesLength())) for c in (whole, one)]
+    assert stops[0] == stops[1] > 0  # those of no opacity too, where a light ends
+    keys = Path(pld_ir).parents[2] / "bin" / "pld-scene"
+    if not keys.exists():
+        pytest.skip("pld-scene is not built")
+    for k in (4, 9):
+        got = []
+        for at in ({}, {"at": Fraction(k, 10)}):
+            (tmp_path / "k.wire").write_bytes(s.to_wire(**at))
+            subprocess.run([pld_ir, "build", str(tmp_path / "k.wire"), "-o", str(tmp_path / "k.pldn")], check=True, capture_output=True)
+            got.append(subprocess.run([keys, "keys", str(tmp_path / "k.pldn"), "--frames", f"{k}:{k + 1}"], check=True, capture_output=True, text=True).stdout)
+        assert got[0].split()[1] == got[1].split()[1] != "refused"  # the hash of what is drawn
 
 
 def test_the_features_of_a_lit_face_have_a_net_whatever_is_drawn_of_the_head(pld_ir, tmp_path) -> None:  # noqa: F811
