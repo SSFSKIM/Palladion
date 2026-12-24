@@ -1017,7 +1017,8 @@ class Shapes:
         that comes or goes where it stands by as much as is seen of it, from the nearest part that stays: the box
         would jump otherwise."""
         coming = {id(its[0].node): its for its in self._of.values() if any(p.in_place for p in its)}
-        if not coming and not self._gone and not self._parts:
+        parts = {id(p.node): p.node for s in self.all if s.stays for p in s.pairs if not p.own}
+        if not coming and not self._gone and not parts:
             return
         from palladion.mobject.animate import RoleBox
 
@@ -1062,8 +1063,6 @@ class Shapes:
                         bound = X.where(p.shape.moving > 0.0, bound, edge(p.leaves[-1], r))
                 out.append(bound)
             return reduce(pick, out)
-
-        parts = {id(p.node): p.node for its in self._parts.values() for p in its}
 
         def belongs(r) -> tuple:
             """What is drawn beside the leaves of `r.node` and is not `r.role`'s, by its id; and what is, and hangs elsewhere

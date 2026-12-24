@@ -1447,6 +1447,9 @@ class PresenceMixin:
             step = self._step_at(ev, 0, "placement")
             if prop == "choice":  # asked for by what reads the object at one instant (`mapped._Before`)
                 self.item_of[id(step)] = item
+                if (at := self._solved_pair(ev.interval, ev.interval)) is not None:
+                    f = at[0][ev.which == "end"]
+                    self.__dict__.setdefault("_span_frames", {})[id(step)] = f, f
             held = (v, 0.0) if two else v
             n.tween(prop, start=held, to=held, during=step, site=item.site)
             current = v
