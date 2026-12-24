@@ -21,4 +21,6 @@ class Grad(P.Scene):
 
 
 if __name__ == "__main__":
-    P.run(Grad)
+    scene = Grad()
+    scene.construct()
+    P.run(scene)

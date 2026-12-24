@@ -105,6 +105,12 @@
    "env": {
     "SVG": "~/.local/share/palladion-illustration-target/svg/3-calculus-target.svg"
    }
+  },
+  "print": {
+   "script": "examples/print/scene.py",
+   "also": [
+    15
+   ]
   }
  }
 }

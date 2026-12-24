@@ -31,7 +31,7 @@ def packages(directory):
     if films:
         film = json.loads(films[0].read_text())
         return [(directory / s["package"], s["first"], s["end"]) for s in film["shots"]]
-    package = directory / "scene.pldn"
+    package, = directory.glob("*.pldn")
     pkg = fb.ScenePackage.GetRootAs(container.read(package.read_bytes()).ir, 0)
     return [(package, 0, pkg.Baked().Solved(pkg.Composition().Timing().Root()).End())]
 
