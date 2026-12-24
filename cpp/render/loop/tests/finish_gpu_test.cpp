@@ -118,7 +118,7 @@ TEST(FinishGpu, EqualsItsReference) {
     FinishShot s;
     s.light = &l;
     s.finish = everything();
-    s.frame = {finish_seed(12345), c.output, c.output == ir::OutputTransform::Srgb ? 8u : 10u};
+    s.frame = {.grain_seed = finish_seed(12345), .output = c.output, .bits = c.output == ir::OutputTransform::Srgb ? 8u : 10u};
     s.prepare();
     const auto records = reference::records_of(c.width, c.height, reference::glowing(l, s.finish.bloom_from));
     if (c.given) s.records = records;
@@ -483,7 +483,7 @@ TEST(FinishGpu, ACaptionOverAFlameStaysTextWhite) {
   FinishShot s;
   s.light = &l;
   s.finish.bloom = 0.1f, s.finish.grain = 0.007f;
-  s.frame = {finish_seed(3), ir::OutputTransform::Pq, 10};
+  s.frame = {.grain_seed = finish_seed(3), .output = ir::OutputTransform::Pq, .bits = 10};
   for (U i = 0; i < width * height; ++i) {
     const U one = reference::half_bits(1);
     const bool in = i % width >= 32;
