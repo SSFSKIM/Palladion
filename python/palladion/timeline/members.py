@@ -76,6 +76,7 @@ class Place:
 
 def swaps(item) -> list[tuple]:
     """`(what goes, what takes its place)` of an animation after which another object stands for its own."""
+    from palladion.mobject.collection import Group
     from palladion.morph.fade import FadeTransform
     from palladion.morph.matching import TransformMatchingShapes
     from palladion.morph.transform import ReplacementTransform
@@ -87,7 +88,10 @@ def swaps(item) -> list[tuple]:
         return [(item.mobject, item.target_mobject)]
     if not isinstance(item, Animation) or isinstance(item, AnimationGroup) or type(item).replaces is Animation.replaces:
         return []
-    return [(source, h) for h, source in item.replaces()]
+    of: dict[int, tuple] = {}  # id of what goes -> it, and all that this item puts in its place
+    for h, source in item.replaces():
+        of.setdefault(id(source), (source, []))[1].append(h)
+    return [(source, those[0] if len(those) == 1 else Group(*those)) for source, those in of.values()]
 
 
 def _pairs(item) -> bool:
