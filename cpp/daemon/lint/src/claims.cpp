@@ -72,7 +72,8 @@ std::vector<char> drawn_nodes(const Elements& e, const eval::EvaluatedScene& s, 
       if (e.nodes[i]->kind_type() == S::NodeKind::Surface)
         drawn[i] = 1;
       else if (flat(n) && !ink.box(s, i).empty())
-        drawn[i] = (eval::fill_shows(n[P::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(n), n[P::StrokeOpacity][0])) &&
+        drawn[i] = n[P::TrimStart][0] < n[P::TrimEnd][0] &&  // begun to be drawn
+                   (eval::fill_shows(n[P::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(n), n[P::StrokeOpacity][0])) &&
                    !ink.off_frame(s, i);
     }
     if (drawn[i] && e.nodes[i]->parent() >= 0) drawn[std::size_t(e.nodes[i]->parent())] = 1;
