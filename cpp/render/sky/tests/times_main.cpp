@@ -3,9 +3,9 @@
 //   pld-sky-times PACKAGE FRAMES [WIDTH HEIGHT [STEPS [GROUP]]]
 //       FRAMES: first-last. STEPS: past 1, blurred as a film's
 //       frames are. GROUP: one of sky.h's qualities. A line of JSON on standard output: of the frames in which
-//       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's of this module's nodes; and
+//       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's; and
 //       the middle of what the key views cost, where one was; the mean of all frames; and how many of each kind of
-//       structure and of key views were built in one.
+//       structure and of key views were built in one; and each node by itself, where a frame has several of a kind.
 #include <iostream>
 #include <map>
 #include <numeric>
@@ -43,7 +43,7 @@ TEST(Package, Times) {
     auto& s = *preset.settings;
     s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
     for (auto& line : preset.class_preferences)
-      if (line->node == kSkyLight || line->node == kKeyLight) line->implementations = {group};
+      if (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight) line->implementations = {group};
   }, parts);
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,
@@ -51,7 +51,7 @@ TEST(Package, Times) {
   LocalResolver resolver(*dev, dev->derivedBudget());
   LocalCapacityTable capacities;
   std::map<ir::Hash, U> last;  // when a product was last asked for: this resolver puts nothing away by itself
-  std::map<std::string, std::vector<double>> nodes, passes, keys;  // by frame
+  std::map<std::string, std::vector<double>> nodes, passes, keys, each;  // by frame
   std::vector<double> all, every;
   std::size_t known = 0;
   std::map<std::string, U> built;  // what is kept from frame to frame, made in all of them
@@ -84,15 +84,17 @@ TEST(Package, Times) {
       ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times));
       if (again) continue;
       if (!k) break;  // the first builds what the others find
-      std::map<std::string, double> of, one;
+      std::map<std::string, double> of, one, own;
       double sum = 0;
       for (const auto& [name, ns] : times) {
         const std::string node = name.substr(0, name.find('#')), pass = name.substr(std::min(name.find('.', name.find('#')), name.size()));
         of[node] += double(ns) / 1e6, sum += double(ns) / 1e6;
-        if (node == kSkyLight || node == kKeyLight) one[node + pass] += double(ns) / 1e6;
+        own[name.substr(0, name.size() - pass.size())] += double(ns) / 1e6;
+        one[node + pass] += double(ns) / 1e6;
       }
       const bool lit = std::ranges::any_of(times, [](const auto& t) { return t.first.starts_with(kKeyLight); });
       for (const auto& [name, ms] : of) (lit ? keys : nodes)[name].push_back(ms);
+      for (const auto& [name, ms] : own) each[name].push_back(ms);
       every.push_back(sum);
       if (!lit) all.push_back(sum);
       for (const auto& [name, ms] : one)
@@ -109,7 +111,7 @@ TEST(Package, Times) {
   std::printf("{\"frames\":%zu,\"without_a_key_view\":%zu,\"ms\":%.3f,\"mean_of_all\":%.3f", frames.size() - 1, all.size(), middle(all),
               std::accumulate(every.begin(), every.end(), 0.0) / double(every.size()));
   for (const auto& [kind, n] : built) std::printf(",\"%s a frame\":%.3f", kind.c_str(), double(n) / double(frames.size() - 1));
-  say("nodes", nodes), say("with_a_key_view", keys), say("passes", passes);
+  say("nodes", nodes), say("with_a_key_view", keys), say("passes", passes), say("each", each);
   std::printf("}\n");
 }
 

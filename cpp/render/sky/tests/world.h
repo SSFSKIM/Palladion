@@ -151,13 +151,13 @@ struct World {
     p->settings->output_width = width, p->settings->output_height = height;
     p->settings->shutter_steps = steps, p->settings->samples_3d = 4;
     for (auto& line : p->class_preferences)
-      if (line->node == kSkyLight || line->node == kKeyLight) line->implementations = {group};
+      if (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight) line->implementations = {group};
     std::string why;
     const auto preset = resolve_preset(*p, *registry, d.deviceClass(), d.facts(), &why);
     ASSERT_TRUE(preset) << why;
     const auto settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
 
-    Lit lit = Lit::of(desc, *preset);
+    Lit lit = Lit::of(desc, *preset, {});
     GraphBuilder b(*registry);
     const auto surfaces = b.add(view3d::kSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(step)}, {{}});
     const auto light = lit.add(b, surfaces, step, whole);

@@ -81,8 +81,8 @@ struct TodayRoots {
   };
   std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, const FirstView* first)> shares{};
   /// And where `lit`: adds the node that says how much of the light from all round arrives there (cpp/render/sky), of the
-  /// same view. None, or none added: all of it.
-  std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity)> around{};
+  /// same view. None, or none added: all of it. `first`: as `shares` has it.
+  std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, const FirstView* first)> around{};
   /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
   /// of those that fade and one of those of glass, where the step has them.
 };

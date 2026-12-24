@@ -164,6 +164,26 @@ TEST(Casters, ASurfaceHasAStructureForEveryStepShown) {
   }
 }
 
+TEST(Casters, SmallSurfacesOfOneNodeAreOneStructure) {
+  const auto glass = [](float leaf) {
+    auto s = surface({leaf});
+    s.translucent = true;
+    return s;
+  };
+  auto aside = surface({5});
+  aside.model = {at(1)};
+  // Glass follows glass by the draws' order, so that an instance and a geometry are its draw; what is opaque need not.
+  const auto c = Casters::of(frame({surface({0}), glass(1), glass(2), surface({3}), glass(4), aside}), 1);
+  ASSERT_EQ(c->parts.size(), 4u);
+  EXPECT_EQ(c->parts[0].more, std::vector<U>{3});
+  EXPECT_EQ(c->parts[1].more, std::vector<U>{2});
+  EXPECT_TRUE(c->parts[2].more.empty() && c->parts[3].more.empty());
+  EXPECT_TRUE(c->parts[0].opaque && !c->parts[1].opaque);
+  ASSERT_EQ(c->parts[1].sheets.size(), 2u);
+  EXPECT_NE(c->parts[1].sheets[0].offset, c->parts[1].sheets[1].offset);
+  EXPECT_EQ(c->placed.size(), 4u);
+}
+
 TEST(Casters, WhatIsFlattenedCastsAndWhatIsNothingDoesNot) {
   const float nan = std::numeric_limits<float>::quiet_NaN();
   const auto c = Casters::of(frame({draw(1, {at(0, 1, 0)}), draw(1, {at(0, 0, 0)}), draw(1, {at(0, 0, 1)}), draw(1, {at(nan)}),

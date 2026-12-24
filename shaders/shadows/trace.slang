@@ -172,7 +172,7 @@ float letBy(CastScene glass, ShadowFrame* f, float3 from, float3 way, float far,
     q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            took = min(took + ((uint*)(f + 1))[q.CandidateInstanceID()], kTakesAll);
+            took = min(took + ((uint*)(f + 1))[q.CandidateInstanceID() + q.CandidateGeometryIndex()], kTakesAll);
             hit = max(hit, q.CandidateTriangleRayT());
         }
     return took == 0u ? 1.0 : exp2(-float(took) / float(kTakes));
