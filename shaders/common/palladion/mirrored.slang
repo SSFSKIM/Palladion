@@ -56,8 +56,15 @@ float3 matteShare(float3 diffuse, float3 once) {
     return left;
 }
 
-// The first bounce's light with that of the others. Neither this nor matteShare is fused with the sum it goes into: a
-// compiler that may fuse one of the two takes another in another kernel.
+// The matte part of a lamp's light, by its cosine.
+[ForceInline]
+float3 matteOfLamp(float3 matte) {
+    precise float3 one = matte * 0.318309886;
+    return one;
+}
+
+// The first bounce's light with that of the others. Neither this nor the matte parts are fused with the sum they go into: a
+// compiler that may fuse one of the two takes another in another kernel, and in a loop over lamps than without one.
 [ForceInline]
 float3 withBounces(float3 once, float3 bounces) {
     precise float3 all = once * bounces;

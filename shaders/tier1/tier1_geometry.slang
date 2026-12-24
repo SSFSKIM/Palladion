@@ -78,7 +78,7 @@ void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, flo
         float nh = saturate(dot(n, h));
         float vh = saturate(dot(v, h));
         float3 F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-        float3 brdf = matte / kPi + withBounces(F * (ggxD(nh, a) * smithV(nv, nl, a)), bounces);
+        float3 brdf = matteOfLamp(matte) + withBounces(F * (ggxD(nh, a) * smithV(nv, nl, a)), bounces);
         L += brdf * gScene.step.lightE[k].rgb * nl;
     }
 }

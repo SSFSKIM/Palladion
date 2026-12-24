@@ -181,7 +181,7 @@ LampLight directionLight(Scattering s, Lobe lobe, float3 l, float3 illuminance) 
     float vh = saturate(dot(s.toEye, h));
     float3 F = s.f0 + (1.0 - s.f0) * pow(1.0 - vh, 5.0);
     LampLight o;
-    o.diffuse = lobe.matte / kLampPi;
+    o.diffuse = matteOfLamp(lobe.matte);
     o.mirrored = withBounces(F * (ggxHeight(nh, s.width) * ggxVisible(s.nv, nl, s.width)), lobe.bounces);
     o.light = illuminance;
     o.cosine = behind ? 0.0 : nl;
@@ -282,7 +282,7 @@ LampLight discLight(Scattering s, Lobe lobe, float3 l, float chord, float3 illum
     float g = 1.0 - vh, g2 = g * g;
     float3 F = s.f0 + (1.0 - s.f0) * (g2 * g2 * g);
     LampLight o;
-    o.diffuse = lobe.matte * (nl / kLampPi);
+    o.diffuse = matteOfLamp(lobe.matte) * nl;
     o.mirrored = F * mirrored * lobe.bounces;
     o.light = illuminance;
     o.cosine = 1.0;
