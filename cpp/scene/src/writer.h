@@ -436,6 +436,12 @@ class Writer {
   /// where the frame writes it.
   const Stretch3* shared_run3(std::uint32_t x);
   Pose pose(const Scene& sc, std::uint32_t i) const;
+  /// What a Copies' draws share: its rows worked out once for the frame, their looks at its instant alone.
+  struct Rows3 {
+    std::uint32_t node = 0;
+    eval::RowWorking places;
+    std::shared_ptr<const eval::RowWork> looks;
+  };
   Rows3 rows3(const Scene& sc, std::uint32_t copies) const;
   /// Node i's transform in the space of `above`, one of its ancestors or itself: the locals between, never an inverse.
   eval::Mat4 below(const Scene& sc, std::uint32_t i, std::uint32_t above) const;
@@ -528,12 +534,6 @@ class Writer {
     std::vector<float> params;
   };
   std::vector<Kernel3> kernels3_;
-  /// What a Copies' draws share: its rows worked out once for the frame, their looks at its instant alone.
-  struct Rows3 {
-    std::uint32_t node = 0;
-    eval::RowWorking places;
-    std::shared_ptr<const eval::RowWork> looks;
-  };
   std::vector<Rows3> rows3_;  // of the frame's own draws
   struct Copied3 {
     std::uint32_t node = 0, run = 0, draw = 0, rows = 0;  // rows: in rows3_
