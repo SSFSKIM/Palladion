@@ -36,7 +36,6 @@ double blended(Blend mode, double s, double as, double b, double ab) {
   switch (mode) {
     case Blend::Normal: return s + (1 - as) * b;
     case Blend::Plus: return s + b;
-    case Blend::Atop: return ab * s + (1 - as) * b;
     case Blend::Multiply: return apart + s * b;
     case Blend::Screen: return apart + s * ab + b * as - std::min(s * b, b * as);
     case Blend::Darken: return apart + std::min(s * ab, b * as);
@@ -56,7 +55,7 @@ void lay(Rgba& below, const Rgba& s, Blend mode) {
   below.r = std::min(1.0, blended(mode, s.r, s.a, below.r, ab));
   below.g = std::min(1.0, blended(mode, s.g, s.a, below.g, ab));
   below.b = std::min(1.0, blended(mode, s.b, s.a, below.b, ab));
-  if (mode != Blend::Plus && mode != Blend::Atop) below.a = std::min(1.0, s.a + (1 - s.a) * ab);
+  if (mode != Blend::Plus) below.a = std::min(1.0, s.a + (1 - s.a) * ab);
 }
 
 }  // namespace

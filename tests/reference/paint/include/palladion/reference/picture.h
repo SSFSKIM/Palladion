@@ -94,7 +94,7 @@ struct Paint {
   bool operator==(const Paint& o) const;
 };
 
-enum class Blend : std::uint8_t { Normal, Plus, Screen, Multiply, Darken, Lighten, Overlay, SoftLight, Atop };
+enum class Blend : std::uint8_t { Normal, Plus, Screen, Multiply, Darken, Lighten, Overlay, SoftLight };
 
 /// What is composited alone, on nothing, and then laid down as one picture. Group 0 is the frame.
 struct Group {
