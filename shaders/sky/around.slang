@@ -925,6 +925,43 @@ void csAskMoved(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at
 [numthreads(8, 8, 1)]
 void csAskFresh(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) { askTile<Ask::Fresh>(tileAt(kAsk, group.x), lane.xy, at); }
 
+// Where a key view's tile gets little of the sky, as deep in a room, its pixels' first surfaces ask kMore more, of two sets of
+// others: what is missing or too much shows there as blotches, which are seen in the dark from a third of a code on, and in a
+// bright place from one.
+static const uint kMore = 16u, kMoreSets = 2u;
+static const float kDark = .2;
+groupshared float groupGets[64];
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csAskMore(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
+    const int2 p = int2(id.xy);
+    const bool here = all(id.xy < size());
+    Pixel x = {};
+    if (here) x = pixelAt(p);
+    float has = -1.0;  // nothing lit
+    if (x.count != 0u) {
+        const Found v = unpackFound(g.work[workAt(p, kFirstSurface)]);
+        if (v.whole > 0.0) has = openness(v).x;
+    }
+    groupGets[at] = has;
+    GroupMemoryBarrierWithGroupSync();
+    if (has < 0.0) return;
+    float sum = 0.0, of = 0.0;
+    [ForceUnroll] for (uint q = 0; q < 64u; ++q) sum += max(groupGets[q], 0.0), of += groupGets[q] >= 0.0 ? 1.0 : 0.0;
+    if (sum <= 0.0 || sum > kDark * of) return;
+    const uint2 block = id.xy >> 2;
+    const uint set = block.x & 3u | (block.y & 3u) << 2, rays = g.frame->rays, share = shareOf(id.xy) & 15u;
+    const Spot spot = spotOf(id.xy, surfaceIn(x, p, 0u));
+    Found all = foundAt(workAt(p, kFirstSurface));
+    const float one = float(rays) / float(rays + kMore * kMoreSets), each = float(kMore) / float(rays + kMore * kMoreSets);
+    all.out *= one, all.free *= one, all.asked *= one, all.whole *= one, all.opens = times(all.opens, one);
+    for (uint n = 0; n < kMoreSets; ++n) {
+        const Rays r = rayed(Ask::All, false, spot, setOf((set + 5u + 6u * n) & 15u), share * kMore, kMore);
+        all.out += r.sum.out * each, all.free += r.sum.free * each, all.asked += r.sum.asked * each, all.whole += r.sum.whole * each, all.opens = plus(all.opens, r.sum.opens, each);
+    }
+    keepFound(workAt(p, kFirstSurface), all);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csEdges(uint3 id : SV_DispatchThreadID) {

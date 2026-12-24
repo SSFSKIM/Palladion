@@ -96,7 +96,8 @@ std::vector<Step> make(Form form) {
   const auto report = [&] { out.push_back({"report", "", {}, 0, {{Own, Read}, {Report, Write}}, gpu::PassKind::Copy}); };
   const auto ask = [&](const char* name, const char* asked, const char* alone, const char* own, const char* across, const char* down, Uses scenes) {
     if (key) out.push_back({name, asked, Module::Rays, 8, with(with(seen, scenes), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Work, Write}, {Edge, Write}})});
-    else out.push_back({name, asked, Module::Rays, kAsk, with(with(with(seen, scenes), lent), {{Tiles, Read, true}, {Work, Write}, {Edge, ReadWrite}})});
+    if (key) out.push_back({"ask more", "csAskMore", Module::Rays, 8, with(with(seen, scenes), {{Work, ReadWrite}})});
+    if (!key) out.push_back({name, asked, Module::Rays, kAsk, with(with(with(seen, scenes), lent), {{Tiles, Read, true}, {Work, Write}, {Edge, ReadWrite}})});
     out.push_back({"edges", "csEdges", Module::Rays, 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}});
     out.push_back({"alone", alone, Module::Rays, kEdge, with(with(seen, lent), {{Tiles, Read, true}, {Work, Read}, {Edge, Read}, {Own, ReadWrite}})});
     out.push_back({"own", own, Module::Rays, kList, with(with(seen, scenes), {{Own, Read, true}, {Work, ReadWrite}})});
