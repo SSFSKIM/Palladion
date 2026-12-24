@@ -130,10 +130,21 @@ inline Seen check_streams(const CpuStep& step) {
     listed[tile] = 1;
     return tile;
   };
-  const auto empty = part(lists.empty, 1), flat = part(lists.flat, 2), values = part(lists.values, 5);
+  const auto empty = part(lists.empty, 1), flat = part(lists.flat, 2), values = part(lists.values, 5), stored = part(lists.stored, 2);
   const std::array edged{part(lists.edged, 2), part(lists.few, 2), part(lists.many, 2)};
   const std::array complex{part(lists.complex, 2), part(lists.few_complex, 2), part(lists.many_complex, 2)};
   hold(size_t(end) + 1 == tiles.size(), "the lists do not fill the stream");
+  {
+    std::vector<uint32_t> want((v.index.size() + 31) / 32 * 2);
+    for (const auto& list : edged)
+      for (size_t i = 0; i < list.size(); i += 2) want[list[i] / 32 * 2] |= 1u << (list[i] % 32);
+    uint32_t before = 0;
+    for (size_t k = 0; k < want.size(); k += 2) {
+      want[k + 1] = before;
+      for (uint32_t bits = want[k]; bits; bits &= bits - 1) ++before;
+    }
+    hold(std::ranges::equal(stored, want) && before == lists.stored_tiles(), "the stored tiles' bits differ");
+  }
   for (size_t i = 0; i < lists.empty.count; ++i) {
     const uint32_t t = take(empty, i, 1);
     hold(v.tile(t).empty() && every(t, lists.nothing.y5, 0), "a tile with a record listed as empty");

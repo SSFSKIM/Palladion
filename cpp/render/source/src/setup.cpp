@@ -16,6 +16,7 @@
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/fused_outputs.h"
+#include "palladion/render/loop/mix.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/package/node.h"
@@ -83,6 +84,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     loop::register_fused_outputs(r);
     view3d::register_raster_outputs(r);
   }
+  loop::register_mix(r);  // for whom it mixes nothing too: a film's shot and its passages then share what is stored
   return r.freeze();
 }
 

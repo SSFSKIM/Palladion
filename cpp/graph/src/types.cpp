@@ -173,6 +173,7 @@ std::function<ProductType(const TypeArgs&)> fixed(ProductType t) {
 }
 
 bool reads_ids(const PortDecl& port, std::uint32_t e) {
+  if (port.other_contexts) return false;
   switch (port.ids_reads) {
     case IdsRead::All: return true;
     case IdsRead::First: return e == 0;
@@ -214,6 +215,10 @@ bool well_formed(const NodeKind& k, std::string* error) {
     if (port.other_frames && port.ids_reads != IdsRead::All)
       return fail("port '" + port.name +
                   "' reads other frames and declares which elements' ids it reads; ids are frame-local");
+  for (const PortDecl& port : k.inputs)
+    if (port.other_contexts && (port.other_frames || port.ids_reads != IdsRead::All))
+      return fail("port '" + port.name + "' reads whole pictures and declares " +
+                  (port.other_frames ? "that it reads other frames" : "which elements' ids it reads; it reads none"));
   if (k.frame_cache && (k.stage != Stage::Output || k.conversion != Conversion::OutputEncode || k.inputs.size() != 1 ||
                         k.inputs[0].list || k.inputs[0].other_frames))
     return fail("declares the frame cache's layout and is no output encode reading one picture");
@@ -222,6 +227,8 @@ bool well_formed(const NodeKind& k, std::string* error) {
     if (k.identity->input >= k.inputs.size()) return fail("an identity reading no port");
     const PortDecl& in = k.inputs[k.identity->input];
     if (in.list || in.other_frames) return fail("an identity reading a list or another frame ('" + in.name + "')");
+    // Its readers would read another context's node through ports of their own.
+    if (in.other_contexts) return fail("an identity reading whole pictures ('" + in.name + "'), which may be of another context");
   }
   return true;
 }

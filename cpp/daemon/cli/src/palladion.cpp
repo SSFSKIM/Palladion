@@ -70,7 +70,7 @@
 // with something that only the loop draws (a gradient, a group that shows as one, ...), whose render and keys are its too.
 // chunks is a worker's half of master: it encodes into DIR the chunks of the video that start in
 // frames A to B - 1 (default: all), so ranges that meet cover every chunk once wherever they are
-// cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash", "renderer", "bits"}. It keeps no
+// cut, a film's passage being whole that range's which has its first frame, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash", "renderer", "bits"}. It keeps no
 // state but DIR: run again, it makes what is missing there. master --chunks DIR joins what workers
 // made, given the same package, preset, size, look, shutter, sink, bits and output, and encodes only what no DIR has. A chunk of
 // another backend, shader pack or colour configuration is refused, and one of another engine build
@@ -526,7 +526,7 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   if (a.sink == "nv12") throw Usage("palladion chunks encodes: --sink takes hardware or readback");
   const auto start = std::chrono::steady_clock::now();
   cli::PictureOptions o;
-  std::vector<cli::Film::Shot> shots;
+  cli::Film shown;  // or a package, as its one shot
   std::string what;  // the JSON's word for what was encoded
   {
     std::ifstream in(a.package, std::ios::binary);
@@ -542,11 +542,11 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
                      film ? "--package-hash is a package's, and this is a film" : error.c_str());
         return kError;
       }
-      shots = std::move(film->shots);
-      what = "\"shots\": " + std::to_string(shots.size());
+      shown = *std::move(film);
+      what = "\"shots\": " + std::to_string(shown.shots.size());
     } else {
-      shots.push_back({"", a.package, a.expected_hash.empty() ? package_hash(a) : a.expected_hash, 0, 0, 0});
-      what = "\"package_hash\": " + escape(shots[0].package_hash);
+      shown.shots.push_back({.name = "", .package = a.package, .package_hash = a.expected_hash.empty() ? package_hash(a) : a.expected_hash});
+      what = "\"package_hash\": " + escape(shown.shots[0].package_hash);
     }
   }
   o.preset = a.preset, o.look = a.look, o.sink = a.sink, o.width = a.width, o.height = a.height;
@@ -564,7 +564,7 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   }
   std::optional<std::vector<cli::Picture>> pictures;
   try {
-    pictures = cli::make_pictures(c, o, shots);
+    pictures = cli::make_pictures(c, o, shown);
   } catch (...) {
     if (a.cache) palladion::media::boundStore(o.store, palladion::media::storeBound());
     throw;
