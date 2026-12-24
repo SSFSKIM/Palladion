@@ -138,7 +138,6 @@ class Scene:
             self._camera_handle = camera._give(self)
         self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
-        self._in_front = None  # the foreground at the script's line, once a line after a play changed it
         self.narrations: list = _ScoreList()
         self.generated: list = _ScoreList()  # images and videos (`image`, `video`), in declaration order
         self._sounds: list = _ScoreList()  # `add_sound`, in script order
@@ -491,20 +490,9 @@ class Scene:
     def remove_foreground_mobject(self, mobject) -> Scene:
         return self.remove_foreground_mobjects(mobject)
 
-    def _foreground_says(self, item) -> None:
-        """Has the foreground, as `item`, which a line or a `Do` played, leaves it."""
-        from palladion.animation.remove import Remove
-
-        gone = isinstance(item, Remove)
-        said = False if gone else next((v for what, _, v in item._said() if what == "foreground"), None)
-        if said is not None:
-            given = vars(item).get("_subjects_given") or item.mobjects
-            left = _restructured(self.foreground_mobjects, {id(m) for m in given} if said or gone else _families(given))
-            self._in_front = left + list(given) if said else left
-
     @property
     def foreground_mobjects(self) -> list:
-        return list(self._foreground if self._in_front is None or plain_reads._OFF else self._in_front)
+        return list(self._foreground) if self._script is None or plain_reads._OFF else self._script.facts.foreground()
 
     def remove(self, *mobjects) -> Scene:
         """Takes `mobjects` off the lists as Manim's `Scene.remove` does (its

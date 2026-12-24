@@ -427,7 +427,7 @@ class AnimationBuilder(Animation):
         return self
 
     def __getattr__(self, name: str):
-        if name.startswith("_") and name not in IN_PLACE or "_views" not in self.__dict__:
+        if name.startswith("_") and name not in IN_PLACE and name != "_paint_each" or "_views" not in self.__dict__:
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
         real = self.mobjects[0]
         if "_read_only" in real.__dict__ and callable(getattr(type(real), name, None)):  # a method, not a probe

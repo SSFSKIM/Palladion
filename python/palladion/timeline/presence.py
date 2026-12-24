@@ -1163,7 +1163,7 @@ class PresenceMixin:
         stands = {}  # node id -> the ids of what it counts as: itself, and what it took the place of
         over: dict[int, frozenset] = {}  # node id -> what lay over it when it left
         zs = {}  # node id -> its z_index now, a number or what it follows
-        z_said = {id(n) for _, n, _ in z}
+        z_given: set = set()  # what has been given a z_index by now
         inherited: list = []  # the changes of `z_index` that come with another's place
         last: dict[_Placement, _Placement] = {}  # a placement -> the latest that took its place
 
@@ -1215,7 +1215,7 @@ class PresenceMixin:
         def takes_z(n: Node, source: _Placement, edge: _Event) -> None:
             """`n`, in `source`'s place, has its `z_index`, unless it has said one of its own."""
             stand_in = isinstance(n, Morph) or n.type_name == "Morphs"  # which has its source's of before the film
-            said = getattr(n, "_z_said", False) or id(n) in z_said or isinstance(
+            said = getattr(n, "_z_said", False) or id(n) in z_given or isinstance(
                 n.base("z_index"), Expr) or n.base("z_index") != 0
             if source.owner is not None or said and not stand_in:
                 return
@@ -1240,7 +1240,7 @@ class PresenceMixin:
             for q in stack[min(at, default=0):max(at, default=0)]:
                 if id(q.node) in here and id(q.node) not in own and writes[id(q.node)][-1] is q and level(q) == level(its[0]):
                     e = apart(item, handle, between=q.node)
-                    if any(x.move is not None or id(x.node) in z_said for x in (q, *its)) or any(
+                    if any(x.move is not None or id(x.node) in z_given for x in (q, *its)) or any(
                             q.node is n for n in item._between):
                         raise e
                     import warnings
@@ -1253,15 +1253,24 @@ class PresenceMixin:
 
         batch = None  # the last move to the back: its item's others go above it
         for group in self._in_time(events):
-            over.update({nid: above(nid) for nid in [x for _, kind, x in group if kind == "out"]
-                         if nid in here and nid in again})
+            leaving: dict = {}  # what leaves together, as each finds the others: all that ends, else one item's
+            for e, kind, nid in group:
+                if kind == "out":
+                    leaving.setdefault(None if self._ends(e) else id(e.item), []).append(nid)
+
+            def leave(which) -> None:
+                over.update({nid: above(nid) for nid in leaving.pop(which, ()) if nid in here and nid in again})
+
+            leave(None)
             for edge, what, arg in group:
                 if what == "out":
+                    leave(id(edge.item))
                     here.discard(arg)
                 elif what == "in":
                     here.add(arg)
                 elif what == "z":
                     zs[id(arg[0])] = arg[1]
+                    z_given.add(id(arg[0]))
                 elif what == "front":
                     n, on = arg
                     if id(n) in writes and writes[id(n)][-1].front != on:
@@ -1355,7 +1364,8 @@ class PresenceMixin:
             top, deep = n, 0
             while top.parent is not None and top.parent is not self.core.root:
                 top, deep = top.parent, deep + 1
-            if site is None or top is n or id(top) not in at or isinstance(v, Expr) or n.parent.type_name == "Morphs":
+            if site is None or top is n or id(top) not in at or isinstance(v, Expr) or n.parent.type_name == "Morphs" \
+                    or top.type_name == "MorphPoints":  # which no author made
                 continue
             k, its, front = at[id(top)]
             passed = None if its is None else next(

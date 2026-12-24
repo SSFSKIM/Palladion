@@ -80,6 +80,7 @@ class Order:
         self.core = core
         self.on_words = on_words
         self.has_words = False
+        self._play, self._by_words = play, None
         self.places: dict[int, tuple] = {}  # id(item) -> (its group, its index there)
         self.edges: dict[tuple, list] = {}  # point -> [(a later point, by at least this many flicks)]
         self._reach: dict[tuple, tuple] = {}  # point -> (how far each point comes after it, the steps to take)
@@ -162,6 +163,12 @@ class Order:
                 return ("cue", id(point.narration), point.phrase, point.occurrence, at), 0
             return (id(point.narration), "start"), int(self.core.frame_offset(point.offset + at))
         return ("time",), int(self.core.frame_offset(T.to_flicks(point)))
+
+    def by_words(self) -> Order:
+        """The order that the words ask for, where each is said on time."""
+        if self._by_words is None:
+            self._by_words = Order(self._play, self.core, on_words=self)
+        return self._by_words
 
     # -- the question ----------------------------------------------------------------------
     def before(self, a, b) -> bool:

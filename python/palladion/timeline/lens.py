@@ -777,11 +777,15 @@ def prepare_items(items):
     replaced = {id(it.mobject) for it in items if isinstance(it, ReplacementTransform)}
     sources = [h for it in items if (h := getattr(it, "_result_source", None)) is not None]
     touched = {id(m) for h in sources for m in _family(h)}
+
+    def drawn_anew(m) -> bool:  # by itself, or among the members it had until a line changed them
+        return id(m) in touched or any(id(x) in touched for x in vars(m).get("_stood", ()))
+
     for item in items:
         item.__dict__.pop("_deferred", None)
         if (touched or replaced) and isinstance(item, Animation) and getattr(item, "_result_source", None) is None:
             slots = replaced and can_project_slots(item)
-            if any((touched and any(id(m) in touched for m in _family(h))) or
+            if any((touched and any(map(drawn_anew, _family(h)))) or
                    (slots and next(slot_sources(h, replaced), None) is not None) for h in _operands(item)):
                 item._deferred = True
                 if _can_prepare(item):

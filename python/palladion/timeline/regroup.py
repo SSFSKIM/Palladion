@@ -76,22 +76,23 @@ class Regrouping:
     def __enter__(self):
         groups = above(self.group)
         for h in groups:
-            if h.node is not None and h._owns_members() and ("_taken_by" in vars(h) or self.state.on_stage(h)):
+            if h.node is not None and h._owns_members() and ("_taken_by" in vars(h) or self.state.facts.on_stage(h)):
                 refuse_owner(self.group, h)
+        self.shown = [h for h in groups if self.state.facts.on_stage(h)]  # as its members of now have it
         self.again = _set_apart(self.state, groups)
         self.before = list(self.group._submobjects)
 
     def __exit__(self, kind, *_):
         if kind is None:
-            _comes_and_goes(self.state, self.group, self.before)
+            _comes_and_goes(self.state, self.group, self.before, self.shown)
             _follow_anew(self.state, self.group)
         for item in self.again():
             self.state._scene()._at_line(item)
 
 
-def _comes_and_goes(state, group, before: list) -> None:
+def _comes_and_goes(state, group, before: list, shown: list) -> None:
     after = group._submobjects
-    if not (shown := [h for h in above(group) if state.on_stage(h)]):
+    if not shown:
         return
     scene = state._scene()
     from palladion.animation.add import Add, _Say
@@ -113,7 +114,7 @@ def _comes_and_goes(state, group, before: list) -> None:
         item._subjects_given = (shown[-1],)  # the outermost, whose slots its members are in
         item._says = says
         scene._at_line(item)
-    if leaves := [m for m in before if not any(m is x for x in after) and not state.on_stage(m)]:
+    if leaves := [m for m in before if not any(m is x for x in after) and not state.facts.on_stage(m)]:
         scene._at_line(Remove(*leaves))
     if (shadow := state.memo.get(id(group))) is not None:  # one that draws something itself, beside its members
         shadow._submobjects = [state.touch(m) for m in after]
@@ -288,7 +289,7 @@ def _set_apart(state, groups: list):
         from palladion.animation import updaters as U
 
         out = []
-        shown = [h for h in groups if state.on_stage(h)]
+        shown = [h for h in groups if state.facts.on_stage(h)]
         for x, on, suspended in running.values():
             if id(x) in old:
                 if on or suspended:

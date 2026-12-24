@@ -260,6 +260,14 @@ class AnimationGroup(Animation):
     def _linear(self) -> bool:
         return self.rate_func is linear
 
+    def _part_of(self, member) -> tuple | None:
+        """When `member` starts and ends, as shares of the group's own time; None where its rate bends that."""
+        whole = float(self.max_end_time)
+        if not self._linear() and whole:
+            return None
+        k = next(i for i, a in enumerate(self.animations) if a is member)
+        return tuple(float(t) / whole if whole else 0.0 for t in self.timings[k])
+
     # -- change: one clip per node and property, piecewise in the group's progress --------
     def _float_timings(self) -> tuple:
         """`(starts, ends, max_end_time)` as floats, made once: the members' run times are fixed
