@@ -373,6 +373,11 @@ class Scene:
         from .animation import _take_tree
         from .script_state import ScriptState
 
+        if self._script is not None and self._script.facts.unlisted:
+            from .regroup import list_anew
+
+            for named in list_anew(self._script, item):
+                self._at_line(named)
         stack = [item]
         while stack:  # each item of the play names it: an edit of what it took says so
             it = stack.pop()

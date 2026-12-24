@@ -47,7 +47,7 @@ class _Taken:
         self.unknown = self.z = None
 
 
-def _swap(item):
+def swap(item):
     """The `_Taken` of an animation after which another object stands for its own, else None."""
     from palladion.animation.follows import Follows
     from palladion.morph.kin import TransformFromCopy
@@ -111,6 +111,7 @@ class Facts:
         self.items: set = set()  # what joined a layout in the film
         self.holder: dict = {}  # id -> what took its place
         self.took: dict = {}  # id -> what it took the place of
+        self.unlisted: dict = {}  # id -> each group whose members changed off the stage (`regroup.list_anew`)
         self.taken: dict = {}  # as `holder`, of what the play at hand has done so far
         self.front = list(scene._foreground)
         self.told: set = set()  # what was given a z_index in the film
@@ -227,14 +228,14 @@ class Facts:
             out.append(_Said(item, do, args, sets, asks, leaf.place, at, share, ends, begins,
                              (edge == "end" and not apart and bool(leaf.groups), i, turn)))
 
-        if (swap := _swap(item)) is not None:
-            asks = tuple(("z_index", id(m)) for m in swap.its) or (("stage", id(swap.old)),)
-            taken = {("taken", id(swap)): None}  # what it takes is known before it has it
-            say(4 if swap.highest else 0, self._take, swap, sets={**_all("stage", _family([swap.old]), False), **taken}, asks=asks,
-                edge="end" if swap.highest else "start")
-            say(5, self._place, swap, edge="end", sets={**taken,
-                **_all("stage", _family([swap.new]), True), **_all("z_index", map(id, _drawn(swap.new)), _INHERITED),
-                ("foreground", id(swap.old)): False, ("foreground", id(swap.new)): _INHERITED, _LISTED: None})
+        if (place := swap(item)) is not None:
+            asks = tuple(("z_index", id(m)) for m in place.its) or (("stage", id(place.old)),)
+            taken = {("taken", id(place)): None}  # what it takes is known before it has it
+            say(4 if place.highest else 0, self._take, place, sets={**_all("stage", _family([place.old]), False), **taken},
+                asks=asks, edge="end" if place.highest else "start")
+            say(5, self._place, place, edge="end", sets={**taken,
+                **_all("stage", _family([place.new]), True), **_all("z_index", map(id, _drawn(place.new)), _INHERITED),
+                ("foreground", id(place.old)): False, ("foreground", id(place.new)): _INHERITED, _LISTED: None})
         front = None if isinstance(item, Remove) else _NOTHING
         for what, h, value in leaf.item._said() if leaf.item is item else (  # of a group's slots now, and the group's own
                 *(x for x in leaf.item._said() if x[1].node is not None), *(x for x in item._said() if x[1].node is None)):

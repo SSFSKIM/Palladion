@@ -59,11 +59,12 @@ class Model:
         self.over.update({x: self.above(x) for x in xs if x in self.lie})
         self.lie = [y for y in self.lie if y not in xs]
 
-    def come(self, x) -> None:
+    def come(self, x, after=0) -> None:
+        """`after`: how many that came with it lie at the back already."""
         if x in self.lie:
             return
         lay = self.over.get(x, set())
-        under = [0] if lay is FIRST else [k for k, y in enumerate(self.lie) if self.stands_for(y) & lay
+        under = [after] if lay is FIRST else [k for k, y in enumerate(self.lie) if self.stands_for(y) & lay
                                           and self.level(y) == self.level(x)]
         self.lie.insert(min(under, default=len(self.lie)), x)
 
@@ -103,15 +104,16 @@ class Model:
         elif what == "set_order":
             self.to_back(its) if given[0] == "back" else [self.to_front(y) for y in its]
         elif what in ("bring_to_front", "add", "add_foreground_mobject", "bring_to_back", "FadeIn"):
+            there = set(self.lie)
             self.put.add(x)
             self.left -= {x, *self.members.get(x, ())}
-            for y in its:
+            for k, y in enumerate(its):
                 if y in self.lie and what != "FadeIn":
                     self.to_front(y)
                 elif what in ("bring_to_front", "bring_to_back"):
                     self.lie.append(y)
                 else:
-                    self.come(y)
+                    self.come(y, sum(z not in there and self.over.get(z) is FIRST for z in its[:k]))
             if what == "bring_to_back":
                 self.to_back(its)
             if what in ("bring_to_back", "add_foreground_mobject"):
@@ -257,6 +259,7 @@ class Film:
             m.members[g].remove(x)
             if was and not m.staged(x):
                 m.leave(m.family(x))
+                m.put -= set(m.family(x))
                 m.foreground = [y for y in m.foreground if y != x]
         elif free := [x for x in self.names() if all(x not in ms for ms in m.members.values())]:
             x = r.choice(free)

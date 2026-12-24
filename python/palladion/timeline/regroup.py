@@ -85,6 +85,8 @@ class Regrouping:
     def __exit__(self, kind, *_):
         if kind is None:
             _comes_and_goes(self.state, self.group, self.before, self.shown)
+            if not self.shown:
+                self.state.facts.unlisted[id(self.group)] = self.group
             if (shadow := self.state.memo.get(id(self.group))) is not None:
                 shadow._submobjects = [self.state.touch(m) for m in self.group._submobjects]
             _follow_anew(self.state, self.group)
@@ -303,6 +305,20 @@ def _set_apart(state, groups: list):
         return out
 
     return again
+
+
+def list_anew(state, item) -> list:
+    """What names, before a play in which one object takes another's place, the groups that are on the stage again and
+    changed their members while they were not."""
+    from .facts import swap
+
+    groups = state.facts.unlisted
+    if not groups or all(swap(it) is None for it in _items([item])):
+        return []
+    there = [h for h in groups.values() if state.facts.on_stage(h)]
+    for h in there:
+        del groups[id(h)]
+    return [_listed(next(g for g in reversed(above(h)) if state.facts.on_stage(g))) for h in there]
 
 
 def _listed(group, *joins):

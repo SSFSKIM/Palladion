@@ -565,6 +565,22 @@ def test_members_change_after_one_was_replaced(film):
     assert {k: round(float(ev.points(k, len(ev.frames) - 1)[:, 1].mean()), 3) for k in "fnec"} == {"f": 0, "n": 1, "e": 1, "c": 1}
 
 
+def test_a_group_that_a_member_brings_back_holds_what_takes_that_members_place(film):
+    a, b, f, G, H = pair_in_a_group()
+    c, n = sq("c", .6), sq("n", .8).shift(2 * RIGHT)
+    s = scene(G, c)
+    s.remove(a)
+    s.remove(b)
+    G.add(c)
+    s.play(ReplacementTransform(c, n), run_time=.2)
+    n.shift(3 * RIGHT)
+    assert G.width == pytest.approx(8.9)
+    G.shift(UP)
+    s.wait(.1)
+    ev = film(s)
+    assert shown(ev) == "n" and np.allclose(ev.points("n", len(ev.frames) - 1).mean(0)[:2], [5, 1], atol=.2)
+
+
 def test_a_group_reads_what_its_member_became_after_another_was_replaced(film):
     a, b, f, G, H = pair_in_a_group()
     n = sq("n", .8).shift(2 * RIGHT)
