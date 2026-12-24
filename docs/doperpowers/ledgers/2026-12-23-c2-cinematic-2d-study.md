@@ -148,6 +148,31 @@ Names are proposals; `C3` settles them.
 - The counts of what a frame is made of are complete for shots 1, 2 and 4, and for shot 3 only for lines, new drawings and layers.
 - These four shots are development scenes from now on. Whatever is tuned on them is judged on others.
 
+## How far beyond these four shots
+
+Asked by the owner on 2026-12-24: "To what extent is what we're building specific to the scholar or few references, or are we building general cinematic 2D?"
+
+The mechanisms are general, and their priority and first defaults come from 33 seconds of film. So the plans were read against kinds of moment that the four shots don't hold. This is a reading of the design pages, not a trial: nothing here was drawn.
+
+| Kind of moment | What carries it | Missing |
+|---|---|---|
+| Two figures who touch, or hand something over | One figure's part before or behind another's for a time; a hand that reaches another's mark | Little. Whether two figures share the heights that throw shadows is not said |
+| **Wind in leaves, grass, a flock** | A drawing and its bend, one by one | **No plan for many copies of one drawing,** each with its own place, phase and tint, as one thing to write and to draw. 3D has such a design (`2026-12-23-many-objects-3d.md`) |
+| **A crowd that acts** | Loops of drawings, as in shot 3 | The same, for a rig. The boy of `C2`'s rigs takes 0.61 ms a frame to describe on a loaded machine, so fifty of him would take about 30 (multiplied, not measured) |
+| **A cape, a curtain, a sail, a wide skirt** | Loose chains for strips; drawn keys | No plan for a sheet with folds in 2D |
+| **One character through many cuts** | The same rig again; a new angle is a new picture | Nothing keeps a design the same from picture to picture, or says where a character's drawings live between scenes |
+| Water, glass, heat, a reflection that ripples | Displacement is in `C2`'s acceptance | Set aside there as "a node of their own"; not designed yet |
+| Wet wash that spreads, ink that runs | The paint from mixed fields, on a picture of when each place is reached | Not tried; an author has no word for it |
+| Smears and other drawn speed | Drawings exchanged | Nothing derived from the motion; small |
+| Painted daylight, several lights, dappled shade | Any number of lights on a form; pictures as masks | Not tried; the only painterly target is one lamp at night |
+| A camera round a thing | Leaning layers, paintings on surfaces in 3D | Designed, not built |
+| Animals | A walk's table with more feet; forms and bends as for people | Planned after face and hands |
+| Speech | | Later, by the owner's choice |
+
+**Most worth deciding early: many copies of one drawing.** It returns in two rows, most outdoor scenes need it, and it touches the package's schema, which is dear to change later. The others can be added behind what is being built.
+
+**Judging.** One held-out shot, with one in reserve, shows that the tools hold for another figure under another light. It can't show that they are general. That takes a set of short shots, each unlike the four, made from the documentation alone by sessions that built none of it.
+
 ## The owner's answers
 
 On 2026-12-24, by choosing among options. The options' wording is the study's; the owner's own words are in quotation marks where there are any.
