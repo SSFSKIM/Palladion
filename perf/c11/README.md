@@ -21,7 +21,7 @@ daemon that sees the scene for the first time. *Again* is the same video once mo
 library's among them. The two rows on a long film are whole commands, at 30 frames a second.
 
 The thirteen shots were unseen when [the forty-seventh](unseen-1.md) was read. What slowed them has been worked on since, `kirchhoff`, `container_port` and
-`cats` most of all, so the next new author will likely get less than the table says. A second set decides that.
+`cats` most of all, so the next new author probably waits longer than the table says. A second set will tell.
 
 **The pictures.** In flat shots 99.9% of the pixels are within 3 of 255 codes of
 the exact picture ([C9's comparison](../../docs/doperpowers/plans/2026-12-24-p1-c9-exact-renderer.md), six of the new
