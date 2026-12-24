@@ -2279,8 +2279,10 @@ std::optional<Mat4i> RangeEvaluator::Impl::world(std::uint32_t node, std::uint32
 
 const LinearMatrix* RangeEvaluator::Impl::outline(std::uint32_t node, const Drawing& n, ir::Diagnostics& d) const {
   if (trial && (*trial->value)[node])
-    return unsupported(d, node, "it draws an outline captured at the start of its change of shape, where " + name(trial->node) +
-                                    " may lie, whose origin is on trial"),
+    return unsupported(d, node, "it changes its shape, and what it becomes is taken from where " +
+                                    (trial->node == node ? "it" : name(trial->node)) +
+                                    " stands, which avoidance is still choosing: change the shape of what does not avoid, or "
+                                    "fade from the one to the other"),
            nullptr;
   if (!baked_nodes({node}, d)) return nullptr;
   const SceneEvaluator* e = evaluator(d);

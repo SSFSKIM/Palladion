@@ -269,9 +269,10 @@ struct Package : Scene {
     bool at_end = false, point = false;
     std::vector<E> move = {};
   };
-  /// An outline the build captures and pairs: x, y of the value of each of its matrix's 4 columns, or 8 with turned ones.
+  /// An outline the build captures and pairs: x, y of the value of each of its matrix's 4 columns, or 8 with turned ones;
+  /// in the place of node `place` where given.
   S::PathSourceUnion captured(const End& from, const End& to, std::uint32_t interval, const std::vector<E>& values,
-                              S::MorphRule rule = S::MorphRule::Manim) {
+                              S::MorphRule rule = S::MorphRule::Manim, std::uint32_t place = kNone) {
     const auto side = [](const End& end) {
       auto out = std::make_unique<S::OutlineEndT>();
       out->node = end.node, out->choice = end.choice, out->at_end = end.at_end, out->point = end.point;
@@ -285,6 +286,7 @@ struct Package : Scene {
     l.captured = std::make_unique<S::OutlineCaptureT>();
     l.captured->source = side(from), l.captured->target = side(to);
     l.captured->interval = interval, l.captured->rule = rule, l.captured->turned = values.size() == 16;
+    l.captured->place = place;
     l.terms.push_back(std::make_unique<S::LinearTermT>());
     l.terms.back()->values = std::make_unique<S::ExprRefT>();
     for (const E& v : values) l.terms.back()->values->outputs.push_back(v.id);

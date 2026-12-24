@@ -702,7 +702,7 @@ TEST(LayoutAvoid, ALabelThatAvoidsAndChangesItsShapeIsRefusedByName) {
   const auto m = messages_of(d, "LAYOUT_UNSUPPORTED");
   ASSERT_FALSE(m.empty()) << et::messages(d);
   EXPECT_TRUE(has(m[0], "avoidance of Path (node 1")) << m[0];
-  EXPECT_TRUE(has(m[0], "captured at the start of its change of shape")) << m[0];
+  EXPECT_TRUE(has(m[0], "it changes its shape, and what it becomes is taken from where it stands")) << m[0];
 }
 
 // ------------------------------------------------------------------ 7. no candidate
