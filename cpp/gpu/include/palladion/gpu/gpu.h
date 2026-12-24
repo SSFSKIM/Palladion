@@ -1232,6 +1232,14 @@ constexpr uint32_t kPushBytes = 128;
 // an entry that reads no block records 0, and only a 0-byte push passes it.
 constexpr uint32_t kPushBytesUnknown = ~0u;
 
+// A typed pointer in a pushed block: the byte its 8 bytes begin at, and its name from the block on ("kinds",
+// "steps[2].overlay").
+struct PushPointer {
+    uint32_t offset = 0;
+    std::string name;
+};
+using PushPointers = std::vector<PushPointer>;
+
 // A shader module as its builder made it: code for both targets, its entry points' declared interfaces, and two marks
 // the builder set. A pipeline is made from a module and one of its entry points (the design's 4.11: one source type,
 // whatever its origin). A module from any builder other than the layer's shader tool has neither mark.
@@ -1250,6 +1258,17 @@ struct ShaderEntry {
     // function takes every block of the module, pushMask, and the backend binds the same bytes at each, so the block
     // read is the same one); 0 when it reads none; kPushBytesUnknown when the module does not record it.
     uint32_t pushBytes = kPushBytesUnknown;
+    // The pointers of that block that must not be null: each typed pointer field, nested ones and each element of an array
+    // too, that the entry's code reads (the tool follows its SPIR-V, and where it cannot tell, a field counts as read),
+    // but one its author marked `[MayBeNull]` (palladion/gpu/push.slang), which the kernel tests or reads under a flag
+    // alone. A dispatch or draw that pushes one of them as zero refuses the recording, by the pass and the field: a kernel
+    // that reads through it reaches memory at zero, which hangs a GPU, and no validation layer tells of it. A draw's are
+    // its two entries' together.
+    // Not among them, so not checked: a DescriptorHandle, an address pushed as a uint64_t, a pointer in memory that the
+    // push points to. Nor does the layer check a dispatch of zero groups or a draw of zero vertices, indices or instances,
+    // which record nothing, a pass of PassKind::Native, whose work it does not see, or an entry with no record (nullopt):
+    // one made by hand, as a package's kernels and exprnodes' are.
+    std::optional<PushPointers> pointers;
 };
 struct ShaderModule {
     std::string id;  // the builder's name for it (a test names a module with no code by its own id)
@@ -1276,6 +1295,13 @@ inline uint32_t pushBytesOf(const ShaderModule& m, std::string_view entry) {
     for (const ShaderEntry& e : m.entries)
         if (e.name == entry) return e.pushBytes;
     return kPushBytesUnknown;
+}
+
+// An entry's pointers that must not be null; null when the module does not record them or does not describe the entry.
+inline const PushPointers* pushPointersOf(const ShaderModule& m, std::string_view entry) {
+    for (const ShaderEntry& e : m.entries)
+        if (e.name == entry) return e.pointers ? &*e.pointers : nullptr;
+    return nullptr;
 }
 
 // A compute entry's threads per group, from the module's reflection; 0 when the module does not describe the entry.
@@ -1339,7 +1365,8 @@ struct RenderPipelineDesc {
 #endif
 class Pipeline;
 namespace detail {
-void setPushBytes(Pipeline&, uint32_t);  // the device that made it
+// The device that made it: its pushed block's bytes, and those of its pointers that must not be null.
+void setPush(Pipeline&, uint32_t bytes, PushPointers);
 }
 
 class Pipeline {
@@ -1361,10 +1388,14 @@ public:
     // sizes is refused when made); kPushBytesUnknown, unchecked, when its module does not record it. Set by the device
     // that made it.
     uint32_t pushBytes() const { return pushBytes_; }
+    // Those of its pointers that a dispatch or draw may not push as zero (ShaderEntry::pointers, of a render pipeline's
+    // two entries together), by offset; empty where its module does not record them.
+    const PushPointers& pushPointers() const { return pushPointers_; }
 
 private:
-    friend void detail::setPushBytes(Pipeline&, uint32_t);
+    friend void detail::setPush(Pipeline&, uint32_t, PushPointers);
     uint32_t pushBytes_ = kPushBytesUnknown;
+    PushPointers pushPointers_;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1498,7 +1529,8 @@ public:
     virtual ~PassEncoder() = default;
     // The GPU address of the slot a declared use names (its first byte): the only way to an address for a slot. Zero
     // for a texture slot, a refused slot, or a kPassNoAddress pass. Zero (and handle() zero, location() empty, native()
-    // null) once the recording has stopped: a stopped recording's pass records nothing more (Recording).
+    // null) once the recording has stopped: a stopped recording's pass records nothing more (Recording). A `use` that is
+    // not one of the pass's refuses the recording by name, here and in handle().
     virtual uint64_t address(uint32_t use) const = 0;
     // The 8-byte value a shader's DescriptorHandle<T> takes for a texture slot a use names (sampled for a Read, storage
     // for a write); for a Structure slot a Compute pass reads, the top-level structure in it, as

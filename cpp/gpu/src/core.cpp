@@ -51,6 +51,7 @@ struct InstrumentCounters {
     std::atomic<uint64_t> hooks{0}, hookNs{0}, hookMaxNs{0};
     std::atomic<uint64_t> admissions{0}, admissionsWaited{0}, walkVisits{0};
     std::atomic<uint64_t> ticketCalls{0}, waitsNothingScheduled{0}, batches{0}, loansDeclined{0};
+    std::atomic<uint64_t> nullPointersPushed{0};
     std::atomic<uint64_t> recordLockWaits{0}, recordLockWaitNs{0}, submitLockWaits{0}, submitLockWaitNs{0};
     std::atomic<uint64_t> lockHoldMaxNs{0};
     std::atomic<uint64_t> backendAllocs[kMemKinds], backendFrees[kMemKinds], backendFreesOffReclaimThread{0};
@@ -163,7 +164,7 @@ Instruments instruments() {
     o.hooks = inst.hooks, o.hookNs = inst.hookNs, o.hookMaxNs = inst.hookMaxNs;
     o.admissions = inst.admissions, o.admissionsWaited = inst.admissionsWaited, o.walkVisits = inst.walkVisits;
     o.ticketCalls = inst.ticketCalls, o.waitsNothingScheduled = inst.waitsNothingScheduled, o.batches = inst.batches;
-    o.loansDeclined = inst.loansDeclined;
+    o.loansDeclined = inst.loansDeclined, o.nullPointersPushed = inst.nullPointersPushed;
     o.recordLockWaits = inst.recordLockWaits, o.recordLockWaitNs = inst.recordLockWaitNs;
     o.submitLockWaits = inst.submitLockWaits, o.submitLockWaitNs = inst.submitLockWaitNs;
     o.lockHoldMaxNs = inst.lockHoldMaxNs, o.holdsTimed = inst.timeHolds.load();
@@ -181,7 +182,7 @@ void resetInstruments() {
                     &inst.hookNs, &inst.hookMaxNs, &inst.admissions, &inst.admissionsWaited, &inst.walkVisits, &inst.ticketCalls,
                     &inst.waitsNothingScheduled, &inst.batches, &inst.loansDeclined, &inst.endedOnHost, &inst.recordLockWaits,
                     &inst.recordLockWaitNs, &inst.submitLockWaits, &inst.submitLockWaitNs, &inst.lockHoldMaxNs,
-                    &inst.backendFreesOffReclaimThread})
+                    &inst.backendFreesOffReclaimThread, &inst.nullPointersPushed})
         a->store(0);
     for (size_t k = 0; k < kMemKinds; ++k) inst.backendAllocs[k] = 0, inst.backendFrees[k] = 0;
     for (size_t r = 0; r < kRoles; ++r) inst.lockWaits[r] = 0, inst.lockWaitNs[r] = 0;
@@ -1632,6 +1633,10 @@ public:
     void settleBuild(const char* call) const;
 
     bool check(Pipeline*, uint32_t pushBytes, std::optional<uint32_t> indirectUse, const char* call, const uint32_t* groups = nullptr);
+    // Refuses a push that holds null where the pipeline's entries read a pointer (ShaderEntry::pointers). Of a call that
+    // check() passed and that records something.
+    bool pointers(const Pipeline&, const void* push, const char* call);
+    bool isUse(uint32_t use, const char* call) const;  // refuses one past the pass's
     // The bump helper's check at a dispatch; `groups` null for an indirect one.
     bool bumpLoad(Pipeline&, const uint32_t* groups, const char* call);
     SlotView view(uint32_t use) const;
@@ -5296,13 +5301,22 @@ void RecordingImpl::drop() {
 
 // ---- Passes ---------------------------------------------------------------------------------------------------------
 
+// REPORT ONLY, for the sweep: names each finding once, counts every one, and lets it pass.
+void reportNull(const std::string& what) {
+    inst.nullPointersPushed.fetch_add(1, std::memory_order_relaxed);
+    static std::mutex m;
+    static std::set<std::string> said;
+    std::lock_guard<std::mutex> l(m);
+    if (said.insert(what).second) std::fprintf(stderr, "palladion gpu: NULL PUSH %s\n", what.c_str());
+}
+
 // A pass's calls take no lock: the recording's graph and bindings are fixed once a pass can open, and one list (with
 // its open pass) is used by one thread at a time. What an open pass names of its slots, while its recording is live:
 // after a stop, nothing (gpu.h, PassEncoder).
 uint64_t PassImpl::address(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || !r.live() || use >= pd.useCount || (pd.flags & kPassNoAddress)) return 0;
+    if (!open || !r.live() || !isUse(use, "address") || (pd.flags & kPassNoAddress)) return 0;
     const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
     if (r.graph->slots[slot].kind != SlotKind::Bytes) return 0;
     return r.slots[slot].address;
@@ -5322,7 +5336,7 @@ std::span<std::byte> PassImpl::stream(uint32_t use) const {
 uint64_t PassImpl::handle(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || !r.live() || use >= pd.useCount) return 0;
+    if (!open || !r.live() || !isUse(use, "handle")) return 0;
     const UseDecl& u = r.graph->uses[pd.firstUse + use];
     if (r.graph->slots[u.slot].kind == SlotKind::Structure) {
         if (pd.kind != PassKind::Compute || !list->nat) return 0;
@@ -5398,6 +5412,27 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, std::optional<uint32_t> in
         return true;
     }
     r.refuseOnRecorder(std::string(call) + ": pass " + r.passName(pass) + ": " + why, true);
+    return false;
+}
+
+bool PassImpl::pointers(const Pipeline& p, const void* push, const char* call) {
+    for (const PushPointer& f : p.pushPointers()) {
+        uint64_t v;
+        std::memcpy(&v, static_cast<const std::byte*>(push) + f.offset, sizeof v);
+        if (v) continue;
+        RecordingImpl& r = *list->rec;
+        reportNull(std::string(call) + ": pass " + r.passName(pass) + ": pipeline '" + p.label() + "' (" + p.module().id +
+                   ") is pushed a null pointer in " + f.name + ", at byte " + std::to_string(f.offset) + ", which its entry reads");
+    }
+    return true;
+}
+
+bool PassImpl::isUse(uint32_t use, const char* call) const {
+    RecordingImpl& r = *list->rec;
+    const uint32_t n = r.graph->passes[pass].useCount;
+    if (use < n) return true;
+    reportNull(std::string(call) + ": pass " + r.passName(pass) + ": use " + std::to_string(use) + " is not one of the pass's " +
+               std::to_string(n));
     return false;
 }
 
@@ -5504,23 +5539,24 @@ bool PassImpl::bumpLoad(Pipeline& p, const uint32_t* groups, const char* call) {
 void PassImpl::dispatch(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y, uint32_t z) {
     RoleScope role_(Role::Recording);
     const std::array<uint32_t, 3> groups{x, y, z};
-    if (!check(p, pushBytes, {}, "dispatch", groups.data()) || !bumpLoad(*p, groups.data(), "dispatch") || !list->nat) return;
-    if (x && y && z) list->nat->dispatch(*p, push, pushBytes, x, y, z);
+    if (!check(p, pushBytes, {}, "dispatch", groups.data()) || !bumpLoad(*p, groups.data(), "dispatch")) return;
+    if (x && y && z && pointers(*p, push, "dispatch") && list->nat) list->nat->dispatch(*p, push, pushBytes, x, y, z);
 }
 void PassImpl::dispatchIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, use, "dispatchIndirect") || !bumpLoad(*p, nullptr, "dispatchIndirect") || !list->nat)
+    if (!check(p, pushBytes, use, "dispatchIndirect") || !bumpLoad(*p, nullptr, "dispatchIndirect") ||
+        !pointers(*p, push, "dispatchIndirect") || !list->nat)
         return;
     list->nat->dispatchIndirect(*p, push, pushBytes, view(use), offset);
 }
 void PassImpl::draw(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, {}, "draw") || !list->nat) return;
-    if (vertices && instances) list->nat->draw(*p, push, pushBytes, vertices, instances);
+    if (!check(p, pushBytes, {}, "draw") || !vertices || !instances || !pointers(*p, push, "draw") || !list->nat) return;
+    list->nat->draw(*p, push, pushBytes, vertices, instances);
 }
 void PassImpl::drawIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, use, "drawIndirect") || !list->nat) return;
+    if (!check(p, pushBytes, use, "drawIndirect") || !pointers(*p, push, "drawIndirect") || !list->nat) return;
     list->nat->drawIndirect(*p, push, pushBytes, view(use), offset);
 }
 // The source is resolved to the range the recording holds (by the Pin's buffer among its Index pins), and the address
@@ -5579,7 +5615,7 @@ void PassImpl::drawIndexed(Pipeline* p, const void* push, uint32_t pushBytes, co
         r.refuseOnRecorder("drawIndexed: pass " + r.passName(pass) + ": " + why, true);
         return;
     }
-    if (indices && instances && list->nat)
+    if (indices && instances && pointers(*p, push, "drawIndexed") && list->nat)
         list->nat->drawIndexed(*p, push, pushBytes, v, src.offset, indices, instances);
 }
 
@@ -9188,6 +9224,17 @@ bool asksRays(const ShaderModule& m) {
 }
 }  // namespace
 
+// The pointers that a pipeline of these entries is not pushed null, by offset, each once.
+static PushPointers pointersOf(const ShaderModule& m, std::initializer_list<std::string_view> entries) {
+    PushPointers out;
+    for (const std::string_view e : entries)
+        if (const PushPointers* some = pushPointersOf(m, e)) out.insert(out.end(), some->begin(), some->end());
+    std::ranges::stable_sort(out, {}, &PushPointer::offset);
+    const auto same = std::ranges::unique(out, {}, &PushPointer::offset);
+    out.erase(same.begin(), same.end());
+    return out;
+}
+
 std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc& desc) {
     std::string error;
     std::shared_ptr<Pipeline> p;
@@ -9204,7 +9251,7 @@ std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc&
         p = backend_->computePipeline(desc, error);
     }
     if (!p) raise(layerIncident(LayerRule::Pipeline, error));
-    else detail::setPushBytes(*p, pushBytesOf(*desc.module, desc.entry));
+    else detail::setPush(*p, pushBytesOf(*desc.module, desc.entry), pointersOf(*desc.module, {desc.entry}));
     return p;
 }
 
@@ -9229,7 +9276,8 @@ std::shared_ptr<Pipeline> DeviceImpl::renderPipeline(const RenderPipelineDesc& d
         parkAt(ParkPoint::PipelineCreate);  // testing: a creation held in the driver
         p = backend_->renderPipeline(desc, error);
         if (p)
-            detail::setPushBytes(*p, v == kPushBytesUnknown || f == kPushBytesUnknown ? kPushBytesUnknown : std::max(v, f));
+            detail::setPush(*p, v == kPushBytesUnknown || f == kPushBytesUnknown ? kPushBytesUnknown : std::max(v, f),
+                            pointersOf(*desc.module, {desc.vertex, desc.fragment}));
     }
     if (!p) raise(layerIncident(LayerRule::Pipeline, error));
     return p;
@@ -9634,7 +9682,10 @@ bool deviceLockHeld(Device& d) {
     return !free;
 }
 
-void setPushBytes(Pipeline& p, uint32_t bytes) { p.pushBytes_ = bytes; }
+void setPush(Pipeline& p, uint32_t bytes, PushPointers pointers) {
+    p.pushBytes_ = bytes;
+    p.pushPointers_ = std::move(pointers);
+}
 
 }  // namespace palladion::gpu::detail
 
