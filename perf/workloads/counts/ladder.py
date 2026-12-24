@@ -342,18 +342,21 @@ def crossing(steps: list[tuple[int, float]], limit: float) -> str:
 
 def table(out: Path) -> tuple[str, bool]:
     rows, all_kinds = read(out), kinds()
-    summary, tables, bad, beside = [], [], [], []
+    summary, authors, tables, bad, beside = [], [], [], [], []
     for kind, k in all_kinds.items():
         counts = sorted({r["count"] for r in rows.values() if r["kind"] == kind})
         if not counts:
             continue
         tables += ["", f"### {kind}", "", f"{' '.join(k.make.__doc__.split())}", ""]
-        made = [rows.get(("author", kind, n, "moving", "")) or rows.get(("author", kind, n, "still", "")) for n in counts]
-        opened = [next((r["open_ms"] for (row, a, b, *_), r in rows.items() if (row, a, b) == ("frame", kind, n) and "open_ms" in r), None) for n in counts]
-        tables += lines(["count", "script, s", "build, s", "package, MB", "open, ms", "picture covered"],
-                        [[f"{n:,}", *((a.get("failed"), None, None) if "failed" in a else (a["script_s"], a["build_s"], a["package_mb"])), o,
-                          next((f"{r['covered']:.0%}" for w in ("moving", "still") for s in ("1", "film") if (r := rows.get(("frame", kind, n, w, s), {})).get("covered", -1) >= 0), None)]
-                         for n, a, o in zip(counts, made, opened) if a])
+        body = []
+        for way in ("moving", "still"):
+            made = [(n, a) for n in counts if (a := rows.get(("author", kind, n, way, "")))]
+            for n, a in made:
+                drawn = [r for x in ("1", "film") if (r := rows.get(("frame", kind, n, way, x)))]
+                body.append([f"{n:,}", way, *((f"not built: {a['failed'][:160]}", None, None) if "failed" in a else (a["script_s"], a["build_s"], a["package_mb"])),
+                             next((r["open_ms"] for r in drawn if "open_ms" in r), None), next((f"{r['covered']:.0%}" for r in drawn if r.get("covered", -1) >= 0), None)])
+            authors += waits(kind, way, [(n, a) for n, a in made if "failed" not in a])
+        tables += lines(["count", "", "script, s", "build, s", "package, MB", "open, ms", "picture covered"], body)
         body = []
         for way in ("moving", "still"):
             for steps in ("1", "film"):
@@ -383,11 +386,25 @@ def table(out: Path) -> tuple[str, bool]:
     head = [f"Milliseconds a frame adds to a video at 1080p: the video's plan and the loop's drawing. The budget is {BUDGET['1']:.2g} ms sharp and {BUDGET['film']:.2g} "
             "with a film's blur. The last four columns are microseconds of one processor, or of the GPU, for one thing more.", ""]
     head += lines(["kind", "", "", "within the budget up to", "twice its smallest at", "what limits it there", "describe", "make", "record", "GPU"], summary)
+    head += ["", "What an author waits for before there is a package. The last three columns are for one thing more.", ""]
+    head += lines(["kind", "", "the script takes 1 s at", "at the most", "script, ms", "build, ms", "package, kB"], authors)
     if beside:
         head += ["", f"Beside more than three processors' work of other programs: {len(beside)} rows, {', '.join(beside[:40])}."]
     if bad:
         head += ["", "**Not measurements:** " + "; ".join(bad)]
     return "\n".join(head + tables), bool(bad)
+
+
+def waits(kind: str, way: str, made: list) -> list[list]:
+    """The row of one ladder's scripts and builds."""
+    if not made:
+        return []
+    n, last = made[-1]
+    slope = [None] * 3
+    if len(made) > 1:
+        m, a = made[-2]
+        slope = [1000 * (last[c] - a[c]) / (n - m) for c in ("script_s", "build_s", "package_mb")]
+    return [[kind, way, crossing([(n, a["script_s"]) for n, a in made], 1.0), f"{text(last['script_s'])} s at {n:,}", *slope]]
 
 
 def judge(kind: str, k, way: str, steps: str, rungs: list) -> list[list]:
