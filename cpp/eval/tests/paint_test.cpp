@@ -191,6 +191,7 @@ TEST(Paints, ABoxFollowsItsUsersShapeAndTwoUsersShareOneDefinition) {
   const auto run = s.frames(kFrames - 1);
   s.t().root = s.seq({run, s.frames(1)});
   const auto m = s.mixture(0, small, wide, run);
+  shown(s, m);
   s.tween(m, P::Value, run, constant({0, 0}), constant({1, 0}));
   const auto shared = s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0});
   for (const auto n : {small, wide}) s.base(n, P::Visible, constant({0}));

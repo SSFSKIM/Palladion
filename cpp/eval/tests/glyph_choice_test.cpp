@@ -78,7 +78,6 @@ ir::Diagnostics validated(Package& s) {
   return d;
 }
 
-const char* kWarp = "its choice varies with time and its Geometry track holds a WarpClip";
 const char* kConstant = "which selects no item";
 
 bool has(const ir::Diagnostics& d, const char* text) { return messages(d).find(text) != std::string::npos; }
@@ -150,9 +149,9 @@ TEST(GlyphChoice, IsRefusedOnEveryKindButAGlyph) {
 
 // ------------------------------------------------------------------ under a warp
 
-TEST(GlyphChoice, ThatVariesWithTimeUnderAWarpIsRefused) {
-  // Tracked, from an expression of time, through a read of something that varies with time; and a
-  // Choice key after the warp clip's end, since the clip's geometry holds after it.
+TEST(GlyphChoice, MayVaryWithTimeUnderAWarp) {
+  // A warp belongs to the drawing it began on, so what a glyph chooses may change under it: tracked, from an expression
+  // of time, through a read of something that varies with time, and after the warp clip's end.
   enum Form { Tween, TweenAfterTheWarp, Time, ReadOfTime };
   for (Form form : {Tween, TweenAfterTheWarp, Time, ReadOfTime}) {
     SCOPED_TRACE(int(form));
@@ -171,8 +170,7 @@ TEST(GlyphChoice, ThatVariesWithTimeUnderAWarpIsRefused) {
     }
     // Through the build's validation, warps being evaluated, and through check_choices alone.
     for (const ir::Diagnostics& d : {validated(c.s), choices(c.s)}) {
-      EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
-      EXPECT_TRUE(has(d, ("node " + std::to_string(c.glyph) + " (Glyph): " + kWarp).c_str())) << messages(d);
+      EXPECT_FALSE(d.contains("PACKAGE_INVALID")) << messages(d);
     }
   }
 }
@@ -397,18 +395,23 @@ TEST(GlyphChoice, AConstantFromASampledTableIsEvaluatedWithItsResource) {
 // ------------------------------------------------------------------ a glyph's placement follows its choice
 
 TEST(GlyphChoice, AWorldOrBoxReadOfAGlyphCarriesItsChoice) {
-  // A warped glyph whose Choice reads the world or the box of a second glyph, whose own Choice
-  // time drives: the read varies with time, through the chosen item's placement.
+  // A read of the world or the box of a glyph whose Choice time drives varies with time, through the chosen item's
+  // placement.
   for (C channel : {C::World, C::AnchorBox}) {
     SCOPED_TRACE(int(channel));
     Choosing c;
     const auto second = c.glyph + 1;  // the equation's second glyph
     c.s.pkg->composition->nodes[second]->kind.AsGlyph()->alternates.emplace_back(20, 21, 0, 0xFFFFFFFFu);
     c.s.tween(second, P::Choice, c.iv, constant({0}), constant({1}));
-    c.warp(c.iv);
-    c.s.base(c.glyph, P::Choice, expr({floor(read(c.s, second, channel, channel == C::World ? 12 : 0, P::Translation)).id}));
-    const ir::Diagnostics d = validated(c.s);
-    EXPECT_TRUE(has(d, ("node " + std::to_string(c.glyph) + " (Glyph): " + kWarp).c_str())) << messages(d);
+    const E x = floor(read(c.s, second, channel, channel == C::World ? 12 : 0, P::Translation));
+    c.s.base(c.glyph, P::Opacity, expr({x.id}));
+    const S::ScenePackage& pkg = c.s.pack();
+    const Graph graph = from_schema(pkg.composition()->expr());
+    std::string error;
+    ir::Diagnostics d;
+    const auto facts = facts_through_reads(pkg, graph, validate(graph, error), d);
+    ASSERT_TRUE(facts) << error << messages(d);
+    EXPECT_TRUE((*facts)[x.id].has_time);
   }
   // Its transform step waits for its Choice: a Choice that reads the glyph's own world or box is a
   // cycle of reads.

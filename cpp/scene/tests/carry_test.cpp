@@ -499,7 +499,7 @@ TEST(SceneCarry, WhereTheBoundCertifiesProductionKeepsThePlainForm) {
 // -- the readers under a moving view group (property 2, condition (a)) ---------------------------
 
 /// The SDK's camera (its scale and translation tweened, its stroke scale read live from |Scale.x|) over
-/// view_group_scene.h's content (a parametric curve, a curve cut to the view, a moving warp, a morph,
+/// view_group_scene.h's content (a parametric curve, a curve cut to the view, a moving warp, a change of shape,
 /// glyphs, a box read in the group's frame, a lattice), with beside it: a square whose colour tweens
 /// while the camera moves (written again in view, no world read); a group whose own translation
 /// tweens below the group, holding a square and a stroke-only square that cross the switch (an
