@@ -51,7 +51,7 @@ bool casts(const scene::FrameDescription&);
 struct Rays {
   std::uint32_t shared, own;
 };
-inline constexpr Rays kRays[] = {{2, 16}, {4, 16}, {4, 32}};
+inline constexpr Rays kRays[] = {{2, 16}, {4, 16}, {4, 32}, {2, 8}, {1, 16}, {1, 8}};
 std::string group_of(const Rays&);  // "shared_rays.2.16"
 
 /// A frame's rays::Scenes as nodes of its graph; at least one of the two.
