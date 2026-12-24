@@ -27,6 +27,8 @@ class Solid {
   /// meeting it accepts is one (it is told the point): what a cutter took away meets nothing.
   bool meets(const Vec3& from, const Vec3& to, const std::function<bool(const Vec3&)>* counts = nullptr) const;
 
+  double area() const { return area_; }
+
   /// `count` points spread evenly over its area, the same ones every time. The first few of them are spread too.
   std::vector<Vec3> strewn(std::size_t count) const;
   /// Its farthest points along 26 ways, so that what is found of its reach from points is right for its corners too.
@@ -44,6 +46,7 @@ class Solid {
   std::vector<Box> boxes_;
   std::vector<Triangle> triangles_;
   Vec3 low_{}, high_{};
+  double area_ = 0;
 };
 
 }  // namespace palladion::names

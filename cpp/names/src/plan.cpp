@@ -121,6 +121,10 @@ std::vector<std::size_t> course(std::span<const double> costs, std::size_t choic
   return out;
 }
 
+std::vector<std::size_t> cheapest(const std::vector<double>& costs, std::size_t choices, double change) {
+  return course(costs, choices, change);
+}
+
 bool cross(const Vec2& p, const Vec2& a, const Vec2& q, const Vec2& b) {
   const auto turn = [](const Vec2& o, const Vec2& u, const Vec2& v) {
     return (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0]);
@@ -199,7 +203,13 @@ Planned plan(const Shot& shot) {
       const std::vector<Vec2>& m = take.smooth.back();
       for (std::size_t t = 0; t + 1 < take.instants; ++t)
         if (std::hypot(m[t + 1][0] - m[t][0], m[t + 1][1] - m[t][1]) * rate > kTooFast) on[t] = 0;
-      take.on.push_back(steady(on, rate));
+      Runs whole = steady(on, rate), cut;
+      for (auto [a, b] : whole) {
+        for (const std::size_t at : word.breaks)
+          if (at > take.first + a && at < take.first + b) cut.push_back({a, at - take.first}), a = at - take.first;
+        cut.push_back({a, b});
+      }
+      take.on.push_back(std::move(cut));
     }
     takes.push_back(std::move(take));
   }

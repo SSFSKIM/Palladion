@@ -37,6 +37,7 @@ struct Place {
 struct Word {
   double width = 0, height = 0;
   std::vector<Place> places;  // one at least
+  std::vector<std::size_t> breaks;  // instants, ascending, at which it goes and comes on anew: its leader ends elsewhere then
 };
 
 /// How much of the frame the thing covers, in cells from the area's lower left corner, row by row.
@@ -91,6 +92,10 @@ struct Planned {
 };
 
 Planned plan(const Shot& shot);
+
+/// The cheapest course through `choices` whose costs at each moment are given row by row: the choice at each. A change
+/// costs `change`.
+std::vector<std::size_t> cheapest(const std::vector<double>& costs, std::size_t choices, double change);
 
 /// How long a place is hidden, or shows, that it is taken note of, in seconds.
 inline constexpr double kShortGap = .35, kShortShow = .8;

@@ -924,6 +924,7 @@ struct SceneEvaluator::Impl {
     S::PropertyId property = S::PropertyId::Translation;
     bool morph = false;  // a Morph path source: `node` alone names it
     S::ClipContent kind = S::ClipContent::Spring;  // else the clip's: a Spring or a StepClip (C3 AD13)
+    bool planned = false;  // a StepClip that the plan of names writes: 1 until then, and no node is masked by it
   };
   std::vector<Unbaked> unbaked;
   std::vector<std::vector<std::uint8_t>> nan_bakes;

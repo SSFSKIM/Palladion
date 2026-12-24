@@ -11,6 +11,7 @@
 #include "palladion/eval/color_range.h"
 #include "palladion/eval/lights.h"
 #include "palladion/eval/morph_bake.h"
+#include "palladion/eval/names.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/shaders.h"
@@ -398,7 +399,8 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   // springs bake before both.
   const bool springs = eval::check_springs_before_morphs(build.view(), diagnostics);
   const bool steps = eval::check_springs_before_steps(build.view(), diagnostics);
-  return expressions && tracks && resources && narrations && generated && sounds && springs && steps;
+  const bool names = eval::check_names(build.view(), diagnostics);
+  return expressions && names && tracks && resources && narrations && generated && sounds && springs && steps;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {
@@ -523,6 +525,34 @@ bool morph_bakes(PackageBuild& build, Diagnostics& diagnostics) {
   return true;
 }
 
+/// The names that the build places (names.h), on the package with every bake that moves anything: adds the samples of their
+/// planned step clips to `baked.tracks`.
+bool names_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
+  const auto* names = build.view().composition()->names();
+  if (!names || !names->size()) return true;
+  const auto so_far = build.closed_so_far(diagnostics);
+  if (!so_far) return false;
+  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
+  if (!package) return false;
+  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
+  auto bakes = eval::bake_names(*package, threads, diagnostics);
+  if (!bakes) return false;
+  auto& tracks = baked(build).tracks;
+  std::erase_if(tracks, [&](const auto& t) {
+    return std::ranges::any_of(*bakes, [&](const eval::Bake& b) { return b.track == t->track && b.clip == t->clip; });
+  });
+  for (eval::Bake& b : *bakes) {
+    auto t = std::make_unique<schema::BakedTrackT>();
+    t->track = b.track;
+    t->clip = b.clip;
+    t->data = std::make_unique<schema::ResourceRef>(build.add_resource(std::move(b.data)));
+    tracks.push_back(std::move(t));
+  }
+  std::sort(tracks.begin(), tracks.end(),
+            [](const auto& a, const auto& b) { return std::pair(a->track, a->clip) < std::pair(b->track, b->clip); });
+  return true;
+}
+
 /// The ranges of surfaces coloured by value (color_range.h), on the package with every other bake: writes
 /// `baked.color_ranges`, by node.
 bool color_ranges(PackageBuild& build, Diagnostics& diagnostics) {
@@ -566,6 +596,7 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   // The trails from the step clips' rows, before the morphs, whose evaluator draws them (C3 V7).
   if (!trail_bakes(build, diagnostics)) return false;
   if (!morph_bakes(build, diagnostics)) return false;
+  if (!names_bakes(build, diagnostics, threads)) return false;
   if (!color_ranges(build, diagnostics)) return false;
   if (!lamps(build, diagnostics)) return false;
 

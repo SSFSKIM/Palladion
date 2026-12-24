@@ -1,0 +1,241 @@
+// Names on things (package.fbs Names) from a package to the values that a frame reads: placed clear of each other and of
+// the thing, gone while their places are hidden, and the same from one frame alone.
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <numbers>
+#include <string>
+#include <vector>
+
+#include "scene_build.h"
+
+namespace palladion::eval::test {
+namespace {
+
+using P = S::PropertyId;
+
+struct Asked {
+  std::uint32_t words, at, show, end, seen;
+};
+
+/// A cube of side 4 that turns once about the upright in `frames`, before a camera 20 away, with a name at each of `points`.
+struct Turning : Package {
+  std::uint32_t whole, cube, eye;
+  std::vector<Asked> names;
+  Turning(std::int64_t frames, const std::vector<std::array<double, 3>>& points, double turns = 1) : Package(30) {
+    whole = t().root = this->frames(frames);
+    eye = camera();
+    base(eye, P::Translation, constant({0, 0, 20}));
+    cube = box(0, 2);
+    const E half = b.time() * b.constant(std::numbers::pi * turns / (double(frames) / 30));
+    expr_clip(cube, P::Rotation, whole, {b.constant(0).id, b.op(ExprOp::Sin, half).id, b.constant(0).id, b.op(ExprOp::Cos, half).id});
+    auto entry = std::make_unique<S::NamesT>();
+    entry->around = {cube}, entry->area = {-6.8, -3.7, 6.8, 3.7}, entry->gap = .14, entry->buff = .35, entry->fade = .3;
+    for (const auto& p : points) {
+      entry->names.push_back(name());
+      S::NamePlaceT& place = *entry->names.back()->places[0];
+      place.node = cube, place.point = std::make_unique<S::Vec3>(p[0], p[1], p[2]);
+    }
+    pkg->composition->names.push_back(std::move(entry));
+  }
+  S::NamesT& entry() { return *pkg->composition->names[0]; }
+
+  std::uint32_t box(std::uint32_t parent, double r) {
+    std::vector<double> at;
+    for (int k = 0; k < 8; ++k)
+      for (int c = 0; c < 3; ++c) at.push_back(k >> c & 1 ? r : -r);
+    S::MeshResourceT m;
+    m.data = std::make_unique<S::ResourceRef>(ref(mesh_data(at, {0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4,
+                                                                 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5})));
+    S::SurfaceT s;
+    s.source.Set(std::move(m));
+    s.double_sided = true;
+    S::NodeKindUnion k;
+    k.Set(std::move(s));
+    return add(std::move(k), parent, "Mesh");
+  }
+  std::uint32_t tracker() {
+    S::NodeKindUnion k;
+    k.Set(S::TrackerT{});
+    return add(std::move(k), 0, "Tracker");
+  }
+  std::uint32_t planned() {
+    const std::uint32_t n = tracker();
+    S::ClipContentUnion u;
+    S::StepClipT st;
+    st.source = S::StepSource::Planned;
+    u.Set(std::move(st));
+    clip(n, P::Value, whole, std::move(u));
+    return n;
+  }
+  std::unique_ptr<S::NameT> name() {
+    auto n = std::make_unique<S::NameT>();
+    n->words = path(0, unit_square());
+    base(n->words, P::Scale, constant({.6, .17, 1}));
+    base(n->words, P::FillOpacity, constant({1}));
+    n->at = planned(), n->show = planned();
+    n->places.push_back(std::make_unique<S::NamePlaceT>());
+    n->places[0]->end = planned(), n->places[0]->seen = planned();
+    names.push_back({n->words, n->at, n->show, n->places[0]->end, n->places[0]->seen});
+    return n;
+  }
+};
+
+E read(Package& s, std::uint32_t node, P property, std::uint32_t component) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node, r->channel = S::ReadChannel::Property, r->property = property, r->component = component;
+  s.pkg->composition->reads.push_back(std::move(r));
+  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+
+/// Why the build refuses it, or nothing.
+std::string refusal(Package& s) {
+  ir::Diagnostics d;
+  const std::vector<std::uint8_t> wire = s.wire();
+  return ir::build_package(wire, d) ? "" : messages(d);
+}
+
+std::array<double, 2> value(const EvaluatedScene& s, std::uint32_t node) { return {s.nodes[node][P::Value][0], s.nodes[node][P::Value][1]}; }
+
+const std::vector<std::array<double, 3>> kPoints{{0, 0, 2}, {1, 1, 2}, {0, 0, -2}, {2, .5, 0}, {-2, -1, 1}, {1.9, 1.9, 2}};
+
+TEST(Names, StandClearAndGoWithTheirPlaces) {
+  Turning s(300, kPoints);
+  const auto b = build(s);
+  ASSERT_TRUE(b && b->container);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  int shown = 0;
+  for (std::int64_t f = 0; f < 300; ++f) {
+    const EvaluatedScene now = e->evaluate(e->grid().frame_start(f));
+    std::vector<std::array<double, 3>> boxes;  // of those on the left, and on the right
+    for (std::size_t k = 0; k < s.names.size(); ++k) {
+      const auto [x, y] = value(now, s.names[k].at);
+      const auto [side, show] = value(now, s.names[k].show);
+      const auto [px, py] = value(now, s.names[k].end);
+      if (show <= .02) continue;
+      ++shown;
+      EXPECT_EQ(std::fabs(side), 1);
+      EXPECT_GT(std::fabs(x) - .6, 2 * std::sqrt(2.) * 9.65 / 20) << "clear of the cube's corners";
+      EXPECT_LE(std::fabs(x) + .6, 6.81);
+      EXPECT_LE(std::fabs(y) + .17, 3.71);
+      for (const auto& other : boxes)
+        if (other[0] * x > 0) EXPECT_GE(std::fabs(other[1] - y), .34) << "two names touch in frame " << f;
+      boxes.push_back({x, y, show});
+      // Its leader ends where the point is, and that faces the camera, or did a moment ago.
+      const double a = 2 * std::numbers::pi * double(f) / 300;
+      const auto& p = kPoints[k];
+      const double qx = p[0] * std::cos(a) + p[2] * std::sin(a), qz = -p[0] * std::sin(a) + p[2] * std::cos(a);
+      const double lens = 4 / std::tan(std::numbers::pi / 8) / (20 - qz);
+      EXPECT_NEAR(px, qx * lens, 1e-6);
+      EXPECT_NEAR(py, p[1] * lens, 1e-6);
+      EXPECT_GT(qz, -.7) << "of name " << k << " in frame " << f;
+    }
+  }
+  EXPECT_GT(shown, 600);
+}
+
+TEST(Names, AFrameAloneIsTheFilms) {
+  Turning s(120, kPoints);
+  const auto b = build(s);
+  ASSERT_TRUE(b && b->container);
+  const auto one = evaluator(*b), two = evaluator(*b);
+  ASSERT_TRUE(one && two);
+  for (std::int64_t f = 0; f < 120; ++f) one->evaluate(one->grid().frame_start(f));
+  for (const std::int64_t f : {97, 3, 60})
+    for (const Asked& n : s.names)
+      for (const std::uint32_t t : {n.at, n.show, n.end, n.seen})
+        EXPECT_EQ(value(one->evaluate(one->grid().frame_start(f)), t), value(two->evaluate(two->grid().frame_start(f)), t));
+}
+
+TEST(Names, WhatIsSeenThroughHidesNothing) {
+  for (const double opacity : {1., .7, .3}) {
+    Turning s(60, {{0, 0, 2}}, 0);
+    const std::uint32_t front = s.box(0, 1);
+    s.base(front, P::Translation, constant({0, 0, 6}));
+    s.base(front, P::Opacity, constant({opacity}));
+    const auto b = build(s);
+    ASSERT_TRUE(b && b->container);
+    const auto e = evaluator(*b);
+    const EvaluatedScene now = e->evaluate(e->grid().frame_start(30));
+    EXPECT_EQ(value(now, s.names[0].show)[1], opacity > .6 ? 0 : 1) << opacity;
+    EXPECT_EQ(value(now, s.names[0].seen)[0], opacity > .6 ? 0 : 1) << opacity;
+  }
+}
+
+TEST(Names, APartHasAPointThatTheEyeMeets) {
+  Turning s(60, {{0, 0, 2}}, 0);
+  s.entry().names[0]->places[0]->point = nullptr;
+  const auto b = build(s);
+  ASSERT_TRUE(b && b->container);
+  const auto e = evaluator(*b);
+  const EvaluatedScene now = e->evaluate(e->grid().frame_start(30));
+  const auto [x, y] = value(now, s.names[0].end);
+  EXPECT_EQ(value(now, s.names[0].show)[1], 1);
+  EXPECT_LT(std::fabs(x), .6) << "near the middle of the side that is seen";
+  EXPECT_LT(std::fabs(y), .6);
+}
+
+TEST(Names, APlaceByFormula) {
+  Turning s(120, {{0, 0, 2}}, 0);
+  const std::uint32_t at = s.tracker(), there = s.tracker();
+  const E t = s.b.time();
+  s.base(at, P::Value, expr({s.b.constant(1).id, t.id}));
+  s.base(there, P::Value, expr({(s.b.constant(2) - t).id, s.b.constant(0).id}));
+  S::NamePlaceT& p = *s.entry().names[0]->places[0];
+  p.node = 0xFFFFFFFF, p.point = nullptr, p.at = at, p.there = there;
+  const auto b = build(s);
+  ASSERT_TRUE(b && b->container);
+  const auto e = evaluator(*b);
+  const EvaluatedScene early = e->evaluate(e->grid().frame_start(30)), late = e->evaluate(e->grid().frame_start(90));
+  EXPECT_EQ(value(early, s.names[0].show)[1], 1);
+  EXPECT_NEAR(value(early, s.names[0].end)[1], 1, 1e-9);
+  EXPECT_EQ(value(late, s.names[0].show)[1], 0);
+}
+
+TEST(Names, ACutIsNeverDrawnHalfway) {
+  Turning s(120, {{0, 0, 2}, {1, 1, 2}}, 0);
+  // The camera steps aside between two frames.
+  s.expr_clip(s.eye, P::Translation, s.whole, {(s.b.op(ExprOp::Select, s.b.op(ExprOp::Ge, s.b.time(), s.b.constant(2)), s.b.constant(6), s.b.constant(0))).id, s.b.constant(0).id, s.b.constant(20).id});
+  const auto b = build(s);
+  ASSERT_TRUE(b && b->container);
+  const auto e = evaluator(*b);
+  const std::int64_t before = e->grid().frame_start(59), half = before + s.frame / 2, after = e->grid().frame_start(60);
+  for (const Asked& n : s.names)
+    for (const std::uint32_t t : {n.at, n.show, n.end}) {
+      EXPECT_EQ(value(e->evaluate(before), t), value(e->evaluate(half), t));
+      if (t == n.end) EXPECT_GT(std::fabs(value(e->evaluate(after), t)[0] - value(e->evaluate(before), t)[0]), 1);
+    }
+  EXPECT_EQ(value(e->evaluate(before), s.names[0].show)[1], 1);
+  EXPECT_EQ(value(e->evaluate(after), s.names[0].show)[1], 1);
+}
+
+TEST(Names, ACameraThatFollowsANameIsRefusedAndAnOpacityMay) {
+  {
+    Turning s(60, {{0, 0, 2}});
+    s.base(s.cube, P::Opacity, expr({(s.b.constant(1) - read(s, s.names[0].seen, P::Value, 0) * s.b.constant(.5)).id}));
+    const auto b = build(s);
+    EXPECT_TRUE(b && b->container);
+  }
+  Turning s(60, {{0, 0, 2}});
+  s.pkg->composition->nodes[s.eye]->properties.clear();
+  s.base(s.eye, P::Translation, expr({read(s, s.names[0].at, P::Value, 0).id, s.b.constant(0).id, s.b.constant(20).id}));
+  EXPECT_NE(refusal(s).find("names are placed when all else is known"), std::string::npos) << refusal(s);
+}
+
+TEST(Names, WhatIsNoNameIsRefused) {
+  const auto refused = [](const std::function<void(Turning&)>& change) {
+    Turning s(30, {{0, 0, 2}});
+    change(s);
+    return refusal(s).find("NAMES_INVALID") != std::string::npos;
+  };
+  EXPECT_TRUE(refused([](Turning& s) { s.entry().names[0]->words = 999; }));
+  EXPECT_TRUE(refused([](Turning& s) { s.entry().names[0]->places.clear(); }));
+  EXPECT_TRUE(refused([](Turning& s) { s.entry().names[0]->places[0]->at = s.tracker(); }));
+  EXPECT_TRUE(refused([](Turning& s) { s.entry().names[0]->at = s.names[0].show; }));
+  EXPECT_TRUE(refused([](Turning& s) { s.entry().area = {1, 1, 0, 0}; }));
+  EXPECT_TRUE(refused([](Turning& s) { s.planned(); }));
+}
+
+}  // namespace
+}  // namespace palladion::eval::test

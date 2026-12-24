@@ -60,6 +60,7 @@ Solid::Solid(std::span<const float> positions, std::span<const std::uint32_t> tr
     F3 m;
     for (int c = 0; c < 3; ++c) m[c] = (b.low[c] + b.high[c]) / 2;
     all.push_back(a), bounds.push_back(b), middles.push_back(m);
+    area_ += std::sqrt(dot(n, n)) / 2;
   }
   if (all.empty()) return;
   std::vector<std::uint32_t> order(all.size());
