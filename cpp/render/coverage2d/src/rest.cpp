@@ -6,7 +6,7 @@
 #include <utility>
 #include <vector>
 
-#include "maps.h"
+#include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/paint.h"
 
 namespace palladion::render::coverage2d {

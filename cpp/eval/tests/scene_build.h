@@ -295,6 +295,25 @@ struct Package : Scene {
     base(i, S::PropertyId::LightSoftness, constant({softness}));
     return i;
   }
+  /// An Edge as wide as `softness`, or as wide at each of `places` (x, y, a share of it); `path` has it (package.fbs).
+  std::uint32_t edge(double softness, const std::vector<std::array<double, 3>>& places = {}, std::uint32_t parent = 0) {
+    S::NodeKindUnion k;
+    k.Set(S::EdgeT{});
+    const std::uint32_t e = add(std::move(k), parent, "Edge");
+    base(e, S::PropertyId::EdgeSoftness, constant({softness}));
+    for (const auto& p : places) {
+      S::NodeKindUnion one;
+      one.Set(S::EdgePlaceT{});
+      const std::uint32_t i = add(std::move(one), e, "EdgePlace");
+      base(i, S::PropertyId::Translation, constant({p[0], p[1], 0}));
+      base(i, S::PropertyId::EdgeSoftness, constant({p[2]}));
+    }
+    return e;
+  }
+  S::EdgeT& edge_with(std::uint32_t path, std::uint32_t e) {
+    pkg->composition->nodes[path]->kind.AsPath2D()->edge = e;
+    return *pkg->composition->nodes[e]->kind.AsEdge();
+  }
   /// A path without a source, filled with a whole SoftPicture.
   std::uint32_t whole_picture(std::uint32_t parent, std::uint32_t picture, double alpha = 1) {
     S::NodeKindUnion k;
@@ -345,6 +364,35 @@ struct Package : Scene {
     t->node = made;
     if (!image.empty()) t->image = std::make_unique<S::ResourceRef>(ref(std::move(image)));
     shader_of(shader).textures.push_back(std::move(t));
+  }
+  /// Numbers on a grid (package.fbs SampledField), whose columns and samples `grid_column` and `grid_samples` give.
+  std::uint32_t grid(const std::vector<S::FieldAxisT>& axes, std::int64_t step = 0) {
+    S::SampledFieldT f;
+    for (const S::FieldAxisT& a : axes) f.axes.push_back(std::make_unique<S::FieldAxisT>(a));
+    f.sample_step = step;
+    S::NodeKindUnion k;
+    k.Set(std::move(f));
+    return add(std::move(k), 0, "Field");
+  }
+  S::SampledFieldT& grid_of(std::uint32_t node) { return *pkg->composition->nodes[node]->kind.AsSampledField(); }
+  /// A column: of these constants, or of the samples where there are none.
+  S::ColumnT& grid_column(std::uint32_t node, std::string name, std::uint8_t width, std::vector<std::uint8_t> data = {}, S::ColumnKind kind = S::ColumnKind::Number) {
+    auto c = std::make_unique<S::ColumnT>();
+    c->name = std::move(name), c->kind = kind, c->width = width, c->source = data.empty() ? S::ColumnSource::Sampled : S::ColumnSource::Constant;
+    if (!data.empty()) c->data = std::make_unique<S::ResourceRef>(ref(std::move(data)));
+    grid_of(node).columns.push_back(std::move(c));
+    return *grid_of(node).columns.back();
+  }
+  void grid_samples(std::uint32_t node, std::uint32_t count, std::vector<std::vector<std::uint8_t>> values) {
+    auto s = std::make_unique<S::TableSamplesT>();
+    s->count = count;
+    for (auto& v : values) s->values.push_back(ref(std::move(v)));
+    grid_of(node).samples.push_back(std::move(s));
+  }
+  /// A field of `shader` that reads a column of it.
+  void shader_grid(std::uint32_t shader, const std::string& field, std::uint32_t node, std::uint32_t column) {
+    shader_texture(shader, field, {}, node);
+    shader_of(shader).textures.back()->column = column;
   }
   std::uint32_t path(std::uint32_t parent, std::vector<std::uint8_t> data, S::FillRule rule = S::FillRule::NonZero,
                      S::Embedding embedding = S::Embedding::Inherit) {
@@ -594,6 +642,21 @@ inline void add_bakes(ir::PackageBuild& pb, const std::vector<HandBake>& rows) {
   auto& tracks = pb.object().baked->tracks;
   std::sort(tracks.begin(), tracks.end(),
             [](const auto& a, const auto& b) { return std::pair(a->track, a->clip) < std::pair(b->track, b->clip); });
+}
+
+inline S::FieldAxisT axis(std::uint32_t count, double first = 0, double step = 1, S::Spread past = S::Spread::Pad) {
+  S::FieldAxisT a;
+  a.count = count, a.first = first, a.step = step, a.past = past;
+  return a;
+}
+/// A ColumnData of floats of 16, 32 or 64 bits, by their type.
+template <class T>
+std::vector<std::uint8_t> column_data(const std::vector<T>& v) {
+  flatbuffers::FlatBufferBuilder fb;
+  if constexpr (std::is_same_v<T, double>) fb.Finish(S::CreateColumnDataDirect(fb, nullptr, &v));
+  else if constexpr (std::is_same_v<T, float>) fb.Finish(S::CreateColumnDataDirect(fb, &v));
+  else fb.Finish(S::CreateColumnDataDirect(fb, nullptr, nullptr, &v));
+  return {fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()};
 }
 
 /// What the shader stage finds in a source, written by hand: a field of Params.

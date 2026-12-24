@@ -81,12 +81,10 @@ def measure(directory, rounds, edits, made):
                         scenes[EDITED[k % len(EDITED)]].edit()
                     for name in made:
                         video(name)
-                before = time.monotonic(), *unseen.ticks()
+                before = unseen.look()
                 row = dict(edits=n*edits, videos=n*len(made), **{p: [video(p) for _ in range(4)][1:] for p in PROBES})  # the first opens its scene anew
                 row["picture"] = [round(scenes["vertex_form"].edit("--no-sheet"), 3) for _ in range(5)]
-                after = time.monotonic(), *unseen.ticks()
-                busy = os.cpu_count() - (after[1]-before[1])/(after[0]-before[0])
-                row["others"] = round(max(0, busy - unseen.worked([before[2], after[2]])[0]/(after[0]-before[0])), 2)  # not this build's: our edits' Python, and whatever others run
+                row["others"] = unseen.others(before, unseen.look())
                 record["rows"].append(dict(row, **held(root)))
                 (directory/"record.json").write_text(json.dumps(record, indent=1) + "\n")
                 print(*table(record)[-1:], flush=True)
@@ -101,14 +99,16 @@ def measure(directory, rounds, edits, made):
 
 
 def in_turn(out, packages, plan):
-    """Videos without blur in one daemon, in the order given (SHOT or SHOT*TIMES): [[shot, [seconds, ...]], ...]. DIRECTORY/SHOT is what `scene.py --build --out` made."""
+    """Videos without blur in one daemon, in the order given (SHOT or SHOT*TIMES): [[shot, [seconds, ...], others' processors], ...]. DIRECTORY/SHOT is what `scene.py --build --out` made."""
     rows = []
     with tempfile.TemporaryDirectory(prefix="c11-used-", dir="/tmp") as root:
         env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(suite.BIN/"palladiond"), PALLADION_DAEMON_IDLE_EXIT="600")
         try:
             for name, _, times in (item.partition("*") for item in plan):
                 package = next(p for p in (packages/name/"scene.film.json", packages/name/"scene.pldn") if p.exists())
-                rows.append((name, [unseen.video(package, Path(root)/"v.mp4", env, unseen.WHOLE[0], "--shutter-steps", "1")["seconds"] for _ in range(int(times or 1))]))
+                before = unseen.look()
+                took = [unseen.video(package, Path(root)/"v.mp4", env, unseen.WHOLE[0], "--shutter-steps", "1")["seconds"] for _ in range(int(times or 1))]
+                rows.append((name, took, unseen.others(before, unseen.look())))
                 print(*rows[-1], flush=True)
         finally:
             executor.stop_private(PALLADION, env)
@@ -122,6 +122,18 @@ def table(record):
             "|---:|---:|" + "---:|"*len(record["probes"]) + "---:|---:|---:|---:|",
             *(f"| {r['edits']} | {r['videos']} | {' | '.join(middle(r[p]) for p in record['probes'])} | {middle(r['picture'])} | {r['memory_mb']:,} | {r['gpu_mb']:,} | {r['others']:.1f} |"
               for r in record["rows"])]
+
+
+def after_heavy(record):
+    """The page's second table: a shot after a heavier one, in a daemon of its own and in one film. Rows beside a whole processor of others' work are left out."""
+    def rows(runs, *names):
+        """The videos of the last of the names wherever they come in this order."""
+        return [run[i+len(names)-1][1] for run in runs for i in range(len(run)-len(names)+1)
+                if [r[0] for r in run[i:i+len(names)]] == list(names) and run[i+len(names)-1][2] < 1]
+    cells = lambda found: "; ".join(" ".join(f"{s:.1f}" for s in took) for took in found)
+    return [f"  | {label} | {' | '.join(cells(rows(record['own_sizes'][k]['runs'], *names)) for k in ('before', 'after'))} |"
+            for label, names in (("`kirchhoff` after `cats`, four videos in turn", ("cats", "kirchhoff")), ("a film of 60 frames of each of `cats`' shots and then `kirchhoff`", ("heavy_first",)),
+                                 ("the same film with `kirchhoff` first", ("heavy_last",)))]
 
 
 def main():

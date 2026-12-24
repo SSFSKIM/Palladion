@@ -482,10 +482,22 @@ class Writer {
   template <class T, class Holds, class Make>
   const Standing<T>* shared(Standing<T>& held, SharedStanding<T>& all, WorkerCounts::Shared& counts, std::int64_t t1, Holds&& holds, Make&& make);
   Pose pose(const Scene& sc, std::uint32_t i) const;
+  /// What a Copies' draws share: its rows worked out once for the frame, their looks at its instant alone.
+  struct Rows3 {
+    std::uint32_t node = 0;
+    eval::RowWorking places;
+    std::shared_ptr<const eval::RowWork> looks;
+  };
+  Rows3 rows3(const Scene& sc, std::uint32_t copies) const;
+  /// Node i's transform in the space of `above`, one of its ancestors or itself: the locals between, never an inverse.
+  eval::Mat4 below(const Scene& sc, std::uint32_t i, std::uint32_t above) const;
+  std::shared_ptr<Copied> copied(std::uint32_t i, const Rows3& rows) const;  // without its places and matrices
   /// The kernel's parameters of node i at scene `sc`, appended to `out`.
   void kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const;
   std::shared_ptr<const StopList> kept_list(std::shared_ptr<const StopList> list);
-  std::shared_ptr<const Rest> at_rest(const eval::EvaluatedPaint& g, const std::array<double, 2>* q0);
+  std::shared_ptr<const StopList> stops_of(const std::vector<eval::EvaluatedPaint::Stop>& from, S::Interpolation interpolation, bool premultiplied);
+  template <class Paint>
+  std::shared_ptr<const Rest> at_rest(const Paint& g, const std::array<double, 2>* q0);
   std::optional<Card> card(const Scene& s0, std::size_t k);  // of Impl::card_roots
   std::shared_ptr<const CardContent> card_content(const Scene& s0, std::uint32_t root);  // null: nothing of it shows
   std::shared_ptr<const View> view(const Scene3& scene3) const;
@@ -586,6 +598,12 @@ class Writer {
     std::vector<float> params;
   };
   std::vector<Kernel3> kernels3_;
+  std::vector<Rows3> rows3_;  // of the frame's own draws
+  struct Copied3 {
+    std::uint32_t node = 0, run = 0, draw = 0, rows = 0;  // rows: in rows3_
+    std::vector<Mat4> below;
+  };
+  std::vector<Copied3> copied3_;
   struct Placed {  // a card's transform per step
     std::uint32_t node = 0;
     std::vector<Mat4> per_step;
@@ -616,6 +634,9 @@ class Writer {
   /// `light`: what the node's Brightness and all above it give; `within_white`: one above 1 is 1.
   bool painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
                const std::array<double, 2>* q0, double light, bool within_white = true);
+  bool coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
+                const std::array<double, 2>* q0, double light, bool within_white);
+  void edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<double, 2>* q0);
   /// painted() with a SoftPicture: `place` its use's, over the geometry as re-based; `sc`: the scene of the draw.
   void blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,
                float alpha, const Scene& sc);

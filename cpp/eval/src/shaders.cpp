@@ -1,5 +1,8 @@
 #include "palladion/eval/shaders.h"
 
+#include "palladion/eval/reads.h"
+#include "palladion/eval/tables.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -18,7 +21,7 @@ constexpr std::uint32_t kNoNode = 0xFFFFFFFFu;
 
 std::string_view text(const flatbuffers::String* s) { return s ? s->string_view() : std::string_view(); }
 
-std::string quoted(std::string_view s) { return "\"" + std::string(s) + "\""; }
+std::string in_quotes(std::string_view s) { return "\"" + std::string(s) + "\""; }
 
 std::string name_of(const S::Composition& comp, std::uint32_t node) {
   const auto* nodes = comp.nodes();
@@ -42,11 +45,17 @@ const char* type_word(S::ShaderFieldType t) {
     case S::ShaderFieldType::Texture: return "Tex2D";
     case S::ShaderFieldType::TextureUint: return "Tex2DUint";
     case S::ShaderFieldType::Sampler: return "Sampler";
+    case S::ShaderFieldType::Field1: return "Field1";
+    case S::ShaderFieldType::Field2: return "Field2";
+    case S::ShaderFieldType::Field3: return "Field3";
   }
   return "";
 }
 
+std::uint32_t axes_of(const S::SampledField& f) { return f.axes() ? f.axes()->size() : 0; }
+
 std::string type_name(const S::ShaderField& f) {
+  if (grid_axes(f.type())) return std::string(type_word(f.type())) + "<float" + (f.size() > 1 ? std::to_string(f.size()) : "") + ">";
   return type_word(f.type()) + (holds_numbers(f.type()) && f.size() > 1 ? std::to_string(f.size()) : "") +
          (f.elements() > 1 ? "[" + std::to_string(f.elements()) + "]" : "");
 }
@@ -77,9 +86,12 @@ class Check {
         const S::Shader* s = of < nodes_.size() ? nodes_.Get(of)->kind_as_Shader() : nullptr;
         if (!s || (s->point() != P::FrameEffect && s->point() != P::FrameFilter))
           add(ir::code("SHADER_INVALID"), of, "the scene's effect " + std::to_string(k) + " is " + name_of(comp_, of) +
-                                                  (s ? ", which makes a texture; an effect is a FrameEffect or a FrameFilter"
+                                                  (s ? s->point() == P::DataTexel ? ", which makes a texture; an effect is a FrameEffect or a FrameFilter"
+                                                                                   : ", which is a surface's material; an effect is a FrameEffect or a FrameFilter"
                                                      : ", which is no Shader"));
       }
+    for (std::uint32_t i = 0; i < nodes_.size(); ++i)
+      if (const S::Surface* s = nodes_.Get(i)->kind_as_Surface(); s && s->shader() != kNoNode) surface(i, *s);
     if (ok_) cycles();
     return ok_;
   }
@@ -108,22 +120,38 @@ class Check {
              : s.width() || s.height() || s.format() != S::TexelFormat::Half)
       wrong(i, data ? "makes a texture of " + std::to_string(s.width()) + " x " + std::to_string(s.height()) + " texels; each side is 1 to " + std::to_string(kLargest)
                     : "states a texture's size or format, and makes none");
-    if (data && states(i, S::PropertyId::Visible)) wrong(i, "states Visible, and is no effect to leave out");
-    if (data && states(i, S::PropertyId::ShaderReach)) wrong(i, "states a reach, and is no effect");
+    const bool effect = s.point() == P::FrameEffect || s.point() == P::FrameFilter;
+    if (!effect && states(i, S::PropertyId::Visible)) wrong(i, "states Visible, and is no effect to leave out");
+    if (!effect && states(i, S::PropertyId::ShaderReach)) wrong(i, "states a reach, and is no effect");
     std::set<std::string_view> named;
     const auto once = [&](std::string_view f) {
       if (f.empty()) field(i, "gives a field without a name");
-      else if (!named.insert(f).second) field(i, "gives its field " + quoted(f) + " twice");
+      else if (!named.insert(f).second) field(i, "gives its field " + in_quotes(f) + " twice");
     };
     if (s.textures())
       for (const S::ShaderTexture* t : *s.textures()) {
         once(text(t->field()));
-        const std::string what = "gives its texture " + quoted(text(t->field())) + " ";
+        const std::string what = "gives its texture " + in_quotes(text(t->field())) + " ";
         if ((t->image() != nullptr) == (t->node() != kNoNode)) {
           field(i, what + (t->image() ? "an image and a node, of which it reads one" : "neither an image nor a node"));
           continue;
         }
-        if (t->image()) continue;
+        if (t->image()) {
+          if (t->column() != kNoNode) field(i, what + "a column of an image");
+          continue;
+        }
+        if (const S::SampledField* grid = t->node() < nodes_.size() ? nodes_.Get(t->node())->kind_as_SampledField() : nullptr) {
+          const std::uint32_t columns = grid->columns() ? grid->columns()->size() : 0;
+          if (t->column() >= columns) field(i, what + "column " + std::to_string(t->column()) + " of " + name_of(comp_, t->node()) + ", which has " + std::to_string(columns));
+          else if (!GridTexture::of(*grid))
+            add(ir::code("NOT_DRAWN_YET"), i, name_of(comp_, i) + " " + what + name_of(comp_, t->node()) + ", whose grid is larger than a shader reads yet: what one moment of it holds is a texture of " +
+                                                  std::to_string(GridTexture::kMost) + " x " + std::to_string(GridTexture::kMost) + " at the most");
+          continue;
+        }
+        if (t->column() != kNoNode) {
+          field(i, what + "a column of " + name_of(comp_, t->node()) + ", which is no SampledField");
+          continue;
+        }
         const S::Shader* from = t->node() < nodes_.size() ? nodes_.Get(t->node())->kind_as_Shader() : nullptr;
         if (!from || from->point() != P::DataTexel) field(i, what + name_of(comp_, t->node()) + ", which makes no texture; only a DataTexel Shader does");
       }
@@ -133,11 +161,19 @@ class Check {
     for (const std::uint32_t v : values_[i]) {
       const S::ShaderValue& x = *nodes_.Get(v)->kind_as_ShaderValue();
       const std::string_view f = text(x.field());
-      if (f.empty() || x.size() < 1 || x.size() > 4) field(v, f.empty() ? "gives a field without a name" : "gives " + quoted(f) + " in " + std::to_string(x.size()) + " numbers; an element has 1 to 4");
-      else if (named.count(f)) field(v, "gives " + quoted(f) + ", which its shader has as a texture or a sampler");
-      else if (!given.insert({f, x.element()}).second) field(v, "gives " + quoted(element_name(f, x.element(), x.element() > 0)) + " a second time");
+      if (f.empty() || x.size() < 1 || x.size() > 4) field(v, f.empty() ? "gives a field without a name" : "gives " + in_quotes(f) + " in " + std::to_string(x.size()) + " numbers; an element has 1 to 4");
+      else if (named.count(f)) field(v, "gives " + in_quotes(f) + ", which its shader has as a texture or a sampler");
+      else if (!given.insert({f, x.element()}).second) field(v, "gives " + in_quotes(element_name(f, x.element(), x.element() > 0)) + " a second time");
     }
     if (const std::int64_t row = baked_shader(pkg_, i); row >= 0) against(i, s, *pkg_.baked()->shaders()->Get(std::uint32_t(row)));
+  }
+
+  void surface(std::uint32_t i, const S::Surface& s) {
+    const S::Shader* of = s.shader() < nodes_.size() ? nodes_.Get(s.shader())->kind_as_Shader() : nullptr;
+    if (!of || of->point() != P::SurfaceMaterial)
+      wrong(i, "has the material of " + name_of(comp_, s.shader()) + (of ? ", whose type is not an ISurfaceMaterial's" : ", which is no Shader"));
+    const char* beside = s.color_by() ? "a colour by value" : s.maps() && s.maps()->size() ? "images" : s.lines() ? "lines of u and v" : nullptr;
+    if (beside) wrong(i, std::string("has a shader's material and ") + beside + "; the shader alone gives a surface its colours: read a texture in it, or work the pattern out there");
   }
 
   bool states(std::uint32_t i, S::PropertyId id) const {
@@ -154,7 +190,7 @@ class Check {
   void against(std::uint32_t i, const S::Shader& s, const S::BakedShader& b) {
     if (b.point() != s.point()) return wrong(i, std::string("is a ") + S::EnumNameShaderPoint(s.point()) + ", and was built as a " + S::EnumNameShaderPoint(b.point()));
     // Whether an effect reads the pixels round its own is known once its type is read.
-    if (const bool reach = states(i, S::PropertyId::ShaderReach); reach != (s.point() == P::FrameFilter && !b.passes()) && s.point() != P::DataTexel)
+    if (const bool reach = states(i, S::PropertyId::ShaderReach); reach != (s.point() == P::FrameFilter && !b.passes()) && (s.point() == P::FrameEffect || s.point() == P::FrameFilter))
       wrong(i, reach ? b.passes() ? "states a reach, and its type is an IFramePasses, which may read the whole frame"
                                   : "states a reach, and its type is an IFrameEffect, which reads no pixel round its own"
                      : "states no reach, and its type is an IFrameFilter; how far from a pixel does it read?");
@@ -178,7 +214,7 @@ class Check {
       for (const S::ShaderField* f : *b.fields()) {
         const std::string_view name = text(f->name());
         fields += (fields.empty() ? "" : ", ") + std::string(name);
-        const std::string is = quoted(name) + ", a " + type_name(*f);
+        const std::string is = in_quotes(name) + ", a " + type_name(*f);
         if (f->type() == S::ShaderFieldType::Sampler) {
           if (!samplers.erase(name)) field(i, "gives no sampler for " + is);
         } else if (!holds_numbers(f->type())) {
@@ -187,7 +223,23 @@ class Check {
             field(i, "gives no texture for " + is);
             continue;
           }
-          const S::Shader* from = at->second->node() < nodes_.size() ? nodes_.Get(at->second->node())->kind_as_Shader() : nullptr;
+          const S::Node* made = at->second->node() < nodes_.size() ? nodes_.Get(at->second->node()) : nullptr;
+          const S::SampledField* grid = made ? made->kind_as_SampledField() : nullptr;
+          if (const std::uint32_t axes = grid_axes(f->type()); axes || grid) {
+            textures.erase(at);
+            if (!grid) {
+              field(i, "gives " + is + ", a texture; it reads a column of a SampledField");
+            } else if (!axes) {
+              field(i, "gives " + is + ", numbers on a grid; a Field" + std::to_string(axes_of(*grid)) + " reads them");
+            } else {
+              const std::uint32_t has = axes_of(*grid), width = grid->columns() && at->second->column() < grid->columns()->size() ? grid->columns()->Get(at->second->column())->width() : 0;
+              if (has != axes || width != f->size())
+                field(i, "gives " + is + ", numbers on a grid of " + std::to_string(has) + (has == 1 ? " axis, " : " axes, ") + std::to_string(width) + " to a place: a Field" + std::to_string(has) +
+                             "<float" + (width > 1 ? std::to_string(width) : "") + ">");
+            }
+            continue;
+          }
+          const S::Shader* from = made ? made->kind_as_Shader() : nullptr;
           if ((from && whole_format(from->format())) != (f->type() == S::ShaderFieldType::TextureUint))
             field(i, "gives " + is + ", a texture of " + (from && whole_format(from->format()) ? "whole numbers" : "colours or fractions"));
           textures.erase(at);
@@ -212,7 +264,7 @@ class Check {
         }
       }
     const auto unknown = [&](std::uint32_t node, std::string_view f, const char* what) {
-      field(node, std::string("gives a ") + what + " for " + quoted(f) + ", which " + quoted(text(s.type_name())) + "'s Params does not have as one" +
+      field(node, std::string("gives a ") + what + " for " + in_quotes(f) + ", which " + in_quotes(text(s.type_name())) + "'s Params does not have as one" +
                       (fields.empty() ? "; it has no field" : "; its fields are " + fields));
     };
     for (const auto& [f, list] : numbers) unknown(list.front().node, f, "value");
@@ -232,7 +284,8 @@ class Check {
       state[root] = 1;
       while (!walk.empty()) {
         At& at = walk.back();
-        const auto* textures = nodes_.Get(at.node)->kind_as_Shader()->textures();
+        const S::Shader* of = nodes_.Get(at.node)->kind_as_Shader();  // else a SampledField, which reads nothing
+        const auto* textures = of ? of->textures() : nullptr;
         if (!textures || at.next >= textures->size()) {
           state[at.node] = 2;
           walk.pop_back();
@@ -263,7 +316,7 @@ bool check_shaders(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   bool any = comp->effects() && comp->effects()->size();
   for (std::uint32_t i = 0; !any && i < comp->nodes()->size(); ++i) {
     const S::NodeKind k = comp->nodes()->Get(i)->kind_type();
-    any = k == S::NodeKind::Shader || k == S::NodeKind::ShaderValue;
+    any = k == S::NodeKind::Shader || k == S::NodeKind::ShaderValue || material_of(*comp->nodes()->Get(i)) != kNoNode;
   }
   return !any || Check(pkg, d).run();
 }
@@ -278,19 +331,35 @@ std::int64_t baked_shader(const S::ScenePackage& pkg, std::uint32_t node) {
   return -1;
 }
 
-std::vector<std::uint32_t> shaders_in_use(const S::Composition& comp) {
+static std::vector<std::uint32_t> led_to(const S::Composition& comp, std::span<const std::uint32_t> from) {
   std::vector<std::uint32_t> out;
-  if (!comp.effects()) return out;
   std::set<std::uint32_t> seen;
   const auto visit = [&](auto&& self, std::uint32_t i) -> void {
-    if (!seen.insert(i).second) return;
+    if (i >= comp.nodes()->size() || !comp.nodes()->Get(i)->kind_as_Shader() || !seen.insert(i).second) return;
     if (const auto* textures = comp.nodes()->Get(i)->kind_as_Shader()->textures())
       for (const S::ShaderTexture* t : *textures)
         if (t->node() != kNoNode) self(self, t->node());
     out.push_back(i);
   };
-  for (const std::uint32_t i : *comp.effects()) visit(visit, i);
+  for (const std::uint32_t i : from) visit(visit, i);
   return out;
+}
+std::vector<std::uint32_t> shaders_of(const S::Composition& comp, std::uint32_t node) { return led_to(comp, {&node, 1}); }
+std::vector<std::uint32_t> shaders_in_use(const S::Composition& comp) {
+  std::vector<std::uint32_t> from;
+  if (comp.effects()) from.assign(comp.effects()->begin(), comp.effects()->end());
+  for (const S::Node* n : *comp.nodes())
+    if (const std::uint32_t shader = material_of(*n); shader != kNoNode) from.push_back(shader);
+  return led_to(comp, from);
+}
+
+std::vector<std::uint32_t> fields_of(const S::Composition& comp, std::uint32_t node) {
+  std::set<std::uint32_t> out;
+  for (const std::uint32_t i : shaders_of(comp, node))
+    if (const auto* textures = comp.nodes()->Get(i)->kind_as_Shader()->textures())
+      for (const S::ShaderTexture* t : *textures)
+        if (t->node() < comp.nodes()->size() && comp.nodes()->Get(t->node())->kind_as_SampledField()) out.insert(t->node());
+  return {out.begin(), out.end()};
 }
 
 std::uint32_t field_bits(S::ShaderFieldType type, double given) {
@@ -314,8 +383,8 @@ std::string shader_source_problem(std::span<const std::uint8_t> bytes) {
   for (std::uint32_t k = 0; k < files->size(); ++k) {
     const std::string_view path = text(files->Get(k)->path());
     if (path.empty() || path.front() == '/' || path.find('\\') != path.npos || ("/" + std::string(path) + "/").find("/../") != std::string::npos)
-      return "names a file " + quoted(path) + ", which is not a path an import finds";
-    if (k > 0 && path == text(files->Get(0)->path())) return "holds " + quoted(path) + " twice";
+      return "names a file " + in_quotes(path) + ", which is not a path an import finds";
+    if (k > 0 && path == text(files->Get(0)->path())) return "holds " + in_quotes(path) + " twice";
     if (k > 1 && !(before < path)) return "does not hold its imported files in order of their paths, each once";
     before = path;
   }

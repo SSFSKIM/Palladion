@@ -1,4 +1,4 @@
-"""How forms, their lamps and their light are written (C2; package.fbs Form, FormLamp, FormPaint, FormLight)."""
+"""How forms, their lamps and their light are written, and soft edges (C2; package.fbs Form, FormLamp, FormPaint, FormLight, Edge)."""
 
 from __future__ import annotations
 
@@ -56,6 +56,22 @@ def write(e, n: N.Node) -> tuple[int, int]:
             fb.FormPaintAddStrokeReach(b, n.reach)
             fb.FormPaintAddStrokeShare(b, n.share)
         return n.KIND, fb.FormPaintEnd(b)
+    if isinstance(n, N.EdgePlace):
+        fb.EdgePlaceStart(b)
+        return n.KIND, fb.EdgePlaceEnd(b)
+    if isinstance(n, N.Edge):
+        stops = next((c for c in n.children if isinstance(c, N.StopList)), None)
+        stops = None if stops is None else e.named(n, stops, "takes its colours from")
+        grain = e.paint_use(n, n.grain)
+        fb.EdgeStart(b)
+        if stops is not None:
+            fb.EdgeAddStops(b, stops)
+            fb.EdgeAddFrom(b, n.ends[0])
+            fb.EdgeAddTo(b, n.ends[1])
+            fb.EdgeAddInterpolation(b, n.mix)
+        if grain is not None:
+            fb.EdgeAddGrain(b, grain)
+        return n.KIND, fb.EdgeEnd(b)
     lamp = e.named(n, n.lamp, "is lit by")
     stops = e.named(n, next(c for c in n.children if isinstance(c, N.StopList)), "takes its colours from")
     fb.FormLightStart(b)

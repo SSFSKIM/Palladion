@@ -116,7 +116,7 @@ TEST(EmitSpirv, EveryOperationValidates) {
   const auto u = b.param(0), v = b.param(1), t = b.time(), r = b.read(0);
   std::vector<pe::E> terms;
   for (const pe::OpRow& row : pe::op_table()) {
-    if (row.flags & (pe::kLeaf | pe::kLoop)) continue;
+    if (row.flags & (pe::kLeaf | pe::kLoop | pe::kOfGrid)) continue;
     const auto x = u + 0.25, y = v * 0.5 + 0.1;
     if (row.op == ExprOp::Sampled) {
       auto t = std::make_shared<pe::SampledTable>();

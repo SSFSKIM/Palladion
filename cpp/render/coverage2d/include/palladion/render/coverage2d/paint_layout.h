@@ -21,6 +21,7 @@
 #define PAINT_LAYER 5u  // a kept layer, whose place is layer_layout.h's
 #define PAINT_FIELD 6u
 #define PAINT_FORM 7u
+#define PAINT_SOFT 8u  // one colour, but for its soft edge: a row as a solid's
 #define PAINT_BLEND(what) (((what) >> 4) & 15u)
 #define PAINT_SPREAD(what) (((what) >> 8) & 3u)
 #define PAINT_OPAQUE 1024u
@@ -31,10 +32,14 @@
 // It lies on the drawing at rest: a pixel's place is found in a net (NET_*). The net's word is in PAINT_MORE of a picture
 // or an image, in a field's place, and past a gradient's, which a linear one then has too.
 #define PAINT_BENT 0x200000u
+// Its colour counts as much as the draw's soft edge has of the pixel (EDGE_*), whose record's word is then in PAINT_MORE; that
+// record has the word that stood there. The draw covers all that the edge reaches.
+#define PAINT_EDGE 0x400000u
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
-// Its light isn't what its colours say: a gradient's place then has PLACE_LIGHT. What else can have one has room for it in
-// its row, where the factor is on three of the four that it is multiplied by.
-#define PAINT_LIT 0x400000u
+// A gradient whose light isn't what its colours say, or whose ways between them are broken up in grain: its place then has
+// PLACE_LIGHT and PLACE_STOPS, a linear one's too. What else can have a light has room for it in its row, where the factor
+// is on three of the four that it is multiplied by.
+#define PAINT_PLACED 0x800000u
 // A gradient's:
 #define PLACE_PLAIN 0x10000u    // a pixel is its centre's colour, in every cell that has one; without PAINT_RARE all have
 #define PLACE_MINUS 0x20000u    // the root is taken from T
@@ -82,8 +87,14 @@
 #define PLACE_V 4
 #define PLACE_LIMIT 7
 
-#define PLACE_NET 8    // of a bent one and a lit one alone, whose places are four words longer
-#define PLACE_LIGHT 9  // binary32: the factor on its colours
+// Of a bent one (PAINT_BENT) and one with PAINT_PLACED alone, four words longer; then of one with stops the grain's strength,
+// and the stops' places in the list in binary32, never falling.
+#define PLACE_NET 8
+#define PLACE_LIGHT 9      // binary32: the factor on its colours
+#define PLACE_GRAIN 10     // whole: the place of the grain's image, in fours of words
+#define PLACE_STOPS 11     // whole: how many; 0: it has no grain
+#define PLACE_STRENGTH 12  // 0 to 1
+#define PLACE_FIRST 13
 
 // A net: what its pixels' places at rest are found from, in a frame at rest whose pixels are about as large as the
 // output's. The header; for each square cell of pixels where its triangles begin in the list and how many they are, one at
@@ -213,6 +224,38 @@
 #define LIGHT_WHAT 15      // whole: the bits below | the list's bits << 8
 #define LIGHT_FAR 1u
 #define LIGHT_ADD 2u
+
+// A soft edge's record: the header; for each square cell of pixels where its pieces begin in the list, and how many they are
+// << 8 | the winding at its middle + 128; the list, in the outline's order; the pieces, two ends each in pixels, y down; and
+// the places that say how soft the edge is about them. Words from the record's start; binary32 unless said.
+#define EDGE_HEADER 24
+#define EDGE_CORNER 0      // int: the first cell's first pixel
+#define EDGE_COLUMNS 2
+#define EDGE_ROWS 3
+#define EDGE_SHIFT 4       // a cell is 1 << that many pixels wide
+#define EDGE_LIST 5
+#define EDGE_PIECES 6      // a whole four of words
+#define EDGE_PLACES 7      // the same
+#define EDGE_COUNT 8       // of places
+#define EDGE_MORE 9        // whole: what stood in the row's PAINT_MORE
+#define EDGE_FLAGS 10
+#define EDGE_EVEN_ODD 1u
+#define EDGE_STOPS 2u      // the colour is multiplied by a list's at the depth in the edge, and not by the share inside
+#define EDGE_HALF 11       // half of the softness where no places say it
+#define EDGE_GRAIN 12      // whole: 1 + the place of the grain's image, in fours of words; 0: none
+#define EDGE_STRENGTH 13   // of it, 0 to 1
+#define EDGE_COLOURS 14    // whole: the list, from the table's start
+#define EDGE_BITS 15       // whole: the list's
+#define EDGE_PER 16        // the list's place is t EDGE_PER + EDGE_START
+#define EDGE_START 17
+#define EDGE_PLAIN 18      // as FIELD_PLAIN
+#define EDGE_LEAST 0.8164966f  // half the softness of a hard edge: as wide as a pixel is
+#define EDGE_AT_X 0.501953125f  // where in a pixel the edge is asked for: its middle, but for what keeps it off round coordinates
+#define EDGE_AT_Y 0.503173828125f
+#define EDGE_MIDDLE_X 0.376953125f  // the same of a cell's middle
+#define EDGE_MIDDLE_Y 0.212890625f
+// A place: x and y in pixels, and half the softness there.
+#define EDGE_PLACE_WORDS 4
 
 // The four positions of a pixel's 3D samples, from its middle.
 #define POINTS_X {-0.125f, 0.375f, -0.375f, 0.125f}
