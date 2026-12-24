@@ -114,7 +114,7 @@ TEST(ExprLoops, NoCorpusSurfaceIsRefusedAtItsFinestChunk) {
 // Where a surface lies about (about), of the corpus' surfaces: the box holds what the tape makes of a finer grid.
 TEST(ExprLoops, AboutWhereASurfaceLiesHoldsIt) {
   int known = 0, held = 0;
-  for (const SurfaceCase& c : corpus()) {
+  for (const SurfaceCase& c : corpus_cases()) {
     Resources res;
     const auto d = kernel_draw(c, res, leaf_count_of(c));
     const auto package = Package::open(res.fn(), {{d.kernel.kernel, d.kernel.outputs}});
