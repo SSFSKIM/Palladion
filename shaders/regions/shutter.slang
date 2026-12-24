@@ -666,8 +666,8 @@ uint4 overlayOf(uint moment, uint2 out, uint width) {
 // over it.
 View storedOf(ViewRef r) { return {r.samples, r.records, 1u, r.ow, r.s, r.edge}; }
 View wholeOf(ViewRef r) { return {r.wholeSamples, r.wholeRecords, 1u, r.wholeOw, r.wholeS, r.wholeEdge}; }
-// Where the second view was not drawn (csNeed), the first one's.
-uint viewsAt(uint2 xy) { return (g.kinds[xy.y / kTile * g.p->tiles.x + xy.x / kTile] & (kOne | kHeld)) != 0u ? 1u : 2u; }
+// Where there is no second view, or it was not drawn (csNeed), the first one's.
+uint viewsAt(uint2 xy) { return g.p->views == 1u || (g.kinds[xy.y / kTile * g.p->tiles.x + xy.x / kTile] & (kOne | kHeld)) != 0u ? 1u : 2u; }
 struct Samples { float4 ow[4]; float3 s[4]; };
 void addSamples(inout Samples to, View v, uint2 xy, float share) {
     const uint edge = v.edge.Load(int3(xy, 0));

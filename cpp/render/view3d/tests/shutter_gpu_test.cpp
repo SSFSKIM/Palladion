@@ -38,7 +38,7 @@ struct Drawer {
       if (one) described = scene::with_middle(*described);
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, described, meshes, store, ask, f));
       if (wide) {
-        ASSERT_EQ(f.ran().contains(s.shapes || s.covered_shape ? "shutter.given" : "shutter.given.rigid"), two_views && !s.dims);
+        ASSERT_EQ(f.ran().contains(std::string("shutter.given") + (one ? ".middle" : "") + (s.shapes || s.covered_shape ? "" : ".rigid")), two_views && !s.dims);
       } else {
         const std::string member = one ? kShutterMiddle : "shutter.lookup";
         ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.cards || s.shapes || s.covered_shape || s.deep ? member : member + ".opaque"), two_views && !s.dims);
@@ -63,13 +63,14 @@ double rms(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& 
 
 // Each by engine.shutter from a frame described at eight steps and at two, from one view in the middle, and by engine.shutter.lookup over views that
 // other nodes draw and light.
-enum class Views { Own, OfTwoMoments, Middle, Given };
+enum class Views { Own, OfTwoMoments, Middle, Given, GivenMiddle };
 class ShutterGpu : public ::testing::TestWithParam<Views> {
  protected:
-  static void set(Drawer& d) { d.wide = GetParam() == Views::Given, d.two_moments = GetParam() == Views::OfTwoMoments || GetParam() == Views::Middle, d.middle = GetParam() == Views::Middle; }
+  static bool one() { return GetParam() == Views::Middle || GetParam() == Views::GivenMiddle; }
+  static void set(Drawer& d) { d.wide = GetParam() == Views::Given || GetParam() == Views::GivenMiddle, d.two_moments = GetParam() == Views::OfTwoMoments || one(), d.middle = one(); }
 };
-std::string name_of(const ::testing::TestParamInfo<Views>& p) { return std::array{"Own", "OfTwoMoments", "Middle", "Given"}[std::size_t(p.param)]; }
-INSTANTIATE_TEST_SUITE_P(Views, ShutterGpu, ::testing::Values(Views::Own, Views::OfTwoMoments, Views::Middle, Views::Given), name_of);
+std::string name_of(const ::testing::TestParamInfo<Views>& p) { return std::array{"Own", "OfTwoMoments", "Middle", "Given", "GivenMiddle"}[std::size_t(p.param)]; }
+INSTANTIATE_TEST_SUITE_P(Views, ShutterGpu, ::testing::Values(Views::Own, Views::OfTwoMoments, Views::Middle, Views::Given, Views::GivenMiddle), name_of);
 
 TEST_P(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
   PLD_GPU_OPEN(dev, tk::options());
@@ -349,12 +350,15 @@ TEST_P(ShutterGpu, WhatBothViewsHideIsFoundUnderWhatHidesIt) {
 
 // From views that other nodes draw and light the picture is nearly the same: only their shading, once a surface and not once
 // a triangle, is another.
-TEST(ShutterGpuOwn, ViewsThatOtherNodesDrawGiveTheSamePicture) {
+class GivenViewsGpu : public ::testing::TestWithParam<bool> {};  // from one view in the middle
+INSTANTIATE_TEST_SUITE_P(Views, GivenViewsGpu, ::testing::Bool(), [](const auto& p) { return std::string(p.param ? "Middle" : "Two"); });
+TEST_P(GivenViewsGpu, OfOtherNodesGiveTheSamePicture) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Drawer own(*dev, meshes), given(*dev, meshes);
   given.wide = true;
+  own.two_moments = given.two_moments = own.middle = given.middle = GetParam();
   for (Shutter s : {Shutter{}, {.display = true}, {.way = 2}, {.pan = true}, {.way = 2, .pan = true}, {.overlay = true}, {.display = true, .overlay = true}, {.moving_overlay = true},
                     {.way = 2, .turn = 0, .covered = true}, {.moving_overlay = true, .turn = 0, .covered = true}, {.ortho = true}, {.way = 2, .ortho = true, .close = true}, {.valued = true},
                     {.glass = true}, {.glass = true, .display_glass = true}, {.cards = true}, {.pan = true, .glass = true, .cards = true}, {.moving_overlay = true, .glass = true, .cards = true}, {.deep = 120},

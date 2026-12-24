@@ -79,7 +79,9 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
   using enum gpu::Memory;
   const bool shapes = member.shapes;
   const Asked asked(nodes.front(), member);
-  const auto motion = [&](U component) { return last(member, component); };
+  // As many as the node has: a member that isn't for its frames is planned too, and then not picked (Executable::fits).
+  const U own_views = std::min(member.views(), U(nodes.front().inputs[Motion].size()));
+  const auto motion = [&](U component) { return moved(own_views - 1, component); };
   Fragment f;
   f.cpu = true;
   const auto texture = [](const char* role, gpu::Format format) { return SlotTemplate{role, Texture, Scratch, format, gpu::kTexSampled | gpu::kTexStorage}; };
@@ -98,7 +100,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
     return p;
   };
   const auto& overlays = nodes.front().inputs[Overlay];
-  const U views = asked.below ? kViews + 1 : member.views();
+  const U views = asked.below ? kViews + 1 : own_views;
   const auto over = [&](PassTemplate& p) {
     for (U k = 0; k < overlays.size(); ++k) {
       p.uses.push_back({SlotRef::input(Overlay, std::int32_t(k), regions::OverlayPixels), Read, cs});
@@ -106,12 +108,12 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
     }
   };
   const auto seen = [&](PassTemplate& p) {
-    for (U v = 0; v < member.views(); ++v)
+    for (U v = 0; v < own_views; ++v)
       for (U k : {ViewNear, ViewMotion}) p.uses.push_back({moved(v, k), Read, cs});
     if (member.middle) p.uses.push_back(own(Motions, Read, cs));
     for (U v = 0; v < views; ++v)
       for (U k : {Ow, S, Edge, Store}) p.uses.push_back({lit(v, k), Read, cs});
-    for (U v = 0; asked.glass && v < member.views(); ++v) {
+    for (U v = 0; asked.glass && v < own_views; ++v) {
       p.uses.push_back({moved(v, ViewGlass), Read, cs});
       for (U k : {GlassLight, GlassDisplay, GlassNear, GlassOw, GlassS, GlassEdge, GlassStore}) p.uses.push_back({layer(v, k), Read, cs});
     }
@@ -154,7 +156,9 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
       case ClearVaried: return fill(Varied);
       case ClearQueue: return fill(Queue);
       case File: {
-        auto p = tile_step::uses(tile_step::Pass::File, tiles_at(member), 1, false);
+        auto at = tiles_at(member);
+        at.kinds = motion(ViewKinds);
+        auto p = tile_step::uses(tile_step::Pass::File, at, 1, false);
         over(p);
         return p;
       }

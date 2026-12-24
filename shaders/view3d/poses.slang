@@ -25,7 +25,7 @@ struct Posed {
 // and its depths there, each over the one here. Six halves.
 struct Ways { uint3 packed; };
 uint* setsOf(Posed* p) { return (uint*)(p + 1); }
-PoseRows* rowsOf(Posed* p) { return (PoseRows*)((uint8_t*)p + p->rows); }
+PoseRows* rowsOf(Posed* p) { return (PoseRows*)(uint64_t(p) + p->rows); }
 
 // What a pixel shows, by how it moves: where its poses begin, and 24 bits up how many it has. Things that move as one have one.
 // Without poses:

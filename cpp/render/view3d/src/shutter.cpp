@@ -118,9 +118,9 @@ struct Member {
   U views() const { return middle ? 1 : kViews; }
   U bits = 0;  // of an encoder's samples, which its form writes in the picture's place (codes_step.h); 0 for the node itself
 };
-/// A member with one view has no layer under it.
+/// A member with one view has no layer under it, and doesn't read cards at each moment.
 Member member_of(ShutterOptions with, bool glass, bool middle, U bits = 0) {
-  if (middle) with.under = false;
+  if (middle) with.under = with.cards = false;
   return {with, glass, middle, bits};
 }
 const char* id_of(const Member& m) {
@@ -1231,7 +1231,7 @@ Executable executable(const Member& member) {
   };
   x.fits = [glass = member.glass, middle, cards = member.with.cards](const FitContext& c) {
     if (!fits_views(c, middle)) return false;
-    if ((!cards || middle) && pictures_of(c.frame)) return c.within("cards read as pictures", 1, 0);
+    if (!cards && pictures_of(c.frame)) return c.within("cards read as pictures", 1, 0);
     return fits(c) && (glass || (raster_step::fits(c) && c.within("surfaces that change shape", changing_shapes(*regions::FrameContext::from(c.frame).description->scene3), 0)));
   };
   return x;
