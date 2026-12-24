@@ -30,13 +30,13 @@ struct World {
   }
 };
 struct SceneData { Address materials, lamps, eyes, draws, poses, meshes; U size[2], steps, nlamps, ndraws, moments; float over[3], horizon[3], ground[3], exposure; std::int32_t from[2]; };
-struct Push { Address scene = 0; U a[4]{}, b[4]{}, c[4]{}; float f[4]{}, g[4]{}; U size[2]{}, seed = 0, step = 0; };
-static_assert(sizeof(Push) == 104);
+struct Push { Address scene = 0; U a[4]{}, b[4]{}, c[4]{}; float f[4]{}, g[4]{}; U size[2]{}, seed = 0, step = 0; Address list = 0, places = 0, glints = 0; };
+static_assert(sizeof(Push) == 128);
 
 struct Study {
   Gpu g; World w; U W, H; std::string out;
   Buffer scene; std::vector<Buffer> keep; std::vector<Structure> bottoms, tops; U moments = 0;
-  Image places, near, far, discs, mirror, shift, own, sum; Image pool[24]; bool viewed = false;
+  Image places, near, far, discs, mirror, shift, own, sum; Image pool[40]; Buffer lists, asked, glints; bool viewed = false;
   std::vector<std::pair<std::string, U>> marks;  // of a timed frame: what ended, and its query
   Study(const std::string& world, U W_, U H_, std::string out_) : w(world), W(W_), H(H_), out(std::move(out_)) {
     const VkFormat f32 = VK_FORMAT_R32G32B32A32_SFLOAT;
@@ -71,11 +71,12 @@ struct Study {
     scene = g.upload(std::vector<SceneData>{s});
   }
   Push push() const { Push p; p.scene = scene.a, p.size[0] = W, p.size[1] = H; return p; }
-  void run(VkCommandBuffer c, const std::string& file, const std::string& entry, const Push& p, U x, U y, const std::string& defines = "") {
+  void run(VkCommandBuffer c, const std::string& file, const std::string& entry, const Push& p, U x, U y, const std::string& defines = "", bool wait = true) {
     vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, g.compute(file, entry, defines));
     vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, g.pipes, 0, 1, &g.set, 0, nullptr);
     vkCmdPushConstants(c, g.pipes, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof p, &p);
-    vkCmdDispatch(c, x, y, 1), g.barrier(c);
+    if (y) vkCmdDispatch(c, x, y, 1); else vkCmdDispatchIndirect(c, lists.b, 16 * x);  // y 0: the groups that list x asks for
+    if (wait) g.barrier(c);
   }
   U gx() const { return (W + 7) / 8; }
   U gy() const { return (H + 7) / 8; }
@@ -107,7 +108,10 @@ struct Study {
   void view(U rays) {
     if (viewed) return;
     viewed = true;
-    if (load(places, "view.places") && load(near, "view.near") && load(far, "view.far") && load(discs, "view.discs") && load(mirror, "view.mirror") && load(shift, "view.shift") && load(own, "view.own")) return;
+    if (load(places, "view.places") && load(near, "view.near") && load(far, "view.far") && load(discs, "view.discs") && load(mirror, "view.mirror")) {
+      if (!env("SHIFT").empty() || !load(shift, "view.shift") || !load(own, "view.own")) turns();
+      return;
+    }
     Image raw[4];
     for (Image& i : raw) i = g.image(W, H, VK_FORMAT_R32G32B32A32_SFLOAT);
     Push p = push();
@@ -115,8 +119,11 @@ struct Study {
     g.once([&](VkCommandBuffer c) { run(c, "exact.slang", "csStands", p, gx(), gy()); });
     for (U k = 0; k < rays; k += 4) { p.a[1] = 4, p.a[2] = k; g.once([&](VkCommandBuffer c) { run(c, "exact.slang", "csView", p, gx(), gy()); }); }
     g.once([&](VkCommandBuffer c) { run(c, "exact.slang", "csRest", p, gx(), gy()); });
-    { Push q = push(); q.a[0] = shift.slot, q.a[1] = places.slot, q.a[2] = own.slot; g.once([&](VkCommandBuffer c) { run(c, "exact.slang", "csShift", q, gx(), gy()); }); }
-    save(places, "view.places"), save(near, "view.near"), save(far, "view.far"), save(discs, "view.discs"), save(mirror, "view.mirror"), save(shift, "view.shift"), save(own, "view.own");
+    save(places, "view.places"), save(near, "view.near"), save(far, "view.far"), save(discs, "view.discs"), save(mirror, "view.mirror"), turns();
+  }
+  void turns() {  // the matrix of what each pixel mirrors, and whose surface it is
+    Push q = push(); q.a[0] = shift.slot, q.a[1] = places.slot, q.a[2] = own.slot; g.once([&](VkCommandBuffer c) { run(c, "exact.slang", "csShift", q, gx(), gy()); });
+    save(shift, "view.shift"), save(own, "view.own");
   }
   // The frame `times` times over in one submission each; the median and the least of every part, in ms.
   template <class F> void timed(const std::string& name, U times, const F& frame) {

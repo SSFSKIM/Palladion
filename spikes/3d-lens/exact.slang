@@ -109,6 +109,7 @@ void csShift(uint3 i : SV_DispatchThreadID) {
     const float2 b0 = mul(f, br).xy, b1 = mul(f, bu).xy; const float det = a0.x * a1.y - a1.x * a0.y;
     if (abs(det) < 1e-12 * dot(a0, a0) + 1e-30) return;
     const float2 d0 = float2(a1.y * b0.x - a1.x * b0.y, a0.x * b0.y - a0.y * b0.x) / det, d1 = float2(a1.y * b1.x - a1.x * b1.y, a0.x * b1.y - a0.y * b1.x) / det;   // the columns of D
-    float4 D = float4(d0, d1); const float big = max(length(d0), length(d1)); if (big > 200.0) D *= 200.0 / big;
+    const Material m_ = p.s->materials[x.material]; const float lobe = 2.0 * m_.rough * m_.rough, eye = e.radius / h.t;       // where the lobe is wider than the lens looks from the surface, what is mirrored stays with it
+    float4 D = float4(d0, d1) * smoothstep(0.25, 1.0, eye / max(lobe, 1e-4)); const float big = max(length(d0), length(d1)); if (big > 200.0) D *= 200.0 / big;
     img[p.a.x][i.xy] = D;
 }

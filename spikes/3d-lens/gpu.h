@@ -29,7 +29,7 @@ struct Buffer { VkBuffer b = VK_NULL_HANDLE; VkDeviceMemory m = VK_NULL_HANDLE; 
 struct Image { VkImage i = VK_NULL_HANDLE; VkDeviceMemory m = VK_NULL_HANDLE; VkImageView v = VK_NULL_HANDLE; VkFormat f = VK_FORMAT_UNDEFINED; U w = 0, h = 0, mips = 1, slot = 0; };  // slot: all of it to read; slot + k: mip k to write
 struct Structure { VkAccelerationStructureKHR s = VK_NULL_HANDLE; Buffer memory; Address a = 0; std::size_t scratch = 0; };
 #define DEVICE_CALLS(X) X(vkCreateAccelerationStructureKHR) X(vkGetAccelerationStructureBuildSizesKHR) X(vkCmdBuildAccelerationStructuresKHR) X(vkGetAccelerationStructureDeviceAddressKHR)
-constexpr U kSlots = 128;
+constexpr U kSlots = 256;
 
 struct Gpu {
   VkInstance instance; VkPhysicalDevice physical = VK_NULL_HANDLE; VkDevice device; VkQueue queue; U family = 0;
