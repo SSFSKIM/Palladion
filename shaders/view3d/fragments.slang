@@ -1,17 +1,18 @@
 // The see-through fragments of a pixel, four words each as their raster shaded them:
-//   the draw in the upper half; how much an image on a surface takes from its opacity (packLess); kCard for a card's; and
-//   the samples that it shows in in the lowest four bits;
+//   the draw in the upper half; the opacity of a surface, or for a card's kCard; and the samples that it shows in in the
+//   lowest four bits;
 //   the depth at the pixel's middle;
 //   the depth's slopes; of a card, whose plane's record has them, its element of the drawing and its opacity, a half;
-//   the straight colour. A surface's opacity is its draw's but for what an image takes.
+//   the straight colour.
 // The first kNear of a pixel have places of their own, in blocks of 8 x 4 pixels, as the pixels' heads and counts are; the
 // others hang on a list in the pool, eight words each: the link, and from the fifth on the four.
 #pragma once
 static const uint kNear = 4u;  // abi.h's; fewer than a list of csLists has
 static const uint kCard = 16u;
-// In eleven bits, none exactly none.
-uint packLess(float share) { return uint(saturate(1.0 - share) * 2047.0 + 0.5) << 5; }
-float shareOf(uint w) { return 1.0 - float(w >> 5 & 2047u) / 2047.0; }
+// The root of a surface's opacity in eleven bits; none and all of it exactly. What many faint layers let through is off by
+// less than half a step of 8 bits.
+uint packOpacity(float alpha) { return uint(sqrt(saturate(alpha)) * 2047.0 + 0.5) << 5; }
+float opacityOf(uint w) { const float root = float(w >> 5 & 2047u) * (1.0 / 2047.0); return root * root; }
 uint cellOf(uint2 p, uint width) { return 32u * ((p.y >> 2) * ((width + 7u) >> 3) + (p.x >> 3)) + 8u * (p.y & 3u) + (p.x & 7u); }
 uint cellCount(uint2 size) { return 32u * ((size.x + 7u) >> 3) * ((size.y + 3u) >> 2); }
 // The first word of place k.

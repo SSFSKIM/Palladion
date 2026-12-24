@@ -106,6 +106,29 @@ How it is evaluated:
 
 Refused at load, by node: a form without pieces, or a mark that `values` doesn't give; a flattening that isn't above 0; ends out of order; a strokes' image without a reach, or with alpha; a `FormPaint` used in another unit than User, since its form is posed already; a picture of heights without its channel, or laid flat by its `place`; a grain where the paint has no strokes. A mark, lamp or number that isn't finite at an instant paints the base alone; a base or a stop whose colour is no number refuses the frame, as a gradient's does. A lamp with a reach that is grown from a scale of nothing lights nothing there.
 
+## 6. Light on a painted surface
+
+`palladion-architecture-design` found the gap (2026-12-24): the lights' colours above are worked out in the SDK from the shape's one colour, so a gradient, an image or a wash cannot be lit, and an imported drawing's shaded parts stay flat beside lit ones. This is for the landing after the 50th; every field is new, so a package of the 50th stays as it is.
+
+**The meaning.** The surface has a colour of its own at each place: its `base` paint there, or FillColor without one. With `b` that colour in linear light, `Y` its luminance, and `s = min(1, Y / .05)^2`, which leaves what is nearly black without a sheen:
+
+    under all lights     shade (b + shade_sheen s)
+    a light `on_base`    strength E^power (b + sheen s)        E the lamp's colour, each channel by itself
+
+both encoded again and held to 1. The light lies over what is there as before, with its stops' alpha times the surface's own: where a gradient or an image has nothing, light has nothing to lie on. The stops of such a light say its alpha alone.
+
+```
+FormLamp    + FillColor: E, base white
+FormPaint   + base:PaintUse;           // null: FillColor and Opacity are the surface, as they are now
+            + shade_sheen:double;      // property Shade, 3 numbers, base white: with these two as they come, today's picture
+FormLight   + on_base:bool; strength:double = 1; power:double = 1; sheen:double;
+```
+
+- `base` is any paint that a shape may have but a form: a gradient, an image, a blurred picture, a field, by its own unit, so a brush texture at rest bends with the part and is lit.
+- **One colour keeps its path and its cost.** Without a `base` the engine works the lights' colours out once a frame on the CPU and the kernel does what it does today. So `set_light` can write `on_base` for every shape: a lamp whose colour changes is then one property on the lamp, where it is now an expression for every stop of every light of every part.
+- With a `base` the kernel reads that paint first, with the code it has for it, and then the form with that colour in hand. Added for such a pixel: three decodes, and three encodes a light.
+- `P.Palette` stays as it is, with stops of its own colours. Such lights and those `on_base` may be mixed.
+
 ## What must be true at the end
 
 First build, sections 1 to 3:

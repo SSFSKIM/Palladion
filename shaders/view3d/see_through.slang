@@ -6,34 +6,35 @@
 [shader("vertex")]
 VSOut vsSee(uint vid : SV_VertexID) { return vsMesh(vid); }
 
-// What a fragment shows: its straight colour, and the share that the images on its surface leave of its draw's opacity.
+// What a fragment shows at the samples m: its straight colour, and its opacity.
 // Black where a mesh whose normals have no length would make it no number, which one blend after another would carry on.
-float4 seeColour(VSOut i, bool front) {
-    DrawRec d = gScene.draws[gScene.draw];
-    const float whole = d.base.a;
+float4 seeColour(VSOut i, bool front, uint m) {
+    Look d = lookAt(i);
     d.base.rgb = surfaceColour(d, i.value);
     wearAt(d, i);
-    const float share = d.base.a == whole ? 1.0 : d.base.a / whole;
-    if ((d.meta.x & kFlagDisplay) != 0u) return float4(d.base.rgb, share);
+    holdMaterial(d);
+    if ((d.meta.x & kFlagDisplay) != 0u) return d.base;
+#ifdef VIEW_LIT_THROUGH
+    shadingAt(int2(i.pos.xy), i.draw, m);
+#endif
     const float3 c = sceneRadiance<kLightsDynamic>(d, i.world, i.nrm, front);
-    return float4(all(c >= 0.0) ? min(c, 65024.0) : float3(0.0), share);
+    return float4(all(c >= 0.0) ? min(c, 65024.0) : float3(0.0), d.base.a);
 }
-// Keeps it for the samples m.
+// Keeps it for them.
 void keepSeen(VSOut i, float4 seen, DepthPlane dp, uint m) {
     const int2 p = int2(i.pos.xy);
     const float z = depthAt(dp, float2(p) + 0.5);
-    const uint less = packLess(seen.a);
-    if (shareOf(less) > 0.0) keepFragment(p, uint4(gScene.draw << 16 | less | m, asuint(z), packSlopes(z, dp.slope), packLight(seen.rgb)));
+    const uint opacity = packOpacity(seen.a);
+    if (opacity != 0u) keepFragment(p, uint4(i.draw << 16 | opacity | m, asuint(z), packSlopes(z, dp.slope), packLight(seen.rgb)));
 }
 [shader("fragment")]
 void fsSee(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage) {
     const DepthPlane dp = depthPlane(i.clip, float2(gScene.step.size.xy));
-    if (culled(gScene.draw, front)) return;
-    if (isCut(gScene.draws[gScene.draw])) coverage &= coverAt(i.triangle, i.pos);
-    const uint m = buildMask(int2(i.pos.xy), gScene.draw, coverage, dp);
-    if (m != 0u) keepSeen(i, seeColour(i, front), dp, m);
+    if (culled(i.faces, front)) return;
+    if (isCut(chunkAt(i.triangle).looks)) coverage &= coverAt(i.triangle, i.pos);
+    const uint m = buildMask(int2(i.pos.xy), i.draw, coverage, dp);
+    if (m != 0u) keepSeen(i, seeColour(i, front, m), dp, m);
 }
-
 
 // Films: radiant surfaces of so little opacity (prepare.cpp's kFilm) that their order among themselves cannot be seen. The
 // hardware blends them in the order of their draws. A film may lie behind something nearer that is seen through more
@@ -45,8 +46,8 @@ struct FilmOut {
 [shader("fragment")]
 FilmOut fsFilm(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage) {
     const DepthPlane dp = depthPlane(i.clip, float2(gScene.step.size.xy));
-    if (culled(gScene.draw, front)) discard;
-    if (isCut(gScene.draws[gScene.draw])) coverage &= coverAt(i.triangle, i.pos);
+    if (culled(i.faces, front)) discard;
+    if (isCut(chunkAt(i.triangle).looks)) coverage &= coverAt(i.triangle, i.pos);
     const int2 p = int2(i.pos.xy);
 #ifdef VIEW_GLASS
     // They are blended into the coded colours of what is opaque. A pixel that shows the background, whose light is of the
@@ -60,18 +61,17 @@ FilmOut fsFilm(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage
         if (behind == 0.0) listed = true;
     }
 #else
-    const uint m = buildMask(p, gScene.draw, coverage, dp);
+    const uint m = buildMask(p, i.draw, coverage, dp);
     const bool listed = false;
 #endif
     if (m == 0u) discard;
-    const float4 seen = seeColour(i, front);
+    const float4 seen = seeColour(i, front, m);
     FilmOut o;
     o.light = float4(0.0), o.samples = 0u;
     if (listed || gScene.heads[cellCount(gScene.step.size.xy) + cellOf(uint2(p), gScene.step.size.x)].load() != 0u) {
         keepSeen(i, seen, dp, m);
         return o;
     }
-    const float alpha = gScene.draws[gScene.draw].base.a * seen.a;
-    o.light = float4(seen.rgb * alpha, alpha), o.samples = m;
+    o.light = float4(seen.rgb * seen.a, seen.a), o.samples = m;
     return o;
 }
