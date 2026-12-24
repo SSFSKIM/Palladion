@@ -573,7 +573,7 @@ Painter daemons_own() { return loop_alone() ? Painter::Loop : Painter::Present; 
 const char* name(Painter by) { return by == Painter::Loop ? "loop" : "present"; }
 
 // The present renderer's picture, drawn beside the frame loop's video: its memory is the video's again once it is over.
-JobReply beside_the_video(const JobRequest& q, JobReply (*job)(const JobRequest&)) {
+JobReply beside_the_video(const JobRequest& q, const std::function<JobReply(const JobRequest&)>& job) {
   const auto leave = [] {
     if (loop_beside() == Beside::Now) drop_present_renderers();
   };
