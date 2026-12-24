@@ -74,9 +74,7 @@ std::string said(const ir::Diagnostics& d) {
   return s;
 }
 std::optional<ir::BuiltPackage> build(Film& f, ir::Diagnostics& d) {
-  jobs::BuildOptions o;
-  o.allow_undrawn = true;
-  return jobs::build_package(f.s.wire(), d, o);
+  return jobs::build_package(f.s.wire(), d);
 }
 std::string refused(Film f) {
   ir::Diagnostics d;

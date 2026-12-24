@@ -97,17 +97,6 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
-bool check_drawn(const S::ScenePackage& pkg, ir::Diagnostics& d) {
-  bool ok = true;
-  each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
-    const auto undrawn = [&](const std::string& what) {
-      refuse(d, ir::code("NOT_DRAWN_YET"), pkg, i, what);
-      ok = false;
-    };
-  });
-  return ok;
-}
-
 bool check_rectangles(const ir::Container& package, ir::Diagnostics& d) {
   const S::ScenePackage& pkg = *package.package();
   std::vector<std::uint32_t> panels;

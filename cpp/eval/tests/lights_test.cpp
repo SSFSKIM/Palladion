@@ -44,9 +44,9 @@ std::vector<std::uint8_t> frame(const Built& b, std::int64_t f = 0, std::uint32_
   return bytes;
 }
 
-std::string refusal(Package& s, bool undrawn = true) {
+std::string refusal(Package& s) {
   ir::Diagnostics d;
-  EXPECT_FALSE(ir::build_package(s.wire(), d, {.allow_undrawn = undrawn}));
+  EXPECT_FALSE(ir::build_package(s.wire(), d));
   return messages(d);
 }
 
@@ -90,7 +90,7 @@ TEST(Lights, APanelIsHeldInMetresAndLumensFromTheCamera) {
   s.base(n, P::LightColor, constant({1, 0.5, 0.25}));
   light_of(s, n).two_sided = true;
   light_of(s, n).casts_shadows = false;
-  const auto b = build(s, {}, true);
+  const auto b = build(s);
   ASSERT_TRUE(b);
   const auto bytes = frame(*b);
   const S::Lamp& l = *root(bytes).tier1()->lamps()->Get(0);
@@ -144,7 +144,7 @@ TEST(Lights, WhatGivesNoLightIsNotInTheFrame) {
   s.base(hidden, P::Visible, constant({0}));
   for (const P side : {P::LightColor, P::HorizonColor, P::GroundColor}) s.base(black, side, constant({0, 0, 0}));
   s.base(lit, P::Illuminance, constant({2}));
-  const auto b = build(s, {}, true);
+  const auto b = build(s);
   ASSERT_TRUE(b);
   const auto bytes = frame(*b);
   const S::Tier1Section& t = *root(bytes).tier1();
@@ -169,7 +169,7 @@ TEST(Lights, AnAutomaticFillFollowsTheLampsAndAStatedOneItsOwnColour) {
     S::LightT& l = light_of(s, n);
     l.automatic = automatic;
     if (automatic) l.mean_color = std::make_unique<S::Vec3>(mean[0], mean[1], mean[2]), l.area = 20;
-    const auto b = build(s, {}, true);
+    const auto b = build(s);
     ASSERT_TRUE(b);
     const auto bytes = frame(*b);
     const Floats got = of(*root(bytes).tier1()->fill()->values()->Get(0));
@@ -288,7 +288,7 @@ TEST(Lights, APanelThatItsParentsShearIsRefusedAndOneThatTheyTurnIsNot) {
     s.tween(n, P::Rotation, then, constant({0, 0, 0, 1}), constant({0, 0, 0.38268343236508977, 0.9238795325112867}));
     s.t().root = s.seq({first, then});
     if (!sheared) {
-      EXPECT_TRUE(build(s, {}, true));
+      EXPECT_TRUE(build(s));
       continue;
     }
     const std::string said = refusal(s);
@@ -315,12 +315,11 @@ TEST(Lights, TheLinesOfASurfaceAreCheckedAndThoseOfAMeshRefused) {
     s->pkg->composition->nodes[n]->kind.AsSurface()->lines = std::move(l);
     return s;
   };
-  EXPECT_TRUE(build(*with(false, [](auto&) {}), {}, true));
+  EXPECT_TRUE(build(*with(false, [](auto&) {})));
   EXPECT_NE(refusal(*with(true, [](auto&) {})).find("a mesh has no u and v"), std::string::npos);
   EXPECT_NE(refusal(*with(false, [](auto& l) { l.u = 0; })).find("there are none"), std::string::npos);
   EXPECT_NE(refusal(*with(false, [](auto& l) { l.opacity = 1.5; })).find("outside [0, 1]"), std::string::npos);
   EXPECT_NE(refusal(*with(false, [](auto& l) { l.width = 0; })).find("above 0"), std::string::npos);
-  EXPECT_NE(refusal(*with(false, [](auto&) {}), false).find("lines, which are not drawn yet"), std::string::npos);
 }
 
 TEST(Lights, EveryKindIsDrawn) {

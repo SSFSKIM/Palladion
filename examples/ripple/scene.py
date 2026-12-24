@@ -17,7 +17,7 @@ import numpy as np
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / "python"), str(Path(__file__).resolve().parents[1])]
 
 import palladion  # noqa: E402
-from palladion import UP, MathTex, Mobject, Scene, Text, Wait  # noqa: E402
+from palladion import UP, MathTex, Mobject, ParametricSurface, Scene, Text, Wait  # noqa: E402
 from palladion.core import Surface  # noqa: E402
 from palladion.expr import cos, exp, sin, sqrt, time  # noqa: E402
 from solid import TAU, Orbit, ball, cone, join, linear, solid, tube  # noqa: E402
@@ -31,12 +31,6 @@ INK = "#dfe6ee"
 
 scene = Scene(fps=60, background="#000000")
 view = Orbit(eye=(4.5, -5.6, 3.55), look=(0.10, 0.12, -0.30), fov_degrees=33, azimuth=-0.03 * time())
-
-# ---------------------------------------------------------------- lamps
-# None is stated, so the SDK lights the scene with its own default set, which shows the wave's slopes better
-# than one sun does. It is to state three large lamps once those exist: a warm key, a blue rim, a soft fill.
-STAGED = True  # a floor for the surface to stand over; without it the scene is clean, on black
-
 
 # ---------------------------------------------------------------- the formula, and what lies on it
 def wave(r2):
@@ -68,9 +62,9 @@ def slice_tube(u, v):
     return px, 0.020 * sin(a), pz
 
 
-surface = Surface(ripple, samples=(129, 193), double_sided=True, key="ripple")
-surface.base_color = linear("#3c8fd8")  # becomes the colour of the height, with thin lines of r and of the angle
-surface.metalness, surface.roughness = 0.05, 0.3
+# No colour and no lamp are stated, so the surface has the colour of its height, thin lines of r and of the angle, and
+# the light that a scene without lamps gets: three large ones, on black.
+surface = ParametricSurface(ripple, resolution=(128, 192), lines=(10, 36), roughness=0.36, key="ripple")
 curve = Surface(slice_tube, samples=(241, 13), double_sided=True, domain="display", key="slice")
 curve.base_color = linear("#ffd43b")
 
@@ -82,13 +76,8 @@ drop = solid(dashes, INK, "drop", ink=True)  # one unit tall, stretched to the s
 drop.translation = (X_POINT, 0, FLOOR)
 drop.scale = (1, 1, height - FLOOR)
 
-# ---------------------------------------------------------------- the plane: slab, grid, axes, shadow of the slice
+# ---------------------------------------------------------------- the plane: grid, axes, shadow of the slice
 stage = []
-if STAGED:
-    slab = Surface(positions=[(-3.5, -3.5, FLOOR), (3.5, -3.5, FLOOR), (3.5, 3.5, FLOOR), (-3.5, 3.5, FLOOR)],
-                   indices=[(0, 1, 2), (0, 2, 3)], double_sided=True, key="floor")
-    slab.base_color, slab.roughness = (0.012, 0.016, 0.026), 0.6
-    stage.append(slab)
 
 
 def strip(x0, y0, x1, y1):
@@ -124,7 +113,7 @@ def label(tex, tip, dx, dy):
     return m
 
 
-scene.add(*(Mobject(n) for n in (*stage, surface, curve, marble, drop, view.camera())), title, equation,
+scene.add(surface, *(Mobject(n) for n in (*stage, curve, marble, drop, view.camera())), title, equation,
           label("x", (3.75, 0, FLOOR + 0.012), 0.25, -0.12), label("z", (0, 0, FLOOR + 2.462), 0.26, 0.05))
 scene.timeline = Wait(LENGTH, key="length")
 

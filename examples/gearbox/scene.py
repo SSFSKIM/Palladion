@@ -24,7 +24,7 @@ import palladion  # noqa: E402
 from palladion import MathTex, Mobject, Scene, Text, Wait  # noqa: E402
 from palladion.core import Light  # noqa: E402
 from palladion.expr import cos, sin, time  # noqa: E402
-from solid import TAU, TO_VIEWER, Orbit, facing, join, lathe, moved, soft_box, solid, turn_z  # noqa: E402
+from solid import TAU, TO_VIEWER, Orbit, join, lathe, moved, soft_box, solid, turn_z  # noqa: E402
 
 LENGTH = 10.0
 MODULE, SUN, PLANET, RING = 0.066, 16, 20, 56

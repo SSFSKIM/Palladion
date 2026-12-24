@@ -13,11 +13,41 @@ one face, or one that is not a whole number, is refused here (SURFACE_RESOLUTION
 
 from __future__ import annotations
 
-from palladion.core import Surface
+import math
+
+from palladion.core import Surface, SurfaceLines
+from palladion.core.lighting import curve_lengths
 from palladion.core.nodes import surface_counts
 
-from .coloring import SurfaceHandle, surface_color
+from .coloring import SurfaceHandle, refuse_lines, surface_color
 from .images import finish
+
+
+_CELLS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 16, 18, 20, 24, 30, 36, 40, 45, 48, 60)  # what a turn or a unit is divided by
+
+
+def _lines(node, what: str, lines, by_value: bool) -> SurfaceLines | None:
+    """`lines=` of a surface as its node holds them. None: thin light ones where it is `by_value`, whose cells are about as
+    long as wide and a twentieth of the surface's size, as it stands when the scene starts."""
+    if isinstance(lines, SurfaceLines):
+        return lines
+    if lines is False or lines is None and not by_value:
+        return None
+    if lines is None or lines is True:
+        try:
+            along_u, along_v, size = curve_lengths(node)
+            cells = [min(_CELLS, key=lambda c: abs(math.log(c * size / (20 * at)))) for at in (along_u, along_v)]
+        except (ValueError, ZeroDivisionError, OverflowError):  # of no size, or one that nobody can tell
+            cells = [10, 10]
+    else:
+        cells = [lines, lines] if isinstance(lines, int) else lines
+        if not (isinstance(cells, (tuple, list)) and len(cells) == 2 and all(isinstance(c, int) and c >= 0 for c in cells) and any(cells)):
+            refuse_lines(f"{what}(lines={lines!r}): how many cells they divide the surface into, as a pair of whole numbers along u "
+                         "and along v (0: no lines across that way), True for a number that fits its shape, False for none")
+    return SurfaceLines(*(c + 1 if c else 0 for c in cells), color=_LINE_COLOR, opacity=0.55, width=0.014)
+
+
+_LINE_COLOR = (0.945, 0.982, 1.0)
 
 
 class ParametricSurface(SurfaceHandle):
@@ -30,10 +60,13 @@ class ParametricSurface(SurfaceHandle):
     list of (colour, value) pairs. `color_range=(low, high)` is what its ends mean; not given, the build
     takes the range that all but 3% of the surface lies below, and above, over the whole scene, so that colours stay
     put while the surface moves. State it where colours are to be read as numbers: a longer scene can have another range.
+    `lines=` are thin lines of constant u and of constant v on it: (10, 36) divides it into 10 cells along u and 36 along v,
+    True into as many as fit its shape, and a `palladion.core.SurfaceLines` says their colour and width too. A surface coloured
+    by value has them, one of a stated colour has none, and `lines=False` takes them away.
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it throws no shadow."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
-                 color_range=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = True,
+                 color_range=None, lines=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = True,
                  casts_shadows: bool = True, key: str | None = None):
         nu, nv = surface_counts(resolution, 1, "resolution",
                                 written=f"{type(self).__name__}(..., resolution={resolution!r})")
@@ -41,5 +74,6 @@ class ParametricSurface(SurfaceHandle):
                        casts_shadows=casts_shadows, key=key, type_name="ParametricSurface")
         surface_color(node, type(self).__name__, color=color, default="height", color_by=color_by, palette=palette,
                       color_range=color_range)
+        node.lines = _lines(node, type(self).__name__, lines, node.color_by is not None)
         finish(node, type(self).__name__, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion)
         super().__init__(node)

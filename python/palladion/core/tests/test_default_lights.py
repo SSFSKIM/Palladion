@@ -32,7 +32,7 @@ def keys(*nodes, **kw) -> list:
 def test_a_surface_with_no_lamp_gets_the_default_ones_and_a_second_wire_the_same():
     s = Scene()
     s.add(Camera(), Group(surface()))
-    assert len(lamps(s)) == 4 and s.to_wire() == s.to_wire()
+    assert len(lamps(s)) == 3 and s.to_wire() == s.to_wire()
     assert all(n.Key().decode().startswith(KEY) for n in lamps(s))
     assert not any(isinstance(n, Light) for n in s.root.children)  # the scene itself is as it was written
 
@@ -78,9 +78,10 @@ def test_the_lamps_stand_round_the_first_camera():
         turned = math.cos(0.7) * ax - math.sin(0.7) * ay, math.sin(0.7) * ax + math.cos(0.7) * ay
         assert turned == pytest.approx((bx, by))
     assert b[0][0] * math.sin(0.7) - b[0][1] * math.cos(0.7) > 0.5  # the key from the camera's left
+    assert b[1][0] * math.sin(0.7) - b[1][1] * math.cos(0.7) < -0.5  # and the rim from its right
     c = math.cos(0.7) * math.sin(1.1), math.sin(0.7) * math.sin(1.1), math.cos(1.1)  # where the camera stands
     key, rim, fill = (sum(p * q for p, q in zip(lamp, c)) for lamp in b)
-    assert fill > 0.95 and rim < -0.7  # beside the camera, a little above it; and well behind
+    assert fill > 0.94 and key < 0.2 and rim < 0  # beside the camera; and what is lit from the sides and behind
     assert seen(0.7, tilt=0.0)[0] == pytest.approx(b[0])  # straight down, with the picture's bottom at the same side
 
 
@@ -118,7 +119,7 @@ def wired(wire: bytes) -> list:
     return [n for n in (c.Nodes(i) for i in range(c.NodesLength())) if n.KindType() == fb.NodeKind.Light]
 
 
-@pytest.mark.parametrize("late, lamps", [("a lamp", 1), ("the surface", 4)])
+@pytest.mark.parametrize("late, lamps", [("a lamp", 1), ("the surface", 3)])
 def test_a_frame_alone_is_lit_as_the_whole_scene_is(late, lamps):
     def scene():
         s = Scene()
@@ -135,7 +136,7 @@ def test_a_frame_alone_is_lit_as_the_whole_scene_is(late, lamps):
     whole, one = wired(scene().to_wire()), wired(scene().to_wire(at=0))
     assert len(whole) == lamps
     ours = [[(n.Key(), toward(n)) for n in of if n.Key().decode().startswith(KEY)] for of in (whole, one)]
-    assert ours[0] == ours[1] and len(ours[0]) == (0 if late == "a lamp" else 4)
+    assert ours[0] == ours[1] and len(ours[0]) == (0 if late == "a lamp" else 3)
     assert len(scene().to_wire(at=0)) < len(scene().to_wire())
 
 
@@ -143,5 +144,47 @@ def test_a_card_that_light_falls_on_is_lit():
     def card(**kw):
         return Group(Path(*SQUARE), embedding="planar_in_world", **kw)
 
-    assert len(keys(card(domain="scene"))) == 4
+    assert len(keys(card(domain="scene"))) == 3
     assert keys(card()) == keys(card(domain="display")) == []
+
+
+def held(n, prop) -> tuple:
+    for p in (n.Properties(i) for i in range(n.PropertiesLength())):
+        if p.Id() == prop:
+            c = fb.Constant()
+            c.Init(p.Value().Bytes, p.Value().Pos)
+            return tuple(c.ValuesAsNumpy())
+    return ()
+
+
+def test_the_lamps_fit_what_the_camera_first_sees():
+    """As large and as far off as that is, and as bright on it whatever its size; what it does not see counts for nothing."""
+    def set_of(size, at=(0.0, 0.0, 0.0), *also):
+        s, c = Scene(), Camera()
+        c.rotation, c.translation = orbit(0.3), tuple(a + 8 * size * b for a, b in zip(at, (math.cos(0.3) * math.sin(1.1), math.sin(0.3) * math.sin(1.1), math.cos(1.1))))
+        c.vertical_fov = 0.5
+        thing = surface(u_range=(-size, size), v_range=(-size, size))
+        thing.scale = (1.0, 1.0, 1 / size)
+        thing.translation = at
+        s.add(c, thing, *also)
+        return [(held(n, fb.PropertyId.Translation), held(n, fb.PropertyId.Power)[0]) for n in lamps(s)]
+
+    one, small, large = set_of(1.0), set_of(0.01), set_of(1000.0)
+    for k, size in ((small, 0.01), (large, 1000.0)):
+        for (at, power), (to, more) in zip(one, k, strict=True):
+            assert to == pytest.approx(tuple(size * v for v in at)) and more == pytest.approx(size * size * power)
+    for (at, power), (to, same) in zip(one, set_of(1.0, (50.0, -20.0, 3.0)), strict=True):
+        assert to == pytest.approx((at[0] + 50, at[1] - 20, at[2] + 3)) and same == pytest.approx(power)
+    behind = surface(u_range=(300, 400), v_range=(-1, 1))
+    assert set_of(1.0, (0.0, 0.0, 0.0), behind) == one
+
+
+def test_the_key_alone_casts_shadows():
+    s = Scene()
+    s.add(Camera(), surface())
+    casts = {}
+    for n in lamps(s):
+        light = fb.Light()
+        light.Init(n.Kind().Bytes, n.Kind().Pos)
+        casts[n.Key().decode()] = light.Kind() == fb.LightKind.Rectangle and light.CastsShadows()
+    assert casts == {KEY + "key": True, KEY + "rim": False, KEY + "fill": False}

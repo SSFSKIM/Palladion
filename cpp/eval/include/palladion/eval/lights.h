@@ -10,10 +10,6 @@ namespace palladion::eval {
 /// SURFACE_LINES_INVALID.
 bool check_lights(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
-/// Refuses, by name, what the format holds and no renderer draws yet: NOT_DRAWN_YET. What a renderer learns to draw
-/// leaves this list with it, and what the SDK writes unasked never comes before that.
-bool check_drawn(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
-
 /// Refuses a Rectangle whose sides its transform, its parents' included, does not keep at right angles: LIGHT_INVALID.
 /// Looks at instants spread over the scene, and at none where no parent's scale can do it. `package` holds every bake.
 bool check_rectangles(const ir::Container& package, ir::Diagnostics& diagnostics);

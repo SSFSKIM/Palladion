@@ -2127,7 +2127,7 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   const auto framed = s.path(view, unit_square());
   s.base(framed, P::Translation, constant({0.5, 0, 0}));
   s.pkg->composition->background = std::make_unique<S::Vec3>(0.1, 0.2, 0.3);
-  b = build(s, {}, true);
+  b = build(s);
   if (!b) return {};
   e = evaluator(*b);
   if (!e) return {};

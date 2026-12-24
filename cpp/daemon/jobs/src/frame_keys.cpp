@@ -233,6 +233,7 @@ std::string loop_only(const schema::ScenePackage& package) {
     if (const auto* p = n.kind_as_Path2D(); p && (p->fill_paint() || p->stroke_paint()))
       return it(i, " is painted by a gradient or a picture");
     if (const auto* s = n.kind_as_Surface(); s && s->maps() && s->maps()->size()) return it(i, " has an image on it");
+    if (const auto* s = n.kind_as_Surface(); s && s->lines()) return it(i, " has lines drawn on it");
     if (n.properties())
       for (const schema::Property* p : *n.properties())
         if (p->id() == schema::PropertyId::LayerOpacity && !is_one(*p)) return it(i, fades);

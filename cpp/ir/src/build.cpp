@@ -398,8 +398,7 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   // springs bake before both.
   const bool springs = eval::check_springs_before_morphs(build.view(), diagnostics);
   const bool steps = eval::check_springs_before_steps(build.view(), diagnostics);
-  const bool drawn = build.allow_undrawn || eval::check_drawn(build.view(), diagnostics);
-  return expressions && tracks && resources && narrations && generated && sounds && springs && steps && drawn;
+  return expressions && tracks && resources && narrations && generated && sounds && springs && steps;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {
@@ -618,7 +617,6 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
                                           const BuildOptions& options) {
   std::optional<PackageBuild> build = PackageBuild::from_wire(wire, diagnostics);
   if (!build) return std::nullopt;
-  build->allow_undrawn = options.allow_undrawn;
   if (!validate_stage(*build, diagnostics)) return std::nullopt;
   if (!solve_stage(*build, diagnostics)) return std::nullopt;
   if (!resolve_stage(*build, diagnostics)) return std::nullopt;

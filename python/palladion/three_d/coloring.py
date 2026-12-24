@@ -193,6 +193,13 @@ def _refuse(message: str):
     raise DiagnosticError("SURFACE_COLOR_INVALID", message, file, line)
 
 
+def refuse_lines(message: str):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    file, line = call_site()
+    raise DiagnosticError("SURFACE_LINES_INVALID", message, file, line)
+
+
 def _value(color_by, what: str) -> str:
     """`color_by` as a ColorBy's value."""
     if isinstance(color_by, str) and color_by in _AXES:

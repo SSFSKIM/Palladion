@@ -372,15 +372,15 @@ inline std::string messages(const ir::Diagnostics& d) {
 }
 
 /// Builds through K1's stages, then `later` (standing in for a later child's stage,
-/// such as K9's layout); fails the test on any diagnostic. `undrawn`: with what no renderer draws yet.
-inline std::unique_ptr<Built> build(Package& p, const std::function<void(ir::PackageBuild&)>& later = {}, bool undrawn = false) {
+/// such as K9's layout); fails the test on any diagnostic.
+inline std::unique_ptr<Built> build(Package& p, const std::function<void(ir::PackageBuild&)>& later = {}) {
   ir::Diagnostics d;
   const std::vector<std::uint8_t> wire = p.wire();
   std::optional<ir::BuiltPackage> built;
   if (!later) {
-    built = ir::build_package(wire, d, {.allow_undrawn = undrawn});
+    built = ir::build_package(wire, d);
   } else if (auto pb = ir::PackageBuild::from_wire(wire, d);
-             pb && (pb->allow_undrawn = undrawn, ir::validate_stage(*pb, d)) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
+             pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
              ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {
     later(*pb);
     built = pb->finish(d);
