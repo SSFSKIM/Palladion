@@ -34,18 +34,19 @@ table Cutter { shape:CutterShape (id: 0); }      // a NodeKind
   CutColor            // 3, linear: of a Surface that is a body, the colour of its cut faces
 ```
 
-- **What is left** of a body is what lies in it and in none of its cutters. All four shapes are convex, so a ray is inside one along a single stretch that a formula gives. That is why the list ends there: a wedge is a Box, and any other shape is a subtraction of bodies, which stays `P2`'s.
-- **What is inside a body:** where its surface winds around the point more than zero times. A model put together from closed shells that overlap is then one body, as it looks.
-- **Which body a cut face shows** where the point lies in several: the one with the smallest volume, which for bodies inside one another is the innermost. It is a constant of each and does not depend on where the camera stands, so nothing flips as it moves. Equal volumes: the later in the paint order.
-- **How it looks:** the body's own Roughness and Metalness, no maps, the normal of the cutter's surface, and `CutColor`; where that is absent, BaseColor times the mean of its colour map. The face of a see-through body has the body's Opacity.
-- **A sheet** (an open mesh, a formula surface that does not close) is cut and not filled. The SDK's ready-made solids say `body` themselves; the import says it of a mesh whose every edge has two triangles that run along it in opposite directions; an author may say otherwise.
+- **What is left** of a body is the closure of what lies in it and in none of its cutters: two half spaces that meet leave no sheet without thickness, and where a cutter's surface lies in the body's own, the body's own shows and no face. All four shapes are convex, so a ray is inside one along a single stretch that a formula gives. That is why the list ends there: a wedge is a Box, and any other shape is a subtraction of bodies, which stays `P2`'s.
+- **What is inside a body:** where its surface winds around the point more than zero times, counted in its own space before any transform, so a mirrored body stays one. A model put together from closed shells that overlap is then one body, as it looks.
+- **Which body a cut face shows** where the point lies in several: the one with the smallest volume, which for bodies inside one another is the innermost. The volume is that of its shape as stated (at rest; a formula's as the composition starts) times the size of its transform's determinant at the frame. It does not depend on where the camera stands, so nothing flips as it moves. Equal volumes: the later in the paint order.
+- **How it looks:** the body's own Roughness and Metalness, no maps, and `CutColor`; where that is absent, BaseColor times the mean of its colour map (in linear light, weighted by its alpha, over the whole image). The face looks towards the cutter. A see-through body's face has the body's Opacity, counts as one surface crossed as its skin does, and is seen from behind too, lit on the viewer's side as a two-sided surface is.
+- **For light a cut face is a surface like any other:** it stops shadow rays, darkens sky and fill at its own distance, and is mirrored.
+- **A sheet** (an open mesh, a formula surface that does not close) is cut and not filled. The SDK's ready-made solids say `body` themselves; the import says it of a mesh whose every edge has two triangles that run along it in opposite directions and whose volume is above zero (a closed mesh that faces inwards is a room and no body); an author may say otherwise, and is told so where the volume is not above zero.
 - **Copies:** a Cutter that a `Copies` node or something above it names cuts the crowd where it stands; one that lies below a copied child is each copy's own.
 - **Refused by name until built:** drawings, cards and labels below a node that is cut, and densities, for which a cut is a shorter stretch of the ray in the same formula. More than four Cutters on one surface.
 
 ## Notes for the builders (advice)
 
 - *The nearest hit that is left does not tell whether there is a face.* A ray may leave the cutter inside the skin and meet the heart next, from outside: the face is the skin's. Each cut body has to be asked at the end of the ray's stretch. Candidates: a count for each body of what lies behind that point, made in one pass over the cut bodies; or a ray from the face, in the tiles where a cutter's surface is seen.
-- *Rays* (shadows, sky, mirrors) meet a cut body as something not opaque: a hit inside a cutter is passed over. A shadow needs no more, since a ray that starts in the open and enters a body by its cut face still meets that body's far side. A mirrored ray needs the face too.
+- *Rays* (shadows, sky, mirrors) meet a cut body as something not opaque: a hit inside a cutter is passed over. With one cutter a sun's shadow needs no more, since a ray that enters by the face still meets the body's far side. With two it does (a slab left between two half spaces has a face on both sides), and so does all that goes by the distance: fill, sky near things, mirrors.
 - *Blur:* a cut face lies where the cutter is and ends where the body does, so in the 3D picture's table of poses it goes by its cutter's. A body under a moving cutter counts as a moving one for the light that is kept.
 - *What is kept* (shadows, key views, a room's light) has the cutters among its inputs.
 
@@ -77,5 +78,7 @@ other = heart.copy().cut_by(P.HalfSpace(P.LEFT))                 # the half that
 
 - Balls in one another, a torus and a cube, cut by each of the four shapes: faces and rings have the areas of the closed forms, at every angle of the camera.
 - A body cut here beside the same body modelled already cut, both by the exact renderer and by the engine: the same picture, its shadows and mirror images included.
+- Something that moves inside an opened body, as in most such films: copies that flow along a path through a cut vessel, whole and in the light that the cut lets in.
+- A slab between two half spaces throws the shadow of a slab.
 - An imported model that nobody has tuned for, with a plane sweeping through it, looked at in motion; its frames drawn alone equal the film's.
 - Frame time with and without the cut, for a body of a thousand triangles and one of a million.
