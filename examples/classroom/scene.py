@@ -29,7 +29,7 @@ LENGTH = 10.0
 scene = Scene(fps=60, background=(0.64, 0.78, 1.0))
 
 # ---------------------------------------------------------------- lamps: all of them, in one place
-sun = Light(kind="directional", key="sun")  # becomes a low sun through the windows, (-0.81, -0.39, 0.43), 0.8 degrees wide
+sun = Light(kind="directional", key="sun", casts_shadows=True)  # becomes a low sun through the windows, (-0.81, -0.39, 0.43), 0.8 degrees wide
 sun.rotation = (0.23, -0.48, 0.0, math.sqrt(1 - 0.23**2 - 0.48**2))
 sun.color, sun.illuminance = (1.0, 0.92, 0.79), 2.6
 ambient = Light(kind="environment", key="ambient")  # becomes the sky, and a warm fill darkened where things are close

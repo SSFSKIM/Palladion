@@ -15,9 +15,60 @@ float4 leantSky(float4 part, float even, float up) {
     return float4(max(part.xyz + (openSky(up) - openSky(even)) * (part.x + part.y + part.z), 0.0), part.w);
 }
 
-struct AroundShare {  // the product: x overhead, y the horizon, z the ground, w a fill
-    uint2* rest;      // of pixels' other surfaces, by Surface::index, four halves
-    DescriptorHandle<Texture2D<float4>> first;
+// The way about which a surface's half sphere is taken: its smooth normal up to 60 degrees off its triangle's own. One that
+// leans further is no round shape's (a scene may keep its lamps' light in its normals), and what it faces says nothing of what
+// stands about the surface: from there it goes back to the triangle's, and is that from 78 degrees on.
+float3 facing(float3 normal, float3 flat) {
+    const float t = saturate((dot(normal, flat) - .2) / .3);
+    return t >= 1.0 ? normal : normalize(lerp(flat, normal, t));
+}
+
+// Where a surface is open, whatever the light: eight sums over its half sphere, of what gets through along each way by
+// opensAlong's functions, which are orthonormal there. They tell how much of a lobe is open (mirrored.slang's mirroredOpen)
+// without a ray, and they are the place's and not the view's, so that a key view holds them.
+struct Opens {
+    float4 a, b;
+};
+static const float kNoWay = 64.0 / 127.0;
+static const float kAllOpen = 2.5066283;  // a.x where nothing is in the way; the others are 0 there
+// The axes that they are told in: the normal's last. They turn smoothly with it everywhere but at one way that no floor, wall
+// or ceiling faces.
+float3x3 openFrame(float3 normal) {
+    static const float3 kFrom = float3(0.31021723, -0.57039942, 0.76053256), kAcross = float3(0.8784839, 0.47777195, 0), kDown = float3(-0.36336112, 0.66811561, 0.6492998);
+    const float3 to = (kFrom + normal) / max(1.0 + dot(kFrom, normal), 1e-5);
+    return float3x3(kAcross - to * dot(kAcross, normal), kDown - to * dot(kDown, normal), normal);
+}
+Opens opensAlong(float3 w) {  // in those axes
+    Opens o;
+    o.a = float4(.39894228, .69098830 * w.x, .69098830 * w.y, .44603103 * (3.0 * w.z * w.z - 1.0));
+    o.b = float4(.77254840 * (w.x * w.x - w.y * w.y), 1.5450968 * w.x * w.y, float2(.64636036 * (5.0 * w.z * w.z - 1.0)) * w.xy);
+    return o;
+}
+// Eight bytes: the first as a half, which has no sign, and the others over it, seven bits each. Over it, because in a dark
+// room a hundredth of the half sphere is open and all of the light: what isn't told to a hundredth of that shows.
+static const float kOpenWide = 4.6;  // what lets light through along one way has its sums over the first from -2.3 to 2.3
+uint2 packOpens(Opens v) {
+    const uint first = halves(float2(max(v.a.x, 0.0), 0.0)) & 0x7fffu;
+    const float over = v.a.x > 1e-6 ? 1.0 / (v.a.x * kOpenWide) : 0.0;
+    const uint3 p = uint3(saturate(v.a.yzw * over + kNoWay) * 127.0 + .5);
+    const uint4 q = uint4(saturate(v.b * over + kNoWay) * 127.0 + .5);
+    return uint2(first | p.x << 15 | p.y << 22 | (q.w & 7u) << 29, p.z | q.x << 7 | q.y << 14 | q.z << 21 | (q.w >> 3) << 28);
+}
+Opens opensOf(uint2 r) {
+    const float first = floats(r.x & 0x7fffu).x, each = first * kOpenWide;
+    const float3 p = float3(uint3(r.x >> 15, r.x >> 22, r.y) & 127u) / 127.0 - kNoWay;
+    const float4 q = float4(uint4(r.y >> 7, r.y >> 14, r.y >> 21, r.x >> 29 | r.y >> 28 << 3) & 127u) / 127.0 - kNoWay;
+    Opens o = { float4(first, p * each), q * each };
+    return o;
+}
+
+// The product: how much arrives of the light from overhead, from the horizon and from the ground, and of a fill, four halves;
+// and Opens, eight halves. Three textures for the pixels' first surfaces, and a record of the others' by Surface::index, in
+// which Opens has eight bytes.
+struct Round {
+    float4 part;
+    Opens opens;
+    float3 about;  // the normal that the two are told about
 };
 // Two halves in a word, with no type of 16 bits, which the device is not asked for.
 uint halves(float2 v) { return packHalf2x16(v); }

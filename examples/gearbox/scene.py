@@ -41,7 +41,7 @@ scene = Scene(fps=60, background="#9b928a")
 view = Orbit(eye=(4.1, -9.1, 1.55), look=(0.12, 0, -0.30), fov_degrees=34.5, closer=1 - 0.005 * time())
 
 # ---------------------------------------------------------------- lamps: all of them, in one place
-sun = Light(kind="directional", key="sun")  # becomes three large lamps: a warm key, a cool strip, a card for the metal to reflect
+sun = Light(kind="directional", key="sun", casts_shadows=True)  # becomes three large lamps: a warm key, a cool strip, a card for the metal to reflect
 sun.rotation = facing((-0.35, -0.62, 0.70))
 sun.color, sun.illuminance = (1.0, 0.97, 0.92), 3.4
 ambient = Light(kind="environment", key="ambient")  # becomes the scene's fill, darkened where things are close
