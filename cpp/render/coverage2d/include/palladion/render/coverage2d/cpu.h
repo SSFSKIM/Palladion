@@ -151,7 +151,7 @@ class SoftStore;    // soft.h
 class CpuFrame {
  public:
   CpuFrame(std::shared_ptr<const scene::FrameDescription>, int width, int height, CpuResources resources = {},
-           float tolerance = .05f, Keys keys = Keys::Write, std::shared_ptr<CpuReuse> reuse = nullptr,
+           float tolerance = kCurveTolerance, Keys keys = Keys::Write, std::shared_ptr<CpuReuse> reuse = nullptr,
            std::shared_ptr<OutlineStore> outlines = nullptr, SoftStore* soft = nullptr,
            std::shared_ptr<const std::vector<StepLayers>> layers = nullptr);
   ~CpuFrame();
