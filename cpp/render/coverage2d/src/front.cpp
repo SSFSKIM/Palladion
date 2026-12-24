@@ -669,7 +669,7 @@ void record_pack(RecordContext& c, const std::vector<Drawing>& all) {
 void record(RecordContext& c, const Options& o) {
   const bool pictures = c.nodes.front()->kind->id == kLayersKind, several = pictures || c.nodes.front()->kind->id == kCardsKind || c.nodes.front()->kind->id == kPartsKind;
   if (c.tmpl.name == kReportPass && !pictures) {
-    c.list.copy(c.pass, 0, 0, several ? c.sizes.slots.at(Report) : 4 * K_WORDS);
+    c.list.copy(c.pass, 0, 0, several ? c.sizes.slots.at(Found) : 4 * K_WORDS);
     return;
   }
   const auto all = drawings(c.frame, c.nodes, c.sizes, c.width, c.height);
