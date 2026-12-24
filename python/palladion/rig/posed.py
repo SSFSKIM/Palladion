@@ -223,7 +223,7 @@ class Posed(Layer):
             c = name, what if len(what) > 1 else what[0]
             return said[c].node.read("value", 0) if c in said else 0.0
 
-        to = self._inwards((read("at x"), read("at y")), captured=False, live=True)
+        to = plain = self._inwards((read("at x"), read("at y")), captured=False, live=True)
         for on in (c[1][1] for c in said if c[0] == name and c[1][0] == "on"):
             dx, dy = read("by x", on), read("by y", on)
             if isinstance(on, Follow):
@@ -232,7 +232,7 @@ class Posed(Layer):
                 node = self._places[on].node
                 (x, y), (c, s) = (node.read("translation", i) for i in (0, 1)), self._way_of(on)
                 there = x + c * dx - s * dy, y + s * dx + c * dy
-            to = tuple(a + (b - a) * read("on", on) for a, b in zip(to, there))
+            to = tuple(v + (b - a) * read("on", on) for v, a, b in zip(to, plain, there))  # the plain place has what the points leave of 1
         return to, read("reach")
 
     def _unknown(self, name):

@@ -15,7 +15,7 @@ import numpy as np
 
 from palladion import expr as X
 
-from .places import AT_ONCE, Follow, Round, is_place, through
+from .places import AT_ONCE, Follow, Round, is_place, shared, through
 from .places import told as _place
 from .skeleton import SIDES, Skeleton, _list, _near
 
@@ -444,6 +444,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
             x, y = _pushed(x, y, push * (1.0 if isinstance(c[1], str) and not is_place(c[1]) else .5))
         x, y = np.array(x), np.array(y)
         out[c] = Way(x, y, _slopes(x, y))
+    out |= shared({c: w for c, w in out.items() if c[1][0] == "on"})
     for name, at in (about or {}).items() if arc else ():
         if (name, "at x") in out:
             x, y = (out[name, k] for k in ("at x", "at y"))

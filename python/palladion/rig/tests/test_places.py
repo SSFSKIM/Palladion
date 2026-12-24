@@ -10,6 +10,7 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig.places import through
+from palladion.rig.pose import act
 
 from .test_figure import girl, keys, place, values, watched
 
@@ -142,3 +143,42 @@ def test_two_hands_each_put_on_the_other_are_refused_in_words() -> None:
     boy.set_pose({"right hand": {"at": g["left hand"]}})
     with pytest.raises(ValueError, match="depends on itself: what it follows follows it"):
         g["left hand"].get_center()
+
+
+def test_between_two_places_that_move_a_hand_is_between_them(pld_ir, tmp_path) -> None:  # noqa: F811
+    """Told the same twice it stands still, and nothing draws it to the plain place that no pose has said, the scene's middle."""
+    s, slow = P.Scene(fps=10), P.ValueTracker(0)
+    g = girl()
+    a, b = P.VectorizedPoint((1.5, 2.8, 0)).shift((slow.value, 0, 0)), P.VectorizedPoint((1.1, 3.4, 0)).shift((0, slow.value, 0))
+    same = [{"left hand": {"at": a.live.get_center()}} for _ in range(2)]
+    assert g.pose(same[0]) == g.pose(same[1])  # one point, said twice
+    s.add(g, a, b, slow)
+    hand, = watched(s, g["left hand"])
+    s.add(P.Dot(a.live.get_center(), key="a"), P.Dot(b.live.get_center(), key="b"))
+    s.play(P.Act(g, {.5: same[0], 1: same[1], 2: {"left hand": {"at": b.live.get_center()}}}), slow.animate(run_time=2).set_value(.02))
+    back = {"left hand": {"at": a.live.get_center()}}
+    s.play(g.animate(run_time=1, rate_func=lambda t: t * (1 + 3 * (1 - t))).set_pose(back))  # and past it
+    s.play(g["left hand"].animate.reach(b.live.get_center()))
+    s.play(g["left hand"].animate.reach(a.live.get_center()))
+    rows = values(s, tmp_path, pld_ir)
+    palm, a_, b_ = (np.array([place(r, k) for r in rows]) for k in (hand, "a", "b"))
+    way = b_ - a_
+    share = ((palm - a_) * way).sum(1) / (way * way).sum(1)  # how far from the one to the other
+    aside = np.linalg.norm(palm - a_ - share[:, None] * way, axis=1)
+    assert np.allclose(palm[5:11], a_[5:11], atol=1e-6)
+    assert np.allclose(share[[15, 20, 30, 40]], (.5, 1, 0, 1), atol=1e-6) and share[21:30].min() < -.05 and .3 < share[35] < .7
+    assert aside[5:31].max() < 1e-6 and aside[31:].max() < .05  # straight, and by the angles of the arm while it reaches
+    whole = keys(s, tmp_path, pld_ir)
+    for f in (7, 15, 24, 38):
+        assert keys(s, tmp_path, pld_ir, "--frames", f"{f}:{f + 1}", at=Fraction(f, 10)) == [whole[f]]
+
+
+def test_what_a_hand_has_of_several_points_comes_to_one() -> None:
+    """In an act that passes a pose between two on its way to a third, each share goes its own way."""
+    g = girl()
+    a, b, c = ({"left hand": {"at": on}} for on in ("right hip", "head", "right shoulder"))
+    ways = act({1: g.pose(a), 2: P.mix(g.pose(a), g.pose(b), .5), 3: g.pose(c)}, g.rest)
+    on = [w for (_, what), w in ways.items() if what[0] == "on"]
+    t = np.linspace(1, 3, 101)
+    assert len(on) == 3 and np.allclose(sum(w(t) for w in on), 1, atol=1e-12)
+    assert np.allclose([w(2) for w in on], (.5, .5, 0)) and all((w(t) >= 0).all() for w in on)
