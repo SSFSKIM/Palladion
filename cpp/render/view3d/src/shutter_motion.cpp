@@ -174,7 +174,7 @@ Sizes sizes(const SizeContext& c, bool shapes) {
   s.slots.assign(shapes ? kAll : kRigid, 0);
   s.extents.assign(s.slots.size(), {0, 0});
   s.slots[Motions] = motion_bytes(data, a.later);
-  s.slots[Chunks] = (1 + Address(data.view->triangle_ids().chunks)) * 4;
+  s.slots[Chunks] = (2 + Address(data.view->triangle_ids().chunks)) * 4;
   s.slots[Values] = sizeof(Params);
   s.slots[Refs] = kViews * kGivenRef;
   s.slots[Counts] = lists * 4;

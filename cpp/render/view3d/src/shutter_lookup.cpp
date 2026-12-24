@@ -169,7 +169,7 @@ Sizes sizes(const SizeContext& c, bool shapes) {
   s.slots[Values] = sizeof(Params);
   s.slots[Refs] = (kViews + 1) * kGivenRef + kOverlays * kOverlayRef;
   s.slots[Motions] = asked.below ? motion_bytes(*f.producers.shutter, 0) : 4;
-  s.slots[Chunks] = asked.below ? (1 + Address(f.producers.view->triangle_ids().chunks)) * 4 : 4;
+  s.slots[Chunks] = asked.below ? (2 + Address(f.producers.view->triangle_ids().chunks)) * 4 : 4;
   s.extents[BelowMotion] = s.extents[BelowNear] = asked.below ? std::array<U, 2>{width, height} : std::array<U, 2>{1, 1};
   s.slots[Varied] = asked.several ? 16 + Address(c.width) * c.height * 4 : 16;
   if (shapes) {

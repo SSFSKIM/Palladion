@@ -447,6 +447,8 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
   std::vector<std::uint32_t> seen(e_.order.size(), 0), stack, placed;
   for (std::uint32_t n = 0; n < nodes.size(); ++n) {
     stack = own[nodes[n]];
+    if (const std::int32_t over = e_.nodes[nodes[n]].copied; over >= 0)  // the rows that it is copied for
+      stack.insert(stack.end(), own[std::size_t(over)].begin(), own[std::size_t(over)].end());
     while (!stack.empty() && !out[n].always) {
       const std::uint32_t s = stack.back();
       stack.pop_back();

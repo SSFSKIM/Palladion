@@ -49,7 +49,7 @@ float2 moved<let shapes : bool>(int2 xy) {
                 }
             }
         }
-        const uint chunk = (triangle - 1u) >> g.chunks[0];
+        const uint chunk = (triangle - 1u) >> (g.chunks[0] & 31u);
         const uint draw = chunk < g.count ? g.chunks[1u + chunk] : g.copies[chunk - g.count].draw;
         near = uint2(asuint(1.0 / max(away, 1e-6)), draw + 1u);
         const DrawMotion d = g.draws[draw];

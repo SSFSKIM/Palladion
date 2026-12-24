@@ -58,6 +58,7 @@ std::string group_of(const Rays&);  // "shared_rays.4.16"
 /// A frame's rays::Scenes as nodes of its graph; at least one of the two.
 struct CastScenes {
   std::optional<graph::NodeRef> opaque, translucent;
+  std::optional<graph::NodeRef> copies;  // of a frame with copies: the view's engine.copies, which says where each one stands
 };
 CastScenes add_scenes(graph::GraphBuilder&, const rays::Scenes&);
 

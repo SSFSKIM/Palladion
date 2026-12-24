@@ -12,7 +12,7 @@ struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  //
 struct Place {
     float turn[9];  // where the axes of its space go, one after the other
     float high[3], low[3];  // its origin, as a sum
-    uint word;      // bit 0: it mirrors; then the row
+    uint word;      // bit 0: it mirrors; bit 1: it is not at the same place at every step (copied.slang); then the row
 };
 struct Look { float base[4], emission[4], params[4]; uint meta[4]; };  // of the draws' records, with the roughness in emission[3], the metalness in params[0]
 struct Draw {
@@ -173,9 +173,11 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const Draw d = drawOfUnit(unit);
     const uint row = (unit - d.firstUnit) * 64 + thread.x, place = before()[2 * unit] + rank;
     Place* places = (Place*)(gPush.out + head.placesAt);
+    Place start = {};
+    bool moves = false;
     for (uint s = 0; s < head.steps; ++s) {
         Place p = {};
-        p.word = row << 1;
+        p.word = row << 2;
         if (d.which[s * d.whichStride + row] == d.child) {
             const Step t = steps()[d.firstStep + s];
             float4 r[3];
@@ -194,7 +196,11 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             if (dot(cross(at[0], at[1]), at[2]) < 0) p.word |= 1;
         }
         places[s * head.places + place] = p;
+        if (s == 0) start = p;
+        for (uint k = 0; k < 9; ++k) moves = moves || p.turn[k] != start.turn[k];
+        for (uint k = 0; k < 3; ++k) moves = moves || p.high[k] != start.high[k] || p.low[k] != start.low[k];
     }
+    for (uint s = 0; moves && s < head.steps; ++s) places[s * head.places + place].word |= 2;
     if ((d.chunk.looks & kFlagOwnLook) != 0) {
         Look look = d.look;
         for (uint k = 0; k < 3; ++k) {

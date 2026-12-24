@@ -128,6 +128,15 @@ const Copies& Copies::of_frame(const void* frame, const FrameData& view) {
   return c;
 }
 
+abi::CopiedPlaces Copies::seen_at(U now, std::span<const U> then) const {
+  abi::CopiedPlaces out{view->chunk_count(), head.bits, head.chunks_at, U(places_of(now) / 4), {}, {}, {}, {}};
+  if (then.size() > std::size(out.then)) throw std::invalid_argument("copies: more steps than are told apart");
+  for (std::size_t k = 0; k < then.size(); ++k) out.then[k] = U(places_of(then[k]) / 4);
+  const scene::Vec3d& origin = view->source->scene3->origin;
+  for (std::size_t k = 0; k < 3; ++k) out.origin_high[k] = float(origin[k]), out.origin_low[k] = float(origin[k] - double(out.origin_high[k]));
+  return out;
+}
+
 std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, U margin) {
   auto out = std::make_shared<Copies>();
   const FrameData& f = *view;

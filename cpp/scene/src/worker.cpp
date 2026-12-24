@@ -820,6 +820,7 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
     for (int k = 0; k < 3; ++k) {
       // Never smaller than it is.
       b.lo[k] = std::nextafter(float(held.min[k]), -INFINITY), b.hi[k] = std::nextafter(float(held.max[k]), INFINITY);
+      if (draw.copied) b.lo[k] = -INFINITY, b.hi[k] = INFINITY;  // how far its copies reach is known on the GPU alone
     }
     out->moving.push_back(b);
   });

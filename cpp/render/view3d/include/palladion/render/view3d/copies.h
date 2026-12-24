@@ -16,6 +16,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,9 @@ struct Copies {
   std::uint64_t places_of(std::uint32_t step) const {
     return 4 * std::uint64_t(head.places_at) + std::uint64_t(step < steps ? step : steps - 1) * head.places * sizeof(abi::Place);
   }
+
+  /// What copied.slang reads the places by: those of a view at step `now`, and at up to eight others.
+  abi::CopiedPlaces seen_at(std::uint32_t now, std::span<const std::uint32_t> then) const;
 
   std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0, steps = 1;

@@ -84,6 +84,13 @@ struct CopyHead {
   std::uint32_t chunks_at, places_at;
 };
 static_assert(sizeof(CopyHead) == 80);
+// copied.slang: where to read where copies stand at some steps.
+struct CopiedPlaces {
+  std::uint32_t first, bits, chunks, now, then[8];
+  float origin_high[3], origin_low[3];
+  std::uint32_t pad[2];
+};
+static_assert(sizeof(CopiedPlaces) == 80);
 struct CopiesPush {
   std::uint64_t draws, head, scratch, out;
   std::uint32_t base, end;

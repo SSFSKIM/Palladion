@@ -145,9 +145,10 @@ std::uint64_t first_room(std::uint64_t pixels, std::uint32_t part, std::uint32_t
 }
 
 std::vector<std::uint32_t> chunk_draws(const FrameData& f) {
-  std::vector<U> out{f.triangle_ids().bits};
-  out.reserve(1 + f.set->chunks.size());
+  std::vector<U> out{f.triangle_ids().bits | U(f.set->chunks.size()) << 5};
+  out.reserve(2 + f.set->chunks.size());
   for (const abi::Chunk& c : f.set->chunks) out.push_back(c.draw);
+  out.push_back(f.source->scene3->draw_count);
   return out;
 }
 

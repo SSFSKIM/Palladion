@@ -26,7 +26,7 @@ using enum gpu::Access;
 
 // Parameters: of a key view's node the first two; of what moves without the last three; of a frame's all.
 enum : U { kThrough, kReach, kValues, kStep, kWhole, kOpacity, kAlone, kDivide, kFrom, kPlaces };
-enum Port : U { Seen, Scenes, Keys, Now, NowSeen };  // a frame's has all, the others two
+enum Port : U { Seen, Scenes, Keys, Now, NowSeen, Copied };  // a frame's has all, the others two
 
 // around.slang's, by what a module is built for.
 struct Push {
@@ -41,16 +41,18 @@ struct PushTake {
 struct From {  // a row of its pass's table
   A key_k[2], key_light[2], key_rest[2], now_k, now_more, now_light, now_others, now_rest;
   U now_room, now_by, key_room[2];
-  A linear;
+  A linear, copies;
+  view3d::abi::CopiedPlaces places;
+  U draws, pad;
 };
-static_assert(sizeof(From) == 112);
+static_assert(sizeof(From) == 208);
 static_assert(sizeof(Push) == shaders::push::around::g::size && sizeof(PushKeep) == shaders::push::around_keep::g::size &&
               sizeof(PushTake) == shaders::push::around_take::g::size);
 constexpr A kTilesHead = 64, kOwnHead = 32;  // bytes
 constexpr U kOwnCount = 4, kOwnRest = 5;     // words of the latter
 
 // The nodes' own slots, in this order, and what else a pass uses.
-enum class Of : U { Values, Tiles, Own, Work, Edge, Report, Table, K, S, More, Others, Scene, Moving, Still, Light, Rest, KeptK, KeptRest, KeyViews, Now };
+enum class Of : U { Values, Tiles, Own, Work, Edge, Report, Table, K, S, More, Others, Scene, Moving, Still, Light, Rest, KeptK, KeptRest, KeyViews, Now, Copies };
 struct Used {
   Of what;
   gpu::Access access;
@@ -114,7 +116,7 @@ std::vector<Step> make(Form form) {
     ask("ask", "csAskMoved", "csAlone", "csOwnMoved", "csAcross", "csDown", {{Scene, Read}, {Of::Moving, Read}, {Still, Read}});
   } else {
     out.push_back({"take", "csTake", Module::Take, 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Rest, Write},
-                                                                 {Table, Read}, {KeyViews, Read}, {Of::Now, Read}})});
+                                                                 {Table, Read}, {KeyViews, Read}, {Of::Now, Read}, {Of::Copies, Read}})});
     ask("ask", "csAskFresh", "csAlone", "csOwnFresh", "csAcross", "csDown", {{Scene, Read}});
   }
   settle();
@@ -178,6 +180,10 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         for (U e = 0; e < n.inputs[Keys].size(); ++e)
           if (n.inputs[Keys][e].first_same == e)
             for (const U part : {KeyK, KeyLightPart, KeyRest}) p.uses.push_back({SlotRef::input(Keys, std::int32_t(e), part), u.access, stages});
+        continue;
+      }
+      if (u.what == Of::Copies) {
+        if (!n.inputs[Copied].empty()) p.uses.push_back({SlotRef::input(Copied), u.access, stages});
         continue;
       }
       if (u.what == Of::Now) {
@@ -359,6 +365,11 @@ void record(RecordContext& c) {
       from.now_light = handle(SlotRef::input(Now, 0, view3d::AroundLightPart)), from.now_rest = address(SlotRef::input(Now, 0, view3d::AroundRest));
       from.now_room = U(bytes_of(SlotRef::input(Now, 0, view3d::AroundRest)) / 8), from.now_by = kNowBy;
     }
+    from.draws = regions::FrameContext::from(c.frame).description->scene3->draw_count;
+    if (!n.inputs[Copied].empty()) {
+      const U then[]{n.params[kFrom].u};
+      from.copies = address(SlotRef::input(Copied)), from.places = view3d::Copies::of_frame(c.frame, view_of(c.frame)).seen_at(n.params[kStep].u, then);
+    }
     if (!row.bytes.empty()) std::memcpy(row.bytes.data(), &from, sizeof from);
     p.take = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::K), h(Of::S), h(Of::More), h(Of::Light), row.address};
     bytes = sizeof(PushTake);
@@ -444,8 +455,12 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   std::vector<U> after;
   if (form != Form::Key) {
     after = view3d::chunk_draws(view);
-    for (std::size_t k = 1; k < after.size(); ++k)
-      if (d.scene3->draw(after[k]).domain == schema::RadiometricDomain::SceneReferred && !d.around->still[after[k]]) after[k] |= 1u << 31;
+    const auto moves = [&](U i, const scene::Draw3& w) { return w.domain == schema::RadiometricDomain::SceneReferred && !d.around->still[i]; };
+    bool copies = false;  // the last word is all of theirs
+    d.scene3->each_draw([&](U i, const scene::Draw3& w) { copies = copies || (w.copied && moves(i, w)); });
+    if (copies) after.back() |= 1u << 31;
+    for (std::size_t k = 1; k + 1 < after.size(); ++k)
+      if (moves(after[k], d.scene3->draw(after[k]))) after[k] |= 1u << 31;
   }
   after.resize(even(after.size()));
   if (carries(n, *d.scene3)) {
@@ -518,7 +533,7 @@ Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPres
   return l;
 }
 
-std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool whole, float opacity, bool nearest, const TodayRoots::FirstView* first) {
+std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool whole, float opacity, bool nearest, const TodayRoots::FirstView* first, std::optional<NodeRef> copies) {
   if (!all_) return std::nullopt;
   if (!all_at_) all_at_ = rays::add_scene(b, *all_);
   const NodeRef all = *all_at_;
@@ -568,7 +583,7 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
     }
     keys.push_back(Input::of(*k.light));
   }
-  std::vector<Input> moving, seen;
+  std::vector<Input> moving, seen, copied;
   U from = step;
   ir::Hash places{};  // where each draw is, now and in the view taken from, which the two views' own keys leave out
   if (now) moving.push_back(Input::of(now->light)), from = now->step;
@@ -578,12 +593,16 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
       std::vector<float> rows(12 * d_->scene3->draw_count);
       shadows::put_carries(*d_->scene3, step, from, reinterpret_cast<std::byte*>(rows.data()));
       places = hash_of(rows.data(), rows.size() * 4);
+      if (shadows::copies_moved(*d_->scene3, step, from)) {
+        if (!copies) throw std::invalid_argument("sky: copies that move, and no node that says where");
+        copied.push_back(Input::of(*copies));
+      }
     }
   }
   return b.add(kSkyLight,
                {Value::of(through), Value::f32(d_->around->reach), values(true), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_),
                 Value::u32(from), Value::of(places)},
-               {{Input::of(surfaces)}, {Input::of(all)}, keys, moving, seen});
+               {{Input::of(surfaces)}, {Input::of(all)}, keys, moving, seen, copied});
 }
 
 Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources,
@@ -684,7 +703,8 @@ void register_sky(Registry& r) {
     PortDecl scenes = port("scenes", true);
     scenes.structure = Structure::Records;
     k.inputs = {port("surfaces", false), scenes};
-    if (form == Form::Frame) k.inputs.insert(k.inputs.end(), {port("keys", true), port("now", true), port("now surfaces", true)});
+    if (form == Form::Frame) k.inputs.insert(k.inputs.end(), {port("keys", true), port("now", true), port("now surfaces", true), port("copies", true)});
+    if (form == Form::Frame) k.inputs.back().structure = Structure::Records;
     const auto param = [&](const char* name, ParamType type) {
       ParamDecl p;
       p.name = name, p.type = type;
@@ -716,7 +736,7 @@ void register_sky(Registry& r) {
       i.classes = {gpu::DeviceClass::VulkanCore};
       i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
       i.forms = {key ? kKeyForm : view3d::kAroundForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}}};
-      if (form == Form::Frame) i.forms.inputs.insert(i.forms.inputs.end(), {{kKeyForm}, {view3d::kAroundForm}, {view3d::kSurfacesForm}});
+      if (form == Form::Frame) i.forms.inputs.insert(i.forms.inputs.end(), {{kKeyForm}, {view3d::kAroundForm}, {view3d::kSurfacesForm}, {view3d::kCopiesForm}});
       auto& x = i.exec;
       x.modules = modules;
       for (const bool glass : {false, true})
