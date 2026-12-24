@@ -226,7 +226,7 @@ Tiles tiles_of(const Density& a, const Map& m, const Sight& e, const AirPicture&
 }  // namespace
 
 U air_look(const scene::FrameDescription& d, std::string_view asked) {
-  if (!d.scene3->lights_air()) return 0;
+  if (!d.scene3->develops()) return 0;
   const auto look = ir::shown_by(asked, d.scene3->air_look);
   return look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3;
 }

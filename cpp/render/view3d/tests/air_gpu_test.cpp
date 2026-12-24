@@ -25,12 +25,14 @@ constexpr auto kShown = schema::RadiometricDomain::DisplayReferred, kScene = sch
 D3 operator+(D3 a, D3 b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
 D3 operator*(double s, D3 a) { return {s * a[0], s * a[1], s * a[2]}; }
 double dot(D3 a, D3 b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+double luminance(D3 c) { return dot(c, {.2126, .7152, .0722}); }
 
 struct Cube {
   D3 at;
   double size, turn;
   scene::Vec4 colour;  // display-linear; shown as it is
-  bool lit = false;    // or, where no lamp is, black
+  bool lit = false;    // or, where no lamp is, black but for what it
+  scene::Vec3 sends{};  // sends out itself
 };
 const scene::Vec3 kBackground{.13f, .27f, .41f};
 struct AirShot {
@@ -80,7 +82,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     for (std::size_t k = 0; k < 3; ++k) m[12 + k] = float(c.at[k]);
     d.model = {m};
     d.domain = c.lit ? kScene : kShown;
-    d.material = {c.colour, 0, 0, {}};
+    d.material = {c.colour, 0, 0, c.sends};
     d.translucent = c.colour[3] < 1;
     b.draw3(d);
   }
@@ -183,6 +185,8 @@ D3 seen(const AirShot& s, double px, double py) {
   }
   double left = 1, lit = 0;  // of the mist: what it lets through, and how much of what it covers with is scene light
   D3 mist_scene{}, mist_shown{};
+  double plain = 1, mist_open = 0;  // what the shown mist alone lets through; and the luminance of scene light, each part times that
+  std::vector<double> light_open(s.air.size());
   std::vector<double> light(s.air.size());
   D3 out{};
   double clear = 1, from = 0;  // clear: what the glass so far lets through
@@ -191,21 +195,21 @@ D3 seen(const AirShot& s, double px, double py) {
     const double step = (h.at - from) / n;
     for (int i = 0; i < n; ++i) {
       const D3 x = l.at(from + (i + .5) * step);
-      double all = 0;
+      double all = 0, shown = 0;
       std::array<double, 16> t{};
       for (std::size_t k = 0; k < s.air.size(); ++k) {
         t[k] = gain[k] * step * thickness(s.air[k], x);
-        if (s.air[k].covers) all += t[k];
+        if (s.air[k].covers) all += t[k], shown += s.air[k].domain == kShown ? t[k] : 0;
       }
-      const double gone = all > 0 ? left * (1 - std::exp(-all)) / all : 0;
+      const double gone = all > 0 ? left * (1 - std::exp(-all)) / all : 0, open = plain * std::exp(-shown / 2);
       for (std::size_t k = 0; k < s.air.size(); ++k) {
         const auto& a = s.air[k];
         const D3 c{a.color[0], a.color[1], a.color[2]};
-        if (!a.covers) light[k] += left * std::exp(-all / 2) * t[k];
-        else if (a.domain == kScene) mist_scene = mist_scene + (gone * t[k]) * c, lit += gone * t[k];
+        if (!a.covers) light[k] += left * std::exp(-all / 2) * t[k], light_open[k] += left * std::exp(-all / 2) * t[k] * open * luminance(c);
+        else if (a.domain == kScene) mist_scene = mist_scene + (gone * t[k]) * c, lit += gone * t[k], mist_open += gone * t[k] * open * luminance(c);
         else mist_shown = mist_shown + (gone * t[k]) * c;
       }
-      left *= std::exp(-all);
+      left *= std::exp(-all), plain *= std::exp(-shown);
     }
     from = h.at;
     // Lights add up, shown ones as `screen` does. The scene's light is developed as root I4 has it: by how bright what is shown
@@ -219,7 +223,15 @@ D3 seen(const AirShot& s, double px, double py) {
     const double alpha = h.cube ? h.cube->colour[3] : 1;
     const bool dark = h.cube && h.cube->lit;  // what is in light covers its part of the pixel as light
     const double W = dark ? lit + left : lit;
-    const D3 black = neutral(S), white = W > 1e-9 ? W * neutral(1 / W * S) : D3{};
+    double sent = mist_open;
+    for (std::size_t k = 0; k < s.air.size(); ++k)
+      if (!s.air[k].covers && s.air[k].domain == kScene) sent += light_open[k];
+    if (dark) {
+      const D3 own = left * D3{h.cube->sends[0], h.cube->sends[1], h.cube->sends[2]};
+      S = S + own, sent += W * luminance(own);
+    }
+    const double o = luminance(S) > 0 ? sent / luminance(S) : 1;  // the cover that the light is sent at
+    const D3 black = o > 1e-9 ? o * neutral(1 / o * S) : D3{}, white = W > 1e-9 ? W * neutral(1 / W * S) : D3{};
     for (std::size_t c = 0; c < 3; ++c) {
       const double O = (dark ? 0 : left * (h.cube ? h.cube->colour[c] : linear(s.ground[c]))) + mist_shown[c], k = std::clamp(O / std::max(1 - W, 1e-9), 0., 1.);
       out[c] += clear * alpha * (1 - (1 - (O + (1 - k) * black[c] + k * white[c])) * open[c]);
@@ -290,6 +302,12 @@ std::vector<Cube> with_dark() {
   out.push_back({{-1, .4, -3}, 1.6, .5, {0, 0, 0, 1}, true});
   return out;
 }
+std::vector<Cube> with_shining() {
+  auto out = kSolids;
+  out.push_back({{-1, .4, -3}, 1.6, .5, {0, 0, 0, 1}, true, {.7f, .72f, .75f}});
+  out.push_back({{2.2, 1.4, -1}, .8, .9, {0, 0, 0, 1}, true, {6, 3, 1}});
+  return out;
+}
 
 TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
   PLD_GPU_OPEN(dev, tk::options());
@@ -330,6 +348,9 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
       {"scene light over nothing", {{}, {glow(kScene, 1.2, .6), cone(kScene, .3f), halo(kScene), puff(kScene, -.8, 1)}}},
       {"smoke and a glow over paper", {with_glass(), {puff(kScene, -.8, 1, {.03f, .03f, .035f}), glow(kScene, 1.2, .6)}, false, 160, 90, {.96f, .94f, .9f}}},
       {"both kinds before what is in light", {with_dark(), {glow(kScene, 1.2, .6), even(kShown), puff(kShown, -.8, 1), halo(kScene)}}},
+      {"shown lights of a colour before what shines", {with_shining(), {glow(kShown, 1.2, .6), density(Kind::Halo, false, kShown, {.1f, .55f, 1}, 1.5f, placed({-1.2, .2, 1}, {2.5, 2.5, 2.5}), .2f)}}},
+      {"what shines behind mist and lights of both kinds", {with_shining(), {glow(kScene, 1.2, .6), density(Kind::Halo, false, kShown, {1, .3f, .1f}, 1, placed({-1.2, .2, 1}, {2.5, 2.5, 2.5}), .2f), puff(kShown, -.8, 1), low(kScene)}}},
+      {"a bright lamp in a shown mist", {with_glass(), {density(Kind::Halo, false, kScene, {1, .8f, .5f}, 30, placed({.4, .2, -1}, {3, 3, 3}), .1f), density(Kind::Haze, true, kShown, {.05f, .06f, .08f}, .22f, {})}}},
       {"both kinds", {with_glass(), {glow(kScene, 1.2, .6), even(kShown), low(kScene), halo(kShown)}}},
   };
   for (const auto& [name, s] : shots) {

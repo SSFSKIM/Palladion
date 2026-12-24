@@ -47,6 +47,8 @@
 #     world and Draw2D.brightness.
 # 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
 # 56: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge; LinearGradient.grain, RadialGradient.grain.
-# 57: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
-version = 57
-fingerprint = "4cbe4c8f2c797c8cd80c033886ae5d41d77ffc60a91dc17ec9c44c91f3fa78f6"
+# 57: copies of what a node's children draw, one for each row of a table: Copies.
+# 58: a surface's material by a shader: ShaderPoint.SurfaceMaterial and Surface.shader.
+# 59: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
+version = 59
+fingerprint = "0d891bb0681e71545a84b811eb4c5137a706182721204e0a237008e88f587e14"

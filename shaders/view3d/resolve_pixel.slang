@@ -54,8 +54,7 @@ struct WordsInAir : AirSamples {
             const float3 l = float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
             if (!mixes) {
                 const float3 r = a.left * l + a.light;
-                const float W = a.leftWeight + a.weight;  // and the last half: at how much of the pixel its light was sent (root I4's C)
-                words[i] = uint4(packHalf2(a.shown.r, a.shown.g), packHalf2(a.shown.b, W), packHalf2(r.r, r.g), packHalf2(r.b, W * airLuminance(r)));
+                words[i] = uint4(packHalf2(a.shown.r, a.shown.g), packHalf2(a.shown.b, a.leftWeight + a.weight), packHalf2(r.r, r.g), packHalf2(r.b, 0.0));
                 continue;
             }
             if (any(before != w)) before = w, after = shownWords(airOnLit(air, sum, l));  // most often all four are one

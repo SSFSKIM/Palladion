@@ -1,5 +1,6 @@
 #include "palladion/scene/description.h"
 
+#include <set>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -9,6 +10,7 @@
 #include <string>
 #include <utility>
 
+#include "palladion/eval/tables.h"
 #include "palladion/ir/snapshot.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/hashes.h"
@@ -65,8 +67,9 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     r.opaque += !d.translucent;
     r.steps = std::max(r.steps, std::uint32_t(d.model.size()));
     const bool scene = d.domain == schema::RadiometricDomain::SceneReferred;
-    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value();
+    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader != nullptr;
     r.images |= !d.maps.empty() || d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
+    if (d.copied) r.copied = true, r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
     if (d.kind == Draw3::Kind::Kernel) {
       r.formula = true;
       if (d.kernel.leaf_count) r.steps = std::max(r.steps, std::uint32_t(d.kernel.params.size() / d.kernel.leaf_count));
@@ -191,6 +194,8 @@ std::vector<Section> sections(const FrameDescription& d) {
 
 bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark(); }
 
+bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }
+
 std::size_t moving_steps(const FrameDescription& d) {
   std::size_t n = d.view ? std::max<std::size_t>(d.view->steps.size(), 1) : 1;
   if (d.scene3) {
@@ -308,7 +313,7 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   if (!view_) view(View{});
   close_run();
   if (!scene3_->runs.empty() || !scene3_->densities.empty()) scene3_->origin = origin_;
-  if (scene3_->lights_air()) scene3_->air_look = view_->look;
+  if (scene3_->develops()) scene3_->air_look = view_->look;
   scene3_->hash = scene3_hash(*scene3_);
   d->view = std::move(view_);
   d->scene3 = std::move(scene3_);
@@ -517,18 +522,20 @@ class Integrity {
     groups(at + ".content", inside);
   }
 
-  void shader(const std::string& path, const ShaderCall* c, bool effect) {
+  enum class For { Effect, Surface, Texture };
+  void shader(const std::string& path, const ShaderCall* c, For what) {
     using P = schema::ShaderPoint;
     if (!c) return fail(path, "absent");
-    if (effect ? c->point != P::FrameEffect && c->point != P::FrameFilter : c->point != P::DataTexel)
-      fail(path + ".point", effect ? "is not one that takes the whole frame" : "makes no texture");
+    if (what == For::Effect ? c->point != P::FrameEffect && c->point != P::FrameFilter : c->point != (what == For::Surface ? P::SurfaceMaterial : P::DataTexel))
+      fail(path + ".point", what == For::Effect ? "is not one that takes the whole frame" : what == For::Surface ? "gives no surface its material" : "makes no texture");
+    if (!c->finite) fail(path, "was given a number that is not finite");
     if (c->point == P::DataTexel ? !c->width || !c->height : c->width || c->height) fail(path, "a texture's size where it makes none, or none where it does");
     if (!(c->reach >= 0) || !std::isfinite(c->reach) || (c->point != P::FrameFilter && c->reach != 0)) fail(path + ".reach", "below 0, not finite, or on what has none");
     for (std::size_t k = 0; k < c->textures.size(); ++k) {
       const ShaderCall::Texture& t = c->textures[k];
       const std::string at = path + ".textures[" + std::to_string(k) + "]";
       if (t.image.is_zero() != bool(t.made)) fail(at, "neither an image nor what a shader makes, or both");
-      if (t.made) shader(at, t.made.get(), false);
+      if (t.made) shader(at, t.made.get(), For::Texture);
     }
     check(path, c->hash, shader_call_hash(*c), "hash");
   }
@@ -687,20 +694,23 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         const std::string at = "tier1.draws[" + std::to_string(number++) + "]";
         if (x.kind != Draw3::Kind::Mesh && x.kind != Draw3::Kind::Kernel)
           in.fail(at + ".geometry", "kind " + std::to_string(unsigned(x.kind)) + " is not a Draw3 kind");
+        if (x.copied && (!x.copied->places || !x.copied->places->ask->placing || x.copied->below.empty()))
+          in.fail(at + ".copied", "copies without places");
         for (const Pose& p : x.model)
           if (p.turn[12] != 0 || p.turn[13] != 0 || p.turn[14] != 0) in.fail(at + ".model", "a translation beside its place");
+        if (x.shader) in.shader(at + ".shader", x.shader.get(), Integrity::For::Surface);
       }
       const auto made = make_run3(r.draws, {}, nullptr, r.serial);
       in.check(rj, r.hash, made->hash, "hash");
       if (r.leaves != made->leaves) in.fail(rj + ".leaves", "are not its draws' hashes, or its pieces not theirs");
       if (r.opaque != made->opaque || r.steps != made->steps || r.meshes != made->meshes || r.casts != made->casts ||
           r.lit != made->lit || r.display != made->display || r.formula != made->formula ||
-          r.coloured != made->coloured || r.images != made->images || r.reach != made->reach)
+          r.coloured != made->coloured || r.images != made->images || r.shaded != made->shaded || r.copied != made->copied || r.reach != made->reach)
         in.fail(rj, "what it says of its draws is not theirs");
     }
     if (t.draw_count != number) in.fail("tier1.draw_count", "is not the draws of its runs");
     if (t.runs.empty() && t.densities.empty() && t.origin != Vec3d{}) in.fail("tier1.origin", "of a frame without a draw");
-    if (t.air_look != (t.lights_air() ? d.view->look : schema::Look::Film)) in.fail("tier1.air_look", "is not the view's look");
+    if (t.air_look != (t.develops() ? d.view->look : schema::Look::Film)) in.fail("tier1.air_look", "is not the view's look");
     for (std::size_t k = 0; k < t.densities.size(); ++k) {
       const Density& a = t.densities[k];
       const std::string at = "tier1.densities[" + std::to_string(k) + "]";
@@ -740,7 +750,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       in.fail("tier1", "its lights do not name their values at the same shutter steps");
   }
   for (std::size_t k = 0; k < d.world.size(); ++k) in.world("world[" + std::to_string(k) + "]", d.world[k]);
-  for (std::size_t k = 0; k < d.effects.size(); ++k) in.shader("effects[" + std::to_string(k) + "]", d.effects[k].get(), true);
+  for (std::size_t k = 0; k < d.effects.size(); ++k) in.shader("effects[" + std::to_string(k) + "]", d.effects[k].get(), Integrity::For::Effect);
   std::vector<Hash> steps;
   bool steps_whole = true;
   const bool based = needs_base(d);
@@ -836,6 +846,16 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     if (std::none_of(out.items().begin(), out.items().end(), [&](const ir::Diagnostic& o) { return o.message == c.message; }))
       out.add(*c.code, c.message);
   return out;
+}
+
+std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3& s) {
+  std::vector<std::shared_ptr<const ShaderCall>> all;
+  std::set<Hash> had;
+  for (const Scene3::Placed& p : s.runs)
+    if (p.run->shaded)
+      for (const Draw3& d : p.run->draws)
+        if (d.shader && had.insert(d.shader->hash).second) all.push_back(d.shader);
+  return all;
 }
 
 }  // namespace palladion::scene

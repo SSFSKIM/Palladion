@@ -21,6 +21,7 @@
 #include "palladion/eval/resources.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
 #include "equal_steps.h"
@@ -401,6 +402,7 @@ class Preparer {
   bool geometry(std::uint32_t i);
   bool paints(std::uint32_t i);
   void groups();
+  void copies();
   void layers();
   bool source(std::uint32_t i, const S::Path2D& path);
   template <class P>
@@ -443,6 +445,7 @@ class Preparer {
   std::unordered_map<ProgramKey, std::shared_ptr<const Program>, ProgramKeyHash> programs_;
   std::optional<std::vector<NodeFacts>> through_;  // facts_ with reads' binding times (facts_through_reads)
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
+  std::map<std::uint32_t, std::uint32_t> copied_children_;  // of a Copies: how many of its children that are content were met
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
   std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track holding a clip
   std::set<std::uint32_t> warped_;            // nodes with a Geometry track (WarpClips)
@@ -574,6 +577,12 @@ bool Preparer::run() {
   typeset_.emplace(pkg);
   for (std::uint32_t i = 0; i < count; ++i)
     if (comp_->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents_.insert(comp_->nodes()->Get(i)->parent());
+  if (const auto* nodes = comp_->nodes(); nodes && std::any_of(nodes->begin(), nodes->end(), [](const S::Node* n) { return n->kind_as_Copies(); })) {
+    std::string error;
+    auto rows = RowTables::open(pkg, e_.graph, resources, error);
+    if (!rows) return invalid(error);
+    e_.rows = std::make_shared<const RowTables>(std::move(*rows));
+  }
   e_.nodes.resize(count);
   if (const auto* entities = pkg.entities())
     for (std::uint32_t k = entities->size(); k-- > 1;) {  // entry 0 is the null entity
@@ -643,6 +652,7 @@ bool Preparer::run() {
     }
   }
   if (!tracks()) return false;
+  copies();
   for (NodePrep& p : e_.nodes) {
     p.clipped_curve = p.clipped_curve && clips_curve(p);
     // Below a layer a curve is drawn whole: what the camera shows of it is not what its place in the layout would.
@@ -823,6 +833,11 @@ bool Preparer::node(std::uint32_t i) {
   else
     e_.roots.push_back(i);
   p.kind = n.kind_type();
+  if (p.parent >= 0) {
+    const NodePrep& up = e_.nodes[std::size_t(p.parent)];
+    p.copied = up.copies ? p.parent : up.copied;
+    p.child = !up.copies ? up.child : is_definition(p.kind) || p.kind == S::NodeKind::Tracker || n.part() != S::Part::Content ? kNone : copied_children_[std::uint32_t(p.parent)]++;
+  }
   p.blend = n.blend();
   e_.blends = e_.blends || p.blend != S::BlendMode::Normal;
   p.part = n.part();
@@ -838,6 +853,8 @@ bool Preparer::node(std::uint32_t i) {
     for (const S::Property* prop : *props) {
       const PropertyInfo* info = property_info(prop->id());
       if (info == nullptr) return invalid(node_name(i) + ": an unknown property", std::int32_t(i));
+      // What each copy has its own of (copies.h) is no value of the node: it keeps the unset one, which nothing draws.
+      if (p.copied >= 0 && e_.rows && e_.rows->own(i, prop->id()) != kNone) continue;
       if (!value(prop->value_type(), prop->value(), info->components, p.base.set(std::size_t(prop->id())),
                  [&] { return node_name(i) + "." + std::string(info->name); }, std::int32_t(i)))
         return false;
@@ -880,6 +897,11 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::Edge:
     case S::NodeKind::EdgePlace:
       return true;
+    case S::NodeKind::Copies: {
+      const S::Copies& c = *n.kind_as_Copies();
+      p.copies = std::make_shared<const NodePrep::CopiesPrep>(NodePrep::CopiesPrep{c.table(), nullptr, nullptr, {}});  // copies() has the rest
+      return true;
+    }
     case S::NodeKind::Form: {  // its marks, as an ExprPath's points
       ExprPathPrep& x = p.expr_path;
       const auto* values = n.kind_as_Form()->values();
@@ -940,6 +962,15 @@ bool Preparer::paints(std::uint32_t i) {
                         (e_.nodes[i].parent >= 0 && e_.nodes[std::size_t(e_.nodes[i].parent)].sourced);
   const S::Path2D* path = comp_->nodes()->Get(i)->kind_as_Path2D();
   const S::Surface* surface = comp_->nodes()->Get(i)->kind_as_Surface();
+  if (const std::uint32_t shader = material_of(*comp_->nodes()->Get(i)); shader != 0xFFFFFFFFu) {
+    NodePrep& p = e_.nodes[i];
+    e_.materials = true;
+    p.shader = std::int32_t(shader);
+    for (const std::uint32_t s : shaders_of(*comp_, shader))
+      for (const std::uint32_t c : e_.nodes[s].children)
+        if (e_.nodes[c].kind == S::NodeKind::ShaderValue) p.shader_values.push_back(c);
+    std::sort(p.shader_values.begin(), p.shader_values.end());
+  }
   if (!path && !(surface && surface->maps())) return true;
   bool ok = true;
   const auto grained = [&](const S::PaintUse* use, EvaluatedPaint::Grain& to) {
@@ -1109,6 +1140,28 @@ bool Preparer::paints(std::uint32_t i) {
   p.edge = std::move(edge);
   e_.pictures = true;
   return ok;
+}
+
+/// What each Copies asks of its table's rows, once every node is there.
+void Preparer::copies() {
+  for (std::uint32_t i = 0; e_.rows && i < e_.nodes.size(); ++i) {
+    if (!e_.nodes[i].copies) continue;
+    auto made = std::make_shared<NodePrep::CopiesPrep>(*e_.nodes[i].copies);
+    made->places = std::make_shared<const RowAsk>(e_.rows->placing(*comp_->nodes()->Get(i)->kind_as_Copies(), copied_children_[i]));
+    std::vector<std::uint32_t> columns;
+    for (std::uint32_t k = i + 1; k < e_.nodes.size(); ++k)
+      for (const S::PropertyId id : {S::PropertyId::BaseColor, S::PropertyId::Metalness, S::PropertyId::Roughness, S::PropertyId::Emission})
+        if (e_.nodes[k].copied == std::int32_t(i))
+          if (const std::uint32_t column = e_.rows->own(k, id); column != kNone) columns.push_back(column), made->look_of.push_back({k, id});
+    if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
+    RowSources from = row_sources(*comp_, e_.graph, i);
+    made->time = timed(from.outputs);
+    for (const std::uint32_t t : from.tables)
+      if (!comp_->nodes()->Get(t)->kind_as_Table()->sample_time()) made->sampled_until = std::max(made->sampled_until, e_.rows->table(t)->last());
+    made->time = made->time || made->sampled_until > 0;
+    made->outputs = std::move(from.outputs);
+    e_.nodes[i].copies = std::move(made);
+  }
 }
 
 /// Which nodes show as one (NodePrep::picture), once every node and track is there (validate.cpp check_groups holds
@@ -1310,16 +1363,28 @@ bool Preparer::geometry(std::uint32_t i) {
       p.double_sided = s.double_sided();
       p.casts_shadows = s.casts_shadows();
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
-      if (const S::SurfaceLines* l = s.lines())
+      if (const S::SurfaceLines* l = s.lines(); l && s.shader() == 0xFFFFFFFFu)  // a shader gives all of a look
         p.lines = NodePrep::LinesPrep{l->u(), l->v(), {float(l->color()->x()), float(l->color()->y()), float(l->color()->z()), float(l->opacity())}, float(l->width())};
-      if (const S::ParametricSurface* ps = s.source_as_ParametricSurface()) return surface(i, *ps);
+      const std::int64_t row = s.shader() != 0xFFFFFFFFu ? baked_shader(*e_.pkg, s.shader()) : -1;
+      const std::uint32_t reads = row < 0 ? 0 : e_.pkg->baked()->shaders()->Get(std::uint32_t(row))->reads();
+      if (s.shader() != 0xFFFFFFFFu && p.domain == S::RadiometricDomain::DisplayReferred)
+        return invalid(name + ": it is drawn without light (display-referred), and a shader's material says how light falls on it", std::int32_t(i));
+      const auto lacks = [&](const std::string& what) {
+        d_.add(ir::code("SHADER_INVALID"), name + ": its material reads " + what);
+        return false;
+      };
+      if (reads & (kReadsColor | kReadsValue)) return lacks("a colour or a value of each vertex, which no surface brings to it yet");
+      if (const S::ParametricSurface* ps = s.source_as_ParametricSurface()) {
+        if (reads & kReadsUv2) return lacks("a second set of coordinates (kReadsUv2), and a surface given as a formula has one");
+        return surface(i, *ps);
+      }
       if (const S::MeshResource* mr = s.source_as_MeshResource()) {
         ir::Hash hash;
         const auto* mesh = resource<S::MeshData>(mr->data(), "mesh", i, &hash);
         if (!mesh) return false;
         if (auto why = mesh_data_problem(e_.container->resource(mr->data()->index())); !why.empty())
           return invalid(name + ": its mesh resource " + why, std::int32_t(i));
-        p.vertex_colors = mesh->colors() && mesh->colors()->size();
+        p.vertex_colors = s.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
         if (p.color_by && p.color_by->value == S::SurfaceValue::Vertex && (!mesh->values() || !mesh->values()->size())) {
           d_.add(ir::code("SURFACE_COLOR_INVALID"), name + "'s colour by value reads Vertex, and its mesh has no numbers");
           return false;
@@ -1334,6 +1399,9 @@ bool Preparer::geometry(std::uint32_t i) {
             return false;
           }
         }
+        const auto given = [](const auto* of) { return of && of->size(); };
+        if ((reads & kReadsUv) && !given(mesh->uvs())) return lacks("(u, v), and its mesh has none");
+        if ((reads & kReadsUv2) && !given(mesh->uvs2())) return lacks("a second set of (u, v), and its mesh has none");
         const std::size_t vertices = (mesh->positions() ? mesh->positions()->size() : 0) / 3;
         for (std::size_t k = 0; k < vertices; ++k)
           extend(p.local_bounds, mesh->positions()->Get(std::uint32_t(3 * k)),
@@ -2892,6 +2960,7 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
     if (!finite) out->fill = EvaluatedPaint{};
   }
   for (const NodePrep::MapPrep& m : e.nodes[i].maps) out->maps.push_back(of(*m.paint));
+  for (const std::uint32_t v : e.nodes[i].shader_values) out->shader.push_back(scene.node(v)[S::PropertyId::ShaderElement]);
   return out;
 }
 

@@ -45,7 +45,8 @@ inline std::uint64_t first_rest(std::uint64_t pixels) { return first_room(pixels
 inline std::uint64_t first_edges(std::uint64_t pixels) { return first_room(pixels, 16, 80); }
 
 /// Whose draw a triangle of a surface is, a front one's too, for a reader that needs it (surfaceDraw's words, which it uploads): the same in
-/// every frame that has the product's key.
+/// every frame that has the product's key. How many bits number a chunk's triangles, and over five bits the scene's chunks;
+/// the draw of each; and for every copy's, which come after them, the number of draws.
 std::vector<std::uint32_t> chunk_draws(const FrameData&);
 
 /// The same view with a margin round the frame, for a reader that needs what is about to come into the picture. Two more

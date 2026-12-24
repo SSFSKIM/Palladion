@@ -893,6 +893,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::Edge:
     case S::NodeKind::EdgePlace:
     case S::NodeKind::Table:
+    case S::NodeKind::Copies:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
     case S::NodeKind::Density:

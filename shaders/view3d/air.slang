@@ -41,8 +41,8 @@ struct Air {
     float3 light;      // C: scene light that it sends,
     float weight;      // and how much of the pixel that light has
     float3 shown;      // C: light as it is shown
-    float left;        // D: of scene light
-    float leftWeight;  // D: of its part of the pixel
+    float leftWeight;  // D: of its part of the pixel,
+    float3 left;       // and of scene light
 };
 
 // A see-through lit surface's straight colour seen through the air, where a fragment holds light of one kind: its own, and how
@@ -208,11 +208,12 @@ uint airTile(AirHead* air, float2 place) {
 }
 uint* airBits(AirHead* air) { return (uint*)((AirRow*)((AirLayer*)(air + 1) + air->layers) + air->layers); }
 
+float airLuminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 // What lies there in all.
 struct AirSum {
     float3 light; float weight;  // of what covers: the scene light that it sends, and how much of the pixel that has;
     float3 plain; float left;    // the light as it is shown, and what is left of what lies behind
-    float3 adds;                 // of light alone: scene light,
+    float3 adds; float open;     // of light alone: scene light; and how much what is shown before all of it lets through of it
     float3 hides;                // and, as it is shown, one less it
 };
 // Of what covers, 32 of them from 32 v on, those that lie in a tile, but for layer k.
@@ -234,6 +235,7 @@ AirSum airSum(AirHead* air, float2 place, float s) {
     const float2 q = place * air->scale + air->first, half_ = air->half_;
     const uint coverWords = (covering + 31u) / 32u;
     float all = 0.0, sum = 0.0, lit = 0.0;  // of what covers: its optical depth, and its shares, of which `lit` are scene light's
+    float mistOpen = 0.0, addsOpen = 0.0;   // the luminance of scene light, each times what shown mist before it lets through
     o.light = float3(0), o.plain = float3(0), o.adds = float3(0), o.hides = float3(1);
     for (uint w = 0; w < words; ++w)
         for (uint left = bits[w]; left != 0u; left &= left - 1u) {
@@ -259,26 +261,30 @@ AirSum airSum(AirHead* air, float2 place, float s) {
                     at = covers ? float2(r.reach(0.0, -log(1.0 - 0.2113249 * gone)), r.reach(0.0, -log(1.0 - 0.7886751 * gone)))
                                 : float2(r.reach(0.0, 0.2113249 * amount), r.reach(0.0, 0.7886751 * amount));
             }
-            float2 before = float2(0);
+            float2 before = float2(0), plain = float2(0);  // how much mist, and of that what is shown as it is
             for (uint v = 0; v < coverWords; ++v)
                 for (uint others = airOthers(bits, covering, v, k); others != 0u; others &= others - 1u) {
                     const uint j = 32u * v + firstbitlow(others);
                     AirRun c;
                     if (!airRun(layer[j], row[j], q, s, half_, c)) continue;
                     const float from = c.run(0.0);
-                    before += clamp(float2(c.run(at.x), c.run(at.y)) - from, 0.0, c.run(s) - from);
+                    const float2 more = clamp(float2(c.run(at.x), c.run(at.y)) - from, 0.0, c.run(s) - from);
+                    before += more;
+                    if ((layer[j].kind & AIR_SHOWN) != 0u) plain += more;
                 }
             const float seen = 0.5 * (exp(-before.x) + exp(-before.y));
+            const float open = any(plain > 0.0) ? 0.5 * (exp(-plain.x) + exp(-plain.y)) : 1.0;
             if (covers) {
                 const float share = gone * seen;
                 all += amount, sum += share;
                 if (shown) o.plain += share * l.colour;
-                else o.light += share * l.colour, lit += share;
+                else o.light += share * l.colour, lit += share, mistOpen += share * open * airLuminance(l.colour);
             } else if (shown) o.hides *= 1.0 - saturate(amount * seen * l.colour);
-            else o.adds += amount * seen * l.colour;
+            else o.adds += amount * seen * l.colour, addsOpen += amount * seen * open * airLuminance(l.colour);
         }
     const float through = exp(-all), right = all > 0.0 ? (1.0 - through) / max(sum, 1e-20) : 0.0;
     o.light *= right, o.plain *= right, o.weight = right * lit, o.left = through;
+    o.open = saturate((right * mistOpen + addsOpen) / max(airLuminance(o.light + o.adds), 1e-20));
     return o;
 }
 // What a lit surface there is seen through.
@@ -294,9 +300,9 @@ Air airOver(AirSum a) {
         o.shown *= rest, o.leftWeight *= rest;
     }
     if (any(a.hides < 1.0)) {
-        const float rest = min(a.hides.x, min(a.hides.y, a.hides.z));
+        const float rest = airLuminance(a.hides);  // a pixel's share is one number
         o.shown = 1.0 - (1.0 - o.shown) * a.hides;
-        o.light *= rest, o.weight *= rest, o.left *= rest, o.leftWeight *= rest;
+        o.light *= a.hides, o.weight *= rest, o.left *= a.hides, o.leftWeight *= rest;
     }
     return o;
 }
@@ -319,8 +325,8 @@ AirMeets airMeets(uint look, float3 S, float W, float o) {
     }
     return m;
 }
-// What is shown as it is, a bare background, a card, a thing without light, seen through the air. A density's light counts as
-// sent at full cover.
+// What is shown as it is, a bare background, a card, a thing without light, seen through the air. A density's light counts in
+// full, but for what shown mist before it takes.
 struct AirOnShown {
     AirMeets light;
     float3 plain, hides;
@@ -334,16 +340,18 @@ struct AirOnShown {
 };
 AirOnShown airOnShown(AirHead* air, AirSum a) {
     AirOnShown o;
-    o.light = airMeets(air->look, a.light + a.adds, a.weight, 1.0), o.plain = a.plain, o.hides = a.hides, o.left = a.left;
+    o.light = airMeets(air->look, a.light + a.adds, a.weight, a.open), o.plain = a.plain, o.hides = a.hides, o.left = a.left;
     return o;
 }
-// Whether light of both kinds lies before a lit solid, which is then a colour as it is shown.
-bool airMixes(AirSum a) { return 1.0 - a.left - a.weight > 1e-3 && any(a.light + a.adds > 0.0); }
-float airLuminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+// Whether light of both kinds lies before a lit solid, or shown light that takes more of one colour than of another: neither
+// can be said by one share of the pixel, and the solid is then a colour as it is shown.
+bool airMixes(AirSum a) {
+    return 1.0 - a.left - a.weight > 1e-3 && any(a.light + a.adds > 0.0) || max(a.hides.x, max(a.hides.y, a.hides.z)) - min(a.hides.x, min(a.hides.y, a.hides.z)) > 1e-3;
+}
 float3 airOnLit(AirHead* air, AirSum a, float3 light) {
     const float3 sent = a.light + a.adds, own = a.left * light;
     const float W = a.left + a.weight, y = airLuminance(sent), mine = airLuminance(own);
-    const AirMeets m = airMeets(air->look, own + sent, W, (y + W * mine) / max(y + mine, 1e-20));
+    const AirMeets m = airMeets(air->look, own + sent, W, (a.open * y + W * mine) / max(y + mine, 1e-20));
     return 1.0 - (1.0 - m.over(a.plain)) * a.hides;
 }
 

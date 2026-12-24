@@ -271,10 +271,10 @@ def _through(rho):
 
 
 def _own_colour(src) -> tuple | None:
-    """The one colour of a solid; None where a picture or a palette gives it many."""
+    """The one colour of a solid; None where a picture, a palette or a shader gives it many."""
     from .images import worn
 
-    return None if src.color_by is not None or worn(src, "color") is not None else tuple(src.read("base_color", k) for k in range(3))
+    return None if src.shader is not None or src.color_by is not None or worn(src, "color") is not None else tuple(src.read("base_color", k) for k in range(3))
 
 
 def tie_glow(h, casts) -> None:
@@ -299,5 +299,5 @@ def tie_glow(h, casts) -> None:
             light = [v + X.minimum(strength, 2.0) * _OWN * c for v, c in zip(light, own)]
         if not cast.fixed[0]:  # of no colour of its own
             halo.base_color = tuple(src.read("base_color", k) for k in range(3))
-    if not shines_by_image(src):
+    if src.shader is None and not shines_by_image(src):
         src.emission = tuple(light)

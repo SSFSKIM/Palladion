@@ -86,8 +86,7 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     } else if (l->width() != 0 || l->height() != 0 || l->two_sided()) {
       wrong(kLight, "states a size or a second side, which a Rectangle has and " + name + " has not");
     }
-    if (!l->casts_shadows() && kind != K::Directional && kind != K::Rectangle)
-      wrong(kLight, "states casts_shadows, which a Directional light and a Rectangle have and " + name + " has not");
+    if (!l->casts_shadows() && kind == K::Fill) wrong(kLight, "is a Fill that states casts_shadows: what is near darkens every one");
     const S::Vec3* c = l->mean_color();
     const S::Vec3* middle = l->middle();
     if (l->automatic()) {
