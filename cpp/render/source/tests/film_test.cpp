@@ -403,6 +403,32 @@ TEST_F(FilmTest, AFlatPictureStaysSharpBesideOneIn3D) {
   }
 }
 
+// Whose buffer sizes a frame takes (loop::Described): its scene's by the name it was opened with, whatever its bytes are, or
+// by those where it has none; a mix's those of its two pictures as a pair, which are neither's alone.
+TEST_F(FilmTest, AFrameIsSizedAsItsScene) {
+  const Scene one = shot_scene(3, 5, 5), two = shot_scene(1, 8, 2), edited = shot_scene(2, 5, 5);
+  ASSERT_TRUE(one && two && edited);
+  with = mixing();
+  const auto called = [&](const std::string& name, const Scene& scene) {
+    Shot s = shot(name, scene, 0, 1);
+    s.open = [scene, name] { return std::make_shared<SceneWorkers>(scene, Brought{}, name); };
+    return s;
+  };
+  const Mix::Frame a{0, 1}, b{1, 2};
+  const Passage p{1, {{a, b, {}, 1, 2}, {a, a, {}, 1, 2}, {{}, b, {}, 1, 2}, {a, {}, {}, 1, 2}, {a, b, {}, 2, 2}}};
+  for (const Scene& first : {one, edited}) {
+    FilmSource film({called("a", first), called("b", two)}, with, {p});
+    std::vector<std::string> as;
+    for (std::uint32_t pos = 0; pos < film.positions(); ++pos) {
+      const auto d = film.describe(0, pos);
+      ASSERT_EQ(d->refusal, "");
+      as.push_back(d->sizedAs);
+    }
+    EXPECT_EQ(as, (std::vector<std::string>{"a", "a\nb", "a", "b", "a", "b", "b"}));
+  }
+  EXPECT_EQ(alone(shot("a", one, 0, 1))->describe(0, 0)->sizedAs, one->container().package_hash.hex());
+}
+
 // Of a mix that is all its second picture, nothing is mixed: the frame is the shot's own.
 TEST_F(FilmTest, AMixOfOnePictureAloneIsThatPicture) {
   const Scene one = shot_scene(3, 5, 5), two = shot_scene(1, 8, 2);

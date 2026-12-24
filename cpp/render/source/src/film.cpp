@@ -163,6 +163,9 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, std::uint32
     pictures[side] = graph::Input::of(b.graft(*frame->graph, std::uint32_t(out->contexts.size())));
     flat[out->contexts.size()] = frame->preset != nullptr;
     out->contexts.push_back(frame->contexts.at(0));
+    // Two pictures are sized as a pair. Their views have the same pools, one after the other in the same memory, which only
+    // pools of one size share, so both take the larger need; and that is no size for either shot alone.
+    if (out->sizedAs != frame->sizedAs) out->sizedAs += (out->sizedAs.empty() ? "" : "\n") + frame->sizedAs;
     residents.push_back(frame->residents);
   }
   if (!out->refusal.empty()) return out;

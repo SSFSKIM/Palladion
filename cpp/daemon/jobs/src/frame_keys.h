@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "palladion/ir/diagnostics.h"
@@ -34,6 +35,10 @@ struct PackageFile {
 };
 // The same from there. JobError too where it is not open and the file is another package's by now.
 std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile&);
+
+// The scene of a package's file, by a name that its edits keep (loop::Described, sizedAs): the file's path. The package an
+// edit's first picture is drawn from, `.<stem>.<process>.frame.pldn` (python/palladion/runner/first.py), is of `<stem>.pldn`.
+std::string scene_name(const std::filesystem::path& package);
 
 struct Shown {
   // The description's digest. Frames share one when their pictures are the same; their snapshots then differ at most in

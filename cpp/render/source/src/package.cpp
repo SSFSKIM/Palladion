@@ -41,8 +41,9 @@ Brought join(std::span<const Brought> all) {
   return {exprnodes::Package::join(formulas), package::Package::join(shaders)};
 }
 
-SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made)
-    : scene(std::move(opened)), brought(made.formulas ? std::move(made) : brought_by(scene)) {}
+SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named)
+    : scene(std::move(opened)), name(!named.empty() || !scene ? std::move(named) : scene->container().package_hash.hex()),
+      brought(made.formulas ? std::move(made) : brought_by(scene)) {}
 
 bool has_3d(const scene::FrameDescription& d) { return d.scene3 && (!d.scene3->draws.empty() || !d.scene3->cards.empty()); }
 
@@ -154,12 +155,14 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     result->name = name;
     return result;
   }
-  return maker_.make(
+  auto result = maker_.make(
       name,
       [&](ir::Diagnostics& diagnostics) {
         return workers_->describe(frame, {eval::Shutter::of(maker_.settings()), maker_.flat()}, diagnostics);
       },
       resources_of(workers_->scene), workers_->brought);
+  result->sizedAs = workers_->name;
+  return result;
 }
 
 FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,

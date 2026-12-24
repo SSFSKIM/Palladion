@@ -139,6 +139,10 @@ target_include_directories(pld_loop_residency INTERFACE "${CMAKE_CURRENT_SOURCE_
 target_link_libraries(pld_loop_residency INTERFACE pld_gpu pld_graph pld_ir)
 pld_test(pld_loop_residency_test SOURCES tests/residency_test.cpp DEPS pld_loop_residency)
 
+# The table of learned sizes by itself (src/capacities.h).
+pld_test(pld_loop_capacities_test SOURCES tests/capacities_test.cpp DEPS pld_loop pld_graph)
+target_include_directories(pld_loop_capacities_test PRIVATE src)
+
 # Single-threaded real N3 walks against the independent bounded model.
 add_executable(pld_loop_product_test tests/product_test.cpp)
 target_link_libraries(pld_loop_product_test PRIVATE

@@ -103,6 +103,10 @@ struct Described {
   std::shared_ptr<const graph::ResolvedPreset> preset;
   // What the position reads from resident memory: one set, of this engine's store (Engine::residents()); null: nothing.
   std::shared_ptr<const ResidentSet> residents;
+  // Whose frames' buffer sizes it starts from and teaches: its scene by a name that an edit leaves as it is, so that an
+  // edit's first picture starts from what the one before needed. Frames of no name share theirs. Two scenes of one name
+  // cost each other at most a frame drawn twice, or memory for a while: a size is in no picture and no key.
+  std::string sizedAs;
   std::uint64_t frameKey = 0;     // the record's join key beside the position
   std::string name;               // the position to a person, where a refusal of its resident set says it: "scene frame 42"
   // Not empty: the source could not describe the position, for this reason, and nothing else here is read. The job ends
@@ -219,6 +223,7 @@ struct EngineOptions {
   std::function<void(JobId, std::uint32_t pos, bool retry, const graph::Instance&)> onInstance;
 };
 
+class Capacities;
 class Residents;
 
 class Engine {
@@ -238,11 +243,9 @@ class Engine {
   void letGoResidents();
   // The same for all that the engine keeps between jobs: the products nobody reads too. No job may be running.
   void letGoIdle();
-  // The jobs added since the last call were one request of the caller's. A later one starts from the buffer sizes that its
-  // frames and those of the two requests before it needed; not from one's that asked for more than the device could hold
-  // (`keep` false). An engine nobody tells keeps the largest it ever learned. Told, it also has room in the product store
-  // for the next request soon, on a thread of its own: a full store would make that one's every frame wait for frees.
-  void requestEnded(bool keep);
+  // The jobs added since the last call were one request of the caller's, which ended. The engine has room in the product store
+  // for the next one soon, on a thread of its own: a full store would make that one's every frame wait for frees.
+  void requestEnded();
 
   void add(EngineJob job);
   // More of an open stream of the job (StreamSpec::open; `stream` counts within it). The source answers for each
@@ -314,8 +317,6 @@ class Engine {
   std::function<void(AttemptId, std::size_t)> onHoldDropped_;
   class Resolver;
   class ViewsChooser;
-  class Capacities;
-  class FixedCapacities;
   struct UnitTrack;
   // The product conformance driver runs the same worker synchronously;
   // no thread or scheduler can race a forced resolver interleaving.
@@ -341,7 +342,6 @@ class Engine {
   // Testing: a thread is held up for `post` after each event it posts, and a recording's for `letGo` before it lets go.
   void slowThreads(std::chrono::microseconds post, std::chrono::microseconds letGo);
   std::uint64_t now() const;
-  void learnCapacity(const graph::CapacityId& id, std::uint64_t demand);  // later instantiations read it
   // On the scheduler thread: what gone attempts, passed generations and committed positions held goes to the pool, which
   // destroys it: that costs what the scene does, and the scheduler has every frame to serve.
   void reclaim();
