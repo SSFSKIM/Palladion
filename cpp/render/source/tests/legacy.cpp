@@ -246,7 +246,7 @@ Stats stream(dl::RenderDelegate& delegate, const dl::PackageFrames& package,
   return stats;
 }
 
-// The same frames through today's encoder into a file, as the daemon's encode job makes one. A held frame goes to the
+// The same frames through today's encoder into a file, as the daemon has the present renderer do. A held frame goes to the
 // encoder again.
 struct File {
   rate::Encoded clock;
