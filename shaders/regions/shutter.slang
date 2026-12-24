@@ -14,7 +14,9 @@
 //             there moves or all of it moves alike, and which tiles of the second view the others will read
 //   csKinds   sorts the tiles: nothing moves, all of it alike, several motions, those with a transparent layer, those with one
 //             that moves as all else does
-//   csStill, csPlain, csGeneral, csGlass, csPlainGlass   the picture, tone-mapped
+//   csSplit   the tiles of each kind again, those that no overlay has anything in apart
+//   csStill, csPlain, csGeneral, csGlass, csPlainGlass   the picture, tone-mapped. With BARE they have no code for an overlay:
+//             only having it makes a kernel 1.4 to 1.9 times slower where there is none (measured on L4)
 //   csOver, csOverGlass   the pixels under an overlay that is another one at another step: each step's over its own light
 //   csSearch, csCount, csOpen   (MOTION, engine.shutter.motion's and engine.shutter.need's) which tiles want what lies under the nearest surfaces, before
 //             any light is asked for, and their list
@@ -1013,6 +1015,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     const uint2 out = xy - g.p->margin, extent = g.p->size - 2u * g.p->margin;
     if (any(xy < g.p->margin) || any(out >= extent)) return;
     uint4 raw = uint4(0u);
+#ifndef BARE
     if (overlays() > 1u) {
         raw = overlayOf(0u, out, extent.x);
         bool varies = false;
@@ -1026,6 +1029,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
             return;
         }
     } else if (g.overlay != nullptr) raw = overlayRecord(g.overlay, (uint4*)g.over, out, extent.x);
+#endif
     const OverlayRec ov = unpackOverlay(raw);
     if (ov.a == 1.0) {  // nothing of the views is seen
         g.picture[out] = roundHalf4(float4(srgbDecode(ov.o), 1));
@@ -1125,11 +1129,43 @@ static const bool kAgain = true;  // the layer under the nearest surfaces is the
 #else
 static const bool kAgain = false;
 #endif
+// The picture's kernels take their tiles from csSplit's lists, one for each kind and, kKinds on, one for its bare tiles; `which`
+// is the list.
+static const uint kSplitHead = 2u * kQueueHead;
 void shadeTile<let kind : uint>(uint3 gid, uint3 lid) {
-    const uint tile = g.queue[kQueueHead + kind * tileCount() + gid.x];
+    const uint tile = g.queue[kSplitHead + g.which * tileCount() + gid.x];
     shade<kind, kAgain>(tile, uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile + lid.xy);
 }
 #ifndef MOTION
+#ifndef BARE
+// Whether no overlay has anything in a tile at any step.
+bool bareAt(uint tile) {
+    const uint2 out = uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile - g.p->margin;
+    const uint width = g.p->size.x - 2u * g.p->margin;
+    if (overlays() < 2u) return g.overlay == nullptr || (g.over != nullptr && all(overlayTile((uint4*)g.over, out, width) == 0u));
+    for (uint k = 0; k < overlays(); ++k) {
+        const OverlayRef r = g.overlays[k];
+        if (r.pixels != nullptr && (r.tiles == nullptr || any(overlayTile(r.tiles, out, width) != 0u))) return false;
+    }
+    return true;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csSplit(uint3 id : SV_DispatchThreadID) {
+    uint* to = g.given;
+    if (id.x == 0u)
+        for (uint k = 0; k < 2u * kKinds; ++k) { to[4u * k + 1u] = 1u; to[4u * k + 2u] = 1u; }
+    const uint n = tileCount();
+    if (id.x >= n) return;
+    for (uint k = 0; k < kKinds; ++k) {
+        if (id.x >= g.queue[4u * k]) continue;
+        const uint tile = g.queue[kQueueHead + k * n + id.x], list = k + (bareAt(tile) ? kKinds : 0u);
+        uint at;
+        InterlockedAdd(to[4u * list], 1u, at);
+        to[kSplitHead + list * n + at] = tile;
+    }
+}
+#endif
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<STILL>(gid, lid); }
@@ -1145,6 +1181,7 @@ void csGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<G
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csPlainGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<PLAIN_GLASS>(gid, lid); }
+#ifndef BARE
 void shadeListed<let glass : bool, let again : bool>(uint* from, uint i) {
     if (i >= from[3]) return;
     const uint2 xy = uint2(from[kHiddenHead + i] & 0xffffu, from[kHiddenHead + i] >> 16u);
@@ -1166,6 +1203,7 @@ void csOver(uint3 id : SV_DispatchThreadID) { shadeListed<false, false>(g.varied
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csOverGlass(uint3 id : SV_DispatchThreadID) { shadeListed<true, false>(g.varied, id.x); }
+#endif
 #else  // MOTION
 
 // The pixels of a tile with several motions, as csGeneral will look them up, but without their light: place() marks the
