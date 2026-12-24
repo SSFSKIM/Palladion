@@ -46,6 +46,7 @@ class FrameLayers {
   struct Picture {
     std::uint32_t node = 0;
     std::vector<LayerMap> seen;
+    LayerMap laid;  // its layout's, or that of the first of the layouts that each began as the one before was seen
     float z = 0, blur = 0, opacity = 1, brightness = 1;
   };
   std::vector<Picture> pictures();

@@ -526,6 +526,7 @@ class Writer {
   // The frame's sections, taken step by step (run()).
   std::vector<std::shared_ptr<const OverlayStep>> steps_;
   std::vector<SeenLayer> world_;
+  std::vector<std::shared_ptr<const OverlayStep>> world_kept_;  // the same of world_: by layer the kept content, or null
   std::vector<std::shared_ptr<const OverlayStep>> layered_;  // with FrameContext::layers, per step: the same with layers, or null
   std::size_t overlay_first_ = 0;  // unresolved_ before the overlay's first step
   bool overlay_held_ = false;      // a resident overlay with no header: one step

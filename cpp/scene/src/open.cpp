@@ -14,6 +14,7 @@
 
 #include "palladion/ir/container.h"
 #include "palladion/scene/frame_program.h"
+#include "frame_layers.h"
 #include "program.h"
 #include "shaders.h"
 #include "writer.h"

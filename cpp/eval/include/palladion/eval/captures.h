@@ -161,7 +161,6 @@ class ClipGraph {
     schema::PropertyId property = schema::PropertyId::Translation;
     std::vector<Clip> clips;
     std::vector<std::uint32_t> base_live;  // the live reads of the property's base value
-    std::int32_t base_holds = -1;  // of a WorldChoice's: its base value, where it is a constant one
     /// A step the base value waits for besides its reads (a position in `steps().order`), or
     /// -1: a Morph's fill and stroke are its bake's at its progress (C3 AD15), whose step it
     /// is. A clip's start from the base runs it (plan); a walk that reaches the property

@@ -24,6 +24,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "frame_layers.h"
 #include "program.h"
 
 namespace palladion::scene::detail {

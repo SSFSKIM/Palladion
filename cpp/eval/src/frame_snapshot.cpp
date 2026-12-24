@@ -498,7 +498,7 @@ class Realizer {
   /// its Visible and what is above it count for nothing, but its StrokeScale does. `from`: that space's place, and what
   /// opacity, light and stroke scale go down from it. `drawn(i, count)`: node i has drawn the next `count`.
   struct Space {
-    std::array<double, 6> map{1, 0, 0, 1, 0, 0};
+    std::optional<std::array<double, 6>> map;  // nothing: the layer's own space
     double opacity = 1, light = 1, stroke = 1;
     bool lit = false;  // a brightness above 1 is one
   };
@@ -510,7 +510,7 @@ class Realizer {
         EvaluatedNode n = steps_.node(k, i);
         n.opacity = opacity, n.stroke_scale = scale;
         Mat4 at = m;
-        const std::array<double, 6> to = after(from.map, affine2(m));
+        const std::array<double, 6> to = from.map ? after(*from.map, affine2(m)) : affine2(m);
         at[0] = to[0], at[1] = to[1], at[4] = to[2], at[5] = to[3], at[12] = to[4], at[13] = to[5];
         draws(n, i, times_[k], at, out);
         for (std::size_t d = before; d < out.size() && prep(i).part != S::Part::Clip; ++d) set_light(*out[d], from.lit ? light : clamp01(light));
@@ -1121,7 +1121,7 @@ class Realizer {
     paint(0, self, [&](std::uint32_t i) {
       if (prep(i).draws_2d() && prep(i).card == std::int32_t(root))
         draws(s0.nodes[i], i, s0.time, in_card_frame(s0, i, root), c->draws);
-    });
+    }, [](std::uint32_t) {});  // no layer lies on a card
     if (c->draws.empty()) return nullptr;
     c->entity = prep(root).entity;
     c->plane = per_step(root);

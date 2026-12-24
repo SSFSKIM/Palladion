@@ -160,6 +160,10 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
       continue;
     }
     p.seen = {now->map};
+    std::uint32_t first = choice_[l] - 1;
+    const std::vector<LayerPrep::Entry>& entries = e_.layers[l].entries;
+    while (first > 0 && entries[first].as_seen && (entries[first - 1].stands != S::Stands::Flat || entries[first - 1].as_seen)) --first;
+    p.laid = e_.layout_of(l, first).laid.seen;
     if (entry.blurred && closes_ > opens_) {
       const std::optional<SeenAt> first = seen(l, opens_), last = seen(l, closes_);
       if (!first || !last) continue;

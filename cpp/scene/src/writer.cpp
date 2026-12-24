@@ -1046,6 +1046,10 @@ std::vector<SeenLayer> Writer::world_layers(const Scene& sc) {
     l.z = p.z, l.blur = p.blur, l.opacity = p.opacity, l.brightness = p.brightness;
     l.blend = prep(p.node).blend;
     l.entity = prep(p.node).entity;
+    if (ctx_.layers) {
+      const KeptPicture& kept = ctx_.pictures[std::size_t(o_.picture_slot[p.node])];
+      world_kept_.push_back(ctx_.layers->kept_content(p.node, p.laid, l, kept.listed, sc, ctx_.frame, ctx_.check));
+    }
     out.push_back(make_seen_layer(std::move(l)));
   }
   return out;
@@ -2783,8 +2787,15 @@ void Writer::layer(std::size_t k) {
 }
 
 std::shared_ptr<const FrameDescription> Writer::layered(const std::shared_ptr<const FrameDescription>& d) const {
-  if (std::ranges::none_of(layered_, [](const auto& s) { return bool(s); })) return nullptr;
+  const auto any = [](const auto& some) { return std::ranges::any_of(some, [](const auto& s) { return bool(s); }); };
+  if (!any(layered_) && !any(world_kept_)) return nullptr;
   auto out = std::make_shared<FrameDescription>(*d);
+  for (std::size_t l = 0; l < world_kept_.size(); ++l)
+    if (world_kept_[l]) {
+      SeenLayer kept = out->world[l];
+      kept.content = world_kept_[l];
+      out->world[l] = make_seen_layer(std::move(kept));
+    }
   for (std::size_t k = 0; k < layered_.size(); ++k) {
     const auto& before = d->overlay[std::min(k, d->overlay.size() - 1)];
     if (k == out->overlay.size()) out->overlay.push_back(before);
