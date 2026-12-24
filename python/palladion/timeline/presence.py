@@ -461,7 +461,7 @@ class PresenceMixin:
                 return slot, inner
 
             whole = place(src[-1 if stays else 0] if src else None)
-            slots = getattr(item, "_out_of", dict)() if which == "start" and src else {}
+            slots = item._out_of(which == "end") if src and hasattr(item, "_out_of") else {}
             of_several = {id(top_of(n)): top_of(n) for n in src} if stays else {}
             for top in self._nodes_at(item, h):
                 # each object of a replacement's target lies where the one it comes out of lay
@@ -471,7 +471,7 @@ class PresenceMixin:
                     if slot is not None or not on_screen(top, ("in", *instant)):
                         placements.append(p := _Placement(top, _Event(0.0, iv, which, item, order), slot, inner))
                         p.family = tuple(of_several) if len(of_several) > 1 else ()
-                        if slots and slot is not None:
+                        if slots and slot is not None and which == "start":
                             p.until = _Event(0.0, ends_at[id(item)], "end", item, order + 1)
                 skip: set[int] = set()
                 for n in _subtree(top):  # introducing a node introduces what it owns

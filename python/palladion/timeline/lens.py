@@ -228,7 +228,7 @@ class Lens:
             nodes += _subtree(view)
         # What a replacement draws itself shows while it plays, and reads its two ends for that.
         drawn_by = {id(n): it for it in compiler.items if getattr(it, "_own_changes", None) is not None
-                    for n in _subtree(it._between.node)} | compiler.__dict__.get("_kept_for", {})
+                    for m in it._between.submobjects for n in _subtree(m.node)} | compiler.__dict__.get("_kept_for", {})
         for node in nodes:
             check(node, _stated_exprs(node), drawn_by.get(id(node)))
             for clip in node.clips():

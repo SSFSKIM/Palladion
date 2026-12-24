@@ -499,8 +499,8 @@ class TransformMatchingShapes(ManimAnimation):
         on = [] if self._ready()[0] else [self.target_mobject]
         return [*on, *self._morph._carrier(), *(h for a in self._pieces() for h in a.introduces())]
 
-    def _out_of(self) -> dict:
-        return self._morph._out_of()
+    def _out_of(self, end: bool = False) -> dict:
+        return self._morph._out_of(end)
 
     def _takes_place_of(self):  # `FadeTransform._takes_place_of`
         return self.mobject

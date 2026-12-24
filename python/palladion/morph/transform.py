@@ -10,7 +10,6 @@ into itself. So the object takes other plays, values and lines meanwhile, as at 
 
 from __future__ import annotations
 
-from palladion.core import Group as CoreGroup
 from palladion.mobject.handle import Mobject, is_view
 from palladion.rate import smooth
 from palladion.theme.constants import OUT
@@ -59,15 +58,17 @@ class ReplacementTransform(Morphing):
                          introducer=introducer, key=key)
         _wears_its_fill(self)
 
-    # Bars into other bars draw what is between the two themselves, in a group on the source's place (`Bars._draw_change`).
+    # Bars into other bars draw what is between the two themselves (`Bars._draw_change`).
     _own_changes = _between = None
 
     def _set_up(self):
         draw = None if type(self) is not ReplacementTransform or is_view(self.mobject) else getattr(
             self.mobject, "_draw_change", None)
-        between = Mobject(CoreGroup(type_name="Between"))
-        own = None if draw is None else draw(self, between.node)
-        self.__dict__.update(_own_changes=own, _between=None if own is None else between, _changes_shape=own is None)
+        between, own, *self._places = (None if draw is None else draw(self)) or (None, None, {}, {})
+        self.__dict__.update(_own_changes=own, _between=between, _changes_shape=own is None)
+
+    def _out_of(self, end: bool = False) -> dict:
+        return super()._out_of(end) if self._between is None else self._places[end]
 
     def changes(self) -> list:
         return [] if self._own_changes is None else self._own_changes()
