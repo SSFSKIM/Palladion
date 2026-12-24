@@ -44,6 +44,7 @@ struct Ask {
   std::vector<std::uint8_t> only;   // one for each pixel, or empty: the pixels to draw where not all
   std::vector<Pair> places;         // the pixel is the mean of these places, not of its whole square: a power of two of them
   int threads = 1;
+  std::size_t room = std::size_t(1) << 30;  // bytes for the sums of pixels that need many points; changes no picture
   bool covered = false;             // the radiance also of pixels that `over` covers whole
   std::vector<const Over*> over;    // what lies over the view at each instant (one may serve several), or empty
 };

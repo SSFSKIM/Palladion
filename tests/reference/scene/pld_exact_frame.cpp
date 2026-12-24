@@ -24,7 +24,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 10";
+constexpr const char* kRenderer = "exact-3d 11";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -61,7 +61,7 @@ const char* kUsage =
     "                        in place of its whole square: what a renderer with so many samples draws at best at edges\n"
     "  --motion N            draws nothing: how far the corners of what is in the picture move over each of N frames,\n"
     "                        in pixels, whether or not something hides them (solids alone; what else moves is named)\n"
-    "  --unchecked           does not draw again with twice the instants, finer formulas or twice the mirrored steps: step_change stays empty\n"
+    "  --unchecked           does not draw again with twice the instants, finer formulas or more mirrored steps: step_change stays empty\n"
     "  --card-paths          each drawing of a card lit by itself, as engines did until c12/card-pictures\n"
     "  --threads N           (half of the processors)\n"
     "  --leave-out A,B       kinds of content to draw the frame without, named in the record:\n";
@@ -206,6 +206,9 @@ int run(int argc, char** argv) {
           all.push_back(std::hypot((*p)[0] - (*q)[0], (*p)[1] - (*q)[1])), by[a.name] = std::max(by[a.name], all.back());
         }
       }
+      for (const scene::Body& b : after.bodies)
+        if (std::none_of(before.bodies.begin(), before.bodies.end(), [&](const scene::Body& a) { return a.node == b.node; }))
+          beside.insert("comes, goes or has other corners: " + b.name);
       std::sort(all.begin(), all.end());
       const auto share = [&](double s) { return all.empty() ? 0 : all[std::size_t(s * double(all.size() - 1))]; };
       std::printf("frame %lld: half of them over %.2f, a tenth over %.2f, most %.2f; %zu of %zu bodies over 0.1\n", (long long)f, share(0.5), share(0.9), share(1),
@@ -298,7 +301,7 @@ int run(int argc, char** argv) {
   if (flat) reading.traced = std::size_t(drawing.traced), reading.traced_departure = drawing.traced_departure;
 
   // What more points do not better: every sixteenth pixel again with twice the instants, a formula's triangles twice as
-  // close, or twice the mirrored steps. The two pictures' own errors are in the change too, so what they alone would make
+  // close, or up to twice the mirrored steps. The two pictures' own errors are in the change too, so what they alone would make
   // is stated beside it.
   struct Change {
     std::string name;
@@ -328,9 +331,9 @@ int run(int argc, char** argv) {
     again("formula", instants, finer);
   }
 
-  if (choices.mirror_steps && !unchecked) {  // what all the steps after these would change
+  if (choices.mirror_steps && !unchecked) {  // what more steps would change: three at least, since light between two mirrors may come only at every second
     scene::Choices further = choices;
-    further.mirror_steps *= 2;
+    further.mirror_steps = std::max(2 * choices.mirror_steps, choices.mirror_steps + 3);
     again("mirror_steps", instants, further);
   }
 
@@ -381,10 +384,15 @@ int run(int argc, char** argv) {
   else if (steps > 1) j.key("shutter").obj().kv("steps", steps).kv("angle", angle).end();
   else j.key("shutter").obj().kv("steps", 1).end();
   j.kv("look", view.name()).kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
-  j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole).kv("sky_sent_on", choices.sky_sent_on).kv("color_above_1", "matte");
-  j.kv("surfaces_above_1", flat ? 0 : (long long)std::count_if(all.stages[0]->world().bodies.begin(), all.stages[0]->world().bodies.end(), [](const scene::Body& b) {
-    return largest(b.color) > 1 || std::any_of(b.shape->colors.begin(), b.shape->colors.end(), [](const scene::Vec& c) { return largest(c) > 1; });
-  }));
+  j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole).kv("sky_sent_on", choices.sky_sent_on).kv("color_past_range", "matte");
+  std::set<std::uint32_t> past_range;  // the surfaces whose stated colour, or a corner's, is so at an instant; palettes are not looked into
+  for (const auto& stage : all.stages)
+    for (const scene::Body& b : stage->world().bodies) {
+      const auto past = [](const scene::Vec& c) { return std::min({c.x, c.y, c.z}) < 0 || std::max({c.x, c.y, c.z}) > 1; };
+      const auto& corners = b.shape->colors;
+      if (corners.empty() ? past(b.color) : std::any_of(corners.begin(), corners.end(), past)) past_range.insert(b.node);
+    }
+  j.kv("surfaces_stated_past_range", past_range.size());
   j.kv("mirror", neighbours ? "neighbours" : "sky").kv("mirror_steps", choices.mirror_steps);
   if (ask.places.empty()) j.kv("pixel", "whole");
   else j.kv("pixel", std::to_string(ask.places.size()) + " places");

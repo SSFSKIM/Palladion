@@ -5,6 +5,7 @@
 #include <chrono>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 
@@ -156,9 +157,9 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
   const auto at = [&](int x, int y) { return std::size_t(y) * std::size_t(w) + std::size_t(x); };
   const double aspect = double(w) / h;
   const auto wanted = [&](int x, int y) { return ask.only.empty() || ask.only[at(x, y)]; };
-  const auto near_wanted = [&](int x, int y) {
-    for (int j = std::max(0, y - 1); j <= std::min(h - 1, y + 1); ++j)
-      for (int i = std::max(0, x - 1); i <= std::min(w - 1, x + 1); ++i)
+  const auto near_wanted = [&](int x, int y, int reach) {
+    for (int j = std::max(0, y - reach); j <= std::min(h - 1, y + reach); ++j)
+      for (int i = std::max(0, x - reach); i <= std::min(w - 1, x + reach); ++i)
         if (wanted(i, j)) return true;
     return false;
   };
@@ -204,7 +205,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
   std::vector<Bend> found(pixels), found_mirrored(neighbours ? pixels : 0);
   rows(h, ask.threads, rays, [&](int y) {
     for (int x = 0; x < w; ++x) {
-      if (!near_wanted(x, y)) continue;
+      if (!near_wanted(x, y, 2)) continue;  // each pixel takes from those around it, and a wanted one from those around these
       const Classes one;
       Round round(1);
       const Stage::Search learn{.learnt = &found[at(x, y)], .learnt_mirrored = neighbours ? &found_mirrored[at(x, y)] : nullptr};
@@ -280,24 +281,41 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
   struct Hard {
     int x, y;
     std::uint32_t n;
-    Round round;
+    std::size_t classes;
+    std::uint32_t drawn = 0;     // of `n`, in `round`
+    std::optional<Round> round;  // or none, and nothing is drawn
+    std::size_t room() const { return classes * kBatches * (sizeof(Tally) + sizeof(double)); }
   };
   std::mutex mutex;
   std::vector<Hard> hard;
-  // Adds to each of `these` its batches' points from `from(h)` to `h.n`, of a round of points.
-  const auto side_by_side = [&](std::span<Hard> these, int round, auto&& from) {
+  // They are taken so many at a time that their sums have room, and those of the search's first points are kept as long as
+  // they have, and else drawn once more.
+  std::size_t kept = 0;
+  const auto by_room = [&](auto&& take) {
+    while (!hard.empty()) {
+      std::vector<Hard> these;
+      for (std::size_t used = 0; !hard.empty() && (these.empty() || used + hard.back().room() <= ask.room); hard.pop_back()) {
+        used += hard.back().room(), these.push_back(std::move(hard.back()));
+        if (Hard& p = these.back(); !p.round) p.round.emplace(p.classes);
+      }
+      take(these);
+    }
+  };
+  // Adds to each of `these` its batches' points as far as its `n`, of a round of points.
+  const auto side_by_side = [&](std::span<Hard> these, int round) {
     rows(int(these.size()) * kBatches, ask.threads, rays, [&](int k) {
       Hard& p = these[std::size_t(k / kBatches)];
       const How h = how(p.x, p.y);
-      add_batch(std::uint32_t(k % kBatches), p.round, h.classes, round, p.x, p.y, from(p), p.n, h.search());
+      add_batch(std::uint32_t(k % kBatches), *p.round, h.classes, round, p.x, p.y, p.drawn, p.n, h.search());
     });
+    for (Hard& p : these) p.drawn = p.n;
   };
   const auto good = [&](const Round& r, const Classes& classes) { return largest(judged(r, classes, look).error) <= 0.7 * ask.tolerance; };
   // The first few to look good enough do so partly by luck, and more of the same cost little where they are few.
   const auto needs = [&](int x, int y, std::uint32_t n) { need[at(x, y)] = n <= 16 * ask.least ? std::min(2 * n, ask.most) : n; };
   rows(h, ask.threads, rays, [&](int y) {
     for (int x = 0; x < w; ++x) {
-      if (!near_wanted(x, y)) continue;
+      if (!near_wanted(x, y, 1)) continue;
       How p = how(x, y);
       const bool hidden = !ask.covered && std::all_of(p.classes.paint.begin(), p.classes.paint.end(), covers);
       if (neighbours && !hidden && p.classes.of.empty()) {
@@ -322,24 +340,28 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
       if (enough) needs(x, y, n);
       else {
         const std::scoped_lock lock(mutex);
-        hard.push_back({x, y, n, std::move(round)});
+        Hard q{x, y, n, p.classes.share.size()};
+        if (kept + q.room() <= ask.room) kept += q.room(), q.drawn = n, q.round = std::move(round);
+        hard.push_back(std::move(q));
       }
     }
   });
-  while (!hard.empty()) {
-    for (Hard& p : hard) p.n *= 2;
-    side_by_side(hard, 2, [](const Hard& p) { return p.n / 2; });
-    std::vector<std::uint8_t> done(hard.size());
-    rows(int(hard.size()), ask.threads, rays, [&](int k) {
-      const Hard& p = hard[std::size_t(k)];
-      if (p.n < ask.most && !good(p.round, classes_of(p.x, p.y))) return;
-      needs(p.x, p.y, p.n), done[std::size_t(k)] = 1;
-    });
-    std::vector<Hard> left;
-    for (std::size_t k = 0; k < hard.size(); ++k)
-      if (!done[k]) left.push_back(std::move(hard[k]));
-    hard = std::move(left);
-  }
+  by_room([&](std::vector<Hard>& hard) {
+    while (!hard.empty()) {
+      for (Hard& p : hard) p.n *= 2;
+      side_by_side(hard, 2);
+      std::vector<std::uint8_t> done(hard.size());
+      rows(int(hard.size()), ask.threads, rays, [&](int k) {
+        const Hard& p = hard[std::size_t(k)];
+        if (p.n < ask.most && !good(*p.round, classes_of(p.x, p.y))) return;
+        needs(p.x, p.y, p.n), done[std::size_t(k)] = 1;
+      });
+      std::vector<Hard> left;
+      for (std::size_t k = 0; k < hard.size(); ++k)
+        if (!done[k]) left.push_back(std::move(hard[k]));
+      hard = std::move(left);
+    }
+  });
 
   const auto finish = [&](int x, int y, std::uint32_t n, const Round& round, const Classes& classes) {
     const Value v = judged(round, classes, look);
@@ -376,7 +398,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
       Round round(classes.share.size());
       if (n > kMany) {
         const std::scoped_lock lock(mutex);
-        hard.push_back({x, y, n, std::move(round)});
+        hard.push_back({x, y, n, classes.share.size()});
         continue;
       }
       const How p = how(x, y);
@@ -384,10 +406,12 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
       finish(x, y, n, round, classes);
     }
   });
-  side_by_side(hard, 3, [](const Hard&) { return 0u; });
-  rows(int(hard.size()), ask.threads, rays, [&](int k) {
-    const Hard& p = hard[std::size_t(k)];
-    finish(p.x, p.y, p.n, p.round, classes_of(p.x, p.y));
+  by_room([&](std::vector<Hard>& these) {
+    side_by_side(these, 3);
+    rows(int(these.size()), ask.threads, rays, [&](int k) {
+      const Hard& p = these[std::size_t(k)];
+      finish(p.x, p.y, p.n, *p.round, classes_of(p.x, p.y));
+    });
   });
   out.rays = rays;
   out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();

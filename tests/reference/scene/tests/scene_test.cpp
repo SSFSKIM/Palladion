@@ -712,19 +712,29 @@ TEST(ExactScene, AFilmThatFadesInEndsAsAnOpaqueThing) {
   }
 }
 
-TEST(ExactScene, AColourAboveOne) {
-  // A paint that sends more than it gets: its colour as stated in the matte part, and held to 1 in the mirrored part.
+TEST(ExactScene, AColourPastTheRange) {
+  // Brighter than white and outside sRGB: as stated in the matte part, and held to 0 to 1 in the mirrored part. A veil
+  // over it shows how far under 0 its blue is.
   const Vec bright{2.5, 1.5, -0.4}, v = slanted(30), to = slanted(40, 1.7);
   for (const double metal : {0.0, 0.4, 1.0}) {
     const Paper p{{1, 1, 0}, metal, 0.6};
     Paper::Answer a = p.answer(v);
-    a.matte = a.matte * Vec{2.5, 1.5, 0};
+    a.matte = a.matte * Vec{2.5, 1.5, 1};
+    a.matte.z = Paper{{1, 1, 1e-9}, metal, 0.6}.answer(v).matte.z * -0.4e9;  // of what a colour of none leaves to the matte part
     World w;
     w.bodies = {floor_of(p)};
     w.bodies[0].color = bright;
     w.lamps = {{.to = to, .lux = 0.6}};
     w.camera = looking(v, 1e-6);
-    expect_code(one_code(w), p.sent(a, v, to) * 0.6, "metalness " + std::to_string(metal), 0.01);
+    const Vec light = p.sent(a, v, to) * 0.6;
+    if (metal == 0) {
+      EXPECT_LT(light.z, -0.02);
+    }
+    Body veil = pane(0.01, {}, 0.5);  // unlit, and in no light's way
+    veil.color = {0.2, 0.2, 0.2}, veil.display_referred = true;
+    w.bodies.push_back(veil);
+    expect_code(one_code(w), Vec{0.1, 0.1, 0.1} + light * 0.5, "metalness " + std::to_string(metal), 0.01);
+    w.bodies.pop_back();
     w.bodies[0].display_referred = true;
     expect_code(one_code(w), {1, 1, 0}, "shown as it is");
   }
@@ -984,6 +994,32 @@ TEST(ExactScene, AThingOutOfFocus) {
         EXPECT_NEAR(double(p.value[std::size_t(i) * 3]) * 255, code(Vec{want, want, want}).x, 5 * double(p.error[std::size_t(i) * 3]) + 0.05) << z << ", " << i;
       }
     }
+}
+
+TEST(ExactScene, ThePictureIsItsPointsAlone) {
+  // Neither the threads nor the room for sums changes a bit, where some pixels need few points and some very many; nor is
+  // a part of the picture another picture.
+  World w;
+  w.steps = 2, w.look = "none";
+  w.bodies = {floor_of({{0.9, 0.8, 0.7}, 1, 0.15}), quad("wall", {0, 0.5, 0.4}, {0.4, 0, 0}, {0, 0, 0.4}), quad("glow", {0.4, 0, 0.6}, {0.02, 0, 0}, {0, 0.3, 0})};
+  w.bodies[2].emission = {40, 30, 20};
+  w.sky = {{0.2, 0.3, 0.5}, {0.4, 0.4, 0.4}, {}};
+  w.camera = looking(slanted(50, -1.2), 1.5), w.camera.place.at = slanted(50, -1.2) * 3;
+  const Stage stage(std::move(w), kThreads);
+  Ask ask{.width = 12, .height = 12, .tolerance = 0.3, .least = 16, .most = 4096, .threads = kThreads};
+  const Picture all = draw(stage, Look("none", ""), ask);
+  EXPECT_GT(*std::max_element(all.samples.begin(), all.samples.end()), 1024u * kBatches);
+  EXPECT_LT(*std::min_element(all.samples.begin(), all.samples.end()), 1024u * kBatches);
+  ask.threads = 3, ask.room = 1;
+  const Picture again = draw(stage, Look("none", ""), ask);
+  EXPECT_EQ(all.value, again.value);
+  EXPECT_EQ(all.error, again.error);
+  EXPECT_EQ(all.samples, again.samples);
+  ask.only.assign(144, 0);
+  for (const std::size_t i : {40u, 41u, 77u, 143u}) ask.only[i] = 1;
+  const Picture some = draw(stage, Look("none", ""), ask);
+  for (std::size_t i = 0; i < 144; ++i)
+    if (ask.only[i]) EXPECT_EQ(all.value[i * 3], some.value[i * 3]) << i;
 }
 
 TEST(ExactScene, APixelOfPlaces) {

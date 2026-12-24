@@ -673,7 +673,7 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v) const {
     else if (i.kind == Kind::Occlusion) s.shaded = 1 - i.strength * (1 - t[0]);
     else if (i.kind == Kind::MetalRoughness) s.own.emplace(std::clamp(body.roughness * t[1], 0.0, 1.0), *widths_), metalness *= t[2];
   }
-  // More than 1 counts in the matte part alone (made_of).
+  // The matte part alone takes it as stated: brighter than white, or outside sRGB's primaries (made_of).
   if (body.display_referred) s.color = held(s.color);
   s.emission = {std::max(s.emission.x, 0.0), std::max(s.emission.y, 0.0), std::max(s.emission.z, 0.0)};
   if (!body.display_referred) made_of(s, n, v, std::clamp(metalness, 0.0, 1.0));
@@ -695,14 +695,13 @@ void Stage::made_of(Spot& s, const Vec& n, const Vec& v, double metalness) const
   const double flat = std::sqrt(s.v.x * s.v.x + s.v.y * s.v.y);
   s.from = s.v.z >= kLeastFacing ? s.v : unit(flat > 0 ? Vec{s.v.x / flat, s.v.y / flat, kLeastFacing} : Vec{1, 0, kLeastFacing});
   const Vec one{1, 1, 1};
-  const Vec color{std::max(s.color.x, 0.0), std::max(s.color.y, 0.0), std::max(s.color.z, 0.0)};
-  s.f0 = one * (0.04 * (1 - metalness)) + held(color) * metalness;
+  s.f0 = one * (0.04 * (1 - metalness)) + held(s.color) * metalness;
   const Lobe::Sent sent = s.lobe().sent(s.nv);
-  s.matte = color * (1 - metalness) * (one - (s.f0 * (sent.all - sent.edge) + one * sent.edge));
+  s.matte = s.color * (1 - metalness) * (one - (s.f0 * (sent.all - sent.edge) + one * sent.edge));
   const double root = std::sqrt(sent.all);
   const auto bounce = [&](double f0) { return 1 + f0 * (1 / sent.all - 1) * root / (1 - f0 * (1 - root)); };
   s.bounce = {bounce(s.f0.x), bounce(s.f0.y), bounce(s.f0.z)};
-  if (world_.surfaces == Surfaces::Matte) s.matte = color, s.bounce = {};
+  if (world_.surfaces == Surfaces::Matte) s.matte = s.color, s.bounce = {};
   if (world_.surfaces == Surfaces::Mirror) s.matte = {}, s.f0 = s.bounce = one;
 }
 
