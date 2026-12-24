@@ -1,12 +1,12 @@
 #include "clip_common.slang"
-static const uint kHash = 512, kNamed = 384;
+static const uint kHash = 1024, kNamed = 896;
 groupshared uint gHash[kHash];
 groupshared uint gNamed[kNamed];
 groupshared uint gCount[2];  // named, whether a sample sees the background
 groupshared uint gFrom;
 void name(uint id) {
-    uint h = id * 2654435761u >> 23;
-    [loop] for (uint k = 0; k < 24; ++k, h = (h + 1) & (kHash - 1)) {
+    uint h = id * 2654435761u >> 22;
+    [loop] for (uint k = 0; k < 48; ++k, h = (h + 1) & (kHash - 1)) {
         uint was = gHash[h];
         if (was == id) return;
         if (was != 0) continue;
@@ -62,6 +62,7 @@ void csName(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     const uint named = min(gCount[0], kNamed);
     if (lane == 0) {
+        if (gCount[0] > kNamed) InterlockedAdd(g.counts.cut, 1);
         uint from;
         InterlockedAdd(g.counts.items, named, from);
         if (from + named > g.itemCapacity) from = ~0u;
@@ -80,4 +81,4 @@ void csName(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
 }
 [shader("compute")]
 [numthreads(1, 1, 1)]
-void csArgs() { g.counts.setup = uint3((g.counts.items + 63) / 64, 1, 1), g.counts.areas = uint3((g.counts.pixels + 63) / 64, 1, 1); }
+void csArgs() { g.counts.setup = uint3((g.counts.items + 63) / 64, 1, 1), g.counts.areas = uint3((g.counts.pixels + 63) / 64, 1, 1), g.counts.dense = uint3(0, 1, 1); }

@@ -1,5 +1,4 @@
 #include "clip_common.slang"
-static const uint kEntries = 16;
 // At which of the 64 places a x + b y + c is not below zero, with x and y from the pixel's corner.
 uint2 halfPlane(float a, float b, float c) {
 #ifdef TABLE
@@ -25,7 +24,33 @@ float2 middleOf(uint2 mask) {
 }
 uint bits(uint2 m) { return countbits(m.x) + countbits(m.y); }
 
+static const uint kEntries = 16;
 struct Entry { uint which; uint2 mask; };  // of `planes`
+// A pixel's surfaces to where shade.slang reads them. normals: added up by their places; zero where the triangle is alone.
+void store(int2 p, uint whole, Entry e[kEntries], float3 normals[kEntries], bool sky) {
+    Scene* s = g.scene;
+#ifdef DEBUG_AT
+    if (all(p == int2(DEBUG_AT))) {
+        g.counter[8] = whole, g.counter[9] = sky;
+        for (uint k = 0; k < min(whole, 12u); ++k) g.counter[10 + 3 * k] = g.planes[e[k].which].draw, g.counter[11 + 3 * k] = g.planes[e[k].which].id, g.counter[12 + 3 * k] = bits(e[k].mask);
+    }
+#endif
+    if (whole == 0) { outK[p] = 0; return; }
+    uint from = 0;
+    const bool more = whole > 1 || sky;
+    if (more) { InterlockedAdd(*g.counter, whole, from); outMore[p] = from; }
+    for (uint k = 0; k < whole; ++k) {
+        const uint id = g.planes[e[k].which].id;
+        const Tri v = triangleOf(s, id, p);
+        Seen f;
+        f.place = middleOf(e[k].mask);
+        const float3 w = v.shares(f.place);
+        f.depth = depthOf(s, worldOf(v.r, v.point(w))), f.flat = fromOctahedral(g.planes[e[k].which].flat, 14), f.normal = any(normals[k] != 0) ? normalize(normals[k]) : shadingNormal(v, w), f.triangle = id;
+        const uint3 o = packSurface(f);
+        if (k == 0) outK[p] = uint2(asuint(f.depth), o.x | (more ? 2u : 1u) << 28), outS[p] = o.yz;
+        if (more && from + k < g.capacity) { Rest r = { asuint(f.depth), o.x, o.y, o.z, e[k].mask, whole, 64 }; g.rest[from + k] = r; }
+    }
+}
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csAreas(uint3 thread : SV_DispatchThreadID) {
@@ -38,6 +63,14 @@ void csAreas(uint3 thread : SV_DispatchThreadID) {
     uint count = 0;
     bool full = false;
     const float3 here = float3(at, 1);
+#ifdef DEBUG_AT
+    if (all(p == int2(DEBUG_AT))) {
+        uint good = 0, wide = 0;
+        for (uint k = 0; k < t0.count; ++k) { const Plane t = g.planes[t0.from + k]; good += t.id != 0; wide += g.items[t0.from + k].id != 0;
+          if (k < 60) g.counter[60 + k] = g.items[t0.from + k].id * (t.id == 0 ? -1 : 1); }
+        g.counter[48] = t0.count, g.counter[49] = good, g.counter[50] = wide, g.counter[51] = t0.sky;
+    }
+#endif
     for (uint k = 0; k < t0.count; ++k) {
         const Plane t = g.planes[t0.from + k];
         if (t.id == 0) continue;
@@ -84,7 +117,13 @@ void csAreas(uint3 thread : SV_DispatchThreadID) {
             }
         }
     }
-    if (full || count == 0) { if (full) InterlockedAdd(g.counts.tooFull, 1); return; }  // the four samples' surfaces stay
+    if (full || count == 0) {
+        if (!full) return;
+        uint n;
+        InterlockedAdd(g.counts.dense.x, 1, n);
+        g.pixels[s->size.x * s->size.y - 1 - n] = q;
+        return;
+    }
 
     // Those of one surface together, by the triangle that has most of it: one draw, and normals that agree where they are seen.
     uint whole = 0;
@@ -109,19 +148,53 @@ void csAreas(uint3 thread : SV_DispatchThreadID) {
             e[k].mask |= mine.mask, e[j].mask = 0, normals[k] += normal * many;
         }
     }
-    if (whole == 0) { outK[p] = 0; return; }
-    uint from = 0;
-    const bool more = whole > 1 || sky != 0;
-    if (more) { InterlockedAdd(*g.counter, whole, from); outMore[p] = from; }
-    for (uint k = 0; k < whole; ++k) {
-        const uint id = g.planes[e[k].which].id;
-        const Tri v = triangleOf(s, id, p);
-        Seen f;
-        f.place = middleOf(e[k].mask);
-        const float3 w = v.shares(f.place);
-        f.depth = depthOf(s, worldOf(v.r, v.point(w))), f.flat = fromOctahedral(g.planes[e[k].which].flat, 14), f.normal = any(normals[k] != 0) ? normalize(normals[k]) : shadingNormal(v, w), f.triangle = id;
-        const uint3 o = packSurface(f);
-        if (k == 0) outK[p] = uint2(asuint(f.depth), o.x | (more ? 2u : 1u) << 28), outS[p] = o.yz;
-        if (more && from + k < g.capacity) { Rest r = { asuint(f.depth), o.x, o.y, o.z, e[k].mask, whole, 64 }; g.rest[from + k] = r; }
+    store(p, whole, e, normals, sky != 0);
+}
+
+// A pixel with more triangles than csAreas holds: a thread for each of the 64 places, and the nearest triangle there.
+groupshared uint gWhich[64];  // one more than the plane's number; 0: the background
+groupshared uint gWay[64];    // the shading normal
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csDense(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    Scene* s = g.scene;
+    const uint q = g.pixels[s->size.x * s->size.y - 1 - gid.x];
+    const int2 p = int2(q & 0xffff, q >> 16);
+    const Named t0 = g.named[uint(p.x / 8) + uint(p.y / 8) * s->tiles.x];
+    const float2 place = float2(kG2SampleX[lane], kG2SampleY[lane]) / 128;
+    const float3 at = float3(float2(p & 7) + place, 1);
+    uint which = 0, id = 0;
+    float best = 0;
+    for (uint k = 0; k < t0.count; ++k) {
+        const Plane t = g.planes[t0.from + k];
+        if (t.id == 0 || min(dot(t.e0, at), min(dot(t.e1, at), dot(t.e2, at))) < 0) continue;
+        const float z = dot(t.z, at);
+        if (which == 0 || z > best || (z == best && t.id > id)) best = z, which = t0.from + k + 1, id = t.id;
     }
+    if (which == 0 && t0.sky == 0) {
+        static const uint2 kNearest[4] = { NEAREST0, NEAREST1, NEAREST2, NEAREST3 };
+        uint own = 0;
+        for (uint i = 0; i < 4; ++i) if ((kNearest[i][lane >> 5] >> (lane & 31) & 1) != 0) own = ids.Load(p, i);
+        for (uint k = 0; k < t0.count; ++k) if (own != 0 && g.planes[t0.from + k].id == own) which = t0.from + k + 1, id = own;
+    }
+    uint way = 0;
+    if (which != 0) { const Tri v = triangleOf(s, id, p); way = octahedral(shadingNormal(v, v.shares(place)), 16); }
+    gWhich[lane] = which, gWay[lane] = way;
+    GroupMemoryBarrierWithGroupSync();
+    if (lane != 0) return;
+    Entry e[kEntries];
+    float3 normals[kEntries];
+    uint whole = 0;
+    bool sky = false;
+    for (uint i = 0; i < 64; ++i) {
+        if (gWhich[i] == 0) { sky = true; continue; }
+        const float3 normal = fromOctahedral(gWay[i], 16);
+        const uint draw = g.planes[gWhich[i] - 1].draw;
+        uint k = 0;
+        for (; k < whole; ++k) if (g.planes[e[k].which].draw == draw && dot(normalize(normals[k]), normal) > .9) break;
+        if (k == kEntries) k = kEntries - 1;
+        if (k == whole) e[k].which = gWhich[i] - 1, e[k].mask = 0, normals[k] = 0, ++whole;
+        e[k].mask[i >> 5] |= 1u << (i & 31), normals[k] += normal;
+    }
+    store(p, whole, e, normals, sky);
 }

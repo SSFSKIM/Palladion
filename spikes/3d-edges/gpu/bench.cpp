@@ -252,7 +252,7 @@ int main(int argc, char** argv) try {
     VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     check(vkCreateFence(dev, &fi, nullptr, &s.fence), "fence");
     check(vkCreateQueryPool(dev, &qpi, nullptr, &s.times), "queries");
-    s.counts = buffer(256), s.counter = buffer(256), s.open = buffer(VkDeviceSize(tiles_x) * tiles_y * 8), s.list = buffer(16 + VkDeviceSize(tiles_x) * tiles_y * 4);
+    s.counts = buffer(256), s.counter = buffer(1024), s.open = buffer(VkDeviceSize(tiles_x) * tiles_y * 8), s.list = buffer(16 + VkDeviceSize(tiles_x) * tiles_y * 4);
   }
   const U rest_capacity = std::max(W * H, 1u << 20) * 3 / 2;
   Buffer rest = buffer(VkDeviceSize(rest_capacity) * 32);
@@ -339,7 +339,7 @@ int main(int argc, char** argv) try {
       const VkPipeline open = clip || split ? compute("open", "main") : VK_NULL_HANDLE, clipping = clip ? compute(form.substr(2), "main") : VK_NULL_HANDLE;
       const bool table_form = form.ends_with("t"), ring_form = form.starts_with("4+areasr");
       const VkPipeline naming = split ? compute(ring_form ? "namer" : "name", "main") : VK_NULL_HANDLE, args = split ? compute("args", "main") : VK_NULL_HANDLE,
-                       setup = split ? compute("setup", "main") : VK_NULL_HANDLE, areas = split ? compute(table_form ? "areast" : "areas", "main") : VK_NULL_HANDLE;
+                       setup = split ? compute("setup", "main") : VK_NULL_HANDLE, areas = split ? compute(table_form ? "areast" : "areas", "main") : VK_NULL_HANDLE, dense = split ? compute("dense", "main") : VK_NULL_HANDLE;
       VkDescriptorSetAllocateInfo dai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, dpool, 1, &set_layout};
       VkDescriptorSet set;
       check(vkAllocateDescriptorSets(dev, &dai, &set), "set");
@@ -353,7 +353,7 @@ int main(int argc, char** argv) try {
       vkUpdateDescriptorSets(dev, 6, writes, 0, nullptr);
       std::vector<std::string> names{"raster", "find"};
       if (clip) names.push_back("open"), names.push_back("clip");
-      if (split) for (const char* n : {"open", "name", "args", "setup", "areas"}) names.push_back(n);
+      if (split) for (const char* n : {"open", "name", "args", "setup", "areas", "dense"}) names.push_back(n);
       names.push_back("shade");
       std::vector<std::vector<double>> took(names.size() + 1);
       U counted[4] = {0, 0, 0, 0}, many[12] = {};
@@ -420,7 +420,7 @@ int main(int argc, char** argv) try {
           run(open, op, nullptr);
           struct { std::uint64_t scene, rest, counter, open, list, half, items, planes, named, pixels, counts; U capacity, items_most; } cp{
               world.address, rest.address, s.counter.address, s.open.address, s.list.address, table.address, items.address, planes.address, named.address, pixels.address, s.counts.address, rest_capacity, item_capacity};
-          run(naming, cp, &s.list), run(args, cp, nullptr, 0, true), run(setup, cp, &s.counts, 0), run(areas, cp, &s.counts, 16);
+          run(naming, cp, &s.list), run(args, cp, nullptr, 0, true), run(setup, cp, &s.counts, 0), run(areas, cp, &s.counts, 16), run(dense, cp, &s.counts, 32);
         }
         struct { std::uint64_t scene, rest; } sp{world.address, rest.address};
         run(shade, sp, nullptr);
@@ -464,8 +464,13 @@ int main(int argc, char** argv) try {
         std::snprintf(t, sizeof t, "%s\"%s\":[%.1f,%.1f]", i ? "," : "", i < names.size() ? names[i].c_str() : "all", v[v.size() / 2], v[0]);
         row << t;
       }
-      row << "},\"ids_mb\":" << double(ids.size) / 1e6 << ",\"depth_mb\":" << double(depth.size) / 1e6 << ",\"surfaces_listed\":" << counted[0] << ",\"pixels_too_full\":" << counted[1] << ",\"tiles\":" << counted[2] << ",\"items\":" << many[3] << ",\"open_pixels\":" << many[7] << ",\"full\":" << many[9] << "}";
+      row << "},\"ids_mb\":" << double(ids.size) / 1e6 << ",\"depth_mb\":" << double(depth.size) / 1e6 << ",\"surfaces_listed\":" << counted[0] << ",\"pixels_too_full\":" << counted[1] << ",\"tiles\":" << counted[2] << ",\"items\":" << many[3] << ",\"open_pixels\":" << many[7] << ",\"full\":" << many[8] << ",\"tiles_cut\":" << many[11] << "}";
       std::cout << row.str() << std::endl;
+      if (std::getenv("DEBUG_AT")) {  // what areas.slang stored of one pixel: how many, the background; then draw, triangle, places
+        const U* w = reinterpret_cast<const U*>(slots[0].counter.at) + 8;
+        for (U i = 0; i < 112; ++i) std::cout << int(w[i]) << (i == 1 || (i > 1 && i % 3 == 1) ? " | " : " ");
+        std::cout << std::endl;
+      }
       if (out != "-") {
         Buffer back = buffer(VkDeviceSize(W) * H * 16, true);
         record(slots[0], true, &back), collect(slots[0], false);
@@ -477,7 +482,7 @@ int main(int argc, char** argv) try {
       }
       check(vkDeviceWaitIdle(dev), "idle");
       vkFreeDescriptorSets(dev, dpool, 1, &set);
-      for (const VkPipeline p : {draw_pipe, find, shade, open, clipping, naming, args, setup, areas}) if (p) vkDestroyPipeline(dev, p, nullptr);
+      for (const VkPipeline p : {draw_pipe, find, shade, open, clipping, naming, args, setup, areas, dense}) if (p) vkDestroyPipeline(dev, p, nullptr);
       drop(ids), drop(depth);
     }
     for (Buffer& b : owned) drop(b);

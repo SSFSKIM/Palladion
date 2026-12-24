@@ -10,7 +10,7 @@
 struct Item { uint id, tile; };
 struct Plane { float3 e0, e1, e2, z; uint id, draw, flat, pad; };  // a side's worth at (x, y, 1), px from the tile's corner; id 0: it doesn't reach the tile
 struct Named { uint from, count, sky, pad; };                      // a tile's triangles among the items
-struct Counts { uint3 setup; uint items; uint3 areas; uint pixels; uint refused, tooFull, pad0, pad1; };  // two indirect dispatches
+struct Counts { uint3 setup; uint items; uint3 areas; uint pixels; uint3 dense; uint cut; };  // three indirect dispatches
 struct Push {
     Scene* scene; Rest* rest; uint* counter; uint2* open; uint* list; uint2* half;
     Item* items; Plane* planes; Named* named; uint* pixels; Counts* counts;

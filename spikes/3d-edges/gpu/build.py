@@ -1,5 +1,5 @@
 """Compiles the bench's shaders with the install's slangc: build.py OUTDIR (inside tools/env)."""
-import subprocess, sys
+import os, subprocess, sys
 from pathlib import Path
 here, out = Path(__file__).parent, Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
 text = (here/"../../../cpp/render/coverage2d/include/palladion/render/coverage2d/sample_layout.h").read_text()
@@ -10,7 +10,7 @@ for k, p in enumerate(zip(X, Y)): near[min(range(4), key=lambda s: (p[0]-four[s]
 nearest = [f"-DNEAREST{i}=uint2({m & 0xffffffff}u,{m >> 32}u)" for i, m in enumerate(near)]
 def make(name, source, entry, stage, *flags):
     done = subprocess.run(["slangc", here/source, "-target", "spirv", "-profile", "spirv_1_6", "-entry", entry, "-stage", stage, "-fvk-use-scalar-layout",
-                    "-matrix-layout-column-major", "-O3", "-o", out/f"{name}.spv", *flags], capture_output=True, text=True)
+                    "-matrix-layout-column-major", "-O3", "-o", out/f"{name}.spv", *flags, *([f"-DDEBUG_AT={os.environ['DEBUG_AT']}"] if "DEBUG_AT" in os.environ else [])], capture_output=True, text=True)
     if done.returncode:
         text = done.stderr.splitlines()
         sys.exit(f"{name}:\n" + "\n".join(l for i, l in enumerate(text) if any("error" in k for k in text[max(0, i-5):i+1])))
@@ -18,4 +18,4 @@ make("vs", "ids.slang", "vsId", "vertex"), make("fs", "ids.slang", "fsId", "frag
 for n in (4, 8, 16): make(f"find{n}", "find.slang", "csFind", "compute", f"-DSAMPLES={n}")
 make("open", "open.slang", "csOpen", "compute"), make("shade", "shade.slang", "csShade", "compute")
 make("name", "name.slang", "csName", "compute"), make("namer", "name.slang", "csName", "compute", "-DRING"), make("args", "name.slang", "csArgs", "compute")
-make("setup", "setup.slang", "csSetup", "compute"), make("areas", "areas.slang", "csAreas", "compute", *nearest), make("areast", "areas.slang", "csAreas", "compute", *nearest, "-DTABLE")
+make("setup", "setup.slang", "csSetup", "compute"), make("areas", "areas.slang", "csAreas", "compute", *nearest), make("areast", "areas.slang", "csAreas", "compute", *nearest, "-DTABLE"), make("dense", "areas.slang", "csDense", "compute", *nearest)
