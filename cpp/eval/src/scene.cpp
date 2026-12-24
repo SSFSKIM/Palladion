@@ -755,17 +755,17 @@ bool Preparer::run() {
   bool three_d = false;
   for (std::uint32_t i = 0; i < count; ++i) {
     const NodePrep& n = e_.nodes[i];
-    if (n.kind == S::NodeKind::Surface || (n.draws_2d() && n.card >= 0)) three_d = true;
+    if (n.kind == S::NodeKind::Surface || n.kind == S::NodeKind::Density || (n.draws_2d() && n.card >= 0)) three_d = true;
   }
   if (three_d && e_.camera < 0)
-    return unsupported("the scene has 3D content (a Surface or an in-world card) and no Camera; add a Camera node", -1);
+    return unsupported("the scene has 3D content (a Surface, a Density or an in-world card) and no Camera; add a Camera node", -1);
   if (!e_.unbaked.empty()) {
     // What the realizer reads (frame_snapshot.cpp): the 2D draws, the surfaces and the
     // in-world cards; and only where Tier 1 can hold a draw or a card, the camera it
     // uses (the first) and the lights.
     for (std::uint32_t i = 0; i < count; ++i) {
       const NodePrep& p = e_.nodes[i];
-      if (p.kind == S::NodeKind::Surface || p.card == std::int32_t(i) || p.draws_2d()) e_.snapshot_nodes.push_back(i);
+      if (p.kind == S::NodeKind::Surface || p.kind == S::NodeKind::Density || p.card == std::int32_t(i) || p.draws_2d()) e_.snapshot_nodes.push_back(i);
       p.each_paint([&](const NodePrep::PaintPrep& use) {
         e_.snapshot_nodes.push_back(use.node);
         e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.stops.begin(), use.stops.end());
@@ -982,6 +982,12 @@ bool Preparer::node(std::uint32_t i) {
       p.width = float(l.width()), p.height = float(l.height());
       p.two_sided = l.two_sided();
       if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area(), {l.middle()->x(), l.middle()->y(), l.middle()->z()}, l.reach()};
+      return true;
+    }
+    case S::NodeKind::Density: {
+      const S::Density& a = *n.kind_as_Density();
+      p.density = {a.kind(), a.covers(), a.kind() == S::DensityKind::Ball || a.kind() == S::DensityKind::Haze ? 0 : float(a.core()), float(a.height())};
+      e_.densities = true;
       return true;
     }
     case S::NodeKind::Path2D:
@@ -3509,7 +3515,7 @@ const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 bool SceneEvaluator::draws_3d() const {
   for (std::size_t i = 0; i < impl_->nodes.size(); ++i)
-    if (const NodePrep& p = impl_->nodes[i]; p.kind == schema::NodeKind::Surface || p.card == std::int32_t(i)) return true;
+    if (const NodePrep& p = impl_->nodes[i]; p.kind == schema::NodeKind::Surface || p.kind == schema::NodeKind::Density || p.card == std::int32_t(i)) return true;
   return false;
 }
 std::int32_t SceneEvaluator::colored_by_vertices() const {

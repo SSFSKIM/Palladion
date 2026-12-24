@@ -120,6 +120,7 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
       return out;
     };
     std::vector<reuse::Case> cases;
+    const std::string lists = view_implementation(dev->deviceClass(), CountLinks::Granted);
     for (const FusedOutput form : loop::kFusedOutputs) {
       if ((one_plane ? planar(form) : linear(form)) || std::ranges::count(outputs_of(form), std::string(output)) == 0) continue;
       const auto subject = [&](float camera) {
@@ -130,7 +131,7 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
         return reuse::Subject{std::string(loop::name(form)) + (camera ? " elsewhere" : ""), f.built.graph ? &*f.built.graph : nullptr,
                               f.data ? f.data->context() : nullptr, {}, &f.capacities};
       };
-      cases.push_back({raster_output_id(form, dev->deviceClass()), subject(0), subject(.2f)});
+      cases.push_back({raster_output_id(form, dev->deviceClass()), subject(0), subject(.2f), {lists + ".air", lists + ".opaque.air"}});
       ASSERT_FALSE(HasFatalFailure());
     }
     const reuse::Compared c = reuse::compare_forms(bench, cases);
