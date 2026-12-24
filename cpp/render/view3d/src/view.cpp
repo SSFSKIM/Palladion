@@ -549,10 +549,6 @@ static_assert(offsetof(abi::Resolve, opaque_depth) == ResolveBlock::offset::opaq
 using ShadedBlock = shaders::push::view_shade::gScene;
 static_assert(sizeof(abi::Resolve) == ShadedBlock::size && offsetof(abi::Resolve, opaque_draw) == ShadedBlock::offset::entity);
 static_assert(offsetof(abi::Resolve, ow) == ShadedBlock::offset::opaqueDraw && offsetof(abi::Resolve, opaque_depth) == ShadedBlock::offset::opaqueDepth);
-void in_shaded_order(abi::Resolve& p) {
-  const auto entity = p.entity;
-  p.entity = p.edge, p.edge = p.s, p.s = p.ow, p.ow = p.opaque_draw, p.opaque_draw = entity;
-}
 using RasterBlock = shaders::push::view_see::gScene;
 static_assert(sizeof(abi::Raster) == RasterBlock::size && sizeof(abi::Raster) == shaders::push::view_ids_under::gScene::size);
 static_assert(offsetof(abi::Raster, runs) == RasterBlock::offset::runs && offsetof(abi::Raster, first) == RasterBlock::offset::first && offsetof(abi::Raster, glyphs) == RasterBlock::offset::glyphs);
@@ -1222,6 +1218,13 @@ void sort_cards(RecordContext& c) {
   e->end();
 }
 
+// The block as the kernels that shade read it (resolve.slang under VIEW_IDS): `entity` lies before the other textures.
+abi::Resolve shaded_order(abi::Resolve p) {
+  const auto entity = p.entity;
+  p.entity = p.edge, p.edge = p.s, p.s = p.ow, p.ow = p.opaque_draw, p.opaque_draw = entity;
+  return p;
+}
+
 // The cards of the pixels that have a list join it.
 void join_cards(RecordContext& c) {
   const auto& f = frame(c.frame);
@@ -1232,7 +1235,7 @@ void join_cards(RecordContext& c) {
   abi::Resolve push{};
   push.step = addr(0), push.draws = addr(1), push.heads = addr(2), push.nodes = addr(3), push.report = addr(4) + offsetof(Report, samples);
   push.opaque_color = addr(5), push.opaque_draw = e->handle(c.uses[6][0]), push.opaque_depth = e->handle(c.uses[7][0]);
-  in_shaded_order(push);
+  push = shaded_order(push);
   e->dispatch(c.pipelines[JoinLists], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
   e->end();
 }
@@ -1316,7 +1319,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
                             shaded ? addr(counter + 1) + (lit ? lit_step::head_words(*c.nodes.front()) * sizeof(Bytes) : 0) : tex(counter + 1),
                             lit ? 0 : tex(counter + 2), e->handle(y[0]), e->handle(y[1]),
                             e->handle(y[2]), ids ? tex(output + 2) : blended && !deep ? tex(film_use) : ~Bytes{0}, pictures && !deep ? tex(U(c.uses.size()) - 1) : 0};
-    if (shaded) in_shaded_order(push);
+    if (shaded) push = shaded_order(push);
     if (deep)
       e->dispatchIndirect(c.pipelines[FirstTail + page.bucket], &push, sizeof push,
                           c.uses.back().front(), Bytes(c.repetition) * 12);
