@@ -1128,24 +1128,27 @@ struct Kept : IPicture {
     float3 valueAt(uint2 xy) { return kept(xy); }
     float3 encodedAt(uint2 xy) { return kept(xy); }
 };
-// A tile's codes, once its threads have left their pixels: a group is one tile and one cell.
+// A tile's codes, once its threads have left their pixels: a group is one tile, which is one cell, and one square of the
+// 10-bit samples (samples10.slang).
 void codes(uint2 tile, uint i) {
     GroupMemoryBarrierWithGroupSync();
     const Coding to = *(Coding*)(g.p + 1);
     const Kept picture = { tile * kTile - g.p->margin };
-    const uint2 even = (to.extent + 1u) & ~1u;
+    const uint2 even = (to.extent + 1u) & ~1u, place = uint2(i % (kTile / 4u), i / (kTile / 4u));
+    const uint2 block = picture.origin / uint2(4u, 2u) + place;
+    const bool mine = i < kTile * kTile / 8u && 4u * block.x < even.x && 2u * block.y < even.y;
+    const uint chroma = even.y * to.stride;
     uint2 part = uint2(0u);
-    if (i < kTile * kTile / 8u) {
-        const uint2 block = uint2(picture.origin.x / 4u + i % (kTile / 4u), picture.origin.y / 2u + i / (kTile / 4u));
-        if (4u * block.x < even.x && 2u * block.y < even.y) {
-            const uint chroma = even.y * to.stride;
-            if (CODES == 10) {
-                uint2 words[3];
-                p010Block(picture, to.extent, to.rows, g.bytes, to.stride, chroma, block.y, block.x, words);
-                part = cellPart10(block, words);
-            } else part = cellPart(block, nv12Block(picture, to.extent, to.rows, g.bytes, to.stride, chroma, block.y, block.x));
+    if (CODES == 10) {
+        Kept42 kept;
+        if (mine) kept = keep42<8>(to.rows, block42(picture, to.extent, false, 4u * block.x, 2u * block.y), place, g.bytes, to.stride, block.y, block.x);
+        GroupMemoryBarrierWithGroupSync();
+        uint2 words[3];
+        if (mine) {
+            write42<8>(kept, place, int2(picture.origin / 2u), int2(even / 2u), g.bytes, to.stride, chroma, block.y, block.x, words);
+            part = cellPart10(block, words);
         }
-    }
+    } else if (mine) part = cellPart(block, nv12Block(picture, to.extent, to.rows, g.bytes, to.stride, chroma, block.y, block.x));
     closeCell<kTile * kTile / 8u>(g.cells, part, i, picture.origin.y / kTile * ((even.x + kTile - 1u) / kTile) + picture.origin.x / kTile);
 }
 #else
