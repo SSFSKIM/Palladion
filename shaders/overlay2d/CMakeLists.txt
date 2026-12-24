@@ -1,7 +1,6 @@
 # shaders/overlay2d/ — C12 N4's 2D nodes (the plan 2026-12-14-p1-c12-n4-2d-nodes.md, D5): Tier 0's resolve
-# generated from shaders/tier0 (the untouched oracle) as two modules of the GPU layer. Compiled WITHOUT
-# NO_CONTRACT, exactly as today's are: identity with today's Y5 needs today's contraction, so these modules lack
-# the noContract mark and no fused form can be registered over them (D14).
+# generated from shaders/tier0 as two modules of the GPU layer. Compiled WITHOUT NO_CONTRACT: these modules lack the
+# noContract mark and no fused form can be registered over them (D14).
 set(_old "${CMAKE_SOURCE_DIR}/shaders/tier0")
 set(_sources "${_old}/tier0_resolve_common.slang" "${_old}/tier0_resolve.slang" "${_old}/tier0_resolve_entity.slang"
              "${_old}/half.slang")
@@ -25,7 +24,6 @@ foreach(p colour bs ids ids0)
   list(APPEND _controls "${_dir}/overlay2d_${p}_resolve.slang" "${_dir}/overlay2d_${p}_resolve_ids.slang")
 endforeach()
 # ids0 stores no zero id, which only the poison test's ordered prefill of the ids texture (overlay2d_prefill_ids)
-# can show. overlay2d_frame_words is the frame-level harness's readback of the display-linear picture.
+# can show.
 pld_gpu_shader_library(pld_overlay2d_control_shaders NAMESPACE palladion::render::overlay2d::controls
-  SOURCES ${_controls} "${CMAKE_CURRENT_SOURCE_DIR}/overlay2d_prefill_ids.slang"
-          "${CMAKE_CURRENT_SOURCE_DIR}/overlay2d_frame_words.slang")
+  SOURCES ${_controls} "${CMAKE_CURRENT_SOURCE_DIR}/overlay2d_prefill_ids.slang")

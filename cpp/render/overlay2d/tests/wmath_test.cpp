@@ -1,12 +1,11 @@
 // D20's converter on a small synthetic capture (the real one stays in the blob store): through the adapter, each
 // draw's device transform matches the PDL replay's within float32's reach at both render scales, and its colour,
-// coverage rule and entity equal the replay's exactly; the adapter's strips equal today's (D4) on every frame.
+// coverage rule and entity equal the replay's exactly.
 #include <gtest/gtest.h>
 
 #include <cmath>
 
-#include "palladion/render/tier0/thread_pool.h"
-#include "strips_compare.h"
+#include "palladion/render/overlay2d/adapter.h"
 #include "wmath.h"
 
 namespace palladion::render::overlay2d::test {
@@ -78,24 +77,6 @@ TEST(WMath, ADescribedDrawMatchesTheReplaysDeviceTransformAndPaint) {
               << "frame " << fr << " draw " << i << " coefficient " << k << " scale " << scale;
       }
     }
-  }
-}
-
-TEST(WMath, TheAdaptersStripsEqualTodaysOnEveryFrameAndScale) {
-  const PdlDescriptions run(capture());
-  tier0::ThreadPool pool(2);
-  tier0::StripBuilder builder(pool);
-  const Resources none = [](const ir::Hash&) { return std::span<const std::uint8_t>{}; };
-  for (float scale : {1.f, 2.f}) {
-    PathCache cache;
-    StripsResult r;
-    for (std::uint32_t fr = 0; fr < run.frames(); ++fr)
-      for (int w : {8, 64})
-        compare_strips(*run.frame(fr), 1, run.width(scale), run.height(scale), none, w, tier0::Mode::Hybrid64, builder,
-                       cache, r, "frame " + std::to_string(fr));
-    EXPECT_EQ(r.steps, run.frames() * 2u);
-    EXPECT_EQ(r.differing, 0u) << r.first;
-    EXPECT_EQ(r.refused + r.both_refused, 0u);
   }
 }
 

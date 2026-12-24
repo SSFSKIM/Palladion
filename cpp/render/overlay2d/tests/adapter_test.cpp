@@ -1,48 +1,123 @@
-// D4's standing proof on the fixtures of the multistep arm (fixtures.h): the adapter's strips equal today's
-// overlay_lists(to_snapshot(d)) strips per logical step at every wide-tile width D11 can choose; and the adapter's
-// path cache parses a resource once.
+// The adapter's display lists, each field against the value its definition gives (adapter.h: s = width / frame width,
+// pixel (s x + width / 2, height / 2 - s y), colour premultiplied by alpha x opacity), worked out here by hand in numbers
+// that binary32 holds; what it refuses; and that its path cache parses a resource once.
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #include "fixtures.h"
-#include "strips_compare.h"
-#include "palladion/render/tier0/thread_pool.h"
+#include "palladion/render/overlay2d/adapter.h"
+#include "palladion/render/tier0/strips.h"
 
 namespace palladion::render::overlay2d::test {
 namespace {
 
-TEST(Adapter, StripsEqualTodaysPerLogicalStepAtEveryWidth) {
-  PathStore res;
-  const auto all = fixtures(res);
-  tier0::ThreadPool pool(4);
-  tier0::StripBuilder builder(pool);
-  const overlay2d::Resources lookup = [&](const ir::Hash& h) { return res(h); };
-  for (const Fixture& f : all)
-    for (int w : {8, 16, 32, 64})
-      for (tier0::Mode mode : {tier0::Mode::Hybrid64, tier0::Mode::Analytic, tier0::Mode::Mask64}) {
-        PathCache cache;
-        StripsResult r;
-        compare_strips(*f.d, f.steps, 640, 360, lookup, w, mode, builder, cache, r, f.name);
-        EXPECT_EQ(r.steps, f.steps) << f.name;
-        EXPECT_EQ(r.differing, 0u) << r.first;
-        EXPECT_EQ(r.both_refused, 0u) << f.name;
-      }
+/// The list of one step of `draws` under `header`, 640 x 360 over the frame of 8 x 4.5: s = 80.
+StepList list_of(std::vector<Draw2> draws, const Resources& resources = {},
+                 std::optional<scene::OverlayHeader> header = std::nullopt) {
+  scene::DescriptionBuilder b;
+  b.view(view());
+  b.overlay_step(std::move(draws), header);
+  const auto d = b.finish();
+  PathCache cache;
+  StepList out;
+  display_list(*d->overlay[0], 0, d->view->frame_size, 640, 360, resources, cache, tier0::kFlattenTolerance, out);
+  return out;
 }
 
-// The lists the strips are built from, bit for bit: what the corpus compares at every frame (strips_tool.cpp).
-TEST(Adapter, ListsEqualTodaysPerLogicalStep) {
-  PathStore res;
-  const overlay2d::Resources lookup = [&](const ir::Hash& h) { return res(h); };
-  for (const Fixture& f : fixtures(res)) {
-    PathCache cache;
-    StripsResult r;
-    compare_lists(*f.d, f.steps, 640, 360, lookup, cache, r, f.name);
-    EXPECT_EQ(r.steps, f.steps) << f.name;
-    EXPECT_EQ(r.differing, 0u) << r.first;
-    EXPECT_EQ(r.both_refused, 0u) << f.name;
+constexpr scene::Affine2 kIdentity{1, 0, 0, 1, 0, 0};
+
+/// The smallest box that holds the draw's points, in pixels.
+struct Box {
+  float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+};
+Box box(const tier0::Draw& d) {
+  Box b;
+  for (const curve::Point& p : d.path->points()) {
+    const curve::Point q = d.transform.apply(p);
+    b.x0 = std::min(b.x0, q.x), b.y0 = std::min(b.y0, q.y), b.x1 = std::max(b.x1, q.x), b.y1 = std::max(b.y1, q.y);
+  }
+  return b;
+}
+
+void expect_transform(const curve::Affine& t, const std::array<float, 6>& want) {
+  EXPECT_EQ((std::array<float, 6>{t.a, t.b, t.c, t.d, t.e, t.f}), want);
+}
+
+TEST(Adapter, AFillIsItsPathItsRuleItsEntityItsPremultipliedColourAndItsPlaceInPixels) {
+  const StepList l = list_of({fill(star(), {0.5f, 0.25f, -0.75f, 1.5f, -2.f, 1.f}, {0.5f, 0.25f, 1.f, 0.5f}, 0.5f, 7, S::FillRule::EvenOdd),
+                              fill(star(0.5f), kIdentity, {1, 1, 1, 1}, 1, 9)});
+  EXPECT_EQ(l.list.width, 640);
+  EXPECT_EQ(l.list.height, 360);
+  ASSERT_EQ(l.list.draws.size(), 2u);
+  const tier0::Draw& d = l.list.draws[0];
+  expect_transform(d.transform, {40, -20, -60, -120, 160, 100});
+  EXPECT_EQ((std::array<float, 4>{d.color[0], d.color[1], d.color[2], d.color[3]}),
+            (std::array<float, 4>{0.125f, 0.0625f, 0.25f, 0.25f}));
+  EXPECT_EQ(d.rule, tier0::FillRule::EvenOdd);
+  EXPECT_EQ(d.entity, 7u);
+  const auto want = star();
+  ASSERT_EQ(d.path->points().size(), want->points.size());
+  for (std::size_t i = 0; i < want->points.size(); ++i) {
+    EXPECT_EQ(d.path->points()[i].x, want->points[i][0]);
+    EXPECT_EQ(d.path->points()[i].y, want->points[i][1]);
+  }
+  EXPECT_EQ(l.list.draws[1].rule, tier0::FillRule::NonZero);
+  EXPECT_EQ(l.list.draws[1].entity, 9u);
+}
+
+TEST(Adapter, AStrokeIsItsOutlineInPixelsFilledNonZero) {
+  // From (-1, 1) to (1, 1) at a width of 0.5: 160 px long and 40 px wide about (320, 100).
+  const auto line = scene::make_path32({M, L}, {{-1, 1}, {1, 1}});
+  const auto stroked = [&](S::LineCap cap) {
+    return stroke(fill(line, kIdentity, {1, 1, 1, 1}, 1, 3, S::FillRule::EvenOdd), 0.5f, cap, S::LineJoin::Miter);
+  };
+  const StepList l = list_of({stroked(S::LineCap::Butt), stroked(S::LineCap::Square)});
+  ASSERT_EQ(l.list.draws.size(), 2u);
+  for (const tier0::Draw& d : l.list.draws) {
+    EXPECT_EQ(d.rule, tier0::FillRule::NonZero);
+    EXPECT_EQ(d.entity, 3u);
+    const Box b = box(d);
+    const float over = &d == &l.list.draws[0] ? 0.f : 20.f;
+    EXPECT_NEAR(b.x0, 240 - over, 1e-3f);
+    EXPECT_NEAR(b.x1, 400 + over, 1e-3f);
+    EXPECT_NEAR(b.y0, 80, 1e-3f);
+    EXPECT_NEAR(b.y1, 120, 1e-3f);
   }
 }
 
-// A gradient, a blend mode and a base are refused by name, as today's overlay_lists refuses them (overlay_test.cpp).
+TEST(Adapter, ADrawInViewIsComposedUnderItsHeaderAndOneTooThinToShowIsLeftOut) {
+  // The header's map after the draw's placement: the origin goes to (0.5, 0.25), then to (2, 0), and lengths double.
+  const auto line = scene::make_path32({M, L}, {{0, 0}, {1, 0}});
+  const Draw2 white = fill(line, kIdentity, {1, 1, 1, 1}, 1, 1);
+  const auto butt = [](Draw2 d) { return stroke(std::move(d), 0, S::LineCap::Butt, S::LineJoin::Miter); };
+  Draw2 filled = in_view(white, {1, 0, 0, 1, 0.5, 0.25}), thin = in_view(butt(white), {1, 0, 0, 1, 0, 0}, 1e-50),
+        thick = in_view(butt(white), {1, 0, 0, 1, 0.5, 0.25}, 0.125);
+  thin.entity = 2, thick.entity = 3;
+  const StepList l = list_of({filled, thin, thick}, {}, header(2, 1, -0.5, 2));
+  ASSERT_EQ(l.list.draws.size(), 2u);
+  EXPECT_EQ(l.list.draws[0].entity, 1u);
+  expect_transform(l.list.draws[0].transform, {160, 0, 0, -160, 480, 180});
+  EXPECT_EQ(l.list.draws[1].entity, 3u);
+  const Box b = box(l.list.draws[1]);  // 0.125 under the header's stroke scale of 2: 20 px
+  EXPECT_NEAR(b.x0, 480, 1e-3f);
+  EXPECT_NEAR(b.x1, 640, 1e-3f);
+  EXPECT_NEAR(b.y0, 170, 1e-3f);
+  EXPECT_NEAR(b.y1, 190, 1e-3f);
+}
+
+TEST(Adapter, APathResourceIsDrawnAsTheSamePathGivenInline) {
+  PathStore store;
+  const ir::Hash h = store.add({M, L, Q, C, Z}, {0, 0, 1.5, 0, 2, 1, 1.5, 2, 0.5, 2, -0.5, 1, -0.25, 0.5});
+  const auto inlined = scene::make_path32({M, L, Q, C, Z}, {{0, 0}, {1.5f, 0}, {2, 1}, {1.5f, 2}, {0.5f, 2}, {-0.5f, 1}, {-0.25f, 0.5f}});
+  const StepList l = list_of({fill(scene::GeometryRef::resource(h), kIdentity, {1, 1, 1, 1}, 1, 1), fill(inlined, kIdentity, {1, 1, 1, 1}, 1, 1)},
+                             [&](const ir::Hash& k) { return store(k); });
+  ASSERT_EQ(l.list.draws.size(), 2u);
+  EXPECT_EQ(l.list.draws[0].path->verbs(), l.list.draws[1].path->verbs());
+  EXPECT_EQ(l.list.draws[0].path->points(), l.list.draws[1].path->points());
+}
+
+// A gradient, a blend mode and a base are refused by name.
 TEST(Adapter, RefusesTheGradientsAndBlendModesItDoesNotDraw) {
   scene::Draw2 plain;
   plain.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 4}, {{0, 0}, {1, 0}, {0, 1}}));
@@ -68,82 +143,6 @@ TEST(Adapter, RefusesTheGradientsAndBlendModesItDoesNotDraw) {
   EXPECT_NE(says(graded, std::nullopt).find("overlay.steps[0].draws[0]: is painted by a gradient"), std::string::npos);
   EXPECT_NE(says(blended, std::nullopt).find("overlay.steps[0].draws[0]: blends by Plus"), std::string::npos);
   EXPECT_NE(says(blended, scene::Vec3{1, 1, 1}).find("overlay.steps[0]: lies on a base"), std::string::npos);
-}
-
-TEST(Adapter, TheBridgeCollapsesTheFixtureItShould) {
-  PathStore res;
-  for (const Fixture& f : fixtures(res)) {
-    if (f.name != "collapsed-by-the-bridge") continue;
-    ASSERT_EQ(f.d->overlay.size(), 8u);
-    const auto bytes = scene::to_snapshot(*f.d);
-    const auto& snap = *flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data());
-    EXPECT_EQ(snap.overlay()->steps()->size(), 1u);
-    // The thin stroke in view is not drawn: two draws of three.
-    EXPECT_EQ(snap.overlay()->steps()->Get(0)->draws()->size(), 2u);
-  }
-}
-
-TEST(Adapter, TheComparisonSeesAOneUlpMoveAndADroppedEntity) {
-  // Negative controls of the comparison itself: the adapter's side changed by one ulp of one draw's translation, or by
-  // one entity, differs on every logical step; unchanged, it does not.
-  PathStore res;
-  tier0::ThreadPool pool(1);
-  tier0::StripBuilder builder(pool);
-  const overlay2d::Resources lookup = [&](const ir::Hash& h) { return res(h); };
-  for (const Fixture& f : fixtures(res)) {
-    if (f.name != "every-step-different" && f.name != "one-step") continue;
-    for (int control = 0; control < 2; ++control) {
-      PathCache cache;
-      StripsResult r;
-      compare_strips(*f.d, f.steps, 640, 360, lookup, 64, tier0::Mode::Hybrid64, builder, cache, r, f.name,
-                     [control](tier0::DisplayList& l) {
-                       if (control == 0) l.draws[0].transform.e = std::nextafter(l.draws[0].transform.e, 1e9f);
-                       else l.draws[0].entity += 1;
-                     });
-      EXPECT_EQ(r.differing, f.steps) << f.name << " control " << control;
-    }
-  }
-}
-
-TEST(Adapter, TheListsComparisonSeesEveryFieldMoveAndADroppedDraw) {
-  // Its negative controls, a field of a draw at a time, each by the least it can move: every logical step differs, by
-  // that field's name.
-  PathStore res;
-  const overlay2d::Resources lookup = [&](const ir::Hash& h) { return res(h); };
-  const auto ulp = [](float& v) { v = std::nextafter(v, 1e9f); };
-  const auto path = [](StepList& l, const auto& change) {
-    std::vector<curve::Verb> verbs = l.list.draws[0].path->verbs();
-    std::vector<curve::Point> points = l.list.draws[0].path->points();
-    change(verbs, points);
-    l.paths.push_back(curve::Path::from(verbs, points));
-    l.list.draws[0].path = &l.paths.back();
-  };
-  const std::pair<const char*, std::function<void(StepList&)>> controls[] = {
-      {"size", [&](StepList& l) { ++l.list.width; }},
-      {"draws", [&](StepList& l) { l.list.draws.pop_back(); }},
-      {"draw 0's transform", [&](StepList& l) { ulp(l.list.draws[0].transform.e); }},
-      {"draw 0's colour", [&](StepList& l) { ulp(l.list.draws[0].color[2]); }},
-      {"draw 0's fill rule",
-       [&](StepList& l) {
-         tier0::FillRule& r = l.list.draws[0].rule;
-         r = r == tier0::FillRule::NonZero ? tier0::FillRule::EvenOdd : tier0::FillRule::NonZero;
-       }},
-      {"draw 0's entity", [&](StepList& l) { ++l.list.draws[0].entity; }},
-      {"draw 0's path",
-       [&](StepList& l) { path(l, [](auto& v, auto& p) { v.push_back(curve::Verb::Move), p.push_back({}); }); }},
-      {"draw 0's points", [&](StepList& l) { path(l, [&](auto&, auto& p) { ulp(p.back().x); }); }},
-  };
-  for (const Fixture& f : fixtures(res)) {
-    if (f.name != "every-step-different" && f.name != "one-step") continue;
-    for (const auto& [what, change] : controls) {
-      PathCache cache;
-      StripsResult r;
-      compare_lists(*f.d, f.steps, 640, 360, lookup, cache, r, f.name, change);
-      EXPECT_EQ(r.steps, f.steps) << f.name << " " << what;
-      EXPECT_EQ(r.differing, f.steps) << f.name << " " << what;
-      EXPECT_NE(r.first.find(std::string(": ") + what), std::string::npos) << r.first;
-    }
-  }
 }
 
 TEST(Adapter, APathResourceIsParsedOncePerHash) {

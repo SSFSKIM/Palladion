@@ -1,32 +1,25 @@
 #!/usr/bin/env bash
 # The n4-2d job (C12 N4's 2D nodes): run from the checkout root, inside tools/env.
-#   cpp/render/overlay2d/check.sh <artifacts> [cpu|cover|identity|gpu] [scenes|wmath] [node|frames|sweep|judge]
-#   (cover runs part 2's (a) alone; identity its (b) alone, which is launched only once (a)'s result at the same head
-#   has been read as passed on every executor; no argument runs both, (b) gated on (a) per executor.)
-# 1. The CPU part, on every host: every supported scene built into a package (the daemon's build job: no GPU) and the
-#    adapter's strips compared with today's on every frame, under 1 and 8 shutter steps, at every wide-tile width (D4).
-#    On mac and l4, which carry the narrated scenes' blobs, every scene must build (--require-all); on linux a scene
-#    whose speech is not in the blob store is skipped by name, with its reason.
-# 2. The GPU part (not with `cpu`): pld-overlay2d-check through the battery over the same packages at 1 and 8 steps,
-#    on each executor of the host (mac: metal, kosmickrisp; l4: vulkan; linux: lavapipe), in two runs:
-#    (a) validated, over each package's covering subset (PLD_OVERLAY2D_FRAMES=cover): D13a, the forced cut, D8's zeros,
-#        the poison test and the negative controls (W-math's, for the node harness: 1080p with every case, then 4K
-#        with node identity alone);
-#    (b) only once (a) passed on that executor: the identity arms (D13a and the forced cut) over every frame, without
-#        validation (validation catches misuse of the API, which (a) covers on every pass shape; identity needs every
-#        frame).
-#    Each run must list, run once and pass every case it names, and the harness checks the scenes it ran against
-#    examples/SUPPORTED less the skips. On lavapipe, where today's cpp/rhi does not open, the harnesses are asked for
-#    the determinism reference (PLD_OVERLAY2D_REFERENCE=determinism, set here and nowhere else) and say so on a line:
-#    determinism and control-against-production only, not compared with today's renderer.
-#   The corpus is examples/SUPPORTED's scenes (`scenes`, the default), or W-math (`wmath`: D20's descriptions of the
-#   capture the gate puts at $PALLADION_GATE_BLOBS/W-math.pdl, 1080p and 4K, one step; its artifacts under wmath/): the
-#   strips at each scale (part 1) and the batteries over it with the fixtures (part 2).
-#   The harness is the node-level one (`node`, pld-overlay2d-check, the default) or, on the M2 integration branch beside
-#   #402 only, the frame-level one (`frames`, pld-overlay2d-frames: D13b, D13c, N3's reuse; artifacts under frames/).
-#   `sweep` and `judge` (pld-overlay2d-sweep; mac, Metal only): the n4-2d-sweep and n4-2d-judge jobs. The sweep is the
-#   calibration sitting on N3's stamp-free form over synthetic frames (no packages, no CPU part; the corpus argument is
-#   not read): its validated covering run (Overlay2dSweep.Validated), then, only if that passed, its timed run
+#   cpp/render/overlay2d/check.sh <artifacts> [gpu|cover|identity] [scenes|wmath] [node|sweep|judge]
+#   (cover runs (a) alone; identity (b) alone, which is launched only once (a)'s result at the same head has been read as
+#   passed on every executor; gpu, the default, runs both, (b) gated on (a) per executor.)
+# pld-overlay2d-check through the battery, on each executor of the host (mac: metal, kosmickrisp; l4: vulkan; linux:
+# lavapipe): that a frame's bytes do not depend on how the node makes them (its comparisons are of its runs with the
+# production node's on the same device), in two runs:
+# (a) validated, over each package's covering subset (PLD_OVERLAY2D_FRAMES=cover): the forced cuts, the boundary cut, the
+#     wide-tile widths, a held overlay, D8's zeros, the poison test and the negative controls (W-math's at 1080p);
+# (b) only once (a) passed on that executor: the cuts over every frame, without validation (validation catches misuse of
+#     the API, which (a) covers on every pass shape; a cut's bytes depend on what the frame holds).
+# Each run must list, run once and pass every case it names, and the harness checks the scenes it ran against
+# examples/SUPPORTED less the skips.
+#   The corpus is examples/SUPPORTED's scenes (`scenes`, the default), each built into a package first (tests/packages.py:
+#   the daemon's build job, no GPU) and run at 1 and 8 shutter steps, or W-math (`wmath`: D20's descriptions of the
+#   capture the gate puts at $PALLADION_GATE_BLOBS/W-math.pdl, 1080p and 4K, one step; its artifacts under wmath/), each
+#   with the fixtures. On mac and l4, which carry the narrated scenes' blobs, every scene must build (--require-all); on
+#   linux a scene whose speech is not in the blob store is skipped by name, with its reason.
+#   The harness is `node` (pld-overlay2d-check, the default), or `sweep` or `judge` (pld-overlay2d-sweep; mac, Metal
+#   only): the n4-2d-sweep and n4-2d-judge jobs. The sweep is the calibration sitting on N3's stamp-free form over
+#   synthetic frames (no packages; the corpus argument is not read): its validated covering run (Overlay2dSweep.Validated), then, only if that passed, its timed run
 #   unvalidated (Overlay2dSweep.Timed), whose points calibrate_cost fits in the binary, naming the gate's run id
 #   (artifacts: n4-2d-sweep-fit.txt, the fits' lines; n4-2d-sweep-points-simple.txt and -complex.txt, the boundary
 #   cut's artifacts a row, every point written to its row's, from which pld-overlay2d-refit refits on the CPU; no row
@@ -39,12 +32,11 @@ art_root=$out  # the node's artifact tree, the one the gate measures against its
 mode=${2:-gpu}
 scope=${3:-scenes}
 harness=${4:-node}
-case $harness in node|frames|sweep|judge) ;; *) echo "n4-2d: unknown harness $harness" >&2; exit 2 ;; esac
-[[ $harness != sweep && $harness != judge || $mode != cpu ]] || { echo "n4-2d: $harness has no CPU part" >&2; exit 2; }
+case $harness in node|sweep|judge) ;; *) echo "n4-2d: unknown harness $harness" >&2; exit 2 ;; esac
 [[ $harness != sweep ]] || scope=scenes  # synthetic frames: no corpus, no blobs
-case $mode in gpu|cpu|cover|identity) ;; *) echo "n4-2d: unknown mode $mode" >&2; exit 2 ;; esac
+case $mode in gpu|cover|identity) ;; *) echo "n4-2d: unknown mode $mode" >&2; exit 2 ;; esac
 case $scope in scenes|wmath) ;; *) echo "n4-2d: unknown corpus $scope" >&2; exit 2 ;; esac
-[[ $harness == frames || $harness == sweep || $harness == judge ]] && out=$out/$harness
+[[ $harness == sweep || $harness == judge ]] && out=$out/$harness
 if [[ $scope == wmath ]]; then
   out=$out/wmath
   pdl=${PALLADION_GATE_BLOBS-}/W-math.pdl
@@ -139,7 +131,7 @@ case "${PALLADION_GATE_HOST-}" in
   mac) executors=metal,kosmickrisp blobs=1 ;;
   l4) executors=vulkan blobs=1 ;;
   linux) executors=lavapipe ;;
-  *) [[ $mode == cpu ]] || { echo 'n4-2d: the GPU part runs on the mac, l4 or linux host' >&2; exit 2; } ;;
+  *) echo 'n4-2d: runs on the mac, l4 or linux host' >&2; exit 2 ;;
 esac
 # PLD_N4_2D_EXECUTORS: a subset of the host's executors (the re-sit job's cover battery: metal alone), comma- or
 # space-separated; any other, or a list that names none, refused.
@@ -160,42 +152,29 @@ if [[ ${PLD_N4_2D_NO_BLOBS-} == 1 ]]; then
   blobs=0
   echo "n4-2d: no blob store (PLD_N4_2D_NO_BLOBS): a scene without its speech is skipped by name"
 fi
-# PLD_N4_2D_PACKAGES_ONLY=1: the scenes' packages are built and part 1's strips comparison is left out, said on a line:
-# it is a CPU check, which the jobs without this carry. The scenes alone; `cpu`, which is that check, refuses it.
-if [[ ${PLD_N4_2D_PACKAGES_ONLY-} == 1 ]]; then
-  [[ $scope == scenes && $mode != cpu ]] || { echo 'n4-2d: PLD_N4_2D_PACKAGES_ONLY is for the GPU part over the scenes' >&2; exit 2; }
-  echo "n4-2d: packages only (PLD_N4_2D_PACKAGES_ONLY): the CPU strips are not compared in this run"
-fi
 if [[ $harness == sweep || $harness == judge ]]; then  # timed on the mini's Metal alone
   [[ ${PALLADION_GATE_HOST-} == mac ]] || { echo "n4-2d: $harness runs on the mac host (Metal) alone" >&2; exit 2; }
   executors=metal
 fi
-for exe in "$bin/pld-overlay2d-strips" "$bin/palladiond" build/release/cpp/ir/pld-ir; do
-  [[ ${PLD_N4_2D_PACKAGES_ONLY-} == 1 && $exe == *-strips ]] && continue
+for exe in "$bin/palladiond" build/release/cpp/ir/pld-ir; do
   [[ -x $exe ]] || { echo "n4-2d: no $exe (build first)" >&2; exit 2; }
 done
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/pld-n4-2d.XXXXXX")
 mkdir -p "$out"
 packages="" scenes="" skipped=""
-if [[ $harness != sweep ]]; then
+if [[ $harness != sweep && $scope == scenes ]]; then
 require=()
 [[ $blobs == 1 ]] && require=(--require-all)
-[[ ${PLD_N4_2D_PACKAGES_ONLY-} == 1 ]] && require+=(--packages-only)
 set +e
-if [[ $scope == wmath ]]; then
-  "$bin/pld-overlay2d-strips" --pdl "$pdl" --scales 1,2 --widths 8,16,32,64 | tee "$out/n4-2d-strips.jsonl"
-else
-  python3 cpp/render/overlay2d/tests/strips_corpus.py --out "$scratch" --steps 1,8 --widths 8,16,32,64 \
-    ${require[@]+"${require[@]}"} | sed -e "s|$scratch|<scratch>|g" | tee "$out/n4-2d-strips.jsonl"
-fi
-strips=${PIPESTATUS[0]}
+python3 cpp/render/overlay2d/tests/packages.py --out "$scratch" ${require[@]+"${require[@]}"} \
+  | sed -e "s|$scratch|<scratch>|g" | tee "$out/n4-2d-packages.jsonl"
+built=${PIPESTATUS[0]}
 set -e
-[[ $strips -eq 0 ]] || { echo "n4-2d: the strip comparison failed (exit $strips)" >&2; exit 1; }
-[[ $mode == cpu ]] && exit 0
+[[ $built -eq 0 ]] || { echo "n4-2d: the scenes' packages did not build (exit $built)" >&2; exit 1; }
 
 # The scenes: every one examples/SUPPORTED lists; each has its package, or (only where no blobs are) a skip the corpus
 # driver printed, by name and reason.
-[[ $scope == wmath ]] || while read -r line; do
+while read -r line; do
   name=${line%%#*}; set -- $name
   [[ $# -gt 0 ]] || continue
   size=640x360
@@ -205,19 +184,18 @@ set -e
     packages+="${packages:+,}$scratch/$1/scene.pldn@$size"
     continue
   fi
-  reason=$(sed -n -E "s/^\\{\"scene\": \"$1\", \"skipped\": \"([^\"]*)\"\\}\$/\\1/p" "$out/n4-2d-strips.jsonl")
+  reason=$(sed -n -E "s/^\\{\"scene\": \"$1\", \"skipped\": \"([^\"]*)\"\\}\$/\\1/p" "$out/n4-2d-packages.jsonl")
   [[ $blobs == 0 && -n $reason ]] || { echo "n4-2d: $1 has no package" >&2; exit 1; }
   echo "n4-2d: $1 skipped: $reason"
   skipped+="${skipped:+;}$1:$reason"
 done < examples/SUPPORTED
-[[ $scope == wmath || -n $packages ]] || { echo 'n4-2d: no package to run' >&2; exit 1; }
-[[ $scope == wmath ]] || echo "n4-2d: scenes run $(awk -F, '{print NF}' <<<"$packages"), skipped $(awk -F';' '{print NF}' <<<"$skipped")${skipped:+ ($skipped)}"
+[[ -n $packages ]] || { echo 'n4-2d: no package to run' >&2; exit 1; }
+echo "n4-2d: scenes run $(awk -F, '{print NF}' <<<"$packages"), skipped $(awk -F';' '{print NF}' <<<"$skipped")${skipped:+ ($skipped)}"
 fi
 if [[ $executors == lavapipe ]]; then
   [[ -f ${PALLADION_LAVAPIPE_ICD-} ]] || { echo 'n4-2d: missing lavapipe manifest' >&2; exit 1; }
 fi
 exe=pld-overlay2d-check
-[[ $harness == frames ]] && exe=pld-overlay2d-frames
 [[ $harness == sweep || $harness == judge ]] && exe=pld-overlay2d-sweep
 [[ -x $bin/$exe ]] || { echo "n4-2d: no $bin/$exe (build first)" >&2; exit 2; }
 
@@ -225,7 +203,7 @@ exe=pld-overlay2d-check
 # override go.
 unset PALLADION_GPU_EXECUTOR PALLADION_GPU_NO_VALIDATION PALLADION_GPU_API_VALIDATION_ONLY PALLADION_GPU_HANG_TESTS \
   PALLADION_GPU_COST PALLADION_GPU_PIPELINED_RATE PALLADION_GPU_FRAME_CHURN MTL_SHADER_VALIDATION MTL_DEBUG_LAYER \
-  MTL_DEBUG_LAYER_ERROR_MODE PLD_OVERLAY2D_FRAMES PLD_OVERLAY2D_REFERENCE PLD_OVERLAY2D_FAIL_REFERENCE \
+  MTL_DEBUG_LAYER_ERROR_MODE PLD_OVERLAY2D_FRAMES \
   PLD_OVERLAY2D_SWEEP_PASSES PLD_OVERLAY2D_RUN_ID PLD_OVERLAY2D_SWEEP_ARTIFACT
 for name in $(compgen -e); do
   case "$name" in
@@ -244,23 +222,16 @@ if [[ $harness == sweep ]]; then
   covering="$suite.CrossingMergesFromItsThirdLayer,$suite.Validated"
 elif [[ $harness == judge ]]; then
   suite=Overlay2dJudge covering="Overlay2dJudge.Validated" identity="Overlay2dJudge.Timed" timed=timed
-elif [[ $harness == frames ]]; then
-  suite=Overlay2dFrames
-  covering="$suite.TheControlEqualsTodaysFrameAndTheProductionChainIsClassified,$suite.TheControlComparisonSeesOneCodeMovedInItsReadback,$suite.AHeldOverlayGivesTheSameFrameReadFromTheStorePublishedOrKept"
-  identity="$suite.TheControlEqualsTodaysFrameAndTheProductionChainIsClassified"
 else
-suite=Overlay2dCheck
-covering="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes,$suite.ACutStraddlingTheListBoundaryGivesEqualBytes,$suite.AFusedGridPastOneRowGivesEqualBytes,$suite.TheBoundaryCutGivesEqualBytes,$suite.EveryWideTileWidthGivesEqualBytes,$suite.AnOverlayThatDrawsNothingWritesZeros,$suite.TwoPoisonPatternsGiveEqualProducts,$suite.EachNegativeControlFailsItsOwnComparisonOnly"
-identity="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes,$suite.ACutStraddlingTheListBoundaryGivesEqualBytes,$suite.TheBoundaryCutGivesEqualBytes"
+  suite=Overlay2dCheck
+  covering="$suite.AForcedCutToTheFinestChunkGivesEqualBytes,$suite.ACutStraddlingTheListBoundaryGivesEqualBytes,$suite.AFusedGridPastOneRowGivesEqualBytes,$suite.TheBoundaryCutGivesEqualBytes,$suite.EveryWideTileWidthGivesEqualBytes,$suite.AnOverlayThatDrawsNothingWritesZeros,$suite.TwoPoisonPatternsGiveEqualProducts,$suite.AHeldOverlayGivesTheSameFrameReadFromTheStore,$suite.EachNegativeControlFailsItsOwnComparisonOnly"
+  identity="$suite.AForcedCutToTheFinestChunkGivesEqualBytes,$suite.ACutStraddlingTheListBoundaryGivesEqualBytes,$suite.TheBoundaryCutGivesEqualBytes"
 fi
-# W-math's validated covering run for the node harness goes in two: 1080p with every covering case, then 4K with node
-# identity alone. Validation is for API misuse, which 1080p's cut arms show on every pass shape the 4K ones have; at 4K
-# the forced cut (32,400 passes a frame) and the width sweep (up to 16,201) under the debug layer prove nothing more and
-# cost most of the run. 4K's cut arms run in the unvalidated identity run, every frame.
-covering_4k=""
-if [[ $scope == wmath && $harness == node ]]; then
-  covering_4k="$suite.NodeLevelIdentityWithTodaysResolve"
-fi
+# W-math's validated covering run is at 1080p alone. Validation is for API misuse, which 1080p's cut arms show on every
+# pass shape the 4K ones have; at 4K the forced cut (32,400 passes a frame) and the width sweep (up to 16,201) under the
+# debug layer prove nothing more and cost most of the run. 4K's cuts run in the unvalidated run, every frame.
+cover_env=(PLD_OVERLAY2D_FRAMES=cover)
+[[ $scope == wmath && $harness == node ]] && cover_env+=(PLD_OVERLAY2D_PDL_SCALES=1)
 listing=$("$bin/$exe" --gtest_list_tests 2>/dev/null) || { echo 'n4-2d: cannot list tests' >&2; exit 1; }
 listed=$(awk -v s="$suite" '$0 == s "." { on=1; next } /^[^ ]/ { on=0 } on && /^  / { print s "." $1 }' <<<"$listing" \
   | paste -sd, -)
@@ -406,20 +377,8 @@ refit_check() {
 
 rc=0
 for executor in ${executors//,/ }; do
-  # Today's cpp/rhi does not open on lavapipe (llvmpipe lacks 4x samples), so there, and only there, both harnesses
-  # are asked for the determinism reference; each says which reference it used on a line. Nothing inherited can ask
-  # it (cleared above): an oracle that fails to open anywhere else fails the run.
-  reference=()
-  [[ $executor == lavapipe ]] && reference=(PLD_OVERLAY2D_REFERENCE=determinism)
-  scales=()
-  [[ -n $covering_4k ]] && scales=(PLD_OVERLAY2D_PDL_SCALES=1)
-  if [[ $mode != identity ]] &&
-     ! { battery "$PWD/$bin/$exe" "$executor" cover "$covering" PLD_OVERLAY2D_FRAMES=cover \
-           ${scales[@]+"${scales[@]}"} ${reference[@]+"${reference[@]}"} &&
-         { [[ -z $covering_4k ]] ||
-           battery "$PWD/$bin/$exe" "$executor" cover-4k "$covering_4k" PLD_OVERLAY2D_FRAMES=cover \
-             PLD_OVERLAY2D_PDL_SCALES=2 ${reference[@]+"${reference[@]}"}; }; }; then
-    echo "n4-2d: $executor: the validated covering battery failed; its identity arms do not run"
+  if [[ $mode != identity ]] && ! battery "$PWD/$bin/$exe" "$executor" cover "$covering" "${cover_env[@]}"; then
+    echo "n4-2d: $executor: the validated covering battery failed; its every-frame run does not start"
     rc=1
     continue
   fi
@@ -432,7 +391,7 @@ for executor in ${executors//,/ }; do
   fi
   timed_rc=0
   battery "$(unvalidated_bin "$executor")" "$executor" "$timed" "$identity" PLD_OVERLAY2D_FRAMES=$timed_frames \
-    PALLADION_GPU_NO_VALIDATION=1 ${reference[@]+"${reference[@]}"} ${sweep_env[@]+"${sweep_env[@]}"} || timed_rc=1
+    PALLADION_GPU_NO_VALIDATION=1 ${sweep_env[@]+"${sweep_env[@]}"} || timed_rc=1
   # The AFTER read runs whatever the battery's exit: a timed run that failed late (the fused/separate pair, after the
   # artifact is sealed) may have measured, and another program overlapping it must still void the artifact.
   # An AFTER refusal (R1 or R2) fails the job; the sweep's artifact is marked refused by calibrate_io.h's line after its

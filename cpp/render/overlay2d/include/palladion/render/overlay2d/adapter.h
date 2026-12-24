@@ -1,10 +1,7 @@
 // From N1's frame description to Tier 0's display list (C12 N4's 2D nodes, D4), with no second
 // check of the description: its one check is where it is written (N4's "a description is checked
-// once"). The per-draw arithmetic is tier0::overlay_lists's (cpp/render/tier0/src/overlay.cpp),
-// applied to each draw as scene::composed_draw gives it back (the composed float32 transform, the
-// scene map and the composed stroke width), so the display list equals overlay_lists'
-// over to_snapshot of the description, draw for draw. The standing proof is
-// pld-overlay2d-strips (tests/strips_tool.cpp) and adapter_test.cpp.
+// once"). Each draw is taken as scene::composed_draw gives it back (the composed float32
+// transform, the scene map and the composed stroke width).
 //
 // Coordinates: s = width / frame_size.x; pixel (x, y) = (s x + width / 2, height / 2 - s y).
 // Colour: premultiplied (r a', g a', b a', a') with a' = alpha * opacity. A stroke is stroked in
@@ -69,7 +66,7 @@ struct StepList {
 
 /// Overlay step `step` (described step index `index`, for messages) at width x height pixels under
 /// the view's `frame_size`, stroked within `tolerance` px. Throws std::invalid_argument with
-/// overlay_lists' message ("overlay.steps[k].draws[i]: ...") for a stroke that curve refuses or a
+/// a message ("overlay.steps[k].draws[i]: ...") for a stroke that curve refuses or a
 /// PathData that does not verify; it checks nothing else of the description.
 void display_list(const scene::OverlayStep& step, std::uint32_t index, const scene::Vec2& frame_size, int width,
                   int height, const Resources& resources, PathCache& cache, float tolerance, StepList& out);

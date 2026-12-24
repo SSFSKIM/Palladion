@@ -3,8 +3,8 @@
 // exactly one list, so the simple pass writes the simple list's tiles, the complex pass the complex list's, together
 // every tile once) on a frame of the simple list alone, of the complex list alone, and of both; chunks that never cross
 // the lists, each one dispatch; and the coordinator's rule 17 (a Calibrated row's chunk records exactly its declared
-// dispatches) on every lowering the suite makes. The bytes against the fused form and today's resolve are the
-// identity harness's (check_gpu_test.cpp).
+// dispatches) on every lowering the suite makes. The bytes against the fused form's are
+// pld-overlay2d-check's (check_gpu_test.cpp).
 //
 // An empty list's pass has no chunk: the two passes are one complementary set over the outputs (N3's zero-cut rule),
 // whose first emitted chunk writes them.

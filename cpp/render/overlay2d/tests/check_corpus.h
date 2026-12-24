@@ -1,6 +1,6 @@
-// The identity harnesses' shared part (pld-overlay2d-check, and the frame-level harness built beside #402): the
-// corpus (fixtures, packages, the W-math capture) with its covering subset, a node run through the capture graph,
-// the node-level comparison, the scene check and the reference. See check_gpu_test.cpp's header for the variables.
+// What pld-overlay2d-check and pld-overlay2d-sweep share: the corpus (fixtures, packages, the W-math capture) with its
+// covering subset, a node run through the capture graph, the comparison of two runs and the scene check. See
+// check_gpu_test.cpp's header for the variables.
 #pragma once
 #include <gtest/gtest.h>
 
@@ -17,7 +17,6 @@
 
 #include "capture.h"
 #include "frame_fixture.h"
-#include "oracle.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/scene/frame_program.h"
@@ -31,12 +30,21 @@ namespace {
 using namespace graph;
 namespace tk = gpu::testkit;
 
-/// The node's planes for one frame, through today's graph with the capture as its composite.
+/// A frame's overlay as two runs are compared: `steps` logical steps of width x height 16-byte records (four words a
+/// pixel), and the opening step's ids. An absent element is zero records, and a frame of one step is broadcast.
+struct Planes {
+  std::uint32_t steps = 0, width = 0, height = 0;
+  std::vector<std::uint32_t> y5;   // steps * width * height * 4
+  std::vector<std::uint32_t> ids;  // width * height
+};
+
+/// The node's planes for one frame, through the frame's graph with the capture as its composite. `store`: the resolver
+/// of the frame's products, shared with other frames (the frame's own, which keeps them all, where none is given).
 Planes run_node(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg,
                 std::shared_ptr<const scene::FrameDescription> d, const Resources& resources, std::uint32_t steps,
                 std::uint32_t width, std::uint32_t height, std::string& error,
                 std::shared_ptr<const graph::Pipelines> warmed = {}, int wide_w = 64,
-                std::vector<std::pair<std::string, std::uint64_t>> tuning = {}) {
+                std::vector<std::pair<std::string, std::uint64_t>> tuning = {}, LocalResolver* store = nullptr) {
   Planes p;
   p.steps = steps;
   p.width = width;
@@ -48,65 +56,70 @@ Planes run_node(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg,
     error = f.error;
     return p;
   }
+  if (store) f.ic.resolver = store;
   const Instantiated in = instantiate(f.ic);
   if (!in.instance) {
     error = in.error;
     return p;
   }
-  if (in.instance->units.size() != 1) {
-    error = "expected one unit";
-    return p;
-  }
-  const Unit& u = in.instance->units[0];
-  // PLD_OVERLAY2D_SAY_CHUNKS=1 prints how many chunks the lowering cut the resolve into, per frame run.
-  if (const char* say = std::getenv("PLD_OVERLAY2D_SAY_CHUNKS"); say && *say == '1')
-    std::fprintf(stderr, "{\"resolve_chunks\": %zu, \"width\": %u, \"height\": %u}\n", overlay_passes(u).size(), width,
-                 height);
-  auto a = dev.admit(dev.frameBudget(), u.reservation);
-  if (!a.frame) {
-    error = "not admitted: " + a.what;
-    return p;
-  }
-  if (!prepare(*in.instance, 0, *a.frame, f.ic, &error)) return p;
-  auto rec = dev.record(a.frame, u.graph, u.bindings, u.labels);
-  if (rec->state() != gpu::RecordingState::Recording) {
-    error = "refused: " + rec->refusal();
-    return p;
-  }
-  if (!record(*in.instance, 0, *rec, dev, f.ic, &error)) return p;
   p.y5.assign(plane * 4 * steps, 0);
   p.ids.assign(plane, 0);
   int captured = 0;
-  rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent&) {
-    for (std::uint32_t i = 0; i < u.graph.slots.size(); ++i) {
-      if (u.graph.slots[i].memory != gpu::Memory::Readback) continue;
-      const auto bytes = raw->readback(i);
-      if (bytes.size() == p.y5.size() * 4) {
-        std::memcpy(p.y5.data(), bytes.data(), bytes.size());
-        captured |= 1;
-      } else if (bytes.size() == p.ids.size() * 4) {
-        std::memcpy(p.ids.data(), bytes.data(), bytes.size());
-        captured |= 2;
-      }
-    }
-  });
+  std::vector<std::shared_ptr<gpu::Frame>> frames;
   gpu::Serial last = 0;
-  for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) {
-    const gpu::SegmentRef seg{rec, s};
-    last = dev.submit({&seg, 1});
-    if (!last) error = "submit refused: " + rec->refusal();
+  const auto run = [&](std::uint32_t ui) {
+    const Unit& u = in.instance->units[ui];
+    // PLD_OVERLAY2D_SAY_CHUNKS=1 prints how many chunks the lowering cut the resolve into, per frame run.
+    if (const char* say = std::getenv("PLD_OVERLAY2D_SAY_CHUNKS"); say && *say == '1')
+      std::fprintf(stderr, "{\"resolve_chunks\": %zu, \"width\": %u, \"height\": %u}\n", overlay_passes(u).size(), width,
+                   height);
+    auto a = dev.admit(dev.frameBudget(), u.reservation);
+    if (!a.frame) {
+      error = "not admitted: " + a.what;
+      return;
+    }
+    frames.push_back(a.frame);
+    if (!prepare(*in.instance, ui, *a.frame, f.ic, &error)) return;
+    auto rec = dev.record(a.frame, u.graph, u.bindings, u.labels);
+    if (rec->state() != gpu::RecordingState::Recording) {
+      error = "refused: " + rec->refusal();
+      return;
+    }
+    if (!record(*in.instance, ui, *rec, dev, f.ic, &error)) return;
+    rec->onSegment([&, raw = rec.get(), unit = &u](gpu::SegmentEvent&) {
+      for (std::uint32_t i = 0; i < unit->graph.slots.size(); ++i) {
+        if (unit->graph.slots[i].memory != gpu::Memory::Readback) continue;
+        const auto bytes = raw->readback(i);
+        if (bytes.size() == p.y5.size() * 4) {
+          std::memcpy(p.y5.data(), bytes.data(), bytes.size());
+          captured |= 1;
+        } else if (bytes.size() == p.ids.size() * 4) {
+          std::memcpy(p.ids.data(), bytes.data(), bytes.size());
+          captured |= 2;
+        }
+      }
+    });
+    for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) {
+      const gpu::SegmentRef seg{rec, s};
+      const gpu::Serial serial = dev.submit({&seg, 1});
+      if (!serial) {
+        error = "submit refused: " + rec->refusal();
+        return;
+      }
+      last = serial;
+    }
+  };
+  for (std::uint32_t ui = 0; ui < in.instance->units.size() && error.empty(); ++ui) run(ui);
+  if (last) {
+    try {
+      const gpu::Completion done = dev.wait(last);
+      if (error.empty() && done.outcome != gpu::Outcome::Completed) error = "not completed: " + done.what;
+    } catch (const std::exception& x) {  // wait throws on a Failed or Invalidated submission: the frame failed
+      if (error.empty()) error = std::string("not completed: ") + x.what();
+    }
   }
-  gpu::Completion done;
-  try {
-    done = dev.wait(last);
-  } catch (const std::exception& x) {  // wait throws on a Failed or Invalidated submission: the frame failed
-    a.frame->release();
-    error = std::string("not completed: ") + x.what();
-    return p;
-  }
-  a.frame->release();
-  if (done.outcome != gpu::Outcome::Completed) error = "not completed: " + done.what;
-  else if (captured != 3) error = "not captured";
+  for (const auto& a : frames) a->release();
+  if (error.empty() && captured != 3) error = "not captured";
   return p;
 }
 
@@ -128,7 +141,7 @@ struct Miss {
   std::uint64_t frame = 0;
   std::uint32_t step = 0, x = 0, y = 0, word = 0;
   const char* what = "";
-  std::uint32_t node = 0, oracle = 0;
+  std::uint32_t node = 0, want = 0;
 };
 constexpr std::size_t kMisses = 4;  // the mismatches printed per entry
 
@@ -139,7 +152,7 @@ struct Differences {
   std::uint64_t ok() const { return colour + bs + ids; }
 };
 
-void compare(const Planes& node, const Planes& oracle, std::uint64_t frame, Differences& r) {
+void compare(const Planes& node, const Planes& want, std::uint64_t frame, Differences& r) {
   const std::uint64_t plane = std::uint64_t(node.width) * node.height;
   ++r.frames;
   r.steps += node.steps;
@@ -153,7 +166,7 @@ void compare(const Planes& node, const Planes& oracle, std::uint64_t frame, Diff
   };
   for (std::uint64_t i = 0; i < plane * node.steps; ++i)
     for (std::uint32_t w = 0; w < 4; ++w) {
-      const std::uint32_t a = node.y5[4 * i + w], b = oracle.y5[4 * i + w];
+      const std::uint32_t a = node.y5[4 * i + w], b = want.y5[4 * i + w];
       if (a == b) continue;
       if (w < 2) {
         ++r.colour;
@@ -164,9 +177,9 @@ void compare(const Planes& node, const Planes& oracle, std::uint64_t frame, Diff
       }
     }
   for (std::uint64_t i = 0; i < plane; ++i)
-    if (node.ids[i] != oracle.ids[i]) {
+    if (node.ids[i] != want.ids[i]) {
       ++r.ids;
-      miss("ids", i, 0, node.ids[i], oracle.ids[i]);
+      miss("ids", i, 0, node.ids[i], want.ids[i]);
     }
 }
 
@@ -206,7 +219,7 @@ std::string chunk_class(std::size_t n) {
   return std::to_string(b);
 }
 
-/// A list's uncut dispatch: "-" with no tile, else 1 or 2 by its grid's dimensions (today's grid).
+/// A list's uncut dispatch: "-" with no tile, else 1 or 2 by its grid's dimensions (cost.h's grid).
 std::string grid_shape(const Work& w, bool complex) {
   const ListWork& l = complex ? w.complex : w.simple;
   if (l.tiles == 0) return "-";
@@ -220,30 +233,10 @@ std::string fused_grid_shape(const Work& w) {
   return groups == 0 ? "-" : groups > 65535 ? "2" : "1";
 }
 
-/// The composite variants today's FrameRenderer records for `d` at `steps` shutter steps (frame.cpp's step_kind: one
-/// step, one[_entity]; several, run_entity or run at step 0, run in the middle, last at the end; 3d where the frame
-/// has 3D), each marked "+o" where the composite has an overlay to read and "-o" where it has none. Today's GpuResolve
-/// gives no overlay when no step of the frame has a strip command, and records for every step when any step has one
-/// (the shader's overlay.x != 0), so the mark is the frame's, `overlay` (from its built sections), not a step's draws.
-/// The capture composite records only copies, so this is read from the frame and the request, not from its recording.
-std::vector<std::string> composite_variants(const scene::FrameDescription& d, std::uint32_t steps, bool entity,
-                                            bool overlay) {
-  const bool three = !d.scene3->runs.empty() || !d.scene3->cards.empty();
-  std::vector<std::string> out;
-  for (std::uint32_t k = 0; k < steps; ++k) {
-    const char* kind = steps == 1 ? (entity ? "one_entity" : "one")
-                       : k + 1 == steps ? "last"
-                       : k == 0 && entity ? "run_entity"
-                                          : "run";
-    out.push_back(std::string("composite_") + (three ? "3d_" : "2d_") + kind + (overlay ? "+o" : "-o"));
-  }
-  return out;
-}
-
 /// A frame's shape signature (the file's comment), read on `trace` with the harness's registry.
 std::string signature(gpu::Device& trace, const std::shared_ptr<const RegistrySnapshot>& reg,
                       const std::shared_ptr<const graph::Pipelines>& warmed, const Entry& e,
-                      const std::shared_ptr<const scene::FrameDescription>& d, bool& overlay, std::string& error) {
+                      const std::shared_ptr<const scene::FrameDescription>& d, std::string& error) {
   FrameSetup f(trace, reg, d, e.resources, true, Answer::Keep, e.steps, e.width, e.height, {}, warmed);
   if (!f.error.empty()) {
     error = f.error;
@@ -288,14 +281,9 @@ std::string signature(gpu::Device& trace, const std::shared_ptr<const RegistrySn
                        chunk_class(chunks(false)) + "/" + chunk_class(chunks(true)));
   }
   std::sort(sections.begin(), sections.end());
-  overlay = false;  // today's resolve gives an overlay when any built section has a strip command
-  for (const ir::Hash& h : seen)
-    if (const Section* sec = f.data->find(h); sec && !sec->strips.commands.empty()) overlay = true;
   std::string out = "described " + std::to_string(d->overlay.size()) + " absent " + std::to_string(absent) +
                     " sections " + std::to_string(sections.size()) + " passes [";
   for (const std::string& p : passes) out += p + ";";
-  out += "] composite [";
-  for (const std::string& v : composite_variants(*d, e.steps, true, overlay)) out += v + ";";
   out += "]";
   for (const std::string& t : sections) out += " {" + t + "}";
   return out;
@@ -364,13 +352,9 @@ std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
       const auto t0 = Clock::now();
       std::map<std::string, std::pair<std::uint32_t, std::uint32_t>> shapes;  // signature -> (first frame, frames)
       std::vector<std::string> of(frames);
-      std::set<std::string> with_ids, without_ids;  // the composite variants the entry reaches, by the ids request
       for (std::uint32_t i = 0; i < frames; ++i) {
         std::string error;
-        bool overlay = false;
-        of[i] = signature(*trace, reg, warmed, e, e.frames[i], overlay, error);
-        for (const std::string& v : composite_variants(*e.frames[i], e.steps, true, overlay)) with_ids.insert(v);
-        for (const std::string& v : composite_variants(*e.frames[i], e.steps, false, overlay)) without_ids.insert(v);
+        of[i] = signature(*trace, reg, warmed, e, e.frames[i], error);
         if (!error.empty()) ADD_FAILURE() << e.name << " frame " << i << ": its signature: " << error;
         auto [it, fresh] = shapes.try_emplace(of[i], i, 0);
         ++it->second.second;
@@ -386,13 +370,6 @@ std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
       for (const auto& [sig, firstAndCount] : shapes)
         std::printf("{\"signature\": \"%s\", \"first\": %u, \"frames\": %u, \"shape\": \"%s\"}\n", e.name.c_str(),
                     firstAndCount.first, firstAndCount.second, sig.c_str());
-      const auto list = [](const std::set<std::string>& v) {
-        std::string o;
-        for (const std::string& t : v) o += (o.empty() ? "" : ",") + t;
-        return o;
-      };
-      std::printf("{\"composite_variants\": \"%s\", \"with_ids\": \"%s\", \"without_ids\": \"%s\"}\n",
-                  e.name.c_str(), list(with_ids).c_str(), list(without_ids).c_str());
       std::fflush(stdout);
       EXPECT_EQ(covered.size(), shapes.size()) << e.name << ": the subset misses a signature";
     }
@@ -401,7 +378,7 @@ std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
   for (std::string item; std::getline(ss, item, ',');) {
     const std::size_t at = item.rfind('@'), x = item.rfind('x');
     const std::string path = item.substr(0, at);
-    // The scene's name: the package's directory (strips_corpus.py writes <out>/<scene>/scene.pldn).
+    // The scene's name: the package's directory (packages.py writes <out>/<scene>/scene.pldn).
     const std::filesystem::path pp(path);
     const std::string scene_name = pp.has_parent_path() ? pp.parent_path().filename().string() : path;
     const std::uint32_t w = std::uint32_t(std::stoul(item.substr(at + 1, x - at - 1)));
@@ -453,41 +430,6 @@ std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
     }
   }
   return out;
-}
-
-/// The reference a GPU arm compares against: today's GpuResolve (the oracle) on the same physical device, an oracle that
-/// cannot open failing the run; or, only when PLD_OVERLAY2D_REFERENCE=determinism asks (check.sh sets it on lavapipe
-/// alone, where today's cpp/rhi cannot open), the production node itself (the plan's determinism fallback: the node
-/// against a second run of itself, the forced cut and the controls against the production node), said on a line.
-/// Never automatic: a device whose oracle failed to open for a new cause would pass with the weaker check unseen. None
-/// on a device that runs no kernels, unless determinism is asked.
-struct Reference {
-  std::unique_ptr<Oracle> oracle;
-  bool determinism = false;
-  explicit operator bool() const { return oracle || determinism; }
-};
-
-Reference reference_for(gpu::Device& d) {
-  Reference r;
-  const char* v = std::getenv("PLD_OVERLAY2D_REFERENCE");
-  const std::string asked = v ? v : "";
-  if (!asked.empty() && asked != "determinism") {
-    ADD_FAILURE() << "PLD_OVERLAY2D_REFERENCE is unset or determinism, not '" << asked << "'";
-    return r;
-  }
-  std::string why;
-  if (asked == "determinism") {
-    r.determinism = true;
-    why = "asked";
-  } else if (tk::runsKernels(d)) {
-    r.oracle = Oracle::open(tk::executor(), tk::options().validation, why);
-    if (!r.oracle) ADD_FAILURE() << why;
-  }
-  std::printf("{\"reference\": \"%s\"}\n", r.determinism ? "determinism (asked): the node against itself only; not "
-                                                          "compared with today's resolve"
-                                                        : r.oracle ? "today's resolve" : "none (no kernels run)");
-  std::fflush(stdout);
-  return r;
 }
 
 }  // namespace
