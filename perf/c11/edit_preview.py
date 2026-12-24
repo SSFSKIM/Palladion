@@ -41,9 +41,9 @@ SCENES = {
     "recap": ("perf/c11/library/recap", 15, '"#7BE495"', '"#7B{:02x}95"'),
     "classroom": ("perf/c11/library/classroom", 9, "(1., .065, .025) if revised", "(1., .{:03d}, .025) if True"),  # 3D
     # Whole shots as agents write them who had only the guide (perf/c11/unseen), each at about two fifths of its length.
-    "fourier": ("perf/c11/unseen/1/fourier", 40, '"#ffc24d"', '"#ff{:02x}4d"'),
-    "vector_spaces": ("perf/c11/unseen/1/vector_spaces", 45, '"#fb5a4b"', '"#fb{:02x}4b"'),
-    "kirchhoff": ("perf/c11/unseen/1/kirchhoff", 45, '"#15929a"', '"#15{:02x}9a"'),  # 3D
+    "fourier": ("perf/c11/unseen/1/fourier", 20, '"#ffc24d"', '"#ff{:02x}4d"'),
+    "vector_spaces": ("perf/c11/unseen/1/vector_spaces", 23, '"#fb5a4b"', '"#fb{:02x}4b"'),
+    "kirchhoff": ("perf/c11/unseen/1/kirchhoff", 23, '"#15929a"', '"#15{:02x}9a"'),  # 3D
     "shapes_10k": (None, 0, "#336699", "#33{:02x}99"),
 }
 SHAPES = '''import palladion
