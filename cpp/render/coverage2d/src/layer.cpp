@@ -172,8 +172,10 @@ void ensure_layer_form(graph::Registry& r) {
   if (r.form(kLayerForm)) return;
   graph::Component words;
   words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4;
+  graph::Form form{kLayerForm, {words}, ""};
+  form.together = true;
   std::string error;
-  if (!r.add_form({kLayerForm, {words}, ""}, &error)) throw std::logic_error("coverage2d: " + error);
+  if (!r.add_form(std::move(form), &error)) throw std::logic_error("coverage2d: " + error);
 }
 
 FrameReads read_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources, const std::shared_ptr<LayerStore>& store,

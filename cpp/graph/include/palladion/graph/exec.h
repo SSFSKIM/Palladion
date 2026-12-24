@@ -112,6 +112,9 @@ struct Form {
   std::vector<Component> components;
   std::string rounding;   // the rounding function a kernel stores with ("" for none)
   bool surface = false;   // its components are the planes of an encoder surface: a root into a sink (stage 7)
+  // A frame that makes such products makes many, each with much scratch: the scheduler lets its own unit write them
+  // (Resolution::own_unit), so that they share it, also where other frames wait for them. No key or plan has this.
+  bool together = false;
   bool operator==(const Form&) const = default;
 };
 

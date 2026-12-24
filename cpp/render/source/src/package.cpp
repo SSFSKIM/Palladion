@@ -28,7 +28,7 @@ namespace palladion::render::source {
 // Whether a frame shows light that a look takes to the screen.
 static bool shows_light(const scene::FrameDescription& d) {
   const auto lit = [](const auto& x) { return x.domain == schema::RadiometricDomain::SceneReferred; };
-  return d.scene3 && (std::ranges::any_of(d.scene3->draws, lit) || std::ranges::any_of(d.scene3->cards, lit));
+  return d.scene3 && (std::ranges::any_of(d.scene3->runs, [&](const auto& p) { return std::ranges::any_of(p.run->draws, lit); }) || std::ranges::any_of(d.scene3->cards, lit));
 }
 
 static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene> scene) {
