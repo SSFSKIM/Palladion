@@ -40,7 +40,7 @@ jobs:
       - run: |
           mkdir out
           cp $(find build/release -type f -perm +111 \( -name pld_gpu_battery -o -name pld_view3d_raster_gpu_test -o -name pld-view3d-pixels -o -name pld-first-3d -o -name palladion -o -name palladiond \)) out/
-          for f in out/*; do otool -L $f; otool -l $f | grep -A2 LC_RPATH; done
+          for f in out/*; do otool -L $f; otool -l $f | grep -A2 LC_RPATH || true; done
       - uses: actions/upload-artifact@v7
         with:
           name: tile-tests
