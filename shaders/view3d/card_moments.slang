@@ -128,7 +128,9 @@ uint4 rankPixel(int2 xy, uint view, bool split) {
     uint count = 4u, second = first, underSecond = under;
     if (first != last || under != underLast) {
         // Of more than two things those are one that the fewest cards lie between, as nearly all of a slope at its edge has
-        // the background behind it: with the nearer's place.
+        // the background behind it: with the nearer's place. The first of them is all lit or all display-referred.
+        bool lit = false;
+        [ForceUnroll] for (int j = 0; j < 4; ++j) lit = lit || (z[j] == nearest && c[j].w > 0.0);
         count = 0u, second = last, underSecond = underLast;
         const uint between = last - first + countbits(under & ~underLast);
         float4 light = float4(0);
@@ -137,7 +139,7 @@ uint4 rankPixel(int2 xy, uint view, bool split) {
             uint behind = under;
             if (under != underLast && z[j] != nearest) behind = z[j] < 0.0 ? 0u : cardsBehind(g.cards, view, float2(xy), z[j]);
             const uint before = rank - first + countbits(under & ~behind);  // cards between the nearest and it
-            if (before < between - before) ++count, light += float4(c[j].rgb, c[j].w > 0.0 ? 1.0 : -1.0);
+            if (before < between - before && c[j].w > 0.0 == lit) ++count, light += float4(c[j].rgb, lit ? 1.0 : -1.0);
             else second = min(second, rank), underSecond |= behind;
         }
         if (split) g.front.Store(xy, roundHalf4(0.25 * light));
