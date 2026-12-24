@@ -64,6 +64,7 @@ struct Resolve {
     DescriptorHandle<Kept<float4>> outS;
     DescriptorHandle<Kept<uint>> outEdge;
     DescriptorHandle<WTexture2D<uint>> outEntity;
+    DescriptorHandle<Texture2DMS<float>> opaqueDepth;  // where cards are read as pictures (flat_walk.slang)
 };
 #endif
 [[vk::push_constant]] ConstantBuffer<Resolve> gScene;

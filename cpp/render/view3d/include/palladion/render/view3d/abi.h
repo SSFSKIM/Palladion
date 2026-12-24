@@ -85,7 +85,8 @@ struct Resolve {
   std::uint32_t first_row, width;
   std::uint64_t opaque_color /* where the kernel shades: Shaded's address */, opaque_draw;
   std::uint64_t ow, s, edge, entity;
+  std::uint64_t opaque_depth;  // where cards are read as pictures
 };
-static_assert(sizeof(Resolve) == 112);
+static_assert(sizeof(Resolve) == 120);
 
 }  // namespace palladion::render::view3d::abi

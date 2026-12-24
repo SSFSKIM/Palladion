@@ -286,6 +286,7 @@ static_assert(offsetof(abi::Resolve, first_row) == ResolveBlock::offset::firstRo
 static_assert(offsetof(abi::Resolve, width) == ResolveBlock::offset::width);
 static_assert(offsetof(abi::Resolve, opaque_color) == ResolveBlock::offset::opaqueColor);
 static_assert(offsetof(abi::Resolve, entity) == ResolveBlock::offset::outEntity);
+static_assert(offsetof(abi::Resolve, opaque_depth) == ResolveBlock::offset::opaqueDepth);
 
 enum Slot : U {
   Step, Draws, Glyphs, Curves, Words, Entities, Initial, Counters, Readback,
@@ -454,7 +455,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
       use_surfaces(shades, nodes.front(), cs, kPicturePort);
       auto& draw = f.passes[Opaque].uses;
       draw.push_back(own(Runs, Read, gpu::kStageVertex)), draw.push_back(own(Shaded, Read, gpu::kStageIndirect));
-      shades.uses.push_back(own(Runs, Read, cs));
+      shades.uses.push_back(own(Runs, Read, cs)), shades.uses.push_back(own(Depth, Read, cs));
       PassTemplate sort{"sort cards", Compute, 0, Axis::None, {own(Runs, ReadWrite, cs), own(Shaded, ReadWrite, cs), own(Draws, Read, cs)}, {}, {}};
       use_surfaces(sort, nodes.front(), cs, kPicturePort);
       // Provisional: a word read a tile. How many dispatches it makes follows from the frame's cards.
@@ -948,7 +949,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
                             deep ? ticket : c.width,
                             shaded ? addr(counter + 1) + lit * lit_step::kHeadWords * sizeof(Bytes) : tex(counter + 1),
                             lit ? 0 : tex(counter + 2), e->handle(y[0]), e->handle(y[1]),
-                            e->handle(y[2]), ids ? tex(output + 2) : 0};
+                            e->handle(y[2]), ids ? tex(output + 2) : 0, pictures && !deep ? tex(U(c.uses.size()) - 1) : 0};
     if (deep)
       e->dispatchIndirect(c.pipelines[FirstTail + page.bucket], &push, sizeof push,
                           c.uses.back().front(), Bytes(c.repetition) * 12);

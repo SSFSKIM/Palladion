@@ -4797,6 +4797,7 @@ class SeeingEncoder final : public gpu::PassEncoder {
   void drawIndexed(gpu::Pipeline* p, const void*, std::uint32_t, const gpu::IndexSource&, std::uint32_t, std::uint32_t) override {
     see(p);
   }
+  void tile(gpu::Pipeline* p, const void*, std::uint32_t) override { see(p); }
   void bump(const gpu::BumpPool&) override {}
   void buildBottom(std::span<const gpu::BottomBuild>) override {}
   void buildTop(const gpu::TopBuild&) override {}

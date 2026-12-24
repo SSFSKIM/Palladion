@@ -152,8 +152,8 @@ TEST(Tile, AKernelMadeForAnotherPassIsRefusedByName) {
     EXPECT_TRUE(has(why([](Opened& r, const uint64_t& push) { r.e->draw(r.tile(kTwo, 4).get(), &push, 8, 3); }),
                     "is a tile kernel's"));
     EXPECT_TRUE(has(why([](Opened& r, const uint64_t& push) {
-                        auto p = r.t->device().renderPipeline({.module = tiles(), .vertex = "vs", .fragment = "fs", .label = "draws"});
-                        r.e->tile(p.get(), &push, 8);
+                        r.made.push_back(r.t->device().renderPipeline({.module = tiles(), .vertex = "vs", .fragment = "fs", .label = "draws"}));
+                        r.e->tile(r.made.back().get(), &push, 8);
                     }),
                     "pipeline 'draws' is no tile kernel's"));
 }

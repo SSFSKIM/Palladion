@@ -288,7 +288,7 @@ std::shared_ptr<const Pipelines> Pipelines::warm(const RegistrySnapshot& registr
       if (at >= todo.size()) return;
       Slot& slot = *todo[at];
       try {
-        slot.made = create(device, slot.desc);
+        slot.made = make_pipeline(device, slot.desc);
       } catch (...) {
         threw[at] = std::current_exception();
       }
