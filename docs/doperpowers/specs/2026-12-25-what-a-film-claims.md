@@ -1,6 +1,6 @@
 # What a film claims, and on what grounds
 
-Format page for the ledger's row "What a number stands for" (root `H5`). Settled 2026-12-25 by the schema's owner, from `science-animation`'s list of 70 things that a viewer of its four shots could take as true. Status: **settled, not built.** `C8-lint-review` builds it with its first reader; the words are `C3-Manim-Advisor`'s, open.
+Format page for the ledger's row "What a number stands for" (root `H5`). Settled 2026-12-25 by the schema's owner, from `science-animation`'s list of 70 things that a viewer of its four shots could take as true. Status: **settled; built** on `c8/claims` for the 51st with its first reader, the list in `<stem>.storyboard.md`, and the SDK's words agreed with `C3-Manim-Advisor`.
 
 ## What it is for
 
@@ -20,7 +20,8 @@ enum Grounds : ubyte { NotSaid = 0, Measured = 1, Computed = 2,
   Staged = 4, NotEstablished = 5,
   LeftOut = 6 }        // what is really there and this film doesn't show
 table ClaimSource { name:string (id: 0); version:string (id: 1); address:string (id: 2); licence:string (id: 3); }
-table ClaimSubject { node:uint (id: 0); column:uint = 4294967295 (id: 1); }   // a column of a Table or a SampledField
+table ClaimSubject { node:uint (id: 0); column:uint = 4294967295 (id: 1);   // a column of a Table or a SampledField
+  name:string (id: 2); }  // what the script calls it: `lines` (Circle, field.py:18)
 
 /// Something a viewer will take as true, and on what grounds. For people and agents: nothing drawn depends on it.
 table Claim {
@@ -42,13 +43,14 @@ table Claim {
 
 - **It lies beside the scene and points into it,** so no node and no column gets a field for it, and it enters no key. When a claim is on screen follows from its nodes.
 - **One thing may stand on two grounds:** the solar wind's path is computed and its look staged; an aurora's place is computed, its height and brightness are not. That is two claims about one subject, so the review page groups its list by subject, or a reader sees a contradiction.
+- **What the film says without a claim** is a second list below the first, and never a finding: sentences of the narration with a figure in them, texts and axes with a figure that no claim is about, pictures and rows without a source. The danger is in what the author didn't think to claim. It appears only in a film that claims something.
 - **States shown as a movement.** Pictures that are each computed for their own instant, run together as if one thing moved, are `Computed` with a line in `changed` ("shown as a movement; the model has no time"), and not `Between`, whose ends are measured. The guide gives it as an example, since viewers misread exactly this.
 - **Texts and no numbers,** since people and agents read them and nothing computes with them.
 - **Nothing is refused.** A measured or computed claim without a source or a model stands in the review page's list as open. Whether a claim is *true* is judged by whoever reviews the film.
 
 ## What a script says
 
-To be settled by `C3`; what the study asks for:
+The words are on the SDK's side (`c8/claims`); what the study asked for:
 
 - `source=` and `unit=` on `P.Rows`, `P.Field`, a sampled table and a picture, where the numbers come in and the author has them at hand. That alone makes a claim without a sentence, and is worth having first.
 - One call for a sentence, with its grounds, what shows it, and what is changed.
