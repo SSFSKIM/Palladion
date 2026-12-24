@@ -42,6 +42,7 @@ class Layer:
     blur: float
     map: np.ndarray  # from the layout to the frame
     draws: list  # each one's map in the layer
+    reds: list  # how red the paint of each is
 
     def at(self, x=0.0, y=0.0) -> np.ndarray:
         """Where the layout's point is seen."""
@@ -84,7 +85,8 @@ def frames(tmp_path, pld_ir):
             assert got.returncode == 0, got.stdout + got.stderr
             frame = json.loads(got.stdout)
             flat = [_map(d) for d in frame["overlay"]["steps"][0].get("draws", [])] if frame.get("overlay") else []
-            out.append(Frame([Layer(_number(x.get("z", 0)), _number(x.get("blur", 0)), _map(x["seen"][0]), [_map(d) for d in x["draws"]])
+            out.append(Frame([Layer(_number(x.get("z", 0)), _number(x.get("blur", 0)), _map(x["seen"][0]), [_map(d) for d in x["draws"]],
+                                    [_number(d["paint"]["value"]["color"]["x"]) if d["paint"]["type"] == "SolidPaint" else 0 for d in x["draws"]])
                               for x in (frame.get("world") or {}).get("layers", [])], flat))
         return out
     return of
@@ -674,11 +676,11 @@ def test_a_lamp_goes_by_what_stands_at_a_distance_and_lights_what_stands_at_anot
 
 
 def test_what_is_drawn_beside_another_may_lie_in_one_layer_with_it(frames):
-    under, over = dot(), dot()
+    under, over = dot(color=P.WHITE), dot(color=P.BLACK)
     s = scene(P.VGroup(under, over).at_distance(9), dot(3).at_distance(30))
     under.node.paint_order = under.node.beside(over.node)
-    s.play(s.camera.animate.travel(3), under.animate.shift(P.RIGHT), over.animate.shift(2 * P.RIGHT))
-    assert [d[4] for d in frames(s, 10)[0].world[1].draws] == pytest.approx([2, 1])
+    s.play(s.camera.animate.travel(3))
+    assert frames(s, 5)[0].world[1].reds == [0, 1]
 
 
 # -- what is refused, and what to write -------------------------------------------------------------------
