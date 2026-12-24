@@ -10,10 +10,11 @@ the exact renderer's pictures of the same frames.
 | Paused frames | Whole picture | Worst place | Places under 9.75, of 18 | Its edges alone | All but the edges |
 |---|---:|---:|---:|---:|---:|
 | `diorama`, 4 | **9.61** | **9.12** | 6 | 9.61 | 9.99 |
+| `hub_gear`, 1 | **9.62** | **9.38** | 13 | 9.62 | 10.00 |
 | `gearbox`, 4 | **9.56** | **9.15** | 11 | 9.55 | 9.86 |
 | `classroom`, 4 | **8.47** | **6.77** | 18 | 8.49 | 9.88 |
 
-Means of the frames, and the worst place of any, on the fiftieth as it closed for new work (4b3ac101a7). On trial heads before it, with other lamps, all but the edges stood at 9.02 and then 9.73 in `gearbox`, and at 8.74 and 9.13 in `classroom`.
+Means of the frames, and the worst place of any, on the fiftieth as it closed for new work (4b3ac101a7), `hub_gear` on 383ae9ed84 from just before. On trial heads before it, with other lamps, all but the edges stood at 9.02 and then 9.73 in `gearbox`, and at 8.74 and 9.13 in `classroom`.
 In `classroom` seven pixels of ten lie at an edge, so what is wrong on the chairs' tubes counts as edges.
 
 **In motion the same faults are seen sooner, and one scene flickered.** Two stretches of 24 frames at 60 a second, with blur as a finished video has it, on a trial head from before the fiftieth (dfcfb2201), whose metal was further off:
@@ -45,6 +46,7 @@ The first eight frames gave the same figures within 0.3, but for `classroom`'s f
 | 6.8 to 7.4 | `classroom`, the chairs in front | tubes without their dark rims and stripes, and the metal trays under the desks one flat grey where the exact picture has a dark band across them | polished metal knows how much of the sky is hidden round about, and not whether the mirrored direction is open | 3d-light, rays along the mirrored direction |
 | 9.1 | `diorama`, the lake under its shore (279, 135) | the water in the shade is too red, by 21 codes on average along the far shore, and in blocks along the near one | the same, on water | the same rays |
 | 9.1 to 9.3 | `diorama`, the waterfall (201, 45) | threads thinner than a pixel come out as dots | four places in a pixel | study 4 |
+| 9.4 | `hub_gear`, the spokes | about a pixel wide, they come out dotted | four places in a pixel | study 4 |
 | 9.15 to 9.3 | `gearbox`, the spare gear and the wheels behind the glass | the gaps between the teeth lit where they are dark | the same as the chairs | the same rays |
 
 The causes are read from the difference picture and from what 3d-light and C9 know of the code. Every tile's score: [`lit-stills.json`](stretch/lit-stills.json).
@@ -61,7 +63,7 @@ The causes are read from the difference picture and from what 3d-light and C9 kn
 One neighbour isn't enough for the floor: brass that faces brass, between the teeth of a gear, shows the second. [Record](stretch/mirror.json).
 
 **Edges by themselves are at the limit, not over it.** With exact light and nothing else wrong, four places in a pixel leave the worst place of a paused frame at 9.66 to 9.70 (480 by 270; `classroom`, `diorama`, `gearbox`) and 9.75 (`kirchhoff`,
-1920 by 1080); eight places leave 9.80 to 9.89. Bright lines a pixel wide on black are harder: `hub_gear` at 480 by 270, where nothing but edges is wrong, stands at 9.24 and 9.36. At 1080p its spokes are four times as wide. The bright slivers that jump on `gearbox`'s rims while it turns are the hardest case known: 9.65 to 9.87, sharp, at 1080p.
+1920 by 1080); eight places leave 9.80 to 9.89. Bright lines a pixel wide on black are harder: `hub_gear` at 480 by 270, where nothing but edges is wrong, stands at 9.38. At 1080p its spokes are four times as wide. The bright slivers that jump on `gearbox`'s rims while it turns are the hardest case known: 9.65 to 9.87, sharp, at 1080p.
 "Its edges alone" in the first table is lower, because metal that is too light is brightest there.
 
 ## What the finished file takes away
