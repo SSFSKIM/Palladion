@@ -153,8 +153,8 @@ std::string mismatch(const SizeContext& c) {
   if (p[View].hash != f.description->view->hash || p[Scene].hash != f.description->scene3->hash || p[Steps].u != view->view3d.steps3d)
     return "the shutter's motion does not match the prepared description";
   if (c.width != view->width + 2 * margin || c.height != view->height + 2 * margin) return "the shutter's views have another margin than the prepared one";
-  if (p[Steps].u < 4 || p[Steps].u % 4) return "the shutter takes four steps or a multiple of it";
-  if (p[Overlays].u && (p[Overlays].u != p[Steps].u || p[Overlays].u > kOverlays)) return "the shutter takes one overlay, or one for each of its steps, eight at the most";
+  if (!steps_fit(p[Steps].u)) return "the shutter takes two steps, four or a multiple of it";
+  if (!overlays_fit(p[Overlays].u)) return "the shutter takes one overlay, or two, four or eight";
   const auto& inputs = c.nodes.front()->inputs;
   if (inputs[Seen].size() != 1 || inputs[Layer].size() != has_layer(*f.description->scene3)) return "the shutter's motion takes one view, and its transparent layer where the frame has any";
   if (inputs[Formulas].size() != view->view3d.surface_groups) return "the shutter's surfaces do not match the prepared description";

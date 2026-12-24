@@ -24,7 +24,9 @@ TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
   EXPECT_TRUE(ran({}, 8).contains(lookup));
   EXPECT_FALSE(ran({}, 8, false).contains(lookup)) << "no caller asked for it";
   EXPECT_TRUE(ran({.steps = 4}, 4).contains(lookup));
-  EXPECT_FALSE(ran({.steps = 6}, 6).contains(lookup)) << "no step lies in the middle of its half";
+  EXPECT_FALSE(ran({.steps = 6}, 6).contains(lookup)) << "it takes four or a multiple";
+  EXPECT_TRUE(ran({.steps = 2}, 8).contains(lookup)) << "a frame described at its views' instants";
+  for (U overlays : {1u, 2u, 4u, 8u}) EXPECT_TRUE(ran({.steps = 2, .overlays = overlays, .moving_overlay = true}, 8).contains(lookup)) << overlays;
   EXPECT_TRUE(ran({.overlay = true}, 8).contains(lookup));
   EXPECT_TRUE(ran({.moving_overlay = true}, 8).contains(lookup));
   for (const Shutter& s : {Shutter{.glass = true}, {.cards = true}, {.shapes = true}}) {
@@ -35,6 +37,48 @@ TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
   EXPECT_FALSE(ran({}, 8, true, true).contains(lookup)) << "ids are of a step";
   EXPECT_EQ(ran({.way = 0, .dims = true}, 8), ran({.way = 0}, 8)) << "the light's mean is one view";
   EXPECT_NE(ran({.way = 0, .dims = true}, 8, false), ran({.way = 0}, 8));
+}
+
+// Of a frame described at its views' instants, a quarter and three quarters into the shutter.
+TEST(Shutter, WhatTurnsGoesOnTurningBetweenTheTwoMomentsAndPastThem) {
+  const Meshes meshes;
+  // Three quarters of a turn a shutter in the picture's plane, growing and going right, while the camera goes up. 100 px
+  // show 10 units.
+  const auto model = [](double t) {
+    const double a = 4.7 * t, size = std::exp(.4 * t), x = std::cos(a) * size, y = std::sin(a) * size;
+    return scene::Mat4{float(x), float(y), 0, 0, float(-y), float(x), 0, 0, 0, 0, float(size), 0, float(2.5 * t - 1), .2f, 0, 1};
+  };
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {10, 10};
+  for (const float t : {.25f, .75f}) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -t, -10, 1}, schema::Projection::Orthographic, 0, 10, .1f, 100.f});
+  b.view(v);
+  scene::Draw3 d;
+  d.mesh = meshes.cube;
+  d.model = {model(.25), model(.75)};
+  d.material = {{1, 1, 1, 1}, 0, .5f, {}};
+  b.draw3(d);
+  const auto frame = b.finish();
+  const auto pixel = [&](double t, float x, float y) {
+    const auto m = model(t);
+    return std::array{50 + 10 * double(m[0] * x + m[4] * y + m[12]), 50 - 10 * (double(m[1] * x + m[5] * y + m[13]) - t)};
+  };
+  for (const U view : {0u, 1u}) {
+    const auto motion = prepare_motion(*frame, 100, 100, view, 0, 1);
+    ASSERT_EQ(motion.size(), 1u);
+    for (const auto& [x, y] : {std::array{1.f, 1.f}, {-1.f, .4f}, {0.f, 0.f}}) {
+      const auto at = pixel(view / 2. + .25, x, y);
+      const double px[4] = {at[0], at[1], (100. - 10) / 99.9, 1};
+      for (int e = 0; e < 2; ++e) {
+        const auto end = pixel(view / 2. + e / 2., x, y);
+        for (int row = 0; row < 2; ++row) {
+          double moved = 0;
+          for (int c = 0; c < 4; ++c) moved += motion[0].end[e][row][c] * px[c];
+          EXPECT_NEAR(moved, end[std::size_t(row)] - at[std::size_t(row)], .001) << view << ' ' << e << ' ' << row;
+        }
+      }
+    }
+  }
 }
 
 TEST(Shutter, AFlatObjectsMotionIsThatOfItsPlane) {
@@ -82,8 +126,8 @@ TEST(Shutter, TheMarginHoldsWhatComesIn) {
     return ShutterData(std::make_shared<const FrameData>(desc, s, resources, store)).margin;
   };
   // The fastest thing moves 1.8 units in a shutter, at 9 units' distance: 1080 / (2 * 9 * tan(.45)) px a unit, and its
-  // near side a little more. A view needs a quarter of that.
-  const float px = 1.8f * 1080 / (2 * 9 * std::tan(.45f)) / 4;
+  // near side a little more. A view needs 5/16 of that: it is that far from its half's farther end.
+  const float px = 1.8f * 1080 / (2 * 9 * std::tan(.45f)) * 5 / 16;
   EXPECT_GE(margin(1), px);
   EXPECT_LE(margin(1), 1.5f * px + 16);
   EXPECT_EQ(margin(.01f), 16u);

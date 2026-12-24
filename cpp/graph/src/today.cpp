@@ -135,7 +135,8 @@ bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
   const scene::Scene3& s3 = *d.scene3;
   if (!roots.two_views || roots.ids || (s3.draws.empty() && s3.cards.empty() && !scene::lit(s3))) return false;
   const std::size_t steps = scene::scene3_steps(d);
-  return steps >= 4 && steps % 4 == 0 && scene::moving_steps(d) > 1 && (d.overlay.size() <= 1 || (d.overlay.size() == steps && steps <= 8));
+  const std::size_t over = d.overlay.size();
+  return (steps == 2 || (steps >= 4 && steps % 4 == 0)) && scene::moving_steps(d) > 1 && (over < 3 || over == 4 || over == 8);
 }
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots) {
@@ -221,7 +222,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const std::optional<NodeRef>& n = v.size() == 1 ? v[0] : v[k];
     return n ? Input::of(*n) : Input::absent();
   };
-  const bool agree = (v3.size() == 1 || v3.size() == steps) && (ov.size() <= 1 || ov.size() == steps);
+  const bool agree = pair || ((v3.size() == 1 || v3.size() == steps) && (ov.size() <= 1 || ov.size() == steps));
   if (!agree) {
     BuildResult r;
     r.errors.push_back({"wiring", std::nullopt, "engine.composite", {}, {},
@@ -230,16 +231,19 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     return r;
   }
   std::vector<Input> view_in, overlay_in;
-  for (std::size_t k = 0; k < steps; ++k) {
+  if (pair)
+    for (const auto& n : ov) overlay_in.push_back(n ? Input::of(*n) : Input::absent());
+  for (std::size_t k = 0; k < steps && !pair; ++k) {
     view_in.push_back(at(v3, k));
     overlay_in.push_back(d.overlay.empty() ? Input::absent() : at(ov, k));
   }
+  if (overlay_in.empty()) overlay_in.push_back(Input::absent());
   const Value look = Value::u32(std::uint32_t(view.look));
   NodeRef comp;
   if (pair && roots.wide[0]) {
-    // The views show the shutter's two halves from their middles (view3d's shutter_step.h, part()); both are lit as in the
-    // middle of the whole, or a thing that takes from both would stand out where a lamp dims.
-    const std::uint32_t steps = std::uint32_t(steps3), first = steps / 4, second = steps / 2 + steps / 4;
+    // The views show the shutter's two halves from about their middles (view3d's shutter_step.h, step_of()); both are lit as
+    // at the step after the whole's middle, or a thing that takes from both would stand out where a lamp dims.
+    const std::uint32_t steps = std::uint32_t(steps3), first = steps / 4, second = steps - 1 - first;
     const auto what = [&](std::uint32_t step) { return Params{Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(roots.wide[0]), Value::u32(roots.wide[1])}; };
     First taken;
     Fronts taken_fronts;
@@ -262,7 +266,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     };
     // All of the first view; by what it shows the second one, in the tiles where it is wanted.
     Params all = what(steps);
-    all.push_back(Value::u32(ov.size() > 1 ? steps : 0));
+    all.push_back(Value::u32(ov.size() > 1 ? std::uint32_t(ov.size()) : 0));
     const NodeRef one = b.add("engine.surfaces.wide", what(first), {surfaces, {}});
     const Input light = lit(one, first, &taken);
     layer(light, first, {});
@@ -274,11 +278,11 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const NodeRef under = b.add("engine.surfaces.under.wide", what(first), {surfaces, {motion}, {need}});
     const Input below = lit(under, first);
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
-                 {surfaces, {need, motion}, {light, later, below}, {Input::of(under)}, ov.size() > 1 ? overlay_in : std::vector<Input>{overlay_in[0]}, std::move(glass)});
+                 {surfaces, {need, motion}, {light, later, below}, {Input::of(under)}, std::move(overlay_in), std::move(glass)});
   } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
                                     Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},
-                 {surfaces, ov.size() > 1 ? overlay_in : std::vector<Input>{overlay_in[0]}});
+                 {surfaces, std::move(overlay_in)});
   } else {
     comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size), look},
                  {std::move(view_in), std::move(overlay_in)});

@@ -6,7 +6,8 @@
 namespace palladion::render::view3d::raster_test {
 
 struct Shutter {
-  U steps = 8;
+  U steps = 8;  // each in the middle of its part of the shutter
+  U overlays = 0;         // of `moving_overlay`, where they are not as many as the steps
   int only = -1;          // one step alone, as a held frame at that instant has it
   float way = 1;          // of the motion below
   bool display = false;   // one still draw is display-referred
@@ -35,7 +36,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   v.frame_size = {8.f * float(width) / float(height), 8.f};
   std::vector<float> times;
   for (U k = 0; k < s.steps; ++k)
-    if (s.only < 0 || int(k) == s.only) times.push_back(s.way * float(k) / float(s.steps));
+    if (s.only < 0 || int(k) == s.only) times.push_back(s.way * (float(k) + .5f) / float(s.steps));
   for (float t : s.pan ? times : std::vector{0.f}) {
     const float a = .12f * t;
     if (s.ortho) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, .6f * t, 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 12000.f});
@@ -78,9 +79,9 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   using P = std::array<float, 5>;
   const auto overlays = [&] {
     if (s.overlay || s.moving_overlay)
-      for (std::size_t k = 0; k < (s.moving_overlay ? times.size() : 1); ++k) {
+      for (std::size_t k = 0, n = !s.moving_overlay ? 1 : s.overlays ? s.overlays : times.size(); k < n; ++k) {
         scene::Draw2 d;
-        d.opacity = 1 - .01f * float(s.moving_overlay ? 8 * k / times.size() : 0);
+        d.opacity = 1 - .01f * float(8 * k / n);
         b.overlay_step({d});
       }
   };

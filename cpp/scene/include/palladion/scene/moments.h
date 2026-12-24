@@ -1,0 +1,47 @@
+// A blurred frame that is described at two moments, a quarter and three quarters into its shutter, at the others. Within a
+// shutter, a 120th of a second and less, what moves does so evenly: what lies in space goes straight on by its origin and
+// turns and grows evenly about it, and of the overlay a draw's place, its colour and the points of its outline lie on
+// straight lines through the two.
+#pragma once
+#include <array>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "palladion/scene/description.h"
+
+namespace palladion::scene {
+
+/// A PathData resource's extent in its own coordinates, x0 y0 x1 y1; nothing for one that cannot be read.
+using PathExtent = std::function<std::optional<std::array<float, 4>>(const Hash&)>;
+
+/// How far something goes, in pixels, in the part of the shutter that one drawing of it stands for: as far as a thing
+/// goes in an eighth of the shutter that goes 4 px in all of it.
+inline constexpr double kMomentReach = 0.5;
+inline constexpr std::size_t kMostMoments = 8;
+
+/// One, two, four or eight steps, each at the middle of an equal part of the shutter. Empty where the two moments do not
+/// show the same things in the same order (another text, an outline of other pieces): the frame then has to be described
+/// at each of its steps. They hold what they need of the description's steps, but not its pins.
+std::vector<std::shared_ptr<const OverlayStep>> overlay_moments(const FrameDescription& two, double pixels_per_unit,
+                                                                const PathExtent& extent);
+
+/// Where something is that two of its places tell, `a` a quarter into the shutter and `b` three quarters.
+class Between {
+ public:
+  using Place = std::array<double, 16>;  // affine, column after column
+  /// `step`: what the times asked for are whole multiples of, 1, 2 or 4 sixteenths of the shutter.
+  Between(const Place& a, const Place& b, int step = 1);
+  /// `sixteenths` of the shutter after its start, 0 to 16.
+  Place at(int sixteenths) const;
+
+ private:
+  using Three = std::array<double, 9>;  // three rows of three
+  Place a_, b_;
+  // How it turns and grows in one, two, four and eight sixteenths, and in as many back but the last.
+  Three on_[4], back_[3];
+  bool straight_ = false;  // each point by itself: half a turn between the two and more has no root
+};
+
+}  // namespace palladion::scene

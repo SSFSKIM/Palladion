@@ -34,7 +34,7 @@ static_assert(sizeof(GlassPush) == shaders::push::view_motion::layer::size);
 struct ShapePush {
   Address clip, ends, now, from, to, indices;
   float scale, code;
-  U cull, under;
+  U cull, under, two, none = 0;
   Address nearest = 0, given = 0;
 };
 static_assert(sizeof(ShapePush) == shaders::push::view_shape::g::size);
@@ -486,9 +486,9 @@ std::string mismatch(const SizeContext& c) {
     return "the shutter's views have no prepared data, or another frame's";
   if (p[View].hash != f.description->view->hash || p[Scene].hash != f.description->scene3->hash || p[Steps].u != view->view3d.steps3d)
     return "the shutter does not match the prepared description";
-  if (p[Steps].u < 4 || p[Steps].u % 4) return "the shutter takes four steps or a multiple of it";
-  if (const std::size_t n = c.nodes.front()->inputs[Overlay].size(); n > 1 && (n != p[Steps].u || n > kOverlays))
-    return "the shutter takes one overlay, or one for each of its steps, eight at the most";
+  if (!steps_fit(p[Steps].u)) return "the shutter takes two steps, four or a multiple of it";
+  if (const std::size_t n = c.nodes.front()->inputs[Overlay].size(); !overlays_fit(n))
+    return "the shutter takes one overlay, or two, four or eight";
   if (c.nodes.front()->inputs[Surfaces].size() != view->view3d.surface_groups) return "the shutter's surfaces do not match the prepared description";
   return "";
 }
@@ -568,10 +568,10 @@ void upload(const CpuContext& c, U fits, const Member& member) {
   for (U v = 0; v < kViews; ++v) {
     const Part p = part(v, steps);
     raster_step::upload(c.frame, p.step, target(f.width(), f.height(), margin), c.stream[slot(v, Uniforms)], c.stream[slot(v, Records)]);
-    // Both by the light and with the colours of the shutter's middle: most tiles are the first view's alone, and beside one
-    // that takes from both they would stand out where a lamp dims or something fades.
-    raster_step::light_at(c.frame, steps / 2, c.stream[slot(v, Uniforms)]);
-    raster_step::materials_at(c.frame, steps / 2, c.stream[slot(v, Records)]);
+    // Both by the light and with the colours of the shutter's middle, which lies between two steps: most tiles are the first
+    // view's alone, and beside one that takes from both they would stand out where a lamp dims or something fades.
+    raster_step::light_before(c.frame, steps / 2, c.stream[slot(v, Uniforms)]);
+    raster_step::materials_before(c.frame, steps / 2, c.stream[slot(v, Records)]);
     put_motions(*f.producers.shutter, v, c.stream[slot(v, Motions)]);
   }
   regions::composite_step::upload(c, Tables);
@@ -881,7 +881,7 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U
     const ShapePush push{e->address(c.uses[3][0]) + draw * sizeof(DrawRecord), e->address(c.uses[2][0]) + s.motions[view].size() * sizeof(DrawMotion) + i * sizeof(DrawEnds),
                          streams + surface->vertices(p.step), streams + surface->vertices(p.from), streams + surface->vertices(p.to),
                          streams + surface->triangles(p.step), p.scale, draw_code(draw),
-                         data.view3d.double_sided[draw] ? 0u : 1u + data.view3d.mirrored(p.step, draw), under, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
+                         data.view3d.double_sided[draw] ? 0u : 1u + data.view3d.mirrored(p.step, draw), under, steps == 2, 0, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
     e->draw(pipeline, &push, sizeof push, surface->indices());
   }
   e->end();
@@ -900,7 +900,7 @@ bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
 ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : view(std::move(data)) {
   const auto& f = *view;
   const auto& v = f.view3d;
-  double longest = 0;
+  double longest = 0;  // of the ways from a view's instant to its half's ends
   bool unknown = false;
   const auto still = [](const DrawMotion& m) { return std::ranges::all_of(std::as_bytes(std::span(&m, 1)), [](std::byte b) { return b == std::byte{}; }); };
   for (U k = 0; k < kViews; ++k) {
@@ -911,7 +911,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
         const auto& m = motions[k][draw];
         if (still(m) && !changes(f.source->scene3->draws[draw])) continue;
         if (v.surface(draw)) unknown = true;
-        else longest = std::max(longest, longest_motion(f.mesh(draw).bounds, v.records[std::size_t(p.step) * v.record_count + draw].mvp, m, p.scale, f.width, f.height));
+        else longest = std::max(longest, longest_motion(f.mesh(draw).bounds, v.records[std::size_t(p.step) * v.record_count + draw].mvp, m, p.scale * p.reach(), f.width, f.height));
       }
     for (const auto& card : v.cards) {
       const auto& m = motions[k][card.draw];
@@ -923,11 +923,11 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
             const float at = g.xf[axis] * g.box[corner & 1 ? 2 : 0] + g.xf[2 + axis] * g.box[corner & 2 ? 3 : 1] + g.xfe[axis];
             box.lo[axis] = std::min(box.lo[axis], at), box.hi[axis] = std::max(box.hi[axis], at);
           }
-      longest = std::max(longest, longest_motion(box, v.records[std::size_t(p.step) * v.record_count + card.draw].mvp, m, p.scale, f.width, f.height));
+      longest = std::max(longest, longest_motion(box, v.records[std::size_t(p.step) * v.record_count + card.draw].mvp, m, p.scale * p.reach(), f.width, f.height));
     }
   }
-  // A view stands for as long before its instant as after it. Two px more, for the reads between pixels.
-  margin = std::min(most_margin(f.height), tiles(U(std::min(longest / 2 + 2, 65535.))) * kTile);
+  // Two px more, for the reads between pixels.
+  margin = std::min(most_margin(f.height), tiles(U(std::min(longest + 2, 65535.))) * kTile);
   if (unknown) margin = std::max(margin, usual_margin(f.height));
   if (wide) margin = margin <= usual_margin(f.height) ? usual_margin(f.height) : most_margin(f.height);
   // The same motions where the frame begins `margin` px in: with x = x' - margin, and all of it moved by as much.
@@ -942,7 +942,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
     if (v.surface(draw) && changes(f.source->scene3->draws[draw])) changing.push_back(draw);
   for (U k = 0; k < kViews && !changing.empty(); ++k) {
     const Part p = part(k, v.steps3d);
-    ends[k] = prepare_ends(*f.source, f.width, f.height, changing, p.from, p.to);
+    ends[k] = prepare_ends(*f.source, f.width, f.height, changing, p.step, p.from, p.to);
     for (auto& m : ends[k])
       for (auto& e : m.end)
         for (int row : {0, 1})

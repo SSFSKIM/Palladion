@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -22,6 +23,7 @@
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/scene/moments.h"
 
 namespace palladion::render::source {
 
@@ -54,13 +56,65 @@ bool has_3d(const scene::FrameDescription& d) { return d.scene3 && (!d.scene3->d
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
     : scene_(std::move(scene)), worker_(scene_, options) {}
 
+std::array<std::uint32_t, 2> blurred_size(const graph::ResolvedPreset& preset, bool two_views) {
+  if (!two_views || preset.group(view3d::kShutter).empty()) return {};
+  return {preset.table.settings->output_width, preset.table.settings->output_height};
+}
+
+static std::optional<std::array<float, 4>> extent_of(std::span<const std::uint8_t> path) {
+  flatbuffers::Verifier verifier(path.data(), path.size());
+  if (path.empty() || !verifier.VerifyBuffer<schema::PathData>(nullptr)) return std::nullopt;
+  const auto* points = flatbuffers::GetRoot<schema::PathData>(path.data())->points();
+  if (!points || points->size() < 2) return std::nullopt;
+  std::array<float, 4> box{INFINITY, INFINITY, -INFINITY, -INFINITY};
+  for (std::uint32_t i = 0; i + 1 < points->size(); ++i) {
+    const float at = float(points->Get(i));
+    box[i % 2] = std::min(box[i % 2], at), box[2 + i % 2] = std::max(box[2 + i % 2], at);
+  }
+  return box;
+}
+
+std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
+  if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments) return nullptr;
+  ir::Diagnostics later;  // what is wrong is said by the description at every step
+  auto two = worker_.describe(frame, {2, blur.shutter.angle}, later);
+  if (!two || later.has_errors()) return nullptr;
+  const bool still = scene::scene3_steps(*two) == 1;
+  // The rays that light a moving frame ask for its every step.
+  if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]) || two->around ||
+                 shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)))
+    return nullptr;
+  auto steps = scene::overlay_moments(*two, double(blur.size[1]) / two->view->frame_size[1], [&](const ir::Hash& path) {
+    const auto [at, is_new] = extents_.try_emplace(path);
+    if (is_new) at->second = extent_of(resources_of(scene_)(path));
+    return at->second;
+  });
+  if (steps.empty() && !two->overlay.empty()) return nullptr;
+  // The composite takes one or every step; those that are the same are drawn once.
+  if (still && steps.size() > 1) {
+    std::vector<std::shared_ptr<const scene::OverlayStep>> every;
+    for (std::size_t k = 0; k < blur.shutter.steps; ++k) every.push_back(steps[k * steps.size() / blur.shutter.steps]);
+    steps = std::move(every);
+  }
+  if (steps == two->overlay) return two;
+  auto out = std::make_shared<scene::FrameDescription>(*two);
+  out->overlay = std::move(steps);
+  scene::seal(*out);
+  return out;
+}
+
+std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
+  if (auto two = at_two(frame, blur)) return two;
+  return worker_.describe(frame, blur.shutter, diagnostics);
+}
+
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
-  if (!blur.only_3d) return worker_.describe(frame, blur.shutter, diagnostics);
+  if (!blur.only_3d) return blurred(frame, blur, diagnostics);
   // What lies in the 3D pass is read at the frame's start under any shutter, so both descriptions answer alike.
   if (!scene_->draws_3d()) return worker_.describe(frame, {}, diagnostics);
   if (!flat_) {
     ir::Diagnostics later;  // what is wrong at a later step than the first is nothing to a frame that has the first alone
-    auto out = worker_.describe(frame, blur.shutter, later);
+    auto out = blurred(frame, blur, later);
     if (out && has_3d(*out)) {
       for (const ir::Diagnostic& i : later.items()) diagnostics.add(*i.code, i.message);
       return out;
@@ -69,7 +123,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t 
   auto out = worker_.describe(frame, {}, diagnostics);
   flat_ = out && !has_3d(*out);
   if (!out || flat_) return out;
-  return worker_.describe(frame, blur.shutter, diagnostics);
+  return blurred(frame, blur, diagnostics);
 }
 
 std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, const Blur& blur,
@@ -162,7 +216,8 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   return maker_.make(
       name,
       [&](ir::Diagnostics& diagnostics) {
-        return workers_->describe(frame, {eval::Shutter::of(maker_.settings()), maker_.flat()}, diagnostics);
+        const graph::TodayRoots& roots = maker_.roots();
+        return workers_->describe(frame, {eval::Shutter::of(maker_.settings()), maker_.flat(), blurred_size(maker_.preset(), roots.two_views && !roots.ids)}, diagnostics);
       },
       resources_of(workers_->scene), workers_->brought);
 }
@@ -295,7 +350,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const auto& nodes = built.graph->nodes();
   const bool in_3d = std::ranges::any_of(
       nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });
-  const auto light = in_3d ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
+  // An overlay that moves within the shutter is several to the processors, and one submission's passes to the GPU.
+  const bool moving = std::ranges::any_of(description->overlay, [&](const auto& step) { return step->hash != description->overlay[0]->hash; });
+  const auto light = in_3d && !moving ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
   try {
     for (const auto& node : nodes) {
       // Empty until the node's own preparation: a section already published is never built

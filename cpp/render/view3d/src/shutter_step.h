@@ -24,6 +24,9 @@ inline constexpr Address kOwn = 2 * kViews;
 inline constexpr U kGeneral = 2, kGlass = 3;  // the kinds of tile that search
 inline constexpr Address kList = 8 + 4 * kMost;
 inline constexpr U kOverlays = 8;  // the most that a shutter has
+constexpr bool overlays_fit(std::size_t n) { return n < 3 || n == 4 || n == kOverlays; }
+// Two: the frame is described at its views' own instants (scene/moments.h).
+constexpr bool steps_fit(U n) { return n == 2 || (n && n % 4 == 0); }
 inline constexpr Address kOverlayRef = 16;
 struct Params {
   U width, height, tiles_across, tiles_down;
@@ -122,16 +125,22 @@ bool display_glass(const void* frame);
 // Whether a surface given as a formula has another shape at another step.
 bool changes(const scene::Draw3&);
 
-// A view in the middle of its half of the shutter. Step s opens at s / steps, so the shutter's end lies one past the last
-// step: what moves goes on for that long as it went since the middle.
+// A view's half of the shutter. Step s stands at (s + 1/2) / steps: of two steps each is in the middle of its half, and of
+// a multiple of four none is, so the first view takes the one after its half's middle and the second the one before. The
+// half's first and last steps are half a step inside its ends: what moves goes on to them as it went between the two.
 struct Part {
   U step, from, to;
   float scale, at, begin, end;
+  // The longer of its ways from its instant to its half's ends, of the whole half.
+  float reach() const { return std::max(at - begin, end - at) / (end - begin); }
 };
+constexpr U step_of(U view, U steps) { return view ? steps - 1 - steps / 4 : steps / 4; }
 inline Part part(U view, U steps) {
-  const U half = steps / 2;
-  return {view * half + half / 2, view * half, view ? steps - 1 : half, view ? float(half) / float(half - 1) : 1.f,
-          float(2 * view + 1) / 4, float(view) / 2, float(view + 1) / 2};
+  const U half = steps / 2, step = step_of(view, steps);
+  const float at = (float(step) + .5f) / float(steps), begin = float(view) / 2, end = float(view + 1) / 2;
+  // prepare_motion() finds where the half's ends have a thing; what changes its shape goes as far as between the views.
+  if (steps == 2) return {step, 0, 1, 1.f, at, begin, end};
+  return {step, view * half, view * half + half - 1, float(half) / float(half - 1), at, begin, end};
 }
 // A step's camera; and what draw_code.slang's depths of it are made with: of a range that begins at the eye, as fine as
 // one 10,000 times as long as it is far away.

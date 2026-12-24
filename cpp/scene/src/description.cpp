@@ -42,6 +42,12 @@ std::shared_ptr<const StopList> make_stop_list(std::vector<GradientStop> stops, 
 
 void seal(Draw3& d) { d.leaf = draw3_leaf(d); }
 void seal(ShaderCall& c) { c.hash = shader_call_hash(c); }
+void seal(FrameDescription& d) {
+  std::vector<Hash> steps;
+  for (const auto& s : d.overlay) steps.push_back(s->hash);
+  d.digest = sections_digest(d.view->hash, d.scene3->hash, steps, nullptr, d.view->look, d.effects);
+  if (d.around) d.digest = digest_with(d.digest, *d.around);
+}
 
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
                                                      std::vector<std::shared_ptr<const void>> blocks,
@@ -224,11 +230,8 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   d->scene3 = std::move(scene3_);
   d->overlay = std::move(overlay_);
   d->pins = std::move(pins_);
-  std::vector<Hash> steps;
-  steps.reserve(d->overlay.size());
-  for (const auto& s : d->overlay) steps.push_back(s->hash);
   d->effects = std::move(effects_);
-  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look, d->effects);
+  seal(*d);
   *this = DescriptionBuilder{};
   return d;
 }

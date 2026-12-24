@@ -148,7 +148,7 @@ std::string mismatch(const SizeContext& c) {
     return "the shutter's lookup has no prepared data, or another frame's";
   if (p[View].hash != f.description->view->hash || p[Scene].hash != f.description->scene3->hash || p[Steps].u != view->view3d.steps3d)
     return "the shutter does not match the prepared description";
-  if (const std::size_t k = n.inputs[Overlay].size(); k > 1 && (k != p[Steps].u || k > kOverlays)) return "the shutter takes one overlay, or one for each of its steps, eight at the most";
+  if (const std::size_t k = n.inputs[Overlay].size(); !overlays_fit(k)) return "the shutter takes one overlay, or two, four or eight";
   if (n.inputs[Motion].size() != kViews) return "the shutter takes the motion of each of its views";
   if (n.inputs[Below].size() > 1 || n.inputs[Lit].size() != kViews + n.inputs[Below].size()) return "the shutter takes two lit views, and one of the layer under the first with its surfaces";
   if (n.inputs[Layer].size() != (has_layer(*f.description->scene3) ? kViews : 0)) return "the shutter takes a transparent layer for each of its views where the frame has any";

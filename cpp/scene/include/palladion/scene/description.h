@@ -522,6 +522,8 @@ class DescriptionBuilder {
 /// Sets a record's hash from its values.
 void seal(Draw3& d);
 void seal(ShaderCall& c);
+/// The digest from the sections' hashes.
+void seal(FrameDescription& d);
 
 /// An overlay step over `draws` (pointers into `blocks`) with `header`, and its hashes.
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,

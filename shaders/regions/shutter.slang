@@ -412,7 +412,8 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
         if (alike(k, 0, tile)) code |= 1u << (16u + 2u * k);
         else plain = false;
         if (see && alike(k, 1, tile)) code |= 2u << (16u + 2u * k);
-        const float reach = longest[k] * 0.5 + 1.0;
+        const float4 time = g.views[k].time;
+        const float reach = longest[k] * max(time.x - time.y, time.z - time.x) / (time.z - time.y) + 1.0;
         if (any(float2(lo) < reach) || any(float2(hi) + reach > float2(g.p->size))) plain = false;
         code |= clamp(instantsOver(longest[k], g.p->least), 1u, 255u) << (8u * k);
     }
@@ -776,10 +777,11 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
 static const uint DISPLAY_GLASS = 16u, SHARP_ONE = 32u;
 
 // How many overlays the shutter has: with several, one for each step.
-static const uint kOverlays = 8u;
+static const uint kOverlays = 8u;  // the moments of a shutter that an overlay is laid over: one of each, or fewer that stand for as many each
 uint overlays() { return g.flags >> 16u; }
-uint4 overlayOf(uint k, uint2 out, uint width) {
-    const OverlayRef r = g.overlays[k];
+// The one at a moment.
+uint4 overlayOf(uint moment, uint2 out, uint width) {
+    const OverlayRef r = g.overlays[moment * overlays() / kOverlays];
     return r.pixels == nullptr ? uint4(0u) : overlayRecord(r.pixels, r.tiles, out, width);
 }
 
@@ -1024,7 +1026,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     if (overlays() > 1u) {
         raw = overlayOf(0u, out, extent.x);
         bool varies = false;
-        for (uint k = 1; k < overlays(); ++k) varies = varies || any(overlayOf(k, out, extent.x) != raw);
+        for (uint k = 1; k < overlays(); ++k) varies = varies || any(overlayOf(k * kOverlays / overlays(), out, extent.x) != raw);
         if (varies) {
 #ifndef GIVEN
             if (again) shadeOver<kind, true>(tile, xy);
@@ -1076,7 +1078,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
 // own, and steps in a row that have the same one as one run, as a frame of plain steps has them (compose_common.slang).
 void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     const uint2 out = xy - g.p->margin;
-    const uint width = g.p->size.x - 2u * g.p->margin, steps = overlays(), half = steps / 2u;
+    const uint width = g.p->size.x - 2u * g.p->margin, steps = kOverlays, half = steps / 2u;
     const float2 at = float2(xy) + 0.5;
     float4 ow[kOverlays];
     float3 s[kOverlays];
@@ -1193,7 +1195,7 @@ void csSearch(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     if (any(xy < g.p->margin) || any(xy >= g.p->size - g.p->margin)) return;
     const float2 at = float2(xy) + 0.5;
     for (uint k = 0; k < 2u; ++k) {
-        const uint n = instants(k, tile), half = overlays() / 2u;
+        const uint n = instants(k, tile), half = overlays() > 1u ? kOverlays / 2u : 0u;
         search(k, tile, at, xy, n, 0.5 * float(k), 0.5);
         if (half != 0u && n % half != 0u) search(k, tile, at, xy, (n + half - 1u) / half * half, 0.5 * float(k), 0.5);
     }

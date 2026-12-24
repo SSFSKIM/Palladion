@@ -46,8 +46,9 @@ Target target_of(const FrameData&, std::uint32_t width, std::uint32_t height);
 void upload(const void* frame, std::uint32_t step, const Target&, std::span<std::byte> uniforms, std::span<std::byte> records);
 /// Its light at `light`, where a view is lit as at another step than its own.
 void light_at(const void* frame, std::uint32_t light, std::span<std::byte> uniforms);
-/// The colours and materials of another step than the draws' places.
-void materials_at(const void* frame, std::uint32_t step, std::span<std::byte> records);
+/// The same, and the colours and materials of the draws, as between two steps, `light` and the one before it.
+void light_before(const void* frame, std::uint32_t light, std::span<std::byte> uniforms);
+void materials_before(const void* frame, std::uint32_t step, std::span<std::byte> records);
 void record(graph::RecordContext&, const Pipelines&, std::uint32_t step, const Target&);
 /// The same once more in some of its tiles, over what is there: what a pixel shows without its nearest draw. Its pass's
 /// uses are the first one's, the colour ReadWrite, and these two. With kAll it is that view itself in those tiles, and nothing

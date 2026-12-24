@@ -1054,11 +1054,35 @@ void light_at(const void* context, U light, std::span<std::byte> uniforms) {
   std::memcpy(uniforms.data() + offsetof(StepUniforms, lightDir), from.lightDir, sizeof from.lightDir + sizeof from.lightE);
 }
 
-void materials_at(const void* context, U step, std::span<std::byte> to) {
+void light_before(const void* context, U light, std::span<std::byte> uniforms) {
+  const auto& steps = frame(context).view3d.steps;
+  const StepUniforms &a = steps[light - 1], &b = steps[light];
+  StepUniforms to;
+  std::memcpy(&to, uniforms.data(), sizeof to);
+  const auto mean = [](float x, float y) { return x == y ? x : (x + y) / 2; };
+  for (U c = 0; c < 4; ++c) to.env[c] = mean(a.env[c], b.env[c]);
+  for (U l = 0; l < kMaxLights; ++l) {
+    // A lamp that one of them doesn't have has no direction there.
+    const auto none = [&](const StepUniforms& u) { return u.lightDir[l][0] == 0 && u.lightDir[l][1] == 0 && u.lightDir[l][2] == 0; };
+    const StepUniforms &from = none(a) ? b : a, &till = none(b) ? a : b;
+    for (U c = 0; c < 3; ++c) to.lightDir[l][c] = mean(from.lightDir[l][c], till.lightDir[l][c]);
+    to.lightDir[l][3] = mean(a.lightDir[l][3], b.lightDir[l][3]);
+    for (U c = 0; c < 4; ++c) to.lightE[l][c] = mean(a.lightE[l][c], b.lightE[l][c]);
+  }
+  std::memcpy(uniforms.data(), &to, sizeof to);
+}
+
+void materials_before(const void* context, U step, std::span<std::byte> to) {
   const auto& v = frame(context).view3d;
-  constexpr std::size_t kFrom = offsetof(DrawRecord, base), kBytes = offsetof(DrawRecord, meta) - kFrom;
-  for (std::size_t i = 0; i < v.draw_count; ++i)
-    std::memcpy(to.data() + i * sizeof(DrawRecord) + kFrom, &v.records[std::size_t(step) * v.record_count + i].base, kBytes);
+  constexpr std::size_t kFrom = offsetof(DrawRecord, base), kFloats = (offsetof(DrawRecord, meta) - kFrom) / sizeof(float);
+  const auto at = [&](U k, std::size_t draw) { return v.records[std::size_t(k) * v.record_count + draw].base; };
+  for (std::size_t i = 0; i < v.draw_count; ++i) {
+    std::array<float, kFloats> m, n;
+    std::memcpy(m.data(), at(step - 1, i), sizeof m), std::memcpy(n.data(), at(step, i), sizeof n);
+    for (std::size_t c = 0; c < kFloats; ++c)
+      if (m[c] != n[c]) m[c] = (m[c] + n[c]) / 2;
+    std::memcpy(to.data() + i * sizeof(DrawRecord) + kFrom, m.data(), sizeof m);
+  }
 }
 
 void upload(const void* context, U k, const Target& t, std::span<std::byte> uniforms, std::span<std::byte> to) {

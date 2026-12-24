@@ -44,6 +44,7 @@ cpp/scene/src/hashes.cpp 1
 cpp/scene/src/leaf4.cpp 0
 cpp/scene/src/math_identity.cpp 0
 cpp/scene/src/memo.h 0
+cpp/scene/src/moments.cpp 2
 cpp/scene/src/open.cpp 0
 cpp/scene/src/program.h 0
 cpp/scene/src/readers.cpp 14
