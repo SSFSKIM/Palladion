@@ -37,7 +37,7 @@ table FieldRead { field:uint (id: 0); column:uint (id: 1); component:uint (id: 2
 ```
 
 - `resources.fbs`: `ColumnData` gets a third form, `halves:[ushort]`, 16-bit floats, for tables too. One of the three is there.
-- `expr.fbs`: a leaf `Field`; `index` names the FieldRead, and `a`, `b`, `c` are the place along the axes, as many as there are. NaN where one of them is NaN.
+- `expr.fbs`: a leaf `Field`; `index` names the FieldRead, and its operands are the place along the axes, as many as there are, and last the moment, in seconds along the samples. NaN where one of them is NaN. The moment is as a rule a read of the field's `SampleTime`, so it follows the reader's time as every read does; an author may ask for another on purpose, for the change since the start (`C12-package-shaders`, 2026-12-24).
 - *Where a field stands along its samples is a property of its node* and not an expression in the record, as a table's is: so it takes a number, an expression or a track, and a script plays a gas slower with `animate`. Its reader's time counts, as for all that a definition says.
 - `package.fbs`: `ShaderTexture` may name a field's node and a column in place of an image or a shader's texture.
 
@@ -92,6 +92,7 @@ P.ShaderTexture("absorption.slang", spectrum=gas["heat"])
 - **The axes are written in the order the array has them.** An image, a map and `np.meshgrid` have y first, `y=..., x=...`; an array `a[ix, iy]` is `x=..., y=...`. Libraries differ here and a square array can't tell, so the script says it. A read is by x, y, z whatever that order: `relief(u, v)`.
 - **`(first, last)`** are the places of the first and the last sample, `(90, -90)` where the first row is the top one. Under `wrap="x"` the second number is where the axis begins again, one step after its last sample. A list of places is taken too; where they are not even, the SDK puts the table from place to index in front of the leaf.
 - **One array is one column,** and calling the field reads it. A dict has several, `gas["heat"]` is one, called or handed on in the same way.
+- **`at=`** reads another moment than the field's own: `gas["heat"](x, y) - gas["heat"](x, y, at=0)`.
 - **From plain numbers it gives a number,** by the same rule as the engine; from anything that changes, a value. So it goes wherever a formula does: a plot of a cut, a colour, a counter, and with `plot_implicit_curve` the contour lines.
 - **`from_samples(fps, samples, ..., time=)`** is as in `P.Rows`: moments come first in each array, and `velocity` says what happens between them. Here it is the record's `flow`; its numbers are along x, y, z, whatever the order of the axes.
 - A value that isn't finite is refused at the author's line, which names a second column for the holes.
