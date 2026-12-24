@@ -88,6 +88,14 @@ float baseKeep() { return FOLDS != 0 && cU(C_BASE+3) != 0u ? 0.0f : 1.0f; }
 bool opaqueTile(uint draw, bool solid) {
   return FOLDS != 0 && (cU(C_BASE+3) != 0u || (solid && (gDraws[draw*G2_DRAW_WORDS+10u]&2u) != 0u));
 }
+// How much of a pixel a shape covers of which only the places are for sure.
+uint placesOrArea(uint cov, uint places) {
+#ifdef LIGHT
+  return coverOf(cov,places);
+#else
+  return places*1024u;
+#endif
+}
 // What a drawing covers of a pixel in part mixes what was there with itself, laid over all of it; and a pixel is the mean
 // of its fragments. Both of encoded values as in a flat drawing, or with LIGHT of light.
 uint4 partly(Drawn d, uint4 below, uint cov) {
@@ -98,6 +106,24 @@ uint4 partly(Drawn d, uint4 below, uint cov) {
   return blend(d.mode,below,scaled(d.color,cov));
 #endif
 }
+#ifdef LIGHT
+// Which of a pixel's 64 places a shape covers says how several lie to one another in it, but how much it covers only to a
+// place: a floor's thin lines sparkle far away. So the area is kept too, where the places bear it out, which they don't
+// where a path covers itself; and what covers little of a pixel in all, or leaves little of it free, is laid by areas, each
+// as if by chance over the others, which is off by less than half of the square of that little.
+uint coverOf(uint cov, uint places) {
+  return abs(int(cov)-int(places*1024u)) <= 4096 ? cov : places*1024u;
+}
+struct Uneven {
+  uint sum;
+  [mutating] void add(uint cov) { sum += min(cov,65536u-cov); }
+  float byPlaces() { return smoothstep(0.15f,0.35f,float(sum)*(1.0f/65536.0f)); }
+};
+uint4 meanOf(Fragments of, uint4 byAreas, Uneven uneven) {
+  const float k = uneven.byPlaces();
+  return k == 0.0f ? byAreas : k == 1.0f ? meanOf(of) : fixedOfLight(lerp(lightOfFixed(byAreas),lightOfFixed(meanOf(of)),k));
+}
+#endif
 uint4 meanOf(Fragments of) {
 #ifdef LIGHT
   float4 sum = float4(0.0f);
