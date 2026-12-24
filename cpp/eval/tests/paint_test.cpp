@@ -369,7 +369,7 @@ TEST(AtRest, WhatDoesNotFitTogetherIsRefusedByName) {
   });
   says("a change of shape moves its points and not its net's", [](Pkg& s, std::uint32_t n, std::uint32_t) {
     const auto during = s.frames(4);
-    s.become(n, {square(s)}, during);
+    s.become(n, {s.path(0, unit_square())}, during);
     s.t().root = during;
   });
   says("lies under a RestMesh, which holds nothing", [](Pkg& s, std::uint32_t, std::uint32_t net) { s.path(net, unit_square()); });

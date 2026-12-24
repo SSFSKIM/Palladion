@@ -904,21 +904,6 @@ TEST(GlyphOutlines, ALetterBecomesAnotherShapeAndComesBack) {
   EXPECT_EQ(root(still).overlay()->steps()->Get(0)->draws()->size(), root(later).overlay()->steps()->Get(0)->draws()->size());
 }
 
-TEST(GlyphOutlines, HaveNoPaintAndNoDrawingAtRestOfTheirOwn) {
-  for (const bool painted : {false, true}) {
-    const std::string said = refused([&](Film& f, std::uint32_t during, std::uint32_t, std::uint32_t triangle) {
-      auto& s = f.s;
-      const std::uint32_t letter = three_items(s, true, s.group()).glyphs[1];
-      auto next = std::make_unique<S::PathAlternateT>();
-      next->source = s.captured({letter, 0}, {triangle}, during, straight(s, progress(s, during)));
-      if (painted) next->fill_paint = std::make_unique<S::PaintUseT>();
-      else next->rest = 0;
-      s.pkg->composition->nodes[letter]->kind.AsGlyph()->outlines.push_back(std::move(next));
-    });
-    EXPECT_TRUE(has(said, "its outline 1 has a paint or a drawing at rest of its own")) << said;
-  }
-}
-
 // ------------------------------------------------------------------ warps
 
 TEST(WarpOfADrawing, StandsWhileChoiceKeepsTheValueItHadAtItsStart) {
@@ -1113,6 +1098,21 @@ TEST(OutlineCapture, WhatCannotBeAnEndIsRefusedByName) {
     change(f, {node, 1}, {b}, d);
   });
   EXPECT_TRUE(has(self, "EXPR_READ_CYCLE") || has(self, "CAPTURE_CYCLE") || has(self, "comes back to itself")) << self;
+}
+
+TEST(GlyphOutlines, HaveNoPaintAndNoDrawingAtRestOfTheirOwn) {
+  for (const bool painted : {false, true}) {
+    const std::string said = refused([&](Film& f, std::uint32_t during, std::uint32_t, std::uint32_t triangle) {
+      auto& s = f.s;
+      const std::uint32_t letter = three_items(s, true, s.group()).glyphs[1];
+      auto next = std::make_unique<S::PathAlternateT>();
+      next->source = s.captured({letter, 0}, {triangle}, during, straight(s, progress(s, during)));
+      if (painted) next->fill_paint = std::make_unique<S::PaintUseT>();
+      else next->rest = 0;
+      s.pkg->composition->nodes[letter]->kind.AsGlyph()->outlines.push_back(std::move(next));
+    });
+    EXPECT_TRUE(has(said, "its outline 1 has a paint or a drawing at rest of its own")) << said;
+  }
 }
 
 TEST(OutlineCapture, AnEndOnAnotherCardIsTakenOntoItsPlane) {
