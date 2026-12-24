@@ -41,7 +41,10 @@ struct MirrorFrame {
     uint things;       // two words a draw: the number of its first triangle (shade.slang), and where, from here, the draws of a
                        // structure that begins with it are, the second first
     float seen;        // codes of 255: a surface that is less certain than this sends more rays
+    float rises;       // how often such a one stands in the list, by how many times that it is off, no more than `times`
+    uint times;
     float aimed;       // how many of those go where the first have found light, as a share
+    uint pad0, pad1;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -65,9 +68,10 @@ struct MirrorTable {
 struct Mirror {
     MirrorFrame* frame;
     Shaded* shaded;
-    uint* own;           // the list's dispatch, and the counts below; then the surfaces, two words each
+    uint* own;           // the list's dispatch, and the counts below; then the surfaces, two words each: the pixel, and which of
+                         // its surfaces with, from the 8th bit on, the how manieth time it is
     Ray* rays;           // by pixel, then by Surface::index, `first` each
-    uint* listed;        // likewise: 0, or one more than its place in the list
+    uint* listed;        // likewise: 0, or one more than its first place in the list, and from kTimes on how many it has after that
     Ray* more;           // of the list, `own` each
     uint64_t table;      // MirrorTable
 };
@@ -91,6 +95,7 @@ LobeTableAt lobes() {
 }
 
 static const uint kOwnHead = 16u;  // words
+static const uint kTimes = 28u;  // a surface stands in the list as often as it is unsure
 static const uint kCount = 4u, kRest = 5u, kGiven = 6u, kAsked = 8u;
 
 uint2 size() { return uint2(camera()->width, camera()->height); }
@@ -633,9 +638,10 @@ Heard gather(uint2 p, Surface f, Asking v, Mirrors m, bool all) {
             const float beside = (abs(x) == 2 ? .5 : 1.0) * (abs(y) == 2 ? .5 : 1.0) / (1.0 + dot(aside, aside));
             for (uint i = 0; i < g.frame->first; ++i) take(h, v, m, c, fill, g.rays[from + i], at, beside);
             if (!all) continue;
-            const uint place = g.listed[from / g.frame->first];
-            if (place == 0u) continue;
-            for (uint i = 0; i < g.frame->own; ++i) take(h, v, m, c, fill, g.more[(place - 1u) * g.frame->own + i], at, beside);
+            const uint word = g.listed[from / g.frame->first];
+            if (word == 0u) continue;
+            const uint first = ((word & (1u << kTimes) - 1u) - 1u) * g.frame->own, end = first + ((word >> kTimes) + 1u) * g.frame->own;
+            for (uint i = first; i < end; ++i) take(h, v, m, c, fill, g.more[i], at, beside);
         }
     return h;
 }
@@ -659,23 +665,26 @@ void csShare(uint3 id : SV_DispatchThreadID) {
         const Heard h = gather(p, f, v, mirrorsOf(v.s, v.flat), false);
         // The even set is surer than as many rays thrown would be.
         if (h.weight > 0.0) keep(p, f.index, v, h);
-        if (g.frame->own == 0u || (h.weight * h.weight > 4.0 * h.squares && offBy(v, h, 4.0) < g.frame->seen)) continue;
+        const float off = offBy(v, h, 4.0) / max(g.frame->seen, 1e-3);
+        if (g.frame->own == 0u || (h.weight * h.weight > 4.0 * h.squares && off < 1.0)) continue;
+        const uint times = clamp(uint(off * g.frame->rises), 1u, g.frame->times);
         uint o;
-        InterlockedAdd(g.own[kCount], 1u, o);
-        if (o >= g.frame->list) continue;  // the frame is drawn again
-        InterlockedMax(g.own[0], (o + 64u) / 64u);
-        g.own[kOwnHead + 2u * o] = p.x | p.y << 16, g.own[kOwnHead + 2u * o + 1u] = k;
-        g.listed[at] = o + 1u;
+        InterlockedAdd(g.own[kCount], times, o);
+        if (o + times > g.frame->list) continue;  // the frame is drawn again
+        InterlockedMax(g.own[0], (o + times + 63u) / 64u);
+        for (uint n = 0; n < times; ++n) g.own[kOwnHead + 2u * (o + n)] = p.x | p.y << 16, g.own[kOwnHead + 2u * (o + n) + 1u] = k | n << 8;
+        g.listed[at] = o + 1u | times - 1u << kTimes;
     }
 }
 
-bool listedAt(uint n, out uint2 p, out Surface f) {
-    p = 0u, f = {};
+bool listedAt(uint n, out uint2 p, out Surface f, out uint time) {
+    p = 0u, f = {}, time = 0u;
     if (n >= min(g.own[kCount], g.frame->list)) return false;
     const uint at = g.own[kOwnHead + 2u * n];
     p = uint2(at & 0xffffu, at >> 16);
     const Surfaces surfaces = { t.others, t.k, t.s, t.more };
-    f = surfaceAt(surfaces, int2(p), g.own[kOwnHead + 2u * n + 1u]);
+    const uint which = g.own[kOwnHead + 2u * n + 1u];
+    f = surfaceAt(surfaces, int2(p), which & 255u), time = which >> 8;
     return true;
 }
 [shader("compute")]
@@ -684,7 +693,8 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
     t = *(MirrorTable*)g.table;
     uint2 p;
     Surface f;
-    if (!listedAt(id.x, p, f)) return;
+    uint time;
+    if (!listedAt(id.x, p, f, time)) return;
     const Asking v = askingOf(p, f);
     const Mirrors m = mirrorsOf(v.s, v.flat);
     const AroundLight c = *sky();
@@ -714,7 +724,7 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
         }
         for (uint k = 0; k < aimsCount; ++k) aims[k].share /= sum;
     }
-    for (uint i = 0; i < g.frame->own; ++i) g.more[id.x * g.frame->own + i] = rayFor(v, m, c, p, g.frame->first + i);
+    for (uint i = 0; i < g.frame->own; ++i) g.more[id.x * g.frame->own + i] = rayFor(v, m, c, p, g.frame->first + time * g.frame->own + i);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -722,7 +732,8 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
     t = *(MirrorTable*)g.table;
     uint2 p;
     Surface f;
-    if (!listedAt(id.x, p, f)) return;
+    uint time;
+    if (!listedAt(id.x, p, f, time) || time != 0u) return;
     const Asking v = askingOf(p, f);
     const Heard h = gather(p, f, v, mirrorsOf(v.s, v.flat), true);
     if (h.weight > 0.0) keep(p, f.index, v, h);

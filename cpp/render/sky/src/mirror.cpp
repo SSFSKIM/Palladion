@@ -37,9 +37,12 @@ struct MirrorFrame {
   U mask, room, list;
   float reach;
   U lit, lamps, kinds, casts, takes, things;
-  float seen, aimed;
+  float seen, rises;
+  U times;
+  float aimed;
+  U pad[2];
 };
-static_assert(sizeof(MirrorFrame) == 64);
+static_assert(sizeof(MirrorFrame) == 80);
 struct MirrorTable {
   A others, rest, rest_sent, round_rest, k, s, more, part, a, b, light, sent, scene, casters, veils;
   U round_room, has;
@@ -58,6 +61,9 @@ constexpr U kCount = 4, kRest = 5, kGiven = 6;               // words of it
 constexpr float kWide = .3f;
 // Codes: noise as fine as a pixel is seen from about 1.4. And how many of the second rays are aimed at found light.
 constexpr float kSeen = 1, kAimed = .5f;
+// A surface stands in the list as often as this times how many times kSeen it is off by, up to kTimes.
+constexpr float kRises = .7f;
+constexpr U kTimes = 4;
 
 Fragment plan(std::span<const NodeShape> nodes, bool own) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
@@ -151,7 +157,7 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   const Places at = places(n, view);
   std::byte* to = c.stream[Values].data();
   MirrorFrame f{};
-  f.first = q.first, f.own = q.own, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = kSeen, f.aimed = kAimed;
+  f.first = q.first, f.own = q.own, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = kSeen, f.rises = kRises, f.times = kTimes, f.aimed = kAimed;
   f.mask = moments_of(step, U(scene::scene3_steps(d)), n.params[kWhole].u != 0);
   f.reach = n.params[kReach].f[0];
   f.room = U(c.sizes.output_bytes[0][view3d::MirrorRest] / view3d::kMirrorBytes), f.list = U((c.sizes.slots[Own] - kOwnHead) / 8);
