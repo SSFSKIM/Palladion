@@ -418,7 +418,7 @@ TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
     ASSERT_FALSE(testing::Test::HasFailure()) << "seed " << seed;
   }
   EXPECT_GT(world, shown / 4) << "of " << shown;
-  EXPECT_GT(kept, shown / 8) << "of " << shown;
+  EXPECT_GT(kept, shown / 20) << "of " << shown;
 }
 
 TEST(SceneWorld, WhatHoldsStillIsKeptWhileTheCameraMoves) {

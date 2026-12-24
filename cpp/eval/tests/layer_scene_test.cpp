@@ -313,5 +313,17 @@ TEST(LayerLayout, AnUnevenFrameShowsNoLayer) {
   EXPECT_NE(w.refused().find("uneven"), std::string::npos);
 }
 
+TEST(Lens, AnOrthographicCameraHasNoneToOpen) {
+  const auto parallel = [](World& w) { w.s.pkg->composition->nodes[w.camera]->kind.AsCamera()->projection = S::Projection::Orthographic; };
+  World shut, stated, moved;
+  for (World* w : {&shut, &stated, &moved}) parallel(*w);
+  shut.s.base(shut.camera, P::Aperture, constant({0}));
+  EXPECT_TRUE(shut.built());
+  stated.s.base(stated.camera, P::Aperture, constant({0.1}));
+  EXPECT_NE(stated.refused().find("is orthographic and has an aperture of 0.1"), std::string::npos);
+  moved.s.tween(moved.camera, P::Aperture, moved.whole, constant({0}), constant({0.1}));
+  EXPECT_NE(moved.refused().find("is orthographic and has its aperture animated"), std::string::npos);
+}
+
 }  // namespace
 }  // namespace palladion::eval::test

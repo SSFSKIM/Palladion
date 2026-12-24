@@ -873,12 +873,15 @@ void Writer::blurred(Draw2& d, const eval::EvaluatedPaint& g, const Affine2d& pl
   paint_with(d, it->paint, place, tint, fade, g.inverse);
 }
 
-std::shared_ptr<const PictureContent> Writer::content_of(std::uint32_t source, const Scene& sc, KeptPicture* kept) {
-  if (!kept || !ctx_.clock) return make_content(source, sc, nullptr);
+std::uint64_t Writer::content_ran(std::uint32_t source) const {
   // The resident scene's user is one whose picture never varies: no Content step of it runs, and any scene shows the same.
   const std::vector<std::uint64_t>& ran = ctx_.clock->content_at;
-  const std::uint64_t changed = ran.empty() ? 0 : ran[std::size_t(o_.picture_slot[source])];
-  if (kept->content && changed <= kept->made_at) {
+  return ran.empty() ? 0 : ran[std::size_t(o_.picture_slot[source])];
+}
+
+std::shared_ptr<const PictureContent> Writer::content_of(std::uint32_t source, const Scene& sc, KeptPicture* kept) {
+  if (!kept || !ctx_.clock) return make_content(source, sc, nullptr);
+  if (kept->content && content_ran(source) <= kept->made_at) {
     if (ctx_.check && make_content(source, sc, nullptr)->hash != kept->content->hash) memo_defect(ctx_, "picture", source);
     return kept->content;
   }
@@ -927,17 +930,21 @@ void Writer::content_walk(std::uint32_t source, const Passed& from, const Scene&
 
 std::shared_ptr<const PictureContent> Writer::make_content(std::uint32_t source, const Scene& sc, KeptPicture* kept) {
   std::vector<Draw2> out;
+  std::vector<DrawGroup> groups = content_drawn(source, sc, kept, out);
+  return make_picture_content(std::move(out), std::move(groups));
+}
+
+std::vector<DrawGroup> Writer::content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out) {
+  const bool layer = prep(source).layered;
   eval::GroupRuns runs(e_, source);
   if (kept) kept->listed.clear();
-  content_walk(source, {kIdentity, 1, 1, 1, !prep(source).layered}, sc, kept, out, [&](std::uint32_t i, const Passed&, std::uint32_t count) {
+  content_walk(source, {kIdentity, 1, 1, 1, !layer}, sc, kept, out, [&](std::uint32_t i, const Passed&, std::uint32_t count) {
     if (!e_.grouped.empty()) runs.add(e_.group_of[i], count);
-    if (kept && count && prep(source).layered) kept->listed.push_back({i, std::uint32_t(out.size()) - count, count});
+    if (kept && count && layer) kept->listed.push_back({i, std::uint32_t(out.size()) - count, count});
   });
-  std::vector<DrawGroup> groups;
-  if (!e_.grouped.empty())
-    groups = listed(runs.made([&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
-                              [&](std::uint32_t i) { return node(sc, i)[P::Visible][0] != 0; }));
-  return make_picture_content(std::move(out), std::move(groups));
+  if (e_.grouped.empty()) return {};
+  return listed(runs.made([&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
+                          [&](std::uint32_t i) { return node(sc, i)[P::Visible][0] != 0; }));
 }
 
 void Writer::content_draws(std::uint32_t i, std::uint32_t source, const Passed& from, const Scene& sc, KeptPicture* kept,
@@ -1022,18 +1029,23 @@ void Writer::apart_draws(std::uint32_t top, std::size_t k, const Scene& sc, std:
 }
 
 std::shared_ptr<const OverlayStep> Writer::layer_content(std::uint32_t node, const Scene& sc) {
-  KeptPicture* kept = ctx_.oracle || ctx_.pictures.empty() ? nullptr : &ctx_.pictures[std::size_t(o_.picture_slot[node])];
-  std::shared_ptr<const PictureContent> held = kept ? kept->content : nullptr;
+  // As content_of keeps a picture's, but as the step that a SeenLayer has, whose draws are hashed for it alone.
   picture_scene_ = &sc;
-  const std::shared_ptr<const PictureContent> content = content_of(node, sc, kept);
-  if (kept && kept->step && held == content) return kept->step;
-  std::vector<const Draw2*> order;
-  order.reserve(content->draws.size());
-  for (const Draw2& d : content->draws) order.push_back(&d);
-  std::shared_ptr<const OverlayStep> step = make_overlay_step(std::move(order), {content}, std::nullopt);
-  if (!content->groups.empty()) step = with_groups(std::move(step), content->groups);
-  if (kept) kept->step = kept->content == content ? step : nullptr;
-  return step;
+  KeptPicture* kept = ctx_.oracle || ctx_.pictures.empty() || !ctx_.clock ? nullptr : &ctx_.pictures[std::size_t(o_.picture_slot[node])];
+  const bool holds = kept && kept->step && content_ran(node) <= kept->made_at;
+  if (holds && !ctx_.check) return kept->step;
+  const std::size_t refused = unresolved_.size();
+  std::vector<Draw2> out;
+  std::vector<DrawGroup> groups = content_drawn(node, sc, holds ? nullptr : kept, out);
+  std::shared_ptr<const OverlayStep> step = own_overlay_step(std::move(out), std::move(groups), std::nullopt);
+  if (holds) {
+    if (step->hash != kept->step->hash) memo_defect(ctx_, "layer", node);
+    return kept->step;
+  }
+  if (!kept || unresolved_.size() != refused) return step;
+  kept->made_at = ctx_.clock->advance;
+  if (!kept->step || kept->step->hash != step->hash) kept->step = step;  // else a step ran and changed nothing
+  return kept->step;
 }
 
 std::vector<SeenLayer> Writer::world_layers(const Scene& sc) {

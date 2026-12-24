@@ -778,7 +778,7 @@ void Preparer::layers() {
   };
   using P = S::PropertyId;
   using K = EvalStep::Kind;
-  if (e_.camera >= 0) take(std::uint32_t(e_.camera), K::Transform, {P::VerticalFov, P::LensShift, P::Aperture, P::FocusDistance});
+  if (e_.camera >= 0) take(std::uint32_t(e_.camera), K::Transform, {P::VerticalFov, P::LensShift, P::Aperture, P::FocusDistance, P::NearClip});
   if (e_.view_group != kWorldFrame) take(e_.view_group, K::Paint), take(e_.view_group, K::Transform);
   for (const LayerPrep& l : e_.layers) {
     take(l.node, K::Transform, {P::WorldChoice, P::Distance, P::LayerOpacity});
