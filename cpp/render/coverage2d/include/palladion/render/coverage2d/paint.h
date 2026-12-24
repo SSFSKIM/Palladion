@@ -44,11 +44,29 @@ struct PlacedGradient {
   std::shared_ptr<const ColourList> list;
 };
 
+// A blurred picture's cells (soft.h makes them).
+struct Cells {
+  uint32_t width = 0, height = 0;
+  bool colour = false;
+  std::vector<uint32_t> words;  // as PICTURE_KEPT's
+  ir::Hash name;                // of all that made them
+  uint32_t pitch() const { return colour ? 2 * width : (width + 1) / 2; }
+  uint32_t at(uint32_t x, uint32_t y, uint32_t channel) const {  // channel 3 of an alpha alone is its one
+    const uint32_t w = words[size_t(y) * pitch() + (colour ? 2 * x + channel / 2 : x / 2)];
+    return (colour ? channel : x) & 1 ? w >> 16 : w & 0xffffu;
+  }
+};
+struct PlacedPicture {
+  std::array<uint32_t, PICTURE_WORDS> place{};  // the words of the table in it are the table's to fill
+  std::shared_ptr<const Cells> kept, narrow;    // either may be missing
+  std::array<int, 4> reach{};                   // the pixels it can show in: from, up to
+};
+
 struct Paint {
   std::array<float, 4> color{};  // solid: premultiplied, encoded. A gradient: its opacity in [3]
   uint32_t entity = 0;
   uint32_t what = PAINT_SOLID;   // PAINT_WHAT's word
-  uint32_t gradient = 0;         // of Paints::gradients
+  uint32_t gradient = 0;         // of Paints::gradients, or of its pictures
 
   uint32_t kind() const { return what & 15u; }
   uint32_t blend() const { return PAINT_BLEND(what); }
@@ -56,14 +74,22 @@ struct Paint {
   bool opaque() const { return plain() ? color[3] == 1 : (what & PAINT_OPAQUE) != 0; }
 };
 
-// A step's, by draw.
+// Is the mean of blends the blend of the means, where one side varies?
+constexpr bool linear_blend(uint32_t mode) { return mode == BLEND_NORMAL || mode == BLEND_SCREEN || mode == BLEND_MULTIPLY; }
+
+struct GroupTable;  // groups.h
+
+// A step's, by draw, then those of draws that took over groups (groups.h).
 struct Paints {
   std::span<const Paint> draws;
   std::span<const PlacedGradient> gradients;
+  std::span<const PlacedPicture> pictures{};
   std::optional<C4> base;  // what the draws lie on, opaque; nothing where absent
+  const GroupTable* groups = nullptr;
 
-  Paints(std::span<const Paint> d, std::span<const PlacedGradient> g = {}, std::optional<C4> b = {})
-      : draws(d), gradients(g), base(b) {}
+  Paints(std::span<const Paint> d, std::span<const PlacedGradient> g = {}, std::optional<C4> b = {}, const GroupTable* t = nullptr,
+         std::span<const PlacedPicture> p = {})
+      : draws(d), gradients(g), pictures(p), base(b), groups(t) {}
   Paints(const std::vector<Paint>& d) : draws(d) {}
   size_t size() const { return draws.size(); }
   const Paint* data() const { return draws.data(); }
@@ -78,7 +104,17 @@ Paint paint_of(const scene::Draw2& draw, const scene::Affine2d& px, int width, i
 // The draw's geometry to pixels, before any rounding to binary32.
 scene::Affine2d to_pixels(const scene::Draw2& draw, const std::optional<scene::OverlayHeader>& header, float px, int width, int height);
 // The colour at pixel (x, y).
-C4 colour_at(const Paint& paint, std::span<const PlacedGradient> gradients, int x, int y);
+C4 colour_at(const Paint& paint, const Paints& of, int x, int y);
+inline C4 colour_at(const Paint& paint, std::span<const PlacedGradient> gradients, int x, int y) {
+  return colour_at(paint, Paints({}, gradients), x, y);
+}
+// What a blurred picture holds at pixel (x, y), encoded and premultiplied, before the draw's tint or opacity.
+C4 picture_at(const PlacedPicture& picture, int x, int y);
+
+// sRGB-encoded and linear light, premultiplied; what a colour has beyond its alpha is light added to it.
+C4 to_linear(const C4& encoded);
+C4 to_encoded(const C4& linear);
+std::span<const uint32_t> encode_table();
 C4 blend(uint32_t mode, const C4& below, const C4& colour);
 inline bool replaces(uint32_t mode, const C4& colour) { return mode == BLEND_NORMAL && colour[3] == 1u << 24; }
 // What it lets through of the 3D scene where it covers.
@@ -88,9 +124,10 @@ float keep_of(const Paint& paint, const C4& colour);
 struct PaintTable {
   std::vector<uint32_t> words;
   std::vector<std::array<uint32_t, 2>> at;  // by gradient: its place, its list, from the table's start
+  std::vector<uint32_t> pictures;           // by picture: its place
 };
-PaintTable paint_table(std::span<const PlacedGradient> gradients, size_t row_words);
+PaintTable paint_table(const Paints& paints, size_t row_words);
 // A draw's row.
-std::array<uint32_t, PAINT_WORDS> paint_row(const Paint& paint, std::span<const PlacedGradient> gradients, const PaintTable& table);
+std::array<uint32_t, PAINT_WORDS> paint_row(const Paint& paint, const Paints& of, const PaintTable& table);
 
 }  // namespace palladion::render::coverage2d

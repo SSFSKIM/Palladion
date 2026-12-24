@@ -40,6 +40,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import nodes as N
+from palladion.paint.node import carry
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp, PathVerb, PropertyId
@@ -297,6 +298,7 @@ class _Tracing:
             n = getattr(type(node), prop).components
             v = tuple(node.read(prop, i) for i in range(n)) if node.clips(prop) else node.base(prop)
             setattr(line, prop, v[0] if isinstance(v, tuple) and n == 1 else v)
+        carry(node, line)
         node.add(line)
 
     def _keep(self) -> int:
@@ -544,6 +546,8 @@ def _drawn(node) -> bool:
         return True
     if isinstance(node, N.Path) and len(node.verbs):
         return True
+    if isinstance(node, N._Paint):  # what paints a shape has no box
+        return False
     if not isinstance(node, (N.Path, N.Group, N.Tracker)):
         return True
     return any(_drawn(c) for c in node.children)

@@ -52,6 +52,17 @@ def test_a_curve_that_ripples_between_manims_points_is_the_edge() -> None:
     assert off(area.get_anchors(), ax, ripple, 0, 3) < .006
 
 
+def test_the_shares_an_edge_needs_come_once_each_in_order(monkeypatch) -> None:
+    class Near:
+        def off(self, p):  # so far off, up to a share of a half
+            return np.where(p[..., 0, 0] < .5, .1, 0.)
+
+    monkeypatch.setattr(_area_edge, "MOST", 64)
+    us = np.array([0., .25, .5, .5, -0., 1.])
+    got = _area_edge.needed([(Near(), lambda u: np.stack([u, u], axis=-1)[None])], us, moving=True)
+    assert len(got) > 20 and got.tolist() == sorted(set(got.tolist())) and set(us.tolist()) <= set(got.tolist())
+
+
 def test_a_curve_manims_points_are_close_to_keeps_them(monkeypatch) -> None:
     ax = P.Axes((0, 4), (0, 3), within=AT)
     v = P.ValueTracker(1.)

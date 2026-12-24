@@ -96,6 +96,7 @@ struct Pending {  // a Submit waiting for its resource frames
 struct Conn {
   int fd = -1;
   bool greeted = false;
+  bool no_edit = false;  // Hello's
   std::optional<std::uint64_t> request;  // queued or running, not yet answered
   bool withdrew = false;  // a Withdraw of `request` has been read (the cancel is admitted once in a session)
   bool closing = false;  // after a protocol error or refusal: read nothing more, close once flushed
@@ -159,6 +160,7 @@ class Server {
   std::uint64_t next_conn_ = 1;
   Clock::time_point last_activity_ = Clock::now();
   bool stopping_ = false;
+  bool begun_ = false;  // JobRegistry::beside_the_first_job
   const char* stopping_why_ = "the shutdown job";
   // After a job that did not end: how long its client may take to read the answer. The daemon must
   // go, since what is stuck in it still uses a core.
@@ -260,12 +262,16 @@ void Server::dispatch(std::uint64_t id, Conn& c, Pending p) {
       return;
     }
   }
+  if (!begun_ && !p.roots.cache.empty()) {
+    begun_ = true;
+    if (const auto& begin = o_.jobs->at_first_job()) begin(p.roots.cache, o_.build_id);
+  }
   c.request = p.request;
   c.withdrew = false;
   const std::uint64_t request = p.request;
   if (job->calls == Calls::Yes) c.session = std::make_shared<SessionChannel>(id, request, [this] { wake(); });
   const std::uint32_t ahead = jobs_.push(QueuedJob{id, request, std::move(p.job), job, std::move(p.roots),
-                                                   std::move(p.payload), std::move(p.resources), c.session});
+                                                   std::move(p.payload), std::move(p.resources), c.session, c.no_edit});
   flatbuffers::FlatBufferBuilder fbb;
   const auto body = wire::CreateQueued(fbb, request, ahead);
   fbb.Finish(wire::CreateMessage(fbb, wire::Body::Queued, body.Union()), wire::MessageIdentifier());
@@ -303,6 +309,7 @@ void Server::on_message(std::uint64_t id, Conn& c, const wire::Message& m) {
     fbb.Finish(wire::CreateMessage(fbb, wire::Body::Welcome, welcome.Union()), wire::MessageIdentifier());
     send(c, fbb);
     c.greeted = true;
+    c.no_edit = hello->no_edit();
     return;
   }
   if (const wire::Withdraw* w = m.body_as_Withdraw()) {

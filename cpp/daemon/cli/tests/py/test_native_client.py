@@ -1084,6 +1084,7 @@ def test_a_sheet_of_a_run_of_frames_or_of_a_list(rt, given, asked):
         submit.Init(body.Bytes, body.Pos)
         q = J.SheetRequest.GetRootAs(submit.PayloadAsNumpy().tobytes(), 0)
         got.append(([q.Frames(i) for i in range(q.FramesLength())], q.FirstFrame(), q.LastFrame(), q.Cells(), q.Captions()))
+        assert q.Renderer() == b"present"
         b = flatbuffers.Builder(64)
         J.OutcomeStart(b)
         J.OutcomeAddOk(b, True)
@@ -1095,7 +1096,8 @@ def test_a_sheet_of_a_run_of_frames_or_of_a_list(rt, given, asked):
 
     done = k3.fake_daemon(rt.socket, script)
     ran = subprocess.run([DAEMON.with_name("palladion"), "sheet", package, *given], capture_output=True, text=True,
-                         env={**os.environ, "PALLADION_RUNTIME_DIR": str(rt.dir)}, timeout=WAIT)
+                         env={**os.environ, "PALLADION_RUNTIME_DIR": str(rt.dir), "PALLADION_FRAME_PATH": "present"},
+                         timeout=WAIT)
     done()
     assert ran.returncode == 0, ran.stderr
     assert got == [asked]

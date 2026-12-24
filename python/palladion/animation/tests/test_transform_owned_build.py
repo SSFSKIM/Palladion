@@ -127,8 +127,8 @@ def test_a_laid_out_item_off_screen_comes_on_alone_where_the_build_places_it(cls
                                                                            tmp_path) -> None:
     """The row off screen until the clean-up, its layout measured: the build places the
     circle at the solve's origin (the measurement's premise), the copy the play faded in
-    ends on it, and from the play's last frame the draw is the triangle, then the circle
-    alone, the source and the copy gone (Manim's `scene.add(circle)`)."""
+    ends on it, and from the play's last frame the draw is the circle alone, in the square's
+    place under the triangle, the source and the copy gone."""
     scene, provider = _laid_out_play(cls_name)
     with using_measure_provider(provider):
         ev = _run(scene, tmp_path, pld_ir)
@@ -138,4 +138,4 @@ def test_a_laid_out_item_off_screen_comes_on_alone_where_the_build_places_it(cls
     np.testing.assert_allclose(ev.points(copy, end - 1), ev.points("y", end), rtol=0, atol=1e-6)
     assert _painted(ev, 0) == ["a", "o"]
     for k in (end - 1, end):
-        assert _painted(ev, k) == ["o", "y"], k
+        assert _painted(ev, k) == ["y", "o"], k

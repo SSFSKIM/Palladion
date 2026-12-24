@@ -110,7 +110,7 @@ TEST(BuiltinPresets, ThePresentPathsPresetKeysAreThePinnedOnes) {
       device.sampleCounts = 1 | 4;
       auto p = rhi::builtinPreset(name, r);
       ASSERT_TRUE(p) << name;
-      EXPECT_EQ(p->settings->view_transform, "AgX film") << name;
+      EXPECT_EQ(p->settings->view_transform, "") << name;  // the package's look
       p->settings->view_transform = "AgX";  // the presets' own when the keys were pinned, and the look "soft" today
       std::string error;
       auto resolved = rhi::resolvePreset(*p, r, device, &error);

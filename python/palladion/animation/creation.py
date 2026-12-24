@@ -51,7 +51,7 @@ class _Prepared(ManimAnimation):
     of the animation that set up would play the held rate under the wrapper's."""
 
     def changes(self) -> list[Change]:
-        return [replace(c, value=lambda p, cur, c=c, f=f: c.value(f(self, p), cur))
+        return [c.of(lambda p, cur, c=c, f=f: c.value(f(self, p), cur))
                 for f, made in self._ready() for c in made]
 
 

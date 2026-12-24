@@ -39,7 +39,7 @@ def generate(old, out):
     # The glass of engine.shutter wants the nearest layer's depth beside its draw: the depth as a half above the draw's
     # code, so that the largest is the nearest, and of equal ones the later draw.
     emit("tier1_list", replace(read("list"), "    if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;", """#if defined(VIEW_GLASS) && defined(VIEW_RESOLVE)
-    if (acc.front == kNoDraw) acc.front = f2h(keptDepth(f.z, gScene.range)) << 16 | (draw + 0x400u);
+    if (acc.front == kNoDraw) acc.front = f2h(keptDepth(f.z, gScene.layer->range)) << 16 | (draw + 0x400u);
 #else
     if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;
 #endif"""))
@@ -55,7 +55,10 @@ import palladion.gpu.bump;
 #else
 """ + glyph + '#include "raster.slang"\n#endif\n'
     emit("tier1_scene", section(read("scene"), "struct SceneParams {", "ParameterBlock<SceneParams> gScene;", bindings))
-    for name in ("raster", "resolve"):
+    # A kernel of another library that shades from triangle numbers (shade.slang) has the records, and its own push block.
+    scene = read("scene")
+    emit("scene_types", "#pragma once\n" + scene[scene.index("static const uint kFlagTranslucent"):scene.index("struct SceneParams {")])
+    for name in ("raster", "resolve", "shade"):
         emit(name, (here / f"{name}.slang").read_text())
 
     geom = replace(read("geometry"), "VSOut vsMesh(VSIn i, uint draw : SV_VulkanInstanceID) {", """VSOut vsMesh(uint vid : SV_VertexID) {
@@ -65,6 +68,12 @@ import palladion.gpu.bump;
     i.pos = float3(gScene.vertices[base], gScene.vertices[base + 1], gScene.vertices[base + 2]);
     i.nrm = float3(gScene.vertices[base + 3], gScene.vertices[base + 4], gScene.vertices[base + 5]);""")
     emit("tier1_geometry", geom)
+    # The one shading model, for kernels: from its first function to where fragments begin.
+    model = geom[geom.index("[ForceInline]\nfloat ggxD"):geom.index("// A fragment's premultiplied colour:")]
+    emit("shading", "#pragma once\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
+    emit("view_ids", (here / "ids.slang").read_text())
+    for name in ("surfaces", "find_surfaces", "lit"):
+        emit(name, (here / f"{name}.slang").read_text())
     emit("view_opaque", replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;"))
     # The views of engine.shutter: one target, the draw's number in its alpha.
     coded = replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;")
@@ -86,12 +95,13 @@ import palladion.gpu.bump;
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
     build = replace(read("build"), "    int2 p =", "    if (culled(i.draw, front)) return;\n    int2 p =")
     cards = read("card_build")
-    def variants(name, text):
+    def variants(name, text, ids=""):
         emit(f"view_{name}", text)
-        emit(f"view_count_{name}", "#define VIEW_COUNT_LINKS\n" + text)
+        emit(f"view_count_{name}", ids + "#define VIEW_COUNT_LINKS\n" + text)
+        emit(f"view_requested_{name}", ids + "#define VIEW_REQUESTED_LINKS\n" + text)
 
-        emit(f"view_requested_{name}", "#define VIEW_REQUESTED_LINKS\n" + text)
-
+    # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers.
+    ids = "#define VIEW_IDS\n"
     variants("build_metal", build)
     variants("card_build_metal", cards)
     mesh_gate = build.index('    [shader("fragment")] void fsBuildGated')
@@ -99,8 +109,8 @@ import palladion.gpu.bump;
     cards = cards[:cards.index("// Metal: the node")]
     if "SV_SampleIndex" in build or "SV_SampleIndex" in cards:
         raise ValueError("sample-rate entry in a VulkanCore module")
-    variants("build", build)
-    variants("card_build", cards)
+    variants("build", build, ids)
+    variants("card_build", cards, ids)
     emit("view_glass_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + build)
     emit("view_glass_card_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + cards)
 
@@ -117,11 +127,21 @@ import palladion.gpu.bump;
 #ifdef VIEW_COUNT_LINKS
     gBuild.heads[gScene.step.size.x * gScene.step.size.y + cell].add(1u);
 #endif""")
-    abuf = '#ifdef VIEW_GLASS\n#include "draw_code.slang"\n#endif\n' + replace(abuf, "    uint od = loadMS(gBuild.opaqueDraw, p, s);", """#ifdef VIEW_GLASS
+    abuf = '#ifdef VIEW_GLASS\n#include "draw_code.slang"\n#endif\n' + replace(abuf, """    uint od = loadMS(gBuild.opaqueDraw, p, s);
+    if (od == 0u) return true;
+    float zo = loadMS(gBuild.opaqueDepth, p, s);
+    return zs > zo || (zs == zo && draw + 1u > od);""", """#ifdef VIEW_GLASS
     const float code = loadMS(gBuild.opaqueDraw, p, s).w;
     uint od = code == 0.0 ? 0u : drawOf(code) + 1u;
 #else
     uint od = loadMS(gBuild.opaqueDraw, p, s);
+#endif
+    if (od == 0u) return true;
+    float zo = loadMS(gBuild.opaqueDepth, p, s);
+#ifdef VIEW_IDS
+    return zs > zo || (zs == zo && draw > drawOf(gScene.shaded, od));
+#else
+    return zs > zo || (zs == zo && draw + 1u > od);
 #endif""")
     emit("tier1_abuf", replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;"))
 
@@ -149,17 +169,30 @@ import palladion.gpu.bump;
     shallow = replace(shallow, "page < (kMaxWalk + kReg - 1) / kReg", "page < 1")
     lists = shallow + '#include "lists.slang"\n'
     emit("view_shallow", "#define VIEW_RESOLVE\n" + lists)
+    emit("view_shade", ids + "#define VIEW_RESOLVE\n" + shallow)
+    emit("view_shaded_lists", ids + "#define VIEW_RESOLVE\n" + lists)
+    emit("view_opaque_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
+    # The same two over a view's surfaces and lamps' light (lit.slang).
+    emit("view_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n" + shallow)
+    emit("view_opaque_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
+    emit("view_poison_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)
     tail = (here / "tail.slang").read_text()
     for limit in (32, 128, 512, 4096):
         emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
+        emit(f"view_shaded_tail_{limit}", ids + f"#define TAIL_LIMIT {limit}u\n" + tail)
     fours = (here / "tail_fours.slang").read_text()
+    middle = "#define TAIL_LINKS 128\n#define TAIL_PIXELS 1\n" + fours  # tail_args.slang's kMiddlePixels
+    emit("view_tail_parallel128", middle)
+    emit("view_shaded_tail_parallel128", ids + middle)
     emit("view_tail_parallel32", fours)
+    emit("view_shaded_tail_parallel32", ids + fours)
     # The same lists of a view of engine.shutter: only what a pixel keeps differs.
-    for limit in (128, 512, 4096):
+    for limit in (512, 4096):
         emit(f"view_glass_tail_{limit}", f"#define VIEW_GLASS\n#define TAIL_LIMIT {limit}u\n" + tail)
     emit("view_glass_tail_32", "#define VIEW_GLASS\n" + fours)
+    emit("view_glass_tail_128", "#define VIEW_GLASS\n" + middle)
     emit("view_glass_lists", "#define VIEW_GLASS\n#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
 
 

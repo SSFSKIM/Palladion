@@ -38,6 +38,7 @@ from palladion.core import timing as T
 from palladion.expr import Expr
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.handle import Mobject
+from palladion.paint import node as gradients
 
 from .animation import Change
 
@@ -46,6 +47,7 @@ _SEEN = ("fill_opacity", "stroke_opacity")
 # What a leaf writes on its own outline, which a part of it with no partner has too; its place, opacity and
 # visibility it takes from the leaf that holds it.
 _SHARED = frozenset((*PAINT, "trim_start", "trim_end", "dash_offset", "geometry"))
+_PAINTS = (N.LinearGradient, N.RadialGradient, N.StopList, N.GradientStop)  # what a leaf's gradient is made of, under it
 NOWHERE = 1e-9  # a way shorter than this is none
 
 
@@ -221,26 +223,34 @@ class Shapes:
                 self.compiler.plan(play)
         return next((v for v in reversed(self._versions.get(id(h), ())) if self.began(v.shape.item, item)), None)
 
+    def _members(self, item, h) -> tuple:
+        """`(what h is made of as item finds it, its members then)`; a line of the script may have changed the members
+        since the last change of shape, which knows a stand-in with those of its time (`timeline.regroup`)."""
+        from .owners import held_selection
+
+        held = held_selection(h, lambda x: self.compiler.owners.held(item, x))
+        now = tuple(h.submobjects) if held is None else held.members
+        if (v := self._version(item, h)) is None:
+            for then in reversed(vars(h).get("_stood", ())):
+                if (v := self._version(item, then)) is not None:
+                    leaves = {id(m.node) for m in h.get_family()}
+                    return v, (*now, *(m for m, there in v.members if (there or not self.over(v.shape.item, item))
+                                       and isinstance(m, _Drawn) and id(m.node.parent) in leaves))
+            return None, now
+        if held is not None and len(held.edges) > v.edits:
+            return v, now
+        return v, tuple(m for m, there in v.members if there or not self.over(v.shape.item, item))
+
     def tree(self, item, handle, what: str, site=None):
         """The family of `handle` as `item` finds it (`morph.family._Mob`): what a replacement put in its members'
         places, what an earlier change of shape added, and without what that left as nothing."""
         from palladion.morph.family import _Mob, duplicate
 
-        from .owners import held_selection
-
-        owners, seen = self.compiler.owners, {}
+        seen = {}
 
         def walk(h, path: str):
-            v = self._version(item, h)
-            held = held_selection(h, lambda x: owners.held(item, x))
+            v, members = self._members(item, h)
             points = bool(h._has_own_points()) if v is None else v.points[self.over(v.shape.item, item)]
-            if held is not None and (v is None or len(held.edges) > v.edits):
-                members = held.members
-            elif v is None:
-                members = h.submobjects
-            else:
-                over = self.over(v.shape.item, item)
-                members = [m for m, there in v.members if there or not over]
             if points:
                 if id(h) in seen:
                     raise duplicate(handle, h, seen[id(h)], path, what, site)
@@ -257,7 +267,8 @@ class Shapes:
 
     def drawn_for(self, item, h) -> tuple:
         """What draws `h` as `item` begins, for an object that drew nothing before a `Transform` of it."""
-        return tuple(s.carrier for s in self._carriers.get(id(h), ()) if not self.began(item, s.item) and item is not s.item)
+        return tuple(s.carrier for x in (h, *vars(h).get("_stood", ())) for s in self._carriers.get(id(x), ())
+                     if not self.began(item, s.item) and item is not s.item)
 
     def last_of(self, handle, item) -> Shape | None:
         """The last change of `handle`'s shape that began before `item`."""
@@ -349,6 +360,7 @@ class Shapes:
                 shape.shares(shape.moving, pair.index), turned=bool(arc), look=self._look(pair), site=item.site)
             pair.choice = N.draw(pair.node, pair.captured)
             self._place(pair)
+        self._room(shape)
         if by._moves and not by.lag_ratio:
             shape.nodes = tuple(m.node for m in c.lens.at(item, handle).tree._carriers())
         self.all.append(shape)
@@ -359,6 +371,22 @@ class Shapes:
             if any(p.in_place for p in shape.pairs):
                 self._beside(shape, tree)
         return shape
+
+    @staticmethod
+    def _room(shape: Shape) -> None:
+        """Lays gradients that can also be what paints the ends, before any animation writes on one."""
+        who = f"{type(shape.by).__name__} at {shape.item.site[0]}:{shape.item.site[1]}"
+        for pair in shape.pairs:
+            leaves = [leaf_of(e) for e in (pair.source, pair.target)]
+            blends = {n.blend for n in leaves if n is not None}
+            if len(blends) > 1:
+                raise NotImplementedError(f"{who}: its shapes have different blend modes, and one shape that turns into "
+                                          "another has one all through: give both the same, or fade from one to the other")
+            if not pair.own and blends:
+                pair.node.blend = blends.pop()
+            for n in (pair.node, *(pair.leaves if len(pair.leaves) == 1 else ())):
+                for part in gradients.PARTS if gradients.takes_gradients(n) else ():
+                    gradients.room(n, part, leaves, who, shape.item._made_seq)
 
     @staticmethod
     def _beside(shape: Shape, tree) -> None:
@@ -461,8 +489,11 @@ class Shapes:
     # -- writing -------------------------------------------------------------------------------
     def note(self, node, prop: str, again) -> None:
         """A clip the animation being compiled writes on `node.prop`; `again(node)` writes it on another."""
-        if id(node) in self._parts and prop in _SHARED:
-            self._written.append((self.compiler.current, again, node, prop))
+        leaf = node
+        while isinstance(leaf, _PAINTS):
+            leaf = leaf.parent
+        if id(leaf) in self._parts and (prop in _SHARED or leaf is not node):
+            self._written.append((self.compiler.current, again, leaf, prop, node))
 
     def write(self) -> None:
         """What each change of shape writes, after every animation's clips."""
@@ -514,21 +545,28 @@ class Shapes:
         belongs to all the leaves, takes only what is written on each of them."""
         c, taken = self.compiler, self._written
         self._written = []
-        for item, again, node, prop in taken:
-            for pair in self._parts[id(node)]:
+        for its in self._parts.values():
+            for pair in its:  # as many colours in a gradient as the leaf's
+                if len(pair.leaves) == 1 and gradients.takes_gradients(pair.leaves[0]):
+                    gradients.alike(pair.node, pair.leaves[0])
+        for item, again, leaf, prop, node in taken:
+            for pair in self._parts[id(leaf)]:
                 if item is pair.shape.item or self.began(item, pair.shape.item):
                     continue
+                on = pair.node
                 if len(pair.leaves) > 1:
-                    wrote = {id(n) for i, _, n, p in taken if i is item and p == prop}
-                    if node is not pair.leaves[-1] or not all(id(n) in wrote for n in pair.leaves):
+                    wrote = {id(n) for i, _, n, p, _ in taken if i is item and p == prop}
+                    if leaf is not pair.leaves[-1] or not all(id(n) in wrote for n in pair.leaves) or node is not leaf:
                         continue
+                elif node is not leaf:
+                    on = dict(zip(map(id, gradients.nodes_of(leaf)), gradients.nodes_of(on), strict=True))[id(node)]
                 c.current = item
-                again(pair.node)
+                again(on)
         c.current = None
 
-    def _until(self, shape: Shape, node, prop: str):
+    def _until(self, shape: Shape, node, prop: str, leaf):
         """The interval over which `shape` writes `node.prop`, up to where another begins that writes it: the clock's
-        own, a shorter one, or None where another has it from the start."""
+        own, a shorter one, or None where another has it from the start. `leaf`: `node`, or whose gradient it is in."""
         c, whole = self.compiler, shape.clock.interval
         mine = None
 
@@ -545,8 +583,8 @@ class Shapes:
                   and id(clip.interval) not in self._begins]
         if any(clip.interval is whole for clip in node.clips(prop)):
             return None
-        later = [p.shape for p in self._of.get(id(node), ()) if self.began(shape.item, p.shape.item)] if prop in PAINT \
-            else [s for s in self.all if node in s.nodes and self.began(shape.item, s.item)]
+        later = [s for s in self.all if node in s.nodes and self.began(shape.item, s.item)] if prop == "translation" \
+            else [p.shape for p in self._of.get(id(leaf), ()) if self.began(shape.item, p.shape.item)]
         others += [s.clock.interval for s in later]
         for iv in others:
             span = frames(iv)
@@ -571,10 +609,10 @@ class Shapes:
         c.item_of[id(during)] = shape.item
         return during
 
-    def _put(self, shape: Shape, node, prop: str, value, finish=None, **kw) -> None:
+    def _put(self, shape: Shape, node, prop: str, value, finish=None, leaf=None, **kw) -> None:
         """`node.prop` by `value(the animation's own progress, the value at its start)`, as far as it is this one's."""
         c = self.compiler
-        during = self._until(shape, node, prop) if prop in PAINT or prop == "translation" else shape.clock.interval
+        during = self._until(shape, node, prop, leaf or node)
         if during is None:
             return
         whole = during is shape.clock.interval
@@ -709,6 +747,39 @@ class Shapes:
                 return tuple((1.0 - r) * x + r * y for x, y in zip(a, b, strict=True))
 
             self._put(shape, node, prop, value, None if shape.stays or not pair.own else lambda cur: cur)
+        if gradients.takes_gradients(node):
+            self._gradients(shape, pair, own)
+
+    def _gradients(self, shape: Shape, pair: Pair, own: str | None) -> None:
+        """What the gradients of `pair`'s node hold, from one end's to the other's."""
+        c, item = self.compiler, shape.item
+
+        def value(n, prop) -> tuple:
+            return c.held(n, prop, at=item) or tuple(n.read(prop, k, captured=True) for k in range(getattr(type(n), prop).components))
+
+        for part in gradients.PARTS:
+            sides = [None if role == own else leaf_of(e) or self._drawn(e, f"{part}_color", 3, item)[0]
+                     for role, e in (("source", pair.source), ("target", pair.target))]
+            for n, prop, *at in gradients.ends(pair.node, part, *sides, value):
+                if live := prop in c.followed(n, item):
+                    if shape.stays:
+                        continue
+                    base = n.base(prop)
+                    at = [(base if isinstance(base, tuple) else (base,)) if v is None else v for v in at]
+                known = [None if v is None or any(isinstance(x, Expr) for x in v) else tuple(map(float, v)) for v in at]
+                if not pair.own:
+                    self._begin(shape, n, prop, known[0], at[0])
+                elif None in at and not live:
+                    known[at.index(None)] = c.held(n, prop, at=item)
+                if known[0] is not None and known[0] == known[1]:
+                    continue
+
+                def mixed(p, cur, at=at):
+                    r = shape.at(p, pair.index)
+                    a, b = (cur if v is None else v for v in at)
+                    return tuple((1.0 - r) * x + r * y for x, y in zip(a, b, strict=True))
+
+                self._put(shape, n, prop, mixed, None if shape.stays or not pair.own else lambda cur: cur, leaf=pair.node)
 
     def _begin(self, shape: Shape, node, prop: str, number, value) -> None:
         """A child's paint as the change begins, before any other animation of it."""

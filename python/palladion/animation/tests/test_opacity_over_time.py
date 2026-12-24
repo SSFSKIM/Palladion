@@ -212,3 +212,49 @@ def test_a_film_is_what_its_replay_gives(seed, baked, pld_ir, tmp_path):  # noqa
                    "x": (p[:, 0].min() + p[:, 0].max()) / 2, "y": (p[:, 1].min() + p[:, 1].max()) / 2}
             for what, v in got.items():
                 assert v == pytest.approx(want[who, what], abs=1e-6), (film, declared, f, who, what)
+
+
+def test_a_frame_of_a_film_alone_is_the_films(tmp_path):
+    """What a shape has over the film is decided the same where one frame is written (`Scene.to_wire(at=...)`)."""
+    from palladion.timeline.tests.oneframe_plugin import Builder, compare
+
+    builder, asked, did = Builder(tmp_path.resolve()), 0, set()
+    for seed in range(40):
+        rng = random.Random(seed)
+        film, declared = written(rng, False), rng.random() < .4
+        try:
+            s = scene(film, declared, False)
+            s.to_wire()
+        except (ValueError, NotImplementedError, DiagnosticError):
+            continue
+        got = compare(s, builder, 4)
+        assert not got["wrong"] and got["whole_same"] and not got["none"], (film, declared, got)
+        asked += got["frames"]
+        did |= {x[2] if x[0] == "attach" else x[0] for p in film for x in (p if isinstance(p, list) else [p])}
+    assert asked > 60 and did >= {"opacity", "fill", "stroke", "place", "detach", "clear", "suspend"}, (asked, did)
+
+
+def test_shapes_made_quickly_have_the_fill_their_setters_would_say(monkeypatch):
+    """`StyleMixin._first_paint` against `set_color`, `set_fill` and `set_stroke`: each film the same bytes, or the same
+    refusal."""
+    from palladion.mobject import style
+
+    def told(film, declared):
+        try:
+            return scene(film, declared, False).to_wire()  # one line: a wire holds its caller's
+        except (ValueError, NotImplementedError, DiagnosticError) as e:
+            return type(e), str(e)
+
+    wires = 0
+    for seed in range(40):
+        rng = random.Random(seed)
+        film, declared = written(rng, False), rng.random() < .4
+        got = []
+        for quick in (True, False):
+            with monkeypatch.context() as m:
+                if not quick:
+                    m.setattr(style, "_own_setters", lambda cls: True)
+                got.append(told(film, declared))
+        assert got[0] == got[1], (film, declared)
+        wires += isinstance(got[0], bytes)
+    assert wires > 15

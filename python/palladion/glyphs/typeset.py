@@ -541,7 +541,7 @@ class GlyphTypeset(Typeset):
         if self._own_only():
             _guard_edit(self)
             if name.endswith("color"):
-                value = _paint_color(value)
+                value = _paint_color(value, self)
             else:
                 value = _one_value(value, name)
                 # refused here, as the node's setter refuses it (`apply_style`: a width in engine units)
@@ -808,7 +808,11 @@ class GlyphTypeset(Typeset):
     def _member_groups(self, member, groups: list) -> list:
         """A member's groups, in the equation's coordinates, mapped through its transform
         (centred on its ink first): a rigid owner's rule."""
-        return self._typeset_frame().map_groups(groups)
+        return self._members_frame().map_groups(groups)
+
+    def _members_frame(self):
+        """The transform `_member_groups` maps every member by."""
+        return self._typeset_frame()
 
     def _member_read(self, member) -> None:
         """Any member may be read at any time."""
@@ -1152,7 +1156,12 @@ class GlyphTypeset(Typeset):
         if self._glyphs is None:
             groups = super()._point_groups(anchors)
         else:
-            groups = [g for gl in self._in_order() for g in self._member_groups(gl, gl._ink_groups(anchors))]
+            groups, frame = [], None
+            for gl in self._in_order():
+                ink = gl._ink_groups(anchors)  # refuses before the equation is centred
+                if frame is None:  # as `_member_groups` maps each, by the one transform of this read
+                    frame = self._members_frame()
+                groups += frame.map_groups(ink)
         for h in self._foreign():
             if (h._owns_members() and not h.RIGID) or h._carries():
                 groups = groups + self._read_member(h, anchors)

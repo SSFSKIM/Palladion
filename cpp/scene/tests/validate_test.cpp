@@ -6,6 +6,7 @@
 
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/pictures.h"
 #include "palladion/scene/testing/key_contract.h"
 
 namespace palladion::scene {
@@ -175,6 +176,117 @@ TEST(SceneValidate, AGradientHasStopsInOrderAndNoColourOfItsOwn) {
   EXPECT_TRUE(names(of(d), at + ".gradient.stops: its stored hash")) << messages(of(d));
 }
 
+Draw2 pictured(std::vector<Draw2> content, std::optional<Vec4> tint, bool whole = true) {
+  Draw2 d = square(0);
+  if (whole) d.geometry = GeometryRef::whole();
+  paint_with(d, make_soft_picture(make_picture_content(std::move(content)), {0.5, 0.25}, S::Interpolation::Linear, tint.has_value()),
+             {2, 0, 0, 2, 1, 0}, tint);
+  return d;
+}
+
+TEST(SceneValidate, APictureIsMadeForWhatItPaints) {
+  const auto of = [](Draw2 d) {
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    b.overlay_step({std::move(d), square(1)});
+    return validate_description(*b.finish(), 1);
+  };
+  const auto with = [](Draw2 d, auto change) {
+    auto u = std::make_shared<PictureUse>(*d.picture);
+    change(*u);
+    d.picture = u;
+    return d;
+  };
+  const std::string at = "overlay.steps[0].draws[0]";
+  Draw2 red = square(1), blue = square(2);
+  red.color = {1, 0, 0, 1};
+  blue.color = {0, 0, 1, 1};
+  const Draw2 colours = pictured({red, blue}, std::nullopt), shadow = pictured({red, blue}, Vec4{0, 0, 0.5f, 0.5f});
+  EXPECT_EQ(messages(of(colours)), "");
+  EXPECT_EQ(messages(of(shadow)), "");
+  Draw2 d = colours;
+  d.color = {1, 0, 0, 1};
+  EXPECT_TRUE(names(of(d), at + ".color")) << messages(of(d));
+  d = shadow;
+  d.paint = PaintKind::Solid;
+  EXPECT_TRUE(names(of(d), at + ".picture: present")) << messages(of(d));
+  d = square(0);
+  d.geometry = GeometryRef::whole();
+  EXPECT_TRUE(names(of(d), at + ".geometry")) << messages(of(d));
+  d = with(shadow, [](PictureUse& u) { u.inverse = true; });
+  EXPECT_TRUE(names(of(d), at + ".geometry")) << messages(of(d));  // it has no end
+  d.geometry = square(0).geometry;
+  EXPECT_EQ(messages(of(d)), "");
+  d = with(colours, [](PictureUse& u) { u.inverse = true; });
+  EXPECT_TRUE(names(of(d), at + ".picture.inverse")) << messages(of(d));
+  d = with(shadow, [](PictureUse& u) { u.tinted = false; });
+  EXPECT_TRUE(names(of(d), at + ".picture.tinted")) << messages(of(d));
+  d = with(shadow, [](PictureUse& u) { u.pixelated = true; });
+  EXPECT_TRUE(names(of(d), at + ".picture: a blurred")) << messages(of(d));
+  d = with(shadow, [](PictureUse& u) { u.soft = nullptr; });
+  EXPECT_TRUE(names(of(d), at + ".picture: neither")) << messages(of(d));
+  d = with(shadow, [](PictureUse& u) {
+    auto p = std::make_shared<SoftPicture>(*u.soft);
+    p->sigma[1] = -1;
+    u.soft = p;
+  });
+  EXPECT_TRUE(names(of(d), at + ".picture.sigma")) << messages(of(d));
+  EXPECT_TRUE(names(of(d), at + ".picture: its stored hash")) << messages(of(d));
+  Draw2 own = square(1);
+  own.place = Place::Own;
+  own.scene_map = Affine2{1, 0, 0, 1, 0, 0};
+  d = pictured({own}, Vec4{0, 0, 0, 1});
+  EXPECT_TRUE(names(of(d), at + ".picture.content.draws[0].place")) << messages(of(d));
+  d = pictured({pictured({red, blue}, std::nullopt), red}, std::nullopt);  // one inside another
+  EXPECT_EQ(messages(of(d)), "");
+}
+
+TEST(ScenePictures, ContentsThatShowTheSameAreOnePicture) {
+  const auto soft = [](std::vector<Draw2> draws, bool tinted, std::vector<DrawGroup> groups = {}) {
+    return make_soft_picture(make_picture_content(std::move(draws), std::move(groups)), {1, 1}, S::Interpolation::Linear, tinted);
+  };
+  Draw2 red = square(1), blue = square(1), white = square(2);
+  red.color = {1, 0, 0, 0.5f};
+  blue.color = {0, 0, 1, 0.5f};
+  white.color = {1, 1, 1, 1};
+  // One colour: its alpha, and the colour beside it.
+  EXPECT_EQ(soft({red}, false).picture->hash, soft({blue}, false).picture->hash);
+  EXPECT_EQ(soft({red}, false).picture->hash, soft({red}, true).picture->hash);
+  EXPECT_TRUE(soft({red}, false).picture->alpha);
+  EXPECT_EQ(soft({red}, false).colour, (Vec3{1, 0, 0}));
+  // Several: a picture of colours, which a shadow of the same content is not.
+  EXPECT_FALSE(soft({red, white}, false).picture->alpha);
+  EXPECT_NE(soft({red, white}, false).picture->hash, soft({blue, white}, false).picture->hash);
+  EXPECT_EQ(soft({red, white}, true).picture->hash, soft({blue, white}, true).picture->hash);
+  EXPECT_FALSE(soft({red, white}, true).colour);
+  // Alpha counts, as does a colour that a blend mode mixes with itself.
+  Draw2 fainter = red;
+  fainter.color[3] = 0.25f;
+  EXPECT_NE(soft({red}, true).picture->hash, soft({fainter}, true).picture->hash);
+  Draw2 screen = red;
+  screen.blend = S::BlendMode::Screen;
+  EXPECT_FALSE(soft({red, screen}, false).picture->alpha);
+  // A gradient's alphas count, its colours do not.
+  EXPECT_EQ(soft({graded({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 0}}})}, true).picture->hash,
+            soft({graded({{0, {0, 1, 0, 1}}, {1, {0, 1, 1, 0}}})}, true).picture->hash);
+  EXPECT_NE(soft({graded({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 0}}})}, true).picture->hash,
+            soft({graded({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}})}, true).picture->hash);
+  // What a mask by luminance holds counts whole; a mask by alpha is no colour of the picture.
+  const auto masked = [&](Draw2 mask, MaskKind kind) {
+    return soft({red, std::move(mask)}, false, {{.first = 0, .last = 2, .mask_first = 1, .mask = kind}});
+  };
+  EXPECT_EQ(masked(white, MaskKind::Luminance).colour, (Vec3{1, 0, 0}));
+  EXPECT_NE(masked(white, MaskKind::Luminance).picture->hash, masked(blue, MaskKind::Luminance).picture->hash);
+  Draw2 yellow = white;
+  yellow.color = {1, 1, 0, 1};
+  EXPECT_EQ(masked(white, MaskKind::Alpha).picture->hash, masked(yellow, MaskKind::Alpha).picture->hash);
+  // One of one colour inside another is a colour of it, and only its alpha is ever kept.
+  Draw2 inside = pictured({red}, std::nullopt);
+  EXPECT_EQ(soft({inside, red}, false).colour, (Vec3{1, 0, 0}));
+  EXPECT_FALSE(soft({inside, white}, false).colour);
+  EXPECT_EQ(soft({pictured({red, white}, std::nullopt)}, true).picture->hash, soft({pictured({blue, white}, std::nullopt)}, true).picture->hash);
+}
+
 TEST(SceneValidate, AFrameWithout3DThatBlendsLiesOnItsBackground) {
   Draw2 screen = square(1);
   screen.blend = S::BlendMode::Screen;
@@ -193,6 +305,37 @@ TEST(SceneValidate, AFrameWithout3DThatBlendsLiesOnItsBackground) {
   EXPECT_TRUE(names(of(screen, Vec3{0.25f, 0.5f, 0}), "overlay.steps[0].base: is not the view's background"));
   EXPECT_TRUE(names(of(square(0), background), "overlay.steps[0].base: present"));
   EXPECT_TRUE(names(of(screen, background, true), "overlay.steps[0].base: present"));
+}
+
+TEST(SceneValidate, GroupsNestAndLieOnTheirOwnBase) {
+  const Vec3 background = {0.25f, 0.5f, 0.75f};
+  Draw2 screen = square(1);
+  screen.blend = S::BlendMode::Screen;
+  const auto of = [&](std::vector<DrawGroup> groups, std::optional<Vec3> base = std::nullopt, Draw2 fourth = square(3)) {
+    DescriptionBuilder b;
+    View v = sentinel_view();
+    v.background = background;
+    b.view(std::move(v));
+    b.overlay_step({square(0), square(1), square(2), std::move(fourth), square(4)}, std::nullopt, base, std::move(groups));
+    return validate_description(*b.finish(), 1);
+  };
+  const DrawGroup outer{.first = 1, .last = 5, .clipped = true}, masked{.first = 2, .last = 5, .mask_first = 4, .mask = MaskKind::Alpha};
+  EXPECT_EQ(messages(of({outer, masked, {.first = 4, .last = 5, .opacity = 0.5f}})), "");
+  EXPECT_TRUE(names(of({masked, outer}), "overlay.steps[0].groups[1]: not a run"));
+  EXPECT_TRUE(names(of({{.first = 1, .last = 6}}), "overlay.steps[0].groups[0]: not a run"));
+  EXPECT_TRUE(names(of({outer, {.first = 1, .last = 3}}), "overlay.steps[0].groups[1]: crosses groups[0]"));
+  EXPECT_TRUE(names(of({{.first = 0, .last = 3}, {.first = 2, .last = 4}}), "overlay.steps[0].groups[1]: crosses groups[0]"));
+  EXPECT_TRUE(names(of({masked, {.first = 3, .last = 5}}), "overlay.steps[0].groups[1]: crosses groups[0]"));
+  EXPECT_TRUE(names(of({{.first = 1, .last = 1, .clipped = true}}), "overlay.steps[0].groups[0].clipped: a clip without"));
+  EXPECT_TRUE(names(of({{.first = 1, .last = 3, .opacity = 1.5f}}), "overlay.steps[0].groups[0].opacity"));
+  EXPECT_TRUE(names(of({{.first = 1, .last = 3, .mask_first = 2}}), "overlay.steps[0].groups[0].mask_first"));
+  // What blends in an isolated group never meets what the group lies on; a clip alone doesn't isolate.
+  EXPECT_EQ(messages(of({{.first = 2, .last = 5, .isolate = true}}, std::nullopt, screen)), "");
+  EXPECT_TRUE(names(of({{.first = 2, .last = 5, .isolate = true}}, background, screen), "overlay.steps[0].base: present"));
+  EXPECT_TRUE(names(of({{.first = 2, .last = 5, .clipped = true}}, std::nullopt, screen), "overlay.steps[0].base: absent"));
+  EXPECT_EQ(messages(of({{.first = 2, .last = 5, .blend = S::BlendMode::Screen}}, background)), "");
+  EXPECT_TRUE(names(of({{.first = 1, .last = 5, .opacity = 0.5f}, {.first = 2, .last = 5, .blend = S::BlendMode::Screen}}, background),
+                    "overlay.steps[0].base: present"));
 }
 
 // A card's draws are placed by the card's plane: direct, and no other place (D18).
@@ -270,6 +413,42 @@ TEST(SceneValidate, EveryHashIsItsRecords) {
   EXPECT_TRUE(names(y, "digest: its stored sections digest")) << messages(y);
 }
 
+TEST(SceneValidate, LightsOfTwoShuttersAreRefusedBeforeTheirHash) {
+  DescriptionBuilder b;
+  b.view(sentinel_view());
+  const auto given = b.finish();
+  const LampValue on{{0, 0, 1}, {}, {1, 1, 1}, 5};
+  for (const auto& [lamp, sky, fill] :
+       {std::tuple<std::vector<std::uint16_t>, std::vector<std::uint16_t>, std::vector<std::uint16_t>>{{0, 1, 1}, {0, 1}, {}},
+        {{0, 1}, {}, {0, 1, 0}}, {{0}, {0, 1}, {}}, {{0, 2}, {}, {}}}) {
+    auto d = std::make_shared<FrameDescription>(*given);
+    auto s = std::make_shared<Scene3>(*given->scene3);
+    s->lamps = {{.value = {{on, {}}, lamp}}};
+    if (!sky.empty()) s->sky = {{{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}}, {}}, sky};
+    if (!fill.empty()) s->fill = {{{1, 1, 1}, {}}, fill};
+    d->scene3 = s;
+    EXPECT_EQ(light_steps(*s), std::nullopt);
+    const ir::Diagnostics v = validate_description(*d, 2);
+    EXPECT_TRUE(names(v, "tier1: its lights do not name their values at the same shutter steps")) << messages(v);
+  }
+}
+
+TEST(SceneSteps, LightOnlyDimsWhereEveryLampKeepsItsDirectionAndPlace) {
+  const LampValue on{{0, 0, 1}, {}, {1, 1, 1}, 5}, dim{{0, 0, 1}, {}, {1, 0, 0}, 2}, turned{{0, 1, 0}, {}, {1, 1, 1}, 5};
+  LampValue panel{{}, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, {1, 1, 1}, 5}, moved = panel;
+  moved.place[12] = 1;
+  const auto dims = [](std::vector<LampValue> values) {
+    Scene3 s;
+    s.lamps = {{.value = {std::move(values), {}}}};
+    return only_dims(s);
+  };
+  EXPECT_TRUE(only_dims({}));
+  EXPECT_TRUE(dims({on, {}, dim}));
+  EXPECT_TRUE(dims({{}, on}));
+  EXPECT_FALSE(dims({on, {}, turned}));
+  EXPECT_FALSE(dims({panel, moved}));
+}
+
 TEST(SceneSteps, TheDistinct3DStepsAreOneUnlessAPerStepVectorHoldsMore) {
   const Mat4 identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
   Mat4 moved = identity;
@@ -322,6 +501,15 @@ TEST(SceneSteps, TheDistinct3DStepsAreOneUnlessAPerStepVectorHoldsMore) {
     b.view(sentinel_view());
     b.card({identity, moved, identity}, S::RadiometricDomain::DisplayReferred, {});
     EXPECT_EQ(scene3_steps(*b.finish()), 3u);
+  }
+  {  // a lamp that dims, beside a sky that holds
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    b.environment({1, 1, 1});
+    b.lamp({.value = {{{{0, 0, 1}, {}, {1, 1, 1}, 5}, {}}, {0, 1, 1}}});
+    const auto d = b.finish();
+    EXPECT_EQ(scene3_steps(*d), 3u);
+    EXPECT_EQ(moving_steps(*d), 1u);
   }
   // The rich snapshot holds two steps everywhere.
   EXPECT_EQ(scene3_steps(*rich()), 2u);

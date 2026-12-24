@@ -263,6 +263,7 @@ enum class Mutation : std::uint8_t {
   HalfSetLoaded,             // a load starts though its whole set does not fit                              -> progress
   LoadBesideRefused,         // ... or though the budget refused the winner's load, which has asked again       -> progress
   WinnerMissingUncounted,    // ... though the room it takes is what a set ahead still misses                 -> evict
+  UndescribedAheadUncounted, // ... or one a position ahead, whose set nobody knows yet, may need               -> resident
   RefusedLoaderKeeps,        // a loser whose load the device refused keeps its set pinned                   -> wait-hold (ii)
   UnpinAtDeath,              // a dead attempt's set is let go while its work is on the device                -> lease
   PinSetUntilCommit,         // ... a finished one's only at its commit                                      -> progress
@@ -293,6 +294,13 @@ enum class Mutation : std::uint8_t {
   SecondWaits,               // a second master submission waits beyond T_q                              -> credit
   WaitsBesideEdit,           // one waits beyond T_q while an edit job is live                           -> credit
   WaitsInQuiet,              // ... or before editQuietNs have passed since the last one                 -> credit
+  RetryHidesRejection,       // an overflow private to its frame passes for the rejection of its pack    -> clean
+  RetryLostToEarlierRound,   // a retry is judged by the submission its own rejection ended, too         -> lost
+  CopyLostToRejection,       // a rejection fails the copies its submission carried                      -> lost
+  ResizedEveryAsk,           // an instance may be made again at each ask, not once a turn                    -> turn
+  LaterFrameFirst,           // a later frame asks for memory that one still being made ahead of it needs    -> turn
+  FallbackBesideDead,        // the pool fallback doesn't wait for the frame of an attempt already revoked    -> return
+  PackedAgain,               // a position that lost its work to another's rejection is packed again     -> progress
 };
 const char* name(Mutation);
 // S4's hold on the device is off under the mutants of three older rules that it also backs, so that each still shows
@@ -344,7 +352,7 @@ struct CoreCounters {
   std::uint64_t attempts = 0, cold = 0, retries = 0, revocations = 0, takeovers = 0, abandoned = 0, freezes = 0,
                 failClosedStops = 0, idleSettled = 0, flushes = 0, drains = 0, grants = 0, creditWaits = 0,
                 trustWithheld = 0, commits = 0, staleCommits = 0, runnableWaits = 0, parkTakeovers = 0,
-                chainTakeovers = 0, siblingWaits = 0;
+                chainTakeovers = 0, siblingWaits = 0, resizes = 0;
   // M2: classes (B17's counts; the first two are the rule's breaches and stay zero), the edit dependency's forms,
   // and the rework they cost.
   std::uint64_t masterAdmitsUnderEdit = 0, masterSubmitsUnderEdit = 0, editTakeovers = 0, inheritedSubmits = 0,
@@ -586,6 +594,8 @@ struct Event {
   std::optional<DeviceRoom> room;  // Reclaimed: one post-reclaim sample, never cached between judgements
   bool passOpen = false;  // a physical refusal after bind: the recording failed its own outputs
   bool retry = false, reject = false;
+  // Admitted: nothing was asked for. Frames have needed more since this instance was sized, and it is made again.
+  bool outgrown = false;
   // SegmentDone: the readback hold of the unit's output was refused, not for good (gpu.h: ReadsInHook, AHolderEnds;
   // text: the position, the slot and the action). Released's value is the charge its attempt's kept holds leave.
   bool holdRefused = false;
@@ -669,6 +679,8 @@ struct Effect {
   bool lastAsk = false;
   // Prepare and Record: Yield on first entry, Wait only on the winner's same-frame placement retry.
   bool waitOnRefusal = false;
+  // Admit: the instance may be made again instead (Event::outgrown). It holds nothing yet, and was not made for this turn.
+  bool mayOutgrow = false;
   bool productPressure = false;  // Reclaim: evict store-only generations even before a placement can be asked
   bool remake = false;  // Record: a pass-open failure invalidated this recording's produced bindings
   std::uint64_t value = 0;
@@ -853,6 +865,11 @@ struct Config {
   // hid, so a scene whose sizes nobody has learned loses one frame to them and not a window of them. On in the engine;
   // off in the model's worlds that need several positions to start together.
   bool firstAlone = false;
+  // A later frame asks for no memory that a frame still being made ahead of it is known to need (Core::neededAhead). Off
+  // in the model's worlds that reach their case only without the rule: a later frame that holds such memory first. In the
+  // engine it still does where an edit comes after it, or nothing has shown the size of the one ahead, or that one waits
+  // for a claim.
+  bool leaveRoomAhead = true;
   // Beyond T_q: master work is also granted while at most this many other master submissions are outstanding, whatever
   // the estimates, so the GPU finds the next frame waiting when one ends. Off while an edit job is live and for
   // `editQuietNs` after the last one ended (the core reads time only from its events). 0: T_q alone.
@@ -951,6 +968,7 @@ class Core {
   const Counted<std::map<Key, Claim>>& claims() const { return claims_; }
   const Ledger& ledger() const { return ledger_; }
   bool attemptDead(AttemptId) const;
+  std::uint64_t lastRound(AttemptId) const;  // what the last frame made of its stream asked for (0: none yet)
   Phase phase(AttemptId) const;
   std::uint64_t holdCharged(AttemptId a) const {  // what its kept holds are counted at, their frame released
     const auto it = holds_.find(a);
@@ -1114,6 +1132,7 @@ class Core {
     std::vector<std::pair<Key, std::uint64_t>> claims;  // keys it publishes, with their generation
     std::vector<std::pair<Key, std::uint64_t>> reads;   // keys it reads from other instances
     std::vector<std::pair<Key, std::uint64_t>> ownReads;// keys it reads that it produced (speculative)
+    bool resized = false;         // made again in this turn for memory, at sizes learned since (Event::outgrown)
     bool reresolve = false;       // a claim it waited on, or held, changed: instantiate again
     bool waitedRunnable = false;  // the record's: it waited on a runnable producer (S3's claim row)
     std::set<Key> adopted;        // claims taken over and held for its next instance to produce (S3's claim row)
@@ -1134,6 +1153,7 @@ class Core {
     SetId set = 0;  // the ranges its frame needs; live (sets_) until the position is committed or stopped
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
     std::uint32_t refusals = 0;  // attempts refused before recording (not placement refusals)
+    bool alone = false;          // it lost its work to another's rejection: never packed again
     // A refused bind's room condition: the refused attempt, while its cold successor's admission waits for memory
     // another attempt may return (0: none).
     AttemptId bindWait = 0;
@@ -1325,6 +1345,7 @@ class Core {
   };
   WinnerWait winnerWait() const;
   enum class Take : std::uint8_t { Walk, Product, Range, Admit, Grow };
+  bool neededAhead(const Attempt& a) const;
   bool mayTake(const Attempt& a, Take t, std::uint64_t bytes = 0) const;  // `a` is not the winner
   bool coverMet(const Attempt& a) const {
     return coverMet(a, config_.mutation != Mutation::CoverReadsHeldOnly, config_.mutation != Mutation::CoverAsksCountedTwice);
@@ -1371,6 +1392,7 @@ class Core {
   std::uint64_t roomNeed(const Set& s) const;
   void roomChanged();
   std::uint64_t claimed(const Attempt& a, const Set& s) const;  // what other sets still miss and come before it
+  std::uint64_t undescribedAhead(const Attempt& a) const;       // positions of its stream before it whose sets nobody knows yet
   void askLoads(Attempt& a, const Set& s);
   void commitStaged(Attempt& a, const Set& s);
   // Ranges no pinned set holds, those of the sets needed last first, until `bytes` of them: given up. `behind`: only

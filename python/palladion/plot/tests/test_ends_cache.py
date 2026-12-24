@@ -28,8 +28,9 @@ from palladion.geometry.arc import TipableVMobject
 from palladion.layout import Flex
 from palladion.mobject import Group, Owner, ValueTracker
 from palladion.mobject.handle import settling
-from palladion.plot import Axes, NumberLine, number_line
+from palladion.plot import Axes, LogBase, NumberLine, NumberPlane, number_line
 from palladion.plot.number_line import HITS, ends_cache
+from palladion.timeline import Scene
 
 SEEDS = (1, 2, 3, 4)
 STEPS = 300
@@ -400,3 +401,66 @@ def _moved_by_the_core(on: bool) -> list:
 
 def test_a_node_moved_by_the_core_is_read_afresh() -> None:
     assert _moved_by_the_core(True) == _moved_by_the_core(False)
+
+
+class _Shifted(NumberLine):
+    def number_to_point(self, number):
+        return super().number_to_point(number) + 1.0
+
+
+class _Later(NumberLine):
+    def get_end(self):
+        return super().get_end() * 2.0
+
+
+COORDS = [(1, 2), (1.5, -0.0), ([1, 2, 3], [4, 5, 6]), ([[1, 2, 3], [4, 5, 6]],), ([[1, 2]],), (np.array([[1, 2], [3, 4], [5, 6]]),),
+          (np.arange(12.0).reshape(1, 2, 6),), (1, 2, 3), ([1, 2], [3, 4], [5, 6]), ([], []), (1,)]
+
+
+def _points(on: bool, make) -> list:
+    out = []
+    with ends_cache(on):
+        ax, tracker = make(), ValueTracker(1.0)
+        for change in (lambda: None, lambda: ax.shift((1.0, -0.0, 0.0)), lambda: ax.x_axis.rotate(0.3), lambda: ax.scale(0.5),
+                       lambda: setattr(ax.y_axis.node, "translation", (tracker.get_value(), 0.0, 0.0)), lambda: ax.shift((1, 0, 0))):
+            change()
+            for _ in range(2):  # the first asks for the ends, the second has them
+                out += [_outcome(lambda c=c: [repr(v) for v in np.asarray(ax.c2p(*c)).reshape(-1)]) for c in COORDS]
+                out.append(_outcome(lambda: np.asarray(ax.c2p(1, 2)).dtype.str))
+    return out
+
+
+def _with(kind):
+    def make():
+        ax = Axes(x_range=(-3, 5, 1), y_range=(-2, 4, 1))
+        for axis in (ax.x_axis, ax.y_axis):
+            axis.__class__ = kind
+        return ax
+    return make
+
+
+@pytest.mark.parametrize("make", [
+    Axes, NumberPlane, lambda: Axes(x_range=(0, 3), y_axis_config={"scaling": LogBase()}, y_range=(0, 3)),
+    _with(_Shifted), _with(_Later)], ids=["axes", "a plane", "a logarithm", "its own points", "its own end"])
+def test_a_point_from_one_look_at_each_axis_is_the_point(make) -> None:
+    got = _points(True, make)
+    assert got == _points(False, make) and sum(isinstance(g, bytes) for g in got) > len(got) / 2
+
+
+def test_each_axis_is_looked_at_once_for_a_point(monkeypatch) -> None:
+    ax, looks, state = Axes(), [], number_line._placement_state
+    ax.c2p(1, 1)
+    monkeypatch.setattr(number_line, "_placement_state", lambda line: looks.append(line) or state(line))
+    ax.c2p(1, 1)
+    assert len(looks) == 2
+
+
+def test_in_the_play_form_a_point_is_where_the_plays_left_it() -> None:
+    ax, scene = Axes(), Scene()
+    was = ax.c2p(1, 1)
+    assert ax.x_axis._ends_of_numbers() is not None
+    try:
+        scene.play(ax.animate.shift((1.0, 2.0, 0.0)))
+        assert ax.x_axis._ends_of_numbers() is None and np.allclose(ax.c2p(1, 1), was + (1, 2, 0))
+    finally:
+        number_line.HOOK[0] = None

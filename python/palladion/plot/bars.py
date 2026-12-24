@@ -817,6 +817,8 @@ def _whole(found, sets, cells, a) -> None:
 def _piece(source, target, pieces, u, key) -> MovingRegion:
     """The pieces between one member and another as one shape: at `u` 0 it lies on the first and at
     1 on the second, each read where the engine has it."""
+    from palladion.paint.node import between
+
     ends = [_Side(source), _Side(target)]
     points = []
     for p, q in pieces:
@@ -834,6 +836,7 @@ def _piece(source, target, pieces, u, key) -> MovingRegion:
         first, last = ([m.node.read(prop, i) for i in range(size)] for m in (known[0], known[-1]))
         value = [s if len(known) == 1 else s + u * (t - s) for s, t in zip(first, last)]
         setattr(shape.node, prop, tuple(value) if size > 1 else value[0])
+    between(shape.node, known[0].node, known[-1].node, u)
     first, last = known[0].node.read("opacity"), known[-1].node.read("opacity")
     shape.node.opacity = first if len(known) == 1 else first + u * (last - first)
     return shape

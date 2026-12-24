@@ -173,6 +173,7 @@ class FadeTransform(ManimAnimation):
         from palladion.ir.diagnostics import DiagnosticError
         from palladion.layout import measure
         from palladion.mobject.handle import Mobject
+        from palladion.three_d.coloring import SurfaceHandle
 
         tb = e.__traceback__
         while tb.tb_next is not None:
@@ -182,7 +183,7 @@ class FadeTransform(ManimAnimation):
                 "AnimationGroup(FadeOut(source, shift=v), FadeIn(target, shift=v)), v the vector from the source's "
                 "place to the target's")
         failed = tb.tb_frame.f_locals  # the read that failed names what it read
-        if code is Mobject._point_groups.__code__:  # a node whose extent is the build's (a surface)
+        if code in (Mobject._point_groups.__code__, SurfaceHandle._points.__code__):  # the build's extent (a surface)
             built = failed.get("self")
             name = f"{built!r} is a {built.node.type_name} node" if built is not None else "a subject is a node"
             why = f"{name}, whose geometry and box the build makes"

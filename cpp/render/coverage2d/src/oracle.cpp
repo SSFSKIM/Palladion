@@ -3,6 +3,7 @@
 #include "palladion/render/coverage2d/oracle.h"
 
 #include "denorm.h"
+#include "levels.h"
 
 #include <algorithm>
 #include <bit>
@@ -46,6 +47,19 @@ curve::Point eval(const curve::Point* q, int npts, float t) {
   float a = mt * mt * mt, b = 3 * mt * mt * t, c = 3 * mt * t * t, d = t * t * t;
   return {a * q[0].x + b * q[1].x + c * q[2].x + d * q[3].x, a * q[0].y + b * q[1].y + c * q[2].y + d * q[3].y};
 }
+// The end of chord i of k: moved off the curve, so that curve and chords take the same area (cpu_flat.cpp).
+curve::Point chord_end(const curve::Point* q, int npts, int i, int k) {
+  const float t = float(i) / float(k), n = float(k), over = k < 4 ? (4.f * n) * n : (6.f * n) * (n - 1.f), c = 1.f / over;
+  curve::Point p = eval(q, npts, t);
+  const auto second = [&](int j) {
+    return curve::Point{(q[j].x - 2.f * q[j + 1].x) + q[j + 2].x, (q[j].y - 2.f * q[j + 1].y) + q[j + 2].y};
+  };
+  const curve::Point a = second(0);
+  if (npts == 3) return {p.x - c * a.x, p.y - c * a.y};
+  const curve::Point b = second(1);
+  const float w = 3.f * c, s = 1.f - t;
+  return {p.x - w * (s * a.x + t * b.x), p.y - w * (s * a.y + t * b.y)};
+}
 bool less(curve::Point a, curve::Point b) { return a.x < b.x || (a.x == b.x && a.y < b.y); }
 curve::Point mid(curve::Point a, curve::Point b) { return {0.5f * a.x + 0.5f * b.x, 0.5f * a.y + 0.5f * b.y}; }
 bool outside(const curve::Point* q, int npts, const curve::Bounds& v) {
@@ -70,7 +84,7 @@ void emit(const curve::Point* q, int npts, float tol, const curve::Bounds* view,
     if (out.size() + size_t(n) > kMaxCurveSegments)
       throw std::length_error("curve: more than 2^22 segments within the tolerance");
     int k = int(n);
-    for (int i = 1; i < k; ++i) out.push_back(eval(q, npts, float(i) / float(k)));
+    for (int i = 1; i < k; ++i) out.push_back(chord_end(q, npts, i, k));
     out.push_back(q[npts - 1]);
     return;
   }
@@ -269,94 +283,6 @@ uint32_t cov_of(int64_t a, int rule) {
   return uint32_t(std::min<int64_t>(a, 65536));
 }
 
-// ------------------------------------------------------------------ fixed-point compositing (production's fixed.h)
-C4 scale(const C4& c, uint32_t cov16) {  // c * cov, cov in 2^-16
-  if (cov16 >= 65536) return c;
-  C4 r;
-  for (int k = 0; k < 4; ++k) r[size_t(k)] = t0::mul_fixed(c[size_t(k)], cov16 << 8);
-  return r;
-}
-
-// A complex pixel's fragments: production's resolve (resolve.cpp), integer throughout.
-struct Frags {
-  uint64_t fm[kFragments];
-  C4 fc[kFragments];
-  void reset(const C4& base) {
-    for (int f = 0; f < kFragments; ++f) fm[f] = 0, fc[f] = {0, 0, 0, 0};
-    fm[0] = ~0ull;
-    fc[0] = base;
-  }
-  void apply_mask(uint64_t M, const C4& c, uint32_t mode) {
-    if (!M) return;
-    if (replaces(mode, c)) {
-      int same = -1, free_slot = -1;
-      for (int f = 0; f < kFragments; ++f) {
-        fm[f] &= ~M;
-        bool nz = fm[f] != 0;
-        if (nz && same < 0 && fc[f] == c) same = f;
-        if (!nz && free_slot < 0) free_slot = f;
-      }
-      int g = same >= 0 ? same : free_slot;
-      if (g < 0) {
-        uint32_t best = UINT32_MAX;
-        for (int f = 0; f < kFragments; ++f) {
-          uint32_t d = t0::distance_fixed(fc[f].data(), c.data());
-          if (d < best) best = d, g = f;
-        }
-        t0::mean_fixed(fc[g].data(), uint32_t(std::popcount(fm[g])), c.data(), uint32_t(std::popcount(M)));
-        fm[g] |= M;
-        return;
-      }
-      if (g == free_slot) fc[g] = c;
-      fm[g] |= M;
-      return;
-    }
-    uint32_t occupied = 0;
-    for (int f = 0; f < kFragments; ++f)
-      if (fm[f]) occupied |= 1u << f;
-    uint32_t taken = occupied;
-    for (int f = 0; f < kFragments; ++f) {
-      if (!((occupied >> f) & 1)) continue;
-      uint64_t in = fm[f] & M, out = fm[f] & ~M;
-      if (!in) continue;
-      C4 nc = blend(mode, fc[f], c);
-      if (!out) {
-        fc[f] = nc;
-        continue;
-      }
-      int g = -1;
-      for (int k = 0; k < kFragments; ++k)
-        if (!((taken >> k) & 1)) {
-          g = k;
-          break;
-        }
-      if (g >= 0) {
-        taken |= 1u << g;
-        fm[g] = in, fc[g] = nc, fm[f] = out;
-      } else {
-        t0::mean_fixed(fc[f].data(), uint32_t(std::popcount(out)), nc.data(), uint32_t(std::popcount(in)));
-      }
-    }
-  }
-  void apply_all(const C4& c, uint32_t mode) {
-    if (replaces(mode, c)) {
-      for (int f = 0; f < kFragments; ++f) fm[f] = 0;
-      fm[0] = ~0ull;
-      fc[0] = c;
-      return;
-    }
-    for (int f = 0; f < kFragments; ++f) fc[f] = blend(mode, fc[f], c);
-  }
-  C4 mean() const {
-    uint64_t acc[4] = {0, 0, 0, 0};
-    for (int f = 0; f < kFragments; ++f)
-      for (int k = 0; k < 4; ++k) acc[k] += uint64_t(std::popcount(fm[f])) * fc[f][size_t(k)];
-    C4 r;
-    for (int k = 0; k < 4; ++k) r[size_t(k)] = uint32_t((acc[k] + 32) >> 6);
-    return r;
-  }
-};
-
 // ------------------------------------------------------------------ per frame
 struct PreparedPaint {
   Paint paint;
@@ -381,8 +307,140 @@ struct Entry {
   bool edged;
 };
 
+// What is left of a tile's entries: a draw, or a border of a level.
+struct Step {
+  enum Kind : uint32_t { Begin = 0, Mask = 1, End = 2, Draw = 3 } kind;
+  uint32_t at;                 // a draw: its place among the tile's entries; else the group
+  uint32_t taken = 0;          // how many groups handed themselves to this draw or level
+  int clip = -1;               // a draw: the innermost clip with an edge in the tile
+};
+struct ClipNode {
+  uint32_t at;  // its place among the tile's entries
+  int parent;
+};
 
-Y5 pack(const C4& c, const float (&t)[4]) {
+// The fold rules of groups.h, by recursion, for one tile.
+class Folder {
+ public:
+  Folder(std::span<const Entry> all, const std::vector<DrawWork>& work, const GroupTable& groups, Folding folding)
+      : all_(all), work_(work), t_(groups), on_(folding == Folding::On) {}
+  std::vector<Step> steps;
+  std::vector<ClipNode> clips;
+  void run() {
+    size_t i = 0;
+    for (auto& item : level(i, kNoGroup, UINT32_MAX, -1)) append(steps, item.steps);
+  }
+
+ private:
+  struct Item {
+    std::vector<Step> steps;
+    uint32_t blend;
+    bool solid = false;  // an opaque one, over the whole tile
+    bool white = false;
+    bool light = false;  // it adds light, or can have more colour than alpha
+  };
+  static void append(std::vector<Step>& to, const std::vector<Step>& from) { to.insert(to.end(), from.begin(), from.end()); }
+
+  std::vector<Item> level(size_t& i, uint32_t around, uint32_t last, int clip) {
+    std::vector<Item> out;
+    inside(i, around, last, clip, out);
+    if (on_ || around == kNoGroup)
+      for (size_t k = out.size(); k-- > 1;)
+        if (out[k].solid) {
+          out.erase(out.begin(), out.begin() + std::ptrdiff_t(k));
+          break;
+        }
+    return out;
+  }
+  void inside(size_t& i, uint32_t around, uint32_t last, int clip, std::vector<Item>& out) {
+    while (i < all_.size() && all_[i].draw < last) {
+      const uint32_t draw = all_[i].draw;
+      uint32_t g = t_.group_of(draw);
+      if (g == around) {
+        const auto& paint = work_[draw].paint;
+        const bool solid = !all_[i].edged && clip < 0 && paint.opaque;
+        out.push_back({{{Step::Draw, uint32_t(i), 0, clip}}, paint.paint.blend(), solid,
+                       solid && paint.paint.color == std::array{1.f, 1.f, 1.f, 1.f} && paint.paint.kind() == PAINT_SOLID,
+                       paint.paint.blend() == BLEND_PLUS});
+        ++i;
+        continue;
+      }
+      while (t_.parent[g] != around) g = t_.parent[g];
+      group(i, g, clip, out);
+    }
+  }
+  void skip(size_t& i, uint32_t last) const {
+    while (i < all_.size() && all_[i].draw < last) ++i;
+  }
+  void group(size_t& i, uint32_t index, int clip, std::vector<Item>& out) {
+    const Group& g = t_.groups[index];
+    if (g.clipped) {
+      if (all_[i].draw != g.first) return skip(i, g.last);  // it misses the tile
+      if (all_[i].edged) {
+        clips.push_back({uint32_t(i), clip});
+        clip = int(clips.size()) - 1;
+      }
+      ++i;
+    }
+    if (!g.isolated()) return inside(i, index, g.last, clip, out);
+    auto content = level(i, index, g.content_last(), clip);
+    // What is outside a clip around the group is transparent in it already.
+    auto mask = level(i, index, g.last, -1);
+    if (g.opacity == 0 || content.empty()) return;
+    bool masked = g.mask != MaskKind::None;
+    if (on_ && masked) {
+      if (mask.empty()) return;
+      if (mask.size() == 1 && mask[0].solid && (g.mask == MaskKind::Alpha || mask[0].white)) masked = false;
+    }
+    const bool light = (!content[0].solid && std::ranges::any_of(content, &Item::light)) || g.blend == BLEND_PLUS;
+    if (on_ && !masked) {
+      const bool normal = std::ranges::all_of(content, [](const Item& it) { return it.blend == BLEND_NORMAL; });
+      if (g.opacity == 1 && g.blend == BLEND_NORMAL && ((normal && (!light || content.size() == 1)) || content[0].solid)) {
+        for (auto& it : content) out.push_back(std::move(it));
+        return;
+      }
+      if (normal && content.size() == 1) {
+        Item& it = content[0];
+        ++it.steps.back().taken;
+        it.blend = g.blend, it.solid = it.white = false, it.light = light;
+        out.push_back(std::move(it));
+        return;
+      }
+    }
+    Item it{{{Step::Begin, index}}, g.blend, false, false, light};
+    for (const auto& c : content) append(it.steps, c.steps);
+    if (masked) {
+      it.steps.push_back({Step::Mask, index});
+      for (const auto& c : mask) append(it.steps, c.steps);
+    }
+    it.steps.push_back({Step::End, index});
+    out.push_back(std::move(it));
+  }
+
+  std::span<const Entry> all_;
+  const std::vector<DrawWork>& work_;
+  const GroupTable& t_;
+  const bool on_;
+};
+
+WalkPaint walk_paint(const Paint& paint, const Paints& of, int x, int y) {
+  const C4 color = colour_at(paint, of, x, y);
+  return {color, keep_of(paint, color), paint.blend(), paint.entity};
+}
+
+void step(PixelWalk& walk, uint32_t border, const GroupTable& groups) {
+  const uint32_t at = border & kEndMask;
+  switch ((border & ~kBorder) >> kBorderShift) {
+    case Step::Begin: return walk.begin();
+    case Step::Mask: return walk.mask();
+    case Step::End:
+      if (at >= groups.ends.size()) throw std::invalid_argument("coverage2d: an end that no group has");
+      return walk.end(groups.ends[at]);
+    default: throw std::invalid_argument("coverage2d: unknown border");
+  }
+}
+
+Y5 pack(const C4& c, const std::array<float, 4>& t) {
   auto pair = [](float a, float b) { return uint32_t(half_bits(a)) | (uint32_t(half_bits(b)) << 16); };
   return {pair(float(c[0])*0x1p-24f, float(c[1])*0x1p-24f),
           pair(float(c[2])*0x1p-24f, float(c[3])*0x1p-24f),
@@ -391,28 +449,32 @@ Y5 pack(const C4& c, const float (&t)[4]) {
 }  // namespace
 
 void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8_t> demand, float tolerance,
-                   std::span<const LastMap> maps, const Paints* paints) {
-  run(dl, out, demand, tolerance, maps, paints, nullptr);
+                   std::span<const LastMap> maps, const Paints* paints, Folding folding) {
+  run(dl, out, demand, tolerance, maps, paints, folding, nullptr);
 }
 
 OracleBins Model::bins(const t0::DisplayList& dl, std::span<const LastMap> maps, float tolerance) {
   OracleBins bins;
   Output unused;
-  run(dl, unused, {}, tolerance, maps, nullptr, &bins);
+  run(dl, unused, {}, tolerance, maps, nullptr, Folding::On, &bins);
   return bins;
 }
 
 void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t> demand, float tolerance,
-                std::span<const LastMap> maps, const Paints* paints, OracleBins* bins) {
+                std::span<const LastMap> maps, const Paints* paints, Folding folding, OracleBins* bins) {
+  const GroupTable none;
+  const GroupTable& groups = paints && paints->groups ? *paints->groups : none;
   if (dl.width > kGridLimit || dl.height > kGridLimit || dl.draws.size() > size_t(kIndexMask) + 1 ||
       !(tolerance > 0 && tolerance <= curve::kMaxDeviceTolerance))
     throw std::invalid_argument("coverage2d: invalid dimensions, draw index or tolerance");
   if (!maps.empty() && maps.size() != dl.draws.size()) throw std::invalid_argument("coverage2d: a map per draw");
-  if (paints && paints->draws.size() != dl.draws.size()) throw std::invalid_argument("coverage2d: a paint per draw");
-  const std::span<const PlacedGradient> gradients = paints ? paints->gradients : std::span<const PlacedGradient>{};
-  const std::optional<C4> based = paints ? paints->base : std::nullopt;
   const int W = dl.width, H = dl.height;
   if (W <= 0 || H <= 0) throw std::invalid_argument("g2: empty frame");
+  if (paints && paints->draws.size() != (groups.groups.empty() ? dl.draws.size() : groups.paints)) throw std::invalid_argument("coverage2d: a paint per draw");
+  const Paints parts = paints ? *paints : Paints(std::span<const Paint>{});
+  const std::optional<C4> based = paints ? paints->base : std::nullopt;
+  if (!groups.groups.empty() && groups.of_draw.size() != dl.draws.size())
+    throw std::invalid_argument("coverage2d: groups of another step");
   const int TX = (W + kTile - 1) / kTile, TY = (H + kTile - 1) / kTile;
   // FXP's frame alignment (production's wide tiles of 64 and rows of 4): the flatten view and the bands, so the
   // snapped geometry is FxpBuilder's.
@@ -442,7 +504,7 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
     const t0::Draw& d = dl.draws[size_t(di)];
     DrawWork& w = work[size_t(di)];
     w.visible = false;
-    if (d.color[3] == 0.f) return;  // its path is never read
+    if (d.color[3] == 0.f && !groups.is_clip(uint32_t(di))) return;  // its path is never read
     if (!d.path) throw std::invalid_argument("coverage2d: missing path");
     if (d.path->empty()) return;
     w.visible = true;
@@ -594,44 +656,97 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
     const int tx = ti % TX, ty = ti / TX;
     const int64_t L = int64_t(tx) * kTileGrid, top = int64_t(ty) * kTileGrid;
     const std::vector<Entry>& all = tiles[size_t(ti)];
-    // the cut: below the topmost solid with an opaque paint nothing shows
-    size_t cut = 0;
-    for (size_t i = all.size(); i-- > 0;)
-      if (!all[i].edged && work[all[i].draw].paint.opaque) {
-        cut = i;
-        break;
+    Folder fold(all, work, groups, folding);
+    fold.run();
+    const std::vector<Step>& steps = fold.steps;
+    const size_t kn = steps.size();
+    const auto entry = [&](const Step& st) -> const Entry& { return all[st.at]; };
+    const auto edged = [&](const Step& st) { return st.kind == Step::Draw && (entry(st).edged || st.clip >= 0); };
+    const auto opaque_solid = [&](const Step& st) {
+      return st.kind == Step::Draw && !edged(st) && !st.taken && work[entry(st).draw].paint.opaque;
+    };
+    size_t ne = 0;
+    for (const Step& st : steps) ne += edged(st);
+    // One edge is enough for samples where the list reads something that isn't linear in colour.
+    bool sampled = false;
+    const auto paint_of = [&](const Step& st) -> const Paint& {
+      return st.taken ? paints->draws[groups.paint_of(entry(st).draw, st.taken)] : work[entry(st).draw].paint.paint;
+    };
+    for (const Step& st : steps) {
+      uint32_t mode = BLEND_NORMAL;
+      if (st.kind == Step::Draw) mode = paint_of(st).blend();
+      if (st.kind == Step::End) {
+        mode = groups.ends[groups.end_of(st.at, st.taken)].blend;
+        sampled |= groups.groups[st.at].mask == MaskKind::Luminance &&
+                   std::ranges::any_of(steps, [&](const Step& m) { return m.kind == Step::Mask && m.at == st.at; });
       }
+      sampled |= !linear_blend(mode);
+    }
     Key& key = out.index[ti].key;
-    key = tile_seed(seed, tx, ty, uint32_t(all.size() - cut));
+    key = tile_seed(seed, tx, ty, uint32_t(kn));
+    if (sampled) key_sampled(key);
     Masks* extra = !side.empty() && side[ti] >= 0 ? &out.masks[side[ti]] : nullptr;
     // per edged entry: its edges and the constant K (the winding at the tile's top-left corner less what the
     // in-list edges give there)
     struct Ed {
       std::vector<Edge> edges;
-      int64_t K;
+      int64_t K = 0;
+      bool trims = false;  // a clip whose edges here all run along pixel borders
     };
     std::vector<Ed> eds(all.size());
-    for (size_t i = cut; i < all.size(); ++i) {
+    const auto edges_of = [&](size_t i) {
       const Entry& en = all[i];
       const DrawWork& w = work[en.draw];
-      uint32_t rank = uint32_t(i - cut);
-      key_entry(key, rank, w.paint.rule, w.backdrop[en.pt], en.edged, !en.edged && w.paint.opaque, w.count[en.pt]);
-      if (!en.edged) continue;
       Ed& ed = eds[i];
+      if (!ed.edges.empty()) return;
       int64_t K = w.backdrop[en.pt];
       for (uint32_t k = w.first[en.pt]; k < w.first[en.pt + 1]; ++k) {
-        const auto& seg = w.segs[w.inc[k].second];
-        key_segment(key, rank, seg.x0, seg.y0, seg.x1, seg.y1);
-        Edge e = edge_of(seg);
+        Edge e = edge_of(w.segs[w.inc[k].second]);
         if (in_rows(e, top) && right_of(e, L, top)) K -= e.dir;
         ed.edges.push_back(e);
       }
       ed.K = K;
+    };
+    // The clips in use, in paint order, name themselves by their rank among these.
+    std::vector<int> clip_rank(fold.clips.size(), -1);
+    for (const Step& st : steps)
+      for (int c = st.kind == Step::Draw ? st.clip : -1; c >= 0; c = fold.clips[size_t(c)].parent) clip_rank[size_t(c)] = 0;
+    int ranks = 0;
+    for (size_t c = 0; c < fold.clips.size(); ++c) {
+      if (clip_rank[c] < 0) continue;
+      clip_rank[c] = ranks++;
+      const size_t i = fold.clips[c].at;
+      const DrawWork& w = work[all[i].draw];
+      edges_of(i);
+      eds[i].trims = std::ranges::all_of(eds[i].edges, [](const Edge& e) {
+        return (e.dx == 0 && e.xt % kGrid == 0) || (e.dy == 0 && e.yt % kGrid == 0);
+      });
+      const int parent = fold.clips[c].parent;
+      key_clip(key, uint32_t(clip_rank[c]), parent < 0 ? 0 : uint32_t(clip_rank[size_t(parent)]) + 1, w.paint.rule,
+               w.backdrop[all[i].pt], w.count[all[i].pt]);
+      for (uint32_t k = w.first[all[i].pt]; k < w.first[all[i].pt + 1]; ++k) {
+        const auto& seg = w.segs[w.inc[k].second];
+        key_segment(key, kClipRank + uint32_t(clip_rank[c]), seg.x0, seg.y0, seg.x1, seg.y1);
+      }
+    }
+    for (uint32_t rank = 0; rank < kn; ++rank) {
+      const Step& st = steps[rank];
+      if (st.kind != Step::Draw || st.clip >= 0)
+        key_step(key, rank, st.kind, st.clip < 0 ? 0 : uint32_t(clip_rank[size_t(st.clip)]) + 1);
+      if (st.kind != Step::Draw) continue;
+      const Entry& en = entry(st);
+      const DrawWork& w = work[en.draw];
+      key_entry(key, rank, w.paint.rule, w.backdrop[en.pt], en.edged, opaque_solid(st), w.count[en.pt]);
+      if (!en.edged) continue;
+      edges_of(st.at);
+      for (uint32_t k = w.first[en.pt]; k < w.first[en.pt + 1]; ++k) {
+        const auto& seg = w.segs[w.inc[k].second];
+        key_segment(key, rank, seg.x0, seg.y0, seg.x1, seg.y1);
+      }
     }
     if (extra) extra->key = key;
-    // what the record keeps per (entry from the cut, pixel): 0 none, 1 full (no segment meets it), 2 met in a simple
+    // what the record keeps per (step, pixel): 0 none, 1 full (no segment meets it), 2 met in a simple
     // pixel (val: cov | bits << 17), 3 met in a complex pixel (val: the mask)
-    const size_t kn = all.size() - cut;
     std::vector<uint8_t> kst(kn * 256, 0);
     std::vector<uint64_t> kval(kn * 256, 0);
     uint64_t kcx[4] = {0, 0, 0, 0};
@@ -657,209 +772,212 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
       }
       return w;
     };
-    std::vector<uint8_t> touches;
+    std::vector<uint8_t> touches(all.size()), full(all.size());
     std::vector<const Edge*> in;
+    PixelWalk walk({uint8_t(pos[0]), uint8_t(pos[1]), uint8_t(pos[2]), uint8_t(pos[3])});
+    // a draw at a pixel, with its clips
+    struct Cover {
+      uint32_t cov = 0;  // 2^-16
+      unsigned bits = 0;
+      uint64_t M = 0;
+      uint8_t touched = 0;  // by how many of its own edges and its clips'
+    };
+    std::vector<Cover> covers(kn);
     for (int ly = 0; ly < kTile; ++ly)
       for (int lx = 0; lx < kTile; ++lx) {
         const int px = tx * kTile + lx, py = ty * kTile + ly;
         if (px >= W || py >= H) continue;
         const int64_t Xp0 = int64_t(px) * kGrid, Yp0 = int64_t(py) * kGrid, Xp1 = Xp0 + kGrid, Yp1 = Yp0 + kGrid;
-        // which edged draws touch this pixel (their edges meet the closed pixel): two or more make it complex
-        int touching = 0;
-        touches.assign(all.size(), 0);
-        for (size_t i = cut; i < all.size(); ++i) {
-          if (!all[i].edged) continue;
-          for (const Edge& e : eds[i].edges)
-            if (meets(e, Xp0, Xp1, Yp0, Yp1)) {
-              touches[i] = 1;
-              ++touching;
-              break;
-            }
+        // Which draws and clips touch this pixel (their edges meet the closed pixel), and what the others do.
+        for (size_t i = 0; i < all.size(); ++i) {
+          const Ed& ed = eds[i];
+          touches[i] = 0, full[i] = 1;
+          if (ed.edges.empty()) continue;
+          touches[i] = !ed.trims && std::ranges::any_of(ed.edges, [&](const Edge& e) { return meets(e, Xp0, Xp1, Yp0, Yp1); });
+          full[i] = cover(winding(ed, Xp0 + kGrid / 2, Yp0 + kGrid / 2), work[all[i].draw].paint.rule);
         }
-        const bool complex = touching >= 2;
+        // A step's own place among the entries, then its clips'.
+        const auto sources = [&](const Step& st, auto&& each) {
+          each(size_t(st.at));
+          for (int c = st.clip; c >= 0; c = fold.clips[size_t(c)].parent) each(size_t(fold.clips[size_t(c)].at));
+        };
+        int touching = 0;
+        for (size_t j = 0; j < kn; ++j) {
+          covers[j] = {};
+          if (steps[j].kind != Step::Draw) continue;
+          bool absent = false;
+          int n = 0;
+          sources(steps[j], [&](size_t i) { absent |= !touches[i] && !full[i], n += touches[i]; });
+          if (absent) continue;
+          covers[j].touched = uint8_t(std::min(n, 2));
+          if (n) ++touching;
+          else covers[j] = {65536, 15, ~0ull, 0};
+        }
+        const bool complex = touching >= (sampled ? 1 : 2);
         if (complex) kcx[(ly * 16 + lx) >> 6] |= 1ull << ((ly * 16 + lx) & 63);
-        C4 sc = based.value_or(kClear);
-        Frags fr;
-        if (complex) fr.reset(sc);
-        float t[4];
-        std::ranges::fill(t, based ? 0.f : 1.f);
-        uint32_t entity = 0;
-        for (size_t i = cut; i < all.size(); ++i) {
-          const Entry& en = all[i];
-          const PreparedPaint& p = work[en.draw].paint;
-          uint32_t cov = 65536;  // 2^-16
-          uint64_t M = ~0ull;    // the coverage mask, when it is one
-          bool mask = false;
-          unsigned bits = 15;
-          if (en.edged && !touches[i]) {
-            bool c = cover(winding(eds[i], Xp0 + kGrid / 2, Yp0 + kGrid / 2), p.rule);
-            cov = c ? 65536 : 0;
-            bits = c ? 15 : 0;
-            M = c ? ~0ull : 0;
-          } else if (en.edged) {
-            const Ed& ed = eds[i];
-            // analytic area is exact when the draw's edges in the pixel are one simple arc (production's single_arc,
-            // stated on the snapped segments themselves and made cheap: one open chain linked end to start, joints
-            // in the pixel, no fold back, monotone in x or y); otherwise, and in complex pixels, the 64-sample mask
-            bool analytic = false;
-            if (!complex) {
-              in.clear();
-              for (const Edge& e : ed.edges)
-                if (meets(e, Xp0, Xp1, Yp0, Yp1)) in.push_back(&e);
-              analytic = in.size() <= size_t(kMaxShortcut);
-              if (analytic && in.size() >= 2) {
-                const int n = int(in.size());
-                // successor of each: the one starting where it ends; unique both ways
-                int next[kMaxShortcut], prevc[kMaxShortcut] = {};
-                for (int a = 0; a < n && analytic; ++a) {
-                  next[a] = -1;
-                  for (int b = 0; b < n; ++b)
-                    if (b != a && in[b]->sx == in[a]->ex && in[b]->sy == in[a]->ey) {
-                      if (next[a] >= 0) analytic = false;
-                      next[a] = b;
-                    }
-                  if (next[a] >= 0) ++prevc[next[a]];
+        const auto samples = [&](size_t i) {
+          uint64_t M = 0;
+          for (int k = 0; k < 64; ++k)
+            if (cover(winding(eds[i], Xp0 + sxq[k], Yp0 + syq[k]), work[all[i].draw].paint.rule)) M |= 1ull << k;
+          return M;
+        };
+        // The area and the point bits of the only one that touches a simple pixel. False: take the samples.
+        const auto exact = [&](size_t i, Cover& c) {
+          const Ed& ed = eds[i];
+          const int rule = work[all[i].draw].paint.rule;
+          // analytic area is exact when the only toucher's edges in the pixel are one simple arc (production's single_arc,
+          // stated on the snapped segments themselves and made cheap: one open chain linked end to start, joints
+          // in the pixel, no fold back, monotone in x or y); otherwise, and in complex pixels, the 64-sample mask
+          in.clear();
+          for (const Edge& e : ed.edges)
+            if (meets(e, Xp0, Xp1, Yp0, Yp1)) in.push_back(&e);
+          bool analytic = in.size() <= size_t(kMaxShortcut);
+          if (analytic && in.size() >= 2) {
+            const int n = int(in.size());
+            // successor of each: the one starting where it ends; unique both ways
+            int next[kMaxShortcut], prevc[kMaxShortcut] = {};
+            for (int a = 0; a < n && analytic; ++a) {
+              next[a] = -1;
+              for (int b = 0; b < n; ++b)
+                if (b != a && in[b]->sx == in[a]->ex && in[b]->sy == in[a]->ey) {
+                  if (next[a] >= 0) analytic = false;
+                  next[a] = b;
                 }
-                int heads = 0, head = 0;
-                for (int a = 0; a < n && analytic; ++a) {
-                  if (prevc[a] > 1) analytic = false;
-                  if (prevc[a] == 0) ++heads, head = a;
-                }
-                if (analytic && heads > 1) analytic = false;
-                // walk the chain from its head (or from 0 when it closes), n steps at most
-                int order[kMaxShortcut], len = 0;
-                if (analytic) {
-                  int a = heads == 1 ? head : 0;
-                  for (int k = 0; k < n && a >= 0; ++k) {
-                    order[len++] = a;
-                    a = next[a];
-                    if (a == order[0]) break;
-                  }
-                  if (len != n) analytic = false;
-                }
-                const bool closed = analytic && heads == 0;
-                for (int k = 0; analytic && k + (closed ? 0 : 1) < n; ++k) {
-                  const Edge& a = *in[size_t(order[k])];
-                  const Edge& b = *in[size_t(order[(k + 1) % n])];
-                  // the joint in the closed pixel
-                  if (a.ex < Xp0 || a.ex > Xp1 || a.ey < Yp0 || a.ey > Yp1) analytic = false;
-                  // no fold back: not anti-parallel and collinear
-                  int64_t ux = a.ex - a.sx, uy = a.ey - a.sy, vx = b.ex - b.sx, vy = b.ey - b.sy;
-                  if (ux * vy - uy * vx == 0 && ux * vx + uy * vy < 0) analytic = false;
-                }
-                // no contact between segments not adjacent in it: an open chain weakly monotone in x or in y (with
-                // no fold back) is simple; a closed one, or one turning both ways, takes the mask
-                if (analytic && closed) analytic = false;
-                bool xp = true, xn = true, yp = true, yn = true;
-                for (int k = 0; analytic && k < n; ++k) {
-                  const Edge& a = *in[size_t(k)];
-                  xp = xp && a.ex >= a.sx, xn = xn && a.ex <= a.sx, yp = yp && a.ey >= a.sy, yn = yn && a.ey <= a.sy;
-                }
-                if (analytic && !(xp || xn || yp || yn)) analytic = false;
-              }
+              if (next[a] >= 0) ++prevc[next[a]];
             }
+            int heads = 0, head = 0;
+            for (int a = 0; a < n && analytic; ++a) {
+              if (prevc[a] > 1) analytic = false;
+              if (prevc[a] == 0) ++heads, head = a;
+            }
+            if (analytic && heads > 1) analytic = false;
+            // walk the chain from its head (or from 0 when it closes), n steps at most
+            int order[kMaxShortcut], len = 0;
             if (analytic) {
-              int64_t A = ed.K * 65536;
-              for (const Edge& e : ed.edges) {
-                A += corr_area(e, Yp1);
-                if (e.dir == 0) continue;
-                int64_t ya = std::max(e.yt, Yp0), yb = std::min(e.yt + e.dy, Yp1);
-                if (ya >= yb) continue;
-                int64_t na = e.xt * e.dy + (ya - e.yt) * e.dx, nb = e.xt * e.dy + (yb - e.yt) * e.dx;
-                int64_t lo = std::min(na, nb), hi = std::max(na, nb);
-                int64_t part;
-                if (hi <= Xp0 * e.dy) {
-                  part = (yb - ya) * kAreaUnit;  // the pixel lies right of the edge over these rows
-                } else if (lo >= Xp1 * e.dy) {
-                  part = 0;
-                } else {
-                  // the crossings from the canonical endpoint nearer the rows, in float32 (FXP's float setup)
-                  const float sl = float(e.dx) / float(e.dy);
-                  float xa, xb;
-                  if (ya - e.yt <= e.yt + e.dy - yb) {
-                    const float x0 = float(e.xt - Xp0);
-                    xa = x0 + float(ya - e.yt) * sl;
-                    xb = x0 + float(yb - e.yt) * sl;
-                  } else {
-                    const float x1 = float(e.xt + e.dx - Xp0);
-                    xa = x1 - float(e.yt + e.dy - ya) * sl;
-                    xb = x1 - float(e.yt + e.dy - yb) * sl;
-                  }
-                  const float h = float(yb - ya) * kInvGrid;
-                  const float v = h * area_right(xa * kInvGrid, xb * kInvGrid, 0.f);
-                  part = int64_t(std::floor(v * 65536.f + 0.5f));
-                }
-                A += e.dir * part;
+              int a = heads == 1 ? head : 0;
+              for (int k = 0; k < n && a >= 0; ++k) {
+                order[len++] = a;
+                a = next[a];
+                if (a == order[0]) break;
               }
-              cov = cov_of(A, p.rule);
-              bits = 0;
-              for (int j = 0; j < 4; ++j)
-                if (cover(winding(ed, Xp0 + sxq[pos[j]], Yp0 + syq[pos[j]]), p.rule)) bits |= 1u << j;
-            } else {
-              mask = true;
-              M = 0;
-              for (int k = 0; k < 64; ++k)
-                if (cover(winding(ed, Xp0 + sxq[k], Yp0 + syq[k]), p.rule)) M |= 1ull << k;
-              cov = uint32_t(std::popcount(M)) * 1024u;
-              bits = 0;
-              for (int j = 0; j < 4; ++j) bits |= unsigned((M >> pos[j]) & 1) << j;
+              if (len != n) analytic = false;
             }
+            const bool closed = analytic && heads == 0;
+            for (int k = 0; analytic && k + (closed ? 0 : 1) < n; ++k) {
+              const Edge& a = *in[size_t(order[k])];
+              const Edge& b = *in[size_t(order[(k + 1) % n])];
+              // the joint in the closed pixel
+              if (a.ex < Xp0 || a.ex > Xp1 || a.ey < Yp0 || a.ey > Yp1) analytic = false;
+              // no fold back: not anti-parallel and collinear
+              int64_t ux = a.ex - a.sx, uy = a.ey - a.sy, vx = b.ex - b.sx, vy = b.ey - b.sy;
+              if (ux * vy - uy * vx == 0 && ux * vx + uy * vy < 0) analytic = false;
+            }
+            // no contact between segments not adjacent in it: an open chain weakly monotone in x or in y (with
+            // no fold back) is simple; a closed one, or one turning both ways, takes the mask
+            if (analytic && closed) analytic = false;
+            bool xp = true, xn = true, yp = true, yn = true;
+            for (int k = 0; analytic && k < n; ++k) {
+              const Edge& a = *in[size_t(k)];
+              xp = xp && a.ex >= a.sx, xn = xn && a.ex <= a.sx, yp = yp && a.ey >= a.sy, yn = yn && a.ey <= a.sy;
+            }
+            if (analytic && !(xp || xn || yp || yn)) analytic = false;
           }
-          if (extra && !complex && touches[i]) {
-            if (!mask) {
-              M = 0;
-              for (int k = 0; k < 64; ++k)
-                if (cover(winding(eds[i], Xp0 + sxq[k], Yp0 + syq[k]), p.rule)) M |= 1ull << k;
+          if (!analytic) return false;
+          int64_t A = ed.K * 65536;
+          for (const Edge& e : ed.edges) {
+            A += corr_area(e, Yp1);
+            if (e.dir == 0) continue;
+            int64_t ya = std::max(e.yt, Yp0), yb = std::min(e.yt + e.dy, Yp1);
+            if (ya >= yb) continue;
+            int64_t na = e.xt * e.dy + (ya - e.yt) * e.dx, nb = e.xt * e.dy + (yb - e.yt) * e.dx;
+            int64_t lo = std::min(na, nb), hi = std::max(na, nb);
+            int64_t part;
+            if (hi <= Xp0 * e.dy) {
+              part = (yb - ya) * kAreaUnit;  // the pixel lies right of the edge over these rows
+            } else if (lo >= Xp1 * e.dy) {
+              part = 0;
+            } else {
+              // the crossings from the canonical endpoint nearer the rows, in float32 (FXP's float setup)
+              const float sl = float(e.dx) / float(e.dy);
+              float xa, xb;
+              if (ya - e.yt <= e.yt + e.dy - yb) {
+                const float x0 = float(e.xt - Xp0);
+                xa = x0 + float(ya - e.yt) * sl;
+                xb = x0 + float(yb - e.yt) * sl;
+              } else {
+                const float x1 = float(e.xt + e.dx - Xp0);
+                xa = x1 - float(e.yt + e.dy - ya) * sl;
+                xb = x1 - float(e.yt + e.dy - yb) * sl;
+              }
+              const float h = float(yb - ya) * kInvGrid;
+              const float v = h * area_right(xa * kInvGrid, xb * kInvGrid, 0.f);
+              part = int64_t(std::floor(v * 65536.f + 0.5f));
             }
+            A += e.dir * part;
+          }
+          c.cov = cov_of(A, rule);
+          c.bits = 0;
+          for (int j = 0; j < 4; ++j)
+            if (cover(winding(ed, Xp0 + sxq[pos[j]], Yp0 + syq[pos[j]]), rule)) c.bits |= 1u << j;
+          return true;
+        };
+        for (size_t j = 0; j < kn; ++j) {
+          Cover& c = covers[j];
+          if (!c.touched) continue;
+          bool area = false;
+          if (!complex && c.touched == 1)
+            sources(steps[j], [&](size_t i) { if (touches[i]) area = exact(i, c); });
+          if (area && !extra) continue;
+          c.M = ~0ull;
+          sources(steps[j], [&](size_t i) { if (touches[i]) c.M &= samples(i); });
+          if (area) continue;
+          c.cov = uint32_t(std::popcount(c.M)) * 1024u;
+          c.bits = 0;
+          for (int k = 0; k < 4; ++k) c.bits |= unsigned((c.M >> pos[k]) & 1) << k;
+        }
+        walk.start(complex, based);
+        for (size_t j = 0; j < kn; ++j) {
+          const Step& st = steps[j];
+          if (st.kind == Step::Begin) walk.begin();
+          if (st.kind == Step::Mask) walk.mask();
+          if (st.kind == Step::End) walk.end(groups.ends[groups.end_of(st.at, st.taken)]);
+          if (st.kind != Step::Draw) continue;
+          const Cover& c = covers[j];
+          if (extra && !complex && c.touched) {
             const unsigned q = unsigned(ly * 16 + lx);
             extra->words[q >> 5] |= 1u << (q & 31);
-            extra->words.push_back(uint32_t(M));
-            extra->words.push_back(uint32_t(M >> 32));
+            extra->words.push_back(uint32_t(c.M));
+            extra->words.push_back(uint32_t(c.M >> 32));
           }
-          if (en.edged) {
-            const size_t q = (i - cut) * 256 + size_t(ly * 16 + lx);
-            if (!touches[i]) kst[q] = cov ? 1 : 0;
-            else if (complex) kst[q] = 3, kval[q] = M;
-            else kst[q] = 2, kval[q] = uint64_t(cov) | (uint64_t(bits) << 17);
+          if (edged(st)) {
+            const size_t q = j * 256 + size_t(ly * 16 + lx);
+            if (!c.touched) kst[q] = c.cov ? 1 : 0;
+            else if (complex) kst[q] = 3, kval[q] = c.M;
+            else kst[q] = 2, kval[q] = uint64_t(c.cov) | (uint64_t(c.bits) << 17);
           }
-          // composite in paint order
-          const uint32_t mode = p.paint.blend();
-          const C4 color = cov || bits ? colour_at(p.paint, gradients, px, py) : kClear;
-          if (complex) {
-            if (mask) fr.apply_mask(M, color, mode);
-            else if (cov) fr.apply_all(color, mode);
-          } else if (cov) {
-            C4 cc = scale(color, cov);
-            sc = replaces(mode, color) && cov >= 65536 ? cc : blend(mode, sc, cc);
-          }
-          if (bits & 1) entity = p.paint.entity;
-          const float keep = keep_of(p.paint, color);
-          for (int j = 0; j < 4; ++j)
-            if ((bits >> j) & 1) t[j] = t[j] * keep;
+          if (!c.cov && !c.bits && !c.M) continue;
+          const WalkPaint paint = walk_paint(paint_of(st), parts, px, py);
+          if (complex) walk.samples(paint, c.M);
+          else walk.area(paint, c.cov, c.bits);
         }
-        C4 c = complex ? fr.mean() : sc;
         const size_t pixel = size_t(py) * W + px;
-        out.pixels[pixel] = pack(c, t);
-        out.entity[pixel] = entity;
+        out.pixels[pixel] = pack(walk.color(), walk.keep());
+        out.entity[pixel] = walk.entity();
       }
     if (kn > 0) {
       std::vector<uint32_t>& r = recs[size_t(ti)];
-      size_t ne = 0;
-      for (size_t j = 0; j < kn; ++j) ne += all[cut + j].edged ? 1 : 0;
-      const bool cxf = ne >= 2;
+      const bool cxf = ne >= (sampled ? 1 : 2);
       r.push_back(uint32_t(kn));
-      r.push_back(cxf ? kHasComplex : 0);
+      r.push_back((cxf ? kHasComplex : 0) | (sampled ? kSampled : 0));
       if (cxf)
         for (int k = 0; k < 4; ++k) r.push_back(uint32_t(kcx[k])), r.push_back(uint32_t(kcx[k] >> 32));
-      for (size_t j = 0; j < kn; ++j) {
-        const Entry& en = all[cut + j];
-        const bool os = !en.edged && work[en.draw].paint.opaque;
-        r.push_back(en.draw | (en.edged ? 1u << 31 : 0u) | (os ? 1u << 30 : 0u));
-      }
+      for (const Step& st : steps)
+        r.push_back(st.kind != Step::Draw ? kBorder | uint32_t(st.kind) << kBorderShift | (st.kind == Step::End ? groups.end_of(st.at, st.taken) : 0)
+                                          : groups.paint_of(entry(st).draw, st.taken) | (edged(st) ? kEdged : 0u) | (opaque_solid(st) ? kOpaqueSolid : 0u));
       const size_t tab = r.size();
       r.resize(tab + 8 * ne, 0);
       for (size_t j = 0, e = 0; j < kn; ++j) {
-        if (!all[cut + j].edged) continue;
+        if (!edged(steps[j])) continue;
         for (int c = 0; c < 8; ++c) {
           uint32_t rw[2] = {0, 0};
           for (int h = 0; h < 2; ++h)
@@ -893,59 +1011,70 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
 }
 
 FlatValue composite_solids(Record entries, const Paints& paints) {
-  C4 c = paints.base.value_or(kClear);
-  float t[4];
-  std::ranges::fill(t, paints.base ? 0.f : 1.f);
-  uint32_t entity = 0;
+  const GroupTable none;
+  PixelWalk walk({});
+  walk.start(false, paints.base);
   for (const uint32_t e : entries) {
-    if (e & kEdged || (e & kIndexMask) >= paints.draws.size() || paints.draws[e & kIndexMask].kind() != PAINT_SOLID)
-      throw std::invalid_argument("coverage2d: not a solid");
-    const auto& paint = paints.draws[e & kIndexMask];
-    const C4 color = colour_at(paint, {}, 0, 0);
-    c = blend(paint.blend(), c, color);
-    for (float& a : t) a *= keep_of(paint, color);
-    entity = paint.entity;
+    if (e >= kBorder) {
+      step(walk, e, paints.groups ? *paints.groups : none);
+      continue;
+    }
+    const uint32_t at = e & kIndexMask;
+    if (e & kEdged || at >= paints.size() || paints[at].kind() != PAINT_SOLID) throw std::invalid_argument("coverage2d: not a solid");
+    walk.area(walk_paint(paints[at], paints, 0, 0), 65536, 15);
   }
-  return {pack(c, t), entity};
+  return {pack(walk.color(), walk.keep()), walk.entity()};
 }
 
-// Walk expanded rows, not geometry. This also checks that a stored
-// record is sufficient: no flatten, winding, cut or classification here.
-Overlay replay(Coverage coverage, const Paints& paints) {
+namespace {
+
+// Walks a record's pixels in paint order and hands them to `sink(x, y, same, walk, split)`: the pixels x + k of the row
+// y whose bit k is set in `same`, which all have the walk's value; an empty tile's only where the step lies on a base.
+// Pixels of a row without an edge that the same draws of one colour each cover are walked once. This also checks that a stored record is sufficient: no flatten, winding, cut or classification
+// here. With `split`, a pixel that one edge meets is walked as two fragments, the samples of kInside inside it and the
+// others outside, which weigh by the edge's coverage (`split` of the sink, 2^-16) and not by their count.
+constexpr uint64_t kInside = 0xffffffffu;
+template <class Sink>
+void walk_record(Coverage coverage, const Paints& paints, bool split, Sink&& sink) {
+  const GroupTable none;
+  const GroupTable& groups = paints.groups ? *paints.groups : none;
   const int w = coverage.width, h = coverage.height;
   if (w <= 0 || h <= 0 || w > kGridLimit || h > kGridLimit)
     throw std::invalid_argument("coverage2d: invalid replay size");
   const int cols = (w + 15) / 16;
   if (coverage.index.size() != size_t(cols) * ((h + 15) / 16))
     throw std::invalid_argument("coverage2d: incomplete directory");
-  Overlay out;
-  out.pixels.resize(size_t(w) * h);
-  out.entity.resize(out.pixels.size());
   const auto& pos = t0::standard_pattern().bits;
+  PixelWalk walk({uint8_t(pos[0]), uint8_t(pos[1]), uint8_t(pos[2]), uint8_t(pos[3])});
   struct Cursor {
     const uint32_t* rows = nullptr;
     const uint32_t* data = nullptr;
-    const Paint* paint = nullptr;
+    uint32_t entry = 0;
   };
-  const FlatValue nothing = composite_solids({}, paints);
+  std::vector<Cursor> list;
   for (size_t tile = 0; tile < coverage.index.size(); ++tile) {
     auto words = canonical(coverage.tile(tile));
+    const int left = int(tile % cols) * 16, top = int(tile / cols) * 16;
+    const uint32_t in_frame = (1u << std::min(16, w - left)) - 1;
     if (words.empty()) {
+      walk.start(false, paints.base);
       if (paints.base)
-        for (int y = int(tile / cols) * 16; y < std::min(int(tile / cols) * 16 + 16, h); ++y)
-          for (int x = int(tile % cols) * 16; x < std::min(int(tile % cols) * 16 + 16, w); ++x) out.pixels[size_t(y) * w + x] = nothing.y5;
+        for (int y = top; y < std::min(top + 16, h); ++y) sink(left, y, in_frame, walk, 65536u);
       continue;
     }
-    const auto* cx = words[1] ? words.data() + 2 : nullptr;
+    const auto* cx = words[1] & kHasComplex ? words.data() + 2 : nullptr;
     const auto* entry = words.data() + (cx ? 10 : 2);
     const auto* read = entry + words[0];
-    std::vector<Cursor> list(words[0]);
+    list.assign(words[0], {});
+    bool even = true;  // each draw has one colour
     for (auto& cmd : list) {
-      const uint32_t e = *entry++, index = e & kIndexMask;
-      if (index >= paints.draws.size()) throw std::invalid_argument("coverage2d: draw index");
-      const auto& paint = paints.draws[index];
-      cmd.paint = &paint;
-      if ((paint.plain() && paint.color[3] == 0) || (!(e & kEdged) && bool(e & kOpaqueSolid) != paint.opaque()))
+      const uint32_t e = cmd.entry = *entry++;
+      if (e >= kBorder) continue;
+      if ((e & kIndexMask) >= paints.size()) throw std::invalid_argument("coverage2d: draw index");
+      const Paint& paint = paints[e & kIndexMask];
+      const bool opaque = paint.opaque();
+      even &= paint.kind() == PAINT_SOLID;
+      if ((paint.plain() && paint.color[3] == 0) || (!(e & kEdged) && bool(e & kOpaqueSolid) != opaque))
         throw std::invalid_argument("coverage2d: stale visibility or opaque cut");
       if (e & kEdged) {
         cmd.rows = read;
@@ -957,44 +1086,104 @@ Overlay replay(Coverage coverage, const Paints& paints) {
         }
       }
     }
+    uint32_t done = 0;  // of this row
     for (int q = 0; q < 256; ++q) {
-      const int x = int(tile % cols) * 16 + q%16, y = int(tile / cols) * 16 + q/16;
+      const int x = left + q%16, y = top + q/16;
+      if (q%16 == 0) done = 0;
+      if (done >> (q%16) & 1) continue;
+      uint32_t same = 1u << (q%16);
+      if (even) {
+        uint32_t alike = 0xffff, met = 0;
+        for (const Cursor& c : list) {
+          if (!c.rows) continue;
+          const uint32_t row = c.rows[q/16];
+          alike &= row >> (q%16) & 1 ? row : ~row, met |= row >> 16;
+        }
+        if (!(met & same)) same = alike & ~met & 0xffff;
+      }
+      done |= same;
       const bool complex = cx && ((cx[q/32] >> (q%32)) & 1);
-      C4 simple = paints.base.value_or(kClear);
-      Frags fr;
-      if (complex) fr.reset(simple);
-      float t[4];
-      std::ranges::fill(t, paints.base ? 0.f : 1.f);
-      uint32_t entity = 0;
+      const bool two = split && !complex && std::ranges::any_of(list, [&](const Cursor& c) { return c.rows && c.rows[q/16] >> (16 + q%16) & 1; });
+      uint32_t inside = 65536;
+      walk.start(complex || two, paints.base);
       for (auto& cmd : list) {
-        const uint32_t row = cmd.rows ? cmd.rows[q/16] : 0xffff;
+        if (cmd.entry >= kBorder) {
+          step(walk, cmd.entry, groups);
+          continue;
+        }
+        const uint32_t row = cmd.rows ? cmd.rows[q/16] : 0xffff, draw = cmd.entry & kIndexMask;
         const bool touched = row & (1u << (16 + q%16));
         if (!touched && !(row & (1u << (q%16)))) continue;
-        const uint32_t mode = cmd.paint->blend();
-        const C4 color = colour_at(*cmd.paint, paints.gradients, x, y);
-        unsigned bits = 15;
+        const WalkPaint paint = walk_paint(paints[draw], paints, x, y);
         if (touched && complex) {
-          uint64_t mask = cmd.data[0] | (uint64_t(cmd.data[1]) << 32);
+          walk.samples(paint, cmd.data[0] | (uint64_t(cmd.data[1]) << 32));
           cmd.data += 2;
-          fr.apply_mask(mask, color, mode);
-          bits = 0;
-          for (int k = 0; k < 4; ++k) bits |= unsigned((mask >> pos[k]) & 1) << k;
         } else if (touched) {
           const uint32_t v = *cmd.data++;
-          simple = blend(mode, simple, scale(color, v & 0x1ffff));
-          bits = v >> 17;
-        } else if (complex) fr.apply_all(color, mode);
-        else simple = blend(mode, simple, color);
-        if (bits & 1) entity = cmd.paint->entity;
-        const float keep = keep_of(*cmd.paint, color);
-        for (int k = 0; k < 4; ++k) if ((bits >> k) & 1) t[k] *= keep;
+          if (two) inside = v & 0x1ffff, walk.samples(paint, kInside);
+          else walk.area(paint, v & 0x1ffff, v >> 17);
+        } else if (complex || two) walk.samples(paint, ~0ull);
+        else walk.area(paint, 65536, 15);
       }
-      if (x >= w || y >= h) continue;
-      const size_t pixel = size_t(y) * w + x;
-      out.pixels[pixel] = pack(complex ? fr.mean() : simple, t);
-      out.entity[pixel] = entity;
+      if (y < h && (same &= in_frame)) sink(left, y, same, walk, two ? inside : 65536u);
     }
   }
+}
+
+}  // namespace
+
+Overlay replay(Coverage coverage, const Paints& paints) {
+  Overlay out;
+  if (coverage.width > 0 && coverage.height > 0) out.pixels.resize(size_t(coverage.width) * size_t(coverage.height));
+  out.entity.resize(out.pixels.size());
+  walk_record(coverage, paints, false, [&](int x, int y, uint32_t same, const PixelWalk& walk, uint32_t) {
+    const Y5 value = pack(walk.color(), walk.keep());
+    for (; same; same &= same - 1) {
+      const size_t pixel = size_t(y) * size_t(coverage.width) + size_t(x + std::countr_zero(same));
+      out.pixels[pixel] = value;
+      out.entity[pixel] = walk.entity();
+    }
+  });
+  return out;
+}
+
+Cells cells_of(Coverage coverage, const Paints& paints, const CellMean& how) {
+  Cells out;
+  out.width = uint32_t(coverage.width), out.height = uint32_t(coverage.height), out.colour = how.colour;
+  out.words.resize(size_t(out.pitch()) * out.height);
+  const auto sixteen = [](uint32_t v) { return uint32_t((uint64_t(v) * 65535 + (1u << 23)) >> 24); };
+  const bool linear = how.colour && how.linear;
+  walk_record(coverage, paints, linear, [&](int left, int y, uint32_t same, const PixelWalk& walk, uint32_t inside) {
+    C4 c;
+    if (!linear) {
+      c = walk.color();
+      for (uint32_t& v : c) v = sixteen(v);
+    } else {
+      std::array<uint64_t, 4> lit{}, sum{};
+      const auto add = [&](const C4& of, uint32_t weight) {
+        const C4 l = to_linear(of);
+        for (size_t k = 0; k < 4; ++k) lit[k] += uint64_t(sixteen(l[k])) * weight, sum[k] += uint64_t(of[k]) * weight;
+      };
+      if (const Frags* f = walk.fragments()) {
+        for (int k = 0; k < kFragments; ++k)
+          if (const uint64_t m = f->fm[k]) add(f->fc[k], inside == 65536 ? uint32_t(std::popcount(m)) << 10 : m & kInside ? inside : 65536 - inside);
+      } else add(walk.color(), 65536);
+      for (size_t k = 0; k < 4; ++k) c[k] = uint32_t((lit[k] + 32768) >> 16);
+      if (how.encoded) {
+        C4 mean;
+        for (size_t k = 0; k < 4; ++k) mean[k] = uint32_t((sum[k] + 32768) >> 16);
+        mean = to_linear(mean);
+        for (size_t k = 0; k < 4; ++k) c[k] = uint32_t((uint64_t(sixteen(mean[k])) * how.encoded + uint64_t(c[k]) * (65536 - how.encoded) + 32768) >> 16);
+      }
+    }
+    uint32_t* row = out.words.data() + size_t(y) * out.pitch();
+    if (!(c[0] | c[1] | c[2] | c[3])) return;
+    for (; same; same &= same - 1) {
+      const int x = left + std::countr_zero(same);
+      if (!out.colour) row[x / 2] |= c[3] << (16 * (x & 1));
+      else row[2 * x] = c[0] | c[1] << 16, row[2 * x + 1] = c[2] | c[3] << 16;
+    }
+  });
   return out;
 }
 

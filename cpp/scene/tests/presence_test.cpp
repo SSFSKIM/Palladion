@@ -207,5 +207,143 @@ TEST(ScenePresence, AFrameWalksOnlyWhatIsPresent) {
     EXPECT_LE(pf.visits[std::size_t(f)], std::uint64_t(kSquares + 2)) << "frame " << f;
 }
 
+/// Replaces the samples the build made of node n's step clip on `property`, one a frame and the last at its end.
+void samples(ir::PackageBuild& pb, Package& s, std::uint32_t n, P property, std::uint32_t dims, std::vector<double> values) {
+  HandBake h;
+  while (s.pkg->composition->tracks[h.track]->node != n || s.pkg->composition->tracks[h.track]->property != property)
+    ++h.track;
+  h.step = s.frame;
+  h.dims = dims;
+  h.values = std::move(values);
+  add_bakes(pb, {h});
+}
+
+/// Three drawings of one thing, each a square that turns with the clock in a group, of which a step clip shows one: a
+/// clip on each group's own Visible, and one on a tracker that the groups' Visible read, held for each frame. Only the
+/// shown one's steps run, and a frame whose drawing is still changes nothing.
+TEST(ScenePresence, ADrawingThatAStepClipDoesNotShowRunsNothing) {
+  const std::vector<double> chosen{0, 0, 0, 1, 1, 1, 1, 2, 2, 0, 0, 0, 0};  // twelve frames and the end
+  for (const bool tracked : {false, true}) {
+    Package s;
+    const auto iv = s.frames(12);
+    s.t().root = iv;
+    std::uint32_t from = 0;
+    if (tracked) {
+      from = tracker(s);
+      s.base(from, P::Value, constant({0, 0}));
+      s.step(from, P::Value, iv, {s.b.param(1).id, s.b.param(2).id});
+      s.pkg->composition->tracks.back()->clips.back()->content.AsStepClip()->sample_mode = S::SampleMode::Hold;
+    }
+    std::vector<std::uint32_t> groups;
+    for (int k = 0; k < 3; ++k) {
+      const auto g = s.group();
+      groups.push_back(g);
+      if (tracked) {
+        const E at = read(s, from, C::Property, 0, P::Value);
+        s.base(g, P::Visible, expr({select(eq(at, s.b.constant(k)), s.b.constant(1), s.b.constant(0)).id}));
+      } else {
+        s.base(g, P::Visible, constant({k == 0 ? 1.0 : 0.0}));
+        s.step(g, P::Visible, iv, {s.b.param(1).id});
+      }
+      for (int q = 0; q < 4; ++q) {
+        const auto n = square(s, g, q, k, k == 2);  // the third drawing's are still
+        if (k != 2)
+          s.base(n, P::Translation, expr({sin(s.b.time() + double(q)).id, s.b.constant(k).id, s.b.constant(0.0).id}));
+      }
+    }
+    auto b = build(s, [&](ir::PackageBuild& pb) {
+      if (tracked) {
+        std::vector<double> pairs;
+        for (double c : chosen) pairs.insert(pairs.end(), {c, 0});
+        return samples(pb, s, from, P::Value, 2, pairs);
+      }
+      for (int k = 0; k < 3; ++k) {
+        std::vector<double> shows;
+        for (double c : chosen) shows.push_back(c == k ? 1 : 0);
+        samples(pb, s, groups[std::size_t(k)], P::Visible, 1, shows);
+      }
+    });
+    ASSERT_TRUE(b);
+    expect_same(tracked ? "drawings-tracked" : "drawings", *b);
+    const auto o = open(*b);
+    ASSERT_TRUE(o);
+    EXPECT_TRUE(o->counts().presence) << o->counts().presence_off;
+    for (int k = 0; k < 3; ++k)
+      for (std::int64_t f = 0; f < 12; ++f)
+        EXPECT_EQ(o->impl().varies->present_at(groups[std::size_t(k)], f), chosen[std::size_t(f)] == k) << k << " at " << f;
+    const PerFrame pf = per_frame(o, 12);
+    for (std::int64_t f : {1, 2, 4, 5, 6, 10, 11}) {
+      EXPECT_GT(pf.steps[std::size_t(f)], 0u) << "frame " << f;
+      EXPECT_LE(pf.steps[std::size_t(f)], 12u) << "frame " << f;  // four squares' places, and what stands on them
+    }
+    EXPECT_EQ(pf.steps[8], 0u);
+    EXPECT_TRUE(o->holds_between(7, 8, {8}));
+  }
+}
+
+/// A square stepped by a spring that comes to rest: it moves while its samples do, frames 2 to 4, and before and after
+/// that nothing runs. A sample of -0.0 is copied at its frame and mixes to 0.0 inside it, so such a one moves.
+TEST(ScenePresence, AStepClipIsStillWhereItsSamplesRepeat) {
+  Package s;
+  const auto iv = s.frames(9);
+  s.t().root = iv;
+  const auto n = square(s, 0, 0, 0);
+  s.step(n, P::Translation, iv, {s.b.param(1).id, s.b.param(2).id, s.b.param(3).id});
+  auto b = build(s, [&](ir::PackageBuild& pb) {
+    std::vector<double> at;
+    for (double x : {0.25, 0.25, 0.25, 0.5, 0.75, 1.0, 1.0, 1.0, -0.0, -0.0}) at.insert(at.end(), {x, 0, 0});
+    samples(pb, s, n, P::Translation, 3, at);
+  });
+  ASSERT_TRUE(b);
+  expect_same("settled", *b);
+  const auto o = open(*b);
+  ASSERT_TRUE(o);
+  for (std::uint32_t steps : {1u, 8u}) {
+    EXPECT_TRUE(o->holds_between(0, 1, {steps}));
+    EXPECT_FALSE(o->holds_between(1, 2, {8}));  // it starts to move inside frame 2
+    for (std::int64_t f = 2; f < 5; ++f) EXPECT_FALSE(o->holds_between(f, f + 1, {steps})) << f;
+    EXPECT_TRUE(o->holds_between(5, 6, {steps}));
+    EXPECT_FALSE(o->holds_between(6, 7, {8}));
+  }
+  const PerFrame pf = per_frame(o, 9);
+  for (std::int64_t f : {1, 6}) EXPECT_EQ(pf.steps[std::size_t(f)], 0u) << "frame " << f;
+  for (std::int64_t f : {2, 3, 4}) EXPECT_GT(pf.steps[std::size_t(f)], 0u) << "frame " << f;
+}
+
+/// A trail that draws a held step clip's track takes the whole clip as moving, and so does what reads the track to know
+/// whether it shows: a group shown from the frame its value changes on is there.
+TEST(ScenePresence, AHeldStepClipThatATrailDrawsIsNotTakenAtItsStart) {
+  Package s;
+  const auto iv = s.frames(12);
+  s.t().root = iv;
+  const auto x = tracker(s);
+  s.base(x, P::Value, constant({0, 0}));
+  s.step(x, P::Value, iv, {s.b.param(1).id, s.b.param(2).id});
+  const std::uint32_t track = std::uint32_t(s.pkg->composition->tracks.size() - 1);
+  s.pkg->composition->tracks[track]->clips.back()->content.AsStepClip()->sample_mode = S::SampleMode::Hold;
+  std::vector<std::uint32_t> groups;
+  for (int k = 0; k < 2; ++k) {
+    groups.push_back(s.group());
+    s.base(groups.back(), P::Visible,
+           expr({select(eq(read(s, x, C::Property, 0, P::Value), s.b.constant(k)), s.b.constant(1), s.b.constant(0)).id}));
+    square(s, groups.back(), 0, k);
+  }
+  S::StepTrailT trail;
+  trail.track = track;
+  S::PathSourceUnion source;
+  source.Set(std::move(trail));
+  styled(s, s.path2d(0, std::move(source), "Trail"));
+  auto b = build(s, [&](ir::PackageBuild& pb) {
+    std::vector<double> at;
+    for (int k = 0; k <= 12; ++k) at.insert(at.end(), {k < 5 ? 0.0 : 1.0, 0.1 * k});
+    samples(pb, s, x, P::Value, 2, at);
+  });
+  ASSERT_TRUE(b);
+  expect_same("held-and-drawn", *b);
+  const auto o = open(*b);
+  ASSERT_TRUE(o);
+  for (std::int64_t f = 5; f < 12; ++f) EXPECT_TRUE(o->impl().varies->present_at(groups[1], f)) << "frame " << f;
+}
+
 }  // namespace
 }  // namespace palladion::scene::test

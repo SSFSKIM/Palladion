@@ -25,32 +25,61 @@ from .bounds import Bounds
 ALL = -1  # as an instant: every one of the timeline
 
 
-def interval_frames(core, solved: Callable) -> tuple[dict, int]:
-    """`id(interval) -> (start, end)` in frames, and the scene's length: the sums where every
-    length is a fixed number of frames and nothing pins one, else what `solved` (the build's
-    solve) answers for a timing wire."""
-    got, f = {}, core.frame
+def interval_frames(core, solved: Callable, known: Callable = lambda: None) -> tuple[dict, int]:
+    """`id(interval) -> (start, end)` in frames, and the scene's length, as the build's solve places them.
+    The solve is asked (`solved()`) only for what follows from nothing simpler: where every length of the
+    timeline is a fixed number of frames the sums say it, and `known()`, given, is an earlier solve as
+    `(id(interval) -> frames, the length, how many of the constraints it had)` of the same table but for what was
+    appended since. Either has to leave over intervals pinned to one of its points alone (`_pinned`)."""
+    f = core.frame
 
-    def walk(iv, start: int) -> int:
-        end = start
-        for c in iv.children:
-            end = walk(c, end) if iv.group == T.SEQUENTIAL else max(end, walk(c, start))
-        if iv.group == T.LEAF:
-            if iv.min != iv.max or iv.min % f:
-                raise ValueError
-            end = start + iv.min // f
-        got[id(iv)] = (start, end)
-        return end
+    def sums() -> tuple | None:
+        got: dict = {}
 
-    if core.timeline is not None and not core._constraints:
+        def walk(iv, start: int) -> int:
+            end = start
+            for c in iv.children:
+                end = walk(c, end) if iv.group == T.SEQUENTIAL else max(end, walk(c, start))
+            if iv.group == T.LEAF:
+                if iv.min != iv.max or iv.min % f:
+                    raise ValueError
+                end = start + iv.min // f
+            got[id(iv)] = (start, end)
+            return end
+
         try:
-            end = walk(core.timeline, 0)
-            if len(got) == len(core._intervals):
-                return got, end
+            return None if core.timeline is None else (got, walk(core.timeline, 0), 0)
         except ValueError:
-            pass
-    got = solved(core.timing_wire())
+            return None
+
+    for way in (sums, known):
+        if (found := way()) is not None and (got := _pinned(core, *found)) is not None:
+            return got, found[1]
+    got = solved()
     return {id(iv): x for iv, x in zip(core._intervals, got.intervals, strict=True)}, got.frames
+
+
+def _pinned(core, placed: dict, end: int, constraints: int) -> dict | None:
+    """`placed` with the frames of the intervals it lacks: each a leaf of a fixed number of frames, in no group, whose
+    start one constraint pins to a point of a placed interval (a step of presence at an animation's end). They follow
+    the points and move nothing. None where anything else is left over, a constraint past the first `constraints` among it."""
+    late = {id(iv): iv for iv in core._intervals if id(iv) not in placed}
+    pins: dict = {}
+    for c in core._constraints[constraints:]:
+        iv = c.b.target
+        if c.lo != 0 or c.hi != 0 or c.b.kind != 1 or c.a.kind not in (1, 2) or id(iv) not in late or id(iv) in pins:
+            return None
+        pins[id(iv)] = c.a
+    if len(pins) != len(late):
+        return None
+    got, f = dict(placed), core.frame
+    for key, iv in late.items():
+        at = placed.get(id(pins[key].target))
+        if at is None or iv.group != T.LEAF or iv.min != iv.max or iv.min % f:
+            return None
+        start = at[pins[key].kind - 1]
+        got[key] = (start, start + iv.min // f)
+    return got
 
 
 def of_frame(core, at) -> Reached | None:
@@ -59,7 +88,7 @@ def of_frame(core, at) -> Reached | None:
     then take longer than writing it."""
     from palladion.timeline.solve import solved_frames  # the build's own: only where the sums do not say
 
-    frames, end = interval_frames(core, solved_frames)
+    frames, end = interval_frames(core, lambda: solved_frames(core.timing_wire()))
     reached = Reached(core, frames, max(min(int(at * core.frame_rate), end - 1), 0))  # one of no length has its first frame
     shown, spare = reached.shown()
     if spare * 4 < shown:
@@ -163,10 +192,11 @@ class Reached:
 
     def leave_the_rest(self, *roots) -> None:
         """Takes out of the trees of `roots` what is not needed; `Scene.compiling` puts it back."""
-        self.core.settle_default_lamps()  # by the whole scene, so that the frame is lit as the film is
+        self.core.settle_light()  # by the whole scene, so that the frame is lit as the film is
         stack = list(roots)
         while stack:
             n = stack.pop()
+            n.isolate = self.isolated(n)
             n.children, n._clips = self.children(n), self.written(n)
             stack.extend(n.children)
         self.core._layout_poses = self.poses()
@@ -178,6 +208,14 @@ class Reached:
     def written(self, n: N.Node) -> list:
         """The clips of `n` that are needed, as the wire writes them."""
         return [self._written(c) for c in n._clips if id(c) in self.clips]
+
+    @staticmethod
+    def isolated(n: N.Node) -> bool:
+        """What the wire writes of `n`'s `isolate`: a node whose layer opacity changes at any time, or that has a mask,
+        blends among itself alone all through (package.fbs Node.isolate), in a frame that needs none of its clips, or not
+        the mask, too."""
+        return (n.isolate or any(c.prop is N.Node.layer_opacity for c in n._clips)
+                or any(c.group_part == N.fb.Part.Mask for c in n.children))
 
     def poses(self) -> list:
         """The layout poses of the containers that are needed."""
@@ -198,6 +236,9 @@ class Reached:
         if isinstance(n, (N.Text, N.Equation)):  # a glyph node takes its ink from the text it is in
             for c in n.children:
                 self.need(c, t)
+        if n.NAMES:  # what paints it; of a picture, all that its source draws
+            for c in n.named():
+                self.need(c, t, inside=isinstance(n, N.SoftPicture))
         tracks = self._track(n)
         if first:
             self._whole(n)
@@ -228,6 +269,8 @@ class Reached:
                         self.need(x.node, end)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
+        if isinstance(n, N.Surface) and n.color_by is not None and n.color_by.range is None:
+            self.need(n, ALL)  # the build finds the range over every frame that shows it
         if isinstance(n, (N._Container, *self.traced)):
             for c in n.children:
                 self.need(c, ALL, inside=True)

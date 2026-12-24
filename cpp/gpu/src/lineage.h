@@ -44,7 +44,7 @@ inline LineageShape listShape(LineageOp op, const std::vector<Part>& parts) {
     mix(uint64_t(op));
     for (const Part& part : parts) {
         mix(uint64_t(part.kind));
-        if (part.kind == SlotKind::Bytes) mix(part.bytes);
+        if (part.kind != SlotKind::Texture) mix(part.bytes);
         else
             for (uint64_t v : textureWords(part.texture)) mix(v);
     }

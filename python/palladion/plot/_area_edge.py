@@ -204,7 +204,8 @@ def needed(curves, us, *, moving: bool = False) -> np.ndarray:
         middle = todo.mean(axis=1)
         done.append(middle)
         todo = np.concatenate([np.stack([todo[:, 0], middle], axis=1), np.stack([middle, todo[:, 1]], axis=1)])
-    return np.unique(np.concatenate(done))
+    us = np.sort(np.concatenate(done))  # np.unique, which loads numpy.ma
+    return us[np.concatenate(([True], us[1:] != us[:-1]))]
 
 
 def _distance(q, a, way) -> np.ndarray:

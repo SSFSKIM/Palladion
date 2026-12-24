@@ -16,11 +16,10 @@ from __future__ import annotations
 
 from palladion.core.reach import ALL, Reached, interval_frames
 
-from . import solve
 from .trails import TraceNode
 
 CHECKS = ("_check_stretches", "_check_tilts", "_check_clocked", "_check_member_turns", "_check_conditioning",
-          "_refuse_following_functions", "never_on_screen", "check_solve")
+          "_refuse_following_functions", "never_on_screen", "check_solve", "_comes_back", "_say_what_comes_back")
 
 
 def _left(*_args) -> None:
@@ -38,7 +37,7 @@ class OneFrame:
     def reads(self) -> list:
         """The read targets of what the frame reaches (`PresenceMixin.trackers`)."""
         core = self.compiler.core
-        frames, end = interval_frames(core, solve.solved_frames)
+        frames, end = interval_frames(core, self.compiler.table_frames, self.compiler.known_frames)
         at = max(min(int(self.at * core.frame_rate), end - 1), 0)  # one of no length has its first frame
         self.reached = Reached(core, frames, at, traced=(TraceNode,))
         self.reached.shown()
