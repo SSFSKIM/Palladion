@@ -40,7 +40,7 @@ std::vector<std::uint8_t> drawn(std::string_view text) {
 
 // What a film's shot may be called.
 TEST(Caption, EveryLetterOfANameLooksLikeNoOther) {
-  std::string all = "_-#:.";
+  std::string all = "_-#:.>";
   for (char c = '0'; c <= '9'; ++c) all += c;
   for (char c = 'a'; c <= 'z'; ++c) all += {c, char(c - 'a' + 'A')};
   std::set<std::vector<std::uint8_t>> seen = {drawn(" ")};

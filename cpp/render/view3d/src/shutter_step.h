@@ -18,10 +18,10 @@ using U = std::uint32_t;
 using Address = std::uint64_t;
 
 inline constexpr U kViews = 2;
-inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 4, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
-// MotionLists: the lists of the solid surfaces, so many times the tiles, then each view's tiles' own.
-inline constexpr Address kOwnLists = kViews * 2;
-inline constexpr U kGeneral = 2;  // the kind of tile that searches
+inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 5, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
+// MotionLists: `kLists` lists a tile, then `kOwn` lists of a tile's own.
+inline constexpr Address kOwn = 2 * kViews;
+inline constexpr U kGeneral = 2, kGlass = 3;  // the kinds of tile that search
 inline constexpr Address kList = 8 + 4 * kMost;
 inline constexpr U kOverlays = 8;  // the most that a shutter has
 inline constexpr Address kOverlayRef = 16;
@@ -80,9 +80,9 @@ struct MotionPush {
   float scale = 0, tolerance = 0;
   Address own = 0;
   Address heads = 0, queues = 0, seen = 0;  // csMotionGlass'
-  U target_width = 0, target_height = 0;
+  U target = 0;
   float range = 0;
-  U pad = 0;
+  Address tiles = 0;
   Address color = 0, depth = 0, ow = 0, s = 0, motion = 0, near = 0, shapes = 0;
 };
 struct GlassPush {
@@ -100,10 +100,11 @@ struct Moved {
   Address draws, chunks, rest, own;
   U width, height;
   float scale, tolerance, depth[2];
-  U perspective, pad;
+  U perspective, layers;
+  Address tiles;
   Address k, s, more, near, motion, shapes;
 };
-static_assert(sizeof(Moved) == 112);
+static_assert(sizeof(Moved) == 120);
 
 inline U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
 // The widest margin of a view, 256 px at 4K, in whole tiles, and what one has that a surface of unknown extent is in.
@@ -120,6 +121,7 @@ inline bool has_layer(const scene::Scene3& s) {
 bool display_glass(const void* frame);
 // Whether a surface given as a formula has another shape at another step.
 bool changes(const scene::Draw3&);
+std::uint64_t changing_shapes(const scene::Scene3&);  // how many do
 
 // A view in the middle of its half of the shutter. Step s opens at s / steps, so the shutter's end lies one past the last
 // step: what moves goes on for that long as it went since the middle.
@@ -170,6 +172,6 @@ struct Named {
 namespace palladion::render::view3d {
 // engine.shutter.glass' kind, form and implementation (shutter_glass.cpp).
 void register_shutter_glass(graph::Registry&);
-// engine.shutter.motion's kind, form and implementation (shutter_motion.cpp), register_shutter_lookup's first part.
+// engine.shutter.need's and engine.shutter.motion's kinds and implementations (shutter_motion.cpp), register_shutter_lookup's first part.
 void register_shutter_motion(graph::Registry&, std::uint32_t fits);
 }  // namespace palladion::render::view3d

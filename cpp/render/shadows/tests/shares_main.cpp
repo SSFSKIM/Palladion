@@ -59,8 +59,8 @@ std::shared_ptr<const scene::FrameDescription> thinned(const scene::FrameDescrip
   auto out = std::make_shared<scene::FrameDescription>(d);
   auto v = std::make_shared<scene::View>(*d.view);
   auto s = std::make_shared<scene::Scene3>(*d.scene3);
-  pick(v->steps), pick(s->sky.values), pick(s->fill.values);
-  for (auto& l : s->lamps) pick(l.value.values);
+  pick(v->steps), pick(s->sky.steps), pick(s->fill.steps);
+  for (auto& l : s->lamps) pick(l.value.steps);
   std::vector<scene::Draw3> draws;
   s->each_draw([&](U, const scene::Draw3& w) { draws.push_back(w); });
   for (auto& w : draws) {
@@ -88,7 +88,6 @@ TEST(Package, LampShares) {
   w.ask->width = number(4, 1920), w.ask->height = number(5, 1080);
   w.ask->step = number(7, 0);
   w.ask->rays = {number(8, 4), number(9, 16)};
-  w.ask->rays.board = std::getenv("BOARD") != nullptr;
   w.ask->exact = look ? number(10, 1024) : 0, w.ask->read = look;
   if (const char* from = std::getenv("FROM")) w.ask->from = U(std::atoi(from)), w.ask->whole = true;  // the light of a first view at that step
   ASSERT_NO_FATAL_FAILURE(w.open(number(6, 1)));

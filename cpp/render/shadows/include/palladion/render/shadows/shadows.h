@@ -51,10 +51,9 @@ bool casts(const scene::FrameDescription&);
 /// takes 2 (source::make_preset).
 struct Rays {
   std::uint32_t shared, own;
-  bool board = false;  // the first look at the picture asks every other pixel alone, as on a chessboard
 };
-inline constexpr Rays kRays[] = {{4, 16}, {4, 32}, {2, 16}, {2, 16, true}, {4, 16, true}};
-std::string group_of(const Rays&);  // "shared_rays.4.16", "shared_rays.2.16.board"
+inline constexpr Rays kRays[] = {{4, 16}, {4, 32}, {2, 16}};
+std::string group_of(const Rays&);  // "shared_rays.4.16"
 
 /// A frame's rays::Scenes as nodes of its graph; at least one of the two.
 struct CastScenes {

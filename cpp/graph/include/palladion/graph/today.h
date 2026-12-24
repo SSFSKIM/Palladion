@@ -85,14 +85,18 @@ struct TodayRoots {
   };
   std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, const FirstView* first)> shares{};
   /// And where `lit`: adds the node that says how much of the light from all round arrives there (cpp/render/sky), of the
-  /// same view. None, or none added: all of it.
-  std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity)> around{};
+  /// same view. None, or none added: all of it. `nearest`: of the view's nearest transparent surfaces. `first`: as `shares` has it.
+  std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest, const FirstView* first)> around{};
   /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
   /// of those that fade and one of those of glass, where the step has them.
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
   /// not drawn from their paths there. The caller asks for them, and gives build_today what they are made by.
   bool cards = false;
 };
+
+/// The roots of `roots` on `picture`: one node for each output asked for, each reading it, and the ids, of `ids` where that
+/// is another: a picture that shaders of the package changed since.
+void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::optional<NodeRef> ids = {});
 
 /// Adds the nodes of the surfaces given as a formula: the list that every reader of them takes as its input.
 std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s);
@@ -109,7 +113,6 @@ Params package_params(const scene::ShaderCall& call);
 
 /// Whether a description's shutter is one that `two_views` looks up in two views, as far as the graph tells.
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots);
-
 /// What an overlay step reads: its engine.layer2d nodes, in the order that its paints name them, and the runs that it is cut
 /// into, each a step of draws with layers of its own (coverage2d::layered_steps).
 struct LayeredStep {

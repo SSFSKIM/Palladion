@@ -117,11 +117,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
 // scenes came to; a frame that needs more is drawn again.
 A own_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
-  return (std::min(4 * pixels, c.learned[0].value_or(pixels / 4)) + 63) / 64 * 64;
+  return (std::min(4 * pixels, c.learned[0].value_or(view3d::first_room(pixels, 4, 360))) + 63) / 64 * 64;
 }
 A rest_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
-  return std::min(3 * pixels, c.learned[1].value_or(std::max<A>(1, pixels / 8)));
+  return std::min(3 * pixels, c.learned[1].value_or(view3d::first_rest(pixels)));
 }
 Asked asked_of(const scene::Scene3& s, const Node& n) {
   const std::vector<U> lamps = casting_lamps(s);
@@ -147,7 +147,7 @@ const view3d::FrameData& view_of(const void* frame) {
 // What Frame and all that follows it come to.
 A values_room(const Node& n, const void* frame) {
   const auto& d = *regions::FrameContext::from(frame).description;
-  return sizeof(Frame) + after_bytes(some_glass(n) ? d.scene3->draw_count : 0, some_moves(n) ? movers(d, n.params[kStep].u) : Movers{},
+  return sizeof(Frame) + after_bytes(some_glass(n) ? taken_by(*d.scene3) : view3d::Takes{}, some_moves(n) ? movers(d, n.params[kStep].u) : Movers{},
                                      some_moves(n) ? view3d::chunk_draws(view_of(frame)).size() : 0);
 }
 
@@ -181,18 +181,17 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own) {
   put_points(f.rays, f);
   f.solid = scenes == 2 || !some_glass(n);
   put_glass(regions::FrameContext::from(c.frame).producers.rays.get(), f);
-  f.board = rays.board;
   f.room = U(c.sizes.output_bytes[0][kRest] / 4);
   f.list = U((c.sizes.slots[own] - kOwnHead) / 8);
-  std::vector<U> taken;
+  view3d::Takes taken;
   if (some_glass(n)) {
     taken = taken_by(*d.scene3);
     // Clear glass takes little, and what it takes changes slowly over a lamp: a few rays tell it. Asked apart, a sheet that
     // takes most of the light would leave the picture half as far off again (perf/tools/shadows), and gain a tenth.
-    if (std::ranges::all_of(taken, [](U t) { return t <= takes(1 - kClear); })) f.apart = kGlassRays;
+    if (taken.at_most(view3d::takes(1 - kClear))) f.apart = kGlassRays;
   }
-  const A more = some_moves(n) ? put_after(d, a.step, taken, movers(d, a.step), view3d::chunk_draws(view), f, c.stream[0].data() + sizeof f)
-                               : put_after(d, a.step, taken, {}, {}, f, c.stream[0].data() + sizeof f);
+  const A more = some_moves(n) ? put_after(d, &view, a.step, taken, movers(d, a.step), view3d::chunk_draws(view), f, c.stream[0].data())
+                               : put_after(d, &view, a.step, taken, {}, {}, f, c.stream[0].data());
   std::memcpy(c.stream[0].data(), &f, sizeof f);
   return sizeof f + more;
 }
@@ -361,7 +360,7 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
   if (!whole && scene::scene3_steps(d) > kMoments)
     throw std::invalid_argument("shadows: a shutter of " + std::to_string(scene::scene3_steps(d)) + " plain steps, past the " + std::to_string(kMoments) + " moments that rays tell apart");
   // What takes light counts by what the scene holds, not by what the draws say: a sheet scaled to nothing is in none.
-  const std::vector<U> through = scenes.translucent ? taken_by(*d.scene3) : std::vector<U>{};
+  const ir::Hash through = scenes.translucent ? taken_by(*d.scene3).hash : ir::Hash{};
   std::vector<Input> asked;
   for (const auto& n : {scenes.opaque, scenes.translucent})
     if (n) asked.push_back(Input::of(*n));
@@ -369,8 +368,11 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
   ir::Hash moving{};
   if (const Movers m = whole ? movers(d, step) : Movers{}; m.any) {
     std::vector<scene::Mat4> at;
-    std::vector<std::uint8_t> values(m.draws.size() * 4);
-    std::memcpy(values.data(), m.draws.data(), values.size());
+    std::vector<U> which{U(m.draws.size())};
+    which.insert(which.end(), m.draws.begin(), m.draws.end());
+    which.insert(which.end(), m.shapes.begin(), m.shapes.end());
+    std::vector<std::uint8_t> values(which.size() * 4);
+    std::memcpy(values.data(), which.data(), values.size());
     for (const U i : m.draws)
       for (const scene::Pose& place : d.scene3->draw(i).model) at.push_back(seen_from(place, d.scene3->origin));
     const auto* bytes = reinterpret_cast<const std::uint8_t*>(at.data());
@@ -388,7 +390,7 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
     std::memcpy(values.data(), f.lamp, sizeof f.lamp);
     std::memcpy(values.data() + sizeof f.lamp, &f.mask, 4);
     std::memcpy(values.data() + sizeof f.lamp + 4, &f.lamps, 4);
-    std::vector<Value> params{Value::of(hash_of(values.data(), values.size())), Value::of(through.empty() ? ir::Hash{} : hash_of(through.data(), through.size() * 4)),
+    std::vector<Value> params{Value::of(hash_of(values.data(), values.size())), Value::of(through),
                               Value::u32(first), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::of(moving)};
     if (!taken) {
       out.push_back(b.add(kLampSharesKind, std::move(params), {{Input::of(surfaces)}, asked}));
@@ -468,7 +470,7 @@ void register_shadows(Registry& r) {
     auto& x = i.exec;
     x.modules = variants();
     for (const auto& module : x.modules)
-      for (const Step& s : steps()) x.pipelines.push_back(gpu::ComputePipelineDesc{module, asked.board && std::string_view(s.entry) == "csFirst" ? "csFirstHalf" : s.entry, std::string("shadows.") + s.name});
+      for (const Step& s : steps()) x.pipelines.push_back(gpu::ComputePipelineDesc{module, s.entry, std::string("shadows.") + s.name});
     x.plan = plan;
     x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
     x.cpu = [asked](const CpuContext& c) { upload(c, asked, c.nodes[0]->inputs.at(1).size(), U(Of::Own)); };

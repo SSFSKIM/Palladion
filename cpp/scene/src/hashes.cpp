@@ -130,7 +130,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   const Material& m = d.material;
   put(m.base_color), put(m.metalness), put(m.roughness), put(m.emission);
   byte(d.translucent), byte(unsigned(d.domain));
-  byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.glass ? 8u : 0u) | (d.maps.empty() ? 0u : 16u));
+  byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u));
   if (const auto& c = d.color_by)
     byte(unsigned(c->value)), put(c->low), put(c->high), put(c->stops ? c->stops->hash : Hash{}), put(c->share);
   if (!d.maps.empty()) {
@@ -221,7 +221,8 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
     e.f32s(v.direction).f32s(v.place).f32s(v.color).f32(v.strength);
   }
   const SkyValue& sky = s.sky.at(step);
-  e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(s.fill.at(step));
+  e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(s.fill.at(step).color);
+  if (s.fill.at(step).lean != Vec3{}) e.f32s(s.fill.at(step).lean);
   return e.done();
 }
 

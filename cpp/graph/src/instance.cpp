@@ -661,6 +661,7 @@ class Build {
       return fail("the instance's warmed pipelines were warmed on another device than the one it is sized for");
     if (ctx_.device && ctx_.device->deviceClass() != P.context.device_class)
       return fail("the instance's device is of another class than its plan's");
+    if (std::string e = check_contexts(); !e.empty()) return fail(e);
     I_.demands = carry_ ? carry_->demands : ctx_.demands;  // a retry's from its carry; a fresh one's as given
     I_.registry = ctx_.registry;
     checked_ = std::ranges::any_of(ctx_.registry->implementations(), [](const auto& x) { return bool(x->exec.fits); });
@@ -742,18 +743,37 @@ class Build {
     return "node " + std::to_string(i) + " (" + ctx_.plan->nodes[i].shape.kind + ")";
   }
 
-  /// The data of the frame a node of offset `offset` belongs to: this frame's, or a neighbour's as N4 describes it.
-  const void* frame_of(std::int32_t offset) {
-    if (offset == 0 || !ctx_.frame_at) return ctx_.frame;
-    auto it = frames_.find(offset);
-    if (it != frames_.end()) return it->second;
-    return frames_.emplace(offset, ctx_.frame_at(offset)).first->second;
+  /// Every context that a node is of has data, and its pictures are of the frame's size.
+  std::string check_contexts() {
+    for (std::uint32_t i = 0; i < ctx_.plan->nodes.size(); ++i) {
+      const PlanNode& n = ctx_.plan->nodes[i];
+      if (!n.context) continue;
+      const std::string of = who(i) + " is of context " + std::to_string(n.context);
+      if (n.context > ctx_.contexts.size() || !ctx_.contexts[n.context - 1].frame)
+        return refuse(Refusal::Kind::Defect, i, of + ", which the instance is given no data of");
+      const InstanceContext::Context& c = ctx_.contexts[n.context - 1];
+      if (n.frame && !c.frame_at)
+        return refuse(Refusal::Kind::Defect, i, of + " and frame " + std::to_string(n.frame) + ", and it gives no neighbour's data");
+      if ((c.width && c.width != width_) || (c.height && c.height != height_))
+        return refuse(Refusal::Kind::Defect, i, of + ", whose pictures are " + std::to_string(c.width) + "x" + std::to_string(c.height) +
+                          " in a frame of " + std::to_string(width_) + "x" + std::to_string(height_) + ": not drawn so far");
+    }
+    return {};
+  }
+
+  /// The data of the frame and the context a node belongs to: this frame's, or a neighbour's as N4 describes it.
+  const void* frame_of(std::uint32_t node) {
+    const PlanNode& n = ctx_.plan->nodes[node];
+    const auto& at = n.context ? ctx_.contexts[n.context - 1].frame_at : ctx_.frame_at;
+    if (n.frame == 0 || !at) return n.context ? ctx_.contexts[n.context - 1].frame : ctx_.frame;
+    const auto [it, fresh] = frames_.try_emplace({n.frame, n.context}, nullptr);
+    if (fresh) it->second = at(n.frame);
+    return it->second;
   }
   const void* data_of(std::uint32_t node) {
-    const std::int32_t offset = ctx_.plan->nodes[node].frame;
-    if (offset == 0 && ctx_.node_frame)
+    if (ctx_.plan->nodes[node].frame == 0 && ctx_.node_frame)
       if (const void* own = ctx_.node_frame(gnode(node)->hash)) return own;
-    return frame_of(offset);
+    return frame_of(node);
   }
 
   /// A node's raster: its grid over the preset's output size, every frame's extent, or its explicit extent.
@@ -1291,7 +1311,6 @@ class Build {
     if (drafted_[i]) return {};
     drafted_[i] = 1;
     if (std::string e = choose(i); !e.empty()) return e;
-    const PlanNode& pn = ctx_.plan->nodes[i];
     for (std::uint32_t c = 0; c < match_check_.size(); ++c) {
       const std::vector<std::uint32_t>& links = ctx_.plan->chains[c].nodes;
       if (!match_check_[c] || std::find(links.begin(), links.end(), i) == links.end()) continue;
@@ -2531,6 +2550,8 @@ class Build {
       else if (pp.reads != 1 || found != 1) why = "it has " + std::to_string(pp.reads) + " readers, not one";
       else if (pp.root) why = "it is a root";
       else if (pp.offset_read || pp.place_read) why = "it is read at an offset, by other frames";
+      else if (pp.context_read) why = "it is read as a whole picture, which its reader's frame says nothing of";
+      else if (P.nodes[std::get<0>(readers.front())].context != P.nodes[pp.node].context) why = "it is of another context than its reader";
       else if (ans.asked && ans.answer != Answer::Keep) why = std::string("it is stored shared (") + name(ans.answer) + ")";
       else if (carried_anywhere(q)) why = "a retry carries it";
       else if (!whole_pieces(q)) why = "it is in parts";
@@ -3614,9 +3635,10 @@ class Build {
       const bool root = P.products[site.index].root && !held;
       // A recycled product's slot is never kept (no root is recycled): its storage serves the group's next product, so
       // what a retry would carry is no longer this one's. The retry draws the group again from its first step.
-      // Nor is one that names other products' structures: a retry may make those anew, and this is made again over them.
+      // Nor is one that names other products' structures, or whose records lie as another's do: a retry may make those
+      // anew, and this is made again over them.
       const Form* form = ctx_.registry->form(P.products[site.index].form);
-      if (form && form->names_inputs) continue;
+      if (form && (form->names_inputs || form->lies_as_inputs)) continue;
       d.kept = d.carried || root || (!member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
     }
     for (std::uint32_t w : u.works) {
@@ -4039,7 +4061,7 @@ class Build {
   std::optional<Refusal> refusal_;  // the first typed refusal (refuse), which ends the run
   bool timed_ = false, no_reuse_ = false, caps_on_ = true;
   std::uint32_t width_ = 0, height_ = 0;  // the preset's output size: every frame's extent
-  std::map<std::int32_t, const void*> frames_;
+  std::map<std::pair<std::int32_t, std::uint32_t>, const void*> frames_;  // by frame and context
   std::map<std::string_view, const std::vector<std::string>*> runnable_;
   std::vector<Draft> draft_;             // per node: its own work, unsized (where drafted_)
   std::vector<std::uint8_t> drafted_;    // per node: picked, drafted and its products laid out

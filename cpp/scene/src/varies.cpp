@@ -15,8 +15,8 @@
 // 3. Over all time it gives the resident set.
 // 4. Between any two instants, in either order, it gives the steps to run again.
 //
-// 5. A value that reads the time through tables changes where their samples do (time_changes.h, D22); trunk has it change
-//    at every instant.
+// 5. A value that reads the time through tables, clamps, comparisons and choices changes where it moves (time_changes.h,
+//    D22); trunk has it change at every instant.
 //
 // What a source of change is, line by line, is static_path.cpp's; a change there is carried
 // here with a fixture (D2), and the tripwire names this file.
@@ -73,7 +73,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
   base_time_.assign(count * eval::kPropertyCount, 0);
   geometry_time_.assign(count, 0);
   TimeChanges times(e.graph, e.facts, frame_period_);
-  std::unordered_map<std::size_t, std::uint32_t> known;  // per value whose own time is that of tables, its place in own_at_
+  std::unordered_map<std::size_t, std::uint32_t> known;  // per value that its own time leaves still somewhere, its place in own_at_
   own_at_.assign(1, 0);
   // Whether `outputs` have a Time leaf; and if they do, when that changes them, kept for the value `at`.
   const auto timed = [&](std::size_t at, std::span<const std::uint32_t> outputs) {
@@ -112,8 +112,12 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
           }
         } else if (const auto* sf = node->kind_as_Surface()) {
           if (const auto* ps = sf->source_as_ParametricSurface()) {
+            // What a record holds of the formula are the values of what reads a table (KernelInfo::values). Where the time is
+            // in it besides, that is for the GPU to work out in binary32, whose clamps and comparisons turn at other
+            // instants, and each frame's record is its own.
             const std::uint32_t xyz[3] = {ps->x(), ps->y(), ps->z()};
-            time = timed(geometry_at(i), xyz);
+            const auto& leaves = p.kernel.leaves;
+            time = std::find(leaves.begin(), leaves.end(), eval::kTimeLeaf) != leaves.end() ? own.of(xyz) : timed(geometry_at(i), xyz);
           }
         }
       }
@@ -364,6 +368,11 @@ bool Varies::own_changes(std::uint32_t slot, std::vector<Change>& out, std::vect
   return false;
 }
 
+// Whether light goes through a surface by what this image says, so that another place of it is as good as another shape.
+static bool thins(const eval::NodePrep::MapPrep& m) {
+  return m.kind == schema::SurfaceMapKind::Cut || (m.kind == schema::SurfaceMapKind::Color && m.alpha);
+}
+
 std::vector<std::vector<std::uint32_t>> Varies::waits() const {
   // As step_varies has it, a step at a time.
   std::vector<std::vector<std::uint32_t>> own(e_.nodes.size()), out(e_.order.size());
@@ -403,6 +412,12 @@ std::vector<std::vector<std::uint32_t>> Varies::waits() const {
         properties(kGeometryProps);
         if (p.curve) step_of(step.node, Kind::Transform);
         break;
+      case Kind::Gradient:
+        for (const auto& m : p.maps)
+          if (thins(m))
+            for (std::uint32_t d : own[m.paint->node])
+              if (e_.order[d].kind == Kind::Property && std::ranges::find(eval::kImageProps, e_.order[d].property) != std::end(eval::kImageProps)) to.push_back(d);
+        break;
       default: break;
     }
   }
@@ -416,7 +431,9 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
   for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) slot_of[ever_[slot]] = std::int32_t(slot);
   std::vector<std::vector<std::uint32_t>> own(e_.nodes.size());
   for (std::uint32_t s : ever_)
-    if (const Kind k = e_.order[s].kind; k == Kind::Transform || k == Kind::Paint || k == Kind::Geometry) own[e_.order[s].node].push_back(s);
+    if (const Kind k = e_.order[s].kind; k == Kind::Transform || k == Kind::Paint || k == Kind::Geometry ||
+        (k == Kind::Gradient && std::ranges::any_of(e_.nodes[e_.order[s].node].maps, thins)))
+      own[e_.order[s].node].push_back(s);
   std::vector<std::uint32_t> seen(e_.order.size(), 0), stack, placed;
   for (std::uint32_t n = 0; n < nodes.size(); ++n) {
     stack = own[nodes[n]];

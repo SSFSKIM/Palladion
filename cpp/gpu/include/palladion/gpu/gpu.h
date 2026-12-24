@@ -692,6 +692,8 @@ public:
     // same recording takes, of the range or of a group that names it. Once the last holder of a texture has gone, its
     // handle may be another's.
     virtual uint64_t handle() const = 0;
+    // Likewise the address of a range of bytes, as Pin::address gives it (0 for a texture and where refused).
+    virtual uint64_t address() const = 0;
     // A mapped write is complete: Allocated -> Published.
     virtual bool publish() = 0;
     // The owner is done with it: no new pin; its memory and its charge go when the last pin is released and no handle of

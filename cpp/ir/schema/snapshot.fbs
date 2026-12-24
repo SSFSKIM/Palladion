@@ -138,6 +138,8 @@ table SkyLight {
 table FillLight {
   values:[Vec3f] (id: 0);
   steps:[ushort] (id: 1);
+  /// A vector for each value: a surface of normal n gets value * max(1 + dot(lean, n), 0). Absent where all are 0.
+  lean:[Vec3f] (id: 2);
 }
 
 /// A Tier-1 mesh resource (MeshData).

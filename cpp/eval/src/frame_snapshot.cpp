@@ -942,7 +942,9 @@ class Realizer {
     }
     if (!light.fill.dark()) {
       t->fill = std::make_unique<S::FillLightT>();
-      for (const auto& v : light.fill.values) t->fill->values.push_back(vec(v));
+      for (const auto& v : light.fill.values) t->fill->values.push_back(vec(v.color));
+      if (std::ranges::any_of(light.fill.values, [](const auto& v) { return v.lean != std::array<float, 3>{}; }))
+        for (const auto& v : light.fill.values) t->fill->lean.push_back(vec(v.lean));
       t->fill->steps = light.fill.steps;
     }
     return t;

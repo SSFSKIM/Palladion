@@ -53,6 +53,7 @@ def generate(old, out):
     # local to this directory; use the same sources for the depth and half helpers.
     (out / "palladion").mkdir(exist_ok=True)
     emit("palladion/msaa", (old / "../common/palladion/msaa.slang").read_text())
+    emit("palladion/mirrored", (old / "../common/palladion/mirrored.slang").read_text())
     emit("half16", (old / "half16.slang").read_text())
     for name in ("depth", "card_map"):
         emit("tier1_" + name, read(name))
@@ -154,12 +155,8 @@ uint coverAt(uint triangle, float4 pos) {
 
 // A fragment's premultiplied colour:""")
     geom = replace(geom, "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
-    geom = replace(geom, """    float alpha = d.base.a;
-    d.base.rgb = surfaceColour(d, i.value);
-""", """    d.base.rgb = surfaceColour(d, i.value);
-    wearAt(d, i);
-    float alpha = d.base.a;
-""")
+    worn = ("    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    wearAt(d, i);\n")
+    geom = replace(geom, *worn)
     # A view of engine.lit3d lights what is transparent as it lights the rest.
     emit("tier1_geometry", replace(geom, "// A surface's own colour at a point:", '''#ifdef VIEW_LIT_THROUGH
 #include "lit_through.slang"
@@ -168,13 +165,13 @@ uint coverAt(uint triangle, float4 pos) {
 // A surface's own colour at a point:'''))
     # The one shading model, for kernels: from its first function to where fragments begin.
     model = geom[geom.index("[ForceInline]\nfloat ggxD"):geom.index("// Where a triangle's corners are")]
-    emit("shading", "#pragma once\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
+    emit("shading", "#pragma once\n#include \"palladion/mirrored.slang\"\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "corners", "images"):
+    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "corners", "images", "surface_image"):
         emit(name, (here / f"{name}.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
-    opaque = replace(opaque, "    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    wearAt(d, i);\n")
+    opaque = replace(opaque, *worn)
     opaque += """
 struct CutOut {
     float4 color : SV_Target0;

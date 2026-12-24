@@ -1,6 +1,6 @@
 # cpp/render/sky/ — owner C5 (3D light): how much of the light from all round arrives at what a view shows.
 pld_library(pld_render_sky SOURCES src/frame.cpp src/node.cpp
-  PUBLIC_DEPS pld_graph pld_scene pld_view3d pld_render_rays DEPS pld_sky_shaders pld_render_context pld_exprnodes)
+  PUBLIC_DEPS pld_graph pld_scene pld_view3d pld_render_rays DEPS pld_sky_shaders pld_render_context pld_render_shadows pld_exprnodes)
 # A package's frames with it, or with the exact light beside: run by hand (tests/frames_main.cpp).
 add_executable(pld-sky-frames tests/frames_main.cpp)
 set(_frames pld_render_sky pld_sky_check_shaders pld_package_source pld_loop_engine pld_loop_outputs pld_loop_fused_outputs pld_loop_sinks
@@ -22,3 +22,7 @@ target_include_directories(pld-sky-times PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render
 target_link_libraries(pld-sky-times PRIVATE ${_frames} pld_loop_output_reference pld_loop_check_shaders pld_motion_composite pld_exprnodes pld_gpu_trace
   pld_gpu_testkit GTest::gtest pld_gpu_test_guard)
 set_target_properties(pld-sky-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# What a package's frames build for their light, counted without a device. Run by hand (tests/count_main.cpp).
+add_executable(pld-lit-count tests/count_main.cpp)
+target_link_libraries(pld-lit-count PRIVATE pld_render_sky pld_render_shadows pld_package_source pld_exprnodes_layout)
+set_target_properties(pld-lit-count PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

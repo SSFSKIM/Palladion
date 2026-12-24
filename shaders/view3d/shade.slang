@@ -71,7 +71,7 @@ float4 triangleColour(uint id, int2 p) {
     Look d = lookOf(chunk);
     const bool display = (chunk.looks & kFlagDisplay) != 0u;
     const bool images = hasImages(chunk.looks);
-    if (display && d.meta.w == 0u && !images) return float4(roundHalf3(d.base.rgb), 0.0);
+    if (display && d.meta.w == 0u && !images) return float4(roundHalf3(saturate(d.base.rgb)), 0.0);
     const Placed place = placeOf(chunk);
     const Corners t = cornersOf(id, chunk, place);
     d.meta.y = place.mirrored ? 1u : 0u;
@@ -79,6 +79,7 @@ float4 triangleColour(uint id, int2 p) {
     d.base.rgb = surfaceColour(d, d.meta.w == 0u ? 0.0 : dot(d.base.rgb, at) + d.params.y);
     float3 normal = place.normal(t.normal(w)), leant;
     if (images && wearImages(d, place, SHADED->draws, t, float2(p) + 0.5, pictureSize(), leant)) normal = leant;
+    holdMaterial(d);
     if (display) return float4(roundHalf3(d.base.rgb), 0.0);
     return float4(roundHalf3(sceneRadiance<kLightsDynamic>(d, place.point(at), normal, t.front)), 1.0);
 }

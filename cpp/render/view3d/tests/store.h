@@ -27,6 +27,7 @@ class TestStore final : public loop::ResidentStore {
     std::span<const std::uint64_t> pin(const graph::RecordContext& c) const override { return group ? c.pin(group) : std::span<const std::uint64_t>{}; }
     gpu::Pin pin(const graph::RecordContext& c, std::uint32_t p) const override { return c.pin(entries.at(p)->range); }
     std::uint64_t handle(std::uint32_t p) const override { return entries.at(p)->range->handle(); }
+    std::uint64_t address(std::uint32_t p) const override { return entries.at(p)->range->address(); }
   };
 
  public:

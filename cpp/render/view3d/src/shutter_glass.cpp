@@ -25,13 +25,13 @@ using namespace graph;
 using namespace shutter_step;
 using enum gpu::Access;
 
-constexpr U kSolid = lit_step::FrontAround + 1;  // the port after lit_step's
+constexpr U kSolid = lit_step::FrontAround + 1, kOpen = kSolid + 1;  // the ports after lit_step's
 enum LitComponent : U { Ow, S, Edge, Depth, Store };  // graph::kY10's
 constexpr U kGlass = id_step::kSlots, kLayer = kGlass + glass_step::kSlots, kSlots = kLayer + 1;
 constexpr glass_step::Own kOwn{kGlass, 0, 1, id_step::kIds, raster_step::kDepth, raster_step::kMeshes, id_step::kAddresses};
 enum Pass : U { Addresses, Solid, ClearHeads, InitPools, ClearTiles, ClearLayer, Build, Route, Arguments, Layer, Resolve, Report, kPasses };
 constexpr const char* kNames[] = {"addresses", "solid", "clear.heads", "pools", "clear.tiles", "clear", "build", "route", "arguments", "layer", "lists", "report"};
-enum Pipeline : U { CsAddresses, DrawIds, CutIds, CsRoute, CsRefs, GlassStep };
+enum Pipeline : U { CsAddresses, DrawIds, CsRoute, CsRefs, DrawCutIds, DrawOpen, GlassStep };
 
 // resolve.slang's GlassLayer.
 struct GlassLayer {
@@ -71,7 +71,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
         lit_step::front_uses(p, nodes.front(), cs);
         return p;
       }
-      case Solid: return id_step::pass(pc.device_class, nodes.front());
+      case Solid: {
+        auto p = id_step::pass(pc.device_class, nodes.front());
+        if (!nodes.front().inputs[kOpen].empty()) p.uses.push_back({SlotRef::input(kOpen, 0, OpenTiles), Read, gpu::kStageIndirect | gpu::kStageVertex});
+        return p;
+      }
       case ClearHeads: return glass_step::clear(kOwn);
       case InitPools: return glass_step::initialize(kOwn);
       case ClearTiles: return {"", gpu::PassKind::Fill, 0, Axis::None, {{out(GlassTiles), Write, copy}}, {}, {}};
@@ -121,7 +125,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
 const FrameData& data_of(const void* frame) { return *regions::FrameContext::from(frame).producers.view; }
 Address edge_records(const SizeContext& c) {
   const Address pixels = Address(c.width) * c.height;
-  return std::min(pixels, c.learned[1].value_or(std::max<Address>(1, pixels / 16)));
+  return std::min(pixels, c.learned[1].value_or(first_edges(pixels)));
 }
 
 Sizes sizes(const SizeContext& c) {
@@ -158,7 +162,7 @@ void record(RecordContext& c) {
   const U step = c.nodes.front()->params[2].u;
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[CsAddresses], true);
-    case Solid: return id_step::record(c, {c.pipelines[DrawIds], c.pipelines[CutIds], c.pipelines[DrawIds]}, {}, true);
+    case Solid: return id_step::record(c, {c.pipelines[DrawIds], c.pipelines[DrawCutIds], c.pipelines[DrawIds]}, {}, true, c.nodes.front()->inputs[kOpen].empty() ? nullptr : c.pipelines[DrawOpen]);
     case ClearHeads: return glass_step::record_clear(c);
     case InitPools: return glass_step::record_initialize(c);
     case Report: return glass_step::record_report(c);
@@ -177,7 +181,7 @@ void record(RecordContext& c) {
   const Named by{c, e};
   if (c.template_index == Route) {
     MotionPush p;
-    p.width = p.target_width = c.width, p.height = p.target_height = c.height;
+    p.width = c.width, p.height = c.height, p.target = c.height << 16 | c.width;
     p.heads = by.address(SlotRef::own(kOwn(glass_step::Heads)));
     p.queues = by.address(SlotRef::own(kOwn(glass_step::Pools))) + glass_step::kQueues;
     p.seen = by.address(out(GlassTiles));
@@ -232,6 +236,9 @@ void register_shutter_glass(Registry& r) {
   PortDecl light;
   light.name = "light";
   k.inputs.push_back(light);
+  PortDecl open;
+  open.name = "open", open.list = true;
+  k.inputs.push_back(open);
   k.output = as_port(kSolid);
   require(r.add_kind(std::move(k), &error));
 
@@ -244,12 +251,14 @@ void register_shutter_glass(Registry& r) {
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
              {"4x sampled Depth32Float", [](const auto& f) { return (f.msaa.sampledTargetDepth32Float & 4) != 0; }},
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
-  i.forms = {kGlassForm, "", {std::vector<std::string>{exprnodes::kForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kY10}}};
+  i.forms = {kGlassForm, "", {std::vector<std::string>{exprnodes::kForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kY10}, {kOpenForm, kShutterForm}}};
   auto& x = i.exec;
   const auto motion = shaders::view_motion(), refs = regions::shaders::shutter_given();
-  x.modules = {shaders::addresses(), shaders::view_ids(), motion, refs};
-  x.pipelines = {id_step::addresses_pipeline(), id_step::pipeline("shutter.given.glass.solid"), raster_step::cut(id_step::pipeline("shutter.given.glass.solid")), gpu::ComputePipelineDesc{motion, "csRoute", "shutter.given.glass.route"},
+  x.modules = {shaders::addresses(), shaders::view_ids(), motion, refs, shaders::view_open()};
+  x.pipelines = {id_step::addresses_pipeline(), id_step::pipeline("shutter.given.glass.solid"), gpu::ComputePipelineDesc{motion, "csRoute", "shutter.given.glass.route"},
                  gpu::ComputePipelineDesc{refs, "csRefs", "shutter.given.glass.csRefs"}};
+  x.pipelines.push_back(raster_step::cut(std::get<gpu::RenderPipelineDesc>(x.pipelines[DrawIds])));
+  x.pipelines.push_back(id_step::open_pipeline("shutter.given.glass.open"));
   std::ranges::copy(glass_step::pipelines(true), std::back_inserter(x.pipelines));
   std::ranges::copy(glass_step::modules(true), std::back_inserter(x.modules));
   images_step::with_images(x);

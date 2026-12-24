@@ -11,6 +11,7 @@
 
 #include "chunk_path.h"
 #include "frame_keys.h"
+#include "mixed.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/ir/keys.h"
@@ -87,7 +88,6 @@ void tell_refusal(const std::string& why) {
 // Whether a package's pictures by the present renderer would leave out shadows that the loop draws here. Then what the loop
 // refuses of it stops.
 bool stops(const ChunkAsk& a, const ChunkPackage& p) { return !p.facts.casts.empty() && loop_traces_rays(a.q.roots.cache); }
-
 // What a video of another output than sRGB cannot be asked with, by name. It has 10 bits and is the frame loop's or nobody's.
 void require_output(const ChunkAsk& a, const std::string& by, bool cache_write) {
   const ir::OutputTransform output = output_name(a.settings);
@@ -117,19 +117,21 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   if (deep && a.sink != "hardware") throw JobError(std::string(a.job) + ": only the hardware sink writes samples of 10 bits");
   if (deep && by == kPresent)
     throw JobError(std::string(a.job) + ": the present renderer draws samples of 8 bits; the frame loop draws them of 10");
+  if (a.mixed && by == kPresent)
+    throw JobError(std::string(a.job) + ": only the frame loop makes a frame of two pictures, as a film's passage has them");
   Drawn out;
   const bool loop_alone = ipc::frame_path_from_env() == ipc::FramePath::Loop;
   const std::string overlay = overlay_name(a.settings);
   const bool its_overlay = !overlay.empty() && overlay != ipc::kTodaysOverlay;  // a 2D function asked for by name: the loop's or nobody's
-  // The frame cache is the present renderer's. What only the loop draws goes to it all the same, and of a film's shots those
-  // that hold it.
+  // What only the loop draws goes to it whether or not a frame cache is asked for, and of a film's shots those that hold it.
   const bool needed = by.empty() && std::ranges::any_of(a.packages, [&](const ChunkPackage& p) {
     return !the_loops_alone(p.facts, [&] { return loop_traces_rays(a.q.roots.cache); }).empty();
   });
   const bool ten = a.sink == "hardware" && finished(a.settings);  // its samples' bits, unless the request says
   const bool sooner = !its_overlay && !(ten && chosen_here && !kPresentStreamsTen) &&  // not at the price of two bits
                       std::ranges::all_of(a.packages, [](const ChunkPackage& p) { return p.facts.sooner_by_present; });
-  const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || needed || !(cache_write || sooner)));
+  const bool by_loop = by == kLoop || loop_alone || a.mixed ||
+                       (by.empty() && the_loops({.needed = deep || needed, .cache_write = cache_write, .sooner_by_present = sooner, .passages = a.passages}));
   if (chosen_here) a.bits = ten && (by_loop || kPresentStreamsTen) ? 10 : 8;
   out.may_shorten = chosen_here && a.bits == 10;
   if (by_loop) {
@@ -141,7 +143,7 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
       loop_makes_videos(true);
       return out;
     } catch (const LoopRefusal& e) {
-      if (!out.may_refuse || std::ranges::any_of(a.packages, [&](const ChunkPackage& p) { return stops(a, p); })) throw;
+      if (!out.may_refuse || a.mixed || std::ranges::any_of(a.packages, [&](const ChunkPackage& p) { return stops(a, p); })) throw;
       tell_refusal(out.refused = e.what());
       if (!stand_in) return out;
     }
@@ -174,6 +176,36 @@ std::optional<ChunkPackage> package_of(const JobRequest& q, const flatbuffers::S
   return out;
 }
 
+// A request's list of them.
+std::optional<std::vector<ChunkPackage>> packages_of(const JobRequest& q, const flatbuffers::Vector<flatbuffers::Offset<W::PackageRef>>& refs,
+                                                     ir::Diagnostics& d) {
+  std::vector<ChunkPackage> out;
+  for (const W::PackageRef* p : refs) {
+    std::optional<ChunkPackage> package = package_of(q, p->path(), p->hash(), d);
+    if (!package) return std::nullopt;
+    out.push_back(*std::move(package));
+  }
+  return out;
+}
+
+std::vector<W::MixedFrame> mixed_of(const std::string& what, const flatbuffers::Vector<const W::MixedFrame*>& given,
+                                    const std::vector<ChunkPackage>& packages) {
+  std::vector<std::int64_t> frames;
+  for (const ChunkPackage& p : packages) frames.push_back(p.facts.frames);
+  const std::span<const W::MixedFrame> all = frames_in(given);
+  check_mixed(what, all, std::uint32_t(frames.size()), frames);
+  return {all.begin(), all.end()};
+}
+
+// A plan is there for each package that one of `mixed` is of.
+std::vector<ir::Hash> keys_of(std::span<const W::MixedFrame> mixed, std::span<const PackagePlan> plans) {
+  const auto key = [&](std::uint32_t package, std::int64_t frame) { return plans[package]->keys[std::size_t(frame)]; };
+  std::vector<ir::Hash> out;
+  for (const W::MixedFrame& m : mixed)
+    out.push_back(mixed_key(m, key(m.package(), m.frame()), m.over() == W::Over::Picture ? key(m.over_package(), m.over_frame()) : ir::Hash{}));
+  return out;
+}
+
 JobReply chunk_plan_job(const JobRequest& q) {
   const auto start = Clock::now();
   const W::ChunkPlanRequest& r = request<W::ChunkPlanRequest>(q);
@@ -185,29 +217,45 @@ JobReply chunk_plan_job(const JobRequest& q) {
     b.add_outcome(oc);
     return reply_of(fbb, b.Finish());
   };
-  std::unique_ptr<dl::PackageFrames> pkg;
-  std::optional<ChunkPackage> package = package_of(q, r.package(), r.package_hash(), d, &pkg);
-  if (!package) return refused();
-  const PackageFacts facts = package->facts;
-  if (facts.frames <= 0) throw JobError("chunk_plan: the package has no frames (its scene lasts 0 frames)");
   const std::string sink = sink_of(r.sink(), "chunk_plan");
-  const std::int64_t first = r.first(), end = r.end() ? r.end() : facts.frames;
-  if (first < 0 || first >= end || end > facts.frames)
+  const bool mixing = r.mixed() && r.mixed()->size();
+  std::unique_ptr<dl::PackageFrames> pkg;
+  std::vector<ChunkPackage> packages;
+  if (mixing) {
+    if ((r.package() && r.package()->size()) || r.first() || r.end() || !r.packages())
+      throw JobError("chunk_plan: frames made of two pictures are of the request's packages, and it names one package, frames of one, or no packages");
+    std::optional<std::vector<ChunkPackage>> all = packages_of(q, *r.packages(), d);
+    if (!all) return refused();
+    packages = *std::move(all);
+  } else {
+    std::optional<ChunkPackage> package = package_of(q, r.package(), r.package_hash(), d, &pkg);
+    if (!package) return refused();
+    packages.push_back(*std::move(package));
+  }
+  const std::vector<W::MixedFrame> mixed = mixing ? mixed_of("chunk_plan", *r.mixed(), packages) : std::vector<W::MixedFrame>();
+  const PackageFacts& facts = packages[0].facts;
+  if (facts.frames <= 0) throw JobError("chunk_plan: the package has no frames (its scene lasts 0 frames)");
+  const std::int64_t first = r.first(), end = mixing ? std::int64_t(mixed.size()) : r.end() ? r.end() : facts.frames;
+  if (!mixing && (first < 0 || first >= end || end > facts.frames))
     throw JobError("chunk_plan: the frames from " + std::to_string(first) + " to " + std::to_string(end) +
                    " are not all of this package, which has " + std::to_string(facts.frames));
-  const std::vector<ChunkPackage> packages{*std::move(package)};
-  const Drawn drawn = path_of({q, "chunk_plan", packages, r.settings(), sink, r.bits()}, r.renderer(), r.cache_write(), true);
+  const Drawn drawn = path_of({q, "chunk_plan", packages, r.settings(), sink, r.bits(), mixing, r.passages()}, r.renderer(), r.cache_write(), true);
   if (!drawn.refused.empty()) d.add(ir::code("FRAME_LOOP_REFUSED"), drawn.refused);
   tell_shadows(q, facts, drawn.by == kLoop, d);
   const ChunkMaker& maker = drawn.path->maker();
   const media::VideoFormat& format = maker.format;
-  PackagePlan all = planned(packages[0].file.hash, maker.blur);
-  if (!all) {
-    if (!pkg && !(pkg = open_package(q, r, d))) return refused();  // known, but not under this shutter
-    if (!(all = plan_of(*pkg, maker.blur, d))) return refused();
+  std::vector<PackagePlan> plans;
+  for (const ChunkPackage& p : packages) {
+    PackagePlan plan = planned(p.file.hash, maker.blur);
+    if (!plan && mixing) plan = plan_of(p.file, maker.blur, d);
+    if (!plan && !mixing && (pkg || (pkg = open_package(q, r, d)))) plan = plan_of(*pkg, maker.blur, d);  // known, but not under this shutter
+    if (!plan) return refused();
+    plans.push_back(std::move(plan));
   }
-  const std::span<const ir::Hash> keys = std::span(all->keys).subspan(std::size_t(first), std::size_t(end - first));
-  std::vector<std::int64_t> beats = facts.beats;
+  const std::vector<ir::Hash> made = keys_of(mixed, plans);
+  const std::span<const ir::Hash> keys =
+      mixing ? std::span<const ir::Hash>(made) : std::span<const ir::Hash>(plans[0]->keys).subspan(std::size_t(first), std::size_t(end - first));
+  std::vector<std::int64_t> beats = mixing ? std::vector<std::int64_t>() : facts.beats;
   for (std::int64_t& b : beats) b -= first;
   std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
   for (const media::ChunkRange& c : media::chunkRanges(keys, beats, media::CutRule::at(format.rate)))
@@ -248,24 +296,12 @@ JobReply chunk_plan_job(const JobRequest& q) {
   return reply_of(fbb, b.Finish());
 }
 
-// A request's packages. Nothing, with the reason, for one that is not what the request says.
-std::optional<std::vector<ChunkPackage>> packages_of(const JobRequest& q, const W::ChunkEncodeRequest& r, ir::Diagnostics& d) {
-  std::vector<ChunkPackage> out;
-  const auto add = [&](const flatbuffers::String* path, const flatbuffers::String* hash) {
-    std::optional<ChunkPackage> p = package_of(q, path, hash, d);
-    if (p) out.push_back(*std::move(p));
-    return p.has_value();
-  };
-  if (!r.packages() || r.packages()->empty()) return add(r.package(), r.package_hash()) ? std::optional(std::move(out)) : std::nullopt;
-  for (const W::PackageRef* p : *r.packages())
-    if (!add(p->path(), p->hash())) return std::nullopt;
-  return out;
-}
-
 struct Chunk {
   std::int64_t first = 0, count = 0;
   std::string key;
   std::uint32_t package = 0;
+  std::vector<W::MixedFrame> mixed;  // its frames, where they are made of two pictures: not `first` and `package` then
+  std::vector<ir::Hash> mixed_keys;
   bool found = false, published = false;
   std::vector<W::ChunkFrameSource> sources;
   media::EntryDir::Staged staged;
@@ -277,7 +313,9 @@ JobReply chunk_encode_job(const JobRequest& q) {
   const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
-  const std::optional<std::vector<ChunkPackage>> packages = packages_of(q, r, d);
+  std::optional<std::vector<ChunkPackage>> packages;
+  if (r.packages() && r.packages()->size()) packages = packages_of(q, *r.packages(), d);
+  else if (std::optional<ChunkPackage> one = package_of(q, r.package(), r.package_hash(), d)) packages.emplace().push_back(*std::move(one));
   if (!packages) {
     const auto oc = outcome(fbb, false, d);
     W::ChunkEncodeReplyBuilder b(fbb);
@@ -288,16 +326,20 @@ JobReply chunk_encode_job(const JobRequest& q) {
   std::vector<Chunk> chunks;
   for (std::uint32_t i = 0; r.chunks() && i < r.chunks()->size(); ++i) {
     const W::ChunkSpec& c = *r.chunks()->Get(i);
-    chunks.push_back({c.first(), c.count(), c.key() ? c.key()->str() : "", c.package(), false, false, {}, {}});
-    if (c.package() >= packages->size() || c.first() < 0 || c.count() <= 0 ||
-        c.count() > (*packages)[c.package()].facts.frames - c.first() ||
-        !ir::Hash::from_hex(chunks.back().key))
-      throw JobError("chunk_encode: chunk " + std::to_string(i) + " is not of its package's plan");
+    const std::string which = "chunk_encode: chunk " + std::to_string(i);
+    const bool mixing = c.mixed() && c.mixed()->size();
+    chunks.push_back({.first = c.first(), .count = c.count(), .key = c.key() ? c.key()->str() : "", .package = c.package(),
+                      .mixed = mixing ? mixed_of(which, *c.mixed(), *packages) : std::vector<W::MixedFrame>(), .mixed_keys = {}, .sources = {}, .staged = {}});
+    const bool whole = mixing ? c.count() == std::int64_t(c.mixed()->size())
+                              : c.package() < packages->size() && c.first() >= 0 && c.count() > 0 &&
+                                    c.count() <= (*packages)[c.package()].facts.frames - c.first();
+    if (!whole || !ir::Hash::from_hex(chunks.back().key)) throw JobError(which + " is not of its package's plan");
   }
-  const ChunkAsk asked{q, "chunk_encode", *packages, r.settings(), sink_kind, r.bits()};
+  const ChunkAsk asked{q, "chunk_encode", *packages, r.settings(), sink_kind, r.bits(),
+                       std::ranges::any_of(chunks, [](const Chunk& c) { return !c.mixed.empty(); }), r.passages()};
   const Drawn drawn = path_of(asked, r.renderer(), r.cache_write(), false);
   // The loop, a plan's choice, refuses: the client asks for the present renderer's plan.
-  const auto refused = [&](const std::string& why, std::uint32_t package, bool bits = false) {
+  const auto refused = [&](const std::string& why, std::uint32_t package, bool bits = false, const std::string& chunk = {}) {
     std::vector<flatbuffers::Offset<W::ChunkDone>> done;
     std::uint64_t frames = 0, rendered = 0;
     for (const Chunk& c : chunks)
@@ -309,6 +351,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
     const auto oc = outcome(fbb, false, d);
     const auto dv = fbb.CreateVector(done);
     const auto text = fbb.CreateString(why);
+    const auto key = fbb.CreateString(chunk);
     W::ChunkEncodeReplyBuilder b(fbb);
     b.add_outcome(oc);
     b.add_done(dv);
@@ -318,6 +361,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
     b.add_refused(text);
     b.add_refused_bits(bits);
     b.add_refused_package(package);
+    b.add_refused_chunk(key);
     b.add_job_seconds(seconds_since(start));
     return reply_of(fbb, b.Finish());
   };
@@ -364,13 +408,22 @@ JobReply chunk_encode_job(const JobRequest& q) {
   ChunkCounts counts;
   if (!todo.empty()) {
     std::vector<PackagePlan> plans(packages->size());
-    for (const Chunk* c : todo) {
-      PackagePlan& plan = plans[c->package];
-      if (!plan) plan = plan_of((*packages)[c->package].file, maker.blur, d);
-      if (!plan) throw JobError("chunk_encode: " + at(asked, (*packages)[c->package]) + "the package has a frame that cannot be drawn");
+    const auto require_plan = [&](std::uint32_t package) {
+      PackagePlan& plan = plans[package];
+      if (!plan) plan = plan_of((*packages)[package].file, maker.blur, d);
+      if (!plan) throw JobError("chunk_encode: " + at(asked, (*packages)[package]) + "the package has a frame that cannot be drawn");
+    };
+    for (Chunk* c : todo) {
+      if (c->mixed.empty()) require_plan(c->package);
+      for (const W::MixedFrame& m : c->mixed) {
+        require_plan(m.package());
+        if (m.over() == W::Over::Picture) require_plan(m.over_package());
+      }
+      c->mixed_keys = keys_of(c->mixed, plans);
     }
     const auto keys_of = [&](const Chunk& c) {
-      return std::span(plans[c.package]->keys).subspan(std::size_t(c.first), std::size_t(c.count));
+      return c.mixed.empty() ? std::span<const ir::Hash>(plans[c.package]->keys).subspan(std::size_t(c.first), std::size_t(c.count))
+                             : std::span<const ir::Hash>(c.mixed_keys);
     };
     // A chunk under a key its frames do not have is never made.
     for (const Chunk* c : todo)
@@ -382,7 +435,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
       std::optional<media::EntryDir::Staged> s = mine.stage(&error);
       if (!s) throw JobError("chunk_encode: " + error);
       c->staged = std::move(*s);
-      files.push_back({c->first, c->count, c->staged.path() / file, keys_of(*c), {}, c->package});
+      files.push_back({c->first, c->count, c->staged.path() / file, keys_of(*c), {}, c->package, c->mixed});
     }
     const auto keep_sources = [&] {
       for (std::size_t i = 0; i < files.size(); ++i) todo[i]->sources = std::move(files[i].sources);
@@ -406,7 +459,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
       if (!drawn.may_refuse || stops(asked, (*packages)[e.package])) throw;
       tell_refusal(e.what());
       keep_sources();
-      return refused(e.what(), e.package);
+      return refused(e.what(), e.package, false, e.file ? todo[*e.file]->key : "");
     }
     keep_sources();
   }

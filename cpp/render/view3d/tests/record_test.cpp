@@ -1221,9 +1221,9 @@ TEST(CapacityForecast, ColdEdgesDoNotPayTwiceForTheSameDeepStack) {
 
 TEST(CapacityForecast, OnlyCurrentOverTargetTicketsConsumeSlotBudget) {
   // At 100 us the smaller queues get 57, 8 and 1 cold tickets. There
-  // is room for those and the short lists' 7200 after the two pixel
+  // is room for those and the short lists' 14400 after the two pixel
   // planes but no large ticket.
-  PoolLimits limits{57600, (57600 + 66 + 7200) * 8, 100'000'000, 65535, true};
+  PoolLimits limits{57600, (57600 + 66 + 14400) * 8, 100'000'000, 65535, true};
   const PoolLimits::Records counts{100, 3600, 0, 0, 0, 97};
   EXPECT_EQ(limits.active_pages()[3], 0u);
   EXPECT_TRUE(limits.fit(counts));  // the old 97 is ignored
@@ -1241,12 +1241,12 @@ TEST(CapacityForecast, OnePageComesFromTheActualDispatchAndTheSlotsAreJointlyBou
   EXPECT_EQ(caps[0], 32768u);
   EXPECT_EQ(caps[1], 16384u);
   EXPECT_EQ(bounds.active_pages()[1], 693u);
-  EXPECT_TRUE(bounds.fit({32768, 16384, 32800, 30000, 1, 1}));
+  EXPECT_TRUE(bounds.fit({32768, 16384, 32800, 26000, 1, 1}));
   EXPECT_FALSE(bounds.fit({32769, 16384}));
   EXPECT_FALSE(bounds.fit({32768, 16385}));
   EXPECT_FALSE(bounds.fit({32768, 16384, 32800, 35000, 1, 1}));
-  // Unspecified roles still use space: 1800 + 113 + 8 + 1 cold tickets, and the short lists' 7200.
-  bounds.slot_bytes = (57600 + 1922 + 7200) * 8;
+  // Unspecified roles still use space: 1800 + 113 + 8 + 1 cold tickets, and the short lists' 14400.
+  bounds.slot_bytes = (57600 + 1922 + 14400) * 8;
   EXPECT_TRUE(bounds.fit({100}));
   --bounds.slot_bytes;
   EXPECT_FALSE(bounds.fit({100}));

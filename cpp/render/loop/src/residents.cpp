@@ -75,6 +75,11 @@ struct Residents::Set final : ResidentSet {
     if (!range) throw std::logic_error("a handle asked of a set that no attempt has loaded");
     return range->handle();
   }
+  std::uint64_t address(std::uint32_t p) const override {
+    const auto& range = contents.at(p)->range;
+    if (!range) throw std::logic_error("an address asked of a set that no attempt has loaded");
+    return range->address();
+  }
   bool serves(std::span<const ResidentRequest> requests) const {
     return std::ranges::equal(asked, requests, [](const ResidentRequest& a, const ResidentRequest& b) {
       return a.version == b.version && a.usage == b.usage && a.contents == b.contents && a.layout == b.layout;

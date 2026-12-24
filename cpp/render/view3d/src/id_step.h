@@ -40,11 +40,13 @@ std::vector<graph::UseTemplate> uses(const graph::NodeShape& view);
 /// As raster_step's, whose `fits` and `counts` hold here too. The context's first node is the view's.
 graph::Sizes sizes(const graph::SizeContext&);
 void upload(const graph::CpuContext&);
-/// `over`: what is drawn over the opaque draws. `keep_depth`: for a later pass, the slot's usage permitting.
-void record(graph::RecordContext&, const raster_step::Pipelines&, ChunkRange over = {}, bool keep_depth = false);
-/// The same of what a pixel shows without its nearest draw, in some tiles alone: `pipeline` and `open` are these two, and
-/// after the pass's own uses come surfaces.h's OpenTiles (at the indirect and the vertex stage) and OpenNear.
+/// `over`: what is drawn over the opaque draws. `keep_depth`: for a later pass, the slot's usage permitting. `open`:
+/// open_pipeline's, where the view is drawn in some tiles alone; the pass's last use is then surfaces.h's OpenTiles (at the
+/// indirect and the vertex stage), and elsewhere the depth is the nearest there is.
+void record(graph::RecordContext&, const raster_step::Pipelines&, ChunkRange over = {}, bool keep_depth = false, gpu::Pipeline* open = nullptr);
+/// The same of what a pixel shows without its nearest draw, in some tiles alone: `pipelines` and `open` are these two, and
+/// after the pass's own uses come OpenTiles, as above, and OpenNear.
 gpu::RenderPipelineDesc under_pipeline(std::string label), open_pipeline(std::string label);
-void record_under(graph::RecordContext&, const raster_step::Pipelines&, gpu::Pipeline* open);
+void record_under(graph::RecordContext&, const raster_step::Pipelines& pipelines, gpu::Pipeline* open);
 
 }  // namespace palladion::render::view3d::id_step

@@ -6,6 +6,7 @@
 // corners hold, and one follows for each kind in meta.x, in the order of the kinds.
 #pragma once
 #include "corners.slang"
+#include "surface_image.slang"
 static const uint kImageKinds = 63u;  // of meta.x >> 2
 static const uint kFirstImageFrom = 10u;  // of meta.x, above every flag (prepare.h)
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
@@ -16,14 +17,6 @@ struct ImageHead {
     uint tangent;        // likewise four a corner
     uint across, down;   // of a surface given as a formula, the samples of its grid instead; 0 for a mesh
     uint pad[7];
-};
-struct SurfaceImage {
-    float3 u;            // times (u, v, 1), the place on the image from its left edge to its right
-    float strength;       // of a Cut the threshold
-    float3 v;            // and from its first row to its last
-    uint bits;           // 1: the second set; 2: its alpha counts; then its width - 1 and its height - 1 in 14 bits each
-    DescriptorHandle<Texture2D<float4>> image;
-    DescriptorHandle<SamplerState> sampler;
 };
 
 // Every module that shades is made twice (bind.py, with_images; cpp's images_step.h), and the one without VIEW_IMAGES is for
@@ -70,10 +63,8 @@ float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 
     wx = (nx - w * (nx.x + nx.y + nx.z)) * s, wy = (ny - w * (ny.x + ny.y + ny.z)) * s;
     return w;
 }
-float2 imageAt(SurfaceImage m, float2 uv) { return float2(dot(m.u.xy, uv) + m.u.z, dot(m.v.xy, uv) + m.v.z); }
 // Past a few images a pixel the smallest copy is read whatever the number.
 float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by), dot(m.v.xy, by)), -8.0, 8.0); }
-float2 texelsOf(SurfaceImage m) { return float2((m.bits >> 2 & 16383u) + 1u, (m.bits >> 16 & 16383u) + 1u); }
 
 // Which of a pixel's four samples see the triangle, where an image cuts holes into its surface. Seen from near, a sample
 // sees it where the image's alpha is over the threshold; where a sample covers many texels, the image also says how much of
@@ -161,7 +152,7 @@ bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p,
                 // the surface as much rougher (Toksvig). A little is left out: 8 bits do not hold a length of one.
                 const float2 texels = texelsOf(m);
                 const float covers = max(length(dx * texels), length(dy * texels));
-                const float r = clamp(length(lean) + 0.01, 0.1, 1.0), rough = d.emission.w * d.emission.w;
+                const float r = clamp(length(lean) + 0.01, 0.1, 1.0), held = saturate(d.emission.w), rough = held * held;
                 const float wider = min(2.0 * (1.0 - r) / r * m.strength * m.strength * saturate(covers - 1.0), 0.18);  // as widthInPixel's
                 if (wider > 0.0) d.emission.w = sqrt(sqrt(min(rough * rough + wider, 1.0)));
                 leans = true;
