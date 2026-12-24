@@ -30,6 +30,10 @@ struct AroundRules {
   double turn = 25;    // degrees
   double lens = 1.25;  // how much wider or narrower
   double most = 64;    // frames
+  /// The fewest frames from one key view to the next, whatever changes: a key view costs many times a frame. What a frame shows
+  /// that no key view of it does, it asks for itself. The first frame of a rest that lasts as long has one, in place of one
+  /// that a move has put just before it, and a cut has two, right before and after it, unless another cut is as near.
+  std::int64_t least = 12;
   double jump = .25;   // distances from one frame to the next that are a cut; or half of `turn`
   double rest = 12;    // the frames of one changing thing that a cut in time is worth
   double reach = 1.2;  // Around::reach, metres
@@ -92,7 +96,7 @@ class AroundCache {
  public:
   const AroundTimes& times(const OpenedScene::Impl&) const;
   std::shared_ptr<const KeyScene> find(std::size_t stretch, std::int64_t frame) const;
-  /// `made`, or what another worker kept first.
+  /// `made`, or what was kept of it before.
   std::shared_ptr<const KeyScene> keep(std::size_t stretch, std::int64_t frame, std::shared_ptr<const KeyScene> made) const;
 
  private:

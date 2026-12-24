@@ -45,6 +45,8 @@ bool appleGpu() {
 
 bool runsKernels(const Device& d) { return !detail::backendOf(const_cast<Device&>(d)).runsNoKernel(); }
 
+bool guards(const Device& d) { return detail::backendOf(const_cast<Device&>(d)).guards(); }
+
 bool required() { return envOn("PALLADION_REQUIRE_GPU"); }
 
 DeviceOptions options() {
@@ -89,6 +91,8 @@ std::unique_ptr<Device> open(DeviceOptions o, std::string* why) {
     const DeviceOptions base = options();
     if (!o.backend) o.backend = base.backend;
     if (o.adapter.empty()) o.adapter = base.adapter;
+    // Any battery's binary in the guard mode, the engine's checks among them, over the devices it opens validated.
+    if (o.validation && envOn("PALLADION_GPU_GUARD")) o.guard = true;
     std::string error;
     std::unique_ptr<Device> d = Device::create(o, &error);
     if (!d && why) *why = error;

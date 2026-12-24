@@ -106,10 +106,6 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   if (both_sorts) register_other_tail_sort(r);
   regions::register_composite(r);
   regions::register_composite_views(r);
-  register_shutter(r, shutter);
-  register_surfaces_kind(r), register_surfaces(r);
-  register_lit_kind(r), register_lit(r);
-  register_shutter_lookup(r, shutter);
   loop::register_output_forms(r);
   loop::test::register_readback_forms(r);
   register_overlay(r, tiled);
@@ -118,6 +114,12 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   coverage2d::register_cards2d(r);
   for (const char* kind : {coverage2d::kLayerKind, coverage2d::kCardsKind})
     EXPECT_TRUE(r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) << why;
+  ShutterOptions with = shutter;
+  with.cards = true;
+  register_shutter(r, with);
+  register_surfaces_kind(r), register_surfaces(r);
+  register_lit_kind(r), register_lit(r);
+  register_shutter_lookup(r, with);
   const auto add = [&](const Implementation& i) {
     EXPECT_TRUE(r.add_implementation(i, &why)) << why;
     for (auto cls : i.classes) EXPECT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
@@ -142,7 +144,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
       if (raster) form(raster_output(o, cls), 2, cls == gpu::DeviceClass::VulkanCore ? 3 : 2);
   }
   if (codes)
-    for (FusedForm& f : shutter_codes(r, shutter)) {
+    for (FusedForm& f : shutter_codes(r, with)) {
       f.chain.back().group = surface(f.id.ends_with("10") ? OutputKind::Surface10 : OutputKind::Surface).id;
       EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
     }
@@ -396,7 +398,8 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   std::vector<Params> kept;
   if (ask.cards != Ask::Cards::Paths) {
     const auto layers = std::make_shared<coverage2d::LayerStore>();
-    pictures = card_pictures(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures);
+    const bool two = views_of(*desc, {{kind_of(ask.form)}, false, ask.ids, ask.two_views}) == Views::Two;
+    pictures = card_pictures(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures, two, &store);
     ASSERT_TRUE(pictures);
     for (const auto& name : pictures->layers.names) kept.push_back(coverage2d::layer_params(name));
     producers.layers = coverage2d::LayerData::make(pictures->contents, layers);

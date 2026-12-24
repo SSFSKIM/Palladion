@@ -128,7 +128,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
   const auto unknown = [&] {
     if (parts)
       for (Parts3::Part& p : parts->parts)
-        for (std::uint32_t x = p.begin; x < p.end; ++x) p.always |= node_varies(parts->nodes[x]);
+        for (std::uint32_t x = p.begin; x < p.end; ++x) p.always |= node_varies(parts->nodes[x]) || (e_.nodes[parts->nodes[x]].copied >= 0 && node_varies(std::uint32_t(e_.nodes[parts->nodes[x]].copied)));
   };
   auto off = [&](std::string why) {
     presence_off_ = std::move(why);
@@ -468,7 +468,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
     const eval::NodePrep& p = e_.nodes[n];
     const bool screen = p.embedding == S::Embedding::Screen && p.card < 0 && p.kind != S::NodeKind::Surface &&
                         p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera &&
-                        !eval::is_shader(p.kind) && !above[n] &&
+                        !eval::is_shader(p.kind) && !p.copies && !above[n] &&
                         std::int32_t(n) != e_.camera;
     if (!screen) {
       need[j] = all;
@@ -476,6 +476,11 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
       continue;
     }
     if (p.sourced) continue;  // no frame paints it: what the pictures that show it need alone
+    if (p.layered) {  // how it stands, and what its picture shows, which its Content step follows
+      need[j] = present_[n];
+      if (opacity_of[j] >= 0) need[std::size_t(opacity_of[j])] = present_[n];
+      continue;
+    }
     if (step.kind == Kind::Property &&
         (step.property == P::ZIndex || step.property == P::PaintRank || step.property == P::Order))
       need[j] = placed(n);
@@ -551,7 +556,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
         take(j);
         break;
       case Kind::Geometry:
-        if (placed || p.curve) at(transform_step[n]);
+        if (placed || p.samples_curve()) at(transform_step[n]);
         for (P q : kGeometryProps) prop(q);
         break;
       case Kind::Content: break;  // the graph's waits, above
@@ -566,6 +571,11 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
           for (std::uint32_t stop : use.stops)
             for (P q : eval::kStopProps) of(stop, q);
         });
+        for (std::uint32_t v : p.shader_values) at(prop_step[std::size_t(v) * K + std::size_t(P::ShaderElement)]);
+        if (p.edge)
+          p.edge->each_value([&](std::uint32_t node, std::span<const P> ids) {
+            for (P q : ids) at(prop_step[std::size_t(node) * K + std::size_t(q)]);
+          });
         break;
     }
   };
@@ -625,6 +635,11 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
     for (std::uint32_t j = 0; j < slots; ++j)
       if (const std::int32_t x = part_of[e_.order[ever_[j]].node]; x >= 0)
         start.emplace_back(std::uint32_t(x), opacity_of[j] >= 0 ? std::uint32_t(opacity_of[j]) : j);
+    for (std::size_t x = 0; x < parts->parts.size(); ++x)  // and the rows that it is copied for
+      for (std::uint32_t k = parts->parts[x].begin; k < parts->parts[x].end; ++k)
+        if (const std::int32_t over = e_.nodes[parts->nodes[k]].copied; over >= 0)
+          if (const std::int32_t s = geometry_step[std::size_t(over)]; s >= 0 && slot_of[std::size_t(s)] >= 0)
+            start.emplace_back(std::uint32_t(x), std::uint32_t(slot_of[std::size_t(s)]));
     std::sort(start.begin(), start.end());
     // Following is seldom more than a few items an object. Past these, a table shared by all has its readers walk it whole.
     std::size_t visits = 64 * std::size_t(items) + (std::size_t(1) << 20);
@@ -823,14 +838,7 @@ void Parts3::part(std::span<const char> varies) {
 
 bool Parts3::holds(std::uint32_t x, std::int64_t t0, std::int64_t t1, std::int64_t& from, std::int64_t& to) const {
   const Part& p = parts[x];
-  if (p.always) return false;
-  // The first change that is not over at t0.
-  const auto begin = changes.begin() + p.first, end = changes.begin() + p.last;
-  const auto next = std::partition_point(begin, end, [&](const Change& c) { return c.last <= t0; });
-  if (next != end && next->first <= t1) return false;
-  from = next == begin ? kMin : std::prev(next)->last;
-  to = next == end ? kMax : next->first;
-  return true;
+  return !p.always && holds_over(std::span(changes).subspan(p.first, p.last - p.first), t0, t1, from, to);
 }
 
 std::vector<std::uint64_t> Varies::labels() const {

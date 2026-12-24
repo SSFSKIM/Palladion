@@ -9,6 +9,7 @@ binding itself; a released channel leaves it alone.
 from __future__ import annotations
 
 import copy
+from functools import partial
 from types import SimpleNamespace
 
 import numpy as np
@@ -19,6 +20,7 @@ from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.effects import restate
 from palladion.mobject.handle import settling
 from palladion.mobject.frame import Frame, add, affine_vector, inverse, linear_of, matmul3, mul
+from palladion.mobject.lowering import _chain, _not_turned, _plane_turn_only
 from palladion.mobject.membership import owner_of, reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
@@ -44,6 +46,8 @@ def _world(h, component):
     if col < 3:
         M, A = linear_of(h.node), scene_linear(h)
         return (M if A is None else matmul3(A, M))[row, col]
+    if isinstance(h, Typeset):
+        h._typeset_frame()  # a text stands about its ink's middle from the first read of where it stands
     t = h.node.base("translation")
     above = scene_affine(h)
     if above is None:
@@ -82,21 +86,26 @@ def _edited(node, read, **held):
 
 
 def together(state, cuts, lengths) -> list | None:
-    """What edits that start together and change one place leave, as the compile makes one of them (`moves.py`):
-    `(handle, property, value, False)` of each. None where that takes more than their ends: a move that goes on after one
-    to a place has reached it."""
+    """What edits that start together leave of the places, turns and sizes that more than one of them moves, by the
+    compile's own rule (`moves.Together`): `(handle, property, value, False)` of each. `lengths` are how many frames they
+    last. None where one makes another stand still."""
     from . import moves
 
+    def at(c, cut, p, *cur):
+        ended = not isinstance(p, X.Expr) and p == 1.
+        if not isinstance(p, X.Expr) and 0. < p < 1. and not cut.first:  # a wrapper has a clock of its own
+            cut.reason = "goes by where another animation of the play has brought its object on the way"
+            raise _UNKNOWN
+        return tuple(c.finish(cur) if c.finish is not None and ended else c.value(p, cur))
+
     edits, of, handles = [], {}, {}
-    for i, cut in enumerate(cuts):
+    for i, (cut, length) in enumerate(zip(cuts, lengths, strict=True)):
         handles.update(cut.handles)
-        edit = moves.Edit(cut.item, None, 0, 1, index=i, by=(cut.item,))
-        for h, c in cut.changes:
-            if c.prop in TRANSFORM:
-                edit.takes(c.node, c.prop, lambda p, *cur, c=c: tuple(
-                    c.finish(cur) if c.finish is not None and p == 1. else c.value(p, cur)), adds=c.adds)
-                if c.stops is not None:
-                    return None
+        edit = moves.Edit(cut.item, None, 0, length, index=i, by=(cut.item,))
+        for c, alone in cut.changes:
+            edit.takes(c.node, c.prop, partial(at, c, cut), adds=c.adds, alone=alone)
+            if c.stops is not None:
+                return None
         edits.append(edit)
         of[id(edit)] = cut
 
@@ -133,19 +142,28 @@ def together(state, cuts, lengths) -> list | None:
     found = SimpleNamespace(start=start, capture=capture, place=place, box=box)
     for nid in dict.fromkeys(n for e in edits for n in e.nodes):
         mine = [e for e in edits if nid in e.nodes]
-        node = mine[0].nodes[nid]
-        if any(lengths[a.index] > lengths[b.index] and any(b.placed(node, p).any() for p in TRANSFORM)
-               for a in mine for b in mine):
-            return None
-        try:
-            pose = moves.Together(node, mine, found).pose(when=moves.END)
-        except _UNKNOWN:
-            pose = {}
-        except Exception as e:  # noqa: BLE001 - a box that is not known at the script's line
-            pose, cuts[-1].reason = {}, f"could not be followed at the script's line ({type(e).__name__}: {e})"
-        for prop in dict.fromkeys(p for e in mine for n, p in e.values if n == nid):
-            value = pose.get(prop) or (None,) * getattr(type(node), prop).components
-            out.append((handles[nid], prop, tuple(None if v is None else cuts[0]._number(v) for v in value), False))
+        if len(mine) < 2:
+            continue
+        node, h = mine[0].nodes[nid], handles[nid]
+        props = dict.fromkeys(p for e in mine for n, p in e.values if n == nid)
+        pose = {}
+        if any((nid, p) in e.values.keys() - e.alone.keys() for e in mine for p in props):
+            try:
+                pose = moves.Together(node, mine, found).pose(when=moves.END)
+            except _UNKNOWN:
+                pass
+            except Exception as e:  # noqa: BLE001 - a box that is not known at the script's line
+                cuts[-1].reason = f"could not be followed at the script's line ({type(e).__name__}: {e})"
+        for prop in props:
+            alone = [e for e in mine if (nid, prop) in e.alone]
+            if not alone:
+                value = pose.get(prop) or (None,) * getattr(type(node), prop).components
+                out.append((h, prop, tuple(None if v is None else cuts[0]._number(v) for v in value), False))
+            elif len(alone) > 1:  # edits of what it follows, which the compile takes only where each is by itself
+                base = _components(state.state(h).node.base(prop))
+                ends = [next(v for x, p, v, _ in of[id(e)].writes if x is h and p == prop) for e in alone]
+                out.append((h, prop, tuple(None if None in vs else sum((add(v, mul(-1., b)) for v in vs), b)
+                                           for b, *vs in zip(base, *ends, strict=True)), False))
     return out
 
 
@@ -161,7 +179,7 @@ class Cut:
         self.handles = {}
         self.cache = {}
         self.reason = ""
-        self.changes = []  # those that write a value which lasts, each with its handle
+        self.changes = []  # those of a place, a turn or a size, each with how it is written where not by a clip
         with settling(), plain_reads.Off(), plain_reads.at_cut(state, self):
             self.writes = list(self._writes())
 
@@ -279,6 +297,11 @@ class Cut:
             except _UNKNOWN:
                 yield None
 
+    def _mapped(self, h, change, item) -> tuple:
+        if change.prop in TRANSFORM:
+            self.changes.append((change, "MAP"))
+        return h, change.prop, tuple(self._map(h, change, item)), False
+
     def _writes(self):
         from palladion.animation.movement import MoveAlongPath
         from palladion.paint.node import nodes_of
@@ -290,8 +313,8 @@ class Cut:
         item = copy.copy(self.item)
         if isinstance(item, AnimationBuilder):
             # _decide proved the chain ends at full progress, including
-            # when a wrapper changed its rate.
-            vars(item)["rate_func"] = lambda p: 1.
+            # when a wrapper changed its rate. On its way it is asked for beside another (`together`).
+            vars(item)["rate_func"] = lambda p, rate=item.rate_func: 1. if not isinstance(p, X.Expr) and p == 1. else rate(p)
             chain = item
         else:
             item._prepare()
@@ -325,6 +348,10 @@ class Cut:
                 yield h, (change.node, change.prop), tuple(map(self._number, to)), False
                 continue
             h = self.handles[id(change.node)]
+            if change.from_scene and any(not _plane_turn_only(n) for n in _chain(self.state.state(h).node)):
+                raise NotImplementedError(f"it turns {h!r} in the scene, inside what an earlier line stretched unevenly")
+            if change.stretches and any(not _not_turned(n) for n in _chain(self.state.state(h).node)):
+                raise NotImplementedError(f"it stretches {h!r} along the scene's axes, inside what an earlier line turned")
             if resumes_binding(self.state.state(h).node, change.prop):
                 held = self.held.get(id(change.node), False)
                 if held or not maps(item, change.prop):
@@ -333,12 +360,13 @@ class Cut:
                     self.reason = self.reason or _HELD
                     yield h, change.prop, (None,) * len(_components(change.node.base(change.prop))), False
                 else:
-                    yield h, change.prop, tuple(self._map(h, change, item)), False
+                    yield self._mapped(h, change, item)
                 continue
             if moves_what_swings(item, change):
-                yield h, change.prop, tuple(self._map(h, change, item)), False
+                yield self._mapped(h, change, item)
                 continue
-            self.changes.append((h, change))
+            if change.prop in TRANSFORM:
+                self.changes.append((change, None))
             yield h, change.prop, tuple(map(self._number, self._end(h, change))), False
 
     def publish(self):

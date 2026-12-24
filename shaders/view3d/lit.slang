@@ -2,20 +2,19 @@
 // (shadows/arrives.slang): engine.lit3d's shading, in the place of shade.slang's, which shades triangles without shadow.
 // Each surface is shaded once, at its own point and normal, with the lamps' own functions (light/lamps.slang).
 #pragma once
+#ifdef VIEW_MATERIALS
+import palladion.shader;
+#endif
 #include "lamps_of.slang"
 
 struct Arriving : IArriving {
     LampShares shares;
     Surface at;
     int2 p;
-    bool leans;  // an image leans the surface from its normal
+    bool leans;  // an image or a shader leans the surface from its normal
     float share(uint lamp) { return lampArrives(shares, p, at, lamp); }
 #ifdef VIEW_AROUND
-    float4 around(Lit* lit, float up) {
-        if (uint64_t(lit->aroundRest) == 0u) return float4(openSky(up), 1.0);
-        const float4 part = at.index == kFirstSurface ? lit->aroundFirst.Load(int3(p, 0)) : aroundIn(lit->aroundRest, lit->aroundRoom, at.index);
-        return leans ? leantSky(part, at.normal.z, up) : part;
-    }
+    Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
 #endif
 };
 
@@ -41,9 +40,24 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
     const float3 at = surfacePoint(lit->camera, p, f);
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;
-    const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye);
-    const Arriving arriving = { lit->shares, f, p, leansBy(chunk.looks) };
-    return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, 1.0 - d.params.z, arriving)), 1.0);
+    bool leans = leansBy(chunk.looks);
+    float open = 1.0 - d.params.z, spread = 0.0;
+#ifdef VIEW_MATERIALS
+    if (wearsShader(d)) {
+        // Past the room for the others the frame is drawn again.
+        const uint4 words = f.index == kFirstSurface ? lit->materialFirst.Load(int3(p, 0)) : f.index < lit->materialRoom ? lit->materialRest[f.index] : 0u;
+        const MaterialRecord r = unpackMaterial(words, normal);
+        d.base.rgb = r.base, d.params.x = r.metal, d.emission = float4(r.emitted, r.roughness);
+        open = r.open, spread = r.spread;
+        if (r.bent) normal = towardsViewer(r.normal, toEye), leans = true;
+    }
+#endif
+    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye);
+#ifdef VIEW_MATERIALS
+    s.width = widthInPixel(s.width, 0.0, spread);
+#endif
+    const Arriving arriving = { lit->shares, f, p, leans };
+    return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, open, arriving)), 1.0);
 }
 
 // The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is. And of the

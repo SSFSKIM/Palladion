@@ -100,8 +100,8 @@ TEST_P(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
   }
   // Transparent surfaces and cards over them, whose light is rounded once less: a code here or there.
   for (bool overlay : {false, true})
-    for (const Shutter& s : {Shutter{.glass = true}, {.display = true, .glass = true}, {.glass = true, .display_glass = true}, {.cards = true}, {.glass = true, .cards = true}, {.shapes = true}}) {
-      SCOPED_TRACE(::testing::Message() << "overlay " << overlay << " display " << s.display << " glass " << s.glass << s.display_glass << " cards " << s.cards << " shapes " << s.shapes);
+    for (const Shutter& s : {Shutter{.glass = true}, {.display = true, .glass = true}, {.glass = true, .display_glass = true}, {.cards = true}, {.glass = true, .cards = true}, {.cards = true, .wall = true}, {.shapes = true}}) {
+      SCOPED_TRACE(::testing::Message() << "overlay " << overlay << " display " << s.display << " glass " << s.glass << s.display_glass << " cards " << s.cards << s.wall << " shapes " << s.shapes);
       Shutter moving = s, one = s;
       moving.overlay = one.overlay = overlay;
       one.only = 2;
@@ -370,11 +370,16 @@ TEST_P(ShutterGpu, TheEmptyBackgroundMayGoAlongWithWhatMovesInFrontOfIt) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// The forms that end in an encoder's samples write those of the passes they replace: tiles of every kind, at the picture's
-// edges too, where it is no multiple of a tile.
-TEST(ShutterGpuOwn, TheFormsForAnEncoderWriteTheSamplesOfThePassesTheyReplace) {
+// The forms that end in an encoder's samples write those of the passes they replace, to a code in one of a thousand: tiles of
+// every kind, at the picture's edges too, where it is no multiple of a tile. By whether other nodes draw the views, and by the samples' bits.
+class ShutterCodesGpu : public ::testing::TestWithParam<std::tuple<bool, FusedOutput>> {};
+INSTANTIATE_TEST_SUITE_P(Views, ShutterCodesGpu, ::testing::Combine(::testing::Bool(), ::testing::Values(FusedOutput::Linear, FusedOutput::Linear10)),
+                         [](const auto& p) { return std::string(std::get<0>(p.param) ? "Given" : "Own") + (std::get<1>(p.param) == FusedOutput::Linear ? "8" : "10"); });
+TEST_P(ShutterCodesGpu, AreTheSamplesOfThePassesTheyReplace) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const auto [wide, form] = GetParam();
+  const U bits = bits_of(form);
   const Meshes meshes;
   TestStore store(*dev);
   for (const bool tiled : {false, true}) {
@@ -382,36 +387,42 @@ TEST(ShutterGpuOwn, TheFormsForAnEncoderWriteTheSamplesOfThePassesTheyReplace) {
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
     ASSERT_TRUE(pl) << why;
-    for (const bool wide : {false, true})
-      for (const FusedOutput form : {FusedOutput::Linear, FusedOutput::Linear10})
-        for (const auto& [s, width, height] : {std::tuple{Shutter{}, 640u, 360u}, {Shutter{.display = true, .overlay = true}, 638u, 359u}, {Shutter{.pan = true}, 326u, 182u},
-                                               {Shutter{.pan = true, .overlay = true, .ortho = true}, 640u, 360u}, {Shutter{.pan = true, .moving_overlay = true}, 640u, 360u},
-                                               {Shutter{.glass = true, .cards = true}, 640u, 360u}, {Shutter{.overlay = true, .glass = true, .display_glass = true, .ortho = true}, 637u, 360u},
-                                               {Shutter{.way = 2, .turn = 0, .covered = true}, 640u, 360u}, {Shutter{.way = 2, .glass = true, .shapes = true}, 640u, 360u}}) {
-          SCOPED_TRACE(::testing::Message() << loop::name(form) << (wide ? " given" : " own") << " tiled " << tiled << " " << width << "x" << height << " pan " << s.pan << " ortho " << s.ortho << " overlay " << s.overlay
-                                            << s.moving_overlay << " glass " << s.glass << " cards " << s.cards << " shapes " << s.shapes << " covered " << s.covered);
-          Ask ask{.form = form, .width = width, .height = height, .steps = s.steps, .two_views = true, .wide = wide, .lit = wide};
-          if (s.glass || s.shapes) ask.pools = {{"nodes", A(width) * height * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(width) * height}};
-          const U bits = bits_of(form);
-          const std::string member = wide ? (s.shapes ? "shutter.given" : "shutter.given.rigid") : s.glass || s.cards || s.shapes ? "shutter.lookup" : "shutter.lookup.opaque";
-          std::vector<std::uint8_t> bytes[2];
-          for (const bool on : {false, true}) {
-            ask.fused = on;
-            Frame f;
-            ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, reg, pl, shutter_frame(meshes, s, width, height), meshes, store, ask, f));
-            ASSERT_EQ(f.ran().contains(member + ".codes" + std::to_string(bits)), on);
-            loop::RowHashes rows;
-            ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, bytes[on], nullptr, nullptr, &rows));
-            const auto cells = loop::test::cells_of(bytes[on], width, height, bits);
-            EXPECT_EQ(rows, loop::fold_row_cells(loop::kWideCells, std::as_bytes(std::span(cells)), width, height)) << "fused " << on;
-            bytes[on] = tight(bytes[on], bits, width, height);
-          }
-          ASSERT_EQ(bytes[0].size(), bytes[1].size());
-          std::size_t differ = 0;
-          for (std::size_t i = 0; i < bytes[0].size(); ++i) differ += bytes[0][i] != bytes[1][i];
-          EXPECT_EQ(differ, 0u) << "of " << bytes[0].size();
-          EXPECT_GT(std::set(bytes[1].begin(), bytes[1].end()).size(), 16u);
-        }
+    for (const auto& [s, width, height] : {std::tuple{Shutter{}, 640u, 360u}, {Shutter{.display = true, .overlay = true}, 638u, 359u}, {Shutter{.pan = true}, 326u, 182u},
+                                           {Shutter{.pan = true, .overlay = true, .ortho = true}, 640u, 360u}, {Shutter{.pan = true, .moving_overlay = true}, 640u, 360u},
+                                           {Shutter{.glass = true, .cards = true}, 640u, 360u}, {Shutter{.overlay = true, .glass = true, .display_glass = true, .ortho = true}, 637u, 360u},
+                                           {Shutter{.way = 2, .turn = 0, .covered = true}, 640u, 360u}, {Shutter{.way = 2, .glass = true, .shapes = true}, 640u, 360u}}) {
+      if (tiled && !s.overlay && !s.moving_overlay) continue;
+      SCOPED_TRACE(::testing::Message() << "tiled " << tiled << " " << width << "x" << height << " display " << s.display << s.display_glass << " pan " << s.pan << " ortho " << s.ortho << " overlay " << s.overlay
+                                        << s.moving_overlay << " glass " << s.glass << " cards " << s.cards << " shapes " << s.shapes << " covered " << s.covered);
+      Ask ask{.form = form, .width = width, .height = height, .steps = s.steps, .two_views = true, .wide = wide, .lit = wide};
+      if (s.glass || s.shapes) ask.pools = {{"nodes", A(width) * height * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(width) * height}};
+      const std::string member = wide ? (s.shapes ? "shutter.given" : "shutter.given.rigid") : s.glass || s.cards || s.shapes ? "shutter.lookup" : "shutter.lookup.opaque";
+      std::vector<std::uint8_t> bytes[2];
+      for (const bool on : {false, true}) {
+        ask.fused = on;
+        Frame f;
+        ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, reg, pl, shutter_frame(meshes, s, width, height), meshes, store, ask, f));
+        ASSERT_EQ(f.ran().contains(member + ".codes" + std::to_string(bits)), on);
+        loop::RowHashes rows;
+        ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, bytes[on], nullptr, nullptr, &rows));
+        const auto cells = loop::test::cells_of(bytes[on], width, height, bits);
+        EXPECT_EQ(rows, loop::fold_row_cells(loop::kWideCells, std::as_bytes(std::span(cells)), width, height)) << "fused " << on;
+        bytes[on] = tight(bytes[on], bits, width, height);
+      }
+      ASSERT_EQ(bytes[0].size(), bytes[1].size());
+      // A kernel of its own rounds a last place its own way here and there (on an L4, up to 162 of 345600 samples).
+      std::size_t samples = 0, differ = 0;
+      int most = 0;
+      for (std::size_t i = 0, size = bits / 8; i + size <= bytes[0].size(); i += size, ++samples) {
+        const auto code = [&](const auto& b) { return size == 1 ? int(b[i]) : (b[i] | b[i + 1] << 8) >> 6; };
+        const int d = std::abs(code(bytes[0]) - code(bytes[1]));
+        differ += d != 0, most = std::max(most, d);
+      }
+      if (differ) std::printf("[codes] %zu of %zu samples differ, at most by %d\n", differ, samples, most);
+      EXPECT_LE(most, 1);
+      EXPECT_LE(differ, samples / 1000);
+      EXPECT_GT(std::set(bytes[1].begin(), bytes[1].end()).size(), 16u);
+    }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

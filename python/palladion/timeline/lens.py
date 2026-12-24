@@ -207,7 +207,7 @@ class Lens:
             if drawings and not children and not own:
                 view = None
             versions[id(origin)] = _Version(transform, view, displayed, edits, record, drawings, retired)
-            if positional and not copied:
+            if positional and not copied and not branch.by_role:
                 before = members_now(old)
                 if len(children) != len(before):
                     strict.extend(self._origin(k) for k in before)
@@ -319,7 +319,8 @@ class Lens:
         drawn = version.result
         if drawn is None or not drawn.contributes(drawn.final_progress):
             return origin
-        view = _Drawable(drawn.node)
+        view = _Drawable(drawn.node) if drawn.handle is None else type(drawn.handle)(
+            drawn.transform, drawn.index, drawn.node)
         view._submobjects = [v for m in members_now(origin) if (v := resolve(m)) is not None]
         self._origins[id(view)] = (view, origin)
         return view
@@ -436,7 +437,7 @@ class Lens:
         from palladion.core import Tracker
         from palladion.mobject.animate import RoleBox
 
-        from .view import _replace_reads
+        from .view import replace_reads
 
         core = self.compiler.core
         starts = {}
@@ -563,7 +564,7 @@ class Lens:
             return projection(r.group, r.channel.removesuffix("_box"), r.component, r.frame, r.attachment,
                               r.then, r.captured)
 
-        _replace_reads(core.root, leaf)
+        replace_reads(core.root, leaf)
         if starts:
             parent = core.view_group if core.view_group is not None else core.root
             parent.add(*starts.values())
@@ -788,11 +789,15 @@ def prepare_items(items):
     replaced = {id(it.mobject) for it in items if isinstance(it, ReplacementTransform)}
     sources = [h for it in items if (h := getattr(it, "_result_source", None)) is not None]
     touched = {id(m) for h in sources for m in _family(h)}
+
+    def drawn_anew(m) -> bool:  # by itself, or among the members it had until a line changed them
+        return id(m) in touched or any(id(x) in touched for x in vars(m).get("_stood", ()))
+
     for item in items:
         item.__dict__.pop("_deferred", None)
         if (touched or replaced) and isinstance(item, Animation) and getattr(item, "_result_source", None) is None:
             slots = replaced and can_project_slots(item)
-            if any((touched and any(id(m) in touched for m in _family(h))) or
+            if any((touched and any(map(drawn_anew, _family(h)))) or
                    (slots and next(slot_sources(h, replaced), None) is not None) for h in _operands(item)):
                 item._deferred = True
                 if _can_prepare(item):

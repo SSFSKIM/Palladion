@@ -305,6 +305,60 @@ TEST(View3dPrepare, ALampsStepsAreItsOwnAndTheirMeanFollowsWhereItOnlyDims) {
   EXPECT_EQ(prepared(dim, true).steps.size(), 4u);
 }
 
+// Several lamps under one shutter: each at its own index, with its own light at every step, whatever the others do.
+TEST(View3dPrepare, EachLampHoldsItsPlaceAndItsLightAtEveryStep) {
+  auto settings = preset();
+  settings.shutter_steps = 4;
+  constexpr float kEv = 3.25f;
+  const double exposure = 1 / (1.2 * std::exp2(double(kEv)));
+  // Towards the lamp, colour and lux at each step; out at one step, turning, and one that holds still.
+  struct Lit {
+    float toward[3], colour[3];
+    double lux;
+  };
+  constexpr Lit kDark{{0, 0, 0}, {0, 0, 0}, 0};
+  constexpr Lit kSteps[4][3] = {
+      {{{.36f, .48f, .8f}, {1, .9f, .7f}, 3000}, {{0, .6f, .8f}, {.2f, .4f, 1}, 41}, {{0, 0, 1}, {1, 1, 1}, 7}},
+      {kDark, {{0, .6f, .8f}, {.2f, .4f, 1}, 41}, {{0, 0, 1}, {1, 1, 1}, 7}},
+      {{{.36f, .48f, .8f}, {1, .3f, .1f}, 700}, {{0, 1, 0}, {.2f, .4f, 1}, 41}, {{0, 0, 1}, {1, 1, 1}, 7}},
+      {{{.36f, .48f, .8f}, {1, .9f, .7f}, 3000}, {{0, 1, 0}, {.2f, .4f, 1}, 41}, {{0, 0, 1}, {1, 1, 1}, 7}}};
+  scene::DescriptionBuilder b;
+  auto view = ortho();
+  view.exposure_ev100 = kEv;
+  b.view(view);
+  b.lamp({.value = {{{{.36f, .48f, .8f}, {}, {1, .9f, .7f}, 3000}, {}, {{.36f, .48f, .8f}, {}, {1, .3f, .1f}, 700}}, {0, 1, 2, 0}}});
+  b.lamp({.value = {{{{0, .6f, .8f}, {}, {.2f, .4f, 1}, 41}, {{0, 1, 0}, {}, {.2f, .4f, 1}, 41}}, {0, 0, 1, 1}}});
+  b.light({{0, 0, 1}, {1, 1, 1}, 7});
+  // Overhead, horizon and below; then one of another colour in each of them. And light from all sides that grows.
+  b.sky({{{{1, 2, 3}, {1, 2, 3}, {1, 2, 3}}, {{4, 5, 6}, {1, 2, 3}, {.5f, .6f, .7f}}}, {0, 1, 1, 1}});
+  b.fill({{{.25f, .5f, .75f}, {1, 1, 1}}, {0, 0, 1, 1}});
+  scene::Draw3 d;
+  d.domain = RadiometricDomain::SceneReferred;
+  d.model = {identity};
+  b.draw3(d);
+  b.overlay_step({});
+  const auto desc = b.finish();
+  ASSERT_FALSE(scene::validate_description(*desc, 4).has_errors());
+  const auto p = prepare_view(*desc, settings, {});
+  ASSERT_EQ(p.steps3d, 4u);
+  ASSERT_EQ(p.lights, 3u);
+  for (uint32_t k = 0; k < 4; ++k) {
+    EXPECT_EQ(p.steps[k].band[1], 3u);
+    for (uint32_t l = 0; l < 3; ++l) {
+      SCOPED_TRACE(::testing::Message() << "step " << k << " lamp " << l);
+      const Lit& want = kSteps[k][l];
+      for (int c = 0; c < 3; ++c) {
+        EXPECT_FLOAT_EQ(p.steps[k].lightDir[l][c], want.toward[c]);
+        EXPECT_FLOAT_EQ(p.steps[k].lightE[l][c], float(double(want.colour[c]) * want.lux * exposure));
+      }
+    }
+    // A surface that faces up gets two thirds of the colour overhead and one of the horizon's; one that faces down, what is below.
+    const double fill = k < 2 ? .25 : 1;
+    EXPECT_NEAR(p.steps[k].env[0] + p.steps[k].lightDir[6][3], ((k ? (2 * 4 + 1) / 3. : 1) + fill) * exposure, 1e-6) << k;
+    EXPECT_NEAR(p.steps[k].env[0] - p.steps[k].lightDir[6][3], ((k ? .5 : 1) + fill) * exposure, 1e-6) << k;
+  }
+}
+
 TEST(View3dPrepare, EmptyOutlinesKeepTheirSlotsAndMapsRetainSubpixelPrecision) {
   scene::DescriptionBuilder b;
   b.view(ortho());
@@ -355,6 +409,37 @@ TEST(View3dPrepare, EmptyOutlinesKeepTheirSlotsAndMapsRetainSubpixelPrecision) {
   }
 }
 
+// Under a camera that stands, a card that stands has the records of the first step: those that each step would give it.
+TEST(View3dPrepare, ACardThatStandsHasOneStepsRecordsAtEach) {
+  const auto records = [](bool apart, std::uint32_t which) {
+    scene::DescriptionBuilder b;
+    auto view = ortho();
+    view.steps[0].projection = schema::Projection::Perspective, view.steps[0].vertical_fov = 0.7f;
+    b.view(view);
+    auto moved = identity, tilt = identity;
+    moved[12] = 0.25f, tilt[2] = 0.3f, tilt[14] = 0.125f;
+    auto second = square();
+    second.transform[4] = 1;
+    for (std::uint32_t c = 0; c < 3; ++c)
+      b.card(c == which ? std::vector<scene::Mat4>{identity, moved} : std::vector<scene::Mat4>(apart ? 2 : 1, tilt),
+             RadiometricDomain::DisplayReferred, {square(), second}, 42);
+    b.overlay_step({});
+    return prepare_view(*b.finish(), preset(), {});
+  };
+  for (std::uint32_t which = 0; which < 3; ++which) {
+    const auto got = records(false, which), want = records(true, which);
+    ASSERT_EQ(got.steps3d, 2u);
+    ASSERT_EQ(got.record_count, 1u + 2 * 3 + 6);
+    ASSERT_EQ(got.records.size(), want.records.size());
+    EXPECT_EQ(std::memcmp(got.records.data(), want.records.data(), got.records.size() * sizeof got.records[0]), 0) << which;
+    ASSERT_EQ(got.glyphs.size(), 6u);
+    EXPECT_EQ(std::memcmp(got.glyphs.data(), want.glyphs.data(), got.glyphs.size() * sizeof got.glyphs[0]), 0) << which;
+    const auto* second = got.records.data() + got.record_count;
+    for (std::uint32_t c = 0; c < 3; ++c)
+      EXPECT_EQ(std::memcmp(&second[1 + c], &got.records[1 + c], sizeof got.records[0]) == 0, c != which) << which << " " << c;
+  }
+}
+
 // The analytic filter sees the whole pixel, not four point samples of the
 // outline. The proxy must launch it at every lane of this positive pixel.
 // Check the prepared vertex inputs, not a second implementation of padding.
@@ -375,7 +460,7 @@ TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
   ASSERT_GT(clip[14], 0.f);
   ASSERT_LT(clip[14], 1.f);
   constexpr scene::Vec2 samples[] = {{.375f,.125f}, {.875f,.375f}, {.125f,.625f}, {.625f,.875f}};
-  constexpr uint32_t legacy[] = {0, 9, 6, 15, 6};
+  constexpr uint32_t stock[] = {0, 9, 6, 15, 6};
   for (size_t k = 0; k < p.glyphs.size(); ++k) {
     SCOPED_TRACE(k);
     const auto& source = p.glyphs[k];
@@ -399,7 +484,7 @@ TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
       }
       return mask;
     };
-    EXPECT_EQ(support(source), legacy[k]);  // The failing default remains a control.
+    EXPECT_EQ(support(source), stock[k]);  // The failing default remains a control.
     const auto& g = boxes->at(k);
     EXPECT_EQ(support(g), 15u);
     EXPECT_EQ(g.box[2] - g.box[0], 2 + 2*radius);  // Even after shear by 32.
@@ -510,6 +595,78 @@ TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   EXPECT_EQ(e[2].bits, 0u);
   EXPECT_EQ(e[3].bits, 1u);
   EXPECT_EQ(e[3].strength, .5f);
+}
+
+// Films are blended into what is behind them, and go with it while the shutter is open.
+TEST(View3dPrepare, FilmsAreFaintRadiantSurfacesThatHoldStill) {
+  scene::Draw3 mesh;
+  mesh.model = {identity};
+  mesh.mesh.bytes[0] = 7;
+  mesh.translucent = true;
+  mesh.domain = schema::RadiometricDomain::SceneReferred;
+  mesh.material.base_color = {1, 1, 1, .01f};
+  auto thicker = mesh, shown = mesh, moving = mesh;
+  thicker.material.base_color[3] = .02f;
+  shown.domain = schema::RadiometricDomain::DisplayReferred;
+  scene::Pose there = identity;
+  there.at[0] += 1;
+  moving.model = {identity, there};
+  scene::Draw3 formula = mesh;
+  formula.kind = scene::Draw3::Kind::Kernel;
+  formula.kernel.u_samples = formula.kernel.v_samples = 3;
+  formula.kernel.leaf_count = 1;
+  formula.kernel.params = {1.f};
+  auto changing = formula;
+  changing.kernel.params = {1.f, 2.f};
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  auto pane = mesh, unseen = mesh;
+  pane.glass = true, unseen.material.base_color[3] = 0;
+  for (const auto& d : {mesh, thicker, shown, moving, formula, changing, pane, unseen}) b.draw3(d);
+  b.overlay_step({});
+  const auto p = prepare_view(*b.finish(), preset(), {});
+  EXPECT_EQ(p.steps3d, 2u);
+  const DrawList& l = *p.list;
+  EXPECT_EQ(l.order, (std::vector<uint32_t>{1, 3, 5, 0, 4, 6, 2, 7}));
+  EXPECT_EQ((std::array{l.fading, l.films, l.glass, l.films_end, l.others, l.other_films}), (std::array<uint32_t, 6>{0, 3, 5, 6, 6, 7}));
+  EXPECT_TRUE(l.holds(0, {&mesh, 1}));
+  auto begins = mesh;
+  begins.model = moving.model;
+  EXPECT_FALSE(l.holds(0, {&begins, 1})) << "it is a film no longer";
+}
+
+// The lines are one entry more, after the images', in what the shader counts by.
+TEST(View3dPrepare, LinesOnASurfaceAreAnEntryAfterItsImages) {
+  scene::Draw3 d;
+  d.model = {identity};
+  d.mesh.bytes[0] = 7;
+  d.domain = RadiometricDomain::SceneReferred;
+  d.lines = scene::SurfaceLines{5, 1, {1, 0, .5f, .25f}, .02f};
+  scene::Draw3 both = d, none = d;
+  both.lines->part = {.25f, .75f};
+  scene::SurfaceMap m;
+  m.image.bytes[0] = 3;
+  both.maps.push_back(m), none.lines.reset();
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  for (const auto* o : {&d, &both, &none}) b.draw3(*o);
+  const auto p = prepare_view(*b.finish(), preset(), {});
+  ASSERT_EQ(p.images.size(), 2u);
+  EXPECT_EQ(p.images[1].first, p.images[0].first + 2);
+  EXPECT_EQ(p.looks[0].meta[0], kFlagMore | p.images[0].first << kFirstImageFrom);
+  EXPECT_EQ(p.looks[1].meta[0], kFlagMore | 1u << kImageKindsFrom | p.images[1].first << kFirstImageFrom);
+  EXPECT_EQ(p.looks[2].meta[0], 0u);
+  for (const auto at : {p.images[0].first + 1, p.images[1].first + 2}) {
+    abi::SurfaceLines l;
+    std::memcpy(&l, reinterpret_cast<const std::byte*>(p.records.data()) + at * sizeof l, sizeof l);
+    EXPECT_EQ(std::vector(l.color, l.color + 2), (std::vector<float>{1, 0}));
+    EXPECT_NEAR(l.color[2], .21404, 1e-4);
+    EXPECT_EQ(l.opacity, .25f);
+    const bool part = at != p.images[0].first + 1;  // the middle half of what has five lines
+    EXPECT_EQ(std::vector(l.every, l.every + 2), (std::vector<float>{part ? 2.f : 4.f, 1}));
+    EXPECT_EQ(std::vector(l.from, l.from + 2), (std::vector<float>{part ? 1.f : 0.f, .5f}));
+    EXPECT_FLOAT_EQ(l.width, float(.02 / 3 * 100));
+  }
 }
 
 TEST(View3dPrepare, RefusesLeavesOfAnotherShutterAndMissingCardResources) {

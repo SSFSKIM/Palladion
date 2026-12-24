@@ -13,6 +13,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
@@ -172,7 +173,7 @@ void record(RecordContext& c) {
       if (auto* e = c.list.render(c.pass, targets, {})) e->end();
       return;
     }
-    case Build: return glass_step::record_build(c, images_step::of_draws(c.pipelines, GlassStep), c.pipelines[GlassStep + 1], 0, step, {c.width, c.height, 0}, true);
+    case Build: return glass_step::record_build(c, images_step::of_draws(c.pipelines, GlassStep), c.pipelines[GlassStep + 1], 0, step, {c.width, c.height, 0}, false, true);
     case Arguments: return glass_step::record_arguments(c, glass(), 0);
     default: break;
   }
@@ -200,7 +201,7 @@ void record(RecordContext& c) {
     layer.ow = by.handle(out(GlassOw)), layer.s = by.handle(out(GlassS)), layer.edge = by.handle(out(GlassEdge));
     put_record(*e, c.pipelines[CsRefs], by.address(SlotRef::own(kLayer)), layer);
   } else {
-    glass_step::record_resolve(c, *e, glass(), 0, Address(c.width) * c.height, by.address(SlotRef::own(kLayer)), sample_words(c.sizes));
+    glass_step::record_resolve(c, *e, glass(), 0, c.width, c.height, by.address(SlotRef::own(kLayer)), sample_words(c.sizes));
   }
   e->end();
 }
@@ -242,7 +243,7 @@ void register_shutter_glass(Registry& r) {
   k.output = as_port(kSolid);
   require(r.add_kind(std::move(k), &error));
 
-  exprnodes::ensure_streams_form(r);
+  ensure_surface_forms(r);
   Implementation i;
   i.kind = kShutterGlass, i.id = "shutter.glass";
   i.classes = {gpu::DeviceClass::VulkanCore};
@@ -251,7 +252,7 @@ void register_shutter_glass(Registry& r) {
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
              {"4x sampled Depth32Float", [](const auto& f) { return (f.msaa.sampledTargetDepth32Float & 4) != 0; }},
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
-  i.forms = {kGlassForm, "", {std::vector<std::string>{exprnodes::kForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kY10}, {kOpenForm, kShutterForm}}};
+  i.forms = {kGlassForm, "", {surface_forms(), {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kY10}, {kOpenForm, kShutterForm}}};
   auto& x = i.exec;
   const auto motion = shaders::view_motion(), refs = regions::shaders::shutter_given();
   x.modules = {shaders::addresses(), shaders::view_ids(), motion, refs, shaders::view_open()};

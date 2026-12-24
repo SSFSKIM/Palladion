@@ -1,9 +1,9 @@
 #include "tile_step.h"
 
 #include <cstddef>
-#include <stdexcept>
 #include <string>
 
+#include "palladion/render/regions/composite.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
 
 namespace palladion::render::view3d::tile_step {
@@ -20,7 +20,7 @@ struct ClearPush { Address params, counts, given; U which, zero = 0; };
 struct AgainPush { Address params, own, counts, given; U which, zero = 0; Address posed = 0; };
 struct ListsPush { Address params, own, lists, counts, given, kinds; U which, zero = 0; Address posed = 0; };
 struct NeedPush { Address params, own, lists, kinds, second, finished; };
-struct KindsPush { Address params, own, lists, kinds, queue, overlays; U moments, zero = 0; };
+struct KindsPush { Address params, own, lists, kinds, queue, overlays, cards; U moments, zero = 0; };
 struct FilePush { Address params, kinds, queue, overlays; U moments, zero = 0; };
 namespace push = regions::shaders::push::shutter_tiles;
 namespace posed = regions::shaders::push::shutter_tiles_posed;
@@ -35,6 +35,19 @@ std::vector<gpu::ComputePipelineDesc> pipelines(bool posed) {
   std::vector<gpu::ComputePipelineDesc> out;
   for (const char* entry : kEntries) out.push_back({module(posed), entry, std::string(posed ? "shutter.tiles.posed." : "shutter.tiles.") + entry});
   return out;
+}
+
+Has with_overlays(Has has, std::span<const InputShape> overlays) {
+  has.laden = false;
+  for (const InputShape& o : overlays)
+    if (o.type) has.laden = true, has.bare = has.bare && o.form == regions::kOverlayTiled;
+  return has;
+}
+Has with_overlays(Has has, const Named& by, U port, U overlays) {
+  has.laden = false;
+  for (U k = 0; k < overlays; ++k)
+    if (by.overlay(port, k, regions::OverlayPixels)) has.laden = true, has.bare = has.bare && by.overlay(port, k, regions::OverlayTiles);
+  return has;
 }
 
 PassTemplate uses(Pass pass, const Where& at, U layers, bool kept) {
@@ -63,6 +76,7 @@ PassTemplate uses(Pass pass, const Where& at, U layers, bool kept) {
   }
   if (at.posed && (pass == Pass::Sweep || pass == Pass::Again || pass == Pass::Lists)) add(*at.posed, Read, cs);
   if (at.overlays && (pass == Pass::Kinds || pass == Pass::File)) add(*at.overlays, Read, cs);
+  if (at.cards && pass == Pass::Kinds) add(*at.cards, Read, cs);
   const bool each = pass <= Pass::Lists;  // a dispatch for each layer
   p.cost = Cost{Cost::Fs::fs(8'000'000'000ull), {}, {{"pixels", Cost::Fs::fs(pass == Pass::Lists ? 40'000 : 10'000)}}, each ? layers : 1};
   return p;
@@ -71,19 +85,14 @@ PassTemplate uses(Pass pass, const Where& at, U layers, bool kept) {
 void record(const Named& by, std::span<gpu::Pipeline* const> pipelines, Pass pass, const Where& at, const Run& run) {
   auto* pipeline = pipelines[U(pass)];
   const U groups = (run.tiles + 63) / 64;
-  // A buffer that a kernel reads is there, or the frame is refused: a null address would hang the device.
-  const auto of = [&](SlotRef s, Address from = 0) {
-    const Address a = by.address(s);
-    if (!a) throw std::logic_error("tile_step: " + std::string(kEntries[U(pass)]) + " reads a slot that " + by.c.tmpl.name + " doesn't name or that isn't there");
-    return a + from;
-  };
+  const auto of = [&](SlotRef s, Address from = 0) { return by.address(s) + from; };
   const auto may = [&](const std::optional<SlotRef>& s, Address from = 0) { return s ? of(*s, from) : 0; };
   const auto once = [&](const auto& p) { by.e->dispatch(pipeline, &p, sizeof p, groups); };
   const auto params = of(at.values);
   switch (pass) {
     case Pass::Need: return once(NeedPush{params, of(at.own, run.own), of(at.lists), of(at.kinds), may(at.second), may(at.finished)});
     case Pass::Kinds:
-      return once(KindsPush{params, of(at.own, run.own), of(at.lists), of(at.kinds), of(at.queue), may(at.overlays, run.overlays), run.moments});
+      return once(KindsPush{params, of(at.own, run.own), of(at.lists), of(at.kinds), of(at.queue), may(at.overlays, run.overlays), may(at.cards), run.moments});
     case Pass::File: return once(FilePush{params, of(at.kinds), of(at.queue), may(at.overlays, run.overlays), run.moments});
     default: break;
   }

@@ -259,15 +259,18 @@ inline Options finest_stand_in(Options o = {}) {
 }
 inline std::pair<std::string, std::uint64_t> stand_in_bound() { return {"dispatch_ns", kStandInBoundNs}; }
 
-// A forced cut of kStraddleGroups groups a chunk (the same STAND-IN row at a k-th of the bound a group, under the same
-// bound): a prime, so on a frame whose simple groups are not a multiple of it one chunk holds the simple list's tail and
-// the complex list's head, which the fused form runs in its one dispatch (node.h's ResolveForm).
-inline constexpr std::uint32_t kStraddleGroups = 7;
-inline Options straddle_stand_in(Options o = {}) {
+// A forced cut of `groups` groups a chunk (the same STAND-IN row at a `groups`-th of the bound a group, under the same
+// bound).
+inline Options cut_stand_in(std::uint32_t groups, Options o = {}) {
   graph::Cost c;
-  c.unit = graph::Cost::Fs::fs(kStandInBoundNs * 1'000'000 / kStraddleGroups);
+  c.unit = graph::Cost::Fs::fs(kStandInBoundNs * 1'000'000 / groups);
   o.costs = {{gpu::DeviceClass::AppleTile, c, c, c}, {gpu::DeviceClass::VulkanCore, c, c, c}};
   return o;
 }
+
+// A prime, so on a frame whose simple groups are not a multiple of it one chunk holds the simple list's tail and the
+// complex list's head, which the fused form runs in its one dispatch (node.h's ResolveForm).
+inline constexpr std::uint32_t kStraddleGroups = 7;
+inline Options straddle_stand_in(Options o = {}) { return cut_stand_in(kStraddleGroups, std::move(o)); }
 
 }  // namespace palladion::render::overlay2d::test

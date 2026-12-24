@@ -19,6 +19,7 @@ typealias TileList = List;
 #include "tail_route.slang"
 #include "tail_enqueue.slang"
 #include "palladion/tile_list.slang"
+#include "fragments.slang"
 import palladion.gpu.bump;
 
 struct MotionPush {
@@ -150,8 +151,9 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
     if (i < 8u) listedRows[i] = 0u;
     if (i == 0u) { groupSeen = 0u; groupLong = 0u; }
     GroupMemoryBarrierWithGroupSync();
-    const uint across = targetOf() & 0xffffu, pixels = across * (targetOf() >> 16u), pixel = xy.y * across + xy.x;
-    const uint links = ours ? g.heads[pixels + pixel] : 0u, work = tailClass(links);
+    const uint across = targetOf() & 0xffffu, pixel = xy.y * across + xy.x;
+    const uint cells = cellCount(uint2(across, targetOf() >> 16u)), cell = cellOf(xy, across);
+    const uint links = ours ? g.heads[cells + cell] : 0u, work = tailClass(links);
     const bool listed = links != 0u && work == 0u;
     if (listed) InterlockedOr(listedRows[i / 32u], 1u << (i % 32u));
     if (links != 0u) InterlockedOr(groupSeen, 1u);
@@ -179,7 +181,7 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
     uint ticket = 0xFFFFFFFFu;  // bumpRefused's
     if (!listed) ticket = tailTicket(g.queues, work - 1u);
     else if (!bumpRefused(groupBase[quarter])) ticket = queueStart(g.queues, kListQueue) + groupBase[quarter] + 2u * before;
-    if (!bumpRefused(ticket)) putTicket(g.heads + max(2u * pixels, 5u * 4096u), ticket, pixel, g.heads[pixel]);
+    if (!bumpRefused(ticket)) putTicket(g.heads + max(2u * cells, 8u * 4096u), ticket, listed ? pixel | links << 28 : pixel, g.heads[cell]);
 }
 
 void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {

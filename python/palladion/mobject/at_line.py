@@ -4,7 +4,12 @@ length that makes the same change, added to the scene as if the author had writt
 The method an author calls runs until it is about to write what the film holds (`handle._guard_edit`
 stops it there), so one that only reads, or makes something new, answers as ever; else `change` gives the
 animation that makes the same change, and the scene plays it. An object the film does not hold is simply
-edited. What the package does to objects inside its own functions is no line of the author's."""
+edited. What the package does to objects inside its own functions is no line of the author's.
+
+**A class made of parts** may give them names where it makes them (`self.bars = bars; self.add(bars)`), in any order: a method that
+changes something runs again on a copy, and with the new members the object takes the names the copy knows them by, and no other.
+One that makes another object and changes nothing of its own is marked `plain_read = True`, and so is one that acts at the line by
+itself: what adds objects the author may already hold does so `with regrouping(self)`, as the copy would add copies of them."""
 
 from __future__ import annotations
 
@@ -13,6 +18,7 @@ import functools
 import sys
 import types
 import weakref
+from dataclasses import dataclass
 
 from palladion.core import PLACING
 from palladion.expr import _internal
@@ -38,6 +44,7 @@ _NO_EDITS = {"copy", "split", "length_over_dim", "point_from_proportion", "propo
 _READS = ("_", "get_", "has_", "is_", "throw_")
 IN_PLACE = {"__iadd__", "__isub__", "__imul__", "__itruediv__", "__ifloordiv__", "__imod__", "__ipow__"}
 _INSTALLED: weakref.WeakSet = weakref.WeakSet()  # the classes `install` has been through
+_STANDS = {"at_distance", "move_to_distance", "fix_in_frame", "unfix_from_frame"}  # before the camera
 _NOTHING = {"insert", "shuffle", "invert", "shuffle_submobjects"}  # Manim's give None
 
 
@@ -62,11 +69,20 @@ def script():
     return state
 
 
-def now(handle):
-    """`handle` as the plays before this line leave it: what is never a value of progress, its order and
-    whether it is shown, is read from there."""
+def is_shadow(handle) -> bool:
+    """Whether `handle` is a copy that answers a read, which stands for one of the author's."""
+    state = plain_reads.HOOK[0]
+    return state is not None and hasattr(state, "_is_shadow") and state._is_shadow(handle)
+
+
+def now(handle, fact: str):
+    """`handle` as the plays before this line leave it, to read from there what is no value of progress: its
+    `z_index`, or whether it is `visible`."""
     state = script()
-    return handle if state is None else state.state(handle)
+    if state is None:
+        return handle
+    state.facts.known(handle, fact)
+    return state.state(handle)
 
 
 def plays(handle, item) -> bool:
@@ -94,6 +110,11 @@ def regrouping(group):
     return Regrouping(state, group)
 
 
+def _edited(h, name: str, args, kwargs):
+    """What `h.<name>(...)` changes."""
+    return (args[0] if args else kwargs.get("mob", h)) if name == "put_at_tip" else h
+
+
 def _caller():
     """The frame that called the method that asks, or set the attribute: past the `__setattr__` of its object."""
     frame = sys._getframe(2)
@@ -108,13 +129,13 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
         global _HELD
         if plain_reads.HOOK[0] is None or _HELD is not None or "_real" in self.__dict__ or \
                 _internal(_caller().f_code.co_filename) or (state := script()) is None or \
-                (held := state.holds(self)) is None:
+                (held := state.holds(_edited(self, name, args, kwargs))) is None:
             return fn(self, *args, **kwargs)
         if (name in _MEMBERS or name in ("__iadd__", "__isub__") and self.node is None) and not self._owns_members() \
                 or name in _MEMBER_ITEMS:
             with regrouping(self):
                 return fn(self, *args, **kwargs)
-        _HELD, unread = held, None
+        _HELD, unread, names = held, None, _names(self)
         try:
             return fn(self, *args, **kwargs)
         except _Stop:
@@ -125,6 +146,9 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
             unread = e
         finally:
             _HELD = None
+        for k in _names(self).keys() - names.keys():  # what the method said of itself up to there
+            del vars(self)[k]
+        vars(self).update(names)
         try:
             made = change(self, name, args, kwargs, setter=setter)
         except (NotImplementedError, TypeError, DiagnosticError) as e:
@@ -144,6 +168,11 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
         co_name=fn.__code__.co_name, co_qualname=fn.__code__.co_qualname)
     edit._at_line = name
     return edit
+
+
+def _names(h) -> dict:
+    """What `h` says of itself: its public names."""
+    return {k: v for k, v in vars(h).items() if not k.startswith("_")}
 
 
 def install(cls) -> None:
@@ -206,7 +235,7 @@ def item_of(fn, args, kwargs):
             f"`x.{name}(...)` on a line of its own, after the play it is to follow")
     if made is None:
         made = _Say(h)
-    made.__dict__["_line"] = True
+    made.__dict__.update(_line=True, _written_as=f"Do({name})")
     return made
 
 
@@ -216,6 +245,8 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
     from .animate import POINTWISE_FORMS, scales_plainly
 
     kwargs = kwargs or {}
+    if (own := getattr(handle, "_line_item", None)) is not None:
+        return own(name, args, kwargs)
     if name not in _NOT_FOLLOWED and _follow_something((*args, *kwargs.values())):
         if (taken := _as_it_is(handle, (args, kwargs))) is None:
             return _followed(handle, name, args, kwargs, setter)
@@ -223,13 +254,14 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
     if (made := _NAMED.get(name)) is not None and (item := made(handle, *args, **kwargs)) is not None:
         return item
     refused = None
-    if name not in _SIZES or scales_plainly(handle):  # an arrow sized keeps its tips
+    redrawn = script() is not None and id(handle) in script().redrawn
+    if (name not in _SIZES or scales_plainly(handle)) and not (redrawn and _its_own(handle, name)):  # an arrow keeps its tips
         chain = handle.animate(run_time=0)
         try:
             chain = chain.set(**{name: args[0]}) if setter else getattr(chain, name)(*args, **kwargs)
             if _paints_what_follows(chain):
                 return _followed(handle, name, args, kwargs, setter)
-            if not _leans(chain):
+            if not _leans(chain) and not (redrawn and chain._ends_nodes):  # a morph has no ends to read
                 return chain
         except FilmHolds:
             raise
@@ -252,7 +284,8 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
 
 # -- a change no chain records ------------------------------------------------------------------
 _PAINT = frozenset(("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width"))
-_IDENTITY = frozenset(("parent", "children", "key", "site", "_props", "_clips"))
+# What says which node it is, and beside which: each copy's is its own.
+_IDENTITY = frozenset(("parent", "children", "key", "site", "_props", "_clips", "_goes_with"))
 
 
 class _Unheld(Exception):
@@ -263,6 +296,16 @@ def _turned(real) -> bool:
     """Whether a play has turned `real`."""
     node = script().state(real).node
     return any(node.base(p) != real.node.base(p) for p in ("angle", "rotation"))
+
+
+def _its_own(handle, name: str) -> bool:
+    """Whether `handle`'s class says itself what its method `name` does, where what a morph draws knows only what
+    every object's does."""
+    from palladion.morph.results import Result
+
+    from .animate import _View
+
+    return getattr(_View, name, None) is None and getattr(type(handle), name, None) is not getattr(Result, name, None)
 
 
 def _leans(chain) -> bool:
@@ -301,30 +344,25 @@ def _worked_out(h, name: str, args, kwargs, setter: bool):
     import numpy as np
 
     from palladion.morph.transform import Transform
-    from palladion.timeline.animation import Parallel
+    from palladion.timeline.animation import Parallel, Sequential
 
     from .handle import _STROKE_FORM
     from .style import _FORMS, STROKE_FORMS
 
     was, now = (h.copy() if script() is None else script().copy_for(h, name) for _ in range(2))
-    families = [x.get_family() for x in (h, was, now)]
+    families, names = [x.get_family() for x in (h, was, now)], _names(now)
     if setter:
         setattr(now, name, args[0])
     else:
         getattr(now, name)(*args, **kwargs)
     ours = {id(b): real for real, b in zip(families[0], families[2], strict=True)}
-    changes, of, inside, joins = {}, dict(zip(map(id, families[0]), families[2])), {}, None
+    changes, of, inside, joins, painted = {}, dict(zip(map(id, families[0]), families[2])), {}, _joined(h, families, ours), []
     for real, a, b in zip(*families):
-        members = [ours.get(id(m), m) for m in b._submobjects]
-        if [id(m) for m in members] != [id(m) for m in real._submobjects]:
-            if real is not h or h._owns_members():
-                from palladion.timeline.regroup import refuse_owner
-
-                refuse_owner(real, real)
-            joins = members
         one = inside.get(id(real), None if real.node is None and not real._owns_members() else real)
         inside.update((id(m), one) for m in real._submobjects if one is not None)  # drawn as one with its members
-        if a.node is None:
+        if a.node is None:  # a group, whose paint is what it answers a read with
+            if props := {k for k in _PAINT if not _same(a._style[k], b._style[k])}:
+                painted.append((real, b, props))
             continue
         differs = _differs(a.node, b.node)
         if "shape" in differs and np.abs(np.asarray(b.node.base("rotation")[:2], dtype=float)).max() > 1e-9:
@@ -344,30 +382,84 @@ def _worked_out(h, name: str, args, kwargs, setter: bool):
     items = []
     for one, its in changes.values():
         if not any("shape" in differs for *_, differs in its):
-            items += [_repaint(*x) for x in its]
+            painted += its
             continue
         new = of[id(one)]
         new._submobjects = [m for m in new._submobjects if id(m) in ours]
         items.append(item := Transform(one, new, run_time=0))
-        item._read_at_line = name
         item._comes_out_as = [(real, of[id(real)]) for real in one.get_family()]
     item = Parallel(*items) if len(items) > 1 else items[0] if items else None
+    if painted:  # by one item, which paints the whole of `h`
+        painted = h.animate(run_time=0)._paint_each([real for real, *_ in painted], [_look(*x) for x in painted])
+        item = painted if item is None else Sequential(item, painted)
+    _found(item, h, name, args, kwargs, of=("look", "place") if items else ("look",))
     if joins is None:
         return item
-    return Regrouped(item, h, joins, {k: v for k, v in vars(now).items() if k not in vars(was)})
+    return Regrouped(item, h, joins, _named(now, names, ours, joins))
+
+
+def _joined(h, families, ours: dict) -> list | None:
+    """The members `h` has after an edit of its copy (`families`: its own, what it was and what it is), or None where they are
+    those it had. `ours`: the author's objects by the ids of their copies."""
+    joins = None
+    for real, _, b in zip(*families):
+        members = [ours.get(id(m), m) for m in b._submobjects]
+        if [id(m) for m in members] != [id(m) for m in real._submobjects]:
+            if real is not h or h._owns_members():
+                from palladion.timeline.regroup import refuse_owner
+
+                refuse_owner(real, real)
+            joins = members
+    return joins
+
+
+def _named(now, had: dict, ours: dict, joins: list) -> dict:
+    """The names an edit of the copy `now` gave to members of it, or took from them (`had`: its names before)."""
+    from .handle import Mobject
+
+    inside = {id(m) for j in joins for m in j.get_family()}
+
+    def member(v):
+        """`v`, what a copy says is a member, as the object itself may say it; `_Unheld` where it isn't one."""
+        v = ours.get(id(v), v)
+        if not isinstance(v, Mobject) or id(v) not in inside:
+            raise _Unheld
+        return v
+
+    out = {}
+    for k, v in _names(now).items():
+        if k in had and v is had[k]:
+            continue
+        try:
+            out[k] = _each(v, member)
+        except _Unheld:
+            pass
+    return out
+
+
+def _each(v, f):
+    """`v`, a name's value, with `f` of each object in it."""
+    if type(v) in (list, tuple) and v:
+        return type(v)(_each(x, f) for x in v)
+    if type(v) is dict and v:
+        return {k: _each(x, f) for k, x in v.items()}
+    return v if v is None else f(v)
 
 
 # -- a value from here on --------------------------------------------------------------------------
-_NOT_FOLLOWED = {"visible", "z_index", "set_z_index", "add_updater", "remove_updater", "become", "set_order"} | _MEMBERS
+_NOT_FOLLOWED = {"visible", "z_index", "set_z_index", "add_updater", "remove_updater", "become", "set_order"} | _MEMBERS | _STANDS
 _CASTS = {"set_shadow", "set_glow", "set_blur"}
 
 
 def _follow_something(args) -> bool:
-    """Whether an argument is a value that changes with the film, or holds one."""
+    """Whether an argument is a value that changes with the film, or holds one, or is an object as it stands at every
+    moment (`dot.live`)."""
     from palladion.expr.containers import expressions
     from palladion.timeline.composition import _reads_live
 
-    return _reads_live(expressions(list(args), []))
+    from .animate import _LiveView
+
+    return any(isinstance(a, _LiveView) for a in args) or _reads_live(expressions(list(args), []))
 
 
 def _as_it_is(h, given):
@@ -397,7 +489,8 @@ def _paints_what_follows(chain) -> bool:
 
     from .animate import MATERIAL_PAINT
 
-    return any(_follows(now(v._real).node, MATERIAL_PAINT.get(p, p) if v._material() else p)
+    state = script()
+    return any(_follows((v._real if state is None else state.state(v._real)).node, MATERIAL_PAINT.get(p, p) if v._material() else p)
                for v in chain._views.views.values() if v._real.node is not None for p in v._paint if p in _PAINT)
 
 
@@ -445,7 +538,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     unknown, kept = tuple(state.unplaced(h)) if state is not None and h.node is not None else (), ()
     if unknown:
         moved.node.translation = tuple(v + float(i in unknown) for i, v in enumerate(was.node.base("translation")))
-    families = [x.get_family() for x in (h, was, now)]
+    families, names = [x.get_family() for x in (h, was, now)], _names(now)
     if len({len(f) for f in families}) > 1:  # drawn by a morph, of other parts than its own
         raise NotImplementedError(
             f"{name}(...) gives {h!r} a value to go by from this line on, and an earlier play left it drawn as a shape "
@@ -465,7 +558,13 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
         _hold_points(a, b, h, name)
         pairs += [(real, *ns) for ns in zip(*trees, strict=True) if id(ns[0]) not in seen]
         seen.update(map(id, trees[0]))
+    of = {id(b): real for real, b in zip(families[0], families[2])}
+    joins = _joined(h, families, of)
     ours = {id(n): r for _, r, *copies in pairs for n in copies}
+    if joins is not None and (bound := next((m for j in joins if id(j) not in {id(real) for real in families[0]}
+                                             for m in j.get_family() if _goes_by(m.node, ours)), None)) is not None:
+        raise NotImplementedError(f"{name}(...) gives {h!r} a new member that follows it, {bound!r}, after a play: do it before the "
+                                  "first play")
     if unknown:
         _hold_points(was, moved, h, name)
         ours[id(moved.node)] = h.node
@@ -494,9 +593,22 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
         kept = [i for i in unknown if _apart(at, other)[i]]
         sets = [(owner, real, prop, tuple(From(v - place[i]) if real is h.node and prop == "translation" and i in kept
                                           else v for i, v in enumerate(value)), had) for owner, real, prop, value, had in sets]
-    item = Follows(h, sets, now, list(zip(families[0], families[2])), f"{'always.' if always else ''}{name}")
-    item._read_at_line, item._unknown, item._unplaced = name, unknown, kept
-    return item
+    name = f"{'always.' if always else ''}{name}"
+    item = Follows(h, sets, now, list(zip(families[0], families[2])), name)
+    item._unknown, item._unplaced = unknown, kept
+    item = _found(item, h, name, (), {}, of=("look" if prop in _PAINT else "place" for _, _, prop, *_ in sets))
+    return item if joins is None else Regrouped(item if sets else None, h, joins, _named(now, names, of, joins))
+
+
+def _goes_by(node, others: dict) -> bool:
+    """Whether what `node` is or draws reads one of `others`, by the ids of the nodes."""
+    from palladion import expr as X
+    from palladion.timeline.presence import _read_targets, _stated_exprs
+
+    if node is None:
+        return False
+    exprs = [e for e in _stated_exprs(node) if isinstance(e, X.Expr)]
+    return any(id(r.node) in others for r in _read_targets(exprs))
 
 
 def _hold_points(a, b, h, name: str) -> None:
@@ -584,23 +696,39 @@ class Regrouped:
             scene._at_line(self.item)
         with regrouping(self.h):
             self.h.submobjects = self.members
-        for name, v in self.names.items():
-            if v is None or any(v is m for m in self.members):
-                setattr(self.h, name, v)
+        state = scene._script
+        vars(self.h).update(self.names)
+        if state.shadowed(self.h):
+            there = state.state(self.h)
+            vars(there).update((name, _each(v, state.touch)) for name, v in self.names.items())
 
 
 def _same(x, y) -> bool:
     """Whether two values are one: of what follows something, the same expression."""
     import numpy as np
 
+    from palladion.core import PaintUse
     from palladion.expr import Expr
+    from palladion.paint.node import whole
 
     if isinstance(x, np.ndarray) or isinstance(y, np.ndarray):
         x, y = np.asarray(x), np.asarray(y)
         return x.shape == y.shape and (all(map(_same, x.flat, y.flat)) if object in (x.dtype, y.dtype) else np.array_equal(x, y))
     if isinstance(x, tuple) and isinstance(y, tuple):
         return len(x) == len(y) and all(map(_same, x, y))
+    if isinstance(x, PaintUse) and isinstance(y, PaintUse):  # gradients, each with nodes of its own
+        ours, theirs = whole(x.node) or [x.node], whole(y.node) or [y.node]
+        return x.unit == y.unit and _same_place(x.place, y.place) and len(ours) == len(theirs) and not any(
+            map(_differs, ours, theirs))
     return x is y or type(x) is type(y) and not isinstance(x, Expr) and bool(x == y)
+
+
+def _same_place(x, y) -> bool:
+    from palladion.paint.node import InScene
+
+    if isinstance(x, InScene) and isinstance(y, InScene):
+        return x.across is y.across and x.moved == y.moved
+    return x == y
 
 
 def _differs(a, b) -> set:
@@ -615,17 +743,44 @@ def _differs(a, b) -> set:
     return out if type(a) is type(b) else {"kind"}
 
 
-def _repaint(real, now, props):
-    """A chain that gives `real` the paint `props` of `now`. A text whose letters are not apart is painted whole."""
+def _look(real, now, props) -> tuple:
+    """The keywords of `set_fill` and `set_stroke` that give `real` the paint `props` of `now`. A text whose letters
+    are not apart is painted whole."""
     from .lag import is_typeset
 
     whole = is_typeset(real) and real.__dict__.get("_glyphs") is None
-    chain = real.animate(run_time=0)
-    if fill := {k: getattr(now, f"get_fill_{k}")() for k in ("color", "opacity") if f"fill_{k}" in props}:
-        chain = chain.set_fill(**fill, family=whole)
-    if stroke := {k: getattr(now, f"get_stroke_{k}")() for k in ("color", "width", "opacity") if f"stroke_{k}" in props}:
-        chain = chain.set_stroke(**stroke, family=whole)
-    return chain
+    return tuple(its and {**its, "family": whole} for its in (
+        {k: getattr(now, f"get_{part}_{k}")() for k in keys if f"{part}_{k}" in props}
+        for part, keys in (("fill", ("color", "opacity")), ("stroke", ("color", "width", "opacity")))))
+
+
+@dataclass(frozen=True)
+class _Found:
+    """What a change was worked out from as it was written: after how many plays, from which objects (`of`: from
+    their "look", their "place" or both) and by what functions (`timeline.stale`)."""
+
+    plays: int
+    objects: tuple
+    functions: tuple
+    of: frozenset
+
+
+def _found(item, h, name: str, args, kwargs, *, of=("look", "place")):
+    """`item`, which gives `h` what `name(...)` was worked out to give it from what is so at this line. What it
+    follows from there on is not among the arguments."""
+    from palladion.timeline.script_state import _operands_of
+
+    from .handle import Mobject
+
+    given, state = (*args, *kwargs.values()), script()
+    found = _Found(0 if state is None else state.plays, (*([h] if isinstance(h, Mobject) else h), *_operands_of(given)),
+                   tuple(v for v in given if callable(v) and not isinstance(v, Mobject)), frozenset(of))
+    stack = [item]
+    while stack:
+        if (it := stack.pop()) is not None:
+            it._read_at_line, it._from = name, found
+            stack.extend(vars(it).get("items", ()))
+    return item
 
 
 # -- the changes that are items of their own -------------------------------------------------------
@@ -636,7 +791,8 @@ def _set_value(h, value):
         from palladion.tex.changing import ChangeDecimalToValue
         from palladion.timeline.compile import _follows
 
-        if (tracker := h.value_tracker) is not None and _follows(now(tracker).node, "value"):
+        if (tracker := h.value_tracker) is not None and _follows(
+                (tracker if (state := script()) is None else state.state(tracker)).node, "value"):
             return _followed(h, "set_value", (value,), {}, False)
         return ChangeDecimalToValue(h, value, run_time=0)
 
@@ -647,7 +803,7 @@ def _increment_value(h, delta_t=1):
     if isinstance(h, DecimalNumber):
         shown = None if h.__dict__.get("_follow") is None or script() is None else script().shown(h)
         shown = h.number if shown is None else shown
-        return _set_value(h, (h._rounded(shown) if isinstance(h, Integer) else shown) + delta_t)
+        return _found(_set_value(h, (h._rounded(shown) if isinstance(h, Integer) else shown) + delta_t), h, "increment_value", (), {})
 
 
 def _rotate(h, angle, axis=None, *, about_point=None, about_edge=None):
@@ -679,7 +835,15 @@ def _become(h, mobject, match_height=False, match_width=False, match_depth=False
     item = Transform(h, now, run_time=0)
     if h.node is not None and len(h.get_family()) == len(now.get_family()) == 1:
         item._comes_out_as = [(h, now)]
-    return item
+    sized = match_height or match_width or match_depth or match_center or stretch
+    return _found(item, [h] if sized else [], "become", (mobject,), {})
+
+
+def _put_at_tip(brace, mob, use_next_to=True, **kwargs):
+    """Moves the label, not the brace."""
+    there = mob.copy()
+    brace.copy().put_at_tip(there, use_next_to, **kwargs)
+    return change(mob, "move_to", (there.get_center(),))
 
 
 def _updaters(name: str):
@@ -694,7 +858,16 @@ def _updaters(name: str):
     return item
 
 
+def _stands(name: str):
+    def item(h, *args, **kwargs):
+        from .world import LINES
+
+        return LINES[name](h, *args, **kwargs)
+
+    return item
+
+
 _NAMED = {"become": _become, "set_value": _set_value, "increment_value": _increment_value, "rotate": _rotate,
-          "rotate_about_origin": _rotate_about_origin, "add_updater": _updaters("AddUpdater"), "remove_updater": _updaters("RemoveUpdater"),
+          "rotate_about_origin": _rotate_about_origin, "put_at_tip": _put_at_tip, "add_updater": _updaters("AddUpdater"), "remove_updater": _updaters("RemoveUpdater"),
           "clear_updaters": _updaters("ClearUpdaters"), "suspend_updating": _updaters("SuspendUpdating"),
-          "resume_updating": _updaters("ResumeUpdating")}
+          "resume_updating": _updaters("ResumeUpdating"), **{name: _stands(name) for name in _STANDS}}

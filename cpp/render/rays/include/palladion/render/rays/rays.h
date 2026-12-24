@@ -24,6 +24,9 @@
 // node evaluates (exprnodes/groups.h) are together too, and built together as they are evaluated: the opaque ones, and of
 // those that are translucent such as follow one another in the draws, for whose hits the sum above holds.
 //
+// Copies (scene::Copied) are instances too, one for each row of their table at each step of theirs, made on the GPU from what
+// engine.rows works out: a row that shows another thing there is one that no ray meets. All of a draw's have its index.
+//
 // Both sides of every triangle are hit. In-world cards are not here: a card's shape is a curve's coverage, which only a
 // kernel that draws it knows.
 //
@@ -38,7 +41,10 @@
 //                 the frame's one retry that this costs the first time. Or that of several, by all of theirs: as built,
 //                 since which meshes stand together can change as things come and go.
 //   kSurfaceRays  a formula surface's structures or those of several, one for each step that a moment shows, from their
-//                 places in the product of the node that evaluates them.
+//                 places in the product of the node that evaluates them. Small ones that have to be structures of their own
+//                 are still one node: the device builds many at once in the time of one.
+//   kSheetRays    a flat grid's structure of so many points, from which a large formula surface's are refitted in every
+//                 frame: about a tenth of what a build takes, and the same whatever frame was drawn before.
 //   kSceneRays    the structure over both, by where each caster is, so a camera, a lamp or a colour builds nothing.
 // Every implementation needs the device's rays (gpu::RayFacts): a preset without them is refused by that name.
 #pragma once
@@ -63,6 +69,7 @@ namespace palladion::render::rays {
 
 inline constexpr char kMeshRays[] = "engine.mesh_rays";
 inline constexpr char kSurfaceRays[] = "engine.surface_rays";
+inline constexpr char kSheetRays[] = "engine.sheet_rays";
 inline constexpr char kSceneRays[] = "engine.scene_rays";
 inline constexpr char kPartForm[] = "rays.parts.v1";    // bottom-level structures, one after another
 inline constexpr char kSceneForm[] = "rays.scene.v1";   // a top-level structure
@@ -99,6 +106,17 @@ struct Placed {
 };
 static_assert(sizeof(Placed) == 56);
 
+/// The copies of one draw at one of their steps, as the same stream holds them after those, for csCopies.
+struct CopiesOf {
+  float space[12], below[12];     // from where the rows' matrices lead to the scene; from the mesh to where they begin
+  std::uint32_t matrices, which;  // words in the product of engine.rows, of that step (rows::Layout)
+  std::uint32_t rows, child;
+  std::uint32_t first;            // its first instance
+  std::uint32_t index, what;      // Placed's
+  std::uint32_t work;             // of Casters::works
+};
+static_assert(sizeof(CopiesOf) == 128);
+
 /// A formula surface's points in the product that has them.
 struct Sheet {
   std::uint32_t u = 0, v = 0;
@@ -107,7 +125,7 @@ struct Sheet {
 
 /// What casts in a frame, from its description alone.
 struct Casters {
-  struct Part {  // a node of bottom-level structures
+  struct Part {  // a bottom-level structure, or one for each step
     std::uint32_t draw = 0;       // the first caster that it is the shape of
     std::vector<std::uint32_t> more{};  // the others that are in the structure with that one, in order
     ir::Hash meshes{};            // the one's hash, or that of all of theirs; or of `sheets`
@@ -115,16 +133,26 @@ struct Casters {
     std::uint32_t evaluated = 0;  // which of graph::formula_surfaces has them
     bool mesh = true;             // else formula surfaces
     bool opaque = true;
-    std::uint32_t structures = 1;  // in its product
+    std::uint32_t structures = 1;
+    std::uint32_t node = 0, before = 0;  // which of `nodes` builds them, and how many of others lie in its product first
     std::uint32_t draw_of(std::uint32_t geometry) const { return geometry ? more.at(geometry - 1) : draw; }
   };
   struct Structure {
     std::uint32_t part = 0, ordinal = 0;
   };
+  struct Node {
+    std::vector<std::uint32_t> parts{};
+    std::uint32_t structures = 0;
+    ir::Hash hash{};  // the part's, or of all of theirs
+  };
   std::uint32_t moments = kMoments;  // of the shutter, that are told apart
   std::vector<Part> parts;
+  std::vector<Node> nodes;
   std::vector<Structure> structures;
   std::vector<Placed> placed;
+  std::vector<CopiesOf> copies;  // their instances come after `placed`
+  std::vector<std::shared_ptr<const eval::RowWork>> works;  // of the copies: each a node's product (engine.rows)
+  std::uint32_t instances = 0;   // of all
   ir::Hash key;  // of what is above, but for the parts' own hashes
   std::shared_ptr<const scene::FrameDescription> description;
   /// Which draws. Without `blockers`, those that cast a shadow; with them, for light from all round, every one that is
@@ -138,6 +166,9 @@ struct Casters {
     std::span<const std::uint8_t> only{};
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
   };
+  /// Whether a thing can be in a ray's way at all. What takes less than kFaint of the light is in none: nobody sees that it
+  /// takes any, and one such pane in a room has every ray there ask twice, by kernels that are slower for all.
+  static constexpr float kFaint = 1 / 64.f;
   static bool blocks(const scene::Draw3&, bool blockers);
   /// Null where there are none. `steps`: those that the frame is described at.
   static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription>, std::uint32_t steps,
@@ -150,6 +181,9 @@ struct Casters {
 /// About as much of meshes' content as one group holds: some million triangles, which an L4 builds in 3 to 4 ms.
 /// Smaller groups cost rays: at 16 MiB the classroom's shadows took 7 % longer, at 4 a third (examples/, 1080p).
 inline constexpr std::size_t kTogether = 32u << 20;
+
+/// From how many cells on a formula surface is refitted from a flat grid of its own. A smaller one builds as fast.
+inline constexpr std::uint32_t kSheetFrom = 4096;
 
 /// Adds the scene's node, and those it reads, to a graph over `casters`' frame.
 graph::NodeRef add_scene(graph::GraphBuilder&, const Casters& casters);
@@ -174,20 +208,21 @@ struct FrameData final {
   const std::vector<std::shared_ptr<const Casters>> scenes;
   const std::shared_ptr<const loop::ResidentSet> residents;
   const Casters& casters(const ir::Hash& key) const;    // of a scene (Casters::key); throws for any other
-  std::span<const Mesh> meshes(const ir::Hash&) const;  // of a part (Casters::Part::meshes); throws for any other
-  std::span<const Sheet> sheets(const ir::Hash&) const;  // the same of formula surfaces
+  std::span<const Mesh> meshes(const ir::Hash&) const;  // of a node (Casters::Node::hash); throws for any other
+  std::span<const std::vector<Sheet>> sheets(const ir::Hash&) const;  // the same of formula surfaces, by part
   /// What the translucent casters of all scenes lie within, at every moment, and a little more; without end where one of
   /// them is a formula surface, whose reach the CPU does not know. Where there are none, it holds nothing.
   const regions::Box& translucent_box() const { return translucent_; }
 
  private:
   std::map<ir::Hash, std::vector<Mesh>> meshes_;
-  std::map<ir::Hash, std::vector<Sheet>> sheets_;
+  std::map<ir::Hash, std::vector<std::vector<Sheet>>> sheets_;
   regions::Box translucent_;
 };
 
-/// The kinds, their forms and their implementations. A formula surface of several steps is built at one and refitted to
-/// the others (kRefitted, the first of its group), or built at each (kRebuilt); rays meet the same either way.
+/// The kinds, their forms and their implementations. A formula surface's structures are refitted from kSheetRays', or where
+/// there is none the first is built and the others from that (kRefitted, the first of its group), or each is built
+/// (kRebuilt); rays meet the same in all of them.
 inline constexpr char kRefitted[] = "surface_rays.refitted";
 inline constexpr char kRebuilt[] = "surface_rays.rebuilt";
 void register_rays(graph::Registry&);

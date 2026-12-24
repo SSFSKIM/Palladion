@@ -13,13 +13,14 @@ import pytest
 
 from palladion import expr as E
 from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light,
-                            LinearPath, Morph, ParametricCurve, Path, PathSwitch, SampledCurve, Scene, Surface, Table, Text,
+                            LinearPath, Morph, ParametricCurve, Path, PathSwitch, SampledCurve, Scene, Surface, Table, Copies, Text,
                             Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
 from palladion.core.shaders import Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
+from palladion.mobject.world import Glass
 from palladion.timeline.trails import TraceNode
 
 V = fb.PathVerb
@@ -159,7 +160,7 @@ def one_of(cls: type) -> N.Node:
         LatticeLines: lambda: LatticeLines(first=(-2, -1), last=(2, 1), domain_min=(-3, -2), domain_max=(3, 2),
                                            follows_view=True, ratios=(2, 5)),
         N.StepTrail: lambda: N.StepTrail(Tracker(), keep=3, resolver=lambda fps: 2),
-        TraceNode: lambda: TraceNode([], []),
+        TraceNode: lambda: TraceNode([], []), Glass: lambda: Glass(),
         N.GradientStop: lambda: N.GradientStop(), N.StopList: lambda: N.StopList(),
         N.LinearGradient: lambda: N.LinearGradient(), N.RadialGradient: lambda: N.RadialGradient(),
         N.SoftPicture: lambda: N.SoftPicture(Path(*SQUARE)),
@@ -167,8 +168,10 @@ def one_of(cls: type) -> N.Node:
         N.ImagePaint: lambda: N.ImagePaint(np.zeros((2, 3, 4), np.uint8)),
         N.Form: lambda: N.Form([N.FormPiece("capsule", (0, 0))], [(0, 0, 0, 1)]), N.FormLamp: lambda: N.FormLamp(),
         N.FormPaint: lambda: N.FormPaint(N.Form([N.FormPiece("swell", (0, 0))], [(0, 0, 0, 1)])),
+        N.Edge: lambda: N.Edge(N.EdgePlace()), N.EdgePlace: lambda: N.EdgePlace(),
         N.FormLight: lambda: N.FormLight(N.FormLamp(), N.StopList()),
         Table: lambda: a_table(),
+        Copies: lambda: Copies(Table(1)),
         ShaderValue: lambda: ShaderValue("tint", 0, 3),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }

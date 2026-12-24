@@ -58,5 +58,5 @@ uint4 fieldAt(uint* table, uint4* places, Row row, RestPlace p) {
     }
     const EdgeEnds ends = { whole_[FIELD_PER % 4], whole_[FIELD_START % 4], held_[FIELD_PLAIN % 4] };
     const float4 c = edgeColour(List(table, row, true), ends, clamp(d * per, -1048576.0f, 1048576.0f), slope * per, grain);
-    return shown(c, row.what(), asfloat(row.color.w));
+    return shown(c, row.what(), asfloat(row.color));
 }

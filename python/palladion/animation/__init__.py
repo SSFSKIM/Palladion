@@ -13,6 +13,8 @@ from .rotation import Rotate, Rotating
 from .specialized import Broadcast
 from .speedmodifier import ChangeSpeed
 from .spring import SpringTo
+from .typewriter import (AddTextLetterByLetter, AddTextWordByWord, RemoveTextLetterByLetter, TypeWithCursor,
+                         UntypeWithCursor)
 from .transform import CyclicReplace, FadeToColor, ScaleInPlace, ShrinkToCenter, Swap
 from palladion.morph import ReplacementTransform, Transform, TransformMatchingTex
 from .movement_warp import Homotopy
@@ -35,6 +37,7 @@ __all__ += ["Transform", "TransformMatchingTex", "ReplacementTransform", "Homoto
 __all__ += ["ComplexHomotopy", "SmoothedVectorizedHomotopy", "ApplyWave", "ApplyPointwiseFunction",
             "ApplyPointwiseFunctionToCenter", "ApplyComplexFunction", "ApplyMatrix", "MatrixTransform"]
 __all__ += ["PhaseFlow"]
+__all__ += ["AddTextLetterByLetter", "RemoveTextLetterByLetter", "AddTextWordByWord", "TypeWithCursor", "UntypeWithCursor"]
 __all__ += ["TransformFromCopy", "ClockwiseTransform", "CounterclockwiseTransform"]
 __all__ += ["FadeTransform", "FadeTransformPieces"]
 __all__ += ["TransformMatchingShapes"]

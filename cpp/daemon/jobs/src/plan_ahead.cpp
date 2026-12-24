@@ -2,6 +2,7 @@
 #include "plan_ahead.h"
 
 #include <algorithm>
+#include <exception>
 #include <utility>
 
 #include "mixed.h"

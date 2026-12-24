@@ -276,7 +276,7 @@ Starts startsOf<let kind : uint>(uint k, uint tile, uint2 xy) {
     return from;
 }
 // A pixel's light at the moment t. Always true: what the view hides comes from beside it.
-bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
+bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, uint2 xy, float2 at, float t, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
     const ViewRef r = g.views[k];
     c = float4(0);
     d = float3(0);

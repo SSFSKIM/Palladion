@@ -100,14 +100,14 @@ def package(lamp, path):
         s.base_color, s.metalness, s.roughness = (GREY[name],) * 3, 0.0, ROUGH[name]
         scene.add(Mobject(s))
     if lamp.startswith("panel"):
-        light = Light(kind="rectangle", size=PANEL["size"], two_sided=lamp == "panel_two_sided", key="lamp")
+        light = Light(kind="rectangle", size=PANEL["size"], two_sided=lamp == "panel_two_sided", key="lamp", casts_shadows=True)
         light.color, light.power, light.translation = (1.0, 1.0, 1.0), PANEL["power"], PANEL["at"]
         light.rotation = (math.sin(PANEL["turn"] / 2), 0.0, 0.0, math.cos(PANEL["turn"] / 2))
     elif lamp == "sky":
-        light = Light(kind="sky", color=SKY["over"], horizon=SKY["horizon"], ground=SKY["ground"], key="lamp")
+        light = Light(kind="sky", color=SKY["over"], horizon=SKY["horizon"], ground=SKY["ground"], key="lamp", casts_shadows=True)
         light.illuminance = 1.0
     else:
-        light = Light(kind="directional", angular_size=SUNS[lamp], key="lamp")
+        light = Light(kind="directional", angular_size=SUNS[lamp], key="lamp", casts_shadows=True)
         light.color, light.illuminance = (1.0, 1.0, 1.0), SUN_LUX
         light.rotation = quaternion(facing(SUN_FROM))
     eye = Camera(key="camera")

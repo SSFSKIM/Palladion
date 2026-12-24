@@ -119,7 +119,7 @@ struct Reader {
 };
 }  // namespace
 
-C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint32_t what, float opacity, int pixel_x, int pixel_y,
+C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint32_t what, const std::array<float, 4>& times, int pixel_x, int pixel_y,
            const RestPlace& at_rest) {
   const uint32_t* w = form.words.data();
   const auto real = [&](size_t at) { return std::bit_cast<float>(w[at]); };
@@ -184,8 +184,8 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
   }
   const float alpha = what & PAINT_OPAQUE ? 1.f : std::clamp(sum[3], 0.f, 1.f);
   C4 out;
-  for (size_t k = 0; k < 3; ++k) out[k] = fixed(std::clamp(sum[k], 0.f, alpha) * opacity);
-  out[3] = fixed(alpha * opacity);
+  for (size_t k = 0; k < 3; ++k) out[k] = fixed(std::clamp(sum[k], 0.f, alpha) * times[k]);
+  out[3] = fixed(alpha * times[3]);
   return out;
 }
 

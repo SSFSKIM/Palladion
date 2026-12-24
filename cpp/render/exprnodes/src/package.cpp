@@ -1,11 +1,13 @@
 #include "palladion/render/exprnodes/package.h"
 
+#include <cmath>
 #include <set>
 
 #include "palladion/eval/expr_graph.h"
 #include "palladion/ir/schema.h"
 #include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/tape.h"
+#include "palladion/render/exprnodes/groups.h"
 
 namespace palladion::render::exprnodes {
 
@@ -141,6 +143,29 @@ const Surface* Package::find(const ir::Hash& kernel, std::span<const std::uint32
   return it == index_.end() ? nullptr : &surfaces_[it->second];
 }
 
+std::optional<std::array<float, 6>> about(const Package& package, const scene::Kernel& k, std::uint32_t step) {
+  constexpr std::uint32_t kPlaces = 7;  // each way
+  constexpr std::uint64_t kMost = 2000;  // instructions a place
+  const Surface* s = package.find(k.kernel, k.outputs);
+  if (!s || s->tape.empty() || !s->columns.empty() || s->tape_operations > kMost || k.outputs.size() != 3) return std::nullopt;
+  const std::uint32_t of = std::min(step, leaf_steps(k) - 1);
+  if (k.params.size() < std::size_t(of + 1) * k.leaf_count) return std::nullopt;
+  const auto leaves = std::span(k.params).subspan(std::size_t(of) * k.leaf_count, k.leaf_count);
+  std::array<float, 6> box{INFINITY, INFINITY, INFINITY, -INFINITY, -INFINITY, -INFINITY};
+  for (std::uint32_t j = 0; j < kPlaces; ++j)
+    for (std::uint32_t i = 0; i < kPlaces; ++i) {
+      const auto at = [&](std::uint32_t n, float from, float to) { return from + (to - from) * float(n) / float(kPlaces - 1); };
+      const auto p = expr::run_tape(s->tape, at(i, k.domain[0], k.domain[1]), at(j, k.domain[2], k.domain[3]), leaves).p;
+      for (std::size_t a = 0; a < 3; ++a) box[a] = std::min(box[a], p[a]), box[3 + a] = std::max(box[3 + a], p[a]);
+    }
+  for (std::size_t a = 0; a < 3; ++a) {
+    const float more = .25f * (box[3 + a] - box[a]);
+    if (!std::isfinite(more) || more < 0) return std::nullopt;
+    box[a] -= more, box[3 + a] += more;
+  }
+  return box;
+}
+
 std::vector<SurfaceKey> surfaces_of(std::span<const std::shared_ptr<const scene::FrameDescription>> frames) {
   std::vector<SurfaceKey> out;
   std::set<SurfaceKey> seen;
@@ -154,6 +179,9 @@ std::vector<SurfaceKey> surfaces_of(std::span<const std::shared_ptr<const scene:
         if (std::uint64_t(k.u_samples) * k.v_samples == 0) continue;
         SurfaceKey key{k.kernel, k.outputs};
         if (seen.insert(key).second) out.push_back(std::move(key));
+        if (!numbered(draw)) continue;
+        SurfaceKey number{k.kernel, std::vector<std::uint32_t>(3, draw.color_by->output)};
+        if (seen.insert(number).second) out.push_back(std::move(number));
       }
     }
   }

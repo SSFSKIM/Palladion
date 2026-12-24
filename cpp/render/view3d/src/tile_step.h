@@ -18,11 +18,32 @@ using U = std::uint32_t;
 using Address = std::uint64_t;
 
 /// tile_class.slang's kinds; listOf's lists, twice as many: again for the tiles that no overlay has anything in.
-inline constexpr U kStill = 0, kAlong = 1, kAlongGlass = 2, kGeneral = 3, kGlass = 4, kPlain = 5, kKinds = 6, kTileLists = 2 * kKinds;
-/// The picture's kernel of each kind.
-inline constexpr const char* kPictures[] = {"csStill", "csAlong", "csAlongGlass", "csGeneral", "csGlass", "csPlain"};
+inline constexpr U kStill = 0, kAlong = 1, kAlongGlass = 2, kGeneral = 3, kGlass = 4, kPlain = 5, kCovered = 6, kAmongCards = 7, kKinds = 8, kTileLists = 2 * kKinds;
+/// The picture's kernel of each kind. The first kBoth have one more for bare tiles, and where all of them are by the lights.
+inline constexpr U kBoth = kCovered;
+constexpr U picture(U kind, bool one_light, bool bare) { return kind + kBoth * (U(one_light) + 2 * U(bare)); }
+inline constexpr const char* kPictures[] = {"csStill", "csAlong", "csAlongGlass", "csGeneral", "csGlass", "csPlain", "csCovered", "csAmong"};
 static_assert(std::size(kPictures) == kKinds);
-constexpr bool with_glass(U kind) { return kind == kAlongGlass || kind == kGlass; }
+/// What a frame has beyond solid things. Which lists can have a tile then, and how many those are.
+struct Has {
+  bool glass = false, cards = false;  // cards that are read as pictures
+  // Tiles that have something of an overlay, and tiles that have nothing: with none all are bare, and none is where one keeps
+  // a record of every pixel. A kernel that no tile can need is not asked for, so that no frame waits for it to be compiled.
+  bool laden = true, bare = true;
+};
+constexpr bool listed(U kind, bool bare, Has has) {
+  if (kind >= kBoth) return has.cards && !bare;
+  if (!has.glass && (kind == kAlongGlass || kind == kGlass)) return false;
+  return bare ? has.bare : has.laden || has.cards;
+}
+constexpr U lists(Has has) {
+  U n = 0;
+  for (U k = 0; k < kKinds; ++k) n += listed(k, false, has) + listed(k, true, has);
+  return n;
+}
+/// The same with the frame's overlays: by their shapes, or by what a pass that reads them is given.
+Has with_overlays(Has, std::span<const graph::InputShape> overlays);
+Has with_overlays(Has, const shutter_step::Named&, U port, U overlays);
 
 /// In the order in which a view's are run, Need of the first view alone and Kinds after the last; and of the pipelines.
 enum class Pass : U { Sweep, Clear, Again, Lists, Need, Kinds, File };
@@ -38,6 +59,7 @@ struct Where {
   std::optional<graph::SlotRef> finished;  // and of the first one's whose finished picture some tile reads: a tile_list of one class
   std::optional<graph::SlotRef> posed;     // what put_motions() writes for a view in the middle
   std::optional<graph::SlotRef> overlays;  // Kinds' and File's OverlayRefs, one a moment, with their tiles' records among the uses
+  std::optional<graph::SlotRef> cards;     // Kinds' words of the cards that are read as pictures (moment_step.h's Tiles)
 };
 struct Run {
   U tiles = 0, layers = 1, view = 0, moments = 0;

@@ -7,6 +7,7 @@
 #include "surfaces.slang"
 #include "moves.slang"
 #include "distinct.slang"
+struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
 
 struct MovedPush {
     DrawMotion* draws;
@@ -17,13 +18,14 @@ struct MovedPush {
     float scale;     // of the way between the two ends, where the later one is short of the interval's
     float tolerance; // px between motions that count as one
     float2 depth;    // the raster's depth at a distance (view3d::raster_depth)
-    uint perspective;
-    uint layers;
+    uint flags;      // 1: in perspective; from bit 1 on how many layers there are
+    uint count;      // of `chunks`; the copies' come after them
     uint* tiles;     // the tiles that the view is drawn in, x | y << 16 after eight words, or null: all of them
+    Chunk* copies;
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
-    DescriptorHandle<WTexture2D<uint2>> near;  // one over the distance, for an orthographic camera too; and one more than the draw, 0 for none
+    DescriptorHandle<WTexture2D<uint2>> near;  // one over the distance, for an orthographic camera too; and one more than thingOf, 0 for none
     DescriptorHandle<WTexture2D<float2>> motion;
     DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, where some draw changes its shape
 };
@@ -47,11 +49,18 @@ float2 moved<let shapes : bool>(int2 xy) {
                 }
             }
         }
-        const uint draw = g.chunks[1u + ((triangle - 1u) >> g.chunks[0])];
-        near = uint2(asuint(1.0 / max(away, 1e-6)), draw + 1u);
+        const uint chunk = (triangle - 1u) >> (g.chunks[0] & 31u);
+        uint draw, thing;
+        if (chunk < g.count) {
+            thing = draw = g.chunks[1u + chunk];
+        } else {
+            const Chunk copy = g.copies[chunk - g.count];
+            draw = copy.draw, thing = thingOf(copy.draw, copy.place);
+        }
+        near = uint2(asuint(1.0 / max(away, 1e-6)), thing + 1u);
         const DrawMotion d = g.draws[draw];
         if (shapes && changes(d)) motion = shapeMotion(g.shapes, xy, drawCode(draw, false));
-        else motion = motionOf(d, xy, g.depth.x + (g.perspective != 0u ? g.depth.y / away : g.depth.y * away), g.scale);
+        else motion = motionOf(d, xy, g.depth.x + ((g.flags & 1u) != 0u ? g.depth.y / away : g.depth.y * away), g.scale);
         motion = resting(motion);
     }
     g.near.Store(xy, near);
@@ -69,7 +78,7 @@ void tile<let shapes : bool>(uint2 group, uint2 place, uint i) {
     GroupMemoryBarrierWithGroupSync();
     const uint at = group.y * tiles.x + group.x;
     distinct(i, ours, kMost, g.tolerance, g.own + at);
-    if (i == 0u && g.layers > 1u) g.own[2u * tiles.x * tiles.y + at] = g.own[at];
+    if (i == 0u && g.flags >> 1u > 1u) g.own[2u * tiles.x * tiles.y + at] = g.own[at];
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
