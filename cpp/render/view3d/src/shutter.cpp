@@ -138,52 +138,69 @@ raster_step::Target target(U width, U height, U margin) {
 }
 
 using Point = std::array<double, 4>;  // clip space
-using Face = std::vector<Point>;
+struct Face {  // a side of a box, with the most corners that six cuts leave it
+  std::array<Point, 12> at;
+  int corners = 0;
+  void add(const Point& p) { at[std::size_t(corners++)] = p; }
+};
 // The part of a face where `inside` is not negative; it is linear.
 template <class F>
 void cut(Face& face, F&& inside) {
   Face out;
-  for (std::size_t i = 0; i < face.size(); ++i) {
-    const Point &a = face[i], &b = face[(i + 1) % face.size()];
+  for (int i = 0; i < face.corners; ++i) {
+    const Point &a = face.at[std::size_t(i)], &b = face.at[std::size_t((i + 1) % face.corners)];
     const double at = inside(a), bt = inside(b);
-    if (at >= 0) out.push_back(a);
+    if (at >= 0) out.add(a);
     if ((at < 0) != (bt < 0)) {
       Point p;
-      for (int k = 0; k < 4; ++k) p[k] = a[k] + (b[k] - a[k]) * (at / (at - bt));
-      out.push_back(p);
+      for (std::size_t k = 0; k < 4; ++k) p[k] = a[k] + (b[k] - a[k]) * (at / (at - bt));
+      out.add(p);
     }
   }
-  face = std::move(out);
+  face = out;
 }
 // The longest motion, in px along either side, that a draw has where a view with the widest margin shows the faces of its
 // box. A box round the camera has things nearer than its faces; they are left out.
 double longest_motion(const regions::Box& box, const float (&mvp)[16], const DrawMotion& motion, double scale, U width, U height) {
   const double across = 1 + 2. * most_margin(height) / width, down = 1 + 2. * most_margin(height) / height;
-  Point corner[8];
-  for (int i = 0; i < 8; ++i)
-    for (int k = 0; k < 4; ++k)
+  std::array<Point, 8> corner;
+  for (std::size_t i = 0; i < 8; ++i)
+    for (std::size_t k = 0; k < 4; ++k)
       corner[i][k] = double(mvp[k]) * (i & 1 ? box.hi : box.lo)[0] + double(mvp[4 + k]) * (i & 2 ? box.hi : box.lo)[1] +
                      double(mvp[8 + k]) * (i & 4 ? box.hi : box.lo)[2] + mvp[12 + k];
-  const auto shift = [&](const float (&e)[3][4], double x, double y, double z) {
-    const auto dot = [&](const float (&r)[4]) { return r[0] * x + r[1] * y + r[2] * z + r[3]; };
-    const double w = dot(e[2]);
-    return std::array{(dot(e[0]) - x * w) / std::max(1 + w, 1e-3), (dot(e[1]) - y * w) / std::max(1 + w, 1e-3)};
+  // How far inside each side of the view a point is, the near plane's first.
+  const auto inside = [&](const Point& p) {
+    return std::array{p[3] - p[2], p[3] - 1e-6, across * p[3] - p[0], across * p[3] + p[0], down * p[3] - p[1], down * p[3] + p[1]};
   };
-  constexpr int kFaces[6][4] = {{0, 1, 3, 2}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 3, 7, 5}};
   double longest = 0;
+  const auto take = [&](const Point& p) {
+    const double x = (p[0] / p[3] * .5 + .5) * width, y = (.5 - p[1] / p[3] * .5) * height, z = p[2] / p[3];
+    const auto shift = [&](const float (&e)[3][4]) {
+      const auto dot = [&](const float (&r)[4]) { return r[0] * x + r[1] * y + r[2] * z + r[3]; };
+      const double w = dot(e[2]);
+      return std::array{(dot(e[0]) - x * w) / std::max(1 + w, 1e-3), (dot(e[1]) - y * w) / std::max(1 + w, 1e-3)};
+    };
+    const auto a = shift(motion.end[0]), b = shift(motion.end[1]);
+    longest = std::max({longest, std::fabs(b[0] - a[0]) * scale, std::fabs(b[1] - a[1]) * scale});
+  };
+  // Most boxes lie wholly in the view, where the faces' corners are the box's, or wholly beyond one of its sides.
+  std::array<int, 6> out{};
+  for (const Point& p : corner) {
+    const auto in = inside(p);
+    for (std::size_t k = 0; k < 6; ++k) out[k] += in[k] < 0;
+  }
+  if (std::ranges::find(out, 8) != out.end()) return 0;
+  if (out == std::array<int, 6>{}) {
+    for (const Point& p : corner) take(p);
+    return longest;
+  }
+  constexpr std::size_t kFaces[6][4] = {{0, 1, 3, 2}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 3, 7, 5}};
   for (const auto& f : kFaces) {
-    Face face{corner[f[0]], corner[f[1]], corner[f[2]], corner[f[3]]};
-    cut(face, [](const Point& p) { return p[3] - p[2]; });  // the near plane
-    cut(face, [](const Point& p) { return p[3] - 1e-6; });
-    cut(face, [&](const Point& p) { return across * p[3] - p[0]; });
-    cut(face, [&](const Point& p) { return across * p[3] + p[0]; });
-    cut(face, [&](const Point& p) { return down * p[3] - p[1]; });
-    cut(face, [&](const Point& p) { return down * p[3] + p[1]; });
-    for (const Point& p : face) {
-      const double x = (p[0] / p[3] * .5 + .5) * width, y = (.5 - p[1] / p[3] * .5) * height, z = p[2] / p[3];
-      const auto a = shift(motion.end[0], x, y, z), b = shift(motion.end[1], x, y, z);
-      longest = std::max({longest, std::fabs(b[0] - a[0]) * scale, std::fabs(b[1] - a[1]) * scale});
-    }
+    Face face;
+    for (const std::size_t i : f) face.add(corner[i]);
+    for (std::size_t k = 0; k < 6; ++k)
+      if (out[k]) cut(face, [&](const Point& p) { return inside(p)[k]; });
+    for (int i = 0; i < face.corners; ++i) take(face.at[std::size_t(i)]);
   }
   return longest;
 }
