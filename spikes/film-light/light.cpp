@@ -298,7 +298,7 @@ void rays(Tracer& t, const std::vector<std::string>& a) {
 //     neither shows its surface; then the quarters. A frame reads all the views about it, each by its nearness.  kover=1/2/4: the filter over each of those
 //   cells=METRES: those views gather from light kept in the scene, in cells of that size, that rounds=16/64/256 rays each have filled (kept.slang); guide=SHARE of the
 //     samples follow what learn=N samples a pixel found in the tile about them, tile=PIXELS
-//     wide=1: a lobe that light goes through widens the next one's by so much of its own width
+//     wide=1: a lobe that light goes through widens the next one's by so much of its own width; blunt=0.1: after a matte surface by that
 //     again=64: where things move, the cells are lit again for each of those frames, from the first one's, by rounds of so many rays
 //     cellkey=K: and at every K-th frame only, not at each key frame
 //   test=N: samples a pixel that ask in the frame between two views whether the light between them is even, within differ=0.02 of it; where it is not, the frame is lit
@@ -309,12 +309,13 @@ void rays(Tracer& t, const std::vector<std::string>& a) {
 //     most=M: where a pixel's error is still over error=1.5 codes, as many again, up to M
 //     shine=N: its light is found apart from its samples, by N a pixel, joined with ssteps=1/3 frames, filtered with calm=1/2/4 (lobe=, near=: how far what is mirrored and
 //     how far light may differ); what mirrors more sharply than sharp=0.02 is asked by each sample, and the lamps too unless lamps=look
+//     again_at=8/32: where what is mirrored would show an error over dim=4 codes, 8 more samples; then 32 where it still would
 //   ref=N the paths of the converged parts (kept in REFS), mirrored=est: the mirrored part estimated too, not converged
 void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) {
   Gpu& g = t.g;
   const std::string name = a.at(0);
   const auto [from, to] = span_of(a.at(1));
-  std::map<std::string, std::string> o{{"raw", "0"}, {"steps", ""}, {"key", "0"}, {"kpaths", "256"}, {"kscale", "1"}, {"cells", "0"}, {"rounds", "16/64/256"}, {"guide", "0"}, {"tile", "16"}, {"learn", "16"}, {"far", "2"}, {"wide", "0"}, {"again", ""}, {"change", "0"}, {"csteps", ""}, {"cover", ""}, {"test", "0"}, {"differ", "0.02"}, {"kleast", "8"}, {"cellkey", "0"}, {"samples", "0"}, {"most", "0"}, {"shine", "0"}, {"ssteps", ""}, {"calm", ""}, {"lobe", "0.35"}, {"near", "3"}, {"sharp", "0.02"}, {"lamps", "ask"}, {"error", "1.5"}, {"over", ""}, {"kover", ""}, {"reach", "0.3"}, {"apart", "4"}, {"ref", "8192"}, {"mirrored", "ref"}, {"slack", "2"}, {"seed", "0"}};
+  std::map<std::string, std::string> o{{"raw", "0"}, {"steps", ""}, {"key", "0"}, {"kpaths", "256"}, {"kscale", "1"}, {"cells", "0"}, {"rounds", "16/64/256"}, {"guide", "0"}, {"tile", "16"}, {"learn", "16"}, {"far", "2"}, {"wide", "0"}, {"blunt", "0"}, {"again", ""}, {"change", "0"}, {"csteps", ""}, {"cover", ""}, {"test", "0"}, {"differ", "0.02"}, {"kleast", "8"}, {"cellkey", "0"}, {"samples", "0"}, {"most", "0"}, {"shine", "0"}, {"ssteps", ""}, {"calm", ""}, {"again_at", ""}, {"dim", "4"}, {"lobe", "0.35"}, {"near", "3"}, {"sharp", "0.02"}, {"lamps", "ask"}, {"error", "1.5"}, {"over", ""}, {"kover", ""}, {"reach", "0.3"}, {"apart", "4"}, {"ref", "8192"}, {"mirrored", "ref"}, {"slack", "2"}, {"seed", "0"}};
   for (std::size_t k = 2; k < a.size(); ++k) { const auto e = a[k].find('='); if (e == std::string::npos || !o.contains(a[k].substr(0, e))) fail("film does not take " + a[k]); o[a[k].substr(0, e)] = a[k].substr(e + 1); }
   const auto num = [&](const char* k) { return U(std::stoul(o.at(k))); };
   const auto real = [&](const char* k) { return std::stod(o.at(k)); };
@@ -348,8 +349,8 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     return views[at] = v;
   };
   // The light kept in the scene.
-  struct Cells { Address keys, spots, filled, light, next, list, count, guide, seen; U mask; float size; U tile, across; float share, far; Address other; float mix, wide; };
-  static_assert(sizeof(Cells) == 112);
+  struct Cells { Address keys, spots, filled, light, next, list, count, guide, seen; U mask; float size; U tile, across; float share, far; Address other; float mix, wide, blunt; U pad; };
+  static_assert(sizeof(Cells) == 120);
   constexpr std::size_t kSlots = 1u << 21, kBins = 256;
   const float size = float(real("cells"));
   Cells cells{};
@@ -363,7 +364,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     std::vector<Buffer> all;
     for (const std::size_t n : {kSlots * 4, kSlots * 4 * 20, kSlots * 4, std::size_t(16), std::size_t(16), kSlots * 4}) all.push_back(held_buffer(n));
     cell_count = held_buffer(16), cell_counted = g.buffer(16, true);
-    cells = {all[0].a, all[1].a, all[2].a, all[3].a, all[4].a, all[5].a, cell_count.a, 0, 0, U(kSlots - 1), size, num("tile"), 0, float(real("guide")), float(real("far")), 0, 0, float(real("wide"))};
+    cells = {all[0].a, all[1].a, all[2].a, all[3].a, all[4].a, all[5].a, cell_count.a, 0, 0, U(kSlots - 1), size, num("tile"), 0, float(real("guide")), float(real("far")), 0, 0, float(real("wide")), float(real("blunt")), 0};
     cells_at = held_buffer(sizeof cells);
     g.once([&](VkCommandBuffer c) { for (int k : {0, 2, 3}) vkCmdFillBuffer(c, all[std::size_t(k)].b, 0, VK_WHOLE_SIZE, 0); });
     g.write(cells_at, &cells, sizeof cells);
@@ -628,6 +629,14 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
   // The lamps' light and what is mirrored, of a frame's sharp view.
   const std::vector<U> ssteps = list("ssteps"), calm = list("calm");
   const U sharp = U(std::min(real("sharp"), 0.9999) * 65536) << 16 | (o.at("lamps") == "ask");
+  std::map<U, Buffer> rounds;  // the light from all round, by frame
+  const auto round_of = [&](U f) -> Buffer& {
+    if (rounds.contains(f)) return rounds[f];
+    auto mine = keep(f);
+    auto of = about(f);
+    if (f % every) for (const Lit& l : mine) of.push_back({l, 1.f});
+    return rounds[f] = joined("join", f, of, true);
+  };
   std::map<std::pair<U, U>, Buffer> shines;  // (frame, steps done)
   std::function<Buffer&(U, U)> shine = [&](U f, U k) -> Buffer& {
     const auto at = std::pair(f, k);
@@ -639,6 +648,18 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
       Push q = push(f, {own.vis.a, own.geo.a, 0, cells_at.a, b.a});
       q.slot = t.top(f), q.n = num("shine"), q.seed = seed, q.y = sharp;
       pass("shine", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csShine", "", "kept"), q, t.across(), t.down()); });
+      U had = num("shine");
+      for (const U more : list("again_at")) {
+        Push w = push(f, {own.vis.a, own.geo.a, b.a, round_of(f).a, listed.a, count.a});
+        w.y = U(real("dim") * 1024);
+        pass("dim", f, [&](VkCommandBuffer c) { vkCmdFillBuffer(c, count.b, 0, 16, 0), Gpu::barrier(c), t.run(c, t.kernel("csDim", "", "kept"), w, t.across(), t.down()), Gpu::barrier(c); VkBufferCopy r{0, 0, 16}; vkCmdCopyBuffer(c, count.b, counted.b, 1, &r); });
+        const U n = *static_cast<const U*>(counted.p);
+        times["asked " + std::to_string(more) + " more, 1000ths"].push_back(1000. * n / double(px));
+        if (!n) break;
+        cells_for(f), g.write(cells_at, &cells, sizeof cells);
+        q.p[2] = listed.a, q.n = more, q.x = n, q.z = had, had += more;
+        pass("shine more", f, [&](VkCommandBuffer c) { kept_row(c, "csShine", q, n, 1, "-DLISTED=1"); });
+      }
       return shines[at] = b;
     }
     const U d = ssteps[k - 1];
@@ -679,7 +700,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
         }
       };
       if (num("shine")) {
-        Buffer round = joined("join", f, of, true), two[2] = {g.buffer(px * kLight), g.buffer(px * kLight)}, lit_ = shine(f, U(ssteps.size()));
+        Buffer round = round_of(f), two[2] = {g.buffer(px * kLight), g.buffer(px * kLight)}, lit_ = shine(f, U(ssteps.size()));
         U k = 0;
         for (const U apart : calm) {
           Push q = push(f, {own.geo.a, k ? two[(k - 1) & 1].a : lit_.a, two[k & 1].a});
@@ -699,7 +720,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
         }
         g.once([&](VkCommandBuffer c) { VkBufferCopy r{0, 0, 16}; vkCmdCopyBuffer(c, count.b, counted.b, 1, &r); });
         times["samples without light, 1000ths"].push_back(1000. * *static_cast<const U*>(counted.p) / double(samples) / double(px));
-        for (Buffer* b : {&round, &two[0], &two[1], &bs}) g.free(*b);
+        for (Buffer* b : {&two[0], &two[1], &bs}) g.free(*b);
       } else take(0, samples, px);
       for (U have = samples; have < most; have *= 2) {
         Push q = push(f, {0, bright.a, 0, 0, listed.a, count.a});
@@ -778,6 +799,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     for (const U d : steps) reach += d;
     for (const U d : csteps) reach += d;
     for (const U d : ssteps) reach += d;
+    for (auto i = rounds.begin(); i != rounds.end();) if (i->first + reach < f + 1) g.free(i->second), i = rounds.erase(i); else ++i;
     for (auto i = shines.begin(); i != shines.end();) if (i->first.first + reach < f + 1) g.free(i->second), i = shines.erase(i); else ++i;
     for (auto i = change.begin(); i != change.end();) if (i->first.first + reach < f + 1) g.free(i->second), i = change.erase(i); else ++i;
     for (auto i = change_base.begin(); i != change_base.end();) if (i->first + reach < f + 1) g.free(i->second), i = change_base.erase(i); else ++i;
@@ -788,6 +810,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
   for (auto& [k, b] : window) g.free(b);
   for (auto& [k, b] : change) g.free(b);
   for (auto& [k, b] : shines) g.free(b);
+  for (auto& [k, b] : rounds) g.free(b);
   for (auto& [k, b] : change_base) g.free(b);
   for (auto& [k, v] : kept) for (Lit& l : v) g.free(l.light);
   for (auto& [k, v] : views) g.free(v.vis), g.free(v.geo);

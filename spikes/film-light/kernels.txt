@@ -35,3 +35,5 @@ kept csShine
 kept csShineWindow
 kept csShineOver
 kept csResolve
+kept csShine -DLISTED=1
+kept csDim

@@ -47,7 +47,7 @@ struct Parts {
     float reach;                         // how far off the first thing lies that the path met
 };
 // One lamp's light by one ray; `weight`: its share beside a scattered ray that could meet the lamp too, by the density of `how`.
-float3 lampRay(Surface at, uint slot, uint instant, uint moment, inout Rng rng, out Answer how, out float weight) {
+float3 lampRay(Surface at, uint slot, uint instant, uint moment, float3 chance_, out Answer how, out float weight) {
     weight = 0.0;
     how = {};
     Lamp* lamps = S->lamps + instant * S->nlamps;
@@ -57,11 +57,11 @@ float3 lampRay(Surface at, uint slot, uint instant, uint moment, inout Rng rng, 
     uint k = 0u;
     if (n > 1u) {
         [loop] for (uint i = 0; i < n; ++i) { wants[i] = promise(lamps[i], at); sum += wants[i]; }
-        float u = rng.one() * sum;
+        float u = chance_.x * sum;
         [loop] for (; k < n - 1u; ++k) { u -= wants[k]; if (u < 0.0) break; }
     } else wants[0] = sum = 1.0;
     const float chance = wants[k] / sum;
-    const Towards t = towardsLamp(lamps[k], at.at, rng.two());
+    const Towards t = towardsLamp(lamps[k], at.at, chance_.yz);
     if (all(t.light == 0.0) || chance <= 0.0) return 0.0;
     how = answerOf(at, t.way);
     if (how.density <= 0.0) return 0.0;
@@ -76,7 +76,8 @@ float3 lampRay(Surface at, uint slot, uint instant, uint moment, inout Rng rng, 
 // `alone`: no scattered ray goes out beside this one.
 float3 fromLamps(Surface at, uint slot, uint instant, uint moment, inout Rng rng, out Answer how, bool alone = false) {
     float weight;
-    const float3 l = lampRay(at, slot, instant, moment, rng, how, weight);
+    const float which = rng.one();
+    const float3 l = lampRay(at, slot, instant, moment, float3(which, rng.two()), how, weight);
     return alone ? l : l * weight;
 }
 float chanceOf(uint k, Surface at, uint instant) {
