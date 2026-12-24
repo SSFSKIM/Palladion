@@ -160,7 +160,11 @@ float hidden(V i, Cover o, float2 x) {     // how much of its passage, and of th
 }
 [shader("fragment")]
 Out main_fs(V i) {
-    Out o; Cover k = covers(i, i.at.xy); if (k.c <= 0) discard; k.c *= hidden(i, k, i.at.xy) / float(PASSES); if (k.c <= 0) discard;
+    Out o;
+#ifdef FLOOR     // what the quads cost before any thought
+    o.light = float4(0.001, 0.001, 0.001, 0.001); o.more = o.light; return o;
+#endif
+    Cover k = covers(i, i.at.xy); if (k.c <= 0) discard; k.c *= hidden(i, k, i.at.xy) / float(PASSES); if (k.c <= 0) discard;
     const float4 c = lerp(i.ca, i.cb, k.s); const float a = saturate(k.c) * c.a, z = lerp(i.z.x, i.z.y, k.s); float3 l = c.rgb; if (g.haze > 0) { const float D = exp(-g.haze * z); l = l * D + g.hcol * (1 - D); }
     o.light = float4(l * a, a); o.more = float4(k.tau * a, k.high * a, z * a, a); return o;
 }
