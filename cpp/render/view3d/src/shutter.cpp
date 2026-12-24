@@ -19,6 +19,7 @@
 #include "palladion/render/view3d/view.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
+#include "palladion/render/coverage2d/layer.h"
 #include "card_step.h"
 #include "glass_step.h"
 #include "id_step.h"
@@ -481,7 +482,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
         auto p = compute({own(cards(v, CardRuns), ReadWrite, cs), own(cards(v, CardShaded), ReadWrite, cs), own(cards(v, CardRecords), Read, cs), own(slot(v, Uniforms), Read, cs)},
                          card_step::kMostSorts, 0);
         card_products(p, cs);
-        p.cost.counts = {{"card tiles", Cost::Fs::fs(400'000)}};
+        p.cost->counts = {{"card tiles", Cost::Fs::fs(400'000)}};
         return p;
       }
       case JoinCards:
