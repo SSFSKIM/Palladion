@@ -291,7 +291,7 @@ Sizes sizes(const SizeContext& c, const Quality& quality) {
     // A surface that moves asks the whole scene and any other the two of its parts; what is near is a box a moving thing.
     if (form == Form::Key) say("ask", down, across * 64 * (kPixel + quality.shared * ray)), say("keep", down, across * 64 * kPixel);
     else say("ask", tiles, 64 * (kPixel + (form == Form::Moving ? 2 : 1) * quality.shared * ray)), say("settle", tiles, 64 * kPixel);
-    if (form == Form::Moving) say("near", down, across * 64 * (kPixel + kPixel / 4 * view.source->scene3->draws.size()));
+    if (form == Form::Moving) say("near", down, across * 64 * (kPixel + kPixel / 4 * view.source->scene3->draw_count()));
     if (form == Form::Key) say("across far", down, across * 64 * kFiltered), say("down far", down, across * 64 * kFiltered);
     if (form == Form::Frame) {
       const A apart = 8 * apart_of(n);
