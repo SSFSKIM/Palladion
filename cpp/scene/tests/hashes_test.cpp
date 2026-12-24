@@ -736,7 +736,7 @@ TEST(SceneHashes, NoHashTellsHowDrawsStandInRuns) {
 TEST(SceneHashes, GlassIsAnotherDrawThanWhatFades) {
   Draw3 d = World().m, glass = d;
   d.translucent = glass.translucent = glass.glass = true;
-  EXPECT_NE(draw3_leaf(d), draw3_leaf(glass));
+  EXPECT_NE(draw3_hash(d), draw3_hash(glass));
 }
 
 /// Every field of an image on a surface makes another draw, and a draw without one is as it was.
