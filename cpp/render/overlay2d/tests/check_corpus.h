@@ -40,7 +40,7 @@ struct Planes {
 
 /// The node's planes for one frame, through the frame's graph with the capture as its composite. `store`: the resolver
 /// of the frame's products, shared with other frames (the frame's own, which keeps them all, where none is given).
-Planes run_node(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg,
+[[maybe_unused]] Planes run_node(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg,
                 std::shared_ptr<const scene::FrameDescription> d, const Resources& resources, std::uint32_t steps,
                 std::uint32_t width, std::uint32_t height, std::string& error,
                 std::shared_ptr<const graph::Pipelines> warmed = {}, int wide_w = 64,
@@ -152,7 +152,7 @@ struct Differences {
   std::uint64_t ok() const { return colour + bs + ids; }
 };
 
-void compare(const Planes& node, const Planes& want, std::uint64_t frame, Differences& r) {
+[[maybe_unused]] void compare(const Planes& node, const Planes& want, std::uint64_t frame, Differences& r) {
   const std::uint64_t plane = std::uint64_t(node.width) * node.height;
   ++r.frames;
   r.steps += node.steps;
