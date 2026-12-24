@@ -48,6 +48,9 @@ void visit(int2 p, bool ours, uint lane) {
 }
 #else
 #include "tail_route.slang"
+#ifdef VIEW_NUMBERS
+#include "numbers.slang"
+#endif
 #include "tail_enqueue.slang"
 static const uint kNoTicket = 0xFFFFFFFFu;  // bumpRefused's
 groupshared bool groupListed[64];
@@ -75,7 +78,12 @@ void visit(int2 p, bool ours, uint lane) {
 #endif
     const uint width = gScene.step[0].size.x, pixels = width * gScene.step[0].size.y;
     const uint pixel = uint(p.y) * width + uint(p.x);
-    const uint links = ours ? gRes.heads[pixels + pixel] : 0u;
+#ifdef VIEW_NUMBERS
+    const uint cells = cellCount(gScene.step[0].size.xy), cell = cellOf(uint2(p), width);
+#else
+    const uint cells = pixels, cell = pixel;
+#endif
+    const uint links = ours ? gRes.heads[cells + cell] : 0u;
     const uint work = tailClass(links);
     const bool listed = links != 0u && work == 0u;
 #ifdef VIEW_IDS
@@ -125,9 +133,9 @@ void visit(int2 p, bool ours, uint lane) {
 #endif
     if (!bumpRefused(ticket)) 
 #ifdef VIEW_NUMBERS
-        putTicket(gRes.heads + max(2u * pixels, 8u * 4096u), ticket, listed ? pixel | links << 28 : pixel, gRes.heads[pixel]);
+        putTicket(gRes.heads + max(2u * cells, 8u * 4096u), ticket, listed ? pixel | links << 28 : pixel, gRes.heads[cell]);
 #else
-        putTicket(gRes.heads + max(2u * pixels, 8u * 4096u), ticket, pixel, gRes.heads[pixel]);
+        putTicket(gRes.heads + max(2u * cells, 8u * 4096u), ticket, pixel, gRes.heads[cell]);
 #endif
 }
 #endif

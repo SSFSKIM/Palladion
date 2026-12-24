@@ -152,12 +152,8 @@ import palladion.gpu.bump;
     emit("tier1_abuf", abuf[:at] + """#ifdef VIEW_NUMBERS
 #include "number_build.slang"
 void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
-    const uint base = bumpTakeGuarded(gScene.counter, 8u);
-    putNumber(p, uint4(0u, bumpRefused(base) ? 0u : base / 2u, 0u, 0u));
-    if (bumpRefused(base)) return;
-    uint* w = gScene.nodes + numberWords(gScene.step.size.xy) + base;
-    w[1] = asuint(depthAt(dp, float2(p) + 0.5)), w[2] = asuint(dp.slope.x), w[3] = asuint(dp.slope.y);
-    w[4] = key, w[5] = packHalf2(c.r, c.g), w[6] = packHalf2(c.b, c.a), w[7] = m;
+    const uint alpha = f2h(c.a);
+    if (alpha != 0u) putNumber(p, uint4((key & 0xffff0000u) | kCard | m, asuint(depthAt(dp, float2(p) + 0.5)), (key & 0xffffu) | alpha << 16, packLight(c.rgb / h2f(alpha))));
 }
 #else
 """ + abuf[at:] + "#endif\n")

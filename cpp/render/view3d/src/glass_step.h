@@ -52,6 +52,6 @@ void record_arguments(graph::RecordContext&, std::span<gpu::Pipeline* const>, U 
 void declare_queues(gpu::PassEncoder&, U use, U view, const graph::Sizes&);
 /// Layer flags (glass_pixel.slang).
 inline constexpr U kDisplay = 1u << 16, kSharp = 1u << 17, kOne = 1u << 18, kEach = 1u << 19;
-void record_resolve(graph::RecordContext&, gpu::PassEncoder&, std::span<gpu::Pipeline* const>, U view, std::uint64_t pixels, std::uint64_t layer);
+void record_resolve(graph::RecordContext&, gpu::PassEncoder&, std::span<gpu::Pipeline* const>, U view, U width, U height, std::uint64_t layer);
 
 }  // namespace palladion::render::view3d::glass_step

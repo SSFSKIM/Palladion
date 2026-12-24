@@ -56,7 +56,7 @@ FilmOut fsFilm(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage
     if (m == 0u) discard;
     FilmOut o;
     o.light = float4(0.0), o.samples = 0u;
-    if (listed || gScene.heads[gScene.step.size.x * gScene.step.size.y + uint(p.y) * gScene.step.size.x + uint(p.x)].load() != 0u) {
+    if (listed || gScene.heads[cellCount(gScene.step.size.xy) + cellOf(uint2(p), gScene.step.size.x)].load() != 0u) {
         putNumber(p, seeWords(i, front, dp, m));
         return o;
     }

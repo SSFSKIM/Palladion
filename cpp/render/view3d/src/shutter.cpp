@@ -687,7 +687,6 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   const U steps = c.nodes.front()->params[Steps].u, margin = f.producers.shutter->margin;
   const U width = c.width + 2 * margin, height = c.height + 2 * margin;
   const auto room = target(c.width, c.height, margin);
-  const Address pixels = Address(room.width) * room.height;
   const U overlays = U(c.nodes.front()->inputs[Overlay].size());
   const bool one = one_light(c.frame), glassy = member.glass && has_glass(c.frame);
   const auto glass_pipelines = [&] { return c.pipelines.subspan(GlassStep); };
@@ -773,7 +772,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     return;
   }
   if (pass == GlassResolve) {
-    glass_step::record_resolve(c, *e, glass_pipelines(), view, pixels, address(SlotRef::own(glass.shared(Layers))) + view * kRef);
+    glass_step::record_resolve(c, *e, glass_pipelines(), view, room.width, room.height, address(SlotRef::own(glass.shared(Layers))) + view * kRef);
     e->end();
     return;
   }

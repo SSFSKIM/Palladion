@@ -8,20 +8,21 @@ struct Seen {
     uint mask;
 };
 uint* seenPool() { return gRes.nodes + numberWords(gScene.step[0].size.xy); }
-uint seenNear(int2 p, uint k) { return numberPlace(uint2(p), gScene.step[0].size.x, k); }
+uint seenNear(int2 p, uint k) { return numberPlace(cellOf(uint2(p), gScene.step[0].size.x), k); }
 uint seenNext(uint link) { return seenPool()[8u * (link - 1u)]; }
 uint seenFar(uint link) { return numberWords(gScene.step[0].size.xy) + 8u * link - 4u; }
 Seen seenAt(uint place) {
     Seen o;
     const uint4 v = *(uint4*)(gRes.nodes + place);
     o.mask = v.x & 15u;
-    if (o.mask == 0u) {
-        uint* w = seenPool() + 2u * v.y;
-        o.z = asfloat(w[1]), o.slope = float2(asfloat(w[2]), asfloat(w[3])), o.id = w[4], o.rg = w[5], o.ba = w[6], o.mask = w[7];
-        return o;
+    o.z = asfloat(v.y), o.id = v.x & 0xffff0000u;
+    float alpha;
+    if ((v.x & kCard) != 0u) {
+        o.slope = gScene.draws[gScene.draws[v.x >> 16].meta.w].mvp[3].xy;  // tier1_card.slang's cardDepth
+        o.id |= v.z & 0xffffu, alpha = h2f(v.z >> 16);
+    } else {
+        o.slope = unpackSlopes(o.z, v.z), alpha = gScene.draws[v.x >> 16].base.a;
     }
-    o.z = asfloat(v.y), o.slope = unpackSlopes(o.z, v.z), o.id = v.x & 0xffff0000u;
-    const float alpha = gScene.draws[v.x >> 16].base.a;
     const float3 c = unpackLight(v.w) * alpha;
     o.rg = packHalf2(c.r, c.g), o.ba = packHalf2(c.b, alpha);
     return o;

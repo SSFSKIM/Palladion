@@ -500,7 +500,8 @@ void put_chunks(const FrameData& f, U step, std::byte* to) {
 }
 
 // Where a kernel shades: the bytes of the places that each pixel's first see-through fragments have, before the pool.
-Bytes place_bytes(U width, U height) { return Bytes(128 * abi::kNear * sizeof(U)) * ((width + 7) / 8) * ((height + 3) / 4); }
+Bytes list_cells(U width, U height) { return Bytes(32) * ((width + 7) / 8) * ((height + 3) / 4); }  // their heads and counts
+Bytes place_bytes(U width, U height) { return list_cells(width, height) * 4 * abi::kNear * sizeof(U); }
 
 // Whether a guarded pool of `count` records of `words` can be addressed, with the largest request made of it at once.
 bool addressable(Bytes count, U words, U request = 0) {
@@ -522,7 +523,7 @@ Bytes queues(const SizeContext& c, bool apple, Sizes& s, Bytes transparent) {
     const U initial = tail::initial(cost, c.dispatch_bound_ps, limit, pixels, k);
     requested[k] = U(std::min(pixels, demand && demand != kUnmeetableDemand ? demand : initial));
   }
-  const Bytes scratch = tail::scratch_words(pixels);
+  const Bytes scratch = tail::scratch_words(apple ? pixels : list_cells(c.width, c.height));
   const auto q = limits.pages(requested);
   const auto lists_q = tail::list_pages(cost, c.dispatch_bound_ps, limit,
                                         std::min(pixels, c.learned[kListRole].value_or(tail::initial_lists(pixels))));
@@ -762,7 +763,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   const auto& f = frame(c.frame);
   const auto& v = f.view3d;
   const bool films = pass == Films, build = pass == Build || films;
-  const bool blended = shaded && lists && c.sizes.extents.size() <= FilmLight;
+  const bool blended = shaded && lists && (c.sizes.extents.size() <= FilmLight || c.sizes.extents[FilmLight] != std::array<U, 2>{1, 1});
   const U film_use = U(std::ranges::find(c.tmpl.uses, SlotRef::own(FilmLight), &UseTemplate::slot) - c.tmpl.uses.begin());
   const bool opaque = pass == Opaque;
   // Only graph can certify the reader set, including retry carries and
@@ -808,7 +809,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     }
     const U offset = lists ? offsetof(Report, samples) : 0;
     e->bump({counter, offset, U(c.sizes.output_bytes[0][4] / 4), 16, 0, gpu::BumpForm::Guarded});
-    const U ticket = deep && page.count ? U(tail::scratch_words(Bytes(c.width) * c.height) + 2 * page.first) : 0;
+    const U ticket = deep && page.count ? U(tail::scratch_words(shaded ? list_cells(c.width, c.height) : Bytes(c.width) * c.height) + 2 * page.first) : 0;
     abi::Resolve push{addr(0), addr(1), lists ? addr(2) : 0, lists ? addr(3) : 0, ids ? addr(output + 1) : 0,
                             addr(counter) + offset, e->address(y[4]), deep ? page.count : U(c.chunk.begin),
                             deep ? ticket : c.width,
@@ -1382,12 +1383,12 @@ struct Resolve {
 };
 static_assert(sizeof(Resolve) == shaders::push::view_glass_lists::gScene::size && sizeof(Resolve) <= gpu::kPushBytes);
 
-void record_resolve(RecordContext& c, gpu::PassEncoder& e, std::span<gpu::Pipeline* const> pipelines, U view, Bytes pixels, Bytes layer) {
+void record_resolve(RecordContext& c, gpu::PassEncoder& e, std::span<gpu::Pipeline* const> pipelines, U view, U width, U height, Bytes layer) {
   const auto q = pages(c.sizes);
   const auto page = q.page(c.repetition);
   const auto addr = [&](U i) { return e.address(c.uses[i][0]); };
   const Resolve push{addr(1), addr(2), addr(3), addr(4), addr(5) + view * sizeof(Header) + kReport, page.count,
-                     page.count ? U(tail::scratch_words(pixels) + 2 * page.first) : 0, layer};
+                     page.count ? U(tail::scratch_words(list_cells(width, height)) + 2 * page.first) : 0, layer};
   e.dispatchIndirect(pipelines[3 + page.bucket], &push, sizeof push, c.uses[0][0], Bytes(c.repetition) * 12);
 }
 

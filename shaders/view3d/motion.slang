@@ -8,6 +8,7 @@
 #include "distinct.slang"
 #include "tail_route.slang"
 #include "tail_enqueue.slang"
+#include "numbers.slang"
 import palladion.gpu.bump;
 
 // Where the draw's surface at p = (x px, y px, depth, 1) is at one end of the interval: (x + dot(dx, p), y + dot(dy, p))
@@ -96,8 +97,9 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
     if (i < 8u) listedRows[i] = 0u;
     if (i == 0u) { groupSeen = 0u; groupLong = 0u; }
     GroupMemoryBarrierWithGroupSync();
-    const uint pixels = g.target.x * g.target.y, pixel = xy.y * g.target.x + xy.x;
-    const uint links = ours ? g.heads[pixels + pixel] : 0u, work = tailClass(links);
+    const uint pixel = xy.y * g.target.x + xy.x;
+    const uint cells = cellCount(uint2(g.target)), cell = cellOf(xy, g.target.x);
+    const uint links = ours ? g.heads[cells + cell] : 0u, work = tailClass(links);
     const bool listed = links != 0u && work == 0u;
     if (listed) InterlockedOr(listedRows[i / 32u], 1u << (i % 32u));
     if (links != 0u) InterlockedOr(groupSeen, 1u);
@@ -125,7 +127,7 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
     uint ticket = 0xFFFFFFFFu;  // bumpRefused's
     if (!listed) ticket = tailTicket(g.queues, work - 1u);
     else if (!bumpRefused(groupBase[quarter])) ticket = queueStart(g.queues, kListQueue) + groupBase[quarter] + 2u * before;
-    if (!bumpRefused(ticket)) putTicket(g.heads + max(2u * pixels, 8u * 4096u), ticket, listed ? pixel | links << 28 : pixel, g.heads[pixel]);
+    if (!bumpRefused(ticket)) putTicket(g.heads + max(2u * cells, 8u * 4096u), ticket, listed ? pixel | links << 28 : pixel, g.heads[cell]);
 }
 
 void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {
