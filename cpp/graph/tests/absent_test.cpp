@@ -527,6 +527,24 @@ TEST(Absent, APassGoesWithItsLastWrittenSlotAlone) {
   EXPECT_LT(slot_of(m->in.instance->units[0], ".gone"), 0);
 }
 
+// A pass that stays without its table has no row, and no memory is laid for one.
+TEST(Absent, APassWithoutItsTableIsHandedNoRow) {
+  Fragment f;
+  f.slots = {bytes("table", gpu::Memory::Stream)};
+  f.passes = {writes_out({use(SlotRef::own(0), R, kC)})};
+  f.passes[0].table = 0;
+  for (const bool absent : {false, true}) {
+    Parts w(of(f, absent ? std::vector<std::uint32_t>{0} : std::vector<std::uint32_t>{}));
+    const auto m = make(w, one(w));
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    EXPECT_EQ(m->in.instance->units[0].reservation.stream, absent ? 0u : 1024u);
+    Runner run(*w.td);
+    ran(w, *m, *m->in.instance, run);
+    run.release();
+    EXPECT_EQ(w.log.row.at("main"), absent ? 0u : 1024u);
+  }
+}
+
 // A dispatch whose indirect arguments are absent is the callback's to leave out, of a pass that has another; under the
 // count check a Calibrated pass may then record fewer than it declares, and one with every slot may not.
 TEST(Absent, ACallbackLeavesOutTheDispatchWhoseArgumentsAreAbsent) {

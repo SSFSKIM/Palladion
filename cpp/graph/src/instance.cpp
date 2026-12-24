@@ -2768,7 +2768,6 @@ class Build {
       // an extent of 0 (zero_chunks decides whether it may have none); a combine is handed the count of the chunks it
       // combines.
       const auto chunks_of = [&](std::size_t t) -> std::uint64_t {
-        if (work.cuts[t].absent) return 0;
         if (work.cuts[t].axis != PassCut::Axis::Own) return 1;
         const PassCut& c = work.cuts[t];
         return c.extent / c.most + (c.extent % c.most != 0);  // no wrap near 2^64

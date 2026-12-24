@@ -424,8 +424,7 @@ struct JudgedPoint {
 /// frame (a partition of the slot's units among the members' extents). `disjoint`: the members write
 /// disjoint units of the slots; recorded, and used by nothing yet. Two or more members, distinct, each cut on an axis of
 /// its own on one repetition axis, none a combine, and a template in one set at most (check_cost). In the plan's print.
-/// In a frame, the set writes those of its slots that are there (Sizes::absent), and a member that is not emitted counts
-/// as one without chunks.
+/// In a frame, the set writes those of its slots that are there (Sizes::absent), and one with none there asks for nothing.
 struct Complement {
   std::vector<std::uint32_t> members;
   std::vector<SlotRef> slots;
