@@ -2919,9 +2919,9 @@ TEST(TraceLoop, ASteadyShotAllocatesNothingUnderASmallStore) { steadyShotAllocat
 // fallen, the scene shrinks once four jobs have not had it.
 TEST(TraceLoop, ASceneIsSizedForItselfAlone) {
   ShotRig w;
-  const auto job = [&w](ShotRig& on, JobId id, const std::string& scene) {
+  const auto job = [](ShotRig& on, JobId id, const std::string& scene) {
     on.sizedAs = named(scene);
-    const auto frame = named("job " + std::to_string(id));  // no product of another's
+    const auto frame = [id](std::uint32_t p, auto...) { return "job " + std::to_string(id) + " frame " + std::to_string(p); };
     const auto sink = on.add(id, Class::Master, 4, 2, 1, frame, frame);
     on.delivered(id, *sink, 2);
     on.r.engine->requestEnded();
