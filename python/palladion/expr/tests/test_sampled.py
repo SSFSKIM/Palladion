@@ -117,3 +117,22 @@ def test_corners_are_part_of_a_table() -> None:
     smooth, folded = (E.SampledTable(0, 1, [0, 1, 0], corners=c) for c in (False, True))
     assert smooth != folded and folded.corners and not smooth.corners
     assert smooth.resource_bytes() == E.SampledTable(0, 1, [0, 1, 0]).resource_bytes() == E.sampled_function_bytes(0, 1, [0, 1, 0])
+
+
+@pytest.mark.parametrize(("given", "says"), [
+    (((0, 0), (1, 2), np.ones((3, 4))), "P.Field(values, x=(0, 1), y=(0, 2))"),
+    ((0, 1, np.ones((3, 4, 2))), "P.Field(values, x=(0, 1), y=(0, 1), z=(0, 1))"),
+    (([-1, 0, 2], [1, 5, 3], np.ones((3, 4, 2))), "P.Field(values, x=(-1, 1), y=(0, 5), z=(2, 3))"),
+])
+def test_a_table_over_a_grid_is_a_field(given, says) -> None:
+    import palladion as P
+
+    with pytest.raises(TypeError, match="runs along one axis") as info:
+        E.SampledTable(*given)
+    said = str(info.value)
+    assert f"`{says}`" in said
+    if hasattr(P, "Field"):  # the advice itself, once there is one
+        names = {"P": P, "values": given[2]}
+        field = eval(says, names)  # noqa: S307
+        place = said.rsplit("`", 2)[1]
+        assert eval(place, {"field": field, "x": .5, "y": .5, "z": .5}) == pytest.approx(1)  # noqa: S307

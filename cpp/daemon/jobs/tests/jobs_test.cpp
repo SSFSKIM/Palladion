@@ -296,7 +296,8 @@ TEST(Jobs, FrameRefusesAnIndexOffTheGrid) {
   b.Finish(W::CreateFrameRequestDirect(b, schema_id(), empty.c_str(), empty_hash.c_str(),
                                        W::CreateRenderSettingsDirect(b, "preview", 64, 36), 0, out.c_str()));
   const auto* r = daemon.call<W::FrameReply>("frame", b);
-  EXPECT_TRUE(says(diagnostics(r->outcome()), "frame 0 is outside the scene's 0 frames")) << diagnostics(r->outcome());
+  EXPECT_TRUE(says(diagnostics(r->outcome()), "frame 0 is outside the scene's 0 frames: it plays and waits for no time at all, and `scene.wait(1)` holds it"))
+      << diagnostics(r->outcome());
   flatbuffers::FlatBufferBuilder k;
   const std::vector<flatbuffers::Offset<W::FrameDescriptor>> frames{at_index(k, 0)};
   k.Finish(W::CreateKeysRequestDirect(k, schema_id(), empty.c_str(), W::CreateRenderSettingsDirect(k, "preview", 64, 36),

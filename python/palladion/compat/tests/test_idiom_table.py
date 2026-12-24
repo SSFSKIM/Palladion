@@ -399,7 +399,6 @@ def test_an_argument_of_manims_frame_clock_says_it_is_gone_and_what_to_write(op,
 
 
 @pytest.mark.parametrize("op,name", [
-    (lambda: Scene(clock="manim"), "clock"),
     (lambda: Wait(1, frozen=True), "frozen"),
     (lambda: Scene().wait(1, frozen=True), "frozen"),
 ])

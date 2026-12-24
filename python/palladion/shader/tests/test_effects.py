@@ -251,7 +251,7 @@ def test_where_a_texture_goes_is_true():
 
 def test_what_is_no_colour_is_told_what_one_is():
     for thing in (pl.Square(), 3.5, object()):
-        with pytest.raises(TypeError, match=r"a colour is .* not (<Square>|3.5|<object)"):
+        with pytest.raises(TypeError, match=r"a colour is .* not (Square|float|object)$"):
             pl.Square(fill_color=thing)
 
 

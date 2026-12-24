@@ -18,7 +18,10 @@ family, where Manim dissolves a group.
 
 from __future__ import annotations
 
+import contextlib
+import difflib
 import functools
+import inspect
 import os
 import sys
 import tempfile
@@ -56,6 +59,33 @@ _PLANE_LINES = ("lattice", "manim")  # `Scene(plane_lines=)`'s values
 def scenes() -> list:
     """The live scenes this process made, in the order they were made (not exported)."""
     return [s for s in (r() for r in _made) if s is not None]
+
+
+_SIZE = ("how large the picture is drawn is said to the command, `--size 1920x1080`, and another shape of the frame before the "
+         "scene, `P.set_theme(pixel_width=1080, pixel_height=1920)`")
+_LENGTH = "a scene lasts as long as what it plays, and `scene.wait(3)` holds it for 3 seconds"
+_VIEW = "write camera=P.Camera(look_at=..., azimuth=...)"
+# Words an author may try for a scene, and what says the same here.
+_WORDS = {
+    **dict.fromkeys(("background_color", "background_colour", "bg", "bg_color", "color"), "write background="),
+    **dict.fromkeys(("frame_rate", "framerate", "frames_per_second", "rate"), "write fps="),
+    **dict.fromkeys(("width", "height", "size", "resolution", "pixel_width", "pixel_height"), _SIZE),
+    "frame_width": "the frame's height says how much is in view, before the scene: `P.set_theme(frame_height=10)`",
+    **dict.fromkeys(("duration", "length", "run_time"), _LENGTH),
+    **dict.fromkeys(("camera_class", "camera_config"), _VIEW),
+    **dict.fromkeys(("light", "lights"), "write default_lights=False, and add lamps of your own"),
+    **dict.fromkeys(("theme", "font"), "it is every scene's, before the first: `P.set_theme(font=\"sans-serif\")`"),
+}
+
+
+def _refuse_words(given: dict) -> None:
+    """Refuses the keywords a `Scene` does not take, by what says the same."""
+    for name in given.keys() - idioms.GONE:
+        takes = [p for p in inspect.signature(Scene.__init__).parameters if p not in ("self", "gone")]
+        near = difflib.get_close_matches(name, takes, 1)
+        raise TypeError(f"Scene takes no {name}=: " + (
+            _WORDS.get(name) or (f"write {near[0]}=" if near else f"it takes {', '.join(f'{p}=' for p in takes)}")))
+    idioms.refuse_arguments("Scene", given)
 
 
 class Scene:
@@ -100,7 +130,7 @@ class Scene:
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
         "soft"; not given, its film's, else "film". `fill_light=0` leaves out the faint light from all
         round that is part of that set (a scene with a lamp of its own gets none yet). `camera` is a `Camera` to see it by; without one it has its own."""
-        idioms.refuse_arguments("Scene", gone)
+        _refuse_words(gone)
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
                              f"{', '.join(repr(v) for v in _PLANE_LINES)}")
@@ -884,13 +914,34 @@ class Scene:
         from palladion.layout.fitting import refuse_misfits
         from palladion.layout.moving_in import check_timeline
         try:
-            with plain_reads.Off():  # the hand-over and the compile read bases, never the script's state
+            with self._held_still(), plain_reads.Off():  # the hand-over and the compile read bases, never the script's state
                 refuse_misfits(lambda: [*self._handles, *self._timeline_handles()])
                 if self._timeline is not None:
                     check_timeline(self)
                 return self._handed_over(for_build=for_build, at=at, last=last)
         finally:  # the script is over: another scene's reads are its own
             self._let_script_go()
+
+    @contextlib.contextmanager
+    def _held_still(self):
+        """A script that plays and waits for nothing is a picture, as in Manim: the scene it hands over lasts one frame,
+        which is the first frame of the same script with a wait at its end. `_still` says so to the runner, which makes
+        pictures of it and no video."""
+        from .later import lasts
+
+        still = self.__dict__["_still"] = self._timeline is None and not lasts(self)
+        if not still or self._sounds:  # a sound has no time to be heard in: the compile says so
+            yield
+            return
+        from .animation import Wait
+
+        frame = Wait(1 / self.frame_rate)
+        frame._mark_played(self._plays[0]._play_site if self._plays else self._made_site)
+        plays, self._plays, self._play_root = self._plays, [*self._plays, frame], None
+        try:
+            yield
+        finally:
+            self._plays, self._play_root = plays, None
 
     def _handed_over(self, *, for_build: bool, at=None, last: bool = False) -> bytes:
         from palladion.narration.narration import MalformedLockEntry, UnboundSpeech

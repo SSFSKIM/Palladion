@@ -392,7 +392,7 @@ void tell_shadows(const JobRequest& q, const PackageFacts& f, bool by_the_loop, 
 
 // Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).
 void require_frames(const dl::PackageFrames& pkg, const char* job) {
-  if (pkg.frame_count() <= 0) throw JobError(std::string(job) + ": the package has no frames (its scene lasts 0 frames)");
+  if (pkg.frame_count() <= 0) throw JobError(std::string(job) + ": the package has no frames: its scene plays and waits for no time at all, and `scene.wait(1)` holds it for a second");
 }
 
 // ------------------------------------------------------------------ frames into a sink

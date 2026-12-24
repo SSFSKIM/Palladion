@@ -593,6 +593,7 @@ class Runner:
     # The usage status of a manifest refused while the body's raise was being reported
     # (`_constructed`): the run's status, as the exit hook's is, whatever the raise.
     refused: int | None = None
+    still: bool = False  # the script plays and waits for nothing: a picture, handed over as one frame
     said: set = field(default_factory=set)  # the lines of diagnostics this run printed, or need not: the script accepts them
     # Held while a line is recorded and while a run attaches or detaches: a line from another
     # thread's measurement lands in exactly one run's report.
@@ -905,7 +906,7 @@ class Runner:
         built = next(j for j in reversed(self.report["jobs"]) if j["job"] == "build")
         rate = Fraction(*built["rate"])
         index, end = _frame_at(at, built["frames"], rate), built["frames"] / rate
-        if at > end and not os.environ.get(FILM_FRAME):  # then it is no time that the author gave
+        if at > end and not self.still and not os.environ.get(FILM_FRAME):  # then it is no time that the author gave
             print(f"palladion: --at {float(at):g} is past the scene's end ({float(end):g} s): this is its last frame",
                   file=sys.stderr)
         b = flatbuffers.Builder(256)
@@ -1782,6 +1783,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 runner.first_frame(scene, script_path, picture, flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
             wire = to_wire()
+        if getattr(scene, "_still", False):
+            runner.still = runner.report["still"] = True
         _tell_the_time(runner.report)
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
         if _measured is not None:
@@ -1801,6 +1804,10 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                     drawn = False
                 if not drawn and not of_film:  # a film asks for its picture again, once it knows what it shows
                     status = EXIT_ERROR
+            if runner.still and want_encode:
+                print(f"palladion: {runner.report['script']} plays and waits for nothing, so its scene lasts 0 s and there is no video "
+                      "to make: end it with `scene.wait(1)`, or ask for its picture with --at 0", file=sys.stderr)
+                want_encode, status = False, EXIT_ERROR
             runner.report["generated"] = _generated_keys(wire)
             if want_lint and not runner.lint(package, out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]),
                                              strict=flags.strict):

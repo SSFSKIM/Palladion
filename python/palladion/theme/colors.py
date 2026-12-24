@@ -40,7 +40,7 @@ def _refuse_other(value):
 
     refuse_as_colour(value)
     raise TypeError("a colour is one of P's, `P.BLUE`, a string, \"#58C4DD\", or red, green and blue from 0 to 1, "
-                    f"`(.35, .77, .87)`, not {value!r}")
+                    f"`(.35, .77, .87)`, not {type(value).__name__}")
 
 
 def _triple(values) -> tuple:
