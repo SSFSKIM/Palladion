@@ -271,14 +271,7 @@ void cut(Face& face, F&& inside) {
   }
   face = std::move(out);
 }
-// draw_code.slang's, of a step's camera. Of a range that begins at the eye, as fine as one 10,000 times as long as it is
-// far away.
-float depth_range(const void* frame, U step) {
-  const auto& cameras = regions::FrameContext::from(frame).description->view->steps;
-  const auto& c = cameras[std::min<std::size_t>(step, cameras.size() - 1)];
-  if (c.projection == schema::Projection::Perspective) return 0;
-  return c.near > 0 ? std::clamp((c.far - c.near) / c.near, 1.f, 1e4f) : 1e4f;
-}
+float depth_range(const void* frame, U step) { return view3d::depth_range(*regions::FrameContext::from(frame).description->view, step); }
 // The longest motion, in px along either side, that a draw has where a view with the widest margin shows the faces of its
 // box. A box round the camera has things nearer than its faces; they are left out.
 double longest_motion(const regions::Box& box, const float (&mvp)[16], const DrawMotion& motion, double scale, U width, U height) {
@@ -1106,6 +1099,11 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data) : view(std::move
   }
 }
 
+float depth_range(const scene::View& view, U step) {
+  const auto& c = view.steps[std::min<std::size_t>(step, view.steps.size() - 1)];
+  if (c.projection == schema::Projection::Perspective) return 0;
+  return c.near > 0 ? std::clamp((c.far - c.near) / c.near, 1.f, 1e4f) : 1e4f;
+}
 std::array<U, 2> shutter_steps(U steps) { return {part(0, steps).step, part(1, steps).step}; }
 
 void register_shutter(Registry& r, U most, bool under, bool cards) {

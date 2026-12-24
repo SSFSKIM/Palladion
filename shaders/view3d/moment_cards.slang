@@ -13,11 +13,24 @@ static const uint kMoments = 8u;  // at (k + 0.5) / 8 of the shutter
 struct MomentCard {
     float4 turn[kMoments];  // cells gained by a pixel of the picture along x, then along y
     float2 from[kMoments];  // cells at the middle of pixel 0
-    float4 across[2];       // at the first moment and the last: pixels gained by a cell along x, then along y
-    float2 at[2];           // and the pixel of the picture's first cell's corner
     uint place;             // words of `places`
     uint pad0, pad1, pad2;
 };
+// Its place at a moment of the shutter, 0 to 1: straight on between two of the eight, and outside them.
+struct MomentPlace {
+    float4 turn;
+    float2 from;
+    float2 at(float2 pixel) { return turn.xy * pixel.x + turn.zw * pixel.y + from; }
+    __init(MomentCard* card, float t) {
+        const float s = t * float(kMoments) - 0.5;
+        const uint j = uint(clamp(s, 0.0, float(kMoments) - 1.5));
+        const float f = s - float(j);
+        turn = lerp(card->turn[j], card->turn[j + 1u], f), from = lerp(card->from[j], card->from[j + 1u], f);
+    }
+};
+// The moments between which it goes straight, from the shutter's first to its last.
+static const uint kBends = kMoments + 2u;
+float cardBend(uint n) { return n == 0u ? 0.0 : n > kMoments ? 1.0 : (float(n) - 0.5) / float(kMoments); }
 struct Cards {
     MomentCard* of;
     uint64_t* products;
@@ -109,9 +122,9 @@ bool cardHides(Cards* cards, uint k, uint2 lo, uint2 hi) {
     MomentCard* card = cards->of + k;
     const float2 mid = 0.5 * (float2(lo) + float2(hi) - 1.0), half_ = 0.5 * (float2(hi - lo) - 1.0);
     float2 from = float2(1e30), to = float2(-1e30);
-    for (uint end = 0; end < 2u; ++end) {  // it goes straight between the two, but for a hair
-        const float4 turn = card->turn[end * (kMoments - 1u)];
-        const float2 at = turn.xy * mid.x + turn.zw * mid.y + card->from[end * (kMoments - 1u)], reach = abs(turn.xy) * half_.x + abs(turn.zw) * half_.y;
+    for (uint n = 0; n < kBends; ++n) {
+        const MomentPlace place = MomentPlace(card, cardBend(n));
+        const float2 at = place.at(mid), reach = abs(place.turn.xy) * half_.x + abs(place.turn.zw) * half_.y;
         from = min(from, at - reach), to = max(to, at + reach);
     }
     if (any(from < 0.0) || any(to >= 1e6)) return false;
@@ -137,8 +150,9 @@ struct CardReader {
         place = (uint4*)(cards->places + card->place);
         had = 0u, hadPart = ~0u, value = float4(0);
     }
-    [mutating] float4 read(Cards* cards, uint2 pixel, float4 turn, float2 from, bool still) {
-        const float2 q = turn.xy * float(pixel.x) + turn.zw * float(pixel.y) + from;
+    // At a moment of the shutter, 0 to 1.
+    [mutating] float4 time(Cards* cards, uint2 pixel, float t, bool still) {
+        const float2 q = MomentPlace(card, t).at(float2(pixel));
         if (!(q.x >= 0.0 && q.y >= 0.0)) return float4(0);
         const uint2 tile = uint2(q) / uint(LAYER_TILE);
         const CardWords at = cardTile(cards, place, tile);
@@ -150,12 +164,5 @@ struct CardReader {
         value = cardLightOf(cardCellsNear(spot, still));
         had = at.word, hadPart = at.part;
         return value;
-    }
-    // At a moment of the shutter, 0 to 1.
-    [mutating] float4 time(Cards* cards, uint2 pixel, float t, bool still) {
-        const float s = t * float(kMoments) - 0.5;
-        const uint j = uint(clamp(s, 0.0, float(kMoments) - 1.5));
-        const float f = s - float(j);
-        return read(cards, pixel, lerp(card->turn[j], card->turn[j + 1u], f), lerp(card->from[j], card->from[j + 1u], f), still);
     }
 };

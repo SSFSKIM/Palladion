@@ -26,11 +26,12 @@ struct Shot {
   U pile = 0;         // cards over one another in one place, each letting some light through
   bool turned = false;  // in their own plane; those that change are then drawn from their paths
   U width = 192, height = 108;
-  enum Case { Usual, OnePlane, OutOfRange, Wide, Crowded, Leaning, Away, Turning } what = Usual;  // of it alone, below
+  enum Case { Usual, OnePlane, OutOfRange, Wide, Crowded, Leaning, Away, Turning, Pane } what = Usual;  // of it alone, below
   double yaw = 0;      // of the camera, about the scene's middle, and of the cards with it
   bool ortho = false;
   U steps = 1;         // of the shutter, in which every third card stands and the others go
   float way = 0;       // so many px, each in its own direction
+  bool back = false;   // and back again
   bool dolly = false;  // and the camera comes nearer
   int instant = -1;    // of the steps, this one alone
   U fine = kFine;
@@ -155,7 +156,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     const float unit = s.way * (9 - z) * .966f / float(s.height), at = 1.7f * float(k);  // a px there, .966 = 2 tan(.45)
     const bool goes = s.way > 0 && k % 3;
     for (U i = s.instant < 0 ? 0 : U(s.instant); i < (s.instant < 0 ? goes ? s.steps : 1 : U(s.instant) + 1); ++i) {
-      const float t = goes ? (float(i) + .5f) / float(s.steps) : 0;
+      const float along = (float(i) + .5f) / float(s.steps), t = goes ? s.back ? std::sin(std::numbers::pi_v<float> * along) : along : 0;
       plane.push_back(faced(c, q, flip, x + t * unit * std::cos(at), y + t * unit * std::sin(at), z));
     }
     b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, content(k), 100 + k,
@@ -190,6 +191,14 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
       auto draws = plain(-190, -3, 190, 3, {.15f, .2f, .4f, 1});
       for (int k = -9; k <= 9; ++k) draws.push_back(shape({round(20.f * float(k) + 1.3f, .1f * float(k), 2, 14, .5f)}, {.9f, .7f, .3f, 1}));
       place(std::move(draws), 0, 0, 0, false);
+      break;
+    }
+    case Shot::Pane: {  // so little before a card that halves of the depth hold no difference
+      place(content(2), 0, 0, 0, true);
+      scene::Draw3 d;
+      d.mesh = meshes.cube, d.model = {scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, .0005f, 0, .3f, .2f, .002f, 1}};
+      d.domain = schema::RadiometricDomain::DisplayReferred, d.material = {{.9f, .3f, .2f, .5f}, 0, .45f, {}}, d.translucent = true;
+      b.draw3(d);
       break;
     }
     case Shot::Away:  // they go, and never come into view
@@ -281,6 +290,9 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
   Drawer draw(*dev, meshes);
   for (const auto& [name, s] : {std::pair<const char*, Shot>{"slide", {.surfaces = false, .way = 3.4f}},
                                 {"far", {.way = 21}},
+                                {"farther", {.way = 90}},
+                                {"back again", {.way = 14, .back = true}},
+                                {"a pane just before it", {.cards = 4, .surfaces = false, .what = Shot::Pane, .way = 3}},
                                 {"kept", {.which = Shot::Kept, .way = 7.3f}},
                                 {"drawn", {.which = Shot::Drawn, .way = 7.3f}},
                                 {"dolly", {.way = 2.2f, .dolly = true}},

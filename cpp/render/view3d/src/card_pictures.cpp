@@ -156,6 +156,12 @@ CardPictures::Card read_kept(std::shared_ptr<const coverage2d::LayerView> view, 
   return o;
 }
 
+// A depth of a view that is by so much of its distance farther than `z` (draw_code.slang's keptDepth and depthOf).
+double farther(double z, double by, double range) {
+  if (!(range > 0)) return z * (1 - by);
+  return 1 - ((1 + (1 - z) * range) / (1 - by) - 1) / range;
+}
+
 // Where a box lies in some of a frame's views: its pixels, and the depths between which it is, of which the greater is the
 // nearer. All of them where it reaches behind the camera, and from the start.
 struct Extent {
@@ -222,8 +228,14 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
       continue;
     }
     const Affine& to = at[c][seen_at[0]].to;
-    std::vector<Affine> moments;
+    std::vector<Affine> moments;  // and then the shutter's first and its last, as moment_cards.slang goes on to them
     for (U k = 0; shutter && k < CardPictures::kMoments; ++k) moments.push_back(at_moment(at[c], (k + .5) / CardPictures::kMoments));
+    if (shutter)
+      for (const auto& [end, before] : {std::pair<std::size_t, std::size_t>{0, 1}, {CardPictures::kMoments - 1, CardPictures::kMoments - 2}}) {
+        Affine m;
+        for (std::size_t a = 0; a < 6; ++a) m[a] = 1.5 * moments[end][a] - .5 * moments[before][a];
+        moments.push_back(m);
+      }
     const bool moves = std::ranges::any_of(moments, [&](const Affine& m) { return m != to; });
     const auto reach = std::ranges::all_of(at[c], &Placed::seen) ? reach_of(to, moments, width, height) : std::nullopt;
     if (!reach) continue;
@@ -330,17 +342,25 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
     if (!sheet.empty())
       for (const auto& o : out->cards)
         if (const auto own = extent(o.card)) pictures.push_back({o.card, *own});
+    // The view keeps the sheet's depth in halves, and cards that lie so little behind it are laid before it.
+    constexpr double kLaid = 0x1p-9;  // twice moment_cards.slang's cardRankOf
+    const double range = std::min(depth_range(*d.view, steps[0]), depth_range(*d.view, steps[1]));
     for (std::size_t i = 0; i < sheet.size(); ++i) {
       const Extent part = sheet[i];
       for (auto& p : pictures) {
         if ((p.behind && p.before) || !part.meets(p.at)) continue;
-        p.behind = p.behind || part.near > p.at.far, p.before = p.before || part.far < p.at.near;
+        p.behind = p.behind || part.near * (1 + 2 * kPlane) >= p.at.far, p.before = p.before || farther(part.far, kLaid, range) < p.at.near;
         if (!p.behind || !p.before) continue;
         barred.resize(cards.size()), barred[p.card] = true;
         sheet.push_back(p.at);
       }
     }
-    if (!barred.empty()) out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
+    if (!barred.empty()) {
+      // Those that had no room are parts of the sheet by now.
+      for (U c = 0; c < cards.size(); ++c)
+        if (!out->has(c)) barred[c] = true;
+      out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
+    }
   }
   return out->cards.empty() ? nullptr : out;
 }

@@ -16,10 +16,9 @@ constexpr U kMoments = CardPictures::kMoments;
 constexpr Bytes kRefBytes = 96;  // moment_cards.slang's Cards, before the products' addresses
 struct Card {
   float turn[kMoments][4], from[kMoments][2];
-  float across[2][4], at[2][2];
   U place, pad[3];
 };
-static_assert(sizeof(Card) == 256);
+static_assert(sizeof(Card) == 208);
 struct BinPush {
   Bytes cards;
   U card, product, x0, y0, x1, y1, x, y, across, pad;
@@ -65,14 +64,10 @@ void upload(const CardPictures& p, const Shape&, std::span<std::byte> to) {
     Card o{};
     if (!c.shown.empty())
       for (U k = 0; k < kMoments; ++k) {
-        const auto& to_pixels = c.moments[k];
-        const auto cells = coverage2d::maps::inverse(to_pixels);
+        const auto cells = coverage2d::maps::inverse(c.moments[k]);
         if (!cells) continue;
         for (int a = 0; a < 4; ++a) o.turn[k][a] = float((*cells)[std::size_t(a)]);
         for (std::size_t a = 0; a < 2; ++a) o.from[k][a] = float(.5 * ((*cells)[a] + (*cells)[2 + a]) + (*cells)[4 + a]);
-        if (k != 0 && k != kMoments - 1) continue;
-        for (std::size_t a = 0; a < 4; ++a) o.across[k != 0][a] = float(to_pixels[a]);
-        for (std::size_t a = 0; a < 2; ++a) o.at[k != 0][a] = float(to_pixels[4 + a]);
       }
     o.place = c.table;
     std::memcpy(to.data() + i * sizeof o, &o, sizeof o);

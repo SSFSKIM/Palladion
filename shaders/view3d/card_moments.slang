@@ -20,17 +20,16 @@ struct BinPush {
 [[vk::push_constant]] ConstantBuffer<BinPush> bin;
 static const uint kRun = 16u;
 
-// A run of tiles, `from` to `to` in cells, at one end of the shutter: the pixels that it touches, and in `all` those of
-// which no part is outside it.
-struct Swept { float2 lo, hi; };
-Swept swept(MomentCard* c, uint end, float2 from, float2 to) {
-    const float4 a = c->across[end];
-    const float2 half_ = 0.5 * (to - from), mid = 0.5 * (from + to), middle = a.xy * mid.x + a.zw * mid.y + c->at[end];
-    const float2 reach = abs(a.xy) * half_.x + abs(a.zw) * half_.y + 0.5;  // a pixel's middle is where it is read
-    Swept s;
-    s.lo = middle - reach, s.hi = middle + reach;
-    return s;
-}
+// Cells to pixels, whose middles are whole numbers here.
+struct Pixels {
+    float4 across;  // gained by a cell along x, then along y
+    float2 at;
+    __init(MomentPlace p) {
+        const float by = 1.0 / (p.turn.x * p.turn.w - p.turn.y * p.turn.z);
+        across = by * float4(p.turn.w, -p.turn.y, -p.turn.z, p.turn.x);
+        at = -(across.xy * p.from.x + across.zw * p.from.y);
+    }
+};
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csCardBins(uint3 t : SV_DispatchThreadID) {
@@ -41,6 +40,8 @@ void csCardBins(uint3 t : SV_DispatchThreadID) {
     uint* tiles = (uint*)cards->products[bin.product];
     const uint end = min(first + kRun, bin.shown.z), words = cards->words, stride = cards->stride(), wide = (cards->size.x + 7u) / 8u;
     const uint bit = 1u << (bin.card & 31u), word = bin.card / 32u;
+    Pixels places[kBends];
+    for (uint n = 0; n < kBends; ++n) places[n] = Pixels(MomentPlace(card, cardBend(n)));
     bool shows = false;
     uint from = first;
     for (uint x = first; x <= end; ++x) {
@@ -48,10 +49,17 @@ void csCardBins(uint3 t : SV_DispatchThreadID) {
         if (now == shows) continue;
         if (shows) {
             const float2 corner = float2(bin.at + uint2(from, y)) * float(LAYER_TILE), size = float2(float(x - from), 1.0) * float(LAYER_TILE);
-            const Swept a = swept(card, 0u, corner, corner + size), b = swept(card, 1u, corner, corner + size);
-            const float2 lo = max(min(a.lo, b.lo), 0.0), hi = min(max(a.hi, b.hi), float2(cards->size) - 1.0);
+            // Whose middles the run goes over.
+            float2 lo = float2(1e30), hi = float2(-1e30);
+            for (uint n = 0; n < kBends; ++n) {
+                const float4 a = places[n].across;
+                const float2 mid = corner + 0.5 * size, middle = a.xy * mid.x + a.zw * mid.y + places[n].at;
+                const float2 reach = 0.5 * (abs(a.xy) * size.x + abs(a.zw) * size.y) + 0.01;
+                lo = min(lo, middle - reach), hi = max(hi, middle + reach);
+            }
+            lo = max(lo, 0.0), hi = min(hi, float2(cards->size) - 1.0);
             if (all(lo <= hi)) {
-                const uint2 b0 = uint2(lo) / 8u, b1 = uint2(hi) / 8u;
+                const uint2 b0 = uint2(ceil(lo)) / 8u, b1 = uint2(hi) / 8u;
                 for (uint v = b0.y; v <= b1.y; ++v)
                     for (uint u = b0.x; u <= b1.x; ++u) {
                         uint* to = cards->bins + stride * (v * wide + u);

@@ -63,6 +63,9 @@ struct ShutterData {
 bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
 /// The steps of the two views, of a description with so many.
 std::array<std::uint32_t, 2> shutter_steps(std::uint32_t steps);
+/// How a view of a step keeps depths in halves: draw_code.slang's `range`. Of one that begins at the eye, as fine as one
+/// 10,000 times as long as it is far away.
+float depth_range(const scene::View&, std::uint32_t step);
 
 /// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On
 /// VulkanCore alone, until it has been timed on a Mac. `fits`: how many motions a tile is given before it takes them

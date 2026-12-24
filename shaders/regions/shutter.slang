@@ -293,9 +293,12 @@ void csCards(uint3 id : SV_DispatchThreadID) {
             if (k >= until) break;
             last = k;
             MomentCard* card = cards->of + k;
-            const float4 a = card->turn[0], z = card->turn[kMoments - 1u];
-            const float2 d = (z.xy - a.xy) * mid.x + (z.zw - a.zw) * mid.y + card->from[kMoments - 1u] - card->from[0];
-            farthest = max(farthest, length(d) / length(a.xy) * float(kMoments) / float(kMoments - 1u));
+            // As far as it would at the fastest that it goes: it may turn back.
+            for (uint j = 0; j + 1u < kMoments; ++j) {
+                const float4 a = card->turn[j], z = card->turn[j + 1u];
+                const float2 d = (z.xy - a.xy) * mid.x + (z.zw - a.zw) * mid.y + card->from[j + 1u] - card->from[j];
+                farthest = max(farthest, length(d) / length(a.xy) * float(kMoments));
+            }
             if (cardHides(cards, k, lo, hi)) {
                 hides = true;
                 break;

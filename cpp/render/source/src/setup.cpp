@@ -104,7 +104,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
 
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
-  view3d::register_shutter(r);
+  const auto kinds = r.implemented_kinds();
+  view3d::register_shutter(r, 64, true, std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end());
   return r.freeze();
 }
 
