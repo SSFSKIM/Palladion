@@ -975,6 +975,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           const auto bytes = container->resource(src.verbs()->index());
           if (const auto* v = flatbuffers::GetRoot<S::PathVerbs>(bytes.data())->verbs())
             p.verbs = {v->data(), v->size()};
+          p.widest = widest(path_widths(bytes));
           p.geo = Geo::Expr;
           const auto* o = src.points() ? src.points()->outputs() : nullptr;
           if (!o || !o->size()) return;
@@ -1003,6 +1004,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           if (auto why = linear_path_refusal(src, std::uint32_t(container->resources.size()), bytes); !why.empty())
             return refused(ir::code("PACKAGE_INVALID"), why);
           LinearPathPrep sum = prepare_linear_path(src, bytes);
+          p.widest = widest(sum.widths);
           if (const auto* v = flatbuffers::GetRoot<S::PathVerbs>(bytes(src.verbs()->index()).data())->verbs())
             p.verbs = {v->data(), v->size()};
           p.geo = Geo::Expr;

@@ -1317,6 +1317,7 @@ bool Preparer::own_points(std::uint32_t i, const std::string& name, const P& pat
       x.verbs = path_verbs(bytes);
       x.pieces = path_pieces(bytes);
       x.widths = path_widths(bytes);
+      p.widest = widest(x.widths);
       x.program = compile(x.points, 0, [&] { return name + "'s points"; }, std::int32_t(i));
       if (!x.program) return false;
       // A read's value only an instant gives, and time: realized per instant;
@@ -1336,6 +1337,7 @@ bool Preparer::own_points(std::uint32_t i, const std::string& name, const P& pat
       if (auto why = linear_path_refusal(src, std::uint32_t(e_.container->resources.size()), resource); !why.empty())
         return invalid(name + ": " + why, std::int32_t(i));
       p.linear = prepare_linear_path(src, resource);
+      p.widest = widest(p.linear.widths);
       if (!sum(i, name + "'s values", p)) return false;
       p.geometry.kind = NodeGeometry::Kind::Path;
       if (p.geometry.path) p.local_bounds = path_bounds(*p.geometry.path);
