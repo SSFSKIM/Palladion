@@ -16,8 +16,8 @@ float4 light(Seen f, int2 p) {
     Record* r = s->records + c.draw;
     float3 base = r->base.rgb;
     if (r->meta.w != 0) {
-        const Tri t = triangleOf(s, f.triangle);
-        float3 w = max(t.shares(float2(p) + f.place, s), 0);
+        const Tri t = triangleOf(s, f.triangle, p);
+        float3 w = max(t.shares(f.place), 0);
         w /= w.x + w.y + w.z;
         const float at = saturate(dot(base, t.point(w)) + r->params.y) * 255;
         const uint i = min(uint(at), 254u);
@@ -34,7 +34,7 @@ float4 light(Seen f, int2 p) {
     for (uint k = 0; k < s->step.band.y; ++k) {
         const float3 l = s->step.lightDir[k].xyz;
         const float nl = dot(n, l);
-        if (nl <= 0) continue;
+        if (nl <= 2e-3) continue;  // container_port has faces at right angles to its sun, which a rounded normal lights or not
         const float3 h = normalize(v + l);
         const float nh = saturate(dot(n, h)), vh = saturate(dot(v, h)), d = nh * nh * (a2 - 1) + 1;
         const float3 F = f0 + (1 - f0) * pow(1 - vh, 5);

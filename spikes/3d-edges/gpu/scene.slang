@@ -29,31 +29,34 @@ struct Tri {
     uint3 v;  // words of its corners in the mesh
     uint* mesh;
     float3 pa, pb, pc;
-    float3 bc, ca, ab;  // of the corners' clip places, crossed, over |det|: positive inside
-    float3 z;
+    float3 bc, ca, ab;  // of the corners' places crossed: x and y in pixels from the pixel's corner, times w, and w
     bool front, both;
-    float3 shares(float2 place, Scene* s) {
-        const float3 to = float3(place * s->px * float2(1, -1) + float2(-1, 1), 1), w = float3(dot(bc, to), dot(ca, to), dot(ab, to));
+    // The corners' shares of the plane's point at a place in the pixel.
+    float3 shares(float2 place) {
+        const float3 w = float3(dot(bc, float3(place, 1)), dot(ca, float3(place, 1)), dot(ab, float3(place, 1)));
         return w / (w.x + w.y + w.z);
     }
     float3 point(float3 w) { return pa * w.x + pb * w.y + pc * w.z; }
-    float3 normal(float3 w) { return at3(mesh, v.x + 3) * w.x + at3(mesh, v.y + 3) * w.y + at3(mesh, v.z + 3) * w.z; }
+    // Its corners' normals mixed; not past its sides, where a thin one's would run away.
+    float3 normal(float3 w) {
+        w = max(w, 0), w /= w.x + w.y + w.z;
+        return at3(mesh, v.x + 3) * w.x + at3(mesh, v.y + 3) * w.y + at3(mesh, v.z + 3) * w.z;
+    }
 };
-Tri triangleOf(Scene* s, uint id) {
+float4 clipOf(Record* r, float3 p) { return r->mvp[0] * p.x + r->mvp[1] * p.y + r->mvp[2] * p.z + r->mvp[3]; }
+// A corner about a place of the picture, in pixels, so that a small or thin triangle keeps its sides.
+float3 aboutPixel(Scene* s, float4 q, int2 p) {
+    return float3((q.xy - (float2(p) * s->px * float2(1, -1) + float2(-1, 1)) * q.w) * float2(1, -1) / s->px, q.w);
+}
+Tri triangleOf(Scene* s, uint id, int2 p) {
     Tri t;
     const Chunk c = s->chunks[(id - 1) >> kChunkBits];
     uint* i = c.indices + 3 * ((id - 1) & ((1u << kChunkBits) - 1));
     t.r = s->records + c.draw, t.draw = c.draw, t.v = uint3(i[0], i[1], i[2]) * 6, t.mesh = c.mesh, t.both = c.both != 0;
     t.pa = at3(c.mesh, t.v.x), t.pb = at3(c.mesh, t.v.y), t.pc = at3(c.mesh, t.v.z);
-    const float4 a = t.r->mvp[0] * t.pa.x + t.r->mvp[1] * t.pa.y + t.r->mvp[2] * t.pa.z + t.r->mvp[3];
-    const float4 b = t.r->mvp[0] * t.pb.x + t.r->mvp[1] * t.pb.y + t.r->mvp[2] * t.pb.z + t.r->mvp[3];
-    const float4 g = t.r->mvp[0] * t.pc.x + t.r->mvp[1] * t.pc.y + t.r->mvp[2] * t.pc.z + t.r->mvp[3];
-    const float3 bc = cross(b.xyw, g.xyw), ca = cross(g.xyw, a.xyw), ab = cross(a.xyw, b.xyw);
-    const float det = dot(a.xyw, bc);
-    t.front = det > 0;
-    const float by = det != 0 ? 1 / det : 0;
-    t.bc = bc * by, t.ca = ca * by, t.ab = ab * by;
-    t.z = t.bc * a.z + t.ca * b.z + t.ab * g.z;
+    const float3 a = aboutPixel(s, clipOf(t.r, t.pa), p), b = aboutPixel(s, clipOf(t.r, t.pb), p), g = aboutPixel(s, clipOf(t.r, t.pc), p);
+    t.bc = cross(b, g), t.ca = cross(g, a), t.ab = cross(a, b);
+    t.front = dot(a, t.bc) < 0;  // y runs down here
     return t;
 }
 float3 turned(Record* r, float3 n) { return (r->normal[0] * n.x + r->normal[1] * n.y + r->normal[2] * n.z).xyz; }

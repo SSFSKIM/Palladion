@@ -47,9 +47,9 @@ void csFind(uint3 t : SV_DispatchThreadID) {
     [ForceUnroll] for (uint i = 0; i < SAMPLES; ++i) other |= id[i] ^ one;
     const uint all = (1u << SAMPLES) - 1;
     if (other == 0) {
-        const Tri v = triangleOf(s, one);
+        const Tri v = triangleOf(s, one, p);
         const float2 at = middle(all);
-        const float3 w = v.shares(float2(p) + at, s);
+        const float3 w = v.shares(at);
         Seen f;
         f.depth = depthOf(s, worldOf(v.r, v.point(w))), f.flat = flatOf(s, v), f.normal = shadingNormal(v, w), f.place = at, f.triangle = one;
         const uint3 k = packSurface(f);
@@ -60,12 +60,12 @@ void csFind(uint3 t : SV_DispatchThreadID) {
     uint count = 0, todo = covered;
     while (todo != 0) {
         const uint which = id[firstbitlow(todo)];
-        const Tri v = triangleOf(s, which);
+        const Tri v = triangleOf(s, which, p);
         Found n;
         n.samples = 0, n.draw = v.draw, n.triangle = which;
         [ForceUnroll] for (uint i = 0; i < SAMPLES; ++i) if (id[i] == which) n.samples |= 1u << i;
         todo &= ~n.samples;
-        const float3 w = v.shares(float2(p) + middle(n.samples), s);
+        const float3 w = v.shares(middle(n.samples));
         const float many = float(countbits(n.samples));
         const float3 mean = worldOf(v.r, v.point(w)), normal = shadingNormal(v, w);
         n.at = mean * many, n.normal = normal * many, n.flat = flatOf(s, v) * many;

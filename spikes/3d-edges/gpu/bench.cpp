@@ -216,7 +216,7 @@ int main(int argc, char** argv) try {
   pi.queueFamilyIndex = family, pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
   VkCommandPool pool;
   check(vkCreateCommandPool(dev, &pi, nullptr, &pool), "pool");
-  constexpr U kTimes = 8;
+  constexpr U kTimes = 12;
   VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
   qpi.queryType = VK_QUERY_TYPE_TIMESTAMP, qpi.queryCount = kTimes;
   const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 320}};
@@ -244,7 +244,7 @@ int main(int argc, char** argv) try {
   }
   const U tiles_x = (W + 7) / 8, tiles_y = (H + 7) / 8;
   constexpr U kInFlight = 2;
-  struct Slot { VkCommandBuffer cb; VkFence fence; VkQueryPool times; Buffer counter, open, list; };
+  struct Slot { VkCommandBuffer cb; VkFence fence; VkQueryPool times; Buffer counter, open, list, counts; };
   std::array<Slot, kInFlight> slots;
   for (Slot& s : slots) {
     VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
@@ -252,10 +252,12 @@ int main(int argc, char** argv) try {
     VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     check(vkCreateFence(dev, &fi, nullptr, &s.fence), "fence");
     check(vkCreateQueryPool(dev, &qpi, nullptr, &s.times), "queries");
-    s.counter = buffer(256), s.open = buffer(VkDeviceSize(tiles_x) * tiles_y * 8), s.list = buffer(16 + VkDeviceSize(tiles_x) * tiles_y * 4);
+    s.counts = buffer(256), s.counter = buffer(256), s.open = buffer(VkDeviceSize(tiles_x) * tiles_y * 8), s.list = buffer(16 + VkDeviceSize(tiles_x) * tiles_y * 4);
   }
   const U rest_capacity = std::max(W * H, 1u << 20) * 3 / 2;
   Buffer rest = buffer(VkDeviceSize(rest_capacity) * 32);
+  const U item_capacity = std::max(W * H, 1u << 20) * 2;
+  Buffer items = buffer(VkDeviceSize(item_capacity) * 8), planes = buffer(VkDeviceSize(item_capacity) * 64), named = buffer(VkDeviceSize(tiles_x) * tiles_y * 16), pixels = buffer(VkDeviceSize(W) * H * 4);
   Image k = image(W, H, VK_FORMAT_R32G32_UINT, 1, VK_IMAGE_USAGE_STORAGE_BIT), s_ = image(W, H, VK_FORMAT_R32G32_UINT, 1, VK_IMAGE_USAGE_STORAGE_BIT), more = image(W, H, VK_FORMAT_R32_UINT, 1, VK_IMAGE_USAGE_STORAGE_BIT);
   Image ow = image(W, H, VK_FORMAT_R16G16B16A16_SFLOAT, 1, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT), l = image(W, H, VK_FORMAT_R16G16B16A16_SFLOAT, 1, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
 
@@ -329,12 +331,15 @@ int main(int argc, char** argv) try {
     }
 
     for (const std::string& form : forms) {
-      const bool clip = form.starts_with("4+");
-      const U samples = clip ? 4 : U(std::stoul(form)), msaa = samples == 16 ? 4 : samples, scale = samples == 16 ? 2 : 1;
+      const bool clip = form.starts_with("4+clip"), split = form.starts_with("4+areas");  // areas[r][t]: in passes; clip...: in one kernel
+      const U samples = clip || split ? 4 : U(std::stoul(form)), msaa = samples == 16 ? 4 : samples, scale = samples == 16 ? 2 : 1;
       Image ids = image(W * scale, H * scale, VK_FORMAT_R32_UINT, msaa, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
       Image depth = image(W * scale, H * scale, VK_FORMAT_D32_SFLOAT, msaa, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
       const VkPipeline draw_pipe = raster(msaa), find = compute("find" + std::to_string(samples), "main"), shade = compute("shade", "main");
-      const VkPipeline open = clip ? compute("open", "main") : VK_NULL_HANDLE, clipping = clip ? compute(form.substr(2), "main") : VK_NULL_HANDLE;
+      const VkPipeline open = clip || split ? compute("open", "main") : VK_NULL_HANDLE, clipping = clip ? compute(form.substr(2), "main") : VK_NULL_HANDLE;
+      const bool table_form = form.ends_with("t"), ring_form = form.starts_with("4+areasr");
+      const VkPipeline naming = split ? compute(ring_form ? "namer" : "name", "main") : VK_NULL_HANDLE, args = split ? compute("args", "main") : VK_NULL_HANDLE,
+                       setup = split ? compute("setup", "main") : VK_NULL_HANDLE, areas = split ? compute(table_form ? "areast" : "areas", "main") : VK_NULL_HANDLE;
       VkDescriptorSetAllocateInfo dai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, dpool, 1, &set_layout};
       VkDescriptorSet set;
       check(vkAllocateDescriptorSets(dev, &dai, &set), "set");
@@ -348,12 +353,13 @@ int main(int argc, char** argv) try {
       vkUpdateDescriptorSets(dev, 6, writes, 0, nullptr);
       std::vector<std::string> names{"raster", "find"};
       if (clip) names.push_back("open"), names.push_back("clip");
+      if (split) for (const char* n : {"open", "name", "args", "setup", "areas"}) names.push_back(n);
       names.push_back("shade");
       std::vector<std::vector<double>> took(names.size() + 1);
-      U counted[4] = {0, 0, 0, 0};
+      U counted[4] = {0, 0, 0, 0}, many[12] = {};
       bool laid = false;
       const auto record = [&](Slot& s, bool copy, const Buffer* back) {
-        std::memset(s.counter.at, 0, 16);
+        std::memset(s.counter.at, 0, 16), std::memset(s.counts.at, 0, 48);
         const U head[4] = {0, 1, 1, 0};
         std::memcpy(s.list.at, head, 16);
         vkResetQueryPool(dev, s.times, 0, kTimes);
@@ -393,10 +399,11 @@ int main(int argc, char** argv) try {
         const VkImageMemoryBarrier2 read = change(ids, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT);
         all({&read, 1}), time();
         vkCmdBindDescriptorSets(s.cb, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
-        const auto run = [&](VkPipeline p, const auto& push, const Buffer* list) {
+        const auto run = [&](VkPipeline p, const auto& push, const Buffer* list, VkDeviceSize offset = 0, bool single = false) {
           vkCmdBindPipeline(s.cb, VK_PIPELINE_BIND_POINT_COMPUTE, p);
           vkCmdPushConstants(s.cb, layout, VK_SHADER_STAGE_ALL, 0, sizeof push, &push);
-          if (list) vkCmdDispatchIndirect(s.cb, list->b, 0);
+          if (single) vkCmdDispatch(s.cb, 1, 1, 1);
+          else if (list) vkCmdDispatchIndirect(s.cb, list->b, offset);
           else vkCmdDispatch(s.cb, tiles_x, tiles_y, 1);
           all(), time();
         };
@@ -407,6 +414,13 @@ int main(int argc, char** argv) try {
           run(open, op, nullptr);
           struct { std::uint64_t scene, rest, counter, open, list, half; U capacity, pad; } cp{world.address, rest.address, s.counter.address, s.open.address, s.list.address, table.address, rest_capacity, 0};
           run(clipping, cp, &s.list);
+        }
+        if (split) {
+          struct { std::uint64_t scene, open, list; } op{world.address, s.open.address, s.list.address};
+          run(open, op, nullptr);
+          struct { std::uint64_t scene, rest, counter, open, list, half, items, planes, named, pixels, counts; U capacity, items_most; } cp{
+              world.address, rest.address, s.counter.address, s.open.address, s.list.address, table.address, items.address, planes.address, named.address, pixels.address, s.counts.address, rest_capacity, item_capacity};
+          run(naming, cp, &s.list), run(args, cp, nullptr, 0, true), run(setup, cp, &s.counts, 0), run(areas, cp, &s.counts, 16);
         }
         struct { std::uint64_t scene, rest; } sp{world.address, rest.address};
         run(shade, sp, nullptr);
@@ -432,7 +446,7 @@ int main(int argc, char** argv) try {
           for (std::size_t i = 0; i < names.size(); ++i) took[i].push_back(double(at[i + 1] - at[i]) * props.limits.timestampPeriod / 1000);
           took.back().push_back(double(at[names.size()] - at[0]) * props.limits.timestampPeriod / 1000);
         }
-        std::memcpy(counted, s.counter.at, 8), std::memcpy(counted + 2, s.list.at, 4);
+        std::memcpy(counted, s.counter.at, 8), std::memcpy(counted + 2, s.list.at, 4), std::memcpy(many, s.counts.at, 48);
       };
       const U warm = repeats > 1 ? repeats / 4 + 2 : 0;
       for (U i = 0; i < warm + repeats; ++i) {
@@ -450,7 +464,7 @@ int main(int argc, char** argv) try {
         std::snprintf(t, sizeof t, "%s\"%s\":[%.1f,%.1f]", i ? "," : "", i < names.size() ? names[i].c_str() : "all", v[v.size() / 2], v[0]);
         row << t;
       }
-      row << "},\"ids_mb\":" << double(ids.size) / 1e6 << ",\"depth_mb\":" << double(depth.size) / 1e6 << ",\"surfaces_listed\":" << counted[0] << ",\"pixels_too_full\":" << counted[1] << ",\"tiles\":" << counted[2] << "}";
+      row << "},\"ids_mb\":" << double(ids.size) / 1e6 << ",\"depth_mb\":" << double(depth.size) / 1e6 << ",\"surfaces_listed\":" << counted[0] << ",\"pixels_too_full\":" << counted[1] << ",\"tiles\":" << counted[2] << ",\"items\":" << many[3] << ",\"open_pixels\":" << many[7] << ",\"full\":" << many[9] << "}";
       std::cout << row.str() << std::endl;
       if (out != "-") {
         Buffer back = buffer(VkDeviceSize(W) * H * 16, true);
@@ -463,7 +477,7 @@ int main(int argc, char** argv) try {
       }
       check(vkDeviceWaitIdle(dev), "idle");
       vkFreeDescriptorSets(dev, dpool, 1, &set);
-      for (const VkPipeline p : {draw_pipe, find, shade, open, clipping}) if (p) vkDestroyPipeline(dev, p, nullptr);
+      for (const VkPipeline p : {draw_pipe, find, shade, open, clipping, naming, args, setup, areas}) if (p) vkDestroyPipeline(dev, p, nullptr);
       drop(ids), drop(depth);
     }
     for (Buffer& b : owned) drop(b);

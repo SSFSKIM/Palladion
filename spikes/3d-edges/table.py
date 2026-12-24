@@ -13,3 +13,6 @@ print("triangles a pixel near an edge, by form; tiles of 8 x 8 with an edge and 
 for r in rows:
     if "tile_named" in r and r["near_open"]:
         print(f"{r['file'].split('/')[-1]:20s} " + " ".join(f"{k} {r[k]/r['near_open']:.1f}" for k in ("near_tris","ring_tris","index_tris","index_grown","grown_tris","tile_tris")) + f" | {r['open_tiles']} {r['tile_named']} {r['tile_named_all']/1e3:.0f}k | surfaces a pixel by 4, 8, 64: {r.get('shades')}")
+print("a white label along the outline, rms at those pixels: four samples, areas with the label at four, areas with it at 64")
+for r in rows:
+    if "label" in r: print(f"{r['file'].split('/')[-1]:20s} {r['label']}")

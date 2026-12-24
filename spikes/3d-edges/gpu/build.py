@@ -17,4 +17,5 @@ def make(name, source, entry, stage, *flags):
 make("vs", "ids.slang", "vsId", "vertex"), make("fs", "ids.slang", "fsId", "fragment")
 for n in (4, 8, 16): make(f"find{n}", "find.slang", "csFind", "compute", f"-DSAMPLES={n}")
 make("open", "open.slang", "csOpen", "compute"), make("shade", "shade.slang", "csShade", "compute")
-for name, flags in (("clip", []), ("clipt", ["-DTABLE"]), ("clipr", ["-DRING"]), ("cliptr", ["-DTABLE", "-DRING"])): make(name, "clip.slang", "csClip", "compute", *nearest, *flags)
+make("name", "name.slang", "csName", "compute"), make("namer", "name.slang", "csName", "compute", "-DRING"), make("args", "name.slang", "csArgs", "compute")
+make("setup", "setup.slang", "csSetup", "compute"), make("areas", "areas.slang", "csAreas", "compute", *nearest), make("areast", "areas.slang", "csAreas", "compute", *nearest, "-DTABLE")

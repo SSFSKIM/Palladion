@@ -5,8 +5,9 @@ struct Push { Scene* scene; uint2* open; uint* list; };  // list: x, y, z of an 
 [[vk::push_constant]] ConstantBuffer<Push> g;
 [[vk::binding(1, 0)]] [[vk::image_format("rg32ui")]] RWTexture2D<uint2> inK;
 [[vk::binding(2, 0)]] [[vk::image_format("rg32ui")]] RWTexture2D<uint2> inS;
-groupshared uint2 gK[100];
-groupshared uint gDraw[100];
+groupshared uint gDepth[100];
+groupshared uint gNormal[100];  // the shading normal, 22 bits
+groupshared uint gThing[100];  // the draw, one more than its number; ~0 where there are two surfaces
 groupshared uint gOpen[2];
 uint slot(int2 p) { return uint(p.x + 1 + 10 * (p.y + 1)); }
 [shader("compute")]
@@ -17,33 +18,34 @@ void csOpen(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     for (uint i = lane; i < 100; i += 64) {
         const int2 q = clamp(corner + int2(i % 10, i / 10) - 1, 0, int2(s->size) - 1);
         const uint2 k = inK[q];
-        gK[i] = k;
-        gDraw[i] = k.y >> 28 != 0 ? s->chunks[(inS[q].y - 1) >> kChunkBits].draw + 1 : 0;
+        const uint kind = k.y >> 28;
+        const uint2 w = inS[q];
+        gDepth[i] = k.x, gNormal[i] = w.x & 0x3fffffu;
+        gThing[i] = kind == 0 ? 0 : kind > 1 ? ~0u : s->chunks[(w.y - 1) >> kChunkBits].draw + 1;
+
     }
     if (lane < 2) gOpen[lane] = 0;
     GroupMemoryBarrierWithGroupSync();
     const int2 at = int2(lane & 7, lane >> 3);
     if (all(corner + at < int2(s->size))) {
-        const uint me = slot(at);
-        const uint2 k = gK[me];
-        bool open = k.y >> 28 > 1;
-        const float3 flat = fromOctahedral(k.y & 0xfffffffu, 14);
-        const float3 here = s->ahead.xyz + s->across.xyz * (corner.x + at.x + .5) + s->down.xyz * (corner.y + at.y + .5);
-        const float z = asfloat(k.x);
-        const float near = 1.5 * s->across.w * (s->origin.w != 0 ? z : 1);
-        for (int y = -1; y <= 1 && !open; ++y)
-            for (int x = -1; x <= 1 && !open; ++x) {
-                const uint o = slot(at + int2(x, y));
-                if (gK[o].y >> 28 > 1 || gDraw[o] != gDraw[me]) { open = true; break; }
-                if (gDraw[me] == 0 || o == me) continue;
-                const float3 n = fromOctahedral(gK[o].y & 0xfffffffu, 14);
-                // Another way it faces, or the neighbour's point off this one's plane.
-                const float q = asfloat(gK[o].x);
-                float3 way;
-                if (s->origin.w != 0) way = (here + s->across.xyz * x + s->down.xyz * y) * q - here * z;
-                else way = s->ahead.xyz * (q - z) + s->across.xyz * x + s->down.xyz * y;
-                if (dot(n, flat) < .9 || abs(dot(way, flat)) > near) open = true;
+        const uint me = slot(at), thing = gThing[me];
+        bool open = thing == ~0u;
+        [ForceUnroll] for (uint n = 0; n < 9; ++n) open = open || gThing[slot(at + int2(n % 3, n / 3) - 1)] != thing;
+        if (!open && thing != 0) {
+            const float z = asfloat(gDepth[me]);
+            const float3 flat = fromOctahedral(inK[corner + at].y & 0xfffffffu, 14), normal = fromOctahedral(gNormal[me], 11);
+            // Another way it faces, or the neighbour's point off this one's plane.
+            const float3 here = s->ahead.xyz + s->across.xyz * (corner.x + at.x + .5) + s->down.xyz * (corner.y + at.y + .5);
+            const float dh = dot(here, flat), dx = dot(s->across.xyz, flat), dy = dot(s->down.xyz, flat), near = 1.5 * s->across.w * (s->origin.w != 0 ? z : 1);
+            [ForceUnroll] for (uint n = 0; n < 9; ++n) {
+                const int2 d = int2(n % 3, n / 3) - 1;
+                const uint o = slot(at + d);
+                const float q = asfloat(gDepth[o]);
+                const float off = s->origin.w != 0 ? (dh + dx * d.x + dy * d.y) * q - dh * z : dot(s->ahead.xyz, flat) * (q - z) + dx * d.x + dy * d.y;
+                open = open || abs(off) > near;
+                if (gNormal[o] != gNormal[me]) open = open || dot(fromOctahedral(gNormal[o], 11), normal) < .9;
             }
+        }
         if (open) InterlockedOr(gOpen[lane >> 5], 1u << (lane & 31));
     }
     GroupMemoryBarrierWithGroupSync();
