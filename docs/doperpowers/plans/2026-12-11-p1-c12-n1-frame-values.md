@@ -32,6 +32,9 @@ C++ code holding a built package opens it once and asks any worker thread for an
 - [x] A frame describes only what is present at it: #745, forty-fifth landing (`d0a75893a`).
 - [x] (2026-12-22) `orderfile.sh check` passed on the `mini` (hold `20261222-154826-hold-c12-n1-presence-71682`): `links 6 layouts 6 warnings 6 keys same rc 0`. Six seeds put the hot functions at six layouts, none of them the release link's, and every link gives the release link's keys. `mini_links` stays `release` until a timed row on the `mini` wants the spread.
 - [ ] `pld-scene verify` prints a split with its count and does not fail on it: #751, for the forty-sixth.
+- [x] A frame's records in one block, and what a frame writes hashed side by side (`D20`): forty-eighth landing.
+- [x] 3D objects in runs that frames share (`D21`), and values played from tables (`D22`): #870, for the forty-ninth.
+- [x] (2026-12-24) What a frame costs to describe in new authors' shots (below), and the time's ramps, comparisons and choices (`D22`): #914, for the forty-ninth.
 
 ## Decisions
 
@@ -409,6 +412,24 @@ Ruled by `C12`'s writer, 2026-12-20, on `N1`'s finding. No emitter writes the ca
 - **Describing scenes whose groups move**, a candidate (below).
 - **The `kSanitized` line** (`c12/n1-tsan-sanitized`, kept on `origin`): the scene tests' sanitizer constant. It is held by `C12`'s writer. The TSan false positives it met, from the uninstrumented typeset pool, went to the Phase 1 writer's sequential-typeset row (#547, in the thirty-sixth).
 - Entry 16 of "For the composite's writer" (`cpp/ir`'s verifier) was fixed in `cpp/ir` (`kVerifierMaxTables`, the report's `M4` section). The known shortfalls above stand as logged.
+
+### What a frame costs to describe in new authors' shots
+
+Ten shots by authors new to the library (`perf/c11/unseen/1`), profiled one by one on the forty-eighth (2026-12-24). Processor time a frame, one worker, `palladion-eng1`; `reading_room` on `palladion-l4-spot2`; `orbits` and `fourier` over their heaviest stretches, by `c3/curves`' own rows. What an ordinary script pays for, and what became of it:
+
+| What a script does | Shot | Before, ms | Now, ms | By |
+|---|---|---:|---:|---|
+| Plays values from tables over the time | `saddle` | 2.19 | 0.34 | `D21`, `D22` |
+| The same, with 200 formula surfaces among thousands of reads, every one of which each surface converted | `container_port` | 1.55 | 0.42 | `D22`, a surface's own reads (#914) |
+| Writes moves as ramps and appearances as comparisons with the time | `reading_room` | 1.66 | 0.93 | `D22` (#914) |
+| Plays a curve's ends from tables under a zoom that never rests: 94% of the samplings gave the path of the frame before | `orbits` | 3.7 | 0.48 | the curve's values as its key (`c3/curves`) |
+| Draws curves that change in every frame | `fourier` | 11.7 | 0.65 | cubics (`c3/curves`) |
+
+A daemon's first video of a shot waits for the plan, which describes every frame before the first is drawn, so there it shows. A later video of `saddle` was no faster for a quarter of its describing: the GPU limits it. What is left:
+
+- **Asking every step whether it varies.** A worker asks it of all steps an epoch needs, in each frame: 0.30 of 0.93 ms in `reading_room`. An index by time of when each step changes next would leave only those that do.
+- **The bounds of a formula's surface**, by interval evaluation in each frame where it moves: 56% of what `container_port` still costs (a profile). I found nothing that a frame is drawn from that reads them; the self-check compares them, and a box read of the node takes them.
+- **Steps after a tracker's ramp or comparison** (`D22`, not followed).
 
 ### Candidate: describing scenes whose groups move
 
