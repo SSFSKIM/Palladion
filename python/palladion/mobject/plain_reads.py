@@ -52,6 +52,7 @@ import weakref
 
 import numpy as np
 
+from palladion.core import PLACING
 from palladion.expr import _internal
 
 # Each import here names a module, never the package (`from . import x` waits on the package's
@@ -94,8 +95,7 @@ PROPERTY_READS = ("color", "fill_color", "stroke_color", "points")
 # The play form's script state while a play-form scene answers reads (`script_state.ScriptState`),
 # else None: set by the scene at its first play.
 HOOK: list = [None]
-_PLACING = ("translation", "rotation", "angle", "scale")  # a node above the handle moves it by these
-_SHAPING = _PLACING + ("geometry",)  # a node of its family by these and its points
+_SHAPING = PLACING + ("geometry",)  # a node of its family by these and its points
 
 _READS: dict[int, tuple] = {}  # id(handle) -> (weakref to it, [Read])
 _OFF = 0  # compiles running (`Compiler.compile`): their reads are the engine's, not the author's
@@ -432,7 +432,7 @@ def _nodes(handle):
     node = getattr(handle, "node", None)
     n = node
     while n is not None:
-        out.setdefault(id(n), (n, set()))[1].update(_PLACING)
+        out.setdefault(id(n), (n, set()))[1].update(PLACING)
         n = n.parent
     for m in handle.get_family():
         mn = getattr(m, "node", None)

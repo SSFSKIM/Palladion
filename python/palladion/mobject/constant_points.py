@@ -63,6 +63,7 @@ import weakref
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import PLACING
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -71,7 +72,7 @@ from .values import Static, Vector, fold, is_expr
 
 # The node properties whose clips leave a path's own points as they are.
 KEEPS_GEOMETRY = frozenset((
-    "translation", "rotation", "angle", "scale",  # the transform: the World read carries it
+    *PLACING,  # the transform: the World read carries it
     "opacity", "visible", "z_index", "paint_rank", "stroke_scale",
     "fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width"))
 
