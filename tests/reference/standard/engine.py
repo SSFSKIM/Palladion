@@ -31,7 +31,7 @@ def packages(directory):
     if films:
         film = json.loads(films[0].read_text())
         return [(directory / s["package"], s["first"], s["end"]) for s in film["shots"]]
-    package = directory / "scene.pldn"
+    package, = directory.glob("*.pldn")
     pkg = fb.ScenePackage.GetRootAs(container.read(package.read_bytes()).ir, 0)
     return [(package, 0, pkg.Baked().Solved(pkg.Composition().Timing().Root()).End())]
 
@@ -57,7 +57,7 @@ def scene(name, about, out, sizes, tool, env, fill):
         row = json.loads(record.read_text())
     else:
         directory.mkdir(parents=True, exist_ok=True)
-        done = subprocess.run([sys.executable, *(("-c", FILLED) if fill else ()), ROOT / about["script"], "--build", "--out", directory / "build"], env=env, cwd=ROOT,
+        done = subprocess.run([sys.executable, *(("-c", FILLED) if fill else ()), ROOT / about["script"], "--build", "--out", directory / "build"], env=env | about.get("env", {}), cwd=ROOT,
                               capture_output=True, text=True)
         row = {"script": about["script"]}
         if done.returncode:

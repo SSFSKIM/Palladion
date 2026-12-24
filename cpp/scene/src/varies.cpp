@@ -119,9 +119,10 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
             // What a record holds of the formula are the values of what reads a table (KernelInfo::values). Where the time is
             // in it besides, that is for the GPU to work out in binary32, whose clamps and comparisons turn at other
             // instants, and each frame's record is its own.
-            const std::uint32_t xyz[3] = {ps->x(), ps->y(), ps->z()};
+            const auto* by = sf->color_by();
+            const std::uint32_t all[4] = {ps->x(), ps->y(), ps->z(), by && by->value() == schema::SurfaceValue::Formula ? by->formula() : ps->x()};
             const auto& leaves = p.kernel.leaves;
-            time = std::find(leaves.begin(), leaves.end(), eval::kTimeLeaf) != leaves.end() ? own.of(xyz) : timed(geometry_at(i), xyz);
+            time = std::find(leaves.begin(), leaves.end(), eval::kTimeLeaf) != leaves.end() ? own.of(all) : timed(geometry_at(i), all);
           }
         } else if (const auto* form = node->kind_as_Form()) {
           const auto* o = form->values() ? form->values()->outputs() : nullptr;

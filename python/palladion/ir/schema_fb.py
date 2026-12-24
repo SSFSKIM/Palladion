@@ -6732,7 +6732,7 @@ class Light(object):
         return True
 
     # Fill: its light is what the composition's surfaces send on of what its suns and rectangles give at that instant,
-    # from the surfaces' two constants below, times its Illuminance; its LightColor counts for nothing.
+    # from the surfaces' constants below, times its Illuminance; its LightColor counts for nothing.
     # Light
     def Automatic(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
@@ -6740,7 +6740,9 @@ class Light(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
-    # The surfaces as the composition starts: the mean of their BaseColor by area, and their area in square metres.
+    # The surfaces as the composition starts: the mean by area of what they send on evenly of the light on them, and their area
+    # in square metres. A surface sends on its BaseColor, and of what is metal nothing: it throws light back one way, as a
+    # mirror. The mean of the rest is not taken darker than a luminance of 0.35.
     # Light
     def MeanColor(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
@@ -6758,8 +6760,27 @@ class Light(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # The middle of the box about them in the world, and how far from it the farthest of their points is. Of what a rectangle
+    # gives, all lands on them where it stands within that, and from twice as far only what their size there would have.
+    # Light
+    def Middle(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Light
+    def Reach(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
 def LightStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(11)
 
 def LightAddKind(builder, kind):
     builder.PrependUint8Slot(0, kind, 0)
@@ -6787,6 +6808,12 @@ def LightAddMeanColor(builder, meanColor):
 
 def LightAddArea(builder, area):
     builder.PrependFloat64Slot(8, area, 0.0)
+
+def LightAddMiddle(builder, middle):
+    builder.PrependStructSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(middle), 0)
+
+def LightAddReach(builder, reach):
+    builder.PrependFloat64Slot(10, reach, 0.0)
 
 def LightEnd(builder):
     return builder.EndObject()
