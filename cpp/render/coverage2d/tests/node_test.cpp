@@ -583,6 +583,16 @@ TEST(CoverageNode, RefusalsAreNamed) {
   }
 }
 
+TEST(CoverageNode, SeveralOverlaysHaveRoomForTheirStoredTilesAlone) {
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  const auto at = [](float x) { return square(9, {1, 0, 0, 1, x, 0}, {1, 1, 1, 1}, 1); };
+  // What RefusalsAreNamed's single one is refused for: that would have to be drawn to know its size.
+  NodeFrame f(*dev, registry(), frame({{at(0)}, {at(0.5f)}}), nothing(), {160, 96}, 2, {{"slot_bytes_limit", 65536}});
+  ASSERT_TRUE(f.error.empty()) << f.error;
+  const auto in = graph::instantiate(f.ic);
+  EXPECT_TRUE(in.instance) << in.error;
+}
+
 TEST(CoverageNode, EveryLoopHasAPrice) {
   for (const CostRow& r : cost_rows()) {
     std::set<std::string> names;
