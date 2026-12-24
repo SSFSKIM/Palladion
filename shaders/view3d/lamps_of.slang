@@ -99,7 +99,7 @@ float3 allRound(AroundLight* c, Scattering s, Lobe lobe, Round round) {
         open = mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b);
     }
     const LampLight near = evenLight(s, lobe, fill);
-    return lobe.matte * even + mirrored * open + (near.diffuse * openByBounces(part.w, s.diffuse) + near.mirrored * part.w) * near.light;
+    return lobe.matte * even + mirrored * open + bothParts(near.diffuse * openByBounces(part.w, s.diffuse), near.mirrored * part.w) * near.light;
 }
 #endif
 
