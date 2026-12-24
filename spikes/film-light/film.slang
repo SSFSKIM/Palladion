@@ -10,7 +10,7 @@ struct Light {                                     // means, pre-exposed, the su
     H n, near;                                     // paths it is worth; the mean of 1 / the distance to what they met first
 };
 struct Sum { float3 lamps, matte, mirrored; float mattes, mirroreds, near, n; };  // of paths; mattes, mirroreds: of the luminance's square
-struct Frame { Vis* vis; Geo* geo; Light* light; uint frame, width, height; float share; };
+struct Frame { Vis* vis; Geo* geo; Light* light; uint frame, width, height; float share; uint slot; float mix; };
 
 float3 eyeRayOf(Camera c, float2 part) { return c.ahead + c.across * (part.x - 0.5) + c.down * (part.y - 0.5); }
 float3 eyeRay(Camera c, float2 px) { return eyeRayOf(c, px / float2(S->width, S->height)); }
@@ -132,8 +132,85 @@ void csPick(uint3 t : SV_DispatchThreadID) {
     ((Light*)p.d)[i] = o;
 }
 
+// ---- what a view holds of the place a pixel sees -----------------------------------------------------------------------------
+struct Taken {                                     // sums, by weight
+    float3 matte, mirrored;
+    float2 errors;
+    float near, sum, squares;
+    [mutating] void add(Taken o) { matte += o.matte, mirrored += o.mirrored, errors += o.errors, near += o.near, sum += o.sum, squares += o.squares; }
+    Light mean() {
+        Light o = {};
+        if (!(sum > 0.0)) return o;
+        // Each tap's paths stand for themselves, so what they are worth together is (sum of weights)^2 / sum of (weight^2 / paths).
+        const float by = 1.0 / sum;
+        const float2 e = sqrt(errors) * by;
+        o.matte = H3(matte * by), o.mirrored = H3(mirrored * by), o.near = H(near * by), o.n = H(min(sum * sum / squares, 6e4)), o.mattes = H(e.x), o.mirroreds = H(e.y);
+        return o;
+    }
+};
+Taken takenFrom(Frame f, Vis v, uint2 px, bool turnedAbout, float slackPixels) {
+    Taken o = {};
+    const uint2 size = uint2(f.width, f.height);
+    const uint instant = instantOf(f.frame);
+    const Camera c = S->cameras[instant];
+    const bool still = f.frame == p.frame && f.width == S->width && px.x != ~0u;  // px ~0: not what a pixel's middle sees
+    float4 w = float4(1.0, 0.0, 0.0, 0.0);
+    int2 low = int2(px);
+    Place at = {};
+    float3 q = 0.0;
+    if (!still) {
+        at = placeAt(v, instant);
+        if (turnedAbout) at.n = -at.n;
+        q = pixelAndDepth(c, at.at);
+        if (!(q.z > 0.0)) return o;
+        const float2 from = q.xy / float2(S->width, S->height) * float2(size) - 0.5, part = from - floor(from);
+        low = int2(floor(from));
+        w = float4((1.0 - part.x) * (1.0 - part.y), part.x * (1.0 - part.y), (1.0 - part.x) * part.y, part.x * part.y);
+    }
+    const float slack = slackPixels * length(c.down) / float(f.height);
+    [ForceUnroll] for (uint s = 0; s < 4u; ++s) {
+        const int2 xy = low + int2(int(s & 1u), int(s >> 1));
+        if (w[s] < 0.01 || any(xy < 0) || any(xy >= int2(size))) continue;
+        const uint j = uint(xy.y) * f.width + uint(xy.x);
+        const Light l = f.light[j];
+        if (float(l.n) <= 0.0) continue;
+        if (!still) {
+            const Geo g = f.geo[j];
+            const float3 there = c.origin + eyeRayOf(c, (float2(xy) + 0.5) / float2(size)) * g.z;
+            if (g.body != v.body || dot(octahedral(g.normal), at.n) < 0.9 || abs(dot(there - at.at, at.n)) > slack * q.z) continue;
+        }
+        const float x = w[s] * f.share, by = x * float(l.n);
+        o.matte += float3(l.matte) * by, o.mirrored += float3(l.mirrored) * by, o.near += float(l.near) * by;
+        o.errors += float2(l.mattes, l.mirroreds) * float2(l.mattes, l.mirroreds) * by * by, o.sum += by, o.squares += x * by;
+    }
+    return o;
+}
+// Of the views that hold the place, the last before this frame and the first after it, by nearness in time: light that changes is right between them.
+struct Pair { Taken a, b; uint ka, kb; float wa, wb; uint gap; Taken all() { Taken o = a; o.matte = a.matte * wa, o.mirrored = a.mirrored * wa, o.errors = a.errors * wa * wa, o.near = a.near * wa, o.sum = a.sum * wa, o.squares = a.squares * wa * wa;
+    o.matte += b.matte * wb, o.mirrored += b.mirrored * wb, o.errors += b.errors * wb * wb, o.near += b.near * wb, o.sum += b.sum * wb, o.squares += b.squares * wb * wb; return o; } };
+Pair pairOf(Frame* frames, uint n, Vis v, uint2 px, bool about, float slack) {
+    Pair o = {};
+    o.ka = o.kb = ~0u;
+    [loop] for (uint k = 0; k < n; ++k) {
+        const uint at = frames[k].frame;
+        const bool before = at <= p.frame, after = at >= p.frame;
+        if (!(before && (o.ka == ~0u || at >= frames[o.ka].frame)) && !(after && (o.kb == ~0u || at <= frames[o.kb].frame))) continue;
+        const Taken t = takenFrom(frames[k], v, px, about, slack);
+        if (!(t.sum > 0.0)) continue;
+        if (before && (o.ka == ~0u || at >= frames[o.ka].frame)) o.a = t, o.ka = k;
+        if (after && (o.kb == ~0u || at <= frames[o.kb].frame)) o.b = t, o.kb = k;
+    }
+    if (o.ka != ~0u && o.kb != ~0u && o.ka != o.kb) {
+        o.gap = frames[o.kb].frame - frames[o.ka].frame;
+        o.wb = float(p.frame - frames[o.ka].frame) / float(o.gap), o.wa = 1.0 - o.wb;
+    } else if (o.ka != ~0u) o.wa = 1.0, o.b = {}, o.kb = ~0u;
+    else if (o.kb != ~0u) o.wb = 1.0;
+    return o;
+}
+bool turnedAt(Vis v, Geo own) { return dot(placeAt(v, instantOf(p.frame)).n, octahedral(own.normal)) < 0.0; }
+
 // ---- the window: the light of `n` views laid on what this frame sees. a: this frame's Vis; b: its Geo; c: Frame[n]; d: Light out;
-// x: how near in pixels two places must lie to be one surface's, in 256ths
+// x: how near in pixels two places must lie to be one surface's, in 256ths; y: 1: of the views only the two about this frame (pairOf)
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csWindow(uint3 t : SV_DispatchThreadID) {
@@ -141,58 +218,23 @@ void csWindow(uint3 t : SV_DispatchThreadID) {
     const uint i = pixelOf(t.xy);
     const Vis v = ((Vis*)p.a)[i];
     const Geo own = ((Geo*)p.b)[i];
-    Light o = {};
+    Taken o = {};
     if (own.body != ~0u) {
-        const Camera now = S->cameras[instantOf(p.frame)];
-        const bool turnedAbout = dot(placeAt(v, instantOf(p.frame)).n, octahedral(own.normal)) < 0.0;
-        float3 matte = 0.0, mirrored = 0.0;
-        float2 errors = 0.0;
-        float sum = 0.0, squares = 0.0, near = 0.0;
-        [loop] for (uint k = 0; k < p.n; ++k) {
-            const Frame f = ((Frame*)p.c)[k];
-            const uint2 size = uint2(f.width, f.height);
-            const uint instant = instantOf(f.frame);
-            float4 w;
-            int2 low;
-            Place at = {};
-            float3 q = 0.0;
-            const Camera c = S->cameras[instant];
-            const bool still = f.frame == p.frame && f.width == S->width;
-            if (still) low = int2(t.xy), w = float4(1.0, 0.0, 0.0, 0.0);
-            else {
-                at = placeAt(v, instant);
-                if (turnedAbout) at.n = -at.n;
-                q = pixelAndDepth(c, at.at);
-                if (!(q.z > 0.0)) continue;
-                const float2 from = q.xy / float2(S->width, S->height) * float2(size) - 0.5, part = from - floor(from);
-                low = int2(floor(from));
-                w = float4((1.0 - part.x) * (1.0 - part.y), part.x * (1.0 - part.y), (1.0 - part.x) * part.y, part.x * part.y);
-            }
-            const float slack = float(p.x) / 256.0 * length(c.down) / float(f.height);
-            [ForceUnroll] for (uint s = 0; s < 4u; ++s) {
-                const int2 xy = low + int2(int(s & 1u), int(s >> 1));
-                if (w[s] < 0.01 || any(xy < 0) || any(xy >= int2(size))) continue;
-                const uint j = uint(xy.y) * f.width + uint(xy.x);
-                const Light l = f.light[j];
-                if (float(l.n) <= 0.0) continue;
-                if (!still) {
-                    const Geo g = f.geo[j];
-                    const float3 there = c.origin + eyeRayOf(c, (float2(xy) + 0.5) / float2(size)) * g.z;
-                    if (g.body != v.body || dot(octahedral(g.normal), at.n) < 0.9 || abs(dot(there - at.at, at.n)) > slack * q.z) continue;
-                }
-                const float x = w[s] * f.share, by = x * float(l.n);
-                matte += float3(l.matte) * by, mirrored += float3(l.mirrored) * by, near += float(l.near) * by;
-                errors += float2(l.mattes, l.mirroreds) * float2(l.mattes, l.mirroreds) * by * by, sum += by, squares += x * by;
-            }
-        }
-        if (sum > 0.0) {
-            // Each tap's paths stand for themselves, so what they are worth together is (sum of weights)^2 / sum of (weight^2 / paths).
-            const float by = 1.0 / sum, worth = sum * sum / squares;
-            o.matte = H3(matte * by), o.mirrored = H3(mirrored * by), o.near = H(near * by), o.n = H(min(worth, 6e4));
-            const float2 e = sqrt(errors) * by;
-            o.mattes = H(e.x), o.mirroreds = H(e.y);
-        }
+        const bool about = turnedAt(v, own);
+        if (p.y != 0u) o = pairOf((Frame*)p.c, p.n, v, t.xy, about, float(p.x) / 256.0).all();
+        else [loop] for (uint k = 0; k < p.n; ++k) o.add(takenFrom(((Frame*)p.c)[k], v, t.xy, about, float(p.x) / 256.0));
     }
+    ((Light*)p.d)[i] = o.mean();
+}
+// d = a + b, both Light
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csAdd(uint3 t : SV_DispatchThreadID) {
+    const uint i = t.x + t.y * 4096u * 64u;
+    if (i >= S->width * S->height) return;
+    Light o = ((Light*)p.a)[i];
+    const Light c = ((Light*)p.b)[i];
+    o.matte = H3(max(float3(o.matte) + float3(c.matte), 0.0));
     ((Light*)p.d)[i] = o;
 }
 

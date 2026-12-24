@@ -15,6 +15,8 @@ struct Cells {
     uint mask; float size; uint tile, across;
     float share;                          // of the samples that follow the guide
     float far;                            // a ray shorter than so many cells goes on: what lies that near is finer than a cell
+    float4* other; float mix;             // the light at the next of the times it is kept at, and how far on towards that one
+    uint pad;
 };
 static const uint kBins = 16u;            // along each side of the square a sphere is laid out on
 
@@ -90,14 +92,18 @@ int made(Cells c, float3 at, float3 n, Spot spot) {
 bool aroundAt(Cells c, Surface at, Hit h, inout Rng rng, out float3 light) {
     const Basis b = basisOf(at.g);
     const float2 u = (rng.two() - 0.5) * c.size;
+    light = 0.0;
     int j = found(c, at.at + b.x * u.x + b.y * u.y, at.g);
-    if (j < 0 || c.light[j].w == 0.0) {
+    if (j < 0 || (c.light[j].w == 0.0 && c.mix == 0.0)) {
         Spot s;
         s.body = h.body, s.prim = h.prim, s.bary = h.bary, s.side = toOctahedral(at.g);
         j = made(c, at.at, at.g, s);
     }
-    light = j < 0 ? 0.0 : c.light[j].rgb;
-    return j >= 0 && c.light[j].w > 0.0;
+    if (j < 0) return false;
+    const float4 a = c.light[j];
+    light = a.rgb;
+    if (c.mix > 0.0) { const float4 b = c.other[j]; if (b.w > 0.0) light = a.w > 0.0 ? lerp(a.rgb, b.rgb, c.mix) : b.rgb; return a.w > 0.0 || b.w > 0.0; }
+    return a.w > 0.0;
 }
 // What one ray brings back that starts off a surface: the light and how far off it was sent. Where it meets a cell without light it goes on.
 struct Brought { float3 light; float reach; };
@@ -284,4 +290,174 @@ void csGather(uint3 t : SV_DispatchThreadID) {
     }
     Sum* o = (Sum*)p.b + i;
     o.matte += s.matte, o.mattes += s.mattes, o.near += s.near, o.n += s.n;
+}
+
+// ---- what has changed between two views: the light of a sample now less the same sample's at the times of the views, by their weights -----------------
+float3 changeOf(Cells c, Frame* frames, Pair two, Vis v, Surface q, Basis basis, bool about, uint2 px, uint s, uint all, out float reach) {
+    const uint instant = instantOf(p.frame);
+    const float2 d = disc(evenly(alongZ(px) * all + s, pcg(p.frame ^ 0x51f15e5u)));
+    const float3 way = basis.outOf(float3(d, sqrt(max(1.0 - dot(d, d), 0.0))));
+    const Rng rng = rngOf(px, p.seed + s, p.frame ^ 0x3c6ef372u);
+    Rng same = rng;
+    const Brought o = bringFrom(c, leaving(q, q.g), q.g, way, p.slot, instant, p.moment, same);
+    reach = o.reach;
+    float3 l = o.light * S->cameras[instant].exposure;
+    [loop] for (uint k = 0; k < 2u; ++k) {
+        const uint at_ = k == 0u ? two.ka : two.kb;
+        if (at_ == ~0u) continue;
+        const Frame f = frames[at_];
+        const uint then = instantOf(f.frame);
+        const float3 n = placeAt(v, then).n;
+        // The place turns with its thing; the sample's way only as far as it must: the light around stays where it is.
+        const float3 up = about ? -n : n, w = dot(way, up) > 0.0 ? way : reflect(way, up);
+        const Surface r = surfaceOf(S, then, v.body, v.prim, v.bary, up);
+        same = rng;
+        c.mix = f.mix;
+        l -= bringFrom(c, leaving(r, r.g), r.g, w, f.slot, then, p.moment, same).light * S->cameras[then].exposure * (k == 0u ? two.wa : two.wb);
+    }
+    return l;
+}
+// a: this frame's Vis; b: its Geo; c: Frame[n], the views; d: Cells; e: Light out, the views' light laid on this frame as csWindow does; f: Light out, the change; x: as csWindow's; y: samples
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csChange(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= uint2(S->width, S->height))) return;
+    const uint i = pixelOf(t.xy), instant = instantOf(p.frame);
+    const Vis v = ((Vis*)p.a)[i];
+    const Geo own = ((Geo*)p.b)[i];
+    Light change = {}, there = {};
+    if (own.body != ~0u) {
+        const bool about = turnedAt(v, own);
+        const Pair two = pairOf((Frame*)p.c, p.n, v, t.xy, about, float(p.x) / 256.0);
+        there = two.all().mean();
+        if (float(there.n) > 0.0 && p.y > 0u) {
+            const Surface q = seenAt(v, instant);
+            const Basis basis = basisOf(q.n);
+            const Cells c = *(Cells*)p.d;
+            float3 sum = 0.0;
+            float squares = 0.0, near = 0.0, reach;
+            [loop] for (uint s = 0; s < p.y; ++s) {
+                const float3 l = changeOf(c, (Frame*)p.c, two, v, q, basis, about, t.xy, s, p.y, reach);
+                if (!all(abs(l) < 1e9)) continue;
+                sum += l, squares += luminance(l) * luminance(l), near += 1.0 / max(reach, 1e-3);
+            }
+            const float by = 1.0 / float(p.y);
+            change.matte = H3(clamp(sum * by, -6e4, 6e4)), change.mattes = H(min(sqrt(squares * by / float(p.y)), 6e4)), change.near = H(min(near * by, 6e4)), change.n = H(float(p.y));
+        }
+    }
+    ((Light*)p.e)[i] = there;
+    ((Light*)p.f)[i] = change;
+}
+
+// ---- which places a view between two others must light itself: those that neither shows, and those whose light has moved on otherwise than evenly.
+// The second are found by tiles, from samples of the change; and asked only where the two views are the nearest there can be, since a wider pair was found good before.
+struct Tested { Atomic<float> change, squares, light, n; };
+// a, b, c, d, x as csChange; e: Tested by tile; f: uint a pixel out: 0 nothing sees it, 1 the pair will do, 2 to be judged by its tile, 3 none; y: samples; z: the gap that is asked; h: 1 in how many pixels is a sample
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csTest(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= uint2(S->width, S->height))) return;
+    const uint i = pixelOf(t.xy), instant = instantOf(p.frame);
+    const Vis v = ((Vis*)p.a)[i];
+    const Geo own = ((Geo*)p.b)[i];
+    uint say = 0u;
+    if (own.body != ~0u) {
+        const bool about = turnedAt(v, own);
+        const Pair two = pairOf((Frame*)p.c, p.n, v, t.xy, about, float(p.x) / 256.0);
+        const Taken there = two.all();
+        say = !(there.sum > 0.0) ? 3u : two.gap == p.z || two.gap == 0u ? 2u : 1u;
+        if (say == 2u && p.y > 0u) {
+            const Cells c = *(Cells*)p.d;
+            const Surface q = seenAt(v, instant);
+            const Basis basis = basisOf(q.n);
+            Tested* tile = (Tested*)p.e + (t.y / c.tile) * c.across + t.x / c.tile;
+            float reach;
+            [loop] for (uint s = 0; s < p.y; ++s) {
+                const float l = luminance(changeOf(c, (Frame*)p.c, two, v, q, basis, about, t.xy, s, p.y, reach));
+                if (!(abs(l) < 1e9)) continue;
+                tile.change.add(l), tile.squares.add(l * l), tile.light.add(luminance(there.matte / there.sum)), tile.n.add(1.0);
+            }
+        }
+    }
+    ((uint*)p.f)[i] = say;
+}
+// a: Tested; b: the pixels' words; c: the list out; d: Cells; e: its length; y: by how much light may differ, in 1024ths
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csNeeds(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= uint2(S->width, S->height))) return;
+    const uint i = pixelOf(t.xy), say = ((uint*)p.b)[i];
+    if (say < 2u) return;
+    if (say == 2u) {
+        const Cells c = *(Cells*)p.d;
+        const int2 down = int2(int(c.across), int((S->height + c.tile - 1u) / c.tile)), at = int2(t.xy / c.tile);
+        float change = 0.0, squares = 0.0, light = 0.0, n = 0.0;
+        [loop] for (int y = -1; y <= 1; ++y)
+            [loop] for (int x = -1; x <= 1; ++x) {
+                const int2 q = at + int2(x, y);
+                if (any(q < 0) || any(q >= down)) continue;
+                Tested* o = (Tested*)p.a + q.y * c.across + q.x;
+                const float w = x == 0 && y == 0 ? 2.0 : 1.0;
+                change += o.change.load() * w, squares += o.squares.load() * w * w, light += o.light.load() * w, n += o.n.load() * w;
+            }
+        if (n <= 0.0 || abs(change) - 2.0 * sqrt(squares) < float(p.y) / 1024.0 * light) return;
+    }
+    uint k;
+    InterlockedAdd(((uint*)p.e)[0], 1u, k);
+    ((uint*)p.c)[k] = i;
+}
+
+// ---- the picture, whole: every sample its own place in the pixel, on the lens and in the shutter; what it sees is lit by a lamp's ray, by a ray the way it
+// mirrors, and for the rest by the light that is kept. a: float4[2 a pixel], as csTruth's; b, c, d, x as csWindow's and csChange's (b: unused); y: 1: no rays for what is mirrored; n samples, z of them in all
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csFilm(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= uint2(S->width, S->height))) return;
+    float4* sum = (float4*)p.a + 2u * pixelOf(t.xy);
+    const Cells cells = *(Cells*)p.d;
+    float4 light = 0.0, shown = 0.0;
+    const uint first = alongZ(t.xy) * p.z + p.seed;
+    [loop] for (uint k = 0; k < p.n; ++k) {
+        Rng rng = rngOf(t.xy, p.seed + k, p.frame ^ 0x7f4a7c15u);
+        // The moments follow each other through a pixel's samples, so each is met as often as another.
+        const uint moment = (first + k + pcg(p.frame)) % S->moments, instant = p.frame * S->moments + moment;
+        const Camera c = S->cameras[instant];
+        const Eye e = eyeOf(c, float2(t.xy) + evenly(first + k, pcg(p.frame)), evenly(first + k, pcg(p.frame ^ 0x33u)));
+        const float size = length(e.way);
+        const Hit h = closest(S, p.slot, instant, moment, e.from, e.way / size, c.near * size, 1e30, true, rng);
+        if (!h.any()) { shown += float4(S->skies[instant].background.rgb, 1.0); continue; }
+        const Surface at = surfaceOf(S, instant, h.body, h.prim, h.bary, -e.way / size);
+        if (at.unlit) { shown += float4(at.base, 1.0); continue; }
+        Surface m = at;
+        m.s.gloss = 1.0;
+        Answer how;
+        float weight;
+        const float3 lamp = lampRay(m, p.slot, instant, moment, rng, how, weight);
+        float3 whole = at.emitted + lamp * (how.matte + how.mirrored * weight);
+        // What is mirrored.
+        const float3 way = directionFrom(m, 0.0, evenly(first + k, pcg(p.frame ^ 0x55u)));
+        const Answer a = answerOf(m, way);
+        if (p.y == 0u && a.density > 0.0 && luminance(at.s.mirrored) > 0.0) {
+            const Brought o = bringFrom(cells, leaving(at, at.g), at.g, way, p.slot, instant, moment, rng);
+            float3 l = o.light;
+            [loop] for (uint j = 0; j < min(S->nlamps, kLamps); ++j) {
+                Towards w;
+                if (!meetsLamp(S->lamps[instant * S->nlamps + j], at.at, way, w) || w.reach > o.reach) continue;
+                l += w.light * (a.density / (a.density + chanceOf(j, at, instant) * w.density));
+            }
+            whole += l * a.mirrored / a.density;
+        }
+        // The light from all round: as the views about this frame hold it; where none does, the cell's.
+        Vis v;
+        v.body = h.body, v.prim = h.prim, v.bary = h.bary;
+        const bool about = dot(placeAt(v, instant).n, at.n) < 0.0;
+        const Taken r = pairOf((Frame*)p.c, p.x, v, uint2(~0u), about, 2.0).all();
+        float3 round = 0.0;
+        if (r.sum > 0.0) round = r.matte / r.sum / c.exposure;
+        else aroundAt(cells, at, h, rng, round);
+        whole += round * at.s.matte;
+        if (all(whole == whole)) light += float4(whole * c.exposure, 1.0);
+        shown.w += 1.0;
+    }
+    sum[0] += light, sum[1] += shown;
 }

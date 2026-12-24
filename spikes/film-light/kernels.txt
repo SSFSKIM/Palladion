@@ -22,3 +22,8 @@ kept csGrow
 kept csGuide
 kept csGather
 kept csGather -DLISTED=1
+film csAdd
+kept csChange
+kept csTest
+kept csNeeds
+kept csFilm

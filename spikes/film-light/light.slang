@@ -38,19 +38,22 @@ void counted(uint which) { InterlockedAdd(((uint*)p.h)[which], 1u); }
 void counted(uint which) {}
 #endif
 
+static const uint kLamps = 32u;            // at most
+
 // ---- a path from a surface --------------------------------------------------------------------------------------------------
 struct Parts {
     float3 lampMatte, lampMirrored;      // from the lamps straight
     float3 roundMatte, roundMirrored;    // from the sky and from what other surfaces send back
     float reach;                         // how far off the first thing lies that the path met
 };
-// `alone`: no scattered ray that could meet the lamp goes out beside this one.
-float3 fromLamps(Surface at, uint slot, uint instant, uint moment, inout Rng rng, out Answer how, bool alone = false) {
+// One lamp's light by one ray; `weight`: its share beside a scattered ray that could meet the lamp too, by the density of `how`.
+float3 lampRay(Surface at, uint slot, uint instant, uint moment, inout Rng rng, out Answer how, out float weight) {
+    weight = 0.0;
     how = {};
     Lamp* lamps = S->lamps + instant * S->nlamps;
     if (S->nlamps == 0u) return 0.0;
-    float sum = 0.0, wants[8];
-    const uint n = min(S->nlamps, 8u);
+    float sum = 0.0, wants[kLamps];
+    const uint n = min(S->nlamps, kLamps);
     uint k = 0u;
     if (n > 1u) {
         [loop] for (uint i = 0; i < n; ++i) { wants[i] = promise(lamps[i], at); sum += wants[i]; }
@@ -62,15 +65,22 @@ float3 fromLamps(Surface at, uint slot, uint instant, uint moment, inout Rng rng
     if (all(t.light == 0.0) || chance <= 0.0) return 0.0;
     how = answerOf(at, t.way);
     if (how.density <= 0.0) return 0.0;
-    const float density = chance * t.density, weight = alone ? 1.0 : density / (density + how.density);
+    const float density = chance * t.density;
+    weight = density / (density + how.density);
     const float gl = dot(t.way, at.g);
     const float3 way = gl > 0.0 ? t.way : normalize(t.way - at.g * (gl - 1e-4));
     counted(1);
     const float left = open(S, slot, instant, moment, leaving(at, at.g), way, t.reach * 0.9999);
-    return t.light * (left * weight / density);
+    return t.light * (left / density);
+}
+// `alone`: no scattered ray goes out beside this one.
+float3 fromLamps(Surface at, uint slot, uint instant, uint moment, inout Rng rng, out Answer how, bool alone = false) {
+    float weight;
+    const float3 l = lampRay(at, slot, instant, moment, rng, how, weight);
+    return alone ? l : l * weight;
 }
 float chanceOf(uint k, Surface at, uint instant) {
-    const uint n = min(S->nlamps, 8u);
+    const uint n = min(S->nlamps, kLamps);
     if (n == 1u) return 1.0;
     Lamp* lamps = S->lamps + instant * S->nlamps;
     float sum = 0.0, own = 0.0;
@@ -103,7 +113,7 @@ Parts pathFrom(Surface at, uint slot, uint instant, uint moment, uint most, inou
         const float3 bent = gl > 0.0 ? way : normalize(way - at.g * (gl - 1e-4));
         counted(0);
         const Hit h = closest(S, slot, instant, moment, leaving(at, at.g), bent, 0.0, 1e30, false, rng);
-        [loop] for (uint k = 0; k < min(S->nlamps, 8u); ++k) {
+        [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) {
             Towards t;
             if (!meetsLamp(S->lamps[instant * S->nlamps + k], at.at, way, t) || t.reach > h.t) continue;
             const float other = chanceOf(k, at, instant) * t.density;
