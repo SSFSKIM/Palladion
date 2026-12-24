@@ -306,5 +306,126 @@ TEST(Lit, ABallUnderAFarLampAndANearOne) {
   }
 }
 
+// ---- the shadow of one part on another --------------------------------------------------------------------
+// A white light on a black form that is flat at height 0, and one capsule that takes it away.
+struct Shaded : Box {
+  std::uint32_t paint, light, by;
+  S::FormPaintT& form_of() { return *s.pkg->composition->nodes[paint]->kind.AsFormPaint(); }
+  std::uint32_t n(double v) { return s.b.constant(v).id; }
+  /// `lamp`: a direction, or a place in the box's units. The caster's node lies as `place`, x and y scaled, its origin.
+  Shaded(std::array<double, 3> lamp, S::FormLampKind kind, std::array<double, 4> from, std::array<double, 4> to, double flat = 1,
+         std::array<double, 2> scale = {1, 1}, std::array<double, 3> origin = {0, 0, 0}, double shadowed = 1) {
+    S::FormPieceT flat_one;
+    flat_one.shape = S::FormShape::Swell;
+    paint = s.form_paint(s.form({n(0), n(0), n(0), n(1)}, {flat_one}), {0, 0, 0});
+    for (double& v : lamp) v *= 3;
+    light = s.form_light(paint, s.form_lamp(lamp, 0, kind), s.stop_list({{0, {1, 1, 1}}, {1, {1, 1, 1}}}));
+    s.base(light, P::LightShadowed, constant({shadowed}));
+    s.paint_with(node, true, paint);
+    S::FormPieceT body;
+    body.to = 1, body.flat = flat;
+    std::vector<std::uint32_t> marks;
+    for (const auto& m : {from, to})
+      for (const double v : m) marks.push_back(n(v));
+    by = s.group();
+    s.base(by, P::Scale, constant({3 * scale[0], 3 * scale[1], 1}));
+    s.base(by, P::Translation, constant({3 * origin[0], 3 * origin[1], 3 * origin[2]}));
+    s.cast(paint, by, s.form(marks, {body}));
+  }
+  /// What is taken of the light, in square units, and its middle.
+  Spot shade() {
+    FlatFrame f = draw();
+    for (int j = 0; j < f.height; ++j)
+      for (int i = 0; i < f.width; ++i) {
+        float& v = f.rgb[std::size_t(j * f.width + i) * 3];
+        v = std::max(std::fabs(i + 0.5 - 160), std::fabs(j + 0.5 - 90)) < 66 ? 1 - v : 0;
+      }
+    return spot(f);
+  }
+};
+constexpr auto kFar = S::FormLampKind::Far, kNear = S::FormLampKind::Near;
+
+TEST(Shadows, ABallsHardShadowHasItsPlaceAndSize) {
+  const auto is = [](Shaded&& b, double area, P2 middle, const char* what, double close = 2e-4) {
+    const Spot s = b.shade();
+    EXPECT_NEAR(s.area, area, close) << what;
+    EXPECT_NEAR(s.middle.x, middle.x, close) << what;
+    EXPECT_NEAR(s.middle.y, middle.y, close) << what;
+  };
+  constexpr double pi = std::numbers::pi;
+  {
+    const std::array<double, 4> ball{0, 0, 0.5, 0.2};
+    is({{0, 0, 1}, kFar, ball, ball, 1, {2, 0.5}, {0.3, -0.1, 0}}, pi * 0.04, {0.3, -0.1}, "squashed, under a lamp straight above it");
+  }
+  const std::array<double, 4> ball{0.2, -0.1, 0.3, 0.2};
+  is({{1, 0, 1}, kFar, ball, ball, 0.5}, pi * 0.2 * std::hypot(0.2, 0.1), {-0.1, -0.1}, "a flat one under a slanting light");
+  {
+    // As high over the form as its node, its own height and `raise` say, less the lift.
+    Shaded b{{1, 0, 1}, kFar, ball, ball, 0.5, {1, 1}, {0, 0, 0.1}};
+    b.form_of().casters[0]->raise = 0.15;
+    b.form_of().shadow_lift = 0.05;
+    is(std::move(b), pi * 0.2 * std::hypot(0.2, 0.1), {-0.3, -0.1}, "raised");
+  }
+  {
+    const std::array<double, 4> under{0.2, 0, 0.4, 0.2};
+    is({{0.2, 0, 1}, kNear, under, under}, pi * 0.125, {0.2, 0}, "a cone from a near lamp");  // sin 1/3, tan sqrt(1/8)
+  }
+  is({{0, 0, 1}, kFar, {-0.4, 0, 0.5, 0.2}, {0.4, 0, 0.9, 0.2}}, pi * 0.04 + 0.8 * 0.4, {0, 0}, "a limb from above");
+  {
+    // A lamp below a ball isn't shaded by it, nor one between the form and the ball.
+    const std::array<double, 4> high{0, 0, 0.8, 0.2};
+    EXPECT_NEAR((Shaded{{0, 0, -1}, kFar, high, high}.shade().area), 0, 1e-6);
+    EXPECT_NEAR((Shaded{{0, 0, 0.5}, kNear, high, high}.shade().area), 0, 1e-6);
+  }
+}
+
+TEST(Shadows, HowMuchOfTheLightIsTaken) {
+  {
+    // Its edge, the way from the form to its middle where it is round, and how much of it is there.
+    Shaded b{{0, 0, 1}, kFar, {-0.5, 0.1, 0.05, 0.3}, {0.5, 0.1, 0.05, 0.3}, 0.5, {1, 1}, {0, 0, 0}, 0.8};
+    b.form_of().shadow_softness = 0.2;
+    b.s.base(b.by, P::Opacity, constant({0.5}));
+    const FlatFrame f = b.draw();
+    for (const auto [x, y] : {std::pair(0.0, 0.1), std::pair(-0.2, 0.38), std::pair(0.3, -0.2), std::pair(0.4, 0.45), std::pair(0.7, 0.2)}) {
+      const At p = at(f, x, y);
+      const double d = std::hypot(std::max(std::fabs(p.x) - 0.5, 0.0), p.y - 0.1);
+      EXPECT_NEAR(p.v, 1 - 0.8 * 0.5 * std::clamp((0.3 - d) / 0.2 + 0.5, 0.0, 1.0) * (0.05 / 0.5 / 0.2), 1e-4) << x << " " << y;
+    }
+  }
+  {
+    // One that is smaller than its edge is soft.
+    const std::array<double, 4> ball{0, 0, 0.5, 0.05};
+    Shaded b{{0, 0, 1}, kFar, ball, ball};
+    b.form_of().shadow_softness = 0.2;
+    const At p = at(b.draw(), 0.05, 0);
+    EXPECT_NEAR(p.v, 1 - ((0.05 - std::hypot(p.x, p.y)) / 0.2 + 0.5) * 0.5, 1e-3);
+  }
+  {
+    // It ends with the way across the picture to where the light leaves the ball.
+    const std::array<double, 4> ball{0.4, 0, 0.5, 0.3};
+    Shaded b{{1, 0, 1}, kFar, ball, ball};
+    b.form_of().shadow_reach = 0.4;
+    const FlatFrame f = b.draw();
+    for (const auto [x, y] : {std::pair(-0.1, 0.0), std::pair(-0.05, 0.1), std::pair(-0.2, 0.05)}) {
+      const At p = at(f, x, y);
+      const double along = (0.9 - p.x) / std::sqrt(2), d2 = p.y * p.y + (p.x + 0.1) * (p.x + 0.1) / 2, way = (along - std::sqrt(0.09 - d2)) / std::sqrt(2);
+      EXPECT_NEAR(p.v, 1 - (0.4 - way) / 0.24, 1e-3) << x << " " << y;
+    }
+  }
+}
+
+TEST(Shadows, WithStrokesHalfTheWayToTheirMiddle) {
+  const std::array<double, 4> ball{0.1, -0.1, 0.5, 0.3};
+  Shaded b{{0, 0, 1}, kFar, ball, ball};
+  auto& t = b.form_of();
+  t.strokes = std::make_unique<S::PaintUseT>();
+  t.strokes->node = b.s.image_paint(image_data(1, 1, {255, 192, 128, 255}));
+  t.stroke_reach = 0.25;  // and a share of 0
+  const Spot s = b.shade();
+  EXPECT_NEAR(s.area, std::numbers::pi * 0.09, 0.01);
+  EXPECT_NEAR(s.middle.x, 0.1 - 0.125, 5e-3);
+  EXPECT_NEAR(s.middle.y, -0.1 - 0.125 * 64 / 127, 5e-3);
+}
+
 }  // namespace
 }  // namespace palladion::reference
