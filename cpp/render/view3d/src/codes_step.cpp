@@ -81,11 +81,13 @@ void record(const Named& by, gpu::Pipeline* codes, U first, SlotRef values, Slot
 
 void add_pipelines(Executable& x, U bits, bool given, bool posed) {
   using namespace regions::shaders;
-  const auto two = posed ? (bits == 10 ? shutter_posed_codes10() : shutter_posed_codes8())
+  const auto two = given && posed ? (bits == 10 ? shutter_given_posed_codes10() : shutter_given_posed_codes8())
+                 : posed ? (bits == 10 ? shutter_posed_codes10() : shutter_posed_codes8())
                  : given ? (bits == 10 ? shutter_given_codes10() : shutter_given_codes8()) : bits == 10 ? shutter_codes10() : shutter_codes8();
-  const auto one = posed ? (bits == 10 ? shutter_posed_one_codes10() : shutter_posed_one_codes8())
+  const auto one = given && posed ? (bits == 10 ? shutter_given_posed_one_codes10() : shutter_given_posed_one_codes8())
+                 : posed ? (bits == 10 ? shutter_posed_one_codes10() : shutter_posed_one_codes8())
                  : given ? (bits == 10 ? shutter_given_one_codes10() : shutter_given_one_codes8()) : bits == 10 ? shutter_one_codes10() : shutter_one_codes8();
-  const std::string of = std::string(posed ? "shutter.posed.codes" : given ? "shutter.given.codes" : "shutter.codes") + std::to_string(bits) + ".";
+  const std::string of = std::string(given ? "shutter.given." : "shutter.") + (posed ? "posed.codes" : "codes") + std::to_string(bits) + ".";
   for (const auto& [module, lights] : {std::pair{two, ""}, {one, "one."}}) {
     x.modules.push_back(module);
     for (U k = 0; k < 3; ++k) x.pipelines.push_back(gpu::ComputePipelineDesc{module, tile_step::kPictures[k], of + lights + tile_step::kPictures[k]});

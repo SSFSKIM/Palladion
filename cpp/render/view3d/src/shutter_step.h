@@ -25,6 +25,9 @@ inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kLists = 2 * 2;  // lists
 inline constexpr Address kOwn = 2 * kViews;
 inline constexpr Address kList = 8 + 4 * kMost;
 inline constexpr Address kThings = 8 + 5 * 4 * kMost;  // things.slang's, of one view in the middle
+// The bytes a tile of ViewLists, of one view in the middle: the things that come to it, layer after layer; from kOwnThings on its
+// own, the transparent layer's where a second view's would be; and after all tiles' the ways of what bends, pixel by pixel.
+inline constexpr Address kOwnThings = 2 * kThings, kAllThings = 5 * kThings;
 inline constexpr Address kWay = 12;  // poses.slang's Ways, of a pixel and layer
 inline constexpr U kOverlays = 8;  // the most that a shutter has
 constexpr bool overlays_fit(std::size_t n) { return n < 3 || n == 4 || n == kOverlays; }
@@ -125,6 +128,23 @@ struct Moved {
 };
 static_assert(sizeof(Moved) == 128);
 
+// The same for one view in the middle (POSED).
+struct PosedMoved {
+  Address posed, chunks, rest, own, ways;
+  float depth[2];
+  U flags, count;
+  Address k, s, more, near, motion, shapes = 0, deep = 0;
+};
+// shutter_pose.slang's PosedRef, of a given view.
+struct PosedRef {
+  U pad[4]{};
+  Address posed = 0, ways = 0;
+  U pad2[12]{};
+  Address shown = 0;
+  U pad3[6]{};
+};
+static_assert(sizeof(PosedRef) == 112);
+
 inline U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
 // The widest margin of a view, 256 px at 4K, in whole tiles, and what one has that a surface of unknown extent is in.
 inline U usual_margin(U height) { return tiles((48 * height + 1079) / 1080) * kTile; }
@@ -137,6 +157,8 @@ inline bool has_layer(const scene::Scene3& s) {
 }
 // Whether some transparent surface or card is display-referred.
 bool display_glass(const void* frame);
+// Whether a frame is described for as many views as a member draws it from: with a step in the middle of its shutter for one there.
+bool fits_views(const graph::FitContext&, bool middle);
 // Whether its motion follows from no matrix: a surface given as a formula that has another shape at another step, or copies whose
 // rows place them otherwise then.
 bool changes(const scene::Draw3&);
@@ -218,6 +240,7 @@ namespace palladion::render::view3d {
 void register_shutter_glass(graph::Registry&);
 // engine.shutter.need's and engine.shutter.motion's kinds and implementations (shutter_motion.cpp), register_shutter_lookup's first part.
 void register_shutter_motion(graph::Registry&, const ShutterOptions&);
-// engine.shutter.lookup's two members (shutter_lookup.cpp), or with `bits` their forms that end in an encoder's samples (codes_step.h).
-graph::Executable lookup_executable(bool shapes, const ShutterOptions&, std::uint32_t bits = 0);
+// engine.shutter.lookup's members (shutter_lookup.cpp), or with `bits` their forms that end in an encoder's samples (codes_step.h).
+graph::Executable lookup_executable(bool shapes, bool middle, const ShutterOptions&, std::uint32_t bits = 0);
+const char* lookup_id(bool shapes, bool middle);
 }  // namespace palladion::render::view3d

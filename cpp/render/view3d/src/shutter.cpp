@@ -1230,10 +1230,7 @@ Executable executable(const Member& member) {
     record(c, member, orders[(in[Overlay].size() > 1) + 2 * !in[Pictures].empty()]);
   };
   x.fits = [glass = member.glass, middle, cards = member.with.cards](const FitContext& c) {
-    const bool described = scene::moving_steps(*regions::FrameContext::from(c.frame).description) == 3;
-    if (middle != described) return c.within("a frame described otherwise than for this many views", 1, 0);
-    // No renderer of one view has copies whose places its poses would have to hold, nor cards that are read at each moment.
-    if (middle && !regions::FrameContext::from(c.frame).producers.view->view3d.list->copied.empty()) return c.within("copies under one view", 1, 0);
+    if (!fits_views(c, middle)) return false;
     if ((!cards || middle) && pictures_of(c.frame)) return c.within("cards read as pictures", 1, 0);
     return fits(c) && (glass || (raster_step::fits(c) && c.within("surfaces that change shape", changing_shapes(*regions::FrameContext::from(c.frame).description->scene3), 0)));
   };
@@ -1282,6 +1279,12 @@ std::uint64_t changing_shapes(const scene::Scene3& s) {
 const scene::CameraStep& camera_of(const void* frame, U step) {
   const auto& cameras = regions::FrameContext::from(frame).description->view->steps;
   return cameras[std::min<std::size_t>(step, cameras.size() - 1)];
+}
+bool fits_views(const FitContext& c, bool middle) {
+  const auto& f = regions::FrameContext::from(c.frame);
+  if (middle != (scene::moving_steps(*f.description) == 3)) return c.within("a frame described otherwise than for this many views", 1, 0);
+  // Copies have no poses here.
+  return !middle || c.within("copies under one view", f.producers.view->view3d.list->copied.size(), 0);
 }
 float range_of(const scene::CameraStep& c) {
   if (c.projection == schema::Projection::Perspective) return 0;
@@ -1578,8 +1581,10 @@ std::vector<FusedForm> shutter_codes(const Registry& r, const ShutterOptions& wi
       out.push_back(codes_step::form(kShutter, "shutter.lookup", id_of(member), bits, executable(member)));
     }
     if (r.kind(kShutterLookup))
-      for (const bool shapes : {false, true})
-        out.push_back(codes_step::form(kShutterLookup, "shutter.given", shapes ? "shutter.given" : "shutter.given.rigid", bits, lookup_executable(shapes, with, bits)));
+      for (const bool middle : {false, true}) for (const bool shapes : {false, true}) {
+        if (middle && !with.middle) break;
+        out.push_back(codes_step::form(kShutterLookup, "shutter.given", lookup_id(shapes, middle), bits, lookup_executable(shapes, middle, with, bits)));
+      }
   }
   return out;
 }

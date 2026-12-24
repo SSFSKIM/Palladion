@@ -160,7 +160,7 @@ bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
   if (!roots.two_views || roots.ids || (s3.runs.empty() && s3.cards.empty() && !scene::lit(s3))) return false;
   const std::size_t steps = scene::scene3_steps(d);
   const std::size_t over = d.overlay.size();
-  return (steps == 2 || (steps == 3 && !roots.lit) || (steps >= 4 && steps % 4 == 0)) && scene::moving_steps(d) > 1 && (over < 3 || over == 4 || over == 8);
+  return (steps == 2 || steps == 3 || (steps >= 4 && steps % 4 == 0)) && scene::moving_steps(d) > 1 && (over < 3 || over == 4 || over == 8);
 }
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
@@ -319,7 +319,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (!ov.empty() && ov[0]) comp = b.add(kOver2d, {}, {{Input::of(comp)}, {Input::of(*ov[0])}});
   } else if (pair && roots.wide[0]) {
     // The views show the shutter's two halves from about their middles (view3d's shutter_step.h, part()); both are lit as
-    // at the step after the whole's middle, or a thing that takes from both would stand out where a lamp dims.
+    // at the step after the whole's middle, or a thing that takes from both would stand out where a lamp dims. Of three steps
+    // the second is the middle, and one view there is all.
     const std::uint32_t steps = std::uint32_t(steps3), first = view_step(0, steps), second = view_step(1, steps);
     const auto what = [&](std::uint32_t step) { return Params{Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(roots.wide[0]), Value::u32(roots.wide[1])}; };
     First taken;
@@ -349,14 +350,18 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const Input light = lit(one, first, &taken);
     layer(light, first, {});
     const Input need = Input::of(b.add("engine.shutter.need", all, {surfaces, {Input::of(one)}, glass}));
-    const NodeRef two = b.add("engine.surfaces.wide", what(second), {surfaces, {need}});
-    const Input later = lit(two, second, &taken);
-    layer(later, second, {need});
-    const Input motion = Input::of(b.add("engine.shutter.motion", std::move(all), {surfaces, {Input::of(two)}, layered ? std::vector<Input>{glass[1]} : std::vector<Input>{}, {need}}));
-    const NodeRef under = b.add("engine.surfaces.under.wide", what(first), {surfaces, {motion}, {need}});
-    const Input below = lit(under, first);
+    std::vector<Input> moved{need}, lights{light}, below;
+    if (steps != 3) {
+      const NodeRef two = b.add("engine.surfaces.wide", what(second), {surfaces, {need}});
+      lights.push_back(lit(two, second, &taken));
+      layer(lights.back(), second, {need});
+      moved.push_back(Input::of(b.add("engine.shutter.motion", std::move(all), {surfaces, {Input::of(two)}, layered ? std::vector<Input>{glass[1]} : std::vector<Input>{}, {need}})));
+      const NodeRef under = b.add("engine.surfaces.under.wide", what(first), {surfaces, {moved[1]}, {need}});
+      below.push_back(Input::of(under));
+      lights.push_back(lit(under, first));
+    }
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
-                 {surfaces, {need, motion}, {light, later, below}, {Input::of(under)}, std::move(overlay_in), std::move(glass)});
+                 {surfaces, std::move(moved), std::move(lights), std::move(below), std::move(overlay_in), std::move(glass)});
   } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
                                     Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},

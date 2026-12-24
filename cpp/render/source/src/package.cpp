@@ -135,8 +135,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   if (!still && scene::light_steps(*two->scene3).value_or(2) > 1) return nullptr;  // both views are lit as at one step
   // Where a row is between the two, no renderer works out yet.
   if (!still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
-  const bool lit = two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3);
-  if (!still && lit && !(blur.lit && light_of_two(*two))) return nullptr;
+  if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two))) return nullptr;
   auto steps = scene::overlay_moments(*two, double(blur.size[1]) / two->view->frame_size[1], [&](const ir::Hash& path) {
     const auto [at, is_new] = extents_.try_emplace(path);
     if (is_new) at->second = scene::path_extent(resources_of(scene_)(path));
@@ -155,9 +154,8 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     scene::seal(*placed);
     two = std::move(placed);
   }
-  // The lit views are still two, and those among which cards are read as pictures.
-  const bool pictures = keeps(blur) && !two->scene3->cards.empty();
-  return blur.middle && !still && !lit && !pictures ? scene::with_middle(*two) : two;
+  const bool pictures = keeps(blur) && !two->scene3->cards.empty();  // among which the views are still two
+  return blur.middle && !still && !pictures ? scene::with_middle(*two) : two;
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {

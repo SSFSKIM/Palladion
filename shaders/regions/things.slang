@@ -62,12 +62,34 @@ float wayOf(PoseRows* rows, uint set, float2 at, float z) {
     return sum;
 }
 
-#ifdef LISTS_THINGS
+#ifdef LISTS_THINGS  // after moves.slang
+// What a pixel of a view in the middle shows moves by, from the opening to the close; and whether it doesn't go straight.
+float2 wayOver(Posed* posed, uint set, float2 at, float depth, float code, DescriptorHandle<Texture2DMS<float4>> shapes, DescriptorHandle<Texture2DMS<float4>> deep, Ways* waysTo, out bool curved, out float2 from) {
+    curved = false;
+    from = float2(0.0);
+    if (posesIn(set) < 2u) return float2(0.0);
+    float2 to;
+    if (bends(set)) {
+        float4 ways;
+        float2 depths;
+        shapeWays(shapes, deep, int2(at), code, ways, depths);
+        waysTo[uint(at.y) * posed->size.x + uint(at.x)].packed = uint3(packHalf2(ways.x, ways.y), packHalf2(ways.z, ways.w), packHalf2(depths.x, depths.y));
+        from = ways.xy;
+        to = ways.zw;
+    } else {
+        PoseRows* rows = rowsOf(posed) + (set & 0xffffffu);
+        from = goes(rows[0], at, depth).xy - at;
+        to = goes(rows[posesIn(set) - 1u], at, depth).xy - at;
+    }
+    curved = (!bends(set) && !goesStraight(set)) || any(abs(from + to) > 1.0);
+    return clamp(to - from, -8192.0, 8192.0);
+}
 // A tile's own, by the 256 threads of a group, each with a pixel: its motion in sharedMotion, its thing and depth here. What is
 // taken: the longest motion's, then each time what is farthest from those taken; of equals the last pixel, so nothing depends
 // on timing. `middle`: the tile's.
 groupshared uint sharedSet[256];
 groupshared float sharedDepth[256];
+groupshared uint sharedBent[8];  // a bit a pixel: it doesn't go straight
 groupshared Leads sharedLeads;
 groupshared uint sharedNear[kMost], sharedCurved, sharedLongest;
 void pickThread(uint i, bool ours, float value) {

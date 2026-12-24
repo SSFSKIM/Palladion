@@ -65,30 +65,6 @@ float rangeOf() { return g.range; }
 uint targetOf() { return g.target; }
 #endif
 
-#ifdef POSED
-// What a pixel of a view in the middle shows moves by, from the opening to the close; and whether it doesn't go straight.
-float2 wayOver(Posed* posed, uint set, float2 at, float depth, float code, DescriptorHandle<Texture2DMS<float4>> shapes, DescriptorHandle<Texture2DMS<float4>> deep, Ways* waysTo, out bool curved, out float2 from) {
-    curved = false;
-    from = float2(0.0);
-    if (posesIn(set) < 2u) return float2(0.0);
-    float2 to;
-    if (bends(set)) {
-        float4 ways;
-        float2 depths;
-        shapeWays(shapes, deep, int2(at), code, ways, depths);
-        waysTo[uint(at.y) * posed->size.x + uint(at.x)].packed = uint3(packHalf2(ways.x, ways.y), packHalf2(ways.z, ways.w), packHalf2(depths.x, depths.y));
-        from = ways.xy;
-        to = ways.zw;
-    } else {
-        PoseRows* rows = rowsOf(posed) + (set & 0xffffffu);
-        from = goes(rows[0], at, depth).xy - at;
-        to = goes(rows[posesIn(set) - 1u], at, depth).xy - at;
-    }
-    curved = (!bends(set) && !goesStraight(set)) || any(abs(from + to) > 1.0);
-    return clamp(to - from, -8192.0, 8192.0);
-}
-groupshared uint sharedBent[8];  // a bit a pixel
-#endif
 // What a pixel of the raster holds, and its motion.
 float2 resolve<let one : bool>(int2 xy, uint i = 0u) {
     float4 c[4];

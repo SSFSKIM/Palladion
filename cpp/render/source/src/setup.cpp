@@ -60,7 +60,7 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
 
 void register_two_views(graph::Registry& r, const view3d::ShutterOptions& with) {
   view3d::register_shutter(r, with);
-  if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r);
+  if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r, with);
 }
 
 }  // namespace

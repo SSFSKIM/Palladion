@@ -541,7 +541,7 @@ int main(int argc, char** argv) try {
     g.film = a[6] == "film", g.middle = a[6].ends_with('m'), g.two_views = g.film || g.middle || a[6].ends_with('v'), g.steps = g.film ? 8 : number(6);
     if (a.size() == 9) g.pool = number(7), g.window = number(8);
     const bool ladder = g.mode == "ladder";
-    require(ladder || g.mode == "cpu" || g.mode == "rate" || g.mode == "held" || g.mode == "passes" || g.mode == "dump", "no mode " + g.mode);
+    require(ladder || g.mode == "cpu" || g.mode == "rate" || g.mode == "held" || g.mode == "passes", "no mode " + g.mode);
     Row row;
     row.add("mode", g.mode), row.add("steps", a[6]), row.add("width", g.width);
     ir::Diagnostics diagnostics;

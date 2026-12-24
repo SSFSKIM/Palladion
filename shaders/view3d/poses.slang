@@ -31,9 +31,9 @@ PoseRows* rowsOf(Posed* p) { return (PoseRows*)((uint8_t*)p + p->rows); }
 // Without poses:
 static const uint kNothing = 0u;          // the empty background
 static const uint kAtRest = 1u << 24u;    // a surface that holds still before a camera that does
-static const uint kBends = 255u << 24u;   // and its draw: its points go each their own way (shape.slang)
+static const uint kBending = 255u << 24u;   // and its draw: its points go each their own way (shape.slang)
 uint posesIn(uint set) { return set >> 24u; }
-bool bends(uint set) { return set >= kBends; }
+bool bends(uint set) { return set >= kBending; }
 // Whether its places go nearly straight and evenly from the shutter's opening to its close, so that the two ends tell. (A turn of
 // nine degrees leaves 0.8 px at 1000 px from its axis.)
 bool goesStraight(uint set) { return posesIn(set) <= 3u; }

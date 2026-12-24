@@ -6,32 +6,59 @@
 #include "draw_code.slang"
 #include "surfaces.slang"
 #include "moves.slang"
+#ifdef POSED
+// For one view in the middle of the shutter, as motion.slang has it there: which thing each pixel shows, and a tile's things.
+#define LISTS_THINGS
+#include "things.slang"
+#else
 #include "distinct.slang"
+#endif
 struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
 
 struct MovedPush {
+#ifdef POSED
+    Posed* posed;
+#else
     DrawMotion* draws;
+#endif
     uint* chunks;    // view3d::chunk_draws' words
     uint4* rest;     // Surfaces', whose textures are below
+#ifdef POSED
+    Things* own;     // the tile's list, row after row, and two views' further on the transparent layer's
+    Ways* ways;      // of what bends, where something does
+#else
     List* own;       // the tile's list, row after row, and with `layers` 2 the transparent layer's, which begins as the same
     uint2 size;
     float scale;     // of the way between the two ends, where the later one is short of the interval's
     float tolerance; // px between motions that count as one
+#endif
     float2 depth;    // the raster's depth at a distance (view3d::raster_depth)
     uint flags;      // 1: in perspective; from bit 1 on how many layers there are
     uint count;      // of `chunks`; the copies' come after them
+#ifndef POSED        // whose view is whole, and has no copies
     uint* tiles;     // the tiles that the view is drawn in, x | y << 16 after eight words, or null: all of them
     Chunk* copies;
+#endif
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
-    DescriptorHandle<WTexture2D<uint2>> near;  // one over the distance, for an orthographic camera too; and one more than thingOf, 0 for none
+    // One over the distance, for an orthographic camera too; and one more than thingOf, 0 for none. POSED: the raster's depth and
+    // the set (poses.slang).
+    DescriptorHandle<WTexture2D<uint2>> near;
     DescriptorHandle<WTexture2D<float2>> motion;
     DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, where some draw changes its shape
+#ifdef POSED
+    DescriptorHandle<Texture2DMS<float4>> deep;    // fsShapeWays' second
+#endif
 };
 [[vk::push_constant]] ConstantBuffer<MovedPush> g;
+#ifdef POSED
+uint2 sizeOf() { return g.posed->size; }
+#else
+uint2 sizeOf() { return g.size; }
+#endif
 
-float2 moved<let shapes : bool>(int2 xy) {
+float2 moved<let shapes : bool>(int2 xy, uint i = 0u) {
     const uint2 k = g.k.Load(int3(xy, 0));
     const uint count = k.y >> 28;
     uint2 near = uint2(0);
@@ -50,6 +77,17 @@ float2 moved<let shapes : bool>(int2 xy) {
             }
         }
         const uint chunk = (triangle - 1u) >> (g.chunks[0] & 31u);
+#ifdef POSED
+        const uint draw = g.chunks[1u + chunk], set = setsOf(g.posed)[draw];
+        const float depth = g.depth.x + ((g.flags & 1u) != 0u ? g.depth.y / max(away, 1e-6) : g.depth.y * away);
+        bool curved;
+        float2 from;
+        motion = wayOver(g.posed, set, float2(xy) + 0.5, depth, drawCode(draw, false), g.shapes, g.deep, g.ways, curved, from);
+        if (curved) InterlockedOr(sharedBent[i / 32u], 1u << (i % 32u));
+        sharedSet[i] = set;
+        sharedDepth[i] = bends(set) ? asfloat(packed(from)) : depth;
+        near = uint2(asuint(depth), set);
+#else
         uint draw, thing;
         if (chunk < g.count) {
             thing = draw = g.chunks[1u + chunk];
@@ -61,24 +99,42 @@ float2 moved<let shapes : bool>(int2 xy) {
         const DrawMotion d = g.draws[draw];
         if (shapes && changes(d)) motion = shapeMotion(g.shapes, xy, drawCode(draw, false));
         else motion = motionOf(d, xy, g.depth.x + ((g.flags & 1u) != 0u ? g.depth.y / away : g.depth.y * away), g.scale);
+#endif
         motion = resting(motion);
     }
+#ifdef POSED
+    else {
+        sharedSet[i] = kNothing;
+        sharedDepth[i] = 0.0;
+    }
+#endif
     g.near.Store(xy, near);
     g.motion.Store(xy, motion);
     return motion;
 }
 void tile<let shapes : bool>(uint2 group, uint2 place, uint i) {
-    const uint2 tiles = (g.size + 15u) / 16u;
+    const uint2 tiles = (sizeOf() + 15u) / 16u;
+#ifndef POSED
     if (g.tiles != nullptr) group = uint2(g.tiles[8u + group.x] & 0xffffu, g.tiles[8u + group.x] >> 16u);
+#endif
     const uint2 xy = group * 16u + place;
-    const bool ours = all(xy < g.size);
+    const bool ours = all(xy < sizeOf());
     if (i == 0u) sharedGlass = 0u;
     sharedMotion[i] = 0u;
-    if (ours) sharedMotion[i] = packed(moved<shapes>(int2(xy)));
+#ifdef POSED
+    if (i < 8u) sharedBent[i] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+#endif
+    if (ours) sharedMotion[i] = packed(moved<shapes>(int2(xy), i));
     GroupMemoryBarrierWithGroupSync();
     const uint at = group.y * tiles.x + group.x;
+#ifdef POSED
+    listThings(i, ours, (sharedBent[i / 32u] >> (i % 32u) & 1u) != 0u, float2(group) * 16.0 + 8.0, g.posed, g.own + at);
+    if (i == 0u && g.flags >> 1u > 1u) g.own[2u * tiles.x * tiles.y + at].n = 0u;  // motion.slang's csGlassMotion fills it
+#else
     distinct(i, ours, kMost, g.tolerance, g.own + at);
     if (i == 0u && g.flags >> 1u > 1u) g.own[2u * tiles.x * tiles.y + at] = g.own[at];
+#endif
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
@@ -87,6 +143,7 @@ void csMoved(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_G
 [numthreads(16, 16, 1)]
 void csMovedShapes(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true>(gid.xy, lid.xy, i); }
 
+#ifndef POSED
 void under<let shapes : bool>(uint group, uint2 place) {
     const uint at = g.tiles[8u + group];
     const uint2 xy = uint2(at & 0xffffu, at >> 16u) * 16u + place;
@@ -98,3 +155,4 @@ void csMovedUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csMovedUnderShapes(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<true>(gid.x, lid.xy); }
+#endif

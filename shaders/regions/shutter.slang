@@ -71,7 +71,7 @@ struct ViewRef {
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
     DescriptorHandle<Texture2D<float2>> motion0;  // the rest as below
-    DescriptorHandle<Texture2D<uint2>> near0;     // one over the distance, and one more than the draw; 0 where nothing is
+    DescriptorHandle<Texture2D<uint2>> near0;     // one over the distance, and one more than the draw; 0 where nothing is. POSED: Shown (shutter_pose.slang)
     DescriptorHandle<Texture2D<float2>> motion1;
     DescriptorHandle<Texture2D<float2>> near1;    // kNone at the edge of something solid before the layer, whose light is the whole pixel's
     DescriptorHandle<Texture2D<float4>> glass;
@@ -335,6 +335,10 @@ void apart(inout float4 ow, inout float3 s) {
     s = ow.xyz;
     ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
 }
+#ifdef POSED
+// The raster's depth as the textures of halves keep it (view3d/draw_code.slang).
+float keptOf(float z) { const float range = g.p->range[0]; return roundHalf(range > 0.0 ? 1.0 / (1.0 + (1.0 - z) * range) : z); }
+#endif
 #ifdef GIVEN
 // A given view's nearness, where a transparent layer is compared with it as that keeps its own (view3d/draw_code.slang).
 static const uint KEPT = 64u;
@@ -342,6 +346,9 @@ float solidNear(ViewRef r, int3 p) {
     const uint2 v = r.near0.Load(p);
     if (v.y == 0u) return -1.0;
     const float near = asfloat(v.x);
+#ifdef POSED
+    return keptOf(near);
+#endif
     if ((g.flags & KEPT) == 0u) return near;
     const float2 depth = r.index == 0u ? g.p->depth.xy : g.p->depth.zw;
     const float range = g.p->range[r.index];
