@@ -91,6 +91,15 @@ self.play(self.camera.animate.move_to((0, 0, 40)))
 5. Bands in dark gradients on 8-bit outputs (with C4); nothing crawls in motion.
 6. Metal. Then glass balls and ellipsoids; the air's grid, for things that shade a shaft, with 3d-light.
 
+## Asked for by the science films
+
+From `science-animation`'s shots, 2026-12-25. Times are an L40S's; an L4 takes three to five times as long.
+
+- **Balls of a molecule** (before the clouds): 4,516 atoms over 55 px across, 574 residues at 55 to 35, 160 balls at 35 to 25, 64 at 25 to 15; closer in, 16 balls and a skin never pass. Coarser sets come out 2 to 13% too bright, which one number for each corrects; a hard swap shows, one spread over four frames doesn't. Leaving out what is hidden matters more than fewer balls: of 4,552 placed, 385 are seen. By rays against boxes with the hit by formula .23 to .5 ms, mesh-shader squares with the depth by formula .5 to .7.
+- **Lines of light** (field lines): typically 48,000 pieces a frame, at most 65,000, touching 22 to 49% of all pixels, one or two over a pixel in the middle and 32 at most. Squares blended by the raster, .12 ms at 1080p, eight moments .85, beat a list for each tile; the wide part of their halo comes from the lines' light alone in the finish, the narrow part from the square. A line's record holds its places unevenly spaced (dense where it turns), a brightness for each frame (a line jumps between two computed states, and has to go out and come back or the shutter draws a sheet of light that never was), and its halo's share and width. A core 8 to 12 times as bright as white looks like light, 30 like a neon tube.
+- **An aurora** is no bundle of lines, whose ribs lie over a thousand to a pixel, but a ribbon with a brightness across its height.
+- **Gas from a grid** of 512: mixed once a frame into one of 256, and one reading a step, 4 ms at 1080p; 8 bits are enough, and a grid of 128 shows.
+
 ## Accepted when
 
 - Every form, alone and together, before and behind solids, glass and cards, is within 4 of 255 of many small steps at any pixel and 0.4 RMS, on both GPUs.

@@ -247,6 +247,13 @@ struct AirSum {
     float3 adds;                 // of light alone: scene light,
     float3 hides;                // and, as it is shown, one less it
 };
+// Of what covers, 32 of them from 32 v on, those that lie in a tile, but for layer k.
+uint airOthers(uint* bits, uint covering, uint v, uint k) {
+    uint o = bits[v];
+    if (32u * (v + 1u) > covering) o &= (1u << (covering & 31u)) - 1u;
+    if (v == k / 32u) o &= ~(1u << (k & 31u));
+    return o;
+}
 // The air at a place of the picture, in px, up to the distance s along the view. Each layer there asks, at two places of
 // what is seen of it, how much of what covers lies before it; together those that cover take exactly what all of them
 // take. Nothing is kept from one to the next, so any number may lie in a tile.
@@ -266,8 +273,10 @@ AirSum airSum(AirHead* air, float2 place, float s, float t = 0.0) {
             const AirLayer l = layer[k];
             const bool covers = (l.kind & AIR_COVERS) != 0u, shown = (l.kind & AIR_SHOWN) != 0u;
             const AirRow line = airRow(row + k * moments, moments, t);
+            bool asks = false;
+            for (uint v = 0; v < coverWords; ++v) asks = asks || airOthers(bits, covering, v, k) != 0u;
             float amount, gone = 0.0;
-            float2 at;
+            float2 at = float2(0);
             if ((l.kind & AIR_KIND) >= AIR_CONE) {
                 AirLight r;
                 if (!airLight(l, line, q, s, r)) continue;
@@ -278,22 +287,19 @@ AirSum airSum(AirHead* air, float2 place, float s, float t = 0.0) {
                 amount = min(r.run(s) - r.run(0.0), covers ? 80.0 : 1e30);
                 if (!(amount > 0.0)) continue;
                 gone = 1.0 - exp(-amount);
-                at = covers ? float2(r.reach(0.0, -log(1.0 - 0.2113249 * gone)), r.reach(0.0, -log(1.0 - 0.7886751 * gone)))
-                            : float2(r.reach(0.0, 0.2113249 * amount), r.reach(0.0, 0.7886751 * amount));
+                if (asks)
+                    at = covers ? float2(r.reach(0.0, -log(1.0 - 0.2113249 * gone)), r.reach(0.0, -log(1.0 - 0.7886751 * gone)))
+                                : float2(r.reach(0.0, 0.2113249 * amount), r.reach(0.0, 0.7886751 * amount));
             }
             float2 before = float2(0);
-            for (uint v = 0; v < coverWords; ++v) {
-                uint others = bits[v];
-                if (32u * (v + 1u) > covering) others &= (1u << (covering & 31u)) - 1u;
-                if (v == w) others &= ~(left & (~left + 1u));
-                for (; others != 0u; others &= others - 1u) {
+            for (uint v = 0; v < coverWords; ++v)
+                for (uint others = airOthers(bits, covering, v, k); others != 0u; others &= others - 1u) {
                     const uint j = 32u * v + firstbitlow(others);
                     AirRun c;
                     if (!airRun(layer[j], airRow(row + j * moments, moments, t), q, s, half_, c)) continue;
                     const float from = c.run(0.0);
                     before += clamp(float2(c.run(at.x), c.run(at.y)) - from, 0.0, c.run(s) - from);
                 }
-            }
             const float seen = 0.5 * (exp(-before.x) + exp(-before.y));
             if (covers) {
                 const float share = gone * seen;

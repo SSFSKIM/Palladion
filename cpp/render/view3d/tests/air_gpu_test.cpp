@@ -5,6 +5,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <map>
+#include <memory>
 #include <numbers>
 #include <thread>
 
@@ -420,6 +422,122 @@ TEST(AirGpu, WhatIsThinnerThanAPixelHoldsStill) {
     EXPECT_NEAR(lo, light, .07 * light);
     EXPECT_NEAR(hi, light, .07 * light);
     EXPECT_GT(dim, .7 * bright);
+  }
+}
+
+// How long the GPU works at a frame, in ns; and at each kind of pass, of a frame that is timed by passes.
+void interval(gpu::Device& d, Frame& f, A& whole, std::map<std::string, A>* passes) {
+  std::string why;
+  ASSERT_EQ(f.inst.instance->units.size(), 1u);
+  const Unit& unit = f.inst.instance->units[0];
+  auto a = testing::serial_admit(d, unit.reservation);
+  ASSERT_TRUE(a.frame) << a.what;
+  ASSERT_TRUE(prepare(*f.inst.instance, 0, *a.frame, f.ctx, &why)) << why;
+  auto rec = d.record(a.frame, unit.graph, unit.bindings, unit.labels);
+  ASSERT_TRUE(record(*f.inst.instance, 0, *rec, d, f.ctx, &why)) << why;
+  std::vector<gpu::SegmentRef> segs;
+  for (U s = 0; s < unit.graph.segments.size(); ++s) segs.push_back({rec, s});
+  const auto done = d.wait(d.submit(segs));
+  ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
+  whole = done.gpuEndNs - done.gpuStartNs;
+  A last = 0;
+  bool open = false;
+  std::string name;
+  for (U p = 0; passes && p < unit.passes.size(); ++p) {
+    const PassSite& s = unit.passes[p];
+    if (s.kind == PassSite::Kind::Work) name = f.inst.instance->works[s.work].implementation + " " + f.inst.instance->works[s.work].fragment->passes.at(s.tmpl).name;
+    if (s.kind != PassSite::Kind::Timestamp) continue;
+    const auto t = rec->timestamp(p);
+    ASSERT_TRUE(t && *t && *t != gpu::kTimestampNotYet);
+    if (open) (*passes)[name] += *t - last;
+    last = *t, open = !open;
+  }
+  a.frame->release();
+  d.reclaim();
+}
+
+// What a frame takes at 1080p with this and that in the air. For a GPU that nobody else uses (tools/measure --hold-clocks), with
+// PALLADION_VIEW_TIMING the number of rounds; a round draws every one of them, and the middle one of all rounds is told.
+TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
+  const char* asked = std::getenv("PALLADION_VIEW_TIMING");
+  if (!asked) GTEST_SKIP() << "timed where PALLADION_VIEW_TIMING says how often";
+  auto options = tk::options();
+  options.validation = false, options.submissionTiming = true, options.reclaimThread = false, options.reclaimIdleMs = 0;
+  PLD_GPU_OPEN(dev, options);
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  const auto lamps = [](U n) {
+    std::vector<scene::Density> out;
+    for (U k = 0; k < n; ++k)
+      out.push_back(density(Kind::Halo, false, kScene, {1, .7f, .3f}, 2, placed({-6. + 12. * k / n, std::sin(k * 2.4) * 2.5, std::cos(k * 1.7) * 3}, {1.2, 1.2, 1.2}), .1f));
+    return out;
+  };
+  const auto wide = [](Kind kind, D3 s, float a, double x = 0) {
+    auto d = density(kind, false, kScene, {.5f, .7f, 1}, .6f, placed({x, 0, 1}, s), a);
+    if (kind >= Kind::Cone) d.pose[0].turn = {0, float(s[0]), 0, 0, 0, 0, float(s[1]), 0, float(s[2]), 0, 0, 0, 0, 0, 0, 1}, d.pose[0].at = {-s[2] / 2, x, 0};
+    return d;
+  };
+  const auto haze = density(Kind::Haze, true, kScene, {.6f, .62f, .7f}, .05f, {}), low = density(Kind::Haze, true, kScene, {.7f, .5f, .4f}, .25f, upward(-1.5), .8f);
+  const auto glow = wide(Kind::Halo, {14, 14, 14}, .1f), ball = wide(Kind::Ball, {14, 14, 14}, 0);
+  const auto cone = wide(Kind::Cone, {6, 6, 16}, .1f), shaft = wide(Kind::Shaft, {5, 5, 16}, .2f);
+  const auto with = [](std::vector<scene::Density> a, const std::vector<scene::Density>& b) { return a.insert(a.end(), b.begin(), b.end()), a; };
+  std::vector<scene::Density> glows, cones;
+  for (int k = 0; k < 8; ++k) glows.push_back(wide(Kind::Halo, {14, 14, 14}, .1f, k * .4 - 1.4)), cones.push_back(wide(Kind::Cone, {6, 6, 16}, .1f, k * .2 - .7));
+  struct Shot {
+    const char* name;
+    AirShot s;
+    bool lit = false;
+    std::unique_ptr<Frame> whole = {}, split = {};
+    std::vector<A> ns = {};
+    std::map<std::string, std::vector<A>> passes = {};
+  };
+  std::vector<Shot> shots;
+  for (const bool glass : {false, true}) {
+    const auto& cubes = glass ? with_glass() : kSolids;
+    const auto add = [&](const char* name, std::vector<scene::Density> air) { shots.push_back({name, {cubes, std::move(air), false, 1920, 1080}}); };
+    add(glass ? "glass, nothing" : "nothing", {});
+    add(glass ? "glass, a glow everywhere" : "a glow everywhere", {glow});
+    add(glass ? "glass, a glow in a haze" : "a glow in a haze", {glow, haze});
+    if (glass) continue;
+    add("a soft ball everywhere", {ball});
+    add("a haze", {haze});
+    add("a haze on the ground", {low});
+    add("a cone", {cone});
+    add("a shaft", {shaft});
+    add("a lamp", lamps(1));
+    add("24 lamps", lamps(24));
+    add("24 lamps in a haze", with(lamps(24), {haze}));
+    add("8 glows everywhere", glows);
+    add("8 cones", cones);
+  }
+  for (Shot& s : shots) {
+    const auto desc = describe(meshes, s.s);
+    const Ask ask{.width = s.s.width, .height = s.s.height, .transform = "Khronos PBR Neutral"};
+    std::vector<std::uint8_t> got;
+    ASSERT_NO_FATAL_FAILURE(draw(desc, ask, got)) << s.name;
+    for (auto* f : {&s.whole, &s.split}) {
+      *f = std::make_unique<Frame>();
+      (*f)->ctx.time_each_pass = f == &s.split;
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, draw.reg, draw.pl, desc, meshes, draw.store, ask, **f)) << s.name;
+    }
+  }
+  for (int round = std::atoi(asked) + 1; round-- > 0;)
+    for (Shot& s : shots) {
+      A ns = 0;
+      std::map<std::string, A> passes;
+      ASSERT_NO_FATAL_FAILURE(interval(*dev, *s.whole, ns, nullptr)) << s.name;  // the one before may have left the caches cold
+      ASSERT_NO_FATAL_FAILURE(interval(*dev, *s.whole, ns, nullptr)) << s.name;
+      s.ns.push_back(ns);
+      ASSERT_NO_FATAL_FAILURE(interval(*dev, *s.split, ns, &passes)) << s.name;
+      for (const auto& [name, t] : passes) s.passes[name].push_back(t);
+    }
+  const auto middle = [](std::vector<A> v) { return std::ranges::nth_element(v, v.begin() + v.size() / 2), double(v[v.size() / 2]) * 1e-6; };
+  for (const Shot& s : shots) {
+    std::printf("[air] %-26s %7.3f ms (least %.3f), %+.3f;", s.name, middle(s.ns), double(std::ranges::min(s.ns)) * 1e-6,
+                middle(s.ns) - middle(shots[std::string(s.name).starts_with("glass") ? shots.size() - 3 : 0].ns));
+    for (const auto& [name, t] : s.passes)
+      if (middle(t) > .002) std::printf(" %s %.3f", name.c_str(), middle(t));
+    std::printf("\n");
   }
 }
 
