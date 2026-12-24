@@ -89,6 +89,12 @@ class Lens:
         self._moments: dict[int, _When] = {}
         self._swaps: dict[int, list] = {}
         self._shows: dict[tuple, set] = {}  # what an item brings on or takes off, by the ids of the nodes
+        self._absent: dict[tuple, set] = {}
+
+    def moved(self) -> None:
+        """Some objects have another node above them now (`Seats.take`)."""
+        self._moments.clear()
+        self._shows.clear()
 
     # -- the moments ------------------------------------------------------------------------------
     def begun(self, play, item) -> bool | None:
@@ -234,10 +240,13 @@ class Lens:
         h = self._origin(handle)
         return self.members.name(h, self.moment(item), itself=self.itself(item, h))
 
-    def family(self, item, handle) -> list:
-        """What `handle` means in `item` and what that holds then, at any depth."""
+    def family(self, item, handle, but=()) -> list:
+        """What `handle` means in `item` and what that holds then, at any depth. `but`: the ids of nodes, what is in the
+        objects of which is left out."""
         h, when = self.name(item, handle), self.moment(item)
-        return list(_in(h, lambda x: self.members.members(x, when)).values()) if self.members.touches(h) else h.get_family()
+        if not but and not self.members.touches(h):
+            return h.get_family()
+        return list(_in(h, lambda x: () if x.node is not None and id(x.node) in but else self.members.members(x, when)).values())
 
     def slots(self, item, h, itself: bool = False) -> tuple[tuple, frozenset]:
         """What is in `h` as `item` begins, and by which changes. `itself`: for what `item` means by its own name."""
@@ -263,8 +272,9 @@ class Lens:
                 places = [p.h for p in places]
             else:
                 places = members.acts(h, when)
-            had = {id(m) for m in members_now(h)}
-            return [m for m in places if id(m) in had or id(m) not in its]  # what came into it and is elsewhere in the root
+            had, seats = {id(m) for m in members_now(h)}, self.compiler.__dict__.get("seats")
+            return [m for m in places if (id(m) in had or id(m) not in its)  # what came into it and is elsewhere in the root
+                    and (h.node is not None or seats is None or (s := seats.seat_of(m)) is None or id(s.owner) not in its)]
 
         def resolve(h):
             key = id(h)
@@ -284,10 +294,9 @@ class Lens:
                     f"TRANSFORM_OWNER: {_site(item)} sets the slots of {h!r} after a ReplacementTransform of one of "
                     "its items, whose new shape stands where the target stood and has no slot. Play the pose before the "
                     "transform, or move the items themselves (`item.animate.shift(...)`).")
-            elif h._owns_members():
-                raise NotImplementedError(
-                    f"TRANSFORM_OWNER: {_site(item)} reaches a changed member of {h!r} "
-                    "which has its own node. Transform the whole owner instead.")
+            elif h._owns_members() and any(id(m) not in {id(x) for x in old} and id(m) not in self._origins and (
+                    (s := self.compiler.seats.seat_of(m)) is None or s.owner is not h) for m in now):
+                view = h  # what came stands beside it, in the scene (`seats.py`)
             else:
                 view = _beside(h, now)
             if view is not h:
@@ -298,6 +307,22 @@ class Lens:
 
         tree = resolve(members.name(root, when, itself=itself))
         return Stands(tree, tuple(tree.family_nodes()))
+
+    def out_of(self, item, top) -> set:
+        """The ids of the nodes under `top`, one that `item` brings on, of what isn't in it then: what another took the
+        place of, and what takes a place in it later."""
+        from .presence import _subtree
+
+        got = self._absent.get((id(item), id(top)))
+        if got is None:
+            got, seats = set(), self.compiler.__dict__.get("seats")
+            for owner in {id(o): o for n in _subtree(top) if (o := getattr(n, "_palladion_owner", None)) is not None
+                          and o.node is n and not getattr(o, "LAYS_OUT", False) and self.members.touches(o)}.values():
+                its = {id(m.node) for m in owner.get_family() if m.node is not None}
+                its |= {k for k, s in (seats.under if seats is not None else {}).items() if s.owner is owner}
+                got |= its - {id(m.node) for m in self.at(item, owner, itself=True).tree.get_family() if m.node is not None}
+            self._absent[id(item), id(top)] = got
+        return got
 
     def left_by(self, item) -> list:
         """`(what a scene.remove was given, what took its place and stays on the screen)` for each it finds replaced."""

@@ -403,9 +403,9 @@ class PresenceMixin:
 
     def _taken_off(self, item, objects) -> list[Node]:
         """What `item` takes off at its end: not what it put in the place of that, which may hold a part of it."""
-        nodes = [n for h in objects for n in self._nodes_at(item, h)]
-        kept = {id(n) for _, target in self.lens.swaps(item) for top in self._nodes_at(item, target) for n in _subtree(top)}
-        return [n for n in nodes if id(n) not in kept] if kept else nodes
+        targets = [t for _, t in self.lens.swaps(item)]
+        kept = {id(n) for t in targets for top in self._nodes_at(item, t) for n in _subtree(top)}
+        return [n for h in objects for n in self._nodes_at(item, h) if id(n) not in kept or any(h is t for t in targets)]
 
     def _declared(self, item, name: str) -> list:
         """What `item` says of who is there (`name`, one of its presence methods)."""
@@ -496,8 +496,9 @@ class PresenceMixin:
     def _brings(self, top: Node, n: Node, item: Item) -> bool:
         """Whether `item`'s introduction of `top` brings `n`, a node under it, on: a member a pose not yet played
         holds, or one released before `item`, stays off with what it holds."""
+        out = self.lens.out_of(item, top) if n is not top and self.lens.changers else ()
         while n is not top:
-            if self._waits(n, item) or self._released_before(id(n), item):
+            if id(n) in out or self._waits(n, item) or self._released_before(id(n), item):
                 return False
             n = n.parent
         return True
@@ -589,7 +590,8 @@ class PresenceMixin:
                         p.family = tuple(of_several) if len(of_several) > 1 else ()
                         if slots and slot is not None:
                             p.until = _Event(0.0, ends_at[id(item)], "end", item, order + 1)
-                skip: set[int] = set()
+                out = self.lens.out_of(item, top) if self.lens.changers else ()
+                skip = {id(x) for n in _subtree(top) if id(n) in out for x in _subtree(n)} if out else set()
                 for n in _subtree(top):  # introducing a node introduces what it owns
                     if id(n) in skip:
                         continue

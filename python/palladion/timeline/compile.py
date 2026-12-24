@@ -60,6 +60,7 @@ from . import solve
 from . import moments, moves, trails
 from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
+from .seats import Seats
 from palladion.expr import Expr
 
 INT64_MAX = T.INT64_MAX
@@ -669,6 +670,9 @@ class Compiler(PresenceMixin):
             start, end = self._interval_frames(beat, self.require_solve())
             n = end - start
             self._member_clocks(group, beat, n, short if n * self.core.frame == beat.min else long)
+        self.seats = Seats(self)
+        if self.lens.changers:
+            self.seats.take()
         for h in self._declaring_handles():  # what stays live under an animation, before any clip is written
             declare = getattr(h, "_declare_live", None)
             if declare is not None:
@@ -683,6 +687,7 @@ class Compiler(PresenceMixin):
             self.shapes.write()
         self.moves.make_one(self)  # the clips of a place that overlap, before anything reads them
         self._updaters("_emit_updaters")
+        self.seats.write()
         self._check_clocked()
         self._check_stretches()
         self._check_tilts()

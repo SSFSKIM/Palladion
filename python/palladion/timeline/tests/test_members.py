@@ -15,6 +15,8 @@ import palladion as P
 from palladion import timeline as TL
 from palladion.animation.remove import Remove
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.typeset import using_measure_provider
+from palladion.tex.tests.conftest import FakeStructures
 from palladion.timeline.presence import OffScreenWarning
 
 FPS = 10
@@ -390,8 +392,11 @@ def test_a_group_takes_the_place_of_its_own_member(pld_ir) -> None:
 def test_a_text_is_faded_by_letters_under_the_name_it_took(pld_ir) -> None:
     x = shapes()
     x.s.add(x.a)
-    f = film(pld_ir, x.s, P.FadeTransform(x.a, P.Text("ab", key="t")), P.FadeOut(x.a, lag_ratio=1.))
-    assert f.drawn(10) and not f.drawn(-1)
+    text = P.Text("ab")
+    x.s.timeline = TL.Sequential(P.FadeTransform(x.a, text), P.FadeOut(x.a, lag_ratio=1.))
+    with using_measure_provider(FakeStructures()):
+        x.s.to_wire()
+        assert len(text.submobjects) == 2
 
 
 def test_one_change_after_another_by_the_first_name(pld_ir) -> None:

@@ -49,10 +49,13 @@ from . import in_frame
 # other): an owner lives exactly as long as something reaches it, a member that is still
 # held included, and an unreferenced owner and its subtree are collected together.
 _OWNER = "_palladion_owner"
+# A node a compile makes in an owner's for what takes the place of a part of it, which stands there where the scene had
+# it (`timeline.seats`): what it holds is in the scene's own coordinates, as something no owner holds.
+SEAT = "_palladion_seat"
 
 
-def register_owner(owner) -> None:
-    setattr(owner.node, _OWNER, owner)
+def register_owner(owner, node: Node | None = None) -> None:
+    setattr(owner.node if node is None else node, _OWNER, owner)
 
 
 def owner_of(handle):
@@ -60,7 +63,7 @@ def owner_of(handle):
     placed). It agrees with `held`: both are the rule `settle` places nodes by."""
     n = handle.node
     p = None if n is None else n.parent
-    return None if p is None else getattr(p, _OWNER, None)
+    return None if p is None or hasattr(p, SEAT) else getattr(p, _OWNER, None)
 
 
 def placed_by_layout(handle) -> bool:
