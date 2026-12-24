@@ -4,16 +4,18 @@
 #include <span>
 
 #include "scenes.h"
+#include "surfaces_here.h"
 
 namespace palladion::render::shadows::test {
 namespace {
 namespace tk = gpu::testkit;
 
-#define PLD_SHADOWS_OPEN(dev)                      \
-  gpu::DeviceOptions dev##Options = tk::options(); \
-  dev##Options.rays = true;                        \
-  PLD_GPU_OPEN(dev, dev##Options);                 \
-  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+#define PLD_SHADOWS_OPEN(dev)                       \
+  gpu::DeviceOptions dev##Options = tk::options();  \
+  dev##Options.rays = true;                         \
+  PLD_GPU_OPEN(dev, dev##Options);                  \
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts()); \
+  if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
 
 const Box kFloor{{0, 0, -.5f}, {8, 8, .5f}};
 

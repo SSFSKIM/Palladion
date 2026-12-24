@@ -44,6 +44,7 @@ DeviceOptions steadyOptions() {
 
 TEST(SteadyFrame, APipelinedLoopAfterABurstFreesAndCreatesNothingOnAFramesPath) {
     PLD_GPU_OPEN(d, steadyOptions());
+    if (testkit::guards(*d)) GTEST_SKIP() << testkit::kGuarded;
     Kernels k(*d);
     auto mix = k.compute(shaders::differential(), "csMix");
     ASSERT_TRUE(mix);
@@ -104,6 +105,7 @@ TEST(SteadyFrame, APipelinedLoopAfterABurstFreesAndCreatesNothingOnAFramesPath) 
 
 TEST(SteadyFrame, TwoAlternatingShapesFreeAndCreateNothingOnceBothAreWarm) {
     PLD_GPU_OPEN(d, steadyOptions());
+    if (testkit::guards(*d)) GTEST_SKIP() << testkit::kGuarded;
     Kernels k(*d);
     auto mix = k.compute(shaders::differential(), "csMix");
     ASSERT_TRUE(mix);

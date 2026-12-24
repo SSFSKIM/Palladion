@@ -156,9 +156,8 @@ inline Options fronted(Options o = {}) {
   o.front_from = 0;
   return o;
 }
-// `group`: which of the two a preset resolves to, N5's or today's.
-inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o = records(), const char* group = kGroup,
-                                                              bool stepped = false) {
+// With the overlay's other group registered beside it, as in production.
+inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o = records(), bool stepped = false) {
   graph::Registry r;
   graph::register_today_kinds(r);
   graph::register_engine_forms(r);
@@ -166,19 +165,17 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   overlay2d::ensure_overlay_form(r);
   std::string error;
   if (!r.add_form(regions::overlay_tiled_form(), &error)) throw std::logic_error(error);
-  if (std::string_view(group) == kGroup) register_tiled_capture(r, stepped);
-  else overlay2d::test::register_capture(r);
-  // Beside the overlay node of today, as S will find it.
-  overlay2d::Options today;
-  today.line = false;
-  overlay2d::register_overlay2d(r, today);
+  register_tiled_capture(r, stepped);
+  overlay2d::Options other;
+  other.line = false;
+  overlay2d::register_overlay2d(r, other);
   register_coverage2d(r, o);
   register_layer2d(r, o), register_parts2d(r, o);
   if (!r.prefer(kLayerKind, gpu::DeviceClass::AppleTile, {kGroup}, &error)) throw std::logic_error(error);
   for (const char* kind : {kLayerKind, kPartsKind})
     if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {kGroup}, &error)) throw std::logic_error(error);
   for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
-    if (std::ranges::any_of(r.members(kKind, group), [&](const auto* m) { return m->runs_on(c); }) && !r.prefer(kKind, c, {group}, &error)) throw std::logic_error(error);
+    if (std::ranges::any_of(r.members(kKind, kGroup), [&](const auto* m) { return m->runs_on(c); }) && !r.prefer(kKind, c, {kGroup}, &error)) throw std::logic_error(error);
   return r.freeze();
 }
 

@@ -1,18 +1,20 @@
 # Paired Classroom raw throughput (on demand only)
 
-The question is how many whole moving frames each renderer delivers into
-CPU memory on the same hardware. This is **not** a codec, disk or cold-start
+The question is how many whole moving frames the frame loop delivers into
+CPU memory. This is **not** a codec, disk or cold-start
 measurement. The full validation route in [README](README.md) checks actual
-movies. Its synchronous legacy pixel fetch is not a throughput baseline.
+movies.
 
-Use a booked, otherwise idle native host and a release build containing
-#633, #626, the loop's context and #637. The optional regions arm also
-needs #636 and its graph prerequisite. No daemon. From the project root in
-`tools/env` after building the same three executable targets:
+`--old` adds the arm `legacy`: the time of the renderer that the loop replaces. Use it only where
+a default moves to the loop (a Mac, pictures), so that nobody is moved to a slower renderer. Its
+pictures are compared with nothing but its own.
+
+Use a booked, otherwise idle native host and a release build. No daemon. From the project root in
+`tools/env` after building `pld-ir` and `pld-first-3d` (and `pld-source-legacy` for `--old`):
 
 ```sh
 python3 -u cpp/render/source/tests/rate.py build/classroom-rate
-# On a build with #636, include the third renderer in the same experiment:
+# The loop's arms with the swept fold and recycled views:
 python3 -u cpp/render/source/tests/rate.py build/classroom-rate-regions --regions
 # One size, or one step count, alone. Neither option changes what a case measures:
 python3 -u cpp/render/source/tests/rate.py build/classroom-rate-1080 --regions --sizes 1080 --steps 1 8
@@ -36,22 +38,22 @@ neither stationary hold. No frame-cache hits or repeat shortcuts.
   their meshes; one that a measured frame is the first to draw loads inside.
   The loop recreates the source for each
   job but reuses the scene workers, device, engine and capacity learning.
-  The legacy delegate stays alive between warm-up and measurement. Neither
-  renderer gets a prebuilt list of measured render commands or snapshots.
+  The old renderer stays alive between warm-up and measurement. Neither
+  gets a prebuilt list of measured render commands or snapshots.
 - Inside: dispatch through last ordered delivery and sink drain, including
   evaluation, snapshots or frame descriptions, preparation, scheduling,
   actual rendering, retries and readback. Each raw callback reads 512 words of the frame
   where it lies and copies only the last 16 frames, to check them. Copying them all takes
   one thread 1.7 ms at 1080p and 6.5 ms at 4K on the L4, which caps any renderer near 600
   and 150 frames a second; `--copy` does it, for a consumer that keeps the frames.
-- Legacy uses the daemon's default FrameOptions and preset tuning. Report
+- `legacy` uses the daemon's default FrameOptions and preset tuning. Report
   slots and Tier 0 pool size (including the caller, resolving automatic
   to hardware concurrency), not a limit on all CPU threads. K7's raw sink
   rotates four buffers and copies the final texture on a separately
   submitted RHI encoder. The loop uses its raw sink: the output shader itself writes the readback
   hold, consumed on the stream thread. An arm's name ends in its settings,
   POOLxWINDOW: pool threads, and frames of the job worked on at once. The
-  first run was 3x3, today's three slots. A pool wider than the window has
+  first run was 3x3. A pool wider than the window has
   little to do when frames are light, so the default is every CPU with a
   window of 4 and 16, and at eight steps also 3x3 and a window of 8. At 4K,
   where a frame is charged 1.4 GB or more, the widest is 7. A third
@@ -72,8 +74,7 @@ neither stationary hold. No frame-cache hits or repeat shortcuts.
 - Outside: hashing, result I/O, teardown, FFmpeg and decode. No encoder
   runs in this comparison. A separate validation-on invocation of **each**
   arm at each size provides its own ordered RGBA8 digest. A changed byte,
-  missing frame, incomplete run or device error rejects the measurement;
-  legacy-vs-loop arithmetic differences are not a same-arm stability test.
+  missing frame, incomplete run or device error rejects the measurement.
   Before timing, the regions reference must also match plain exactly:
   restricting work is not a change of arithmetic.
   Both use the smaller fold, so this says nothing about the fold itself:
@@ -89,7 +90,7 @@ product store as submissions were made. Those two are samples: a charge that
 came and went between submissions is not in them. The reference also renders one frame by itself first:
 `one_frame_bytes` is that frame's charge. These come from the engine's test
 hooks, which a rate run does not install, and frames in flight depend on
-timing, so read those from the profile. The legacy renderer has no such
+timing, so read those from the profile. The old renderer has no such
 counters: its frames in flight are its `slots`.
 
 `device_peak_bytes` is the same measure for every arm: the whole device's
@@ -114,7 +115,7 @@ the measured stream, read from the kernel before and after it. In
   `gpu_layer_busiest`, which is the completion thread unless something is wrong.
   The driver's own unnamed threads are counted there too.
 - `copy_ms_per_frame`: the copy into this program's memory, on the stream's
-  thread or, in today's renderer, on the job's. Both renderers pay it and it is
+  thread or, in the old renderer, on the job's. It is
   in the rate, but it is left out of `busiest` and of `stream`: at 25 GB/s for
   1080p at 3,000 frames a second, no loop could stay under the figure with it.
 
@@ -126,7 +127,7 @@ front of the loader's. In a warm loop they should be near zero.
 ## The card's clocks
 
 An idle card slows down, and an arm that leaves gaps lets it idle. Around every timed
-sample and profile, of today's renderer too, `nvidia-smi` is read every 100 ms, and
+sample and profile, `nvidia-smi` is read every 100 ms, and
 `clocks` gives the P-state, core and memory clock over the measured stream alone: lowest,
 median, and the most the card allows, with the power drawn and NVML's reasons for a lower clock. Nothing holds them, since nothing does for a user. If an
 arm's are below the most, its fps is not its work's alone: repeat it with the clocks held.
@@ -148,7 +149,7 @@ regions is not, nor 4K at eight steps, where plain does not fit.
 The clocks of each of these runs are in `node_clocks`: compare two only if they agree. Both arms
 fold the steps with the same 32-byte record a pixel, but regions may skip tiles where nothing moves,
 so its composite at eight steps can cost less than plain's.
-Today's renderer gives its own passes: `step3d` contains the ones listed after it but `composite`.
+The old renderer gives its own passes: `step3d` contains the ones listed after it but `composite`.
 Its copy out is not among them.
 
 ## The long job
@@ -176,7 +177,7 @@ a noisy comparison is not evidence of a few-percent change.
 
 GPU timestamps can perturb the work. Collect a separate, untimed-for-rate
 **profile** replay per arm with the same byte check. N2 uses the union of
-submission GPU intervals; legacy uses the frame renderer's recording brackets
+submission GPU intervals; `legacy` uses the frame renderer's recording brackets
 and the readback-copy brackets. These are device time covered by brackets,
 not shader utilization or CPU time subtracted from elapsed time. `gpu_gap_ns` is the
 time from one loop frame's last interval to the next one's first, negative
