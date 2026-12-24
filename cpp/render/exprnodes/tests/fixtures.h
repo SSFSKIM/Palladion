@@ -127,6 +127,12 @@ inline std::vector<SurfaceCase> op_surfaces() {
          return b.sampled(wave_table(17), 0, x, 1) + 0.5 * b.sampled(wave_table(17), 0, x, 0) + b.sampled(wave_table(400), 1, x * x) +
                 b.sampled(wave_table(9, true), 2, x);
        }},
+      // Its segments' slopes are near one another, so that the normal is known: a kernel mixes them (lowering.cpp).
+      {"Sampled-fine", -0.9, 0.9,
+       [](pe::Builder& b, E x) {
+         return b.sampled(wave_table(4001), 0, x, 1) + 0.5 * b.sampled(wave_table(4001), 1, x * x, 0) +
+                b.sampled(wave_table(4001, true), 2, x);
+       }},
       {"Loop", -1, 1,
        [](pe::Builder& b, E x) {
          return b.loop(6, {b.constant(0), x}, [&](E k, std::span<const E> s) {

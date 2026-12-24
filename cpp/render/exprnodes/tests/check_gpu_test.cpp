@@ -369,16 +369,25 @@ class Check : public ::testing::Test {
 // D19: every surface's streams are its formula's, under each evaluator.
 TEST_F(Check, EverySurfaceIsItsFormulas) {
   Judged all;
+  // Least shares of an entry's samples whose position and whose normal the reference decides, where it is not all but 5 %.
+  const std::map<std::string, double> least = {
+      {"fixture op Sampled", 0.2},  // coarse tables, whose slopes a kernel mixes: "op Sampled-fine" has the normals
+      {"fixture sphere", 0.94},     // the row at pi, where the tangent along u is a rounding of 0
+      {"fixture seam sphere, u with both poles", 0.94}};
   for (Evaluator ev : evaluators())
     for (Entry& e : entries()) {
       const Judged d = run_entry(*dev_, e, ev, production_, "formula", nullptr);
       EXPECT_EQ(d.faults(), 0u) << e.name << " " << name(ev);
+      if (tk::runsKernels(*dev_)) {
+        // What is left undecided is what a rounding may decide: more of it than that would hide a fault.
+        const auto it = least.find(e.name);
+        const double share = (it == least.end() ? 0.95 : it->second) * double(d.samples);
+        EXPECT_GE(double(d.positions + d.welded), share) << e.name << " " << name(ev);
+        EXPECT_GE(double(d.normals), share) << e.name << " " << name(ev);
+      }
       all.add(d);
     }
   if (!tk::runsKernels(*dev_)) return;
-  // The reference leaves undecided what a rounding may decide: a share that would hide a fault is a fault of its own.
-  EXPECT_GT(all.positions + all.welded, all.samples * 95 / 100);
-  EXPECT_GT(all.normals, all.samples * 95 / 100);
   EXPECT_GT(all.seam_bits, all.undecided_bits * 10);
   EXPECT_GT(all.fallbacks, 0u);
 }
@@ -533,6 +542,53 @@ TEST_F(Check, EachNegativeControlFailsItsOwnRegionOnly) {
     EXPECT_EQ(d.i != 0, c.region == 'I') << c.region;
     EXPECT_EQ(d.s != 0, c.region == 'S') << c.region;
     EXPECT_EQ(d.length, 0u);
+  }
+}
+
+// The faults that no control module makes, put into the words read back: a flag that is missing where the formula has no
+// value or no finite slope, and a word of the draw stream that is NaN or infinite, flagged or not.
+TEST_F(Check, AMissingFlagAndANonFiniteWordAreSeen) {
+  if (!tk::runsKernels(*dev_)) GTEST_SKIP() << "the trace device runs no kernel";
+  namespace abi = expr::abi;
+  const auto entry = [&](const char* name) {
+    for (Entry& e : entries())
+      if (e.name == name) return &e;
+    return static_cast<Entry*>(nullptr);
+  };
+  struct Fault {
+    const char* fixture;
+    std::uint32_t clear;                // the flag taken from sample 0
+    std::uint32_t word;                 // of sample 0 in the draw stream
+    std::optional<std::uint32_t> bits;  // what is put there
+    char region;
+  };
+  const Fault faults[] = {{"fixture sqrt edge", abi::kFlagDerivative, 0, {}, 'F'},
+                          {"fixture sqrt edge", abi::kFlagNormalFallback, 0, {}, 'F'},
+                          {"fixture hemisphere", abi::kFlagPosition, 0, {}, 'F'},
+                          {"fixture hemisphere", 0, 2, 0x7fc00000u, 'A'},
+                          {"fixture hemisphere", abi::kFlagPosition, 2, 0x7fc00000u, 'A'},
+                          {"fixture sqrt edge", 0, 3, 0x7f800000u, 'A'}};
+  for (const Fault& x : faults) {
+    SCOPED_TRACE(std::string(x.fixture) + " region " + x.region);
+    Entry* e = entry(x.fixture);
+    ASSERT_NE(e, nullptr);
+    FrameSetup f(*dev_, registry_for(Evaluator::Tape, *e, {}), e->frames[0], e->package, 1, Answer::Keep, nullptr, {});
+    const Products got = run_frame(f);
+    ASSERT_TRUE(got.error.empty()) << got.error;
+    const auto& placed = f.surfaces.at(0);
+    const auto words = got.of(placed);
+    std::vector<std::uint32_t> changed(words.begin(), words.end());
+    const auto reference = reference_of(*e, 0, placed.draw);
+    ASSERT_TRUE(reference);
+    const bool loose = tk::executor() == "lavapipe";
+    EXPECT_EQ(reference->judge(placed.layout, changed, "as made", loose).faults(), 0u);
+    std::uint32_t& flags = changed[placed.layout.flags_offset(0) / 4];
+    ASSERT_EQ(flags & x.clear, x.clear) << "sample 0 has the flag";
+    flags &= ~x.clear;
+    if (x.bits) changed[placed.layout.draw_offset(0) / 4 + x.word] = *x.bits;
+    const Judged d = reference->judge(placed.layout, changed, "changed", loose);
+    EXPECT_GT(x.region == 'F' ? d.f : d.a, 0u);
+    for (const auto& m : d.first) std::printf("{\"seen\": \"%s: %s\"}\n", x.fixture, m.c_str());
   }
 }
 
