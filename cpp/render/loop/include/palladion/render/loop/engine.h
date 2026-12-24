@@ -207,6 +207,8 @@ struct EngineOptions {
   // frame does so with the products of which it makes many (graph::Form::together); its others are read by frames that
   // would then wait for the whole of it.
   bool hostProducts = true;
+  // Tests only: the GPU time that the estimates learn of a submission, at most, in place of what passed until its completion.
+  std::uint64_t tookNs = 0;
   // Tests only: resident ranges are written through staging copies, as where the device maps no resident memory.
   bool stageResident = false;
   // The percent more than an earlier frame needed that a later one asks for (0: none), so that one which needs a little

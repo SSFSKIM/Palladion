@@ -1423,7 +1423,8 @@ void Engine::learnTiming(const Event& e) {
   std::lock_guard l(estM_);
   auto it = timing_.find(e.serial);
   if (it == timing_.end()) return;
-  if (e.outcome == Outcome::Completed) estimates_.complete(it->second.units, it->second.submitNs, e.ns);
+  if (e.outcome == Outcome::Completed)
+    estimates_.complete(it->second.units, it->second.submitNs, options_.tookNs ? it->second.submitNs + options_.tookNs : e.ns);
   timing_.erase(it);
 }
 
