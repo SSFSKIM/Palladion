@@ -506,7 +506,7 @@ void csOwn() {
             ask<Asks::Both, false>(g.scene, g.glass, f, j, spot, a, o);
             ++asked;
             // Of a slit the first rays agree and are wrong.
-            if ((what & kSliver) == 0u && settledBy(asked, o, light[j], all != asks)) asked = asks;
+            if (asked < asks && (what & kSliver) == 0u && settledBy(asked, o, light[j], all != asks)) asked = asks;
             if (asked == asks && o.arrived == 0.0) asked = all;  // nothing for the glass to take from
             if (asked < all) continue;
             if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
