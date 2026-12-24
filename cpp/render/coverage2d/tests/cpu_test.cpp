@@ -30,7 +30,7 @@ Draw2 shape(uint32_t id = 3) {
   return d;
 }
 
-// Independent N1 -> snapshot -> display list -> scalar model, but for the
+// Independent description -> display list -> scalar model, but for the
 // strokes' outlines and the last maps, which both sides take from N5's one
 // definition.
 void compare(const CpuStep& step, const FrameDescription& f, size_t i,

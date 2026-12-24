@@ -13,6 +13,7 @@ struct Was {
     uint moves;            // whether some draw does: then three rows a draw follow, which take a point of its to where it
     uint draws;            // was, and view3d::chunk_draws
     uint pad0, pad1;
+    CopiedPlaces copies;   // `then`: the first view's
 };
 struct FromFirst {
     ShadowFrame* frame;
@@ -31,6 +32,8 @@ struct FromFirst {
     DescriptorHandle<Texture2D<uint>> more;
     DescriptorHandle<Texture2D<uint2>> wasK;
     DescriptorHandle<Texture2D<uint>> wasMore;
+    uint* turn;          // kTileHead words: of shared_rays.slang's `tiles` what csOwn takes, kTurn
+    uint* copies;        // the product of engine.copies, where copies move
 };
 [[vk::push_constant]] ConstantBuffer<FromFirst> gFrom;
 
@@ -66,7 +69,13 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 Spot spot = spotOf(f, id.xy, s);
                 float3 flat = s.flat;
                 if (was->moves != 0u) {
-                    float4* rows = carry + 3u * surfaceDraw(chunks, s);
+                    const uint draw = surfaceDraw(chunks, s);
+                    float4 rows[3] = { float4(1, 0, 0, 0), float4(0, 1, 0, 0), float4(0, 0, 1, 0) };
+                    if (draw < was->draws) rows[0] = carry[3u * draw], rows[1] = carry[3u * draw + 1u], rows[2] = carry[3u * draw + 2u];
+                    else if (gFrom.copies != nullptr) {
+                        float4 back[3];
+                        if (copyCarried(gFrom.copies, &was->copies, copyOf(gFrom.copies, &was->copies, s.triangle), was->copies.then[0], back)) rows = back;
+                    }
                     spot.at = turned(rows, spot.at) + float3(rows[0].w, rows[1].w, rows[2].w);
                     // Its plane by two ways along it, which any matrix takes with it.
                     const float3 a = normalize(abs(flat.z) < .7 ? cross(flat, float3(0, 0, 1)) : cross(flat, float3(1, 0, 0))), b = cross(flat, a);

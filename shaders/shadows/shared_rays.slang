@@ -38,7 +38,7 @@ struct Push<Lights, Edges> {
     uint4* others;  // Surfaces::rest
     // Textures, as a pass has them: to read alone, or to write.
     Lights light;    // the lamps' shares
-    Lights between;  // the same between the filter's two passes
+    Lights between;  // the same between the filter's two passes; where rays are asked, the product of engine.copies (trace.slang)
     Lights width;    // of the edge that the first ray met, by lamp; from csOwn on, of one that asked, the lamps it asked
     Lights seen;     // by 4 x 4: what its first rays found, ten bits a lamp (packSeen)
     Edges edge;     // by 4 x 4: the edges' mean width, metres on the receiver, by lamp
@@ -51,10 +51,10 @@ struct Push<Lights, Edges> {
 [[vk::push_constant]] ConstantBuffer<Push<uint2, uint2>> g;
 
 // Where a device holds one dispatch to some milliseconds (a Mac's), a pass is several, each of some rows of tiles or of some
-// groups of its list. Where such a part begins stands in the handle of a texture that the pass has none of, `between` or
-// for the filter's `seen`; and beside it 1 where the groups are not the list's own number (rays/parts.h), so that some have
+// groups of its list. Where such a part begins stands in the handle of a texture that the pass has none of (Step::part of
+// cpp/render/shadows/src/node.cpp); and beside it 1 where the groups are not the list's own number (rays/parts.h), so that some have
 // nothing to do.
-uint firstRow() { return g.between.x; }  // csFirst's
+uint firstRow() { return g.edge.x; }  // csFirst's
 bool inList(inout uint group, uint which, uint2 part) {
     group += part.x;
     return part.y == 0u || group < g.tiles[4u * which];
@@ -86,6 +86,9 @@ bool inList(inout uint group, uint which, uint2 part) {
 #define write(what, p, v) store(g.what, gMetal.what, p, v)
 float3 edgeAt(int2 b) { return read(edge, b).xyz; }
 void setEdge(int2 b, float3 v) { write(edge, b, float4(v, 0.0)); }
+#ifdef MOVES
+uint* copies() { return (uint*)(uint64_t(g.between.x) | uint64_t(g.between.y) << 32); }
+#endif
 
 static const uint kNeed = 0u, kEdge = 1u, kNear = 2u, kNeedThrough = 3u, kThrough = 4u;  // the lists, their arguments 4 words each
 uint2 size() { return uint2(g.frame->camera.width, g.frame->camera.height); }
@@ -190,7 +193,7 @@ void setSeen(uint2 tile, uint at, float3 low, float3 high, uint mark) {
     if (at >= 4u) return;
     const uint2 quarter = uint2(at & 1u, at >> 1), b = tile * 2u + quarter;
     lowHigh(quarter, low, high);
-    if (all(b < blocks())) write(seen, int2(b), packSeen(low.x, high.x) | packSeen(low.y, high.y) << 10 | packSeen(low.z, high.z) << 20 | mark), setEdge(int2(b), 0.0);
+    if (all(b < blocks())) write(seen, int2(b), packSeen(low.x, high.x) | packSeen(low.y, high.y) << 10 | packSeen(low.z, high.z) << 20 | mark);
 }
 void keepWidth(int2 p, uint index, float3 width) {
     if (index == kFirstSurface) write(width, p, packWidth(width));
@@ -251,7 +254,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csThrough(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
-    if (!inList(group.x, kThrough, g.between)) return;
+    if (!inList(group.x, kThrough, g.edge)) return;
     const uint2 tile = tileAt(kThrough, group.x), id = tile * 8u + lane.xy;
     float3 low = 1.0, high = 0.0;
     ShadowFrame* f = g.frame;
@@ -286,6 +289,8 @@ void csThrough(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at 
 void csNeed(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= tilesOf())) return;
     const int2 b = int2(id.xy) * 2, last = int2(blocks()) - 1;
+    for (uint q = 0; q < 4; ++q)  // what csRest finds none in
+        if (all(b + int2(q & 1u, q >> 1) <= last)) setEdge(b + int2(q & 1u, q >> 1), 0.0);
     uint3 low = kNone, high = 0u;
     uint marks = 0u;
     for (int y = -1; y <= 2; ++y)
@@ -317,7 +322,7 @@ float windowOf(float width, float2 side, float2 part) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
-    if (!inList(group.x, kNeedHere, g.between)) return;
+    if (!inList(group.x, kNeedHere, g.seen)) return;
     uint lamps;
     const uint2 tile = tileAt(kNeedHere, group.x, lamps), id = tile * 8u + lane.xy;
     ShadowFrame* f = g.frame;
@@ -608,7 +613,7 @@ void widen(int2 p, Pixel x, uint k, Surface s, inout Within to) {
 //
 // Some surfaces are done after four rays of one lamp and some after sixteen of three. A thread takes the next of the list as it
 // ends with one, so that none waits for the slowest of those beside it, and asks one ray a turn. Where the pass is in parts,
-// `between` says how far into the list the threads of one go: each may take one surface past it, and leaves none.
+// `seen` says how far into the list the threads of one go: each may take one surface past it, and leaves none.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csOwn() {
@@ -618,7 +623,7 @@ void csOwn() {
 #else
     const bool back = false;
 #endif
-    const uint many = min(g.own[(back ? kOwnThrough : 0u) + kOwnCount], f->list), until = g.between.y != 0u ? g.between.x : ~0u;
+    const uint many = min(g.own[(back ? kOwnThrough : 0u) + kOwnCount], f->list), until = g.seen.y != 0u ? g.seen.x : ~0u;
     uint next = 0u;
     int2 p = 0;
     uint index = 0u, what = 0u, set = 0u, asks = 0u;

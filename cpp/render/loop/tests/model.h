@@ -80,6 +80,9 @@ struct PositionPlan {
   std::optional<UnitPlan> least{};  // ... made with the implementations that need the least (Effect::lastAsk)
   std::vector<Key> reads;          // products it reads: produced in its own instance when the resolver says Publish
   std::vector<Key> beside{};       // ... of these, the ones its frame unit does not read (an ids root's product)
+  // ... that a walk keeps to the frame while nobody has claimed them (Engine::keeps). A retry asks for one that somebody
+  // has claimed since.
+  std::vector<Key> kept{};
   // The frame's unit where it hosts what the position publishes of these, by the graph's rules (instance.h, L4) and where
   // it fits a frame; `own`, those it may not host (graph::Resolution::own_unit). Absent: it may host none.
   struct Hosting {
@@ -301,6 +304,7 @@ struct Witness {
                 evictions = 0, reloads = 0, badWrites = 0,
                 lastAsks = 0,          // instances made as a position's last ask
                 hostings = 0, hostedAgain = 0, hostsNothingAgain = 0,  // frame's units that host: made, a retry's, given up in one
+                takenByRetry = 0,  // products a retry took over that its earlier round had kept to itself
                 extendedDry = 0, closedDry = 0,  // an open stream with every position committed: got more, got its end
                 // StreamSpec::starts: positions described that wait for a start; attempts of a start that ended while such a
                 // one waited; and starts submitted while an older frame of the stream was recorded and not submitted; steps that

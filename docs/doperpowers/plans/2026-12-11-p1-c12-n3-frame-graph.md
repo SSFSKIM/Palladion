@@ -35,12 +35,12 @@ Built, not on `main`:
 
 - [ ] In the forty-ninth landing's tree: a table a pass writes as it is recorded ("Smaller open rows"), #893; three clients wait. The whole `graph-check` passes at 20ddba5d2 on the L4 (27 of 27), on Metal and on KosmicKrisp, `TableAPassWritesAsItIsRecorded` included.
 - [ ] For the fiftieth: an own slot that is absent for a frame ("Smaller open rows"), #955; `C12`'s design of the 3D picture asks for it. The whole `graph-check` passes on a Spot L4 (28 of 28); its first run on Metal is that landing's.
+- [ ] For the fiftieth: a slot asked for by its name ("Smaller open rows"), #968; the shutter's kinds and the composite ask that way. On a Spot L4 the whole `graph-check` passes (28 of 28) and 120 frames keep their plans and bytes; it costs 0.4 to 1.6 µs of recording a frame. Its first run on Metal is that landing's.
 
 Open, in this order:
 
 - [ ] `D`, kept entries ("Kept entries"): on hold, no code: its one client measured that the CPU can make the still pictures, and the resident store will keep them. The form is accepted and its first measurement confirms it. If it is needed: the `Resolver` signature first, settled with the client (light-transport, which then builds the loop's half) and the frame loop's plan author; then its mechanism in the graph (`c12/n3-kept-entries`), the frames across a cut and the gathering frame. It serves the blurred pictures of `C2`'s paint and effects design; `N5`'s kept coverage is not in the first version.
 - [ ] An instance of chosen products alone ("Smaller open rows"): written and reviewed, on hold on its local branch. The frame loop, its one client, first tries whether each frame can host its own part of a kept layer; if so, the row is dropped.
-- [ ] A slot asked for by its name ("Smaller open rows"), after those two, for the fiftieth or the fifty-first. Branch `c12/n3-named-slots`.
 - [ ] Two scenes in one frame ("Smaller open rows"), for the forty-ninth: edit-preview writes it, N3 reviews the graph's part.
 - [ ] `N5`'s `B`, when `N5`'s child `O` nears steps (`O.steps`).
 

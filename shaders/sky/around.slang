@@ -19,6 +19,7 @@
 // other what it has, which stands beside the rays of its neighbours in the filter as it is. A surface that no light falls on
 // is kNoLight, and no neighbour takes from it.
 #include "../view3d/surfaces.slang"
+#include "../view3d/copied.slang"
 #include "parts.slang"
 #include "../rays/let_by.slang"
 #include "../rays/nearest.slang"
@@ -127,6 +128,9 @@ struct From {
     uint nowRoom;      // records of the last
     uint nowBy;
     uint keyRoom[2];   // and of the key views' other surfaces
+    uint* copies;      // the product of engine.copies, where copies have moved since the view that `now` is of
+    CopiedPlaces places;  // `then`: that view's
+    uint draws, pad;   // how many there are: the word of every copy's chunk (surfaces.slang, drawIn)
     DescriptorHandle<SamplerState> linear;  // a sampler, between texels and held at the edge
 };
 struct Push<Light> {
@@ -288,10 +292,7 @@ void setProduct(int2 p, uint index, float4 v, Opens opens) {
     if (index == kFirstSurface) setLight(p, v), setOpens(p, opens);
     else if (roomFor(index)) g.rest[index] = uint4(packAround(v), packOpens(opens));
 }
-uint drawOf(Surface s) {  // the upper bit: it moves
-    uint* t = after(g.frame) + g.frame->draws;
-    return t[1u + ((s.triangle - 1u) >> t[0])];
-}
+uint drawOf(Surface s) { return drawIn(after(g.frame) + g.frame->draws, s.triangle); }  // the upper bit: it moves
 // Whether a surface's light is asked for by itself, and not taken from a key view.
 bool ofItsOwn(uint draw) { return draw >> 31 != 0u || (g.frame->flags & kFront) != 0u; }
 
@@ -566,9 +567,16 @@ FromKey fromNow(float3 at, float3 flat, float tolerance, bool moving) {
     return o;
 }
 // A moving surface goes to where it was in that view.
-void carried(uint draw, inout float3 at, inout float3 flat) {
+void carried(uint draw, uint triangle, inout float3 at, inout float3 flat) {
     if (g.frame->carry == 0u) return;
-    float4* row = (float4*)(after(g.frame) + g.frame->carry) + 3u * draw;
+    From* of = (From*)g.from;
+    float4 row[3];
+    if (draw < of->draws) {
+        float4* its = (float4*)(after(g.frame) + g.frame->carry) + 3u * draw;
+        row[0] = its[0], row[1] = its[1], row[2] = its[2];
+    } else if (of->copies == nullptr || !copyCarried(of->copies, &of->places, copyOf(of->copies, &of->places, triangle), of->places.then[0], row)) {
+        return;
+    }
     const float3x3 turn = float3x3(row[0].xyz, row[1].xyz, row[2].xyz);
     at = mul(turn, at) + float3(row[0].w, row[1].w, row[2].w);
     // Its plane by two ways along it, which any matrix takes with it.
@@ -593,7 +601,7 @@ Taken takenAt(uint2 id, Surface s) {
         const uint draw = drawOf(s);
         done = ofItsOwn(draw);
         float3 at = spot.at, flat = spot.flat;
-        if (done) carried(draw & 0x7fffffffu, at, flat);
+        if (done) carried(draw & 0x7fffffffu, s.triangle, at, flat);
         const FromKey now = fromNow(at, flat, 1.0 / (length(spot.across) * 1.5 * float(((From*)g.from)->nowBy) + spot.off), done);
         if (now.found > .2) {
             taken = now.light / now.found * float4(openSky(s.normal.z), 1.0), less = times(now.opens, 1.0 / now.found);

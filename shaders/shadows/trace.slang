@@ -1,6 +1,7 @@
 // What every kernel of the shadows shares: a frame's lamps and their points, a surface's place, and one ray.
 #pragma once
 #include "../view3d/surfaces.slang"
+#include "../view3d/copied.slang"
 #include "../rays/let_by.slang"
 #include "../rays/nearest.slang"
 
@@ -36,7 +37,9 @@ static const uint kTileHead = 32u, kTurn = 24u, kOwnHead = 24u, kOwnThrough = 16
 // from `moves` on, in MOVES, a uint4 whose x is how many things move, for each of them and each moment the three rows that
 // take a point of it from where this view shows it to where it is then, and by view3d::chunk_draws' chunks which of them a
 // surface is of, from 1, or 0. With the upper bit it is of a thing that changes its shape: which way its places go is not
-// here, so it is asked about as it stands where the view shows it, at the one moment that the uint4's y names.
+// here, so it is asked about as it stands where the view shows it, at the one moment that the uint4's y names. Where copies
+// move, theirs is kCopied, and CopiedPlaces lies as many bytes past the uint4 as its z says; the includer has `copies()`,
+// the product of engine.copies.
 //
 // MOVES: things move in the shutter, and what is asked for is the mean over it. A ray then is of its point's moment: it
 // starts where the surface is at that time, and meets things where they are. Else every ray is of all the view's moments.
@@ -64,6 +67,14 @@ struct ShadowFrame {
 // Of a coordinate, or a pixel's side: a ray begins as far off its surface as the greater of the two, or it would meet the
 // triangle it leaves. The first is eight of a float's last bits; a tenth of a pixel is less than shows.
 static const float kBits = 8.0 / 8388608.0, kAside = .1;
+static const uint kCopied = 1u << 30;
+#ifdef MOVES
+uint* copies();
+CopiedPlaces* placesOf(ShadowFrame* f) {
+    uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
+    return (CopiedPlaces*)(uint64_t(moves) + uint64_t(moves->z));
+}
+#endif
 // A surface's point, as rays leave it.
 struct Spot {
     float3 at, flat, normal;  // the last as answering() has it
@@ -76,7 +87,7 @@ struct Spot {
         return at + across * o.x + down * o.y;
     }
 #ifdef MOVES
-    uint mover;           // from 1; 0: it stands still
+    uint mover;           // from 1; 0: it stands still; from kCopied on: a copy
     uint only;            // the one moment that all of its rays are of, or kMoments
 #endif
 };
@@ -109,18 +120,30 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     o.lift = lifted(way, s.flat, o.off), o.within = within(s);
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
-    const uint whose = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);
+    uint whose = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);
+    if (whose == kCopied) {
+        CopiedPlaces* places = placesOf(f);
+        const uint copy = copyOf(copies(), places, s.triangle);
+        whose = (copyAt(copies(), places->now, copy)->word & kCopyMoves) != 0u ? kCopied | copy : 0u;
+    }
     const bool shapes = (whose >> 31) != 0u;
     o.mover = shapes ? 0u : whose, o.only = shapes ? moves->y : kMoments;
 #endif
     return o;
 }
-float3 turned(float4* rows, float3 v) { return float3(dot(rows[0].xyz, v), dot(rows[1].xyz, v), dot(rows[2].xyz, v)); }
+float3 turned(float4 rows[3], float3 v) { return float3(dot(rows[0].xyz, v), dot(rows[1].xyz, v), dot(rows[2].xyz, v)); }
 // The surface's point as it is at a moment of the shutter.
 Spot spotThen(ShadowFrame* f, Spot s, uint moment) {
 #ifdef MOVES
     if (s.mover != 0u) {
-        float4* rows = (float4*)(uint64_t(f) + uint64_t(f->moves)) + 1u + 3u * (kMoments * (s.mover - 1u) + moment);
+        float4 rows[3];
+        if (s.mover >= kCopied) {
+            CopiedPlaces* places = placesOf(f);
+            if (!copyCarried(copies(), places, s.mover & ~kCopied, places->then[moment], rows)) return s;
+        } else {
+            float4* at = (float4*)(uint64_t(f) + uint64_t(f->moves)) + 1u + 3u * (kMoments * (s.mover - 1u) + moment);
+            rows[0] = at[0], rows[1] = at[1], rows[2] = at[2];
+        }
         s.at = turned(rows, s.at) + float3(rows[0].w, rows[1].w, rows[2].w);
         s.across = turned(rows, s.across), s.down = turned(rows, s.down);
         // Normals by the inverse's transpose, without its scale.

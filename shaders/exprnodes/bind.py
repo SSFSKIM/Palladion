@@ -1,8 +1,8 @@
 """Build the expression pre-pass's interpreter and seam as a module of the GPU layer (C12 N4's 2D nodes, D17, D21, D23).
 
-The arithmetic stays in shaders/expr, the oracle until N7: only the binding and the ids change. The ParameterBlock of
+The arithmetic stays in shaders/expr: only the binding and the ids change. The ParameterBlock of
 five storage buffers becomes one pushed block of 56 bytes (kernels.h ExprPush): the five addresses, then the units of the
-dispatch and the records they belong to. The oracle's entries become functions whose bodies are unchanged (exprInterpret,
+dispatch and the records they belong to. The source's entries become functions whose bodies are unchanged (exprInterpret,
 exprFixup and exprFlags as interpretAt, fixupAt and flagsAt; the seam's two inside namespace seam, as decideAt and
 copyAt, its own constants and helpers kept there), reading gExpr, which here is the surface a workgroup found. Three
 entries derive each workgroup's unit uniformly, id = base + y * kFold + x, returning past the end, find the record of the
@@ -14,8 +14,8 @@ flow uniform across its workgroup.
 
 --perturb writes the harness's negative controls (the plan's Acceptance), each one bounded perturbation made by the last
 pass that writes its region, after every read of it inside the pre-pass, its product read by the comparison only:
-  A  one sample's position bits: the low bit of P.x of sample (1, 1) of step 0, by the flags pass's own thread for that
-     sample, on a grid of at least 3 x 3 (an interior sample the seam's copy neither reads nor writes);
+  A  one sample's position: P.x of sample (1, 1) of step 0 moved by 2^-6, by the flags pass's own thread for that sample,
+     on a grid of at least 3 x 3 (an interior sample the seam's copy neither reads nor writes);
   F  one flag bit: bit 4 (no flag of abi.h) of sample 0's flags of step 0, by the flags pass;
   I  two indices of one cell swapped: cell 0 of step 0's second and third, by the fix-up pass;
   S  one seam word: bit 4 (no seam bit of abi.h, so the copy decides as before) of step 0's first word, by the decision.
@@ -142,12 +142,12 @@ ENTRY_HEAD = '[shader("compute")]\n[numthreads(64, 1, 1)]\n'
 
 
 def as_function(text, entry, signature, function, parameters):
-    """An oracle entry as a plain function of the same body."""
+    """A source entry as a plain function of the same body."""
     return replace(text, ENTRY_HEAD + f"void {entry}({signature}) {{\n", f"void {function}({parameters}) {{\n")
 
 
 def fused(interp_old, seam_old):
-    """The fused module from the oracle's two texts (each already perturbed where a control asks)."""
+    """The fused module from the two source texts (each already perturbed where a control asks)."""
     interp = replace(interp_old, BLOCK, PUSH)
     for entry, function in (("exprInterpret", "interpretAt"), ("exprFixup", "fixupAt"), ("exprFlags", "flagsAt")):
         interp = as_function(interp, entry, "uint3 gid : SV_DispatchThreadID", function, "uint3 gid")
@@ -161,13 +161,13 @@ def fused(interp_old, seam_old):
 
 
 def perturbed(interp, seam, perturb):
-    """The oracle's texts with the control's one perturbation (none for production)."""
+    """The source texts with the control's one perturbation (none for production)."""
     if perturb == "A":
         interp = replace(interp, "        flags |= kFlagNormalUndetermined;\n    gExpr.outw[f + i] = flags;\n",
                          "        flags |= kFlagNormalUndetermined;\n    gExpr.outw[f + i] = flags;\n"
                          "    uint pgu = gExpr.job[kJobGridU];\n"
                          "    if (step == 0u && pgu >= 3u && gExpr.job[kJobGridV] >= 3u && i == pgu + 1u)\n"
-                         "        gExpr.outw[o] = gExpr.outw[o] ^ 1u;\n")
+                         "        gExpr.outw[o] = asuint(asfloat(gExpr.outw[o]) + 0.015625);\n")
     if perturb == "F":
         interp = replace(interp, "        flags |= kFlagNormalUndetermined;\n    gExpr.outw[f + i] = flags;\n",
                          "        flags |= kFlagNormalUndetermined;\n"
