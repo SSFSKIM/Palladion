@@ -10,6 +10,7 @@ import pytest
 
 from palladion.core import Group, Path, Scene, Tracker
 from palladion.core.linear import linear_sum
+from palladion.core.nodes import Updater
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.ir import schema_fb as fb
 from palladion.rig.bend import Marks
@@ -148,8 +149,10 @@ def test_a_spring_follows_exactly_and_comes_to_rest(pld_ir, tmp_path) -> None:  
     s = Scene(fps=24)
     s.timeline = s.beat(6)
     late = Tracker(key="late")
-    late.step("value", following(1.0, frequency=2, damping_ratio=.4, dt=1 / 24), during=s.timeline)
-    s.add(late)
+    one = Updater()
+    for node, step in following(late, 1.0, frequency=2, damping_ratio=.4, dt=1 / 24):
+        node.step("value", step, during=s.timeline, updater=one)
+        s.add(node)
     x = [number(f["late"], "value") for f in evaluated(s, tmp_path, pld_ir, "0:144")]
     m = over(1 / 24, 2, .4)
     e = np.array([-1.0, 0])

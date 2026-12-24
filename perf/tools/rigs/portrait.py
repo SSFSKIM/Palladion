@@ -13,6 +13,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Group, Path as Outline, Scene, Tracker
+from palladion.core.nodes import Updater
 from palladion.rig.bend import bendable, once
 from palladion.rig.drawings import DrawnKeys
 from palladion.rig.face import EXPRESSIONS, Face
@@ -267,8 +268,10 @@ def scene() -> Scene:
         """A little more than the head does, on a spring."""
         k = Tracker(key=f"late {name}")
         k.value = (0, 0)
-        k.step("value", following(1.35 * target, frequency=frequency, damping_ratio=damping, dt=1 / FPS), during=s.timeline)
-        s.add(k)
+        one = Updater()
+        for node, step in following(k, 1.35 * target, frequency=frequency, damping_ratio=damping, dt=1 / FPS):
+            node.step("value", step, during=s.timeline, updater=one)
+            s.add(node)
         return k.read("value", 0)
 
     late = Turn(*(after(n, v, f, .26) for (n, v), f in zip(turn._asdict().items(), (2.3, 2.5, 2.1, 2.6, 2.7))))

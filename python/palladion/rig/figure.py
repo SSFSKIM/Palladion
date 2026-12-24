@@ -398,7 +398,7 @@ class Rig(Posed):
         far = X.sqrt(abs(self.node.read_world(0) * self.node.read_world(5) - self.node.read_world(1) * self.node.read_world(4))) * 2.0 * size
         for t, to in zip(late, there):
             write(t.node, "value", (to, 0.0))
-            t.node._stepped = Stepped(lambda dt, n=t.node, to=to: [(n, following(to, frequency=m.loose.frequency, damping_ratio=m.loose.damping_ratio, dt=dt, far=far))])
+            t.node._stepped = Stepped(lambda dt, n=t.node, to=to: following(n, to, frequency=m.loose.frequency, damping_ratio=m.loose.damping_ratio, dt=dt, far=far))
             off.append(read(t) - to)
         dx, dy = stage.inwards(*off)
         d = X.sqrt(dx * dx + dy * dy + 1e-18) / limit
