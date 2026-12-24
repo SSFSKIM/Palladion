@@ -12,7 +12,7 @@
 #include "palladion/shaders/pld_shutter_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "shutter_step.h"
-#include "tile_step.h"
+#include "tile_sort.h"
 
 namespace palladion::render::view3d {
 namespace {
@@ -27,7 +27,7 @@ enum Pass : U { ClearLists, ClearKinds, CopyLists, CopyKinds, ClearView, DrawSha
                 ClearTiles, Need, ClearQueue, Sort, Search, Count, Open };
 constexpr const char* kNames[] = {"clear.lists", "clear.kinds", "copy.lists", "copy.kinds", "clear.view", "shapes", "moved", "shapes.glass", "moved.glass", "views.given", "clear.counts", "clear.over",
                                   "sweep", "clear.full", "again", "lists", "clear.tiles", "need", "clear.queue", "kinds", "search", "count", "open"};
-enum Pipeline : U { CsMoved, CsRefs, CsSearch, CsCount, CsOpen, CsGlassMotion, Tiles, DrawShape = Tiles + tile_step::kPipelines, DrawShapeCopies };
+enum Pipeline : U { CsMoved, CsRefs, CsSearch, CsCount, CsOpen, CsGlassMotion, Tiles, DrawShape = Tiles + tile_sort::kPipelines, DrawShapeCopies };
 
 struct Asked {
   bool later, shapes, glass;  // later: the second view
@@ -56,18 +56,18 @@ SlotRef layer(U component) { return SlotRef::input(Layer, 0, component); }
 
 // Where the sorted tiles' passes have what they read and write: what a later node reads is a product.
 // The first view's queue has the tiles of it whose finished picture some tile reads, where it has a transparent layer.
-tile_step::Where tiles_at(const Asked& a) {
+tile_sort::Where tiles_at(const Asked& a) {
   return {SlotRef::own(Values), out(ViewLists), out(ViewLists), SlotRef::own(Counts), SlotRef::own(Given), SlotRef::own(Over),
           out(ViewKinds), out(ViewQueue), out(ViewTiles), !a.later && a.glass ? std::optional(out(ViewQueue)) : std::nullopt, {}};
 }
-std::optional<tile_step::Pass> tiles_of(Pass p) {
+std::optional<tile_sort::Pass> tiles_of(Pass p) {
   switch (p) {
-    case Sweep: return tile_step::Pass::Sweep;
-    case Clear: return tile_step::Pass::Clear;
-    case Again: return tile_step::Pass::Again;
-    case Distinct: return tile_step::Pass::Lists;
-    case Need: return tile_step::Pass::Need;
-    case Sort: return tile_step::Pass::Kinds;
+    case Sweep: return tile_sort::Pass::Sweep;
+    case Clear: return tile_sort::Pass::Clear;
+    case Again: return tile_sort::Pass::Again;
+    case Distinct: return tile_sort::Pass::Lists;
+    case Need: return tile_sort::Pass::Need;
+    case Sort: return tile_sort::Pass::Kinds;
     default: return {};
   }
 }
@@ -95,7 +95,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
     return compute(std::move(uses), dispatches, price);
   };
   const auto pass = [&](Pass which) -> PassTemplate {
-    if (const auto of = tiles_of(which)) return tile_step::uses(*of, tiles_at(a), a.layers(), false);
+    if (const auto of = tiles_of(which)) return tile_sort::uses(*of, tiles_at(a), a.layers(), false);
     switch (which) {
       case ClearLists: return fill(product(ViewLists, Write, copy));
       case ClearKinds: return fill(product(ViewKinds, Write, copy));
@@ -208,7 +208,7 @@ Sizes sizes(const SizeContext& c, bool shapes) {
 std::vector<std::vector<Address>> outputs(const SizeContext& c) {
   const Address n = tile_count(c.width, c.height);
   const bool later = c.nodes.front()->inputs.size() > First;
-  return {{(kOpenWords + n) * 4, 0, 0, 0, n * (2 * kLists + kOwn) * kList, n * 4, later ? tile_step::queue_bytes(n) : has_layer(*regions::FrameContext::from(c.frame).description->scene3) ? regions::tile_list::bytes(1, U(n)) : 16}};
+  return {{(kOpenWords + n) * 4, 0, 0, 0, n * (2 * kLists + kOwn) * kList, n * 4, later ? tile_sort::queue_bytes(n) : has_layer(*regions::FrameContext::from(c.frame).description->scene3) ? regions::tile_list::bytes(1, U(n)) : 16}};
 }
 
 void upload(const CpuContext& c, const ShutterOptions& with, bool shapes) {
@@ -237,7 +237,7 @@ void record(RecordContext& c, bool shapes) {
     case ClearTiles: c.list.fill(c.pass, 0, kOpenWords * 4, 0); return;
     case ClearCounts: c.list.fill(c.pass, 0, c.sizes.slots[Counts], 0); return;
     case ClearOver: c.list.fill(c.pass, 0, c.sizes.slots[Over], 0); return;
-    case ClearQueue: c.list.fill(c.pass, 0, view ? tile_step::kHead : 16, 0); return;
+    case ClearQueue: c.list.fill(c.pass, 0, view ? tile_sort::kHead : 16, 0); return;
     case CopyLists: c.list.copy(c.pass, 0, 0, bytes[ViewLists]); return;
     case CopyKinds: c.list.copy(c.pass, 0, 0, bytes[ViewKinds]); return;
     case ClearView: {
@@ -288,7 +288,7 @@ void record(RecordContext& c, bool shapes) {
     return;
   }
   if (const auto of = tiles_of(pass)) {
-    tile_step::record(by, c.pipelines.subspan(Tiles, tile_step::kPipelines), *of, tiles_at(a), {.tiles = n, .layers = a.layers(), .view = view, .own = own - lists});
+    tile_sort::record(by, c.pipelines.subspan(Tiles, tile_sort::kPipelines), *of, tiles_at(a), {.tiles = n, .layers = a.layers(), .view = view, .own = own - lists});
     e->end();
     return;
   }
@@ -299,8 +299,8 @@ void record(RecordContext& c, bool shapes) {
   p.lists = lists, p.kinds = by.if_named(out(ViewKinds)), p.queue = by.if_named(out(ViewQueue));
   switch (pass) {
     case Search:
-      for (U k : {tile_step::kGeneral, tile_step::kGlass}) {
-        if (k == tile_step::kGlass && !a.glass) continue;
+      for (U k : {tile_sort::kGeneral, tile_sort::kGlass}) {
+        if (k == tile_sort::kGlass && !a.glass) continue;
         p.which = k, e->dispatchIndirect(c.pipelines[CsSearch], &p, sizeof p, by.use(out(ViewQueue)), regions::tile_list::arguments(k));
       }
       break;
@@ -352,12 +352,12 @@ void register_shutter_motion(Registry& r, const ShutterOptions& with) {
       if (later) i.forms.inputs.push_back({kShutterForm});
       const auto moved = shaders::view_moved(), lookup = regions::shaders::shutter_motion(), glasses = shaders::view_motion();
       auto& x = i.exec;
-      x.modules = {moved, lookup, glasses, tile_step::module()};
+      x.modules = {moved, lookup, glasses, tile_sort::module()};
       x.pipelines = {gpu::ComputePipelineDesc{moved, shapes ? "csMovedShapes" : "csMoved", "shutter.moved"}};
       for (const char* entry : {"csRefs", "csSearch", "csCount", "csOpen"})
         x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, entry, std::string("shutter.motion.") + entry});
       x.pipelines.push_back(gpu::ComputePipelineDesc{glasses, "csGlassMotion", "shutter.given.csGlassMotion"});
-      std::ranges::copy(tile_step::pipelines(), std::back_inserter(x.pipelines));
+      std::ranges::copy(tile_sort::pipelines(), std::back_inserter(x.pipelines));
       if (shapes) x.modules.push_back(shaders::view_shape()), x.modules.push_back(shaders::view_shape_copies()), x.pipelines.push_back(shape_pipeline()), x.pipelines.push_back(shape_copies_pipeline());
       x.plan = [shapes](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, asked(nodes.front(), shapes)); };
       x.outputs = outputs;
