@@ -1258,8 +1258,13 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
 /// in the order the outputs name them (the SDK's own), and a read's index its place in `leaves`, which has the scene's
 /// (KernelInfo). A frame's key has its bytes, and a frame draws one function whatever else its scene holds: the whole
 /// scene numbers its nodes and reads by all of it, one frame's own package (core/reach.py) by what that frame needs.
-Graph extract(const Graph& graph, std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& renumbered,
-              std::vector<std::uint32_t>& leaves) {
+///
+/// What reads a table at a place that is the same all over the surface is one number a step: the largest such parts are
+/// Reads of the kernel, and `values` has their nodes in `graph`, a leaf below kReadLeaf its place there. A table read at a
+/// place that differs from point to point is the kernel's own, which names it by its content: `resources` are the package's.
+Graph extract(const Graph& graph, std::span<const NodeFacts> facts, std::span<const std::uint32_t> outputs,
+              std::span<const ir::ResourceSlot> resources, std::vector<std::uint32_t>& renumbered, std::vector<std::uint32_t>& leaves,
+              std::vector<std::uint32_t>& values) {
   NodeMarks placed(graph.nodes.size());  // each with its place in the part
   std::vector<std::uint32_t> stack;
   Graph out;
@@ -1269,6 +1274,16 @@ Graph extract(const Graph& graph, std::span<const std::uint32_t> outputs, std::v
     while (!stack.empty()) {
       const std::uint32_t x = stack.back();
       const ExprNode& from = graph.nodes[x];
+      const NodeFacts& f = facts[x];
+      if (f.sampled && !f.free && f.params == 0 && from.type == ExprType::F64) {
+        stack.pop_back();
+        if (!placed.mark(x)) continue;
+        placed.value(x) = std::uint32_t(out.nodes.size());
+        out.nodes.push_back({.op = ExprOp::Read, .index = std::uint32_t(leaves.size())});
+        leaves.push_back(std::uint32_t(values.size()));
+        values.push_back(x);
+        continue;
+      }
       if (placed.mark(x)) {
         placed.value(x) = kWaits;
         const ExprNode::Operands operands = from.operands();
@@ -1286,6 +1301,12 @@ Graph extract(const Graph& graph, std::span<const std::uint32_t> outputs, std::v
       if (n.op == ExprOp::Read) {
         n.index = std::uint32_t(leaves.size());
         leaves.push_back(kReadLeaf | from.index);
+      }
+      if (n.op == ExprOp::Sampled) {
+        const ir::Hash& content = resources[from.resource].hash;
+        const auto at = std::ranges::find(out.contents, content);
+        n.resource = std::uint32_t(at - out.contents.begin());
+        if (at == out.contents.end()) out.contents.push_back(content);
       }
       out.nodes.push_back(std::move(n));
     }
@@ -1326,9 +1347,13 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   p.surface_varies = varies(outputs);
   p.surface_time = timed(outputs);
 
-  std::vector<std::uint32_t> renumbered;
+  std::vector<std::uint32_t> renumbered, values;
   KernelInfo& k = p.kernel;
-  std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, outputs, renumbered, k.leaves));
+  std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, facts_, outputs, e_.container->resources, renumbered, k.leaves, values));
+  if (!values.empty()) {
+    k.values = compile(values, 0, [&] { return name + "'s surface, the tables it reads"; }, std::int32_t(i));
+    if (!k.values) return false;
+  }
   k.hash = ir::blake3(bytes);
   e_.derived.emplace(k.hash, std::move(bytes));
   std::copy(renumbered.begin(), renumbered.end(), k.outputs.begin());
@@ -2877,9 +2902,16 @@ void SceneEvaluator::release_scratch() const {
 }
 
 std::vector<double> SceneEvaluator::surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const {
-  std::vector<double> out;
-  for (std::uint32_t leaf : impl_->nodes[node].kernel.leaves)
-    out.push_back(leaf == kTimeLeaf ? FrameGrid::seconds(scene.time) : scene.reads[leaf & ~kReadLeaf]);
+  return leaf_values(impl_->nodes[node].kernel, scene.time, scene.reads);
+}
+
+std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads) {
+  const double seconds = FrameGrid::seconds(time);
+  std::vector<double> values(k.values ? k.values->output_count() : 0), out;
+  if (k.values) k.values->evaluate(Point{seconds, {}, reads}, std::span<double>(values));
+  out.reserve(k.leaves.size());
+  for (std::uint32_t leaf : k.leaves)
+    out.push_back(leaf == kTimeLeaf ? seconds : leaf & kReadLeaf ? reads[leaf & ~kReadLeaf] : values[leaf]);
   return out;
 }
 

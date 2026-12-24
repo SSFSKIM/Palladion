@@ -12,7 +12,8 @@
 #   (b) `identity`, only once (a)'s result at the same head has been read as passed: identity and the forced cut over
 #       every frame, without validation (validation catches misuse of the API, which (a) covers on every shape).
 #   No argument (`gpu`) runs (a), then (b) per executor only if its (a) passed.
-# Executors: mac metal, kosmickrisp; l4 vulkan; linux the lock's lavapipe.
+# Executors: mac metal, kosmickrisp; l4 vulkan; linux the lock's lavapipe. On kosmickrisp the Kernel evaluator's positions
+# may round otherwise than today's (check_gpu_test.cpp, Diff::faults).
 set -euo pipefail
 out=${1:?missing artifact directory}
 mode=${2:-gpu}

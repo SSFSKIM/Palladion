@@ -80,7 +80,7 @@ std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Draw3> dr
   b.view(v);
   b.light({{.3f, .5f, 1}, {1, .9f, .8f}, 3});  // from in front
   b.environment({.35f * sky, .3f * sky, .4f * sky});
-  for (auto& d : draws) scene::seal(d), b.draw3(d);
+  for (auto& d : draws) b.draw3(d);
   return b.finish();
 }
 

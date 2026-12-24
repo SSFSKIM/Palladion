@@ -19,6 +19,9 @@ table SampledFunction {
   domain_max:double (id: 1);
   dims:uint (id: 2);
   values:[double] (id: 3);
+  /// Its segments are straight and meet in corners (a folded strip, steps), and a surface over them is lit so. Without it
+  /// they stand for a smooth curve, and the surface is lit as one. The values are the same.
+  corners:bool (id: 4);
 }
 
 /// A triangle mesh in metres, counter-clockwise front faces.
