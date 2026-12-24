@@ -2444,6 +2444,14 @@ class Compiler(PresenceMixin):
         frames = None if first is second else self._solved_pair(first, second)
         return frames is not None and frames[0][1] <= frames[1][0] and frames[1][1] > frames[0][0]
 
+    def no_later(self, a: Item, b: Item) -> bool:
+        """Whether `a` is known to start no later than `b`: by the solve this compile read, or as two of one play."""
+        first, second = self._timed(a), self._timed(b)
+        if frames := None if first is second else self._solved_pair(first, second):
+            return frames[0][0] <= frames[1][0]
+        group = self.places[id(a)].parent
+        return type(group) is Parallel and group is self.places[id(b)].parent and a._at is None and b._at is None
+
     def put_in_order(self, a: Item, b: Item) -> str:
         """What to write where `a` and `b` play at the same time and may not: a sentence for a
         refusal, with their times where the solve gave them."""
@@ -2641,8 +2649,9 @@ class Compiler(PresenceMixin):
         `at` (in `Animation._check`): each as `(authors, start, end)`, the components it
         starts from (`held` at its leaf) and those it ends on, each None where that is not
         a number known at compile: each end as the clip writes it (a tween's under its rate),
-        from the value held when it starts where it reads that. `at`'s own clips are not
-        among them."""
+        from the value held when it starts where it reads that. A clip that starts no earlier than
+        `at` is still at its start as `at` starts, and that is both its ends here. `at`'s own clips
+        are not among them."""
         out = []
         components = getattr(type(node), prop).components
 
@@ -2658,7 +2667,8 @@ class Compiler(PresenceMixin):
             if leaf is at or by == (at,) or self.before(leaf, at) or self.before(at, leaf):
                 continue
             cur = self.held(node, prop, at=leaf)
-            out.append((by, known(begin, cur), known(end, cur)))
+            first = known(begin, cur)
+            out.append((by, first, first if self.no_later(at, leaf) else known(end, cur)))
         return out
 
     def _touch(self, node: Node) -> None:

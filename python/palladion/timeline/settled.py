@@ -217,7 +217,7 @@ class Cut:
             if isinstance(held, X.Expr) and held.has_time:
                 raise _UNKNOWN
             return held
-        h = self.handles.get(id(t.node)) or self._followed(t)
+        h = self.handles[id(t.node)] if id(t.node) in self.handles else self._followed(t)
         if h is None:
             if t.channel == "property" and self.state.of_node(t.node) is None and not (
                     self.state.updated or self.state._updater_seen):  # as it was made
@@ -310,7 +310,7 @@ class Cut:
     def _settle(self, form) -> None:
         """Whether `form` is written at length, as its node and what that is drawn inside stand here."""
         def stand(node):
-            h = self.handles.get(id(node)) or getattr(node, _owner_attr(), None)
+            h = self.handles.get(id(node), getattr(node, _owner_attr(), None))
             if h is None:
                 return stands(node)
             mark = self.state.unknown.get(id(h))
