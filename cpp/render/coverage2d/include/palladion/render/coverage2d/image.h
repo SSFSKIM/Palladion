@@ -61,10 +61,14 @@ class ImageStore {
   std::shared_ptr<Impl> impl_;
 };
 
+// The pixels that a draw's geometry can show in, x0, y0, x1, y1; nullopt: none. `px` takes it to pixels.
+std::optional<std::array<double, 4>> shown_box(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources);
 // A draw painted by an image, as paint_picture's. One that no pixel of the frame sees reads none of its copies.
 Paint paint_image(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
-                  ImageStore& store, std::vector<PlacedPicture>& pictures);
-// Its colour at pixel (x, y), tint and opacity in it.
-C4 image_at(const PlacedPicture& image, const std::array<float, 4>& tint, int x, int y);
+                  ImageStore& store, std::vector<PlacedPicture>& pictures, const PlacedNet* net = nullptr);
+// An image placed alone, `to_px` taking its space to pixels, y down; nullopt: it can't be read there.
+std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated, const scene::Affine2d& to_px, const CpuResources& resources, ImageStore& store);
+// Its colour at the pixel of number (x, y), which need not be whole, tint and opacity in it.
+C4 image_at(const PlacedPicture& image, const std::array<float, 4>& tint, float x, float y);
 
 }  // namespace palladion::render::coverage2d

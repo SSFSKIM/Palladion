@@ -18,6 +18,7 @@ from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import Mobject, VMobject
 from palladion.mobject.values import as_point, fold
+from palladion.theme.constants import LineJointType
 from palladion.timeline.trails import TraceNode, refuse
 
 
@@ -102,15 +103,21 @@ class TracedPath(VMobject):
     it. `Uncreate`, a morph (`Transform`) and a warp of it are refused, naming what to write."""
 
     def __init__(self, traced_point_func, stroke_width=2, stroke_color=None, dissipating_time: float | None = None,
-                 *, stroke_opacity=None, color=None, z_index=0, key: str | None = None):
+                 *, stroke_opacity=None, color=None, cap_style=None, joint_type=None, z_index=0, key: str | None = None):
         point = _point(traced_point_func)
         super().__init__(stroke_width=stroke_width, stroke_opacity=stroke_opacity, z_index=z_index, key=key,
+                         cap_style=cap_style, joint_type=joint_type,
                          color=stroke_color if stroke_color is not None else color)
         self.node.__class__ = TraceNode  # a path's node, which the compile knows a trail by
         self.node.components = point
         self.dissipating_time = _duration(dissipating_time)
         self._until = None
         self._guard_plain_read = _guard_plain_read
+
+    def _read_stroke_form(self, name: str):
+        if name == "joint_type" and name not in self._stroke_forms:
+            return LineJointType.ROUND  # what a line of one segment a frame needs (`timeline/trails.py`)
+        return super()._read_stroke_form(name)
 
     def until(self, point) -> TracedPath:
         """Ends the tracing at `point`: an animation's `.start` or `.end`, a narration cue, or

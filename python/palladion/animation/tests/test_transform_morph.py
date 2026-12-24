@@ -412,7 +412,7 @@ def test_the_morph_paints_in_its_sources_z_index_band(pld_ir, tmp_path) -> None:
     assert _drawn(ev, dump, 0) == ["low", "a", "high"]
     for k in (1, 15, 30):
         assert _drawn(ev, dump, k) == ["low", "m.morph", "high"], k
-    assert _drawn(ev, dump, 31) == ["b", "low", "high"]  # the target in its own band: 0, in a's place
+    assert _drawn(ev, dump, 31) == ["low", "b", "high"]  # the target has said no band of its own: it has a's place
 
 
 def test_a_copy_owns_its_morph_node(pld_ir, tmp_path) -> None:
