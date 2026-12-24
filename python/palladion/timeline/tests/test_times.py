@@ -219,7 +219,7 @@ def test_two_that_wait_keep_the_order_that_a_read_took_from_their_times(pld_ir, 
 
 
 # -- a block moves by itself -----------------------------------------------------------------------------------------
-def _block(s, rng, dots, voice=None):
+def _block(s, rng, dots):
     """A random stretch of a film whose times all count from what they belong to."""
     first = s.play(*[_on(d, rng.choice([.3, .5])).delay(rng.choice([0, .2, .4])) for d in dots])
     s.play(P.Sequential(*[d.animate(run_time=rng.choice([.3, .5]), key=f"{d.node.key}2").shift(P.UP).delay(
@@ -243,3 +243,41 @@ def test_a_wait_put_in_before_a_block_moves_the_block_and_nothing_else(pld_ir, t
         films.append(Evaluated(pld_ir.exe, s, tmp_path, f"film{before}").frames)
     a, b = films
     assert len(b) == len(a) + 7 and a[:5] == b[:5] and a[5:] == b[12:]
+
+
+def _on_words(voice, words, rng, dots):
+    """A random stretch of actions on words, or a little after them; many meet on one dot."""
+    def at():
+        return voice.cue(rng.choice(words)) + rng.choice([0, 0, .2])
+
+    for d in dots:
+        yield _on(d).at(voice.cue(words[0]))
+        for _ in range(rng.randint(2, 5)):
+            act = rng.choice([
+                lambda t: d.animate(run_time=t).shift(P.UP), lambda t: d.animate(run_time=t).move_to(P.LEFT),
+                lambda t: d.animate(run_time=t).set_color(P.BLUE), lambda t: d.animate(run_time=t).set_opacity(.4),
+                lambda t: P.Indicate(d, run_time=t), lambda t: P.FadeOut(d, shift=P.DOWN, run_time=t),
+                lambda t: P.FadeIn(d, run_time=t)])(rng.choice([.3, .5, .8]))
+            yield P.Sequential(act.at(at()), P.Circumscribe(d, run_time=.3).delay(.1)) if rng.random() < .2 else act.at(at())
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_a_pause_in_the_speech_before_a_block_moves_the_block_and_nothing_else(pld_ir, tmp_path, says, seed):
+    from palladion.animation.tests.golden import Evaluated
+
+    films = []
+    for pause in (0, .7):
+        rng = random.Random(seed)
+        said, words = [.2, .6], [f"w{i}" for i in range(2, 7)]
+        for _ in words:
+            said.append(round(rng.choice([.1, .3, .6]) + (said[-1] if len(said) > 2 else 1.5), 1))
+        length = said[-1] + 2
+        s, z, *dots = _scene(*"zab")
+        voice = says(s, [t + pause * (t >= 1.5) for t in said], length + pause)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            s.play(voice, _on(z).at(voice.cue("w0")), z.animate(run_time=.5).shift(P.DOWN).at(voice.cue("w1")),
+                   *_on_words(voice, words, rng, dots))
+            films.append(Evaluated(pld_ir.exe, s, tmp_path, f"film{pause}").frames)
+    a, b = films
+    assert len(b) == len(a) + 7 and a[:15] == b[:15] and a[15:] == b[22:]

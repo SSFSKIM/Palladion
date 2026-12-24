@@ -276,9 +276,10 @@ def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -
 # gen0352 joined it when its TransformFromCopy of a source never on screen came to build: the solve
 # draws its record, and the windows route differs as listdiff_windows.json lists.
 # gen0040, own0081 and own0506: the solve also puts a morph after the animation of its source, which
-# the tree leaves beside it and the morph's check refuses.
+# the tree leaves beside it and the morph's check refuses. own0886: which of two fades that start together has the
+# opacity, and what it is then as a morph starts, is only known where the frames are.
 NEWLY_DECIDED = {"gen0040", "gen0079", "gen0352", "own0081", "own0120", "own0348", "own0506", "own0577", "own0863",
-                 "own0890"}
+                 "own0886", "own0890"}
 
 
 def test_an_absent_indicate_subject_is_not_introduced_by_the_list_replay(needs_solver):

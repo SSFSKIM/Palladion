@@ -59,7 +59,7 @@ from . import late_cues
 from . import mapped
 from . import owners
 from . import solve
-from . import moments, moves, trails
+from . import moments, moves, takeover, trails
 from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
 from palladion.expr import Expr
@@ -232,9 +232,9 @@ class Compiler(PresenceMixin):
         self.leaf_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves whose clips write it
         self.absolute_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves of its absolute clips
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
-        self._group_conflict = None
         self.maps = mapped.Maps()
         self.moves = moves.Moves()
+        self.properties = takeover.Properties()
         self.bindings = mapped.Bindings(self)
         self.only = None  # the one frame this compile writes (`oneframe.OneFrame`); None: the scene
         self._linear_changes: dict[tuple, set] = {}  # (writer id, node id) -> channels sharing a pivot
@@ -685,6 +685,7 @@ class Compiler(PresenceMixin):
             start, end = self._interval_frames(beat, self.require_solve())
             n = end - start
             self._member_clocks(group, beat, n, short if n * self.core.frame == beat.min else long)
+        self.returns = takeover.Returns(self)
         if solving:
             self.__dict__["_owners"] = owners.table(self)
             owners.refuse(self)
@@ -698,7 +699,8 @@ class Compiler(PresenceMixin):
         self._write_generated()
         self._updaters("_plan_updaters")
         self.emit_leaves()
-        self.moves.make_one(self)  # the clips of a place that overlap, before anything reads them
+        self.moves.make_one(self)  # the clips that overlap, before anything reads them
+        self.properties.make_one(self)
         self._updaters("_emit_updaters")
         self._check_clocked()
         self._check_stretches()
@@ -740,8 +742,9 @@ class Compiler(PresenceMixin):
             self.only.leave_the_rest()
         elif "lens" in self.__dict__ or self.owners:
             self.lens.check_live()
-        if self._group_conflict is not None:
-            raise self._group_conflict
+        if self.only is None:
+            self.properties.refuse(self)
+            self.returns.refuse()
 
     def traces(self) -> bool:
         """Whether the scene reaches a `TracedPath` (`trails.py`)."""
@@ -797,12 +800,10 @@ class Compiler(PresenceMixin):
             x = place.parent
 
     def _record_changes(self, x, changes) -> None:
-        """Retain channel conflicts and the transforms sharing a pivot with this writer."""
+        """Retain the transforms sharing a pivot with this writer."""
         # Only the same writer's scale or turn can own a pivot translation.
         # A sibling's independent offset (e.g. a shifted fade) has no such dependency.
         for c in changes:
-            if self._group_conflict is None:
-                self._group_conflict = c.conflict
             if c.prop in LINEAR:
                 for writer in c.by or (x,):
                     self._linear_changes.setdefault((id(writer), id(c.node)), set()).add(c.prop)
@@ -1972,8 +1973,10 @@ class Compiler(PresenceMixin):
             self._exprs(clip)
             if not release and c.prop in TRANSFORM:
                 self.moves.record(self, c, interval, clip, lambda p, *cur: tuple(c.value(p, cur)))
-            self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop),
-                               begin=_tween_at(FROM_CURRENT if start is None else start, end, rate, c.prop, 0.0))
+            record = self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop),
+                                        begin=_tween_at(FROM_CURRENT if start is None else start, end, rate, c.prop, 0.0))
+            if c.prop not in TRANSFORM:
+                self.properties.record(self, c, interval, clip, release, record)
             return
         prop = getattr(type(node), c.prop)
         n = prop.components
@@ -2005,7 +2008,10 @@ class Compiler(PresenceMixin):
             if relative:
                 self.maps.offsets.append((node, clip, clip.expr and delta))  # `fn` leaves delta where it is traced
                 self.maps.accents.append((self.current, c))
-        self._clip_written(node, c.prop, c.by, None if release and mode is not _Write.KEEP else (lambda cur: fn(1.0, *cur)))
+        record = self._clip_written(node, c.prop, c.by, None if release and mode is not _Write.KEEP else (
+            lambda cur: fn(1.0, *cur)))
+        if c.prop not in TRANSFORM and not inside:
+            self.properties.record(self, c, interval, clip, release, record)
 
     def _comes_back(self, c: Change) -> None:
         """Notes that a paint which follows a value shows it again when `c` ends (`_say_what_comes_back`), where
@@ -2289,13 +2295,14 @@ class Compiler(PresenceMixin):
         for a, iv in self.member_clips:
             vars(a)["during"] = iv
 
-    def _clip_written(self, node: Node, prop: str, by: tuple, end, begin=_current) -> None:
+    def _clip_written(self, node: Node, prop: str, by: tuple, end, begin=_current) -> tuple:
         """Records a clip written on `node.prop` for `held`: the leaf it is written over,
         its authors, `end(current) -> components` (None where its end is not known at
         compile), and `begin(current)`, the value it starts from (the current value by
         default; a tween's under its rate; None where it is not known: an additive tween's)."""
-        self.written.setdefault((id(node), prop), []).append((self.current, tuple(by) or (self.current,), end,
-                                                              begin))
+        record = self.current, tuple(by) or (self.current,), end, begin
+        self.written.setdefault((id(node), prop), []).append(record)
+        return record
 
     # -- what an animation's hooks ask (`Animation._plan`, `Animation._check`) ------------
     def _hooks(self, name: str) -> None:
@@ -2404,6 +2411,13 @@ class Compiler(PresenceMixin):
                 first, second = b, a
         return (f"{said}Put the two in a Sequential, in the order they should play, or write "
                 f"`{_written(second)}.at(first.end)`, `first` being the {_written(first)}")
+
+    def listed(self, item: Item) -> int:
+        """Where the script writes `item` among the others."""
+        places = self.__dict__.get("_listed")
+        if places is None:
+            places = self.__dict__["_listed"] = {id(x): i for i, x in enumerate(self.items)}
+        return places.get(id(item), len(places))
 
     def _timed(self, item: Item) -> T.Interval | None:
         """`item`'s interval, or that of the innermost group holding it that has one."""
@@ -2566,7 +2580,7 @@ class Compiler(PresenceMixin):
                 continue
             if self.before(leaf, at):
                 before.append((k, leaf, end))
-            elif not self.before(at, leaf):
+            elif not self.before(at, leaf) and not self.returns.after(leaf, at):
                 return None
         for i, (k, a, _) in enumerate(before):  # each pair ordered: a chain, in the tree's order
             for j, b, _ in before[i + 1:]:

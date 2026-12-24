@@ -161,12 +161,18 @@ def test_a_reveal_of_a_path_left_partial_is_refused_naming_the_rewrite(first, se
         _second_reveal(make, second).to_wire()
 
 
-def test_a_reveal_beside_another_of_the_same_path_is_refused() -> None:
-    sq = Square()
-    s = Scene(fps=30)
-    s.timeline = Sequential(AnimationGroup(Create(sq), Write(sq, run_time=1)))
-    with pytest.raises(NotImplementedError, match="changes its trim_end beside it"):
-        s.to_wire()
+def test_of_two_reveals_that_start_together_the_one_written_later_shows(pld_ir, tmp_path) -> None:
+    def shown(*reveals):
+        sq = Square(key="sq")
+        s = Scene(fps=30)
+        s.timeline = Sequential(AnimationGroup(*(make(sq) for make in reveals)))
+        e = golden.Evaluated(pld_ir, s, tmp_path)
+        return [e.prop("sq", "trim_end", f) for f in range(len(e.frames))]
+
+    def write(x):
+        return Write(x, run_time=1)
+
+    assert shown(Create, write) == shown(write) and shown(write, Create) == shown(Create) != shown(write)
 
 
 @pytest.mark.parametrize("first", [Create, Write, DrawBorderThenFill])

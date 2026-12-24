@@ -15,6 +15,9 @@ the same moment, so two shifts add up, and a turn goes on while its object walks
   end.
 - An earlier move that is still running then goes on from there by what it has left (`Together._applied`).
 
+What an object did as it was leaving goes back where it comes in again before it is gone (`takeover.Returns`), and the
+entrance's own way in is left out.
+
 Other clips are left as they are written.
 """
 
@@ -32,8 +35,9 @@ from palladion.core.nodes import Glyph, Group, Node, Tracker, _Container
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.frame import _alike, _is, add, affine_vector, edit_live, inverse, less, matmul3, matrix, mul
 from palladion.mobject.values import fold
+from palladion.rate import smooth
 
-from .mapped import _CLOCK, _PLACE, _apart, _components, _is_place, _numbers, _Some, _travels
+from .mapped import _CLOCK, _PLACE, _apart, _components, _is_place, _numbers, _Some, _travels, ends_as_it_starts
 from .presence import _read_targets, _subtree
 
 _LINEAR = _PLACE[1:]
@@ -57,11 +61,14 @@ class Edit:
 
     def __init__(self, item, interval, first, last, *, by=(), index=0, window=(0., 1.)):
         self.item, self.interval, self.by, self.index = item, interval, by or (item,), index
-        self.first, self.last = first, last
+        self.first, self.last, self.window = first, last, window
         self.begins, self.ends = (first + w * (last - first) for w in window)
         self.nodes, self.values, self.adds = {}, {}, set()
         self.stops = {}  # id(node) -> the writer whose moves of it stand still from this one's start
         self.step = 0  # of an instant: how many of its frame's the script plays before it, one after another
+        self.back, self.until = {}, {}  # id(node) -> of one that was leaving: the entrance over which what it did goes
+        # back; the frame on which a later leaving takes the node off, where all of it does at once
+        self.left_out = set()  # (id(node), property) of an entrance's own way in, where its object is still there
         self._own, self._templates, self._kinds = None, {}, {}
 
     def takes(self, node, prop, fn, adds=False) -> None:
@@ -153,6 +160,16 @@ class Edit:
     def instant(self) -> bool:
         return self.first == self.last
 
+    def jumps(self, node) -> bool:
+        """Whether it puts `node` somewhere else as it starts, wherever that is, as a fade that comes in from a side
+        does."""
+        key = "jumps", id(node)
+        if key not in self._kinds:
+            self._kinds[key] = not self.reads(node) and not all(ends_as_it_starts(SimpleNamespace(
+                node=node, prop=p, finish=None, value=lambda _, cur, p=p: self.values[id(node), p](0., *cur)))
+                for p in _PLACE if (id(node), p) in self.values)
+        return self._kinds[key]
+
 
 def in_order(edits) -> list:
     """The edits as they are taken: by where they begin, and of those that begin together an instant first, a part's
@@ -181,20 +198,32 @@ class Together:
         self.capture, self.box, self.place, self.done = found.capture, found.box, found.place, vars(found).get("done")
         self.found = {p: tuple(found.start(node, p)) for p in _PLACE}
         self.known = {}
-        self.stops = {}  # id(edit) -> the frame from which it stands still here
+        self.stops = {id(e): e.back[id(node)].begins for e in edits if id(node) in e.back}
+        # ^ id(edit) -> the frame from which it stands still here
 
     # -- the clocks
     def _progress(self, e, when):
         limit = min(when.frame, self.stops.get(id(e), math.inf))
         share = float(limit >= e.first) if e.instant else min(max((limit - e.first) / (e.last - e.first), 0.), 1.)
         if when.at or e.instant and self.clock != (e.first, e.last):
-            return share
-        first, last = self.clock
-        if (e.first, e.last) == (first, last):
-            now = X.param()
+            now = share
         else:
-            now = X.clip((X.param() * ((last - first) * (1 + _NEAR)) + (first - e.first)) / (e.last - e.first), 0., 1.)
-        return now if share == 1. else X.minimum(now, share)
+            first, last = self.clock
+            if (e.first, e.last) == (first, last):
+                now = X.param()
+            else:
+                now = X.clip((X.param() * ((last - first) * (1 + _NEAR)) + (first - e.first)) / (e.last - e.first), 0., 1.)
+            now = now if share == 1. else X.minimum(now, share)
+        if (back := e.back.get(id(self.node))) is not None:
+            along = self._progress(back, when)
+            lo, hi = back.window
+            return fold(now * (1. - smooth(along if (lo, hi) == (0., 1.) else X.clip((along - lo) / max(hi - lo, 1e-9), 0., 1.))))
+        if (until := e.until.get(id(self.node))) is not None:
+            if when.at:
+                return 0. if when.frame >= until else now
+            first, last = self.clock
+            return X.where(X.param() * ((last - first) * (1 + _NEAR)) >= until - first, 0., now)
+        return now
 
     def _started(self, e):
         if e.instant:
@@ -212,7 +241,7 @@ class Together:
             if edits:
                 before, e = edits[:-1], edits[-1]
                 out = self.pose(before, when)
-                if not when.at or e.first < when.frame or e.instant and e.first == when.frame:
+                if not when.at or e.first < when.frame or e.first == when.frame and (e.instant or e.jumps(self.node)):
                     out = self._applied(e, before, out, when)
             self.known[key] = out
         return self.known[key]
@@ -263,7 +292,7 @@ class Together:
         whole = tuple(j for j in before if e.nodes.keys() <= j.nodes.keys())
         if not whole:
             return None
-        found = self.pose(_earlier(whole, e), When(True, e.first))
+        found = self._as_found(e, whole)
         now = self.pose(whole, when)
         linear = _since(self.found, found, now)
         at, was = now["translation"], found["translation"]
@@ -272,6 +301,18 @@ class Together:
         middle, origin = self._middle(e), self._origin(e, self.node)
         arm = affine_vector(linear, [less(c, add(b, o)) for c, b, o in zip(middle, was, origin, strict=True)], _ORIGIN)
         return _Carried(linear, [less(add(add(a, o), b), c) for a, o, b, c in zip(at, origin, arm, middle, strict=True)])
+
+    def _as_found(self, e, edits) -> dict:
+        """Where the node is as `e` captures it, by what `edits` do. What starts among others captures them on its first
+        frame, where one that comes in with it has already put the object at the start of its way."""
+        out = self.pose(_earlier(edits, e), When(True, e.first))
+        if self.clock is None or e.first == self.clock[0]:
+            return out
+        ids = {*map(id, edits)}
+        late = [x for x in self.edits if x.first == e.first and not x.instant and (
+            id(x) in ids or e.nodes.keys() <= x.nodes.keys()) and x.jumps(self.node)]
+        there = self.pose((*_earlier(edits, e), *late), When(True, e.first))
+        return out if any(_is(v, 0.) for v in there["scale"]) else there
 
     def _origin(self, e, node) -> list:
         """Where the coordinates that `node`'s translation is in have their origin, among those of what holds it: a letter
@@ -298,7 +339,7 @@ class Together:
         if rs and rs[0].frame is frame:
             return out
         if not rs:
-            out = self.pose(_earlier(self.edits, e), When(True, e.first))["translation"]
+            out = self._as_found(e, self.edits)["translation"]
         elif (Q := self._above(e, rs[0].frame))[0] is not None:
             out = affine_vector(inverse(Q[0]), [less(a, b) for a, b in zip(out, Q[1], strict=True)], _ORIGIN)
         Q, at = self._above(e, frame)
@@ -465,14 +506,20 @@ class Moves:
         for (nid, _), clips in self.written.items():
             if any(not in_turn(a[0], b[0]) for a, b in zip(clips, clips[1:])):  # each before the next: all are in turn
                 crossed[nid] = clips[0][1].node
+        returns = compiler.returns
+        for (nid, _), clips in self.written.items() if returns.later else ():
+            node = clips[0][1].node
+            if any(returns.finds(x, node) or returns.of(x, node) is not None for item, c, *_ in clips for x in c.by or (item,)):
+                crossed[nid] = node
         edits = self._edits(compiler) if crossed else None
         if edits is None:
             return  # or nothing says when they play, and the engine judges them
         held, spans, posed = {}, {}, _Posed(compiler)
         for nid, node in crossed.items():
-            for run in _runs([e for e in edits if nid in e.nodes], in_turn):
-                if any(_meet(a, b) and any((nid, p) in a.values and (nid, p) in b.values for p in _PLACE)
-                       for i, a in enumerate(run) for b in run[:i]):
+            for run in _runs([e for e in edits if nid in e.nodes], in_turn, nid):
+                if any(nid in e.back or nid in e.until or e.left_out for e in run) or any(
+                        _meet(a, b) and any((nid, p) in a.values and (nid, p) in b.values for p in _PLACE)
+                        for i, a in enumerate(run) for b in run[:i]):
                     self._write(compiler, node, run, held, spans, posed)
         for inputs in held.values():
             inputs.write()
@@ -481,8 +528,8 @@ class Moves:
     def _edits(self, compiler) -> list | None:
         """What every animation does to where its nodes stand; None where nothing says when one plays."""
         listed = {id(x): i for i, x in enumerate(compiler.items)}
-        solved = compiler._frames(need=False)
-        found, frames = {}, {}
+        solved, returns = compiler._frames(need=False), compiler.returns
+        found, frames, leaving = {}, {}, []
         for clips in self.written.values():
             for item, c, interval, _, fn in clips:
                 by = c.by or (item,)
@@ -494,9 +541,27 @@ class Moves:
                         return None
                     found[key] = Edit(item, interval, *at, by=by, window=c.window,
                                       index=min(listed.get(id(x), len(listed)) for x in by))
+                if returns.finds(by[0], c.node) and ends_as_it_starts(c):
+                    found[key].nodes[id(c.node)] = c.node
+                    found[key].left_out.add((id(c.node), c.prop))
+                    continue
+                if (later := returns.of(by[0], c.node)) is not None:  # it isn't taken off, so it isn't put back as it was
+                    leaving.append((found[key], c.node, later))
+                    fn = lambda p, *cur, c=c: tuple(c.value(p, cur))  # noqa: E731
                 found[key].takes(c.node, c.prop, fn, adds=c.adds)
                 if c.stops is not None:
                     found[key].stops[id(c.node)] = c.stops
+        for e, node, later in leaving:
+            its = next((x for x in found.values() if x.by[0] is later), None)
+            if its is None:
+                when = returns.when(later)
+                found[later] = its = Edit(later, compiler._timed(later), when.first, when.last, window=when.window,
+                                          index=compiler.listed(later))
+            its.nodes[id(node)] = node
+            if getattr(later, "remover", False):
+                e.until[id(node)] = its.last
+            else:
+                e.back[id(node)] = its
         return [*found.values()]
 
     def _write(self, compiler, node, run, held, spans, posed) -> None:
@@ -536,7 +601,15 @@ class Moves:
         for prop in _PLACE:
             clips = [w for w in self.written.get((id(node), prop), ()) if any(w[2] is e.interval for e in run)]
             mine = [e for e in made.edits if (id(node), prop) in e.values]
-            if not mine or len(mine) == 1 and id(mine[0]) not in made.stops and all(
+            without = {(id(e.item), e.by) for e in run if (id(node), prop) in e.left_out}
+            for w in clips if without else ():
+                if (id(w[0]), w[1].by or (w[0],)) in without:
+                    node.drop_clip(w[3])
+                    clips = [x for x in clips if x is not w]
+            if without:
+                records = compiler.written[id(node), prop]
+                compiler.written[id(node), prop] = [r for r in records if (id(r[0]), r[1]) not in without]
+            if not mine or len(mine) == 1 and id(mine[0]) not in made.stops and not mine[0].until and all(
                     a is b for a, b in zip(final[prop], made._applied(mine[0], (), made.found, NOW)[prop], strict=True)):
                 continue  # one move alone says what it is, by its own clip
             during = next((e.interval for e in run if (e.first, e.last) == (first, last)), None)
@@ -600,13 +673,16 @@ def _meet(a, b) -> bool:
     return first < last or first == last and (a.first < first < a.last or b.first < first < b.last)
 
 
-def _runs(edits, in_turn) -> list:
-    """The moves of one node in groups with no moment between them in which none goes on."""
+def _runs(edits, in_turn, node) -> list:
+    """The moves of one node (its id) in groups with no moment between them in which none goes on."""
+    def on(e, first) -> bool:
+        """Whether something later has what `e` did as its object left, and hasn't yet begun, or ended, by then."""
+        return node in e.back and e.back[node].first >= first or e.until.get(node, 0) > first
+
     out = []
     for e in sorted(edits, key=lambda e: (e.first, e.last, e.index)):
-        joined = [run for run in out[-1:] if any(_meet(x, e) and not in_turn(x.item, e.item) for x in run)]
-        if joined:
-            joined[0].append(e)
+        if out and any(on(x, e.first) or _meet(x, e) and not in_turn(x.item, e.item) for x in out[-1]):
+            out[-1].append(e)
         else:
             out.append([e])
     return out

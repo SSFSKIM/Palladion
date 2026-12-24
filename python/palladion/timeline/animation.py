@@ -249,6 +249,7 @@ class Item:
     _waits: dict = {}  # "at", "until" -> by how many seconds it may come after that moment, and the line that says so
     _result_source = None
     _layout_calls = None
+    _called_off = False  # whether something later has all that it was to take off (a compile's: `takeover.Returns`)
 
     def _guard_recording(self, name: str) -> None:
         _guard_score(f"{type(self).__name__}.{name}")
@@ -486,9 +487,6 @@ class Change:
     # The animations whose changes this one composes (a lagged group's members that write
     # this property, at any depth), empty for an animation's own: who `Compiler.writers` names.
     by: tuple = ()
-    # Preserve a conflict hidden by a group's single clip. The compiler lets
-    # more specific checks (e.g. two reveals) give their own remedies first.
-    conflict: DiagnosticError | None = None
     # A recorded absolute target at full eased progress. Unlike the
     # interpolant, it doesn't require a known outgoing value at the cut.
     destination: tuple | None = None
@@ -785,6 +783,8 @@ def manim_flags(item) -> tuple[bool, bool]:
     flags = []
     for name, own in (("introducer", "introduces"), ("remover", "removes")):
         flag = getattr(item, name, None)
+        if name == "remover" and item._called_off:
+            flag = False
         if flag is not None:
             flags.append(bool(flag))
         elif isinstance(item, AnimationGroup) or not isinstance(item, Animation):

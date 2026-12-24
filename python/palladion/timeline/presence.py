@@ -504,6 +504,8 @@ class PresenceMixin:
         def remove(h, item: Item, iv, order: int, which: str = "end") -> None:
             lens = self.__dict__.get("lens")
             for top in lens.leaving(item, h) if lens is not None else self._nodes_at(item, h):
+                if which == "end" and self.returns.of(item, top) is not None:
+                    continue  # something later has it, and brings it in again or takes it off itself (`takeover`)
                 for n in _subtree(top):  # what an owner draws leaves with it: a later frame-only
                     add(n, _Event(0.0, iv, which, item, order))  # return of the owner brings none of it
                     removed.add(id(n))
@@ -533,7 +535,7 @@ class PresenceMixin:
                 seen = set()
                 for h in hs:
                     for n in self._nodes_at(item, h):
-                        if id(n) in seen:
+                        if id(n) in seen or kind == "out" and edge == "end" and self.returns.of(item, n) is not None:
                             continue
                         seen.add(id(n))
                         if n.parent is None or n.parent is self.core.root:
@@ -778,7 +780,8 @@ class PresenceMixin:
                     left.setdefault(id(n), []).append((item, off, here))
             for h in of(item, "removes"):
                 for n in self._nodes_at(item, h):
-                    leaving.setdefault(id(n), []).append(item)
+                    if self.returns.of(item, n) is None:
+                        leaving.setdefault(id(n), []).append(item)
 
         def together(x, y) -> bool:
             return not self.before(x, y) and not self.before(y, x)

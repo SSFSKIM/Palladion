@@ -1,0 +1,599 @@
+"""A property that one animation changes is taken over by a later one.
+
+The colour of an object, its opacity, how much of a path shows, the value of a tracker: such a property is what one
+animation at a time says it is. They are taken in the order they start, as moves are (`moves.py`), and those that start
+on one frame in the order they are written. Each finds the property as it is on its first frame and goes on from there;
+the one that had it stops there, and goes on with the rest of what it does.
+
+- An accent (`Indicate`), which ends as it starts, stops nothing. It lies on what the others make of the property at each
+  moment, and gives that back. What only adds to a value (`increment_value`) lies on it too, and what it adds stays.
+- An object that comes in again while it is still leaving doesn't leave (`Returns`). The entrance goes from where the
+  object is, not from its own start, and whatever else the leaving did goes back with it. One that is told twice to leave
+  leaves with the later.
+
+The engine takes one clip of a property at a time, so one that stops early gets a clip that ends there (`Properties`).
+Clips that are written as they are (a spring, an updater's steps, a warp of points) take no part in this. Nor does what
+changes one object into another: it says itself which of the two is there and what it looks like, so another change of
+either's paint meanwhile is refused (`Properties.refuse`).
+"""
+
+from __future__ import annotations
+
+import math
+import warnings
+from types import SimpleNamespace
+
+import numpy as np
+
+from palladion import expr as X
+from palladion.core import timing as T
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.values import fold
+from palladion.rate import smooth
+
+from .composition import AnimationGroup, Succession, _written
+from .mapped import _Some, _apart, _components, _numbers
+from .moves import _NEAR, _frames, _Held, _property
+
+_ONE = 1. - 1e-12
+
+
+class TakenOverWarning(UserWarning):
+    """An animation never shows on a property, because one written after it starts on the same frame."""
+
+
+# -- what comes in again while it leaves ----------------------------------------------------------
+class Returns:
+    """The objects that something takes away, and something later, before it is done, brings in again or takes away
+    itself. `later[id(item), id(node)]` is the later animation, for a node the earlier one takes off."""
+
+    def __init__(self, compiler):
+        self.compiler, self.later, self.times = compiler, {}, {}
+        self.back = set()  # (id(an entrance), id(node)) where the node is still leaving
+        leaving, coming = {}, {}  # node id -> the animations that take it off, that bring it on
+        for item in compiler.items:
+            if _rewrites(item):
+                continue
+            vars(item).pop("_called_off", None)  # of an earlier compile
+            for flag, hs, of in (("remover", "removes", leaving), ("introducer", "introduces", coming)):
+                if getattr(item, flag, False) and not isinstance(item, AnimationGroup):
+                    for n in _tops(item, getattr(item, hs)()):
+                        of.setdefault(id(n), []).append((item, n))
+        stays = {}  # id(item) -> (it, whether each node that it was to take off stays)
+        for nid, items in leaving.items():
+            for item, n in items:
+                by = self._first(item, n, leaving, coming)
+                if by is not None:
+                    self.later[id(item), nid] = by
+                stays.setdefault(id(item), (item, []))[1].append(by is not None)
+        for (first, nid), by in [*self.later.items()]:  # one that a second leaving has goes by what becomes of that one
+            node = next(n for item, n in leaving[nid] if id(item) == first)
+            while getattr(by, "remover", False) and (then := self.of(by, node)) is not None:
+                by = then
+            self.later[first, nid] = by
+            if not getattr(by, "remover", False):
+                self.back.add((id(by), nid))
+        for item, each in stays.values():
+            vars(item)["_called_off"] = all(each)
+        self.parts = [(x, item, m) for of in coming.values() for x, n in of for item, m in self._wholes(x, n, leaving)]
+
+    def _wholes(self, item, node, leaving):
+        """What takes away the object that holds `node`, as one, while `item` brings `node` in."""
+        while (node := node.parent) is not None:
+            for x, _ in leaving.get(id(node), ()):
+                if self.of(x, node) is None and self._meanwhile(x, item):
+                    yield x, node
+
+    def refuse(self) -> None:
+        """Refuses the entrance of a part while the whole leaves, whose way out has all of its parts."""
+        from .compile import _name
+
+        for item, first, whole in self.parts:
+            raise DiagnosticError(
+                "PROPERTY_CONFLICT", f"{_written(item)} brings in a part of {_name(whole)} while {_written(first)} (line "
+                f"{first.site[1]}) still takes the whole of it away: the part would go with the rest.", *item.site[:2],
+                fix=self.compiler.put_in_order(first, item) + f", or let the {_written(first)} take the other parts alone.")
+
+    def _first(self, item, node, leaving, coming):
+        """The first of the animations that have `node`, or what holds it, come or go while `item` takes it off."""
+        found = []
+        while node is not None:
+            found += [x for of in (leaving, coming) for x, _ in of.get(id(node), ()) if x is not item]
+            node = node.parent
+        return min((x for x in dict.fromkeys(found) if self._meanwhile(item, x)), key=self._turn, default=None)
+
+    def _meanwhile(self, first, x) -> bool:
+        """Whether `x` starts after `first`, before that is over."""
+        before = self.compiler.before
+        if before(x, first) or before(first, x) or (mine := self.when(first)) is None or (its := self.when(x)) is None:
+            return False
+        return self._turn(first) < self._turn(x) and its.first < mine.last
+
+    def _turn(self, item) -> tuple:
+        return self.when(item).at, self.compiler.listed(item)
+
+    def when(self, item):
+        """The frames of the clip that `item` writes (`first`, `last`), and the first on which its own part of it runs
+        (`at`); None where nothing says."""
+        if id(item) not in self.times:
+            c, window, x = self.compiler, (0., 1.), item
+            while id(x) not in c.intervals:
+                group = c.places[id(x)].parent
+                if not isinstance(group, AnimationGroup) or isinstance(group, Succession):
+                    self.times[id(item)] = None
+                    return None
+                k = next(i for i, a in enumerate(group._played()) if a is x)
+                window, x = group._window(k, SimpleNamespace(window=window)), group
+            frames = _frames(c, x, c.intervals[id(x)], c._frames(need=False))
+            self.times[id(item)] = None if frames is None else _When(*frames, window)
+        return self.times[id(item)]
+
+    def after(self, leaf, item) -> bool:
+        """Whether `leaf`, a clip that `Properties` made, starts after `item` does."""
+        return isinstance(leaf, _Stretch) and (when := self.when(item)) is not None and when.at < leaf.first
+
+    def finds(self, item, node) -> bool:
+        """Whether `item` brings in a `node` that is still there."""
+        while self.back and node is not None:
+            if (id(item), id(node)) in self.back:
+                return True
+            node = node.parent
+        return False
+
+    def of(self, item, node):
+        """The later animation that has `node` where `item` takes it, or what holds it, off; None where it goes."""
+        while self.later and node is not None:
+            if (by := self.later.get((id(item), id(node)))) is not None:
+                return by
+            node = node.parent
+        return None
+
+
+class _When:
+    def __init__(self, first, last, window=(0., 1.)):
+        self.first, self.last, self.window = first, last, window
+        self.at = first + math.ceil(window[0] * (last - first) - 1e-9)
+
+
+def _rewrites(item) -> bool:
+    """Whether `item` changes one object into another."""
+    return getattr(item, "target_mobject", None) is not None
+
+
+def _tops(item, handles) -> list:
+    from palladion.mobject.handle import family_nodes
+
+    return family_nodes(list(handles), type(item).__name__)
+
+
+# -- one property ---------------------------------------------------------------------------------
+class _Part(_When):
+    """What one animation makes of the property: `value(p, current)` of its clip's progress."""
+
+    def __init__(self, item, change, interval, clip, release, frames, index):
+        super().__init__(*frames, change.window if change is not None else (0., 1.))
+        self.item, self.change, self.interval, self.clip, self.release = item, change, interval, clip, release
+        self.index, self.record = index, None
+        self.raw = None if change is None else _said(change)
+        self.starts = change is not None and _alike(self.raw, change.window[0])  # from what it finds
+        self.accent = self.starts and _alike(self.raw, 1.)
+        self.adds = self.starts and not self.accent and change.finish is None and _adds(change, self.raw)
+        self.stays = False  # a leaving that something later calls off
+        self.until = None  # the frame a later leaving takes its object off, where this one goes back to what it was
+        self.back = None  # a leaving of the property that this one, an entrance, undoes
+        self.returns = False  # an entrance of an object that is still there
+
+    @property
+    def by(self) -> tuple:
+        return (self.change.by if self.change is not None else ()) or (self.item,)
+
+    def progress(self, p, a: int, b: int):
+        """Its clip's progress at `p` of the frames from `a` to `b`."""
+        if (self.first, self.last) == (a, b):
+            return p
+        n = self.last - self.first
+        if not n:
+            return X.where(p * ((b - a) * (1 + _NEAR)) >= self.first - a, 1., 0.)
+        q = (p * ((b - a) * (1 + _NEAR)) + (a - self.first)) / n
+        return q if a >= self.first and b < self.last else X.clip(q, 0., 1.)
+
+
+class _Reign:
+    """The frames over which one part has the property (`a` to `b`), with the accents and additions that lie on it, and
+    what is done at once (`first`) before it goes on from there."""
+
+    def __init__(self, lead, a, b, first=()):
+        self.lead, self.a, self.b, self.over, self.first = lead, a, b, [], [*first]
+        self.whole = b  # where it would have ended
+
+    parts = property(lambda self: (*self.first, self.lead, *self.over))
+
+
+class Properties:
+    """The clips of every property but an object's place, as the compile writes them, and those of the ones that
+    overlap."""
+
+    def __init__(self):
+        self.written = {}  # (id(node), property) -> [(item, change, interval, clip, release, its record)]
+        self.rewritten = {}  # the same of what changes one object into another: [(item, change, interval, release)]
+        self.unseen = {}  # two animations that start on one frame -> (them, {a property of the first's: a node})
+        self.goes_on = set()  # (id(an animation), id(node), property) of what starts from what it finds, or never shows
+
+    def record(self, compiler, c, interval, clip, release, record) -> None:
+        if any(map(_rewrites, c.by or (compiler.current,))):
+            self.rewritten.setdefault((id(c.node), c.prop), []).append((compiler.current, c, interval, release))
+            return
+        self.written.setdefault((id(c.node), c.prop), []).append((compiler.current, c, interval, clip, release, record))
+
+    def refuse(self, compiler) -> None:
+        """Refuses a change of paint while the object is changed into another. Asked last: what checks more closely says
+        better what is wrong."""
+        solved = compiler._frames(need=False) if self.rewritten else None
+        for key, rewrites in self.rewritten.items():
+            others = [(item, c, iv, release) for item, c, iv, _, release, _ in self.written.get(key, ())]
+            for k, (item, c, interval, release) in enumerate(rewrites):
+                for other, d, iv, released in (*rewrites[:k], *others):
+                    a, b = (d.by or (other,))[0], (c.by or (item,))[0]
+                    if release or released or iv is not interval and (compiler.before(other, item) or compiler.before(
+                            item, other)):
+                        continue
+                    spans = [_frames(compiler, *x, solved) for x in ((other, iv), (item, interval))]
+                    if None in spans or min(s[1] for s in spans) <= max(s[0] for s in spans):
+                        continue
+                    from .compile import _name
+
+                    raise DiagnosticError(
+                        "PROPERTY_CONFLICT", f"{_written(a)} changes the {key[1].replace('_', ' ')} of {_name(c.node)} while "
+                        f"{_written(b)} (line {b.site[1]}) changes the object into another, which says what it looks like "
+                        "until it is over.", *a.site[:2], fix=compiler.put_in_order(b, a) + ".")
+
+    def make_one(self, compiler) -> None:
+        """Ends the clips that another takes over from, and has the later start from what it finds."""
+        returns = compiler.returns
+        for (_, prop), writes in [*self.written.items()]:
+            node = writes[0][1].node
+            touched = returns.later and any(returns.finds(x, node) or returns.of(x, node) is not None
+                                            for item, c, *_ in writes for x in c.by or (item,))
+            if not touched and (len(writes) == 1 or all(
+                    compiler.before(a[0], b[0]) for a, b in zip(writes, writes[1:]))):
+                continue
+            if (parts := self._parts(compiler, node, writes)) is not None:
+                run = _Run(compiler, node, prop, parts)
+                run.write()
+                self.goes_on |= {(id(x), id(node), prop) for p in [p for p, _ in run.never] + [
+                    r.lead for k, r in enumerate(run.reigns) if run._anew(k, r.lead)] for x in p.by}
+        for first, later, props in self.unseen.values():
+            from .compile import _name
+
+            what = " and ".join(p.replace("_", " ") for p in props)
+            warnings.warn_explicit(
+                f"{_written(first)} never changes the {what} of {_name(next(iter(props.values())))}: {_written(later)} (line "
+                f"{later.site[1]}) changes that too, starts on the same frame and is written after it. Give one of them an "
+                ".at(...) or a .delay(...), or leave one out.", TakenOverWarning, *first.site[:2])
+
+    @staticmethod
+    def _parts(compiler, node, writes) -> list | None:
+        """What each animation makes of one property; None where nothing says when one plays, or where some follow a
+        value and give it back while others keep what they set."""
+        returns, out, solved = compiler.returns, [], compiler._frames(need=False)
+        if len({w[4] for w in writes}) > 1:
+            return None
+        for item, c, interval, clip, release, record in writes:
+            frames = _frames(compiler, item, interval, solved)
+            if frames is None:
+                return None
+            by = (c.by or (item,))[0]
+            part = _Part(item, c, interval, clip, release, frames, compiler.listed(by))
+            part.record = record
+            part.returns = returns.finds(by, node)
+            out.append(part)
+        for part in [*out]:
+            by = part.by[0]
+            if (later := returns.of(by, node)) is None:
+                continue
+            part.stays = True
+            its = next((p for p in out if p.by[0] is later), None)
+            if its is not None:
+                continue
+            when = returns.when(later)
+            if getattr(later, "remover", False):
+                part.until = when.last
+                continue
+            its = _Part(later, None, compiler._timed(later), None, part.release, (when.first, when.last),
+                        compiler.listed(later))
+            its.window, its.at, its.back = when.window, when.at, part
+            out.append(its)
+        return out
+
+
+class _Run:
+    """The changes of one property of one node in time."""
+
+    def __init__(self, compiler, node, prop, parts):
+        self.compiler, self.node, self.prop = compiler, node, prop
+        self.n = getattr(type(node), prop).components
+        self.held, self.ends = {}, {}
+        base, mine = _components(node.base(prop)), {id(p.clip) for p in parts}
+        # what it is before all of them, where that is a number
+        self.start = None if any(isinstance(v, X.Expr) for v in base) or any(
+            id(c) not in mine for c in node.clips(prop)) else tuple(map(float, base))
+        self.never = []  # (a part that another starting on the same frame leaves nothing of, that one)
+        self.places = {}  # id(part) -> which of the reigns it is in; for one of `never`, the one that is there instead
+        self.reigns = self._in_time(sorted(parts, key=lambda p: (p.at, p.last > p.first, p.accent, p.index)))
+
+    def _in_time(self, parts) -> list:
+        out = []
+        for p in parts:
+            now, first = out[-1] if out else None, []
+            on = now is not None and (p.at < now.b or p.at == now.a)
+            if p.accent and on and p.last == p.first:
+                self.never.append((p, now.lead))
+                continue
+            if on and (p.accent or p.adds):
+                now.over.append(p)
+                now.b = now.whole = max(now.b, p.last)
+                self.places[id(p)] = len(out) - 1
+                continue
+            if on and p.at <= now.a:
+                was = out.pop()
+                now = out[-1] if out else None
+                first = [x for x in was.parts if x.first == x.last]
+                self.never += [(x, p) for x in was.parts if x not in first]
+            elif on:
+                now.b = p.at
+            started = now is None or p.first >= now.b  # else its clip begins before its own part of it does
+            self.places.update((id(x), len(out)) for x in (*first, p))
+            out.append(_Reign(p, p.first if started else p.at, max(p.last, p.until or 0), first))
+        return out
+
+    def write(self) -> None:
+        made = [(k, r) for k, r in enumerate(self.reigns) if not self._as_written(k, r)]
+        gone = [p for _, r in made for p in r.parts] + [p for p, _ in self.never]
+        if not gone:
+            return
+        for p in gone:
+            if p.clip is not None:
+                self.node.drop_clip(p.clip)
+        records = [self._clip(k, r) for k, r in made]
+        for p, by in self.never:
+            self._never_shows(p, by)
+        for inputs in self.held.values():
+            inputs.write()
+            self.compiler.moves.trackers += [t for t, _ in inputs.reads[::2]]
+        key = id(self.node), self.prop
+        gone = {id(p.record) for p in gone if p.record is not None}
+        self.compiler.written[key] = [x for x in self.compiler.written[key] if id(x) not in gone] + records
+
+    def _as_written(self, k, r) -> bool:
+        p = r.lead
+        return len(r.parts) == 1 and (r.a, r.b) == (p.first, p.last) and not (p.back or p.until or self._anew(k, p)) and not (
+            p.change.finish is not None and (p.stays or k and self.reigns[k - 1].b < self.reigns[k - 1].whole))
+
+    def _clip(self, k, r) -> tuple:
+        """Writes the clip of one reign; gives its record (`Compiler._clip_written`)."""
+        p, c = r.lead, self.compiler
+        end = self._end(k) if p.back is None and p.change.finish is not None or p.until or p.back is not None else None
+        during = p.interval if (r.a, r.b) == (p.first, p.last) else self._between(p, r.a, r.b)
+
+        def fn(q, *cur):
+            now, cur = p.progress(q, r.a, r.b), self._begun(r, cur)
+            out = self._value(p, now, cur, r)
+            if p.until and r.b == r.whole or p.back is None and p.change.finish is not None and not p.stays:
+                over = X.lift(q if p.until else now) >= 1.
+                out = [X.where(over, e, v) for e, v in zip(end, out, strict=True)]
+            elif p.release and r.b > p.last:
+                live = _components(self.node.base(self.prop))
+                out = [X.where(X.lift(now) >= 1., e, v) for e, v in zip(live, out, strict=True)]
+            for x in r.over:
+                out = self._value(x, x.progress(q, r.a, r.b), out, r)
+            return tuple(out)
+
+        c._exprs(self.node.progress(self.prop, fn, during=during, release=p.release, site=p.item.site))
+        leaf = _Stretch(c, p.item, during, r.a)
+        final = None if p.release else self._last(k)
+        return leaf, tuple(dict.fromkeys(b for x in r.parts for b in x.by)), \
+            None if final is None else (lambda cur: final), lambda cur: cur
+
+    # -- what a part makes of it
+    def _begun(self, r, cur) -> tuple:
+        """What reign `r` goes on from where it finds `cur`."""
+        for x in r.first:
+            cur = self._value(x, 1., cur, r)
+        return tuple(cur)
+
+    def _value(self, p, progress, cur, r) -> list:
+        """What `p` makes of the property at `progress` of its clip, where it finds it at `cur`."""
+        if p.back is not None:
+            lo, hi = p.window
+            share = progress if (lo, hi) == (0., 1.) else X.clip((progress - lo) / max(hi - lo, 1e-9), 0., 1.)
+            return [x + (e - x) * smooth(share) for x, e in zip(cur, self._end(self.places[id(p.back)] - 1), strict=True)]
+        raw = self._from_found(p, p.raw) if self._anew(self.places[id(p)], p) else p.raw
+        stays = p.first == r.a and (p.last >= r.b or p.accent)
+
+        def leaf(e):
+            if e.op == X.Op.Param:
+                return progress if e.index == 0 else cur[e.index - 1]
+            if e.op == X.Op.Time and not stays or e.op == X.Op.Read and (
+                    p.first != r.a if e.owner.captured else not stays):
+                return self._over(p).read(e)
+            return None
+
+        return [fold(v) for v in X.replace_leaves(raw, leaf)]
+
+    def _anew(self, k, p) -> bool:
+        """Whether `p`, which has a start of its own, goes from what it finds instead: it takes over from what still
+        runs, or holds its start before its turn comes, or it brings in what is still there."""
+        return p.change is not None and (p.returns or k > 0 and p is self.reigns[k].lead and (
+            self.reigns[k - 1].b < self.reigns[k - 1].whole or p.first < self.reigns[k].a)) and not p.starts
+
+    def _from_found(self, p, raw) -> list:
+        """The change `raw` with what it finds in the place of its own start: as far along at each moment as it is."""
+        def at(q):
+            return [fold(v) for v in X.replace_leaves(raw, lambda e: q if e.op == X.Op.Param and e.index == 0 else None)]
+
+        starts, ends = at(0.), at(1.)
+        lo, hi = p.window
+        share = smooth(X.clip((X.param() - lo) / max(hi - lo, 1e-9), 0., 1.))
+        for a, b, v in zip(starts, ends, raw, strict=True):
+            if not isinstance(a, X.Expr) and not isinstance(b, X.Expr) and abs(b - a) > 1e-9:
+                share = (v - a) / (b - a)
+                break
+        out = []
+        for i, (a, b, v) in enumerate(zip(starts, ends, raw, strict=True)):
+            own = not isinstance(a, X.Expr) and not isinstance(b, X.Expr) and abs(b - a) > 1e-9
+            found = X.param(i + 1)
+            out.append(found + (b - found) * ((v - a) / (b - a) if own else share))
+        return out
+
+    def _over(self, p) -> _Held:
+        if id(p) not in self.held:
+            self.held[id(p)] = _Held(self.compiler, p.interval, p.item.site)
+        return self.held[id(p)]
+
+    # -- what it is at a moment
+    def _end(self, k) -> tuple:
+        """What the property is once the first `k + 1` have had it, each to its end: what one that takes the object away
+        leaves it at."""
+        if k not in self.ends:
+            self.ends[k] = self._ended(k)
+        return self.ends[k]
+
+    def _ended(self, k) -> tuple:
+        if k < 0:
+            return self._found(0)
+        p = self.reigns[k].lead
+        if p.release:
+            return _components(self.node.base(self.prop))
+        if p.accent or p.stays or p.back is not None:
+            return self._end(self.places[id(p.back)] - 1) if p.back is not None else self._begun(self.reigns[k], self._end(
+                k - 1))
+        if p.change.finish is not None:
+            return _tuple(p.change.finish(self._begun(self.reigns[k], self._end(k - 1))))
+        out = tuple(X.param(i + 1) for i in range(self.n))
+        for x in (p, *(x for x in self.reigns[k].over if x.adds)):
+            out = [fold(v) for v in X.replace_leaves(x.raw, lambda e, cur=out: None if e.op != X.Op.Param else cur[
+                e.index - 1] if e.index else 1.)]
+        found = self._begun(self.reigns[k], self._found(k)) if any(isinstance(v, X.Expr) and v.has_param for v in out) else ()
+        return tuple(fold(v) for v in X.replace_leaves(out, lambda e: found[e.index - 1] if e.op == X.Op.Param else
+                                                      self._over(p).read(e) if e.op in (X.Op.Read, X.Op.Time) else None))
+
+    def _found(self, k) -> tuple:
+        """What the property is where the `k`th begins: a number where that is known, else a read of it there."""
+        got = self._numbers_at(k)
+        if got is not None:
+            return got
+        r = self.reigns[k]
+        return tuple(self._over(r.lead).read(self.node.read(self.prop, i, captured=True)) for i in range(self.n))
+
+    def _numbers_at(self, k) -> tuple | None:
+        if k == 0:
+            return self.start
+        r = self.reigns[k - 1]
+        if r.b >= r.whole and r.lead.change is not None and (r.lead.change.finish is not None or r.lead.until):
+            return _floats(self._end(k - 1))
+        cur = self._numbers_at(k - 1)
+        if cur is None:
+            return None
+        p, cur = r.lead, self._begun(r, cur)
+        out = self._value(p, _share(p, r.b), cur, r)
+        for x in r.over:
+            out = self._value(x, _share(x, r.b), out, r)
+        return _floats(out)
+
+    def _last(self, k) -> tuple | None:
+        """What reign `k` leaves, where that is a number."""
+        return self._numbers_at(k + 1) if k + 1 < len(self.reigns) else self._left(k)
+
+    def _left(self, k) -> tuple | None:
+        self.reigns.append(_Reign(self.reigns[k].lead, self.reigns[k].b, self.reigns[k].b))
+        try:
+            return self._numbers_at(k + 1)
+        finally:
+            self.reigns.pop()
+
+    # -- its interval
+    def _between(self, p, a: int, b: int):
+        """An interval of the frames from `a` to `b`, which go by where `p` starts."""
+        core = self.compiler.core
+        iv = core.beat(0, min=0, max=T.Flicks(T.INT64_MAX), weight=0, label="until another takes over", site=p.item.site)
+        for frame, edge in ((a, iv.start), (b, iv.end)):
+            n = T.Flicks((frame - p.first) * core.frame)
+            core.constrain(p.interval.start, edge, lo=n, hi=n, label="until another takes over", site=p.item.site)
+        self.compiler.__dict__.setdefault("_span_frames", {})[id(iv)] = (a, b)
+        return iv
+
+    def _never_shows(self, p, by) -> None:
+        """Notes that `p` never shows, where what it goes to is not what `by` goes to."""
+        if p.accent or p.change is None:
+            return
+        some = tuple(map(_Some(1), range(self.n)))
+        mine, its = (None if x.change is None else _floats(_tuple(x.change.value(1., some))) for x in (p, by))
+        if mine is None or its is None or _apart(np.array(mine), np.array(its)).any():
+            self.compiler.properties.unseen.setdefault((id(p.by[0]), id(by.by[0])), (p.by[0], by.by[0], {}))[2].setdefault(
+                self.prop, self.node)
+
+
+class _Stretch:
+    """What `Compiler.written` names as the writer of a clip that another ends: in the animation's place, for as long as
+    the clip lasts. `first` is the frame it starts on."""
+
+    def __init__(self, compiler, item, interval, first):
+        self.item, self.site, self.first = item, item.site, first
+        compiler.places[id(self)] = compiler.places[id(item)]
+        compiler.intervals[id(self)] = interval
+        compiler.__dict__.setdefault("_stretches", []).append(self)
+
+
+def _share(p, frame: int) -> float:
+    return 1. if frame >= p.last else (frame - p.first) / (p.last - p.first)
+
+
+def _tuple(v) -> tuple:
+    return tuple(v) if isinstance(v, (tuple, list)) else (v,)
+
+
+def _floats(values) -> tuple | None:
+    values = [fold(v) for v in values]
+    return None if any(isinstance(v, X.Expr) for v in values) else tuple(map(float, values))
+
+
+def _said(c) -> list:
+    """What the change `c` makes of the property, of its progress (parameter 0) and of what it finds (the rest), which is
+    also what it reads of the property where it starts."""
+    n = getattr(type(c.node), c.prop).components
+
+    def leaf(e):
+        r = e.owner if e.op == X.Op.Read else None
+        own = r is not None and r.captured and r.node is c.node and _property(r) == c.prop
+        return X.param(r.component + 1) if own else None
+
+    return [fold(v) for v in X.replace_leaves([X.lift(v) for v in _tuple(c.value(X.param(), tuple(
+        X.param(i + 1) for i in range(n))))], leaf)]
+
+
+def _at(raw, p: float, cur) -> np.ndarray:
+    """Numbers for what a change says (`_said`) at progress `p` where it finds `cur`."""
+    some = _Some(3)
+    return _numbers(raw, lambda e: some.leaf(e) if e.op != X.Op.Param else cur[e.index - 1] if e.index else p)
+
+
+def _alike(raw, p: float) -> bool:
+    """Whether at progress `p` it gives what it finds, whatever that is."""
+    curs = [[some(i) for i in range(len(raw))] for some in (_Some(1), _Some(2))]
+    return not any(_apart(_at(raw, p, cur), cur).any() for cur in curs)
+
+
+def _adds(c, raw) -> bool:
+    """Whether the change `c`, which says `raw`, adds something to what it finds, whatever that is. A component that it
+    writes as it always is (a plain value has no second one) says nothing."""
+    base = [fold(v) for v in _components(c.node.base(c.prop))]
+    away = np.array([[some(i) for i in range(len(base))] for some in (_Some(1), _Some(2))])
+    ends = [_at(raw, 1., cur) for cur in away]
+    for i, b in enumerate(base):
+        if not isinstance(b, X.Expr) and all(end[i] == b for end in ends):
+            away[:, i] = b
+    return (away[0] != away[1]).any() and not _apart(_at(raw, c.window[0], away[0]), away[0]).any() and not any(
+        _apart(*(_at(raw, p, cur) - cur for cur in away)).any() for p in (.2, .5, .7, 1.))
+
+
+__all__ = ["Properties", "Returns", "TakenOverWarning"]
