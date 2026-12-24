@@ -294,6 +294,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
                                 {"under overlays, at rest", {.steps = 8, .way = .001f, .overlay = true}},
                                 {"starting to turn", {.cards = 4, .what = Shot::Turning, .way = 3}}}) {
     SCOPED_TRACE(name);
+    if (const char* only = std::getenv("PLD_CARDS_ONLY"); only && std::string_view(only) != name) continue;
     std::vector<std::uint8_t> paths, pictures, one;
     Shot few = s;
     few.steps = s.overlay ? 8 : 16;

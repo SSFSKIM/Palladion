@@ -58,11 +58,11 @@ enum CardTile : uint { NONE = 0u, OVER = 1u, COVER = 2u, AMONG = 3u };
 struct CardWord {
     uint word;
     CardTile kind() { return CardTile(word & 3u); }
-    uint moments() { return 1u << (word >> 2u & 3u); }
-    bool still() { return (word & 16u) != 0u; }     // so that they are read as in a frame without a shutter
-    uint until() { return word >> 5u & kRankMask; }  // none from this one on is seen
+    uint moments() { return 1u << (word >> 2u & 7u); }  // of the shutter, at which they are asked
+    bool still() { return (word & 32u) != 0u; }      // so that they are read as in a frame without a shutter
+    uint until() { return word >> 6u & kRankMask; }  // none from this one on is seen
     __init(uint w) { word = w; }
-    __init(CardTile kind, uint moments, bool still, uint until) { word = uint(kind) | firstbithigh(moments) << 2u | (still ? 16u : 0u) | until << 5u; }
+    __init(CardTile kind, uint moments, bool still, uint until) { word = uint(kind) | firstbithigh(moments) << 2u | (still ? 32u : 0u) | until << 6u; }
 };
 
 // The cards of a pixel's bin in their order.
@@ -151,9 +151,7 @@ struct CardReader {
         had = at.word, hadPart = at.part;
         return value;
     }
-    // At moment k of the eight.
-    [mutating] float4 moment(Cards* cards, uint2 pixel, uint k, bool still) { return read(cards, pixel, card->turn[k], card->from[k], still); }
-    // At any other, 0 to 1.
+    // At a moment of the shutter, 0 to 1.
     [mutating] float4 time(Cards* cards, uint2 pixel, float t, bool still) {
         const float s = t * float(kMoments) - 0.5;
         const uint j = uint(clamp(s, 0.0, float(kMoments) - 1.5));
