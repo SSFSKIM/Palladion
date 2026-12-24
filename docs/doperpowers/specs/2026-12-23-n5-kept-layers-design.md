@@ -151,6 +151,21 @@ So the store was never the problem: it has a limit, an eighth of the device, giv
 - **Scratch in powers of two,** since the graph shares only slots that are equal in bytes. All sizes together then take at most twice the largest.
 - **A frame reads at most 1.5 GB of layers** (`read_layers`). Where it would take more, the largest are drawn in the frame. That is a function of the package, the frame and its size, and it leaves half of a 24 GB card's store to the frame beside it.
 
+**After that** (7fc1214cd, the L4 under its lock, 600 frames of `orbits`, two runs each):
+
+| | 1080p, drawn | layers | 4K, drawn | layers |
+|---|---|---|---|---|
+| the video | 3.07 s | 3.05 s | 5.0 s | 6.1 s |
+| a frame on the GPU, median | 2.13 ms | 1.40 ms | 7.66 ms | 4.67 ms |
+| the GPU in all, the making in it | 1.23 s | 1.02 s | 4.43 s | 3.49 s |
+| taken by frames at the most | 0.14 GB | 0.68 GB | 0.47 GB | 6.2 to 8.4 GB |
+| units in a frame at the most | 1 | 1 | 1 | 71 to 97 |
+| the first frame with layers, after the one before | 5 ms | 98 ms | 8 ms | 271 to 447 ms |
+
+At 1080p the memory is cured. At 4K it is not: a frame's unit may write products only where all that the frame reads is finished, and there the first frame with new parts reads one of the frame before it. The frame loop's lead makes the parts that a described frame is the first to need ahead of it, several from one unit with one pack of scratch (a row of the loop's plan, 2026-12-24); that takes the place of hosting in a master. A lone picture keeps hosting.
+
+Of the 98 ms at 1080p most were the processor's: laying out (that host needs about 2 ms a part) and the driver, which gives memory to an engine that has none yet. The parts are laid out on up to 8 threads since (6fdbef275: 114 parts of a 4K frame in 4.5 ms and not 28, on palladion-cpu).
+
 ## Open, and what settles it
 
 | | |
@@ -159,7 +174,7 @@ So the store was never the problem: it has a limit, an eighth of the device, giv
 | The host's count of the tiles that need room is 1.7 times what they take (1.0 to 4.0 by layer) | what makes it large: edges under opaque draws, and blurs that turn out smooth. The pack's own count comes back with the frame, so a layer that is made again after an eviction can ask for just that |
 | 9 cells of a spline at 1.5 cells a pixel, on a picture sharpened once (`cinematic-2d`'s test) | the same table; it would nearly halve memory and reads |
 | A zoom makes the layers again at each step of √2: `orbits` zooms 1 : 28 in 600 frames, about ten times | smaller parts, so that only what a frame sees is made; and leaving out what an opaque draw hides |
-| What a frame that makes its layers takes, with all of them in its own unit | the L4, `orbits` at 1080p and 4K: below, "Memory". Off by default until then |
+| Scratch and time of the frames that make layers in a 4K video | the loop's row on work ahead of a frame. Off by default until then |
 | What one picture alone pays (a preview, 0.1 s) | the same run: the first frame with layers, whose parts are all new. Drawn anew it would be another picture than the video's frame, by a few codes at edges |
 | Many layers made in one run of the passes | worth doing if first frames prove slow: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
 | Layers under a draw that multiplies or screens, as a film's shadows do | the other draws' overlay would have to hold a factor by channel, not one; until then those layers are binned, as before |
