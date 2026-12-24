@@ -21,6 +21,9 @@ struct Posed {
     float range;      // draw_code.slang's
     uint target;      // of its textures the width and, 16 bits up, the height
 };
+// Of what bends, by the pixel and the layer of the view: from here to where it is when the shutter opens and when it closes, px,
+// and its depths there, each over the one here. Six halves.
+struct Ways { uint3 packed; };
 uint* setsOf(Posed* p) { return (uint*)(p + 1); }
 PoseRows* rowsOf(Posed* p) { return (PoseRows*)((uint8_t*)p + p->rows); }
 

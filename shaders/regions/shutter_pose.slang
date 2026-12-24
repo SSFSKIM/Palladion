@@ -13,13 +13,8 @@ static const uint VIEWS = 1u;
 struct PosedRef {
     uint4 pad;
     Posed* posed;
-    uint2 pad2[2];
-    // Of what bends, by the layer: from here to where it is when the shutter opens and when it closes, px, and its depths there,
-    // each over the one here.
-    DescriptorHandle<Texture2D<float4>> ways0;
-    DescriptorHandle<Texture2D<float2>> deeps0;
-    DescriptorHandle<Texture2D<float4>> ways1;
-    DescriptorHandle<Texture2D<float2>> deeps1;
+    Ways* ways;  // what is solid and then the transparent layer, row after row
+    uint2 pad2[5];
     uint2 pad3;
     DescriptorHandle<Texture2D<uint2>> shown;  // each pixel's nearest surface: the raster's depth as a float's bits, and its set
     uint2 pad4[3];
@@ -79,9 +74,9 @@ Found bent<let layer : uint>(ViewRef r, PosedRef q, uint set, float2 x, float t,
         Shown s;
         int2 xy;
         if (!stands<layer>(r, q, set, at, xy, s)) return f;
-        const int3 on = int3(xy, 0);
-        const float4 ways = layer == 0u ? q.ways0.Load(on) : q.ways1.Load(on);
-        const float2 deep = layer == 0u ? q.deeps0.Load(on) : q.deeps1.Load(on);
+        const uint3 p = q.ways[(layer * g.p->size.y + uint(xy.y)) * g.p->size.x + uint(xy.x)].packed;
+        const float4 ways = float4(unpackHalf2(p.x), unpackHalf2(p.y));
+        const float2 deep = unpackHalf2(p.z);
         const float2 to = by * (t < 0.5 ? ways.xy : ways.zw), off = to - d;
         f.at = x - to;
         f.z = s.z;
@@ -101,8 +96,9 @@ Found bent<let layer : uint>(ViewRef r, PosedRef q, uint set, float2 x, float t,
     }
     return f;
 }
-// The nearest thing of the layer that is at x at the moment t. `hides`: something of the list may be there and the view can't tell.
-Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last last, out bool hides) {
+// The nearest thing of the layer that is at x at the moment t. `hider`: not 0 where something of the list may be there and the view
+// can't tell: the nearest that stands in the way there, or 1 where that isn't known.
+Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last last, out float hider) {
     const ViewRef r = g.views[k];
     const PosedRef q = posedOf(k);
     Things* list = (Things*)g.lists + slot;
@@ -112,7 +108,7 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
     Found best = { x, -1.0, 0.0, kNothing, false };
     uint bestM = ~0u;
     float2 way = float2(0.0);
-    hides = false;
+    hider = 0.0;
     for (uint m = 0; m < n; ++m) {
         if (best.any && best.depth >= list->near[m]) break;  // the rest are farther
         const uint set = list->set[m];
@@ -124,12 +120,12 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
             f.z = s.z;
             f.depth = s.z;
             // Another thing in front of it here hides it, if it goes on behind that; the list knows only that it is about.
-            if (!f.any && s.z > list->z[m]) hides = true;
+            if (!f.any && s.z > list->z[m]) hider = max(hider, s.z);
         } else if (bends(set)) {
             const float by = abs(t - 0.5) * 2.0;
             const float2 from = unpacked(asuint(list->z[m]));
             f = bent<layer>(r, q, set, x, t, by * (m == last.m ? last.way : t < 0.5 ? from : from + unpacked(list->v[m])));
-            if (!f.any) hides = true;
+            if (!f.any) hider = max(hider, shownAt<layer>(r, q, int2(floor(x))).z);
         } else {
             PoseRows pose = poseAt(rows, set, t);
             float z = m == last.m ? last.z : list->z[m], lastR = 0.0, lastStep = 0.0;
@@ -138,7 +134,7 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
             float2 at = comes(pose, x, z);
             for (uint i = 0; i < 6u; ++i) {
                 f.any = false;
-                if (!inside(at)) { hides = true; break; }
+                if (!inside(at)) { hider = 1.0; break; }
                 Shown s;
                 int2 on;
                 if (!stands<layer>(r, q, its, at, on, s)) {
@@ -151,7 +147,7 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
                         at = comes(pose, x, z);
                         continue;
                     }
-                    if (s.z > z) hides = true;
+                    if (s.z > z) hider = max(hider, s.z);
                     break;
                 }
                 const float2 to = comes(pose, x, s.z), miss = abs(to - at);
@@ -177,9 +173,9 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
         }
         if (f.any && f.depth > best.depth) { best = f; bestM = m; way = (x - f.at) / max(abs(t - 0.5) * 2.0, 1e-3); }
     }
-    if (best.any) { last = { bestM, best.z, way, best.set }; hides = false; }
+    if (best.any) { last = { bestM, best.z, way, best.set }; hider = 0.0; }
     // Nothing of the list is there, and all of it could be told: the empty background, where the tile has any.
-    else if (layer == 0u && !hides && n != 0u && (more || list->set[n - 1u] != kNothing)) hides = true;
+    else if (layer == 0u && hider == 0.0 && n != 0u && (more || list->set[n - 1u] != kNothing)) hider = 1.0;
     return best;
 }
 // What a moment uncovers that the view hides, without a ray: against the way of what stands before it in the view, to where that
@@ -270,6 +266,8 @@ void lightOfThing<let glass : bool>(uint k, Found f, Over over, Layer layer, flo
     else if (weights > 1e-3) { c = own / weights; d = ownS / weights; }
     else { c = most; d = mostS; }
 }
+// The raster's depth as the textures of halves keep it (view3d/draw_code.slang).
+float keptOf(float z) { const float range = g.p->range[0]; return roundHalf(range > 0.0 ? 1.0 / (1.0 + (1.0 - z) * range) : z); }
 struct Starts { float2 here; Last solid, glassy; };
 Starts startsOf<let kind : uint>(uint k, uint tile, uint2 xy) {
     Starts from = { float2(0.0), none(), none() };
@@ -289,30 +287,31 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
         else lightOf<kind == ALONG_GLASS>(r, place, c, d);
         return true;
     }
-    bool hides;
+    float hider;
     const uint slot = slotOf(k, 0, 0, tile);
-    Found hit = search<0>(k, slot, at, t, starts.solid, hides);
-    if (!hit.any && hides) hit = beside(k, slot, at, t);
+    Found hit = search<0>(k, slot, at, t, starts.solid, hider);
+    if (!hit.any && hider > 0.0) hit = beside(k, slot, at, t);
     if (hit.any) moved = moved || any(abs(hit.at - at) > kStill);
     else moved = moved || shownAt<0>(r, posedOf(k), int2(floor(at))).set != kNothing;
     Over over = Over.Nothing;
     Layer layer = {float4(0), float3(0), 1.0};
     float near = kNone;
     if (kind == GLASS && (g.kinds[tile] & kSees) != 0u) {
-        const Found on = search<1>(k, slotOf(k, 1, 0, tile), at, t, starts.glassy, hides);
+        const Found on = search<1>(k, slotOf(k, 1, 0, tile), at, t, starts.glassy, hider);
         if (on.any) {
             moved = moved || any(abs(on.at - at) > kStill);
-            const float range = g.p->range[0];
-            near = roundHalf(range > 0.0 ? 1.0 / (1.0 + (1.0 - on.z) * range) : on.z);
+            near = keptOf(on.z);
             const Shares q = sharesOf(r, bilinear(on.at), near);
             float4 display = float4(0);
             if ((g.flags & DISPLAY_GLASS) != 0u) display = read(r.display, q);
             layer = layerOf(read(r.glass, q), display);
             over = q.none ? Over.Own : Over.Found;
             if (q.none) near = 1e30;
-        } else if (hides && hit.any) {
+        } else if (hit.any) {
+            // Something solid may hide the layer, or nothing of it is here: about the place each pixel has its own, where it lies
+            // behind what hides it or what was found.
             over = Over.Own;
-            near = solidNear(r, clamped(hit.at));
+            near = keptOf(max(hider, hit.z));
         }
     }
     if (hit.any) {

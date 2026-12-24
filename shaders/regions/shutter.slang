@@ -894,12 +894,12 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         if ((g.flags & 32u) == 0u) leave(out, kind == STILL ? float3(0) : kind == PLAIN || kind == ALONG || kind == ALONG_GLASS ? float3(0, 1, 0) : kind == GENERAL ? float3(1, 0, 0) : kind == GLASS ? float3(1, 0, 1) : float3(0, 1, 1));
 #ifdef POSED
         else {
-            bool hides;
+            float hider;
             Last last = none();
             const uint slot = slotOf(0, 0, 0, tile);
-            const Found f = search<0>(0, slot, float2(xy) + 0.5, 0.03, last, hides);
+            const Found f = search<0>(0, slot, float2(xy) + 0.5, 0.03, last, hider);
             Things* list = (Things*)g.lists + slot;
-            leave(out, srgbDecode(float3(f.any ? 20.0 + float(last.m) * 20.0 : hides ? 0.0 : 10.0, float(posesIn(f.set)), 10.0 * float(list->n & 0xffu) + ((list->n & kMore) != 0u ? 5.0 : 0.0)) / 255.0));
+            leave(out, srgbDecode(float3(f.any ? 20.0 + float(last.m) * 20.0 : hider > 0.0 ? 0.0 : 10.0, float(posesIn(f.set)), 10.0 * float(list->n & 0xffu) + ((list->n & kMore) != 0u ? 5.0 : 0.0)) / 255.0));
         }
 #endif
         return;

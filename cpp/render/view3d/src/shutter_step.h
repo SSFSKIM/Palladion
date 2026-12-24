@@ -24,6 +24,7 @@ inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kLists = 2 * 2;  // lists
 inline constexpr Address kOwn = 2 * kViews;
 inline constexpr Address kList = 8 + 4 * kMost;
 inline constexpr Address kThings = 8 + 5 * 4 * kMost;  // things.slang's, of one view in the middle
+inline constexpr Address kWay = 12;  // poses.slang's Ways, of a pixel and layer
 inline constexpr U kOverlays = 8;  // the most that a shutter has
 constexpr bool overlays_fit(std::size_t n) { return n < 3 || n == 4 || n == kOverlays; }
 // Two: the frame is described at its views' own instants (scene/moments.h); three: and in the middle, where one view stands.
@@ -104,12 +105,12 @@ struct GlassPush {
 
 // motion.slang's where the view stands in the middle of the shutter (POSED).
 struct PosedPush {
-  Address posed = 0, own = 0, heads = 0, queues = 0, seen = 0;
-  Address color = 0, depth = 0, ow = 0, s = 0, motion = 0, near = 0, shapes = 0, shown = 0, deep = 0, ways = 0, deeps = 0;
+  Address posed = 0, own = 0, heads = 0, queues = 0, seen = 0, ways = 0;
+  Address color = 0, depth = 0, ow = 0, s = 0, motion = 0, near = 0, shapes = 0, shown = 0, deep = 0;
 };
 struct PosedGlassPush {
-  Address posed, own, seen;
-  Address near, solid, motion, shapes, deep, ways, deeps;
+  Address posed, own, seen, ways;
+  Address near, solid, motion, shapes, deep;
 };
 
 // moved.slang's.

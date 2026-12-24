@@ -34,7 +34,9 @@ struct MotionPush {
     uint* heads;      // csMotionGlass': the transparent surfaces' lists and their lengths, for `target` px, then the tickets
     BumpCounter* queues;  // of those lists, for the view's own kernels (resolve_store.slang, tail.slang)
     uint* seen;       // the tiles that have one: a dispatch's three words, one more, the tiles
-#ifndef POSED
+#ifdef POSED
+    Ways* ways;       // of what bends, where something does
+#else
     uint target;      // its width and, 16 bits up, its height
     float range;      // draw_code.slang's
     uint* tiles;      // the tiles that the view is drawn in, x | y << 16, or null: all of them
@@ -49,8 +51,6 @@ struct MotionPush {
 #ifdef POSED
     DescriptorHandle<WTexture2D<uint2>> shown;  // the raster's depth as a float's bits, and the set (poses.slang)
     DescriptorHandle<Texture2DMS<float4>> deep;  // fsShapeWays' second
-    DescriptorHandle<WTexture2D<float4>> ways;   // of what bends, by itself: from here to where it is when the shutter opens and closes
-    DescriptorHandle<WTexture2D<float2>> deeps;  // and its depths there, each over the one here
 #endif
 };
 [[vk::push_constant]] ConstantBuffer<MotionPush> g;
@@ -66,7 +66,7 @@ uint targetOf() { return g.target; }
 
 #ifdef POSED
 // What a pixel of a view in the middle shows moves by, from the opening to the close; and whether it doesn't go straight.
-float2 wayOver(Posed* posed, uint set, float2 at, float depth, float code, DescriptorHandle<Texture2DMS<float4>> shapes, DescriptorHandle<Texture2DMS<float4>> deep, DescriptorHandle<WTexture2D<float4>> waysTo, DescriptorHandle<WTexture2D<float2>> deepsTo, out bool curved, out float2 from) {
+float2 wayOver(Posed* posed, uint set, float2 at, float depth, float code, DescriptorHandle<Texture2DMS<float4>> shapes, DescriptorHandle<Texture2DMS<float4>> deep, Ways* waysTo, out bool curved, out float2 from) {
     curved = false;
     from = float2(0.0);
     if (posesIn(set) < 2u) return float2(0.0);
@@ -75,8 +75,7 @@ float2 wayOver(Posed* posed, uint set, float2 at, float depth, float code, Descr
         float4 ways;
         float2 depths;
         shapeWays(shapes, deep, int2(at), code, ways, depths);
-        waysTo.Store(int2(at), roundHalf4(ways));
-        deepsTo.Store(int2(at), float2(roundHalf(depths.x), roundHalf(depths.y)));
+        waysTo[uint(at.y) * posed->size.x + uint(at.x)].packed = uint3(packHalf2(ways.x, ways.y), packHalf2(ways.z, ways.w), packHalf2(depths.x, depths.y));
         from = ways.xy;
         to = ways.zw;
     } else {
@@ -117,7 +116,7 @@ float2 resolve<let one : bool>(int2 xy, uint i = 0u) {
         const uint set = setsOf(g.posed)[drawOf(code)];
         bool curved;
         float2 from;
-        motion = wayOver(g.posed, set, float2(xy) + 0.5, near, code, g.shapes, g.deep, g.ways, g.deeps, curved, from);
+        motion = wayOver(g.posed, set, float2(xy) + 0.5, near, code, g.shapes, g.deep, g.ways, curved, from);
         if (curved) InterlockedOr(sharedBent[i / 32u], 1u << (i % 32u));
         sharedSet[i] = set;
         sharedDepth[i] = bends(set) ? asfloat(packed(from)) : near;
@@ -249,7 +248,9 @@ struct GlassPush {
 #endif
     TileList* own;
     uint* seen;
-#ifndef POSED
+#ifdef POSED
+    Ways* ways;  // the solid ones', and after them the layer's
+#else
     float range;
     uint pad;
 #endif
@@ -259,8 +260,6 @@ struct GlassPush {
     DescriptorHandle<Texture2DMS<float4>> shapes;
 #ifdef POSED
     DescriptorHandle<Texture2DMS<float4>> deep;
-    DescriptorHandle<WTexture2D<float4>> ways;
-    DescriptorHandle<WTexture2D<float2>> deeps;
 #endif
 };
 [[vk::push_constant]] ConstantBuffer<GlassPush> layer;
@@ -292,7 +291,7 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
             const uint set = setsOf(layer.posed)[drawOf(near.y)];
             const float depth = depthOf(near.x, range);
             float2 from;
-            const float2 motion = resting(wayOver(layer.posed, set, float2(xy) + 0.5, depth, near.y, layer.shapes, layer.deep, layer.ways, layer.deeps, curved, from));
+            const float2 motion = resting(wayOver(layer.posed, set, float2(xy) + 0.5, depth, near.y, layer.shapes, layer.deep, layer.ways + size.x * size.y, curved, from));
             layer.motion.Store(xy, motion);
             sharedMotion[i] = packed(motion);
             sharedSet[i] = set;
