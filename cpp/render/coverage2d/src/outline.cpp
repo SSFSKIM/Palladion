@@ -122,11 +122,12 @@ void plan_stroke(const scene::Draw2& d, const std::optional<scene::OverlayHeader
 const curve::Contours& outline_contours(const OutlineKey& key, const scene::Path32& path, curve::Stroker& by) {
   const auto& s = key.shape;
   curve::StrokeStyle style;
-  auto& [width, cap, join, miter_limit] = style;  // all of them, from the key alone
+  auto& [width, cap, join, miter_limit, widths] = style;  // all of them, from the key alone, whose path names its widths too
   width = s.width;
   cap = curve::Cap(s.cap);
   join = curve::Join(s.join);
   miter_limit = s.miter_limit;
+  widths = path.widths;
   return by.outline(path.verbs, path.points, s.linear, key.closed, s.closing, style, s.tolerance);
 }
 

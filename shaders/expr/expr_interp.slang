@@ -30,7 +30,8 @@ static const uint OpConst = 0, OpLeaf = 1, OpParam = 2, OpAdd = 3, OpSub = 4, Op
                   OpPow = 8, OpSin = 9, OpCos = 10, OpTan = 11, OpAsin = 12, OpAcos = 13, OpAtan = 14, OpAtan2 = 15,
                   OpSinh = 16, OpCosh = 17, OpTanh = 18, OpExp = 19, OpLog = 20, OpSqrt = 21, OpAbs = 22,
                   OpFloor = 23, OpCeil = 24, OpMin = 25, OpMax = 26, OpLt = 27, OpLe = 28, OpEq = 29, OpNot = 30,
-                  OpAnd = 31, OpOr = 32, OpSelect = 33, OpLoopIndex = 34, OpLoopBegin = 36, OpMod = 39, OpMov = 60,
+                  OpAnd = 31, OpOr = 32, OpSelect = 33, OpLoopIndex = 34, OpLoopBegin = 36, OpMod = 39, OpSampled = 40,
+                  OpMov = 60,
                   OpLoopEnd = 61, OpOut = 62;
 
 float jobf(uint w) { return asfloat(gExpr.job[w]); }
@@ -82,6 +83,25 @@ float modValue(float a, float b, out float k) {
 // tanh saturated where f32's tanh is 1 (|x| >= 10), so a backend's overflowing form
 // cannot make it NaN; a signed zero and NaN pass through.
 float tanhValue(float x) { return (isnan(x) || x == 0.0) ? x : tanh(clamp(x, -10.0, 10.0)); }
+
+// A column of a table (columns.h) at `x`, its header at word `h` of the tape (codegen.cpp's sampled is the same): the line
+// between the two samples beside it, held at the ends. `slope`: the slopes at those samples, each the mean of the segments
+// beside it, mixed; the first and last segment's own at the ends, where `x` may be a rounding outside, and 0 outside.
+float sampledValue(uint h, float x, out float slope) {
+    uint at = gExpr.aux[h], count = gExpr.aux[h + 1u] & 0x7FFFFFFFu;
+    bool smooth = gExpr.aux[h + 1u] == count;  // else the table has corners: its segment's own slope
+    float scale = asfloat(gExpr.aux[h + 3u]), last = float(count) - 1.0;
+    float free = (x - asfloat(gExpr.aux[h + 2u])) * scale;
+    float s = 0.0 < free ? (free < last ? free : last) : 0.0;
+    float whole = floor(s), low = whole < last ? whole : last - 1.0, f = s - low;
+    uint i = uint(low);
+    float a = asfloat(gExpr.aux[at + i]), b = asfloat(gExpr.aux[at + i + 1u]), rise = b - a;
+    float before = smooth && i > 0u ? 0.5 * (b - asfloat(gExpr.aux[at + i - 1u])) : rise;
+    float after = smooth && i + 2u < count ? 0.5 * (asfloat(gExpr.aux[at + i + 2u]) - a) : rise;
+    bool inside = abs(free - s) <= 0x1p-20 * (last + abs(x) * scale);
+    slope = inside ? (before + f * (after - before)) * scale : 0.0;
+    return finite_(x) ? (f < 1.0 ? a + f * rise : b) : kNaN;
+}
 
 struct Sample {
     float u, v;
@@ -163,7 +183,7 @@ void exprInterpret(uint3 gid : SV_DispatchThreadID) {
         // Registers are read only by instructions that have them as operands (tape.h's
         // tape_undefined_read proves those were written); other fields are literals.
         bool unary = op == OpMov || op == OpOut || op == OpNeg || (op >= OpSin && op <= OpCeil && op != OpAtan2) ||
-                     op == OpNot;
+                     op == OpNot || op == OpSampled;
         bool binary = (op >= OpAdd && op <= OpPow && op != OpNeg) || op == OpAtan2 || op == OpMin || op == OpMax ||
                       (op >= OpLt && op <= OpSelect && op != OpNot) || op == OpMod;
         float av = 0.0, aa = 0.0, ab = 0.0, bv = 0.0, ba = 0.0, bb = 0.0;
@@ -239,6 +259,12 @@ void exprInterpret(uint3 gid : SV_DispatchThreadID) {
             ov = modValue(av, bv, k);
             oa = aa - tm(k, ba);
             ob = ab - tm(k, bb);
+        } break;
+        case OpSampled: {
+            float f;
+            ov = sampledValue(B, av, f);
+            oa = tm(f, aa);
+            ob = tm(f, ab);
         } break;
         case OpMin:
         case OpMax: {

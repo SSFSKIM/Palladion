@@ -32,15 +32,13 @@ std::shared_ptr<const scene::FrameDescription> crowd(U steps, U around = 33, U a
                                   draw(meshes().cube, {turned(.9f, -.4f, -.3f, 3.4f, .7f)}, true),
                                   draw(meshes().hills, {turned(.15f, .2f, -.3f, -1, 4.4f)}),
                                   draw(meshes().hills, moving(.6f, -3, 1, 2, 1.1f), true), ring(steps, .1f, around, along), ring(1)};
-  draws.back().model = moving(.5f, 2.5f, 1.5f, 1, .9f);
-  scene::seal(draws.back());
+  const auto turning = moving(.5f, 2.5f, 1.5f, 1, .9f);
+  draws.back().model.assign(turning.begin(), turning.end());
   // The parts of one still thing and of one moving, among them one mesh twice and one that casts nothing.
   for (const auto& model : {std::vector{turned(.7f, 1.6f, 1.2f, .3f, 1.3f)}, moving(.4f, -1.2f, -1.4f, .6f, 1.1f)})
     for (const auto& mesh : {meshes().fan, meshes().cube, meshes().hills, meshes().cube}) draws.push_back(draw(mesh, model));
   draws[11].casts_shadows = false;
-  scene::seal(draws[11]);
   draws[1].casts_shadows = false;
-  scene::seal(draws[1]);
   return frame(std::move(draws));
 }
 
@@ -192,7 +190,7 @@ struct Source final : loop::JobSource {
     World::Made m;
     w.make(m, *meshes, frames.at(pos), resources(), formulas(frames.at(pos)), pos, false, kMoments, true);
     auto d = std::make_shared<loop::Described>();
-    d->context = m.context, d->graph = m.graph, d->canonical = m.canonical, d->plan = m.plan, d->residents = m.residents;
+    d->contexts = {m.context}, d->graph = m.graph, d->canonical = m.canonical, d->plan = m.plan, d->residents = m.residents;
     d->frameKey = pos + 1;
     return d;
   }

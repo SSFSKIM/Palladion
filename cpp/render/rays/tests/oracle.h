@@ -45,9 +45,9 @@ class Oracle {
   Oracle(std::shared_ptr<const scene::FrameDescription> d, const regions::ResourceFn& resources,
          const std::map<U, std::vector<float>>& streams, U steps)
       : d_(std::move(d)) {
-    const auto& draws = d_->scene3->draws;
-    for (U i = 0; i < draws.size(); ++i) {
-      const auto& draw = draws[i];
+    const auto& scene = *d_->scene3;
+    for (U i = 0; i < scene.draw_count; ++i) {
+      const auto& draw = scene.draw(i);
       if (!draw.casts_shadows) continue;
       if (draw.kind == scene::Draw3::Kind::Mesh) {
         auto [it, fresh] = meshes_.try_emplace(draw.mesh);
@@ -55,10 +55,10 @@ class Oracle {
       }
     }
     for (U m = 0; m < kMoments; ++m)
-      for (U i = 0; i < draws.size(); ++i) {
-        const auto& draw = draws[i];
+      for (U i = 0; i < scene.draw_count; ++i) {
+        const auto& draw = scene.draw(i);
         if (!draw.casts_shadows) continue;
-        const auto& at = draw.model[std::min<std::size_t>(draw.model.size() - 1, moment_step(m, steps))];
+        const auto at = seen_from(draw.model[std::min<std::size_t>(draw.model.size() - 1, moment_step(m, steps))], scene.origin);
         Placed3 p;
         p.draw = i, p.glass = draw.translucent, p.alpha = draw.material.base_color[3];
         if (!inverse(at, p.back)) continue;

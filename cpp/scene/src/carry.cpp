@@ -34,6 +34,7 @@ bool allowed_under_group(const eval::NodePrep& p) {
     case S::NodeKind::ImagePaint:
     case S::NodeKind::Shader:
     case S::NodeKind::ShaderValue:
+    case S::NodeKind::Table:
     case S::NodeKind::FlexContainer:
     case S::NodeKind::GridContainer:
       return p.embedding == S::Embedding::Screen;

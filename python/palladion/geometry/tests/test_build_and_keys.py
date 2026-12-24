@@ -8,6 +8,7 @@ import pytest
 
 import palladion
 import palladion.geometry as G
+from palladion.geometry import shapes
 from palladion.mobject import RecordedBoxes, using_measure_provider
 from palladion.timeline import Scene
 
@@ -67,7 +68,7 @@ def one_of_each(key: str | None) -> list:
     return out
 
 
-ABSTRACT = {"ArrowTip"}
+ABSTRACT = {"ArrowTip", *shapes.__all__}  # the shapes made of others need the engine's own work: test_shapes.py
 
 
 def test_every_class_is_importable_from_palladion_and_has_a_case_here() -> None:

@@ -1058,6 +1058,7 @@ TEST(SceneGenerators, SlotsEmptiedWhileWorkersDescribeGiveTheSameBytesAndFreeNot
             ir::Diagnostics x;
             held[std::size_t(w)].emplace_back(f, worker.describe((f * (w + 1)) % n, {round % 2 ? 8u : 1u}, x));
             held[std::size_t(w)].back().first = (f * (w + 1)) % n + (round % 2 ? 1000000 : 0);
+            if (w == 0 && f == 0) o->empty_slots();  // whatever turn the thread below gets
           }
       });
     std::thread control([&] {

@@ -3,7 +3,7 @@
 The typesetting library of C1's `FD13`: LaTeX equations, `Tex` paragraphs, text and layout trees in; glyph
 outlines with provenance and solved boxes out, through one C call
 (`include/palladion_typeset.h`, contract `Y6`). `palladiond` links it; nothing else
-typesets.
+typesets. It also carries the C interface of `rust/palladion_vector` (C2).
 
 ## Layout
 
@@ -18,6 +18,11 @@ typesets.
 - `src/layout.rs`, `src/css.rs` — taffy layout trees, styles as CSS declarations in em.
 - `src/ffi.rs` — the C interface; `src/bin/pld-typeset-corpus.rs` — the `typeset-corpus`
   job, latency measurement and diagnostics.
+- `src/vector.rs` — the C interface of `rust/palladion_vector`, SVG import and shape operations
+  (`include/palladion_vector.h`), here because a program links one Rust static library.
+- `inputs/` — links to what the crate builds from outside its directory. The store of built
+  libraries (`cmake/rust_prebuilt.py`) keys a build by the files under this directory, so a new
+  path outside it needs a link here.
 - `vendor/typst-layout/` — Typst's layout engine with TeX's script and delimiter rules
   (`vendor/typst-layout/PATCHES.md`).
 - `vendor/mitex/` — the LaTeX parser, patched (`vendor/mitex/PATCHES.md`); `mitex-specs/` —

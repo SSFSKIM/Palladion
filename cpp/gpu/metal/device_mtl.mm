@@ -1137,8 +1137,8 @@ MtlBackend::~MtlBackend() {
         for (auto& h : tsHeaps) h = nil;
         archive = nil, serializer = nil, taskOptions = nil;
         fill32 = nil, tsWait = nil, tsEvent = nil, event = nil, resourceTable = nil;
-        freeTurns.clear(), builds = nil;
         for (size_t k = 0; k < std::size(samplers); ++k) samplers[k] = nil;
+        freeTurns.clear(), builds = nil;
         residency = nil, compiler = nil, queue = nil, device = nil;
     }
 }

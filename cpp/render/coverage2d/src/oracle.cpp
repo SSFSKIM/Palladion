@@ -15,6 +15,7 @@
 #include "palladion/render/tier0/pattern.h"
 #include "palladion/render/coverage2d/grid.h"
 #include "palladion/render/coverage2d/key.h"
+#include "palladion/render/coverage2d/layer_read.h"
 #include "palladion/render/coverage2d/transfer.h"
 
 namespace palladion::render::coverage2d {
@@ -425,7 +426,8 @@ class Folder {
 
 WalkPaint walk_paint(const Paint& paint, const Paints& of, int x, int y) {
   const C4 color = colour_at(paint, of, x, y);
-  return {color, keep_of(paint, color), paint.blend(), paint.entity};
+  return {color, keep_of(paint, of, color, x, y), paint.blend(),
+          paint.kind() == PAINT_LAYER && color == C4{} ? PixelWalk::kNobody : paint.entity};  // where a layer shows nothing it is not picked
 }
 
 void step(PixelWalk& walk, uint32_t border, const GroupTable& groups) {
@@ -440,13 +442,15 @@ void step(PixelWalk& walk, uint32_t border, const GroupTable& groups) {
   }
 }
 
-Y5 pack(const C4& c, const std::array<float, 4>& t) {
-  auto pair = [](float a, float b) { return uint32_t(half_bits(a)) | (uint32_t(half_bits(b)) << 16); };
-  return {pair(float(c[0])*0x1p-24f, float(c[1])*0x1p-24f),
-          pair(float(c[2])*0x1p-24f, float(c[3])*0x1p-24f),
-          pair(1.f - t[0], 1.f - t[1]), pair(1.f - t[2], 1.f - t[3])};
-}
 }  // namespace
+
+Y5 pack(const C4& c, const std::array<float, 4>& t) {
+  return pack_units({float(c[0])*0x1p-24f, float(c[1])*0x1p-24f, float(c[2])*0x1p-24f, float(c[3])*0x1p-24f}, t);
+}
+Y5 pack_units(const std::array<float, 4>& c, const std::array<float, 4>& t) {
+  auto pair = [](float a, float b) { return uint32_t(half_bits(a)) | (uint32_t(half_bits(b)) << 16); };
+  return {pair(c[0], c[1]), pair(c[2], c[3]), pair(1.f - t[0], 1.f - t[1]), pair(1.f - t[2], 1.f - t[3])};
+}
 
 void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8_t> demand, float tolerance,
                    std::span<const LastMap> maps, const Paints* paints, Folding folding) {
@@ -1032,8 +1036,10 @@ namespace {
 // y whose bit k is set in `same`, which all have the walk's value; an empty tile's only where the step lies on a base.
 // Pixels of a row without an edge that the same draws of one colour each cover are walked once. This also checks that a stored record is sufficient: no flatten, winding, cut or classification
 // here. With `split`, a pixel that one edge meets is walked as two fragments, the samples of kInside inside it and the
-// others outside, which weigh by the edge's coverage (`split` of the sink, 2^-16) and not by their count.
+// others outside, which weigh by the edge's coverage (`split` of the sink, 2^-16) and not by their count; of any other
+// pixel it is kByCount.
 constexpr uint64_t kInside = 0xffffffffu;
+constexpr uint32_t kByCount = UINT32_MAX;
 template <class Sink>
 void walk_record(Coverage coverage, const Paints& paints, bool split, Sink&& sink) {
   const GroupTable none;
@@ -1104,7 +1110,7 @@ void walk_record(Coverage coverage, const Paints& paints, bool split, Sink&& sin
       done |= same;
       const bool complex = cx && ((cx[q/32] >> (q%32)) & 1);
       const bool two = split && !complex && std::ranges::any_of(list, [&](const Cursor& c) { return c.rows && c.rows[q/16] >> (16 + q%16) & 1; });
-      uint32_t inside = 65536;
+      uint32_t inside = kByCount;
       walk.start(complex || two, paints.base);
       for (auto& cmd : list) {
         if (cmd.entry >= kBorder) {
@@ -1125,7 +1131,7 @@ void walk_record(Coverage coverage, const Paints& paints, bool split, Sink&& sin
         } else if (complex || two) walk.samples(paint, ~0ull);
         else walk.area(paint, 65536, 15);
       }
-      if (y < h && (same &= in_frame)) sink(left, y, same, walk, two ? inside : 65536u);
+      if (y < h && (same &= in_frame)) sink(left, y, same, walk, inside);
     }
   }
 }
@@ -1155,7 +1161,9 @@ Cells cells_of(Coverage coverage, const Paints& paints, const CellMean& how) {
   const bool linear = how.colour && how.linear;
   walk_record(coverage, paints, linear, [&](int left, int y, uint32_t same, const PixelWalk& walk, uint32_t inside) {
     C4 c;
-    if (!linear) {
+    if (how.points) {
+      for (size_t k = 0; k < 4; ++k) c[k] = uint32_t((1 - double(walk.keep()[k])) * 65535 + .5);
+    } else if (!linear) {
       c = walk.color();
       for (uint32_t& v : c) v = sixteen(v);
     } else {
@@ -1166,7 +1174,8 @@ Cells cells_of(Coverage coverage, const Paints& paints, const CellMean& how) {
       };
       if (const Frags* f = walk.fragments()) {
         for (int k = 0; k < kFragments; ++k)
-          if (const uint64_t m = f->fm[k]) add(f->fc[k], inside == 65536 ? uint32_t(std::popcount(m)) << 10 : m & kInside ? inside : 65536 - inside);
+          if (const uint64_t m = f->fm[k])
+            add(f->fc[k], inside == kByCount ? uint32_t(std::popcount(m)) << 10 : (m & kInside ? inside : 0) + (m & ~kInside ? 65536 - inside : 0));
       } else add(walk.color(), 65536);
       for (size_t k = 0; k < 4; ++k) c[k] = uint32_t((lit[k] + 32768) >> 16);
       if (how.encoded) {

@@ -149,7 +149,7 @@ void time(World& w, const Opened& o) {
 std::map<std::string, double> frame;
     for (const auto& [name, ns] : w.spent()) frame[name.substr(name.find('.', name.find('#')) + 1)] += double(ns) / 1e6;
     for (const auto& [name, v] : frame) took[name].push_back(v);
-    placed = casters->placed.size(), structures = casters->structures.size(), draws = d->scene3->draws.size();
+    placed = casters->placed.size(), structures = casters->structures.size(), draws = d->scene3->draw_count;
     mesh_bytes = 0;
     for (const ProductAnswer& a : w.attempts.back().answers)
       if (a.product)

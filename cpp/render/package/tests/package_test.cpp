@@ -225,6 +225,7 @@ class Drawer {
   struct Drawn {
     Picture picture;
     std::size_t passes = 0;  // of the package's shaders
+    std::string* refused = nullptr;  // where a refusal of the frame is looked for
   };
   void draw(std::size_t effects, Drawn& out, std::uint64_t dispatch_ns = 0, const Film& f = film()) {
     auto cut = std::make_shared<scene::FrameDescription>(*f.frame);
@@ -257,6 +258,7 @@ class Drawer {
     c.resolver = &resolver, c.capacities = &capacities, c.pipelines = pipelines_, c.device = &device_, c.frame = frame.context();
     c.count_dispatches = true;
     const Instantiated made = instantiate(c);
+    if (out.refused && !made.instance) return void(*out.refused = made.error);
     ASSERT_TRUE(made.instance) << made.error;
     for (U n = 0; n < made.instance->units.size(); ++n) {
       const Unit& unit = made.instance->units[n];
@@ -500,6 +502,33 @@ TEST(PackageGpu, APictureIsTheSameDrawnInParts) {
   EXPECT_TRUE(tk::noErrors(*device));
   PLD_GPU_COMPARES_KERNEL_BYTES(*device);
   EXPECT_EQ(parts.picture, whole.picture);
+}
+
+TEST(PackageGpu, AShaderTooMuchForTheDeviceIsRefusedByName) {
+  // The thinnest strip of a Mac's picture is held to 25 ms at 600 fs an operation: 54 million at a pixel of this width.
+  ASSERT_TRUE(film().package) << film().error;
+  PLD_GPU_OPEN(device, tk::options());
+  for (const std::uint64_t operations : {50'000'000, 60'000'000}) {
+    Film costly = film();
+    const auto package = std::make_shared<Package>(*costly.package);
+    Shader& shader = const_cast<Shader&>(package->shaders()[std::size_t(package->find(*costly.frame->effects[0]))]);
+    S::BakedShaderT row;
+    shader.row->UnPackTo(&row);
+    row.operations = operations;
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(S::BakedShader::Pack(b, &row));
+    const auto bytes = std::make_shared<const flatbuffers::DetachedBuffer>(b.Release());
+    shader.row = {bytes, flatbuffers::GetRoot<S::BakedShader>(bytes->data())};
+    costly.package = package;
+    Drawer drawer(*device, package);
+    std::string why;
+    Drawer::Drawn out;
+    out.refused = &why;
+    ASSERT_NO_FATAL_FAILURE(drawer.draw(1, out, 0, costly));
+    if (operations == 50'000'000 || device->deviceClass() != gpu::DeviceClass::AppleTile) EXPECT_EQ(why, "");
+    else EXPECT_NE(why.find("the shader \"Backdrop\" may take 60000000 operations"), why.npos) << why;
+  }
+  EXPECT_TRUE(tk::noErrors(*device));
 }
 
 TEST(PackageGpu, TwoShotsOfOneShaderKeepTheirOwnCode) {

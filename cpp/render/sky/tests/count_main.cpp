@@ -55,8 +55,8 @@ int main(int argc, char** argv) try {
     ir::Diagnostics why;
     const auto d = worker.describe(f, {shutter, true}, why);
     if (!d) throw std::runtime_error("frame " + std::to_string(f) + " has no description");
-    if (d->scene3->draws.empty()) continue;
-    ++drawn, draws = std::max(draws, d->scene3->draws.size());
+    if (d->scene3->runs.empty()) continue;
+    ++drawn, draws = std::max<std::size_t>(draws, d->scene3->draw_count);
     std::string news;
     const auto take = [&](const std::shared_ptr<const rays::Casters>& c, Kind& scenes, const char* name) {
       if (!c) return;
@@ -67,7 +67,7 @@ int main(int argc, char** argv) try {
                                  (p.opaque ? "o" : "t") + (p.mesh ? std::to_string(p.more.size()) : "s" + std::to_string(p.draw));
         parts += what;
         std::uint64_t size = 0;
-        if (p.mesh) for (U k = 0; k <= p.more.size(); ++k) size += bytes(c->description->scene3->draws[p.draw_of(k)].mesh);
+        if (p.mesh) for (U k = 0; k <= p.more.size(); ++k) size += bytes(c->description->scene3->draw(p.draw_of(k)).mesh);
         of_scene += size;
         Kind& kind = !p.mesh ? surfaces : p.more.empty() ? singles : groups;
         if (kind.ask(what, f, size)) news += std::string(" ") + name + (p.mesh ? p.more.empty() ? ".single" : ".group" + std::to_string(p.more.size() + 1) : ".surface") + ":" + std::to_string(size >> 10) + "k";

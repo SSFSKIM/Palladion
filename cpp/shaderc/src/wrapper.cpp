@@ -77,15 +77,17 @@ std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::Fie
        "    if (any(t.xy >= pldPush.extent)) return;\n"
        "    const uint2 xy = pldPush.origin + t.xy;\n"
        "    " + k.type_name + ".Params p;\n" + fill;
+  // The rounding by its own name: through package.slang's `rounded` a compile takes 8 ms longer of 65.
   if (k.point == kDataTexel) {
-    s += "    pldPush.output[xy] = " + k.type_name + "::eval(p, xy, pldPush.size, pldPush.seed).rounded(" + (k.format <= kHalf4 ? "kRoundHalf" : "kRoundExact") + ");\n";
+    s += "    const " + texel + " v = " + k.type_name + "::eval(p, xy, pldPush.size, pldPush.seed);\n    pldPush.output[xy] = " +
+         (k.format == kHalf ? "roundHalf(v)" : k.format == kHalf2 ? "float2(roundHalf(v.x), roundHalf(v.y))" : k.format == kHalf4 ? "roundHalf4(v)" : "v") + ";\n";
   } else {
     char height[40];
     std::snprintf(height, sizeof height, "%.9g", k.frame_height);
     const std::string h = std::string(height).find_first_of(".e") == std::string::npos ? std::string(height) + ".0" : height;
-    s += "    const FramePoint at = FramePoint(int2(xy), int2(pldPush.size), " + h + ");\n    pldPush.output[xy] = " + k.type_name + "::eval(p, at, " +
+    s += "    const FramePoint at = FramePoint(int2(xy), int2(pldPush.size), " + h + ");\n    pldPush.output[xy] = roundHalf4(" + k.type_name + "::eval(p, at, " +
          (k.point == kFrameEffect ? "pldPush.input.Load(int3(int2(xy), 0))" : "FrameIn(pldPush.input, int2(xy), int2(pldPush.size), int(pldPush.reach))") +
-         ", pldPush.seed).rounded(kRoundHalf);\n";
+         ", pldPush.seed));\n";
   }
   return s + "}\n";
 }

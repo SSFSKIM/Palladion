@@ -2,8 +2,8 @@
 
 - One `Text`, `MathTex` or number given by itself (`FadeIn(text, lag_ratio=.3)`): its
   letters, in the order they are read. A lag on one text can mean nothing else.
-- A collection: its drawn members in Manim's order, a text or an equation in it one member
-  whole, whether or not another animation has drawn it by its letters. (Manim, whose
+- A collection: its drawn members in Manim's order, a text, an equation or a layer in it one
+  member whole, whether or not another animation has drawn it by its letters. (Manim, whose
   letters are members like any other, counts every letter of every text there.)
 
 The reveals (`Create`, `Write` and their kin) and the morphs, which draw letter by letter in
@@ -25,12 +25,14 @@ def is_typeset(handle) -> bool:
 def lag_units(subject) -> list:
     """The members a lag over `subject` starts one after another (the module's docstring).
     One typeset object declares its letters for it."""
+    from .layer import Layer
+
     if is_typeset(subject):
         subject._resolve_for_view()
         return subject.family_members_with_points()
-    whole = {}  # id of a member drawn in a typeset object -> that object
+    whole = {}  # id of a member drawn in a typeset object or a layer -> that object
     for m in subject.get_family():  # an owner before what it holds
-        if id(m) not in whole and is_typeset(m):
+        if id(m) not in whole and (is_typeset(m) or m is not subject and isinstance(m, Layer)):
             whole.update((id(k), m) for k in m.get_family())
     return list({id(u): u for u in (whole.get(id(m), m) for m in subject.family_members_with_points())}.values())
 

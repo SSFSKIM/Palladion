@@ -322,13 +322,12 @@ TEST_F(Traced, TheScenesKeyFollowsWhatItHoldsAndNothingElse) {
   const auto with = [&](std::size_t which, auto&& change) {
     auto other = draws;
     change(other[which]);
-    scene::seal(other[which]);
     return key(*w, frame(std::move(other)));
   };
   EXPECT_EQ(with(0, [](auto& d) { d.material.base_color = {1, 0, 0, 1}; }), k);
   EXPECT_EQ(with(1, [](auto& d) { d.material.base_color[3] = .9f; }), k) << "how much light passes is the kernel's to read";
   EXPECT_EQ(with(1, [](auto& d) { d.double_sided = true; }), k);
-  EXPECT_NE(with(0, [](auto& d) { d.model[3][12] += .01f; }), k);
+  EXPECT_NE(with(0, [](auto& d) { d.model[3].at[0] += .01f; }), k);
   EXPECT_NE(with(0, [](auto& d) { d.mesh = meshes().fan; }), k);
   EXPECT_NE(with(1, [](auto& d) { d.translucent = false; }), k);
   EXPECT_NE(with(1, [](auto& d) { d.casts_shadows = false; }), k);

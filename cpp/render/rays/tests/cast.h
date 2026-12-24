@@ -134,8 +134,8 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
   };
   i.exec.sizes = [ask](const SizeContext& c) {
     Sizes s;
-    const auto& draws = regions::FrameContext::from(c.frame).description->scene3->draws;
-    s.slots = {std::max<A>(ask->rays.size() * sizeof(Ray), 48), std::max<A>(draws.size() * 4, 4),
+    const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
+    s.slots = {std::max<A>(ask->rays.size() * sizeof(Ray), 48), std::max<A>(A(scene.draw_count) * 4, 4),
                std::max<A>(ask->rays.size() * sizeof(Hit), 4)};
     for (const exprnodes::Group& g : exprnodes::groups_of(*regions::FrameContext::from(c.frame).description->scene3))
       if (s.slots.size() < c.fragment.slots.size()) s.slots.push_back(g.bytes);
@@ -143,9 +143,9 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
   };
   i.exec.cpu = [ask](const CpuContext& c) {
     if (!ask->rays.empty()) std::memcpy(c.stream[0].data(), ask->rays.data(), ask->rays.size() * sizeof(Ray));
-    const auto& draws = regions::FrameContext::from(c.frame).description->scene3->draws;
+    const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
     auto* alphas = reinterpret_cast<float*>(c.stream[1].data());
-    for (std::size_t k = 0; k < draws.size(); ++k) alphas[k] = draws[k].material.base_color[3];
+    scene.each_draw([&](U k, const scene::Draw3& d) { alphas[k] = d.material.base_color[3]; });
   };
   i.exec.record = [ask](RecordContext& c) {
     if (c.tmpl.kind == gpu::PassKind::Copy) {
@@ -292,7 +292,7 @@ struct World {
     std::vector<ir::Hash> named;
     std::map<U, U> place_of;
     for (const Casters::Part& p : casters->parts)
-      for (U k = 0; p.mesh && k <= p.more.size(); ++k) place_of[p.draw_of(k)] = U(named.size()), named.push_back(desc->scene3->draws[p.draw_of(k)].mesh);
+      for (U k = 0; p.mesh && k <= p.more.size(); ++k) place_of[p.draw_of(k)] = U(named.size()), named.push_back(desc->scene3->draw(p.draw_of(k)).mesh);
     if (!named.empty()) m.residents = view3d::resident_meshes(meshes, named, resources);
     regions::Producers producers;
     producers.expressions = exprnodes::FrameData::make(*desc, std::move(formulas));

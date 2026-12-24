@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "palladion/graph/instance.h"
+#include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/view3d/view.h"
 
@@ -36,6 +37,7 @@ using Capture = std::array<std::vector<U>, Planes>;
 // 64-byte store slot per pixel. The actual opening ID is read by the fold.
 inline void register_capture(Registry& r, CountLinks counts) {
   exprnodes::ensure_streams_form(r);
+  coverage2d::ensure_layer_form(r);
   Registry source = r;
   register_view3d(source, ViewStorage::Stored, counts);
   for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {

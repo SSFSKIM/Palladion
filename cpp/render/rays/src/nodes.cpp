@@ -330,7 +330,7 @@ Fragment plan(const NodeShape& n, const PlanContext& pc, bool refitted) {
   f.slots.push_back({"corners"});
   f.passes = {pass("surface_rays.corners", gpu::PassKind::Compute,
                    {use(in, Read, gpu::kStageCompute), use(SlotRef::own(Corners), Write, gpu::kStageCompute)})};
-  f.passes[0].cost = cost(pc.device_class, "cells", 4096);  // a dispatch a surface and step
+  f.passes[0].cost = cost(pc.device_class, "cells", std::uint32_t(steps) * n.param("count")->u);
   if (sheet) {
     f.passes.push_back(pass("surface_rays.refit", kBuild, {use(SlotRef::own(Scratch), Write), use(SlotRef::own(Corners), Read), use(out, Write), use(SlotRef::input(1, 0), Read)}));
     return f;
@@ -346,13 +346,13 @@ Sizes sizes(const SizeContext& c, bool refitted) {
     const Way w = way(c.device, data_of(c.frame), *c.nodes[0], refitted);
     s.slots = {w.scratch * w.steps.size(), w.corners * w.steps.size()};
     s.slots.resize(c.fragment.slots.size());
-    std::uint64_t cells = 0;
+    std::uint64_t cells = 0;  // of the largest
     for (const Way::Part& p : w.parts) {
-      cells += p.streams.cells;
+      cells = std::max<std::uint64_t>(cells, p.streams.cells);
       if ((std::uint64_t(p.streams.cells) + kGroup - 1) / kGroup > c.dispatch_limit && c.dispatch_limit)
         s.error = "rays: a surface of " + std::to_string(p.streams.cells) + " cells, past what one dispatch covers";
     }
-    s.counts = {{.name = "cells", .total = cells * w.steps.size()}};
+    s.counts = {{.name = "cells", .total = cells, .per_dispatch = true}};
   });
 }
 
@@ -439,17 +439,19 @@ gpu::StructureDesc description(const Node& n) {
   d.refit = true;
   return d;
 }
-Fragment plan() {
+Fragment plan(const PlanContext& pc) {
   Fragment f;
   f.slots = {scratch(), {"corners"}};
   f.passes = {pass("sheet_rays.flat", gpu::PassKind::Compute, {use(SlotRef::own(Corners), Write, gpu::kStageCompute)}),
               pass("sheet_rays.build", kBuild, {use(SlotRef::own(Scratch), Write), use(SlotRef::own(Corners), Read), use(SlotRef::output(), Write)})};
+  f.passes[0].cost = cost(pc.device_class, "cells");
   return f;
 }
 Sizes sizes(const SizeContext& c) {
   return sized([&](Sizes& s) {
     const gpu::StructureDesc d = description(*c.nodes[0]);
     s.slots = {up(measured(c.device, d).build, 256), 36ull * d.triangles[0].triangles};
+    s.counts = {{.name = "cells", .total = d.triangles[0].triangles / 2}};
   });
 }
 std::vector<std::vector<std::uint64_t>> outputs(const SizeContext& c) {
@@ -629,7 +631,7 @@ void register_rays(Registry& r) {
     i.forms = {kPartForm, "", {}};
     i.exec.modules = {module};
     i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csFlat", "rays.flat"}};
-    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) { return sheet::plan(); };
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext& c) { return sheet::plan(c); };
     i.exec.sizes = sheet::sizes, i.exec.outputs = sheet::outputs, i.exec.record = sheet::record;
     add(r, std::move(i));
   }
