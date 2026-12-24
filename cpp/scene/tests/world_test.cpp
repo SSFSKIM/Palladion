@@ -571,6 +571,42 @@ TEST(SceneWorld, WhatStandsBesideAnotherDoesSoInALayer) {
   }
 }
 
+// What shines on a node drawn beside one of a picture's source is its own parents' light, which the picture follows.
+TEST(SceneWorld, APictureFollowsTheLightOfWhatStandsInIt) {
+  World w;
+  const auto source = w.s.group();
+  w.node(source).part = S::Part::Source;
+  const auto x = w.square(source), b = w.s.group(), n = w.square(b, 0, 0.5);
+  w.s.whole_picture(w.view, w.s.soft_picture(source, {0.2, 0.2}, false));
+  w.node(n).order_by.emplace_back(x, S::OrderSide::InFront);
+  w.s.base(n, P::Order, constant({1}));
+  w.s.tween(b, P::Brightness, w.span(0, 4), constant({1}), constant({0}));
+  const Opened o = opened(w, 6);
+  if (!o.scene) return;
+  Worker worker(o.scene);
+  for (std::int64_t f = 0; f < 6; ++f) {
+    ir::Diagnostics d;
+    const auto got = worker.describe(f, {1, 360}, d);
+    ASSERT_TRUE(got) << messages(d);
+    ASSERT_EQ(got->overlay[0]->draws.size(), 1u);
+    const PictureContent& in = *got->overlay[0]->draws[0]->picture->soft->content;
+    ASSERT_EQ(in.draws.size(), 2u);
+    EXPECT_FLOAT_EQ(in.draws[1].brightness, float(1 - std::min(1., double(f) / 4))) << f;
+    EXPECT_EQ(got->digest, described(o, f)->digest) << f;
+  }
+}
+
+TEST(SceneWorld, WhatAddsLightIsNotKept) {
+  World w;
+  const auto plain = w.layer(40), glow = w.layer(30);
+  for (const std::uint32_t l : {plain, glow}) w.s.base(l, P::Scale, constant({3, 3, 1}));
+  w.s.base(w.camera, P::Aperture, constant({0.1}));
+  w.square(plain), w.square(plain, 0, 0.8);
+  w.square(glow);
+  w.node(w.square(glow, 0, 0.8)).blend = S::BlendMode::Plus;
+  EXPECT_EQ(kept_in(opened(w, 40), 10), (std::vector<bool>{true, false}));
+}
+
 TEST(SceneWorld, NoOrderCrossesALayersBorder) {
   const auto said = [](const auto& change) {
     World w;

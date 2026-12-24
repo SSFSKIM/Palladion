@@ -161,7 +161,7 @@ void write_streams(const TileLists& lists, const CpuStep& step, std::span<std::b
   put(lists.paints.words.data(), lists.paints.words.size() * 4);
   if (from.groups)
     for (const LevelEnd& e : from.groups->ends) {
-      const std::array<uint32_t, kEndWords> row{e.fixed, std::bit_cast<uint32_t>(e.opacity), e.blend | uint32_t(e.mask) << 4, 0};
+      const std::array<uint32_t, kEndWords> row{e.fixed, std::bit_cast<uint32_t>(e.opacity), e.blend | uint32_t(e.mask) << 4, e.above ? 1u : 0u};
       put(row.data(), sizeof row);
     }
   lists.paints.put_pictures(at);
