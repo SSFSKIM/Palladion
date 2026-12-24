@@ -14,6 +14,7 @@
 #include "palladion/render/coverage2d/cpu.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/rest.h"
 
 namespace palladion::render::coverage2d::testing {
 

@@ -476,6 +476,7 @@ TEST(CoverageCompose, TheResidentPicturesGiveTheSameBytes) {
 TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no kept layers here";
   std::vector<Input> all = made();
   std::erase_if(all, [](const Input& in) { return in.steps != 1 || in.frame->overlay.size() != 1 || !in.frame->overlay[0] || in.size.width > 1920; });
   // Lit ones have draws of every brightness up to 40 times white, and of every blend.

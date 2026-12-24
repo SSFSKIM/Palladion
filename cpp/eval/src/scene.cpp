@@ -501,7 +501,7 @@ bool Preparer::run() {
       !check_sampled_expressions(pkg, resources.count, resources.bytes, d_))
     return false;
   e_.graph = std::move(checked.graph);
-  bind_tables(e_.graph, resources);
+  bind_tables(e_.graph, pkg, resources);
   if (const std::string error = sampled_error(e_.graph); !error.empty()) return invalid(error);
   e_.facts = std::move(checked.facts);
   if (checked.through.size() == facts_.size()) through_ = std::move(checked.through);  // else every value is taken as timed
@@ -901,6 +901,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::Table:
     case S::NodeKind::Edge:
     case S::NodeKind::EdgePlace:
+    case S::NodeKind::SampledField:
       return true;
     case S::NodeKind::Copies: {
       const S::Copies& c = *n.kind_as_Copies();
@@ -968,6 +969,7 @@ bool Preparer::paints(std::uint32_t i) {
     for (const std::uint32_t s : shaders_of(*comp_, shader))
       for (const std::uint32_t c : e_.nodes[s].children)
         if (e_.nodes[c].kind == S::NodeKind::ShaderValue) p.shader_values.push_back(c);
+    for (const std::uint32_t f : fields_of(*comp_, shader)) p.shader_values.push_back(f);
     std::sort(p.shader_values.begin(), p.shader_values.end());
   }
   if (!path && !(surface && surface->maps())) return true;
@@ -1738,7 +1740,11 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
 
   std::vector<std::uint32_t> renumbered, values;
   KernelInfo& k = p.kernel;
-  std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, facts_, all, e_.container->resources, renumbered, k.leaves, values));
+  const Graph kernel = extract(e_.graph, facts_, all, e_.container->resources, renumbered, k.leaves, values);
+  if (std::ranges::any_of(kernel.nodes, [](const ExprNode& e) { return e.op == ExprOp::Field; }))
+    return unsupported(name + ": its formula reads a field at a place that differs over the surface, which is not drawn yet; "
+                              "read it at one place, or give the heights as a mesh", std::int32_t(i));
+  std::vector<std::uint8_t> bytes = serialize(kernel);
   if (!values.empty()) {
     k.values = compile(values, 0, [&] { return name + "'s surface, the tables it reads"; }, std::int32_t(i));
     if (!k.values) return false;
@@ -3064,7 +3070,7 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
     if (!finite) out->fill = EvaluatedPaint{};
   }
   for (const NodePrep::MapPrep& m : e.nodes[i].maps) out->maps.push_back(of(*m.paint));
-  for (const std::uint32_t v : e.nodes[i].shader_values) out->shader.push_back(scene.node(v)[S::PropertyId::ShaderElement]);
+  for (const std::uint32_t v : e.nodes[i].shader_values) out->shader.push_back(scene.node(v)[given_by(e.nodes[v].kind)]);
   return out;
 }
 

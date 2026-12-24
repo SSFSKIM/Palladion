@@ -19,6 +19,8 @@ DEPTH = .8
 FALL = 2.2
 #: How much a part's own swell adds to the whole's: for one at least .3 as high, none under .06.
 OWN, FULL, NONE = .45, .30, .06
+#: The most capsules that stand for one outline where it throws a shadow.
+LIMBS = 8
 
 
 # -- outlines ----------------------------------------------------------------------------------------------------------
@@ -116,6 +118,45 @@ def swelled(grid: Grid, inside: np.ndarray) -> np.ndarray:
     return ndimage.gaussian_filter(out, .8, mode="nearest")
 
 
+def limbs(grid: Grid, inside: np.ndarray) -> list[tuple]:
+    """Few capsules that fill an outline, the largest first, as (x, y, radius) at one end and at the other: what of a drawing
+    throws a shadow. They run between the largest balls the outline holds, and each is the one that fills the most of what is left."""
+    from scipy import ndimage
+
+    if not inside.any():
+        return []
+    x, y = np.meshgrid(*grid.middles())
+    room = np.maximum(ndimage.distance_transform_edt(inside) - .5, 0) * grid.cell
+    free, balls, least = room.copy(), [], max(.12 * room.max(), 1.5 * grid.cell)
+    while len(balls) < 24 and free.max() >= least:
+        k = free.argmax()
+        balls.append((x.flat[k], y.flat[k], room.flat[k]))
+        free[np.hypot(x - x.flat[k], y - y.flat[k]) < 1.1 * room.flat[k]] = 0
+    if not balls:  # thinner than the cells: its largest ball
+        k = room.argmax()
+        balls.append((x.flat[k], y.flat[k], max(room.flat[k], .5 * grid.cell)))
+    px, py, t = x[inside], y[inside], np.linspace(0, 1, 17)[:, None]
+    ways, fills = [], []
+    for i, a in enumerate(np.array(balls)):
+        for b in np.array(balls)[:i + 1]:
+            q = a + t * (b - a)
+            if (grid.seen(room, q[:, 0], q[:, 1]) < .7 * q[:, 2]).any():  # it leaves the outline
+                continue
+            d = b - a
+            s = np.clip(((px - a[0]) * d[0] + (py - a[1]) * d[1]) / max(d[0] ** 2 + d[1] ** 2, 1e-300), 0, 1)
+            ways.append((tuple(map(float, a)), tuple(map(float, b))))
+            fills.append(np.hypot(px - a[0] - s * d[0], py - a[1] - s * d[1]) < a[2] + s * d[2])
+    fills, left, out = np.array(fills), np.ones(len(px), bool), []
+    while len(out) < LIMBS and left.sum() > .08 * len(px):
+        more = (fills & left).sum(1)
+        k = int(more.argmax())
+        if out and more[k] < .03 * len(px):
+            break
+        out.append(ways[k])
+        left &= ~fills[k]
+    return out
+
+
 def share(own: float, whole: float) -> float:
     """How much of its own swell a part adds to the whole's, from how high the two are."""
     t = min(max((own / whole - NONE) / (FULL - NONE), 0), 1) if whole > 0 else 1.0
@@ -202,3 +243,21 @@ LAMP, SHADE = "#ffd0a0", "#463e73"
 #: light, and a second lamp's. The sheen lies on what is not nearly black: an eye stays the darkest thing there is.
 ON_BASE = {"seam": (.42, 2.06, .08), "light": (.9, 1.0, .08), "hot": (2.112, 1.7, .13636), "other": (.7, 1.0, .5)}
 SHADE_SHEEN = .16
+
+
+def _light_of(c):
+    return X.where(c <= .04045, c / 12.92, ((X.maximum(c, 0.0) + .055) / 1.055) ** 2.4)
+
+
+def _code_of(v):
+    v = X.minimum(X.maximum(v, 0.0), 1.0)
+    return X.where(v <= .0031308, 12.92 * v, 1.055 * X.maximum(v, 1e-9) ** (1 / 2.4) - .055)
+
+
+def shone_on(color, lamp, by: tuple) -> tuple:
+    """A lamp's light on a colour, as the renderer has it for a light that is `on_base` (package.fbs FormPaint): for one on a
+    colour that isn't what lies under it."""
+    b, e = ([_light_of(X.const(c) if not isinstance(c, Expr) else c) for c in tuple(v)[:3]] for v in (color, lamp))
+    strength, power, sheen = by
+    s = X.minimum(20 * (.2126 * b[0] + .7152 * b[1] + .0722 * b[2]), 1.0) ** 2
+    return tuple(_code_of(strength * q ** power * (c + sheen * s)) for q, c in zip(e, b))
