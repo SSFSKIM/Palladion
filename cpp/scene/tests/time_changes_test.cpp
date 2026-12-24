@@ -477,5 +477,29 @@ TEST(SceneTimeChanges, ASurfaceThatReadsTheTimeIsEachFramesOwn) {
   for (std::int64_t f = 16; f-- > 0;) EXPECT_TRUE(digests.contains(back.describe(f, {1}, d)->digest)) << "frame " << f;
 }
 
+/// A curve is sampled from what its formula encloses as well as from its values, and a comparison of a clock that rounds
+/// encloses both its answers at an instant where the two are equal. Curves that turn at a frame's own instant.
+TEST(SceneTimeChanges, ACurveThatTurnsAtAFramesInstantIsProductions) {
+  Package s;
+  Spans span{s, {}};
+  const E u = s.b.param(0), t = s.b.time(), zero = s.b.constant(0), one = s.b.constant(1);
+  for (int k = 0; k < 4; ++k) {
+    const double at = FrameGrid::seconds((4 + 2 * k) * kFrame);
+    const std::pair<E, double> clocks[] = {{t * 3.1, at * 3.1}, {t / 0.7, at / 0.7}, {t + 0.1, at + 0.1}, {(t - 0.013) / 0.05, (at - 0.013) / 0.05}};
+    for (const auto& [clock, turns] : clocks) {
+      const E c = s.b.constant(turns);
+      s.curve(0, u, sin(u * 6.0) * select(lt(clock, c), zero, one), 0, 1);
+      s.curve(0, u, sin(u * 6.0) * select(lt(c, clock), one, zero), 0, 1);
+      s.curve(0, u, sin(u * 6.0) * min(clock, c), 0, 1);
+      s.curve(0, u, sin(u * 6.0) * max(clock, c), 0, 1);
+      s.curve(0, u, select(lt(u * turns, max(clock, c) * 0.5), sin(u * 6.0), one), 0, 1);
+    }
+  }
+  span.finish(16);
+  const auto built = build(s, {}, true);
+  ASSERT_TRUE(built);
+  expect_same("curves that turn at a frame", *built);
+}
+
 }  // namespace
 }  // namespace palladion::scene::test
