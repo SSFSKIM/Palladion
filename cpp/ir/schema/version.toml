@@ -32,4 +32,4 @@
 # 49: a stroke's width at each point of a path (PathData.widths, InlinePath.widths).
 # 50: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass).
 version = 50
-fingerprint = "e90d8006050f62c304f2c73f09019adb8db1284d0cd4edc2399cb8317956a6de"
+fingerprint = "5a2768844535256b820188f54932f12dc03074d9148e61944c1ab5669e8b1d3e"
