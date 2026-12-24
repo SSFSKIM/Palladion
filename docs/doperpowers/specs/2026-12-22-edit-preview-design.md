@@ -35,6 +35,22 @@
 - **The machine matters.** The L4 host's processor (Xeon, 2.2 GHz) runs this Python about 2.5 times slower than palladion-cpu's (EPYC 9B45), so its figures can't be read as the owner's; the Mac's are the ones to judge by.
 - **Heavy scripts are another matter.** Four of thirteen shots by new authors computed for 17 to 80 s in their own NumPy. `@P.cached` and the smaller costs of large arrays (`c12/script-time`) are for those; no step here helps them.
 
+**On Linux the frame loop draws the previews,** without exception. The two renderers by turns on a quiet L4 host (the 49th's line at 76ce51ffe, 1080p, medians in ms, a ready process; its processor is much slower than the Mac's):
+
+| Scene | picture: present | picture: loop | with its contact sheet: present | loop |
+|---|---:|---:|---:|---:|
+| expr_surface | 89 | **78** | 337 | **151** |
+| vertex_form | 124 | 125 | 266 | **210** |
+| live_tangent | 164 | 166 | 301 | **246** |
+| illustration | 232 | **220** | 647 | **349** |
+| classroom (3D) | 299 | **289** | 513 | **370** |
+| recap | 289 | 290 | 504 | **467** |
+| formula | 447 | 447 | 627 | **564** |
+| 10,000 shapes | 669 | **603** | 1192 | **673** |
+
+- A new daemon's very first picture is the one place where the loop is slower, by 20 to 45 ms of 750 to 1,200; the sheet behind it is there sooner all the same.
+- On a Mac a scene under 20 or more see-through 3D layers stays with the present renderer, for its picture too (#886).
+
 ## The steps
 
 **1. A spare process.** After the first `palladion preview`, one Python process waits with the SDK imported and nothing built in it. An edit turns it into an ordinary run of the script, and the next spare starts when that run ends. So every build still has a process of its own. `python3 scene.py` stays as it is.
