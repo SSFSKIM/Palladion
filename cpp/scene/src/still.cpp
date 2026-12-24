@@ -17,7 +17,7 @@ constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min(), kMax = s
 constexpr P kOrderProps[] = {P::ZIndex, P::PaintRank, P::LayerOpacity};
 /// What the linear part of a node's place is made of: a curve is sampled by the scale it stands at in the scene
 /// (run_geometry), and its other places do not reach it.
-constexpr P kLinearProps[] = {P::Rotation, P::Angle, P::Scale, P::Choice};
+constexpr P kLinearProps[] = {P::Rotation, P::Angle, P::Skew, P::Scale, P::Choice};
 
 /// 64 MB of them.
 constexpr std::size_t kMostChanges = std::size_t(1) << 22;
@@ -64,7 +64,7 @@ void StillFinder::take_properties(std::uint32_t node, std::span<const P> ids) {
 void StillFinder::take_place(std::uint32_t node, bool scene) {
   for (std::int32_t m = std::int32_t(node); m >= 0 && (scene || std::uint32_t(m) != space_); m = e_.nodes[std::size_t(m)].parent)
     take_of(std::uint32_t(m), [](const EvalStep& s) {
-      return s.kind == Kind::Transform || (s.kind == Kind::Property && among(s.property, kTransformProps));
+      return s.kind == Kind::Transform || (s.kind == Kind::Property && (among(s.property, kTransformProps) || s.property == P::Choice));
     });
 }
 
@@ -93,7 +93,7 @@ void StillFinder::follow(std::uint32_t slot) {
     case Kind::Paint: break;      // likewise
     case Kind::Geometry:
       take_properties(n, kGeometryProps);
-      if (p.curve)
+      if (p.samples_curve())
         for (std::int32_t m = std::int32_t(n); m >= 0; m = e_.nodes[std::size_t(m)].parent)
           take_properties(std::uint32_t(m), kLinearProps);
       break;
@@ -176,7 +176,7 @@ StillTimes StillFinder::size(std::uint32_t node) {
   const eval::NodePrep& p = e_.nodes[node];
   const bool laid = !p.layout.empty() || !p.travels.empty();
   take_of(node, [&](const EvalStep& s) {
-    return (s.kind == Kind::Transform && laid) || (s.kind == Kind::Property && (s.property == P::Scale || s.property == P::Choice));
+    return (s.kind == Kind::Transform && laid) || (s.kind == Kind::Property && (s.property == P::Scale || s.property == P::Skew || s.property == P::Choice));
   });
   walk();
   out_ = found_;
