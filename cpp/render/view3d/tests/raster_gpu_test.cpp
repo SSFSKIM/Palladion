@@ -33,7 +33,8 @@ void draw(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, co
     ask.fused = on;
     Frame f;
     ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, ask, f));
-    ASSERT_EQ(f.ran().contains(raster_output_id(ask.form, d.deviceClass())), on);
+    const bool whole = ask.output != std::string("PQ");  // (raster_test.cpp, PqIsNotComposedWithItsView)
+    ASSERT_EQ(f.ran().contains(raster_output_id(ask.form, d.deviceClass())), on && whole);
     loop::RowHashes rows;
     auto& bytes = on ? out.fused : out.chain;
     ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, bytes, nullptr, nullptr, &rows));
@@ -80,19 +81,19 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
     const auto tiled_pl = Pipelines::warm(*tiled, *dev, nullptr, &why);
     ASSERT_TRUE(tiled_pl) << why;
     U shown = 0;  // frames in which the overlay's or the scene's many colours reach the bytes
-    for (const Look& look : looks)
+    for (const char* output : outputs_of(form)) for (const Look& look : looks)
       for (const auto& [width, height] : extents)
         for (A ns : {0, 20'000}) {
-          SCOPED_TRACE(std::string(loop::name(form)) + (look.scene.overlay ? " overlay" : "") + (look.scene.empty ? " empty" : "") + (look.scene.formula ? " formula" : "") + " " +
+          SCOPED_TRACE(std::string(loop::name(form)) + " " + output + (look.scene.overlay ? " overlay" : "") + (look.scene.empty ? " empty" : "") + (look.scene.formula ? " formula" : "") + " " +
                        look.transform + " " + std::to_string(width) + "x" + std::to_string(height) + " dispatch_ns " + std::to_string(ns));
           Pair p;
           ASSERT_NO_FATAL_FAILURE(draw(*dev, reg, pl, meshes, store, look.scene,
-                                       {.form = form, .width = width, .height = height, .dispatch_ns = ns, .transform = look.transform}, p));
+                                       {.form = form, .width = width, .height = height, .dispatch_ns = ns, .transform = look.transform, .output = output}, p));
           EXPECT_TRUE(same(p));
           if (look.scene.overlay) {
             Pair t;
             ASSERT_NO_FATAL_FAILURE(draw(*dev, tiled, tiled_pl, meshes, store, look.scene,
-                                         {.form = form, .width = width, .height = height, .dispatch_ns = ns, .transform = look.transform}, t));
+                                         {.form = form, .width = width, .height = height, .dispatch_ns = ns, .transform = look.transform, .output = output}, t));
             EXPECT_TRUE(same({p.chain, t.fused})) << "from the overlay's tiles";
             EXPECT_TRUE(same({p.chain, t.chain})) << "the chain from the overlay's tiles";
           }
@@ -111,14 +112,14 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
   namespace reuse = graph::check::reuse;
   const Meshes meshes;
   TestStore store(*dev);
-  for (const bool one_plane : {false, true}) {
+  for (const auto& [one_plane, output] : {std::pair{false, "sRGB"}, {true, "sRGB"}, {false, "Rec.709"}, {true, "Display P3"}}) {
     if (one_plane && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
-    const auto reg = registry(one_plane);
+    const auto reg = registry(one_plane, true, false, 64, true, false, output != std::string("sRGB"));
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
     ASSERT_TRUE(pl) << why;
     // The linear plane's rows without padding at either depth: nobody writes it, and here every byte is compared.
-    const Ask size{.width = one_plane ? 256u : 130u, .height = 74};
+    const Ask size{.width = one_plane ? 256u : 130u, .height = 74, .output = output};
     std::deque<Frame> frames;
     reuse::Bench bench{.device = dev.get(), .registry = reg, .pipelines = pl, .kernels = true};
     bench.preset = [&](const reuse::Tuning& extra, std::string*) {
@@ -130,7 +131,7 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
     };
     std::vector<reuse::Case> cases;
     for (const FusedOutput form : loop::kFusedOutputs) {
-      if (one_plane ? planar(form) : linear(form)) continue;
+      if ((one_plane ? planar(form) : linear(form)) || std::ranges::count(outputs_of(form), std::string(output)) == 0) continue;
       const auto subject = [&](float camera) {
         Ask ask = size;
         ask.form = form;

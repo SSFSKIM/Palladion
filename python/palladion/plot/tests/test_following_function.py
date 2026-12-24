@@ -349,7 +349,7 @@ def test_a_settled_capture_breaks_the_plots_dependency_on_the_old_driver(pld_ir_
 def test_a_held_path_still_sees_a_direct_tween_after_a_tracker_assignment(pld_ir_build):
     saved = ValueTracker(X.time())
     line = VMobject(expression_points=True).set_points_as_corners([[0, 0, 0], [saved.value, 0, 0]])
-    s = Scene(fps=30, frame_clock="exact")
+    s = Scene(fps=30)
     s.add(saved, line)
     s.timeline = Sequential(saved.animate(run_time=1.).set_value(1.),
                             Parallel(Create(line, rate_func=R.linear, suspend_mobject_updating=True),

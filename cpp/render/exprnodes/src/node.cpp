@@ -11,6 +11,7 @@
 #include <unordered_map>
 
 #include "palladion/graph/graph.h"
+#include "palladion/render/expr/columns.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/shaders/pld_exprnodes_shaders.h"
@@ -71,10 +72,11 @@ const std::vector<std::uint32_t>& aux_of(const Impl& im, const Surface& s) {
 }
 
 /// Where each surface's own inputs lie in the stream, in words: behind the table the leaves, then every distinct surface's
-/// tape or constants once.
+/// tape or constants once, then the samples of every table that they read once (expr/columns.h).
 struct Places {
   std::vector<std::uint32_t> aux;                                  // per entry
   std::vector<std::pair<const Surface*, std::uint64_t>> distinct;  // and where each one's words go
+  std::map<const std::vector<std::uint32_t>*, std::uint64_t> samples;
   std::uint64_t leaves = 0, words = 0;
 };
 Places places(const Impl& im, const FrameData::Prepared& g) {
@@ -87,6 +89,9 @@ Places places(const Impl& im, const FrameData::Prepared& g) {
     if (first) p.distinct.emplace_back(e.surface, p.words), p.words += aux_of(im, *e.surface).size();
     p.aux.push_back(it->second);
   }
+  for (const auto& [surface, at] : p.distinct)
+    for (const auto& column : surface->columns)
+      if (p.samples.try_emplace(column.get(), p.words).second) p.words += column->size();
   return p;
 }
 
@@ -104,8 +109,8 @@ std::string refusal(const Impl& im, const FrameData& fd, const FrameData::Entry&
   const std::uint32_t steps = leaf_steps(k);
   if (steps == 0 || steps > abi::kMaxSteps)
     return who + "its leaves hold " + std::to_string(steps) + " steps, outside 1 to abi.h's " + std::to_string(abi::kMaxSteps) + " steps a dispatch";
-  if (steps != 1 && steps != shutter)
-    return who + "its leaves hold " + std::to_string(steps) + " steps, neither 1 (collapsed leaves) nor the frame's shutter steps (" + std::to_string(shutter) + ")";
+  if (steps > 2 && steps != shutter)  // two: a blurred frame described at two moments (scene/moments.h)
+    return who + "its leaves hold " + std::to_string(steps) + " steps, neither 1 (collapsed leaves) nor 2 nor the frame's shutter steps (" + std::to_string(shutter) + ")";
   if (std::uint64_t(k.u_samples) * k.v_samples > abi::kMaxSamplesPerStep)
     return who + std::to_string(std::uint64_t(k.u_samples) * k.v_samples) + " samples a step, over abi.h's " + std::to_string(abi::kMaxSamplesPerStep);
   if (!fd.package()) return who + "the frame's expression data holds no opened package";
@@ -143,7 +148,7 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     const std::uint64_t words_limit = std::min(limit, 4 * std::uint64_t(0xFFFFFFFFu));
     const std::uint64_t input = 4 * places(im, *g).words;
     if (g->bytes > words_limit) s.error = too_large("streams", g->bytes, words_limit);
-    else if (input > words_limit) s.error = too_large(im.evaluator == Evaluator::Tape ? "table, leaves and tapes" : "table, leaves and constants", input, words_limit);
+    else if (input > words_limit) s.error = too_large(im.evaluator == Evaluator::Tape ? "surfaces, tapes and tables" : "surfaces, constants and tables", input, words_limit);
     if (!s.error.empty()) return s;
     s.counts = counts_of(work);
     s.slots = {input};
@@ -176,8 +181,16 @@ void cpu(const CpuContext& c, const Impl& im) {
     if (!own.empty()) std::memcpy(in + 4 * leaves, own.data(), 4 * own.size());
     leaves += own.size();
   }
-  for (const auto& [surface, words] : at.distinct)
+  for (const auto& [surface, words] : at.distinct) {
     if (const auto& aux = aux_of(im, *surface); !aux.empty()) std::memcpy(in + 4 * words, aux.data(), 4 * aux.size());
+    // Its headers count from its own first word, which every sample follows.
+    const std::uint64_t headers = words + (im.evaluator == Evaluator::Tape ? surface->tape_headers : surface->headers);
+    for (std::size_t k = 0; k < surface->columns.size(); ++k) {
+      const std::uint32_t from = std::uint32_t(at.samples.at(surface->columns[k].get()) - words);
+      std::memcpy(in + 4 * (headers + expr::kColumnHeader * k), &from, 4);
+    }
+  }
+  for (const auto& [samples, words] : at.samples) std::memcpy(in + 4 * words, samples->data(), 4 * samples->size());
   if (counts) {  // however the passes are cut, and the bytes written, not the region's size
     counts->expr_prepare_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
     (im.evaluator == Evaluator::Kernel ? counts->kernel_evaluations : counts->tape_evaluations) += g->entries.size();

@@ -15,7 +15,8 @@
 //   Output layout optional: the size of each byte component of its output ports, cheaply, from the same inputs as
 //                 Sizes. The instance lays a product out, and asks the resolver for it, from the form, the raster and
 //                 this, before anything is sized; absent, a byte component is its record size times the raster.
-//   Sizes         at instantiation: each own slot's size, or its capacity where the GPU fills it; the band and tile
+//   Sizes         at instantiation: each own slot's size, or its capacity where the GPU fills it; the slots this frame
+//                 has none of (Sizes::absent), with which the passes that write nothing else go; the band and tile
 //                 counts. From the node's raster extent, its values and the frame's own data (a capacity the CPU can
 //                 count exactly from the frame is counted), the learned capacities and the split sizes. Called once
 //                 per work the instance records (a produced node, a taken chain, an ids shadow, a retry's
@@ -31,7 +32,8 @@
 //                 threads as the unit has lists, so it reads the instance, its node's values and its own list and
 //                 writes slot and stream memory, and nothing else: no shared counter, no cache filled on first use, no
 //                 capacity table; and it creates and frees nothing (its pipelines were made when it was warmed:
-//                 Pipelines, below).
+//                 Pipelines, below). Where they are made beside the frames it may run more than once for a pass, first
+//                 with a list that records nothing and only sees which of them it uses.
 //   Judge         per judged point, from the words its kernels left in its readback slots to "fits" or "overflowed"
 //                 with the capacity and the demand. Pure, non-blocking, no lock, no throw, no allocation: it runs in the
 //                 layer's Delivering role inside onSegment, and every later segment of every frame waits behind it.
@@ -53,6 +55,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -122,6 +125,15 @@ struct Form {
   ///   - a retry carries no private one over from the attempt before it, and makes it again.
   /// Of a form whose every component is a Structure (Registry::add_form).
   bool names_inputs = false;
+  /// Its records lie where those of its producer's inputs do, and are read by their places. An input that is made again
+  /// may lay its own out in another order (a list that many threads add to at once), and after an overflow the inputs may
+  /// be made again though they were clean: they were sent with what failed. So a retry carries no product of the form from
+  /// the attempt before it, and makes it again over the inputs that it has. Between frames the kind says the same by its
+  /// reuse (Reuse::Frame).
+  bool lies_as_inputs = false;
+  // A frame that makes such products makes many, each with much scratch: the scheduler lets its own unit write them
+  // (Resolution::own_unit), so that they share it, also where other frames wait for them. No key or plan has this.
+  bool together = false;
   bool operator==(const Form&) const = default;
 };
 
@@ -386,7 +398,7 @@ inline constexpr std::string_view kTexels = "texels";
 /// pass is not emitted and charged nothing. It may have none only where every slot it writes is covered by a
 /// complementary set (Fragment::complements) with a member emitted this frame (it has chunks and its repeat axis at
 /// least one repetition); any other pass at an extent of 0, one with a combine included, is refused by name when
-/// lowered (L5.chunks). An axis whose combine would
+/// lowered (L5.chunks); a slot the frame has none of (Sizes::absent) needs no writer. An axis whose combine would
 /// depend on the number of chunks (a tree of floating-point partials) writes its partials per `finest` units, taking
 /// `finest` from a shape parameter so it is in the node's key, and then no cut changes a byte. Phase 2's cut by sample
 /// count is this declaration with samples as the axis.
@@ -413,14 +425,16 @@ struct PassTemplate {
   /// Sizes::slots gives the bytes of one row, and every pass the lowering emits of this template, one per repetition,
   /// rectangle and chunk, gets a row of its own. The pass declares its Read of the slot like any other, at the stages
   /// its kernel reads it; only passes that name a slot as their table use it, and CPU work never sees it (CpuContext).
-  /// A Compute, Render or Native pass. In the plan's print.
+  /// A Compute, Render or Native pass. In the plan's print. Absent (Sizes::absent), it gives the pass no row.
   std::optional<std::uint32_t> table;
   bool operator==(const PassTemplate&) const = default;
 };
 
 /// Where the implementation is judged: after the last write of these Readback slots, the segment ends (on apple_tile, at
 /// the end of a run of render passes that write holds, instance.h L4), and the segment's hook reads their words and
-/// calls the judge with this point's index.
+/// calls the judge with this point's index. In a frame that has none of the slots (Sizes::absent) the point is not
+/// judged: no segment ends there, and what is known of its capacities stands. The other points keep their indices. Which
+/// products the frame's unit hosts is chosen before anything is sized, so there it counts as a point still.
 struct JudgedPoint {
   std::string name;
   std::vector<std::uint32_t> readbacks;  // own Readback slots
@@ -435,6 +449,7 @@ struct JudgedPoint {
 /// frame (a partition of the slot's units among the members' extents). `disjoint`: the members write
 /// disjoint units of the slots; recorded, and used by nothing yet. Two or more members, distinct, each cut on an axis of
 /// its own on one repetition axis, none a combine, and a template in one set at most (check_cost). In the plan's print.
+/// In a frame, the set writes those of its slots that are there (Sizes::absent), and one with none there asks for nothing.
 struct Complement {
   std::vector<std::uint32_t> members;
   std::vector<SlotRef> slots;
@@ -467,6 +482,11 @@ struct Fragment {
   /// product is private with one reader, neither it nor its reader is fused or a stage of a run of several (but a form
   /// that states what its first link reads, input_region), and its reader is not judged; one that is not is printed in the instance as declined, by name, never dropped silently.
   bool recyclable = false;
+  /// Its works that wait on none of one another (a shutter's steps) are ordered abreast: the first pass of each, then the
+  /// second of each, and one segment's verdict for all (instance.cpp, L4). For an implementation of many small passes, each
+  /// of which reads what the one before it left: a wait between two passes is then one for all the works. Their scratch
+  /// is held at once, up to tuning `abreast_bytes`.
+  bool abreast = false;
   /// A regional fragment's row granularity (Executable::regional, L8): every rectangle its passes compute starts and ends
   /// on a multiple of this many rows, as a 4:2:0 output's chroma rows pair its luma rows. The lowering honours it at the
   /// band height (a multiple of the run's least common multiple of its stages' quanta), at the time rule's rows per
@@ -536,6 +556,34 @@ struct Sizes {
   std::vector<std::uint64_t> reserve;
   /// Per own texture slot (absent, or {0, 0}): its extent; otherwise the node's raster.
   std::vector<std::array<std::uint32_t, 2>> extents;
+  /// The own slots this frame has none of, by their templates' indices, in any order; none: it has every one. So one
+  /// implementation holds passes that only some frames need, and a frame without them costs what a member that never
+  /// declared them does: the same bytes, passes and memory. An index past the fragment's slots is refused.
+  ///
+  /// An absent slot takes no memory, whatever `slots`, `reserve` and `extents` say of it, and its uses fall out of every
+  /// pass: a record callback finds the use empty (RecordContext::uses), as for an absent input, and leaves out what
+  /// needed the slot. That may be a whole dispatch, one whose indirect arguments the slot held, say: the pass's estimate
+  /// still counts it (Cost::dispatches), and even a Calibrated one may then record fewer than it declares.
+  ///
+  /// A pass that declares a write, and writes only absent slots, is not emitted, and counts nowhere: no estimate, no
+  /// limit, no chunk, no count asked of `counts`. A Build pass writes what the layer writes for it as it is recorded, which
+  /// it declares a read of (SlotTemplate::recorded). The graph goes no further: a slot nothing but such a pass read is still
+  /// written, unless it is named here as well. Every other pass is emitted unless it has no chunks (CutAxis, an extent of
+  /// 0). So of two passes that write one slot, one of them another slot too that only some frames have, a frame has one
+  /// or the other as a complementary set (Fragment::complements).
+  ///
+  /// Refused by name (Defect), since no pass or judge can do without the slot:
+  ///   - an emitted pass that has it as a target of its rasteriser (a colour or a depth target);
+  ///   - an emitted Copy pass that copies from it;
+  ///   - an emitted combine (CutAxis::combine) of a pass that is not;
+  ///   - a judged point with some of its readbacks (JudgedPoint). One with none left is not judged.
+  ///
+  /// The choice follows from the node's values and the frame's own data, never from `learned` or a demand, so that every
+  /// attempt at a frame makes the same one. The graph cannot see where it came from. It refuses a retry whose work names
+  /// other slots than an earlier attempt's same work did (its node, implementation and fragment, which is another with ids
+  /// and another for a published product), by name (Defect).
+  std::vector<std::uint32_t> absent;
+  bool lacks(std::uint32_t slot) const { return std::find(absent.begin(), absent.end(), slot) != absent.end(); }
   /// Per output port (Main, Ids), per component of its form: the bytes the instance laid out for the product this work
   /// writes, summed over its parts (0 for a texture component; empty for a port the work does not write). It is a copy
   /// of what was laid out, for CPU work and `record` to read, and never an input: the instance writes it once `sizes`
@@ -561,7 +609,8 @@ struct Sizes {
 /// The worst single dispatch of one pass template at the finest chunk its axis allows (the whole pass with no axis, a row
 /// quantum of a regional work): what the lowering compares with dispatch_ns and with the hard ceiling (hard_dispatch_ns).
 struct FinestDispatch {
-  std::uint64_t units = 0;  // the units of that chunk; 0: nothing is dispatched (a Copy or a Fill, or an extent of 0)
+  std::uint64_t units = 0;  // the units of that chunk; 0: nothing is dispatched (a Copy or a Fill, an extent of 0, or a
+                            // pass that is not emitted, Sizes::absent)
   std::uint64_t ps = 0;     // its estimate, in picoseconds (Cost); 0 where not `estimated`
   bool estimated = false;   // the template declares a Cost
   bool compute = false;     // a compute dispatch, which the hard ceiling holds; a render pass is only reported
@@ -577,9 +626,10 @@ struct FinestDispatches {
 /// `sizes` give the two agree to the picosecond. `by_rows`: the work is cut by rows (its implementation is regional and
 /// its node writes no Records). For a promise made before `sizes` runs, give an upper bound of each count, with
 /// Count::worst where the pass has an axis: without it a unit is priced at the average with a margin (Cost), which falls
-/// as a promised extent grows.
+/// as a promised extent grows. `absent`: the own slots the frame has none of (Sizes::absent): a pass that is not emitted
+/// for want of them is priced at nothing, and no count is asked of it.
 FinestDispatches finest_dispatches(const Fragment& fragment, std::span<const Count> counts, std::uint32_t width,
-                                   std::uint32_t height, bool by_rows);
+                                   std::uint32_t height, bool by_rows, std::span<const std::uint32_t> absent = {});
 
 /// Why an executable does not fit a frame, as its check recorded it (FitContext::within): the limit and what passes it.
 struct Misfit {
@@ -600,12 +650,13 @@ struct FitContext {
   std::uint64_t dispatch_bound_ps = 0;    // as SizeContext's; between it and the ceiling a pass is lowered and reported
   std::uint64_t hard_ceiling_ps = 0;      // the device's hard ceiling (hard_dispatch_ns), in ps; 0: none
   bool by_rows = false;                   // the work would be cut by rows (finest_dispatches)
-  /// The fragment priced for the counts promised: upper bounds of what `sizes` will give, in every attempt.
-  FinestDispatches finest(std::span<const Count> promised) const {
-    return finest_dispatches(fragment, promised, width, height, by_rows);
+  /// The fragment priced for the counts promised: upper bounds of what `sizes` will give, in every attempt. `absent`: the
+  /// own slots `sizes` will say this frame has none of (Sizes::absent), or fewer.
+  FinestDispatches finest(std::span<const Count> promised, std::span<const std::uint32_t> absent = {}) const {
+    return finest_dispatches(fragment, promised, width, height, by_rows, absent);
   }
   /// Whether no compute pass of it is above the hard ceiling at its finest chunk; the first that is, is recorded.
-  bool within(std::span<const Count> promised) const;
+  bool within(std::span<const Count> promised, std::span<const std::uint32_t> absent = {}) const;
   /// Whether a figure of the executable's own is within its own limit; recorded, by the figure's name, where it is not.
   /// Any figure and any limit: work on a device whose class holds no ceiling, or, at a limit of 0, content it is not
   /// made for.
@@ -711,10 +762,17 @@ class RecordingReach {
   RecordingReach& operator=(const RecordingReach&) = delete;
   RecordingReach& operator=(RecordingReach&&) = delete;
 
+  /// Of a call that only shows which pipelines a pass uses: every pin is granted, and pins nothing, and a row of a table
+  /// is memory that nothing reads.
+  static RecordingReach none_needed() { return RecordingReach(true); }
+
  private:
   friend struct RecordContext;
   friend class detail::CheckedEncoder;
+  explicit RecordingReach(bool pretends) : pretends_(pretends) {}
   gpu::Recording* recording_ = nullptr;
+  bool pretends_ = false;
+  mutable std::vector<std::byte> row_;  // where it pretends
   mutable std::string refusal_;  // a pin refused for want of a recording, by name (RecordContext::refusal)
 };
 
@@ -730,7 +788,7 @@ struct Region {
 /// The row of its pass's table a record callback writes (PassTemplate::table; RecordContext::table).
 struct TableRow {
   /// Of Sizes::slots' bytes, starting at a multiple of kTableAlign. Empty where there is none to write: the template
-  /// names no table, or the recording has stopped, which leaves nothing to record.
+  /// names no table, this frame has none (Sizes::absent), or the recording has stopped, which leaves nothing to record.
   std::span<std::byte> bytes;
   /// Its first byte as the kernel reads it, to push; 0 where `bytes` is empty. A kernel that reads texture handles from
   /// a row declares the address in its push as a uint64_t and casts it to a DescriptorHandle<T>* where it reads: Metal
@@ -761,7 +819,8 @@ struct RecordContext {
   const PassTemplate& tmpl;
   std::uint32_t template_index = 0;
   std::uint32_t repetition = 0, count = 1;  // its index along its axis, and the axis's count
-  /// Per template use, the graph uses it became, as indices into the pass's run of uses (none: an absent element).
+  /// Per template use, the graph uses it became, as indices into the pass's run of uses (none: an absent element, or
+  /// an own slot this frame has none of, Sizes::absent).
   std::span<const std::vector<std::uint32_t>> uses;
   std::span<const Node* const> nodes;  // its node, or a fused form's links, with their values
   const Sizes& sizes;
@@ -838,6 +897,9 @@ struct RecordContext {
   /// Refused, naming the range; `record` then fails with that refusal. A context that holds no recording (one not made
   /// by `record`) refuses every pin the same way, naming the range and the cause in refusal().
   gpu::Pin pin(const std::shared_ptr<gpu::ResidentRange>& range) const;
+  /// The same of a group's every range at once (gpu::Recording::pin): in its order the addresses of bytes and the handles of
+  /// textures, none where refused.
+  std::span<const std::uint64_t> pin(const std::shared_ptr<gpu::ResidentGroup>& group) const;
   /// The refusal of a pin this context could not take for want of a recording, or of a bump the checking encoder
   /// refused (below), by name ("" when none was refused).
   ///
@@ -852,7 +914,8 @@ struct RecordContext {
 struct CpuContext {
   std::span<const Node* const> nodes;
   const Sizes& sizes;
-  /// Per own slot: its stream region (empty for any other slot, a pass's table included: that is its recording's).
+  /// Per own slot: its stream region. Empty for any other slot, a pass's table included (that is its recording's), and
+  /// for one no emitted pass reads: absent (Sizes::absent), or read only by passes that are not emitted for want of others.
   std::span<const std::span<std::byte>> stream;
   const void* frame = nullptr;
   std::uint32_t width = 0, height = 0;  // as SizeContext's
@@ -930,9 +993,9 @@ struct Executable {
   /// names, or any of the group), must carry the layer's noContract mark (fusion's fourth condition, checked when the
   /// form is registered), but for one that both run: see FusedForm.
   std::vector<std::shared_ptr<const gpu::ShaderModule>> modules;
-  /// Every pipeline its record callbacks use, each from one of `modules` (checked when it is registered). They are made
-  /// by an Owner when the implementation is warmed on a device (Pipelines::warm), never on the frame's path, and handed
-  /// to `record` in this order (RecordContext::pipelines).
+  /// Every pipeline its record callbacks use, each from one of `modules` (checked when it is registered). An Owner has
+  /// them made for a device, before its frames or beside them (Pipelines::warm, begin), and they are handed to `record`
+  /// in this order (RecordContext::pipelines).
   std::vector<std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>> pipelines;
 };
 
@@ -994,25 +1057,24 @@ class RegistrySnapshot;      // registry.h
 struct Implementation;       // registry.h
 struct ResolvedPreset;       // preset.h
 
-/// The pipelines of a device's implementations: an immutable value, made by an Owner before the frames that use it
-/// (the layer's threading model: Recording creates and frees nothing, so a kind's pipelines are made when its
-/// implementation is warmed on a device; registration knows no device). An instance holds the set it was instantiated
-/// against (InstanceContext::pipelines), and the threads recording its lists read it at once. Whoever holds an instance
-/// keeps it, and so its set, until every recording made from it is done: an Owner's `wait` on the last serial of each
-/// has returned, or its onDone has run. That is the layer's rule (it keeps nothing a pipeline names alive, holding a raw
-/// pointer): the caller keeps a pipeline until every recording that drew or dispatched with it is done and none of its
-/// lists is still being recorded. Letting go of a Recording handle ends nothing. A package that loads while frames are in flight gets a further set, the old one with its implementations
-/// added, which shares every pipeline the old one made and creates only the new ones; frames recorded against the old
-/// set go on with it.
+/// The pipelines of a device's implementations: made by an Owner before the frames that use it (the layer's threading
+/// model: Recording creates and frees nothing, so a kind's pipelines are made when its implementation is warmed on a
+/// device; registration knows no device), or beside them on threads of their own (begin). An instance holds the set it
+/// was instantiated against (InstanceContext::pipelines), and the threads recording its lists read it at once. Whoever
+/// holds an instance keeps it, and so its set, until every recording made from it is done: an Owner's `wait` on the last
+/// serial of each has returned, or its onDone has run. That is the layer's rule (it keeps nothing a pipeline names alive,
+/// holding a raw pointer): the caller keeps a pipeline until every recording that drew or dispatched with it is done and
+/// none of its lists is still being recorded. Letting go of a Recording handle ends nothing. A package that loads while
+/// frames are in flight gets a further set, the old one with its implementations added, which shares every pipeline the
+/// old one made and creates only the new ones; frames recorded against the old set go on with it.
 class Pipelines {
  public:
   /// Owner, on any thread, also while frames recorded against `base` are in flight. The set holds every declared
   /// pipeline (Executable::pipelines) of each implementation registered for the device's class whose needs hold on it,
   /// and of each fused form that runs on the class. What `base` made for the same registered item (the Implementation
-  /// or FusedForm object, which a snapshot made from another shares by pointer) is shared; only the rest is created, so
-  /// an item registered again under the same kind and id, whatever its modules, entries or render state, gets pipelines
-  /// of its own. A pipeline that several of the items to create declare alike (one module, entry, state and label) is
-  /// created once and theirs together. The set holds the items it was warmed from. It takes no lock of N3's (the layer's computePipeline and
+  /// or FusedForm object, which a snapshot made from another shares by pointer) is shared; only the rest is created, and
+  /// what several of the items to create declare alike (one module, entry, state and label) once for all of them. The set
+  /// holds the items it was warmed from. It takes no lock of N3's (the layer's computePipeline and
   /// renderPipeline take the device's lock only to raise a refusal). Null, with `error` naming the implementation and
   /// its pipeline, when the device refuses one, or when `base` was warmed on another device.
   /// `threads`, the caller's among them, create the pipelines side by side: a driver that has none of them cached can
@@ -1026,24 +1088,68 @@ class Pipelines {
   static std::shared_ptr<const Pipelines> warm(const RegistrySnapshot& registry, gpu::Device& device,
                                                const Pipelines* base = nullptr, std::string* error = nullptr,
                                                std::uint32_t threads = 1, const ResolvedPreset* preset = nullptr);
+  /// The same set, given at once and made beside its frames. A frame waits for the pipelines it uses and for no other
+  /// (first; unmade in instance.h), and is never drawn with another in their place. The rest are made by up to `threads`
+  /// threads, which the running frames lose, and none of them is started while a frame waits for one. (Starting with
+  /// those that most frames use, on every processor, before a frame asks was tried on 2026-12-23 and made the first
+  /// picture 0.15 to 0.5 s later: the compiles that it did not need held up those that it did.) What `base` has begun is
+  /// shared as what it has made is, and so is what any set has that was begun from `base`, or that `base` was begun from:
+  /// whichever of them makes a pipeline, it is made once. One that the device refuses, or whose creation throws, is told
+  /// to who asks for it (first), and stops no other; a further set tries it again. Null only as `warm` is for a wrong
+  /// base or preset. The last set of those that share a base waits, as it goes, for the creations under way and drops the
+  /// rest.
+  static std::shared_ptr<const Pipelines> begin(const RegistrySnapshot& registry, gpu::Device& device,
+                                                const Pipelines* base = nullptr, std::string* error = nullptr,
+                                                std::uint32_t threads = 1, const ResolvedPreset* preset = nullptr);
+  /// Whether every one is made. From then on the set is what `warm` makes.
+  bool complete() const { return body_->complete.load(std::memory_order_acquire); }
+  /// Whether one was refused, as far as they are made: this set never completes, and a further one tries that one again.
+  bool refused() const;
+  /// Has those of `wanted` that are not made yet made before any other, each on a thread of its own as far as the host has
+  /// processors, and calls `then` once none of them is outstanding: here and now where none is, otherwise on the thread
+  /// that made the last. It gets the refusal of the first of `wanted` that was refused, by name, or nothing. It throws
+  /// nothing, blocks for nothing, and does not hold the set. It is not called where the set goes first.
+  void first(std::span<gpu::Pipeline* const> wanted, std::function<void(const std::string& refused)> then) const;
+  /// The same, waited for: "" or the refusal.
+  std::string await(std::span<gpu::Pipeline* const> wanted) const;
+  /// `then`, as `first` calls it, once none of the set's is outstanding; it asks for none before another.
+  void settled(std::function<void(const std::string& refused)> then) const;
   /// An implementation's pipelines in its declared order, or null when the set does not hold it, by name: the set's
-  /// own entry for the kind and id. A fused form is named by kind "" and its id.
+  /// own entry for the kind and id. A fused form is named by kind "" and its id. In a set that is not complete, one that is
+  /// not made has a stand-in at its place, which no device takes: `fill` puts the pipeline there once it is made.
   const std::vector<gpu::Pipeline*>* of(std::string_view kind, std::string_view id) const;
   /// The same for the registered item itself: null unless the set was warmed from this very item (not merely one of
   /// the same kind and id, registered elsewhere). Instantiation looks pipelines up this way.
   const std::vector<gpu::Pipeline*>* of(const Implementation& i) const;
   const std::vector<gpu::Pipeline*>* of(const FusedForm& f) const;
-  std::size_t size() const { return held_; }        // pipelines held
-  std::size_t created() const { return created_; }  // made by this set (the rest shared from `base`, or between items)
+  /// Whether `p` stands in for a pipeline that was not made when it was read.
+  static bool stands_in(const gpu::Pipeline* p);
+  /// Puts what is made by now in place of its stand-ins, and says whether none is left.
+  static bool fill(std::span<gpu::Pipeline*> pipelines);
+  std::size_t size() const { return held_; }        // pipelines its items declare
+  std::size_t created() const { return created_; }  // different ones among them that this set made, or makes: not its base's
   const gpu::Device* device() const { return device_; }
 
  private:
+  struct Slot;   // one pipeline, made or not, and its stand-in
+  struct Maker;  // the threads that make what sets of one base have begun
   struct Entry {
     std::shared_ptr<const void> item;  // the Implementation or FusedForm it was made for, held: its identity
-    std::vector<std::shared_ptr<gpu::Pipeline>> made;
-    std::vector<gpu::Pipeline*> raw;
+    std::vector<std::shared_ptr<Slot>> slots;
+    std::vector<gpu::Pipeline*> early;  // made, or stand-ins, as they were when the set was begun
+    std::vector<gpu::Pipeline*> made;   // written once, before `complete`
   };
-  std::map<std::pair<std::string, std::string>, Entry, std::less<>> entries_;
+  struct Body {
+    std::map<std::pair<std::string, std::string>, Entry, std::less<>> entries;
+    std::atomic<bool> complete{false};
+    void finish();
+  };
+  static std::shared_ptr<Pipelines> collect(const RegistrySnapshot&, gpu::Device&, const Pipelines* base, std::string* error,
+                                            const ResolvedPreset*, bool begun, std::vector<std::shared_ptr<Slot>>& todo);
+  const std::vector<gpu::Pipeline*>& list(const Entry& e) const { return complete() ? e.made : e.early; }
+
+  std::shared_ptr<Maker> maker_;  // null in a warmed set. The body goes before it, whose end waits for its threads
+  std::shared_ptr<Body> body_ = std::make_shared<Body>();
   const gpu::Device* device_ = nullptr;
   std::size_t held_ = 0, created_ = 0;
 };

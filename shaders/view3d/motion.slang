@@ -9,20 +9,21 @@
 #include "distinct.slang"
 #include "tail_route.slang"
 #include "tail_enqueue.slang"
+#include "fragments.slang"
 import palladion.gpu.bump;
 
 struct MotionPush {
     DrawMotion* draws;
     uint2 size;
-    float scale;  // of the way between the two ends, where the later one is short of the interval's
+    float scale;  // of the way between the two ends, which are inside the interval's
     float tolerance;  // px between motions that count as one
     List* own;        // the tile's list, row after row; csUnder's: the tiles it resolves, a word each
     uint* heads;      // csMotionGlass': the transparent surfaces' lists and their lengths, for `target` px, then the tickets
     BumpCounter* queues;  // of those lists, for the view's own kernels (resolve_store.slang, tail.slang)
     uint* seen;       // the tiles that have one: a dispatch's three words, one more, the tiles
-    uint2 target;
+    uint target;      // its width and, 16 bits up, its height
     float range;      // draw_code.slang's
-    uint pad;
+    uint* tiles;      // the tiles that the view is drawn in, or null: all of them
     DescriptorHandle<Texture2DMS<float4>> color;
     DescriptorHandle<Texture2DMS<float>> depth;
     DescriptorHandle<WTexture2D<float4>> ow;
@@ -76,8 +77,9 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
     if (i < 8u) listedRows[i] = 0u;
     if (i == 0u) { groupSeen = 0u; groupLong = 0u; }
     GroupMemoryBarrierWithGroupSync();
-    const uint pixels = g.target.x * g.target.y, pixel = xy.y * g.target.x + xy.x;
-    const uint links = ours ? g.heads[pixels + pixel] : 0u, work = tailClass(links);
+    const uint across = g.target & 0xffffu, pixel = xy.y * across + xy.x;
+    const uint cells = cellCount(uint2(across, g.target >> 16u)), cell = cellOf(xy, across);
+    const uint links = ours ? g.heads[cells + cell] : 0u, work = tailClass(links);
     const bool listed = links != 0u && work == 0u;
     if (listed) InterlockedOr(listedRows[i / 32u], 1u << (i % 32u));
     if (links != 0u) InterlockedOr(groupSeen, 1u);
@@ -105,17 +107,21 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
     uint ticket = 0xFFFFFFFFu;  // bumpRefused's
     if (!listed) ticket = tailTicket(g.queues, work - 1u);
     else if (!bumpRefused(groupBase[quarter])) ticket = queueStart(g.queues, kListQueue) + groupBase[quarter] + 2u * before;
-    if (!bumpRefused(ticket)) putTicket(g.heads + max(2u * pixels, 5u * 4096u), ticket, pixel, g.heads[pixel]);
+    if (!bumpRefused(ticket)) putTicket(g.heads + max(2u * cells, 8u * 4096u), ticket, listed ? pixel | links << 28 : pixel, g.heads[cell]);
 }
 
 void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {
+    const uint2 tiles = (g.size + 15u) / 16u;
+    if (g.tiles != nullptr) {
+        const uint listed = g.tiles[group.x];
+        group = uint2(listed % tiles.x, listed / tiles.x);
+    }
     const uint2 xy = group * 16u + place;
     const bool ours = all(xy < g.size);
     if (i == 0u) sharedGlass = 0u;
     sharedMotion[i] = 0u;
     if (ours) sharedMotion[i] = packed(resolve<one>(int2(xy)));
     GroupMemoryBarrierWithGroupSync();
-    const uint2 tiles = (g.size + 15u) / 16u;
     const uint at = group.y * tiles.x + group.x;
     distinct(i, ours, kMost, g.tolerance, g.own + at);
     if (!glass) return;

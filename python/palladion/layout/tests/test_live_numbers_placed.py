@@ -146,7 +146,7 @@ def test_a_turned_number_keeps_its_room_the_way_it_grows(angle, fixed, tmp_path,
     (lambda x: P.VGroup(P.Square(), P.Text("fast").move_to((x.value, 0, 0))), r"the Text 'fast' .*P\.Readout\(.*value_range="),
     (lambda x: (lambda ax: P.VGroup(ax, ax.plot(lambda t: x.value*t)))(P.Axes((0, 2), (0, 2), x_length=3, y_length=3)),
      r"the ParametricFunction .*P\.Axes\(\.\.\., within=area\)"),
-    (lambda x: (lambda d: P.VGroup(d, P.Square().next_to(d.live, P.UP)))(P.Dot()), r"the Square .* follows what the .* draws \(`\.live`\)"),
+    (lambda x: (lambda d: P.VGroup(P.Dot(), P.Square().next_to(d.live, P.UP)))(P.Dot()), r"the Square .* follows what the .* draws \(`\.live`\)"),
     (lambda x: P.VGroup(P.Square(), P.Dot((P.expr.time(), 0, 0)), P.Dot((x.value, 0, 0))), "follows the time, as does 1 more of its parts")])
 def test_a_group_whose_edge_follows_a_value_names_it_and_what_to_write(group, says):
     x = P.ValueTracker(1., key="speed")

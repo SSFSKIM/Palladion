@@ -10,6 +10,10 @@ namespace palladion.schema;
 table PathData {
   verbs:[ubyte] (id: 0);
   points:[double] (id: 1);
+  /// The stroke's width at each point, control points included, as a share of StrokeWidth, 0 or more. Between a curve's
+  /// ends it goes as its coordinates do, by the curve's own polynomial, and what cuts the curve cuts it alike. The
+  /// stroke is then the union of the circles whose diameters these are. Absent: 1 everywhere.
+  widths:[float] (id: 2);
 }
 
 /// Uniform samples of a function over [domain_min, domain_max], both ends
@@ -19,6 +23,9 @@ table SampledFunction {
   domain_max:double (id: 1);
   dims:uint (id: 2);
   values:[double] (id: 3);
+  /// Its segments are straight and meet in corners (a folded strip, steps), and a surface over them is lit so. Without it
+  /// they stand for a smooth curve, and the surface is lit as one. The values are the same.
+  corners:bool (id: 4);
 }
 
 /// A triangle mesh in metres, counter-clockwise front faces.
@@ -28,7 +35,8 @@ table MeshData {
   uvs:[double] (id: 2);         // u, v per vertex, or empty
   indices:[uint] (id: 3);       // three per triangle
   values:[double] (id: 4);      // a number per vertex, or empty (SurfaceValue.Vertex)
-  colors:[float] (id: 5);       // linear r, g, b per vertex, or empty: the surface's colour in place of BaseColor
+  colors:[float] (id: 5);       // linear r, g, b, or r, g, b and opacity, per vertex, or empty: they multiply BaseColor, and
+                                // the opacity the surface's where that is not wholly opaque
   uvs2:[double] (id: 6);        // a second u, v per vertex, or empty (SurfaceMap.uv_set)
   /// Per vertex the direction on the surface in which a SurfaceMap.Normal's first number leans, x, y, z, and 1 or -1: the
   /// second leans along the normal crossed with it, times that. Or empty.
@@ -37,10 +45,26 @@ table MeshData {
 
 /// An image, decoded where it was imported: 8 bits of sRGB-encoded red, green and blue and of straight alpha per pixel,
 /// rows from the top, without padding. Where a SurfaceMap that is no colour uses it, its bytes are numbers from 0 to 1.
+/// Or a picture of numbers, which nothing shows as colours: `channels` (1 to 4) a pixel in the same order, a number n
+/// being n / 65535. One of `pixels` and `numbers` is there.
 table ImageData {
   width:uint (id: 0);
   height:uint (id: 1);
   pixels:[ubyte] (id: 2);
+  numbers:[ushort] (id: 3);
+  channels:ubyte (id: 4);  // of `numbers`; 0 with `pixels`
+}
+
+/// Values of a Column (package.fbs), row after row and in a row component after component: one of the two, the other empty.
+/// All are finite.
+table ColumnData {
+  singles:[float] (id: 0);
+  doubles:[double] (id: 1);
+}
+
+/// Rows of a Table, or the author's numbers of them (package.fbs Table.numbers, TableSamples.rows).
+table RowList {
+  rows:[uint] (id: 0);
 }
 
 /// A file of a shader's source. `path` is as an import finds it, with forward slashes (`noise/cells.slang` for
@@ -74,10 +98,31 @@ table BakedTrackData {
   derivatives:[double] (id: 3);
 }
 
-/// The verbs of an ExprPath (package.fbs, C3 AD6): PathVerb values, whose points
-/// are the path's expressions.
+/// The verbs of an ExprPath or a LinearPath (package.fbs, C3 AD6): PathVerb values, whose points
+/// are the path's expressions, or its sum.
 table PathVerbs {
   verbs:[ubyte] (id: 0);
+  /// Where an outline's curves were cut into shorter ones, how many pieces each became: one count per curve before the
+  /// cut, in drawing order, together the number of LineTo, QuadTo and CubicTo verbs, each at least 1. The pieces are
+  /// equal parts of the curve's parameter. Absent: no curve was cut. What counts curves (a trim or a dash by proportion)
+  /// counts the ones before the cut; a line that a Close draws is one more, as ever.
+  pieces:[uint] (id: 1);
+}
+
+/// The constant matrix of a LinearTerm (package.fbs): `rows` by `columns` finite real entries, a column after another,
+/// in `wide` (binary64) or in `narrow` (binary32, widened before any arithmetic); the other is absent.
+table LinearData {
+  rows:uint (id: 0);
+  columns:uint (id: 1);
+  wide:[double] (id: 2);
+  narrow:[float] (id: 3);
+}
+
+/// A drawing at rest as a net of triangles (package.fbs RestMesh): finite places, and three corners for each triangle. Of
+/// two triangles that lie over one another now, the later counts.
+table RestPlaces {
+  places:[float] (id: 0);    // x, y a corner
+  triangles:[uint] (id: 1);
 }
 
 /// A Morph's bake (package.fbs MorphBake, C3 AD8): the source and target aligned to

@@ -64,6 +64,7 @@ TEST(ShadowFrames, TheSameBytesBehindGlassWhoeverDraws) {
   for (std::int64_t f = 0; f < 24; ++f) all.push_back(f);
   std::vector<ir::Hash> want;
   const auto draw = [&](const char* how, gpu::DeviceOptions options, const std::vector<std::int64_t>& frames, std::uint32_t threads, std::uint32_t window, std::uint32_t steps, bool film) {
+    std::fprintf(stderr, "[shadows] %s, %u steps%s\n", how, steps, film ? ", looked up in two views" : "");
     options.rays = true;
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());

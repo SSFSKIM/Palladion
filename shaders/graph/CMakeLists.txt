@@ -1,6 +1,7 @@
 # shaders/graph/ — owner N3 (C12; the plan docs/doperpowers/plans/2026-12-11-p1-c12-n3-frame-graph.md, request 6):
 #   palladion/graph/forms.slang    the forms' rounding functions, shared by every fused kernel (N4's, N5's)
 #   palladion/graph/package.slang  NX6's package-kernel signatures per extension point
+#   palladion/graph/rounding.slang the rounding round an author's shader (cpp/shaderc, whose own it is)
 # and N3's test kernels (graph-check, cpp/graph/check/). Built through tools/shaders' pld_gpu_shader_library; the
 # helper modules (testops.slang, pkgtypes.slang, encodeover.slang and the two above) are imported, not listed.
 #
@@ -14,10 +15,10 @@ pld_gpu_shader_library(pld_graph_shaders NAMESPACE palladion::graph::shaders NO_
           pkg_filter.slang effect_encode.slang grain_encode.slang cost.slang unorm8_check.slang shutter.slang
           run_ops.slang)
 
-# graph-check's recycle, defined and table arms (cpp/graph/check/kinds.cpp's register_recycle and register_lifetime): a library
-# of their own, outside the warmed class graph-cost salts, like the extensions they are registered beside.
+# graph-check's recycle, defined, table and absent arms (cpp/graph/check/kinds.cpp's register_recycle and
+# register_lifetime): a library of their own, outside the warmed class graph-cost salts, like the extensions they are registered beside.
 pld_gpu_shader_library(pld_graph_recycle_shaders NAMESPACE palladion::graph::rshaders NO_CONTRACT
-  SOURCES recycle.slang defined.slang table.slang)
+  SOURCES recycle.slang defined.slang table.slang absent.slang)
 # The same of its other-frames arm (cpp/graph/check/reuse_kinds.cpp's register_reuse).
 pld_gpu_shader_library(pld_graph_reuse_shaders NAMESPACE palladion::graph::reuse_shaders NO_CONTRACT SOURCES reuse.slang)
 

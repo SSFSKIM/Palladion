@@ -9,6 +9,7 @@
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
+#include "palladion/shaders/pld_sky_check_shaders.h"
 #include "raster_frames.h"
 
 namespace palladion::render::sky::test {
@@ -20,11 +21,19 @@ inline constexpr char kRead[] = "check.read_around", kRow[] = "check.around";
 
 /// What arrives of the light from overhead, from the horizon and from the ground, and of a fill.
 using Arrives = std::array<float, 4>;
+/// And where the surface is open: parts.slang's Opens.
+using Opens = std::array<float, 8>;
 inline float of_half(std::uint16_t h) {
   const int e = h >> 10 & 31, m = h & 1023;
   const float v = e ? std::ldexp(float(1024 + m), e - 25) : std::ldexp(float(m), -24);
   return h >> 15 ? -v : v;
 }
+
+struct ReadBackPush {  // shaders/sky/read_back.slang
+  A light, a, b, from, open_a, open_b;
+  U width, height;
+};
+static_assert(sizeof(ReadBackPush) == check::push::read_back::g::size);
 
 inline void register_reader(Registry& r) {
   std::string why;
@@ -41,52 +50,75 @@ inline void register_reader(Registry& r) {
   ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
   Component words;
   words.name = "halves", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 8, words.memory = gpu::Memory::Readback;
-  ASSERT_TRUE(r.add_form({kRow, {words}, ""}, &why)) << why;
+  Component a = words, b;
+  a.name = "open";
+  b = a, b.name = "open 2";
+  ASSERT_TRUE(r.add_form({kRow, {words, a, b}, ""}, &why)) << why;
   Implementation i;
   i.kind = kRead, i.id = "read";
   i.classes = {gpu::DeviceClass::VulkanCore};
   i.forms = {kRow, "", {{view3d::kAroundForm}}};
+  i.exec.modules = {check::read_back()};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csReadBack", "check.read_around"}};
   i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
-    PassTemplate back;
-    back.name = "back", back.kind = gpu::PassKind::Copy;
-    back.uses = {{SlotRef::input(0, 0, 0), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(), gpu::Access::Write, gpu::kStageCopy}};
-    f.passes = {back};
+    PassTemplate p;
+    p.name = "read back";
+    for (const U part : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB})
+      p.uses.push_back({SlotRef::output(Port::Main, part), gpu::Access::Write, gpu::kStageCompute}), p.uses.push_back({SlotRef::input(0, 0, part), gpu::Access::Read, gpu::kStageCompute});
+    f.passes.push_back(std::move(p));
     return f;
   };
-  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{A(c.width) * c.height * 8}}; };
+  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{A(c.width) * c.height * 8, A(c.width) * c.height * 8, A(c.width) * c.height * 8}}; };
   i.exec.sizes = [](const SizeContext&) { return Sizes{}; };
-  i.exec.record = [](RecordContext& c) { c.list.copy(c.pass, 0, 0, A(c.width) * c.height * 8, 0, c.width * 8); };
+  i.exec.record = [](RecordContext& c) {
+    gpu::PassEncoder* e = c.open();
+    if (!e) return;
+    ReadBackPush p{};
+    p.light = e->address(c.uses[0].at(0)), p.a = e->address(c.uses[2].at(0)), p.b = e->address(c.uses[4].at(0));
+    p.from = e->handle(c.uses[1].at(0)), p.open_a = e->handle(c.uses[3].at(0)), p.open_b = e->handle(c.uses[5].at(0));
+    p.width = c.width, p.height = c.height;
+    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->end();
+  };
   ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
   ASSERT_TRUE(r.prefer(kRead, gpu::DeviceClass::VulkanCore, {"read"}, &why)) << why;
 }
 
-/// Runs an instance's units one after another. `out` gets what its last output wrote for the CPU; `again`: something was
+/// Runs an instance's units one after another. `out` gets what its outputs wrote for the CPU, one after another; `again`: something was
 /// larger than its room, which `capacities` has learned. `times`, where the context asks for them: each pass's name and
-/// nanoseconds.
+/// nanoseconds. `why`: what each verdict that asked for the frame again demanded, by kind and capacity. `said`: the words that
+/// each node's report came back with.
 inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, CapacityTable& capacities, std::vector<std::uint8_t>& out, bool& again,
-                std::vector<std::pair<std::string, A>>* times = nullptr) {
-  std::string why;
+                std::vector<std::pair<std::string, A>>* times = nullptr, std::map<std::string, U>* why = nullptr,
+                std::map<std::string, std::vector<U>>* said = nullptr) {
+  std::string error;
   for (U n = 0; n < inst.units.size() && !again; ++n) {
     const Unit& unit = inst.units[n];
     auto a = view3d::testing::serial_admit(d, unit.reservation);
     ASSERT_TRUE(a.frame) << a.what;
-    ASSERT_TRUE(prepare(inst, n, *a.frame, ctx, &why)) << why;
+    ASSERT_TRUE(prepare(inst, n, *a.frame, ctx, &error)) << error;
     auto rec = d.record(a.frame, unit.graph, unit.bindings, unit.labels);
     ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
-    ASSERT_TRUE(record(inst, n, *rec, d, ctx, &why)) << why;
+    ASSERT_TRUE(record(inst, n, *rec, d, ctx, &error)) << error;
     rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent& event) {
       for (const auto& j : unit.judged)
         if (j.segment == event.segment()) {
           const auto v = judge(inst, n, event.segment(), *raw);
           again |= v.retry;
+          for (U k = 0; why && v.retry && k < v.count; ++k) ++(*why)[inst.capacities[v.demands[k].first].kind + "." + inst.capacities[v.demands[k].first].role + " " + std::to_string(v.demands[k].second)];
           for (U k = 0; k < v.count; ++k) capacities.learn(inst.capacities[v.demands[k].first], v.demands[k].second);
         }
       for (U s = 0; s < unit.slots.size(); ++s) {
-        if (unit.graph.slots[s].memory != gpu::Memory::Readback || unit.slots[s].role != SlotSite::Role::Product) continue;
+        if (unit.graph.slots[s].memory != gpu::Memory::Readback || (unit.slots[s].role != SlotSite::Role::Product && !said)) continue;
         const auto bytes = raw->readback(s);
+        if (unit.slots[s].role != SlotSite::Role::Product) {
+          const auto* words = reinterpret_cast<const U*>(bytes.data());
+          if (!bytes.empty()) (*said)[unit.labels.slots.at(s)].assign(words, words + bytes.size() / 4);
+          continue;
+        }
         const auto* at = reinterpret_cast<const std::uint8_t*>(bytes.data());
-        if (!bytes.empty()) out.assign(at, at + bytes.size());
+        if (!bytes.empty()) out.insert(out.end(), at, at + bytes.size());
       }
     });
     std::vector<gpu::SegmentRef> segs;
@@ -114,7 +146,7 @@ inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, Capa
 
 struct World {
   gpu::Device& d;
-  std::string group = group_of(kQualities[0]);
+  std::string group{};  // the engine's own where empty
   std::shared_ptr<const RegistrySnapshot> registry;
   std::shared_ptr<const Pipelines> pipelines;
   view3d::TestStore store;
@@ -122,6 +154,7 @@ struct World {
   KeptViews kept;
   U width = 320, height = 180, steps = 1, step = 0;
   bool whole = false;
+  bool front = false;  // of the nearest see-through surfaces that fade, in place of the opaque ones
   U room = 0;  // where not 0, what each capacity begins with
   U attempts = 0;
 
@@ -145,22 +178,25 @@ struct World {
     EXPECT_TRUE(pipelines) << why;
   }
 
-  void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, const regions::ResourceFn& resources, std::vector<Arrives>& out) {
+  void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, const regions::ResourceFn& resources, std::vector<Arrives>& out,
+                  std::vector<Opens>* opens = nullptr) {
     auto p = builtin_preset("preview", *registry);
     ASSERT_TRUE(p);
     p->settings->output_width = width, p->settings->output_height = height;
     p->settings->shutter_steps = steps, p->settings->samples_3d = 4;
     for (auto& line : p->class_preferences)
-      if (line->node == kSkyLight || line->node == kKeyLight) line->implementations = {group};
+      if (!group.empty() && (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight)) line->implementations = {group};
     std::string why;
     const auto preset = resolve_preset(*p, *registry, d.deviceClass(), d.facts(), &why);
     ASSERT_TRUE(preset) << why;
     const auto settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
 
-    Lit lit = Lit::of(desc, *preset);
+    Lit lit = Lit::of(desc, *preset, {});
     GraphBuilder b(*registry);
-    const auto surfaces = b.add(view3d::kSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(step)}, {{}});
-    const auto light = lit.add(b, surfaces, step, whole);
+    Params what{Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(step)};
+    if (front) what.push_back(Value::u32(0));
+    const auto surfaces = b.add(front ? view3d::kFrontSurfaces : view3d::kSurfaces, std::move(what), {{}});
+    const auto light = lit.add(b, surfaces, step, whole, 1, front);
     ASSERT_TRUE(light);
     b.picture(b.add(kRead, {}, {{Input::of(*light)}}));
     const auto built = b.build();
@@ -198,10 +234,15 @@ struct World {
       bool again = false;
       ASSERT_NO_FATAL_FAILURE(run(d, *made.instance, ctx, capacities, bytes, again));
       if (again) continue;
-      ASSERT_EQ(bytes.size(), std::size_t(width) * height * 8);
-      out.resize(std::size_t(width) * height);
+      const std::size_t pixels = std::size_t(width) * height;
+      ASSERT_EQ(bytes.size(), pixels * 24);
+      out.resize(pixels);
       const auto* h = reinterpret_cast<const std::uint16_t*>(bytes.data());
       for (std::size_t k = 0; k < 4 * out.size(); ++k) out[k / 4][k % 4] = of_half(h[k]);
+      if (!opens) return;
+      opens->resize(pixels);
+      for (std::size_t k = 0; k < pixels; ++k)
+        for (U c = 0; c < 8; ++c) (*opens)[k][c] = of_half(h[4 * (pixels * (1 + c / 4) + k) + c % 4]);
       return;
     }
   }

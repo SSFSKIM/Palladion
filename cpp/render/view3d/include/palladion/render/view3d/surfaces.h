@@ -34,6 +34,16 @@ struct Surfaces {
 static_assert(sizeof(Surfaces) == 32);
 // Its SurfaceCamera is prepare.h's, and surface_camera fills it.
 
+/// First rooms, in records, of what lies along the edges of things. Edges are lengths: their pixels grow with the picture's
+/// side and not with its area, so a small picture has more of them for its size, and a room that is a part of the area
+/// alone is too small there. The numbers are about twice what a classroom, a gearbox and a diorama need. A frame that needs
+/// more is drawn again.
+std::uint64_t first_room(std::uint64_t pixels, std::uint32_t part, std::uint32_t along);
+/// `rest`'s, which who keeps a record for each of `rest`'s takes too.
+inline std::uint64_t first_rest(std::uint64_t pixels) { return first_room(pixels, 8, 128); }
+/// A lit view's pixels that are shaded for each sample.
+inline std::uint64_t first_edges(std::uint64_t pixels) { return first_room(pixels, 16, 80); }
+
 /// Whose draw a triangle of a surface is, a front one's too, for a reader that needs it (surfaceDraw's words, which it uploads): the same in
 /// every frame that has the product's key.
 std::vector<std::uint32_t> chunk_draws(const FrameData&);
@@ -43,6 +53,8 @@ std::vector<std::uint32_t> chunk_draws(const FrameData&);
 /// size from there: the margin is half of what it has more than the frame. A pixel (x, y) of the frame is its (x + margin,
 /// y + margin), seen along the same line, and the camera that its readers upload is surface_camera's with that margin.
 /// Never kept for another frame: only one that moves asks.
+/// One port more, `open`, none or one product in form kOpenForm or kShutterForm, of the same size: the view is then drawn in
+/// the tiles that it names alone, and elsewhere a pixel has no surface.
 inline constexpr char kWideSurfaces[] = "engine.surfaces.wide";
 
 /// The same of the nearest transparent surface that a sample sees, where nothing opaque is before it: what light arrives at
@@ -56,18 +68,18 @@ inline constexpr char kWideFrontSurfaces[] = "engine.surfaces.front.wide";  // a
 
 /// Of what a pixel of a wide view shows without its nearest draw, in some tiles of 16 pixels alone; elsewhere a pixel has no
 /// surface. engine.shutter asks for it where something is seen that neither of its views shows. engine.surfaces.wide's
-/// ports and parameters, and one port more, `open`, which says where and what is left out: the first two components of a
-/// product in form kOpenForm, of the same size as the node's.
+/// ports and parameters, `open` always there, and one port more, `near`, a product in the same forms that says what is left
+/// out. Of each only one component is read, and kShutterForm begins with these two (shutter.h's ShutterViewComponent):
 ///   tiles  words: {6, count, 0, 0}, a draw's; {count, 1, 1, 0}, a dispatch's; then each tile's column | row << 16
 ///   near   RG32Uint, in y one more than the pixel's nearest draw, 0 for none
-inline constexpr char kWideUnderSurfaces[] = "engine.surfaces.under.wide", kOpenForm[] = "shutter_motion.v1";
+inline constexpr char kWideUnderSurfaces[] = "engine.surfaces.under.wide", kOpenForm[] = "open_tiles.v1", kShutterForm[] = "shutter_view.v1";
 enum OpenComponent : std::uint32_t { OpenTiles, OpenNear };
 inline constexpr std::uint32_t kOpenWords = 8;  // before the tiles
-/// Its kind; and its implementation, for Vulkan alone, once the registry has kOpenForm.
+/// Its kind; and its implementation, for Vulkan alone.
 void register_under_surfaces_kind(graph::Registry&);
 void register_under_surfaces(graph::Registry&);
 
-/// The kinds and their form; after register_today_kinds.
+/// The kinds and the three forms; after register_today_kinds.
 void register_surfaces_kind(graph::Registry&);
 /// Their implementation, for Vulkan alone.
 void register_surfaces(graph::Registry&);

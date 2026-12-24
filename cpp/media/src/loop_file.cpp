@@ -43,6 +43,8 @@ std::shared_ptr<LoopFile> LoopFile::create(const std::string& ffmpeg, const Vide
                                            uint32_t segments, std::string* error) {
     std::string why = validate(format);
     if (why.empty() && !segments) why = "a file has at least one segment";
+    // ffmpeg copies a stream without the boxes that name a PQ video's display (mp4.h writes them).
+    if (why.empty() && format.output == ir::OutputTransform::Pq) why = "a file in PQ is made of its chunks (assembly.h)";
     auto i = std::make_unique<Impl>();
     if (why.empty()) i->mux = startMp4Muxer(ffmpeg, format, output, &why);
     if (!i->mux) {
@@ -61,6 +63,7 @@ std::string LoopFile::claim(uint32_t segment, const VideoFormat& format) {
     if (format.width != f.width || format.height != f.height ||
         uint64_t(format.rate.num) * f.rate.den != uint64_t(f.rate.num) * format.rate.den)
         return "the file's pictures have another size or rate";
+    if (format.output != f.output) return "the file's samples are of another output";
     if (format.bits != f.bits) return "the file's samples have another number of bits";
     Impl::Segment& s = impl_->segments[segment];
     if (std::exchange(s.claimed, true) || s.ended) return "segment " + std::to_string(segment) + " has had its writer";

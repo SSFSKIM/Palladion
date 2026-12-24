@@ -2,11 +2,14 @@
 // input gives one bitstream on both. CUDA and NVENC are loaded at run time through FFmpeg's nv-codec-headers. On Linux
 // NVENC runs in synchronous mode: a picture is submitted on one thread, and its bitstream collected with a blocking lock
 // on another, in the order they were submitted.
+#include "loop_parts.h"
 #include "palladion/gpu/export.h"
+#include "palladion/media/hevc_messages.h"
 #include "palladion/media/hevc_repeats.h"
 #include "palladion/media/hevc_strips.h"
 #include "palladion/media/loop_encoder.h"
 #include "palladion/render/loop/outputs.h"
+#include "quantizer.h"
 #include "strip_rule.h"
 
 #include <ffnvcodec/dynlink_loader.h>
@@ -20,7 +23,6 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
-#include <numeric>
 #include <optional>
 #include <span>
 #include <thread>
@@ -311,6 +313,10 @@ public:
         opened_.wait(l, [&] { return open_; });
         return openFailure_;
     }
+    bool ready() const override {
+        std::lock_guard l(openM_);
+        return open_;
+    }
     std::string refused() const override {
         std::lock_guard l(openM_);
         return openFailure_.empty() ? stripsFailure_ : openFailure_;
@@ -583,7 +589,9 @@ private:
         c.gopLength = gop;
         c.frameIntervalP = 1;  // I and P only: pictures leave in the order they came
         c.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CONSTQP;
-        c.rcParams.constQP = {o_.qp, o_.qp, o_.qp};
+        const Quantizer q = quantizer(o_.qp, o_.format);
+        c.rcParams.constQP = {q.qp, q.qp, q.qp};
+        c.rcParams.cbQPIndexOffset = c.rcParams.crQPIndexOffset = q.chroma;
         c.rcParams.enableLookahead = 0;
         auto& h = c.encodeCodecConfig.hevcConfig;
         h.idrPeriod = gop;
@@ -592,16 +600,17 @@ private:
         h.inputBitDepth = h.outputBitDepth = ten ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
         // No motion and no filter crosses a strip's edge; each picture asks for it too.
         if (e.strip) h.enableConstrainedEncoding = h.disableDeblockAcrossSliceBoundary = 1;
+        const ColourTags& tags = videoTags(f.output);
         auto& v = h.hevcVUIParameters;
         v.videoSignalTypePresentFlag = 1;
         v.videoFormat = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;
-        v.videoFullRangeFlag = kVideoTags.fullRange ? 1 : 0;
+        v.videoFullRangeFlag = tags.fullRange ? 1 : 0;
         v.colourDescriptionPresentFlag = 1;
-        v.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES(kVideoTags.primaries);
-        v.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC(kVideoTags.transfer);
-        v.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS(kVideoTags.matrix);
+        v.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES(tags.primaries);
+        v.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC(tags.transfer);
+        v.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS(tags.matrix);
         v.chromaSampleLocationFlag = 1;
-        v.chromaSampleLocationTop = v.chromaSampleLocationBot = kVideoTags.chromaLocation;
+        v.chromaSampleLocationTop = v.chromaSampleLocationBot = tags.chromaLocation;
         NV_ENC_INITIALIZE_PARAMS& init = e.init;
         init = {NV_ENC_INITIALIZE_PARAMS_VER};
         init.encodeGUID = codec;
@@ -708,8 +717,8 @@ private:
 class NvencLoopSink final : public LoopEncoderSink {
 public:
     NvencLoopSink(std::shared_ptr<NvencLoopEncoder> e, std::shared_ptr<LoopFile> file, const LoopEncoderSinkOptions& o)
-        : encoder_(std::move(e)), file_(std::move(file)), shared_(o.file != nullptr), segment_(o.segment), parts_(o.parts),
-          tap_(o.bytes), written_(o.written), partEnd_(parts_.empty() ? UINT32_MAX : parts_[0]),
+        : encoder_(std::move(e)), file_(std::move(file)), shared_(o.file != nullptr), segment_(o.segment), parts_(o.parts, o.growing),
+          tap_(o.bytes), written_(o.written),
           repeats_([this](const HevcAccessUnit& u) { return putOut(u); }) {
         collector_ = std::thread([this] { collect(); });
     }
@@ -739,8 +748,8 @@ public:
             else if (encoder_->slots[size_t(o.surface)].surface->state() != gpu::SurfaceState::ConsumerHeld)
                 failure_ = "position " + std::to_string(o.position) +
                            " came with a surface its frame did not write (does its graph have an engine.out.surface root, or engine.out.surface10 for 10 bits?)";
-            else if (!parts_.empty() && o.count > total_ - next_)
-                failure_ = "position " + std::to_string(o.position) + " runs past the last part's end, " + std::to_string(total_);
+            else if (const auto all = parts_.frames(); all && o.count > *all - next_)
+                failure_ = "position " + std::to_string(o.position) + " runs past the last part's end, " + std::to_string(*all);
             next_ += o.count;
             if (finishing_ || !failure_.empty()) why = "refused";
         }
@@ -752,10 +761,9 @@ public:
         const uint32_t most = encoder_->repeats() ? kReach : 1;
         for (uint32_t at = 0, n = 0; at < o.count; at += n) {
             const uint32_t first = o.position + at;
-            const bool cut = first == partEnd_;
-            if (cut) partEnd_ += parts_[++part_];
-            n = std::min({o.count - at, most, partEnd_ - first});
-            Queued q{index, first, n, 0, at != 0, at + n == o.count, first + n == partEnd_};
+            const auto [end, cut] = parts_.of(first);
+            n = std::min({o.count - at, most, end - first});
+            Queued q{index, first, n, 0, at != 0, at + n == o.count, first + n == end};
             const bool key = !any_ || cut || first - key_ >= encoder_->interval || first + n - last_ > kReach ||
                              (rule_ && rule_->restarts());
             // Frames whose keys differ and whose pictures don't: only their rows can tell.
@@ -816,6 +824,7 @@ public:
         std::lock_guard l(m_);
         return stats_;
     }
+    void addPart(uint32_t frames) override { parts_.add(frames); }
 
 private:
     struct Queued {
@@ -949,6 +958,7 @@ private:
     // collects what is queued, so that every surface comes back, and writes nothing more.
     void collect() {
         std::vector<std::vector<uint8_t>> parts(1 + encoder_->strips.size());
+        std::vector<uint8_t> told;
         bool open = false;  // the writer's part
         for (;;) {
             Queued q;
@@ -1004,7 +1014,8 @@ private:
             freed_.notify_all();
             if (!write) continue;
             t = Clock::now();
-            const std::span<const uint8_t> whole = strips_ ? joined(q, parts) : std::span<const uint8_t>(parts[0]);
+            std::span<const uint8_t> whole = strips_ ? joined(q, parts) : std::span<const uint8_t>(parts[0]);
+            if (withDisplayMessages(encoder_->format().output, whole, told)) whole = told;
             bool ok = !strips_ || !whole.empty();
             if (!ok) {
             } else if (encoder_->repeats()) {
@@ -1074,8 +1085,7 @@ private:
     const std::shared_ptr<LoopFile> file_;
     const bool shared_;
     const uint32_t segment_;
-    const std::vector<uint32_t> parts_;
-    const uint32_t total_ = std::accumulate(parts_.begin(), parts_.end(), 0u);
+    LoopParts parts_;
     const std::function<void(uint32_t, std::span<const uint8_t>)> tap_;
     const std::function<void(uint32_t)> written_;
     mutable std::mutex m_;
@@ -1086,7 +1096,6 @@ private:
     uint32_t next_ = 0;
     uint32_t key_ = 0, last_ = 0;  // the first frames of the last key picture and of the last picture; the committer's own
     std::shared_ptr<const render::loop::RowHashes> shownRows_;  // the last picture's; the committer's own
-    uint32_t part_ = 0, partEnd_;  // the committer's own: the part it is in, and the first frame after it
     uint32_t writing_ = 0;         // the collecting thread's own: the part it is in
     uint64_t slotsBefore_ = 0;     // the committer's own
     // The committer's own too: the choice of strips, and what it has let go for the encoder.
@@ -1108,8 +1117,10 @@ private:
 
 std::string streamSettings(const LoopEncoderOptions& o) {
     const StripCut cut = stripCut(o.format.height);
-    return "loop/2 nvenc hevc p1 hq qp " + std::to_string(o.qp) + " key " + std::to_string(keyInterval(o)) +
-           (o.format.bits == 10 ? " main10" : "") + (o.repeats ? " repeats" : " every") +
+    const Quantizer q = quantizer(o.qp, o.format);
+    return "loop/2 nvenc hevc p1 hq qp " + std::to_string(q.qp) + (q.chroma ? " chroma " + std::to_string(q.chroma) : "") +
+           " key " + std::to_string(keyInterval(o)) +
+           (o.format.bits == 10 ? " main10" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every") +
            (stripRows(o).empty() ? "" : " strips/2 " + std::to_string(cut.count) + " under " + std::to_string(cut.under) + " ahead " +
                                             std::to_string(ahead(std::max(o.ring, 1u))));
 }

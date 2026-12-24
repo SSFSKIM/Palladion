@@ -81,15 +81,18 @@ struct KeyScene {
   std::shared_ptr<const FrameDescription> seen;
   std::array<double, 3> origin{};  // in the world
 };
-/// The key scene of a frame's description: its still scene-referred surfaces alone. `still`: by draw.
+/// The key scene of a frame's description: its still scene-referred surfaces alone. `still`: by draw. It sees
+/// kRim times as much each way as the frame does: a blurred frame's views show a rim about the picture that moves into it
+/// (view3d's usual_margin, 48 lines of 1080), and a camera that turns brings one in.
 std::shared_ptr<const FrameDescription> only_still(const FrameDescription&, std::span<const std::uint8_t> still);
+inline constexpr double kRim = 1 + 2 * 48. / 1080;
 
 /// What an opened scene keeps of it: the times, found when first asked for, and the last key scenes made.
 class AroundCache {
  public:
   const AroundTimes& times(const OpenedScene::Impl&) const;
   std::shared_ptr<const KeyScene> find(std::size_t stretch, std::int64_t frame) const;
-  /// `made`, or what another worker kept first.
+  /// `made`, or what was kept of it before.
   std::shared_ptr<const KeyScene> keep(std::size_t stretch, std::int64_t frame, std::shared_ptr<const KeyScene> made) const;
 
  private:

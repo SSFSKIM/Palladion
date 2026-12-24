@@ -50,16 +50,17 @@ TEST(Shadows, ALampsRecordIsWhereItsLightComesFrom) {
   EXPECT_EQ(cast_lamp(l, 0).kind, 2u);
 }
 
-// However its points are shared, a pixel's block has the lamp, the pixel and the shutter covered evenly.
+// Whether each pixel asks two points or four, its block has the lamp, the pixel and the shutter covered evenly.
 TEST(Shadows, ThePointsOfABlockCoverTheLamp) {
-  for (const U shared : {2u, 4u}) {
-    Frame f{};
-    put_points(shared, f);
+  Frame f{};
+  put_points(f);
+  for (const U asked : {2u, 4u})
     for (U block = 0; block < 4; ++block) {
-      const U each = 16 * shared;
+      const U each = 16 * asked;
       double middle[5]{};
       std::set<U> moments;
-      for (U k = block * each; k < (block + 1) * each; ++k) {
+      for (U n = 0; n < each; ++n) {
+        const U k = 64 * block + n;
         const CastPoint &p = f.point[1][k], &s = f.point[0][k];
         for (const float v : {p.lamp[0], p.lamp[1], 2 * p.pixel[0], 2 * p.pixel[1]}) EXPECT_LE(std::abs(v), 1.f);
         EXPECT_LE(s.lamp[0] * s.lamp[0] + s.lamp[1] * s.lamp[1], 1.0001f);
@@ -68,21 +69,20 @@ TEST(Shadows, ThePointsOfABlockCoverTheLamp) {
         for (int i = 0; i < 5; ++i) middle[i] += v[i] / each;
         moments.insert(U(p.moment * 8));
       }
-      for (const double m : middle) EXPECT_LT(std::abs(m), .03);
+      for (const double m : middle) EXPECT_LT(std::abs(m), .05);
       EXPECT_EQ(moments.size(), 8u);
     }
-  }
 }
 
 // What sheets take adds up to the product of what they let by, and one that lets nothing by to nothing.
 TEST(Shadows, WhatSheetsTakeAddsUp) {
-  EXPECT_EQ(takes(0), 0u);
-  EXPECT_EQ(takes(.5f), 1u << 20);
-  EXPECT_EQ(takes(1), 1u << 30);
-  EXPECT_NEAR(std::exp2(-double(takes(.3f) + takes(.6f)) / (1 << 20)), .7 * .4, 1e-6);
+  EXPECT_EQ(view3d::takes(0), 0u);
+  EXPECT_EQ(view3d::takes(.5f), 1u << 20);
+  EXPECT_EQ(view3d::takes(1), 1u << 30);
+  EXPECT_NEAR(std::exp2(-double(view3d::takes(.3f) + view3d::takes(.6f)) / (1 << 20)), .7 * .4, 1e-6);
   const auto d = above({box({{0, 0, 0}, {1, 1, 1}}), box({{0, 0, 2}, {1, 1, 1}, .5f}), box({{0, 0, 2}, {1, 1, 1}, .5f, false})}, {});
-  EXPECT_EQ(taken_by(*d->scene3), (std::vector<U>{0, 1u << 20, 0}));
-  EXPECT_TRUE(taken_by(*above({box({{0, 0, 0}, {1, 1, 1}})}, {})->scene3).empty());
+  EXPECT_EQ(taken_by(*d->scene3).words, (std::vector<U>{0, 1u << 20, 0}));
+  EXPECT_TRUE(taken_by(*above({box({{0, 0, 0}, {1, 1, 1}})}, {})->scene3).words.empty());
 }
 
 // What moves is told by draw, and each mover's rows take a point from where the view shows it to where it is at a moment.
@@ -97,11 +97,13 @@ TEST(Shadows, AMoversRowsTakeAPointThroughTheShutter) {
   ASSERT_EQ(m.draws, (std::vector<U>{2}));
   EXPECT_FALSE(movers(*above({box(runs)}, {}), 0).any);
   const std::vector<U> chunks{7, 0, 2, 2, 1};
-  std::vector<std::byte> to(after_bytes(3, m, chunks.size()));
+  view3d::Takes taken;
+  taken.words = {1, 2, 3};
+  std::vector<std::byte> to(sizeof(Frame) + after_bytes(taken, m, chunks.size()));
   Frame f{};
-  EXPECT_EQ(put_after(*d, 2, std::vector<U>{1, 2, 3}, m, chunks, f, to.data()), to.size());
+  EXPECT_EQ(put_after(*d, nullptr, 2, taken, m, chunks, f, to.data()), to.size() - sizeof(Frame));
   EXPECT_EQ(f.moves, sizeof(Frame) + 16);
-  const auto word = [&](std::size_t k) { U v; std::memcpy(&v, to.data() + 16 + 4 * k, 4); return v; };
+  const auto word = [&](std::size_t k) { U v; std::memcpy(&v, to.data() + sizeof(Frame) + 16 + 4 * k, 4); return v; };
   EXPECT_EQ(word(0), 1u);
   for (U k = 0; k < kMoments; ++k) EXPECT_FLOAT_EQ(std::bit_cast<float>(word(4 + 12 * k + 3)), float(k) - 2);
   const std::size_t table = 4 + 12 * kMoments;

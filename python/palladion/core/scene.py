@@ -17,6 +17,7 @@ import sys
 import unicodedata
 import weakref
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from fractions import Fraction
 from typing import NamedTuple
 from pathlib import Path as FsPath
@@ -30,15 +31,16 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
 from palladion.ir.diagnostics import DiagnosticError
 
-from . import lighting
+from . import forms, lighting
 from . import meshes
 from . import nodes as N
-from . import shaders
+from . import shaders, tables
 from . import timing as T
 from .invocation import scene_script
 
 SDK = "palladion-sdk/0"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
+_FILE = re.compile("sha256:([0-9a-f]{64})")  # a font file in a text's style
 _NONE = 0xFFFFFFFF  # GeneratedClip.first and last without a picture
 
 
@@ -172,8 +174,8 @@ class Scene:
     @property
     def blobs(self) -> tuple[Blob, ...]:
         """The external blobs the scene names, one each, in the order of the package's
-        blob table (by digest, as `to_wire` writes it). A copy: changing it changes
-        nothing in the scene."""
+        blob table (by digest, as `to_wire` writes it, which adds the font files its texts
+        name, role "font"). A copy: changing it changes nothing in the scene."""
         return tuple(Blob(d.hex(), *self._blobs[d]) for d in sorted(self._blobs))
 
     def narration(self, sha256: str, *, size: int, duration_flicks: int, key: str | None = None, text: str = "",
@@ -409,6 +411,11 @@ class Scene:
         pose = N.LayoutPose(node, during, self._pose_rate(rate, "a re-choice's"), (), site)
         self._layout_poses.append(pose)
         return pose
+
+    def stand_in(self, groups: Mapping[int, N.Node]) -> None:
+        """The layout poses of an item go to the group that now stands in its container for it, by the item's id."""
+        self._layout_poses = [replace(p, sets=tuple((groups.get(id(n), n), *rest) for n, *rest in p.sets))
+                              for p in self._layout_poses]
 
     @staticmethod
     def _pose_rate(rate: Callable | None, what: str):
@@ -886,9 +893,11 @@ class _Emitter:
         self._constant = getattr(self.b, "ConstantProperty", None)
         self.graph = Graph()
         self.resources: list[bytes] = []
+        self._images: dict[int, int] = {}
         self._resource_index: dict[bytes, int] = {}
         self._mesh_index: dict[tuple, int] = {}
         self._strings: dict[str, int] = {}
+        self._fonts: set[bytes] = set()  # the digests of the font files the styles name
         # Equal tables are written once and shared (a buffer may be a DAG): most
         # nodes repeat the same constants, provenance lines and property lists.
         self._shared: dict[tuple, int] = {}
@@ -961,6 +970,88 @@ class _Emitter:
         return bytes(rb.Output())
 
     # -- node kinds --------------------------------------------------------------
+    def source(self, n: N.Node) -> tuple[int, int] | None:
+        """A path's outline as a PathSource, (type, offset); None for a node whose geometry is not its own points."""
+        b = self.b
+        # A timeline can settle a Path to ExprPath's tuple of coordinates
+        # once clips are known. Keep the node (its key, reads and tracks).
+        if isinstance(n, N.Path) and not isinstance(n.points, tuple):
+            fields = [(fb.PathDataAddVerbs, n.verbs), (fb.PathDataAddPoints, n.points)]
+            if n.widths is not None:
+                if 2 * len(n.widths) != len(n.points):
+                    raise SceneInvalid(f"{_named(n)} has {len(n.widths)} widths for {len(n.points) // 2} points", n.site)
+                fields.append((fb.PathDataAddWidths, n.widths))
+            r = self.resource(self._flat_resource(fb.PathDataStart, fields, fb.PathDataEnd))
+            fb.PathResourceStart(b)
+            fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
+            return fb.PathSource.PathResource, fb.PathResourceEnd(b)
+        if isinstance(n, (N.Path, N.ExprPath)):
+            if getattr(n, "widths", None) is not None:
+                raise SceneInvalid(f"{_named(n)} has a stroke whose width changes along it and points that follow values, "
+                                   "which is not drawn yet: give it an even stroke, or points that are numbers", n.site)
+            data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd)
+            r = self.resource(data)
+            points = self.expr_ref(n.points)
+            fb.ExprPathStart(b)
+            fb.ExprPathAddVerbs(b, fb.CreateResourceRef(b, r))
+            fb.ExprPathAddPoints(b, points)
+            return fb.PathSource.ExprPath, fb.ExprPathEnd(b)
+        if isinstance(n, N.ParametricCurve):
+            idx = [self.expr_index(e) for e in n.components]
+            if n.cuts:
+                fb.ParametricCurveStartCutsVector(b, len(n.cuts))
+                for t in reversed(n.cuts):
+                    b.PrependFloat64(t)
+                cuts = b.EndVector()
+            fb.ParametricCurveStart(b)
+            fb.ParametricCurveAddX(b, idx[0])
+            fb.ParametricCurveAddY(b, idx[1])
+            fb.ParametricCurveAddZ(b, idx[2] if len(idx) == 3 else Graph.NONE)
+            fb.ParametricCurveAddTMin(b, n.t_range[0])
+            fb.ParametricCurveAddTMax(b, n.t_range[1])
+            if n.cuts:
+                fb.ParametricCurveAddCuts(b, cuts)
+            return fb.PathSource.ParametricCurve, fb.ParametricCurveEnd(b)
+        if isinstance(n, N.SampledCurve):
+            r = self.resource(sampled_function_bytes(n.x_range[0], n.x_range[1], n.values))
+            fb.SampledCurveStart(b)
+            fb.SampledCurveAddData(b, fb.CreateResourceRef(b, r))
+            return fb.PathSource.SampledCurve, fb.SampledCurveEnd(b)
+        if isinstance(n, N.LinearPath):
+            verbs = [(fb.PathVerbsAddVerbs, n.verbs)]
+            if n.pieces is not None:
+                verbs.append((fb.PathVerbsAddPieces, n.pieces))
+            r = self.resource(self._flat_resource(fb.PathVerbsStart, verbs, fb.PathVerbsEnd))
+            terms = []
+            for matrix, values in n.terms:
+                entries = fb.LinearDataAddNarrow if matrix.dtype == np.float32 else fb.LinearDataAddWide
+                data = self.resource(self._flat_resource(
+                    fb.LinearDataStart, [(fb.LinearDataAddRows, matrix.shape[0]), (fb.LinearDataAddColumns, matrix.shape[1]),
+                                         (entries, matrix.T.reshape(-1))], fb.LinearDataEnd))
+                ref = self.expr_ref(values)
+                fb.LinearTermStart(b)
+                fb.LinearTermAddData(b, fb.CreateResourceRef(b, data))
+                fb.LinearTermAddValues(b, ref)
+                terms.append(fb.LinearTermEnd(b))
+            terms = self.vector(fb.LinearPathStartTermsVector, terms)
+            fb.LinearPathStart(b)
+            fb.LinearPathAddVerbs(b, fb.CreateResourceRef(b, r))
+            fb.LinearPathAddTerms(b, terms)
+            return fb.PathSource.LinearPath, fb.LinearPathEnd(b)
+        if isinstance(n, N.PathSwitch):
+            alternates = []
+            for a in n.alternates:
+                kind, source = self.source(a)
+                fb.PathAlternateStart(b)
+                fb.PathAlternateAddSourceType(b, kind)
+                fb.PathAlternateAddSource(b, source)
+                alternates.append(fb.PathAlternateEnd(b))
+            alternates = self.vector(fb.PathSwitchStartAlternatesVector, alternates)
+            fb.PathSwitchStart(b)
+            fb.PathSwitchAddAlternates(b, alternates)
+            return fb.PathSource.PathSwitch, fb.PathSwitchEnd(b)
+        return None
+
     def kind(self, n: N.Node) -> tuple[int, int]:
         b = self.b
         # A locked external equation has its ink already. Only the
@@ -971,23 +1062,8 @@ class _Emitter:
             if n is None:
                 fb.GroupStart(b)
                 return fb.NodeKind.Group, fb.GroupEnd(b)
-        # A timeline can settle a Path to ExprPath's tuple of coordinates
-        # once clips are known. Keep the node (its key, reads and tracks).
-        if isinstance(n, N.Path) and not isinstance(n.points, tuple):
-            data = self._flat_resource(fb.PathDataStart, [(fb.PathDataAddVerbs, n.verbs),
-                                                          (fb.PathDataAddPoints, n.points)], fb.PathDataEnd)
-            r = self.resource(data)
-            fb.PathResourceStart(b)
-            fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
-            return self.path2d(fb.PathSource.PathResource, fb.PathResourceEnd(b), n)
-        if isinstance(n, (N.Path, N.ExprPath)):
-            data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd)
-            r = self.resource(data)
-            points = self.expr_ref(n.points)
-            fb.ExprPathStart(b)
-            fb.ExprPathAddVerbs(b, fb.CreateResourceRef(b, r))
-            fb.ExprPathAddPoints(b, points)
-            return self.path2d(fb.PathSource.ExprPath, fb.ExprPathEnd(b), n)
+        if (source := self.source(n)) is not None:
+            return self.path2d(*source, n)
         if isinstance(n, N.Morph):
             for role, end in (("source", n.source), ("target", n.target)):
                 if id(end) not in self.node_index:
@@ -1009,22 +1085,6 @@ class _Emitter:
             fb.StepTrailAddTrack(b, track)
             fb.StepTrailAddKeep(b, keep)
             return self.path2d(fb.PathSource.StepTrail, fb.StepTrailEnd(b), n)
-        if isinstance(n, N.ParametricCurve):
-            idx = [self.expr_index(e) for e in n.components]
-            if n.cuts:
-                fb.ParametricCurveStartCutsVector(b, len(n.cuts))
-                for t in reversed(n.cuts):
-                    b.PrependFloat64(t)
-                cuts = b.EndVector()
-            fb.ParametricCurveStart(b)
-            fb.ParametricCurveAddX(b, idx[0])
-            fb.ParametricCurveAddY(b, idx[1])
-            fb.ParametricCurveAddZ(b, idx[2] if len(idx) == 3 else Graph.NONE)
-            fb.ParametricCurveAddTMin(b, n.t_range[0])
-            fb.ParametricCurveAddTMax(b, n.t_range[1])
-            if n.cuts:
-                fb.ParametricCurveAddCuts(b, cuts)
-            return self.path2d(fb.PathSource.ParametricCurve, fb.ParametricCurveEnd(b), n)
         if isinstance(n, N.LatticeLines):  # C3 V7: constants only
             fb.LatticeLinesStartRatiosVector(b, len(n.ratios))
             for r in reversed(n.ratios):
@@ -1043,11 +1103,6 @@ class _Emitter:
             fb.LatticeLinesAddPart(b, n.part)
             fb.LatticeLinesAddRatios(b, ratios)
             return self.path2d(fb.PathSource.LatticeLines, fb.LatticeLinesEnd(b), n)
-        if isinstance(n, N.SampledCurve):
-            r = self.resource(sampled_function_bytes(n.x_range[0], n.x_range[1], n.values))
-            fb.SampledCurveStart(b)
-            fb.SampledCurveAddData(b, fb.CreateResourceRef(b, r))
-            return self.path2d(fb.PathSource.SampledCurve, fb.SampledCurveEnd(b), n)
         if isinstance(n, (N.Text, N.Equation)):
             src = self.string(n.source)
             style = self.style(n.style)
@@ -1079,7 +1134,7 @@ class _Emitter:
             return n.KIND, self.layout_table(n.TABLE, members)
         if isinstance(n, N.Surface):
             if n.mesh is None:
-                idx = [self.expr_index(e) for e in n.components]
+                idx = [self.expr_index(e) for e in n.components[:3]]
                 fb.ParametricSurfaceStart(b)
                 for add, v in zip((fb.ParametricSurfaceAddX, fb.ParametricSurfaceAddY, fb.ParametricSurfaceAddZ), idx):
                     add(b, v)
@@ -1094,9 +1149,11 @@ class _Emitter:
                 # What images lie by, where there are some: the same mesh without any keeps its bytes.
                 by_normal = [m for m in n.maps if m.kind == "normal"]
                 skin = (n.uvs, n.uvs2, n.tangents if by_normal else None) if n.maps else (None, None, None)
+                skin += (n.values if n.color_by is not None and n.color_by.value == "vertex" else None,
+                         None if n.colors is None else n.colors.astype(np.float32))
                 made = bool(by_normal and n.tangents is None and (n.uvs, n.uvs2)[by_normal[0].uv_set] is not None)
                 # of arrays that the scene's nodes keep alive
-                shared = (*map(id, n.mesh), *(a is not None and id(a) for a in skin), made and by_normal[0].uv_set + 1)
+                shared = (*map(id, n.mesh), *(a is not None and id(a) for a in (*skin[:4], n.colors)), made and by_normal[0].uv_set + 1)
                 r = self._mesh_index.get(shared)
                 if r is None:
                     positions, indices, normals = n.mesh
@@ -1105,14 +1162,15 @@ class _Emitter:
                     fields = [(fb.MeshDataAddPositions, positions), (fb.MeshDataAddIndices, indices)]
                     if normals.size:  # none: no field, so a flat mesh's bytes are what they were before it
                         fields.append((fb.MeshDataAddNormals, normals))
-                    fields += [(add, a) for add, a in zip((fb.MeshDataAddUvs, fb.MeshDataAddUvs2, fb.MeshDataAddTangents), skin,
-                                                          strict=True) if a is not None]
+                    fields += [(add, a) for add, a in zip((fb.MeshDataAddUvs, fb.MeshDataAddUvs2, fb.MeshDataAddTangents,
+                                                           fb.MeshDataAddValues, fb.MeshDataAddColors), skin, strict=True)
+                               if a is not None]
                     r = self._mesh_index[shared] = self.resource(self._flat_resource(fb.MeshDataStart, fields,
                                                                                      fb.MeshDataEnd))
                 fb.MeshResourceStart(b)
                 fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
                 st, src = fb.SurfaceSource.MeshResource, fb.MeshResourceEnd(b)
-            by = self.color_by(n.color_by) if n.color_by is not None else None
+            by = self.color_by(n) if n.color_by is not None else None
             maps = None
             if n.maps:
                 each = []
@@ -1156,6 +1214,8 @@ class _Emitter:
         if isinstance(n, N.Camera):
             fb.CameraStart(b)
             fb.CameraAddProjection(b, n.projection)
+            if n.frame_distance != 20:
+                fb.CameraAddFrameDistance(b, float(n.frame_distance))
             return fb.NodeKind.Camera, fb.CameraEnd(b)
         if isinstance(n, N.Glyph):
             alternates = None
@@ -1177,6 +1237,8 @@ class _Emitter:
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
         if isinstance(n, (shaders.Shader, shaders.ShaderValue)):
             return shaders.write(self, n)
+        if isinstance(n, tables.Table):
+            return tables.write(self, n)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
@@ -1198,7 +1260,11 @@ class _Emitter:
                 fb.LightAddAutomatic(b, True)
                 fb.LightAddMeanColor(b, fb.CreateVec3(b, *surfaces[0]))
                 fb.LightAddArea(b, surfaces[1])
+                fb.LightAddMiddle(b, fb.CreateVec3(b, *surfaces[2]))
+                fb.LightAddReach(b, surfaces[3])
             return fb.NodeKind.Light, fb.LightEnd(b)
+        if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight)):
+            return forms.write(self, n)
         if isinstance(n, N._Paint):
             return self.paint(n)
         if isinstance(n, N.WholePicture):
@@ -1212,16 +1278,15 @@ class _Emitter:
         fb.GroupStart(b)
         return fb.NodeKind.Group, fb.GroupEnd(b)
 
-    def color_by(self, c: N.ColorBy) -> int:
-        b = self.b
-        formula = self.expr_index(c.value) if isinstance(c.value, Expr) else None
+    def color_by(self, n: N.Surface) -> int:
+        b, c = self.b, n.color_by
+        formula = self.expr_index(n.components[3]) if c.value == "formula" else None
         fb.ColorByStartPaletteVector(b, len(c.stops))
         for (red, green, blue), place in reversed(c.stops):
             fb.CreatePaletteStop(b, place, red, green, blue)
         palette = b.EndVector()
         fb.ColorByStart(b)
-        fb.ColorByAddValue(b, fb.SurfaceValue.Formula if formula is not None else
-                           {"x": fb.SurfaceValue.X, "y": fb.SurfaceValue.Y, "z": fb.SurfaceValue.Z}[c.value])
+        fb.ColorByAddValue(b, getattr(fb.SurfaceValue, c.value.capitalize()))
         if formula is not None:
             fb.ColorByAddFormula(b, formula)
         fb.ColorByAddPalette(b, palette)
@@ -1334,10 +1399,12 @@ class _Emitter:
             fb.SoftPictureAddInverse(b, n.inverse)
             fb.SoftPictureAddInterpolation(b, n.mix)
             return n.KIND, fb.SoftPictureEnd(b)
-        height, width, _ = n.pixels.shape
-        r = self.resource(self._flat_resource(fb.ImageDataStart, [
-            (fb.ImageDataAddWidth, width), (fb.ImageDataAddHeight, height),
-            (fb.ImageDataAddPixels, n.pixels.reshape(-1))], fb.ImageDataEnd))
+        r = self._images.get(id(n.pixels))  # one picture may paint many
+        if r is None:
+            height, width, _ = n.pixels.shape
+            r = self._images[id(n.pixels)] = self.resource(self._flat_resource(fb.ImageDataStart, [
+                (fb.ImageDataAddWidth, width), (fb.ImageDataAddHeight, height),
+                (fb.ImageDataAddPixels, n.pixels.reshape(-1))], fb.ImageDataEnd))
         fb.ImagePaintStart(b)
         fb.ImagePaintAddData(b, fb.CreateResourceRef(b, r))
         fb.ImagePaintAddPixelated(b, n.pixelated)
@@ -1418,6 +1485,7 @@ class _Emitter:
     def style(self, st: N.TextStyle) -> int:
         b = self.b
         family = self.string(st.font_family)
+        self._fonts.update(map(bytes.fromhex, _FILE.findall(st.font_family)))
         fb.TextStyleStart(b)
         fb.TextStyleAddFontFamily(b, family)
         fb.TextStyleAddFontSize(b, float(st.font_size))
@@ -1443,6 +1511,8 @@ class _Emitter:
         prov = self.provenance(n.site)
         item = self.layout_table("LayoutItem", n.layout_item) if n.layout_item else None
         avoid = self.avoid(n) if n.avoid is not None else None
+        world = self.world(n) if n.world else None
+        order_by = self.order_by(n) if n.order_by else None
         fb.NodeStart(b)
         fb.NodeAddId(b, 0)
         fb.NodeAddParent(b, parent)
@@ -1470,7 +1540,39 @@ class _Emitter:
             fb.NodeAddIsolate(b, True)
         if n.mask_kind != fb.MaskKind.Alpha:
             fb.NodeAddMaskKind(b, n.mask_kind)
+        if order_by is not None:
+            fb.NodeAddOrderBy(b, order_by)
+        if world is not None:
+            fb.NodeAddWorld(b, world)
         return fb.NodeEnd(b)
+
+    def order_by(self, n: N.Node) -> int:
+        """The nodes `n` can be drawn beside, by node index, and which side of each."""
+        for o, _ in n.order_by:
+            if id(o) not in self.node_index:
+                raise SceneInvalid(self._absent(f"a node {_named(n)} is drawn beside", o), n.site)
+        fb.NodeStartOrderByVector(self.b, len(n.order_by))
+        for o, behind in reversed(n.order_by):
+            fb.CreateOrderBy(self.b, self.node_index[id(o)], fb.OrderSide.Behind if behind else fb.OrderSide.InFront)
+        return self.b.EndVector()
+
+    def world(self, n: N.Node) -> int:
+        """Node `n`'s ways to stand before the camera (Node.world)."""
+        b, out = self.b, []
+        for e in n.world:
+            table = self.cue_index if e.moment.kind == fb.TimeAnchorKind.Cue else self.interval_index
+            if e.moment.kind != fb.TimeAnchorKind.SceneStart and id(e.moment.target) not in table:
+                raise SceneInvalid(f"{_named(n)} is laid out at a moment of another scene", n.site)
+            at = 0 if e.moment.kind == fb.TimeAnchorKind.SceneStart else table[id(e.moment.target)]
+            fb.WorldLayerStart(b)
+            fb.WorldLayerAddStands(b, N.STANDS[e.stands])
+            fb.WorldLayerAddLaidOutAt(b, fb.CreateTimeAnchor(b, e.moment.kind, at))
+            fb.WorldLayerAddAsSeen(b, e.as_seen)
+            if tuple(e.anchor) != (0, 0):
+                fb.WorldLayerAddAnchor(b, fb.CreateVec2(b, *map(float, e.anchor)))
+            fb.WorldLayerAddShutter(b, fb.LayerShutter.Blurred if e.blurred else fb.LayerShutter.Sharp)
+            out.append(fb.WorldLayerEnd(b))
+        return self.vector(fb.NodeStartWorldVector, out)
 
     def avoid(self, n: N.Node) -> int:
         """Node `n`'s Avoid: its candidates, its obstacles by node index, its clearance."""
@@ -1595,13 +1697,14 @@ class _Emitter:
                 self.b.PrependUOffsetTRelative(o)
         return self.b.EndVector()
 
-    def anchor_index(self, p: T.TimePoint, c: T.Constraint) -> int:
+    def anchor_index(self, p: T.TimePoint, c: T.Constraint | N.Node) -> int:
         if p.kind == 0:
             return 0
         table = self.cue_index if p.kind == 3 else self.interval_index
         if id(p.target) not in table:
             what = "cue" if p.kind == 3 else "interval"
-            raise SceneInvalid(f"a constraint names {'a' if p.kind == 3 else 'an'} {what} of another scene: name "
+            who = "a constraint" if isinstance(c, T.Constraint) else _named(c)
+            raise SceneInvalid(f"{who} names {'a' if p.kind == 3 else 'an'} {what} of another scene: name "
                                f"this scene's (`scene.{'cue' if p.kind == 3 else 'beat'}(...)`)", c.site)
         return table[id(p.target)]
 
@@ -1685,7 +1788,8 @@ class _Emitter:
             fb.CueAddTime(b, c.time)
             cue_offsets.append(fb.CueEnd(b))
 
-        digests = sorted(s._blobs)
+        named = self._blob_table()
+        digests = sorted(named)
         clip_offsets = []
         for digest, iv, duration, key, text, words, cue_grade in s._narrations:
             if id(iv) not in self.interval_index:
@@ -1765,6 +1869,8 @@ class _Emitter:
         for r in self.graph.reads:
             if id(r.node) not in self.node_index:
                 raise SceneInvalid(self._absent(f"a read, {r!r},", r.node), self._holder_site(r))
+            if r.channel == "place_in" and id(r.frame) not in self.node_index:
+                raise SceneInvalid(self._absent(f"the part of a read, {r!r},", r.frame), self._holder_site(r))
             if r.frame is not None and id(r.frame) not in self.node_index:
                 # its parent, where the author made it so (the root and the camera's group are the scene's)
                 above = all(r.node.parent is not x for x in (None, self.s.root, self.s._view_group))
@@ -1782,6 +1888,16 @@ class _Emitter:
             if r.frame is not None:
                 fb.ReadAddFrame(b, self.node_index[id(r.frame)])
             reads.append(fb.ReadEnd(b))
+        column_reads = []
+        for c in self.graph.columns:
+            if id(c.table) not in self.node_index:
+                raise SceneInvalid(self._absent(f"a value of a table, {c!r},", c.table), c.table.site)
+            fb.ColumnReadStart(b)
+            fb.ColumnReadAddTable(b, self.node_index[id(c.table)])
+            fb.ColumnReadAddColumn(b, c.column)
+            fb.ColumnReadAddComponent(b, c.component)
+            column_reads.append(fb.ColumnReadEnd(b))
+        column_reads = self.vector(fb.CompositionStartColumnReadsVector, column_reads) if column_reads else None
         view_group = None
         if s._view_group is not None:
             if id(s._view_group) not in self.node_index:
@@ -1813,6 +1929,8 @@ class _Emitter:
         if clips_vec is not None:
             fb.CompositionAddNarrations(b, clips_vec)
         fb.CompositionAddReads(b, reads_vec)
+        if column_reads is not None:
+            fb.CompositionAddColumnReads(b, column_reads)
         if poses_vec is not None:
             fb.CompositionAddLayoutPoses(b, poses_vec)
         if generated_vec is not None:
@@ -1836,8 +1954,8 @@ class _Emitter:
             fb.ResourceEntryAddSize(b, len(r))
             entries.append(fb.ResourceEntryEnd(b))
         blobs = []
-        for digest in sorted(s._blobs):
-            size, role = s._blobs[digest]
+        for digest in digests:
+            size, role = named[digest]
             r_off = self.string(role) if role else None
             fb.BlobStart(b)
             fb.BlobAddDigest(b, fb.CreateBlobDigest(b, fb.BlobHashAlgorithm.Sha256, digest))
@@ -1862,6 +1980,14 @@ class _Emitter:
         fb.ScenePackageAddBuildInfo(b, info)
         b.Finish(fb.ScenePackageEnd(b), file_identifier=b"PLIR")
         return container.write_wire(bytes(b.Output()), self.resources)
+
+    def _blob_table(self) -> dict[bytes, tuple[int, str]]:
+        """The scene's blobs and its texts' font files, which are bytes the package reads like any other."""
+        if not self._fonts:
+            return self.s._blobs
+        from palladion import files
+
+        return {**{d: (files.size(d.hex()), "font") for d in self._fonts}, **self.s._blobs}
 
     def track(self, node: int, pid: int, clips: list[N.Clip]) -> int:
         b = self.b
@@ -1895,7 +2021,7 @@ class _Emitter:
                 fb.StepClipStart(b)
                 fb.StepClipAddStep(b, ref)
                 fb.StepClipAddOrder(b, self.step_order[id(c)])
-                fb.StepClipAddSampleMode(b, fb.SampleMode.Mix)  # stored, as every scalar is (FD4)
+                fb.StepClipAddSampleMode(b, fb.SampleMode.Hold if c.hold else fb.SampleMode.Mix)  # stored, as every scalar is (FD4)
                 ct, co = fb.ClipContent.StepClip, fb.StepClipEnd(b)
             elif c.kind == "warp":
                 ref = self.expr_ref(c.expr)

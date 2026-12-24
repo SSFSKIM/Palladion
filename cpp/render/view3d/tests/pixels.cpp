@@ -33,6 +33,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
 #include "palladion/perf/w3d.h"
+#include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/regions/reference.h"
 #include "palladion/render/regions/counters.h"
@@ -173,7 +174,8 @@ std::vector<std::uint8_t> snapshot(const perf::w3d::Workload& scene, Shot shot, 
   return {fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()};
 }
 
-void compare_pixels(const frame::CpuFrame& expected, const frame::CpuFrame& actual) {
+// `most`: the steps of a code that may lie between them.
+void compare_pixels(const frame::CpuFrame& expected, const frame::CpuFrame& actual, U most = 0) {
   ASSERT_EQ(expected.rgba8.size(), count * 4);
   ASSERT_EQ(actual.rgba8.size(), expected.rgba8.size());
   ASSERT_EQ(expected.entity.size(), count);
@@ -183,10 +185,10 @@ void compare_pixels(const frame::CpuFrame& expected, const frame::CpuFrame& actu
     U delta = 0;
     for (U k = i * 4; k < i * 4 + 4; ++k)
       delta = std::max(delta, U(std::abs(int(expected.rgba8[k]) - int(actual.rgba8[k]))));
-    if (delta) ++changed;
+    if (delta > most) ++changed;
     worst = std::max(worst, delta);
     if (expected.entity[i] != actual.entity[i]) ++wrong_ids;
-    if (delta || expected.entity[i] != actual.entity[i]) first = std::min(first, i);
+    if (delta > most || expected.entity[i] != actual.entity[i]) first = std::min(first, i);
   }
   if (first != count) {
     ADD_FAILURE() << changed << " pixels differ, largest code delta " << worst << ", " << wrong_ids
@@ -349,6 +351,7 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
 // under the ordinary view key. Only replace the quad in the CPU upload.
 void register_plane_trial(Registry& r) {
   exprnodes::ensure_streams_form(r);
+  coverage2d::ensure_layer_form(r);
   Registry base = r;
   register_view3d(base);
   for (const auto& item : base.implementations()) {
@@ -381,6 +384,7 @@ enum class Arithmetic { Pinned, Default };
 // boundary moves, so missing geometry cannot explain the lost column.
 void register_poison(Registry& r, bool shrink) {
   exprnodes::ensure_streams_form(r);
+  coverage2d::ensure_layer_form(r);
   Registry source = r;
   register_view3d(source, ViewStorage::Recyclable, CountLinks::Granted, TileResolve::Never);  // the box is what it moves
   for (const auto& item : source.implementations()) {
@@ -394,11 +398,15 @@ void register_poison(Registry& r, bool shrink) {
   }
 }
 
+// What of the slot "nodes" comes before the pool.
+A place_bytes(const Sizes& s) { return std::ranges::find(s.counts, "place bytes", &Count::name)->total; }
+
 // Under-size one real node pool for one view, not its output or its
 // report. The retry must use the GPU's actual demand. Other steps keep
 // their own pre-sized bounds, even though the capacity ID is shared.
 void register_short_view(Registry& r, U step, ViewStorage storage) {
   exprnodes::ensure_streams_form(r);
+  coverage2d::ensure_layer_form(r);
   Registry source = r;
   register_view3d(source, storage);
   for (const auto& item : source.implementations()) {
@@ -411,8 +419,8 @@ void register_short_view(Registry& r, U step, ViewStorage storage) {
       const auto nodes = std::ranges::find(slots, "nodes", &SlotTemplate::role);
       auto& bytes = s.slots.at(nodes - slots.begin());
       constexpr A capacity = A(count) * 16;
-      if (c.nodes.front()->params[2].u != step) bytes = capacity * 32;
-      else if (c.learned[0] == capacity) bytes = 32;
+      if (c.nodes.front()->params[2].u != step) bytes = place_bytes(s) + capacity * 32;
+      else if (c.learned[0] == capacity) bytes = place_bytes(s) + 32;
       return s;
     };
     std::string error;
@@ -457,6 +465,7 @@ auto project_cold(const SizeContext& c, const F& calculate, bool requested, bool
 
 void register_projection(Registry& r, ViewStorage storage, CountLinks counts) {
   exprnodes::ensure_streams_form(r);
+  coverage2d::ensure_layer_form(r);
   Registry source = r;
   register_view3d(source, storage, counts);
   const bool requested = counts == CountLinks::Requested;
@@ -507,7 +516,7 @@ struct Cycle {
 A node_capacity(const Work& w) {
   const auto& slots = w.fragment->slots;
   const auto nodes = std::ranges::find(slots, "nodes", &SlotTemplate::role);
-  return w.sizes.slots.at(nodes - slots.begin()) / 32;
+  return (w.sizes.slots.at(nodes - slots.begin()) - place_bytes(w.sizes)) / 32;
 }
 
 // No shaders on the trace device. For the learning control the complete
@@ -754,8 +763,8 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
       ASSERT_EQ(split->span(), u.passes.size() - 1);
       const bool outer = focus == 0 || focus == steps - 1;
       for (auto stage : {breakdown::Opaque, breakdown::Build, breakdown::Report}) {
-        // A pass and its boundary; two passes where the opaque raster's addresses are written first.
-        const U each = 2 + (stage == breakdown::Opaque && d.deviceClass() == gpu::DeviceClass::VulkanCore);
+        // A pass and its boundary; two passes where the opaque raster's addresses are written first and films blended last.
+        const U each = 2 + (stage != breakdown::Report && d.deviceClass() == gpu::DeviceClass::VulkanCore);
         ASSERT_EQ(split->outer.ns[stage], each * (focus ? U(outer) : 2u));
         ASSERT_EQ(split->middle.ns[stage], each * (focus ? U(!outer) : steps - 2));
       }
@@ -1262,7 +1271,9 @@ void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   auto desc = scene::describe_snapshot(bytes, diagnostics);
   ASSERT_TRUE(desc);
   ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
-  ASSERT_EQ(std::ranges::count_if(desc->scene3->draws, [](auto& draw) { return draw.model.size() == steps; }), 4);
+  int movers = 0;
+  desc->scene3->each_draw([&](U, const scene::Draw3& draw) { movers += draw.model.size() == steps; });
+  ASSERT_EQ(movers, 4);
   TestStore cache(d);
   ShapeCache shapes;
   if (trace) {
@@ -1306,7 +1317,8 @@ void check_deep(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ShapeCache shapes;
   Result result;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, shot.frame, resources, cache, shapes, {}, result));
-  if (!trace) ASSERT_TRUE(testing::check_deep_colour(width, height, result.linear, result.rgba8, result.entity));
+  // VulkanCore keeps eleven bits of an opacity's root (fragments.slang): 32 layers of a 32nd let through 0.3 % more or less at most.
+  if (!trace) ASSERT_TRUE(testing::check_deep_colour(width, height, result.linear, result.rgba8, result.entity, d.deviceClass() == gpu::DeviceClass::VulkanCore ? .0015f : 0.f));
   // A 16-group grid forces both axes of the shallow dispatch to
   // iterate. The active deep ticket is beyond the argument writer's
   // first 512 outputs (the first class reserves 16,384 / 16 pages).
@@ -1374,12 +1386,12 @@ void check_opacity(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       scene::DescriptionBuilder b;
       b.view(*shot.frame->view);
       b.light({{0, 0, -1}, {1, 1, 1}, 2});
-      for (auto draw : shot.frame->scene3->draws) {
+      for (auto draw : shot.frame->scene3->runs.front().run->draws) {
         draw.translucent = !opaque;
         draw.material.base_color[0] = .5f + float(frame) / 8;
         draw.material.base_color[3] = opaque ? 1.f : .25f;
         draw.model.resize(motion ? steps : 1, draw.model.front());
-        for (U k = 0; k < draw.model.size(); ++k) draw.model[k][12] = .5f + float(k) / 8;
+        for (U k = 0; k < draw.model.size(); ++k) draw.model[k].at[0] = .5f + float(k) / 8;
         b.draw3(draw);
       }
       b.overlay_step({});
@@ -1461,16 +1473,14 @@ void check_region_pools(gpu::Device& d, gpu::trace::TraceDevice* trace, bool emp
   auto shot = testing::pressure(width, height, 9, 1);
   scene::DescriptionBuilder b;
   b.view(*shot.frame->view);
-  for (auto draw : shot.frame->scene3->draws) b.draw3(draw);
-  auto mover = shot.frame->scene3->draws.front();
+  for (auto draw : shot.frame->scene3->runs.front().run->draws) b.draw3(draw);
+  auto mover = shot.frame->scene3->draw(0);
   mover.entity = 10;
   mover.model.resize(steps, mover.model.front());
   for (U k = 0; k < steps; ++k) {
     auto& m = mover.model[k];
-    m[0] = m[5] = 1.f / 16;
-    m[12] = (empty ? 300.f : 32.f) + float(k) / 8;
-    m[13] = -30;
-    m[14] = 10;
+    m.turn[0] = m.turn[5] = 1.f / 16;
+    m.at = {(empty ? 300.f : 32.f) + float(k) / 8, -30, 10};
   }
   b.draw3(mover);
   b.overlay_step({});
@@ -1489,7 +1499,9 @@ void check_region_pools(gpu::Device& d, gpu::trace::TraceDevice* trace, bool emp
   if (trace) return;
   ASSERT_EQ(result.accepted.front(), result.accepted.back());
   ASSERT_EQ(result.accepted.front()[2], 112 * 112);
-  const Pools expected{9 * area, 0, area, 0, 0, 0, 0};
+  // Of nine fragments four have places of their own where a kernel shades.
+  const U pooled = d.deviceClass() == gpu::DeviceClass::VulkanCore ? 9 - abi::kNear : 9;
+  const Pools expected{pooled * area, 0, area, 0, 0, 0, 0};
   for (U k = 1; k + 1 < steps; ++k) ASSERT_EQ(result.accepted[k], expected);
 }
 
@@ -1978,11 +1990,11 @@ void check_tail(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     auto shot = testing::pressure(width, height, n, 1);
     scene::DescriptionBuilder builder;
     builder.view(*shot.frame->view);
-    for (auto draw : shot.frame->scene3->draws) {
+    for (auto draw : shot.frame->scene3->runs.front().run->draws) {
       auto& m = draw.model.front();
-      m[0] = m[5] = .125f;
-      m[2] = draw.entity % 2 ? .01f : -.01f;
-      m[14] = -.5f * m[2] / m[0];
+      m.turn[0] = m.turn[5] = .125f;
+      m.turn[2] = draw.entity % 2 ? .01f : -.01f;
+      m.at[2] = -.5f * m.turn[2] / m.turn[0];
       draw.material.base_color = {float(draw.entity) / 64, .5f, float(draw.entity % 3) / 4, .125f};
       builder.draw3(draw);
     }
@@ -2487,7 +2499,7 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         ASSERT_GT(r.demand[2], 0u);
         if (split) {
           ASSERT_EQ(r.attempts, 1u);
-          ASSERT_EQ(meter.stamps, (d.deviceClass() == gpu::DeviceClass::VulkanCore ? 12 : 10) * meter.views);  // two a pass
+          ASSERT_EQ(meter.stamps, (d.deviceClass() == gpu::DeviceClass::VulkanCore ? 14 : 10) * meter.views);  // two a pass
           for (auto name : {"opaque", "build", "resolve", "tail args", "tail"})
             ASSERT_TRUE(meter.ns.contains(name)) << name;
         }
@@ -2634,8 +2646,9 @@ void check_legacy() {
     Result control, actual, repeat;
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, control,
                                       Fold::Whole, Arithmetic::Default));
-    compare_pixels(expected, control);
-    if (::testing::Test::HasFailure()) return;  // no attribution is possible without an exact control
+    // Where a see-through fragment keeps its colour in 32 bits, a code can fall on the other side of a step.
+    compare_pixels(expected, control, d->deviceClass() == gpu::DeviceClass::VulkanCore ? 1 : 0);
+    if (::testing::Test::HasFailure()) return;  // no attribution is possible without such a control
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, actual));
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, repeat));
     compare_pixels(actual, repeat);

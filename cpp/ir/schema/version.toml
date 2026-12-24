@@ -24,7 +24,27 @@
 # 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
 # 45: shaders the package brings with it: Shader and ShaderValue with ShaderElement and ShaderReach, their source and code
 #     as resources, Composition.effects, Baked.shaders and Baked.shader_build.
+# 46: ExprGraph.tables: a surface's kernel names the tables that it reads along the surface. SampledFunction.corners.
 # 47: images on surfaces: Surface.maps (SurfaceMap, SurfaceMapKind) and cut, a mesh's second u, v and its tangents, what
 #     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
-version = 47
-fingerprint = "9938d0f8632c43d1cfcfb78b47ea88d109b6dcd68bba106854c18ae961a2373f"
+# 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
+#     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
+# 49: a stroke's width at each point of a path (PathData.widths, InlinePath.widths).
+# 50: Skew, the three numbers that make a node's transform any linear map; a place in the paint order beside a named node
+#     (Node.order_by, OrderBy, Order); an outline that is a sum of constant columns times values (LinearPath, LinearTerm,
+#     LinearData), one source of several by the node's Choice (PathSwitch, PathAlternate), and the pieces a curve was cut
+#     into (PathVerbs.pieces).
+# 51: light mixed between the places of a lamp: FieldPaint and its FieldSets (FieldOffset, FieldSoftness, FieldWeight), and
+#     pictures of numbers (ImageData.numbers, channels). And light from a form and a lamp: Form and its FormPieces, FormLamp,
+#     FormPaint and its FormLights (FormMelt, LampReach, LightGain, LightAt, LightSoftness).
+#     Paints that lie on a drawing at rest: RestMesh with its RestPlaces, PaintUnit.Rest, Path2D.rest, and an alternate's
+#     own rest and paints.
+#     BlendMode.Atop. A SoftPicture's own Translation, Angle and Scale.
+# 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
+# 53: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass).
+# 54: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
+#     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
+#     world and Draw2D.brightness.
+# 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
+version = 55
+fingerprint = "f76cec2c7287386bb6d2df3d005a104089f0c0cd15f6564b67f02dcea64a8e39"

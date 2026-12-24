@@ -32,7 +32,8 @@ std::uint64_t mix(std::uint64_t h, const eval::EvaluatedPaint& g) {
     for (double v : values) h = mix(h, v);
   };
   all(g.color), all(g.place), all(g.from), all(g.to), all(g.sigma);
-  h = mix(mix(h, g.alpha), std::uint64_t(g.tinted) | std::uint64_t(g.inverse) << 1 | std::uint64_t(g.pixelated) << 2 | std::uint64_t(g.wrap_u) << 8 | std::uint64_t(g.wrap_v) << 16);
+  h = mix(mix(h, g.alpha), std::uint64_t(g.tinted) | std::uint64_t(g.inverse) << 1 | std::uint64_t(g.pixelated) << 2 |
+                             std::uint64_t(g.wrap_u) << 3 | std::uint64_t(g.wrap_v) << 5);
   for (const std::uint8_t b : g.image.bytes) h = mix(h, std::uint64_t(b));
   for (const auto& stop : g.stops) h = mix(h, stop.place), all(stop.color);
   return h;
@@ -100,6 +101,8 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
     if (nodes[i]->kind_type() == S::NodeKind::Camera || nodes[i]->kind_type() == S::NodeKind::Light) view.push_back(i);
   }
 
+  const std::vector<eval::Ordered> ordered = eval::ordered_nodes(c);
+
   const eval::FrameGrid& grid = evaluator.grid();
   in_parallel(count, [&] { return Ink(evaluator, c); }, [&](std::size_t k, Ink& ink) {
     const eval::EvaluatedScene s = seen_at(evaluator, c, grid.frame_start(frame(k)));
@@ -126,11 +129,21 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
       }
       effect[at] = mix(mix(effect[at], in_part[i] ? look(x) : std::uint64_t(0)), x[P::LayerOpacity][0]);
     }
-    for (std::uint32_t i = 0; i < effect.size(); ++i)  // parents precede children
-      if (nodes[i]->parent() >= 0 && effect[std::size_t(nodes[i]->parent())])
-        effect[i] = mix(effect[i], effect[std::size_t(nodes[i]->parent())]);
+    if (!effect.empty()) {  // on all it holds, and on what stands in it beside a node of its own
+      const eval::Beside beside(ordered, [&](std::uint32_t i) -> const eval::EvaluatedNode& { return s.nodes[i]; });
+      const std::vector<std::uint64_t> own = beside.empty() ? std::vector<std::uint64_t>{} : effect;
+      const auto parent = [&](std::uint32_t i) { return nodes[i]->parent(); };
+      for (std::uint32_t i = 0; i < n; ++i) {  // parents precede children
+        if (beside.away(i)) {
+          for (std::uint32_t a : eval::layers_over(i, parent, [&](std::uint32_t m) { return beside.host(m); }))
+            if (a != i && own[a]) effect[i] = mix(effect[i], own[a]);
+        } else if (parent(i) >= 0 && effect[std::size_t(parent(i))]) {
+          effect[i] = mix(effect[i], effect[std::size_t(parent(i))]);
+        }
+      }
+    }
     std::vector<std::pair<std::uint32_t, Box>> under;  // flat nodes painted so far
-    for (std::uint32_t i : paint_order(children, roots, s)) {
+    for (std::uint32_t i : paint_order(children, roots, ordered, s)) {
       const eval::EvaluatedNode& x = s.nodes[i];
       std::uint64_t h = look(x);
       if (!h) continue;
@@ -138,13 +151,7 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
       if (x.paints)
         for (const auto* use : {&x.paints->fill, &x.paints->stroke})
           if (*use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft) {  // and what the picture is of
-            std::vector<std::uint32_t> stack{(*use)->source};
-            while (!stack.empty()) {
-              const std::uint32_t m = stack.back();
-              stack.pop_back();
-              h = mix(h, look(s.nodes[m])) | 1;
-              stack.insert(stack.end(), below[m].begin(), below[m].end());
-            }
+            for (const std::uint32_t m : eval::may_hold((*use)->source, below, ordered)) h = mix(h, look(s.nodes[m])) | 1;
           }
       if (whole(x)) {
         out[i] = h;
@@ -215,9 +222,11 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
   const std::size_t tenths = instants.count();
   auto frame = [&](std::size_t k) { return k < tenths ? instants.frame(k) : instants.frames - 1; };
   const std::size_t samples = tenths + (instants.frame(tenths - 1) != instants.frames - 1);
-  std::vector<std::vector<std::uint64_t>> looks(samples);  // by instant, by node
-  each_look(*c, evaluator, samples, frame, false,
-            [&](std::size_t k, std::vector<std::uint64_t>&& seen) { looks[k] = std::move(seen); });
+  std::vector<std::vector<std::uint64_t>> looks(samples);  // by instant, by node; last, the picture with nothing in it
+  each_look(*c, evaluator, samples, frame, false, [&](std::size_t k, std::vector<std::uint64_t>&& seen) {
+    seen.push_back(std::none_of(seen.begin(), seen.end(), [](std::uint64_t h) { return h; }));
+    looks[k] = std::move(seen);
+  });
 
   // Each rest, as samples [first, last]. The frames between two samples are not looked at, so a rest
   // is known to hold from its first sample to its last, and its last sample is the frame taken.
@@ -227,7 +236,7 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
   const std::size_t least = instants.in(options.rest);
   std::vector<Rest> rests;
   std::vector<char> changed(samples);  // since the sample before
-  for (std::uint32_t i = 0; i < n; ++i)
+  for (std::uint32_t i = 0; i <= n; ++i)
     for (std::size_t k = 0; k < samples;) {
       std::size_t end = k + 1;
       while (end < samples && looks[end][i] == looks[k][i]) ++end;

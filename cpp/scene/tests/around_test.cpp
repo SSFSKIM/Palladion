@@ -114,17 +114,63 @@ TEST(SceneAround, AThingIsStillWhileItRests) {
   const auto n = s.thing(-3, 0, 1);
   s.slide(n, 60, 60, {-3, 0, 1}, {3, 0, 1});
   const auto d = all(s.open(180));
-  const auto held = [&](std::size_t f) { return d[f]->around->keys.at(0).seen->scene3->draws.size(); };
+  const auto held = [&](std::size_t f) { return d[f]->around->keys.at(0).seen->scene3->draw_count; };
   EXPECT_EQ(held(0), 2u);
   EXPECT_EQ(held(90), 1u);
   EXPECT_EQ(held(179), 2u);
   EXPECT_TRUE(d[0]->around->moving.empty());
   ASSERT_EQ(d[90]->around->moving.size(), 1u);
   EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, 0}));
-  EXPECT_LT(d[60]->around->moving[0].loose, .05) << "it was still a frame ago";
+  EXPECT_LT(d[60]->around->moving.at(0).loose, .05) << "it was still a frame ago";
   EXPECT_LT(d[119]->around->moving[0].loose, .05) << "and is in a frame";
   EXPECT_EQ(d[90]->around->moving[0].loose, 1);
   EXPECT_NE(d[0]->around->keys[0].seen->digest, d[179]->around->keys[0].seen->digest) << "it stands elsewhere";
+}
+
+/// A floor and a thing with an image on it, all of whose texels say `value`; `wanders`: the image goes over it from frame 60 to 120.
+std::vector<std::shared_ptr<const FrameDescription>> with_image(S::SurfaceMapKind kind, std::uint8_t value, bool wanders) {
+  Room s;
+  const auto n = s.thing(-3, 0, 1);
+  flatbuffers::FlatBufferBuilder fb;
+  const std::vector<double> p{-1, -1, 0, 1, -1, 0, 0, 1, 0}, uv{0, 0, 1, 0, 0, 1};
+  const std::vector<std::uint32_t> at{0, 1, 2};
+  fb.Finish(S::CreateMeshDataDirect(fb, &p, nullptr, &uv, &at));
+  S::MeshResourceT m;
+  m.data = std::make_unique<S::ResourceRef>(s.ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
+  s.pkg->composition->nodes[n]->kind.AsSurface()->source.Set(std::move(m));
+  S::ImagePaintT i;
+  i.data = std::make_unique<S::ResourceRef>(s.ref(image_data(2, 1, std::vector<std::uint8_t>(8, value))));
+  S::NodeKindUnion q;
+  q.Set(std::move(i));
+  auto map = std::make_unique<S::SurfaceMapT>();
+  map->kind = kind;
+  map->paint = std::make_unique<S::PaintUseT>();
+  map->paint->node = s.add(std::move(q), 0, "ImagePaint");
+  const auto image = map->paint->node;
+  auto& to = *s.pkg->composition->nodes[n]->kind.AsSurface();
+  to.maps.push_back(std::move(map));
+  if (kind == S::SurfaceMapKind::Cut) to.cut = .5;
+  if (wanders) s.slide(image, 60, 60, {0, 0, 0}, {1, 0, 0});
+  return all(s.open(180));
+}
+
+// A thing is still where what lets light through it is: holes that wander over it move it, another picture does not.
+TEST(SceneAround, HolesThatWanderMoveAThing) {
+  for (const auto kind : {S::SurfaceMapKind::Cut, S::SurfaceMapKind::Color}) {
+    const auto d = with_image(kind, 200, true);
+    EXPECT_EQ(d[0]->around->still, (std::vector<std::uint8_t>{1, 1}));
+    EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, kind == S::SurfaceMapKind::Color}));
+    if (kind == S::SurfaceMapKind::Color) EXPECT_EQ(keys_of(*d[90]->around), keys_of(*d[0]->around)) << "a colour that wanders is another key view";
+  }
+}
+
+// An edit of a colour lights no key view again; one of a hole does.
+TEST(SceneAround, AnotherColourIsNoOtherKeyView) {
+  for (const auto kind : {S::SurfaceMapKind::Cut, S::SurfaceMapKind::Color}) {
+    const auto a = with_image(kind, 200, false), b = with_image(kind, 60, false);
+    EXPECT_NE(a[0]->digest, b[0]->digest);
+    EXPECT_EQ(keys_of(*a[0]->around) == keys_of(*b[0]->around), kind == S::SurfaceMapKind::Color);
+  }
 }
 
 // A cut costs key views, so what moves in many short parts, one after another, does not cut the scene at each.
@@ -138,6 +184,30 @@ TEST(SceneAround, ShortRestsAreNotStretchesOfTheirOwn) {
     for (const ir::Hash& h : keys_of(*f->around))
       if (std::ranges::find(seen, h) == seen.end()) seen.push_back(h);
   EXPECT_LE(seen.size(), 4u);
+}
+
+// Frames that follow one another and are alike say the same, so that it is all one which of them is drawn for all: in the
+// middle of a rest too short to be a stretch of its own, and at a stretch's end.
+TEST(SceneAround, FramesThatAreAlikeSayTheSame) {
+  Room s;
+  const auto n = s.thing(-3, 0, 1);
+  for (std::int64_t k = 0; k < 4; ++k) s.slide(n, 60 + 50 * k, 40, {double(k), 0, 1}, {double(k + 1), 0, 1});
+  s.slide(s.eye, 20, 20, {0, 0, 10}, {2, 0, 10});
+  const auto o = s.open(300);
+  for (const int steps : {1, 8}) {
+    eval::Shutter shutter;
+    shutter.steps = steps;
+    Worker w(o);
+    std::size_t rests = 0;
+    for (const auto& run : o->runs(0, 300, shutter)) {
+      ir::Diagnostics x;
+      const auto first = w.describe(run.first, shutter, x);
+      ASSERT_TRUE(first && first->around) << messages(x);
+      rests += run.length > 5 && !first->around->moving.empty();
+      for (std::int64_t f = run.first; f < run.first + run.length; ++f) EXPECT_EQ(w.describe(f, shutter, x)->digest, first->digest) << f << ", " << steps;
+    }
+    EXPECT_GT(rests, 0u) << "a thing rests in a stretch in which it moves";
+  }
 }
 
 // The same words from every worker, in any order, and from the evaluator's own snapshots.
@@ -181,16 +251,17 @@ TEST(SceneAround, GlassIsWhatIsNeverOpaque) {
     const auto d = w.describe(f, {1}, x);
     ASSERT_TRUE(d) << messages(x);
     std::size_t clear = 0;
-    for (const Draw3& draw : d->scene3->draws) {
+    d->scene3->each_draw([&](std::uint32_t, const Draw3& draw) {
       clear += draw.translucent;
       EXPECT_EQ(draw.translucent, draw.material.base_color[3] < 1) << f << ": " << draw.entity;
       EXPECT_LE(draw.material.base_color[3], 1) << f << ": " << draw.entity;
       EXPECT_EQ(draw.glass, draw.translucent && want.at(draw.entity)) << f << ": " << draw.entity;
-    }
+    });
     EXPECT_EQ(clear, f == 40 ? 5u : 3u);
     const auto back = describe_snapshot(to_snapshot(*d), x);
     ASSERT_TRUE(back) << messages(x);
-    EXPECT_EQ(back->scene3->hash, d->scene3->hash);
+    ASSERT_EQ(back->scene3->draw_count, d->scene3->draw_count);
+    d->scene3->each_draw([&](std::uint32_t i, const Draw3& draw) { EXPECT_EQ(back->scene3->draw(i).glass, draw.glass) << f << ": " << draw.entity; });
   }
 }
 

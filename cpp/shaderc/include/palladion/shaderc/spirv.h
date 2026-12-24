@@ -92,10 +92,11 @@ std::vector<Fault> scan(const Module& module, const Given& given);
 /// by a step in one direction towards a limit with a greatest value, whatever the shader is given and reads: such a shader
 /// ends. Of a module that scan() found nothing in.
 struct Work {
-  /// A loop's most rounds, and one pixel's operations above which its author is advised, and above which it is refused. At
-  /// 1920 x 1080 the first is around a second a frame on an L4, the second minutes.
-  static constexpr double kMostRounds = 1 << 20, kAdvised = 2.5e6, kMost = 1e9;
-  static constexpr double kReadAsOperations = 32;
+  /// A loop's most rounds, and one pixel's operations above which its author is advised, and above which it is refused.
+  /// Measured (cpp/render/package/tests/shader_cost.cpp): at 1920 x 1080 the first is a sixth of a second a frame on an L4
+  /// and a second on an M2 Pro, which draws no wider a frame than 3840 with it; the second is minutes.
+  static constexpr double kMostRounds = 1 << 20, kAdvised = 1.3e6, kMost = 1e9;
+  static constexpr double kReadAsOperations = 50;
 
   std::uint64_t operations = 0;  // on one number, in additions
   std::uint64_t reads = 0;       // of a texel, or of the few a sampler joins
@@ -104,7 +105,10 @@ struct Work {
 Work work(const Module& module, const Given& given);
 
 /// The words to ship: without names, lines and files, and with no product and sum contracted into one rounding.
-std::vector<std::uint32_t> shipped(const Module& module);
+/// `differ`: one dispatch runs it with other textures and samplers from one thread to the next, as a material's kernel does,
+/// which shades surfaces of many values at once. A device has to be told where one is used (NonUniform), and an author's
+/// own Load or SampleGrad does not say it.
+std::vector<std::uint32_t> shipped(const Module& module, bool differ = false);
 
 /// A texture of a run. `texel` gives four components' bits, within the size of `level`.
 struct RunTexture {
@@ -134,7 +138,8 @@ struct Outcome {
 class Runner {
  public:
   Runner(const Module& module, const Given& given);
-  /// `push`: the pushed block's leaves, where a handle's first word is an index into `resources`.
+  /// `push`: the pushed block's leaves, where a handle's first word is an index into `resources`. A texture's texels may
+  /// come from another run of this same one, and what they throw goes through.
   Outcome run(std::span<const std::uint32_t> push, std::array<std::uint32_t, 3> thread, std::span<const RunResource> resources, std::uint64_t most_steps);
 
  private:

@@ -31,7 +31,7 @@ from palladion.core import Node
 
 from .frame import frame_of
 from .handle import Mobject
-from .membership import _PROBE, drawn_through, held, register_owner
+from .membership import _PROBE, _affine, drawn_through, held, register_owner
 
 _CONTAINERS = ("FlexContainer", "GridContainer")
 
@@ -93,8 +93,8 @@ class Owner(Mobject):
     def _member_linear(self, member: Mobject) -> np.ndarray:
         """The linear part of `_member_groups` for `member`, read through it: what a
         vector (a shift) needs."""
-        (a, _), = self._member_groups(member, [(_PROBE.copy(), (None, None, None))])
-        return (a[1:] - a[0]).T
+        (a, off), = self._member_groups(member, [(_PROBE.copy(), (None, None, None))])
+        return _affine(a, off)[0]
 
     # A change of the members settles this owner and those above it (`Mobject._members_changed`):
     # the node's children are the members' nodes, in paint order, whichever of `add`,
@@ -118,12 +118,18 @@ class Owner(Mobject):
         nodes): that owner reads and moves it, through its transform."""
         return skip if self.RIGID else skip | drawn_through(self)
 
+    def _boxed(self, member: Mobject) -> bool:
+        """Whether `member`, a handle this owner's node holds, counts in its box: a layer's clip and mask do not."""
+        return True
+
     def _drawn_groups(self, anchors: bool, placed: bool = False) -> list:
         """The point groups of what this owner's node holds, each mapped through
         `_member_groups`: in the coordinates this owner is drawn in. `placed`: as
         placement reads take them, a member that gives a box (`_base_box`) by its box."""
         out = []
         for h in held(self):
+            if not self._boxed(h):
+                continue
             if not (h._owns_members() and not h.RIGID) and not (h._reads_own(anchors) if placed else h._carries()):
                 continue
             out.extend(self._read_member(h, anchors, placed))
@@ -155,10 +161,10 @@ class Owner(Mobject):
 
     def _gives_boxes(self) -> bool:
         """Its own box, or one a member it draws gives (through grouping owners)."""
-        return super()._gives_boxes() or any(h._gives_boxes() for h in held(self))
+        return super()._gives_boxes() or any(h._gives_boxes() for h in held(self) if self._boxed(h))
 
     def _has_own_points(self) -> bool:
-        return self.RIGID and any(h._carriers() for h in held(self))
+        return self.RIGID and any(h._carriers() for h in held(self) if self._boxed(h))
 
 
 class LayoutOwner(Owner):

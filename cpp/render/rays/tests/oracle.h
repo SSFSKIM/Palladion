@@ -33,6 +33,7 @@ struct Answer3 {
   U draw = 0;  // and one
   double at = 0;
   double facing = 1;  // the cosine between the ray and the normal of what it met: along a surface, rounding moves `at` further
+  double edge = 0;    // the longest of its triangle
   U layers = 0;
   double through = 1;
   bool near_edge = false;  // the ray passes some triangle's edge by less than rounding can tell, or two at one distance
@@ -44,9 +45,9 @@ class Oracle {
   Oracle(std::shared_ptr<const scene::FrameDescription> d, const regions::ResourceFn& resources,
          const std::map<U, std::vector<float>>& streams, U steps)
       : d_(std::move(d)) {
-    const auto& draws = d_->scene3->draws;
-    for (U i = 0; i < draws.size(); ++i) {
-      const auto& draw = draws[i];
+    const auto& scene = *d_->scene3;
+    for (U i = 0; i < scene.draw_count; ++i) {
+      const auto& draw = scene.draw(i);
       if (!draw.casts_shadows) continue;
       if (draw.kind == scene::Draw3::Kind::Mesh) {
         auto [it, fresh] = meshes_.try_emplace(draw.mesh);
@@ -54,10 +55,10 @@ class Oracle {
       }
     }
     for (U m = 0; m < kMoments; ++m)
-      for (U i = 0; i < draws.size(); ++i) {
-        const auto& draw = draws[i];
+      for (U i = 0; i < scene.draw_count; ++i) {
+        const auto& draw = scene.draw(i);
         if (!draw.casts_shadows) continue;
-        const auto& at = draw.model[std::min<std::size_t>(draw.model.size() - 1, moment_step(m, steps))];
+        const auto at = seen_from(draw.model[std::min<std::size_t>(draw.model.size() - 1, moment_step(m, steps))], scene.origin);
         Placed3 p;
         p.draw = i, p.glass = draw.translucent, p.alpha = draw.material.base_color[3];
         if (!inverse(at, p.back)) continue;
@@ -104,6 +105,8 @@ class Oracle {
           const D3 normal = crossed(e1, e2);
           most = at, out.draw = p.draw + 1, out.at = at;
           out.facing = std::abs(det) / std::sqrt(dotted(to, to) * dotted(normal, normal));
+          const D3 e3 = e2 - e1;
+          out.edge = std::sqrt(std::max({dotted(e1, e1), dotted(e2, e2), dotted(e3, e3)}) * dotted(d, d) / dotted(to, to));
         }
       }
     }
@@ -195,19 +198,24 @@ class Oracle {
   std::array<std::vector<Placed3>, kMoments> moments_;
 };
 
+/// A Mac (M2 Pro) finds a long thin triangle off its place by up to 6e-6 of its length: a strip of 120 m x 0.6 m by 0.5 mm.
+/// Cut across into triangles as long as they are wide it is as exact as elsewhere.
+inline double slack_of(const gpu::Device& d) { return d.facts().backend == gpu::Backend::Metal ? 1e-5 : 0; }
+
 /// What of the device's answers is not the oracle's: rays that pass an edge closer than either can tell are counted apart.
 struct Compared {
   U rays = 0, met = 0, glass = 0, at_edges = 0, wrong = 0;
   std::string first;  // of the wrong ones
 };
-inline Compared compare(const std::vector<Ray>& rays, const std::vector<Hit>& hits, const std::vector<Answer3>& answers) {
+/// `slack`: how far off its plane a device may find a triangle, for each metre of its longest edge.
+inline Compared compare(const std::vector<Ray>& rays, const std::vector<Hit>& hits, const std::vector<Answer3>& answers, double slack) {
   Compared c;
   for (std::size_t i = 0; i < rays.size(); ++i) {
     const Hit& h = hits[i];
     const Answer3& a = answers[i];
     ++c.rays, c.met += a.draw != 0, c.glass += a.layers != 0;
     const float* o = rays[i].from;
-    const double apart = 2e-4 * std::max(1., a.at) + 2e-6 * (std::abs(o[0]) + std::abs(o[1]) + std::abs(o[2])) / std::max(a.facing, 1e-3);
+    const double apart = 2e-4 * std::max(1., a.at) + (2e-6 * (std::abs(o[0]) + std::abs(o[1]) + std::abs(o[2])) + slack * a.edge) / std::max(a.facing, 1e-3);
     const bool same = h.draw == a.draw && std::abs(h.at - a.at) <= apart && h.layers == a.layers &&
                       std::abs(h.through - a.through) < 1e-4;
     if (same) continue;

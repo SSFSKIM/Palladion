@@ -5,6 +5,7 @@
 // (encode_seam.h), a sink that fails mid-stream or cannot be made.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <fstream>
@@ -18,7 +19,6 @@
 #include "encode_seam.h"
 #include "jobs_fixture.h"
 #include "skeleton_package.h"
-#include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/media/process.h"
 #include "palladion/rhi/rhi.h"
 
@@ -80,10 +80,10 @@ struct Scene {
                                          out.c_str(), 4, 2, 32, hash.c_str(), true, nullptr, false, 1, 0, -1, nullptr, renderer));
     return daemon.call<W::SheetReply>("sheet", b);
   }
-  const W::ChunkPlanReply* chunk_plan(const char* renderer) {
+  const W::ChunkPlanReply* chunk_plan(const char* renderer, const char* preset = "preview") {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
-                                             W::CreateRenderSettingsDirect(b, "preview", kW, kH), "readback", renderer));
+                                             W::CreateRenderSettingsDirect(b, preset, kW, kH), "readback", renderer));
     return daemon.call<W::ChunkPlanReply>("chunk_plan", b);
   }
   // All of a plan's chunks, under `out`.
@@ -583,18 +583,17 @@ TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
   EXPECT_EQ(count(store / epoch.substr(0, 16)), 2u);
 }
 
-// Who draws a picture that somebody asks an idle daemon for: whom the request names, and else the platform's default, but the
-// present renderer for what the loop refuses. The keys are those of who drew it.
-TEST(CacheJobsGpu, APicturesRendererIsTheOneItNamesOrTheDefaults) {
+// Who draws a picture that somebody asks an idle daemon for: whom the request names, and else the loop, but the present
+// renderer for what the loop refuses. The keys are those of who drew it.
+TEST(CacheJobsGpu, APicturesRendererIsTheOneItNamesOrTheLoop) {
   if (!have_device()) GTEST_SKIP();
   Scene s;
   const fs::path out = s.daemon.dir / "a.png";
-  const std::string usual = palladion::daemon::ipc::kLoopByDefault ? "loop" : "present";
   for (const std::string by : {"", "present", "loop"}) {
     const auto* p = s.frame(3, out, true, by.c_str());
     ASSERT_TRUE(p->outcome()->ok()) << diagnostics(p->outcome());
     const std::string who = p->renderer()->str();
-    EXPECT_EQ(who, by.empty() ? usual : by);
+    EXPECT_EQ(who, by.empty() ? "loop" : by);
     EXPECT_EQ(p->render_key()->str(), s.keys({3}, who.c_str())->render_keys()->Get(0)->str());
     const auto* sheet = s.sheet(s.daemon.dir / "sheet.png", by.c_str());
     ASSERT_TRUE(sheet->outcome()->ok()) << diagnostics(sheet->outcome());
@@ -605,16 +604,16 @@ TEST(CacheJobsGpu, APicturesRendererIsTheOneItNamesOrTheDefaults) {
   ASSERT_TRUE(refused->outcome()->ok()) << diagnostics(refused->outcome());
   EXPECT_EQ(refused->renderer()->str(), "present");
   EXPECT_THROW(s.frame(3, out, true, "loop", "shared"), std::exception);
-  if (palladion::daemon::ipc::kLoopByDefault) try {  // the present renderer has no such 2D function: the loop's reason stays
-      s.frame(3, out, true, "", "shared", "coverage2d");
-      ADD_FAILURE() << "drawn";
-    } catch (const std::exception& e) {
-      EXPECT_NE(std::string(e.what()).find("preset shared"), std::string::npos) << e.what();
-    }
+  try {  // the present renderer has no such 2D function: the loop's reason stays
+    s.frame(3, out, true, "", "shared", "coverage2d");
+    ADD_FAILURE() << "drawn";
+  } catch (const std::exception& e) {
+    EXPECT_NE(std::string(e.what()).find("preset shared"), std::string::npos) << e.what();
+  }
   EXPECT_THROW(s.frame(3, out, true, "another"), std::exception);
 }
 
-// What only the loop draws goes to it wherever nobody names a renderer, on a Mac too: pictures, a video, and `render` with
+// What only the loop draws goes to it wherever nobody names a renderer: pictures, a video, and `render` with
 // `keys`, which have to agree. The present renderer, asked for by name, still says what its frames' keys are (an author's
 // first picture, drawn without the gradient, is compared by them) and refuses the frame that shows the gradient.
 TEST(CacheJobsGpu, APackageThatOnlyTheLoopDrawsIsTheLoops) {
@@ -648,12 +647,18 @@ TEST(CacheJobsGpu, APackageThatOnlyTheLoopDrawsIsTheLoops) {
   } catch (const std::exception& e) {
     EXPECT_NE(std::string(e.what()).find("painted by a gradient"), std::string::npos) << e.what();
   }
-  // Where the loop refuses it too, the author reads both reasons.
+  // Where the loop refuses it, nobody draws it, and the author reads both reasons.
   try {
     const auto* drawn = s.frame(3, out, true, "", "shared");
     EXPECT_FALSE(drawn->outcome()->ok());
   } catch (const std::exception& e) {
-    for (const char* why : {"painted by a gradient", "; and the frame loop: ", "preset shared"})
+    for (const char* why : {"painted by a gradient", "which only the frame loop draws", "preset shared"})
+      EXPECT_NE(std::string(e.what()).find(why), std::string::npos) << why << ": " << e.what();
+  }
+  try {  // nor the files of a video
+    EXPECT_FALSE(s.chunk_plan("", "shared")->outcome()->ok());
+  } catch (const std::exception& e) {
+    for (const char* why : {"painted by a gradient", "which only the frame loop draws", "preset shared"})
       EXPECT_NE(std::string(e.what()).find(why), std::string::npos) << why << ": " << e.what();
   }
 }
@@ -794,6 +799,70 @@ TEST(CacheJobsGpu, PicturesBesideTheLoopsVideoAreTheLoops) {
       EXPECT_EQ(shown(beside / fs::relative(e.path(), alone)), shown(e.path())) << e.path();
     }
   EXPECT_EQ(files, plan->chunks()->size());
+}
+
+// A film that is planned while it is drawn, left for another job after each chunk: the same request goes on from there, and
+// at the end the keys, the chunks and every chunk's bytes are those of a film nobody interrupted. No chunk is made twice.
+TEST(CacheJobsGpu, AFilmLeftForAnotherJobIsFinishedByTheRequestsAfterIt) {
+  if (!have_device()) GTEST_SKIP();
+  Scene film(sliding_square(1500));
+  const auto ask = [&](const fs::path& out) {
+    flatbuffers::FlatBufferBuilder b;
+    const std::vector refs{W::CreatePackageRefDirect(b, film.pkg.c_str(), film.hash.c_str())};
+    const std::vector parts{W::CreateChunkPartDirect(b, 0), W::CreateChunkPartDirect(b, 0, 100, 700)};
+    const auto set = W::CreateRenderSettingsDirect(b, "preview", 320, 180);
+    const auto id = b.CreateString(schema_id()), sink = b.CreateString("hardware"), to = b.CreateString(out.string()), by = b.CreateString("loop");
+    const auto rv = b.CreateVector(refs);
+    const auto pv = b.CreateVector(parts);
+    W::ChunkEncodeRequestBuilder q(b);
+    q.add_jobs_schema(id), q.add_settings(set), q.add_sink(sink), q.add_out(to), q.add_renderer(by), q.add_packages(rv), q.add_parts(pv);
+    b.Finish(q.Finish());
+    fs::create_directories(out);
+    return film.daemon.call<W::ChunkEncodeReply>("chunk_encode", b);
+  };
+  const auto files = [](const fs::path& in) {
+    std::map<std::string, std::vector<std::uint8_t>> all;
+    for (const auto& e : fs::recursive_directory_iterator(in))
+      if (e.is_regular_file() && e.path().filename() == "stream.hevc") all[fs::relative(e.path(), in).string()] = bytes_of(e.path());
+    return all;
+  };
+  const W::ChunkEncodeReply* whole = nullptr;
+  try {
+    whole = ask(film.daemon.dir / "alone");
+  } catch (const JobError& x) {
+    if (std::string(x.what()).find("no hardware sink") != std::string::npos && !std::getenv("PALLADION_REQUIRE_HARDWARE_ENCODER"))
+      GTEST_SKIP() << x.what();
+    throw;
+  }
+  ASSERT_TRUE(whole->outcome()->ok()) << diagnostics(whole->outcome());
+  if (whole->by_plans() && !std::getenv("PALLADION_REQUIRE_HARDWARE_ENCODER")) GTEST_SKIP() << "no hardware sink";
+  ASSERT_FALSE(whole->unfinished());
+  film.daemon.waiting = [] { return palladion::daemon::Waiting::Edit; };
+  std::set<std::string> made;
+  const W::ChunkEncodeReply* last = nullptr;
+  int requests = 0;
+  do {
+    last = ask(film.daemon.dir / "left");
+    ASSERT_TRUE(last->outcome()->ok()) << diagnostics(last->outcome());
+    ASSERT_FALSE(last->by_plans());
+    for (const auto* c : *last->done()) EXPECT_TRUE(made.insert(c->key()->str()).second) << "made twice";
+  } while (last->unfinished() && ++requests < 100);
+  EXPECT_GT(requests, 0) << "it left for nobody";
+  EXPECT_FALSE(last->unfinished());
+  EXPECT_EQ(made.size(), whole->done()->size());
+  ASSERT_EQ(last->parts()->size(), 2u);
+  for (std::uint32_t i = 0; i < 2; ++i) {
+    const auto *a = whole->parts()->Get(i), *b = last->parts()->Get(i);
+    EXPECT_TRUE(std::ranges::equal(*a->frame_keys(), *b->frame_keys())) << i;
+    ASSERT_EQ(a->chunks()->size(), b->chunks()->size()) << i;
+    for (std::uint32_t k = 0; k < a->chunks()->size(); ++k) {
+      EXPECT_EQ(a->chunks()->Get(k)->key()->str(), b->chunks()->Get(k)->key()->str());
+      EXPECT_EQ(a->chunks()->Get(k)->first(), b->chunks()->Get(k)->first());
+    }
+  }
+  const auto alone = files(film.daemon.dir / "alone");
+  EXPECT_EQ(alone.size(), made.size());
+  EXPECT_TRUE(alone == files(film.daemon.dir / "left")) << "a chunk has other bytes";
 }
 
 // A sink that cannot be made leaves no temporary behind (the NV12 file is created before it).

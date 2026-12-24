@@ -10,6 +10,8 @@ std::string validate(const VideoFormat& f) {
                ": the width must be a positive multiple of 4 and the height a positive multiple of 2";
     if (f.rate.num == 0 || f.rate.den == 0) return "frame rate " + f.rate.str() + " is not positive";
     if (f.bits != 8 && f.bits != 10) return "samples of " + std::to_string(f.bits) + " bits: a video has 8 or 10";
+    if (f.output != ir::OutputTransform::Srgb && f.bits != 10)
+        return "a video in " + std::string(ir::name(f.output)) + " has samples of 10 bits, not " + std::to_string(f.bits);
     return {};
 }
 
@@ -19,18 +21,19 @@ std::string validateEightBits(const VideoFormat& f) {
     return why;
 }
 
-std::vector<std::string> ffmpegTagArgs() {
-    return {"-color_primaries", kVideoTags.primariesName, "-color_trc", kVideoTags.transferName,
-            "-colorspace",      kVideoTags.matrixName,    "-color_range", kVideoTags.rangeName,
-            "-chroma_sample_location", kVideoTags.chromaLocationName};
+std::string outputSettings(const VideoFormat& f) {
+    return f.output == ir::OutputTransform::Srgb ? "" : " " + std::string(ir::name(f.output));
 }
 
-std::string hevcMetadataFilter() {
-    return "hevc_metadata=colour_primaries=" + std::to_string(kVideoTags.primaries) +
-           ":transfer_characteristics=" + std::to_string(kVideoTags.transfer) +
-           ":matrix_coefficients=" + std::to_string(kVideoTags.matrix) +
-           ":video_full_range_flag=" + std::string(kVideoTags.fullRange ? "1" : "0") +
-           ":chroma_sample_loc_type=" + std::to_string(kVideoTags.chromaLocation);
+std::vector<std::string> ffmpegTagArgs(const ColourTags& t) {
+    return {"-color_primaries", t.primariesName, "-color_trc", t.transferName, "-colorspace", t.matrixName,
+            "-color_range", t.rangeName, "-chroma_sample_location", t.chromaLocationName};
+}
+
+std::string hevcMetadataFilter(const ColourTags& t) {
+    return "hevc_metadata=colour_primaries=" + std::to_string(t.primaries) + ":transfer_characteristics=" + std::to_string(t.transfer) +
+           ":matrix_coefficients=" + std::to_string(t.matrix) + ":video_full_range_flag=" + std::string(t.fullRange ? "1" : "0") +
+           ":chroma_sample_loc_type=" + std::to_string(t.chromaLocation);
 }
 
 }  // namespace palladion::media

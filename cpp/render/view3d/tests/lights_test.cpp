@@ -30,7 +30,7 @@ TEST(View3dLights, EveryStepsLightIsTierOnes) {
   b.fill({{{.25f, .5f, .75f}, {1, 1, 1}}, {0, 0, 1, 1}});
   scene::Draw3 d;
   d.domain = schema::RadiometricDomain::SceneReferred;  // else no light shows
-  d.model = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+  d.model = {scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
   b.draw3(d);
   b.overlay_step({});
   const auto desc = b.finish();
@@ -56,8 +56,8 @@ TEST(View3dLights, EveryStepsLightIsTierOnes) {
     EXPECT_NE(u.lightE[2][0], 0) << k;
     // Straight up, straight down: the same as ever under a sky that is so, and two thirds of overhead to one of horizon.
     const double fill = k < 2 ? .25 : 1;
-    EXPECT_NEAR(u.env[0] + u.lightDir[0][3], ((k ? (2 * 4 + 1) / 3. : 1) + fill) * exposure, 1e-6) << k;
-    EXPECT_NEAR(u.env[0] - u.lightDir[0][3], ((k ? .5 : 1) + fill) * exposure, 1e-6) << k;
+    EXPECT_NEAR(u.env[0] + u.lightDir[6][3], ((k ? (2 * 4 + 1) / 3. : 1) + fill) * exposure, 1e-6) << k;
+    EXPECT_NEAR(u.env[0] - u.lightDir[6][3], ((k ? .5 : 1) + fill) * exposure, 1e-6) << k;
   }
 }
 

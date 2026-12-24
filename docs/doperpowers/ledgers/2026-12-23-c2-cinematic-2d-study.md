@@ -52,6 +52,18 @@ By eye, on the moving clips, by whoever made each shot and by me on stills and f
 
 Two beliefs did not hold. The varying line and the boiling line, which every account of hand-drawn film puts first, came near the end once the drawing was good. And Klaus's light is not computed from form: its makers tried that and dropped it for shapes drawn by hand, few of them, with edges that are hard and soft in turn (sources in `research/making-of.md`).
 
+**The scholar's light, taken apart** (added 2026-12-24). The share of the picture's pixels that change by more than 12 codes of 255 when one thing is left out, mean of frames 20, 72, 96, 120 and 150. The share measures area, not importance; the order by eye is the maker's, on sequences of frames, but for the two last rows, which this session judged on the five stills.
+
+| Left out | Pixels changed | By eye |
+|---|---|---|
+| Light on the form | 15.9% | first: he becomes a sticker on a painting |
+| His shadow on the shelves | 13.2% | less depth and drama |
+| Edges varied in softness: all soft / all hard | 9.3% / 3.2% | airbrushed / cut paper, still attractive |
+| Brush marks | 4.2% | smooth digital cloth beside a painted room |
+| Rim, light through thin parts, bounce | 1.6% | few would name it |
+| Hard shadow of one part on another | 1.9% | he is a little flatter, the beard stands off less; ranked between brush marks and rim |
+| Dark where parts touch | 0.1% | not seen |
+
 ## What the engine lacks
 
 Ranked by what a viewer sees. Costs are GPU milliseconds a frame on an L4, 1080p / 4K. **B**: measured by itself on an L4 for this study, without held clocks. **C**: `C4`'s estimate, right within a factor of two. **G**: a guess from published work.
@@ -135,6 +147,31 @@ Names are proposals; `C3` settles them.
 - The makers' first versions with an ingredient left out flattered the target in places; six of shot 3's were corrected. The order in the table is by eye.
 - The counts of what a frame is made of are complete for shots 1, 2 and 4, and for shot 3 only for lines, new drawings and layers.
 - These four shots are development scenes from now on. Whatever is tuned on them is judged on others.
+
+## How far beyond these four shots
+
+Asked by the owner on 2026-12-24: "To what extent is what we're building specific to the scholar or few references, or are we building general cinematic 2D?"
+
+The mechanisms are general, and their priority and first defaults come from 33 seconds of film. So the plans were read against kinds of moment that the four shots don't hold. This is a reading of the design pages, not a trial: nothing here was drawn.
+
+| Kind of moment | What carries it | Missing |
+|---|---|---|
+| Two figures who touch, or hand something over | One figure's part before or behind another's for a time; a hand that reaches another's mark | Little. Whether two figures share the heights that throw shadows is not said |
+| **Wind in leaves, grass, a flock** | A table of rows and `Copies` of a child, 2D and 3D in one form: place, turn, size, tint, which child, paint order (`2026-12-24-table-of-rows.md`; the author's words are `P.Rows` and `P.Copies`) | Nothing in the plan; not built yet. A copy's own time, so that they don't all move alike, is settled (below). Drawing them in 2D is `render-research`'s, after layers in the world |
+| **A crowd that acts** | Loops of drawings, as in shot 3 | The same, for a rig at many moments. The boy of `C2`'s rigs takes 0.61 ms a frame to describe on a loaded machine, so fifty of him would take about 30 (multiplied, not measured) |
+| **A cape, a curtain, a sail, a wide skirt** | Loose chains for strips; drawn keys | No plan for a sheet with folds in 2D |
+| **One character through many cuts** | The same rig again; a new angle is a new picture | Nothing keeps a design the same from picture to picture, or says where a character's drawings live between scenes |
+| Water, glass, heat, a reflection that ripples | Displacement is in `C2`'s acceptance | Set aside there as "a node of their own"; not designed yet |
+| Wet wash that spreads, ink that runs | The paint from mixed fields, on a picture of when each place is reached | The engine's part is built on `c2/rest-light` (`FieldPaint` with `FieldOffset`); not tried on a wash, and an author has no word for it |
+| Smears and other drawn speed | Drawings exchanged | Nothing derived from the motion; small |
+| Painted daylight, several lights, dappled shade | Any number of lights on a form; pictures as masks | Not tried; the only painterly target is one lamp at night. Dappled shade waits for the shadow of one part on another |
+| A camera round a thing | Leaning layers, paintings on surfaces in 3D | Designed, not built |
+| Animals | A walk's table with more feet; forms and bends as for people | Planned after face and hands |
+| Speech | | Later, by the owner's choice |
+
+**Settled the same day, not built yet: a copy's own time.** The first reading of this section said that many copies of one drawing had no plan in 2D. That was wrong: the table of rows holds for 2D as it stands. What it lacked for wind, a flock or a crowd that acts was a time of its own for each copy. The interface ledger now reserves it, in the row "Time of its own", as one record for a layer and for a copy: which frame's moment something is drawn at (holds), and which second (a delay, a loop, slower, backwards); a copy's columns may stand in both. Copies that differ in place, turn, size and tint cost a map each on the GPU. Copies that differ in shape cost an outline each, but copies whose times are equal share one, so a loop held to twelve drawings costs twelve outlines however large the crowd is. An animator works that way too. `C2-rigs` builds the record, `C3` its words, `render-research` the drawing. The other gaps can be closed behind what is being built.
+
+**Judging.** One held-out shot, with one in reserve, shows that the tools hold for another figure under another light. It can't show that they are general. That takes a set of short shots, each unlike the four, made from the documentation alone by sessions that built none of it.
 
 ## The owner's answers
 

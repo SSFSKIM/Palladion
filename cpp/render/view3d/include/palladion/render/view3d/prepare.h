@@ -5,32 +5,57 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
 #include <vector>
 
+#include "palladion/ir/light.h"
 #include "palladion/render/exprnodes/groups.h"
+#include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/resources.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::view3d {
 
-inline constexpr std::uint32_t kMaxLights = 8;
-inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 4;
+inline constexpr std::uint32_t kMaxLights = ir::kMostLamps;
+inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 256, kFlagDoubleSided = 512;
+// Of a draw's flags beside a chunk's run (abi::kRunFrom), which has no first entry.
+inline constexpr std::uint32_t kFlagColoured = 1u << 10;
+// Whether its entries say more than its images: lines, a colour at each corner, or a number there that its colour follows (ImageHead).
+inline constexpr std::uint32_t kFlagMore = 1u << 11;
+// Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first of its entries.
+inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 12;
+inline bool says_more(const scene::Draw3& d) {
+  return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
+}
+static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::MAX) < 8);
 
 // Shader records. The band and pool fields not known until recording are zero.
 struct StepUniforms {
   float camPos[4];
   float camBack[4];
-  float env[4];                   // the light from all round with nothing in its way (ir::OpenLight): its level
-  float lightDir[kMaxLights][4];  // and, in the first three's fourth numbers, its slope
+  float env[4];                   // the light from all round with nothing in its way (ir::OpenLight): its level;
+  float lightDir[kMaxLights][4];  // and in these' fourth numbers and the last in env's own its slope along x, y and z
   float lightE[kMaxLights][4];
   float background[4];
   std::uint32_t size[4];
   std::uint32_t band[4];
+  float toClip[16];               // from the step's origin (scene::Scene3::origin) to clip
+  float originHigh[3], exposure;  // the origin as a place has its translation; what an emission is times
+  float originLow[3];
+  std::uint32_t mirrored;  // 1 where the view turns front faces round
+  std::uint32_t surfaces;  // how many draws are surfaces: a card's numbers follow them
+  std::uint32_t records;   // the DrawRecords, after which there is a bit for each draw: whether it is display-referred
+  // Written with the records (view.cpp): how many chunks the surfaces have, and after how many words of the records those
+  // of the cards read as pictures are.
+  std::uint32_t chunks, more;
 };
-static_assert(sizeof(StepUniforms) == 352);
+static_assert(sizeof(StepUniforms) == 464);
+// A matrix to the clip space of a frame of this size, to that of a picture of `to` in which the frame begins `margin` px in
+// from the upper left.
+void widen(float (&clip)[16], std::uint32_t width, std::uint32_t height, const std::array<std::uint32_t, 2>& to, std::uint32_t margin);
 
 // Where a pixel's lines of sight run in the scene's space: surfaces.slang's. Depths are distances along the view's axis in
 // the scene's units, also where the camera has a scale.
@@ -49,12 +74,13 @@ SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std:
 // The raster's depth at such a depth d: x + y / d in perspective, x + y * d else.
 std::array<float, 2> raster_depth(const scene::CameraStep&);
 
-// The light from all round at a step, pre-exposed: lit.slang's. The fourth of each is 0.
+// The light from all round at a step, pre-exposed, and the fill's lean (ir::FillValue): lit.slang's. The fourth of each is 0.
 struct AroundLight {
-  float overhead[4], horizon[4], ground[4], fill[4];
+  float overhead[4], horizon[4], ground[4], fill[4], lean[4];
 };
-static_assert(sizeof(AroundLight) == 64);
+static_assert(sizeof(AroundLight) == 80);
 
+// A card's, its depth plane or a glyph's map (card.h); and what holds the colours and the images of surfaces.
 struct DrawRecord {
   float mvp[16];
   float model[16];
@@ -62,7 +88,7 @@ struct DrawRecord {
   float base[4];
   float emission[4];
   float params[4];
-  std::uint32_t meta[4];  // flags, the kinds of images from bit 2 on and from bit 8 on their first entry; mirrored, first entity slot, depth plane record (cards)
+  std::uint32_t meta[4];  // flags (kFlag...), the kinds of images from kImageKindsFrom on and from kFirstImageFrom on their first entry; mirrored, first entity slot, depth plane record (cards)
 };
 static_assert(sizeof(DrawRecord) == 240);
 inline constexpr std::uint32_t kImagesARecord = 5;
@@ -80,32 +106,28 @@ struct CardGlyph {
 };
 static_assert(sizeof(CardGlyph) == 112);
 
-struct PreparedView {
-  std::uint32_t draw_count = 0, steps3d = 1, lights = 0;
-  // One a step; and one more, with the mean of the steps' light, where nothing but light changes and it only dims
-  // (scene::only_dims): engine.view3d's step selector then takes steps3d as well.
-  std::vector<StepUniforms> steps;
-  // As many where the frame says how much light arrives from all round (scene::Around), else none.
-  std::vector<AroundLight> around;
-  // Per entry of `steps`: every mesh and card draw, every card's depth plane, each visible glyph's map, then the colours of the
-  // surfaces coloured by value, each list once, and the images on surfaces (abi.h, SurfaceImage), kImagesARecord to a record.
-  std::uint32_t record_count = 0;
-  std::vector<std::uint32_t> colours;  // per 3D draw, its list's first record, or 0
-  std::vector<DrawRecord> records;
-
-  // The draws with images on them, and the first entry of each. What an entry holds of the image itself, and of where the
-  // corners' coordinates lie, only what reads the frame's content on the device knows: FrameData::put_images.
-  struct Images {
-    std::uint32_t draw, first;
-  };
-  std::vector<Images> images;
-
+// What the 3D draws of a frame are, apart from where they stand and how they look: which mesh or grid each is, and in which
+// of the orders below it comes. Frames whose objects only move or change their looks share one (view.h's DrawSets).
+struct DrawList {
   // Geometry and entity indices never depend on sorting, batching or skipping empty outlines.
-  std::vector<ir::Hash> meshes;                // one per 3D draw, including repeated hashes; none (zero) for a surface
-  std::vector<std::uint32_t> opaque, translucent;  // original 3D draw indices, those with triangles
-  // Whether an image cuts holes into it, which takes another pipeline. In its place among the others: of two surfaces at
-  // one depth the later one is in front.
-  bool cut(std::uint32_t draw) const { return (records[draw].meta[0] >> 2 >> std::uint32_t(schema::SurfaceMapKind::Cut) & 1u) != 0; }
+  std::vector<ir::Hash> meshes;         // one per 3D draw, including repeated hashes; none (zero) for a surface
+  std::vector<std::uint32_t> entities;  // the draws'
+  // The draws with triangles, by their original indices, each part ascending: the opaque ones, then the transparent ones.
+  // Of these, those whose nearest surfaces engine.surfaces.front finds, which are visible and lit, come first: the ones
+  // that fade, then those of glass (scene::Draw3::glass). Films (see_through.slang), which may be drawn by themselves, end
+  // the first of these parts and the last, and begin that of glass.
+  std::vector<std::uint32_t> order;
+  std::uint32_t fading = 0, glass = 0, others = 0;  // where in it each part after the opaque ones begins
+  std::uint32_t films = 0, films_end = 0, other_films = 0;  // where the films begin and end, and where those of the last part do
+  // Whether a draw has images, and whether one cuts holes into it, which take other pipelines. It keeps its place among the
+  // others: of two surfaces at one depth the later one is in front.
+  enum class Images : std::uint8_t { None, Some, Holes };
+  Images images(std::uint32_t draw) const;
+  std::vector<std::uint32_t> flags;    // per draw: kFlag..., and the kinds of its images
+  std::vector<std::uint32_t> display;  // a bit for each: whether it is display-referred
+  std::vector<std::uint32_t> runs;     // the first draw of each of the scene's runs
+  std::span<const std::uint32_t> opaque() const { return std::span(order).first(fading); }
+  std::span<const std::uint32_t> translucent() const { return std::span(order).subspan(fading); }
   // The draws of surfaces given as a formula, but not those with an empty grid: element `group` of the view's list of
   // engine.expr_surface products holds its streams, from `offset` on, as this layout describes. Ascending by draw.
   struct Surface {
@@ -116,20 +138,74 @@ struct PreparedView {
     std::uint64_t vertices(std::uint32_t step) const { return offset + layout.draw_offset(step); }
     std::uint64_t triangles(std::uint32_t step) const { return offset + layout.index_offset(step); }
     std::uint32_t indices() const { return layout.cells * expr::abi::kCellIndices; }  // of one step
+    bool operator==(const Surface&) const = default;
   };
   std::vector<Surface> surfaces;
   std::uint32_t surface_groups = 0;  // the elements of that list
   const Surface* surface(std::uint32_t draw) const;  // null for a mesh or an empty grid
-  std::vector<std::uint32_t> entities;         // 3D draws, then one slot per card Draw2
-  std::vector<std::uint8_t> double_sided;      // per draw, always true for cards
-  bool mirrored(std::uint32_t step, std::uint32_t draw) const {
-    return records[std::size_t(step) * record_count + draw].meta[1] != 0;
+
+  // Throws std::invalid_argument on a surface whose leaves disagree with the shutter.
+  static DrawList of(const scene::Scene3&, std::uint32_t steps3d);
+  // Whether of() gives this for a frame, as far as these of its draws tell, which are its draws from `first` on: but for
+  // `runs` and for `surfaces`, whose places in the products follow from the values of all of them.
+  bool holds(std::uint32_t first, std::span<const scene::Draw3>) const;
+  static std::vector<Surface> surfaces_of(const scene::Scene3&, std::uint32_t steps3d);  // as of()
+
+ private:
+  enum class Part : std::uint8_t { Opaque, Fading, FadingFilm, GlassFilm, Glass, Others, OtherFilm };
+  static Part part(const scene::Draw3&);
+  std::vector<Part> parts_;  // per draw
+};
+
+// Of a run of draws, what lies on the device already and is not prepared: bits of what prepare_view is given for each.
+inline constexpr std::uint8_t kKeptPlaces = 1, kKeptLooks = 2;
+abi::Place place_of(const scene::Pose&);
+abi::Look look_of(const scene::Draw3&);  // but for a surface's colours by value and its images, which a step's records have
+
+struct PreparedView {
+  std::uint32_t draw_count = 0, steps3d = 1, lights = 0;
+  // One a step; and one more, with the mean of the steps' light, where nothing but light changes and it only dims
+  // (scene::only_dims): engine.view3d's step selector then takes steps3d as well.
+  std::vector<StepUniforms> steps;
+  // As many where the frame says how much light arrives from all round (scene::Around), else none.
+  std::vector<AroundLight> around;
+  // The surfaces: of the scene's runs, in their order, the places and the looks that are not kept. The places are `steps3d`
+  // times so many, or once where nothing moves.
+  struct Run {
+    static constexpr std::uint32_t kKept = UINT32_MAX;
+    std::uint32_t places = kKept, looks = kKept;  // the first of each: of a step's, and of `looks`
+  };
+  std::vector<Run> runs;
+  std::uint32_t step_places = 0;
+  std::vector<abi::Place> places;
+  std::vector<abi::Look> looks;
+  std::span<const abi::Place> places_at(std::uint32_t step) const {
+    return step_places ? std::span(places).subspan(std::min<std::size_t>(step, places.size() / step_places - 1) * step_places, step_places) : std::span<const abi::Place>{};
   }
+  std::vector<std::uint32_t> display;  // a bit for each draw, the cards' too
+
+  // Per entry of `steps`: one that is nobody's, so that 0 names none; every card's, every card's depth plane, each visible
+  // glyph's map, the colours of the surfaces coloured by value, each list once, and the images on surfaces (abi.h,
+  // SurfaceImage), kImagesARecord to a record.
+  std::uint32_t record_count = 0;
+  std::vector<DrawRecord> records;
+  const DrawRecord& card(std::uint32_t step, std::uint32_t draw) const { return records[std::size_t(step) * record_count + 1 + draw - list->meshes.size()]; }
+
+  // The draws with images on them, and the first entry of each. What an entry holds of the image itself, and of where the
+  // corners' coordinates lie, only what reads the frame's content on the device knows: FrameData::put_images.
+  struct Images {
+    std::uint32_t draw, first;
+  };
+  std::vector<Images> images;
+
+  std::shared_ptr<const DrawList> list;
+  std::vector<std::uint32_t> entities;  // one slot per card Draw2, whose numbers follow those of the 3D draws, list->entities
+  bool double_sided(std::uint32_t draw) const { return draw >= list->flags.size() || (list->flags[draw] & kFlagDoubleSided); }
 
   struct Card {
     std::uint32_t draw, first_glyph, glyphs;
   };
-  std::vector<Card> cards;  // drawable cards only; draw = meshes.size() + original card ordinal
+  std::vector<Card> cards;  // drawable cards only; draw = list->meshes.size() + original card ordinal
   std::vector<CardGlyph> glyphs;
   std::vector<float> curves;
   std::vector<std::uint32_t> words;
@@ -141,23 +217,70 @@ struct DrawMotion {
   float end[2][3][4]{};
 };
 static_assert(sizeof(DrawMotion) == 96);
-// One for each of the scene's draws and then of its cards, in px of the frame. `from` and `to` are steps.
-std::vector<DrawMotion> prepare_motion(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
-                                       std::uint32_t at, std::uint32_t from, std::uint32_t to);
+// A view's part of the shutter: `from` and `to` are steps, of the part that step `at` stands for, or in a frame described at
+// two steps the part's ends themselves (scene/moments.h).
+struct ViewPart {
+  std::uint32_t at, from, to;
+};
+// For each view one for each of the scene's draws and then of its cards, in px of the frame.
+std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
+                                                     std::span<const ViewPart> views);
+
+// The poses of a frame described at two instants (scene/moments.h), for one view in the middle of its shutter: where a draw
+// has what that view shows of it, at instants evenly spaced over the shutter from its opening to its close, the middle among
+// them. Between two neighbours the rows go straight. A draw that turns, or whose camera does, has as many as keep each step
+// of its turn under kPoseTurn, an odd number; one that does not has the two ends, which say it exactly; one that holds still
+// before a camera that does has none.
+inline constexpr double kPoseTurn = 4.5 * 3.14159265358979 / 180;
+struct PoseRows {
+  float x[4]{}, y[4]{}, w[4]{}, depth[4]{};  // what is added to (x px, y px, 1, depth), times w, of p = (x px, y px, depth, 1)
+};
+static_assert(sizeof(PoseRows) == 64);
+struct Poses {
+  struct Draw {
+    std::uint32_t first = 0, count = 0;  // draws that share their poses name the same ones
+  };
+  std::vector<Draw> draws;  // the scene's, then its cards
+  std::vector<PoseRows> rows;
+};
+Poses prepare_poses(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
 
 // Where the points of a draw are at the two ends, for one whose points themselves change: shape.slang's Ends, rows of
-// (x px, y px, 1) times w.
+// (x px, y px, 1, depth) times w.
 struct DrawEnds {
-  float end[2][3][4]{};
+  float clip[16]{};  // and where step `at` has them: the draw's matrix to clip, column after column
+  float end[2][4][4]{};
 };
-static_assert(sizeof(DrawEnds) == 96);
-std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::span<const std::uint32_t> draws,
-                                   std::uint32_t from, std::uint32_t to);
+static_assert(sizeof(DrawEnds) == 192);
+std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::span<const std::uint32_t> draws, ViewPart);
+
+// The draws' matrices to clip at a step, for work on the CPU.
+class ClipOf {
+ public:
+  ClipOf(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t step);
+  std::array<float, 16> operator()(const scene::Pose&) const;
+  bool mirrors(const scene::Pose&) const;  // whether its front faces wind clockwise there
+
+ private:
+  std::array<double, 16> clip_;
+  scene::Vec3d origin_;
+  bool mirrored_;
+};
 
 // A validated N1 description and its preset. Resources are read only for card paths.
 // Throws std::invalid_argument on a surface whose leaves disagree with the shutter, a bad path,
-// or a view exceeding the shader's limits.
-PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&);
+// or a view exceeding the shader's limits. `list`: what DrawList::of gives for the frame, by who has it.
+// `pictured`: whether a card is read as a picture (card_pictures.h); it then has no glyph, and one entity.
+struct CardRead {
+  bool pictured = false;  // and not drawn from its paths
+  double nearer = 1;      // times its depth
+};
+using Pictured = std::function<CardRead(std::uint32_t card)>;
+// `kept`: for each of the scene's runs, kKeptPlaces and kKeptLooks; none: neither of any.
+PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&,
+                          std::shared_ptr<const DrawList> list = nullptr, const Pictured& = {}, std::span<const std::uint8_t> kept = {});
+// A card's plane to clip, column-major, at the first step.
+std::array<double, 16> card_clip(const scene::FrameDescription&, std::size_t card, std::uint32_t width, std::uint32_t height);
 
 // Optional, per preparation worker. Remembers decoded outlines by content hash across calls.
 // A PreparedView owns its data independently of the cache, description and resource bytes.
@@ -169,9 +292,11 @@ class ShapeCache {
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
-  friend PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, ShapeCache&);
+  friend PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, ShapeCache&,
+                                   std::shared_ptr<const DrawList>, const Pictured&, std::span<const std::uint8_t>);
 };
 
-PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, ShapeCache&);
+PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, ShapeCache&,
+                          std::shared_ptr<const DrawList> list = nullptr, const Pictured& = {}, std::span<const std::uint8_t> kept = {});
 
 }  // namespace palladion::render::view3d

@@ -22,6 +22,7 @@ from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
 from .shaders import Shader
+from .tables import Table
 
 ALL = -1  # as an instant: every one of the timeline
 
@@ -132,6 +133,7 @@ class Reached:
         self._todo: list = []
         self._starts: list = []  # clips that start from what their property was, still to follow
         self._poses: dict[int, list] = {}
+        self._eye = self._camera()
         for p in core._layout_poses:
             for n in (p.container, *(s[0] for s in p.sets)):
                 self._poses.setdefault(id(n), []).append(p)
@@ -140,13 +142,8 @@ class Reached:
         """Needs every node that may show at the frame, and the camera of its 3D content: the
         first, shown or not (cpp/eval/src/scene.cpp). How many show, and how many nodes and clips
         there are beside them, any of which may be left out."""
-        stack = [self.core.root]
-        while stack:
-            n = stack.pop()
-            if isinstance(n, N.Camera):
-                self.need(n, self.at)
-                break
-            stack.extend(n.children[::-1])
+        if self._eye is not None:
+            self.need(self._eye, self.at)
         stack, left, off, shown, spare = [self.core.root], [], set(), 0, 0
         visible, opacity = N.Node.visible.pid, N.Node.opacity.pid
         while stack:
@@ -171,6 +168,28 @@ class Reached:
                 off.update(map(id, n.children))
             left.extend(n.children)
         return shown, spare
+
+    def _camera(self) -> N.Camera | None:
+        stack = [self.core.root]
+        while stack:
+            n = stack.pop()
+            if isinstance(n, N.Camera):
+                return n
+            stack.extend(n.children[::-1])
+        return None
+
+    def _seen(self, t: int) -> None:
+        """What layers are seen by at frame `t`: the camera and the view group."""
+        for n in (self._eye, self.core._view_group):
+            if n is not None:
+                self.need(n, t)
+
+    def _moment(self, at: T.TimePoint) -> int:
+        """The frame of a point of the timing; of a cue, whose nearest one the build finds, every one."""
+        if at.target is None:
+            return 0
+        span = self.frames.get(id(at.target))  # none of a cue, and of another scene's, which the wire refuses
+        return ALL if span is None else span[at.kind - 1]
 
     def need(self, n: N.Node, t: int, inside: bool = False) -> None:
         """`n` at frame `t`; with `inside`, everything under it too (what a box covers)."""
@@ -214,9 +233,11 @@ class Reached:
 
     @staticmethod
     def isolated(n: N.Node) -> bool:
-        """What the wire writes of `n`'s `isolate`: a node whose layer opacity changes at any time blends among itself
-        alone all through (package.fbs Node.isolate), in a frame that needs none of its clips too."""
-        return n.isolate or any(c.prop is N.Node.layer_opacity for c in n._clips)
+        """What the wire writes of `n`'s `isolate`: a node whose layer opacity changes at any time, or that has a mask,
+        blends among itself alone all through (package.fbs Node.isolate), in a frame that needs none of its clips, or not
+        the mask, too."""
+        return (n.isolate or any(c.prop is N.Node.layer_opacity for c in n._clips)
+                or any(c.group_part == N.fb.Part.Mask for c in n.children))
 
     def poses(self) -> list:
         """The layout poses of the containers that are needed."""
@@ -238,6 +259,8 @@ class Reached:
         if isinstance(n, (N.Text, N.Equation, Shader)):  # a glyph node takes its ink from the text it is in
             for c in (*n.children, *(n.makers() if isinstance(n, Shader) else ())):
                 self.need(c, t)
+        if isinstance(n, Table):
+            self._read(_exprs(n.expressions()), t, t)
         if n.NAMES:  # what paints it; of a picture, all that its source draws
             for c in n.named():
                 self.need(c, t, inside=isinstance(n, N.SoftPicture))
@@ -267,6 +290,12 @@ class Reached:
             if n.parent is not None:  # the build takes both in its coordinates, each at its instant
                 self.need(n.parent, start)
                 self.need(n.parent, end)
+        for e in n.world:  # each is laid out for the camera of its moment, and may begin as the frame before showed it
+            t = self._moment(e.moment)
+            self._seen(t)
+            self.need(n, t)
+            if t > 0:
+                self.need(n, t - 1)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
         if isinstance(n, N.Surface) and n.color_by is not None and n.color_by.range is None:
@@ -278,6 +307,8 @@ class Reached:
             self._read(_exprs(*(getattr(n, m) for m in N.LAYOUT_TABLES[n.TABLE])), ALL, ALL)
         if n.layout_item:
             self._read(_exprs(n.layout_item), ALL, ALL)
+        for o, _ in n.order_by:  # its place, and whether what holds it shows
+            self.need(o, self.at)
         if n.avoid is not None:
             self.need(n, ALL)
             for o in n.avoid.obstacles:
@@ -296,14 +327,16 @@ class Reached:
         walked = self._walked.get((t, captured))
         if walked is None:
             walked = self._walked[t, captured] = Graph()
-        met = len(walked.reads)
+        met, tables = len(walked.reads), len(walked.columns)
         for e in varying:
             walked.index(e)
-        if len(walked.reads) == met:
-            return
+        for c in walked.columns[tables:]:
+            self.need(c.table, t)
         for r in walked.reads[met:]:
             at = captured if r.captured else t
             self.targets.append(r)
+            if r.channel == "seen":
+                self._seen(at)
             box = r.channel.endswith("_box")
             self.need(r.node, at, inside=box)
             if r.frame is not None:

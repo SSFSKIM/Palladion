@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "palladion/graph/exec.h"
+#include "palladion/graph/today.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
@@ -18,12 +19,15 @@ using U = std::uint32_t;
 using Address = std::uint64_t;
 
 inline constexpr U kViews = 2;
-inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 4, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
-// MotionLists: the lists of the solid surfaces, so many times the tiles, then each view's tiles' own.
-inline constexpr Address kOwnLists = kViews * 2;
-inline constexpr U kGeneral = 2;  // the kind of tile that searches
+inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 5, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
+// MotionLists: `kLists` lists a tile, then `kOwn` lists of a tile's own.
+inline constexpr Address kOwn = 2 * kViews;
+inline constexpr U kGeneral = 2, kGlass = 3;  // the kinds of tile that search
 inline constexpr Address kList = 8 + 4 * kMost;
 inline constexpr U kOverlays = 8;  // the most that a shutter has
+constexpr bool overlays_fit(std::size_t n) { return n < 3 || n == 4 || n == kOverlays; }
+// Two: the frame is described at its views' own instants (scene/moments.h).
+constexpr bool steps_fit(U n) { return n == 2 || (n && n % 4 == 0); }
 inline constexpr Address kOverlayRef = 16;
 struct Params {
   U width, height, tiles_across, tiles_down;
@@ -80,9 +84,9 @@ struct MotionPush {
   float scale = 0, tolerance = 0;
   Address own = 0;
   Address heads = 0, queues = 0, seen = 0;  // csMotionGlass'
-  U target_width = 0, target_height = 0;
+  U target = 0;
   float range = 0;
-  U pad = 0;
+  Address tiles = 0;
   Address color = 0, depth = 0, ow = 0, s = 0, motion = 0, near = 0, shapes = 0;
 };
 struct GlassPush {
@@ -100,10 +104,11 @@ struct Moved {
   Address draws, chunks, rest, own;
   U width, height;
   float scale, tolerance, depth[2];
-  U perspective, pad;
+  U perspective, layers;
+  Address tiles;
   Address k, s, more, near, motion, shapes;
 };
-static_assert(sizeof(Moved) == 112);
+static_assert(sizeof(Moved) == 120);
 
 inline U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
 // The widest margin of a view, 256 px at 4K, in whole tiles, and what one has that a surface of unknown extent is in.
@@ -114,23 +119,31 @@ inline float tolerance(U height) { return 4 * float(height) / 2160; }  // px bet
 bool one_light(const void* frame);
 // Whether the views have a layer of transparent surfaces and cards.
 inline bool has_layer(const scene::Scene3& s) {
-  return !s.cards.empty() || std::ranges::any_of(s.draws, [](const scene::Draw3& d) { return d.translucent; });
+  return !s.cards.empty() || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
 }
 // Whether some transparent surface or card is display-referred.
 bool display_glass(const void* frame);
 // Whether a surface given as a formula has another shape at another step.
 bool changes(const scene::Draw3&);
+std::uint64_t changing_shapes(const scene::Scene3&);  // how many do
 
-// A view in the middle of its half of the shutter. Step s opens at s / steps, so the shutter's end lies one past the last
-// step: what moves goes on for that long as it went since the middle.
+// A view's half of the shutter. Step s stands at (s + 1/2) / steps: of two steps each is in the middle of its half, and of
+// a multiple of four none is, so the first view takes the one after its half's middle and the second the one before
+// (graph::view_step). The half's first and last steps are half a step inside its ends: what moves goes on to them as it went between the two.
 struct Part {
   U step, from, to;
   float scale, at, begin, end;
+  // The longer of its ways from its instant to its half's ends, of the whole half.
+  float reach() const { return std::max(at - begin, end - at) / (end - begin); }
 };
+constexpr U step_of(U view, U steps) { return view ? steps - 1 - steps / 4 : steps / 4; }
 inline Part part(U view, U steps) {
-  const U half = steps / 2;
-  return {view * half + half / 2, view * half, view ? steps - 1 : half, view ? float(half) / float(half - 1) : 1.f,
-          float(2 * view + 1) / 4, float(view) / 2, float(view + 1) / 2};
+  const U half = steps / 2, step = graph::view_step(view, steps);
+  const float at = (float(step) + .5f) / float(steps), begin = float(view) / 2, end = float(view + 1) / 2;
+  // prepare_motions() finds where the half's ends have a thing; what changes its shape goes as far as between the views.
+  if (steps == 2) return {step, 0, 1, 1.f, at, begin, end};
+  if (steps == 3) return {1, 0, 2, 1.f, .5f, 0, 1};  // one view in the middle of the whole (scene::with_middle)
+  return {step, view * half, view * half + half - 1, float(half) / float(half - 1), at, begin, end};
 }
 // A step's camera; and what draw_code.slang's depths of it are made with: of a range that begins at the eye, as fine as
 // one 10,000 times as long as it is far away.
@@ -142,14 +155,16 @@ Params params_of(const void* frame, U width, U height, U steps, U fits);
 
 // A view's motions as its kernels read them: the draws', then the ends of those that change their shape.
 Address motion_bytes(const ShutterData&, U view);
-void put_motions(const ShutterData&, U view, std::span<std::byte> to);
+// `extent`: of the pictures that the view is drawn into, in which the frame begins a margin in.
+void put_motions(const ShutterData&, U view, std::array<U, 2> extent, std::span<std::byte> to);
 
 // The pass that draws the motion of the draws that change their shape, those that are `translucent` or the others. Its uses
-// in this order: the shapes and their depth, the motions, the view's records, each different surface given as a formula,
-// and for `under` the texture of each pixel's nearest draw: its code (1), or one more than it (2).
+// in this order: the shapes and their depth, the motions, each different surface given as a formula,
+// and for `under` the texture of each pixel's nearest draw: its code (1), or one more than it (2). For one view in the
+// middle of the shutter (3 steps) the shapes are two textures, fsShapeWays' of shape.slang, and the pipeline is that one's.
 void record_shapes(graph::RecordContext&, gpu::Pipeline*, U view, U steps, U width, U height, bool translucent, U under = 0);
-void shape_uses(graph::PassTemplate&, const graph::NodeShape&);  // the surfaces', after the first four
-gpu::RenderPipelineDesc shape_pipeline();
+void shape_uses(graph::PassTemplate&, const graph::NodeShape&);  // the surfaces', after the motions
+gpu::RenderPipelineDesc shape_pipeline(bool ways = false);
 
 /// A pass's uses by what they name.
 struct Named {
@@ -169,6 +184,6 @@ struct Named {
 namespace palladion::render::view3d {
 // engine.shutter.glass' kind, form and implementation (shutter_glass.cpp).
 void register_shutter_glass(graph::Registry&);
-// engine.shutter.motion's kind, form and implementation (shutter_motion.cpp), register_shutter_lookup's first part.
+// engine.shutter.need's and engine.shutter.motion's kinds and implementations (shutter_motion.cpp), register_shutter_lookup's first part.
 void register_shutter_motion(graph::Registry&, std::uint32_t fits);
 }  // namespace palladion::render::view3d

@@ -1,0 +1,315 @@
+// Images as paint against what an ideal reader shows: a pixel of the image itself at one to one, a smooth picture's own
+// value at the pixel's centre under any map, the mean of what is finer than the frame's pixels.
+#include <flatbuffers/flatbuffers.h>
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <random>
+
+#include "palladion/render/coverage2d/image.h"
+
+namespace palladion::render::coverage2d {
+namespace {
+
+using Pixel = std::array<double, 4>;  // straight, 0 to 1
+
+struct Images {
+  std::vector<std::vector<uint8_t>> all;
+  ir::Hash add(uint32_t w, uint32_t h, auto&& at) {
+    std::vector<uint8_t> v;
+    for (uint32_t y = 0; y < h; ++y)
+      for (uint32_t x = 0; x < w; ++x)
+        for (const double c : Pixel(at(x, y))) v.push_back(uint8_t(std::lround(std::clamp(c, 0., 1.) * 255)));
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(schema::CreateImageData(b, w, h, b.CreateVector(v)));
+    all.emplace_back(b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize());
+    return name(all.size() - 1);
+  }
+  static ir::Hash name(size_t n) {
+    ir::Hash h{};
+    h.bytes[0] = uint8_t(n), h.bytes[1] = 1;
+    return h;
+  }
+  CpuResources resources() const {
+    return [this](const ir::Hash& h) { return std::span<const uint8_t>(all.at(h.bytes[0])); };
+  }
+};
+
+// The colours, 0 to 1 and premultiplied, of a frame that an image covers, `place` taking its pixels to the frame's.
+struct Shot {
+  int width;
+  Paint paint;
+  std::vector<PlacedPicture> placed;
+  std::vector<std::array<double, 4>> pixels;
+  const std::array<double, 4>& at(int x, int y) const { return pixels.at(size_t(y * width + x)); }
+};
+Shot shoot(const Images& images, const ir::Hash& image, const scene::Affine2d& place, int W, int H, ImageStore& store,
+           scene::PictureUse use = {}, scene::Vec4 color = {0, 0, 0, 1}, float opacity = 1) {
+  scene::Draw2 d;
+  const float w = float(W), h = float(H);
+  d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{0, 0}, {w, 0}, {w, h}, {0, h}}));
+  d.transform = {1, 0, 0, 1, 0, 0};
+  d.color = color, d.opacity = opacity, d.paint = scene::PaintKind::Picture;
+  use.image = image, use.place = place;
+  d.picture = std::make_shared<scene::PictureUse>(use);
+  Shot s{W, {}, {}, {}};
+  s.paint = paint_image(d, {1, 0, 0, 1, 0, 0}, W, H, images.resources(), store, s.placed);
+  const Paints paints({}, {}, {}, nullptr, s.placed);
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) {
+      const C4 c = colour_at(s.paint, paints, x, y);
+      s.pixels.push_back({c[0] * 0x1p-24, c[1] * 0x1p-24, c[2] * 0x1p-24, c[3] * 0x1p-24});
+    }
+  return s;
+}
+scene::Affine2d turned(double degrees, double sx, double sy, double e, double f) {
+  const double t = degrees * std::numbers::pi / 180, c = std::cos(t), s = std::sin(t);
+  return {c * sx, s * sx, -s * sy, c * sy, e, f};
+}
+double apart(const Shot& a, const Shot& b) {  // in codes of 255
+  double most = 0;
+  for (size_t i = 0; i < a.pixels.size(); ++i)
+    for (size_t k = 0; k < 4; ++k) most = std::max(most, std::fabs(a.pixels[i][k] - b.pixels[i][k]) * 255);
+  return most;
+}
+
+auto noise(uint32_t seed, bool opaque) {
+  return [rng = std::mt19937(seed), opaque](uint32_t, uint32_t) mutable {
+    const auto one = [&] { return double(rng() % 256) / 255; };
+    return Pixel{one(), one(), one(), opaque ? 1 : one()};
+  };
+}
+
+TEST(Image, AtOneToOneItIsItsOwnPixelsAndGoesOnAsItsEdge) {
+  Images images;
+  ImageStore store;
+  for (const bool opaque : {false, true}) {
+    auto at = noise(3, opaque);
+    std::vector<Pixel> own;
+    const auto image = images.add(23, 17, [&](uint32_t x, uint32_t y) { return own.emplace_back(at(x, y)); });
+    for (const double scale : {1., 1 + 1e-9}) {
+      const Shot s = shoot(images, image, {scale, 0, 0, scale, 5, 4}, 40, 30, store);
+      EXPECT_EQ((s.paint.what & PAINT_OPAQUE) != 0, opaque);
+      for (int y = 0; y < 30; ++y)
+        for (int x = 0; x < 40; ++x) {
+          const Pixel& p = own[size_t(std::clamp(y - 4, 0, 16) * 23 + std::clamp(x - 5, 0, 22))];
+          for (size_t k = 0; k < 4; ++k) ASSERT_NEAR(s.at(x, y)[k], k == 3 ? p[3] : p[k] * p[3], .51 / 255) << x << " " << y << " " << k;
+        }
+    }
+  }
+}
+
+TEST(Image, OneColourStaysThatUnderAnyMap) {
+  Images images;
+  ImageStore store;
+  std::mt19937 rng(5);
+  const auto unit = [&] { return double(rng() % 65536) / 65536; };
+  const auto image = images.add(37, 90, [](uint32_t, uint32_t) { return Pixel{.8, .4, .2, 1}; });
+  for (int k = 0; k < 60; ++k) {
+    const Shot s = shoot(images, image, turned(360 * unit(), std::exp2(9 - 16 * unit()), std::exp2(9 - 16 * unit()), 30 * unit(), 30 * unit()), 12, 9, store);
+    for (const auto& p : s.pixels) {
+      ASSERT_EQ(p[3], 1);
+      for (size_t c = 0; c < 3; ++c) ASSERT_NEAR(p[c], (std::array{.8, .4, .2}[c]), 1e-5) << k;
+    }
+  }
+}
+
+TEST(Image, ASmoothPictureIsItselfUnderAnyMap) {
+  Images images;
+  ImageStore store;
+  constexpr double W = 640, H = 480;
+  const auto wave = [](double x, double y, double period) { return .5 + .45 * std::sin(2 * std::numbers::pi * (x + .6 * y) / period); };
+  for (const double scale : {3., 1.3, .8, .55, .3, .12, .04})
+    for (const double squeeze : {1., .4, .1}) {
+      // Forty of the frame's pixels a wave along the image's shorter side.
+      const double period = 40 / (scale * squeeze);
+      const auto image = images.add(uint32_t(W), uint32_t(H), [&](double x, double y) { return Pixel{wave(x + .5, y + .5, period), 0, 0, 1}; });
+      for (const double degrees : {0., 33.}) {
+        const auto m = turned(degrees, scale, scale * squeeze, 32, 24);
+        const scene::Affine2d place{m[0], m[1], m[2], m[3], 32 - m[0] * W / 2 - m[2] * H / 2, 24 - m[1] * W / 2 - m[3] * H / 2};
+        const Shot s = shoot(images, image, place, 64, 48, store);
+        const double det = m[0] * m[3] - m[1] * m[2];
+        double most = 0;
+        for (int y = 0; y < 48; ++y)
+          for (int x = 0; x < 64; ++x) {
+            const double X = x + .5 - place[4], Y = y + .5 - place[5];
+            const double u = (m[3] * X - m[2] * Y) / det, v = (m[0] * Y - m[1] * X) / det, edge = 3 / (scale * squeeze);
+            if (u < edge || v < edge || u > W - edge || v > H - edge) continue;
+            most = std::max(most, std::fabs(s.at(x, y)[0] - wave(u, v, period)) * 255);
+          }
+        EXPECT_LT(most, 2) << scale << " by " << squeeze << ", " << degrees << " degrees";
+      }
+    }
+}
+
+TEST(Image, WhatIsFinerThanAPixelIsItsMean) {
+  Images images;
+  ImageStore store;
+  const auto checks = images.add(512, 512, [](uint32_t x, uint32_t y) { const double v = (x + y) & 1; return Pixel{v, v, v, 1}; });
+  const auto lines = images.add(512, 512, [](uint32_t x, uint32_t y) { const double v = (x + 2 * y) % 5 < 2; return Pixel{v, v, v, 1}; });
+  for (const double degrees : {0., 7., 45.})
+    for (const auto& [scale, squeeze] : {std::pair{.5, 1.}, {.31, 1.}, {.26, .5}, {.09, 1.}, {.2, .2}})
+      for (const auto& [image, mean] : {std::pair{checks, .5}, {lines, .4}}) {
+        const Shot s = shoot(images, image, turned(degrees, scale, scale * squeeze, degrees > 0 ? 12 : 0, 0), 16, 12, store);
+        for (int y = 5; y < 8; ++y)
+          for (int x = 6; x < 10; ++x)
+            EXPECT_NEAR(s.at(x, y)[0], mean, scale > .3 && image == lines ? .12 : .04) << scale << " by " << squeeze << ", " << degrees << " degrees " << x << " " << y;
+      }
+}
+
+TEST(Image, NothingJumpsWhereTheReadersPartsChange) {
+  Images images;
+  ImageStore store;
+  const auto image = images.add(300, 200, noise(9, false));
+  // Where another copy begins, a second read, a third, and the longest a pixel is read along.
+  for (const bool square : {false, true})
+    for (const auto& [x, y] : {std::pair{1., 1.}, {.5, .5}, {.25, .25}, {1., 1 / 3.}, {1., .2}, {1., 1 / 15.}, {.5, 1 / 30.}, {2., 1.}}) {
+      constexpr double e = 1e-5;
+      const auto of = [&](double by) { return shoot(images, image, turned(20, x * by, y * by, 3, 5), 40, 30, store, {.pixelated = square}); };
+      const auto longer = [&](double by) { return shoot(images, image, turned(20, x, y * by, 3, 5), 40, 30, store, {.pixelated = square}); };
+      EXPECT_LT(apart(of(1 - e), of(1 + e)), .6) << x << " " << y << " " << square;
+      EXPECT_LT(apart(longer(1 - e), longer(1 + e)), .6) << x << " " << y << " " << square;
+    }
+}
+
+// Of an image that repeats, or is mirrored, past its sides: at one to one its own pixels there.
+TEST(Image, ItIsThereAgainOrMirroredPastItsEdges) {
+  Images images;
+  ImageStore store;
+  auto at = noise(3, true);
+  std::vector<Pixel> own;
+  const auto image = images.add(23, 17, [&](uint32_t x, uint32_t y) { return own.emplace_back(at(x, y)); });
+  using enum schema::Spread;
+  const auto of = [](int i, int n, schema::Spread s) {
+    if (s == Pad) return std::clamp(i, 0, n - 1);
+    const int m = ((i % (2 * n)) + 2 * n) % (2 * n);
+    return s == Repeat ? m % n : std::min(m, 2 * n - 1 - m);
+  };
+  for (const auto u : {Pad, Repeat, Reflect})
+    for (const auto v : {Repeat, Reflect, Pad})
+      for (const int far : {0, 23 * 2000}) {
+        const Shot s = shoot(images, image, {1, 0, 0, 1, 5. - far, 4. - far}, 90, 70, store, {.wrap_u = u, .wrap_v = v});
+        for (int y = 0; y < 70; ++y)
+          for (int x = 0; x < 90; ++x) {
+            const Pixel& p = own[size_t(of(y - 4 + far, 17, v) * 23 + of(x - 5 + far, 23, u))];
+            for (size_t k = 0; k < 3; ++k) ASSERT_NEAR(s.at(x, y)[k], p[k], .51 / 255) << int(u) << int(v) << " " << far << " " << x << " " << y;
+          }
+      }
+}
+
+// The endless picture of one that repeats has no seam, however it is turned and as small as it is, though its sides are odd:
+// it is the smooth function it was drawn from.
+TEST(Image, OneThatRepeatsHasNoSeam) {
+  Images images;
+  ImageStore store(size_t(512) << 20);
+  constexpr double tau = 2 * std::numbers::pi;
+  for (const auto& [W, H] : {std::pair{64u, 64u}, {101u, 77u}, {333u, 90u}}) {
+    const auto wave = [W, H](double x, double y) { return Pixel{.5 + .4 * std::sin(tau * x / W), .5 + .4 * std::cos(tau * y / H), .5 + .3 * std::sin(tau * (x / W + y / H)), 1}; };
+    const auto image = images.add(W, H, [&](uint32_t x, uint32_t y) { return wave(x + .5, y + .5); });
+    // Mirrored, a picture whose slope is none at its sides goes on smoothly.
+    const auto hill = [W, H](double x, double y) { return Pixel{.5 + .4 * std::cos(tau * x / 2 / W), .5 + .4 * std::cos(tau * y / 2 / H), .5, 1}; };
+    const auto mirrored = images.add(W, H, [&](uint32_t x, uint32_t y) { return hill(x + .5, y + .5); });
+    for (const double scale : {3., 1., .7, .5, .3, .17, .08}) {
+      for (const double turn : {0., 31., 90.}) {
+        const auto place = turned(turn, scale, scale, 13.3, 7.1);
+        const Shot a = shoot(images, image, place, 80, 60, store, {.wrap_u = schema::Spread::Repeat, .wrap_v = schema::Spread::Repeat});
+        const Shot b = shoot(images, mirrored, place, 80, 60, store, {.wrap_u = schema::Spread::Reflect, .wrap_v = schema::Spread::Reflect});
+        const double det = place[0] * place[3] - place[1] * place[2];
+        // A wave over fewer than some 12 pixels of the frame is flattened a little by any reader.
+        const double near = scale * std::min(W, H) < 12 ? 32 : scale * std::min(W, H) < 24 ? 10 : 2.5;
+        for (int y = 0; y < 60; ++y)
+          for (int x = 0; x < 80; ++x) {
+            const double px = x + .5 - place[4], py = y + .5 - place[5];
+            const double u = (place[3] * px - place[2] * py) / det, v = (place[0] * py - place[1] * px) / det;
+            const Pixel p = wave(u, v), q = hill(u, v);
+            for (size_t k = 0; k < 3; ++k) {
+              ASSERT_NEAR(a.at(x, y)[k] * 255, p[k] * 255, near) << W << " " << scale << " " << turn << " " << x << " " << y << " " << k;
+              ASSERT_NEAR(b.at(x, y)[k] * 255, q[k] * 255, near) << W << " " << scale << " " << turn << " " << x << " " << y << " " << k;
+            }
+          }
+      }
+    }
+  }
+}
+
+// One far smaller than a pixel is its mean, wherever it lies.
+TEST(Image, OneThatRepeatsWithinAPixelIsItsMean) {
+  Images images;
+  ImageStore store;
+  const auto image = images.add(40, 30, [](uint32_t x, uint32_t) { return x < 20 ? Pixel{1, 0, .5, 1} : Pixel{0, 1, .5, 1}; });
+  for (const double scale : {1e-2, 1e-3, 1e-5}) {
+    const Shot s = shoot(images, image, turned(20, scale, scale, 9, 4), 30, 20, store, {.wrap_u = schema::Spread::Repeat, .wrap_v = schema::Spread::Reflect});
+    for (const auto& p : s.pixels)
+      for (size_t k = 0; k < 3; ++k) ASSERT_NEAR(p[k], .5, .02) << scale;
+  }
+}
+
+TEST(Image, SquarePixelsKeepTheirEdges) {
+  Images images;
+  ImageStore store;
+  auto at = noise(4, true);
+  std::vector<Pixel> own;
+  const auto image = images.add(9, 7, [&](uint32_t x, uint32_t y) { return own.emplace_back(at(x, y)); });
+  const Shot s = shoot(images, image, {8.3, 0, 0, 8.3, 0, 0}, 70, 55, store, {.pixelated = true});
+  for (int y = 0; y < 55; ++y)
+    for (int x = 0; x < 70; ++x) {
+      const double u = (x + .5) / 8.3, v = (y + .5) / 8.3;
+      const auto clear = [](double a) { return std::fabs(a - std::round(a)) * 8.3 > .51; };  // the pixel meets no edge
+      if (!clear(u) || !clear(v) || u > 9 || v > 7) continue;
+      for (size_t k = 0; k < 3; ++k) ASSERT_NEAR(s.at(x, y)[k], own[size_t(int(v) * 9 + int(u))][k], 1e-6) << x << " " << y;
+    }
+}
+
+TEST(Image, ATintTakesItsAlphaAlone) {
+  Images images;
+  ImageStore store;
+  const auto half = images.add(4, 4, [](uint32_t, uint32_t) { return Pixel{1, 1, 1, .6}; });
+  const auto full = images.add(4, 4, [](uint32_t, uint32_t) { return Pixel{1, 1, 1, 1}; });
+  const scene::Vec4 red{1, 0, .5f, .5f};
+  const scene::Affine2d place{3, 0, 0, 3, 0, 0};
+  EXPECT_NEAR(shoot(images, half, place, 8, 8, store, {.tinted = true}, red).at(3, 3)[2], .6 * .25, 1e-5);
+  EXPECT_NEAR(shoot(images, half, place, 8, 8, store, {.tinted = true, .inverse = true}, red).at(3, 3)[0], .4 * .5, 1e-5);
+  const auto solid = shoot(images, full, place, 8, 8, store, {.tinted = true}, red);
+  EXPECT_EQ(solid.paint.kind(), PAINT_SOLID);
+  EXPECT_NEAR(solid.at(1, 1)[3], .5, 1e-6);
+  EXPECT_EQ(shoot(images, full, place, 8, 8, store, {.tinted = true, .inverse = true}, red).at(1, 1)[3], 0);
+  // An opaque image that fades isn't opaque.
+  const auto faded = shoot(images, full, place, 8, 8, store, {}, {0, 0, 0, 1}, .5f);
+  EXPECT_FALSE(faded.paint.what & PAINT_OPAQUE);
+  EXPECT_NEAR(faded.at(1, 1)[0], .5, 1e-6);
+}
+
+TEST(Image, CopiesAreMadeOnceAndTheOldestGoFirst) {
+  Images images;
+  ImageStore store(size_t(3) << 20);
+  const auto a = images.add(512, 512, noise(1, true)), b = images.add(512, 512, noise(2, true)), c = images.add(16, 16, noise(3, true));
+  EXPECT_EQ(shoot(images, a, turned(0, .3, .3, 0, 0), 20, 20, store).placed[0].copies[0]->width, 256u);
+  const auto made = store.made();
+  EXPECT_EQ(made, 3u);  // the image, a half and a quarter
+  shoot(images, a, turned(12, .3, .3, 2, 0), 20, 20, store);
+  EXPECT_EQ(store.made(), made);
+  // Of a draw past the frame no copy is made.
+  scene::Draw2 d;
+  d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 4}, {{30, 0}, {40, 0}, {30, 9}}));
+  d.color = {0, 0, 0, 1}, d.opacity = 1, d.paint = scene::PaintKind::Picture;
+  d.picture = std::make_shared<scene::PictureUse>(scene::PictureUse{.image = c});
+  std::vector<PlacedPicture> none;
+  EXPECT_EQ(paint_image(d, {1, 0, 0, 1, 0, 0}, 20, 20, images.resources(), store, none).kind(), PAINT_SOLID);
+  EXPECT_EQ(store.made(), made);
+  shoot(images, b, turned(0, .3, .3, 0, 0), 20, 20, store);
+  EXPECT_LE(store.bytes(), size_t(3) << 20);
+  shoot(images, a, turned(0, .3, .3, 0, 0), 20, 20, store);
+  EXPECT_EQ(store.made(), 3 * made);
+}
+
+TEST(Image, AFileThatIsNoneIsSaid) {
+  Images images;
+  ImageStore store;
+  images.all.push_back({1, 2, 3});
+  EXPECT_THROW(shoot(images, Images::name(0), {1, 0, 0, 1, 0, 0}, 4, 4, store), std::invalid_argument);
+}
+
+}  // namespace
+}  // namespace palladion::render::coverage2d

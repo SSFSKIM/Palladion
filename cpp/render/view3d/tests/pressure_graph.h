@@ -1,6 +1,7 @@
 #pragma once
 #include <gtest/gtest.h>
 #include <bit>
+#include <cmath>
 #include <optional>
 #include <span>
 #include "pressure.h"
@@ -18,11 +19,11 @@ inline PressureShot deep_colour(std::uint32_t w, std::uint32_t h) {
   auto shot = pressure(w, h, 64, 1);
   scene::DescriptionBuilder b;
   b.view(*shot.frame->view);
-  for (auto draw : shot.frame->scene3->draws) {
+  for (auto draw : shot.frame->scene3->runs.front().run->draws) {
     const auto z = (draw.entity - 1) * 17 % 64;
     auto& m = draw.model.front();
-    m[0] = m[5] = .125f;
-    m[14] = z / 1024.f;
+    m.turn[0] = m.turn[5] = .125f;
+    m.at[2] = z / 1024.f;
     auto& c = draw.material.base_color;
     c = {0, 0, 0, 1.f / 32};
     c[z < 32 ? 0 : z < 56 ? 1 : 2] = 1;
@@ -33,9 +34,10 @@ inline PressureShot deep_colour(std::uint32_t w, std::uint32_t h) {
   return shot;
 }
 
+// `off`: how far a value may be from the exact one, for a form that keeps a surface's opacity in fewer bits.
 inline ::testing::AssertionResult check_deep_colour(std::uint32_t w, std::uint32_t h,
     std::span<const std::uint32_t> linear, std::span<const std::uint8_t> rgba,
-    std::span<const std::uint32_t> ids) {
+    std::span<const std::uint32_t> ids, float off = 0) {
   using U = std::uint32_t;
   if (w < 14 || h < 14 || ids.size() != std::size_t(w) * h ||
       linear.size() != 4 * ids.size() || rgba.size() != linear.size())
@@ -54,7 +56,8 @@ inline ::testing::AssertionResult check_deep_colour(std::uint32_t w, std::uint32
         const auto j = 4 * i + k;
         const float want = k == 3 ? 1.f : hot ? value[k] : 0.f;
         const U packed = k == 3 ? 255 : hot ? code[k] : 0;
-        if (linear[j] != std::bit_cast<U>(want) || rgba[j] != packed)
+        const float got = std::bit_cast<float>(linear[j]);
+        if (off > 0 ? !(std::abs(got - want) <= off) || std::abs(int(rgba[j]) - int(packed)) > 1 : linear[j] != std::bit_cast<U>(want) || rgba[j] != packed)
           return ::testing::AssertionFailure() << "colour (" << x << ", " << y << ") channel " << k
               << ": linear bits " << linear[j] << " vs " << std::bit_cast<U>(want)
               << ", code " << U(rgba[j]) << " vs " << packed;

@@ -51,19 +51,27 @@ from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core.nodes import Morph, _Path2D
 
-from . import in_frame
+from . import at_line, in_frame
 from . import manim_math as mm
+from .effects import EffectsMixin
 from .membership import linked
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
-from .style import StyleMixin, _is_zero
+from .style import STROKE_FORMS, StyleMixin, _is_zero
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
 
 
-class Mobject(Placement, StyleMixin):
+def shown_base(value):
+    """`Mobject.visible`'s value as the node's property has it."""
+    from palladion.expr import Expr, where
+
+    return where(value, 1., 0.) if isinstance(value, Expr) else float(value)
+
+
+class Mobject(Placement, StyleMixin, EffectsMixin):
     """A handle standing for one node; `Mobject(node)` wraps a core node.
 
     A wrapped node's geometry is the build's: Python edits its transform (a shift
@@ -73,6 +81,8 @@ class Mobject(Placement, StyleMixin):
     _BOUNDARY_ANCHORS = False  # Manim's Mobject: get_points_defining_boundary is every point
     _VECTOR = False  # a VMobject in Manim's sense: a VGroup may hold it
     _VECTOR_MEMBERS = False  # a VGroup: its submobjects are VMobjects
+    _VALUE = False  # a number the scene reads (`ValueTracker`): it belongs to what it is added to, and is no part of it
+    trackers: tuple = ()  # the values added to this object, in order: a copy of it has its own, which its parts follow
     # The attributes a read of its place may settle on it (a typeset's centring and ink),
     # which an undone edit that read elsewhere in its layout puts back (`membership._Undo`).
     _READ_SETTLED: tuple[str, ...] = ()
@@ -125,30 +135,36 @@ class Mobject(Placement, StyleMixin):
         call, the frame's (`stepping.CALL`)."""
         if _IN_CALL and (call := CALL.get()) is not None:
             return call.visible(self)
-        return self.__dict__.get("_visible", True)
+        from .style import drawn
+
+        if self.node is None and (parts := drawn(self)):
+            return next((v for m in parts if (v := m.visible) is not True), True)
+        return at_line.now(self, "visible").__dict__.get("_visible", True)
 
     @visible.setter
     def visible(self, value) -> None:
-        """Sets the node's authored Visible base (0 hides its subtree, which keeps its
-        box); a collection sets each member's. A node is drawn where it is present and
-        its `visible` holds: combining the two is the compile's (M3's live presence)."""
-        from palladion.expr import Expr, Type, where
+        """Whether it is drawn while it is on screen (0 hides its subtree, which keeps its box): a bool, or a
+        value it follows, shown while that holds or is not 0. A collection sets each member's."""
+        from palladion.expr import Expr, Type, logical_not
 
-        if isinstance(value, Expr) and value.type == Type.Bool:
-            base = where(value, 1.0, 0.0)
+        from .style import drawn
+
+        if isinstance(value, Expr):
+            value = value if value.type == Type.Bool else logical_not(value == 0.)
         elif isinstance(value, (bool, np.bool_)):
             value = bool(value)
-            base = 1.0 if value else 0.0
         else:
-            raise TypeError(f"visible is a bool or a boolean expression, not {type(value).__name__}")
+            raise TypeError(f"visible is a bool or a value it follows, not {type(value).__name__}")
         if _IN_CALL and (call := CALL.get()) is not None:  # a change of presence is not a value a bake records
             call.refuse_edit(self, "visible")
-        guard_family(self)  # a base edit: refused once the timeline has taken the family, before it changes
-        if self.node is not None:
-            self.node.visible = base
-        for m in self._submobjects if self.node is None else ():
-            m.visible = value
-        self._visible = value
+        guard_family(self)  # before it changes any of the family
+        for m in drawn(self):
+            m._put_visible(value)
+        if self.node is None:
+            self._visible = value  # an empty one's
+
+    def _put_visible(self, value) -> None:
+        self._visible, self.node.visible, self.node.waits = value, shown_base(value), False
 
     # -- the four primitives (Z4) ------------------------------------------------------
     def _point_groups(self, anchors: bool) -> list:
@@ -304,6 +320,10 @@ class Mobject(Placement, StyleMixin):
 
     def _assert_valid_submobjects(self, mobjects) -> None:
         for i, m in enumerate(mobjects):
+            if getattr(m, "_VALUE", False):
+                raise TypeError(f"a value is no part of an object: `group.add(tracker)` makes it belong to one (it is then in "
+                                f"`group.trackers`, and a copy of the group has its own), where {m!r} stands among the members "
+                                f"(at index {i})")
             if not isinstance(m, Mobject) or (self._VECTOR_MEMBERS and not m._VECTOR):
                 if isinstance(m, Node):
                     raise TypeError(f"{type(self).__name__} takes handles, not core nodes: wrap it as Mobject(node)")
@@ -314,14 +334,29 @@ class Mobject(Placement, StyleMixin):
             if m is self:
                 raise ValueError(f"Cannot add {type(self).__name__} as a submobject of itself (at index {i}).")
 
+    def _own_values(self, mobjects) -> tuple:
+        """`mobjects` without the values among them (`ValueTracker`), which belong to this object from now on."""
+        values = [m for m in mobjects if getattr(m, "_VALUE", False)]
+        if not values:
+            return tuple(mobjects)
+        if _IN_CALL and (call := CALL.get()) is not None:
+            call.refuse_members(self, self._submobjects, [*self._submobjects, *values])
+        self.trackers = tuple(dict.fromkeys((*self.trackers, *values)))
+        return tuple(m for m in mobjects if not getattr(m, "_VALUE", False))
+
     def add(self, *mobjects) -> Mobject:
-        self._assert_valid_submobjects(mobjects)
-        old, new = self._submobjects, mm.remove_list_redundancies(list(mobjects))
+        """Makes `mobjects` parts of this one, after those it has. A `ValueTracker` among them belongs to it from then on
+        without being a part (`trackers`): `girl.copy()` has a value of its own, and what followed the first's in `girl`
+        follows it."""
+        if not (parts := self._own_values(mobjects)) and mobjects:
+            return self
+        self._assert_valid_submobjects(parts)
+        old, new = self._submobjects, mm.remove_list_redundancies(list(parts))
         if linked(self, old) and not any([id(self) in m._parents for m in new]):  # none is a member yet
             members = [*old, *new]
         else:
             members = mm.list_update(old, new)
-        self._member_op(("add", tuple(mobjects)), members)
+        self._member_op(("add", parts), members)
         return self
 
     def insert(self, index: int, mobject) -> None:
@@ -331,24 +366,65 @@ class Mobject(Placement, StyleMixin):
         self._member_op(("insert", index, mobject), members)
 
     def add_to_back(self, *mobjects) -> Mobject:
+        mobjects = self._own_values(mobjects)
         self._assert_valid_submobjects(mobjects)
         self._member_op(("add_to_back", tuple(mobjects)),
                         list(dict.fromkeys(mobjects)) + _without(self._submobjects, mobjects))
         return self
 
     def remove(self, *mobjects) -> Mobject:
+        if any(m is t for m in mobjects for t in self.trackers):
+            self.trackers = tuple(t for t in self.trackers if all(t is not m for m in mobjects))
         self._member_op(("remove", tuple(mobjects)), _without(self._submobjects, mobjects))
         return self
 
     def fix_in_frame(self) -> Mobject:
-        """Holds the object where it stands on screen while the 2D camera moves and zooms (a title, a
-        counter in a corner), over the picture and for the whole scene: `title.to_corner(UL).fix_in_frame()`.
+        """Holds the object where it stands on screen while the camera moves and zooms (a title, a counter in a
+        corner), over the picture: `title.to_corner(UL).fix_in_frame()`. After a play it is held from that line on, where
+        it is seen then, and `unfix_from_frame()` gives it back to the picture.
         A group holds its members, those it takes later included. What is made of it or about it (`Brace`,
         `SurroundingRectangle`, `DashedVMobject`, `Cutout`, `Flash`) is held with it, and so is what held axes
         draw and label (`ax.plot(f)`, `ax.get_area(...)`). What is made of a point, `P.Dot(ax.c2p(1, 2))`, is
         not: call it there too."""
+        from .world import _whole
+
+        _whole(self, "fix_in_frame")
         in_frame.fix(self)
         return self
+
+    def unfix_from_frame(self) -> Mobject:
+        """The undoing of `fix_in_frame()`: from this line on the object is a part of the picture again, where it is seen."""
+        from .world import make_flat
+
+        return make_flat(self, "unfix_from_frame")
+
+    def at_distance(self, distance, seen_at=None, motion_blur: bool | None = None, *, bottom=None, top=None) -> Mobject:
+        """Stands the drawing in the world, `distance` units ahead of where the camera first stood: `hills.at_distance(60)`.
+        What is drawn flat is at 20. It looks as it did before: as large, at the same place, its lines as wide. The distance
+        shows as the camera travels (what is near passes faster), as `scene.camera.focus` picks what is sharp, and in what
+        covers what: the nearer over the farther. One object, or a `VGroup`, is one flat picture at one distance.
+        `at_distance(None)` makes it flat again, over what stands in the world.
+
+        It is laid out for the camera of the first frame, or, made after a play, of that line. On an object already on the
+        film, the call keeps it where it is seen at that line. The distance is counted from where the camera first stood all
+        the same: after `camera.travel(8)`, `at_distance(24)` is 16 ahead of it. `seen_at` names another moment, `move.end` or
+        seconds, whose picture you lay it out in; its distance is counted from where the camera is then.
+        `motion_blur`: whether motion blurs it; unless said, what only the camera moves blurs, and what moves or changes shape
+        by itself stays sharp.
+
+        Half-transparent things in the world mix as light does, so mist or a glass pane looks lighter there than flat: give it
+        less opacity."""
+        from .world import at_distance
+
+        return at_distance(self, distance, seen_at, motion_blur, bottom, top)
+
+    def move_to_distance(self, distance) -> Mobject:
+        """Moves an object that has an `at_distance` nearer or farther, as a thing that walks: it grows as it comes. The
+        distance is counted as `at_distance`'s is, and not from where the camera has travelled since.
+        `play(fox.animate.move_to_distance(8))`. A line of its own after a play jumps there; a value is followed."""
+        from .world import move_to_distance
+
+        return move_to_distance(self, distance)
 
     def replace_submobject(self, index: int, new_submob) -> Mobject:
         """OpenGL Mobject's: `new_submob` takes the member's place at `index`."""
@@ -361,7 +437,9 @@ class Mobject(Placement, StyleMixin):
     def get_grid(self, n_rows: int, n_cols: int, height=None, **kwargs):
         """OpenGL Mobject's: a group of `n_rows * n_cols` copies, arranged in a grid
         (`arrange_in_grid`'s keywords), scaled to `height` when given."""
-        grid = self.get_group_class()(*(self.copy() for _ in range(n_rows * n_cols)))
+        from .plain_reads import deepcopy_at_line
+
+        grid = self.get_group_class()(*(deepcopy_at_line(self, {}, own=True) for _ in range(n_rows * n_cols)))
         grid.arrange_in_grid(n_rows, n_cols, **kwargs)
         if height is not None:
             grid.set_height(height)
@@ -478,6 +556,23 @@ class Mobject(Placement, StyleMixin):
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
 
+    # A number of its node's that is neither paint nor place (a layer's opacity), through one pair of names whichever way
+    # it is read or set: as the script stands, in a view (`animate._View`), and in a baked call.
+    def _get_number(self, name: str):
+        if _IN_CALL and (call := CALL.get()) is not None:
+            return call.number(self, name)
+        return self.node.base(name)
+
+    def _set_number(self, name: str, value) -> None:
+        from .style import _one_value
+
+        value = _one_value(value, name)
+        if _IN_CALL and (call := CALL.get()) is not None:
+            call.set_number(self, name, value)
+            return
+        _guard_edit(self)
+        setattr(self.node, name, value)
+
     def _own_depths(self) -> np.ndarray:
         """The depths of the points this handle's node draws, in the node's coordinates
         (none of its own here): what `embed.refuse_off_plane` checks on an in-world plane."""
@@ -532,39 +627,44 @@ class Mobject(Placement, StyleMixin):
     # -- Manim's updaters: step clips, V5's emitter (`animation/updaters.py`) ----------------
     def add_updater(self, update_function, index=None, call_updater=False):
         """Manim's `add_updater`: `update_function(m)` or `update_function(m, dt)` steps what
-        it writes once a frame from the scene's start (a call on the handle is an edit
-        before time runs; during the scene, `AddUpdater`). Returns this handle."""
+        it writes once a frame, from the scene's start or, on a line after a play, from there.
+        Returns this handle."""
         from palladion.animation import updaters
 
-        _refuse_updater_after_play(self, "add_updater", "AddUpdater(mob, fn)")
+        at_line.stop(self)
+        _refuse_updater_after_play(self, "add_updater")
         return updaters.add_updater(self, update_function, index, call_updater)
 
     def remove_updater(self, update_function):
-        """Manim's `remove_updater`, at the scene's start. Returns this handle."""
+        """Manim's `remove_updater`, at the scene's start or at its line after a play. Returns this handle."""
         from palladion.animation import updaters
 
-        _refuse_updater_after_play(self, "remove_updater", "RemoveUpdater(mob, fn)")
+        at_line.stop(self)
+        _refuse_updater_after_play(self, "remove_updater")
         return updaters.remove_updater(self, update_function)
 
     def clear_updaters(self, recursive=True):
-        """Manim's `clear_updaters`, at the scene's start. Returns this handle."""
+        """Manim's `clear_updaters`, at the scene's start or at its line after a play. Returns this handle."""
         from palladion.animation import updaters
 
-        _refuse_updater_after_play(self, "clear_updaters", "ClearUpdaters(mob)")
+        at_line.stop(self)
+        _refuse_updater_after_play(self, "clear_updaters")
         return updaters.clear_updaters(self, recursive)
 
     def suspend_updating(self, recursive=True):
-        """Manim's `suspend_updating`, at the scene's start. Returns this handle."""
+        """Manim's `suspend_updating`, at the scene's start or at its line after a play. Returns this handle."""
         from palladion.animation import updaters
 
-        _refuse_updater_after_play(self, "suspend_updating", "SuspendUpdating(mob)")
+        at_line.stop(self)
+        _refuse_updater_after_play(self, "suspend_updating")
         return updaters.suspend_updating(self, recursive)
 
     def resume_updating(self, recursive=True):
-        """Manim's `resume_updating`, at the scene's start. Returns this handle."""
+        """Manim's `resume_updating`, at the scene's start or at its line after a play. Returns this handle."""
         from palladion.animation import updaters
 
-        _refuse_updater_after_play(self, "resume_updating", "ResumeUpdating(mob)")
+        at_line.stop(self)
+        _refuse_updater_after_play(self, "resume_updating")
         return updaters.resume_updating(self, recursive)
 
     # -- Manim's `Mobject.set_default` (ported from Manim CE 0.20.1, `mobject/mobject.py`;
@@ -583,6 +683,12 @@ class Mobject(Placement, StyleMixin):
             cls.__init__ = functools.partialmethod(cls.__init__, **kwargs)
         else:
             cls.__init__ = cls._original__init__
+
+    @classmethod
+    def _defaults_changed(cls) -> bool:
+        """Whether `set_default` stands on this class or one it is made from: a shape worked out without its object
+        would miss it."""
+        return any(c.__init__ is not c._original__init__ for c in cls.__mro__ if "_original__init__" in vars(c))
 
     # -- pickling: the links to parents are weak, and are made again from the members -----
     def __getstate__(self):
@@ -606,8 +712,9 @@ class Mobject(Placement, StyleMixin):
         """Handles outside its family that a copy of it copies with it through its
         attributes (a glyph's typeset, V6). A copy places them where they are drawn, as it
         places the family, so the copy sits where the original is: a subclass whose
-        attributes reach such a handle names it here."""
-        return []
+        attributes reach such a handle names it here. The values that belong to it are among them."""
+        distance = self.__dict__.get("_distance")
+        return [*self.trackers, *(() if distance is None else (distance,))]
 
     def _copied(self) -> None:
         """Called on a copy once its attributes are copied (not on an unpickled handle,
@@ -618,13 +725,21 @@ class Mobject(Placement, StyleMixin):
         """A new handle, and a new node with the same values, for this one and each of its
         family; identities are new (a copy is unkeyed) and the family's sharing is kept.
         It sits where the original is drawn: a copy that leaves an owner carries the
-        owners' mapping in its own state."""
+        owners' mapping in its own state. The values that belong to one of them (`trackers`) are copied
+        too; a value of anything else, or of nothing, is followed by both."""
         from .plain_reads import deepcopy_at_line
 
         return deepcopy_at_line(self, {})
 
     def deepcopy(self) -> Mobject:
         return self.copy()
+
+    def become(self, mobject, match_height: bool = False, match_width: bool = False, match_depth: bool = False,
+               match_center: bool = False, stretch: bool = False) -> Mobject:
+        """After a play, takes `mobject`'s shape, paint and place at that line, as `Transform(self,
+        mobject.copy(), run_time=0)` does; `mobject` stays what it is."""
+        at_line.stop(self)
+        idioms.idiom("Mobject", "become")
 
     def __copy__(self):
         # A second Python wrapper sharing a drawable is not an independent handle.
@@ -635,26 +750,18 @@ class Mobject(Placement, StyleMixin):
         return plain_reads.deepcopy_at_line(self, memo)
 
 
-def _refuse_updater_after_play(handle, method: str, item: str) -> None:
-    """In the play form, an updater call on a handle a play drew or touched: on the handle it
-    takes effect from the scene's start, where Manim's takes effect at the line; the item of
-    the same name does, played there (BASE_EDIT_AFTER_TIMELINE)."""
+def _refuse_updater_after_play(handle, method: str) -> None:
+    """An updater call on a handle a play took, once the script is over: a call at a line of the script happens
+    there (`at_line`)."""
     if _QUIET[0] or (_IN_CALL and CALL.get() is not None):
         return
     for m in handle.get_family():
         taken = _marked(m, "_taken_by", _taken_node)
         played = taken.__dict__["_taken_by"].__dict__.get("_play_site") if taken is not None else None
-        if played is None:
-            continue
-        from palladion.expr import call_site
-        from palladion.ir.diagnostics import DiagnosticError
+        if played is not None:
+            from palladion.expr import call_site
 
-        file, line = call_site()
-        at = f"{played[0].rsplit('/', 1)[-1]}:{played[1]}" if played[1] > 0 else "an earlier line"
-        raise DiagnosticError(
-            "BASE_EDIT_AFTER_TIMELINE",
-            f"{method}(...) on {handle!r} after the play at {at} drew it: on the handle it takes effect from the "
-            f"scene's start, where Manim's takes effect at this line. Write `s.play({item})` here.", file, line)
+            _refuse_after_script(handle, f"{method}(...)", played, *call_site())
 
 
 def _no_updaters(compiler, handles) -> None:
@@ -688,9 +795,10 @@ class _Members(list):
         self._handle = handle
 
     def _edit(self, change):
-        new = list(self)
-        result = change(new)
-        self._handle.submobjects = new  # raises before anything changes; else updates this list
+        with at_line.regrouping(self._handle):
+            new = list(self)
+            result = change(new)
+            self._handle.submobjects = new  # raises before anything changes; else updates this list
         return result
 
     def __setitem__(self, index, value) -> None:
@@ -956,6 +1064,7 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         call.refuse_edit(handle, "the members" if membership else f"the base ({_authored_method()})")
     if _QUIET[0]:
         return
+    at_line.stop(handle)
     held = handle.__dict__
     if "_taken_by" not in held and "_read_only" not in held and (
             (node := held.get("node")) is None or id(node) not in _MARKED_NODES):
@@ -978,6 +1087,7 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     what = f"`.{method} = ...`" if prop else f"{method}(...)"
     if ro is not None:
         refuse_read_only(ro, what)
+    at_line.stop()
     item = taken.__dict__["_taken_by"]
     from palladion.expr import call_site
     from palladion.ir.diagnostics import DiagnosticError
@@ -985,7 +1095,10 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     file, line = call_site()
     played = item.__dict__.get("_play_site")
     if played is not None:  # the play form: the scene's plays took it (`Scene.play`)
-        _refuse_after_play(handle, what, method, members, prop, played, file, line)
+        if at_line.script() is not None:
+            how = _NOT_RECORDED.get(method, "no line after a play makes this edit: make it before the first play")
+            raise DiagnosticError("BASE_EDIT_AFTER_TIMELINE", f"{what} of {handle!r}, which the film holds: {how}", file, line)
+        _refuse_after_script(handle, what, played, file, line)
     where = f" at {item.site[0]}:{item.site[1]}" if item.site[1] > 0 else ""
     if members:
         how = ("change its members before the first animation of it is made; to bring a member on screen at a "
@@ -997,60 +1110,52 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         how = f"set `mob.{method}` before the first animation of it is made"
     else:
         form = _RECORDED_AS.get(method, f"{method}(...)")
-        how = (f"to change it at that point of the timeline, write `mob.animate.{form}` there, or "
-               f"`mob.animate(run_time=0).{form}` to change it at once; to change it from the start, edit "
-               "it before the first animation of it is made")
+        over = "" if method in ("visible", "z_index", "set_z_index", "set_order", "at_distance", "fix_in_frame",
+                                "unfix_from_frame") else \
+            f", or `mob.animate.{form}` to change it over a time"
+        how = (f"to change it at a moment of that timeline, write `{at_once(form)}` there{over}; to change it from the "
+               "start, edit it before the first animation of it is made")
     raise DiagnosticError(
         "BASE_EDIT_AFTER_TIMELINE",
-        f"{what} edits the base of {handle!r} after the timeline took it (the {type(item).__name__}{where}): "
-        f"it would change the object from the first frame. {how[0].upper()}{how[1:]}.", file, line)
+        f"{what} edits the base of {handle!r} after the timeline took it (the {type(item).__name__}{where}). In a script that sets "
+        "`scene.timeline`, a line is no moment of the film (one between two `scene.play` calls is), so the edit would "
+        f"change the object from the first frame. {how[0].upper()}{how[1:]}.", file, line)
 
 
-def _refuse_after_play(handle, what: str, method: str, members: bool, prop: bool, played, file, line) -> None:
-    """BASE_EDIT_AFTER_TIMELINE in the play form: an edit, after a play, of an object a play
-    drew or touched would change it from the first frame, where Manim changes it at the line.
-    The remedy is the zero-length play of the same edit, where `.animate` records it."""
+def at_once(form: str) -> str:
+    """The item that makes the change `form` (`set_fill(...)`) at its place in a timeline."""
+    name, given = form.split("(", 1)
+    return f"mob.animate(run_time=0).{form}" if name == "place_in" else f"Do(mob.{name}, {given}"
+
+
+def _refuse_after_script(handle, what: str, played, file, line) -> None:
+    """BASE_EDIT_AFTER_TIMELINE of what a play took: a line after a play changes it there (`at_line`), and the
+    script has none after it hands its film over."""
     from palladion.ir.diagnostics import DiagnosticError
 
     at = f"{played[0].rsplit('/', 1)[-1]}:{played[1]}" if played[1] > 0 else "an earlier line"
-    if members:
-        how = ("change its members before the first play; to bring an object on screen at this line, write "
-               "`s.play(Add(x))` here")
-    elif method in _NOT_RECORDED:
-        how = _NOT_RECORDED[method].replace("before the timeline names it", "before the first play")
-    elif prop and method not in _RECORDED_AS:
-        how = f"set `mob.{method}` before the first play"
-    else:
-        form = _RECORDED_AS.get(method, f"{method}(...)")
-        how = (f"to change it at this line at once, as Manim does, write `s.play(mob.animate(run_time=0).{form})` "
-               f"here (`s.play(mob.animate.{form})` tweens it over a second)")
     raise DiagnosticError(
         "BASE_EDIT_AFTER_TIMELINE",
-        f"{what} edits the base of {handle!r} after the play at {at} drew it: the base is where every play starts "
-        f"from, so the edit would change the object from the first frame, where Manim changes it at this line. "
-        f"{how[0].upper()}{how[1:]}.", file, line)
+        f"{what} changes {handle!r}, which the film holds since the play at {at}, after the script handed that film over "
+        "(`P.run`, `to_wire`, or the plays of another scene): the change is at no moment of it. Make it before that, at "
+        "the line of the script where it is to happen.", file, line)
 
 
 # Base edits `.animate` does not record (its view refuses them): the remedy each names.
+_STROKE_FORM = ("how a stroke is drawn at its ends and corners holds for the whole film: give {0}= where the object is made, "
+                "or call set_{0}(...) before the first animation of it is made")
 _NOT_RECORDED = {
-    "visible": ("visible is the authored base for the whole scene, not a change at a point of it: leave it True; "
-                "for an object that appears later, leave it out of the scene's initial `scene.add` (and out of any "
-                "group added there) and introduce it where it comes on with `FadeIn(mob)` or `Add(mob)`; for one that "
-                "goes, write `FadeOut(mob)` there; to change it from the start, set `mob.visible` before the first "
-                "animation of it is made"),
-    "z_index": "z_index is not interpolated: set it before the first animation of it is made",
-    "set_z_index": "z_index is not interpolated: set it before the first animation of it is made",
+    **{f"{call}{name}": _STROKE_FORM.format(name) for name in STROKE_FORMS for call in ("", "set_")},
     "set_blend": "a blend mode does not change during the scene: set it before the first animation of it is made",
-    "fix_in_frame": ("an object is held in the frame for the whole scene: call fix_in_frame() where the object is "
-                     "made, before the first animation of it is made"),
     "avoid": ("avoidance is stated for the whole scene, not at a point of it: give `avoid(label, ...)` every candidate "
-              "the label may take, and its obstacles, before the timeline names it, and to move it to another "
-              "candidate at a point of the timeline, write `Rechoose(label)` there, which takes the first candidate "
-              "clear for the interval that follows"),
+              "the label may take, and its obstacles, before the first animation of it, and to move it to another candidate at a "
+              "point of the film, play `Rechoose(label)` there, which takes the first candidate clear for the interval "
+              "that follows"),
 }
 # Manim's attribute forms (a property assignment): the call `.animate` records for it, as the
 # setter makes it (the setters of the paint's opacity and width reach the handle alone).
-_RECORDED_AS = {"setattr": "set(name=...)", "color": "set_color(...)", "fill_color": "set_fill(...)", "stroke_color": "set_stroke(...)",
+_RECORDED_AS = {"setattr": "set(name=...)", "visible": "set(visible=...)", "z_index": "set_z_index(...)", "color": "set_color(...)",
+                "fill_color": "set_fill(...)", "stroke_color": "set_stroke(...)",
                 "fill_opacity": "set_fill(opacity=..., family=False)",
                 "stroke_opacity": "set_stroke(opacity=..., family=False)",
                 "stroke_width": "set_stroke(width=..., family=False)",
@@ -1110,7 +1215,9 @@ def _without(members: list, mobjects) -> list:
 
 def _walk(m: Mobject, out: list) -> None:
     if m.node is not None:
+        out += m.__dict__.get("_laid_under", ())  # what is drawn beside it: a shadow, a blurred picture of it
         out.append(m.node)
+        out += m.__dict__.get("_laid_over", ())
     if not m._owns_members():
         for s in m._submobjects:
             _walk(s, out)
@@ -1137,5 +1244,11 @@ def family_nodes(mobjects, what: str) -> list[Node]:
     return kept[::-1]
 
 
-__all__ = ["Mobject", "family_nodes", "is_taken", "is_view", "read_only", "read_only_by", "read_only_node", "take", "take_with",
+def own_nodes(mobjects, what: str) -> list[Node]:
+    """`family_nodes` without what the objects cast (`effects`), which follows them by itself: what a map moves, and what
+    says how an object is ordered."""
+    return [n for n in family_nodes(mobjects, what) if n.casts is None]
+
+
+__all__ = ["Mobject", "family_nodes", "own_nodes", "is_taken", "is_view", "read_only", "read_only_by", "read_only_node", "take", "take_with",
            "settling"]

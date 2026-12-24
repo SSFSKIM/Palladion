@@ -21,7 +21,7 @@ void takes(const GroupTable& t, uint32_t draw, uint32_t g, auto&& each) {
 }
 }  // namespace
 
-GroupTable group_table(std::span<const Group> groups, uint32_t draws) {
+GroupTable group_table(std::span<const Group> groups, uint32_t draws, bool above) {
   const auto need = [](bool ok, const char* what) {
     if (!ok) throw std::invalid_argument(what);
   };
@@ -44,7 +44,7 @@ GroupTable group_table(std::span<const Group> groups, uint32_t draws) {
     need(it.first >= at && it.first <= it.last && it.last <= draws, "coverage2d: groups out of order");
     need(!it.clipped || it.first < it.last, "coverage2d: a clipped group without its clip");
     need(it.opacity >= 0 && it.opacity <= 1, "coverage2d: a group's opacity outside [0, 1]");
-    need(it.blend <= BLEND_SOFT_LIGHT, "coverage2d: unknown blend mode");
+    need(it.blend <= BLEND_ATOP, "coverage2d: unknown blend mode");
     if (it.mask == MaskKind::None) it.mask_first = it.last;
     need(it.mask_first >= it.content_first() && it.mask_first <= it.last, "coverage2d: a mask outside its group");
     close(it.first);
@@ -60,6 +60,15 @@ GroupTable group_table(std::span<const Group> groups, uint32_t draws) {
     open = g;
   }
   close(draws);
+  // A group that neither clips nor sets its draws apart does nothing.
+  const auto idle = [](const Group& g) { return !g.clipped && !g.isolated(); };
+  if (std::ranges::any_of(groups, idle)) {
+    std::vector<Group> rest = t.groups;
+    std::erase_if(rest, idle);
+    return group_table(rest, draws, above);
+  }
+  if (above)
+    for (Group& g : t.groups) g.blend = BLEND_ABOVE(g.blend);
   uint64_t paints = draws;
   for (uint32_t d = 0; d < draws; ++d) {
     t.paint.push_back(uint32_t(paints));
@@ -69,7 +78,7 @@ GroupTable group_table(std::span<const Group> groups, uint32_t draws) {
   t.paints = uint32_t(paints);
   for (uint32_t g = 0; g < t.groups.size(); ++g) {
     const Group& it = t.groups[g];
-    const auto add = [&](float opacity, uint32_t blend) { t.ends.push_back({tier0::to_fixed(opacity), opacity, blend, it.mask}); };
+    const auto add = [&](float opacity, uint32_t blend) { t.ends.push_back({tier0::to_fixed(opacity), opacity, blend, it.mask, above}); };
     t.end.push_back(uint32_t(t.ends.size()));
     add(it.opacity, it.blend);
     if (it.isolated() && it.blend == BLEND_NORMAL) takes(t, it.first, t.up[g], [&](float o, uint32_t blend) { add(it.opacity * o, blend); });

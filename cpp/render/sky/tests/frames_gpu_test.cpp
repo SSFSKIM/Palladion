@@ -1,6 +1,7 @@
 // A small film with a sun, a sky and a fill through the frame loop: each frame is the same bytes whoever draws it, and its
 // key views are lit once.
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 #include "frames.h"
@@ -76,7 +77,7 @@ TEST(SkyFrames, TheSameBytesWhoeverDraws) {
     options.rays = true;
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
-    out = make_frames(*dev, workers, frames, {640, 360, film ? 8u : 1u, group_of(kQualities[0]), threads, window, film, {}});
+    out = make_frames(*dev, workers, frames, {640, 360, film ? 8u : 1u, "", threads, window, film, {}});
     ASSERT_EQ(out.failure, "");
     EXPECT_TRUE(tk::noErrors(*dev));
   };
@@ -138,6 +139,108 @@ TEST(SkyFrames, TheSameBytesWhoeverDraws) {
   same("blurred, backwards, one thread", back, made);
   ASSERT_NO_FATAL_FAILURE(draw(poisoned, run_of(17, 43), 0, 0, made));
   same("blurred, a shard, poisoned", run_of(17, 43), made);
+}
+
+/// Two small scenes as authors write them, that a camera sees from above and one side: a finely cut saddle under a fill, or
+/// a ball on a floor under a sky and a fill.
+struct Still : eval::test::Package {
+  using V = std::array<double, 3>;
+  static constexpr V kEye{4.96, -5.76, 3.36};
+  /// As the camera sees it, which looks along -z here.
+  static V seen(V p) {
+    const double flat = std::hypot(kEye[0], kEye[1]), far = std::hypot(flat, kEye[2]);
+    const V right{-kEye[1] / flat, kEye[0] / flat, 0}, back{kEye[0] / far, kEye[1] / far, kEye[2] / far};
+    const V up{back[1] * right[2] - back[2] * right[1], back[2] * right[0] - back[0] * right[2], back[0] * right[1] - back[1] * right[0]};
+    const auto along = [&](const V& a) { return p[0] * a[0] + p[1] * a[1] + p[2] * a[2]; };
+    return {along(right), along(up), along(back)};
+  }
+  template <class At>
+  void sheet(std::uint32_t wide, std::uint32_t high, At at, V color) {
+    std::vector<double> p;
+    std::vector<std::uint32_t> t;
+    for (std::uint32_t j = 0; j <= high; ++j)
+      for (std::uint32_t i = 0; i <= wide; ++i)
+        for (const double x : seen(at(double(i) / wide, double(j) / high))) p.push_back(x);
+    for (std::uint32_t j = 0; j < high; ++j)
+      for (std::uint32_t i = 0; i < wide; ++i) {
+        const std::uint32_t a = j * (wide + 1) + i, b = a + wide + 1;
+        t.insert(t.end(), {a, a + 1, b, b, a + 1, b + 1});
+      }
+    S::MeshResourceT m;
+    m.data = std::make_unique<S::ResourceRef>(ref(eval::test::mesh_data(p, t)));
+    S::SurfaceT s;
+    s.source.Set(std::move(m));
+    s.double_sided = true;
+    S::NodeKindUnion k;
+    k.Set(std::move(s));
+    base(add(std::move(k), 0, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred), P::BaseColor, constant({color[0], color[1], color[2]}));
+  }
+  std::shared_ptr<const scene::OpenedScene> open(bool saddle) {
+    const auto eye = camera();
+    base(eye, P::Translation, constant({0, 0, std::hypot(kEye[0], kEye[1], kEye[2])}));
+    base(eye, P::ExposureEv100, constant({0}));
+    base(light(0, S::LightKind::Fill), P::Illuminance, constant({.3}));
+    const auto across = [](double x) { return 3 * x - 1.5; };
+    if (saddle) {
+      sheet(96, 96, [&](double u, double v) { return V{across(u), across(v), (across(u) * across(u) - across(v) * across(v)) / 2}; }, {.9, .1, .1});
+    } else {
+      const auto sky = light(0, S::LightKind::Sky);
+      base(sky, P::LightColor, constant({.4, .6, 1})), base(sky, P::HorizonColor, constant({.7, .8, 1})), base(sky, P::Illuminance, constant({1}));
+      sheet(1, 1, [](double u, double v) { return V{10 * u - 5, 10 * v - 5, 0}; }, {.7, .7, .7});
+      sheet(48, 24, [](double u, double v) { return V{std::sin(M_PI * v) * std::cos(2 * M_PI * u) - 1.6, std::sin(M_PI * v) * std::sin(2 * M_PI * u), 1 - std::cos(M_PI * v)}; }, {.3, .5, .8});
+    }
+    t().root = frames(2);
+    const auto built = eval::test::build(*this);
+    EXPECT_TRUE(built);
+    ir::Diagnostics d;
+    auto o = built ? scene::OpenedScene::open(built->file, d) : nullptr;
+    EXPECT_TRUE(o) << eval::test::messages(d);
+    return o;
+  }
+};
+// Where a surface of the frame finds nothing of itself in a key view it asks for itself, in passes that run nowhere else;
+// on a processor's driver a texture that one of them forgot to name ends the program.
+TEST(SkyFrames, SmallScenesAreDrawnFromAnyPlace) {
+  for (const bool saddle : {true, false}) {
+    const auto scene = Still().open(saddle);
+    ASSERT_TRUE(scene);
+    gpu::DeviceOptions options = tk::options();
+    options.rays = true;
+    PLD_GPU_OPEN(dev, options);
+    if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+    std::uint32_t lit = 0;
+    const FramesMade made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, {320, 180, 1, "", 0, 0, false, [&](std::uint32_t, std::span<const std::uint8_t> b) {
+      for (std::size_t i = 0; i + 3 < b.size(); i += 4) lit += b[i] + b[i + 1] + b[i + 2] > 60;
+    }});
+    EXPECT_EQ(made.failure, "");
+    EXPECT_GT(lit, 320u * 180 / 20) << (saddle ? "the saddle" : "the ball and its floor") << " is not in the picture";
+    EXPECT_TRUE(tk::noErrors(*dev));
+  }
+}
+
+// Where nothing moves while the shutter is open, no shutter is seen: a casting sun, a sky and a fill, and a pane.
+TEST(SkyFrames, WhatHoldsStillIsOnePictureWhateverTheShutter) {
+  const auto scene = Film().open();
+  ASSERT_TRUE(scene);
+  auto workers = std::make_shared<source::SceneWorkers>(scene);
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  std::vector<ir::Hash> sharp;
+  const FramesAsk small{.width = 320, .height = 180};
+  FramesAsk plain = small, film = small;
+  plain.steps = 4, film.steps = 8, film.film = true, film.angle = 90;
+  using Shutter = std::pair<const char*, const FramesAsk*>;
+  for (const auto& [how, its] : {Shutter{"no shutter", &small}, Shutter{"4 plain steps", &plain}, Shutter{"90 degrees, two views", &film}}) {
+    const FramesMade made = make_frames(*dev, workers, {3, 25, 57}, *its);  // two rests, and a frame of the slide and the pan
+    ASSERT_EQ(made.failure, "") << how;
+    if (sharp.empty()) sharp = made.bytes;
+    EXPECT_EQ(made.bytes[0], sharp[0]) << how;
+    EXPECT_EQ(made.bytes[2], sharp[2]) << how;
+    EXPECT_EQ(made.bytes[1] == sharp[1], its == &small) << how;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
 }
 
 }  // namespace

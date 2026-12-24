@@ -1,6 +1,7 @@
 // Which draws a frame's scene for rays holds, where and at which moments, and what its nodes' keys follow.
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <limits>
 
 #include "palladion/gpu/gpu.h"
@@ -22,7 +23,7 @@ scene::Mat4 at(float x, float scale = 1, float z = 1) { return {scale, 0, 0, 0, 
 scene::Draw3 draw(std::uint8_t mesh, std::vector<scene::Mat4> model) {
   scene::Draw3 d;
   d.mesh = named(mesh);
-  d.model = std::move(model);
+  d.model.assign(model.begin(), model.end());
   d.domain = schema::RadiometricDomain::SceneReferred;
   d.material.base_color = {.5f, .5f, .5f, 1};
   d.casts_shadows = true;
@@ -39,7 +40,7 @@ scene::Draw3 surface(std::vector<float> leaves) {
 std::shared_ptr<const scene::FrameDescription> frame(std::vector<scene::Draw3> draws) {
   auto d = std::make_shared<scene::FrameDescription>();
   auto s = std::make_shared<scene::Scene3>();
-  s->draws = std::move(draws);
+  s->add(scene::make_run3({draws.begin(), draws.end()}));
   d->scene3 = s;
   return d;
 }
@@ -146,11 +147,37 @@ TEST(Casters, MomentsShowTheStepTheirMiddleFallsIn) {
   EXPECT_EQ(mask(c->placed[1]), 0xF0u);
 }
 
+// Two described moments tell of all eight: a thing that turns stays on its circle, and is as large as it was.
+TEST(Casters, TwoStepsTellWhereAThingIsAtEveryMoment) {
+  const auto turned = [](double t) {
+    const double by = (t - .5) * 1.2;
+    const float c = float(std::cos(by)), s = float(std::sin(by));
+    return scene::Mat4{c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, float(t), 0, 0, 1};
+  };
+  auto bending = surface({0, 1});
+  bending.model = {at(0), at(1)};
+  Casters::Choice choice;
+  choice.between = true;
+  const auto d = frame({draw(1, {turned(.25), turned(.75)}), bending});
+  const auto c = Casters::of(d, 2, kMoments, choice);
+  ASSERT_EQ(c->placed.size(), 8u + 2u);
+  for (U m = 0; m < 8; ++m) {
+    EXPECT_EQ(mask(c->placed[m]), 1u << m);
+    const auto want = turned((m + .5) / 8);
+    for (int r = 0; r < 3; ++r)
+      for (int k = 0; k < 4; ++k) EXPECT_NEAR(c->placed[m].transform[4 * r + k], want[4 * k + r], 1e-6) << m;
+  }
+  // What changes its shape has two, each where it is that shape.
+  EXPECT_EQ(mask(c->placed[8]), 0x0Fu);
+  EXPECT_EQ(c->placed[9].transform[3], 1.f);
+  EXPECT_EQ(Casters::of(d, 2)->placed.size(), 2u + 2u);
+}
+
 TEST(Casters, ASurfaceHasAStructureForEveryStepShown) {
   auto bending = surface({0, 1, 2, 3, 4, 5, 6, 7}), still = surface({0});
   std::vector<scene::Mat4> moving;
   for (U s = 0; s < 8; ++s) moving.push_back(at(float(s)));
-  still.model = moving;
+  still.model.assign(moving.begin(), moving.end());
   const auto c = Casters::of(frame({draw(1, {at(0)}), bending, still}), 8);
   ASSERT_EQ(c->parts.size(), 3u);
   EXPECT_EQ(c->parts[1].structures, 8u);
@@ -162,6 +189,32 @@ TEST(Casters, ASurfaceHasAStructureForEveryStepShown) {
     EXPECT_EQ(mask(c->placed[1 + m]), 1u << m);
     EXPECT_EQ(c->placed[9 + m].what & 0xFFFFFF, 9u);
   }
+}
+
+TEST(Casters, SmallSurfacesOfOneNodeAreOneStructure) {
+  const auto glass = [](float leaf) {
+    auto s = surface({leaf});
+    s.translucent = true;
+    return s;
+  };
+  auto aside = surface({5});
+  aside.model = {at(1)};
+  // Glass follows glass by the draws' order, so that an instance and a geometry are its draw; what is opaque need not.
+  const auto c = Casters::of(frame({surface({0}), glass(1), glass(2), surface({3}), glass(4), aside}), 1);
+  ASSERT_EQ(c->parts.size(), 4u);
+  EXPECT_EQ(c->parts[0].more, std::vector<U>{3});
+  EXPECT_EQ(c->parts[1].more, std::vector<U>{2});
+  EXPECT_TRUE(c->parts[2].more.empty() && c->parts[3].more.empty());
+  EXPECT_TRUE(c->parts[0].opaque && !c->parts[1].opaque);
+  ASSERT_EQ(c->parts[1].sheets.size(), 2u);
+  EXPECT_NE(c->parts[1].sheets[0].offset, c->parts[1].sheets[1].offset);
+  EXPECT_EQ(c->placed.size(), 4u);
+  // One node builds the structures of either sort.
+  ASSERT_EQ(c->nodes.size(), 2u);
+  EXPECT_EQ(c->nodes[0].parts, (std::vector<U>{0, 3}));
+  EXPECT_EQ(c->nodes[1].parts, (std::vector<U>{1, 2}));
+  EXPECT_EQ(c->nodes[1].structures, 2u);
+  EXPECT_EQ(c->parts[2].before, 1u);
 }
 
 TEST(Casters, WhatIsFlattenedCastsAndWhatIsNothingDoesNot) {

@@ -66,7 +66,8 @@ struct LoopEncoderOptions {
     // Frames between key frames (0: two seconds), counted as shown. A run is one encoded picture, so a key frame waits for
     // the first one that starts at least this far from the last.
     uint32_t keyframeInterval = 0;
-    // sink.h's HardwareSinkOptions (B18), each encoder's own scale:
+    // sink.h's HardwareSinkOptions (B18), each encoder's own scale, for 8 bits. What a stream of 10 bits is encoded at is
+    // derived from them, and streamSettings says it:
     double quality = 0.9;           // VideoToolbox's kVTCompressionPropertyKey_Quality, in speed-priority mode
     uint32_t qp = 20;               // NVENC's constant QP, at preset P1
     uint32_t ring = 16;             // surfaces
@@ -96,6 +97,7 @@ public:
     virtual ~LoopEncoder() = default;  // after every sink of it, and before the device
     // Waits until the session is open. Empty, or why it is not: every stream of this encoder then fails with that text.
     virtual std::string opened() = 0;
+    virtual bool ready() const = 0;  // whether opened() would answer at once
     // Waits for nothing: a refusal known by now, of the session or of the strips' sessions. Another encoder may be luckier.
     virtual std::string refused() const = 0;
     virtual LoopEncoderOpening opening() const = 0;
@@ -132,9 +134,12 @@ struct LoopEncoderStats {
 class LoopEncoderSink : public render::loop::Sink {
 public:
     virtual LoopEncoderStats stats() const = 0;
+    // One part more, of so many frames, of a sink made with LoopEncoderSinkOptions::growing: from any thread, before the
+    // job learns of a position of it (Engine::extend).
+    virtual void addPart(uint32_t frames) = 0;
 };
 
-// One MP4 file (HEVC Main, 8-bit, or Main 10, 4:2:0, kVideoTags) from segments of its time, which several sinks write side by side,
+// One MP4 file (HEVC Main, 8-bit, or Main 10, 4:2:0, videoTags) from segments of its time, which several sinks write side by side,
 // each through an encoder of its own: at 1080p one session is one engine's speed and a card can have two, while one 4K
 // session already uses both. The caller cuts wherever it likes, since every sink's stream starts with a key frame and
 // refers to nothing before it: the segments' bitstreams joined in order are one stream. The muxer takes them in that
@@ -144,7 +149,7 @@ public:
 // writes and ends it here.
 class LoopFile {
 public:
-    // Null, with the reason in *error, when ffmpeg (the pinned binary, run as the muxer) cannot be started.
+    // Null, with the reason in *error, when ffmpeg (the pinned binary, run as the muxer) cannot be started, or for PQ.
     static std::shared_ptr<LoopFile> create(const std::string& ffmpeg, const VideoFormat&, const std::string& output,
                                             uint32_t segments, std::string* error = nullptr);
     ~LoopFile();
@@ -180,6 +185,8 @@ struct LoopEncoderSinkOptions {
     // frames across a cut is encoded again after it. A part's bytes can differ a little with what came before it: NVENC's
     // motion search remembers. Empty: one part of any length.
     std::vector<uint32_t> parts;
+    // `parts` are the first ones, or none, and addPart() tells of more: the stream ends with its job (StreamSpec::open).
+    bool growing = false;
     // The stream's bytes as they are written, a picture at a time with its part, HEVC in Annex B; and each part of `parts`
     // once its last picture was: it is then good, whatever comes after it. Both on the collecting thread. Without `parts`
     // the bytes are good once finish() returned the job's length and failure() is empty.

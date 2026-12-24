@@ -16,7 +16,7 @@ from palladion.core.scene import layout_wire
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 
-from .measure import FlexLayout, GridLayout, LayoutRequest, _affine, _base, _planar_identity, label, laid_out_path
+from .measure import FlexLayout, GridLayout, LayoutRequest, _affine, _base, _measured, _planar_identity, label, laid_out_path
 
 
 def _identify(out, source):
@@ -26,8 +26,7 @@ def _identify(out, source):
 def _components(source, *, inside=False):
     # An item's translation is added after placement. Below a Group it contributes
     # to the bounds. A property varying in even one component acts as unset.
-    linear = ("rotation", "angle", "scale")
-    for prop in (*linear, "translation") if inside else linear:
+    for prop in (*core.LINEAR, "translation") if inside else core.LINEAR:
         if source.stored(prop) is not None and (value := _base(source, prop, (), refuse=True)):
             yield prop, value
 
@@ -110,6 +109,12 @@ def _leaf(source):
     out, page = _geometry(source)
     # A Group measures its whole subtree. A direct typeset item needs only
     # its glyphs: both for their placement and for the re-wrapping check.
+    if isinstance(out, core.Text) and getattr(getattr(source, "_palladion_owner", None), "ONE_LINE", False):
+        line, out = out, core.Group()  # what the wire gives the build (`lettered.own_lines`): no width sets it again
+        _identify(line, source)
+        out.children.append(line)
+        _beneath(source, line, page, False)
+        return out
     group = isinstance(out, core.Group)
     if isinstance(out, core.Text) and not any(letter_placed(c) for c in source.children if isinstance(c, core.Glyph)):
         return out  # letters that stand where the text sets them change nothing, and hold no lines of a width
@@ -134,8 +139,9 @@ def _beneath(source, out, page, group, skip=frozenset()) -> None:
         for child in original.children:
             if id(child) in skip or not group and not isinstance(child, core.Glyph):
                 continue
-            if isinstance(child, _Paint):  # what paints a shape has no extent
+            if child.casts is not None or isinstance(child, _Paint):  # what paints a shape, or a shape casts, has no extent
                 continue
+            child = _measured(child)
             if not child.children and child.KIND in (fb.NodeKind.Tracker, fb.NodeKind.AudioStemNode):
                 continue
             projected, subpage = _geometry(child, page)

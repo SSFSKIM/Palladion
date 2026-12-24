@@ -5,7 +5,9 @@
 #include <cmath>
 #include <cstring>
 #include <numbers>
+#include <span>
 #include <stdexcept>
+#include <vector>
 
 namespace palladion::render::sky {
 namespace {
@@ -64,12 +66,14 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
     Box world;
     float felt;
   };
+  // Of what has no end nobody can say that it is far.
+  constexpr float kEverywhere = 1e12f;
   std::vector<Thing> things;
   Box all;
   for (const scene::Around::Box& b : d.around->moving) {
-    const scene::Draw3& w = d.scene3->draws.at(b.draw);
+    const scene::Draw3& w = d.scene3->draw(b.draw);
     if (!rays::Casters::blocks(w, true)) continue;
-    const auto& m = w.model.at(w.model.size() == 1 ? 0 : step);
+    const scene::Mat4 m = seen_from(w.model.at(w.model.size() == 1 ? 0 : step), d.scene3->origin);
     Thing t{{m[12], m[13], m[14]}, {}, {}, 1 / std::max(b.loose, 1 / kMostFelt)};
     for (int a = 0; a < 3; ++a) {
       const double middle = (double(b.lo[a]) + b.hi[a]) / 2, half = (double(b.hi[a]) - b.lo[a]) / 2;
@@ -80,7 +84,8 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
       for (int k = 0; k < 3; ++k) aside[k] += std::abs(h[k]);
     D3 lo, hi;
     for (int k = 0; k < 3; ++k) lo[k] = t.middle[k] - aside[k], hi[k] = t.middle[k] + aside[k];
-    if (!std::isfinite(dot(lo, lo) + dot(hi, hi))) continue;  // nowhere: it is in nothing's way either
+    if (!std::isfinite(dot(lo, lo) + dot(hi, hi)) || dot(aside, aside) > double(kEverywhere) * kEverywhere)
+      return {upright({{-kEverywhere, -kEverywhere, -kEverywhere}, {kEverywhere, kEverywhere, kEverywhere}}, t.felt)};
     t.world.take(lo), t.world.take(hi), all.take(lo), all.take(hi);
     things.push_back(t);
   }
@@ -131,20 +136,75 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
 }
 
 KeyPlace key_place(const scene::KeyView& key, std::uint32_t width, std::uint32_t height) {
-  KeyPlace out{};
-  out.camera = view3d::surface_camera(key.seen->view->steps.at(0), width, height);
+  KeyPlace out = place_of(view3d::surface_camera(key.seen->view->steps.at(0), width, height));
   for (int k = 0; k < 3; ++k) out.from[k] = float(double(out.camera.origin[k]) - key.origin[k]);
+  return out;
+}
+KeyPlace place_of(const view3d::SurfaceCamera& camera) {
+  KeyPlace out{};
+  out.camera = camera;
+  std::ranges::copy(camera.origin, out.from);
   // A point is origin + ahead d + across x + down y, the last two times d in perspective: the inverse of the three.
   const D3 a = of(out.camera.across), b = of(out.camera.down), c = of(out.camera.ahead);
   const D3 x = cross(b, c), y = cross(c, a), z = cross(a, b);
   const double whole = dot(a, x);
-  if (!(std::abs(whole) > 0)) throw std::invalid_argument("sky: a key view's camera has no extent");
+  if (!(std::abs(whole) > 0)) throw std::invalid_argument("sky: a view's camera has no extent");
   for (int k = 0; k < 3; ++k) out.x[k] = float(x[k] / whole), out.y[k] = float(y[k] / whole), out.ahead[k] = float(z[k] / whole);
   return out;
 }
 
-void put_points(Frame& f) {
+view3d::SurfaceCamera every(std::uint32_t by, view3d::SurfaceCamera c, std::uint32_t width, std::uint32_t height) {
+  // A pixel p + .5 is another's by p + .5.
+  const float aside = float(by - 1) / 2;
+  for (int k = 0; k < 3; ++k) {
+    (c.perspective != 0 ? c.ahead : c.origin)[k] -= aside * (c.across[k] + c.down[k]);
+    c.across[k] *= float(by), c.down[k] *= float(by);
+  }
+  c.pixel *= float(by), c.width = width, c.height = height;
+  return c;
+}
+
+namespace {
+// parts.slang's opensAlong.
+constexpr std::size_t kSums = 8;
+std::array<double, kSums> opens_along(const std::array<double, 3>& w) {
+  const auto [x, y, z] = w;
+  const double r = std::numbers::sqrt2, third = 5 * z * z - 1;
+  return {r * .28209479177387814, r * .4886025119029199 * x, r * .4886025119029199 * y, r * .31539156525252 * (3 * z * z - 1),
+          r * .5462742152960396 * (x * x - y * y), r * 1.0925484305920792 * x * y, r * .45704579946446577 * x * third, r * .45704579946446577 * y * third};
+}
+// The weights nearest to those of a sum over the half sphere, a low way's no more than 20, that give the functions' own sums:
+// all of the first's, none of the others'.
+void weigh(std::span<SkyPoint> of, std::span<const std::array<double, 3>> ways) {
+  std::vector<std::array<double, kSums>> says(of.size());
+  std::vector<double> start(of.size());
+  std::array<std::array<double, kSums + 1>, kSums> m{};  // what is asked of each function's multiple
+  m[0][kSums] = 2 * std::numbers::pi * opens_along({0, 0, 1})[0];
+  for (std::size_t k = 0; k < of.size(); ++k) {
+    says[k] = opens_along(ways[k]);
+    start[k] = std::min(std::numbers::pi / std::max(ways[k][2], 1e-6), 20.);
+    for (std::size_t a = 0; a < kSums; ++a) {
+      m[a][kSums] -= says[k][a] * start[k] / double(of.size());
+      for (std::size_t b = 0; b < kSums; ++b) m[a][b] += says[k][a] * says[k][b] * start[k] / double(of.size());
+    }
+  }
+  for (std::size_t a = 0; a < kSums; ++a) {  // positive definite: no row need be looked for
+    for (std::size_t b = 0; b < kSums; ++b) {
+      if (b == a) continue;
+      const double by = m[b][a] / m[a][a];
+      for (std::size_t c = a; c <= kSums; ++c) m[b][c] -= by * m[a][c];
+    }
+  }
+  for (std::size_t k = 0; k < of.size(); ++k) {
+    double more = 0;
+    for (std::size_t a = 0; a < kSums; ++a) more += says[k][a] * m[a][kSums] / m[a][a];
+    of[k].weight = float(start[k] * (1 + more));
+  }
+}
+std::array<SkyPoint, kPoints> points() {
   static_assert(std::size(kPoints4) == kPoints);
+  std::array<SkyPoint, kPoints> out{};
+  std::array<std::array<double, 3>, kPoints> ways;
   for (std::uint32_t k = 0; k < kPoints; ++k) {
     const auto part = [&](int i) { return double(kPoints4[k][i]) / (1 << 24); };
     // The unit square onto the disc, neighbours staying so (Shirley and Chiu), and up from there: by the cosine.
@@ -152,23 +212,24 @@ void put_points(Frame& f) {
     constexpr double kQuarter = std::numbers::pi / 4;
     const bool wide = std::abs(x) > std::abs(y);
     const double r = wide ? x : y, turn = x == 0 && y == 0 ? 0 : wide ? kQuarter * (y / x) : 2 * kQuarter - kQuarter * (x / y);
-    SkyPoint& p = f.point[k];
-    p = {};
-    p.way[0] = float(r * std::cos(turn)), p.way[1] = float(r * std::sin(turn)), p.way[2] = float(std::sqrt(std::max(1 - r * r, 0.0)));
+    ways[k] = {r * std::cos(turn), r * std::sin(turn), std::sqrt(std::max(1 - r * r, 0.0))};
+    SkyPoint& p = out[k];
+    for (int a = 0; a < 3; ++a) p.way[a] = float(ways[k][a]);
     p.x = float(part(2) - .5), p.y = float(part(3) - .5);
   }
+  constexpr std::size_t kEach = 64;
+  for (std::size_t k = 0; k < kPoints; k += kEach) weigh(std::span(out).subspan(k, kEach), std::span(ways).subspan(k, kEach));
+  return out;
+}
+}  // namespace
+
+void put_points(Frame& f) {
+  static const auto all = points();
+  std::ranges::copy(all, f.point);
 }
 
-std::vector<std::uint32_t> taken_by(const scene::Scene3& s) {
-  const auto glass = [](const scene::Draw3& d) { return d.translucent && rays::Casters::blocks(d, true); };
-  if (std::ranges::none_of(s.draws, glass)) return {};
-  constexpr double kHalf = 1 << 20, kAll = 1 << 30;
-  std::vector<std::uint32_t> out;
-  for (const scene::Draw3& d : s.draws) {
-    const double by = 1 - std::clamp(double(d.material.base_color[3]), 0., 1.);
-    out.push_back(!glass(d) ? 0 : by > 0 ? std::uint32_t(std::min(std::round(-std::log2(by) * kHalf), kAll)) : std::uint32_t(kAll));
-  }
-  return out;
+view3d::Takes taken_by(const scene::Scene3& s) {
+  return view3d::takes_of(s, [](const scene::Draw3& d) { return rays::Casters::blocks(d, true); });
 }
 
 }  // namespace palladion::render::sky

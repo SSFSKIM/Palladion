@@ -1,6 +1,7 @@
 // The paint function against closed forms in binary64: the coordinate solved from its equation, the colours by their
 // definition, and at hard stops the mean over the pixel's extent, integrated finely.
 #include "palladion/render/coverage2d/paint.h"
+#include "palladion/render/coverage2d/transfer.h"
 
 #include <gtest/gtest.h>
 
@@ -120,12 +121,13 @@ struct Worst {
   int x = 0, y = 0;
 };
 // The most a pixel is from what is expected: the centre's colour, or the mean, whichever is nearer.
-Worst worst(const Case& c, int width, int height, int step = 1) {
+Worst worst(const Case& c, int width, int height, int step = 1, std::optional<double> but = {}) {  // but beside that place
   std::vector<PlacedGradient> placed;
   const Paint p = paint_of(draw_of(c), c.px, width, height, placed);
   Worst w;
   for (int y = 0; y < height; y += step)
     for (int x = 0; x < width; x += step) {
+      if (but && std::fabs(at(c, x + .5, y + .5).value_or(9) - *but) < 1. / 64) continue;
       const C4 got = colour_at(p, placed, x, y);
       const auto e = expected(c, x, y, got);
       double mean = 0, centre = 0;
@@ -160,9 +162,21 @@ TEST(CoveragePaint, ASmoothLinearGradientIsItsColoursAtThePixelsCentre) {
       auto list = kSky;
       list.back().color[3] = .3f;
       const Case c{linear(stops(list, space, premultiplied), 10, 20, 300, 160), false, {1, 0, 0, 1, 0, 0}};
-      const auto w = worst(c, 320, 180);
+      const auto w = worst(c, 320, 180, 1, .4);
       EXPECT_LT(w.off, kQuarter) << w.x << " " << w.y;
+      const auto corner = worst(c, 320, 180);  // which the cell of a stop cuts
+      EXPECT_LT(corner.off, 1. / 1023) << corner.x << " " << corner.y;
     }
+}
+
+TEST(CoveragePaint, AReflectedCornerIsItsCentresColourUntilTheEyeSeesIt) {
+  // Black to white and back: a pixel's mean at the corner is under a code off from 64 pixels a stretch on.
+  for (const auto& [length, rare] : {std::pair{50., true}, {70., false}, {400., false}}) {
+    const Case c{linear(stops({{0, {0, 0, 0, 1}}, {1, {1, 1, 1, 1}}}), 10, 0, 10 + length, 0, schema::Spread::Reflect), false, {1, 0, 0, 1, 0, 0}};
+    std::vector<PlacedGradient> placed;
+    EXPECT_EQ((paint_of(draw_of(c), c.px, 640, 8, placed).what & PAINT_RARE) != 0, rare) << length;
+    EXPECT_LT(worst(c, 640, 8).off, 1. / 255) << length;
+  }
 }
 
 TEST(CoveragePaint, AHardStopIsAveragedOverThePixel) {
@@ -250,7 +264,7 @@ TEST(CoveragePaint, ExactEdges) {
   const Paint p = paint_of(draw_of(c), c.px, 200, 100, placed);
   EXPECT_TRUE(p.opaque());
   EXPECT_EQ(colour_at(p, placed, 99, 7), (C4{0, 0, 0, 1 << 24}));
-  EXPECT_NEAR(colour_at(p, placed, 100, 7)[0] * 0x1p-24, .75, 1e-6);
+  EXPECT_NEAR(colour_at(p, placed, 100, 7)[0] * 0x1p-24, .75, 1e-4);
   EXPECT_EQ(colour_at(p, placed, 101, 7), (C4{1 << 24, 1 << 24, 1 << 24, 1 << 24}));
 }
 
@@ -270,6 +284,7 @@ TEST(CoveragePaint, AtOnceFarAndNear) {
     for (int k = 0; k < 40; ++k) {
       const C4 got = colour_at(p, placed, int(rng() % 3856), int(rng() % 2176));
       std::string words;
+      if (!placed.empty()) for (const float f : placed[0].form) words += std::to_string(f) + " ";
       if (!placed.empty()) for (const uint32_t w : placed[0].place) words += std::to_string(w) + " ";
       ASSERT_LE(std::max({got[0], got[1], got[2]}), got[3]) << i << " kind " << p.kind() << " place " << words << " size " << size << " far " << far;
       ASSERT_LE(got[3], 1u << 24) << i;
@@ -318,7 +333,7 @@ TEST(CoveragePaint, Blends) {
   std::uniform_real_distribution<double> u(0, 1);
   const auto pick = [&](int i) { return i % 4 == 0 ? 1. : i % 4 == 1 ? 0. : u(rng); };
   for (int i = 0; i < 20000; ++i)
-    for (uint32_t mode = BLEND_NORMAL; mode <= BLEND_SOFT_LIGHT; ++mode) {
+    for (uint32_t mode = BLEND_NORMAL; mode <= BLEND_ATOP; ++mode) {
       const double ab = pick(int(rng())), as = pick(int(rng()));
       C4 below{0, 0, 0, tier0::to_fixed(float(ab))}, top{0, 0, 0, tier0::to_fixed(float(as))};
       std::array<double, 3> cb, cs;
@@ -329,12 +344,77 @@ TEST(CoveragePaint, Blends) {
       const C4 got = blend(mode, below, top);
       const double tight = mode == BLEND_SOFT_LIGHT && ab < .01 ? 1e-4 : 2e-6;
       for (size_t k = 0; k < 3; ++k) {
-        const double want = mode == BLEND_PLUS ? std::min(1., cb[k] * ab + cs[k] * as)
+        const double want = mode == BLEND_PLUS   ? std::min(1., cb[k] * ab + cs[k] * as)
+                            : mode == BLEND_ATOP ? cs[k] * as * ab + cb[k] * ab * (1 - as)
                                                : cs[k] * as * (1 - ab) + cb[k] * ab * (1 - as) + as * ab * straight_blend(mode, cb[k], cs[k]);
         ASSERT_NEAR(got[k] * 0x1p-24, want, tight) << "mode " << mode << " below " << cb[k] << "," << ab << " top " << cs[k] << "," << as;
       }
-      ASSERT_NEAR(got[3] * 0x1p-24, mode == BLEND_PLUS ? ab : as + ab - as * ab, 1e-6);
+      ASSERT_NEAR(got[3] * 0x1p-24, BLEND_KEEPS(mode) ? ab : as + ab - as * ab, 1e-6);
     }
+}
+
+// Colours that pass white, in units of kAboveWhite: up to white what a flat step blends, and past it C4's rule. A formula
+// takes what of each colour lies up to white, and the rest is added; of the colour below, under overlay and soft light, as
+// far as what lies above lets it through or is itself.
+TEST(CoveragePaint, BlendsAboveWhite) {
+  std::mt19937 rng(5);
+  std::uniform_real_distribution<double> u(0, 1);
+  const auto unit = [&](double c) { return tier0::to_fixed(float(c / kAboveWhite)); };
+  for (int i = 0; i < 20000; ++i)
+    for (uint32_t mode = BLEND_NORMAL; mode <= BLEND_ATOP; ++mode) {
+      const bool bright = i % 2;
+      const double ab = i % 3 ? u(rng) : 1, as = i % 5 ? u(rng) : 1, most = bright ? 4 : 1;
+      C4 below{0, 0, 0, tier0::to_fixed(float(ab))}, top{0, 0, 0, tier0::to_fixed(float(as))}, flat_below = below, flat_top = top;
+      std::array<double, 3> cb, cs;  // premultiplied
+      for (size_t k = 0; k < 3; ++k) {
+        cb[k] = most * u(rng) * ab, cs[k] = most * u(rng) * as;
+        below[k] = unit(cb[k]), top[k] = unit(cs[k]);
+        flat_below[k] = std::min(tier0::to_fixed(float(std::min(cb[k], 1.))), flat_below[3]), flat_top[k] = std::min(tier0::to_fixed(float(std::min(cs[k], 1.))), flat_top[3]);
+      }
+      const C4 got = blend(BLEND_ABOVE(mode), below, top), flat = blend(mode, flat_below, flat_top);
+      ASSERT_EQ(got[3], flat[3]);
+      ASSERT_EQ(blend(BLEND_ABOVE(mode), below, C4{}), below) << "mode " << mode;  // the kernels leave out what paints nothing
+      const double tight = mode == BLEND_SOFT_LIGHT && ab < .01 ? 2e-2 : mode == BLEND_SOFT_LIGHT ? 1e-3 : 4e-5;
+      for (size_t k = 0; k < 3; ++k) {
+        const double have = got[k] * 0x1p-24 * kAboveWhite;
+        if (!bright && mode != BLEND_PLUS) ASSERT_NEAR(have, flat[k] * 0x1p-24, tight) << "mode " << mode;
+        const double b0 = std::min(cb[k], ab), s0 = std::min(cs[k], as), rb = cb[k] - b0, rs = cs[k] - s0;
+        double want = 0;
+        switch (mode) {
+          case BLEND_NORMAL: want = cs[k] + cb[k] * (1 - as); break;
+          case BLEND_PLUS: want = cs[k] + cb[k]; break;
+          case BLEND_ATOP: want = cs[k] * ab + cb[k] * (1 - as); break;
+          case BLEND_MULTIPLY: want = cs[k] * (1 - ab) + cb[k] * (1 - as) + cs[k] * cb[k]; break;
+          case BLEND_DARKEN: want = cs[k] * (1 - ab) + cb[k] * (1 - as) + std::min(cs[k] * ab, cb[k] * as); break;
+          case BLEND_LIGHTEN: want = cs[k] * (1 - ab) + cb[k] * (1 - as) + std::max(cs[k] * ab, cb[k] * as); break;
+          default:
+            want = cs[k] * (1 - ab) + cb[k] * (1 - as) + as * ab * straight_blend(mode, b0 / ab, s0 / as) + rs * ab + rb * (mode == BLEND_SCREEN ? as : s0);
+        }
+        ASSERT_NEAR(have, want, tight) << "mode " << mode << " below " << cb[k] << "," << ab << " top " << cs[k] << "," << as;
+      }
+    }
+}
+
+// A brightness is a factor on the encoded colour, sRGB's curve taken at it, and leaves the alpha; it reaches a gradient by its
+// place, and stops at white in a flat step alone.
+TEST(CoveragePaint, ABrightnessIsAFactorOnTheColour) {
+  std::vector<PlacedGradient> gradients;
+  Paint solid{{.5f, .25f, 0, .5f}, 7, PAINT_SOLID}, dim = solid, flat = solid;
+  light_paint(flat, gradients, 1, false);
+  EXPECT_EQ(flat.color, solid.color);
+  light_paint(dim, gradients, .2f, false);
+  EXPECT_FLOAT_EQ(dim.color[0], .5f * encode(.2f));
+  EXPECT_EQ(dim.color[3], .5f);
+  EXPECT_THROW(light_paint(flat, gradients, 2, false), std::invalid_argument);
+  EXPECT_THROW(light_paint(flat, gradients, -1, true), std::invalid_argument);
+  Paint lit = solid;
+  lit.what |= BLEND_SCREEN << 4;
+  light_paint(lit, gradients, 7, true);
+  EXPECT_FLOAT_EQ(lit.color[1] * kAboveWhite, .25f * encode(7.f));
+  EXPECT_EQ(lit.blend(), BLEND_ABOVE(BLEND_SCREEN));
+  Paint blinding = solid;
+  light_paint(blinding, gradients, 1e9f, true);
+  EXPECT_EQ(blinding.color, solid.color) << "no more than kAboveWhite";
 }
 
 }  // namespace

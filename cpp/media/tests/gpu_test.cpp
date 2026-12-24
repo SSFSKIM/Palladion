@@ -163,11 +163,11 @@ void expectStream(const std::string& file, const VideoFormat& f, const char* cod
     EXPECT_EQ(m["r_frame_rate"], f.rate.str());
     EXPECT_EQ(m["avg_frame_rate"], f.rate.str());
     EXPECT_EQ(m["nb_read_frames"], std::to_string(kFrames));
-    EXPECT_EQ(m["color_primaries"], kVideoTags.primariesName);
-    EXPECT_EQ(m["color_transfer"], kVideoTags.transferName);
-    EXPECT_EQ(m["color_space"], kVideoTags.matrixName);
-    EXPECT_EQ(m["color_range"], kVideoTags.rangeName);
-    EXPECT_EQ(m["chroma_location"], kVideoTags.chromaLocationName);
+    EXPECT_EQ(m["color_primaries"], videoTags(ir::OutputTransform::Srgb).primariesName);
+    EXPECT_EQ(m["color_transfer"], videoTags(ir::OutputTransform::Srgb).transferName);
+    EXPECT_EQ(m["color_space"], videoTags(ir::OutputTransform::Srgb).matrixName);
+    EXPECT_EQ(m["color_range"], videoTags(ir::OutputTransform::Srgb).rangeName);
+    EXPECT_EQ(m["chroma_location"], videoTags(ir::OutputTransform::Srgb).chromaLocationName);
     if (std::string(codec) == "hevc") EXPECT_EQ(m["profile"], f.bits == 10 ? "Main 10" : "Main");
 }
 
@@ -517,8 +517,8 @@ TEST_F(Encode, TheReadbackSinkIsLosslessInRgba) {
     EXPECT_TRUE(decoded == rgba) << "FFV1 of RGBA8 frames is not bit-exact";
     auto m = probe(o.output);
     EXPECT_EQ(m["nb_read_frames"], std::to_string(kFrames));
-    EXPECT_EQ(m["color_primaries"], kVideoTags.primariesName);
-    EXPECT_EQ(m["color_transfer"], kVideoTags.transferName);
+    EXPECT_EQ(m["color_primaries"], videoTags(ir::OutputTransform::Srgb).primariesName);
+    EXPECT_EQ(m["color_transfer"], videoTags(ir::OutputTransform::Srgb).transferName);
 }
 
 // record() accepts one kind of final target and refuses every other loudly (sink.h).
@@ -1026,7 +1026,7 @@ void onlyTheStripsThatChange(uint32_t bits, uint32_t width = StripsVideo::kMostW
     auto stream = probe(file);
     EXPECT_EQ(stream["pix_fmt"], bits == 10 ? "yuv420p10le" : "yuv420p");
     EXPECT_EQ(stream["profile"], bits == 10 ? "Main 10" : "Main");
-    EXPECT_EQ(stream["color_transfer"], kVideoTags.transferName);
+    EXPECT_EQ(stream["color_transfer"], videoTags(ir::OutputTransform::Srgb).transferName);
     record("{\"case\": \"" + of + "\", \"min_strip_psnr_db\": " + std::to_string(lowest) + ", \"most_below_whole_db\": " +
            std::to_string(worst) + ", \"open_ms\": " + std::to_string(double(r.stats.stripsOpenNs) / 1e6) + "}");
 
@@ -1071,6 +1071,25 @@ TEST_F(Encode, TheLoopsSinkEncodesStripsAndRepeatsInTenBits) {
     ASSERT_NE(file, nullptr) << why;
     EXPECT_NE(file->claim(0, ten.format), "") << "10-bit pictures in an 8-bit file";
     EXPECT_EQ(file->claim(0, eight.format), "");
+}
+
+// No chunk of one output is taken for another's, and no file holds two.
+TEST_F(Encode, AnOutputsStreamsAreItsOwn) {
+    LoopEncoderOptions o = StripsVideo::options(true, 10);
+    const std::string srgb = streamSettings(o);
+    std::string why;
+    const auto file = LoopFile::create(pinnedTool("ffmpeg"), o.format, g.out + "/loop-outputs.mp4", 1, &why);
+    ASSERT_NE(file, nullptr) << why;
+    std::set<std::string> all{srgb};
+    for (const auto t : {ir::OutputTransform::Rec709, ir::OutputTransform::DisplayP3, ir::OutputTransform::Pq}) {
+        o.format.output = t;
+        EXPECT_NE(streamSettings(o).find(ir::name(t)), std::string::npos);
+        all.insert(streamSettings(o));
+        EXPECT_NE(file->claim(0, o.format).find("another output"), std::string::npos);
+    }
+    EXPECT_EQ(all.size(), 4u);
+    EXPECT_EQ(LoopFile::create(pinnedTool("ffmpeg"), o.format, g.out + "/loop-pq.mp4", 1, &why), nullptr);
+    EXPECT_NE(why.find("PQ"), std::string::npos) << why;
 }
 
 TEST_F(Encode, TheLoopsSinkWritesTheSameWholePicturesBesideStrips) {
@@ -1491,6 +1510,25 @@ TEST_F(Encode, TheLoopsSinkWritesPartsThatStandAlone) {
                 ASSERT_TRUE(x.y == y.y && x.u == y.u && x.v == y.v) << "part " << i << ", its frame " << k;
             }
             at += parts[i];
+        }
+
+        // The same parts, none of them there at the start and each told of only when a frame of it is next.
+        {
+            std::vector<std::vector<uint8_t>> grown(parts.size());
+            uint32_t next = 0, told = 0;
+            written.clear();
+            feeder.sink.parts.clear(), feeder.sink.growing = true;
+            feeder.sink.bytes = [&](uint32_t part, std::span<const uint8_t> b) {
+                grown.at(part).insert(grown.at(part).end(), b.begin(), b.end());
+            };
+            feeder.before = [&, i = size_t(0)](LoopEncoderSink& sink, uint32_t frame) mutable {
+                for (const uint32_t end = frame + counts[i++]; told < end; ++next) sink.addPart(parts[next]), told += parts[next];
+            };
+            EXPECT_EQ(feeder.run(pictures, "", loopfeed::Fault::None, &failure, counts), 185u);
+            EXPECT_EQ(failure, "");
+            EXPECT_EQ(written, (std::vector<uint32_t>{0, 1, 2, 3, 4}));
+            EXPECT_TRUE(grown == got);
+            feeder.before = nullptr;
         }
 
         // Stopped inside the third part, and given more than the parts hold: what was told of stays good.

@@ -9,15 +9,20 @@
 //   canonical encodings do (every field but the entity, scalars by their bits), a
 //   kernel's params per step slice. A node whose evaluation no later step runs again
 //   draws at each later step its step-0 draws, the same objects (Realizer::overlay).
-// - What is not per step (the background, exposure, materials, which Tier-1 draws and
-//   cards exist, a card's draws) is read at the shutter's opening, step 0. A lamp, the sky
-//   and the fill hold the distinct values they take over the steps (frame_light.h).
-// - Tier 1 is view-relative: the world's axes with the origin at the camera's
-//   position at step 0. A frame with no Tier-1 draw and no card holds the empty
+// - With several steps none stands at the shutter's opening, the frame's start (step_time).
+//   What a frame has once is read there, so that it is the same under any shutter: which
+//   Tier-1 draws and cards exist, their materials, a card's draws (read_at_opening). Where
+//   such a value differs from the first step's, the opening is evaluated for itself
+//   (evaluate_opening). The exposure is the first step's, which needs no evaluation, and the
+//   background is a constant. A lamp, the sky and the fill hold the distinct values they take
+//   over the steps (frame_light.h).
+// - Tier 1 is view-relative: the world's axes with the origin at the camera's position at
+//   the first step, as the camera and every place in the frame count from the same origin,
+//   whichever it is. A frame with no Tier-1 draw and no card holds the empty
 //   section, a zero exposure and the sentinel camera.
 // - 2D draws, in paint order (siblings by z_index, then by paint_rank, ties in node order;
-//   a node before its children): a fill when its alpha is above zero, then a stroke when its width
-//   and alpha are. A stroke draw holds NonZero whatever the path's rule; a fill keeps
+//   a node before its children; a node its order places beside another there: paint_order.h):
+//   a fill when its alpha is above zero, then a stroke when its width and alpha are. A stroke draw holds NonZero whatever the path's rule; a fill keeps
 //   the path's. A path resource of the package (a Path2D's, a Glyph's outline, or typeset
 //   outlines) goes out as PathGeometry, by its hash (a re-based draw excepted, below); a path
 //   evaluated for the frame (a curve, or a resource trimmed or dashed) inline, its verbs kept.
@@ -96,16 +101,19 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <unordered_map>
 #include <utility>
 
 #include "palladion/eval/curve_clip.h"
+#include "palladion/eval/loose_curves.h"
 #include "palladion/ir/draw_groups.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/self_check.h"
 #include "palladion/ir/snapshot.h"
 #include "frame_light.h"
+#include "frame_layers.h"
 #include "groups.h"
 #include "scene_impl.h"
 
@@ -119,6 +127,11 @@ std::atomic<bool> g_clip_reuse{true};          // set_clip_reuse
 std::atomic<std::uint64_t> g_clip_entries{0};  // clip_entries
 
 double clamp01(double v) { return v > 0 ? (v < 1 ? v : 1) : 0; }
+/// A colour as it is painted: a clip whose rate overshoots leaves 0 to 1, and is held there (a NaN stays one, and is refused).
+std::array<double, 4> held(const std::array<double, 4>& c) {
+  const auto in = [](double v) { return v >= 0 ? std::min(v, 1.0) : v < 0 ? 0.0 : v; };
+  return {in(c[0]), in(c[1]), in(c[2]), c[3]};
+}
 
 S::Mat4f mat4f(const Mat4& m) {
   float f[16];
@@ -252,6 +265,11 @@ bool same_gradient(const S::GradientPaintT* a, const S::GradientPaintT* b) {
          same_bits(a->from_radius, b->from_radius) && same_bits(a->to_radius, b->to_radius) && same_bits(a->alpha, b->alpha);
 }
 
+void set_light(S::Draw2DT& d, double brightness) {
+  if (const float b = f32(brightness); b != 1) d.brightness = b;
+  else d.brightness = flatbuffers::nullopt;
+}
+
 void set_blend(S::Draw2DT& d, const NodePrep& p) {
   if (p.draw_blend() != S::BlendMode::Normal) d.blend = p.blend;
 }
@@ -261,6 +279,7 @@ void set_blend(S::Draw2DT& d, const NodePrep& p) {
 bool painted(S::Draw2DT& d, const EvaluatedNode& n, const NodePrep& p, S::PropertyId color, float alpha,
              const std::array<double, 2>* q0) {
   set_blend(d, p);
+  if (p.part != S::Part::Clip) set_light(d, clamp01(n.brightness));
   const auto solid = [&](const std::array<double, 4>& c, float a) {
     S::SolidPaintT paint;
     paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), a);
@@ -270,7 +289,7 @@ bool painted(S::Draw2DT& d, const EvaluatedNode& n, const NodePrep& p, S::Proper
   if (p.part == S::Part::Clip) return solid({}, 1);  // its paint shows nowhere, so it is always the same one
   const std::optional<EvaluatedPaint>* use =
       n.paints ? (color == S::PropertyId::FillColor ? &n.paints->fill : &n.paints->stroke) : nullptr;
-  if (!use || !*use) return solid(n[color], alpha);
+  if (!use || !*use) return solid(held(n[color]), alpha);
   using K = EvaluatedPaint::Kind;
   const EvaluatedPaint& g = **use;
   if (g.kind == K::None) return false;
@@ -308,7 +327,8 @@ bool painted(S::Draw2DT& d, const EvaluatedNode& n, const NodePrep& p, S::Proper
 /// non_semantic entity, each scalar by its bits.
 bool same_draw(const S::Draw2DT& a, const S::Draw2DT& b) {
   if (a.geometry.type != b.geometry.type || a.paint.type != b.paint.type || a.fill_rule != b.fill_rule ||
-      a.blend != b.blend || !same_bits(a.opacity, b.opacity) || !same_bits(a.transform, b.transform) ||
+      a.blend != b.blend || a.brightness.has_value() != b.brightness.has_value() ||
+      (a.brightness && !same_bits(*a.brightness, *b.brightness)) || !same_bits(a.opacity, b.opacity) || !same_bits(a.transform, b.transform) ||
       !same_bits(a.scene_map, b.scene_map) || !a.stroke != !b.stroke)
     return false;
   if (const auto* x = a.geometry.AsPathGeometry()) {
@@ -317,7 +337,7 @@ bool same_draw(const S::Draw2DT& a, const S::Draw2DT& b) {
   }
   if (const auto* x = a.geometry.AsInlinePath()) {
     const auto* y = b.geometry.AsInlinePath();
-    if (!y || x->verbs != y->verbs || x->points.size() != y->points.size() ||
+    if (!y || x->verbs != y->verbs || x->points.size() != y->points.size() || x->widths != y->widths ||
         (!x->points.empty() && std::memcmp(x->points.data(), y->points.data(), x->points.size() * sizeof(S::Vec2f)) != 0))
       return false;
   }
@@ -345,16 +365,6 @@ bool same_step(const S::OverlayStepT& a, const S::OverlayStepT& b) {
          std::equal(a.groups.begin(), a.groups.end(), b.groups.begin(),
                     [](const S::DrawGroup& x, const S::DrawGroup& y) { return same_bits(x, y); });
 }
-
-/// A draw that read a path that is not complete: the node, the step's time and why
-/// (path_refusal names the diagnostic). Made only with all three: no reason is assumed.
-struct Refused {
-  Refused(std::uint32_t n, std::int64_t t, EvaluatedPath::Refusal w) : node(n), time(t), why(w) {}
-  std::uint32_t node;
-  std::int64_t time;
-  EvaluatedPath::Refusal why;
-  friend bool operator==(const Refused&, const Refused&) = default;
-};
 
 /// A frame's object tree, with the draws its later overlay steps borrow from step 0
 /// (Realizer::overlay: a node whose evaluation no later shutter step ran again draws there what
@@ -395,29 +405,35 @@ class Realizer {
   /// step's scene evaluated whole into a FrameSteps of the Realizer's own. Otherwise the steps
   /// are evaluated into `steps`, a FrameSteps no other caller holds (Impl::take_steps), which
   /// outlives the Realizer.
-  Realizer(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference, FrameSteps& steps)
-      : e_(e), reference_(reference), times_(times), steps_(reference ? own_ : steps) {
-    if (reference)
+  Realizer(const SceneEvaluator::Impl& e, FrameLayers& layers, bool reference, FrameSteps& steps)
+      : e_(e), layers_(layers), reference_(reference), opens_(layers.opens()), times_(layers.times()), steps_(reference ? own_ : steps) {
+    const std::span<const std::int64_t> times = times_;
+    const std::int64_t opens = opens_;
+    if (reference) {
       for (std::int64_t t : times) steps_.scenes.push_back(e.evaluate(t));
-    else
+      steps_.opens_apart = opens != times[0];
+      if (steps_.opens_apart) steps_.opening = e.evaluate(opens);
+    } else {
       e.evaluate_steps(times, steps_);
+      e.evaluate_opening(opens, steps_);
+    }
     if (e.camera >= 0) {
       const Mat4& cam = steps_.scenes[0].nodes[std::size_t(e.camera)].world;
       origin_ = {cam[12], cam[13], cam[14]};
     }
     // A resource under path operations goes out by its hash only when every step draws it so;
-    // with one scene, each draw is that scene's own route.
+    // with one scene, each draw is that scene's own route, as on a card, drawn at the opening alone.
     if (steps_.size() > 1)
       for (std::uint32_t i : e.ops_on_resources)
-        for (std::size_t k = 0; k < steps_.size(); ++k)
+        for (std::size_t k = 0; prep(i).card < 0 && k < steps_.size(); ++k)
           if (steps_.node(k, i).geometry.kind == NodeGeometry::Kind::Path) {
             inline_.push_back(i);
             break;
           }
   }
 
-  /// The curves a draw of run() read while they were incomplete: (node, Flicks, why).
-  const std::vector<Refused>& unresolved() const { return unresolved_; }
+  /// The curves a draw of run() read while they were incomplete.
+  const std::vector<IncompleteDraw>& unresolved() const { return unresolved_; }
   /// K5.d's counts for the frame run() wrote: draws re-based, and left out as off the view.
   std::pair<std::uint64_t, std::uint64_t> rebase_counts() const { return {rebased_, culled_}; }
   /// The draws past the switch in the frame run() wrote (the census's count).
@@ -429,8 +445,9 @@ class Realizer {
     s.view = view(s.tier1->draws.empty() && s.tier1->cards.empty());
     if (shows_light(*s.tier1)) s.view->look = e_.look;
     overlay(frame);
+    if (std::vector<FrameLayers::Picture> pictures = layers_.pictures(); !pictures.empty()) s.world = world(pictures);
     // Draws that blend in a frame without 3D lie on the background (snapshot.fbs OverlayStep.base).
-    if (e_.blends && s.tier1->draws.empty() && s.tier1->cards.empty() &&
+    if (e_.blends && !s.world && s.tier1->draws.empty() && s.tier1->cards.empty() &&
         std::any_of(s.overlay->steps.begin(), s.overlay->steps.end(), [](const auto& step) {
           return ir::blends_with_ground(
               step->draws.size(), [&](std::size_t i) { return step->draws[i]->blend.value_or(S::BlendMode::Normal); },
@@ -443,6 +460,8 @@ class Realizer {
   }
 
  private:
+  static constexpr std::size_t kOpening = std::size_t(-1);  // node()'s and paint()'s k
+  const EvaluatedNode& node(std::size_t k, std::uint32_t i) const { return k == kOpening ? steps_.opened(i) : steps_.node(k, i); }
   std::size_t steps() const { return steps_.size(); }  // 1 for a held frame, however many shutter steps
   const NodePrep& prep(std::uint32_t i) const { return e_.nodes[i]; }
 
@@ -463,21 +482,117 @@ class Realizer {
 
   // -- 2D ---------------------------------------------------------------------------
 
-  /// Calls `emit` on the nodes under `siblings` in paint order at step `k`, skipping hidden
-  /// subtrees.
-  template <class Emit>
-  void paint(std::size_t k, std::span<const std::uint32_t> siblings, Emit&& emit) const {
-    std::vector<std::uint32_t> order(siblings.begin(), siblings.end());
-    const auto key = [&](std::uint32_t i) {
-      const EvaluatedNode& n = steps_.node(k, i);
-      return paint_key(prep(i).part, n[S::PropertyId::ZIndex][0], n[S::PropertyId::PaintRank][0]);
+  /// Calls `emit` on the nodes under `siblings` in paint order at step `k` (or kOpening), skipping what is hidden (paint_order.h),
+  /// and `apart` alone on a node that stands apart (FrameLayers), in place of all it holds.
+  template <class Emit, class Apart>
+  void paint(std::size_t k, std::span<const std::uint32_t> siblings, Emit&& emit, Apart&& apart) const {
+    const auto at = [&](std::uint32_t i) -> const EvaluatedNode& { return node(k, i); };
+    paint_in_order(siblings, Beside(e_.ordered, at), at,
+                   [&](std::uint32_t i) { return std::span<const std::uint32_t>(prep(i).children); },
+                   [&](std::uint32_t i) { return prep(i).part; },
+                   [&](std::uint32_t i) {
+                     if (!at(i).visible) return false;
+                     if (!layers_.apart(i)) return true;
+                     apart(i);  // nothing is ordered beside it, or beside what it holds from outside (check_layers)
+                     return false;
+                   },
+                   emit);
+  }
+
+  /// What `top` and all below it draw at step `k`, in its own space, into `out`: from there on its Opacity and Brightness,
+  /// its Visible and what is above it count for nothing, but its StrokeScale does. `from`: that space's place, and what
+  /// opacity, light and stroke scale go down from it. `drawn(i, m, opacity, count)`: node i, at m in top's space, has
+  /// drawn the next `count`; `opacity` is what reached it.
+  struct Space {
+    std::optional<std::array<double, 6>> map;  // nothing: the layer's own space
+    double opacity = 1, light = 1, stroke = 1;
+    bool lit = false;  // a brightness above 1 is one
+  };
+  template <class Drawn>
+  void content(std::size_t k, std::uint32_t top, const Space& from, std::vector<std::unique_ptr<S::Draw2DT>>& out, Drawn&& drawn) const {
+    static constexpr Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    struct Passed {
+      Mat4 m;
+      double opacity, light, scale;
     };
-    std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return key(a) < key(b); });
-    for (std::uint32_t i : order) {
-      if (prep(i).part == S::Part::Source || !steps_.node(k, i).visible) continue;
-      emit(i);
-      paint(k, prep(i).children, emit);
+    const auto at = [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); };
+    const auto parent = [&](std::uint32_t i) { return prep(i).parent; };
+    const Beside beside(e_.ordered, at);
+    const auto host = [&](std::uint32_t i) { return beside.host(i); };
+    const auto fades = [&](std::uint32_t i) { return prep(i).fades; };
+    const auto fader = [&](std::uint32_t i) { return faded_by(e_.nodes, i); };
+    // What fades the draws of a node that stands beside another, and of those it holds (package.fbs Node.order_by).
+    const auto opacity_there = [&](std::uint32_t i) {
+      std::vector<std::uint32_t> around = opacities_over(top, parent, host, fades, fader);
+      opacities_around(i, parent, host, fades, fader, around);
+      const double fade = opacity_apart(i, around, true, fades, fader, [&](std::uint32_t a) { return at(a)[S::PropertyId::Opacity][0]; });
+      return from.opacity == 1 ? fade : fade * opacity_from(top, i, from.opacity, parent, host, fades, fader);
+    };
+    // What comes down to node i by its parents, as each in turn hands it on: one that fades as one picture has the fade itself.
+    const std::function<Passed(std::uint32_t)> down = [&](std::uint32_t i) -> Passed {
+      if (i == top) return {kIdentity, from.opacity, from.light, from.stroke * at(top)[S::PropertyId::StrokeScale][0]};
+      Passed up = down(std::uint32_t(parent(i)));
+      if (fades(std::uint32_t(parent(i)))) up.opacity = 1;
+      const EvaluatedNode& n = at(i);
+      const double fade = n[S::PropertyId::Opacity][0], own = light_value(n[S::PropertyId::Brightness][0]);
+      const bool mask = prep(i).part == S::Part::Mask;  // it takes neither from above its group
+      const double opacity = prep(i).part == S::Part::Clip ? 0.0 : mask ? fade : beside.away(i) ? opacity_there(i) : up.opacity * fade;
+      return {multiply(up.m, n.local), opacity, mask ? own : own * up.light,
+              up.scale * n[S::PropertyId::StrokeScale][0]};
+    };
+    // Each by its own Visible, those of the nodes above it as far as `top`, and of what it stands beside.
+    const std::function<bool(std::uint32_t)> shown = [&](std::uint32_t i) {
+      for (std::uint32_t a = std::uint32_t(parent(i)); a != top; a = std::uint32_t(parent(a))) {
+        if (at(a)[S::PropertyId::Visible][0] == 0) return false;
+        if (const auto by = host(a); by && !shown(*by)) return false;
+      }
+      const auto by = host(i);
+      return !by || shown(*by);
+    };
+    const auto draw = [&](std::uint32_t i) {
+      const Passed x = down(i);
+      const std::size_t before = out.size();
+      if (prep(i).draws_2d()) {
+        EvaluatedNode n = at(i);
+        n.opacity = n.within = x.opacity, n.stroke_scale = x.scale;
+        Mat4 m = x.m;
+        const std::array<double, 6> to = from.map ? after(*from.map, affine2(m)) : affine2(m);
+        m[0] = to[0], m[1] = to[1], m[4] = to[2], m[5] = to[3], m[12] = to[4], m[13] = to[5];
+        draws(n, i, times_[k], m, out);
+        for (std::size_t d = before; d < out.size() && prep(i).part != S::Part::Clip; ++d) set_light(*out[d], from.lit ? x.light : clamp01(x.light));
+      }
+      drawn(i, x.m, x.opacity, std::uint32_t(out.size() - before));
+    };
+    draw(top);
+    paint_in_order(prep(top).children, beside, at, [&](std::uint32_t i) { return std::span<const std::uint32_t>(prep(i).children); },
+                   [&](std::uint32_t i) { return prep(i).part; },
+                   [&](std::uint32_t i) { return at(i)[S::PropertyId::Visible][0] != 0 && (!beside.away(i) || shown(i)); }, draw);
+  }
+
+  /// The layers in the world, each with what it shows.
+  std::unique_ptr<S::WorldSectionT> world(const std::vector<FrameLayers::Picture>& pictures) const {
+    auto out = std::make_unique<S::WorldSectionT>();
+    for (const FrameLayers::Picture& p : pictures) {
+      auto l = std::make_unique<S::SeenLayerT>();
+      GroupRuns runs(e_, Beside(e_.ordered, [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(0, i); }), p.node);
+      std::vector<double> within(e_.grouped.size(), 1);  // by the group: what fades its picture in this one
+      content(0, p.node, {.lit = true}, l->draws, [&](std::uint32_t i, const Mat4&, double opacity, std::uint32_t count) {
+        if (!e_.grouped.empty()) runs.add(e_.group_of[i], count);
+        if (prep(i).fades) within[std::size_t(e_.group_of[i])] = opacity;
+        if (i != p.node) return;  // how the layer itself is laid down is said once, for its picture
+        for (std::size_t d = l->draws.size() - count; d < l->draws.size(); ++d) l->draws[d]->blend = flatbuffers::nullopt;
+      });
+      if (l->draws.empty()) continue;
+      if (!e_.grouped.empty())
+        l->groups = runs.made([&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(0, i); },
+                              [&](std::uint32_t i) { return steps_.node(0, i)[S::PropertyId::Visible][0] != 0; },
+                              [&](std::uint32_t i) { return within[std::size_t(e_.group_of[i])]; });
+      l->entity = prep(p.node).entity;
+      for (const LayerMap& m : p.seen) l->seen.emplace_back(S::Affine2d(flatbuffers::span<const double, 6>(m.affine)), m.stroke);
+      l->z = p.z, l->blur = p.blur, l->opacity = p.opacity, l->brightness = p.brightness, l->blend = prep(p.node).blend;
+      out->layers.push_back(std::move(l));
     }
+    return out->layers.empty() ? nullptr : std::move(out);
   }
 
   /// Node i's Path as drawn (drawn_path), a clipped curve cut once within the frame while its
@@ -578,11 +693,12 @@ class Realizer {
       d->transform = affine2f(rebased(affine2(world), q0));
       if (to_scene) d->scene_map = affine2f(rebased(*to_scene, q0));
       S::SolidPaintT paint;
-      const auto& c = n[S::PropertyId::StrokeColor];
+      const auto c = held(n[S::PropertyId::StrokeColor]);
       paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), f32(clamp01(a)));
       d->paint.Set(std::move(paint));
       set_blend(*d, prep(i));
-      d->opacity = f32(clamp01(n.opacity));
+      set_light(*d, clamp01(n.brightness));
+      d->opacity = f32(clamp01(n.within));
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();
       d->stroke->width = f32(w);
@@ -702,7 +818,8 @@ class Realizer {
              std::vector<std::unique_ptr<S::Draw2DT>>& out, const StepScene* scene = nullptr) const {
     const std::size_t drawn = out.size(), refused = unresolved_.size();
     drawn_by(n, i, time, transform, out, scene);
-    if (prep(i).part != S::Part::Clip || out.size() != drawn || unresolved_.size() != refused) return;
+    if (prep(i).part != S::Part::Clip || out.size() != drawn) return;
+    if (unresolved_.size() != refused && !unresolved_.back().drawn) return;
     constexpr float identity[6] = {1, 0, 0, 1, 0, 0};
     const S::Affine2f at(flatbuffers::span<const float, 6>{identity});
     auto d = std::make_unique<S::Draw2DT>();
@@ -720,7 +837,7 @@ class Realizer {
     const bool clip = prep(i).part == S::Part::Clip;  // its fill region alone, whatever its paint
     if (!clip && !opacity_shows(n.opacity)) return;
     if (prep(i).lattice) return lattice(n, i, out, scene);
-    const float opacity = clip ? 1.0f : f32(clamp01(n.opacity));
+    const float opacity = clip ? 1.0f : f32(clamp01(n.within));
     const bool fills = clip || fill_shows(n[S::PropertyId::FillOpacity][0]);
     const bool strokes = !clip && stroke_shows(stroke_width(n), n[S::PropertyId::StrokeOpacity][0]);
     if (!fills && !strokes) return;
@@ -728,8 +845,8 @@ class Realizer {
     const float width = f32(stroke_width(n));
     const float stroke = f32(clamp01(n[S::PropertyId::StrokeOpacity][0]));
     if (n.geometry.path && !n.geometry.path->complete) {
-      unresolved_.push_back({i, time, n.geometry.path->refusal});
-      return;
+      unresolved_.push_back(IncompleteDraw::of(i, time, *n.geometry.path));
+      if (!unresolved_.back().drawn) return;
     }
     // Under the view group, by structure: the locals below it composed in double as the world
     // transform composes them (relative), narrowed once; the identity included. The map the
@@ -813,7 +930,7 @@ class Realizer {
       std::uint32_t begin = 0, end = 0;
       std::uint64_t rebased = 0, culled = 0, switched = 0;
       bool drawn = false;
-      std::optional<EvaluatedPath::Refusal> refused;  // why its draw at step 0 was refused (draws() records one)
+      std::optional<IncompleteDraw> incomplete;  // what draws() recorded at step 0
     };
     std::vector<AtFirst> at_first(held_node.size());
     for (std::size_t k = 0; k < steps_.size(); ++k) {
@@ -831,26 +948,40 @@ class Realizer {
           draws(n, i, sc.time, n.world, step.draws, &sc);
           a = {std::uint32_t(begin), std::uint32_t(step.draws.size()), rebased_ - rebased, culled_ - culled,
                switched_ - switched, true,
-               unresolved_.size() != unresolved ? std::optional(unresolved_.back().why) : std::nullopt};
+               unresolved_.size() != unresolved ? std::optional(unresolved_.back()) : std::nullopt};
         } else if (a.drawn) {
           for (std::uint32_t d = a.begin; d < a.end; ++d) frame.borrow(k, d);
-          if (a.refused) unresolved_.push_back({i, sc.time, *a.refused});
+          if (a.incomplete) {
+            a.incomplete->time = sc.time;
+            unresolved_.push_back(*a.incomplete);
+          }
           rebased_ += a.rebased, culled_ += a.culled, switched_ += a.switched;
         } else {  // not reached at step 0 (paint skipped it): drawn as its own
           draws(n, i, sc.time, n.world, step.draws, &sc);
         }
       };
+      const auto at = [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); };
+      GroupRuns runs(e_, Beside(e_.ordered, at));
+      const auto apart = [&](std::uint32_t top) {
+        const std::optional<FrameLayers::Flat> f = layers_.flat(top, times_[k]);
+        if (!f) return;
+        const Mat4 up = prep(top).in_view ? e_.relative(sc, top, e_.view_group, Activation{}) : Mat4{};
+        content(k, top, {f->map, f->opacity, f->brightness, f->stroke}, step.draws, [&](std::uint32_t i, const Mat4& m, double, std::uint32_t count) {
+          for (std::size_t d = step.draws.size() - count; d < step.draws.size() && prep(i).in_view; ++d)
+            step.draws[d]->scene_map = affine2f(affine2(multiply(up, m)));
+          if (!e_.grouped.empty()) runs.add(e_.group_of[i], count);
+        });
+      };
       if (e_.grouped.empty()) {
-        paint(k, e_.roots, draw);
+        paint(k, e_.roots, draw, apart);
       } else {
-        GroupRuns runs(e_);
         paint(k, e_.roots, [&](std::uint32_t i) {
           const std::size_t before = step.draws.size();
           draw(i);
           runs.add(e_.group_of[i], std::uint32_t(step.draws.size() - before));
-        });
-        step.groups = runs.made([&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
-                                [&](std::uint32_t i) { return steps_.node(k, i).visible; });
+        }, apart);
+        step.groups = runs.made(at, [&](std::uint32_t i) { return at(i).visible; },
+                                [&](std::uint32_t i) { return at(i).within; });
       }
       if (reference_ && steps() > 1) {
         flatbuffers::FlatBufferBuilder fbb;
@@ -873,8 +1004,9 @@ class Realizer {
     const std::size_t last = unresolved_.size();
     for (std::size_t k = steps_.size(); k < times_.size(); ++k)
       for (std::size_t u = first; u < last; ++u) {
-        const Refused r = unresolved_[u];
-        unresolved_.push_back({r.node, times_[k], r.why});
+        IncompleteDraw x = unresolved_[u];
+        x.time = times_[k];
+        unresolved_.push_back(x);
       }
   }
 
@@ -888,11 +1020,9 @@ class Realizer {
 
   std::unique_ptr<S::Tier1SectionT> tier1() const {
     auto t = std::make_unique<S::Tier1SectionT>();
-    const EvaluatedScene& s0 = steps_.scenes[0];
     for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
       const NodePrep& p = prep(i);
-      const EvaluatedNode& n = s0.nodes[i];
-      if (!n.visible) continue;
+      if (!steps_.opened(i).visible) continue;
       // Independent: a Surface that sets PlanarInWorld is a draw and a card root.
       if (p.kind == S::NodeKind::Surface)
         if (auto d = draw3d(i)) t->draws.push_back(std::move(d));
@@ -936,7 +1066,9 @@ class Realizer {
     }
     if (!light.fill.dark()) {
       t->fill = std::make_unique<S::FillLightT>();
-      for (const auto& v : light.fill.values) t->fill->values.push_back(vec(v));
+      for (const auto& v : light.fill.values) t->fill->values.push_back(vec(v.color));
+      if (std::ranges::any_of(light.fill.values, [](const auto& v) { return v.lean != std::array<float, 3>{}; }))
+        for (const auto& v : light.fill.values) t->fill->lean.push_back(vec(v.lean));
       t->fill->steps = light.fill.steps;
     }
     return t;
@@ -944,7 +1076,7 @@ class Realizer {
 
   std::unique_ptr<S::Tier1DrawT> draw3d(std::uint32_t i) const {
     const NodePrep& p = prep(i);
-    const EvaluatedNode& n = steps_.scenes[0].nodes[i];
+    const EvaluatedNode& n = steps_.opened(i);
     const float alpha = f32(clamp01(n.opacity));
     if (!(alpha > 0)) return nullptr;
     auto d = std::make_unique<S::Tier1DrawT>();
@@ -962,8 +1094,7 @@ class Realizer {
       std::vector<std::vector<float>> slices;
       for (const EvaluatedScene& sc : steps_.scenes) {  // each step's own time and reads
         std::vector<float> slice;
-        for (std::uint32_t leaf : k.leaves)
-          slice.push_back(f32(leaf == kTimeLeaf ? FrameGrid::seconds(sc.time) : sc.reads[leaf & ~kReadLeaf]));
+        for (double v : leaf_values(k, sc.time, sc.reads)) slice.push_back(f32(v));
         slices.push_back(std::move(slice));
       }
       const bool held = std::all_of(slices.begin(), slices.end(), [&](const std::vector<float>& s) {
@@ -1013,26 +1144,25 @@ class Realizer {
     return d;
   }
 
-  /// Node i's transform in the frame of its ancestor `root`: the local transforms
+  /// Node i's transform at the opening in the frame of its ancestor `root`: the local transforms
   /// from just below the root down to i, composed (the identity for the root),
   /// never an inverse, which a flattened card (a zero scale) does not have.
-  Mat4 in_card_frame(const EvaluatedScene& sc, std::uint32_t i, std::uint32_t root) const {
+  Mat4 in_card_frame(std::uint32_t i, std::uint32_t root) const {
     static constexpr Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     Mat4 m = kIdentity;
-    for (std::uint32_t j = i; j != root; j = std::uint32_t(prep(j).parent)) m = multiply(sc.nodes[j].local, m);
+    for (std::uint32_t j = i; j != root; j = std::uint32_t(prep(j).parent)) m = multiply(steps_.opened(j).local, m);
     return m;
   }
 
-  /// An in-world card: its root's plane per step, and the 2D content on it at step 0
-  /// in plane units.
+  /// An in-world card: its root's plane per step, and the 2D content on it at the
+  /// opening in plane units.
   std::unique_ptr<S::InWorldCardT> card(std::uint32_t root) const {
-    const EvaluatedScene& s0 = steps_.scenes[0];
     auto c = std::make_unique<S::InWorldCardT>();
     const std::uint32_t self[1] = {root};
-    paint(0, self, [&](std::uint32_t i) {
+    paint(kOpening, self, [&](std::uint32_t i) {
       if (prep(i).draws_2d() && prep(i).card == std::int32_t(root))
-        draws(s0.nodes[i], i, s0.time, in_card_frame(s0, i, root), c->draws);
-    });
+        draws(steps_.opened(i), i, opens_, in_card_frame(i, root), c->draws);
+    }, [](std::uint32_t) {});  // no layer lies on a card
     if (c->draws.empty()) return nullptr;
     c->entity = prep(root).entity;
     c->plane = per_step(root);
@@ -1088,7 +1218,9 @@ class Realizer {
   }
 
   const SceneEvaluator::Impl& e_;
+  FrameLayers& layers_;
   const bool reference_;
+  const std::int64_t opens_;
   const std::span<const std::int64_t> times_;
   FrameSteps own_;  // the reference path's steps
   // The frame's steps (FrameSteps: a later step owns only the nodes it ran again): own_, or
@@ -1096,7 +1228,7 @@ class Realizer {
   // (EvaluatedScene::in_frame), which draws() keeps in the step's own scene: one Realizer per
   // realize() call, on one thread, as cuts_.
   FrameSteps& steps_;
-  mutable std::vector<Refused> unresolved_;  // run()'s, by draws()
+  mutable std::vector<IncompleteDraw> unresolved_;  // run()'s, by draws()
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
   const RebaseForm form_ = e_.rebase.form.load(std::memory_order_relaxed);  // read once a frame
@@ -1131,12 +1263,16 @@ bool reference_checked(std::int64_t frame) { return kReferenceEvery == 1 || fram
 /// paint, the hash and their tables): the builder's first size per draw (realize).
 constexpr std::size_t kPackedDrawBytes = 160;
 
-/// A frame realized and serialized, or the curves it read unresolved.
+/// A frame realized and serialized, but for one with a curve it cannot draw, and the curves it read
+/// unresolved.
 struct Realized {
   std::vector<std::uint8_t> bytes;
-  std::vector<Refused> unresolved;
+  std::vector<IncompleteDraw> unresolved;
   std::pair<std::uint64_t, std::uint64_t> rebase;  // Realizer::rebase_counts
   std::uint64_t switched = 0;                       // Realizer::switched_count
+  std::vector<std::pair<std::uint32_t, std::string>> faults;  // FrameLayers::faults: no bytes then
+  bool blends = false;  // a flat drawing blends with a world that is behind it as light
+  bool operator==(const Realized& o) const { return bytes == o.bytes && unresolved == o.unresolved && faults == o.faults && blends == o.blends; }
 };
 
 /// Impl::take_steps' FrameSteps, given back (Impl::give_steps) on any path out.
@@ -1173,13 +1309,13 @@ class BuilderLease {
   bool done_ = false;
 };
 
-Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference) {
+Realized realize(const SceneEvaluator::Impl& e, FrameLayers& layers, bool reference) {
   // Declared before the Realizer, which reads it, so that it outlives it. The reference path
   // takes none: its steps are evaluated whole, as they always were, into the Realizer's own.
   std::optional<StepsLease> lease;
   FrameSteps none;
   if (!reference) lease.emplace(e);
-  const Realizer realizer(e, times, reference, lease ? **lease : none);
+  const Realizer realizer(e, layers, reference, lease ? **lease : none);
   FrameObjects frame;  // its borrowed slots are null once it goes: only the packed bytes leave
   realizer.run(frame);
   const S::FrameSnapshotT* const snapshot = &frame.tree();
@@ -1187,7 +1323,20 @@ Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> ti
   out.unresolved = realizer.unresolved();
   out.rebase = realizer.rebase_counts();
   out.switched = realizer.switched_count();
-  if (!out.unresolved.empty()) return out;
+  if (!layers.faults().empty()) {
+    out.faults = layers.faults();
+    return out;
+  }
+  if (snapshot->world && std::any_of(snapshot->overlay->steps.begin(), snapshot->overlay->steps.end(), [](const auto& step) {
+        return ir::blends_with_light(
+            step->draws.size(), [&](std::size_t i) { return step->draws[i]->blend.value_or(S::BlendMode::Normal); },
+            [&](const auto& take) {
+              for (const S::DrawGroup& g : step->groups)
+                take(g.first(), g.last(), ir::isolates(g.isolate(), g.opacity(), g.blend(), g.mask()), g.blend());
+            });
+      }))
+    out.blends = true;
+  if (std::any_of(out.unresolved.begin(), out.unresolved.end(), [](const IncompleteDraw& x) { return !x.drawn; })) return out;
   // A new builder is sized for the overlay's draws, which are most of a large frame, so that it
   // seldom grows (each growth copies what it holds); a kept one has its largest frame's size
   // (Impl::builder_scratch). Neither size, nor what the builder held, changes a byte it writes.
@@ -1225,8 +1374,11 @@ void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
   // first run (from `sub` to the first left-out segment) then follows that line, so
   // the closed subpath stays one run with its one break where the segment was: a fill
   // closes each run, and two would fill a region the path does not bound.
+  // The widths go with their points.
   g.verbs.clear();
   g.points.clear();
+  g.widths.clear();
+  const bool wide = p.widths.size() * 2 == p.points.size() && !p.widths.empty();
   // At most a verb and its points more than the source holds for each break it makes; as many as it holds
   // is what nearly every path writes, so the vectors are made once.
   g.verbs.reserve(p.verbs.size());
@@ -1236,9 +1388,11 @@ void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
   bool dropped = false;     // a segment of the current subpath was left out
   std::size_t at = 0;       // the next point
   std::optional<S::Vec2f> sub, resume;
+  float sub_width = 1, resume_width = 1;
   // Where the subpath's first run starts and ends in `g` (verb, point), when it starts at `sub`.
   std::optional<std::pair<std::size_t, std::size_t>> prefix, prefix_end;
-  auto move = [&](const S::Vec2f& q) {
+  auto move = [&](const S::Vec2f& q, float width) {
+    if (wide) g.widths.push_back(width);
     g.verbs.push_back(std::uint8_t(S::PathVerb::MoveTo));
     g.points.push_back(q);
   };
@@ -1257,10 +1411,11 @@ void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
       if (open && run_is_sub) {
         g.verbs.push_back(std::uint8_t(verb));
       } else if (dropped && sub) {
-        if (!open && resume) move(*resume);
+        if (!open && resume) move(*resume, resume_width);
         if (open || resume) {
           g.verbs.push_back(std::uint8_t(S::PathVerb::LineTo));
           g.points.push_back(*sub);
+          if (wide) g.widths.push_back(sub_width);
           if (prefix && prefix_end) {  // the first run's segments follow, its MoveTo dropped
             const auto [bv, bp] = *prefix;
             const auto [ev, ep] = *prefix_end;
@@ -1272,6 +1427,11 @@ void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
             g.points.erase(g.points.begin() + std::ptrdiff_t(bp), g.points.begin() + std::ptrdiff_t(ep));
             g.verbs.insert(g.verbs.end(), verbs.begin(), verbs.end());
             g.points.insert(g.points.end(), points.begin(), points.end());
+            if (wide) {  // the same points of the widths, from behind what was there to its end
+              const auto from = g.widths.begin() + std::ptrdiff_t(bp);
+              g.widths.erase(from);
+              std::rotate(g.widths.begin() + std::ptrdiff_t(bp), g.widths.begin() + std::ptrdiff_t(ep - 1), g.widths.end());
+            }
           }
         }
       }
@@ -1284,6 +1444,7 @@ void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
       dropped = !sub;
       prefix.reset();
       resume = sub;
+      resume_width = sub_width;
       continue;
     }
     bool finite = true;
@@ -1292,6 +1453,9 @@ void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
       pts[j] = narrowed_point(p.points[2 * (at + j)], p.points[2 * (at + j) + 1]);
       finite = finite && std::isfinite(pts[j].x()) && std::isfinite(pts[j].y());
     }
+    std::array<float, 3> widths{1, 1, 1};
+    if (wide)
+      for (std::size_t j = 0; j < count; ++j) widths[j] = f32(p.widths[at + j]);
     at += count;
     if (!finite) {
       if (prefix && !prefix_end && !dropped) prefix_end.emplace(g.verbs.size(), g.points.size());
@@ -1299,7 +1463,7 @@ void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
       dropped = true;
       const S::Vec2f& end = pts[count - 1];
       if (verb != S::PathVerb::MoveTo && std::isfinite(end.x()) && std::isfinite(end.y()))
-        resume = end;
+        resume = end, resume_width = widths[count - 1];
       else
         resume.reset();
       if (verb == S::PathVerb::MoveTo) {  // where this subpath starts is not known
@@ -1309,26 +1473,29 @@ void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
       continue;
     }
     if (verb == S::PathVerb::MoveTo) {
-      move(pts[0]);
+      move(pts[0], widths[0]);
       sub = pts[0];
+      sub_width = widths[0];
       run_is_sub = true;
       dropped = false;
       first_run();
     } else if (!open && !resume) {  // no pen: the segment only places it
-      move(pts[count - 1]);
+      move(pts[count - 1], widths[count - 1]);
       run_is_sub = !dropped;
       if (!dropped) {
         sub = pts[count - 1];
+        sub_width = widths[count - 1];
         first_run();
       }
     } else {
       if (!open) {  // after a Close, or a left-out segment: the pen is at `resume`
-        move(*resume);
+        move(*resume, resume_width);
         run_is_sub = !dropped;
         if (!dropped) first_run();
       }
       g.verbs.push_back(std::uint8_t(verb));
       g.points.insert(g.points.end(), pts.begin(), pts.begin() + std::ptrdiff_t(count));
+      if (wide) g.widths.insert(g.widths.end(), widths.begin(), widths.begin() + std::ptrdiff_t(count));
     }
     open = true;
     resume.reset();
@@ -1372,7 +1539,7 @@ double stroke_reach(const SceneEvaluator::Impl& e, const StrokeValues& s, std::u
   const double width = written > kFloatMax ? kFloatMax : written;  // NaN stays: it reaches nothing
   double factor = p.join == S::LineJoin::Miter ? std::max(1.0, double(f32(std::min(p.miter_limit, kFloatMax)))) : 1.0;
   if (p.cap == S::LineCap::Square) factor = std::max(factor, std::sqrt(2.0));
-  return width / 2 * factor;
+  return width / 2 * factor * p.widest;
 }
 
 bool opacity_shows(double opacity) { return f32(clamp01(opacity)) > 0; }
@@ -1392,7 +1559,7 @@ RebaseDecision decide_rebase(const RebaseInput& in) {
   RebaseDecision d;
   using Form = RebaseDecision::Form;
   using Part = RebaseDecision::Part;
-  if (in.form == RebaseForm::Plain || (!in.path && !in.data) || (in.path && !in.path->complete)) return d;
+  if (in.form == RebaseForm::Plain || (!in.path && !in.data) || (in.path && !in.path->drawable())) return d;
   const std::array<double, 6>& a = in.world;
   if (in.form == RebaseForm::Switch && !(overlay_magnitude(a, in.bounds) > kRebaseM0)) return d;  // NaN: plain
   // A world with an entry that is not finite (an overflowing product of scales) is the plain
@@ -1421,8 +1588,7 @@ RebaseDecision decide_rebase(const RebaseInput& in) {
   EvaluatedPath owned;
   const EvaluatedPath* src = in.path;
   if ((fill_in || stroke_in) && !src) {  // a resource's PathData, its doubles as the package holds them
-    if (const auto* v = in.data->verbs()) owned.verbs.assign(v->begin(), v->end());
-    if (const auto* q = in.data->points()) owned.points.assign(q->begin(), q->end());
+    owned = evaluated_path(*in.data);
     src = &owned;
   }
   // The fill's cut first, before anything of the draw is decided: where it refuses a subpath (a
@@ -1450,7 +1616,9 @@ RebaseDecision decide_rebase(const RebaseInput& in) {
     write(draw, cut, clamped_anchor(w, cb));
   };
   if (fill_in) finish(d.fill, fill_cut);
-  if (stroke_in && in.seams.empty()) finish(d.stroke, view_cut(*src, w, stroke_box, ViewCut::Stroke));
+  // One whose width changes is written whole: the cut knows no widths.
+  if (stroke_in && in.seams.empty())
+    finish(d.stroke, src->widths.empty() ? view_cut(*src, w, stroke_box, ViewCut::Stroke) : *src);
   if (stroke_in && !in.seams.empty()) {
     // A clipped plot's seams, decided again on the values the re-based stroker tests. The anchor
     // counts every seam's closing piece the plain form left out, as the stroke's cut keeps it,
@@ -1495,7 +1663,7 @@ std::array<double, 6> rebased_affine(const std::array<double, 6>& a, const std::
 }
 
 std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t frame, const Shutter& shutter,
-                                                                  ir::Diagnostics& diagnostics) const {
+                                                                  ir::Diagnostics& diagnostics, LooseCurves* loose) const {
   if (const std::string fault = shutter.fault(); !fault.empty()) {
     diagnostics.add(ir::code("SNAPSHOT_INVALID"), fault);
     return std::nullopt;
@@ -1507,7 +1675,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   }
   if (impl_->pictures) {
     diagnostics.add(ir::code("PAINT_UNSUPPORTED"),
-                    "a FrameSnapshot holds no SoftPicture and no ImagePaint; the frame program (cpp/scene) describes this package's frames");
+                    "a FrameSnapshot holds no SoftPicture, ImagePaint, FieldPaint, FormPaint or paint at rest; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
   if (impl_->effects) {
@@ -1517,9 +1685,9 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   }
   // A spring or morph without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).
   if (!impl_->unbaked.empty() && !impl_->missing_bakes(impl_->snapshot_nodes, diagnostics)) return std::nullopt;
-  const std::vector<std::int64_t> times = step_times(frame, shutter);
+  FrameLayers layers(*impl_, frame, shutter);
   const bool fast = g_static_path.load(std::memory_order_relaxed);
-  Realized r = realize(*impl_, times, !fast);
+  Realized r = realize(*impl_, layers, !fast);
   // K5.d's counts, for tests (Impl::rebase): this frame's, once; the self-check's run below is not counted.
   if (r.rebase.first) impl_->rebase.rebased.fetch_add(r.rebase.first, std::memory_order_relaxed);
   if (r.rebase.second) impl_->rebase.culled.fetch_add(r.rebase.second, std::memory_order_relaxed);
@@ -1527,22 +1695,19 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   // The reference path gives the same bytes and the same curves unresolved: checked
   // where a defect would be found (ir/self_check.h).
   if (fast && ir::self_check() && reference_checked(frame)) {
-    const Realized want = realize(*impl_, times, true);
-    if (r.bytes != want.bytes || r.unresolved != want.unresolved) {
+    FrameLayers whole(*impl_, frame, shutter, true);
+    const Realized want = realize(*impl_, whole, true);
+    if (!(r == want)) {
       std::fprintf(stderr, "palladion: frame %lld at %u shutter steps differs from the reference path's\n",
                    static_cast<long long>(frame), shutter.steps);
       std::abort();
     }
   }
-  // A curve's points stand only where they are complete: a draw that would read an
-  // unresolved curve, or a curve's partial trim under a warp, refuses the frame (geometry
-  // nothing draws does not), one diagnostic per (node, time), named by its reason.
-  for (const Refused& u : r.unresolved) {
-    const PathRefusal why = path_refusal(u.why, u.time);
-    diagnostics.add(why.code, "frame " + std::to_string(frame) + ", node " + std::to_string(u.node) + ": " +
-                                            why.text);
-  }
-  if (!r.unresolved.empty()) return std::nullopt;
+  layer_faults(frame, r.faults, r.blends, diagnostics);
+  if (!r.faults.empty() || r.blends) return std::nullopt;
+  // A draw of a curve that was not resolved, or has no point, says so, and one that cannot be drawn
+  // (EvaluatedPath::Refusal) refuses the frame (geometry nothing draws does neither).
+  if (!settle_incomplete(r.unresolved, frame, *impl_->pkg->composition(), impl_->grid, diagnostics, loose)) return std::nullopt;
   std::vector<std::uint8_t> bytes = std::move(r.bytes);
   // Every snapshot leaves in its one encoding. A non-finite transform (an overflowing
   // scale, a camera of zero scale) or a package value no snapshot holds is the scene's;

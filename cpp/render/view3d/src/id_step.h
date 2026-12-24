@@ -20,14 +20,16 @@ constexpr bool shades(gpu::DeviceClass c) { return c == gpu::DeviceClass::Vulkan
 std::vector<graph::SlotTemplate> slots();
 inline constexpr std::uint32_t kIds = raster_step::kColor, kAddresses = raster_step::kSlots, kSlots = kAddresses + 1;
 
-/// The pass that writes the addresses, into the own slot of that name, for a step in `step` and its records in `records`.
+/// The pass that writes the addresses, into the own slot of that name, for a step in `step` and its records in `records`,
+/// from its row of the table `meshes`, which has as many bytes.
 struct Own {
-  std::uint32_t step = 0, records = 1, addresses = kAddresses;
+  std::uint32_t step = 0, records = 1, addresses = kAddresses, meshes = raster_step::kMeshes;
+  bool pictures = false;  // of cards, a list of the view's own (view.cpp), whose addresses and draws' arguments follow
 };
 graph::PassTemplate addresses_pass(const graph::NodeShape& view, const Own& = {});
 gpu::ComputePipelineDesc addresses_pipeline();
 /// `lit`: lit_step's head comes first, for a pass that has its uses and a step's lamps after its records.
-void record_addresses(graph::RecordContext&, gpu::Pipeline*, bool lit = false);
+void record_addresses(graph::RecordContext&, gpu::Pipeline*, bool lit = false, bool pictures = false);
 
 /// The pass that draws, and its pipeline.
 graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);
@@ -38,10 +40,12 @@ std::vector<graph::UseTemplate> uses(const graph::NodeShape& view);
 /// As raster_step's, whose `fits` and `counts` hold here too. The context's first node is the view's.
 graph::Sizes sizes(const graph::SizeContext&);
 void upload(const graph::CpuContext&);
-/// `over`: draws that are drawn over the opaque ones. `keep_depth`: for a later pass, the slot's usage permitting.
-void record(graph::RecordContext&, const raster_step::Pipelines&, std::span<const std::uint32_t> over = {}, bool keep_depth = false);
+/// `over`: what is drawn over the opaque draws. `keep_depth`: for a later pass, the slot's usage permitting. `open`:
+/// open_pipeline's, where the view is drawn in some tiles alone; the pass's last use is then surfaces.h's OpenTiles (at the
+/// indirect and the vertex stage), and elsewhere the depth is the nearest there is.
+void record(graph::RecordContext&, const raster_step::Pipelines&, ChunkRange over = {}, bool keep_depth = false, gpu::Pipeline* open = nullptr);
 /// The same of what a pixel shows without its nearest draw, in some tiles alone: `pipelines` and `open` are these two, and
-/// after the pass's own uses come surfaces.h's OpenTiles (at the indirect and the vertex stage) and OpenNear.
+/// after the pass's own uses come OpenTiles, as above, and OpenNear.
 gpu::RenderPipelineDesc under_pipeline(std::string label), open_pipeline(std::string label);
 void record_under(graph::RecordContext&, const raster_step::Pipelines& pipelines, gpu::Pipeline* open);
 

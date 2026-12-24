@@ -3,13 +3,19 @@
 #pragma once
 #include <functional>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
+#include <string>
+#include <utility>
 #include <vector>
 
+#include "palladion/eval/loose_curves.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/exprnodes/package.h"
@@ -36,6 +42,12 @@ struct PackageFile {
 // The same from there. JobError too where it is not open and the file is another package's by now.
 std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile&);
 
+// What such a cache may take of the host's memory: a thirty-second, from half a gigabyte to four.
+std::size_t memory_share();
+// The scene of a package's file, by a name that its edits keep (loop::Described, sizedAs): the file's path. The package an
+// edit's first picture is drawn from, `.<stem>.<process>.frame.pldn` (python/palladion/runner/first.py), is of `<stem>.pldn`.
+std::string scene_name(const std::filesystem::path& package);
+
 struct Shown {
   // The description's digest. Frames share one when their pictures are the same; their snapshots then differ at most in
   // the last place of a product (scene/compose.h).
@@ -44,9 +56,19 @@ struct Shown {
 };
 Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&);
 
-// Each of `frames`, on as many threads as help. Nothing, with the reason, when one has no description.
+// Each of `frames`, on as many threads as help. Nothing, with the reason, when one has no description. The curves they draw
+// unresolved go to `loose`.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>&,
-                                                  std::span<const std::int64_t> frames, const render::source::Blur&, ir::Diagnostics&);
+                                                  std::span<const std::int64_t> frames, const render::source::Blur&, ir::Diagnostics&,
+                                                  eval::LooseCurves& loose);
+void add_loose(const scene::FrameDescription&, std::int64_t frame, eval::LooseCurves& to);
+// What is said of them, once for each curve (PLOT_APPROXIMATE), over the frames of [first, end).
+void report_loose(const dl::PackageFrames&, const eval::LooseCurves&, ir::Diagnostics&, std::int64_t first = 0,
+                  std::int64_t end = std::numeric_limits<std::int64_t>::max());
+void report_loose(const scene::OpenedScene&, const eval::LooseCurves&, ir::Diagnostics&, std::int64_t first = 0,
+                  std::int64_t end = std::numeric_limits<std::int64_t>::max());
+// Of a package that may not be open: only one with something to say is opened for it.
+void report_loose(const PackageFile&, const eval::LooseCurves&, ir::Diagnostics&, std::int64_t first, std::int64_t end);
 
 // What a video asks of its packages before one of their frames is drawn. A plan leaves it here for the chunks that follow
 // it and for the next plan.
@@ -55,8 +77,10 @@ struct PackageFacts {
   std::array<double, 2> frame_size = {};
   std::array<std::int64_t, 2> rate = {};  // as the package has it (rate_of)
   std::vector<std::int64_t> beats = {};   // the frames where one starts or ends
+  bool light = false;                     // it has 3D that light falls on or that gives light, in some frame or none
   std::string loop_only = {};             // what it holds that only the frame loop draws (loop_only below); "": nothing
   std::string casts = {};                 // the first lamp that shows less without shadows (lamp_that_casts below); "": none
+  bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
   bool draws_3d = false;
 };
 PackageFacts facts_of(const dl::PackageFrames&);
@@ -76,16 +100,55 @@ std::string lamp_that_casts(const schema::ScenePackage&);
 // it by default on every platform, and what it refuses of it stops: the present renderer would leave the shadows out. Any
 // other device draws the package without its shadows, whoever draws it, and the job says so (tell_shadows).
 std::string the_loops_alone(const PackageFacts&, const std::function<bool()>& traces_rays);
+// Whether the present renderer draws the package's frames in less time than the loop: where nobody named a renderer it draws
+// them then, unless loop_only finds something. By time alone, so a rough answer costs time and never a picture.
+// On a Mac, a package with 20 see-through layers in 3D or more, and over 5 of them to 4 surfaces given as formulas. The loop
+// spends more on such a layer there; the present renderer evaluates each formula in a pass of its own at every frame, which
+// the loop shares out among a few nodes and keeps. Whole videos on an M2 Pro: from 49 layers and 1.5 a formula on the loop
+// took 1.3 to 2.4 times as long as the present renderer; at one a formula or less 0.4 to 0.5 times, and with two layers 0.2.
+// It goes, with layers_3d, once Metal draws those layers in a form of its own.
+bool sooner_by_present(const schema::ScenePackage&);
+struct Layers3D {
+  std::size_t see_through = 0;  // surfaces that rest at an opacity between 0 and 1, or may (their own or an ancestor's
+                                // Opacity is such a constant, changes to or from one, or follows an expression), and
+                                // everything drawn on a card. One that only fades in and out is solid otherwise: not counted
+  std::size_t formulas = 0;     // surfaces given as a formula
+};
+Layers3D layers_3d(const schema::ScenePackage&);
 
-struct PlannedFrames {
-  std::vector<ir::Hash> keys;  // of every frame (Shown::key)
-  render::source::Brought brought;  // render/source's brought_by
+// What the frames of a package show, by the shutter that they are drawn under: all of them, or as many as someone has
+// described so far (plan_ahead.h describes while others are drawn). A key once known stays.
+class PlannedFrames {
+ public:
+  PlannedFrames(std::size_t frames, render::source::Brought by)
+      : brought(std::move(by)), keys_(frames), state_(frames) {}
+  const render::source::Brought brought;  // render/source's brought_by
+  // Shown::key of every frame; one that is not known() is not to be read.
+  std::span<const ir::Hash> keys() const { return keys_; }
+  bool known(std::size_t frame) const { return state_[frame].load(std::memory_order_acquire) == kKnown; }
+  bool whole() const { return known_.load(std::memory_order_acquire) == keys_.size(); }
+  // From any thread, two of the same frame too: both say the same.
+  void tell(std::size_t frame, const ir::Hash& key, std::span<const eval::IncompleteDraw> loose = {});
+  void tell_as_before(std::size_t frame, const ir::Hash& key);  // it shows what the frame before does, which was told
+  // The curves drawn unresolved, of the frames that are known; to be said before their keys are told.
+  void add(const eval::LooseCurves&);
+  eval::LooseCurves loose() const;
+
+ private:
+  enum : std::uint8_t { kUnknown, kTelling, kKnown };
+  std::vector<ir::Hash> keys_;
+  std::vector<std::atomic<std::uint8_t>> state_;
+  std::atomic<std::size_t> known_{0};
+  mutable std::mutex m_;
+  eval::LooseCurves loose_;
 };
 using PackagePlan = std::shared_ptr<const PlannedFrames>;
 // Remembered for some five hours of frames: they follow from the package and the shutter as it is drawn, so a master run
 // again, resumed, or made at another size does not describe a long video twice. Nothing where a frame has no description.
 PackagePlan plan_of(const dl::PackageFrames&, const render::source::Blur&, ir::Diagnostics&);
 PackagePlan plan_of(const PackageFile&, const render::source::Blur&, ir::Diagnostics&);
-PackagePlan planned(const ir::Hash& package, const render::source::Blur&);  // where it is remembered; else nothing
+PackagePlan planned(const ir::Hash& package, const render::source::Blur&);  // where all of it is remembered; else nothing
+// The same with whatever is known of it, for who describes the rest: opens the package where nothing is.
+std::shared_ptr<PlannedFrames> begun_plan(const PackageFile&, const render::source::Blur&);
 
 }  // namespace palladion::daemon::jobs::detail

@@ -116,8 +116,14 @@ TEST(EmitSpirv, EveryOperationValidates) {
   const auto u = b.param(0), v = b.param(1), t = b.time(), r = b.read(0);
   std::vector<pe::E> terms;
   for (const pe::OpRow& row : pe::op_table()) {
-    if (row.flags & (pe::kLeaf | pe::kLoop | pe::kResource)) continue;  // Sampled: CPU only
+    if (row.flags & (pe::kLeaf | pe::kLoop)) continue;
     const auto x = u + 0.25, y = v * 0.5 + 0.1;
+    if (row.op == ExprOp::Sampled) {
+      auto t = std::make_shared<pe::SampledTable>();
+      t->dims = 2, t->values = {0, 1, 4, 2, 3, 5};
+      terms.insert(terms.end(), {b.sampled(t, 0, x, 0), b.sampled(t, 0, x, 1), b.sampled(t, 0, y, 1)});
+      continue;
+    }
     switch (row.arity) {
       case 1:
         terms.push_back(row.operands[0] == pe::Operand::Bool ? pe::select(b.op(row.op, pe::lt(x, y)), x, y)

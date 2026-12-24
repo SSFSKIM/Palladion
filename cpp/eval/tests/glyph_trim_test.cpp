@@ -255,11 +255,12 @@ std::unique_ptr<Built> untrimmed() {
 
 TEST(GlyphTrim, APackageWithNoTrimKeepsItsBytesAndKeys) {
   // Every frame's snapshot bytes and frame key, at 1, 2 and 8 shutter steps, for a scene without a
-  // trim, digested; the snapshots' digest is trunk 7ec39866's, recorded on the CPU build machine
-  // (the bytes and keys together were trunk ab7a6eca's, before glyph trim, until the keys moved).
+  // trim, digested; recorded on the CPU build machine, last as its curve came to be drawn in cubics
+  // (trunk 7ec39866's before that, and before glyph trim).
   // Arithmetic only (no transcendental op): the same on every IEEE host. A change that means to
   // move these bytes records the new digest it prints. Schema 41 moved both once: a frame without light
-  // holds no environment, and the view holds its look.
+  // holds no environment, and the view holds its look. The blurred frames' moved
+  // when a shutter's steps came to stand in the middle of their parts.
   auto b = untrimmed();
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
@@ -267,22 +268,16 @@ TEST(GlyphTrim, APackageWithNoTrimKeepsItsBytesAndKeys) {
   // The keys digested apart: each hashes its snapshot's canonical encoding, which holds a presence
   // byte for every member of a snapshot table, an absent one's included, so the keys move once with
   // each member a table gains (Draw2D.scene_map, C3 V1's view group) while the snapshots keep their bytes.
-  std::vector<std::uint8_t> snapshots, keys;
-  for (std::uint32_t steps : {1u, 2u, 8u})
-    for (std::int64_t f = 0; f < e->duration() + 2; ++f) {
-      const auto snap = snapshot_of(*e, f, steps);
-      const ir::Hash k = ir::frame_key(root(snap));
-      snapshots.insert(snapshots.end(), snap.begin(), snap.end());
-      keys.insert(keys.end(), k.bytes.begin(), k.bytes.end());
-    }
-  const std::string digest = ir::blake3(snapshots).hex(), key_digest = ir::blake3(keys).hex();
+  const FramesDigest sharp = digest_of_frames(*e, {1}), blurred = digest_of_frames(*e, {2, 8});
   // The package's own bytes hold the schema version, which a schema change moves at its slot:
   // printed, for a comparison with trunk's at one version, not asserted.
-  std::printf("no-trim digests: snapshots %s, keys %s (package %s, schema version %u)\n", digest.c_str(),
-              key_digest.c_str(), ir::blake3(b->file).hex().c_str(),
+  std::printf("no-trim digests: sharp %s, keys %s; blurred %s, keys %s (package %s, schema version %u)\n", sharp.snapshots.c_str(),
+              sharp.keys.c_str(), blurred.snapshots.c_str(), blurred.keys.c_str(), ir::blake3(b->file).hex().c_str(),
               b->container->package()->schema_version());
-  EXPECT_EQ(digest, "1a8fa03a810f49f6c83f28fa4cbb71913a556b9574e4a6a17086c9a1e5877ad2");
-  EXPECT_EQ(key_digest, "c465d530d75ad13292cd94d054a0137f277a689957bf0f8e21bc938c8c9d8f8d");
+  EXPECT_EQ(sharp.snapshots, "77bedf6935102cba90188116f4051ebf82d4d10060f037f4184fdf0720b33517");
+  EXPECT_EQ(sharp.keys, "e9250fd18372aff5e234e0fa37b9f425e767f0f4c58a0c0152821a1f1a7c8649");
+  EXPECT_EQ(blurred.snapshots, "2abe7f93c317bfb2cd79e2590272b1773ec389944c9b986b95b0a3bc4c031702");
+  EXPECT_EQ(blurred.keys, "3f0655bf0a58f7a16fb5f924e40a94f169d4b2e45c26c0799174fd162eb968db");
 }
 
 TEST(GlyphTrim, OnlyAResourceWhoseRouteCanSwitchIsACandidate) {
@@ -547,8 +542,8 @@ TEST(GlyphTrim, AClosedSubpathDrawsTheSamePixelsByResourceAndInline) {
       }
   }
   // A stroked square (butt caps, mitre joins; its seam at (-1, -1)) and a glyph of two closed
-  // subpaths, each un-created from frame 3: frame 3's first step is at exactly [0, 1] and its
-  // second cut, so the frame draws both inline; frame 2 draws them by hash.
+  // subpaths, each un-created from frame 3, from a little past its end: frame 3's first step still has
+  // all of it and its second is cut, so the frame draws both inline; frame 2 draws them by hash.
   Package s;
   const auto iv = s.frames(10);
   s.t().root = s.seq({s.frames(3), iv, s.frames(2)});
@@ -557,7 +552,7 @@ TEST(GlyphTrim, AClosedSubpathDrawsTheSamePixelsByResourceAndInline) {
   styled(s, sq);
   set(s, sq, P::StrokeWidth, {0.2});
   set(s, h.glyphs[2], P::StrokeWidth, {0.2});
-  for (std::uint32_t n : {sq, h.glyphs[2]}) s.tween(n, P::TrimEnd, iv, constant({1}), constant({0}));
+  for (std::uint32_t n : {sq, h.glyphs[2]}) s.tween(n, P::TrimEnd, iv, constant({1.05}), constant({0}));
   auto b = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
   ASSERT_TRUE(b);
   auto e = evaluator(*b);

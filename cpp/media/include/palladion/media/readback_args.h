@@ -10,7 +10,7 @@
 namespace palladion::media {
 
 // ffmpeg's arguments (without the program) for raw frames of `format` read from its standard input and written to
-// `output`: NV12 (`nv12`) or RGBA8, each tagged with kVideoTags as far as the layout carries them, then `codecArgs`, or
+// `output`: NV12 (`nv12`) or RGBA8, each tagged with videoTags as far as the layout carries them, then `codecArgs`, or
 // when empty FFV1 version 3 in Matroska (yuv420p from NV12, bgra from RGBA8: repackings ffmpeg makes bit-exactly).
 std::vector<std::string> readbackFfmpegArgs(const VideoFormat& format, bool nv12,
                                             const std::vector<std::string>& codecArgs, const std::string& output);

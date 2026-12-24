@@ -32,6 +32,7 @@ void place_points(std::span<const double> in, const Place& m, std::span<double> 
 EvaluatedPath placed_path(const schema::PathData& data, const Place& m) {
   EvaluatedPath p;
   if (data.verbs()) p.verbs.assign(data.verbs()->begin(), data.verbs()->end());
+  if (data.widths()) p.widths.assign(data.widths()->begin(), data.widths()->end());
   if (const auto* pts = data.points()) {
     if (identity_place(m)) {
       p.points.assign(pts->begin(), pts->end());

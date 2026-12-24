@@ -5,6 +5,9 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <barrier>
+#include <map>
+#include <set>
 #include <thread>
 
 namespace palladion::render::coverage2d::bin {
@@ -96,14 +99,14 @@ TEST(Bin, KeptPathsGiveTheSameUploadAndAreSharedAcrossFrames) {
     const auto f = frame(draws);
     const auto fresh = build(*f, 0, 64, 64);
     for (PathStore* store : {&kept, &small}) {
-      const auto u = build(*f, 0, 64, 64, {}, .05f, store);
+      const auto u = build(*f, 0, 64, 64, {}, kCurveTolerance, store);
       EXPECT_EQ(words(u), words(fresh));
       EXPECT_EQ(u.constants, fresh.constants);
       ASSERT_EQ(u.draws.size(), fresh.draws.size());
       for (size_t k = 0; k < u.draws.size(); ++k) EXPECT_EQ(u.draws[k].path, fresh.draws[k].path);
     }
-    const auto again = build(*f, 0, 64, 64, {}, .05f, &kept);
-    EXPECT_EQ(again.paths.back().words, build(*f, 0, 64, 64, {}, .05f, &kept).paths.back().words);
+    const auto again = build(*f, 0, 64, 64, {}, kCurveTolerance, &kept);
+    EXPECT_EQ(again.paths.back().words, build(*f, 0, 64, 64, {}, kCurveTolerance, &kept).paths.back().words);
   }
   EXPECT_LE(small.bytes(), size_t(9) << 10);
   EXPECT_GT(small.bytes(), 0u);
@@ -137,13 +140,93 @@ TEST(Bin, ManyWorkersOnePathStore) {
       team.emplace_back([&, id] {
         for (int round = 0; round < 6; ++round)
           for (size_t i = size_t(id) % 5; i < frames.size(); ++i)
-            wrong += words(build(*frames[i], 0, 64, 64, {}, .05f, &store)) != fresh[i];
+            wrong += words(build(*frames[i], 0, 64, 64, {}, kCurveTolerance, &store)) != fresh[i];
       });
     for (auto& t : team) t.join();
     EXPECT_EQ(wrong, 0);
     EXPECT_GT(store.bytes(), 0u);
     EXPECT_LE(store.bytes(), bytes);
   }
+}
+
+TEST(Bin, FramesMadeAtOnceOutlineEachStrokeOnce) {
+  // As a video starts: many frames at once that draw the same strokes, here and there a fill among them.
+  constexpr int kStrokes = 60, kWorkers = 8;
+  const auto words = [](const Upload& u) {
+    std::vector<uint32_t> w(u.path_words);
+    write_paths(u, std::as_writable_bytes(std::span(w)));
+    return w;
+  };
+  std::vector<std::vector<uint8_t>> resources;
+  std::map<palladion::ir::Hash, size_t> places;
+  for (const bool resource : {false, true}) {
+    std::vector<std::shared_ptr<const FrameDescription>> frames;
+    std::vector<std::vector<uint32_t>> fresh;
+    const CpuResources read = [&](const palladion::ir::Hash& h) { return std::span<const uint8_t>(resources[places.at(h)]); };
+    for (int f = 0; f < kWorkers; ++f) {
+      std::vector<Draw2> draws;
+      for (int k = 0; k < kStrokes; ++k) {
+        const int at = (k + 7 * f) % kStrokes;  // in another order in each
+        draws.push_back(box());
+        const auto path = make_path32({0,2,3,1}, {{-9,float(at)/8},{9,-9},{0,14},{3,3},{8,float(at)/4},{-2,-4},{at/16.f,3}});
+        draws.back().geometry = GeometryRef::generated(path);
+        if (resource) {
+          flatbuffers::FlatBufferBuilder b;
+          const std::vector<uint8_t> verbs(path->verbs.begin(), path->verbs.end());
+          std::vector<double> points;
+          for (const auto& p : path->points) points.insert(points.end(), {double(p[0]), double(p[1])});
+          b.Finish(schema::CreatePathDataDirect(b, &verbs, &points));
+          if (places.try_emplace(path->hash, resources.size()).second) resources.emplace_back(b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize());
+          draws.back().geometry = GeometryRef::resource(path->hash);
+        }
+        if (k % 9) draws.back().stroke = Stroke{1.5f};
+      }
+      frames.push_back(frame(draws));
+      fresh.push_back(words(build(*frames.back(), 0, 64, 64, read)));
+    }
+    std::set<int> stroked;
+    for (int f = 0; f < kWorkers; ++f)
+      for (int k = 0; k < kStrokes; ++k)
+        if (k % 9) stroked.insert((k + 7 * f) % kStrokes);
+    for (int round = 0; round < 20; ++round) {
+      PathStore store;
+      std::barrier start(kWorkers);
+      std::vector<std::thread> team;
+      std::atomic<int> wrong{0};
+      for (int f = 0; f < kWorkers; ++f)
+        team.emplace_back([&, f] {
+          start.arrive_and_wait();
+          wrong += words(build(*frames[size_t(f)], 0, 64, 64, read, kCurveTolerance, &store)) != fresh[size_t(f)];
+        });
+      for (auto& t : team) t.join();
+      EXPECT_EQ(wrong, 0);
+      // A generated one is kept from the second time on that it is asked for: where nobody asked before its first maker was done.
+      EXPECT_GE(store.outlined(), stroked.size());
+      EXPECT_LE(store.outlined(), stroked.size() * (resource ? 1 : 2));
+      const auto before = store.outlined();
+      for (int again = 0; again < 2; ++again)
+        for (int f = 0; f < kWorkers; ++f) EXPECT_EQ(words(build(*frames[size_t(f)], 0, 64, 64, read, kCurveTolerance, &store)), fresh[size_t(f)]);
+      EXPECT_LE(store.outlined(), std::max<uint64_t>(before, 2 * stroked.size()));
+    }
+  }
+}
+
+TEST(Bin, AStrokeItsMakerLeavesIsMadeByTheOthers) {
+  PathStore store;
+  const std::vector<uint32_t> name(40, 7), other(40, 9);
+  auto maker = std::make_unique<Outlining>(&store);
+  ASSERT_TRUE(maker->mine({1, name}, 0));
+  Outlining waits(&store);
+  EXPECT_FALSE(waits.mine({1, name}, 3));
+  EXPECT_TRUE(waits.mine({1, other}, 4)) << "of the same hash, and another";
+  ASSERT_EQ(waits.others().size(), 1u);
+  EXPECT_EQ(waits.others()[0].path, 3u);
+  std::thread gives_up([&] { maker.reset(); });
+  EXPECT_FALSE(waits.others()[0].take());
+  gives_up.join();
+  Outlining later(&store);
+  EXPECT_TRUE(later.mine({1, name}, 0)) << "nobody has it now";
+  EXPECT_FALSE(later.mine({1, other}, 1));
 }
 
 TEST(Bin, AStrokeIsPackedAsItsOutlineIs) {
@@ -158,7 +241,7 @@ TEST(Bin, AStrokeIsPackedAsItsOutlineIs) {
   const auto u = build(*f, 0, 64, 64);
   ASSERT_TRUE(u) << u.refusal;
   StrokePlan plan;
-  plan_stroke(*f->overlay[0]->draws[0], f->overlay[0]->header, *path, 64/f->view->frame_size[0], 64, 64, .05f, plan);
+  plan_stroke(*f->overlay[0]->draws[0], f->overlay[0]->header, *path, 64/f->view->frame_size[0], 64, 64, kCurveTolerance, plan);
   ASSERT_EQ(plan.key.closed, std::vector<uint32_t>{2});  // the first has a Close of its own
   std::vector<uint32_t> name;
   append_name(plan.key, name);
@@ -234,7 +317,7 @@ TEST(Bin, APathInUseStaysWhileOthersComeAndGo) {
   PathStore small(size_t(17) << 10);  // two pictures' new paths in each table
   for (int i = 0; i < 40; ++i) {
     once.geometry = GeometryRef::generated(make_path32({0,1,1,4}, {{-9,-9},{9,float(i)},{0,14}}));
-    ASSERT_TRUE(build(*frame({r, once}), 0, 64, 64, lookup, .05f, &small));
+    ASSERT_TRUE(build(*frame({r, once}), 0, 64, 64, lookup, kCurveTolerance, &small));
     EXPECT_LE(small.bytes(), size_t(17) << 10);
   }
   EXPECT_EQ(read, 1);
@@ -259,7 +342,7 @@ TEST(Bin, ACurveOutOfViewIsOneChordInLanesToo) {
     d.geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(points)));
     d.transform = {64/650., 0, 0, 64/650., 0, 0};  // the frame is 64 across
     const auto f = frame({d});
-    const auto lanes = build(*f, 0, 650, 650), each = build(*f, 0, 650, 650, {}, .05f, nullptr, false);
+    const auto lanes = build(*f, 0, 650, 650), each = build(*f, 0, 650, 650, {}, kCurveTolerance, nullptr, false);
     ASSERT_TRUE(lanes && each);
     if (side < 0) EXPECT_GE(each.bounds.max_row_visits, 10u);  // right of the view no row is walked
     EXPECT_GE(lanes.bounds.max_row_visits, each.bounds.max_row_visits);
@@ -295,7 +378,7 @@ TEST(Bin, EightCurvesAtOnceAreBoundedNoCloserThanEachByItself) {
       draws.push_back(d);
     }
     const auto f = frame(draws);
-    const auto lanes = build(*f, 0, 650, 650), each = build(*f, 0, 650, 650, {}, .05f, nullptr, false);
+    const auto lanes = build(*f, 0, 650, 650), each = build(*f, 0, 650, 650, {}, kCurveTolerance, nullptr, false);
     EXPECT_EQ(lanes.refusal, each.refusal) << size;
     const auto &x = lanes.bounds, &y = each.bounds;
     EXPECT_EQ(x.verbs, y.verbs) << size;
@@ -328,7 +411,7 @@ TEST(Bin, AKeptResourceIsNotReadAgain) {
     bytes.assign(b.GetBufferPointer(), b.GetBufferPointer()+b.GetSize());
   }
   const CpuResources lookup = [&](const ir::Hash&) { ++read; return std::span<const uint8_t>(bytes); };
-  for (int i = 0; i < 2; ++i) ASSERT_TRUE(build(*frame({r}), 0, 64, 64, lookup, .05f, &kept));
+  for (int i = 0; i < 2; ++i) ASSERT_TRUE(build(*frame({r}), 0, 64, 64, lookup, kCurveTolerance, &kept));
   EXPECT_EQ(read, 1);
 }
 
@@ -351,22 +434,21 @@ TEST(Bin, GroupsKeepWhatCanShow) {
   auto clear = a, nothing = a;
   clear.color[3] = 0;
   nothing.geometry = GeometryRef::generated(make_path32({}, {}));
-  // One that neither clips nor sets its draws apart is none, but the levels' kernels draw the step all the same.
+  // One that neither clips nor sets its draws apart is none.
   auto u = laid({a,a,a,a}, {{.first = 1, .last = 3}});
   ASSERT_TRUE(u) << u.refusal;
-  EXPECT_FALSE(u.grouped);
-  EXPECT_FALSE(u.plain);
+  EXPECT_FALSE(u.folds);
   EXPECT_EQ(u.bounds.cover_words, 0u);
   // Of opacity 0: nothing of it is laid out, nor of a group inside it.
   u = laid({a,a,a,a}, {{.first = 1, .last = 3, .opacity = 0}, {.first = 2, .last = 3, .opacity = .5f}});
   EXPECT_EQ(kept(u), (std::vector<uint32_t>{0,3}));
-  EXPECT_FALSE(u.grouped);
+  EXPECT_TRUE(u.folds);  // as the CPU's records say, though nothing is left to fold
   // A clip without a point hides its draws; one in a clear colour is a clip like any other.
   u = laid({a,nothing,a,a}, {{.first = 1, .last = 3, .clipped = true}});
   EXPECT_EQ(kept(u), (std::vector<uint32_t>{0,3}));
   u = laid({a,clear,a,a}, {{.first = 1, .last = 3, .clipped = true}});
   EXPECT_EQ(kept(u), all);
-  EXPECT_TRUE(u.grouped);
+  EXPECT_TRUE(u.folds);
   EXPECT_FALSE(u.draws[0].flags & G2_GROUPED);
   EXPECT_TRUE(u.draws[2].flags & G2_GROUPED);
   EXPECT_FALSE(u.draws[3].flags & G2_GROUPED);

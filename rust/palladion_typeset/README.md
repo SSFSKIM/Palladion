@@ -3,7 +3,7 @@
 The typesetting library of C1's `FD13`: LaTeX equations, `Tex` paragraphs, text and layout trees in; glyph
 outlines with provenance and solved boxes out, through one C call
 (`include/palladion_typeset.h`, contract `Y6`). `palladiond` links it; nothing else
-typesets.
+typesets. It also carries the C interface of `rust/palladion_vector` (C2).
 
 ## Layout
 
@@ -11,6 +11,9 @@ typesets.
   a source map, and TeX's spacing model (below). Ported from `S2`'s spike.
 - `src/math.rs`, `src/text.rs`, `src/frame.rs`, `src/outline.rs`, `src/syntax.rs` — compile,
   read the frame into items, attribute each item to a node of the LaTeX syntax tree.
+- `src/faces.rs` — the author's own font files, given by their digests (`pld_typeset_add_font`) and named in a
+  text's font string with its features, axes and line distance (the header, Fonts). A given file stays for the
+  process's life.
 - `src/texpar.rs`, `src/tfm.rs` — a `Tex` (`PLD_TS_TEX`) as LaTeX's paragraph in Manim's
   environment: text set from cmr's TFM files as TeX sets it, each `$…$` a math list in text
   style, lines broken by `src/paragraph.rs`; Manim's group markers end control words,
@@ -18,8 +21,15 @@ typesets.
 - `src/layout.rs`, `src/css.rs` — taffy layout trees, styles as CSS declarations in em.
 - `src/ffi.rs` — the C interface; `src/bin/pld-typeset-corpus.rs` — the `typeset-corpus`
   job, latency measurement and diagnostics.
+- `src/vector.rs` — the C interface of `rust/palladion_vector`, SVG import and shape operations
+  (`include/palladion_vector.h`), here because a program links one Rust static library.
+- `inputs/` — links to what the crate builds from outside its directory. The store of built
+  libraries (`cmake/rust_prebuilt.py`) keys a build by the files under this directory, so a new
+  path outside it needs a link here.
 - `vendor/typst-layout/` — Typst's layout engine with TeX's script and delimiter rules
   (`vendor/typst-layout/PATCHES.md`).
+- `vendor/ttf-parser/` — what the shaper reads a font with, and a variable font's kerning at its weight
+  (`vendor/ttf-parser/PATCHES.md`).
 - `vendor/mitex/` — the LaTeX parser, patched (`vendor/mitex/PATCHES.md`); `mitex-specs/` —
   its command specification, embedded as committed JSON so that the build never runs a
   `typst` binary.
@@ -33,7 +43,8 @@ typesets.
   image (`fonts/README-NotoSerif.txt`). Noto Sans and Noto Sans Mono are the sans and the
   monospace face a text can name (`sans-serif`, `monospace`); Noto Sans Symbols 2 and Noto
   Sans Math lend text the symbols, arrows and relations its own face lacks, in one fixed
-  order (`FALLBACK` in `src/world.rs`; `fonts/README-NotoSans.txt`). Every linked face is in one allowlist, `FACES` in
+  order (`FALLBACK` in `src/world.rs`; `fonts/README-NotoSans.txt`). `tests/fonts/` has the
+  small parts of three open faces that the tests set as an author's. Every linked face is in one allowlist, `FACES` in
   `src/world.rs` (GUST or OFL only; no GPL face is linked, ledger rule 028f9cb).
   Equations and text in a LaTeX family are set against a font book of the LaTeX faces
   alone (`Shared::world`), so linking another face changes none of them. The faces lay

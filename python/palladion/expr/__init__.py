@@ -71,7 +71,7 @@ __all__ = [
     "logical_and", "logical_or", "sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "sinh",
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
     "summation", "read", "leaves", "replace_leaves", "substitute", "add_escape_case", "set_reactive_form",
-    "mod", "floor_divide", "SampledTable",
+    "mod", "floor_divide", "clip", "sign", "smoothstep", "SampledTable",
     "sampled", "sampled_function_bytes",
 ]
 
@@ -151,6 +151,8 @@ class Expr(_NODES.Node):
             return "time"
         if self.op == Op.Read:
             return f"read({self.owner!r})"
+        if self.op == Op.Column and not self.args:
+            return f"{self.owner!r}"
         if depth is not None and depth <= 0:
             return "…"
         sub = None if depth is None else depth - 1
@@ -162,6 +164,8 @@ class Expr(_NODES.Node):
             args.append(a._render(sub, budget))
         if self.op == Op.Sampled:
             return f"sampled({self.owner!r}, {args[0] if args else '…'}, {self.index})"
+        if self.op == Op.Column:
+            return f"{self.owner!r} at {args[0] if args else '…'}"
         if self.op == Op.Loop:
             m = min(len(self.args) // 2, len(args))
             return f"Loop({self.index}, init=({', '.join(args[:m])}), update=({', '.join(args[m:])}))"
@@ -466,7 +470,7 @@ def read(target) -> Expr:
     return Expr(Op.Read, Type.F64, (), 0.0, 0, target)
 
 
-def sampled_function_bytes(domain_min: float, domain_max: float, values) -> bytes:
+def sampled_function_bytes(domain_min: float, domain_max: float, values, corners: bool = False) -> bytes:
     """A SampledFunction resource's bytes: `values` of shape (count,) or (count, dims),
     float64, sample-major. The one builder of that resource (a SampledCurve's and a
     SampledTable's), so equal samples are one resource whatever wrote them."""
@@ -484,6 +488,8 @@ def sampled_function_bytes(domain_min: float, domain_max: float, values) -> byte
     fb.SampledFunctionAddDomainMax(rb, float(domain_max))
     fb.SampledFunctionAddDims(rb, vals.shape[1])
     fb.SampledFunctionAddValues(rb, vec)
+    if corners:
+        fb.SampledFunctionAddCorners(rb, True)
     rb.Finish(fb.SampledFunctionEnd(rb))
     return bytes(rb.Output())
 
@@ -494,11 +500,16 @@ class SampledTable:
     content: equal and hashed by the digest of `resource_bytes()`, the exact buffer the
     package stores, so equal tables are one node and one resource.
 
+    A surface that reads it along `u` or `v` runs straight from sample to sample, and is lit as
+    smooth across them. `corners=True` says that it is folded there (a strip bent at each sample,
+    steps): each part between two samples is then lit by its own slope. It changes nothing but
+    that light: every value read is the same.
+
     Read with `sampled(table, x, component)`."""
 
-    __slots__ = ("domain_min", "domain_max", "dims", "_values", "_bytes", "_digest")
+    __slots__ = ("domain_min", "domain_max", "dims", "corners", "_values", "_bytes", "_digest")
 
-    def __init__(self, domain_min: float, domain_max: float, values) -> None:
+    def __init__(self, domain_min: float, domain_max: float, values, *, corners: bool = False) -> None:
         lo, hi = float(domain_min), float(domain_max)
         vals = np.array(values, dtype=np.float64)
         if vals.ndim == 1:
@@ -513,10 +524,10 @@ class SampledTable:
         with np.errstate(over="ignore", invalid="ignore"):
             if not np.isfinite(np.diff(vals, axis=0)).all():
                 raise ValueError("a sampled function's neighbouring samples have a finite difference")
-        data = sampled_function_bytes(lo, hi, vals)
+        data = sampled_function_bytes(lo, hi, vals, bool(corners))
         # Read from a copy of the stored samples that no one can make writable.
         vals = np.frombuffer(vals.astype("<f8").tobytes(), dtype="<f8").reshape(vals.shape)
-        for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("_values", vals),
+        for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("corners", bool(corners)), ("_values", vals),
                         ("_bytes", data), ("_digest", hashlib.sha256(data).digest())):
             object.__setattr__(self, name, v)
 
@@ -550,7 +561,9 @@ def sampled(table: SampledTable, x, component: int = 0) -> Expr:
     own argument the rounded position may fall just below it, giving the left segment
     at a fraction just under 1, so a caller that needs the sample itself reads the
     table, not this. Its binding
-    time is `x`'s. Evaluated on the CPU only: a parametric surface may not reach it."""
+    time is `x`'s. A parametric surface may read it anywhere: at one place for the whole
+    surface (a moment, a tracker's value) or along `u` and `v`, where the surface is lit as
+    smooth over the samples unless the table has `corners`."""
     if not isinstance(table, SampledTable):
         raise TypeError(f"sampled() reads a SampledTable, not {type(table).__name__}")
     try:
@@ -648,10 +661,29 @@ def where(cond, if_true, if_false):
 select = where
 
 
-def _clip(a, a_min, a_max, **kwargs):
-    if kwargs:
-        raise TypeError("numpy.clip: only (a, a_min, a_max) is traced")
-    return minimum(maximum(a, a_min), a_max)
+def clip(a, a_min=None, a_max=None, *, min=None, max=None) -> Expr:
+    """`a` held between `a_min` and `a_max` (`min=` and `max=` too), as np.clip; one left out holds nothing."""
+    lo, hi = a_min if min is None else min, a_max if max is None else max
+    a = _f64(a)
+    if lo is not None:
+        a = maximum(a, lo)
+    return a if hi is None else minimum(a, hi)
+
+
+def sign(a) -> Expr:
+    """-1, 0 or 1 by the sign of `a`, as np.sign."""
+    a = _f64(a)
+    return where(a > 0, 1.0, where(a < 0, -1.0, a * 0.0 + 0.0))  # the last: 0, and NaN for a NaN
+
+
+def smoothstep(a, *, over=(0, 1)) -> Expr:
+    """From 0 to 1 as `a` goes over the range `over`, starting and ending at rest, and held beyond it:
+    `X.smoothstep(distance, over=(3, 1))` is 0 from 3 away on, and 1 within 1."""
+    lo, hi = (_f64(v) for v in over)
+    if lo is hi:
+        raise ValueError(f"smoothstep goes over a range between two different values, not {tuple(over)!r}")
+    t = clip((_f64(a) - lo) / (hi - lo), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
 
 
 def _square(a): return _binary(Op.Mul, a, a)
@@ -681,6 +713,7 @@ UFUNCS: dict[np.ufunc, Callable] = {
     np.equal: eq,
     np.not_equal: lambda a, b: logical_not(eq(a, b)),
     np.logical_not: logical_not, np.logical_and: logical_and, np.logical_or: logical_or,
+    np.sign: sign,
 }
 
 # Only what traces to the same result as NumPy. Left out until traced faithfully:
@@ -688,8 +721,31 @@ UFUNCS: dict[np.ufunc, Callable] = {
 # sqrt(x*x + y*y)), np.fmin/np.fmax (NaN rules differ from minimum/maximum).
 ARRAY_FUNCTIONS: dict[Callable, Callable] = {
     np.where: where,
-    np.clip: _clip,
+    np.clip: clip,
 }
+
+
+def __getattr__(name: str):
+    """NumPy's other functions of a value by their names there (`X.abs`, `X.square`, `X.power`): the module
+    has each one that works on a value, whichever way it is written."""
+    f = getattr(np, name, None) if not name.startswith("_") else None
+    try:
+        return {**UFUNCS, **ARRAY_FUNCTIONS}[f]
+    except (KeyError, TypeError):
+        pass
+    import difflib
+
+    names = {n for n in np.__all__ if _known(getattr(np, n))} | {n for n in __all__ if n[0].islower()}
+    near = difflib.get_close_matches(name, sorted(names), 3)
+    why = f"NumPy's {name} has no form that follows a value" if callable(f) else f"palladion.expr has no {name!r}"
+    raise AttributeError(why + (f"; near it: {', '.join(near)}" if near else ""), name=name, obj=sys.modules[__name__])
+
+
+def _known(f) -> bool:
+    try:
+        return f in UFUNCS or f in ARRAY_FUNCTIONS
+    except TypeError:
+        return False
 
 
 # -- bounded loops (C1 FD4) ---------------------------------------------------------
@@ -799,7 +855,7 @@ _LOOP_LEAVES = (Op.LoopIndex, Op.LoopState)
 _KIND = {Type.F64: "number", Type.Bool: "boolean", Type.Tuple: "tuple"}
 
 
-def replace_leaves(roots, leaf: Callable) -> tuple[Expr, ...]:
+def replace_leaves(roots, leaf: Callable, known: dict | None = None) -> tuple[Expr, ...]:
     """`roots` (expressions or numbers; a number is lifted) with their leaves replaced, as
     a tuple in the roots' order.
 
@@ -823,10 +879,12 @@ def replace_leaves(roots, leaf: Callable) -> tuple[Expr, ...]:
     function that builds it inside the enclosing loop's body). Outside every loop body
     (a root, a loop's initial value) such a replacement is accepted only when its
     variables belong to loops whose bodies are being traced here, as `loop()` accepts
-    them; else ValueError."""
+    them; else ValueError.
+
+    `known`: whole expressions with what takes the place of each, by id, as they stand."""
     roots = [lift(r) for r in roots]
     got: dict[int, Expr] = {}  # a replaced leaf's replacement
-    done: dict[int, Expr] = {}  # each node's result, the same wherever it is read
+    done: dict[int, Expr] = dict(known or {})  # each node's result, the same wherever it is read
     loops: list[Expr] = []
     # One post-order walk over the whole graph, loop bodies included: leaves are met in
     # leaves()'s order, and each node is rebuilt once from its arguments' results.
@@ -1040,8 +1098,17 @@ def _sampled_value(t: SampledTable, c: int, x) -> np.float64:
 def _evaluate(e: Expr) -> float:
     """The value of an expression with no free variable (time, inputs, parameters
     and loop leaves bound inside their loops only)."""
-    with np.errstate(all="ignore"):
-        return float(_Eval().value(e, None))
+    got = _NODES.evaluated([e], _Shared())
+    if got is None:  # it reads something: the rules say what is missing
+        with np.errstate(all="ignore"):
+            return float(_Eval().value(e, None))
+    return got[0]
+
+
+def _numbers(values: list) -> list[float] | None:
+    """`float(v)` of each of `values`, numbers and expressions, all at once; None where one is an expression that varies
+    or is no number a float holds exactly."""
+    return _NODES.evaluated(values, _Shared())
 
 
 class _Eval:
@@ -1087,6 +1154,21 @@ class _Eval:
         return states
 
 
+class _Shared:
+    """What `_nodes.evaluated` asks of the constant expressions it does not work out, one table of values for them all."""
+
+    __slots__ = ("run",)
+
+    def __init__(self) -> None:
+        self.run = None
+
+    def __call__(self, e: Expr) -> float:
+        if self.run is None:
+            self.run = _Eval()
+        with np.errstate(all="ignore"):
+            return float(self.run.value(e, None))
+
+
 class Graph(_NODES.Graph):
     """A scene's ExprGraph under construction: `index(e)` gives `e`'s node index,
     adding `e` and its operands in topological order the first time."""
@@ -1126,7 +1208,8 @@ class Graph(_NODES.Graph):
         if self._meets(b):
             return b.ExprGraph(*self.records(tables))
         index = {id(e): i for i, e in enumerate(self.nodes)}
-        read_index = {r: i for i, r in enumerate(self.reads)}
+        read_index = {Op.Read: {r: i for i, r in enumerate(self.reads)},
+                      Op.Column: {c: i for i, c in enumerate(self.columns)}}
         offs = []
         for e in self.nodes:
             ops = [index[id(x)] for x in e.args]
@@ -1140,7 +1223,7 @@ class Graph(_NODES.Graph):
             fb.ExprNodeAddB(b, slots[1])
             fb.ExprNodeAddC(b, slots[2])
             fb.ExprNodeAddValue(b, e.value)
-            fb.ExprNodeAddIndex(b, read_index[e.owner] if e.op == Op.Read else e.index)
+            fb.ExprNodeAddIndex(b, read_index[e.op][e.owner] if e.op in read_index else e.index)
             if args is not None:
                 fb.ExprNodeAddArgs(b, args)
             if e.op == Op.Sampled:

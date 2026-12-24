@@ -13,11 +13,14 @@ import pytest
 
 from palladion import expr as E
 from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light,
-                            Morph, ParametricCurve, Path, SampledCurve, Scene, Surface, Text, Tracker)
+                            LinearPath, Morph, ParametricCurve, Path, PathSwitch, SampledCurve, Scene, Surface, Table, Text,
+                            Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
+from palladion.core.shaders import Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
+from palladion.mobject.world import Glass
 from palladion.timeline.trails import TraceNode
 
 V = fb.PathVerb
@@ -131,12 +134,23 @@ def _in_a_test(cls: type) -> bool:
     return ".tests." in mod or mod.rsplit(".", 1)[-1].startswith("test_")
 
 
+def a_table() -> Table:
+    t = Table(2, numbers=[4, 7], step=100, along=E.time() * 2)
+    t.constant("size", [1.0, 2.0])
+    t.sampled("place", 2, "place")
+    t.sample({"place": [(0, 0), (1, 1)]}, rows=[0, 1])
+    t.formula("twice", E.param(0) * 2)
+    return t
+
+
 def one_of(cls: type) -> N.Node:
     """An instance of each node class: a class missing here fails the test below."""
     s = Scene()
     makers = {
         N.Node: lambda: N.Node(), Group: lambda: Group(), Path: lambda: Path(*SQUARE, dash=Dash()),
         ExprPath: lambda: ExprPath([V.MoveTo, V.LineTo], [(0, 0), (E.time(), 1)]),
+        LinearPath: lambda: LinearPath([V.MoveTo, V.LineTo], [(np.eye(2), [(1, 0), (E.time(), 1)])], pieces=[1]),
+        PathSwitch: lambda: PathSwitch([Path(*SQUARE), ExprPath([V.MoveTo], [(E.time(), 1)])]),
         Morph: lambda: Morph(Path(*SQUARE), Path(*SQUARE), during=s.beat(1)),
         ParametricCurve: lambda: ParametricCurve(lambda t: (t, t), (0.0, 1.0)),
         SampledCurve: lambda: SampledCurve(lambda x: x, (0.0, 1.0), 4),
@@ -146,12 +160,18 @@ def one_of(cls: type) -> N.Node:
         LatticeLines: lambda: LatticeLines(first=(-2, -1), last=(2, 1), domain_min=(-3, -2), domain_max=(3, 2),
                                            follows_view=True, ratios=(2, 5)),
         N.StepTrail: lambda: N.StepTrail(Tracker(), keep=3, resolver=lambda fps: 2),
-        TraceNode: lambda: TraceNode([], []),
+        TraceNode: lambda: TraceNode([], []), Glass: lambda: Glass(),
         N.GradientStop: lambda: N.GradientStop(), N.StopList: lambda: N.StopList(),
         N.LinearGradient: lambda: N.LinearGradient(), N.RadialGradient: lambda: N.RadialGradient(),
         N.SoftPicture: lambda: N.SoftPicture(Path(*SQUARE)),
         N.WholePicture: lambda: N.WholePicture(N.SoftPicture(Path(*SQUARE))),
         N.ImagePaint: lambda: N.ImagePaint(np.zeros((2, 3, 4), np.uint8)),
+        N.Form: lambda: N.Form([N.FormPiece("capsule", (0, 0))], [(0, 0, 0, 1)]), N.FormLamp: lambda: N.FormLamp(),
+        N.FormPaint: lambda: N.FormPaint(N.Form([N.FormPiece("swell", (0, 0))], [(0, 0, 0, 1)])),
+        N.FormLight: lambda: N.FormLight(N.FormLamp(), N.StopList()),
+        Table: lambda: a_table(),
+        ShaderValue: lambda: ShaderValue("tint", 0, 3),
+        Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }
     assert cls in makers, f"{cls.__name__}: add it here, and check compiling() restores what it holds"
     return makers[cls]()

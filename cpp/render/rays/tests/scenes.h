@@ -21,20 +21,18 @@ inline scene::Mat4 at(float x, float z = 0) { return {1, 0, 0, 0, 0, 1, 0, 0, 0,
 inline scene::Draw3 draw(const ir::Hash& mesh, std::vector<scene::Mat4> model, bool translucent = false) {
   scene::Draw3 d;
   d.mesh = mesh;
-  d.model = std::move(model);
+  d.model.assign(model.begin(), model.end());
   d.domain = schema::RadiometricDomain::SceneReferred;
   d.material.base_color = {.5f, .5f, .5f, translucent ? .25f : 1.f};
   d.translucent = translucent;
   d.casts_shadows = true;
-  scene::seal(d);
   return d;
 }
-inline scene::Draw3 ring(U steps, float fast = .1f) {
+inline scene::Draw3 ring(U steps, float fast = .1f, U around = 33, U along = 17) {
   scene::Draw3 d = draw({}, {at(0, 3)});
   d.kind = scene::Draw3::Kind::Kernel;
-  d.kernel = {meshes().ring, meshes().ring_outputs, 1, {}, 33, 17, {0, 1, 0, 1}};
+  d.kernel = {meshes().ring, meshes().ring_outputs, 1, {}, around, along, {0, 1, 0, 1}};
   for (U k = 0; k < steps; ++k) d.kernel.params.push_back(fast * float(k));
-  scene::seal(d);
   return d;
 }
 struct Look {

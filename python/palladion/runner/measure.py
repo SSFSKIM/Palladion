@@ -15,15 +15,18 @@ diagnostic for it, raised at the author's line.
 
 from __future__ import annotations
 
+import hashlib
 import marshal
 import threading
 from typing import NamedTuple
 
-from palladion.client import DaemonError, MeasureStatus, ProtocolError, measure_item
+from palladion import files
+from palladion.client import DaemonError, JobFailed, MeasureStatus, ProtocolError, measure_item
 from palladion.expr import call_site
 from palladion.mobject.typeset import TypesetMeasureError, TypesetRequest, _grid_batch
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.glyphs.structure import Item, Structure, SyntaxNode, from_measure
+from palladion.glyphs.vector import VectorProvider, VectorRefused
 
 # The build's code for each status of the typesetting library (cpp/daemon/jobs `code_of`).
 CODES = {MeasureStatus.CONVERT: "TYPESET_CONVERT", MeasureStatus.COMPILE: "TYPESET_COMPILE",
@@ -38,7 +41,7 @@ def _layout_failed(error):
     raise TypesetMeasureError(f"{site[0]}:{site[1]}: could not measure the layout: {error}", site=site) from cause
 
 
-class DaemonMeasure:
+class DaemonMeasure(VectorProvider):
     """`ink_box(request)` and `structure(request)`, for a math request and a text request
     alike, through `connect()`, a callable returning a connected client. One measurement at a time: the client is not for use
     from several threads at once (its replies would cross), and a scene may measure from any
@@ -135,8 +138,15 @@ class DaemonMeasure:
                 if (client.build_id, protocol.protocol_id()) != (request.build_id, request.protocol_id):
                     raise BuildMismatch("the layout provider changed during measurement; rebuild the scene "
                                         "with one matching client and daemon")
+                kept, name = self._measured, None
+                if kept is not None:
+                    name = "layout", request.protocol_id, hashlib.blake2b(
+                        hashlib.blake2b(request.payload).digest() + request.wire, digest_size=32).digest()
+                    if (known := kept.open(request.build_id).get(name)) is not None:
+                        return LayoutResult(known[0], dict(known[1]))
                 # The daemon ends a typesetting call after 60 s and says what it was setting: this
                 # is for a hang elsewhere, so it comes later.
+                files.hand(client, request.wire)
                 reply = client.call("layout_boxes", request.payload, (request.wire,), deadline=150)
             boxes, inks, errors = layout.decode(reply.payload, request.nodes)
         except (OSError, ProtocolError, DaemonError) as e:
@@ -147,6 +157,8 @@ class DaemonMeasure:
                 _layout_failed(DaemonError(f"unknown layout diagnostic {d['code']}: {d['message']}"))
             site = (d["file"], d["line"]) if d.get("file") and d.get("line") else call_site()
             raise DiagnosticError(d["code"], d["message"], *site)
+        if name is not None:
+            kept.put(name, (tuple(boxes), tuple(inks.items())))
         return LayoutResult(tuple(boxes), inks)
 
     def structure(self, request):
@@ -175,22 +187,37 @@ class DaemonMeasure:
     @staticmethod
     def _checked(request, m):
         if not m.ok:
+            from palladion.tex.source import as_written
+
             raise DiagnosticError(CODES.get(m.status, "TYPESET_INVALID"),
-                                  f"{request.kind} {request.source!r}: {m.message}", *call_site())
+                                  f"{request.kind} {as_written(request.source)!r}: {m.message}", *call_site())
         return m
 
     def _send(self, request, items):
-        return self._through(request, lambda client: client.measure(items))
+        def ask(client):
+            files.hand(client, "".join(getattr(i, "font", None) or "" for i in items).encode())
+            return client.measure(items)
+
+        return self._through(request, ask)
 
     def _open(self, request):
         return self._through(request, lambda client: self._measured.open(client.build_id))
 
     def _through(self, request, ask):
+        return self._call(ask, f"measuring {request.kind} {request.source!r}")
+
+    def _call(self, ask, what):
         try:
             with self._lock:
                 return ask(self._connect())
         except (OSError, ProtocolError) as e:  # the daemon could not be started or reached, or its reply not read
-            raise DaemonError(f"measuring {request.kind} {request.source!r} through the daemon failed: {e}") from e
+            raise DaemonError(f"{what} through the daemon failed: {e}") from e
+
+    def _vector(self, name, args, options):
+        try:
+            return self._call(lambda client: getattr(client, name)(*args, **options), name)
+        except JobFailed as e:
+            raise VectorRefused(e.message) from None
 
 
 class _GridIndex(NamedTuple):

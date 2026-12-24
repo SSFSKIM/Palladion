@@ -6,6 +6,7 @@
 // `uint flags` (HAS_VIEW, HAS_OVERLAY; bits 8 to 15 the view transform). composite.h's composite_step::Inputs has the values.
 #include "../tier1/half16.slang"
 #include "overlay_record.slang"
+#include "overlay_over.slang"
 
 // One shutter step's resolved backdrop.
 struct View {
@@ -19,19 +20,6 @@ struct View {
 
 static const uint HAS_VIEW = 1u, HAS_OVERLAY = 2u;
 float ocioTableAt(uint i) { return g.tables[4u + i]; }
-float srgbEncode1(float x) {
-    float a = abs(x);
-    float e = a <= 0.0031308 ? 12.92 * a : 1.055 * pow(a, 1.0 / 2.4) - 0.055;
-    return x < 0.0 ? -e : e;
-}
-float srgbDecode1(float x) {
-    float a = abs(x);
-    float d = a <= 0.04045 ? a / 12.92 : pow((a + 0.055) / 1.055, 2.4);
-    return x < 0.0 ? -d : d;
-}
-float3 srgbEncode(float3 v) { return float3(srgbEncode1(v.x), srgbEncode1(v.y), srgbEncode1(v.z)); }
-float3 srgbDecode(float3 v) { return float3(srgbDecode1(v.x), srgbDecode1(v.y), srgbDecode1(v.z)); }
-
 float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
 float3 toneMap(float3 x) {
     if ((g.flags >> 8 & 0xffu) == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
@@ -58,15 +46,15 @@ OverlayRec unpackOverlay(uint4 words) {
 // An opaque overlay returns before the backdrop is computed, and the view runs only where the run
 // has scene weight (W' > 0; elsewhere its term is 0 times the view, which is 0): the same values.
 // An overlay may add light and cover nothing (coverage2d's `plus`): alpha 0 with a colour, or more colour than alpha. The
-// sum then saturates at white. Without such light no sum is above one, so that the bound is only taken there.
+// sum then stops at the brighter of white and what is below it. Without such light no sum is above that, so the bound is
+// only taken there.
 float3 closeRun(float4 ow, float4 s, OverlayRec ov) {
     if (ov.a == 1.0) return srgbDecode(ov.o);
     float m = s.w;
     float3 B = ow.xyz / m;
     if (ow.w > 0.0) B += (ow.w / m) * toneMap(s.xyz / ow.w);
     if (ov.a == 0.0 && all(ov.o == 0.0)) return B;
-    const float3 sum = ov.o + (1.0 - ov.a) * srgbEncode(B);
-    return srgbDecode(any(ov.o > ov.a) ? min(sum, 1.0) : sum);
+    return overlayOver(ov.o, ov.a, B);
 }
 
 // The shares of a pixel's four samples in its backdrop: what the overlay lets through at each.

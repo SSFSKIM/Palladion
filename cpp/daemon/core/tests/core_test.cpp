@@ -174,8 +174,8 @@ TEST(BuildId, FollowsTheBytesOfTheFile) {
 TEST(JobRegistry, RefusesDuplicatesAndListsNamesSorted) {
   pd::JobRegistry r;
   pd::register_builtin_jobs(r, false);
-  EXPECT_EQ(r.names(), (std::vector<std::string>{"measure", "shutdown"}));
-  EXPECT_EQ(r.replayable_names(), (std::vector<std::string>{"measure"}));
+  EXPECT_EQ(r.names(), (std::vector<std::string>{"import_svg", "measure", "shape", "shutdown", "trace_picture"}));
+  EXPECT_EQ(r.replayable_names(), (std::vector<std::string>{"import_svg", "measure", "shape", "trace_picture"}));
   EXPECT_THROW(r.add("measure", pd::Replay::Yes, pd::any_payload, [](const pd::JobRequest&) { return pd::JobReply{}; }),
                std::logic_error);
   EXPECT_THROW(r.add("", pd::Replay::No, pd::any_payload, [](const pd::JobRequest&) { return pd::JobReply{}; }), std::logic_error);

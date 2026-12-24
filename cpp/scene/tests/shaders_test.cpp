@@ -2,6 +2,7 @@
 // calls each with, when it leaves one out, and what makes two frames differ.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <map>
@@ -38,13 +39,23 @@ struct Film {
   Package s;
   std::uint32_t paper, tint, blur, amount, radius;
 };
-Film film(const std::string& text = "tint") {
+/// `hills`: how many squares of the frame's size lie in a group that slides over all of it.
+Film film(const std::string& text = "tint", int hills = 0) {
   Film f;
   Package& s = f.s;
   Spans span{s, {}};
   const auto square = s.path(0, unit_square());
   styled(s, square);
   s.tween(square, P::Translation, span(0, 5), constant({0, 0, 0}), constant({1, 0, 0}));
+  if (hills) {
+    const auto group = s.group();
+    s.tween(group, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3, 0, 0}));
+    for (int k = 0; k < hills; ++k) {
+      const auto n = s.path(group, unit_square());
+      styled(s, n, 0);
+      s.base(n, P::Scale, constant({9, 5, 1}));
+    }
+  }
   f.paper = s.shader(At::DataTexel, "Paper", "paper");
   s.tween(s.shader_value(f.paper, "cells", {4}), P::ShaderElement, span(6, 6), constant({4, 0, 0, 0}), constant({6, 0, 0, 0}));
   f.tint = s.shader(At::FrameEffect, "Tint", text);
@@ -67,7 +78,7 @@ Film film(const std::string& text = "tint") {
 }
 
 std::unique_ptr<eval::test::Built> built(Film& f, const std::string& module_text = "module shader;", const std::string& compiler = "1") {
-  return eval::test::build(f.s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, types(), module_text, compiler); }, true);
+  return eval::test::build(f.s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, types(), module_text, compiler); });
 }
 
 std::vector<std::shared_ptr<const FrameDescription>> frames(const eval::test::Built& b, std::int64_t count = 40, std::uint32_t steps = 1) {
@@ -83,6 +94,22 @@ std::vector<std::shared_ptr<const FrameDescription>> frames(const eval::test::Bu
     if (out.back()) EXPECT_EQ(messages(validate_description(*out.back(), steps)), "") << "frame " << f;
   }
   return out;
+}
+
+TEST(SceneShaders, AFrameWithKeptLayersIsNamedByItsEffectsToo) {
+  Film f = film("tint", 3);
+  const auto b = built(f);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (const std::int64_t at : {8, 16, 30}) {
+    const auto out = w.describe(at, {1}, d, true);
+    ASSERT_TRUE(out) << messages(d);
+    EXPECT_TRUE(std::ranges::any_of(out->overlay.at(0)->draws, [](const Draw2* x) { return x->picture && x->picture->kept > 0; })) << at;
+    EXPECT_EQ(messages(validate_description(*out, 1)), "") << at;
+  }
 }
 
 TEST(SceneShaders, AFrameHoldsEachEffectsValuesInTheOrderOfItsFields) {
@@ -108,6 +135,17 @@ TEST(SceneShaders, AFrameHoldsEachEffectsValuesInTheOrderOfItsFields) {
   const ShaderCall& blur = *at[30]->effects.at(1);
   EXPECT_NEAR(blur.reach, 0.9, 1e-6);
   EXPECT_EQ(blur.reach_unit, S::ReachUnit::Frame);
+}
+
+TEST(SceneShaders, AFrameOfSeveralStepsCallsThemAsItOpens) {
+  Film f = film();
+  const auto b = built(f);
+  ASSERT_TRUE(b);
+  const auto one = frames(*b), eight = frames(*b, 40, 8);
+  for (std::size_t k = 0; k < 40; ++k) {
+    ASSERT_EQ(eight[k]->effects.size(), one[k]->effects.size()) << k;
+    for (std::size_t e = 0; e < one[k]->effects.size(); ++e) EXPECT_EQ(eight[k]->effects[e]->hash, one[k]->effects[e]->hash) << k;
+  }
 }
 
 TEST(SceneShaders, FramesDifferWhereWhatTheyCallDoes) {
@@ -153,7 +191,7 @@ TEST(SceneShaders, AValueThatIsNoNumberRefusesItsFrame) {
   f.s.base(spare, P::ShaderElement, expr({(1.0 / (t - t)).id, t.id, t.id, t.id}));
   auto with = types();
   with["Blur"].push_back(shader_field("spare", T::Float));
-  const auto b = eval::test::build(f.s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, with); }, true);
+  const auto b = eval::test::build(f.s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, with); });
   ASSERT_TRUE(b);
   ir::Diagnostics d;
   const auto o = OpenedScene::open(b->file, d);
