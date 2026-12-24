@@ -42,8 +42,19 @@ How much shows is stated for a line of sight through the middle, whatever the si
 
 - *In the frame's description* (`scene::Density` in `Scene3`): kind, light or mist, domain, colour, amount, and where it is at each shutter step. No `FrameSnapshot` holds one.
 - *By the processor, for each frame* (`air.cpp`): a record of 32 bytes for each; a row of 64 for each and each moment, the line of sight in its own space as a function of the distance; and for each tile of 16 x 16 pixels one bit for each. All of it stands behind the view's own uniforms, so no pass, no node and no list that can overflow. A cloud of thousands of balls, or one whose places the GPU works out (`engine.rows`), will want the bits from a pass; that can replace this behind the same bytes.
-- *In the shaders* (`air.slang`): `airTo(air, pixel, distance, moment)`. Its callers are the pixel's opaque samples, flat cards, and the raster of see-through surfaces, each in pipelines of their own that a frame without air never makes.
+- *In the shaders* (`air.slang`): `airTo(air, place, distance, time)`. Its callers are the pixel's opaque samples, flat cards, and the raster of see-through surfaces. Each module that asks has a twin without the question (`images_step::with_air`), and the twins' pipelines stand one behind the other. A frame without air uses the plain ones alone. In one with air, a view's resolve runs both, each over its own list of tiles of 8 x 8, which the processor writes.
 - *Where the air shows light of the other kind than a see-through surface's own,* a fragment, which holds one kind, splits in two: the surface with less opacity, and right behind it the air's light. Together they are exact.
+
+### Under motion blur
+
+`engine.shutter` draws two views of the frame and looks up, for each pixel and instant, the surface seen there in one of them. A surface may have moved against the air since the view's instant, and the air may have moved too. So:
+
+- **Each view's light is what is seen through the air at the view's own instant**, asked for each of a pixel's samples at that sample's depth. Nothing else would do at an edge: a pixel that is half a dark cube and half a bright sky far behind it would be given one distance for both, and an outline would show round every solid thing in a haze.
+- **The lookup turns that light to where the surface now is:** `x` becomes `(x - C) D'/D + C'`, where `C` and `D` are the air's at the place and instant of the view, and `C'` and `D'` those at the pixel and the instant wanted. Instants in a row that see one surface are turned together, for the mean of the air over that time. What stands still against the air is not turned at all, so a held shot under blur is the sharp picture.
+- **A tile says how often it has to ask**, from how fast what lies there passes by its own width, and how fast surfaces pass it. Tiles where nothing changes, an even haze among them, go to the kernels without the question. The others have queues of their own.
+- The transparent layer is seen through the air as each fragment is drawn, and turned as the solid light is, at the depth of its nearest surface.
+- Cards at moments ask directly: each is drawn at each moment anyway.
+- Films are not blended into the solid samples in a frame with air, since those are then seen through the air behind the films.
 
 ## In Python
 
@@ -71,9 +82,9 @@ self.play(self.camera.animate.move_to((0, 0, 40)))
 
 ## Order of building
 
-1. The sharp frame: ball, halo and haze, seen through by solids, glass and cards. Kernels for the tiles that have air, apart from the others.
-2. The package's node, its evaluation, the SDK.
-3. Blur, in `engine.shutter` at the moments: the solid that a moment finds, the view's glass layer, and the cards.
+1. The sharp frame: ball, halo and haze, seen through by solids, glass and cards, also in a frame with shadows (`engine.lit3d`).
+2. Blur, in `engine.shutter`. The cards at moments follow `C12-cards`' branch.
+3. The package's node, its evaluation, the SDK.
 4. Cone, beam, shaft. Clouds: groups, noise, shade toward the lamp on cells of 8 x 8.
 5. Bands in dark gradients on 8-bit outputs (with C4); nothing crawls in motion.
 6. Metal. Then glass balls and ellipsoids; the air's grid, for things that shade a shaft, with 3d-light.
