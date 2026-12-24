@@ -282,6 +282,7 @@ struct View {
 };
 
 using ir::LampValue;
+using ir::FillValue;
 using ir::SkyValue;
 using ir::Within;
 
@@ -304,7 +305,7 @@ struct Light {
 struct Scene3 {
   std::vector<Lamp> lamps;
   Within<SkyValue> sky;  // dark where there is none, as the fill
-  Within<Vec3> fill;
+  Within<FillValue> fill;
   std::vector<Draw3> draws;
   std::vector<Card> cards;
   Hash hash;
@@ -495,7 +496,7 @@ class DescriptionBuilder {
   void sky(Within<SkyValue> s);
   /// A sky that holds still and is `e` on all sides.
   void environment(const Vec3& e);
-  void fill(Within<Vec3> f);
+  void fill(Within<FillValue> f);
   void draw3(Draw3 d);
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,

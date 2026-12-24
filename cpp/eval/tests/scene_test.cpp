@@ -2091,6 +2091,9 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
     const auto all_round = s.light(0, kind);
     s.base(all_round, P::LightColor, constant({0.2, 0.3, 0.4}));
     s.tween(all_round, P::Illuminance, all, constant({1}), constant({2}));
+    if (kind != S::LightKind::Fill) continue;
+    auto& fill = *s.pkg->composition->nodes[all_round]->kind.AsLight();  // that leans as the lamps shine
+    fill.automatic = true, fill.mean_color = std::make_unique<S::Vec3>(0.5, 0.5, 0.5), fill.area = 20;
   }
   const E u = s.b.param(0), v = s.b.param(1);
   const auto valued = s.surface(0, u, v, sin(u * 0.5 + s.b.time()));

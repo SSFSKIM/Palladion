@@ -50,8 +50,10 @@ TEST(Package, Times) {
                                graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
   LocalResolver resolver(*dev, dev->derivedBudget());
   LocalCapacityTable capacities;
+  std::map<ir::Hash, U> last;  // when a product was last asked for: this resolver puts nothing away by itself
   std::map<std::string, std::vector<double>> nodes, passes, keys;  // by frame
   std::vector<double> all, every;
+  std::size_t known = 0;
   std::map<std::string, U> built;  // what is kept from frame to frame, made in all of them
   for (U k = 0; k < frames.size(); ++k) {
     const auto f = source.describe(0, k);
@@ -65,6 +67,8 @@ TEST(Package, Times) {
       return it == f->others.end() ? nullptr : it->second->context();
     };
     ctx.time_each_pass = true;
+    for (; known < resolver.asked().size(); ++known) last[resolver.asked()[known]] = k;
+    std::erase_if(last, [&](const auto& of) { return of.second + 2 < k && (resolver.forget(of.first), true); });
     for (U tries = 0;; ++tries) {
       ASSERT_LT(tries, 9u);
       if (tries) resolver.forget();
