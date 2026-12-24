@@ -23,7 +23,8 @@ def ev(e) -> float:
     if e.op == Op.Read:
         o = e.owner
         prop = next(k for c in type(o.node).__mro__ for k, p in vars(c).items() if getattr(p, "pid", None) == o.property)
-        return ev(o.node.base(prop)[o.component])
+        base = o.node.base(prop)
+        return ev(base[o.component] if isinstance(base, tuple) else base)
     return _OPS[e.op](*map(ev, e.args))
 
 
@@ -35,7 +36,7 @@ def seen(shadow, point) -> np.ndarray:
     """Where the shadow shows what the object draws at `point` of the scene."""
     node = shadow[0].node
     paint = node.fill_paint.node
-    base = lambda n, name: [ev(v) for v in n.base(name)]  # noqa: E731
+    base = lambda n, name: [ev(v) for v in np.atleast_1d(np.array(n.base(name), dtype=object))]  # noqa: E731
     u, own = turn(*base(node, "angle")), turn(*base(paint, "angle")) @ np.diag([*base(paint, "scale")[:2], 1])
     own[:2, 2] = base(paint, "translation")[:2]
     return (u @ own @ np.linalg.inv(u) @ [*point[:2], 1])[:2]
@@ -64,8 +65,9 @@ def test_it_follows_the_lamp_and_its_own_numbers() -> None:
                shadow.animate.set_color("#402010"))
     scene.play(shadow.animate.set_opacity(.2), P.FadeOut(man))
     assert scene.to_wire()
-    walk = P.CastShadow(man, ground=shelf)
-    scene.add(walk)
+    scene, floor = P.Scene(), P.Line()
+    walk = P.CastShadow(man := P.Circle(1, fill_opacity=1), ground=floor)
+    scene.add(floor, walk, man)
     scene.play(walk.lean.animate.set_value(-.5), walk.length.animate.set_value(.1))
     assert scene.to_wire()
 

@@ -1,7 +1,7 @@
 """A shadow that an object throws on what stands behind it, or on the ground (C2).
 
-It is the object's own picture in one colour, blurred, on two paths that hold nothing else: a crisp one and a wide one,
-added to each other. The engine carries the picture from where the object is and what fades it (package.fbs SoftPicture), so
+It is the object's own picture in one colour, blurred, on two paths that hold nothing else: a wide one, and
+a crisp one over it. The engine carries the picture from where the object is and what fades it (package.fbs SoftPicture), so
 whatever the object does the shadow does. What turns the object into its shadow is an affine map of the scene, `M`: larger
 about the lamp, or flat along the ground. The picture's own turn, size and shift, in the coordinates of a path that is
 itself turned, make any such map: the path's turn `U` gives `U R S U^-1 = M`."""
@@ -21,9 +21,9 @@ from .svg import SVGShape
 from .tracker import ValueTracker
 from .values import fold
 
-# The crisp picture and the wide one: how much of the shadow each is, and how wide its blur is as a share of the wide one's
-# (the owner's shot of the scholar at his shelves).
-_TWO = ((.45, 1.0), (.55, .3))
+# The wide picture and the crisp one over it: how dark each is, and how wide its blur is as a share of the wide one's (after
+# the owner's shot of the scholar at his shelves). Under the crisp one the shadow is as dark as it gets.
+_TWO = ((.45, 1.0), (1.0, .3))
 
 
 def _point(what: str, v) -> tuple:
@@ -57,7 +57,7 @@ class CastShadow(Layer):
                              "`P.CastShadow(man, ground=y)`: say one of the two")
         effects._refuse(mobject, "shadow")
         source = mobject.node
-        nodes = [effects._node(SoftPicture(source, tinted=True), fb.BlendMode.Plus) for _ in _TWO]
+        nodes = [effects._node(SoftPicture(source, tinted=True), fb.BlendMode.Normal) for _ in _TWO]
         parts = []
         for node, (share, _) in zip(nodes, _TWO, strict=True):
             node.add(node.fill_paint.node)
