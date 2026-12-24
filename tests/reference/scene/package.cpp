@@ -543,6 +543,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       }
       case schema::NodeKind::Light: {
         const schema::Light& light = *node.kind_as_Light();
+        if (light.picture()) refuse("picture as the sky");
         const Vec color = vec(e[PropertyId::LightColor]);
         const double strength = e[PropertyId::Illuminance][0];
         Lamp lamp{.name = name, .color = color, .casts_shadows = light.casts_shadows()};

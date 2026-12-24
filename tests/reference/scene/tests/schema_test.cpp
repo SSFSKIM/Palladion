@@ -45,7 +45,9 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
       {"MeshData", {"positions", "normals", "indices", "values", "colors",
                     "uvs", "uvs2", "tangents"}},  // of Surface.maps
       {"Camera", {"projection", "frame_distance"}},
-      {"Light", {"kind", "angular_size", "width", "height", "two_sided", "casts_shadows", "automatic", "mean_color", "area", "middle", "reach"}},
+      {"Light", {"kind", "angular_size", "width", "height", "two_sided", "casts_shadows", "automatic", "mean_color", "area", "middle", "reach",
+                 "picture", "unseen", "caps"}},  // of the first the rest
+      {"SkyCap", {"direction", "half_angle", "level"}},
   };
   for (const auto& [table, names] : known) EXPECT_EQ(fields(table), names) << table;
 }
