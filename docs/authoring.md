@@ -560,10 +560,34 @@ P.run(scene)
 - The offset is the scene's: a card that turns keeps its shadow on the same side. `P.Shadow(inner=True)` falls inside the shape, as if it were cut out of the page.
 - **`P.CastShadow(man, lamp)`** is the shadow he throws on the wall behind him: his outline, `size=1.36` times as large, seen from the lamp, an object or a point. Put it between the wall and him, `scene.add(wall, shadow, man, lamp)`: it follows both, whatever they do, and fades with him. `clip=shelves.copy()` holds it to a shape.
 - **`P.CastShadow(girl, ground=girl.get_bottom()[1])`** lies on the ground from that height on: `lean=.6` to the right for each unit she is high, `length=.35` up the picture for each, or towards us where that is negative. `color=`, `opacity=`, `blur=` are as a shadow's.
+- A room lit by the lamp, with his shadow in the light: [below](#a-room-that-a-lamp-lights).
 - `shadow.size`, `.lean`, `.length` and `.blur` are trackers: `shadow.size.animate.set_value(1.6)` as the lamp comes nearer.
 - **`.set_blur(.2)`** draws a thing out of focus, `.animate.set_blur(0)` pulls it into focus. `P.Layer(..., blur=.2)` takes its parts together, and a mask with a blur has a soft edge.
 - A `P.VGroup` has no picture of its own, and an arrow is a shaft and a tip: put them in a `P.Layer` for one shadow, glow or blur, `P.Layer(arrow, glow=True)`.
 - A shape painted half transparent (`fill_opacity=.5`) shows its shadow through itself. Faded, it does not.
+
+### A room that a lamp lights
+
+A room by moonlight that a lamp lights is two pictures of it, the lit one seen through a pool of light. His shadow takes the lamp's light away, in the mask, and dims the moonlit room a little:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+moonlit = P.FullScreenRectangle(fill_color=P.LinearGradient("#1c2450", "#0d1230"), fill_opacity=1, stroke_width=0)
+lit = P.FullScreenRectangle(fill_color=P.LinearGradient("#f0b469", "#a8552c"), fill_opacity=1, stroke_width=0)
+flame = P.Circle(.1, fill_color="#fff2c0", fill_opacity=1, stroke_width=0, glow=True).move_to((-1.2, -.6, 0))
+man = P.Union(P.Circle(.55).shift(.9*P.UP), P.RoundedRectangle(corner_radius=.4, width=1.6, height=2.6).shift(.9*P.DOWN),
+              fill_color="#3a2030", fill_opacity=1, stroke_width=0).shift(.8*P.RIGHT)
+
+pool = P.Circle(5, fill_color=P.RadialGradient(P.WHITE, ("#ffffff", 0)), fill_opacity=1, stroke_width=0)
+pool.always.move_to(flame)
+room = P.Layer(lit, mask=P.Layer(pool, P.CastShadow(man, flame, opacity=.9)), mask_by="luminance")
+
+scene.add(moonlit, P.CastShadow(man, flame, opacity=.58), room, man, flame)
+scene.play(flame.animate.shift(1.8*P.UP), run_time=2)
+P.run(scene)
+```
 
 ## A look of your own
 
