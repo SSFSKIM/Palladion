@@ -157,4 +157,16 @@ bool reads_kept(const Affine2d& m) {
   return std::fabs(scale - other) <= kEven * scale || std::min(std::fabs(m[0]), std::fabs(m[1])) <= kEven * scale;
 }
 
+namespace {
+bool passes(const Draw2& d) {
+  return d.blend == schema::BlendMode::Plus || d.brightness > 1 || (d.picture && d.picture->soft && d.picture->soft->content && may_pass_white(*d.picture->soft->content));
+}
+bool adds(const DrawGroup& g) { return g.blend == schema::BlendMode::Plus; }
+}  // namespace
+
+bool may_pass_white(const OverlayStep& s) {
+  return std::ranges::any_of(s.groups, adds) || std::ranges::any_of(s.draws, [](const Draw2* d) { return passes(*d); });
+}
+bool may_pass_white(const PictureContent& c) { return std::ranges::any_of(c.groups, adds) || std::ranges::any_of(c.draws, passes); }
+
 }  // namespace palladion::scene

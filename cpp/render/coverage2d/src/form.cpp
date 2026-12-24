@@ -78,7 +78,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
   const scene::FormUse& f = *d.form;
   const float a = d.color[3] * d.opacity;
-  Paint p{{0, 0, 0, a}, d.entity, uint32_t(d.blend) << 4};
+  Paint p{{a, a, a, a}, d.entity, uint32_t(d.blend) << 4};
   const auto nothing = [&] {  // it stays in the records, and paints nothing
     p.color = {}, p.what = BLEND_PLUS << 4;
     return p;

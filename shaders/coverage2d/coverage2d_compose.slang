@@ -33,7 +33,8 @@ struct Compose {
     uint points;     // the four 3D positions' samples, a byte each
     uint columns;    // groups in a row of the dispatch
     uint base;       // 1 + the row that the draws lie on; 0: on nothing. With PAINTS, whose kernels write the ids or not as
-                     // this says and are made once, the highest bit is that they do
+                     // this says and are made once, the highest bit is that they do,
+                     // and the next that colours are held lower than their alphas (paint_layout.h, ABOVE_BITS)
     uint ends;       // the groups' ends' first word in `paints`
     uint one;        // of the levels' kernels, not 0: the list's tiles have one value each, which goes to `records`, 256 tiles
                      // a group; and this is the word of `tiles` that says how many
@@ -102,10 +103,13 @@ Row rowOf(uint entry) {
     return Row(at[0], at[1]);
 }
 Drawn drawnAt<let RARE : bool>(Row row, uint2 pixel) { return drawnBy<RARE>(g.paints, g.places, g.products, row, pixel); }
-bool based() { return PAINTS != 0 && (g.base & 0x7FFFFFFFu) != 0u; }
+bool based() { return PAINTS != 0 && (g.base & 0x3FFFFFFFu) != 0u; }
+uint4 recordOf(uint4 c, float4 keep) {
+    return packY5(PAINTS != 0 && (g.base & COMPOSE_ABOVE) != 0u ? uint4(c.xyz << ABOVE_BITS, c.w) : c, keep);
+}
 uint4 baseColor() {
     if (!based()) return uint4(0u);
-    return rowOf((g.base & 0x7FFFFFFFu) - 1u).color;
+    return rowOf((g.base & 0x3FFFFFFFu) - 1u).color;
 }
 
 // What the draws so far leave at the four 3D positions, and the last draw
@@ -261,7 +265,7 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
             if (hit != 1u) ++read;
 #endif
         }
-        if (inside(p)) store<IDS>(tile, q, p, packY5(c, at.keep), at.entity, opaqueTile(w.record));
+        if (inside(p)) store<IDS>(tile, q, p, recordOf(c, at.keep), at.entity, opaqueTile(w.record));
     }
 #ifdef COVERAGE2D_FOUND
     foundAdd(trips, read, read, 0u);
@@ -371,7 +375,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
 #endif
             }
         }
-        if (inside(p)) store<IDS>(tile, q, p, packY5(f.mean(), at.keep), at.entity, opaqueTile(w.record));
+        if (inside(p)) store<IDS>(tile, q, p, recordOf(f.mean(), at.keep), at.entity, opaqueTile(w.record));
 #ifdef COVERAGE2D_FOUND
         read += here;
         most = max(most, here);

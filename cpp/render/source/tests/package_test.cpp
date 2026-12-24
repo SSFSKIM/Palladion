@@ -496,9 +496,9 @@ TEST_F(PackageTest, AFrameWithALayerInTheWorldIsRefusedByName) {
   EXPECT_NE(eval::test::messages(diag).find("a layer stands in the world, which no pass draws yet"), std::string::npos) << eval::test::messages(diag);
 }
 
-// The same of a drawing's brightness, also where the frame reads the drawing from a picture: one kept because it holds
+// A drawing's brightness is its draw's, also where the frame reads the drawing from a picture: one kept because it holds
 // still in a space that moves, or the blurred picture of a node.
-TEST_F(PackageTest, ABrightnessInsideAPictureIsRefusedToo) {
+TEST_F(PackageTest, ABrightnessInsideAPictureIsItsDraws) {
   using eval::test::constant;
   using P = schema::PropertyId;
   for (const bool soft : {false, true})
@@ -526,14 +526,10 @@ TEST_F(PackageTest, ABrightnessInsideAPictureIsRefusedToo) {
       ASSERT_TRUE(scene) << eval::test::messages(diag);
       Describer describer(scene);
       const auto d = describer.describe(30, {.shutter = {1, 180}, .layers = true}, diag);
-      if (dim) {
-        EXPECT_FALSE(d) << soft;
-        EXPECT_NE(eval::test::messages(diag).find("a drawing has a brightness of its own"), std::string::npos);
-        continue;
-      }
       ASSERT_TRUE(d) << eval::test::messages(diag);
       ASSERT_EQ(d->overlay[0]->draws.size(), 1u) << "one picture has them all";
-      EXPECT_TRUE(d->overlay[0]->draws[0]->picture && d->overlay[0]->draws[0]->picture->soft);
+      ASSERT_TRUE(d->overlay[0]->draws[0]->picture && d->overlay[0]->draws[0]->picture->soft);
+      for (const scene::Draw2& in : d->overlay[0]->draws[0]->picture->soft->content->draws) EXPECT_EQ(in.brightness, dim ? 0.5f : 1.f) << soft;
     }
 }
 

@@ -205,7 +205,7 @@ uint64_t compose(gpu::PassEncoder& e, const RecordContext& c, const Options& o, 
   p.values = l.values.first;
   p.empties = l.empty.count, p.flats = l.flat.count, p.edged = l.edged.first;
   p.points = point_samples();
-  p.base = l.base | uint32_t(ids) << 31;
+  p.base = l.base | (l.above ? COMPOSE_ABOVE : 0) | uint32_t(ids) << 31;
   p.ends = l.ends;
   // The chunk's part of [at, at + all): tiles `first` on of a list. No place
   // is written twice, so nothing waits between the dispatches.

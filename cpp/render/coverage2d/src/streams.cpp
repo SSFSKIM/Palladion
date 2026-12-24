@@ -63,6 +63,7 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
   // Levels are drawn by the paints' kernels, which pack an opaque tile as only the paints' records say. Whether some are left
   // is not asked, so that a step with groups has the same records from the front passes.
   out.plain = paints.plain() && !paints.groups;
+  out.above = paints.above;
   out.base = paints.base ? uint32_t(paints.size()) + 1 : 0;
   out.nothing = composite_solids({}, paints);
   out.paints = paint_table(paints, (paints.size() + (paints.base ? 1 : 0)) * PAINT_WORDS, resident);

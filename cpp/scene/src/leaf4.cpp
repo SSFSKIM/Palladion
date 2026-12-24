@@ -81,7 +81,7 @@ std::size_t encode_draw2(const Draw2& d, std::uint8_t* out) {
       put(m.data(), 24);
     }
   }
-  *q++ = std::uint8_t(d.fill_rule);
+  *q++ = rule_byte(d);
   *q++ = d.stroke ? 1 : 0;
   if (d.stroke) {
     if (d.place == Place::InView)
