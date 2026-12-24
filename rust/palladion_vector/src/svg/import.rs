@@ -15,6 +15,10 @@ struct Builder<'a> {
     nodes: Vec<Node>,
     definitions: Vec<NodeId>,
     names: &'a Names,
+    /// The elements that hide themselves by `visibility`, in order.
+    concealed: &'a [u32],
+    /// What the file hides stays, as hidden nodes.
+    parts: bool,
 }
 
 /// The definitions of one usvg tree. An embedded picture is a tree of its own.
@@ -24,11 +28,17 @@ struct Defs<'a> {
     stops: HashMap<u32, NodeId>,
     /// Elements of an embedded picture or a font's glyph are not the file's, so they have no names.
     named: bool,
+    /// What is being made is the drawing, not a definition's content, and keeps its hidden parts.
+    drawn: bool,
 }
 
-pub(super) fn document(tree: &usvg::Tree, names: &Names) -> Document {
-    let mut b = Builder { nodes: Vec::new(), definitions: Vec::new(), names };
+/// With `parts`, what the file hides is there as hidden nodes.
+pub(super) fn document(tree: &usvg::Tree, names: &Names, parts: bool) -> Document {
+    let mut b = Builder { nodes: Vec::new(), definitions: Vec::new(), names, concealed: tree.concealed(), parts };
     let root = b.tree(tree, true);
+    if parts {
+        b.settle(root);
+    }
     let size = [wide(tree.size().width()), wide(tree.size().height())];
     Document { size, nodes: b.nodes, root, definitions: b.definitions }
 }
@@ -48,7 +58,7 @@ impl Builder<'_> {
     fn tree(&mut self, tree: &usvg::Tree, named: bool) -> NodeId {
         let source = tree.definitions();
         let made = vec![None; source.len()];
-        let mut defs = Defs { source, made, stops: HashMap::new(), named };
+        let mut defs = Defs { source, made, stops: HashMap::new(), named, drawn: named && self.parts };
         let children = self.children(tree.root(), None, &mut defs);
         self.add(Node { children, ..Node::new(Kind::Group) })
     }
@@ -58,7 +68,75 @@ impl Builder<'_> {
     }
 
     fn children(&mut self, group: &usvg::Group, parent: Option<u32>, defs: &mut Defs) -> Vec<NodeId> {
-        group.children().iter().map(|n| self.node(n, parent, defs)).collect()
+        let here = |n: &&usvg::Node| defs.drawn || !matches!(n, usvg::Node::Group(g) if g.is_hidden());
+        let kept: Vec<_> = group.children().iter().filter(here).collect();
+        kept.into_iter().map(|n| self.node(n, parent, defs)).collect()
+    }
+
+    /// The children of a definition's content.
+    fn content(&mut self, group: &usvg::Group, defs: &mut Defs) -> Vec<NodeId> {
+        let drawn = std::mem::replace(&mut defs.drawn, false);
+        let children = self.children(group, None, defs);
+        defs.drawn = drawn;
+        children
+    }
+
+    /// Whether anything in the node is seen, and whether anything is not for its `visibility` alone. What is hidden
+    /// inside it as a node of its own is neither.
+    fn sight(&self, node: &Node) -> (bool, bool) {
+        let (mut seen, mut unseen) = (false, false);
+        let mut open = vec![node];
+        while let Some(n) = open.pop() {
+            match &n.kind {
+                Kind::Path(p) => {
+                    seen |= p.visible;
+                    unseen |= !p.visible && (p.fill.is_some() || p.stroke.is_some());
+                }
+                Kind::Image(i) => {
+                    seen |= i.visible;
+                    unseen |= !i.visible;
+                }
+                _ => open.extend(n.children.iter().map(|&c| &self.nodes[c]).filter(|c| c.hidden.is_none())),
+            }
+        }
+        (seen, unseen)
+    }
+
+    /// Hides a node of which nothing is seen as one, so that showing it shows all of it.
+    fn conceal(&mut self, node: &mut Node) {
+        if self.sight(node) != (false, true) {
+            return;
+        }
+        node.hidden.get_or_insert(Hidden::Unseen);
+        let show = |kind: &mut Kind| match kind {
+            Kind::Path(p) => p.visible = p.fill.is_some() || p.stroke.is_some(),
+            Kind::Image(i) => i.visible = true,
+            _ => {}
+        };
+        show(&mut node.kind);
+        let mut open = node.children.clone();
+        while let Some(id) = open.pop() {
+            if self.nodes[id].hidden.is_none() {
+                show(&mut self.nodes[id].kind);
+                open.extend(&self.nodes[id].children);
+            }
+        }
+    }
+
+    /// Hides what is still unseen under `root` part by part, and what has no opacity.
+    fn settle(&mut self, root: NodeId) {
+        let mut open = vec![root];
+        while let Some(id) = open.pop() {
+            if self.nodes[id].opacity == 0.0 {
+                (self.nodes[id].opacity, self.nodes[id].hidden) = (1.0, self.nodes[id].hidden.or(Some(Hidden::Unseen)));
+            }
+            open.extend(&self.nodes[id].children);
+            if matches!(self.nodes[id].kind, Kind::Path(_) | Kind::Image(_) | Kind::Text(_)) {
+                let mut node = std::mem::replace(&mut self.nodes[id], Node::new(Kind::Group));
+                self.conceal(&mut node);
+                self.nodes[id] = node;
+            }
+        }
     }
 
     /// `parent` is the element of the node above: a part of the same element doesn't repeat its names.
@@ -74,9 +152,13 @@ impl Builder<'_> {
             usvg::Node::Group(g) => self.group(g, defs),
             usvg::Node::Path(p) => self.path(p, defs),
             usvg::Node::Text(t) => self.text(t, defs),
-            usvg::Node::Image(i) => self.image(i),
+            usvg::Node::Image(i) => self.image(i, defs.drawn),
         };
         made.source = source.or(made.source);
+        let own = element.filter(|_| element != parent && defs.drawn);
+        if own.is_some_and(|e| self.concealed.binary_search(&e).is_ok()) {
+            self.conceal(&mut made);
+        }
         self.add(made)
     }
 
@@ -90,6 +172,7 @@ impl Builder<'_> {
             opacity: wide(g.opacity().get()),
             blend: g.blend_mode(),
             isolate: g.isolate(),
+            hidden: g.is_hidden().then_some(Hidden::Absent),
             children,
             ..Node::new(Kind::Group)
         };
@@ -140,11 +223,11 @@ impl Builder<'_> {
         }
         let inner = self.nodes[child].clone();
         // The slot stays, unreachable, and is swept at the end of the import.
-        let place = outer.place * inner.place;
+        let (place, hidden) = (outer.place * inner.place, outer.hidden.or(inner.hidden));
         if outer.has_effects() {
-            Node { place, kind: inner.kind, children: inner.children, source: inner.source, ..outer }
+            Node { place, hidden, kind: inner.kind, children: inner.children, source: inner.source, ..outer }
         } else {
-            Node { place, ..inner }
+            Node { place, hidden, ..inner }
         }
     }
 
@@ -197,7 +280,7 @@ impl Builder<'_> {
                 usvg::Node::Path(p) => self.path(p, defs),
                 part => {
                     let mut own =
-                        Defs { source: &[], made: Vec::new(), stops: HashMap::new(), named: false };
+                        Defs { source: &[], made: Vec::new(), stops: HashMap::new(), named: false, drawn: false };
                     let id = self.node(part, None, &mut own);
                     self.nodes[id].clone()
                 }
@@ -208,13 +291,13 @@ impl Builder<'_> {
         Node { children, ..Node::new(Kind::Text(Text { string, bounds })) }
     }
 
-    fn image(&mut self, i: &usvg::Image) -> Node {
+    fn image(&mut self, i: &usvg::Image, drawn: bool) -> Node {
         let (media_type, data) = match i.kind() {
             ImageKind::PNG(d) => ("image/png", d),
             ImageKind::JPEG(d) => ("image/jpeg", d),
             ImageKind::GIF(d) => ("image/gif", d),
             ImageKind::WEBP(d) => ("image/webp", d),
-            ImageKind::SVG(tree) => return self.picture(tree, i.is_visible()),
+            ImageKind::SVG(tree) => return self.picture(tree, i.is_visible(), drawn),
         };
         Node::new(Kind::Image(Image {
             size: [wide(i.size().width()), wide(i.size().height())],
@@ -229,10 +312,12 @@ impl Builder<'_> {
     }
 
     /// An embedded SVG file: its nodes, cut to its size and blended among themselves, as one picture.
-    fn picture(&mut self, tree: &usvg::Tree, visible: bool) -> Node {
+    fn picture(&mut self, tree: &usvg::Tree, visible: bool, drawn: bool) -> Node {
         let root = self.tree(tree, false);
         let mut node = self.nodes[root].clone();
-        if !visible {
+        if !visible && drawn {
+            node.hidden = Some(Hidden::Unseen);
+        } else if !visible {
             node.children.clear();
         }
         let blends = |id: &NodeId| self.nodes[*id].blend != Blend::Normal;
@@ -276,7 +361,7 @@ impl Builder<'_> {
                 (radial([g.cx(), g.cy(), g.r().get(), g.fx(), g.fy(), g.fr().get()]), &**g as &usvg::BaseGradient)
             }
             usvg::Paint::Pattern(p) => {
-                let children = self.children(p.root(), None, defs);
+                let children = self.content(p.root(), defs);
                 let kind = Kind::Pattern(Pattern {
                     tile: rect(p.rect().to_rect()),
                     transform: affine(p.transform()),
@@ -306,7 +391,7 @@ impl Builder<'_> {
             Some(d) => self.definition_use(d, defs),
             None => {
                 // The edges of a viewport: an inner `svg`, a `symbol`, a marker, an image that covers.
-                let children = self.children(clip.root(), None, defs);
+                let children = self.content(clip.root(), defs);
                 plain_use(self.define(Node { children, ..Node::new(Kind::Clip) }))
             }
         }
@@ -360,7 +445,7 @@ impl Builder<'_> {
                 stops: self.stops(g, defs),
             })),
             DefinitionKind::Pattern(p) => Node {
-                children: self.children(&p.content, None, defs),
+                children: self.content(&p.content, defs),
                 ..Node::new(Kind::Pattern(Pattern {
                     tile: rect(p.tile.to_rect()),
                     transform: affine(p.transform),
@@ -369,12 +454,12 @@ impl Builder<'_> {
             },
             DefinitionKind::Clip(c) => Node {
                 clip: c.clip.map(|d| self.definition_use(d, defs)),
-                children: self.children(&c.content, None, defs),
+                children: self.content(&c.content, defs),
                 ..Node::new(Kind::Clip)
             },
             DefinitionKind::Mask(m) => Node {
                 mask: m.mask.map(|d| self.definition_use(d, defs)),
-                children: self.children(&m.content, None, defs),
+                children: self.content(&m.content, defs),
                 ..Node::new(Kind::Mask(Mask {
                     region: rect(m.region.to_rect()),
                     alpha: m.kind == usvg::MaskType::Alpha,
@@ -422,7 +507,7 @@ impl Builder<'_> {
         use filter::Primitive as P;
         let primitive = match &p.primitive {
             P::Image(i) => {
-                let children = self.children(&i.content, None, defs);
+                let children = self.content(&i.content, defs);
                 let group = self.add(Node { children, ..Node::new(Kind::Group) });
                 P::Image(Picture { group, fit: i.fit.as_ref().map(fit) })
             }

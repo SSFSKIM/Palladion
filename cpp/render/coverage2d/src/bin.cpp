@@ -13,6 +13,7 @@
 #include "palladion/curve/flatten.h"
 #include "palladion/render/coverage2d/grid.h"
 #include "palladion/render/coverage2d/groups.h"
+#include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/coverage2d/streams.h"
 #include "palladion/scene/compose.h"
 
@@ -27,7 +28,7 @@ static_assert(G2_GRID == kGrid && (1 << G2_TILE_GRID_BITS) == kTile*kGrid);
 // 0.1 s for a whole frame of such tiles. The videos' fullest tile has 319 and
 // their largest frame 10 MB.
 constexpr U kMostTileSegments = 32768, kMostWorkWords = 1u<<25;
-constexpr U kMostCoverWords = 1u<<26;  // of the slot that groups add, which scratch memory backs only while a step has some
+constexpr U kMostCoverWords = 1u<<27;  // of the slot that groups add, which scratch memory backs only while a step has some
 static_assert(G2_MOST_LEVELS == kMostLevels);
 U bits(float v) { return std::bit_cast<U>(v); }
 float real(U v) { return std::bit_cast<float>(v); }
@@ -642,7 +643,7 @@ struct Summary {
   }
 
   // What folding and the coverage of what it leaves can take (bin_layout.h), of draws whose extents are given. Only tiles
-  // that are left with a level or a clip's edge take any of it.
+  // that are left with a level, a clip's edge or a painted draw take any of it. `paints` has the further ones behind.
   void grouped(const GroupTable& t, std::span<const Paint> paints, std::span<const Extent> of) {
     // By group: how deep it lies, the levels open in it and in its mask, the tiles that its clips leave it, and over the
     // clips around its draws their sums.
@@ -655,7 +656,7 @@ struct Summary {
     const auto stays = staying(t,paints);
     std::vector<In> in(t.groups.size());
     std::vector<int64_t> of_borders, of_levels;
-    Difference borders(frame.r,frame.b,of_borders), levels(frame.r,frame.b,of_levels);
+    Difference borders(frame.r,frame.b,of_borders), levels(frame.r,frame.b,of_levels);  // and in `levels` the tiles of painted draws
     U border_words = 0;
     for (size_t g=0; g<t.groups.size(); ++g) {
       const Group& it = t.groups[g];
@@ -683,6 +684,12 @@ struct Summary {
       if (!stays[g]) continue;
       levels.insert(box,1);
       add(border_words,times(each,box.size()),"P5 steps");
+    }
+    for (U d=0; d<of.size(); ++d) {
+      if (t.is_clip(d)) continue;
+      bool painted = !paints[d].plain();
+      for (U i=t.paint[d], end = d+1 < of.size() ? t.paint[d+1] : U(paints.size()); i<end; ++i) painted |= !paints[i].plain();
+      if (painted) levels.insert(of[d].box,1);
     }
     for (Difference* d : {&borders,&levels,&clips}) d->sum();
     // The tiles that can be held, summed from the frame's corner.
@@ -746,7 +753,7 @@ struct Summary {
     }
     b.max_path_segments = std::min(b.max_path_segments,b.max_tile_segments);
     if (b.max_tile_segments > kMostTileSegments) throw Refused{"P6 tile segments"};
-    if (out.grouped) grouped(table,paints,extents);
+    if (out.folds) grouped(table,paints,extents);
     // One group per scan, at most G2_MAX_BLOCKS steps.
     b.scan_blocks[0] = (nd+G2_BLOCK-1)/G2_BLOCK;
     b.scan_blocks[1] = (nt+G2_BLOCK-1)/G2_BLOCK;
@@ -755,7 +762,7 @@ struct Summary {
       return std::max(1u,(n+63)/64);
     };
     b.groups = {groups(std::max({nd,nt,b.path_tiles}),"P0 groups"), 1, groups(b.verbs,"P2 groups"), groups(b.chords,"P2 groups"),
-                groups(b.rows,"P3 groups"), 1, groups(plus(b.chords,b.rows),"P5 groups")};
+                groups(b.rows,"P3 groups"), 1, groups(plus(b.chords,(b.path_tiles+G2_PLACE_TILES-1)/G2_PLACE_TILES),"P5 groups")};
     auto region = [&](U r,U n,U stride) {
       c[C_REG+2*r] = b.work_words;
       c[C_REG+2*r+1] = n;
@@ -767,7 +774,7 @@ struct Summary {
     region(R_ENT,b.path_tiles,G2_ENT_WORDS);
     region(R_TCNT,nt,1); region(R_TOFF,nt+1,1); region(R_TLIST,nt,1); region(R_DENSE,nt+3,1); region(R_CHORD,b.chords,G2_CHORD_WORDS);
     region(R_STEPS,b.step_words,1); region(R_HELD,b.held,G2_HELD_WORDS); region(R_COVERS,b.covers,G2_COVER_WORDS);
-    region(R_ARGS,out.grouped ? 6 : 0,1);
+    region(R_ARGS,out.folds ? 9 : 0,1);
     if (b.work_words > kMostWorkWords) throw Refused{"P5 work"};
     b.report_words = K_HARD+3+nt;
     auto* p = c.data()+C_PROMISE;
@@ -800,11 +807,15 @@ GroupTable groups_of(std::span<const scene::DrawGroup> groups, std::span<const U
     to.mask_first = number(g.mask_first);
     kept.push_back(to);
   }
-  return kept.empty() ? GroupTable{} : group_table(kept,U(places.size()));
+  if (!kept.empty()) return group_table(kept,U(places.size()));
+  GroupTable none;  // whose draws have no further paints
+  none.of_draw.assign(places.size(),kNoGroup);
+  none.paint.assign(places.size(),none.paints = U(places.size()));
+  return none;
 }
 
-// Upload::tables of a step with groups, and the flags that folding reads.
-void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, std::span<const PlacedGradient> gradients,
+// Upload::tables of a step whose tiles are folded, and the flags that folding reads.
+void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, const Paints& placed,
                 const PaintTable& table, const std::optional<C4>& base) {
   const U nd = U(u.draws.size());
   auto& to = u.tables;
@@ -819,16 +830,14 @@ void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, s
     for (U i=t.paint[d]; i<end; ++i) {
       Draw more = draw;
       more.flags = (draw.flags&(1u|G2_GROUPED)) | paints[i].what<<8;
-      const auto row = paint_row(paints[i],Paints({},gradients),table);
-      for (size_t k=0; k<4; ++k)
-        more.paint.color[k] = more.flags&G2_GRADIENT ? std::bit_cast<float>(row[k]) : paints[i].color[k];
+      std::ranges::copy(paints[i].color,more.paint.color.begin());
       const auto words = std::bit_cast<std::array<U,G2_DRAW_WORDS>>(more);
       to.insert(to.end(),words.begin(),words.end());
     }
   }
   c[C_ROWS] = word()/PAINT_WORDS;
   for (const Paint& p : paints) {
-    const auto row = paint_row(p,Paints({},gradients),table);
+    const auto row = paint_row(p,placed,table);
     to.insert(to.end(),row.begin(),row.end());
   }
   std::array<U,PAINT_WORDS> under{};
@@ -849,6 +858,11 @@ void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, s
                     (it.opacity == 1 ? GROUP_WHOLE : 0);
     to.insert(to.end(),{it.first,it.last,it.mask_first,t.parent[g],flags,t.end[g],0,0});
   }
+  while (word()%4) to.push_back(0);
+}
+const scene::Path32& square() {
+  static const scene::Path32 unit{{0,1,1,1,4},{{0,0},{1,0},{1,1},{0,1}}};
+  return unit;
 }
 // The memory a thread's builds share, one after another.
 struct Member {
@@ -893,7 +907,7 @@ uint64_t drawn_points(const scene::FrameDescription& frame, size_t step, const C
 }
 
 Upload build(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
-             float tolerance, PathStore* kept, bool lanes) try {
+             float tolerance, PathStore* kept, bool lanes, SoftStore* soft, const ResidentPlaces* resident) try {
   if (width<=0 || height<=0 || width>kGridLimit || height>kGridLimit ||
       !(tolerance>0 && tolerance<=curve::kMaxDeviceTolerance) ||
       !frame.view || !(frame.view->frame_size[0]>0 && std::isfinite(frame.view->frame_size[0])))
@@ -936,13 +950,19 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     return &it->second;
   };
   std::vector<PlacedGradient> gradients;
-  // With groups, `members`: by shown draw its place in the step, its paint, and as a clip its group's end.
+  std::vector<PlacedPicture> pictures;
+  std::optional<SoftStore> own;
+  // With groups or paints, `members`: by shown draw its place in the step, its paint, and as a clip its group's end.
   size_t group = 0;
   U hidden = 0;  // draws before this one lie in a group that lets nothing through
-  if (s.base) {
-    std::ranges::copy(base_colour(*s.base),u.constants.begin()+C_BASE);
-    u.plain = false;
-  }
+  bool plain = !s.base;
+  if (s.base) std::ranges::copy(base_colour(*s.base),u.constants.begin()+C_BASE);
+  const auto solids = [&](size_t end) {  // the draws up to `end` before the first of a step that has another paint
+    while (members.size() < end) {
+      const Draw& d = shown[members.size()];
+      members.push_back({U(members.size()),0,{d.paint.color,d.paint.entity,d.flags>>8}});
+    }
+  };
   U index = 0;
   shown.reserve(s.draws.size());
   names.reserve(s.draws.size());
@@ -961,17 +981,26 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     }
     if (clips && d->stroke) throw std::invalid_argument("coverage2d: a group's clip is not a fill");
     if (!scene::composed_shows(*d,s.header)) continue;
-    if (d->picture) throw Refused{"pictures"};
     U original = index++;
-    const Paint paint = paint_of(*d,d->gradient ? to_pixels(*d,s.header,px,width,height) : scene::Affine2d{},width,height,gradients);
-    if ((d->color[3]*d->opacity == 0 && !clips) || at < hidden) continue;
-    u.plain = u.plain && paint.plain();
+    const bool nothing = (d->color[3]*d->opacity == 0 && !clips) || at < hidden;
+    if (nothing && d->picture) continue;  // so that none is made for it
+    const auto to_px = d->gradient || d->picture ? to_pixels(*d,s.header,px,width,height) : scene::Affine2d{};
+    if (d->picture && !soft) soft = &own.emplace();
+    const Paint paint = d->picture ? paint_picture(*d,to_px,width,height,resources,*soft,pictures,s.over_scene) : paint_of(*d,to_px,width,height,gradients);
+    if (nothing) continue;
+    plain = plain && paint.plain();
     const auto& ref = d->geometry;
     const scene::Path32* src = ref.path.get();
-    if (ref.kind != scene::GeometryRef::Kind::Resource && !src) throw std::invalid_argument("coverage2d: missing bin path");
+    if (ref.kind == scene::GeometryRef::Kind::Generated && !src) throw std::invalid_argument("coverage2d: missing bin path");
     LastMap map;
     const size_t start = bits.size();
-    if (d->stroke) {
+    if (ref.kind == scene::GeometryRef::Kind::Whole) {  // whole pixels, so it has no edge that shows
+      if (paint.kind() != PAINT_PICTURE) continue;
+      const auto [x0,y0,x1,y1] = pictures[paint.gradient].reach;
+      map = {float(x1-x0),0,0,float(y1-y0),{},{float(x0),float(y0)}};
+      src = &square();
+      append_name(ref.kind,ref.hash,bits);
+    } else if (d->stroke) {
       if (ref.kind == scene::GeometryRef::Kind::Resource) src = decode(ref.hash);
       if (src->verbs.empty()) { check_path(*src); continue; }
       plan_stroke(*d,s.header,*src,px,width,height,tolerance,plan);
@@ -987,9 +1016,11 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
       *v = flush_denormal(*v);
     U flags = U(!d->stroke && d->fill_rule == schema::FillRule::EvenOdd) | (U(paint.opaque())<<1) | paint.what<<8;
     shown.push_back({original,path,map,flags,{paint.color,paint.entity}});
-    if (flags&G2_GRADIENT) shown.back().paint.color[0] = std::bit_cast<float>(paint.gradient);
-    if (!s.groups.empty()) members.push_back({U(at),clips,paint});
+    if (s.groups.empty() && plain) continue;
+    solids(shown.size()-1);
+    members.push_back({s.groups.empty() ? U(members.size()) : U(at),clips,paint});
   }
+  if (!plain) solids(shown.size());
 
   for (size_t i=0; i<names.size(); ++i)
     names[i].words = std::span(bits).subspan(starts[i],(i+1 < starts.size() ? starts[i+1] : bits.size())-starts[i]);
@@ -1023,7 +1054,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   constexpr U kNone = UINT32_MAX;
   offsets.assign(paths.size(),kNone);
   u.draws.reserve(shown.size());
-  std::vector<U> places;  // with groups, by draw: its place in the step
+  std::vector<U> places;  // of `members`, by draw: its place in the step
   std::vector<Paint> paints;
   std::vector<Summary::Extent> extents;
   hidden = 0;
@@ -1058,23 +1089,19 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     extents.push_back(summary.last);
   }
   const GroupTable groups = groups_of(s.groups,places);
-  u.grouped = !groups.groups.empty();
-  u.plain = u.plain && s.groups.empty();
+  // The CPU's records tell such a step from one of solid draws by the same rule (Paints::plain).
+  u.folds = !plain || std::ranges::any_of(s.groups,[](const scene::DrawGroup& g) { return g.clipped || g.isolated(); });
   const U nd = U(u.draws.size());
-  if (u.grouped) add_paints(groups,paints);
-  u.rows = u.grouped ? U(paints.size()) : nd;
-  const size_t rows = u.rows*size_t(G2_DRAW_WORDS)+(u.grouped ? (u.rows+1)*size_t(PAINT_WORDS) : 0);
+  if (u.folds) add_paints(groups,paints);
+  u.rows = u.folds ? U(paints.size()) : nd;
+  const size_t rows = u.rows*size_t(G2_DRAW_WORDS)+(u.folds ? (u.rows+1)*size_t(PAINT_WORDS) : 0);
   PaintTable table;
-  if (!gradients.empty()) {
-    table = paint_table(Paints({},gradients),rows);
-    for (Draw& d : u.draws) if (d.flags&G2_GRADIENT) {
-      const Paint p{{0,0,0,d.paint.color[3]},d.paint.entity,d.flags>>8,std::bit_cast<U>(d.paint.color[0])};
-      const auto row = paint_row(p,Paints({},gradients),table);
-      for (size_t k=0; k<4; ++k) d.paint.color[k] = std::bit_cast<float>(row[k]);
-    }
+  const Paints placed({},gradients,{},nullptr,pictures);
+  if (!gradients.empty() || !pictures.empty()) {
+    table = paint_table(placed,rows,resident);
   }
-  if (u.grouped) put_groups(u,groups,paints,gradients,table,s.base ? std::optional(base_colour(*s.base)) : std::nullopt);
-  else u.tables = std::move(table.words);
+  if (u.folds) put_groups(u,groups,paints,placed,table,s.base ? std::optional(base_colour(*s.base)) : std::nullopt);
+  u.paints = std::move(table);
   summary.finish(groups,paints,extents);
   return u;
 } catch (Refused failure) {

@@ -93,6 +93,7 @@ struct SampledTable {
   double domain_min = 0, domain_max = 1;
   std::uint32_t dims = 1;
   std::vector<double> values;
+  bool corners = false;  // a surface over it is lit as folded at its samples, not as smooth: K8's tangent
   std::uint32_t count() const { return dims ? static_cast<std::uint32_t>(values.size() / dims) : 0; }
 };
 
@@ -114,7 +115,7 @@ struct OpContext {
 /// Mod 1 = the value nearer zero, past the nearest multiple of the divisor, 0 = the
 /// value a period from it.
 ///
-/// Sampled (C3 B2) is component `index` of its table at its argument x, on the CPU only:
+/// Sampled (C3 B2) is component `index` of its table at its argument x:
 /// NaN at a NaN or infinite x; the first sample at x <= domain_min and the last at
 /// x >= domain_max (held outside the domain, exact at both ends); otherwise, with
 /// s = (x - min) / (max - min) * (n - 1), i = min(floor(s), n - 2) and f = s - i, the
@@ -129,8 +130,8 @@ struct OpContext {
 /// follows it, so the value and the derivative agree). Its interval is the hull of its
 /// values at the box's ends and every sample whose knot is inside it, NaN possible where
 /// an end is infinite (NaN only for a box of one infinity); its interval derivative also holds both sides of a knot at either end of
-/// the box (a corner, wherever the rounded s puts it); its f32 bound is unbounded (no
-/// GPU evaluator runs it).
+/// the box (a corner, wherever the rounded s puts it); its f32 bound is of K8's
+/// form: this line, and as its tangent the samples' slopes mixed, unless the table has corners (lowering.cpp's row).
 ///
 /// Mod's CPU value is fmod(a, b), exact where a and b share a sign; where fmod is nonzero
 /// with b's opposite sign, fmod + b, rounded once (so it can equal b: -1e-20 mod 1 is 1);
@@ -161,7 +162,7 @@ enum OpFlag : std::uint32_t {
   kMayJump = 1u << 2,     // its interval rule can set may_jump (a discontinuity of its own)
   kLoop = 1u << 3,        // part of the loop construct (LoopIndex, LoopState, Loop, LoopResult)
   kVariadic = 1u << 4,    // operands in ExprNode.args (Loop)
-  kResource = 1u << 5,    // reads a resource the graph binds (Sampled): CPU evaluation only
+  kResource = 1u << 5,    // reads a resource the graph binds (Sampled)
   kOfRow = 1u << 6,       // Column, a leaf that may have an operand all the same, the row that it asks for
 };
 

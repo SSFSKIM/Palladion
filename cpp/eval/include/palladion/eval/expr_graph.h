@@ -6,12 +6,14 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <tuple>
 #include <vector>
 
 #include "palladion/eval/expr_ops.h"
+#include "palladion/ir/hash.h"
 
 namespace palladion::eval {
 
@@ -59,6 +61,8 @@ struct Graph {
   /// package's resources; Builder::sampled from its caller). A program refuses a
   /// Sampled node whose table is not here.
   std::map<std::uint32_t, std::shared_ptr<const SampledTable>> tables;
+  /// A surface's kernel only: the content of each table, by the index its Sampled nodes have (ExprGraph.tables).
+  std::vector<ir::Hash> contents{};
 };
 
 /// The graph of a schema table (an absent table is an empty graph) with no tables
@@ -86,10 +90,18 @@ void bind_tables(Graph& graph, const PackageResources& resources);
 /// The part of `graph` that `outputs` reach, as it is with nothing else in the scene: each node after its operands, in the
 /// order the outputs name them (the SDK's own). `leaf` is given every node as it is placed and may number it anew: a
 /// read's index is its place in the scene, which says nothing of the part. `renumbered`: the outputs in it.
+/// `instead`, where given, is asked of each node before its operands are: a leaf that stands there for all of it.
 Graph part_of(const Graph& graph, std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& renumbered,
-              const std::function<void(ExprNode&)>& leaf);
+              const std::function<void(ExprNode&)>& leaf,
+              const std::function<std::optional<ExprNode>(std::uint32_t)>& instead = {});
 /// The schema object of a graph, for packing into a package or a kernel resource.
 std::unique_ptr<schema::ExprGraphT> to_schema(const Graph& graph);
+/// The tables of several kernels, each read once.
+using TablesByContent = std::map<ir::Hash, std::shared_ptr<const SampledTable>>;
+/// The graph of a kernel resource, its tables bound from the resources that it names (`resource` gives the bytes of a
+/// hash, or none; a table that is not there stays unbound). Nothing where `bytes` are no ExprGraph.
+std::optional<Graph> kernel_graph(std::span<const std::uint8_t> bytes,
+                                  const std::function<std::span<const std::uint8_t>(const ir::Hash&)>& resource, TablesByContent& tables);
 /// A graph as a FlatBuffers buffer whose root is ExprGraph (the kernel-resource form).
 std::vector<std::uint8_t> serialize(const Graph& graph);
 
@@ -98,6 +110,7 @@ struct NodeFacts {
   bool has_time = false;           // its binding time (root I2: Constant or Time), transitive
   bool has_read = false;           // reads another node (a Read or a Column leaf, C3 AD6), transitive
   bool free = false;               // depends on a loop leaf not bound inside it
+  bool sampled = false;            // reads a table (Sampled), transitive
   std::uint32_t params = 0;        // 1 + the highest Param index it reads, or 0
   std::uint32_t states = 0;        // Loop: its state count m
 };

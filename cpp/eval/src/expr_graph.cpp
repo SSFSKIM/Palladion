@@ -64,6 +64,23 @@ Graph from_schema(const schema::ExprGraph* graph) {
     if (n->resource()) e.resource = n->resource()->index();
     g.nodes.push_back(std::move(e));
   }
+  if (const auto* tables = graph->tables())
+    for (const schema::Hash256* h : *tables) std::copy(h->bytes()->begin(), h->bytes()->end(), g.contents.emplace_back().bytes.begin());
+  return g;
+}
+
+std::optional<Graph> kernel_graph(std::span<const std::uint8_t> bytes,
+                                  const std::function<std::span<const std::uint8_t>(const ir::Hash&)>& resource, TablesByContent& tables) {
+  if (bytes.empty()) return std::nullopt;
+  flatbuffers::Verifier v(bytes.data(), bytes.size());
+  if (!v.VerifyBuffer<schema::ExprGraph>(nullptr)) return std::nullopt;
+  Graph g = from_schema(flatbuffers::GetRoot<schema::ExprGraph>(bytes.data()));
+  for (std::uint32_t i = 0; i < g.contents.size(); ++i) {
+    const auto [at, first] = tables.try_emplace(g.contents[i]);
+    if (first)
+      if (auto t = sampled_table(resource(g.contents[i]))) at->second = std::make_shared<const SampledTable>(std::move(*t));
+    if (at->second) g.tables.emplace(i, at->second);
+  }
   return g;
 }
 
@@ -82,7 +99,8 @@ void bind_tables(Graph& g, const PackageResources& resources) {
 }
 
 Graph part_of(const Graph& graph, std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& renumbered,
-              const std::function<void(ExprNode&)>& leaf) {
+              const std::function<void(ExprNode&)>& leaf,
+              const std::function<std::optional<ExprNode>(std::uint32_t)>& instead) {
   NodeMarks placed(graph.nodes.size());  // each with its place in the part
   std::vector<std::uint32_t> stack;
   Graph out;
@@ -93,6 +111,12 @@ Graph part_of(const Graph& graph, std::span<const std::uint32_t> outputs, std::v
       const std::uint32_t x = stack.back();
       const ExprNode& from = graph.nodes[x];
       if (placed.mark(x)) {
+        if (std::optional<ExprNode> n = instead ? instead(x) : std::nullopt) {
+          stack.pop_back();
+          placed.value(x) = std::uint32_t(out.nodes.size());
+          out.nodes.push_back(std::move(*n));
+          continue;
+        }
         placed.value(x) = kWaits;
         const ExprNode::Operands operands = from.operands();
         for (std::size_t k = operands.size(); k-- > 0;) stack.push_back(operands[k]);  // the first on top
@@ -129,6 +153,7 @@ std::unique_ptr<schema::ExprGraphT> to_schema(const Graph& graph) {
     if (n.resource != kNone) t->resource = std::make_unique<schema::ResourceRef>(n.resource);
     out->nodes.push_back(std::move(t));
   }
+  for (const ir::Hash& h : graph.contents) out->tables.emplace_back(flatbuffers::span<const std::uint8_t, 32>(h.bytes));
   return out;
 }
 
@@ -265,10 +290,12 @@ std::vector<NodeFacts> validate(const Graph& graph, std::string& error) {
     // Facts.
     f.has_time = n.op == ExprOp::Time;
     f.has_read = n.op == ExprOp::Read || n.op == ExprOp::Column;
+    f.sampled = n.op == ExprOp::Sampled;
     f.params = n.op == ExprOp::Param ? n.index + 1 : 0;
     for (std::uint32_t o : ops) {
       f.has_time |= facts[o].has_time;
       f.has_read |= facts[o].has_read;
+      f.sampled |= facts[o].sampled;
       f.params = std::max(f.params, facts[o].params);
     }
     if (n.op == ExprOp::LoopIndex || n.op == ExprOp::LoopState) {

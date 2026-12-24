@@ -945,6 +945,11 @@ void Preparer::groups() {
       p.picture = !one_draw;
     }
     if (p.picture || p.part != S::Part::Content) e_.grouped.push_back(i);
+    p.fades = p.isolate && p.kind == S::NodeKind::Group;
+  }
+  for (std::uint32_t i = count; i-- > 0;) {  // parents precede children
+    const NodePrep& p = e_.nodes[i];
+    if (p.parent >= 0 && ((p.blend != S::BlendMode::Normal && p.blend != S::BlendMode::Plus) || (p.mixes && !p.isolate))) e_.nodes[std::size_t(p.parent)].mixes = true;
   }
   if (e_.grouped.empty()) return;
   e_.group_of.assign(count, -1);
@@ -1290,15 +1295,37 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
 /// The part of `graph` that a kernel's `outputs` reach (part_of), a read's index its place in `leaves`, which has the
 /// scene's (KernelInfo). A frame's key has its bytes, and a frame draws one function whatever else its scene holds: the
 /// whole scene numbers its nodes and reads by all of it, one frame's own package (core/reach.py) by what that frame needs.
-Graph extract(const Graph& graph, std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& renumbered,
-              std::vector<std::uint32_t>& leaves) {
-  return part_of(graph, outputs, renumbered, [&](ExprNode& n) {
-    if (n.op == ExprOp::Time) leaves.push_back(kTimeLeaf);
-    if (n.op != ExprOp::Read) return;
-    const std::uint32_t of = n.index;
-    n.index = std::uint32_t(leaves.size());
-    leaves.push_back(kReadLeaf | of);
-  });
+///
+/// What reads a table at a place that is the same all over the surface is one number a step: the largest such parts are
+/// Reads of the kernel, and `values` has their nodes in `graph`, a leaf below kReadLeaf its place there. A table read at a
+/// place that differs from point to point is the kernel's own, which names it by its content: `resources` are the package's.
+Graph extract(const Graph& graph, std::span<const NodeFacts> facts, std::span<const std::uint32_t> outputs,
+              std::span<const ir::ResourceSlot> resources, std::vector<std::uint32_t>& renumbered, std::vector<std::uint32_t>& leaves,
+              std::vector<std::uint32_t>& values) {
+  std::vector<ir::Hash> contents;
+  const auto read = [&](std::uint32_t leaf) {
+    leaves.push_back(leaf);
+    return std::uint32_t(leaves.size() - 1);
+  };
+  Graph out = part_of(
+      graph, outputs, renumbered,
+      [&](ExprNode& n) {
+        if (n.op == ExprOp::Time) read(kTimeLeaf);
+        if (n.op == ExprOp::Read) n.index = read(kReadLeaf | n.index);
+        if (n.op != ExprOp::Sampled) return;
+        const ir::Hash& content = resources[n.resource].hash;
+        const auto at = std::ranges::find(contents, content);
+        n.resource = std::uint32_t(at - contents.begin());
+        if (at == contents.end()) contents.push_back(content);
+      },
+      [&](std::uint32_t x) -> std::optional<ExprNode> {
+        const NodeFacts& f = facts[x];
+        if (!f.sampled || f.free || f.params != 0 || graph.nodes[x].type != ExprType::F64) return {};
+        values.push_back(x);
+        return ExprNode{.op = ExprOp::Read, .index = read(std::uint32_t(values.size() - 1))};
+      });
+  out.contents = std::move(contents);
+  return out;
 }
 
 /// check_colors (validate.cpp) holds what a ColorBy may be; here is what this version draws of it.
@@ -1332,9 +1359,13 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   p.surface_varies = varies(outputs);
   p.surface_time = timed(outputs);
 
-  std::vector<std::uint32_t> renumbered;
+  std::vector<std::uint32_t> renumbered, values;
   KernelInfo& k = p.kernel;
-  std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, outputs, renumbered, k.leaves));
+  std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, facts_, outputs, e_.container->resources, renumbered, k.leaves, values));
+  if (!values.empty()) {
+    k.values = compile(values, 0, [&] { return name + "'s surface, the tables it reads"; }, std::int32_t(i));
+    if (!k.values) return false;
+  }
   k.hash = ir::blake3(bytes);
   e_.derived.emplace(k.hash, std::move(bytes));
   std::copy(renumbered.begin(), renumbered.end(), k.outputs.begin());
@@ -2438,6 +2469,10 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
       n.opacity = p.part == S::Part::Clip                      ? 0.0
                   : parent && takes_room(p.part)         ? parent->opacity * n[S::PropertyId::Opacity][0]
                                                                : n[S::PropertyId::Opacity][0];
+      n.within = parent && takes_room(p.part) && !nodes[std::size_t(p.parent)].fades
+                     ? parent->within * n[S::PropertyId::Opacity][0]
+                 : p.part == S::Part::Clip ? 0.0
+                                           : n[S::PropertyId::Opacity][0];
       n.stroke_scale =
           parent ? parent->stroke_scale * n[S::PropertyId::StrokeScale][0] : n[S::PropertyId::StrokeScale][0];
       break;
@@ -2463,6 +2498,7 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
     n.local.fill(nan);
     n.world.fill(nan);
     n.opacity = nan;
+    n.within = nan;
     n.stroke_scale = nan;
     n.bounds.min.fill(nan);
     n.bounds.max.fill(nan);
@@ -2878,9 +2914,16 @@ void SceneEvaluator::release_scratch() const {
 }
 
 std::vector<double> SceneEvaluator::surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const {
-  std::vector<double> out;
-  for (std::uint32_t leaf : impl_->nodes[node].kernel.leaves)
-    out.push_back(leaf == kTimeLeaf ? FrameGrid::seconds(scene.time) : scene.reads[leaf & ~kReadLeaf]);
+  return leaf_values(impl_->nodes[node].kernel, scene.time, scene.reads);
+}
+
+std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads) {
+  const double seconds = FrameGrid::seconds(time);
+  std::vector<double> values(k.values ? k.values->output_count() : 0), out;
+  if (k.values) k.values->evaluate(Point{seconds, {}, reads}, std::span<double>(values));
+  out.reserve(k.leaves.size());
+  for (std::uint32_t leaf : k.leaves)
+    out.push_back(leaf == kTimeLeaf ? seconds : leaf & kReadLeaf ? reads[leaf & ~kReadLeaf] : values[leaf]);
   return out;
 }
 

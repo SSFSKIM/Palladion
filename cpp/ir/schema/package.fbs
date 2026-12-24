@@ -34,7 +34,8 @@ enum PropertyId : ushort {
   Rotation = 1,       // 4: unit quaternion x, y, z, w
   Angle = 2,          // 1: radians about local +Z, after Rotation (2D rotation that may exceed a turn)
   Scale = 3,          // 3
-  Opacity = 4,        // 1: multiplies the subtree's alpha
+  Opacity = 4,        // 1: multiplies the subtree's alpha: of each draw in it, or of the picture of a group in it that
+                      // blends among itself alone (Node.isolate), which its own and what is above it then fades whole
   Visible = 5,        // 1: 0 hides the subtree, any other value shows it
   ZIndex = 6,         // 1: 2D paint order among siblings; ties go by PaintRank, then node order
   FillColor = 7,      // 3: sRGB-encoded, display-referred 2D colour

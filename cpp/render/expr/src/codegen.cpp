@@ -1,9 +1,11 @@
 #include "codegen.h"
 
+#include <array>
 #include <cmath>
 #include <map>
 
 #include "palladion/render/expr/abi.h"
+#include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/rows.h"
 
 namespace palladion::render::expr::detail {
@@ -25,6 +27,12 @@ struct Walker {
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<Dual>> results;
   V leaf_base, u, v;
   V row, step;  // of rows (rows.h)
+  // Where an argument lies among a table's samples: columns of one table at one argument share it.
+  struct Place {
+    V i, f, last, scale;  // the sample before it, how far past that, the last sample
+    V slope, smooth;      // whether it has a slope, and whether that is the samples' or the segment's
+  };
+  std::map<std::array<std::uint32_t, 3>, Place> places;  // by scope, the table's first column, the argument
 
   V zero() { return T.flit(0.0f); }
   V or_zero(V x) { return x ? x : zero(); }
@@ -130,6 +138,51 @@ struct Walker {
     const V from = T.bin(Bin::IAdd, word(0), T.bin(Bin::IMul, step, word(1)));
     const V v = T.load(Buf::Uv, T.bin(Bin::IAdd, from, T.bin(Bin::IMul, which, word(2))));
     return at ? T.sel(there, v, T.flit(std::nanf(""))) : v;
+  }
+
+  V whole(V i, std::uint32_t more) { return T.bin(Bin::IAdd, i, T.ulit(more)); }
+  V bits_at(V index) { return T.un(Un::BitsFloat, T.load(Buf::Aux, index)); }
+
+  /// A column of a table (columns.h) at `x`, node `node` of scope `s`: the operation table's value rule in f32, and the
+  /// tangent that the lowering table's row says. Every load is of a sample that the column has, whatever `x` is.
+  Dual sampled(std::uint32_t s, std::uint32_t node, const Dual& x) {
+    const std::uint32_t k = L.column_of[node], first = static_cast<std::uint32_t>(L.constants.size());
+    const std::uint32_t domain = L.columns[k].domain, argument = L.graph.nodes[node].a;
+    const auto word = [&](std::uint32_t column, std::uint32_t w) { return T.ulit(first + kColumnHeader * column + w); };
+    const V one = T.flit(1.0f), half = T.flit(0.5f);
+    const auto [at, fresh] = places.try_emplace({s, domain, L.graph.nodes[argument].op == ExprOp::Const ? kNone - k : argument});
+    Place& p = at->second;
+    if (fresh) {
+      const V words = T.load(Buf::Aux, word(domain, 1)), count = T.bin(Bin::UMod, words, T.ulit(kCorners));
+      p.last = T.bin(Bin::FSub, T.un(Un::UToF, count), one);
+      p.scale = bits_at(word(domain, 3));
+      const V free = T.bin(Bin::FMul, T.bin(Bin::FSub, x.v, bits_at(word(domain, 2))), p.scale);
+      const V held = T.sel(T.bin(Bin::FLt, zero(), free), T.sel(T.bin(Bin::FLt, free, p.last), free, p.last), zero());
+      const V down = T.call(ExprOp::Floor, held);
+      const V low = T.sel(T.bin(Bin::FLt, down, p.last), down, T.bin(Bin::FSub, p.last, one));
+      p.i = T.un(Un::FToU, low);
+      p.f = T.bin(Bin::FSub, held, low);
+      if (any(x)) {
+        p.smooth = T.bin(Bin::ULt, words, T.ulit(kCorners));
+        // At the domain's two ends the argument may be a rounding outside: the end's own slope holds there.
+        const V reach = T.bin(Bin::FAdd, p.last, T.bin(Bin::FMul, T.un(Un::FAbs, x.v), p.scale));
+        p.slope = T.bin(Bin::FLe, T.un(Un::FAbs, T.bin(Bin::FSub, free, held)), T.bin(Bin::FMul, T.flit(0x1p-20f), reach));
+      }
+    }
+    const V start = T.bin(Bin::IAdd, T.load(Buf::Aux, word(k, 0)), p.i);
+    const V a = bits_at(start), b = bits_at(whole(start, 1)), rise = T.bin(Bin::FSub, b, a);
+    const V line = T.sel(T.bin(Bin::FLt, p.f, one), T.bin(Bin::FAdd, a, T.bin(Bin::FMul, p.f, rise)), b);
+    const V broken = T.bin(Bin::Or, T.un(Un::IsNan, x.v), T.un(Un::IsInf, x.v));
+    const V value = T.sel(broken, T.flit(std::nanf("")), line);
+    if (!any(x)) return {value, {}};
+    const V one_before = T.bin(Bin::And, p.smooth, T.bin(Bin::ULt, T.ulit(0), p.i));
+    const V before = bits_at(T.sel(one_before, whole(start, 0xFFFFFFFFu), start));
+    const V more = T.bin(Bin::And, p.smooth, T.bin(Bin::FLt, T.un(Un::UToF, whole(p.i, 1)), p.last));
+    const V after = bits_at(T.sel(more, whole(start, 2), start));
+    const V m0 = T.sel(one_before, T.bin(Bin::FMul, half, T.bin(Bin::FSub, b, before)), rise);
+    const V m1 = T.sel(more, T.bin(Bin::FMul, half, T.bin(Bin::FSub, after, a)), rise);
+    const V slope = T.bin(Bin::FMul, T.bin(Bin::FAdd, m0, T.bin(Bin::FMul, p.f, T.bin(Bin::FSub, m1, m0))), p.scale);
+    return chain(x, value, T.sel(p.slope, slope, zero()));
   }
 
   const Dual& get(std::uint32_t s, std::uint32_t node) { return val[L.home(s, node)][node]; }
@@ -274,7 +327,7 @@ struct Walker {
         case ExprOp::Not: r.v = T.un(Un::Not, A->v); break;
         case ExprOp::And: r.v = T.bin(Bin::And, A->v, B->v); break;
         case ExprOp::Or: r.v = T.bin(Bin::Or, A->v, B->v); break;
-        case ExprOp::Sampled: break;  // CPU only: lower() refused it
+        case ExprOp::Sampled: r = sampled(s, x, *A); break;
         case ExprOp::Column: r.v = value_of_table(n.index, A); break;
         case ExprOp::Select:
           r.v = T.sel(A->v, B->v, C->v);
@@ -356,7 +409,7 @@ void walk_rows(const Lowered& L, Walker& w, Target& T) {
 
 void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
   using namespace abi;
-  Walker w{L, o, T, {}, {}, {}, {}, {}, {}, {}, {}, {}};
+  Walker w{L, o, T, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
   w.val.assign(L.scopes.size(), std::vector<Dual>(L.graph.nodes.size()));
   w.states.resize(L.scopes.size());
   w.index.resize(L.scopes.size());

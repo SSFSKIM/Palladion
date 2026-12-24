@@ -31,12 +31,16 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import flatbuffers
 
 from . import protocol
 from . import wire_fb as w
 from .protocol import ProtocolError
+
+if TYPE_CHECKING:
+    from . import vector  # imports numpy, which most uses of a client don't need
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -1687,6 +1691,39 @@ class Client:
         if self.roots.cache is None:
             raise ValueError("measure needs a cache root: Client(roots=Roots.for_project(...))")
         return decode_measure(self.call("measure", encode_measure(items), deadline=deadline).payload)
+
+    def import_svg(self, file: bytes, *, width: float | None = None, height: float | None = None,
+                   deadline: float | None = 150.0) -> vector.SvgPicture:
+        """The parts of an SVG file (its bytes; compressed or not), as nodes to make objects of. What it draws
+        is made as wide as `width` or as high as `height`, in scene units, and 2 high with neither, as
+        Manim's SVGMobject. JobFailed whose message begins with "SVG_UNREADABLE: " where the file can't be
+        read, or draws nothing that has the size asked for."""
+        from . import vector
+
+        return vector.decode_import(self.call("import_svg", vector.encode_import(width, height), (file,),
+                                              deadline=deadline).resources)
+
+    def trace_picture(self, file: bytes, labels: bytes | None = None, *, deadline: float | None = 150.0, **how) -> bytes:
+        """A picture file (PNG, JPEG, WebP or GIF; its bytes) as an SVG file: its areas closed, its lines as strokes
+        along their middle. `labels` is another picture of its size, and `how` what `vector.encode_trace` takes. JobFailed
+        whose message begins with "PICTURE_UNREADABLE: " where there is nothing to trace."""
+        from . import vector
+
+        given = (file,) if labels is None else (file, labels)
+        return vector.decode_trace(self.call("trace_picture", vector.encode_trace(**how), given, deadline=deadline).resources)
+
+    def shape(self, op: str, paths: Sequence[vector.Path], *, distance: float = 0.0, join: str = "round",
+              miter_limit: float = 4.0, radii: float | Sequence[float] = (),
+              deadline: float | None = 150.0) -> vector.Shape:
+        """An operation on filled paths, with exact curves. `op` is "union", "intersection", "difference" (the
+        first without the others) or "exclusion" of any number of them; or, of one, "outset" by
+        `distance` (inward below 0), with `join` "round", "bevel" or "miter" at the corners that open; or
+        "round", its corners by `radii`: one for all, or one for each of `Shape.corners` in their order.
+        JobFailed whose message begins with "SHAPE_OP_FAILED: " where no result holds up against the paths."""
+        from . import vector
+
+        payload = vector.encode_shape(op, paths, distance=distance, join=join, miter_limit=miter_limit, radii=radii)
+        return vector.decode_shape(self.call("shape", payload, deadline=deadline).resources)
 
     def shutdown(self) -> None:
         """Stops the daemon after the jobs queued ahead of this request. A daemon that
