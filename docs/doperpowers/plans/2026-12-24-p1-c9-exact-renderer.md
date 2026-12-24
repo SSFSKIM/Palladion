@@ -81,3 +81,19 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
 
 - [x] (2026-12-24) The design, read once by an independent reviewer: nine findings, all taken into the text (what a class is over the shutter, values held at the opening, errors that the batches cannot show, what `evaluate()` does not give, `plus` and cards at the interface, the fill and normals in the light's definition, what pbrt cannot check, a definition page for 2D). `3d-light` confirmed the light's page and corrected four lines.
 - [x] (2026-12-24) pbrt-v4 (b606ad993) built in binary64 on `palladion-cpu`.
+- [x] (2026-12-24) Opaque lit scenes draw (`exact-3d`): sun, panel, sky and fill with their shadows, every closed form within the stated error. `gearbox` and `diorama` 300 also with glass and water in their true order, at 480 by 270 in two to four minutes on 32 threads; 0.02% and 0.2% of their pixels are over 0.25 code.
+- [x] (2026-12-24) **pbrt agrees with it** (`tests/reference/standard/pbrt_check.py`): a floor, two boxes, a leaning plate and a thin post, 240 by 136, direct light, one bounce. Both sides carry 0.2 to 0.4% error a pixel; "apart" is in units of both errors together, and 0.27 to 0.5% beyond three is what chance gives. The sky's 0.02 to 0.03% is most likely pbrt's, whose sky is an image of 2048 by 2048.
+
+  | Light and surface | Whole light, ours against pbrt | Pixels over 3 errors apart | Over 6 | Largest |
+  |---|---|---|---|---|
+  | Panel, matte | −0.009% ± 0.002% | 0.41% | 0.004% | 7.1 |
+  | Panel, rough metal | +0.000% ± 0.003% | 0.30% | 0.005% | 7.5 |
+  | Panel of two sides, matte | −0.009% ± 0.001% | 0.42% | 0.004% | 7.1 |
+  | Panel of two sides, rough metal | −0.001% ± 0.003% | 0.30% | 0.006% | 7.5 |
+  | Sky, matte | +0.019% ± 0.001% | 0.59% | 0.004% | 8.5 |
+  | Sky, rough metal | +0.030% ± 0.001% | 1.03% | 0.010% | 9.1 |
+  | Sun 0.25 rad wide, matte | −0.007% ± 0.001% | 0.42% | 0.005% | 8.0 |
+  | Sun 0.25 rad wide, rough metal | +0.002% ± 0.001% | 0.42% | 0.003% | 6.8 |
+  | Sun 0.0093 rad wide, matte | −0.007% ± 0.001% | 0.40% | 0.004% | 8.2 |
+  | Sun 0.0093 rad wide, rough metal | +0.003% ± 0.001% | 0.37% | 0.003% | 7.2 |
+- [x] (2026-12-24) The first set: 19 scenes, three frames each by the hash of the scene's name, all 114 engine pictures (two sizes) drawn by the frame loop on Mesa's CPU driver from the 48th's tree.
