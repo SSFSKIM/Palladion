@@ -81,7 +81,8 @@ DIGESTS = {
         # This changes its corner expressions; all 160 frame keys
         # match the previous wire's (20a1e6614).
         "midpoint": "4f3eef401af32468f4fab1446cb47124b7c1c89822b082f239a32ffbfa024437",
-        "odd_sum": "584d3fc8f5ddcf27822b0b60f00a72406573cbc125a6eed32283c9645c9b56d6",
+        # The cells that come on after the formula are over it by their paint ranks; they share no pixel.
+        "odd_sum": "39d174919237849a083736d6b2ad4647be4296a3ee60082cdc62733ef9d0e710",
         "disc_method": None,  # its solids' points are NumPy's sines, whose last bits follow the host's CPU
     },
 }

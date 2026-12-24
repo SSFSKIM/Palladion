@@ -178,7 +178,7 @@ def test_a_read_before_any_play_is_unchanged():
 
 
 @pytest.mark.parametrize("form", ["play", "timeline"])
-def test_a_late_avoid_names_its_candidates_before_the_timeline_and_rechoose(form):
+def test_a_late_avoid_names_its_candidates_before_it_is_animated_and_rechoose(form):
     from palladion.ir.diagnostics import DiagnosticError
 
     scene, obstacle, label, _ = placed_scene()
@@ -192,7 +192,7 @@ def test_a_late_avoid_names_its_candidates_before_the_timeline_and_rechoose(form
     message = str(e.value)
     assert "Rechoose(" in message and "candidate" in message
     assert "animate(run_time=0).avoid" not in message and "animate.avoid" not in message
-    assert ("before the first play" if form == "play" else "before the timeline") in message
+    assert "before the first animation of it" in message
     scene.to_wire()
 
 

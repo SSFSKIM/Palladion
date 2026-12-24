@@ -341,9 +341,9 @@ def rebind_reads(memo: dict) -> None:
             copy_world_reads(r.node, node, memo)
             proved.add(id(node))
         if isinstance(r, RoleBox):
-            role = role_of(r.role)
-            if role is not r.role:
-                return X.read(replace(r, node=node, frame=frame, role=role))
+            role = role_of(r.group)
+            if role is not r.group:
+                return X.read(replace(r, node=node, frame=frame, role=role, epoch=len(vars(role).get("_stood", ()))))
         if node is not r.node or frame is not r.frame:
             return X.read(replace(r, node=node, frame=frame))
         return None

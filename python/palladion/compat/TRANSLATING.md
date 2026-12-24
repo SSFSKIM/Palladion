@@ -38,7 +38,8 @@ script reads it. The base, which every play starts from, never changes:
 - `mob.base.<read>` reads the object as it was before the timeline;
 - `mob.live.<read>` is an expression of where it is at each instant, as the timeline plays.
 
-A read whose answer at that line is not known here is refused (PLAY_READ_UNKNOWN): an updater
+A read whose answer at that line is not known here is refused (PLAY_READ_UNKNOWN), and one made to
+place an object the scene holds is worked out by the film instead (`c.next_to(sq, UP)`): an updater
 moves the object every frame, a play of several animations holds two that share the object with
 nothing to say which comes first (`s.play(a.animate.shift(RIGHT), b.animate.next_to(a, UP))` leaves
 `b` unknown; a `Sequential` inside the play, or `.at(first.end)`, gives the order, and so do
@@ -56,20 +57,15 @@ sq, c = Square(), Circle()
 s.play(Create(sq))
 s.play(sq.animate.shift(RIGHT))
 assert np.allclose(sq.get_center(), (1, 0, 0)) and np.allclose(sq.base.get_center(), (0, 0, 0))
-s.play(Add(c))
-s.play(c.animate(run_time=0).next_to(sq, UP))  # placed against sq as the engine has it at this play
+s.add(c)
+c.next_to(sq, UP)  # placed against sq as it stands here
 s.to_wire()
 ```
 
 ## Edits after a play
 
-The engine plays every object from its base. So an edit of the base after a play
-(BASE_EDIT_AFTER_TIMELINE), or of the scene's lists (SCENE_EDIT_AFTER_PLAY), would take
-effect from the first frame. In Manim, such an edit takes effect at its line. Each refusal
-names the zero-length play that makes the change at that line:
-
-<!-- Once the lowering lands, add: "These become plain statements (`s.add(c)`, `sq.set_color(RED)`)
-written between plays: the build writes the zero-length play for you." -->
+A line between two plays acts at its moment, as in Manim: placement, paint, `z_index`, `visible`,
+`become`, `scene.add` and `remove`, a group's members, updaters, the camera's frame.
 
 ```python
 from palladion import *
@@ -77,11 +73,16 @@ from palladion import *
 s = Scene()
 sq, c = Square(), Circle()
 s.play(Create(sq))
-s.play(Add(c))  # for s.add(c)
-s.play(sq.animate(run_time=0).set_color(RED))  # for sq.set_color(RED)
-s.play(FadeOut(c, run_time=0))  # for s.remove(c)
+s.add(c)
+sq.set_color(RED)
+s.wait(0.5)
+s.remove(c)
+s.play(Sequential(sq.animate.shift(RIGHT), Do(sq.set_color, BLUE), sq.animate.shift(LEFT)))  # inside a play
 s.to_wire()
 ```
+
+A script that sets `scene.timeline` has no such lines: there an edit of what the timeline holds is
+refused (BASE_EDIT_AFTER_TIMELINE), and `Do(sq.set_color, RED)` among the items makes it at its place.
 
 ## Transform and ReplacementTransform
 

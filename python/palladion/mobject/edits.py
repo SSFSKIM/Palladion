@@ -18,8 +18,8 @@ alike, since a family's edits reach each of its members; a view as its real hand
 selection's members unresolved); a handle no item named records nothing, at no cost. At the
 hand-over (`check`), an edit recorded on a handle an item of the timeline names, made after that
 item, is named at the edit's line, once per line and item, with the two remedies, each of which
-builds with no warning: the edit before the first animation of it is made, or a zero-length
-item at that point. An animation made and never played names nothing.
+builds with no warning: the edit before the first animation of it is made, or a `Do` of it
+at that point. An animation made and never played names nothing.
 
 A write on a node itself (`m.node.fill_color = ...`) goes through no handle, so each item
 also keeps, as its construction ends (`snapshot`), the paint its subjects' nodes hold
@@ -270,7 +270,7 @@ def _number(v):
 
 
 def _node_setter(h, node, prop: str) -> str | None:
-    """The handle setter that writes `node.prop` alone, as a zero-length animation's call (its
+    """The handle setter that writes `node.prop` alone, as a `Do`'s call (its
     value in the setter's units: a node's stroke width is the handle's times STROKE_WIDTH_UNIT),
     or None where no setter writes it (a shape's own opacity: `node.opacity`)."""
     from .style import STROKE_WIDTH_UNIT
@@ -314,6 +314,8 @@ def _paints(h) -> bool:
 def _warn_node(h, node, prop: str, item) -> None:
     import warnings
 
+    from .handle import at_once
+
     name = _spoken(item)
     file, line = item.site if item.site and item.site[1] > 0 else call_site()
     setter = _node_setter(h, node, prop)
@@ -322,10 +324,10 @@ def _warn_node(h, node, prop: str, item) -> None:
     # A fade ends at 0 or at full opacity: where the write is partial, it says so (it draws otherwise).
     ends = "" if v in (0.0, 1.0) else f"; a fade ends at 0 or at full opacity, not at {shown}, so it draws otherwise"
     if setter is not None:
-        at = f"give it to a zero-length animation there (`mob.animate(run_time=0).{setter}`)"
+        at = f"put `{at_once(setter)}` among the items there"
     elif _paints(h):
         at = ("no handle setter writes a shape's own opacity: give its paint that opacity there instead "
-              f"(`mob.animate(run_time=0).set_opacity({shown}, family=False)`, which sets its fill's and its "
+              f"(`Do(mob.set_opacity, {shown}, family=False)`, which sets its fill's and its "
               "stroke's opacity apart, where the node's opacity scales them composited), or fade it there "
               f"(`FadeOut(mob)`, `FadeIn(mob)`{ends})")
     else:
@@ -345,7 +347,7 @@ def _warn_node(h, node, prop: str, item) -> None:
 def _warn(e: Edit, h, item) -> None:
     import warnings
 
-    from .handle import _NOT_RECORDED, _RECORDED_AS
+    from .handle import _NOT_RECORDED, _RECORDED_AS, at_once
 
     what = f"`.{e.method} = ...`" if e.prop else f"{e.method}(...)"
     name = _spoken(item) + (f" {item.key!r}" if getattr(item, "key", None) is not None else "")
@@ -362,7 +364,7 @@ def _warn(e: Edit, h, item) -> None:
         how = f"set `mob.{e.method}` before the first animation of it is made"
     else:
         form = _RECORDED_AS.get(e.method, f"{e.method}(...)")
-        how = f"{start}; to start at a point of the timeline, put `mob.animate(run_time=0).{form}` among the items there"
+        how = f"{start}; to start at a point of the timeline, put `{at_once(form)}` among the items there"
     did, that = ("was made to animate it", "that animation") if acts else ("that references it was made", "that item")
     warnings.warn_explicit(BaseEditWarning(
         f"{what} edits the base of {h!r} after the {name}{at} {did}, and the timeline plays {that} from the "

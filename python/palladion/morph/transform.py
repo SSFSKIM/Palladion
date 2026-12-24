@@ -97,7 +97,7 @@ class ReplacementTransform(Morphing):
         self.__dict__["_own_changes"] = None if draw is None else draw(self)
         if self._own_changes is None:
             return super()._set_up()
-        self._one_band(family_nodes([self._replaced()], type(self).__name__))
+        self._between = self._stands_between(family_nodes([self._replaced()], type(self).__name__))
         return []
 
     def changes(self) -> list:
@@ -167,6 +167,7 @@ class Transform(Morphing):
         self._source = compiler.lens.at(self, self.mobject)
         self._target = compiler.lens.at(self, self.target_mobject)
         super()._prepare()
+        self._refuse_followers(compiler)
         compiler.core.enroll(self._stand().node)
         if self._group is not None:
             # Result members move through this shell's placement, not
@@ -193,7 +194,6 @@ class Transform(Morphing):
         source = tree(self._source.tree, what)
         target = tree(self._target.tree, what)
         self._refuse_inner(source)
-        self._refuse_followers(source)
         self._aligned = source
         return self._pair_ends(source, target)
 
@@ -243,19 +243,26 @@ class Transform(Morphing):
                     f"Transform: {_name(n)}, part of {self.mobject!r}, is drawn inside {_name(p)}. "
                     "The new drawing would lose that placement.", *self.site)
 
-    def _refuse_followers(self, source) -> None:
+    def _refuse_followers(self, compiler) -> None:
         """A drawable of the source, or a group of it with a node, that follows something
         (an `always` placement, a live read in its base) is refused: Manim resumes the
         source's updaters on its new shape, and a result does not inherit the binding. Each
         member the morph pairs is read, a glyph of a text among them."""
-        from palladion.timeline.compile import _followed, _follows, _function_follows
+        from palladion.timeline.compile import _follows, _function_follows
 
-        for m in _walk(source):
+        for m in _walk(self._aligned):
             n = getattr(m.handle, "node", None)
             if n is None:
                 continue
-            props = (_followed(n) + (["points"] if _follows(n, "geometry") else [])
-                     + (["its function"] if _function_follows(n) else []))
+            props = ([p for p in compiler.followed(n, self) if p != "visible"]  # presence carries that on
+                     + (["points"] if _follows(n, "geometry") else []) + (["its function"] if _function_follows(n) else []))
+            if props and (line := self.__dict__.get("_read_at_line")):  # an edit after a play, played as this
+                raise FollowsRefused(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{line}(...) draws {self.mobject!r} anew from this line on, and it follows something ({', '.join(props)}), "
+                    f"which the new drawing would not keep. Write {line}(...) before the first play, or give a second object "
+                    "that shape and what it follows, and put it in the place of this one here (`scene.replace(x, y)`)",
+                    *self.site[:2])
             if props:
                 raise FollowsRefused(
                     "MANIM_FORM_UNSUPPORTED",
@@ -314,12 +321,13 @@ class Transform(Morphing):
         order before or after this one is refused, whatever it writes; so is a clip the
         author wrote on the node directly (no item records it, so the tree cannot order
         it), and the node following something (a live read in its base)."""
-        from palladion.timeline.compile import _followed, _follows
+        from palladion.timeline.compile import _follows
 
         what = type(self).__name__
         held = self._held_nodes(self._ready())
         for n in held:
-            props = _followed(n) + (["points"] if _follows(n, "geometry") else [])
+            props = [p for p in compiler.followed(n, self) if p != "visible"] + (
+                ["points"] if _follows(n, "geometry") else [])
             if props:
                 raise FollowsRefused(
                     "MANIM_FORM_UNSUPPORTED",
