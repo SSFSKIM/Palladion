@@ -23,8 +23,8 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 
-// Parameters: of a key view's node the first three; of what moves without the last two; of a frame's all.
-enum : U { kThrough, kReach, kSheer, kValues, kStep, kWhole, kOpacity, kAlone, kDivide, kFrom, kPlaces };
+// Parameters: of a key view's node the first two; of what moves without the last two; of a frame's all.
+enum : U { kThrough, kReach, kValues, kStep, kWhole, kOpacity, kAlone, kDivide, kFrom, kPlaces };
 enum Port : U { Seen, Scenes, Keys, Now, NowSeen };  // a frame's has all, the others two
 
 // around.slang's, by what a module is built for.
@@ -47,7 +47,6 @@ static_assert(sizeof(Push) == shaders::push::around::g::size && sizeof(PushKeep)
               sizeof(PushTake) == shaders::push::around_take::g::size);
 constexpr A kTilesHead = 64, kOwnHead = 64;  // bytes
 constexpr U kOwnCount = 4, kOwnRest = 5;     // words of the latter
-constexpr U kThroughBytes = 48;              // where in either the arguments of the glass kernels lie
 constexpr U kKeptWords = 6;                  // of one of a key view's other surfaces
 
 // The nodes' own slots, in this order, and what else a pass uses.
@@ -64,7 +63,6 @@ struct Step {
   U over = 0;  // pixels a group's side, or by a list: kList + the byte its arguments begin at
   std::vector<Used> uses;
   gpu::PassKind kind = gpu::PassKind::Compute;
-  bool glass = false;  // there where something translucent casts, and by the module that can meet it
 };
 constexpr U kList = 1000;
 constexpr U kAsk = kList, kEdge = kList + 16, kNear = kList + 32, kMissing = kList + 32;  // the last of `own`
@@ -96,14 +94,12 @@ std::vector<Step> make(Form form) {
     out.push_back({"clear", "", {}, 0, {{Own, Write}}, gpu::PassKind::Fill});
   };
   const auto report = [&] { out.push_back({"report", "", {}, 0, {{Own, Read}, {Report, Write}}, gpu::PassKind::Copy}); };
-  const auto ask = [&](const char* name, const char* asked, const char* through, const char* alone, const char* own, const char* across, const char* down, Uses scenes) {
+  const auto ask = [&](const char* name, const char* asked, const char* alone, const char* own, const char* across, const char* down, Uses scenes) {
     if (key) out.push_back({name, asked, Module::Rays, 8, with(with(seen, scenes), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Work, Write}, {Edge, Write}})});
-    else out.push_back({name, asked, Module::Rays, kAsk, with(with(with(seen, scenes), lent), {{Tiles, Read, true}, {Own, ReadWrite}, {Work, Write}, {Edge, ReadWrite}})});
-    out.push_back({"ask through", through, Module::Rays, kList + kThroughBytes, with(with(with(seen, scenes), lent), {{Tiles, Read}, {Own, Read, true}, {Work, Write}, {Edge, ReadWrite}}), gpu::PassKind::Compute, true});
+    else out.push_back({name, asked, Module::Rays, kAsk, with(with(with(seen, scenes), lent), {{Tiles, Read, true}, {Work, Write}, {Edge, ReadWrite}})});
     out.push_back({"edges", "csEdges", Module::Rays, 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}});
     out.push_back({"alone", alone, Module::Rays, kEdge, with(with(seen, lent), {{Tiles, Read, true}, {Work, Read}, {Edge, Read}, {Own, ReadWrite}})});
     out.push_back({"own", own, Module::Rays, kList, with(with(seen, scenes), {{Own, Read, true}, {Tiles, ReadWrite}, {Work, ReadWrite}})});
-    out.push_back({"own through", own, Module::Rays, kList + kThroughBytes, with(with(seen, scenes), {{Tiles, Read, true}, {Own, ReadWrite}, {Work, ReadWrite}}), gpu::PassKind::Compute, true});
     out.push_back({"across", across, Module::Rays, kNear, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
     out.push_back({"down", down, Module::Rays, kEdge, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
   };
@@ -112,7 +108,7 @@ std::vector<Step> make(Form form) {
   };
   clear();
   if (key) {
-    ask("ask", "csAskAll", "csThroughAll", "csAloneAll", "csOwnAll", "csAcrossAll", "csDownAll", {{Scene, Read}});
+    ask("ask", "csAskAll", "csAloneAll", "csOwnAll", "csAcrossAll", "csDownAll", {{Scene, Read}});
     for (const auto& [name, entry] : {std::pair{"across far", "csAcrossFar"}, std::pair{"down far", "csDownFar"}})
       out.push_back({name, entry, Module::Rays, 8, with(seen, {{Work, ReadWrite}, {Edge, Read}})});
     out.push_back({"keep", "csKeep", Module::Keep, 8, with(with(seen, opens), {{Work, Read}, {Light, Write}, {KeptK, Write}, {KeptRest, Write}})});
@@ -121,13 +117,13 @@ std::vector<Step> make(Form form) {
   }
   if (form == Form::Moving) {
     out.push_back({"near", "csNear", Module::Rays, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Rest, Write}})});
-    ask("ask", "csAskMoved", "csThroughMoved", "csAlone", "csOwnMoved", "csAcross", "csDown", {{Scene, Read}, {Of::Moving, Read}, {Still, Read}});
+    ask("ask", "csAskMoved", "csAlone", "csOwnMoved", "csAcross", "csDown", {{Scene, Read}, {Of::Moving, Read}, {Still, Read}});
   } else {
     const Uses from{{Table, Read}, {KeyViews, Read}, {Of::Now, Read}}, written{{Light, ReadWrite}, {OpenA, ReadWrite}, {OpenB, ReadWrite}};
     out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, Write}})});
     out.push_back({"fill", "csFill", Module::Take, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Work, ReadWrite}, {Table, Read}})});
     out.push_back({"missing", "csMissing", Module::Take, kMissing, with(with(with(seen, from), written), {{Own, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, Read}})});
-    ask("ask", "csAskFresh", "csThroughFresh", "csAlone", "csOwnFresh", "csAcross", "csDown", {{Scene, Read}});
+    ask("ask", "csAskFresh", "csAlone", "csOwnFresh", "csAcross", "csDown", {{Scene, Read}});
   }
   settle();
   report();
@@ -138,28 +134,16 @@ const std::vector<Step>& steps(Form f) {
   return all[U(f)];
 }
 
-// Those of a node, and which place in steps() each has.
-bool sheer(const NodeShape& n) { return n.param("sheer")->u != 0; }
-std::vector<U> steps_of(Form form, bool glass) {
-  std::vector<U> out;
-  const auto& all = steps(form);
-  for (U k = 0; k < all.size(); ++k)
-    if (glass || !all[k].glass) out.push_back(k);
-  return out;
-}
-// A kind's pipelines, each once.
+// A kind's pipelines, each once: the modules with rays twice, the second for a scene with something translucent.
 struct Made {
   Module module;
   std::string entry;
-  bool glass = false;
-  bool operator==(const Made&) const = default;
 };
-Made made_of(const Step& s) { return {s.module, s.entry, s.glass}; }
 const std::vector<Made>& made(Form form) {
   static const auto list = [](Form f) {
     std::vector<Made> out;
     for (const Step& s : steps(f))
-      if (s.kind == gpu::PassKind::Compute && std::ranges::find(out, made_of(s)) == out.end()) out.push_back(made_of(s));
+      if (s.kind == gpu::PassKind::Compute && std::ranges::none_of(out, [&](const Made& m) { return m.entry == s.entry; })) out.push_back({s.module, s.entry});
     return out;
   };
   static const std::array<std::vector<Made>, 3> all{list(Form::Key), list(Form::Moving), list(Form::Frame)};
@@ -193,8 +177,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   f.cpu = true;
   f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles"}, {"own"}, {"work"}, {"edge"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
   if (form == Form::Frame) f.slots.push_back({"from", gpu::SlotKind::Bytes, gpu::Memory::Stream});
-  for (const U k : steps_of(form, sheer(n))) {
-    const Step& s = steps(form)[k];
+  for (const Step& s : steps(form)) {
     PassTemplate p;
     p.name = std::string(name_of(form)) + s.name, p.kind = s.kind;
     if (s.module == Module::Take) p.table = U(Of::Table);
@@ -290,7 +273,7 @@ Sizes sizes(const SizeContext& c) {
     if (c.width != (view.width + 2 * margin + by - 1) / by || c.height != (view.height + 2 * margin + by - 1) / by) throw std::invalid_argument("sky: the node's data is of another size");
     if (form != Form::Key && (!view.source->around || (form == Form::Frame && view.source->around->keys.size() < n.inputs[Keys].size())))
       throw std::invalid_argument("sky: the frame's light from all round is not the node's");
-    s.slots = {frame_bytes(n, view), kTilesHead + 3 * 4 * tiles + 4 * own, kOwnHead + 8 * own + 8 * tiles, 4 * 16 * (pixels + rest) + 4096,
+    s.slots = {frame_bytes(n, view), kTilesHead + 3 * 4 * tiles, kOwnHead + 8 * own, 4 * 16 * (pixels + rest) + 4096,
                4 * A((c.width + 3) / 4) * ((c.height + 3) / 4), kOwnHead, sizeof(From)};
     s.slots.resize(c.fragment.slots.size());
   } catch (const std::exception& e) {
@@ -330,7 +313,7 @@ void record(RecordContext& c) {
   const Node& n = *c.nodes[0];
   const Form form = form_of(n);
   const bool key = form == Form::Key;
-  const Step& s = steps(form)[steps_of(form, n.params[kSheer].u != 0)[c.template_index]];
+  const Step& s = steps(form)[c.template_index];
   if (s.kind == gpu::PassKind::Fill) {
     c.list.fill(c.pass, 0, s.uses[0].what == Of::Own ? kOwnHead : kTilesHead, 0);
     return;
@@ -401,8 +384,10 @@ void record(RecordContext& c) {
     if (key) p.rays.light = p.rays.a = p.rays.b = p.rays.rest = 0;
     bytes = sizeof(Push);
   }
+  const bool glass = n.params[kThrough].hash != ir::Hash{};
   const auto& all = made(form);
-  gpu::Pipeline* pipeline = c.pipelines[std::ranges::find(all, made_of(s)) - all.begin()];
+  const std::size_t which = std::size_t(std::ranges::find(all, std::string(s.entry), &Made::entry) - all.begin());
+  gpu::Pipeline* pipeline = c.pipelines[(glass ? all.size() : 0) + which];
   if (s.over >= kList) {
     U sizes = 0;
     for (std::size_t u = 0; u < c.tmpl.uses.size(); ++u)
@@ -470,7 +455,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   f.rays = opacity < .5f ? std::min(quality.shared, 2u) : quality.shared;
   f.own = std::clamp(U(std::ceil(float(quality.own) * opacity)), std::min(4u, quality.own), quality.own);
   f.room = form == Form::Key ? U((c.sizes.output_bytes[0][KeyRest] / 4 - (A(view.width) * view.height + 3) / 4 * 4) / kKeptWords) : U(c.sizes.output_bytes[0][view3d::AroundRest] / view3d::kAroundBytes);
-  f.list = U((c.sizes.slots[U(Of::Own)] - kOwnHead - 8 * A((c.width + 7) / 8) * ((c.height + 7) / 8)) / 8);
+  f.list = U((c.sizes.slots[U(Of::Own)] - kOwnHead) / 8);
   put_points(f);
   std::byte* to = c.stream[0].data();
   std::vector<U> after;
@@ -576,7 +561,7 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
     if (moving_ && !moving_at_) moving_at_ = still_ ? rays::add_scene(b, *moving_) : all;
     if (still_ && !still_at_) still_at_ = moving_ ? rays::add_scene(b, *still_) : all;
     // Without one of the two nobody asks it.
-    now = Moving{b.add(kSkyNow, {Value::of(through), Value::f32(d_->around->reach), Value::boolean(through != ir::Hash{}), values(false), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_)},
+    now = Moving{b.add(kSkyNow, {Value::of(through), Value::f32(d_->around->reach), values(false), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_)},
                        {{Input::of(surfaces)}, {Input::of(all), Input::of(moving_at_.value_or(all)), Input::of(still_at_.value_or(all))}}),
                  surfaces, step};
     now_.emplace(surfaces.index, *now);
@@ -592,8 +577,7 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
         k.formulas = formula_surfaces(b, *k.seen->scene3);
         k.surfaces = b.add(view3d::key_surfaces(divide_), {Value::of(k.seen->view->hash), Value::of(k.seen->scene3->hash), Value::u32(0)}, {k.formulas});
         k.scene = rays::add_scene(b, *k.casters);
-        const ir::Hash met = through_hash(*k.seen->scene3);
-        k.light = b.add(kKeyLight, {Value::of(met), Value::f32(d_->around->reach), Value::boolean(met != ir::Hash{})},
+        k.light = b.add(kKeyLight, {Value::of(through_hash(*k.seen->scene3)), Value::f32(d_->around->reach)},
                         {{Input::of(*k.surfaces)}, {Input::of(*k.scene)}});
       }
     }
@@ -612,7 +596,7 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
     }
   }
   return b.add(kSkyLight,
-               {Value::of(through), Value::f32(d_->around->reach), Value::boolean(through != ir::Hash{}), values(true), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_),
+               {Value::of(through), Value::f32(d_->around->reach), values(true), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_),
                 Value::u32(from), Value::of(places)},
                {{Input::of(surfaces)}, {Input::of(all)}, keys, moving, seen});
 }
@@ -717,7 +701,7 @@ void register_sky(Registry& r) {
       p.name = name, p.type = type;
       k.params.push_back(p);
     };
-    param("through", ParamType::Hash), param("reach", ParamType::F32), param("sheer", ParamType::Bool), k.params.back().shape = true;
+    param("through", ParamType::Hash), param("reach", ParamType::F32);
     if (!key) param("values", ParamType::Hash), param("step", ParamType::U32), param("whole", ParamType::Bool), param("opacity", ParamType::F32), param("alone", ParamType::Bool), param("divide", ParamType::U32);
     if (form == Form::Frame) param("from", ParamType::U32), param("places", ParamType::Hash);
     k.output = as_port(0);  // as large as the surfaces
@@ -747,8 +731,9 @@ void register_sky(Registry& r) {
       if (form == Form::Frame) i.forms.inputs.insert(i.forms.inputs.end(), {{kKeyForm}, {view3d::kAroundForm}, {view3d::kSurfacesForm}});
       auto& x = i.exec;
       x.modules = modules;
-      for (const Made& m : made(form))
-        x.pipelines.push_back(gpu::ComputePipelineDesc{m.module != Module::Rays ? other : modules[m.glass], m.entry, name_of(form) + m.entry + (m.glass ? ".through" : "")});
+      for (const bool glass : {false, true})
+        for (const Made& m : made(form))
+          x.pipelines.push_back(gpu::ComputePipelineDesc{m.module != Module::Rays ? other : modules[glass], m.entry, name_of(form) + m.entry});
       x.plan = plan, x.outputs = outputs, x.sizes = sizes, x.record = record, x.judge = judge;
       x.cpu = [quality](const CpuContext& c) { put_frame(c, quality); };
       require(r.add_implementation(std::move(i), &error));
