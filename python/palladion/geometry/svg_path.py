@@ -9,6 +9,8 @@ import numpy as np
 
 from palladion.mobject import VMobject
 
+from ._params import classified
+
 _TAKES = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2, "A": 7, "Z": 0}
 _NUMBER = re.compile(r"[\s,]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)")
 _FLAG = re.compile(r"[\s,]*([01])")
@@ -107,6 +109,7 @@ class SVGPath(VMobject):
     `leaf = P.SVGPath("M 0 -1 C -.9 -.3 -.6 .7 0 1.2 C .6 .7 .9 -.3 0 -1 Z", fill_color="#5a9e4b", stroke_width=0)`.
     Small letters count from the point before, as ever. A whole file of artwork is a `P.SVGMobject`."""
 
+    @classified(inert=("d",))
     def __init__(self, d: str, **kwargs):
         if not isinstance(d, str):
             raise TypeError(f"a path is written as text, `P.SVGPath(\"M 0 0 L 1 1\")`, not {d!r}")
@@ -120,6 +123,7 @@ class SVGPath(VMobject):
 class VMobjectFromSVGPath(SVGPath):
     """Manim's name for a shape of a path, which may be one that `svgelements` has read."""
 
+    @classified(inert=("path_obj", "long_lines", "should_subdivide_sharp_curves", "should_remove_null_curves"))
     def __init__(self, path_obj, long_lines: bool = False, should_subdivide_sharp_curves: bool = False,
                  should_remove_null_curves: bool = False, **kwargs):
         super().__init__(path_obj if isinstance(path_obj, str) or not hasattr(path_obj, "d") else path_obj.d(), **kwargs)
