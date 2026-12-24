@@ -17,6 +17,9 @@ struct Stretch {
   bool operator==(const Stretch&) const = default;
 };
 
+/// When what each of a scene's cards (Impl::card_roots) shows changes, in the card's own space.
+std::vector<class StillTimes> card_times(const OpenedScene::Impl& o);
+
 /// When one content changes: its own times, whoever asks.
 class StillTimes {
  public:
@@ -77,6 +80,7 @@ class StillFinder {
   /// the root, else to below the space.
   void take_place(std::uint32_t node, bool scene);
   void take_paint(std::uint32_t node);
+  void take_beside(std::uint32_t node);
   void take_size(std::uint32_t node);
   StillTimes found(std::span<const std::uint32_t> nodes);
   template <class Of>
@@ -98,6 +102,9 @@ class StillFinder {
   std::vector<TimeChange> found_, out_;
   std::vector<std::uint32_t> placed_;
   bool always_ = false;
+  // Following is seldom more than a few steps a draw. Once this many are followed or their changes too many to keep, as
+  // where a thousand contents read one long history, whatever is asked is taken to change at every instant.
+  std::size_t visits_ = 0, kept_ = 0;
 };
 
 }  // namespace palladion::scene::detail

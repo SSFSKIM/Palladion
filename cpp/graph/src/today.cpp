@@ -149,7 +149,7 @@ bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
                         std::span<const LayeredStep> layered, std::span<const Params> pictures, const Params* drawn,
-                        const PassesOf& passes) {
+                        const PassesOf& passes, const WorldInputs* world) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
   const scene::Scene3& s3 = *d.scene3;
@@ -231,7 +231,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (d.overlay[k]->draws.empty()) continue;
     const auto node = [&](const ir::Hash& step, std::span<const Params> layers, std::vector<Input> runs) {
       std::vector<Input> read;
-      for (const Params& p : layers) read.push_back(Input::of(b.add("engine.layer2d", p)));
+      for (const Params& p : layers) read.push_back(Input::of(b.add(layered[k].alone ? "engine.parts2d" : "engine.layer2d", p)));
       return b.add("engine.overlay2d", {Value::of(step), Value::f32s(view.frame_size)}, {std::move(read), std::move(runs)});
     };
     std::vector<Input> runs;
@@ -261,7 +261,26 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   }
   const Value look = Value::u32(std::uint32_t(view.look));
   NodeRef comp;
-  if (pair && roots.wide[0]) {
+  if (!d.world.empty()) {
+    if (!world || has3d || ov.size() > 1) {
+      BuildResult r;
+      r.errors.push_back({"wiring", std::nullopt, kWorld2d, {}, {},
+                          !world ? "layers in the world, and nobody says what they read" : has3d ? "layers in the world beside 3D" : "an overlay that changes in the shutter, over layers in the world"});
+      return r;
+    }
+    const auto kept = [&](std::span<const Params> layers) {
+      std::vector<Input> all;
+      for (const Params& p : layers) all.push_back(Input::of(b.add("engine.layer2d", p)));
+      return all;
+    };
+    std::vector<Input> copies, fresh;
+    if (world->drawn) fresh.push_back(Input::of(b.add("engine.layers2d", *world->drawn, {kept(world->drawn_layers)})));
+    for (const auto& c : world->copies)
+      copies.push_back(Input::of(c.drawn ? b.add(kLens2dDrawn, c.params, {fresh}) : b.add(kLens2d, c.params, {kept(c.layers)})));
+    comp = b.add(kWorld2d, {Value::of(world->hash), Value::f32s(view.background), Value::f32s(view.frame_size)},
+                 {kept(world->layers), std::move(copies), std::move(fresh)});
+    if (!ov.empty() && ov[0]) comp = b.add(kOver2d, {}, {{Input::of(comp)}, {Input::of(*ov[0])}});
+  } else if (pair && roots.wide[0]) {
     // The views show the shutter's two halves from their middles (view3d's shutter_step.h, part()); both are lit as in the
     // middle of the whole, or a thing that takes from both would stand out where a lamp dims.
     const std::uint32_t steps = std::uint32_t(steps3), first = view_step(0, steps), second = view_step(1, steps);
