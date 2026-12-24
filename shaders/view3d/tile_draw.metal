@@ -41,7 +41,9 @@ struct TileLayerIn {
     float3 world [[user(WORLDPOS)]];
     float3 normal [[user(NORMAL)]];
     float value [[user(VALUEAT)]];
+    uint draw [[user(DRAWIDX), flat]];
     uint triangle [[user(TRIANGLE), flat]];
+    uint faces [[user(FACES), flat]];
 };
 __attribute__((flatten))
 fragment TileOut fsTileLayer(TileLayerIn in [[stage_in]], TileIn at, float4 pos [[position]], bool front [[front_facing]],
@@ -51,10 +53,10 @@ fragment TileOut fsTileLayer(TileLayerIn in [[stage_in]], TileIn at, float4 pos 
     const float z = tileNdcZ_0(in.clip);
     const float2 slope = float2(dfdx(z), dfdy(z));
     const float centre = tileCentreDepth_0(in.clip, slope, int2(pos.xy), &kernelContext);
-    const uint4 layer = tileLayer_0(pos, in.clip, in.world, in.normal, in.value, in.triangle, front, &kernelContext);
+    const uint4 layer = tileLayer_0(pos, in.clip, in.world, in.normal, in.value, in.draw, in.triangle, in.faces, front, &kernelContext);
     const float depth = tileSampleDepth_0(centre, slope, s);
     if ((layer.w >> s & 1u) == 0u) return tileKeep(at, depth);
-    return tileAdd(at, depth, tileDraw_0(&kernelContext), layer.xyz, uint2(pos.xy), &kernelContext);
+    return tileAdd(at, depth, in.draw, layer.xyz, uint2(pos.xy), &kernelContext);
 }
 
 struct TileCardIn {

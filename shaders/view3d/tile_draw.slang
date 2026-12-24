@@ -47,15 +47,15 @@ export float tileCentreDepth(float4 clip, float2 slope, int2 p) {
 export float tileSampleDepth(float centre, float2 slope, uint s) { return sampleDepthAt(centre, slope, s); }
 
 // A layer's key and its colour in two words, and the samples that see it.
-export uint4 tileLayer(float4 pos, float4 clip, float3 world, float3 nrm, float value, uint triangle, bool front) {
-    if (culled(gScene.draw, front)) return uint4(0u);
+export uint4 tileLayer(float4 pos, float4 clip, float3 world, float3 nrm, float value, uint draw, uint triangle, uint faces, bool front) {
+    if (culled(faces, front)) return uint4(0u);
     VSOut i;
-    i.pos = pos; i.clip = clip; i.world = world; i.nrm = nrm; i.value = value; i.triangle = triangle;
-    const uint cover = isCut(gScene.draws[gScene.draw]) ? coverAt(triangle, pos) : 15u;
+    i.pos = pos; i.clip = clip; i.world = world; i.nrm = nrm; i.value = value;
+    i.draw = draw; i.triangle = triangle; i.faces = faces;
+    const uint cover = isCut(chunkAt(triangle).looks) ? coverAt(triangle, pos) : 15u;
     const float4 c = shade<kLightsDynamic>(i, front);
-    return uint4(gScene.draw << 16, packHalf2(c.r, c.g), packHalf2(c.b, c.a), cover);
+    return uint4(draw << 16, packHalf2(c.r, c.g), packHalf2(c.b, c.a), cover);
 }
-export uint tileDraw() { return gScene.draw; }
 
 // vsCard's, and the card's depth plane, which a vertex reads so that no fragment has to: cardDepth's record.
 struct TileCardOut {
@@ -77,14 +77,14 @@ struct TileCardOut {
 };
 [shader("vertex")]
 TileCardOut vsTileCard(uint vid : SV_VulkanVertexID) {
-    const CardVSOut c = cardVertex(gScene.draw + vid);
+    const CardVSOut c = cardVertex(gScene.first + vid);
     TileCardOut o;
     o.pos = c.pos;
     o.world = c.world;
     o.glyph = c.glyph;
     o.anchor = c.anchor;
     o.xa = c.xa; o.xb = c.xb; o.ya = c.ya; o.yb = c.yb; o.wa = c.wa; o.wb = c.wb; o.cxy = c.cxy; o.cw = c.cw;
-    const DrawRec plane = gScene.draws[gScene.draws[gCard.glyphs[c.glyph].meta.x].meta.w];
+    const DrawRec plane = gScene.draws[cardOf(gCard.glyphs[c.glyph].meta.x).look.meta.w];
     o.planeA = plane.mvp[0];
     o.planeB = plane.mvp[1];
     o.planeC = float4(plane.mvp[2].xy, plane.mvp[3].xy);

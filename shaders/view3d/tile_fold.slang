@@ -30,7 +30,7 @@ uint4 tileEnd(uint2 header, float4 ow, float4 st, inout uint front) {
     Acc a = stackOf(ow, st, front);
     const uint draw = header.y >> 16;
     const float3 opaque = float3(unpackHalf2(header.x), h2f(header.y & 0xffffu));
-    const bool lit = draw != 0u && (gScene.draws[draw - 1u].meta.x & kFlagDisplay) == 0u;
+    const bool lit = draw != 0u && !displayReferred(draw - 1u);
     const uint4 words = endStack(a, draw, opaque, lit, gScene.step[0].background.rgb);
     front = a.front;
     return words;

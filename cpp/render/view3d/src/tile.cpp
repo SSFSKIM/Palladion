@@ -53,9 +53,9 @@ constexpr U kTileWidth = 16, kTileHeight = 16;
 
 // What the vertices of a triangle hand on, for which the GPU keeps memory until the pass ends: tile_draw.slang's VSOut and
 // TileCardOut.
-constexpr Bytes kMeshTriangle = 3 * 16 * sizeof(float), kCardTriangle = 3 * 51 * sizeof(float);
+constexpr Bytes kMeshTriangle = 3 * 18 * sizeof(float), kCardTriangle = 3 * 51 * sizeof(float);
 // Provisional, until the battery's Tile.HowManyTrianglesHold has run on the Mac whose GPU has the least room.
-constexpr Bytes kMostGeometry = kMeshTriangle << 20;
+constexpr Bytes kMostGeometry = 192 << 20;
 
 // How `nodes` nodes are parted: three quarters over the kStripes parts, the rest for the tiles whose own part is full.
 struct Split {
@@ -64,8 +64,8 @@ struct Split {
 };
 constexpr Bytes kFewestNodes = 1024;
 
-enum Slot : U { Step, Draws, Glyphs, Curves, Words, Entities, Initial, Counters, Readback, Header, First, Depth, Nodes };
-enum Use : U { StepUse, DrawsUse, GlyphsUse, CurvesUse, WordsUse, CountersUse, NodesUse, HeaderUse, FirstUse, DepthUse, OutputUse, More };
+enum Slot : U { Step, Draws, Glyphs, Curves, Words, Entities, Initial, Counters, Readback, Meshes, Header, First, Depth, Nodes };
+enum Use : U { StepUse, DrawsUse, GlyphsUse, CurvesUse, WordsUse, CountersUse, NodesUse, HeaderUse, FirstUse, DepthUse, MeshesUse, OutputUse, More };
 enum Pipelines : U { Solid, SolidCut, Layer, CardLayer, Fold };
 enum Capacity : U { NodeRecords, EdgeRecords };
 
@@ -80,7 +80,7 @@ Fragment plan(const NodeShape& view, ViewStorage storage) {
   f.recyclable = storage == ViewStorage::Recyclable;
   f.slots = {{"step", Bytes, Stream}, {"draws", Bytes, Stream}, {"glyphs", Bytes, Stream}, {"curves", Bytes, Stream},
              {"words", Bytes, Stream}, {"entities", Bytes, Stream}, {"initial", Bytes, Stream}, {"pools"},
-             {"report", Bytes, gpu::Memory::Readback},
+             {"report", Bytes, gpu::Memory::Readback}, {"meshes", Bytes, Stream},
              {"header", Texture, Scratch, gpu::Format::RGBA32Uint, color, 4},
              {"first layer", Texture, Scratch, gpu::Format::RGBA32Uint, color, 4},
              {"depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget | gpu::kTexTransient, 4},
@@ -89,7 +89,8 @@ Fragment plan(const NodeShape& view, ViewStorage storage) {
   PassTemplate layers{"layers", gpu::PassKind::Render, 0, Axis::None,
       {own(Step, Read, v | fr | tile), own(Draws, Read, v | fr | tile), own(Glyphs, Read, v | fr), own(Curves, Read, fr), own(Words, Read, fr),
        own(Counters, ReadWrite, fr | tile), own(Nodes, Write, fr | tile), own(Header, Write, gpu::kStageColorTarget),
-       own(First, Write, gpu::kStageColorTarget), own(Depth, Write, gpu::kStageDepthTarget), {SlotRef::output(), Write, tile}}, {}, {}};
+       own(First, Write, gpu::kStageColorTarget), own(Depth, Write, gpu::kStageDepthTarget), own(Meshes, Read, v | fr),
+       {SlotRef::output(), Write, tile}}, {}, {}, Meshes};
   if (view.ids) {
     layers.uses.push_back(own(Entities, Read, tile));
     layers.uses.push_back({SlotRef::output(Port::Ids), Write, tile});
@@ -105,7 +106,7 @@ Fragment plan(const NodeShape& view, ViewStorage storage) {
   return f;
 }
 
-Bytes mesh_triangles(const FrameData& f) { return parts::triangles(f, f.view3d.opaque) + parts::triangles(f, f.view3d.translucent); }
+Bytes mesh_triangles(const FrameData& f) { return parts::triangles(f, f.opaque()) + parts::triangles(f, f.translucent()); }
 
 bool fits(const FitContext& c) {
   try {
@@ -129,9 +130,9 @@ Sizes sizes(const SizeContext& c) {
     if (s.error.empty() && (!pixels || c.width > 65535 || c.height > 65535 || !parts::addressable(nodes, 1) || !parts::addressable(edges, 16)))
       s.error = "view exceeds guarded pool addressing";
     if (!s.error.empty()) return s;
-    s.slots = {sizeof(StepUniforms), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph), v.curves.size() * sizeof(float),
-               v.words.size() * sizeof(U), v.entities.size() * sizeof(U), kReport, kReport, kReport, 0, 0, 0,
-               nodes * kNodeWords * sizeof(U)};
+    s.slots = {sizeof(StepUniforms), raster_step::records_bytes(f), v.glyphs.size() * sizeof(CardGlyph), v.curves.size() * sizeof(float),
+               v.words.size() * sizeof(U), (v.list->entities.size() + v.entities.size()) * sizeof(U), kReport, kReport, kReport,
+               raster_step::addresses_bytes(f), 0, 0, 0, nodes * kNodeWords * sizeof(U)};
     s.counts = {{"pixels", pixels, c.width}, {"triangles", mesh_triangles(f) + 2 * v.glyphs.size(), std::nullopt}};
     if (c.slot_bytes_limit && std::max(std::ranges::max(s.slots), edges * 64) > c.slot_bytes_limit)
       s.error = "view requires banding: a slot exceeds the contiguous byte limit";
@@ -165,7 +166,11 @@ void upload(const CpuContext& c) {
   put(Glyphs, std::span(v.glyphs));
   put(Curves, std::span(v.curves));
   put(Words, std::span(v.words));
-  put(Entities, std::span(v.entities));
+  if (const auto& own = v.list->entities; !c.stream[Entities].empty()) {
+    std::memcpy(c.stream[Entities].data(), own.data(), own.size() * sizeof(U));
+    if (!v.entities.empty()) std::memcpy(c.stream[Entities].data() + own.size() * sizeof(U), v.entities.data(), v.entities.size() * sizeof(U));
+    written += c.stream[Entities].size();
+  }
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += written;
 }
 
@@ -217,10 +222,13 @@ void record(RecordContext& c) {
   const U surfaces = More + (ids ? 2 : 0), k = c.nodes.front()->params[2].u;
   abi::Raster push{};
   push.step = addr(StepUse), push.draws = addr(DrawsUse), push.counter = addr(CountersUse), push.nodes = addr(NodesUse);
-  if (!parts::draw_meshes(c, *e, images_step::of_draws(c.pipelines, Solid, SolidCut), push, f, v.opaque, surfaces, k)) return;
-  if (!parts::draw_meshes(c, *e, images_step::of_draws(c.pipelines, Layer), push, f, v.translucent, surfaces, k)) return;
+  if (mesh_triangles(f)) {
+    if (!parts::push_table(c, *e, push, f, surfaces, k)) return;
+    parts::draw_ranges(*e, images_step::of_draws(c.pipelines, Solid, SolidCut), push, f, f.opaque());
+    parts::draw_ranges(*e, images_step::of_draws(c.pipelines, Layer), push, f, f.translucent());
+  }
   if (!v.glyphs.empty()) {
-    push.glyphs = addr(GlyphsUse), push.curves = addr(CurvesUse), push.words = addr(WordsUse);
+    push.first = 0, push.glyphs = addr(GlyphsUse), push.curves = addr(CurvesUse), push.words = addr(WordsUse);
     const U vertices = U(v.glyphs.size() * 6);
     e->draw(c.pipelines[CardLayer], &push, sizeof push, vertices);
     parts::count_draw(vertices);

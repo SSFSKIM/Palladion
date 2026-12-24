@@ -24,10 +24,11 @@ const FrameData& frame(const void* context);  // the graph's; throws std::invali
 std::string mismatch(const graph::SizeContext&, const FrameData&);
 graph::Cost raster_cost(bool apple, const char* triangles);
 std::uint64_t edge_records(const graph::SizeContext&, std::uint32_t capacity);  // the fragment's
-std::uint64_t triangles(const FrameData&, std::span<const std::uint32_t> draws);
+std::uint64_t triangles(const FrameData&, ChunkRange);
 void use_surfaces(graph::PassTemplate&, const graph::NodeShape& view, std::uint32_t stage);
-bool draw_meshes(graph::RecordContext&, gpu::PassEncoder&, const raster_step::Pipelines&, const abi::Raster&, const FrameData&,
-                 std::span<const std::uint32_t> draws, std::uint32_t first, std::uint32_t step);
+// Once a pass, before its draws; false where something cannot be pinned: the recording is refused.
+bool push_table(graph::RecordContext&, gpu::PassEncoder&, abi::Raster&, const FrameData&, std::uint32_t first, std::uint32_t step);
+void draw_ranges(gpu::PassEncoder&, const raster_step::Pipelines&, const abi::Raster&, const FrameData&, ChunkRange);
 void count_draw(std::uint32_t vertices);
 bool addressable(std::uint64_t count, std::uint32_t words);
 std::uint32_t light_of(const graph::Node& view);
