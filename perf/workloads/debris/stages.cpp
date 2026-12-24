@@ -59,6 +59,7 @@
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/hashes.h"
 
+namespace palladion::render::view3d { extern std::function<void(const char*)> pld_dump3d; }
 namespace {
 using namespace palladion;
 using namespace palladion::render;
@@ -243,7 +244,7 @@ void cpu(const Given& g, const Scene& scene, Row& row) {
     require(bool(shaped.plan), shaped.error);
     require(!graph::frame_key(*built.graph).is_zero(), "no key");
     const auto t2 = Clock::now();
-    { const auto p = view3d::prepare_view(*d, settings, resources, shapes); records_mb = double(p.records.size() * sizeof(p.records[0])) / 1e6, recorded = double(p.opaque.size() + p.translucent.size()); }
+    { const auto p = view3d::prepare_view(*d, settings, resources, shapes); records_mb = double(p.records.size() * sizeof(p.records[0]) + p.places.size() * sizeof(p.places[0]) + p.looks.size() * sizeof(p.looks[0])) / 1e6, recorded = double(p.draw_count); }
     const auto t3 = Clock::now();
     const auto data = std::make_shared<const view3d::FrameData>(d, settings, resources, *engine.residents());
     const auto t4 = Clock::now();
@@ -371,7 +372,7 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
 
   loop::EngineOptions options;
   options.poolThreads = g.pool;
-  if (passes) options.onContext = [](graph::InstanceContext& c) { c.time_each_dispatch = true; };
+  if (passes) options.onContext = [](graph::InstanceContext& c) { c.time_each_dispatch = !std::getenv("PASS"), c.time_each_pass = std::getenv("PASS"); };
   source::rate::GpuTimes times(device);
   times.hook(options);
   std::optional<source::rate::PassTimes> spent;
@@ -387,7 +388,8 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
   loop::Engine engine(device, options);
   threads.engine_made(engine.poolThreads());
   const media::VideoFormat format{g.width, g.height, {30, 1}};
-  const bool stays = device.facts().backend != gpu::Backend::Metal;  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
+  const char* dump = std::getenv("DUMP");  // a file for the frames' RGBA
+  const bool stays = !dump && device.facts().backend != gpu::Backend::Metal;  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
   const U window = g.window ? g.window : passes ? 2 : loop::defaultWindow(engine.poolThreads(), 1);
   source::rate::Used used;
   std::atomic<std::uint64_t> describing{0};
@@ -414,7 +416,10 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
       job.sinks.push_back(std::make_shared<Stays>(device, format, window + 4, delivered));
     } else {
       media::LoopRawSinkOptions raw;
-      raw.format = format, raw.deliver = [&](U, std::span<const std::uint8_t>) { return delivered.tick(), true; };
+      raw.format = format, raw.deliver = [&, measured](U, std::span<const std::uint8_t> bytes) {
+        if (dump && measured) std::ofstream(dump, std::ios::binary | std::ios::app).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+        return delivered.tick(), true;
+      };
       job.sinks.push_back(media::createLoopRawSink(raw, &why));
       require(job.sinks.back() != nullptr, why);
     }
@@ -434,6 +439,7 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
     require(engine.failure(id) == loop::Failure::None, engine.failureText(id));
     require(device.errorCount() == errors, "GPU errors");
     require(delivered.at.size() == n, "a frame is missing");
+    if (const char* to = std::getenv("PLD_DUMP3D"); to && view3d::pld_dump3d) { view3d::pld_dump3d(to); std::_Exit(0); }
     if (!measured) return delivered.steady();
     const auto now = engine.recordTimes();
     times.finish();
@@ -456,7 +462,7 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
     add("gpu_products_mb", double(device.derivedBudget().used()) / 1e6), add("held_mb", held_mb());
     row.out << used.json();
   }
-  if (spent) row.out << (ladder ? spent->sums(many) : spent->json(g.count));
+  if (spent) row.out << (ladder || std::getenv("SUMS") ? spent->sums(many) : spent->json(g.count));
 }
 }  // namespace
 

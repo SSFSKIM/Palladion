@@ -1,3 +1,7 @@
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <map>
 #include "palladion/render/view3d/view.h"
 
 #include <algorithm>
@@ -1138,6 +1142,9 @@ std::optional<abi::Shaded> put_table(RecordContext& c, const gpu::PassEncoder& e
   }
   return view;
 }
+}  // namespace
+std::function<void(const char*)> pld_dump3d;  // PROBE
+namespace {
 // The triangles of these chunks at a step, in a pass whose table has room for address_bytes. False as put_table says, and the
 // pass is not ended.
 bool draw_chunks(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipelines& pipelines, abi::Raster push, const FrameData& f,
@@ -1148,6 +1155,46 @@ bool draw_chunks(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipel
   const auto view = put_table(c, e, f, first, step, push.step, push.draws, row.address, row.bytes.data());
   if (!view) return false;
   push.meshes = row.address, push.runs = view->runs, push.chunks = view->chunks, push.bits = view->bits;
+  if (std::getenv("PLD_DUMP3D") && !pld_dump3d) {  // PROBE: on lavapipe, whose addresses are this process's
+    const std::size_t meshes = f.set->meshes.size() + [&] { std::size_t n = 0; for ([[maybe_unused]] const auto& x : f.view3d.list->surfaces) ++n; return n; }();
+    std::vector<abi::Mesh> table(meshes);
+    std::memcpy(table.data(), row.bytes.data(), meshes * sizeof(abi::Mesh));
+    pld_dump3d = [table, v = *view, p = push, set = f.set, r = std::vector<ChunkRange>(ranges.begin(), ranges.end())](const char* path) {
+      const auto& step = *reinterpret_cast<const StepUniforms*>(p.step);
+      const auto* runs = reinterpret_cast<const abi::Run*>(v.runs);
+      std::vector<float> vertices;
+      std::vector<U> indices, draws;  // first triangle, triangles, faces left out
+      std::map<std::pair<U, U>, U> seen;
+      U last = UINT32_MAX;
+      for (const auto& range : r)
+        for (U k = range.first; k < range.first + range.count; ++k) {
+          const abi::Chunk& c = set->chunks[k];
+          const auto& run = runs[c.places >> abi::kRunFrom];
+          const auto& place = reinterpret_cast<const abi::Place*>(run.places)[c.place - run.first];
+          const bool mirrored = (place.word & 1) != step.mirrored;
+          if (c.draw != last) last = c.draw, seen.clear(), draws.insert(draws.end(), {U(indices.size() / 3), 0, (c.places & 512) ? 0u : mirrored ? 1u : 2u});
+          draws[draws.size() - 2] += c.triangles;
+          const auto* at = reinterpret_cast<const float*>(table[c.mesh].vertices);
+          const auto* in = reinterpret_cast<const U*>(table[c.mesh].indices) + c.indices;
+          for (U i = 0; i < 3 * c.triangles; ++i) {
+            const auto [it, fresh] = seen.try_emplace({c.mesh, in[i]}, U(vertices.size() / 6));
+            if (fresh)
+              for (int x = 0; x < 3; ++x) {
+                const float* q = at + 6 * std::size_t(in[i]);
+                vertices.push_back(place.turn[x] * q[0] + place.turn[3 + x] * q[1] + place.turn[6 + x] * q[2] + (place.high[x] - step.originHigh[x]) + (place.low[x] - step.originLow[x]));
+                if (x == 2) vertices.insert(vertices.end(), {q[3], q[4], q[5]});
+              }
+            indices.push_back(it->second);
+          }
+        }
+      const U head[] = {step.size[0], step.size[1], U(draws.size() / 3), U(vertices.size() / 6), U(indices.size() / 3)};
+      if (FILE* o = std::fopen(path, "wb")) {
+        std::fwrite(head, 4, 5, o), std::fwrite(step.toClip, 4, 16, o), std::fwrite(draws.data(), 4, draws.size(), o);
+        std::fwrite(vertices.data(), 4, vertices.size(), o), std::fwrite(indices.data(), 4, indices.size(), o), std::fclose(o);
+      }
+      std::fprintf(stderr, "dump: %u x %u, %u draws, %u vertices, %u triangles, %zu chunks of %u\n", head[0], head[1], head[2], head[3], head[4], set->chunks.size(), 1u << v.bits);
+    };
+  }
   constexpr Bytes kMost = UINT32_MAX / 3;  // triangles of one draw
   const auto draw = [&](gpu::Pipeline* with, U from, U to) {
     for (Bytes at = Bytes(from) << push.bits, end = Bytes(to) << push.bits; at < end; at += kMost) {
