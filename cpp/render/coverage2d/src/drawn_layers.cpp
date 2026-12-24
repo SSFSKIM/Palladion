@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 
-#include "maps.h"
+#include "palladion/render/coverage2d/maps.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
 
