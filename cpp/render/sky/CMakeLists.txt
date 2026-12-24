@@ -16,6 +16,10 @@ set_tests_properties(pld_render_sky_gpu_test PROPERTIES TIMEOUT 600)
 pld_test(pld_render_sky_frames_gpu_test SOURCES tests/frames_gpu_test.cpp DEPS ${_frames} pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
 target_include_directories(pld_render_sky_frames_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 set_tests_properties(pld_render_sky_frames_gpu_test PROPERTIES TIMEOUT 600)
+if(APPLE)  # Metal reads its validation switches when the process starts
+  set_tests_properties(pld_render_sky_gpu_test pld_render_sky_frames_gpu_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+endif()
 # What each pass of a package's frames costs. Run by hand (tests/times_main.cpp).
 add_executable(pld-sky-times tests/times_main.cpp)
 target_include_directories(pld-sky-times PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests" "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")

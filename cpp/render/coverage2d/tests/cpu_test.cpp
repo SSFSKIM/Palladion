@@ -123,13 +123,14 @@ TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
           EXPECT_TRUE(at[k] >= at[k + 2] || ((*box)[k] <= at[k] && at[k + 2] <= (*box)[k + 2])) << at[k] << " " << at[k + 2] << " " << (*box)[k] << " " << (*box)[k + 2];
       }
       auto& b = bare.emplace_back(*d);
-      if (d->geometry.kind == GeometryRef::Kind::Whole) {
+      if (d->geometry.kind == GeometryRef::Kind::Whole || d->edge) {
         scene::Path32 path;
-        if (draws.back().kind() == PAINT_PICTURE) path = whole_path(seen[draws.back().gradient]);
+        if (draws.back().whole()) path = whole_path(draws.back().reach(placed));
         for (auto& p : path.points) p = {p[0] - .5f * float(scene.width), .5f * float(scene.height) - p[1]};
         b.geometry = GeometryRef::generated(make_path32({path.verbs.begin(), path.verbs.end()}, {path.points.begin(), path.points.end()})), b.transform = {1, 0, 0, 1, 0, 0};
+        if (d->edge) b.fill_rule = schema::FillRule::NonZero;
       }
-      b.picture = nullptr, b.gradient = nullptr, b.field = nullptr, b.form = nullptr, b.rest = nullptr, b.paint = PaintKind::Solid, b.blend = schema::BlendMode::Normal, b.color = {0, 0, 0, d->color[3]};
+      b.picture = nullptr, b.gradient = nullptr, b.field = nullptr, b.form = nullptr, b.edge = nullptr, b.rest = nullptr, b.paint = PaintKind::Solid, b.blend = schema::BlendMode::Normal, b.color = {0, 0, 0, d->color[3]};
     }
     DescriptionBuilder db;
     db.view(*scene.frame->view);
@@ -141,7 +142,7 @@ TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
     testing::n5_lists(*plain, scene.width, scene.height, {}, kCurveTolerance, lists, maps);
     t0::ThreadPool pool(1);
     Output expected;
-    const Paints paints(draws, placed.gradients, from.base ? std::optional(base_colour(*from.base)) : std::nullopt, nullptr, seen, placed.nets.placed, placed.forms);
+    const Paints paints(draws, placed.gradients, from.base ? std::optional(base_colour(*from.base)) : std::nullopt, nullptr, seen, placed.nets.placed, placed.forms, placed.edges);
     Model(pool).render(lists.steps.at(0), expected, {}, kCurveTolerance, maps.at(0), &paints);
 
     CpuExecutor worker(2);

@@ -47,7 +47,7 @@ bool one_value(const CpuStep& step, size_t tile) {
   if (!v.index[tile].length) return true;
   const TileCounts& c = step.counts()[tile];
   const Paints paints = step.paints();
-  return !c.edged && ((paints.gradients.empty() && paints.pictures.empty() && paints.forms.empty()) || std::ranges::none_of(v.tile(tile).subspan(2, c.entries), [&](uint32_t e) {
+  return !c.edged && ((paints.gradients.empty() && paints.pictures.empty() && paints.forms.empty() && paints.edges.empty()) || std::ranges::none_of(v.tile(tile).subspan(2, c.entries), [&](uint32_t e) {
     return e < kBorder && paints[e & kIndexMask].kind() != PAINT_SOLID;
   }));
 }
@@ -62,7 +62,8 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
   const Paints paints = step.paints();
   // Levels are drawn by the paints' kernels, which pack an opaque tile as only the paints' records say. Whether some are left
   // is not asked, so that a step with groups has the same records from the front passes.
-  out.plain = paints.plain() && !paints.groups;
+  // So are colours that are held lower than their alphas: the plain kernels don't know of it.
+  out.plain = paints.plain() && !paints.groups && !paints.above;
   out.above = paints.above;
   out.base = paints.base ? uint32_t(paints.size()) + 1 : 0;
   out.nothing = composite_solids({}, paints);
@@ -160,7 +161,7 @@ void write_streams(const TileLists& lists, const CpuStep& step, std::span<std::b
   put(lists.paints.words.data(), lists.paints.words.size() * 4);
   if (from.groups)
     for (const LevelEnd& e : from.groups->ends) {
-      const std::array<uint32_t, kEndWords> row{e.fixed, std::bit_cast<uint32_t>(e.opacity), e.blend | uint32_t(e.mask) << 4, 0};
+      const std::array<uint32_t, kEndWords> row{e.fixed, std::bit_cast<uint32_t>(e.opacity), e.blend | uint32_t(e.mask) << 4, e.above ? 1u : 0u};
       put(row.data(), sizeof row);
     }
   lists.paints.put_pictures(at);

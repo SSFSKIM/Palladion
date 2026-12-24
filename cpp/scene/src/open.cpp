@@ -199,6 +199,9 @@ std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
     if (n.geometry.kind != eval::NodeGeometry::Kind::Kernel) continue;
     Formula f{n.kernel.hash, {n.kernel.outputs.begin(), n.kernel.outputs.end()}};
     if (seen.insert(f).second) out.push_back(std::move(f));
+    if (n.kernel.value == eval::kNone) continue;
+    Formula number{n.kernel.hash, {n.kernel.value, n.kernel.value, n.kernel.value}};
+    if (seen.insert(number).second) out.push_back(std::move(number));
   }
   return out;
 }
@@ -423,6 +426,8 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       for (std::int32_t m = std::int32_t(i); still && m >= 0 && std::uint32_t(m) != e.view_group;
            m = e.nodes[std::size_t(m)].parent)
         still = e.nodes[std::size_t(m)].layout.empty() && e.nodes[std::size_t(m)].travels.empty();
+      // Nor one beside another node, it or what holds it: what fades it there is not on its way up to the group.
+      for (std::int32_t m = std::int32_t(i); still && m >= 0; m = e.nodes[std::size_t(m)].parent) still = !e.nodes[std::size_t(m)].ordered;
       o.moves_only[i] = still;
     }
     for (std::uint32_t i = 0; i < count; ++i) {

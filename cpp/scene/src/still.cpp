@@ -80,16 +80,6 @@ void StillFinder::take_paint(std::uint32_t node) {
   }
 }
 
-// Of one that may stand beside others (Node.order_by): where that is, whether it shows there, and what stands before it.
-void StillFinder::take_beside(std::uint32_t node) {
-  constexpr P kThere[] = {P::Order, P::Visible, P::ZIndex, P::PaintRank};
-  const eval::Ordered* by = e_.nodes[node].ordered;
-  if (!by) return;
-  take_properties(node, kThere);
-  for (const std::uint32_t n : by->reach)
-    for (std::int32_t m = std::int32_t(n); m >= 0; m = e_.nodes[std::size_t(m)].parent) take_properties(std::uint32_t(m), kThere);
-}
-
 void StillFinder::take_size(std::uint32_t node) {
   const eval::NodePrep& p = e_.nodes[node];
   const bool laid = !p.layout.empty() || !p.travels.empty();
@@ -127,6 +117,7 @@ void StillFinder::follow(std::uint32_t slot) {
         for (std::uint32_t set : use.sets) take_properties(set, eval::kSetProps);
         for (std::uint32_t stop : use.stops) take_properties(stop, eval::kStopProps);
       });
+      if (p.edge) p.edge->each_value([&](std::uint32_t of, std::span<const P> ids) { take_properties(of, ids); });
       break;
     case Kind::Content: break;
   }
@@ -158,7 +149,7 @@ void StillFinder::changes_of(std::span<const std::uint32_t> nodes, const Varies:
     take_place(n, p.clipped_curve || p.lattice);  // one cut to the view and a lattice are made for where they stand in the scene
     take_paint(n);
     for (std::int32_t m = std::int32_t(n); m >= 0 && (alone_ || std::uint32_t(m) != space_); m = e_.nodes[std::size_t(m)].parent) {
-      if (std::uint32_t(m) != space_) take_properties(std::uint32_t(m), kOrderProps), take_beside(std::uint32_t(m));
+      if (std::uint32_t(m) != space_) take_properties(std::uint32_t(m), kOrderProps);
       if (const std::int32_t mask = e_.nodes[std::size_t(m)].mask; mask >= 0) take_paint(std::uint32_t(mask));
       if (std::uint32_t(m) == space_) break;
     }

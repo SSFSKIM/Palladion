@@ -22,6 +22,10 @@
 #include "slug.h"
 
 namespace palladion::render::view3d {
+// A film: a radiant surface of so little opacity that its order among others cannot be seen (shaders/view3d/see_through.slang).
+// Two of them in the wrong order are wrong by the product of their opacities times the difference of their colours. It holds
+// still while the shutter is open: engine.shutter blends it into what is behind it, with whose surface it then goes.
+constexpr float kFilm = 1.f / 64;
 namespace {
 
 using std::size_t;
@@ -399,14 +403,14 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   uint32_t entries = 0;
   for (size_t r = 0; r < s.runs.size(); ++r)
     for (uint32_t i = 0; s.runs[r].run->images && i < s.runs[r].run->draws.size(); ++i)
-      if (const auto& maps = s.runs[r].run->draws[i].maps; !maps.empty()) {
+      if (const auto& d = s.runs[r].run->draws[i]; !d.maps.empty() || says_more(d)) {
         const uint32_t first = p.record_count * kImagesARecord + entries;
         p.images.push_back({s.runs[r].first + i, first});
         look_at(p, s.runs[r], r, i).meta[0] |= first << kFirstImageFrom;
-        entries += uint32_t(maps.size()) + 1;
+        entries += uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0);
       }
   p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
-  if (entries && p.record_count > (1u << (32 - kFirstImageFrom)) / kImagesARecord) throw std::invalid_argument("view3d: too many images on surfaces");
+  if (entries && p.record_count > (1u << (32 - kFirstImageFrom)) / kImagesARecord) throw std::invalid_argument("view3d: too many images and lines on surfaces");
   p.records.resize(size_t(p.steps3d) * p.record_count);
   for (uint32_t k = 0; k < p.steps3d; ++k)
     for (const auto& on : p.images) {
@@ -416,6 +420,17 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         const float strength = m.kind == schema::SurfaceMapKind::Cut ? (float(least_alpha(s.draw(on.draw).cut)) - .5f) / 255 : m.strength;
         const abi::SurfaceImage e{{t[0], t[2], t[4]}, strength, {t[1], t[3], t[5]}, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u), 0, 0};
         std::memcpy(to += sizeof e, &e, sizeof e);
+      }
+      if (const auto& lines = s.draw(on.draw).lines) {
+        abi::SurfaceLines l{};
+        for (size_t c = 0; c < 3; ++c) l.color[c] = float(srgb_decode(lines->color[c]));
+        l.opacity = lines->color[3];
+        // From one end to the other, both with a line; one alone runs through the middle.
+        const uint32_t count[2] = {lines->u, lines->v};
+        for (size_t a = 0; a < 2; ++a) l.every[a] = float(count[a] == 1 ? 1 : count[a] ? count[a] - 1 : 0), l.from[a] = count[a] < 2 ? .5f : 0;
+        l.from[0] += l.every[0] * lines->part[0], l.every[0] *= lines->part[1] - lines->part[0];
+        l.width = float(double(lines->width) / view.frame_size[1] * height);
+        std::memcpy(to + sizeof l, &l, sizeof l);
       }
     }
   for (std::size_t l = 0; l < lists.size(); ++l) {
@@ -649,9 +664,21 @@ void each_placed(const scene::Scene3& s, F&& f) {
 }
 }  // namespace
 
-std::array<double, 16> card_clip(const scene::FrameDescription& d, size_t card, uint32_t width, uint32_t height) {
-  const auto& cam = d.view->steps.front();
-  return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(d.scene3->cards.at(card).plane.front())).m;
+std::array<double, 16> card_clip(const scene::FrameDescription& d, size_t card, uint32_t width, uint32_t height, uint32_t step) {
+  const auto& cam = at_step(d.view->steps, step);
+  return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(at_step(d.scene3->cards.at(card).plane, step))).m;
+}
+
+std::array<double, 16> card_clip_at(const scene::FrameDescription& d, size_t card, uint32_t width, uint32_t height, double sixteenths) {
+  const scene::EyeBetween eye(d.view->steps);
+  const auto& plane = d.scene3->cards.at(card).plane;
+  const M4 there = plane.size() > 1 ? M4{scene::Between(of(plane.front()).m, of(plane.back()).m).at(sixteenths)} : of(plane.front());
+  return mul(mul(projection(eye.lens(sixteenths), double(width) / height), inverse(M4{eye.world_from_view(sixteenths)})), there).m;
+}
+
+std::array<double, 16> draw_clip(const scene::FrameDescription& d, uint32_t draw, uint32_t width, uint32_t height, uint32_t step) {
+  const auto& cam = at_step(d.view->steps, step);
+  return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(seen_from(at_step(d.scene3->draw(draw).model, step), d.scene3->origin))).m;
 }
 
 void widen(float (&clip)[16], uint32_t width, uint32_t height, const std::array<uint32_t, 2>& to, uint32_t margin) {
@@ -675,9 +702,9 @@ static uint32_t flags_of(const scene::Draw3& d) {
   uint32_t flags = (d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) |
                    (d.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u) | (d.double_sided ? kFlagDoubleSided : 0u);
   for (const scene::SurfaceMap& m : d.maps) flags |= 1u << kImageKindsFrom << uint32_t(m.kind);
-  return flags;
+  return says_more(d) ? flags | kFlagMore : flags;
 }
-// Beside a chunk's run; a look has its first image's entry from kFlagColoured on.
+// Beside a chunk's run.
 static uint32_t chunk_flags(const scene::Draw3& d) { return flags_of(d) | (d.color_by ? kFlagColoured : 0u); }
 abi::Look look_of(const scene::Draw3& d) {
   abi::Look l{};
@@ -787,6 +814,7 @@ std::vector<DrawList::Surface> DrawList::surfaces_of(const scene::Scene3& s, uin
   uint32_t group = 0;
   for (const exprnodes::Group& g : exprnodes::groups_of(s)) {
     for (const exprnodes::Member& m : g.members) {
+      if (m.value) continue;  // no surface, but the numbers of the one before it
       const scene::Kernel& k = s.draw(m.draw).kernel;
       const uint32_t steps = exprnodes::leaf_steps(k);
       if ((steps != 1 && steps != steps3d) || (k.leaf_count && k.params.size() != size_t(steps) * k.leaf_count))
@@ -800,12 +828,14 @@ std::vector<DrawList::Surface> DrawList::surfaces_of(const scene::Scene3& s, uin
 }
 DrawList::Part DrawList::part(const scene::Draw3& d) {
   if (!d.translucent) return Part::Opaque;
-  if (d.domain != schema::RadiometricDomain::SceneReferred || !(d.material.base_color[3] > 0)) return Part::Others;
-  return d.glass ? Part::Glass : Part::Fading;
+  const bool still = d.model.size() == 1 && (d.kind != scene::Draw3::Kind::Kernel || exprnodes::leaf_steps(d.kernel) == 1);
+  const bool film = still && d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred;
+  if (d.domain != schema::RadiometricDomain::SceneReferred || !(d.material.base_color[3] > 0)) return film ? Part::OtherFilm : Part::Others;
+  return d.glass ? film ? Part::GlassFilm : Part::Glass : film ? Part::FadingFilm : Part::Fading;
 }
 
 DrawList::Images DrawList::images(uint32_t draw) const {
-  constexpr uint32_t kCut = 1u << kImageKindsFrom << uint32_t(schema::SurfaceMapKind::Cut), kAny = (1u << (kImageKindsFrom + 6)) - (1u << kImageKindsFrom);
+  constexpr uint32_t kCut = 1u << kImageKindsFrom << uint32_t(schema::SurfaceMapKind::Cut), kAny = (1u << (kImageKindsFrom + 6)) - (1u << kImageKindsFrom) | kFlagMore;
   return flags[draw] & kCut ? Images::Holes : flags[draw] & kAny ? Images::Some : Images::None;
 }
 
@@ -816,7 +846,7 @@ DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
   for (const auto& placed : s.runs) l.runs.push_back(placed.first);
   l.surfaces = surfaces_of(s, steps3d);
   for (const Surface& surface : l.surfaces) l.surface_groups = std::max(l.surface_groups, surface.group + 1);
-  std::array<std::vector<uint32_t>, 4> parts;
+  std::array<std::vector<uint32_t>, size_t(Part::OtherFilm) + 1> parts;
   s.each_draw([&](uint32_t i, const scene::Draw3& d) {
     const bool formula = d.kind == scene::Draw3::Kind::Kernel;
     l.meshes.push_back(formula ? ir::Hash{} : d.mesh);
@@ -825,8 +855,11 @@ DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
     if (l.flags.back() & kFlagDisplay) l.display[i / 32] |= 1u << (i % 32);
     if (!formula || l.surface(i)) parts[size_t(l.parts_.back())].push_back(i);
   });
-  for (const auto& p : parts) l.order.insert(l.order.end(), p.begin(), p.end());
-  l.fading = uint32_t(parts[0].size()), l.glass = l.fading + uint32_t(parts[1].size()), l.others = l.glass + uint32_t(parts[2].size());
+  std::array<uint32_t, size_t(Part::OtherFilm) + 1> first{};
+  for (size_t k = 0; k < parts.size(); ++k) first[k] = uint32_t(l.order.size()), l.order.insert(l.order.end(), parts[k].begin(), parts[k].end());
+  const auto at = [&](Part p) { return first[size_t(p)]; };
+  l.fading = at(Part::Fading), l.films = at(Part::FadingFilm), l.glass = at(Part::GlassFilm), l.films_end = at(Part::Glass);
+  l.others = at(Part::Others), l.other_films = at(Part::OtherFilm);
   return l;
 }
 bool DrawList::holds(uint32_t first, std::span<const scene::Draw3> draws) const {

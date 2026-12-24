@@ -183,7 +183,7 @@ struct Flat {
 Flat flatAt(uint i) {
     if (i < g.empties) {
         const uint4 base = baseColor();
-        return Flat(g.tiles[i], based() ? packY5(base, float4(0.0f)) : uint4(0u), 0u);
+        return Flat(g.tiles[i], based() ? recordOf(base, float4(0.0f)) : uint4(0u), 0u);
     }
     let pair = g.tiles + g.list + 2u * (i - g.empties);
     let value = g.tiles + g.values + 5u * pair[1];

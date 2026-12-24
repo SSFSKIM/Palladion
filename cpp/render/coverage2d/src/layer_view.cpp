@@ -8,7 +8,7 @@
 #include <stdexcept>
 
 #include "layer_stack.h"
-#include "maps.h"
+#include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/transfer.h"
 #include "palladion/render/tier0/strips.h"
 #include "palladion/scene/compose.h"
@@ -353,13 +353,13 @@ void open_windows(std::vector<std::vector<Seen>>& all, std::vector<std::pair<Lay
 
 // Of a step's draws those that are read, by draw.
 std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
-                              const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> drawn) {
+                              const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> drawn, float unit) {
   using namespace maps;
   std::vector<Seen> out;
   const scene::OverlayStep& s = *frame.overlay.at(step);
   if (s.over_scene) return out;
   out.resize(s.draws.size());
-  const float unit = float(width) / frame.view->frame_size[0];
+  if (!(unit > 0)) unit = float(width) / frame.view->frame_size[0];
   for (size_t i = 0; i < s.draws.size(); ++i) {
     const scene::Draw2* d = s.draws[i];
     if (!d->picture || d->rest || !d->picture->soft || !(d->picture->kept > 0) || !(d->color[3] * d->opacity > 0) || !scene::composed_shows(*d, s.header)) continue;
@@ -392,14 +392,14 @@ std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const sce
 }
 
 std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
-                                                const std::shared_ptr<LayerCells>& cells, bool cut, std::span<const ir::Hash> anew, bool windows) {
+                                                const std::shared_ptr<LayerCells>& cells, bool cut, std::span<const ir::Hash> anew, bool windows, float unit) {
   auto out = std::make_shared<FrameLayers>();
   auto drawn = std::make_shared<scene::FrameDescription>(frame);
   drawn->overlay.clear();
   bool any = false;
   std::vector<std::vector<Seen>> all;
   for (size_t k = 0; k < frame.overlay.size(); ++k)
-    all.push_back(frame.overlay[k] ? seen_layers(frame, k, width, height, resources, cells, anew) : std::vector<Seen>{});
+    all.push_back(frame.overlay[k] ? seen_layers(frame, k, width, height, resources, cells, anew, unit) : std::vector<Seen>{});
   if (windows) open_windows(all, out->windows);
   for (size_t k = 0; k < frame.overlay.size(); ++k) {
     const auto& step = frame.overlay[k];

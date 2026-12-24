@@ -109,6 +109,7 @@ struct Roots {
           append_node(g, ps->x());
           append_node(g, ps->y());
           append_node(g, ps->z());
+          if (const S::ColorBy* c = s->color_by(); c && c->value() == S::SurfaceValue::Formula) append_node(g, c->formula());
         }
       } else if (const S::Form* f = n.kind_as_Form()) {
         append(g, f->values());
@@ -834,7 +835,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     }
     for (const std::uint32_t a : above) {
       constexpr S::PropertyId ids[] = {S::PropertyId::StrokeScale, S::PropertyId::Opacity, S::PropertyId::Visible,
-                                       S::PropertyId::LayerOpacity};
+                                       S::PropertyId::LayerOpacity, S::PropertyId::Brightness};
       wait(s, a, ids), wait_place(s, a);
     }
     // Where each of those that may be ordered stands, and whether that place shows.
@@ -963,6 +964,13 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
         if (list >= count) continue;
         for (std::uint32_t c : children[list])
           for (S::PropertyId p : kStopProps) waits_for(gradient(i), prop(c, p));
+      }
+      if (const std::uint32_t e = edge_of(*comp->nodes()->Get(i)); e < count) {
+        wait(gradient(i), e, kEdgeProps);
+        for (std::uint32_t c : children[e])
+          if (comp->nodes()->Get(c)->kind_type() == S::NodeKind::EdgePlace) wait(gradient(i), c, kEdgePlaceProps);
+        if (const std::uint32_t list = stops_of(*comp->nodes()->Get(e)); list < count)
+          for (std::uint32_t c : children[list]) wait(gradient(i), c, kStopProps);
       }
       if (const S::Path2D* path = comp->nodes()->Get(i)->kind_as_Path2D())
         each_drawing(*path, [&](const auto& drawing) {

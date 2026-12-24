@@ -21,7 +21,7 @@ computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. 
 after the build starts from the `.pldn` and needs no Python (`palladion render` does the same
 from the package alone).
 
-In the finished video (`--encode` with a `master` preset), frames with 3D in them have motion blur, by a film
+In the finished video (`--encode` with a `master` preset), frames with 3D or a layer in the world have motion blur, by a film
 camera's shutter, 180 degrees, where the frame loop draws them: on Linux so far. Frames of 2D alone are
 sharp, and so is every other picture. `--shutter-angle` draws motion blur of that shutter length in every picture and in the video, 1 to
 360 degrees: 360 is the whole frame. `--shutter-steps`, 1 to 8, asks for plain steps instead, for whoever
@@ -62,8 +62,9 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        `palladion preview` keeps (spare.py), and the seconds it took from the SDK's
                        import, or from the spare taking it, to `palladion.run`; and `where` they went,
                        function by function, when the scene took more than 5 s to reach the build,
-                       which the run prints too (palladion/core/watch.py). `cached`: what each function
-                       marked `P.cached` saved or why it can't be kept (palladion/results)
+                       which the run prints too, and `numbers`, the functions worth a `P.cached`
+                       (palladion/core/watch.py). `cached`: what each function marked
+                       `P.cached` saved or why it can't be kept (palladion/results)
 
 The frame cache (FD6, FD14) is the present renderer's; the frame loop, which draws the frame, the sheet
 and the video ($PALLADION_FRAME_PATH, `.doperpowers/repo-facts.md`), keeps no frames. Every job of
@@ -173,6 +174,7 @@ EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON, EXIT_UNBOUND = 0, 1, 2, 3, 4
 # In the environment of a film's scenes (palladion/film/run.py). Where the film has a video: "first" for those it waits
 # for, "again" for one that seems not to have changed; else "1".
 FILM_SHOT = "PALLADION_FILM_SHOT"
+FILM_FRAME = "PALLADION_FILM_FRAME"  # of the one that seems to show the film's `--at`: the film's picture, which it draws
 
 # Seconds a build may run before its daemon is taken for hung and killed, which ends every job on it. A
 # 30-minute film built in 2 minutes on a 16-core host. The daemon itself bounds each typesetting call, the
@@ -296,7 +298,7 @@ def _parser(strict: bool) -> _Parser:
     p.add_argument("--size", default=None, help="output size WxH, replacing the preset's")
     p.add_argument("--shutter-angle", type=_up_to(360), default=0, metavar="DEGREES",
                    help="motion blur of this shutter length, 1 to 360 degrees (360 is the whole frame); without this or "
-                        "--shutter-steps frames with 3D have 180 in a video of a master preset on Linux, and nothing else has any")
+                        "--shutter-steps frames with 3D or a layer in the world have 180 in a video of a master preset on Linux, no others")
     p.add_argument("--shutter-steps", type=_up_to(8), default=0, metavar="N",
                    help="plain steps, 1 to 8, for a certain number of them: over --shutter-angle, or 180 degrees; 1 is no blur")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
@@ -879,7 +881,7 @@ class Runner:
         built = next(j for j in reversed(self.report["jobs"]) if j["job"] == "build")
         rate = Fraction(*built["rate"])
         index, end = _frame_at(at, built["frames"], rate), built["frames"] / rate
-        if at > end:
+        if at > end and not os.environ.get(FILM_FRAME):  # then it is no time that the author gave
             print(f"palladion: --at {float(at):g} is past the scene's end ({float(end):g} s): this is its last frame",
                   file=sys.stderr)
         b = flatbuffers.Builder(256)
@@ -1651,9 +1653,8 @@ def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) ->
 
 
 def _tell_the_time(report: dict | None = None) -> None:
-    """Says where a slow script's time went, and what its marked functions (`P.cached`) saved; once."""
-    hint = "" if results.marked() else "    A function that only computes numbers is computed once if it is marked @P.cached."
-    where, kept = watch.end(hint), results.end()
+    """Says where a slow script's time went, which functions to mark `P.cached`, and what the marked ones saved; once."""
+    where, kept = watch.end(results.marked()), results.end()
     if report is not None:
         report["builder"] |= where
         report |= kept
@@ -1700,6 +1701,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     want_encode = flags.encode or flags.all
     cache = not flags.no_cache
     size, strip = _size(flags.size), _strip(flags.strip)
+    of_film = os.environ.get(FILM_FRAME)
+    picture = Path(of_film) if of_film else out / f"{stem}.frame.png"
     core = getattr(scene, "core", scene)  # the vocabulary's scene holds the core one
     if core.look is None:
         core.look = os.environ.get(FILM_LOOK) or None
@@ -1754,7 +1757,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if measuring is not None and runner.client is not None:  # connected by the plays, maybe before it
                 runner._same_build(runner.client)
             if flags.at is not None and (runner.first is None or runner.first.failed()):  # else begun by the plays
-                runner.first_frame(scene, script_path, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)
+                runner.first_frame(scene, script_path, picture, flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
             wire = to_wire()
         _tell_the_time(runner.report)
@@ -1767,9 +1770,15 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         if not runner.build(wire, package):
             status = EXIT_ERROR
         else:
-            if flags.at is not None and not runner.frame_again(package, out / f"{stem}.frame.png", flags.preset, size,
-                                                               flags.at, cache=cache):
-                status = EXIT_ERROR
+            if flags.at is not None:
+                try:
+                    drawn = runner.frame_again(package, picture, flags.preset, size, flags.at, cache=cache)
+                except DaemonError:
+                    if not of_film:
+                        raise
+                    drawn = False
+                if not drawn and not of_film:  # a film asks for its picture again, once it knows what it shows
+                    status = EXIT_ERROR
             runner.report["generated"] = _generated_keys(wire)
             if want_lint and not runner.lint(package, out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]),
                                              strict=flags.strict):

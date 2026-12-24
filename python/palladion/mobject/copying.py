@@ -198,6 +198,8 @@ def _name(memo: dict) -> None:
         if isinstance(n, Node):
             if (lit := n.__dict__.get("lit")) is not None:
                 n.lit = lit.under(memo)
+            if (edged := n.__dict__.get("edged")) is not None:
+                n.edged = edged.under(memo)
             for name in n.NAMES:
                 use = getattr(n, name)
                 at = use.node if isinstance(use, PaintUse) else use
@@ -415,7 +417,30 @@ def copy_at_poses(handle, family, poses: dict, memo: dict, line: int):
         _alias(real, new, memo)
         new._unfilled = not fills(real, line)
 
-    return copy_placed(handle, memo, family=family)
+    made = copy_placed(handle, memo, family=family)
+    for real in family:  # the names a line since then gave the real one's parts
+        shadow, new = poses.get(id(real)), memo.get(id(real))
+        if shadow is None or new is None or new is real:
+            continue
+        for name, v in vars(real).items():
+            if name[0] != "_" and name != "node" and (name not in vars(new) or _holds_objects(v)):
+                vars(new)[name] = _copy_value(_as_posed(v, poses), memo)
+    return made
+
+
+def _holds_objects(v) -> bool:
+    if isinstance(v, (list, tuple, dict)):
+        return any(map(_holds_objects, v.values() if isinstance(v, dict) else v))
+    return isinstance(v, Mobject)
+
+
+def _as_posed(v, poses: dict):
+    """`v`, a name's value, with each object in it as it stands at the line."""
+    if isinstance(v, Mobject):
+        return poses.get(id(v), v)
+    if type(v) in (list, tuple):
+        return type(v)(_as_posed(x, poses) for x in v)
+    return {k: _as_posed(x, poses) for k, x in v.items()} if type(v) is dict else v
 
 
 def read_in_copy(memo: dict):

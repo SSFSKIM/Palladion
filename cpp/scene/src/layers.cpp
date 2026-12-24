@@ -201,7 +201,7 @@ bool LayerRule::beside(std::uint32_t node, const Scene& sc) const {
 
 LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step, const Scene& sc, std::int64_t frame) {
   const eval::NodePrep& p = e_.nodes[l.node];
-  if (p.lattice || p.clipped_curve || p.whole || l.apart || beside(l.node, sc)) return {};
+  if (p.lattice || p.clipped_curve || p.whole || l.apart) return {};
   bool strokes = false;
   for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
     if (d->place == Place::Own || d->geometry.kind == GeometryRef::Kind::Whole) return {};
@@ -313,7 +313,7 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
         c.width_in_view = 0;
         c.entity = 0;
         if (c.stroke) c.stroke->width = float((in_view ? d->width_in_view : double(d->stroke->width)) / size);
-        own(c.geometry.path), own(c.gradient), own(c.picture), own(c.field), own(c.form);
+        own(c.geometry.path), own(c.gradient), own(c.picture), own(c.field), own(c.form), own(c.edge);
         draws.push_back(std::move(c));
       }
     }
@@ -345,10 +345,10 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
   Stretch still = about(times_.world[l].content, world_[l][0], frame);
   if (still.length() <= kReach || all.empty() || !std::ranges::all_of(seen.seen, [](const OverlayHeader& m) { return reads_kept(m.transform); })) return nullptr;
   if (std::ranges::any_of(all, [&](const Listed& x) { return beside(x.node, sc); })) return nullptr;
+  if (may_pass_white(step)) return nullptr;  // light past white is more than a kept part's words hold
   bool strokes = false;
   for (const Draw2* d : step.draws) {
-    // A picture is read as the frame reads it, and light past white is more than a kept part's words hold.
-    if (d->geometry.kind == GeometryRef::Kind::Whole || d->brightness > 1) return nullptr;
+    if (d->geometry.kind == GeometryRef::Kind::Whole) return nullptr;  // a picture is read as the frame reads it
     strokes = strokes || d->stroke;
   }
   // How large its space is in the frame as it was laid out, so in numbers that no movement of the camera is in.
@@ -399,6 +399,7 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
 
 std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<const OverlayStep>& step, std::span<const Listed> all,
                                                       const Scene& sc, std::int64_t frame, bool check) {
+  // Groups are taken by the nodes above each: its caller leaves out a step in which one stands beside another (Writer::layer).
   // The runs: whole groups, and draws in none.
   struct Found {
     std::size_t first, end;  // in `all`
