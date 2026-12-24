@@ -74,7 +74,13 @@
      "rendered": 2705,
      "renderer": "loop",
      "loop_refused": null
-    }
+    },
+    "firsts": [
+     2.735
+    ],
+    "disturbed": [
+     2.777
+    ]
    },
    "fourier": {
     "nothing": {
@@ -122,7 +128,13 @@
      "rendered": 2489,
      "renderer": "loop",
      "loop_refused": null
-    }
+    },
+    "firsts": [
+     7.215
+    ],
+    "disturbed": [
+     8.03
+    ]
    },
    "vector_spaces": {
     "nothing": {
@@ -170,7 +182,13 @@
      "rendered": 2926,
      "renderer": "loop",
      "loop_refused": null
-    }
+    },
+    "firsts": [
+     2.072
+    ],
+    "disturbed": [
+     2.176
+    ]
    },
    "ivt": {
     "nothing": {
@@ -218,7 +236,13 @@
      "rendered": 2600,
      "renderer": "loop",
      "loop_refused": null
-    }
+    },
+    "firsts": [
+     31.961
+    ],
+    "disturbed": [
+     36.321
+    ]
    },
    "orbits": {
     "nothing": {
@@ -266,7 +290,13 @@
      "rendered": 3238,
      "renderer": "loop",
      "loop_refused": null
-    }
+    },
+    "firsts": [
+     8.113
+    ],
+    "disturbed": [
+     8.109
+    ]
    }
   },
   "3840x2160": {
@@ -438,18 +468,23 @@
  },
  "passes": {
   "accumulation": [
-   11.1
+   11.1,
+   11.2
   ],
   "fourier": [
+   21.8,
    21.9
   ],
   "vector_spaces": [
+   10.0,
    10.2
   ],
   "ivt": [
-   89.9
+   89.9,
+   90.0
   ],
   "orbits": [
+   28.7,
    31.3
   ]
  }

@@ -7,7 +7,7 @@ C11's record: what was timed and compared, on which scenes, and how far it carri
 | | Seconds | Measured on |
 |---|---:|---|
 | Five minutes of a new author's mathematics | 37, made again 22 | [four shots](unseen-1-49.md) |
-| of their science | 56, again 45 | four |
+| of their science | 55, again 45 | four |
 | of their 3D | 229, again 210; again without motion blur 82 | four, their light baked |
 | of their illustrated film | 479, again 470; again without motion blur 208 | one film |
 | Five minutes of our own library's mathematics, science, 3D and film | 7.5, 10.3, 16 to 31, 28 | [its shots](library/README.md) on the forty-seventh, whose 3D had neither blur nor lamps |

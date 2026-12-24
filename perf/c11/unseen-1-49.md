@@ -1,6 +1,6 @@
 # The thirteen shots, on the forty-ninth landing
 
-**A new author's five minutes of mathematics are finished in 37 s where the forty-eighth took 62, of science in 56 where it took 73, of 3D in 229 where it took 256.** The illustrated film stands at 479, from 490. No subject is at its aim: mathematics
+**A new author's five minutes of mathematics are finished in 37 s where the forty-eighth took 62, of science in 55 where it took 73, of 3D in 229 where it took 256.** The illustrated film stands at 479, from 490. No subject is at its aim: mathematics
 and science take 6 times as long, 3D 2.5 to 3.8 times, the film 16.
 
 These are the shots of [the first unseen set](unseen-1.md) and [the forty-eighth's page](unseen-1-48.md) once more. They
@@ -9,7 +9,7 @@ are development shots by now, so nothing here shows that an aim is met by what a
 | Seconds for five minutes | Aim | the landing before | **the first time** | again | the first time without blur | 4K, the first time | again |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | mathematics | 6 | 61.6 | **36.6** | 21.6 | has none | – | – |
-| science | 10 | 72.7 | **55.7** | 45.0 | 28.3 | – | – |
+| science | 10 | 72.7 | **55.2** | 45.0 | 27.8 | – | – |
 | 3D with light | 60 and 90 | 256 | **229** | 210 | 90.4 | – | – |
 | illustrated film | 30 | 490 | **479** | 470 | 213 | – | – |
 
@@ -23,8 +23,8 @@ baked their light, since the library had no lamp that casts a shadow, so nothing
 | `accumulation` | 2.7 | **2.6** | 1.8 | has none | – | – |
 | `fourier` | 7.1 | **7.1** | 3.5 | has none | – | – |
 | `vector_spaces` | 2.0 | **2.1** | 1.9 | has none | – | – |
-| `ivt` | 31.7 | **14.0** | 8.0 | has none | – | – |
-| `orbits` | 7.5 | **7.7** | 4.7 | has none | – | – |
+| `ivt` | 31.7 | **14.1** | 8.0 | has none | – | – |
+| `orbits` | 7.5 | **7.4** | 4.7 | has none | – | – |
 | `kirchhoff` | 21.4 | **12.1** | 10.0 | 4.3 | – | – |
 | `forces` | 21.5 | **18.1** | 16.1 | 6.1 | – | – |
 | `rotation` | 2.2 | **2.3** | 1.8 | has none | – | – |
@@ -36,7 +36,7 @@ baked their light, since the library had no lamp that casts a shadow, so nothing
 
 ## What made it quicker
 
-- **What follows the time costs a frame only while it moves** ([#914](https://github.com/SSFSKIM/Palladion/pull/914)): `ivt`, whose scene is nearly all described by the processors, 31.7 → 14.0 s,
+- **What follows the time costs a frame only while it moves** ([#914](https://github.com/SSFSKIM/Palladion/pull/914)): `ivt`, whose scene is nearly all described by the processors, 31.7 → 14.1 s,
   and again 15.0 → 8.0.
 - **The picture over a blurred 3D frame has room for what is in it, and no more** ([#929](https://github.com/SSFSKIM/Palladion/pull/929)): `kirchhoff` 21.4 → 12.1 s, `forces` 21.5 → 18.1.
 - **A frame's 3D costs the processors less** ([#870](https://github.com/SSFSKIM/Palladion/pull/870), #914), and surfaces without a picture on them are drawn by a program that knows of none: `saddle` 47.7 → 38.0 s, `container_port` 33.2 → 27.9, `hub_gear` 34.4 → 31.8.
@@ -45,7 +45,7 @@ baked their light, since the library had no lamp that casts a shadow, so nothing
 
 ## What is left
 
-- **Mathematics waits for its curves,** worked out anew in every frame. C3's work on them is built and for the fiftieth: 70 → 13 s for the first five minutes of the four without 3D.
+- **Mathematics waits for its curves,** worked out anew in every frame. C3's work on them is built and for the fiftieth: 62 → 13 s for the first five minutes of the four without 3D.
   Below, two trees that differ in nothing else, both older than the forty-ninth's end.
 - **Blur costs these seven 2.3 to 3.1 times their time.** Without it the first five minutes of 3D take 90 s. The aims have it in them.
 - **The first time costs what the plan costs:** each frame is described once to plan the video and once more to draw it, which is the most of `ivt`'s and `fourier`'s difference between the two columns.
@@ -54,10 +54,10 @@ baked their light, since the library had no lamp that casts a shadow, so nothing
 
 | Seconds a video | first, before | **first, after** | again, before | again, after | whole command, before | after | 4K first, before | after |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `accumulation` | 2.8 | **2.7** | 2.0 | 1.9 | 5.0 | 4.9 | 5.4 | 5.3 |
-| `fourier` | 8.0 | **2.2** | 3.7 | 2.0 | 8.2 | 3.3 | 10.3 | 5.0 |
-| `vector_spaces` | 2.2 | **2.1** | 1.9 | 2.0 | 3.2 | 3.3 | 5.1 | 5.2 |
-| `ivt` | 36.3 | **2.4** | 15.1 | 2.0 | 34.8 | 5.1 | 32.0 | 4.9 |
+| `accumulation` | 2.7 | **2.7** | 2.0 | 1.9 | 5.0 | 4.9 | 5.4 | 5.3 |
+| `fourier` | 7.2 | **2.2** | 3.7 | 2.0 | 8.2 | 3.3 | 10.3 | 5.0 |
+| `vector_spaces` | 2.1 | **2.1** | 1.9 | 2.0 | 3.2 | 3.3 | 5.1 | 5.2 |
+| `ivt` | 32.0 | **2.4** | 15.1 | 2.0 | 34.8 | 5.1 | 32.0 | 4.9 |
 | `orbits` | 8.1 | **5.6** | 5.6 | 5.1 | 9.8 | 6.9 | 15.0 | 13.8 |
 
 ## What an author waits for
@@ -104,7 +104,7 @@ One more video of each, watched every fifth of a second. *Processors at work* co
 ## How it was read
 
 [Record](unseen/1/reading-49.json) and [the same without blur](unseen/1/reading-49-sharp.json), 2026-12-24, on `palladion-l4-spot2`, to itself: `9b512e70e` of the landing with the reading's tools. What came after it
-until the landing closed is in tests and build files only. A figure is the mean of READS; a first video during which others kept a processor or more busy is told apart in the record and left out. The GPU's compiled programs are kept
+until the landing closed is in tests and build files only. A figure is the mean of two readings, or of the two undisturbed ones of three; a first video during which others kept a processor or more busy is told apart in the record and left out. The GPU's compiled programs are kept
 from one daemon to the next, as a user's cache keeps them; the forty-eighth's reading compiled them anew, which cost its first videos up to a second. [The curves, before](unseen/1/reading-curves-before.json)
 and [after](unseen/1/reading-curves-after.json).
 
