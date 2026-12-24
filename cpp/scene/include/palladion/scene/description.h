@@ -260,6 +260,8 @@ inline Mat4 seen_from(const Pose& p, const Vec3d& origin) {
 }
 
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.
+struct ShaderCall;
+
 struct Draw3 {
   enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1 };
   Kind kind = Kind::Mesh;
@@ -270,6 +272,9 @@ struct Draw3 {
   std::optional<ValueColor> color_by;
   std::vector<SurfaceMap> maps;  // by kind; no FrameSnapshot holds one
   float cut = 0;                 // of a Cut's
+  /// The shader that gives its material at every point (ShaderPoint::SurfaceMaterial): then `material` is its base colour
+  /// alone. No FrameSnapshot holds one.
+  std::shared_ptr<const ShaderCall> shader;
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;
@@ -310,7 +315,8 @@ struct Run3 {
   bool display = false;      // is display-referred,
   bool formula = false;      // is a kernel surface,
   bool coloured = false;     // has a colour by value,
-  bool images = false;       // or images on it
+  bool images = false;       // or images on it,
+  bool shaded = false;       // or a shader's material
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
   /// Of a run that frames share, a number no other run of this process has; 0 of a frame's own. What a
   /// reader keeps of more than the look (the entity ids) goes by it: an address may come again for
@@ -539,6 +545,7 @@ struct ShaderCall {
   schema::ReachUnit reach_unit = schema::ReachUnit::Frame;
   float reach = 0;
   std::uint32_t shader = 0;  // its place in Baked.shaders, for whoever draws it; in no hash
+  bool finite = true;        // whether the scene gave it finite numbers alone; else no frame has it. In no hash
   Hash hash;
 };
 

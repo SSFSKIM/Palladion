@@ -396,7 +396,11 @@ struct NodePrep {
   };
   std::vector<MapPrep> maps;
   float cut = 0;
-  bool uses_paint() const { return fill_paint || stroke_paint || !maps.empty(); }
+  /// The Shader node of its material (package.fbs Surface.shader), and the ShaderValue nodes of that and of those whose
+  /// textures it reads, ascending.
+  std::int32_t shader = -1;
+  std::vector<std::uint32_t> shader_values;
+  bool uses_paint() const { return fill_paint || stroke_paint || !maps.empty() || shader >= 0; }
   template <class F>
   void each_paint(F&& f) const {
     if (fill_paint) f(*fill_paint);
@@ -455,6 +459,7 @@ bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
               any(use.node, use.image ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps));
     for (std::uint32_t s : use.stops) follows = follows || any(s, std::span<const S::PropertyId>(kStopProps));
   });
+  for (std::uint32_t v : p.shader_values) follows = follows || any(v, std::span<const S::PropertyId>(kShaderProps));
   return follows;
 }
 
@@ -763,7 +768,9 @@ struct SceneEvaluator::Impl {
   bool pictures = false;
   /// The scene has effects (Composition.effects), which none holds either.
   bool effects = false;
-  bool has_snapshots() const { return !pictures && !effects; }
+  /// A surface's material is a shader's, which none holds either.
+  bool materials = false;
+  bool has_snapshots() const { return !pictures && !effects && !materials; }
   // Scenes the computations of captures.h run their steps in, reused: a free one
   // has every node blank and no read taken.
   struct Scratch {

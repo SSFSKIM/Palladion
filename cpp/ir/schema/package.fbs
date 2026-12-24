@@ -521,6 +521,7 @@ enum ShaderPoint : ubyte {
   FrameEffect = 1,  // IFrameEffect: the whole frame, each pixel from its own colour
   FrameFilter = 2,  // IFrameFilter: the same from the pixels round it too, as far as its reach; or IFramePasses, from
                     // all of them, in several passes, which states no reach
+  SurfaceMaterial = 3,  // ISurfaceMaterial: how each point of a surface scatters light and what it emits (Surface.shader)
 }
 
 /// What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -552,7 +553,7 @@ table ShaderSampler {
 
 /// A shader the package brings with it, with the values it is called with: the type `type_name` of `source`. It is a
 /// definition as a gradient is: it draws nothing of its own, and only what names it uses it (Composition.effects; a field of
-/// another shader). Its ShaderValue children give the fields of the type's Params that are numbers.
+/// another shader; Surface.shader). Its ShaderValue children give the fields of the type's Params that are numbers.
 ///
 /// Visible, its own alone: where it is 0 a FrameEffect or a FrameFilter is left out of the frame, as one that would change
 /// nothing should be, since every frame that holds it has a key of its own.
@@ -825,6 +826,10 @@ table Surface {
   casts_shadows:bool = true (id: 5);
   maps:[SurfaceMap] (id: 6);          // by kind, one at most of each; a Color not beside color_by
   cut:double (id: 7);                 // of a Cut map, over 0 and at most 1; else 0
+  /// A Shader node of point SurfaceMaterial, which gives the material at every point; else 0xFFFFFFFF. Metalness, Roughness
+  /// and Emission are then not read, and BaseColor is the one colour that a Fill sees. Not on display-referred
+  /// content, nor beside color_by, maps or opacity below 1; a mesh has what the type `reads`.
+  shader:uint = 4294967295 (id: 8);
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }

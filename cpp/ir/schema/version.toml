@@ -32,5 +32,6 @@
 # 49: a stroke's width at each point of a path (PathData.widths, InlinePath.widths).
 # 50: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass).
 # 51: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
-version = 51
+# 52: a surface's material by a shader: ShaderPoint.SurfaceMaterial and Surface.shader.
+version = 52
 fingerprint = "5a2768844535256b820188f54932f12dc03074d9148e61944c1ab5669e8b1d3e"

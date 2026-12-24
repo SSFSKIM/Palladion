@@ -63,7 +63,7 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     r.opaque += !d.translucent;
     r.steps = std::max(r.steps, std::uint32_t(d.model.size()));
     const bool scene = d.domain == schema::RadiometricDomain::SceneReferred;
-    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.images |= !d.maps.empty();
+    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.images |= !d.maps.empty(), r.shaded |= d.shader != nullptr;
     if (d.kind == Draw3::Kind::Kernel) {
       r.formula = true;
       if (d.kernel.leaf_count) r.steps = std::max(r.steps, std::uint32_t(d.kernel.params.size() / d.kernel.leaf_count));
@@ -381,18 +381,20 @@ class Integrity {
     groups(at + ".content", inside);
   }
 
-  void shader(const std::string& path, const ShaderCall* c, bool effect) {
+  enum class For { Effect, Surface, Texture };
+  void shader(const std::string& path, const ShaderCall* c, For what) {
     using P = schema::ShaderPoint;
     if (!c) return fail(path, "absent");
-    if (effect ? c->point != P::FrameEffect && c->point != P::FrameFilter : c->point != P::DataTexel)
-      fail(path + ".point", effect ? "is not one that takes the whole frame" : "makes no texture");
+    if (what == For::Effect ? c->point != P::FrameEffect && c->point != P::FrameFilter : c->point != (what == For::Surface ? P::SurfaceMaterial : P::DataTexel))
+      fail(path + ".point", what == For::Effect ? "is not one that takes the whole frame" : what == For::Surface ? "gives no surface its material" : "makes no texture");
+    if (!c->finite) fail(path, "was given a number that is not finite");
     if (c->point == P::DataTexel ? !c->width || !c->height : c->width || c->height) fail(path, "a texture's size where it makes none, or none where it does");
     if (!(c->reach >= 0) || !std::isfinite(c->reach) || (c->point != P::FrameFilter && c->reach != 0)) fail(path + ".reach", "below 0, not finite, or on what has none");
     for (std::size_t k = 0; k < c->textures.size(); ++k) {
       const ShaderCall::Texture& t = c->textures[k];
       const std::string at = path + ".textures[" + std::to_string(k) + "]";
       if (t.image.is_zero() != bool(t.made)) fail(at, "neither an image nor what a shader makes, or both");
-      if (t.made) shader(at, t.made.get(), false);
+      if (t.made) shader(at, t.made.get(), For::Texture);
     }
     check(path, c->hash, shader_call_hash(*c), "hash");
   }
@@ -505,13 +507,14 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
           in.fail(at + ".geometry", "kind " + std::to_string(unsigned(x.kind)) + " is not a Draw3 kind");
         for (const Pose& p : x.model)
           if (p.turn[12] != 0 || p.turn[13] != 0 || p.turn[14] != 0) in.fail(at + ".model", "a translation beside its place");
+        if (x.shader) in.shader(at + ".shader", x.shader.get(), Integrity::For::Surface);
       }
       const auto made = make_run3(r.draws, {}, nullptr, r.serial);
       in.check(rj, r.hash, made->hash, "hash");
       if (r.leaves != made->leaves) in.fail(rj + ".leaves", "are not its draws' hashes, or its pieces not theirs");
       if (r.opaque != made->opaque || r.steps != made->steps || r.meshes != made->meshes || r.casts != made->casts ||
           r.lit != made->lit || r.display != made->display || r.formula != made->formula ||
-          r.coloured != made->coloured || r.images != made->images || r.reach != made->reach)
+          r.coloured != made->coloured || r.images != made->images || r.shaded != made->shaded || r.reach != made->reach)
         in.fail(rj, "what it says of its draws is not theirs");
     }
     if (t.draw_count != number) in.fail("tier1.draw_count", "is not the draws of its runs");
@@ -542,7 +545,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     else
       in.fail("tier1", "its lights do not name their values at the same shutter steps");
   }
-  for (std::size_t k = 0; k < d.effects.size(); ++k) in.shader("effects[" + std::to_string(k) + "]", d.effects[k].get(), true);
+  for (std::size_t k = 0; k < d.effects.size(); ++k) in.shader("effects[" + std::to_string(k) + "]", d.effects[k].get(), Integrity::For::Effect);
   std::vector<Hash> steps;
   bool steps_whole = true;
   const bool based = needs_base(d);

@@ -268,6 +268,7 @@ inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::Grad
 inline constexpr schema::PropertyId kImageProps[] = {schema::PropertyId::Translation, schema::PropertyId::Angle, schema::PropertyId::Scale};
 inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffset, schema::PropertyId::FillColor,
                                                     schema::PropertyId::Opacity};
+inline constexpr schema::PropertyId kShaderProps[] = {schema::PropertyId::ShaderElement};  // of a shader's ShaderValue nodes
 /// A shader of the package, or a value of one (package.fbs Shader).
 inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue; }
 /// A node that only what uses it sees (package.fbs LinearGradient).
@@ -293,9 +294,14 @@ inline std::pair<double, double> paint_key(schema::Part part, double z, double r
   if (part == schema::Part::Mask) return {inf, inf};
   return {std::isnan(z) ? 0.0 : z, std::isnan(rank) ? 0.0 : rank};
 }
-/// Whether a node paints with a definition (package.fbs PaintUse).
+/// The Shader node that gives a surface's material (package.fbs Surface.shader); 0xFFFFFFFF for none, and for any other node.
+inline std::uint32_t material_of(const schema::Node& n) {
+  const schema::Surface* s = n.kind_as_Surface();
+  return s ? s->shader() : 0xFFFFFFFFu;
+}
+/// Whether a node paints with a definition (package.fbs PaintUse, or a surface's shader).
 inline bool uses_paint(const schema::Node& n) {
-  if (const schema::Surface* s = n.kind_as_Surface()) return s->maps() && s->maps()->size();
+  if (const schema::Surface* s = n.kind_as_Surface()) return (s->maps() && s->maps()->size()) || material_of(n) != 0xFFFFFFFFu;
   const schema::Path2D* path = n.kind_as_Path2D();
   return path && (path->fill_paint() || path->stroke_paint());
 }

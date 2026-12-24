@@ -1,5 +1,7 @@
 #include "palladion/eval/shaders.h"
 
+#include "palladion/eval/reads.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -77,9 +79,12 @@ class Check {
         const S::Shader* s = of < nodes_.size() ? nodes_.Get(of)->kind_as_Shader() : nullptr;
         if (!s || (s->point() != P::FrameEffect && s->point() != P::FrameFilter))
           add(ir::code("SHADER_INVALID"), of, "the scene's effect " + std::to_string(k) + " is " + name_of(comp_, of) +
-                                                  (s ? ", which makes a texture; an effect is a FrameEffect or a FrameFilter"
+                                                  (s ? s->point() == P::DataTexel ? ", which makes a texture; an effect is a FrameEffect or a FrameFilter"
+                                                                                   : ", which is a surface's material; an effect is a FrameEffect or a FrameFilter"
                                                      : ", which is no Shader"));
       }
+    for (std::uint32_t i = 0; i < nodes_.size(); ++i)
+      if (const S::Surface* s = nodes_.Get(i)->kind_as_Surface(); s && s->shader() != kNoNode) surface(i, *s);
     if (ok_) cycles();
     return ok_;
   }
@@ -108,8 +113,9 @@ class Check {
              : s.width() || s.height() || s.format() != S::TexelFormat::Half)
       wrong(i, data ? "makes a texture of " + std::to_string(s.width()) + " x " + std::to_string(s.height()) + " texels; each side is 1 to " + std::to_string(kLargest)
                     : "states a texture's size or format, and makes none");
-    if (data && states(i, S::PropertyId::Visible)) wrong(i, "states Visible, and is no effect to leave out");
-    if (data && states(i, S::PropertyId::ShaderReach)) wrong(i, "states a reach, and is no effect");
+    const bool effect = s.point() == P::FrameEffect || s.point() == P::FrameFilter;
+    if (!effect && states(i, S::PropertyId::Visible)) wrong(i, "states Visible, and is no effect to leave out");
+    if (!effect && states(i, S::PropertyId::ShaderReach)) wrong(i, "states a reach, and is no effect");
     std::set<std::string_view> named;
     const auto once = [&](std::string_view f) {
       if (f.empty()) field(i, "gives a field without a name");
@@ -140,6 +146,14 @@ class Check {
     if (const std::int64_t row = baked_shader(pkg_, i); row >= 0) against(i, s, *pkg_.baked()->shaders()->Get(std::uint32_t(row)));
   }
 
+  void surface(std::uint32_t i, const S::Surface& s) {
+    const S::Shader* of = s.shader() < nodes_.size() ? nodes_.Get(s.shader())->kind_as_Shader() : nullptr;
+    if (!of || of->point() != P::SurfaceMaterial)
+      wrong(i, "has the material of " + name_of(comp_, s.shader()) + (of ? ", whose type is not an ISurfaceMaterial's" : ", which is no Shader"));
+    const char* beside = s.color_by() ? "a colour by value" : s.maps() && s.maps()->size() ? "images" : s.lines() ? "lines of u and v" : nullptr;
+    if (beside) wrong(i, std::string("has a shader's material and ") + beside + "; the shader alone gives a surface its colours: read a texture in it, or work the pattern out there");
+  }
+
   bool states(std::uint32_t i, S::PropertyId id) const {
     if (const auto* p = nodes_.Get(i)->properties())
       for (const S::Property* x : *p)
@@ -154,7 +168,7 @@ class Check {
   void against(std::uint32_t i, const S::Shader& s, const S::BakedShader& b) {
     if (b.point() != s.point()) return wrong(i, std::string("is a ") + S::EnumNameShaderPoint(s.point()) + ", and was built as a " + S::EnumNameShaderPoint(b.point()));
     // Whether an effect reads the pixels round its own is known once its type is read.
-    if (const bool reach = states(i, S::PropertyId::ShaderReach); reach != (s.point() == P::FrameFilter && !b.passes()) && s.point() != P::DataTexel)
+    if (const bool reach = states(i, S::PropertyId::ShaderReach); reach != (s.point() == P::FrameFilter && !b.passes()) && (s.point() == P::FrameEffect || s.point() == P::FrameFilter))
       wrong(i, reach ? b.passes() ? "states a reach, and its type is an IFramePasses, which may read the whole frame"
                                   : "states a reach, and its type is an IFrameEffect, which reads no pixel round its own"
                      : "states no reach, and its type is an IFrameFilter; how far from a pixel does it read?");
@@ -263,7 +277,7 @@ bool check_shaders(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   bool any = comp->effects() && comp->effects()->size();
   for (std::uint32_t i = 0; !any && i < comp->nodes()->size(); ++i) {
     const S::NodeKind k = comp->nodes()->Get(i)->kind_type();
-    any = k == S::NodeKind::Shader || k == S::NodeKind::ShaderValue;
+    any = k == S::NodeKind::Shader || k == S::NodeKind::ShaderValue || material_of(*comp->nodes()->Get(i)) != kNoNode;
   }
   return !any || Check(pkg, d).run();
 }
@@ -278,19 +292,26 @@ std::int64_t baked_shader(const S::ScenePackage& pkg, std::uint32_t node) {
   return -1;
 }
 
-std::vector<std::uint32_t> shaders_in_use(const S::Composition& comp) {
+static std::vector<std::uint32_t> led_to(const S::Composition& comp, std::span<const std::uint32_t> from) {
   std::vector<std::uint32_t> out;
-  if (!comp.effects()) return out;
   std::set<std::uint32_t> seen;
   const auto visit = [&](auto&& self, std::uint32_t i) -> void {
-    if (!seen.insert(i).second) return;
+    if (i >= comp.nodes()->size() || !comp.nodes()->Get(i)->kind_as_Shader() || !seen.insert(i).second) return;
     if (const auto* textures = comp.nodes()->Get(i)->kind_as_Shader()->textures())
       for (const S::ShaderTexture* t : *textures)
         if (t->node() != kNoNode) self(self, t->node());
     out.push_back(i);
   };
-  for (const std::uint32_t i : *comp.effects()) visit(visit, i);
+  for (const std::uint32_t i : from) visit(visit, i);
   return out;
+}
+std::vector<std::uint32_t> shaders_of(const S::Composition& comp, std::uint32_t node) { return led_to(comp, {&node, 1}); }
+std::vector<std::uint32_t> shaders_in_use(const S::Composition& comp) {
+  std::vector<std::uint32_t> from;
+  if (comp.effects()) from.assign(comp.effects()->begin(), comp.effects()->end());
+  for (const S::Node* n : *comp.nodes())
+    if (const std::uint32_t shader = material_of(*n); shader != kNoNode) from.push_back(shader);
+  return led_to(comp, from);
 }
 
 std::uint32_t field_bits(S::ShaderFieldType type, double given) {

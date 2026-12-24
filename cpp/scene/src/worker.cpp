@@ -34,6 +34,11 @@ namespace palladion::scene {
 
 namespace {
 
+/// The type of a call's shader, as its author named it.
+std::string shader_name(const OpenedScene::Impl& o, const ShaderCall& c) {
+  return o.e->pkg->baked()->shaders()->Get(c.shader)->type_name()->str();
+}
+
 using detail::EvaluatedScene;
 using detail::Scene;
 using P = schema::PropertyId;
@@ -248,7 +253,8 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     if (!stale.gradient[i]) {
       if (!x.paints != !y.paints) return at + "paints";
       if (x.paints && !(same_paint(x.paints->fill, y.paints->fill) && same_paint(x.paints->stroke, y.paints->stroke) &&
-                         std::ranges::equal(x.paints->maps, y.paints->maps, [](const auto& p, const auto& q) { return same_paint(p, q); })))
+                         std::ranges::equal(x.paints->maps, y.paints->maps, [](const auto& p, const auto& q) { return same_paint(p, q); }) &&
+                         std::ranges::equal(x.paints->shader, y.paints->shader, [](const auto& p, const auto& q) { return bits(p, q); })))
         return at + "gradient";
     }
     if (geometry_stale) continue;
@@ -974,6 +980,15 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
           ok = ok && ir::finite_light(v) && (l.kind != schema::LightKind::Rectangle || ir::square_panel(v.place));
       for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
       for (const FillValue& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
+      for (const Scene3::Placed& p : d->scene3->runs)
+        for (std::size_t k = 0; p.run->shaded && k < p.run->draws.size(); ++k) {
+          const Draw3& x = p.run->draws[k];
+          if (!x.shader) continue;
+          ok = ok && x.shader->finite;
+          if (x.translucent)
+            own.add(ir::code("SHADER_INVALID"), "frame " + std::to_string(frame) + ": a surface with a shader's material (\"" + shader_name(o, *x.shader) + "\") lets light through there (its opacity is " +
+                                                     std::to_string(x.material.base_color[3]) + "), and such a material is drawn on what is opaque alone yet: bring it in without a fade, by its size or its place");
+        }
       ok = ok && w.effects_finite() && w.overlay_finite();  // every overlay record's, checked where it was written
       if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field
         own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a gradient or a picture as paint (its place, its blur or what it shows) is not finite, or a shader's value or reach is no number");

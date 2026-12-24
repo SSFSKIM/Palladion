@@ -30,6 +30,7 @@ struct ShaderPrep {
 struct ShaderPlan {
   std::vector<ShaderPrep> shaders;     // each after those whose textures it reads
   std::vector<std::uint32_t> effects;  // the scene's, by their places there
+  std::int64_t place(std::uint32_t node) const;  // of a Shader node, there; or -1
 };
 
 /// Nothing, with the diagnostics, where the build has not compiled one of them.
@@ -41,5 +42,8 @@ using PropertyAt = std::function<double(std::uint32_t node, S::PropertyId proper
 /// What the frame whose first instant `value` tells of does to its whole picture. False in `finite` where a value or a reach is
 /// no finite number: a frame with one has no picture.
 std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const PropertyAt& value, bool& finite);
+/// The call that gives a surface its material then: that of Shader node `node`, which the plan holds. A value that is no finite
+/// number is said in the call (ShaderCall::finite).
+std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value);
 
 }  // namespace palladion::scene::detail

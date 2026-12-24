@@ -105,6 +105,7 @@ std::size_t draw3_length(const Draw3& d) {
   if (d.kind != Draw3::Kind::Mesh) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16;
   if (d.color_by) n += 1 + 8 + 32 + 4;
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
+  if (d.shader) n += 32;
   return (n + 63) / 64 * 64;
 }
 
@@ -130,7 +131,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   const Material& m = d.material;
   put(m.base_color), put(m.metalness), put(m.roughness), put(m.emission);
   byte(d.translucent), byte(unsigned(d.domain));
-  byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u));
+  byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u) | (d.shader ? 32u : 0u));
   if (const auto& c = d.color_by)
     byte(unsigned(c->value)), put(c->low), put(c->high), put(c->stops ? c->stops->hash : Hash{}), put(c->share);
   if (!d.maps.empty()) {
@@ -140,6 +141,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
       byte(i.pixelated), byte(i.alpha), put(i.strength), put(i.to_image);
     }
   }
+  if (d.shader) put(d.shader->hash);
   std::memset(q, 0, draw3_length(d) - std::size_t(q - out));
 }
 

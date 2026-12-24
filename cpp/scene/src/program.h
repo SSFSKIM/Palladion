@@ -536,7 +536,7 @@ struct OpenedScene::Impl {
   detail::Parts3 parts3;
   std::vector<std::uint32_t> card_roots;
   std::vector<std::uint32_t> lights;
-  /// The scene's shaders (shaders.h); null in one without effects.
+  /// The scene's shaders (shaders.h); null in one without effects or shaders' materials.
   std::shared_ptr<const detail::ShaderPlan> shaders;
 
   // Paint order (D6). A mover is a node whose ZIndex or PaintRank step can vary; every other node

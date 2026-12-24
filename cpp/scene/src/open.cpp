@@ -156,7 +156,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     return nullptr;
   }
 
-  if (e.effects) {
+  if (e.effects || e.materials) {
     auto plan = detail::shader_plan(e, diagnostics);
     if (!plan) return nullptr;
     o.shaders = std::make_shared<const detail::ShaderPlan>(std::move(*plan));

@@ -224,10 +224,12 @@ struct EvaluatedPaint {
   std::array<std::uint32_t, 2> size{};  // the image's, in pixels
   schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // past the image's edges
 };
-/// What a node's fill and stroke use, each absent where its own colour paints it, and what a surface's maps do, by kind.
+/// What a node's fill and stroke use, each absent where its own colour paints it, and what a surface's maps do, by kind, and
+/// its shader is given.
 struct NodePaints {
   std::optional<EvaluatedPaint> fill, stroke;
   std::vector<EvaluatedPaint> maps;
+  std::vector<std::array<double, 4>> shader;  // the values its shader is given: by NodePrep::shader_values
 };
 
 struct EvaluatedNode {
