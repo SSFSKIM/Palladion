@@ -3,8 +3,9 @@
 // A node says where it keeps what they read and write, in slots of its own or in products, adds their passes where it wants
 // them and draws from the lists. Private to those nodes, like shutter_step.h.
 //
-// Which tiles of a second view are wanted is Need's second part: without a place for them it opens none. Which pixels want
-// what lies under the nearest surfaces is found while the picture is looked up, and is not here.
+// One view is what the tiles are sorted for, at whatever instant of the shutter it stands (Params::time). A second one is an
+// addition: which of its tiles are wanted is Need's last part, and without a place for them (Where::second) it opens none and
+// no tile is kPlain. Which pixels show at some moment what no view has is found while the picture is looked up, and is not here.
 #pragma once
 #include <optional>
 #include <vector>
@@ -17,9 +18,9 @@ using U = std::uint32_t;
 using Address = std::uint64_t;
 
 /// tile_class.slang's kinds; listOf's lists, twice as many: again for the tiles that no overlay has anything in.
-inline constexpr U kStill = 0, kAlong = 1, kAlongGlass = 2, kPlain = 3, kGeneral = 4, kGlass = 5, kKinds = 6, kTileLists = 2 * kKinds;
+inline constexpr U kStill = 0, kAlong = 1, kAlongGlass = 2, kGeneral = 3, kGlass = 4, kPlain = 5, kKinds = 6, kTileLists = 2 * kKinds;
 /// The picture's kernel of each kind.
-inline constexpr const char* kPictures[] = {"csStill", "csAlong", "csAlongGlass", "csPlain", "csGeneral", "csGlass"};
+inline constexpr const char* kPictures[] = {"csStill", "csAlong", "csAlongGlass", "csGeneral", "csGlass", "csPlain"};
 static_assert(std::size(kPictures) == kKinds);
 constexpr bool with_glass(U kind) { return kind == kAlongGlass || kind == kGlass; }
 
@@ -42,7 +43,7 @@ struct Run {
 };
 /// A pass's uses. `kept`: an earlier view has written into the slots that a later one adds to.
 graph::PassTemplate uses(Pass, const Where&, U layers, bool kept);
-void record(const Named&, std::span<gpu::Pipeline* const>, Pass, const Where&, const Run&);
+void record(const shutter_step::Named&, std::span<gpu::Pipeline* const>, Pass, const Where&, const Run&);
 /// The bytes in front of the lists that are zero before Kinds or File, and all of them.
 inline constexpr Address kHead = regions::tile_list::arguments(kTileLists);
 constexpr Address queue_bytes(Address tiles) { return regions::tile_list::bytes(kTileLists, U(tiles)); }

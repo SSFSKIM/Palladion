@@ -262,7 +262,7 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
     if (tile == 0u && forNeed.finished != nullptr) openTileList(forNeed.finished, 0u, 1u, countOf(forNeed.p));
     if (tile >= countOf(forNeed.p) || !ofPicture(forNeed.p, tile)) return;
     const uint layers = (forNeed.kinds[tile] & kSees) != 0u ? 2u : 1u;
-    const float3 time = forNeed.p->time[0].xyz;  // the second view stands as far from the shutter's end as this one from its start
+    const float3 time = forNeed.p->time[0].xyz;
     Meeting meet;
     meet.met = {float2(1e30), float2(-1e30), 0.0, false};
     for (uint layer = 0; layer < layers; ++layer) {
@@ -273,8 +273,8 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
             along(forNeed.p, time, tile, unpacked(all.v[m]), 0.0, meet);
         }
     }
-    // A view's motions are over half the shutter.
-    const uint enough = enoughIn(2.0 * meet.met.most, 2.0 * distance(meet.met.low, meet.met.high), meet.met.out);
+    const float whole = 1.0 / (time.z - time.y);  // a view's motions are over its own part of the shutter
+    const uint enough = enoughIn(whole * meet.met.most, whole * distance(meet.met.low, meet.met.high), meet.met.out);
     if (enough != 0u) {
         InterlockedOr(forNeed.kinds[tile], enough);
         if (enough == kHeld || layers < 2u || forNeed.finished == nullptr) return;
@@ -283,7 +283,7 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
             const List all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
             for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) along(forNeed.p, time, tile, unpacked(all.v[m]), 4.0, finish);
         }
-    } else if (forNeed.second != nullptr) {
+    } else if (forNeed.second != nullptr) {  // which stands as far from the shutter's end as this one from its start
         Opening open;
         for (uint layer = 0; layer < layers; ++layer) {
             const List all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
@@ -350,7 +350,8 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
     if ((word & kOne) != 0u) {
         float longest = forKinds.lists[slotOf(forKinds.p, 0, 0, 1, tile)].longest;
         if (sees) longest = max(longest, forKinds.lists[slotOf(forKinds.p, 0, 1, 1, tile)].longest);
-        word |= clamp(instantsOver(2.0 * longest, 2u * forKinds.p->least), 1u, 255u) | 3u << 16u;
+        const float whole = 1.0 / (forKinds.p->time[0].z - forKinds.p->time[0].y);
+        word |= clamp(instantsOver(whole * longest, uint(whole) * forKinds.p->least), 1u, 255u) | 3u << 16u;
     } else if ((word & kHeld) == 0u) {
         float longest[2] = {0.0, 0.0};
         for (uint k = 0; k < forKinds.p->views; ++k) {
@@ -360,7 +361,7 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
         // Where nothing moves the picture is the first view's, so that a held shot stays as it is when something elsewhere
         // begins to move.
         still = max(longest[0], longest[1]) < kStill;
-        alone = !sees;
+        alone = !sees && forKinds.p->views > 1u;
         const int2 lo = int2(tile % forKinds.p->tiles.x, tile / forKinds.p->tiles.x) * int(kTile), hi = lo + int(kTile);
         for (uint k = 0; k < forKinds.p->views && !still; ++k) {
             if (alike(k, 0, tile)) word |= 1u << (16u + 2u * k);
