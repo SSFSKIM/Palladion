@@ -6,6 +6,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -104,6 +105,17 @@ class GpuTimes {
     gap_ = gaps[gaps.size() / 2], longGap_ = gaps[gaps.size() * 9 / 10];
   }
   std::uint64_t busy() const { return busy_; }
+  // After finish(): of the time from one frame's first submission to a later one's end, what no submission ran in, and the
+  // longest stretch of it.
+  std::pair<std::uint64_t, std::uint64_t> idle(std::uint32_t from, std::uint32_t to) const {
+    std::uint64_t end = frames_.at(from).first, all = 0, longest = 0;
+    for (const auto& [a, b] : spans_) {
+      if (a >= frames_.at(to).second) break;
+      if (a > end) all += a - end, longest = std::max(longest, a - end);
+      end = std::max(end, b);
+    }
+    return {all, longest};
+  }
   std::string json() const {
     return ",\"gpu_gap_ns\":{\"median\":" + std::to_string(gap_) + ",\"p90\":" + std::to_string(longGap_) +
            "},\"frame_gpu_ns\":" + std::to_string(frame_);
@@ -137,7 +149,9 @@ class GpuTimes {
 // unit with the output is named by its passes' labels; one that publishes a product has only that product's node in it.
 class PassTimes {
  public:
-  explicit PassTimes(gpu::Device& device) : device_(device) {}
+  // `waits`: how many submissions may wait to be read. The layer forgets the oldest stamps, so where every dispatch is
+  // timed (graph::InstanceContext::time_each_dispatch), which makes many, it is few.
+  explicit PassTimes(gpu::Device& device, std::size_t waits = 256) : device_(device), waits_(waits) {}
   // After the other hooks, which it calls.
   void hook(loop::EngineOptions& options) {
     options.onInstance = [this, before = std::move(options.onInstance)](loop::JobId job, std::uint32_t pos, bool retry,
@@ -153,7 +167,7 @@ class PassTimes {
       std::lock_guard l(m_);
       for (const auto& s : segments)
         if (!s.segment) waiting_.push_back({serial, s.pos, s.recording, made_.at({s.job, s.pos}).at(s.unit)});
-      if (waiting_.size() >= 256) read(128);
+      if (waiting_.size() >= waits_) read(waits_ / 2);
     };
   }
   void clear() {
@@ -167,6 +181,25 @@ class PassTimes {
     if (spent_.empty()) throw std::runtime_error("no node was timed");
     return list("node_ns", count, [](const Spent& s) { return s.ns; }) +
            list("node_estimate_ns", count, [](const Spent& s) { return s.estimate_ps / 1000; });
+  }
+  // Once settled: by name, without its nodes' numbers, a frame's mean microseconds and how many were timed in it.
+  std::string sums(std::uint32_t count) {
+    std::lock_guard l(m_);
+    read(0);
+    std::map<std::string, std::pair<double, std::uint64_t>> by;
+    for (const auto& [name, frames] : spent_) {
+      std::string kind;
+      for (std::size_t i = 0; i < name.size(); ++i)
+        if (name[i] != '#') kind += name[i];
+        else while (i + 1 < name.size() && name[i + 1] >= '0' && name[i + 1] <= '9') ++i;
+      for (const auto& [_, x] : frames) by[kind].first += double(x.ns), ++by[kind].second;
+    }
+    if (by.empty()) throw std::runtime_error("no node was timed");
+    std::ostringstream out;
+    const char* comma = ",\"pass_us\":{";
+    for (const auto& [name, v] : by)
+      out << std::exchange(comma, ",") << std::quoted(name) << ":[" << v.first / count / 1000 << ',' << double(v.second) / count << ']';
+    return out.str() + "}";
   }
 
  private:
@@ -229,6 +262,7 @@ class PassTimes {
   }
 
   gpu::Device& device_;
+  const std::size_t waits_;
   std::mutex m_;
   std::map<std::pair<loop::JobId, std::uint32_t>, std::vector<std::vector<Bracket>>> made_;  // by unit
   std::deque<Waiting> waiting_;

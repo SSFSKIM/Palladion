@@ -120,6 +120,11 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
   std::vector<uint32_t> value_words(values.size() * 5);
   if (!values.empty()) std::memcpy(value_words.data(), values.data(), values.size() * sizeof(FlatValue));
   out.values = append(value_words, 5);
+  std::vector<uint32_t> stored((v.index.size() + 31) / 32 * 2);
+  for (const auto& list : with_edges)
+    for (size_t k = 0; k < list.size(); k += 2) stored[list[k] / 32 * 2] |= 1u << (list[k] % 32);
+  for (size_t k = 2; k < stored.size(); k += 2) stored[k + 1] = stored[k - 1] + uint32_t(std::popcount(stored[k - 2]));
+  out.stored = append(stored, 2);
   out.edged = append(with_edges[0], 2), out.few = append(with_edges[1], 2), out.many = append(with_edges[2], 2);
   out.complex = append(with_complex[0], 2), out.few_complex = append(with_complex[1], 2), out.many_complex = append(with_complex[2], 2);
   return out;

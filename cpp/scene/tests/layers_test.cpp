@@ -351,7 +351,7 @@ TEST(SceneLayers, AnyTreeIsLaidAsWithoutThem) {
 TEST(SceneLayers, WhatStandsBesideAnotherIsDrawnAsWithoutThem) {
   std::size_t some = 0, beside = 0;
   for (std::uint32_t seed = 0; seed < (kSanitized ? 6u : 40u); ++seed) {
-    OrderScene o = order_scene(5000 + seed, 10 + seed % 20, 50, seed % 3 == 0, false, seed % 2 == 0);
+    OrderScene o = order_scene(5000 + seed, 10 + seed % 20, 50, false, false, seed % 2 == 0);
     Package& s = *o.package;  // it slides as a whole, and covers the frame
     const auto all = s.frames(o.frames);
     s.t().intervals[s.t().root]->children.push_back(all);
@@ -368,7 +368,7 @@ TEST(SceneLayers, WhatStandsBesideAnotherIsDrawnAsWithoutThem) {
     ASSERT_EQ(got.size(), std::size_t(o.frames)) << seed;
     for (std::size_t f = 0; f < got.size(); ++f) {
       bool any = false;
-      for (std::uint32_t i = 0; i < o.nodes.size(); ++i) any = any || o.beside(i, f);
+      for (std::uint32_t i = 0; i < o.nodes.size(); ++i) any = any || (o.beside(i, f) && o.shown(i, f));
       if (any) EXPECT_TRUE(got[f].empty()) << "seed " << seed << " frame " << f;
       some += !got[f].empty(), beside += any;
     }

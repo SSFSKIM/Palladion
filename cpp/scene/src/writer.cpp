@@ -2714,7 +2714,13 @@ void Writer::layer(std::size_t k) {
   layered_.push_back(nullptr);
   if (o_.overlay_resident || !scene3_ || !scene3_->runs.empty() || !runs3_.empty() || !scene3_->cards.empty()) return;  // nothing moves, or 3D, over which none is read
   // What stands beside a node elsewhere is in that one's pictures, and a layer's are by the nodes above it (layers.cpp).
-  if (!eval::Beside(e_.ordered, [&](std::uint32_t i) -> const EvaluatedNode& { return node(*scenes_[k], i); }).empty()) return;
+  // One that isn't there is asked nothing: which steps ran for it depends on the frames drawn before.
+  if (std::ranges::any_of(e_.ordered, [&](const eval::Ordered& o) {
+        if (!o_.varies->present_at(o.node, ctx_.frame)) return false;
+        const EvaluatedNode& n = node(*scenes_[k], o.node);
+        return n.visible && o.at(n[P::Order][0]);
+      }))
+    return;
   std::vector<LayerRule::Listed> nodes;
   std::uint32_t at = 0;
   for (const Kept::Piece& p : ctx_.kept[k]->pieces) {
