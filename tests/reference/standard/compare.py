@@ -10,9 +10,11 @@ code less the exact value in codes, so up to half a code of it is the engine's r
 
 A pixel is *proven* where the error of its three values is within the record's tolerance. Only proven
 pixels are measured; with more than 1% unproven there is no verdict. A difference is *real* where it is
-over a code and more than rounding, four standard errors and the record's last step change explain;
-`redraw.u8` marks those pixels for `pld-exact-frame --only redraw.u8 --samples-times 4 --seed OTHER`, whose
-directory given as --confirm replaces them, and the report then speaks of what is left.
+over a code and more than rounding and four standard errors explain, the record's change at half the step
+counted as one more error; `redraw.u8` marks those pixels for `pld-exact-frame --only redraw.u8 --samples-times 4
+--seed OTHER`, whose directory given as --confirm replaces them, and the report then speaks of what is left. *Asked
+again* says how many of the real pixels that second draw covers, and *open* are pixels that were real at first and
+that the second draw leaves unproven: while there are any there is no verdict.
 """
 import argparse
 import json
@@ -29,6 +31,9 @@ UNPROVEN_MOST = 0.01  # of the pixels: beyond it no verdict
 SIGMAS = 4.0
 OVER = (1, 2, 4, 8)
 CELL = 16  # pixels: the cells by which places are gathered
+# What a record says of the picture that it defines, and not of how well it is drawn: a second draw has to agree in it.
+SAME = ("package", "frame", "width", "height", "shutter", "angle", "instants", "look", "renderer", "held_at_opening", "left_out",
+        "fill_reach", "fill_lean", "fill_whole", "card_paths", "formula_finer")
 
 
 def read_f32(path):
@@ -125,38 +130,58 @@ def places(d, real, most=8):
     return out[:most], len(out)
 
 
+def step_error(record):
+    """What half the step still changed, in codes: the RMS that the record gives for each kind of step, less what the
+    two draws' own errors make of it. The largest single change is noise for the most part and is only printed."""
+    steps = record.get("step_change")
+    if not isinstance(steps, dict):
+        return 0.0
+    return max((max(0.0, v ** 2 - steps.get(f"{k}_noise", 0.0) ** 2) ** .5 for k, v in steps.items()
+                if not k.endswith(("_largest", "_noise"))), default=0.0)
+
+
+def judged(exact, error, engine, record):
+    """The pixels that are proven, and those whose difference is real."""
+    known = np.isfinite(error)  # a value whose error isn't known is not proven
+    proven = (np.where(known, error, np.inf) <= record["tolerance"]).all(-1)
+    d = np.abs(engine - exact)
+    explained = .5 + SIGMAS * np.hypot(np.where(known, error, 0), step_error(record))
+    return proven, proven & ((d > explained) & (d > 1)).any(-1)
+
+
 def compare(exact_dir, engine_png, confirm=None):
     exact, error, record = read_exact(exact_dir)
     engine = read_engine(engine_png, record)
-    confirmed = 0
+    drawn = np.zeros(exact.shape[:2], bool)
+    first = None
     if confirm:
         again, again_error, again_record = read_exact(confirm)
-        for key in ("package", "frame", "width", "height", "shutter", "look", "renderer", "held_at_opening", "left_out"):
+        for key in SAME:
             if again_record.get(key) != record.get(key):
                 raise SystemExit(f"--confirm differs in {key}: {again_record.get(key)}, {record.get(key)} wanted")
         if again_record.get("seed") == record.get("seed"):
             raise SystemExit("--confirm was drawn with the same seed")
         drawn = np.isfinite(again).all(-1)
+        if np.isfinite(exact).all():
+            first = judged(exact, error, engine, record)[1]
         exact[drawn], error[drawn] = again[drawn], again_error[drawn]
-        confirmed = int(drawn.sum())
     if not np.isfinite(exact).all():
         raise SystemExit(f"{exact_dir} holds pixels that were not drawn")
 
-    # A value whose error isn't known is not proven.
-    proven = (np.where(np.isfinite(error), error, np.inf) <= record["tolerance"]).all(-1)
+    proven, real = judged(exact, error, engine, record)
     d = engine - exact
-    step = max(record.get("step_change", {}).values(), default=0) if isinstance(record.get("step_change"), dict) else 0
-    beyond = np.abs(d) - (.5 + SIGMAS * np.where(np.isfinite(error), error, 0) + step)
-    real = proven & ((beyond > 0) & (np.abs(d) > 1)).any(-1)
+    still_open = first & ~proven if first is not None else np.zeros_like(proven)
     lab = np.sqrt(((oklab(engine) - oklab(exact)) ** 2).sum(-1))
     is_flat = flat(exact)
     where, groups = places(d, real)
     unproven = float(1 - proven.mean())
     result = {
-        "record": record, "engine": str(engine_png), "confirmed": confirmed,
-        "unproven": unproven, "verdict": unproven <= UNPROVEN_MOST,
+        "record": record, "engine": str(engine_png), "confirmed": int(drawn.sum()),
+        "unproven": unproven, "verdict": unproven <= UNPROVEN_MOST and not still_open.any(), "step_error": step_error(record),
         "all": measures(d, lab, proven), "flat": measures(d, lab, proven & is_flat), "edges": measures(d, lab, proven & ~is_flat),
         "real": int(real.sum()), "real_share": float(real.mean()), "places": where, "groups": groups,
+        "asked_again": int((real & drawn).sum()), "open": int(still_open.sum()),
+        "open_largest": round(float(np.abs(d[still_open]).max()), 2) if still_open.any() else 0,
     }
     return result, exact, engine, d, proven, real
 
@@ -170,19 +195,29 @@ def picture(exact, engine, d, proven, scale=16):
     return row.astype(np.uint8)
 
 
+def left_out(record):
+    """What the exact picture leaves out, by name: its row says so, since what the engine draws of it counts as different."""
+    names = record.get("left_out") or {}
+    return [k for k, n in names.items() if n] if isinstance(names, dict) else list(names)
+
+
 def table(results):
-    lines = ["| Frame | Size | Error | Unproven | Mean R, G, B | RMS | 99.9% | Largest | Flat RMS | Edge RMS | OKLab 99.9% | Real |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| Frame | Size | Error | Unproven | Mean R, G, B | RMS | 99.9% | Largest | Flat RMS | Edge RMS | OKLab 99.9% | Real | Of them asked again |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for name, r in results:
         rec, a = r["record"], r["all"]
         rms = lambda k: f"{r[k]['rms']:.2f}" if r[k] else "none"
+        notes = [*([] if r["verdict"] else ["no verdict"]), *(f"without {k}" for k in left_out(rec))]
+        name += f" ({', '.join(notes)})" if notes else ""
         if not a:
-            lines.append(f"| {name} | {rec['width']}x{rec['height']} | {rec['tolerance']} | all | | | | | | | | |")
+            lines.append(f"| {name} | {rec['width']}x{rec['height']} | {rec['tolerance']} | all | | | | | | | | | |")
             continue
+        again = f"{r['asked_again']} of {r['real']}" if r["real"] else "none real"
+        again += f", {r['open']} open, up to {r['open_largest']}" if r["open"] else ""
         lines.append(
-            f"| {name}{'' if r['verdict'] else ' (no verdict)'} | {rec['width']}x{rec['height']} | {rec['tolerance']} | {r['unproven']:.2%} | "
+            f"| {name} | {rec['width']}x{rec['height']} | {rec['tolerance']} | {r['unproven']:.2%} | "
             f"{', '.join(f'{m:+.2f}' for m in a['mean'])} | {a['rms']:.2f} | {a['p999']:.1f} | {a['max']:.1f} | {rms('flat')} | {rms('edges')} | "
-            f"{a['oklab']['p999']:.4f} | {r['real_share']:.2%} |")
+            f"{a['oklab']['p999']:.4f} | {r['real_share']:.2%} | {again} |")
     return "\n".join(lines)
 
 
@@ -207,6 +242,11 @@ def main():
         write_png(a.out / f"{name}.png", picture(exact, engine, d, proven))
         real.astype(np.uint8).tofile(a.out / "redraw.u8")
     print(table([(name, result)]))
+    if result["record"].get("traced_curves"):
+        print(f"  {result['record']['traced_curves']} traced curves are the evaluator's chords, up to {result['record'].get('traced_departure_pixels')} "
+              "pixels from the curve, which no error above holds")
+    if result["record"].get("step_change"):
+        print(f"  half the step changes {result['record']['step_change']}, taken as an error of {result['step_error']:.3f}")
     for q in result["places"]:
         print(f"  {q['box']}: {q['pixels']} pixels, mean {q['mean']}, largest {q['max']} at {q['at']}")
     return 0

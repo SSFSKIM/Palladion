@@ -76,6 +76,34 @@ def test_a_second_look_replaces_the_first(tmp_path, ramp):
         compare.compare(e, a, exact(tmp_path / "other", again, seed=2, renderer="2"))
 
 
+def test_the_largest_change_at_half_the_step_excuses_nothing(tmp_path, ramp):
+    wrong = ramp.copy()
+    wrong[10:14, 33:39] += 5
+    e = exact(tmp_path / "e", ramp, .1, step_change={"formula": .03, "formula_largest": 6.0, "formula_noise": .02})
+    r = compare.compare(e, png(tmp_path / "a.png", wrong))[0]
+    assert r["real"] == 24 and r["step_error"] == pytest.approx((.03 ** 2 - .02 ** 2) ** .5)
+    e = exact(tmp_path / "f", ramp, .1, step_change={"formula": 2.0, "formula_largest": 6.0, "formula_noise": .02})
+    assert compare.compare(e, png(tmp_path / "a.png", wrong))[0]["real"] == 0
+
+
+def test_a_real_pixel_that_comes_back_unproven_stays_open(tmp_path, ramp):
+    wrong = ramp.copy()
+    wrong[5, 5:7] += 5
+    again, error = np.full_like(ramp, np.nan), np.zeros_like(ramp)
+    again[5, 5:7] = ramp[5, 5:7]
+    error[5, 5] = .3
+    r = compare.compare(exact(tmp_path / "e", ramp), png(tmp_path / "a.png", wrong), exact(tmp_path / "again", again, error, seed=2))[0]
+    assert (r["real"], r["asked_again"], r["open"], r["verdict"]) == (1, 1, 1, False) and r["open_largest"] > 4
+    assert "1 of 1, 1 open" in compare.table([("s", r)]) and "no verdict" in compare.table([("s", r)])
+
+
+def test_a_second_draw_of_another_picture_is_refused_and_what_is_left_out_is_said(tmp_path, ramp):
+    e, a = exact(tmp_path / "e", ramp, left_out={"image": 3, "text": 0}, fill_whole=True), png(tmp_path / "a.png", ramp)
+    assert "(without image)" in compare.table([("s", compare.compare(e, a)[0])])
+    with pytest.raises(SystemExit, match="differs in fill_whole"):
+        compare.compare(e, a, exact(tmp_path / "again", ramp, seed=2, left_out={"image": 3, "text": 0}, fill_whole=False))
+
+
 def test_sizes_must_agree(tmp_path, ramp):
     with pytest.raises(SystemExit, match="the exact picture 80x48"):
         compare.compare(exact(tmp_path / "e", ramp), png(tmp_path / "a.png", ramp[:, :-1]))

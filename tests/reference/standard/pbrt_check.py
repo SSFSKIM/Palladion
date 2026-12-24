@@ -235,8 +235,19 @@ def draw(directory, pbrt, threads):
             print(lamp, surface, flush=True)
 
 
+def scale_picture(directory, lamp):
+    """pbrt's picture of a thing whose light is known, by which its pictures are scaled."""
+    return read_pfm(directory / f"measure-{'sky' if lamp == 'sky' else 'panel'}.pfm")
+
+
+def scale_error(directory, lamp):
+    """The error of that scale, relative: one number for every pixel of a case, so no mean over pixels makes it less."""
+    one = scale_picture(directory, lamp).sum(-1)
+    return one.std(ddof=1) / math.sqrt(one.size) / one.mean()
+
+
 def theirs(directory, lamp, surface):
-    one = read_pfm(directory / f"measure-{'sky' if lamp == 'sky' else 'panel'}.pfm")
+    one = scale_picture(directory, lamp)
     runs = np.stack([read_pfm(directory / f"{lamp}-{surface}.{k}.pfm") for k in range(RUNS)]) / one.mean((0, 1))
     return runs.mean(0), runs.std(0, ddof=1) / math.sqrt(RUNS)
 
@@ -273,7 +284,10 @@ def judge(directory, exact_root):
             lit = np.maximum(a, b) > 0
             floor = 1e-3 * b.mean()  # an error over eight runs may come out as next to nothing
             apart = np.abs(a - b) / np.hypot(error, floor)
-            row = dict(case=f"{lamp}-{surface}", pixels=int(kept.sum()), light=float(b.sum() / a.sum() - 1), light_error=float(np.sqrt((error ** 2).sum()) / a.sum()),
+            # The scene is grey and a sample's three components come from the same paths: their errors add. The scale is
+            # one number for all pixels.
+            light_error = np.hypot(np.sqrt((error.sum(-1) ** 2).sum()) / a.sum(), scale_error(directory, lamp))
+            row = dict(case=f"{lamp}-{surface}", pixels=int(kept.sum()), light=float(b.sum() / a.sum() - 1), light_error=float(light_error),
                        over3=float((apart[lit] > 3).mean()), over6=float((apart[lit] > 6).mean()), worst=float(apart.max()),
                        error=float((error[lit] / np.maximum(b[lit], floor)).mean()))
             rows.append(row)
