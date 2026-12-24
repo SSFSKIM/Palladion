@@ -116,13 +116,16 @@ def rule(acts, prop, start, frames) -> list:
         x, does, leaving = parts[k - 1]
         if does == "back":
             return left(next(i for i, p in enumerate(parts) if p[0] is leaving))
-        if does == "over" or x.kind == "FadeOut" or x.leaves and _follows(acts, x) is not None:
+        if does == "over":
             return left(k - 1)
-        return to(x, does[1])
+        return own(x) if x.kind == "FadeOut" or x.leaves and _follows(acts, x) is not None else to(x, does[1])
+
+    def own(x):
+        """What the square itself has where `x` starts, not what it is on its way to or from."""
+        return left(sum(q[0].start < x.start for q in parts))
 
     def to(x, goal):
-        """Where `x` goes; "own": what the square itself has there, not what it is on its way to or from."""
-        return left(sum(q[0].start < x.start for q in parts)) if isinstance(goal, str) else goal
+        return own(x) if isinstance(goal, str) else goal
 
     def at(k, f):
         if k == 0 or f < parts[k - 1][0].start:
@@ -142,7 +145,7 @@ def rule(acts, prop, start, frames) -> list:
         if x.kind == "FadeOut" and p >= 1. and _follows(acts, x) is None:
             return left(k)
         if x.leaves and p >= 1. and (y := _follows(acts, x)) is not None and prop not in y.does() and y.leaves:
-            return left(k - 1) if f >= y.end else goal
+            return own(x) if f >= y.end else goal
         return found + (goal - found) * x.share(prop, f)
 
     return [at(len(parts), f) for f in range(frames)]

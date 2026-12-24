@@ -130,8 +130,11 @@ class Returns:
         return self.times[id(item)]
 
     def after(self, leaf, item) -> bool:
-        """Whether `leaf`, a clip that `Properties` made, starts after `item` does."""
-        return isinstance(leaf, _Stretch) and (when := self.when(item)) is not None and when.at < leaf.first
+        """Whether `leaf`, which writes a clip that `Properties` has, starts after `item` does."""
+        if _rewrites(leaf) or (when := self.when(item)) is None:
+            return False
+        first = leaf.first if isinstance(leaf, _Stretch) else None if (its := self.when(leaf)) is None else its.at
+        return first is not None and when.at < first
 
     def finds(self, item, node) -> bool:
         """Whether `item` brings in a `node` that is still there."""
@@ -421,8 +424,9 @@ class _Run:
         return out
 
     def _cut(self, k) -> bool:
-        """Whether something takes over from the `k`th before it is done."""
-        return k >= 0 and self.reigns[k].b < self.reigns[k].whole
+        """Whether the `k`th leaves the property on its way: something takes over before it is done, or it is a leaving that
+        is called off."""
+        return k >= 0 and (self.reigns[k].b < self.reigns[k].whole or self.reigns[k].lead.stays and not self.reigns[k].lead.until)
 
     def _as_written(self, k, r) -> bool:
         p = r.lead
@@ -591,7 +595,7 @@ class _Run:
     def _over_and_done(self, k) -> bool:
         """Whether what the `k`th leaves says itself what it is."""
         p = self.reigns[k].lead
-        return not self._cut(k) and (p.release or p.until is not None or p.change is not None and p.change.finish is not None)
+        return not self._cut(k) and (p.release or p.until or p.change is not None and p.change.finish is not None)
 
     def _numbers_after(self, k) -> tuple | None:
         if self._over_and_done(k):

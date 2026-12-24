@@ -293,8 +293,8 @@ class Scene:
     def play(self, *animations, run_time=None, rate_func=None, **kwargs) -> Item:
         """Append one item to the scene's `Sequential` timeline. Multiple arguments
         make a `Parallel`; `run_time` and `rate_func` override each animation's own.
-        Returns what it appended, whose `.start` and `.end` later actions can hang from:
-        `intro = scene.play(...)`, then `.at(intro.start + 1.2)`.
+        Returns what it appended, with the items as they were given to it, whose `.start` and `.end` later actions can
+        hang from: `intro = scene.play(...)`, then `.at(intro.start + 1.2)`.
         A scene plays or sets `timeline`, never both (PLAY_AND_TIMELINE). An edit on a
         line after a play happens there, as a play of no length (`mobject.at_line`). An animation
         that has been played plays again."""
@@ -341,8 +341,8 @@ class Scene:
         if item._delay is not None:
             item = Sequential(item)
         vars(item)["_a_play"] = True
-        delays.settle(item)
-        self._append(item, site)
+        with delays.settled(item, self.core.frame):
+            self._append(item, site)
         return item
 
     def wait(self, duration=1.0, stop_condition=None, **gone) -> Item:
@@ -897,7 +897,7 @@ class Scene:
         from palladion.layout.moving_in import check_timeline
         try:
             # the hand-over and the compile read bases, never the script's state
-            with plain_reads.Off(), delays.settled(self._timeline):
+            with plain_reads.Off(), delays.settled(self.timeline, self.core.frame):
                 refuse_misfits(lambda: [*self._handles, *self._timeline_handles()])
                 if self._timeline is not None:
                     check_timeline(self)

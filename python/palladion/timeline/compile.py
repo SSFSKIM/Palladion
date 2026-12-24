@@ -2616,7 +2616,7 @@ class Compiler(PresenceMixin):
                 continue
             if self.before(leaf, at):
                 before.append((leaf, end))
-            elif not self.before(at, leaf) and not self.returns.after(leaf, at):
+            elif not self.before(at, leaf) and (prop in TRANSFORM or not self.returns.after(leaf, at)):
                 return None
         if not all(a is b or self.before(a, b) for (a, _), (b, _) in zip(before, before[1:])):
             for i, (a, _) in enumerate(before):  # each pair ordered: a chain, in the tree's order

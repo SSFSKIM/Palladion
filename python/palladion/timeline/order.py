@@ -60,8 +60,8 @@ def _parts(item) -> int:
 
 def length(item, frame: int) -> int | None:
     """How many flicks a play lasts, or None where only the solve says: every length in it is given
-    in whole frames, and nothing starts or ends anything by another."""
-    if item._at is not None or item._until is not None or item._stands_for() is not None:
+    in whole frames, and nothing starts or ends anything by another, or later than it would."""
+    if item._at is not None or item._until is not None or item._delay is not None or item._stands_for() is not None:
         return None
     if isinstance(item, Narration):
         return None if item.entry is None else -(-item.duration_flicks // frame) * frame

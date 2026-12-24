@@ -109,9 +109,8 @@ def recover(c, original):
 
     for k, (p, (a, b, n)) in enumerate(zip(pins, asks, strict=True)):
         d = (at[b] - at[a] - n if k not in early else -early[k]) * frame
-        why = _never(c, p, at[a] + n, span) if d > 0 else None
-        if why is not None or not 0 <= d <= T.to_flicks(p.late):
-            wrong.append((p.site, why or _message(c, p, d, span)))
+        if not 0 <= d <= T.to_flicks(p.late):
+            wrong.append((p.site, _message(c, p, d, span)))
         elif d:
             p.constraint.lo = p.constraint.hi = p.offset + d
             if p.edge == "at":
@@ -154,35 +153,6 @@ def _in_a_circle(pins, original):
     why = (" and ".join(f"{p} (line {p.site[1]})" for p in pins) + " wait for each other." if others else
            f"{first} waits for a moment that comes only after it has started.")
     return solve.SolveRefused(original.code, why, *first.site, fix="Hold one of them to something else.")
-
-
-def _never(c, p, target: int, span) -> tuple | None:
-    """Why `p.item` could not start at its moment, frame `target`, whatever were over by then, and what to write; None
-    where it could. A word is waited for: where it falls is the speech's to say."""
-    if p.by_word or p.edge != "at":
-        return None
-    if p.edge not in p.item._waits:
-        a, b = span(p.point.item)
-        lasts = _seconds(c, b - a)
-        return f"{p} would start before what it overlaps: {_name(p.point.item)} lasts {lasts} s.", (
-            f"Write .delay(-{lasts}) or more.")
-    item = p.item
-    while (place := c.places[id(item)]).parent is not None:
-        if isinstance(place.parent, Sequential) and place.index:
-            before = place.parent.items[place.index - 1]
-            if "_a_play" in vars(place.parent.items[place.index]):
-                start = span(before)[1]
-                why = f"the play it is in starts at {_seconds(c, start)} s"
-            else:
-                start = span(before)[0]
-                why = (f"{_name(before)} (line {before.site[1]}), which it comes after, starts only at "
-                       f"{_seconds(c, start)} s")
-            if target < start:
-                return f"{p} asks for {_seconds(c, target)} s, and {why}.", (
-                    "Give it a later moment, or count from there with .delay(s) in place of .at(...).")
-            return None
-        item = place.parent
-    return (f"{p} asks for a moment before the film starts.", "Give it a later one.") if target < 0 else None
 
 
 def _before(c, item, span):
@@ -231,6 +201,10 @@ def _message(c, p, d, span) -> tuple:
     previous = _before(c, p.item, span)
     seconds = abs(d) / T.FLICKS_PER_SECOND
     amount = f"{seconds:.4g} s"
+    if p.edge not in p.item._waits:  # the start that a delay below zero gives, which is before what it overlaps
+        lasts = f"{(span(p.point.item)[1] - span(p.point.item)[0]) * c.core.frame / T.FLICKS_PER_SECOND:.4g}"
+        return f"{p} would start before what it overlaps: {_name(p.point.item)} lasts {lasts} s.", (
+            f"Write .delay(-{lasts}) or more.")
     if d < 0:
         return f"{p} ends {amount} too early.", (
             f"Increase its run_time by {amount} or add P.Hold() before it in a Sequential.")
@@ -251,6 +225,8 @@ def _message(c, p, d, span) -> tuple:
         fix = f"Shorten the preceding run_time by {amount} or move the cue later."
     elif previous is not None:
         fix = "To start it then, write .at(first.end), with `first` the name of that one."
+        if not isinstance(p.point, TimePoint):
+            fix += " .at(s) counts from the start of the film, .delay(s) from that of the play."
     elif p.item._until is not None:
         fix = f"Increase its maximum run_time by {amount} to keep both {'cues' if p.by_word else 'moments'}."
     else:

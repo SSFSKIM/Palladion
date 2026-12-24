@@ -121,6 +121,67 @@ def test_a_member_whose_start_its_group_gives_takes_no_delay():
         s.play(P.ChangeSpeed(a.animate(rate_func=P.linear).shift(P.UP).delay(.2), {0: 1}))
 
 
+def _some_group(rng, names, deep=0):
+    """A random tree of groups and dots with delays among them, `(kind, items, delay)`; a dot is `(name, length, delay)`."""
+    kind, items = rng.choice([P.Sequential, P.Sequential, P.Parallel]), []
+    for i in range(rng.randint(2, 4)):
+        delay = rng.choice([None, None, .1, .3, .6]) if kind is P.Parallel or not i else rng.choice([None, .2, .5, -.1, -.3, -.6, -.9])
+        if deep < 2 and rng.random() < .35 and len(names) > 4:
+            group, inner, _ = _some_group(rng, names, deep + 1)
+            items.append((group, inner, delay))
+        elif names:
+            items.append((names.pop(), rng.choice([.1, .3, .5, .8]), delay))
+    return kind, items, None
+
+
+def _written(tree, dots):
+    what, given, delay = tree
+    item = _on(dots[what], given) if isinstance(what, str) else what(*(_written(x, dots) for x in given))
+    return item if delay is None else item.delay(delay)
+
+
+def _runs(tree, start, out) -> int:
+    """When `tree` is over that starts on frame `start`: a delay counts from the start of a `Parallel`, and in a
+    `Sequential` from the end of all that stands before it there."""
+    what, given, _ = tree
+    if isinstance(what, str):
+        out[what] = start, start + round(given * FPS)
+        return out[what][1]
+    over = start
+    for x in given:
+        at = (start if what is P.Parallel else over) + round((x[2] or 0) * FPS)
+        if at < start:
+            raise ValueError("before its group")
+        over = max(over, _runs(x, at, out))
+    return over
+
+
+@pytest.mark.parametrize("block", range(8))
+def test_delays_count_from_what_they_belong_to_however_the_groups_are_nested(block, pld_ir):
+    for seed in range(block * 12, block * 12 + 12):
+        names = [chr(97 + i) for i in range(20)]
+        tree, spans = _some_group(random.Random(seed), [*names]), {}
+        s, *dots = _scene(*names)
+        s.wait(.5)
+        try:
+            _runs(tree, 5, spans)
+        except ValueError:
+            with pytest.raises(DiagnosticError, match="would start .* before the Sequential it is in"):
+                s.play(_written(tree, dict(zip(names, dots))))
+            continue
+        s.play(_written(tree, dict(zip(names, dots))))
+        assert _spans(pld_ir, s) == spans, (seed, tree)
+
+
+def test_a_delay_below_zero_counts_the_delays_within_what_stands_before_it(pld_ir):
+    s, a, b, c, d, e = _scene(*"abcde")
+    s.play(P.Sequential(_on(d, 1), P.Sequential(_on(a), _on(b).delay(-.3)), _on(c).delay(-.9), _on(e)))
+    assert _spans(pld_ir, s) == {"d": (0, 10), "a": (10, 15), "b": (12, 17), "c": (8, 13), "e": (17, 22)}
+    s, a, b, c = _scene(*"abc")
+    s.play(P.Sequential(P.Parallel(_on(a), _on(b).delay(.5)), _on(c).delay(-.8)))
+    assert _spans(pld_ir, s) == {"a": (0, 5), "b": (5, 10), "c": (2, 7)}
+
+
 # -- what a play gives back ------------------------------------------------------------------------------------------
 def test_a_play_and_a_wait_give_back_what_later_times_count_from(pld_ir):
     s, a, b, c, d = _scene(*"abcd")
@@ -129,6 +190,43 @@ def test_a_play_and_a_wait_give_back_what_later_times_count_from(pld_ir):
     pause = s.wait(1)
     s.play(P.Parallel(_on(c).at(pause.end + .3), _on(d).at(intro.start + 2.5)))
     assert _spans(pld_ir, s) == {"a": (7, 17), "b": (7, 12), "c": (30, 35), "d": (32, 37)}
+
+
+def test_a_play_gives_back_its_items_as_they_were_given_to_it(pld_ir):
+    s, a, b, c, d = _scene(*"abcd")
+    first, second, third = _on(a), _on(b).delay(.8), _on(c).delay(-.2)
+    group = P.Sequential(second, third)
+    p = s.play(first, group)
+    assert list(p.items) == [first, group] and list(group.items) == [second, third]
+    s.play(_on(d).at(p.items[1].items[1].start + 2))
+    s.to_wire()
+    assert list(p.items) == [first, group] and list(group.items) == [second, third]
+    assert _spans(pld_ir, s) == {"a": (0, 5), "b": (8, 13), "c": (11, 16), "d": (31, 36)}
+
+
+@pytest.mark.parametrize("form", ["play", "timeline"])
+def test_one_early_frame_of_a_film_with_delays_is_the_films(pld_ir, tmp_path, form):
+    from fractions import Fraction
+
+    from palladion.animation.tests.golden import Evaluated
+    from palladion.timeline.later import leave_out_later
+
+    def film():
+        s, a, b, c = _scene(*"abc")
+        plays = [P.Parallel(_on(a), _on(b).delay(.3)), P.Sequential(_on(c), P.FadeOut(a, run_time=.5).delay(-.2)),
+                 P.FadeOut(b, run_time=.5).delay(.4)]
+        if form == "play":
+            for x in plays:
+                s.play(x)
+        else:
+            s.timeline = P.Sequential(*plays)
+        return s
+
+    whole, early = film(), film()
+    assert leave_out_later(early, Fraction(1)) > 0
+    whole, early = (Evaluated(pld_ir.exe, s, tmp_path, name) for s, name in ((whole, "whole"), (early, "early")))
+    for k in "abc":
+        assert [whole.node(k, f) for f in range(11)] == [early.node(k, f) for f in range(11)]
 
 
 def test_an_object_moved_with_a_delay_reads_as_the_film_leaves_it(pld_ir, tmp_path):
@@ -158,6 +256,41 @@ def test_a_typed_time_and_an_edge_wait_for_what_still_runs(pld_ir):
                      r"\.at\(first\.end\)", typed), typed
     assert "'d'.at(FadeIn.end) starts 0.3 s late after Wait(...)" in edge and "\n" not in typed + edge
     assert {x: y for x, *y in pld_ir.spans() if len(x) == 1} == {"a": [0, 7], "b": [7, 12], "c": [12, 17], "d": [10, 15]}
+
+
+@pytest.mark.parametrize("spoken", [False, True], ids=["typed", "spoken"])
+@pytest.mark.parametrize("plays", [False, True], ids=["in a row", "in the next play"])
+def test_a_typed_time_waits_as_a_word_does_wherever_the_one_before_ends(pld_ir, says, spoken, plays):
+    s, a, b, c = _scene(*"abc")
+    if spoken:
+        voice = says(s, [.5, .6], 2)
+    moments = [voice.cue("w0"), voice.cue("w1")] if spoken else [.5, .6]
+    items = _on(a, .7), _on(b, .3).at(moments[0]), _on(c, .3).at(moments[1])
+    beside = (voice,) if spoken else ()
+    if plays and not spoken:
+        for x in items:
+            s.play(x)
+    else:
+        s.play(*beside, P.Sequential(*items))
+    said = _said(s, pld_ir)
+    assert ["starts 0.2 s late" in said[0], "starts 0.4 s late" in said[1]] == [True, True]
+    assert {x: y for x, *y in pld_ir.spans() if len(x) == 1} == {"a": [0, 7], "b": [7, 10], "c": [10, 13]}
+
+
+@pytest.mark.parametrize("play", [
+    lambda a, b, late: [P.Sequential(P.Wait(1), P.Wait(.1), _on(a).at(.9, late=late))],
+    lambda a, b, late: [_on(b, 1.1), _on(a).at(.9, late=late)]])
+def test_a_typed_time_before_its_play_or_what_it_comes_after_waits_as_long_as_it_may(pld_ir, play):
+    for late in (None, .2, .1):
+        s, a, b = _scene(*"ab")
+        for x in play(a, b, late):
+            s.play(x)
+        if late == .1:
+            with pytest.raises(DiagnosticError, match=r"0\.2 s late after .* set late=0\.2 instead of 0\.1"):
+                s.to_wire()
+            continue
+        assert len(_said(s, pld_ir)) == 1
+        assert {x: y for x, *y in pld_ir.spans()}["a"] == [11, 16]
 
 
 def test_what_waits_moves_nothing_that_it_is_held_to(pld_ir):
@@ -190,9 +323,9 @@ def _plays(*items):
 @pytest.mark.parametrize("play, said", [
     (_plays(lambda a, b: P.Sequential(_on(a, 2), _on(b).at(.3))),
      r"'b'\.at\(0\.3\) would start 1\.7 s late after FadeIn.* 'a' \(line \d+\), which runs until 2 s\..*first\.end.*late=1\.7"),
-    (_plays(lambda a, b: _on(a), lambda a, b: _on(b).at(.3)), r"asks for 0\.3 s, and the play it is in starts at 0\.5 s\..*\.delay\(s\)"),
-    (_plays(lambda a, b: P.Sequential(P.Wait(1), P.Wait(.1), _on(a).at(.9))),
-     r"asks for 0\.9 s, and Wait.*, which it comes after, starts only at 1 s\."),
+    (_plays(lambda a, b: _on(a, 2), lambda a, b: _on(b).at(.3)),
+     r"'b'\.at\(0\.3\) would start 1\.7 s late after FadeIn.* 'a' \(line \d+\), which runs until 2 s\..*\.delay\(s\) from that of "
+     r"the play\. To allow this, set late=1\.7"),
     (_plays(lambda a, b: (x := _on(a), y := _on(b), P.Parallel(x.at(y.end), y.at(x.end)))[-1]), "wait for each other"),
     (_plays(lambda a, b: P.Sequential(P.LaggedStart(_on(a), P.Succession(_on(b)), lag_ratio=.4).until(.3, late=1),
                                       P.Wait(.1).delay(-.9))), r"delay\(-0\.9\) would start"),
