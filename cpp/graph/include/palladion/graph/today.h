@@ -154,10 +154,16 @@ struct WorldInputs {
   std::vector<Params> drawn_layers;
 };
 
+/// How many of a description's 3D steps the graph draws: one where nothing varies in the shutter, or only light, for
+/// `two_views`; the two that engine.shutter looks its picture up in; or each.
+enum class Views { One, Two, Each };
+Views views_of(const scene::FrameDescription& d, const TodayRoots& roots);
+
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
 /// composite, in the description's order, and the picture is the last one's. `layered`: by overlay step; none: no kept
-/// layer is read. `pictures`: the engine.layer2d nodes of the pictures of cards that the 3D view of a description of one
-/// 3D step reads, and `drawn` the parameters of the engine.cards2d that draws the rest of them, which comes after. `world`:
+/// layer is read. `pictures`: the engine.layer2d nodes of the pictures of cards that the 3D view reads, or the two of
+/// engine.shutter (not where each step is drawn), and `drawn` the parameters of the engine.cards2d that draws the rest of
+/// them, which comes after. `world`:
 /// of a description with layers in the world, which is refused without; its frame has no 3D, and one overlay for the whole
 /// shutter. Such a frame has no engine.composite: engine.world2d takes the background's place, and engine.over2d the
 /// composite's, where the overlay draws anything. Without `passes` every

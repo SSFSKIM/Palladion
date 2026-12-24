@@ -47,6 +47,7 @@ struct KindsPush {
     uint* kinds;
     uint* queue;           // tile_list.slang's
     OverlayRef* overlays;  // `moments` of them; null: not known yet, and a tile is listed as one that has something
+    uint* cards;           // each tile's word of the cards that are read as pictures (view3d/moment_cards.slang's CardWord); null: there are none
     uint moments;
 };
 struct FilePush { Params* p; uint* kinds; uint* queue; OverlayRef* overlays; uint moments; };
@@ -332,8 +333,8 @@ bool bareAt(Params* p, OverlayRef* overlays, uint moments, uint tile) {
     }
     return true;
 }
-void file(Params* p, uint* queue, OverlayRef* overlays, uint moments, uint tile, uint kind) {
-    fileTile(queue, listOf(kind, bareAt(p, overlays, moments, tile)), kTileLists, countOf(p), uint2(tile % p->tiles.x, tile / p->tiles.x));
+void file(Params* p, uint* queue, OverlayRef* overlays, uint moments, uint tile, uint word) {
+    fileTile(queue, listOf(word, kindIn(word), bareAt(p, overlays, moments, tile)), kTileLists, countOf(p), uint2(tile % p->tiles.x, tile / p->tiles.x));
 }
 void open(Params* p, uint* queue, uint tile) {
     if (tile == 0u)
@@ -376,13 +377,15 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
             word |= clamp(instantsOver(longest[k], forKinds.p->least), 1u, 255u) << (8u * k);
         }
     }
-    const uint kind = kindOf(word, still, alone);
-    forKinds.kinds[tile] = word | kind << kKindAt;
-    file(forKinds.p, forKinds.queue, forKinds.overlays, forKinds.moments, tile, kind);
+    const uint cards = forKinds.cards == nullptr ? 0u : forKinds.cards[tile] & 3u;
+    if (cards == 1u) word |= kOverCards;
+    word |= withCards(kindOf(word, still, alone), cards) << kKindAt;
+    forKinds.kinds[tile] = word;
+    file(forKinds.p, forKinds.queue, forKinds.overlays, forKinds.moments, tile, word);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csFile(uint3 id : SV_DispatchThreadID) {
     open(forFile.p, forFile.queue, id.x);
-    if (id.x < countOf(forFile.p) && ofPicture(forFile.p, id.x)) file(forFile.p, forFile.queue, forFile.overlays, forFile.moments, id.x, kindIn(forFile.kinds[id.x]));
+    if (id.x < countOf(forFile.p) && ofPicture(forFile.p, id.x)) file(forFile.p, forFile.queue, forFile.overlays, forFile.moments, id.x, forFile.kinds[id.x]);
 }

@@ -47,7 +47,12 @@ void add_uses(PassTemplate& p, U first, gpu::Access a) {
   p.uses.push_back({plane(), a, cs});
 }
 
-PassTemplate pass(U first, SlotRef values, SlotRef queue, U lists) {
+// Whether the last pass has a list to turn into samples.
+constexpr bool stored(U kind, bool bare, tile_step::Has has) { return tile_step::listed(kind, bare, has) && !at_once(kind, bare); }
+
+PassTemplate pass(U first, SlotRef values, SlotRef queue, tile_step::Has has) {
+  U lists = 0;
+  for (U k = 0; k < tile_step::kKinds; ++k) lists += stored(k, false, has) + stored(k, true, has);
   PassTemplate p{"shutter.codes", gpu::PassKind::Compute, 0, Axis::None,
                  {{values, Read, cs}, {queue, Read, cs | gpu::kStageIndirect}, {SlotRef::own(first + kPicture), Read, cs}}, {}, {}};
   add_uses(p, first, ReadWrite);
@@ -62,14 +67,14 @@ Push at_once(const Named& by, U first, Push p) {
   return p;
 }
 
-void record(const Named& by, gpu::Pipeline* codes, U first, SlotRef values, SlotRef queue, bool glassy) {
+void record(const Named& by, gpu::Pipeline* codes, U first, SlotRef values, SlotRef queue, tile_step::Has has) {
   Push p;
   p.params = by.address(values), p.queue = by.address(queue);
   p = at_once(by, first, p);
   p.picture = by.handle(SlotRef::own(first + kPicture));
   for (U k = 0; k < tile_step::kKinds; ++k)
     for (const bool bare : {false, true}) {
-      if (at_once(k, bare) || (tile_step::with_glass(k) && !glassy)) continue;
+      if (!stored(k, bare, has)) continue;
       p.which = bare ? tile_step::kKinds + k : k;
       by.e->dispatchIndirect(codes, &p, sizeof p, by.use(queue), regions::tile_list::arguments(p.which));
     }

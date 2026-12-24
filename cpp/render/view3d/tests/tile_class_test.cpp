@@ -43,8 +43,20 @@ TEST(TileClass, AKindFollowsFromTheWordAndFromBothViewsWhereOneIsNotEnough) {
   EXPECT_EQ(kindOf(kSees, false, false), GLASS);
 }
 
+// What lies over a tile at each moment needs its moments.
+TEST(TileClass, CardsOverATileLeaveNoneThatIsReadAsAWhole) {
+  for (const uint kind : {STILL, ALONG, ALONG_GLASS, GENERAL, GLASS, PLAIN}) {
+    EXPECT_EQ(withCards(kind, 0), kind);
+    EXPECT_NE(withCards(kind, 1), ALONG);
+    EXPECT_NE(withCards(kind, 1), ALONG_GLASS);
+    EXPECT_EQ(withCards(kind, 1), kind == ALONG ? PLAIN : kind == ALONG_GLASS ? GLASS : kind);
+    EXPECT_EQ(withCards(kind, 2), COVERED);
+    EXPECT_EQ(withCards(kind, 3), AMONG_CARDS);
+  }
+}
+
 TEST(TileClass, AWordHoldsAllOfItAtOnce) {
-  const uint marks = 0xffffu | 0xfu << 16 | kSees | kOne | kHeld | kSecond | kOpened;
+  const uint marks = 0xffffu | 0xfu << 16 | kSees | kOne | kHeld | kSecond | kFinished | kOverCards | kOpened;
   for (uint kind = 0; kind < kKinds; ++kind) EXPECT_EQ(kindIn(marks | kind << kKindAt), kind);
   EXPECT_EQ(marks >> kKindAt & 0xfu, 0u);
 }
@@ -53,11 +65,18 @@ TEST(TileClass, TheListsAreThoseThatTheNodesDrawFrom) {
   EXPECT_EQ(kKinds, tile_step::kKinds);
   EXPECT_EQ(kTileLists, tile_step::kTileLists);
   std::set<uint> lists;
-  for (uint kind = 0; kind < kKinds; ++kind) lists.insert({listOf(kind, false), listOf(kind, true)});
-  EXPECT_EQ(lists.size(), kTileLists);
-  EXPECT_EQ(*lists.rbegin(), kTileLists - 1);
+  for (const bool cards : {false, true})
+    for (const bool bare : {false, true})
+      for (uint kind = 0; kind < kKinds; ++kind) {
+        if (cards != (kind >= COVERED)) continue;
+        lists.insert(listOf(0, kind, bare));
+        EXPECT_TRUE(tile_step::listed(listOf(0, kind, bare) % kKinds, listOf(0, kind, bare) >= kKinds, {.glass = true, .cards = cards})) << kind;
+        EXPECT_EQ(listOf(kOverCards, kind, bare), kind);
+      }
+  EXPECT_EQ(lists.size(), tile_step::lists({.glass = true, .cards = true}));
+  EXPECT_LT(*lists.rbegin(), kTileLists);
   for (const auto& [here, there] : {std::pair{STILL, tile_step::kStill}, {ALONG, tile_step::kAlong}, {ALONG_GLASS, tile_step::kAlongGlass},
-                                    {PLAIN, tile_step::kPlain}, {GENERAL, tile_step::kGeneral}, {GLASS, tile_step::kGlass}})
+                                    {PLAIN, tile_step::kPlain}, {GENERAL, tile_step::kGeneral}, {GLASS, tile_step::kGlass}, {COVERED, tile_step::kCovered}, {AMONG_CARDS, tile_step::kAmongCards}})
     EXPECT_EQ(here, there);
 }
 

@@ -653,9 +653,21 @@ void each_placed(const scene::Scene3& s, F&& f) {
 }
 }  // namespace
 
-std::array<double, 16> card_clip(const scene::FrameDescription& d, size_t card, uint32_t width, uint32_t height) {
-  const auto& cam = d.view->steps.front();
-  return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(d.scene3->cards.at(card).plane.front())).m;
+std::array<double, 16> card_clip(const scene::FrameDescription& d, size_t card, uint32_t width, uint32_t height, uint32_t step) {
+  const auto& cam = at_step(d.view->steps, step);
+  return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(at_step(d.scene3->cards.at(card).plane, step))).m;
+}
+
+std::array<double, 16> card_clip_at(const scene::FrameDescription& d, size_t card, uint32_t width, uint32_t height, double sixteenths) {
+  const scene::EyeBetween eye(d.view->steps);
+  const auto& plane = d.scene3->cards.at(card).plane;
+  const M4 there = plane.size() > 1 ? M4{scene::Between(of(plane.front()).m, of(plane.back()).m).at(sixteenths)} : of(plane.front());
+  return mul(mul(projection(eye.lens(sixteenths), double(width) / height), inverse(M4{eye.world_from_view(sixteenths)})), there).m;
+}
+
+std::array<double, 16> draw_clip(const scene::FrameDescription& d, uint32_t draw, uint32_t width, uint32_t height, uint32_t step) {
+  const auto& cam = at_step(d.view->steps, step);
+  return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(seen_from(at_step(d.scene3->draw(draw).model, step), d.scene3->origin))).m;
 }
 
 void widen(float (&clip)[16], uint32_t width, uint32_t height, const std::array<uint32_t, 2>& to, uint32_t margin) {

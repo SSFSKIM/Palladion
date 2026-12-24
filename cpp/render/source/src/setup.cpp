@@ -55,8 +55,8 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
       if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
 
-void register_two_views(graph::Registry& r, bool under = true) {
-  view3d::register_shutter(r, {.under = under});
+void register_two_views(graph::Registry& r, const view3d::ShutterOptions& with) {
+  view3d::register_shutter(r, with);
   if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r);
 }
 
@@ -86,7 +86,8 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     regions::register_composite(r, parts.reads);
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
-  if (parts.two_views) register_two_views(r, parts.under);
+  const view3d::ShutterOptions shutter{.under = parts.under, .cards = parts.cards};
+  if (parts.two_views) register_two_views(r, shutter);
   register_overlay(r, parts.overlay, parts.layers, parts.cards);
   if (parts.outputs) {
     parts.outputs(r);
@@ -95,7 +96,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     loop::register_fused_outputs(r);
     view3d::register_raster_outputs(r);
   }
-  if (parts.two_views) view3d::register_shutter_codes(r, {.under = parts.under});
+  if (parts.two_views) view3d::register_shutter_codes(r, shutter);
   loop::register_mix(r);  // for whom it mixes nothing too: a film's shot and its passages then share what is stored
   return r.freeze();
 }
@@ -128,7 +129,9 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
 
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
-  register_two_views(r), view3d::register_shutter_codes(r);
+  const auto kinds = r.implemented_kinds();
+  const view3d::ShutterOptions with{.cards = std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end()};
+  register_two_views(r, with), view3d::register_shutter_codes(r, with);
   return r.freeze();
 }
 
