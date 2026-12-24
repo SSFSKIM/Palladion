@@ -180,12 +180,12 @@ def bend(path: VMobject, by: Bent, shape: Bendable, columns: np.ndarray, values:
         for name in ("verbs", "points"):
             node.__dict__.pop(name, None)
         node.__class__ = LinearPath
-    put(node, "verbs", shape.verbs)
     terms = [(outline_columns((shape.points - by.t) @ Mi.T), AT_REST)]
     if len(values):
         terms.append((np.asarray(columns, dtype=np.float32), list(values)))
-    put(node, "terms", tuple(LinearPath._term(k, len(shape.points), *term) for k, term in enumerate(terms)))
-    put(node, "pieces", node._cuts(shape.pieces))
+    made = LinearPath(shape.verbs, terms, pieces=shape.pieces)
+    for name in ("verbs", "terms", "pieces"):
+        put(node, name, getattr(made, name))
     path._bent = by
 
 

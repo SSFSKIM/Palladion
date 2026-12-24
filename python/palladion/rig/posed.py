@@ -94,8 +94,12 @@ class Posed(Layer):
 
     def get_pose(self) -> Pose:
         """The pose at this line, every control in numbers."""
-        at = self._controls.value_at_rest
-        out, said = {c: at(c) for c in self.rest}, self._all_said()
+        return self._pose_of(self.rest)
+
+    def _pose_of(self, controls) -> Pose:
+        """What some of the controls are at this line."""
+        at, all_said = self._controls.value_at_rest, self._all_said()
+        out, said = {c: at(c) for c in controls}, {c: v for c, v in all_said.items() if c in controls}
         if said:
             out |= dict(zip(said, now([current_value(v) for v in said.values()], "the pose").tolist()))
         return Pose(self._whole_pose(out), self._controls)

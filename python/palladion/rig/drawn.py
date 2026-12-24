@@ -182,7 +182,7 @@ class Drawings(Posed):
         return control != (ALONE, ("drawing", self.names[0]))
 
     def _whole_pose(self, says: dict) -> dict:
-        if self._row is None:
+        if self._row is None and all((ALONE, ("drawing", n)) in says for n in self.names[1:]):
             says[ALONE, ("drawing", self.names[0])] = 1.0 - sum(says[ALONE, ("drawing", n)] for n in self.names[1:])
         return says
 

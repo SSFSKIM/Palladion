@@ -31,7 +31,7 @@ from .parts import Bent, Carried, Limb, bend, dots, map_of, outline_of, outlines
 from .points import Joint, Mark
 from .pose import Controls, Pose
 from .posed import Posed
-from .reads import Pair, now, write
+from .reads import Pair, by_itself, now, write
 from .skeleton import SIDES, Moves, Placed, Reach, Skeleton, _cos, _list, _sin, hanging
 from .spring import Spring, following
 from .stance import answer
@@ -45,7 +45,8 @@ class Rig(Posed):
     seen from the side, looking there.
 
     `loose`: the chains that hang and come after, `{"tail": P.Spring(1.6, .25)}`, which feel the figure go through the scene.
-    `alive`: how much the body does by itself, 0 for nothing: it breathes while it stands, and leans against a raised arm, the head
+    `sole`: a foot's shape as the ground meets it, how high the ankle is over it and how far it goes from there back to the heel and
+    forward to the ball; as legs have it unless given. `alive`: how much the body does by itself, 0 for nothing: it breathes while it stands, and leans against a raised arm, the head
     a little late; 1 as a calm person does.
 
     `add(part, on=...)` puts a part on a joint, with which it goes whole, on a chain, along which it bends, or on marks (`mark`), by
@@ -59,7 +60,7 @@ class Rig(Posed):
     def __init__(self, art: Mobject | None = None, *, joints: Mapping[str, Sequence[float]] | Mobject,
                  chains: Mapping[str, str | Sequence[str]] | None = None, sides: Iterable[str] = (), profile: str | None = None,
                  parts: Mapping[str, str | Mobject | Sequence] | None = None, loose: Mapping[str, Spring] | None = None, alive: float = 0.0,
-                 sole: Sole | None = None, key: str | None = None, **layer):
+                 sole: Sole | Sequence[float] | None = None, key: str | None = None, **layer):
         if isinstance(joints, Mobject):
             joints = dots(joints, art)
         self.skeleton = Skeleton(joints, chains, sides, profile=profile)
@@ -70,13 +71,14 @@ class Rig(Posed):
         self._marks: dict[str, _Hung] = {}
         self._drawn: dict[str, Mobject] = {}  # its parts that have a name
         self.alive, self._late = float(alive), {}  # what the body does by itself, and the values in it that come after
+        self._breath: tuple | None = None  # the time and how much, by which it breathes
         self._steps: dict[str, ValueTracker] = {}  # a walk's numbers, those that any walk of it has moved
         self._along_chain: dict[str, list] = {}  # the parts on each chain
         self._bending: list = []  # the paths it bends
         self._sets: dict[str, Drawings] = {}  # its parts that are several drawings, by what its poses call them
         self._bends: dict[str, int | None] = {}
         self._walks: list = []  # its walks as they were written (`acting.Walk`)
-        self._sole, self._limbs = sole, None
+        self._sole, self._limbs = sole if sole is None or isinstance(sole, Sole) else Sole(*sole), None
         super().__init__(*(() if art is None else (art,)), key=key, **layer)
         for n in self.skeleton.order:
             self._places[n] = Joint(self, n, self.skeleton.rest[n])
@@ -182,7 +184,8 @@ class Rig(Posed):
             raise ValueError(f"{type(self).__name__}.add: say what the part goes with, `on=` a joint ({_list(self.skeleton.rest)}) or "
                              f"a chain, along which it bends ({_list(self.skeleton.chains)})")
         self._assert_valid_submobjects(parts)
-        if name is not None and (len(parts) > 1 or name in self._drawn or name in self._places and name != on or name in self.skeleton.chains):
+        if name is not None and (len(parts) > 1 or name in self._drawn or name in self.skeleton.chains or
+                                 name in self._places and name != on and not isinstance(parts[0], Drawings)):  # an arm's drawings go by the hand's name
             raise ValueError(f"name={name!r}: " + ("a name is one part's" if len(parts) > 1 else "the figure has something of that name"))
         if isinstance(on, str) and on in self._places:
             if limbs := [m for m in parts if isinstance(m, Limb)]:
@@ -258,7 +261,7 @@ class Rig(Posed):
 
     def _whole_pose(self, says: dict) -> dict:
         for n, part in self._sets.items():
-            if part._row is None:
+            if part._row is None and all((n, ("drawing", d)) in says for d in part.names[1:]):
                 says[n, ("drawing", part.names[0])] = 1.0 - sum(says[n, ("drawing", d)] for d in part.names[1:])
         return says
 
@@ -272,7 +275,7 @@ class Rig(Posed):
         return own if len(own) > 1 else (s.parent[own[0]], *own)
 
     def _add_bent(self, parts: Sequence[Mobject], on, way_for) -> None:
-        if odd := next((h for m in parts for h in m.get_family() if isinstance(h, Posed)), None):
+        if odd := next((h for m in parts for h in m.get_family() if isinstance(h, Posed) and (not isinstance(h, Drawings) or h._paths)), None):
             raise ValueError(f"{odd!r} moves by itself and can't be bent besides: put it on a joint or a mark, which carries it whole")
         for m in parts:
             for h in m.get_family():
@@ -296,6 +299,8 @@ class Rig(Posed):
         """The way to bend along a chain what reaches as far across it as these points do."""
         names = self._joints_along(chain)
         rest = [self.skeleton.rest[j] for j in names]
+        if np.size(round) not in (1, len(names) - 2):
+            raise ValueError(f"round: what lies on {chain!r} bends at {_list(names[1:-1])}: give one number, or {len(names) - 2} of them")
         plain = Chain(rest, round=round)
         s, d = plain.place(points) if len(points) else (np.zeros(0), np.zeros(0))
         across = [float(np.abs(d[np.abs(s - at) <= h]).max(initial=0.0)) for at, h in zip(plain.start[1:-1], plain.round)]
@@ -404,7 +409,10 @@ class Rig(Posed):
         out = Moves.said({c: read(v) for c, v in self._said.items()})
         if self._steps or self.alive and self._stands_alive():
             limbs = self.limbs
-            out = out + limbs.said(limbs.still() | {n: read(v) for n, v in self._steps.items()}, alive=X.time() if self.alive else None, much=self.alive)
+            if self.alive and self._breath is None:
+                self._breath = tuple(self._own(by_itself(v, 0.0)) for v in (X.time(), self.alive))
+            clock, much = map(read, self._breath) if self.alive else (None, 0.0)
+            out = out + limbs.said(limbs.still() | {n: read(v) for n, v in self._steps.items()}, alive=clock, much=much)
         if self.alive and self._stands_alive() and self.limbs.back and self.limbs.arm_chains:
             out = out + answer(self.skeleton, out.turn, back=self.limbs.back, arms=self.limbs.arm_chains, much=self.alive, late=self._after)
         held = {r.end: r for r in out.reaches}

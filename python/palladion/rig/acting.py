@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+from fractions import Fraction
 from typing import Mapping
 
 import numpy as np
@@ -12,7 +13,8 @@ from palladion import expr as X
 from palladion.mobject.handle import Mobject
 from palladion.mobject.values import as_point
 from palladion.rate import linear
-from palladion.timeline.animation import Animation, Change
+from palladion.core.timing import FLICKS_PER_SECOND
+from palladion.timeline.animation import Animation, Change, _Anchor
 
 from . import walk as G
 from .figure import Rig
@@ -20,9 +22,11 @@ from .reads import current_value, now
 from .pose import Pose, act
 from .posed import Posed
 from .skeleton import _list
+from .stance import EASY
 
 #: Rows a second of what an act or a walk says: between two of them a hand is right to a twentieth of a pixel of a 4K frame.
 RATE = 240
+STANDS = {"drawn": None, "easy": EASY}
 
 
 class Act(Animation):
@@ -30,6 +34,9 @@ class Act(Animation):
     elbow and the elbow after the shoulder: `overlap` seconds a joint, or a dict of chains and joints. It moves as animation
     does, back a little before it goes and past where it stops; `push` is how much of that, 0 for none. It lasts until the last
     joint has come to rest; `run_time` plays all of it in another time.
+
+    A moment may be a spoken word or another item's start or end: `{voice.cue("hello"): UP, voice.cue("bye") + .3: girl.rest}`. After
+    one of these the later ones are said so too, and the act goes on until the last has been and it has come to rest.
 
     What is made of several drawings has poses too: `P.Act(head, {.3: "rising", .8: {"turn": .9}})`.
 
@@ -41,24 +48,66 @@ class Act(Animation):
                  run_time=None, rate_func=linear, key: str | None = None):
         if not isinstance(rig, Posed):
             raise TypeError(f"an act is of a P.Rig or a P.Drawings, which have poses, not of a {type(rig).__name__}")
-        self._poses = {float(t): p if isinstance(p, Pose) else rig.pose(p) for t, p in poses.items()}
-        for p in self._poses.values():
+        self._moments = [(t, p if isinstance(p, Pose) else rig.pose(p)) for t, p in poses.items()]
+        for _, p in self._moments:
             rig._mine(p)
+        points = [isinstance(t, _Anchor) for t, _ in self._moments]
+        self._cued = any(points)
+        if self._cued and not all(points[points.index(True):]):
+            raise ValueError("an act's moments after a word or an item's edge are said from one too: `voice.cue(\"bye\") + .3`; a number is "
+                             "seconds from where the act begins")
+        if self._cued and (run_time is not None or rate_func is not linear):
+            raise ValueError("an act that keeps to words has their times: leave out run_time= and rate_func=")
+        self._poses = self._timed(lambda point, last: last + 1.0)  # in some order of theirs, until the words' times are known
         self._how, self._rig = {"overlap": overlap, "push": push}, rig
-        start = rig.get_pose()
+        start = rig._pose_of({c for _, p in self._moments for c in p})
         self._work_out(start)
         for c in self._ways:  # each has its value from here on, whichever play comes first
             rig._value(c)
-        super().__init__(rig, run_time=self.seconds if run_time is None else run_time, rate_func=rate_func, key=key)
+        super().__init__(rig, run_time=(0, None) if self._cued else self.seconds if run_time is None else run_time, rate_func=rate_func, key=key)
         self.suspend_mobject_updating = False
+        if self._cued:
+            self.until(self._moments[-1][0] + round(self.seconds - max(self._poses), 6))
+
+    def _timed(self, at) -> dict[float, Pose]:
+        """The poses by their seconds from the act's start, `at(point, the seconds of the one before)` those of a word."""
+        out, last = {}, 0.0
+        for t, p in self._moments:
+            last = at(t, last) if isinstance(t, _Anchor) else float(t)
+            if last in out:
+                raise ValueError(f"two poses of an act are at one moment, {last:g} seconds after it begins: write them as one, `A | B`")
+            out[last] = p
+        return out
+
+    def _plan(self, compiler) -> None:
+        """The words' times are known: the ways through the poses go by them."""
+        if not self._cued:
+            return
+        from palladion.narration.narration import NarrationCue
+
+        frame, second = int(compiler.core.frame), FLICKS_PER_SECOND
+        begins, ends = (compiler.solved_frame(self, at) * frame for at in ("start", "end"))
+
+        def at(point, last: float) -> float:
+            if isinstance(point, NarrationCue):
+                flicks = compiler.solved_frame(compiler.own(point.narration), "start") * frame + point.offset
+            else:
+                flicks = compiler.solved_frame(point.item, point.which) * frame
+            t = float(Fraction(int(flicks) - begins, second) + Fraction(point.later))
+            if t < -.5 * frame / second:
+                raise ValueError(f"{point!r} comes {-t:.2f} seconds before the act begins")
+            return max(t, 0.0)
+
+        self.__dict__["_poses"] = self._timed(at)  # what the compile finds out, and no edit of a script's
+        self._work_out(self._start)
+        self.__dict__["seconds"] = (ends - begins) / second
 
     def _work_out(self, start: Pose) -> None:
         """The way of each control that is anywhere other than where it began."""
-        self._start = start
         ways = act(self._poses, start, **self._how)
-        self._ways = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) and self._rig._has(c)}
-        self.seconds = max([float(w.times[-1]) for w in self._ways.values()] or [max(self._poses) or 1.0])
-        self._table = None
+        ways = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) and self._rig._has(c)}
+        seconds = max([float(w.times[-1]) for w in ways.values()] or [max(self._poses) or 1.0])
+        self.__dict__.update(_start=start, _ways=ways, seconds=seconds, _table=None)
 
     def _handles(self) -> list:
         rig = self.mobjects[0]
@@ -70,7 +119,7 @@ class Act(Animation):
             return out
         if self._table is None:
             t = np.linspace(0, self.seconds, math.ceil(self.seconds * RATE) + 1)
-            self._table = X.SampledTable(0.0, self.seconds, np.stack([w(t) for w in self._ways.values()], axis=1))
+            self.__dict__["_table"] = X.SampledTable(0.0, self.seconds, np.stack([w(t) for w in self._ways.values()], axis=1))
         for i, (c, w) in enumerate(self._ways.items()):
             began, first = self._start.get(c, rig._controls.value_at_rest(c)), float(max(w.times[1], 1e-3))
 
@@ -90,7 +139,7 @@ class Act(Animation):
 class Walk(Animation):
     """Walks to a place, `to=` a point or an object, or `by=` a distance (below 0 to the left). A foot on the ground does not
     slide, whatever the distance, the time or the ease. `mood`: a way of walking by name ("tired", "proud", "sneaky", "run", ...) or a
-    `Gait`; `stride=`, `bounce=`, `lean=`, `swing=` and any other number of a `Gait` change it, and `push` says the whole of it louder
+    `Gait`; `stand="easy"`: it comes to stand at ease on one leg, and not as it was drawn; `stride=`, `bounce=`, `lean=`, `swing=` and any other number of a `Gait` change it, and `push` says the whole of it louder
     (above 1) or quieter. `ground`: the ground's height at a place x of the figure's own space, or a function plotted there.
 
     It takes the time its steps take, the arms' coming to rest included; `run_time` plays it in another. A walk is added to
@@ -120,6 +169,12 @@ class Walk(Animation):
         if by is None:
             p = to.get_center() if isinstance(to, Mobject) else as_point(to, "Walk.to")
             by = float(rig._inwards(p, captured=False)[0]) - rig.skeleton.rest[rig.skeleton.root][0] - (0.0 if before is None else before.far)
+        else:  # told in the scene, of a figure of any size
+            by = float(rig._inwards((by, 0.0), captured=False)[0] - rig._inwards((0.0, 0.0), captured=False)[0])
+        if isinstance(stand, str):
+            if stand not in STANDS:
+                raise ValueError(f"no way of standing is called {stand!r}: there are {_list(STANDS)}")
+            stand = STANDS[stand]
         more = {} if stand is ... else {"stand": stand}
         if before is None:
             walk = G.Walk(rig.skeleton, by, how, sole=rig._sole, first=first, facing=facing, ground=ground, **more)
@@ -129,8 +184,8 @@ class Walk(Animation):
         #: How far the figure is then from where it was drawn, along the ground.
         self.far = float(walk.parts[-1].falls[-1])
         self.steps, self.seconds = walk.parts[-1].steps, walk.seconds(len(walk.parts) - 1)
-        posed = rig.get_pose()
-        self._legs_posed = any(abs(posed[j, what]) > 1e-9 for leg in limbs.legs for j in leg for what in ("turn", "swing"))
+        posed = rig._pose_of({(j, what) for leg in limbs.legs for j in leg for what in ("turn", "swing")})
+        self._legs_posed = any(abs(v) > 1e-9 for v in posed.values())
         self._work_out()
         rig._walks.append(self)
         for n in self._moving:

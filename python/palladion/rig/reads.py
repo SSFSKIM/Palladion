@@ -46,6 +46,8 @@ def _reader():
             self.state = state
 
         def _read(self, target, frame):
+            if target.channel == "property" and "_at_rest" in target.node.__dict__:
+                return np.float64(target.node._at_rest[target.component])
             if target.channel == "property":
                 return super()._read(target, frame)
             from palladion.mobject.plain_reads import _box_component
@@ -77,6 +79,14 @@ def write(node, prop: str, value) -> None:
     state = current()
     if state is not None and (shadow := state.memo.get(id(node))) is not None:
         setattr(shadow, prop, value)
+
+
+def by_itself(value, at_rest: float) -> ValueTracker:
+    """A value that goes on by itself, as breath does with the time: a script that reads what goes by it reads it at rest."""
+    t = ValueTracker(0.0)
+    write(t.node, "value", (value, 0.0))
+    t.node._at_rest = (at_rest, 0.0)
+    return t
 
 
 class Pair(ValueTracker):

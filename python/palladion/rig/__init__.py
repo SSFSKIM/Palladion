@@ -3,3 +3,13 @@
 (`skin`); the joints themselves (`skeleton`), poses and acts (`pose`), walks (`walk`) and ways of standing (`stance`); a head
 that turns (`form`) and what its features do (`face`); what comes after: a value on a spring (`spring`), a chain that hangs
 loose (`loose`); and light that lies on a drawing (`light`), carried along by a net under it (`net`)."""
+
+from .acting import Act, Walk
+from .drawn import Drawings
+from .figure import Rig
+from .parts import Limb
+from .pose import mix
+from .spring import Spring
+from .walk import Gait
+
+__all__ = ["Rig", "Limb", "Drawings", "Act", "Walk", "Gait", "Spring", "mix"]

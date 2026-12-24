@@ -170,3 +170,13 @@ def test_a_copy_has_values_of_its_own() -> None:
     b["chin"].shift(P.DOWN)
     assert a["nose"].get_center()[0] == 0 and b["nose"].get_center()[0] == pytest.approx(.8)
     assert b["chin"].get_center()[1] == pytest.approx(-2) and a["chin"].get_center()[1] == -1
+
+
+def test_two_parts_of_one_figure_move_at_once_and_are_read_after(pld_ir, tmp_path) -> None:  # noqa: F811
+    g, s = girl(), P.Scene(fps=FPS)
+    g.add(mouth().move_to(g["head"]), on="head", name="mouth")
+    s.add(g)
+    s.play(P.Act(g, {.5: {"right elbow": 40 * D}}, push=0), g["left elbow"].animate.rotate(30 * D), P.Do(g["mouth"].set, oh=1).at(.3))
+    p = g.get_pose()
+    assert p["right elbow", "turn"] == pytest.approx(40 * D) and p["left elbow", "turn"] == pytest.approx(30 * D)
+    assert p["mouth", ("drawing", "oh")] == 1 and g["mouth"].get_height() == pytest.approx(.6)

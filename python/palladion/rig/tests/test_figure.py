@@ -229,3 +229,26 @@ def test_a_walk_says_what_it_can_not_do() -> None:
         g["chest"].reach((0, 0, 0))
     with pytest.raises(ValueError, match="no elbow"):
         g["left hand"].bend = 1
+
+
+def test_an_act_keeps_to_the_words(pld_ir, tmp_path) -> None:  # noqa: F811
+    """The hand is up on its word and down on another, wherever the words are; between them the act goes on by itself."""
+    from palladion.narration.tests.test_narration import FIXTURE, REQUEST, SPEC, fake_store, t0
+
+    g, s = girl(), P.Scene(fps=30)
+    s.lock_dir, s.blob_store = FIXTURE / "riemann.lock", fake_store(tmp_path / "blobs")
+    s.add(g)
+    voice = s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+    hand, = watched(s, g["right hand"])
+    up = g.pose({"right shoulder": 115 * D, "right elbow": 50 * D})
+    act = P.Act(g, {voice.cue("curve", 1): up, voice.cue("curve", 2) + .3: g.rest}, push=0, overlap=0)
+    s.play(P.Parallel(voice, act))
+    assert np.allclose(g["right hand"].get_center(), (-.95, 1.7, 0))
+    f = values(s, tmp_path, pld_ir)
+    y = np.array([place(x, hand)[1] for x in f])
+    one, two = (t0("curve", k) / 705_600_000 * 30 for k in (1, 2))
+    assert abs(np.argmax(y) - one) <= 1.5 and y.max() > 3
+    down = np.flatnonzero(np.abs(y - 1.7) < 1e-6)
+    assert abs(down[down > one][0] - (two + 9)) <= 1.5
+    with pytest.raises(ValueError, match="said from one too"):
+        P.Act(g, {voice.cue("curve", 1): up, 3.0: g.rest})

@@ -281,6 +281,23 @@ def _touched(item) -> list:
     return list(grouped()) if callable(grouped) else list(getattr(item, "mobjects", ()) or ())
 
 
+def _values_only(item) -> set:
+    """The ids of the trackers' nodes a leaf changes where it changes nothing else (an act, `hand.animate.set(fist=1)`,
+    `girl["left elbow"].animate.rotate(a)`); none where it changes anything of an object itself."""
+    from palladion.core import Tracker
+    from palladion.mobject.animate import AnimationBuilder
+
+    if getattr(type(item), "_SETS_VALUES", False):
+        return {id(h.node) for h in item._handles() if isinstance(h.node, Tracker)}
+    if type(item) is not AnimationBuilder:
+        return set()
+    try:
+        nodes = [c.node for c in item.changes()]
+    except (TypeError, ValueError, NotImplementedError):  # it says why where it is carried out
+        return set()
+    return {id(n) for n in nodes} if all(isinstance(n, Tracker) for n in nodes) else set()
+
+
 def _written(item) -> str:
     """An animation's name as the author wrote it (`.animate` for a builder, `scale(...)` for a line after a play)."""
     from palladion.mobject.animate import AnimationBuilder
@@ -661,7 +678,7 @@ class ScriptState:
             target = e.owner
             node = getattr(target, "node", None)
             if target.channel == "property" and "_follows" in getattr(node, "__dict__", ()):  # nothing but its expressions
-                v = node.base(node.property_names()[target.property])
+                v = node.__dict__.get("_at_rest") or node.base(node.property_names()[target.property])
                 v = fold(X.replace_leaves((X.lift(v[target.component] if isinstance(v, tuple) else v),), resolve)[0])
                 return None if isinstance(v, X.Expr) else X.lift(v)
             if (not isinstance(node, Tracker) or target.channel != "property" or
@@ -1303,6 +1320,15 @@ class ScriptState:
         def standing(h):
             return h if self._occupants is None else self._occupants.view(h)
 
+        values: dict[int, set] = {}
+
+        def apart(i, j):
+            """Whether the two change nothing but values, and not the same ones: two arms of one figure."""
+            for k in (i, j):
+                if k not in values:
+                    values[k] = _values_only(leaves[k].item)
+            return bool(values[i] and values[j]) and values[i].isdisjoint(values[j])
+
         chains = _Chains(uses, before)
         swaps: dict[int, list] = {}  # an object -> the replacements that write it
         for i, leaf in enumerate(leaves):
@@ -1315,7 +1341,7 @@ class ScriptState:
             beside, reads_late, swapped = set(), None, None
             for k in ux.writes | ux.above | ux.reads:
                 for earlier, unordered, later in chains.around(k, i):
-                    beside.update(unordered)
+                    beside.update(j for j in unordered if not apart(i, j))
                     if earlier is not None:
                         after[i].add(earlier)
                     if later is not None:
@@ -1927,7 +1953,8 @@ class ScriptState:
         if node is self._scene().__dict__.get("_view"):
             return self._view_at(node, prop)
         if "_follows" in node.__dict__:  # a figure's (`rig.reads.write`): nothing but its expressions, and they read what the plays left
-            return node.current(prop)
+            rest = node.__dict__.get("_at_rest")  # what goes on by itself is read where it is still
+            return node.current(prop) if rest is None else rest
 
         by_node, n = self._over
         for h in self.pinned[n:]:
