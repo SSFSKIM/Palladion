@@ -1,4 +1,5 @@
 """palladion.rig — drawings that move: outlines bent by named marks (`bend`), and several drawings of one thing
 (`drawings`); what bends along a chain of joints (`chain`), lies on one joint or goes over from one way of bending to another
-(`skin`); the joints themselves (`skeleton`), poses and acts (`pose`), walks (`walk`); and what comes after: a value on a
-spring (`spring`), a chain that hangs loose (`loose`)."""
+(`skin`); the joints themselves (`skeleton`), poses and acts (`pose`), walks (`walk`) and ways of standing (`stance`); a head
+that turns (`form`) and what its features do (`face`); what comes after: a value on a spring (`spring`), a chain that hangs
+loose (`loose`); and light that lies on a drawing (`light`), carried along by a net under it (`net`)."""
