@@ -5,6 +5,7 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <map>
@@ -472,6 +473,63 @@ TEST(JobsGpu, APickIsOfTheFramesOpeningWhateverTheBlur) {
     EXPECT_EQ(pick(360, 4, renderer), sharp);
     EXPECT_EQ(pick(360, 0, renderer), sharp);  // which the loop draws of two views on Vulkan
   }
+}
+
+// A camera 20 units ahead of a frame 8 high goes 2 to the right over frames 0 to 4. A square at x = 4 stands 10 before it, and
+// one of twice its size at x = 1 stands 40 before it: both are in the frame's middle at the end, the near one over the other.
+std::vector<std::uint8_t> squares_in_the_world() {
+  using P = S::PropertyId;
+  et::Package p;
+  const auto way = p.frames(4, "way");
+  p.t().root = p.seq({way, p.frames(2, "after")});
+  const auto camera = p.camera();
+  p.base(camera, P::VerticalFov, et::constant({2 * std::atan(4.0 / 20)}));
+  p.tween(camera, P::Translation, way, et::constant({0, 0, 20}), et::constant({2, 0, 20}));
+  const auto view = p.group();
+  p.pkg->composition->view_group = view;
+  for (const auto& [distance, x, size] : {std::array{10., 4., 1.}, std::array{40., 1., 2.}}) {
+    const auto layer = p.group(view), square = p.path(layer, et::unit_square());
+    auto entry = std::make_unique<S::WorldLayerT>();
+    entry->laid_out_at = std::make_unique<S::TimeAnchor>(S::TimeAnchorKind::SceneStart, 0);
+    p.pkg->composition->nodes[layer]->world.push_back(std::move(entry));
+    p.base(layer, P::WorldChoice, et::constant({1}));
+    p.base(layer, P::Distance, et::constant({distance}));
+    p.base(square, P::Translation, et::constant({x, 0, 0}));
+    p.base(square, P::Scale, et::constant({size, size, 1}));
+    p.base(square, P::FillOpacity, et::constant({1}));
+  }
+  ir::Diagnostics d;
+  std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
+  if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
+  return std::move(built->file);
+}
+
+TEST(JobsGpu, APickFindsWhatStandsInTheWorldWhereTheCameraSeesIt) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, squares_in_the_world());
+  // In units of the frame, from its middle; 40 pixels each.
+  const auto pick = [&](std::uint32_t frame, std::vector<std::array<double, 2>> places) {
+    std::vector<std::uint32_t> at;
+    for (const auto& [x, y] : places) at.insert(at.end(), {std::uint32_t(320 + 40 * x), std::uint32_t(180 - 40 * y)});
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreatePickRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", 640, 360), frame, &at,
+                                        hash.c_str(), "loop"));
+    const auto* r = daemon.call<W::PickReply>("pick", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    std::vector<std::uint32_t> entities;
+    if (r->picked())
+      for (const W::Picked* p : *r->picked()) entities.push_back(p->entity());
+    return entities;
+  };
+  const auto before = pick(0, {{4, 0}, {1, 0}, {-2, 0}}), after = pick(4, {{0, 0}, {1.5, 0}, {4, 0}});
+  ASSERT_EQ(before.size(), 3u);
+  EXPECT_NE(before[0], 0u);
+  EXPECT_NE(before[1], 0u);
+  EXPECT_NE(before[0], before[1]);
+  EXPECT_EQ(before[2], 0u);
+  EXPECT_EQ(after, before);
 }
 
 // Two equal squares at one place: the first shows for two frames, then the second for two.

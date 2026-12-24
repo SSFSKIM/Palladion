@@ -878,6 +878,14 @@ TEST_F(PackageTest, IdsAloneAreTheFirstStepsOnly) {
   EXPECT_EQ(alone->graph->nodes().size(), 3u) << "the view, the overlay and their composite";
   ASSERT_EQ(alone->graph->roots().size(), 1u);
   EXPECT_EQ(alone->graph->roots()[0].kind, graph::RootKind::Ids);
+  // What stands in the world is drawn there with the overlay, and needs no pass of its own.
+  const auto stands = moving_layer(true);
+  ASSERT_TRUE(stands);
+  const auto layer = described(stands, {7}, {.steps = 4, .ids = true, .picture = false})[0];
+  EXPECT_TRUE(layer->contexts[0]->description->world.empty());
+  EXPECT_EQ(layer->contexts[0]->description->overlay[0]->draws.size(), 25u);
+  EXPECT_EQ(nodes(*layer, "engine.overlay2d").size(), 1u);
+  EXPECT_EQ(layer->graph->nodes().size(), 3u);
 }
 
 // What an edit's first picture finds of the render before it: another package's, whose content is the same but for an
