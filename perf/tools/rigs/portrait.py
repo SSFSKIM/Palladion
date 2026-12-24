@@ -108,7 +108,7 @@ class Portrait:
     def poses(turn: Turn, jaw=0.0, body=Placed(*COLLAR, 0.0), late=None) -> dict:
         """The pose of each layer's way of bending; `late`: the head's turn as the tips of the hair have it."""
         towards = lambda v, m: m * .5 * ((v * v + .0009) ** .5 - v)  # noqa: E731  (0 for a turn away, rounded at 0)
-        return {"back": ((turn,), (towards(turn.yaw, 90), 0.0)), "head": (((turn, body), (0.0, -1.0 * jaw)), (towards(turn.yaw, 60), 0.0)), "hair": ((turn, late or turn), (towards((late or turn).yaw, 200), 0.0))}
+        return {"back": (turn, (towards(turn.yaw, 90), 0.0)), "head": (((turn, body), (0.0, -1.0 * jaw)), (towards(turn.yaw, 60), 0.0)), "hair": ((turn, late or turn), (towards((late or turn).yaw, 200), 0.0))}
 
     @staticmethod
     def arm(at, turn, m=X) -> tuple:
