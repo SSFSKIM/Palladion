@@ -6,6 +6,7 @@
 #include "palladion/eval/expr_graph.h"
 #include "palladion/ir/schema.h"
 #include "palladion/render/expr/tape.h"
+#include "palladion/render/exprnodes/groups.h"
 
 namespace palladion::render::exprnodes {
 

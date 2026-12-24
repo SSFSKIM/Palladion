@@ -26,6 +26,7 @@
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_view3d_exact_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
+#include "palladion/scene/stop_colours.h"
 #include "glass_step.h"
 #include "pool_bounds.h"
 
