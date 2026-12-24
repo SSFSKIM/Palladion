@@ -48,14 +48,14 @@ void expect_the_scene(World& w, const std::shared_ptr<const scene::FrameDescript
   ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d), 0, true));
   const Oracle oracle(d, resources(), w.ask->streams, w.steps);
   const auto met = oracle.ask(first);
-  Compared c = compare(first, w.ask->hits, met);
+  Compared c = compare(first, w.ask->hits, met, slack_of(w.d));
   EXPECT_EQ(c.wrong, 0u) << c.first;
   EXPECT_LT(c.at_edges, c.rays / 50);
   EXPECT_GT(c.met, c.rays / 8);
   EXPECT_GT(c.glass, c.rays / 100);
   w.ask->rays = rays.onward(first, met, {.3, .5, .8});
   ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d), 1, true));
-  c = compare(w.ask->rays, w.ask->hits, oracle.ask(w.ask->rays));
+  c = compare(w.ask->rays, w.ask->hits, oracle.ask(w.ask->rays), slack_of(w.d));
   EXPECT_EQ(c.wrong, 0u) << c.first;
   EXPECT_LT(c.at_edges, c.rays / 50);
   EXPECT_GT(c.met, c.rays / 20);

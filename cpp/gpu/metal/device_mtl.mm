@@ -409,7 +409,7 @@ public:
     std::vector<id<MTLBuffer>> chunks;
     uint64_t chunkUsed = kPushChunk;
     bool nativeOpen = false, ended = false;
-    bool encoded = false;    // an encoder was opened in `cmd`
+    bool encoded = false;    // `cmd` holds work: more than an encoder that a Build pass opened for its barriers alone
     std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, entry)
     ListStructures<MtlStructure> structures;                // the objects its commands name
     id<MTLCommandBuffer> built;                             // open between Build passes: `cmd` is nil meanwhile
@@ -1876,7 +1876,6 @@ void MtlList::endEncoder() {
 
 void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
     endEncoder();
-    encoded = true;
     countEncoder();
     if (b.apiValidation) {  // a fresh one: nothing left bound by another pass; the last one's reference goes
         if (table) countDriver(DriverOp::Released, DriverClass::ValidationArgumentTable);
@@ -1968,6 +1967,7 @@ id<MTL4ComputeCommandEncoder> MtlList::computeEncoder() {
         PassOpen none;
         beginEncoder(Encoder::Compute, none);
     }
+    encoded = true;
     return (id<MTL4ComputeCommandEncoder>)encoder;
 }
 
@@ -2041,6 +2041,9 @@ void MtlList::open(const PassOpen& po) {
         if (c.kind == Command::BeginEncoder) beginEncoder(c.encoder, po);
         else if (c.kind == Command::Barrier) barrier(c.barrier);
     }
+    // Builds take a turn that everything before them has ended by, so barriers alone ahead of it are not committed: such
+    // a commit's GPU times are of nothing, and were seen past the start of what came after it.
+    if (po.kind != PassKind::BuildStructures && encoder) encoded = true;
     switch (po.kind) {
         case PassKind::Compute:
         case PassKind::Render:
@@ -2299,6 +2302,13 @@ void MtlList::buildBottom(std::span<const BottomView> builds) {
         if (!objects.back().first || (v.from && !objects.back().second)) return;  // noted: the core refuses the recording
     }
     id<MTLAccelerationStructureCommandEncoder> e = buildEncoder();
+    // A refit is in place, after a copy where the structure goes elsewhere: Metal's own refit into another structure
+    // gave, in one frame out of three and whatever the barriers, structures that rays go through (the mini's M2 Pro,
+    // macOS 27.0, seven refitted from one).
+    bool copied = false;
+    for (const auto& [into, from] : objects)
+        if (from && from != into) [e copyAccelerationStructure:from->object toAccelerationStructure:into->object], copied = true;
+    if (copied) endBuildEncoder(), e = buildEncoder();
     for (size_t i = 0; i < builds.size(); ++i) {
         const BottomView& v = builds[i];
         const auto [into, from] = objects[i];
@@ -2306,7 +2316,7 @@ void MtlList::buildBottom(std::span<const BottomView> builds) {
         id<MTLBuffer> scratch = bufferOf(v.scratch.slot.buffer);
         const uint64_t at = v.scratch.slot.offset + v.scratch.offset;
         if (from)
-            [e refitAccelerationStructure:from->object descriptor:d destination:into->object scratchBuffer:scratch scratchBufferOffset:at];
+            [e refitAccelerationStructure:into->object descriptor:d destination:into->object scratchBuffer:scratch scratchBufferOffset:at];
         else
             [e buildAccelerationStructure:into->object descriptor:d scratchBuffer:scratch scratchBufferOffset:at];
     }
