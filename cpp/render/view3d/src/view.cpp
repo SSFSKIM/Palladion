@@ -452,8 +452,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     f.passes = std::move(selected);
   }
   if (shaded) {
-    auto& shades = f.passes[lists ? U(Resolve) : lit ? 1u : 2u];
-    use_surfaces(shades, nodes.front(), cs);
     if (lists) {  // the films' pass, after the build
       f.slots.push_back({"films", Texture, Scratch, RGBA16Float, color, 4});
       PassTemplate films{"films", Render, 0, Axis::None, f.passes[Build].uses, {}, {}};
@@ -461,9 +459,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
       films.uses.erase(films.uses.begin() + 10);  // the extent
       films.uses[9].access = ReadWrite;
       films.uses.push_back(own(FilmLight, Write, gpu::kStageColorTarget));
-      f.passes[Resolve].uses.push_back(own(FilmLight, Read, cs));
       f.passes.insert(f.passes.begin() + Resolve, std::move(films));
     }
+    auto& shades = f.passes[lists ? Resolve + 1u : lit ? 1u : 2u];
+    use_surfaces(shades, nodes.front(), cs);
+    if (lists) shades.uses.push_back(own(FilmLight, Read, cs));
     const bool pictures = lists && reads_pictures(nodes.front(), lit);
     if (pictures) {
       f.slots.push_back({"runs"});
