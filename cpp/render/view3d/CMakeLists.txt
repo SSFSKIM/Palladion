@@ -11,7 +11,7 @@ pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_
 pld_test(pld_view3d_lights_test SOURCES tests/lights_test.cpp DEPS pld_view3d_prepare pld_render_tier1)
 target_include_directories(pld_view3d_lights_test PRIVATE ../tier1/src)
 
-pld_library(pld_view3d SOURCES src/view.cpp src/shutter.cpp src/surfaces.cpp src/lit.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
+pld_library(pld_view3d SOURCES src/view.cpp src/shutter.cpp src/moment_step.cpp src/surfaces.cpp src/lit.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
   DEPS pld_view3d_shaders pld_view3d_exact_shaders pld_shutter_shaders pld_light pld_render_pictures)
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
 

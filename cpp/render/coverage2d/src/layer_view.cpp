@@ -8,7 +8,7 @@
 #include <stdexcept>
 
 #include "layer_stack.h"
-#include "maps.h"
+#include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/transfer.h"
 #include "palladion/render/tier0/strips.h"
 #include "palladion/scene/compose.h"

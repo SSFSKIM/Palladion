@@ -22,6 +22,7 @@
 
 static const uint kTile = 16u, kGiven = 64u, kLayers = 2u, kKinds = 6u, kQueueHead = 4u * kKinds;
 static const float kStill = 0.02;  // px
+static const uint kOverlays = 8u;  // the most of a shutter
 
 struct ViewRef {
     float4 time;  // at, from, to
@@ -104,7 +105,12 @@ void csOverlays() {
 }
 
 // The frame's cards that are read as pictures; only a frame that has some asks (kOverCards, and the kernels for them).
-Cards* cardsOf() { return (Cards*)((OverlayRef*)(g.views + 3))[8].pixels; }
+struct CardsRef {
+    Cards* cards;
+    DescriptorHandle<Texture2DMS<float>> depth;  // of the first view's samples, while the picture is made
+};
+CardsRef* cardsRef() { return (CardsRef*)((OverlayRef*)(g.views + 3) + kOverlays); }
+Cards* cardsOf() { return cardsRef()->cards; }
 
 uint tileCount() { return g.p->tiles.x * g.p->tiles.y; }
 uint slotOf(uint view, uint layer, uint whole, uint tile) { return ((view * kLayers + layer) * 2u + whole) * tileCount() + tile; }
@@ -654,7 +660,6 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
 static const uint DISPLAY_GLASS = 16u, SHARP_ONE = 32u;
 
 // How many overlays the shutter has: with several, one for each step.
-static const uint kOverlays = 8u;
 uint overlays() { return g.flags >> 16u; }
 uint4 overlayOf(uint k, uint2 out, uint width) {
     const OverlayRef r = g.overlays[k];
@@ -895,10 +900,11 @@ Samples samplesAmong(uint2 xy, uint tile) {
         sharp<true>(xy, none, ow, s);
         [ForceUnroll] for (uint j = 0; j < 4u; ++j) to.ow[j] = ow, to.s[j] = s;
     } else to = samplesOf<true>(xy);
+    const DescriptorHandle<Texture2DMS<float>> depth = cardsRef()->depth;
     CardsTo cards = CardsTo();
     uint rank[4];
     [ForceUnroll] for (uint j = 0; j < 4u; ++j) {
-        rank[j] = loadMS(r.raster, int2(xy), int(j)).w == 0.0 ? all_->count : cardRank(all_, 0u, loadMS(all_->depth, int2(xy), int(j)));
+        rank[j] = loadMS(r.raster, int2(xy), int(j)).w == 0.0 ? all_->count : cardRank(all_, 0u, loadMS(depth, int2(xy), int(j)));
         cards.ask(rank[j]);
     }
     const float near = r.near1.Load(int3(xy, 0)).x;

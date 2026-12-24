@@ -25,15 +25,22 @@ struct CardPictures {
     std::shared_ptr<const coverage2d::LayerView> view;
     std::array<float, 4> plane{};           // a place in cells, from the first part's corner, on the plane: times the first two, plus the others
     std::array<double, 6> pixels{};         // the same place to the frame's pixels
+    float depth = 0;                        // everywhere on it, as `nearer` moves it
     bool drawn = false;                     // for this frame
     std::uint32_t table = 0;                // the first word of its place (LayerView::table) in `words`
     std::vector<Shown> shown;
+    // For a frame with a shutter: a place in cells to the frame's pixels at each of kMoments moments, the k-th at
+    // (k + 0.5) / kMoments of it; and its depth in each of engine.shutter's two views.
+    std::array<std::array<double, 6>, 8> moments{};
+    std::array<float, 2> depths{};
   };
+  static constexpr std::uint32_t kMoments = 8;
   // At most kMost. Where `ordered` they are in the order of depth at every pixel, the nearest first; else the last of the
   // scene's comes first. Of two at the same depth the later one is in front, either way.
   static constexpr std::size_t kMost = 32 * 32;
   std::vector<Card> cards;
   bool ordered = true;
+  bool shutter = false;                     // each at its moments; all else is as at the first view's
   std::vector<std::uint32_t> words;         // the places, one after another
   std::shared_ptr<const coverage2d::DrawnCards> drawn;  // those drawn for this frame alone, whose products follow the kept parts'; or null
   std::size_t products() const { return layers.names.size() + (drawn ? drawn->cards().size() : 0); }
@@ -47,12 +54,17 @@ struct CardPictures {
   bool has(std::uint32_t card) const { return pictured.at(card); }
 };
 
-// Those of the frame's cards that lie parallel to the picture and are of display-referred light, for a view of one step.
-// Null: none. A card whose content stands still for long enough (scene::Card::still) is read from kept parts, one that
-// changes is drawn for the frame, or left to its paths where the 2D function's front passes don't take it. `ordered`: false has each pixel put them in order by itself, as cards at an angle to one
-// another need, for a test.
+// Those of the frame's cards that lie parallel to the picture and are of display-referred light. Null: none. A card whose
+// content stands still for long enough (scene::Card::still) is read from kept parts, one that changes is drawn for the
+// frame, or left to its paths where the 2D function's front passes don't take it. `ordered`: false has each pixel put them
+// in order by itself, as cards at an angle to one another need, for a test.
+//
+// `shutter`: for a frame that engine.shutter makes; without it only one whose 3D is the same throughout has them. That
+// node lays what is drawn from paths, and transparent surfaces, as one sheet among the pictures, so a card between two of
+// those is drawn from its paths too.
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                                                   const coverage2d::CpuResources&, const std::shared_ptr<coverage2d::LayerCells>&,
-                                                  std::shared_ptr<coverage2d::bin::PathStore> = {}, std::shared_ptr<coverage2d::SoftStore> = {}, bool ordered = true);
+                                                  std::shared_ptr<coverage2d::bin::PathStore> = {}, std::shared_ptr<coverage2d::SoftStore> = {}, bool ordered = true,
+                                                  bool shutter = false);
 
 }  // namespace palladion::render::view3d

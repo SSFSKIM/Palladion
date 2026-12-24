@@ -33,7 +33,6 @@ struct Cards {
     uint count, words;
     float2 range;   // draw_code.slang's, of the two views
     uint pad0, pad1;
-    DescriptorHandle<Texture2DMS<float>> depth;  // the first view's samples, while the picture is made
     uint stride() { return words > 1u ? words + 1u : words; }
 };
 static const uint kRankBits = 11u, kRankMask = (1u << kRankBits) - 1u;

@@ -555,9 +555,9 @@ M4 raster_of(uint32_t width, uint32_t height) {  // clip to pixels
 }
 }  // namespace
 
-std::array<double, 16> card_clip(const scene::FrameDescription& d, size_t card, uint32_t width, uint32_t height) {
-  const auto& cam = d.view->steps.front();
-  return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(d.scene3->cards.at(card).plane.front())).m;
+std::array<double, 16> card_clip(const scene::FrameDescription& d, size_t card, uint32_t width, uint32_t height, uint32_t step) {
+  const auto& cam = at_step(d.view->steps, step);
+  return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(at_step(d.scene3->cards.at(card).plane, step))).m;
 }
 
 std::vector<DrawEnds> prepare_ends(const scene::FrameDescription& d, uint32_t width, uint32_t height, std::span<const uint32_t> draws,

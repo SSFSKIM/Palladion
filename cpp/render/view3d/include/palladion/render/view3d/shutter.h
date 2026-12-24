@@ -60,9 +60,8 @@ struct ShutterData {
 /// Whether the node draws the frame at this size: no more draws and cards than kCodedDraws, a picture of no more tiles than
 /// one dispatch takes, and under overlays that differ one of at most about 8,000 px a side.
 bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
-/// The steps of the two views, of a description with so many, and the widest margin that one has: for card_pictures.
+/// The steps of the two views, of a description with so many.
 std::array<std::uint32_t, 2> shutter_steps(std::uint32_t steps);
-std::uint32_t shutter_margin(std::uint32_t height);
 
 /// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On
 /// VulkanCore alone, until it has been timed on a Mac. `fits`: how many motions a tile is given before it takes them
