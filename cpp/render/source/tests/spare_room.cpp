@@ -5,14 +5,20 @@
 //   window: a window that opens once the first frame is clean (Config::firstAlone), as the engine runs
 //   early:  views that count every link asked for (view3d::CountLinks::Requested), so that a first try that overflows
 //           several pools reports them all
-//   pld-source-spare PACKAGE|w3d FIRST COUNT WIDTH HEIGHT STEPS check|time [LAPS]
+//   pld-source-spare PACKAGE|w3d FIRST COUNT WIDTH HEIGHT STEPS check|time|edits [LAPS]
 // `check` hashes every frame and compares bytes, and the frame keys but for `early`, which is another implementation and
 // so another preset; PALLADION_GPU_EXECUTOR=lavapipe runs it on the CPU. `time` takes the arms in turn, each as often in
 // each place, for LAPS laps (8), with no validation and nothing read back but by the sink. `w3d` is the synthetic
 // 3D shot (perf/tools/w3d) with its camera, movers and overlay moving. One line a run: `again`, the frames submitted more
 // than once; `made_again`, the instances made anew before anything of them was submitted, which costs no drawing;
 // `ended`, the attempts that ended undelivered, and why. Before it, what was refused. The last lines are medians.
+// `edits` takes each frame as an author's edit, one after another, in an engine that keeps what it learns: `apart`, with
+// a unit for each view it stores, and `hosted`, with all of them in the frame's own (EngineOptions::hostProducts). It
+// compares their bytes when PLD_CHECK is set. PLD_JUMP names the last one's frame: far enough on, its needs are more
+// than the engine has learned, and it is drawn again. PLD_BESIDE names the first of a master's 100 frames, which is drawn
+// all the while.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -81,8 +87,8 @@ class Shot final : public loop::JobSource {
     auto out = std::make_shared<loop::Described>();
     out->residents = data.view->residents();
     const auto bounds = view3d::footprint(data.view);
-    out->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
-                                                                std::move(data), bounds, true);
+    out->contexts = {std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
+                                                                  std::move(data), bounds, true)};
     out->graph = std::make_shared<const graph::Graph>(std::move(*built.graph));
     out->canonical = std::move(shaped.canonical);
     out->plan = std::move(shaped.plan);
@@ -184,6 +190,92 @@ class Film {
                                                    source::ViewBounds::Swept, source::Positions::Frames);
   }
 
+  struct Edit {
+    ir::Hash bytes;
+    double ms = 0;
+    Bytes held = 0;  // the frame budget's most use at a submission
+    U units = 0, hosted = 0, rounds = 0;  // of its first round: its units, and the products its frame's own unit writes
+  };
+  // Each frame an edit of its own, when the one before it has ended.
+  std::vector<Edit> edits(bool host, bool hash) const {
+    std::vector<Edit> out(count);
+    std::mutex m;
+    loop::EngineOptions options;
+    options.hostProducts = host;
+    options.onInstance = [&](loop::JobId id, U, bool, const graph::Instance& i) {
+      std::lock_guard l(m);
+      if (id > count) return;
+      Edit& e = out[id - 1];
+      if (!e.rounds) e.units = U(i.units.size()), e.hosted = U(i.units.back().products.size());
+    };
+    options.onSubmitted = [&](gpu::Serial, const std::vector<loop::SubmittedSegment>& segments) {
+      std::lock_guard l(m);
+      if (segments.front().job > count) return;
+      Edit& e = out[segments.front().job - 1];
+      e.held = std::max(e.held, device.frameBudget().used());
+      e.rounds = std::max(e.rounds, segments.front().round + 1);
+    };
+    loop::Engine engine(device, options);
+    std::atomic<U> filmed{0};
+    const auto jobOf = [&](const Film& of, loop::JobId id, loop::Class cls, std::function<void(std::span<const std::uint8_t>)> on) {
+      media::LoopRawSinkOptions raw;
+      raw.format = {width, height, {30, 1}};
+      raw.deliver = [on = std::move(on)](U, std::span<const std::uint8_t> bytes) { return on(bytes), true; };
+      std::string why;
+      loop::EngineJob job = arms.at(2).base;
+      job.spec.id = id;
+      job.spec.cls = cls;
+      job.spec.streams.push_back({of.count, 0});
+      job.source = of.source(job, engine.residents());
+      job.sinks.push_back(media::createLoopRawSink(raw, &why));
+      require(job.sinks.back() != nullptr, why);
+      return job;
+    };
+    const char* beside = std::getenv("PLD_BESIDE");
+    if (beside) {
+      Film film = *this;
+      film.first = U(std::stoul(beside)), film.count = 100;
+      engine.add(jobOf(film, count + 1, loop::Class::Master, [&](auto) { ++filmed; }));
+      while (filmed < 8) std::this_thread::sleep_for(1ms);
+    }
+    const U before = filmed;
+    const auto began = Clock::now();
+    for (U i = 0; i < count; ++i) {
+      Film one = *this;
+      one.first += i, one.count = 1;
+      if (const char* jump = i + 1 == count ? std::getenv("PLD_JUMP") : nullptr) one.first = U(std::stoul(jump));
+      loop::EngineJob job = jobOf(one, i + 1, loop::Class::Edit, [&, i](std::span<const std::uint8_t> bytes) {
+        if (hash) out[i].bytes = ir::blake3(bytes);
+      });
+      const auto start = Clock::now();
+      engine.add(std::move(job));
+      if (!engine.wait(i + 1, 600s)) std::cerr << "an edit did not end\n", std::_Exit(2);
+      out[i].ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+      require(engine.failure(i + 1) == loop::Failure::None, engine.failureText(i + 1));
+    }
+    std::string rate;
+    if (beside) {
+      require(filmed < 100, "the master ended before the edits");
+      rate = " master_fps=" + std::to_string((filmed - before) / std::chrono::duration<double>(Clock::now() - began).count());
+      engine.cancel(count + 1);
+    }
+    if (!engine.settle(60s)) std::cerr << "the edits did not end\n", std::_Exit(2);
+    require(!device.errorCount(), "GPU errors");
+    std::vector<double> clean, again;
+    for (U i = 1; i < count; ++i) (out[i].rounds > 1 ? again : clean).push_back(out[i].ms);
+    const auto median = [](std::vector<double>& v) {
+      std::ranges::sort(v);
+      return v.empty() ? 0 : (v[(v.size() - 1) / 2] + v[v.size() / 2]) / 2;
+    };
+    std::string units;
+    for (const Edit& e : out)
+      units += " " + std::to_string(e.units) + "/" + std::to_string(e.hosted) + "/" + std::to_string(e.held / 1'000'000);
+    std::printf("edits arm=%s first_ms=%.1f edit_ms=%.1f retried=%zu retried_ms=%.1f%s units/hosted/MB=%s\n",
+                host ? "hosted" : "apart", out[0].ms, median(clean), again.size(), median(again), rate.c_str(), units.c_str() + 1);
+    std::fflush(stdout);
+    return out;
+  }
+
   Run run(std::size_t at, bool hash) const {
     const Arm& arm = arms.at(at);
     Run out;
@@ -276,11 +368,11 @@ class Film {
 }  // namespace
 
 int main(int argc, char** argv) try {
-  require(argc == 8 || argc == 9, "usage: pld-source-spare PACKAGE|w3d FIRST COUNT WIDTH HEIGHT STEPS check|time [LAPS]");
+  require(argc == 8 || argc == 9, "usage: pld-source-spare PACKAGE|w3d FIRST COUNT WIDTH HEIGHT STEPS check|time|edits [LAPS]");
   const auto number = [&](int i) { return U(std::stoul(argv[i])); };
   const std::string what = argv[1], mode = argv[7];
-  require(mode == "check" || mode == "time", "check or time?");
-  const bool check = mode == "check";
+  require(mode == "check" || mode == "time" || mode == "edits", "check, time or edits?");
+  const bool edits = mode == "edits", check = mode == "check" || (edits && std::getenv("PLD_CHECK"));
   const U steps = number(6), laps = argc == 9 ? number(8) : check ? 1 : 8;
   std::string why;
   gpu::DeviceOptions options;
@@ -313,6 +405,20 @@ int main(int argc, char** argv) try {
   }
   std::printf("spare %s first=%u count=%u %ux%u steps=%u adapter=%s\n", what.c_str(), film.first, film.count, film.width,
               film.height, steps, device->facts().adapter.c_str());
+  if (edits) {
+    if (!check) film.edits(true, false);  // the device's own warm-up, not counted
+    std::vector<Film::Edit> was;
+    U differ = 0;
+    for (U lap = 0; lap < laps; ++lap)
+      for (const bool host : {lap % 2 == 1, lap % 2 == 0}) {
+        const auto now = film.edits(host, check);
+        for (U k = 0; k < was.size(); ++k) differ += now[k].bytes != was[k].bytes;
+        was = now;
+      }
+    if (check) std::printf("edits bytes differ in %u frames\n", differ);
+    device->wait(device->mark());
+    return differ > 0;
+  }
   std::vector<Run> runs;
   if (!check) film.run(2, false);  // the device's own warm-up, not counted
   for (U lap = 0; lap < laps; ++lap)  // four laps: every arm in every place, and after every other arm

@@ -22,13 +22,19 @@ struct Lit {
     LampShares shares;
     uint2* aroundRest;      // how much of the light from all round arrives (sky/parts.slang); 0: all of it
     DescriptorHandle<Texture2D<float4>> aroundFirst;
+    uint aroundRoom, pad0, pad1, pad2;  // records of `aroundRest`
 };
+#ifdef VIEW_ALL_ROUND
+// Of a pixel's surface past the room for the others, whose frame is drawn again, nothing is known.
+float4 aroundIn(uint2* rest, uint room, uint index) { return index < room ? aroundOf(rest[index]) : 0.0; }
+#endif
 Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
 // The nearest transparent surfaces and what arrives at them, by a draw's class: 1 for one of glass (kFlagGlass). Lies before
 // the Lit where that has either's bit.
 struct FrontRound {
     uint2* rest;  // 0: all of the light from all round arrives
     DescriptorHandle<Texture2D<float4>> first;
+    uint room, pad;  // records of `rest`
 };
 struct FrontLit {
     Surfaces surfaces[2];

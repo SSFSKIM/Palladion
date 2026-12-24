@@ -39,6 +39,11 @@ severity = "error"
 summary = "The file is no SVG that can be read: broken XML, no size, a number no float holds, or definitions that expand without end."
 fix = "Open it in a drawing program and save it again as plain SVG; the message says what stopped the reader."
 
+[PICTURE_UNREADABLE]
+severity = "error"
+summary = "The picture to trace, or the one of its labels, can't be read or has nothing to trace."
+fix = "Give a PNG, JPEG, WebP or GIF file that a picture viewer opens; labels are a picture of the same size."
+
 [SVG_UNSUPPORTED]
 severity = "warning"
 summary = "An element, attribute, property, selector or rule that the import doesn't carry; the rest of the file is drawn without it."

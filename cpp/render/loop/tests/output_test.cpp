@@ -30,6 +30,8 @@
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/plan.h"
+#include "palladion/graph/preset.h"
+#include "palladion/ir/hash.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
@@ -790,7 +792,7 @@ class Source final : public JobSource {
   std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
     while (open_ && pos >= from_ && !*open_) std::this_thread::sleep_for(50us);
     auto d = std::make_shared<Described>();
-    d->context = test::frame_context(pos);
+    d->contexts = {test::frame_context(pos)};
     d->graph = g_;
     d->canonical = c_;
     d->plan = p_;
@@ -1204,6 +1206,7 @@ struct FusedWorld {
       ASSERT_TRUE(r.prefer(planes.kind, gpu::DeviceClass::AppleTile, {planes.id}, &e)) << e;
       ASSERT_TRUE(r.prefer(planes.kind, gpu::DeviceClass::VulkanCore, {one.id}, &e)) << e;
     }
+    for (bool one_plane : {false, true}) ASSERT_TRUE(r.add_implementation(wide_surface_implementation(one_plane), &e)) << e;
     for (FusedOutput o : kFusedOutputs) {
       graph::FusedForm f = fused_output(o);
       counted(f.exec, counts->fused);
@@ -1445,6 +1448,114 @@ TEST(OutputReference, ChordsAreTheCurveToAFractionOfACode) {
   EXPECT_EQ(reference::p010(white), (std::vector<std::uint16_t>{940 << 6, 940 << 6, 940 << 6, 940 << 6, 512 << 6, 512 << 6}));
   EXPECT_EQ(reference::p010(white, reference::SumOrder::Rows), reference::p010(white));
   EXPECT_EQ(reference::p010(black), (std::vector<std::uint16_t>{64 << 6, 64 << 6, 64 << 6, 64 << 6, 512 << 6, 512 << 6}));
+}
+
+// ---- The outputs beside sRGB --------------------------------------------------------------------------------------
+
+constexpr ir::OutputTransform kBeside[] = {ir::OutputTransform::Rec709, ir::OutputTransform::DisplayP3, ir::OutputTransform::Pq};
+
+// What the kernels are given is the reference's own derivation, by its values at each segment's two ends, and the encoding
+// so made is within 0.05 of a 10-bit code of the curve's definition, rising everywhere.
+TEST(OutputReference, TheOtherOutputsTablesAreTheirCurves) {
+  for (const auto t : kBeside) {
+    SCOPED_TRACE(std::string(ir::name(t)));
+    const std::span<const float> block = output_block(t);
+    const int first = int(std::bit_cast<U>(block[10])), count = int(std::bit_cast<U>(block[11]));
+    ASSERT_EQ(block.size(), std::size_t(kOutputBlockHead) + 2 * std::size_t(count));
+    const auto rule = [&](float r, float g, float b, int i) {
+      const float light = (r * block[3 * i] + g * block[3 * i + 1]) + b * block[3 * i + 2];
+      const float x = light > 0.0f ? std::min(light, block[9]) : 0.0f;
+      const int at = std::clamp(int(std::bit_cast<U>(x) >> 18) - first, 0, count - 1);
+      return x * block[kOutputBlockHead + 2 * at] + block[kOutputBlockHead + 2 * at + 1];
+    };
+    // Greys, which every matrix but its rounding leaves alone.
+    double most = 0, at_most = 0, before = 0;
+    for (U b = 0; b <= std::bit_cast<U>(8.0f); b += 1021) {
+      const float x = as_float(b), grey[3] = {x, x, x};
+      const auto want = reference::output_value(t, grey);
+      const auto exact = reference::exact_output_value(t, grey);
+      for (int i = 0; i < 3; ++i) {
+        ASSERT_EQ(rule(x, x, x, i), want[i]) << x << " channel " << i;
+        if (const double by = std::abs(double(want[i]) - exact[i]); by > most) most = by, at_most = x;
+      }
+      ASSERT_GE(want[1], before - 2.4e-7) << x;
+      before = want[1];
+    }
+    std::uint64_t s = 7;
+    for (U k = 0; k < 200'000; ++k) {
+      float v[3];
+      for (float& c : v) {
+        s = s * 6364136223846793005ull + 1442695040888963407ull;
+        c = std::ldexp(float(s >> 40) / float(1 << 24) * 1.25f - .25f, int(s >> 32 & 31) % 20 - 16);
+      }
+      const auto want = reference::output_value(t, v);
+      const auto exact = reference::exact_output_value(t, v);
+      for (int i = 0; i < 3; ++i) {
+        ASSERT_EQ(rule(v[0], v[1], v[2], i), want[i]);
+        if (const double by = std::abs(double(want[i]) - exact[i]); by > most) most = by, at_most = v[i];
+      }
+    }
+    std::printf("[outputs] %s: %d segments, at most %.2e from its curve, %.3f of a 10-bit code, at %.3g\n",
+                std::string(ir::name(t)).c_str(), count, most, most * 1023, at_most);
+    EXPECT_LT(most * 1023, 0.05);
+  }
+  EXPECT_THROW((void)output_block(ir::OutputTransform::Srgb), std::logic_error);
+}
+
+// Built where the engine runs, the blocks are the same bits on every host.
+TEST(OutputReference, TheBlocksArePinned) {
+  const auto hash = [](ir::OutputTransform t) {
+    const auto b = output_block(t);
+    return ir::blake3({reinterpret_cast<const std::uint8_t*>(b.data()), b.size_bytes()}).hex().substr(0, 16);
+  };
+  EXPECT_EQ(hash(ir::OutputTransform::Rec709), "e587c90f401eb629");
+  EXPECT_EQ(hash(ir::OutputTransform::DisplayP3), "4c2aa0ca5d744c4c");
+  EXPECT_EQ(hash(ir::OutputTransform::Pq), "e4f59d736f49a5a8");
+}
+
+// White is where each output has it: Rec.709's and Display P3's at the top of the range, PQ's at 203 cd/m2 with its peak
+// at 1,000.
+TEST(OutputReference, WhiteAndPeakOfEveryOutput) {
+  const auto grey = [](float v, ir::OutputTransform t) {
+    const auto samples = reference::p010({2, 2, std::vector<float>(16, v)}, reference::SumOrder::Columns, t);
+    EXPECT_EQ(samples[4], 512 << 6) << v;
+    EXPECT_EQ(samples[5], 512 << 6) << v;
+    return samples[0] >> 6;
+  };
+  for (const auto t : {ir::OutputTransform::Rec709, ir::OutputTransform::DisplayP3}) {
+    EXPECT_EQ(grey(1, t), 940);
+    EXPECT_EQ(grey(4, t), 940);
+    EXPECT_EQ(grey(0, t), 64);
+  }
+  // ST 2084 by its published values: 0.5807 at 203 cd/m2 and 0.7518 at 1,000, of 876 codes from 64.
+  EXPECT_EQ(grey(1, ir::OutputTransform::Pq), int(std::lround(64 + 876 * 0.58069)));
+  EXPECT_EQ(grey(1000.f / 203, ir::OutputTransform::Pq), int(std::lround(64 + 876 * 0.75183)));
+  EXPECT_EQ(grey(100, ir::OutputTransform::Pq), int(std::lround(64 + 876 * 0.75183)));
+  EXPECT_EQ(grey(0, ir::OutputTransform::Pq), 64);
+}
+
+// A preset asks for its output by name, and its lines then name the kinds that draw it. sRGB's stay what they were.
+TEST(OutputKinds, APresetsLinesNameItsOutputsKinds) {
+  graph::Registry r;
+  test::world(r, fixture);
+  const auto snapshot = r.freeze();
+  for (const char* output : {"sRGB", "Rec.709", "Display P3", "PQ"}) {
+    SCOPED_TRACE(output);
+    auto p = graph::builtin_preset("preview", *snapshot);
+    ASSERT_TRUE(p);
+    p->settings->output_transform = output;
+    choose_output(*p);
+    const bool srgb = output == std::string("sRGB");
+    for (gpu::DeviceClass cls : kClasses) {
+      const auto line = std::ranges::find_if(p->class_preferences, [&](const auto& l) {
+        return l->node == "engine.out.surface10" && (l->device_class == schema::DeviceClass::vulkan_core) == (cls == gpu::DeviceClass::VulkanCore);
+      });
+      ASSERT_NE(line, p->class_preferences.end());
+      std::vector<std::string> want{srgb ? "loop.out.surface10" : kWideSurface10Implementation};
+      if (cls == gpu::DeviceClass::VulkanCore) want.insert(want.begin(), srgb ? kLinearSurface10Implementation : kWideLinearSurface10Implementation);
+      EXPECT_EQ((*line)->implementations, want);
+    }
+  }
 }
 
 }  // namespace

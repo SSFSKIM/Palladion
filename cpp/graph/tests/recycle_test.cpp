@@ -84,6 +84,7 @@ struct Options {
   Reads fuse_reads;          // the fused forms' own Executable::input_region
   std::uint32_t links = 0;   // registers rv.link.0 and on, this many (linked)
   bool links_judged = false; // each writes a report its judge reads, for a capacity of its own
+  bool whole = false;        // registers rv.whole, rv.post's kind but with a port that reads whole pictures (PortDecl::other_contexts)
   bool fuse_second = false;  // registers rv.fuse2: a view and the rv.fold2 that reads it as its second port
 };
 
@@ -380,6 +381,13 @@ void register_world(Registry& r, const Options& o) {
         }));
     line(r, "rv.join", {"rv.join"});
   }
+  if (o.whole) {
+    NodeKind n = pointwise_kind("rv.whole");
+    n.inputs[0].other_contexts = true;
+    r.add_kind(std::move(n));
+    add(r, impl("rv.whole", "rv.whole", "", {"t.picture", "", {{}}}, generic));
+    line(r, "rv.whole", {"rv.whole"});
+  }
   if (o.fuse)
     fused(r, "rv.fuse", {{"engine.composite", o.accumulate ? "rv.fold.acc" : "rv.fold"}, {"rv.post", "rv.post"}}, true, nullptr,
           false, false, [o](const std::string&, Executable& x) {
@@ -464,6 +472,29 @@ Graph frame2(const RegistrySnapshot& r, bool one = false) {
                             {one ? std::vector<Input>{a0} : std::vector<Input>{a0, a1}, {b0}});
   b.picture(fold);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(fold)}}));
+  return built(b.build());
+}
+
+/// A fold of `steps` views, all of context 1 (graph.h), under a node of the frame's own that reads it as a whole picture.
+/// `also`: each view is added in context 0 too, where nothing reads it, so that the one node they are is of context 0.
+Graph frame_of_two(const RegistrySnapshot& r, std::uint32_t steps, bool also) {
+  const auto section = [](const std::string& s) {
+    return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
+  };
+  GraphBuilder b(r);
+  std::vector<Input> views, overlays(steps, Input::absent());
+  const auto view = [&](std::uint32_t k, std::uint32_t context) {
+    return b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(k)}, {{}}, {}, 0, context);
+  };
+  for (std::uint32_t k = 0; k < steps; ++k) {
+    if (also) view(k, 0);
+    views.push_back(Input::of(view(k, 1)));
+  }
+  const NodeRef fold = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{64, 64}), Value::u32(0)},
+                             {views, overlays}, {}, 0, 1);
+  const NodeRef whole = b.add("rv.whole", {Value::f32(1)}, {{Input::of(fold)}});
+  b.picture(whole);
+  b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(whole)}}));
   return built(b.build());
 }
 
@@ -1543,6 +1574,27 @@ TEST(RecycleDeclined, AnExtraReaderKeepsEveryView) {
   }
 }
 
+// What a reader states it needs of a view is said from its own context's data, and an equal view may be kept as another
+// context's: such a group is declined, though every other condition holds. With views of the reader's context it is recycled.
+TEST(RecycleDeclined, AViewOfAnotherContextThanItsReaderKeepsItsStorage) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const bool also : {false, true}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + (also ? ", of context 0" : ", of the reader's"));
+      Options o;
+      o.whole = true;
+      RWorld w(cls, o);
+      const int other = 0;
+      const auto m = make_of(w, frame_of_two(*w.snap, 8, also), 8, {}, [&](InstanceContext& c) { c.contexts = {{.frame = &other}}; });
+      ASSERT_TRUE(m->in.instance) << m->in.error;
+      std::uint32_t views = 0;
+      std::string declined;
+      for (const Unit& u : m->in.instance->units) views += u.recycling.views, declined += u.recycling.declined;
+      EXPECT_EQ(views, also ? 0u : 8u) << declined;
+      if (also) EXPECT_NE(declined.find("it is of another context than its reader"), std::string::npos) << declined;
+      else EXPECT_EQ(declined, "");
+    }
+}
+
 // A reader that is a stage of a run of several (band_bytes joins the fold with the two rv.post nodes after it) cannot be
 // emitted a step at a time: its bands interleave its steps. The group declines by name, the sort forms no cycle (the
 // instance is made and valid), and every view keeps its own storage.
@@ -2527,22 +2579,22 @@ TEST(RecycleNeeded, WithTheFillOffInstancesWithAGrantArePinned) {
                     short_hash(m->in.instance->print()) + " " + short_hash(recorded(frame_unit(*m->in.instance))));
     }
   const std::vector<std::string> pinned{
-      "granted vulkan_core ad7ceddc2663c366 1979e3e30f91f704 064a35210ffced36",
-      "granted apple_tile f091013229f7d479 1979e3e30f91f704 064a35210ffced36",
-      "granted lists vulkan_core 1892dbd84fa4e12f d1550f35a1dd8972 4c7d81cbd3b3185a",
-      "granted lists apple_tile 833022d5fa9d9582 d1550f35a1dd8972 4c7d81cbd3b3185a",
-      "acc ids vulkan_core 0c26c1260e8119f6 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
-      "acc ids apple_tile e53bbdc98e99978d 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
-      "judged ids vulkan_core f1f6a338b182471a b713594fe74548bf 4558f9d0c308e1da",
-      "judged ids apple_tile d13c674a4507e4ca b713594fe74548bf 4558f9d0c308e1da",
-      "cut vulkan_core a740bef42083fb18 908fa813fdda4246 c4b57063eed7e9d7",
-      "cut apple_tile f7672d5033342469 908fa813fdda4246 c4b57063eed7e9d7",
-      "undeclared vulkan_core 57d5b59d2208cade 335fd0e8d8291fc5 653e1a160d35f1e3",
-      "undeclared apple_tile 9e58c6bc9a0fec4b 335fd0e8d8291fc5 653e1a160d35f1e3",
-      "reverse vulkan_core 225ce388a916dac5 479402091606bdbf ddb871a9f916d164",
-      "reverse apple_tile 5785752642760028 479402091606bdbf ddb871a9f916d164",
-      "nothing stated vulkan_core ad7ceddc2663c366 0b02309d4b04e59e 45df77e15194594f",
-      "nothing stated apple_tile f091013229f7d479 0b02309d4b04e59e 45df77e15194594f",
+      "granted vulkan_core 05040f75f12d1e0e 1979e3e30f91f704 064a35210ffced36",
+      "granted apple_tile 1f5b4f6201779476 1979e3e30f91f704 064a35210ffced36",
+      "granted lists vulkan_core 33f1f67fa183d4ff d1550f35a1dd8972 4c7d81cbd3b3185a",
+      "granted lists apple_tile b8210439125b396c d1550f35a1dd8972 4c7d81cbd3b3185a",
+      "acc ids vulkan_core 82695e9ed00461ed 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
+      "acc ids apple_tile 4db0c4d2656fe20d 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
+      "judged ids vulkan_core 470dba69d7267a3d b713594fe74548bf 4558f9d0c308e1da",
+      "judged ids apple_tile d706bd8a743f3ca3 b713594fe74548bf 4558f9d0c308e1da",
+      "cut vulkan_core 1987eaf401ee4a45 908fa813fdda4246 c4b57063eed7e9d7",
+      "cut apple_tile 1fd1bd9d666e5195 908fa813fdda4246 c4b57063eed7e9d7",
+      "undeclared vulkan_core 97922a30d8912126 335fd0e8d8291fc5 653e1a160d35f1e3",
+      "undeclared apple_tile fd31dfc23f2f676d 335fd0e8d8291fc5 653e1a160d35f1e3",
+      "reverse vulkan_core 1173caf808b7a974 479402091606bdbf ddb871a9f916d164",
+      "reverse apple_tile 20d37f3ebafbefe3 479402091606bdbf ddb871a9f916d164",
+      "nothing stated vulkan_core 05040f75f12d1e0e 0b02309d4b04e59e 45df77e15194594f",
+      "nothing stated apple_tile 1f5b4f6201779476 0b02309d4b04e59e 45df77e15194594f",
   };
   EXPECT_EQ(got, pinned);
 }
@@ -3079,28 +3131,28 @@ TEST(RecycleUndeclared, PlansAndInstancesWithNoStatedReadsArePinned) {
                     short_hash(m->in.instance->print()));
     }
   const std::vector<std::string> pinned{
-    "recycled vulkan_core ad7ceddc2663c366 0b02309d4b04e59e",
-    "recycled apple_tile f091013229f7d479 0b02309d4b04e59e",
-    "recycled lists vulkan_core 1892dbd84fa4e12f a61e6cbb5a5d7b17",
-    "recycled lists apple_tile 833022d5fa9d9582 a61e6cbb5a5d7b17",
-    "undeclared vulkan_core 57d5b59d2208cade cc121efd78c3d9b3",
-    "undeclared apple_tile 9e58c6bc9a0fec4b cc121efd78c3d9b3",
-    "acc ids vulkan_core 0c26c1260e8119f6 bb297a2f27264158",
-    "acc ids apple_tile e53bbdc98e99978d bb297a2f27264158",
-    "judged ids vulkan_core f1f6a338b182471a 880ea2c50e58064b",
-    "judged ids apple_tile d13c674a4507e4ca 880ea2c50e58064b",
-    "cut vulkan_core a740bef42083fb18 af6f586a9e718735",
-    "cut apple_tile f7672d5033342469 af6f586a9e718735",
-    "run vulkan_core 249d0bcea2f72a24 3b5fa579728680b4",
-    "run apple_tile 132a1a98a6f48389 3b5fa579728680b4",
-    "extra reader vulkan_core b358793fe70d2ac5 d0d05711aaeee0cc",
-    "extra reader apple_tile 4a3b84e2385d8c3b d0d05711aaeee0cc",
-    "reverse vulkan_core 225ce388a916dac5 7db93f7a4af92c76",
-    "reverse apple_tile 5785752642760028 7db93f7a4af92c76",
-    "unlike vulkan_core ad7ceddc2663c366 f40cb6444d990779",
-    "unlike apple_tile f091013229f7d479 f40cb6444d990779",
-    "copy vulkan_core a2d22392df3560a9 41b62d379f8c7e7b",
-    "copy apple_tile 4694db9e4fdc7df8 3da944668157c631",
+    "recycled vulkan_core 05040f75f12d1e0e 0b02309d4b04e59e",
+    "recycled apple_tile 1f5b4f6201779476 0b02309d4b04e59e",
+    "recycled lists vulkan_core 33f1f67fa183d4ff a61e6cbb5a5d7b17",
+    "recycled lists apple_tile b8210439125b396c a61e6cbb5a5d7b17",
+    "undeclared vulkan_core 97922a30d8912126 cc121efd78c3d9b3",
+    "undeclared apple_tile fd31dfc23f2f676d cc121efd78c3d9b3",
+    "acc ids vulkan_core 82695e9ed00461ed bb297a2f27264158",
+    "acc ids apple_tile 4db0c4d2656fe20d bb297a2f27264158",
+    "judged ids vulkan_core 470dba69d7267a3d 880ea2c50e58064b",
+    "judged ids apple_tile d706bd8a743f3ca3 880ea2c50e58064b",
+    "cut vulkan_core 1987eaf401ee4a45 af6f586a9e718735",
+    "cut apple_tile 1fd1bd9d666e5195 af6f586a9e718735",
+    "run vulkan_core a74f5c536e1cfe41 3b5fa579728680b4",
+    "run apple_tile 8b4c9895674b1c62 3b5fa579728680b4",
+    "extra reader vulkan_core 03e5bd80ec54cf74 d0d05711aaeee0cc",
+    "extra reader apple_tile feee5c1969a1b824 d0d05711aaeee0cc",
+    "reverse vulkan_core 1173caf808b7a974 7db93f7a4af92c76",
+    "reverse apple_tile 20d37f3ebafbefe3 7db93f7a4af92c76",
+    "unlike vulkan_core 05040f75f12d1e0e f40cb6444d990779",
+    "unlike apple_tile 1f5b4f6201779476 f40cb6444d990779",
+    "copy vulkan_core 1eb6b1291de16e70 41b62d379f8c7e7b",
+    "copy apple_tile 01427db94c8b7ec4 3da944668157c631",
   };
   EXPECT_EQ(got, pinned);
 }

@@ -41,13 +41,14 @@ inline constexpr std::string_view kDraw2Domain = "palladion.scene.draw2.v2";
 inline constexpr std::string_view kStopListDomain = "palladion.scene.stop-list.v1";
 inline constexpr std::string_view kPictureContentDomain = "palladion.scene.picture-content.v1";
 inline constexpr std::string_view kSoftPictureDomain = "palladion.scene.soft-picture.v1";
-inline constexpr std::string_view kDraw3Domain = "palladion.scene.draw3.v1";
+inline constexpr std::string_view kDraw3Domain = "palladion.scene.draw3.v2";
+inline constexpr std::string_view kRun3Domain = "palladion.scene.run3.v1";
 inline constexpr std::string_view kCardContentDomain = "palladion.scene.card-content.v3";
 inline constexpr std::string_view kCardDomain = "palladion.scene.card.v1";
 inline constexpr std::string_view kViewDomain = "palladion.scene.view.v1";
-inline constexpr std::string_view kScene3Domain = "palladion.scene.scene3.v2";
+inline constexpr std::string_view kScene3Domain = "palladion.scene.scene3.v3";
 inline constexpr std::string_view kLightStepDomain = "palladion.scene.light-step.v1";
-inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list.v1";
+inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list.v2";
 inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
 inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v3";
 inline constexpr std::string_view kDraw2ListDomain = "palladion.scene.draw2-list.v1";
@@ -58,6 +59,7 @@ inline constexpr std::string_view kShaderProgramDomain = "palladion.scene.shader
 inline constexpr std::string_view kShaderSeedDomain = "palladion.scene.shader-seed.v1";
 inline constexpr std::string_view kShaderCallDomain = "palladion.scene.shader-call.v1";
 inline constexpr std::string_view kLeafGroupDomain = "palladion.scene.leaf-group.v1";
+inline constexpr std::string_view kLeafPieceDomain = "palladion.scene.leaf-piece.v1";
 
 /// L2's group: this many leaves by position in the list (16 KiB of leaf hashes, one whole piece
 /// for the encoder). The contract's one value; the `group` arguments below exist to measure
@@ -100,14 +102,36 @@ Hash list2_hash(std::string_view domain, std::size_t count, LeafAt&& leaf, Bytes
   return list_root(domain, count, groups, preimage);
 }
 
+/// C(domain, leaves), for a list put together from stretches that are made apart (the 3D draws, in runs): the list is cut
+/// after every leaf that ends_piece, one in 128 by chance, and what lies between two cuts is a piece. It is H(domain,
+/// u64 leaf count, vec(piece hash)), and a piece's hash H("palladion.scene.leaf-piece.v1", its leaves one after another).
+/// Where a list is cut follows from its leaves, so C is a function of the list whatever the stretches were, an edit moves
+/// only the pieces that it touches, and a stretch can keep the pieces that lie whole in it.
+inline bool ends_piece(const Hash& leaf) { return (leaf.bytes[0] & 127) == 0; }
+class PieceList {
+ public:
+  void add(std::span<const Hash> leaves);
+  void add(const LeafStretch& s);
+  Hash done(std::string_view domain, Bytes* preimage = nullptr);
+
+ private:
+  void end_piece(std::span<const Hash> leaves);
+  std::vector<Hash> open_;  // the leaves since the last cut
+  std::vector<Hash> pieces_;
+  std::uint64_t count_ = 0;
+};
+/// Makes the pieces that lie whole in the stretch.
+void make_pieces(LeafStretch& s);
+
 /// H("palladion.scene.path32.v1", vec(u8 verb), vec(f32 x, f32 y)).
-Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage = nullptr);
+Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage = nullptr,
+                 std::span<const float> widths = {});  // which are in it only where there are any
 
 /// A Draw2's encoding (draw2.v2's parts, no domain): u8 kind, hash, u8 place, then for place 0
 /// (direct) f32x6 transform, for 1 (in view) f64x6 placement, for 2 (own) f32x6 transform and
 /// f32x6 scene_map; then u8 fill_rule, opt(width, u8 join, u8 cap, f32 miter_limit), the width an
 /// f32 for places 0 and 2 and for place 1 the width in view as an f64; u8 paint kind, f32x4
-/// color, f32 opacity; under a picture then its hash, u8 picture_byte (leaf4.h) and f64x6 place. Written part by part by the Encoder: the definition the direct-store
+/// color, f32 opacity; under a picture then its hash, u8 picture_byte (leaf4.h), f64x6 place and, of a kept one, f32 kept. Written part by part by the Encoder: the definition the direct-store
 /// encoder (leaf4.h encode_draw2) is held to.
 Bytes draw2_encoding(const Draw2& d);
 /// A list of stops: its interpolation, whether premultiplied, and each stop's place and colour.
@@ -120,18 +144,26 @@ Hash soft_picture_hash(const SoftPicture& p, Bytes* preimage = nullptr);
 /// nowhere. The geometry's hash is taken as stored.
 Hash draw2_hash(const Draw2& d, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.draw3.v1", u8 kind, then the mesh's hash, or the kernel's hash,
+/// H("palladion.scene.draw3.v2", u8 kind, then the mesh's hash, or the kernel's hash,
 ///   vec(u32 output), u32 leaf_count, vec(f32 param), u32 u_samples, u32 v_samples,
-///   f32x4 domain; then vec(f32x16 model), f32x4 base_color, f32 metalness, f32 roughness,
-///   f32x3 emission, u8 translucent, u8 domain, u8 double_sided). A mesh contributes its
-///   hash alone; the kernel's fields follow only a kernel's hash. A scene-referred draw that
-///   casts no shadow adds 2 to the last.
-Hash draw3_leaf(const Draw3& d, Bytes* preimage = nullptr);
+///   f32x4 domain; then vec(f32x16 turn, f64x3 at), f32x4 base_color, f32 metalness, f32 roughness,
+///   f32x3 emission, u8 translucent, u8 domain, u8 (1 double_sided, 2 casts_shadows, 4 a colour by value, 8 images on
+///   it); of a colour by value, u8 value, f32 low, f32 high, its stops' hash, f32 share; of images, their u64 count, f32
+///   cut and, of each, u8 kind, the image's hash, u8 wrap_u, u8 wrap_v, u8 uv_set, u8 pixelated, u8 alpha, f32 strength,
+///   f32x6 to_image; then zeros until the domain and all of this fill whole 64-byte blocks, which lets many be hashed
+///   side by side). A mesh contributes its hash alone; the kernel's fields follow only a kernel's hash.
+Hash draw3_hash(const Draw3& d, Bytes* preimage = nullptr);
+/// The length of that preimage, and the preimage itself at `out`.
+std::size_t draw3_length(const Draw3& d);
+void put_draw3(const Draw3& d, std::uint8_t* out);
+
+/// H("palladion.scene.run3.v1", vec(draw's hash)), as stored.
+Hash run3_hash(std::span<const Hash> draws, Bytes* preimage = nullptr);
 
 /// L2("palladion.scene.card-content.v3", Q(its records in paint order)).
 Hash card_content_hash(std::span<const Draw2> draws, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.card.v1", vec(f32x16 plane), u8 domain, content), the content's hash as
+/// H("palladion.scene.card.v1", vec(f32x16 plane), u8 domain, content), and u8 1 where it is `still`; the content's hash as
 /// stored.
 Hash card_leaf(const Card& c, Bytes* preimage = nullptr);
 
@@ -140,11 +172,11 @@ Hash card_leaf(const Card& c, Bytes* preimage = nullptr);
 ///   f32 far)). The look is not in it (sections_digest).
 Hash view_hash(const View& v, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.scene3.v2", vec(f32x3 direction, f32x3 color, f32 illuminance),
-///   f32x3 environment, L2("palladion.scene.draw3-list.v1", Draw3 leaves),
-///   L2("palladion.scene.card-list.v1", Card leaves)), from the leaves as stored. The lights and the environment
-///   are those of the first step; where there is more to its light than suns of the usual kind and one even sky, all
-///   of them still, vec(light_step_hash) over the steps follows.
+/// H("palladion.scene.scene3.v3", vec(f32x3 direction, f32x3 color, f32 illuminance),
+///   f32x3 environment, f64x3 origin, C("palladion.scene.draw3-list.v2", the draws' hashes),
+///   L2("palladion.scene.card-list.v1", Card leaves)), from the hashes as stored. The lights
+///   and the environment are those of the first step; where there is more to its light than suns of the
+///   usual kind and one even sky, all of them still, vec(light_step_hash) over the steps follows.
 Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.light-step.v1", vec(u8 kind, f32 angular_size, f32 width, f32 height, u8 two_sided, u8 casts_shadows, f32x3
@@ -159,9 +191,9 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage = nullpt
 Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage = nullptr);
 /// H("palladion.scene.overlay-step.v3", opt(f64x6 group transform, f64 group stroke scale),
 ///   list): the step's hash over its header and its list's hash.
-/// `base` and `groups` (OverlayStep) add to the bytes only where they are present.
+/// `base`, `groups` and `over_scene` (OverlayStep) add to the bytes only where they are present.
 Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage = nullptr,
-                       const std::optional<Vec3>& base = std::nullopt, std::span<const DrawGroup> groups = {});
+                       const std::optional<Vec3>& base = std::nullopt, std::span<const DrawGroup> groups = {}, bool over_scene = false);
 
 /// H("palladion.scene.shader-program.v1", source, u64-counted type name, module, u64-counted compiler): what decides the
 /// pixels of a shader's code. `source` is its ShaderSource resource's hash, `module` that of palladion.shader as it was

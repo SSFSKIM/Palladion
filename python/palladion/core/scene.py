@@ -17,6 +17,7 @@ import sys
 import unicodedata
 import weakref
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from fractions import Fraction
 from typing import NamedTuple
 from pathlib import Path as FsPath
@@ -33,7 +34,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from . import lighting
 from . import meshes
 from . import nodes as N
-from . import shaders
+from . import shaders, tables
 from . import timing as T
 from .invocation import scene_script
 
@@ -409,6 +410,11 @@ class Scene:
         pose = N.LayoutPose(node, during, self._pose_rate(rate, "a re-choice's"), (), site)
         self._layout_poses.append(pose)
         return pose
+
+    def stand_in(self, groups: Mapping[int, N.Node]) -> None:
+        """The layout poses of an item go to the group that now stands in its container for it, by the item's id."""
+        self._layout_poses = [replace(p, sets=tuple((groups.get(id(n), n), *rest) for n, *rest in p.sets))
+                              for p in self._layout_poses]
 
     @staticmethod
     def _pose_rate(rate: Callable | None, what: str):
@@ -974,13 +980,20 @@ class _Emitter:
         # A timeline can settle a Path to ExprPath's tuple of coordinates
         # once clips are known. Keep the node (its key, reads and tracks).
         if isinstance(n, N.Path) and not isinstance(n.points, tuple):
-            data = self._flat_resource(fb.PathDataStart, [(fb.PathDataAddVerbs, n.verbs),
-                                                          (fb.PathDataAddPoints, n.points)], fb.PathDataEnd)
+            fields = [(fb.PathDataAddVerbs, n.verbs), (fb.PathDataAddPoints, n.points)]
+            if n.widths is not None:
+                if 2 * len(n.widths) != len(n.points):
+                    raise SceneInvalid(f"{_named(n)} has {len(n.widths)} widths for {len(n.points) // 2} points", n.site)
+                fields.append((fb.PathDataAddWidths, n.widths))
+            data = self._flat_resource(fb.PathDataStart, fields, fb.PathDataEnd)
             r = self.resource(data)
             fb.PathResourceStart(b)
             fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
             return self.path2d(fb.PathSource.PathResource, fb.PathResourceEnd(b), n)
         if isinstance(n, (N.Path, N.ExprPath)):
+            if getattr(n, "widths", None) is not None:
+                raise SceneInvalid(f"{_named(n)} has a stroke whose width changes along it and points that follow values, "
+                                   "which is not drawn yet: give it an even stroke, or points that are numbers", n.site)
             data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd)
             r = self.resource(data)
             points = self.expr_ref(n.points)
@@ -1177,6 +1190,8 @@ class _Emitter:
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
         if isinstance(n, (shaders.Shader, shaders.ShaderValue)):
             return shaders.write(self, n)
+        if isinstance(n, tables.Table):
+            return tables.write(self, n)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
@@ -1782,6 +1797,16 @@ class _Emitter:
             if r.frame is not None:
                 fb.ReadAddFrame(b, self.node_index[id(r.frame)])
             reads.append(fb.ReadEnd(b))
+        column_reads = []
+        for c in self.graph.columns:
+            if id(c.table) not in self.node_index:
+                raise SceneInvalid(self._absent(f"a value of a table, {c!r},", c.table), c.table.site)
+            fb.ColumnReadStart(b)
+            fb.ColumnReadAddTable(b, self.node_index[id(c.table)])
+            fb.ColumnReadAddColumn(b, c.column)
+            fb.ColumnReadAddComponent(b, c.component)
+            column_reads.append(fb.ColumnReadEnd(b))
+        column_reads = self.vector(fb.CompositionStartColumnReadsVector, column_reads) if column_reads else None
         view_group = None
         if s._view_group is not None:
             if id(s._view_group) not in self.node_index:
@@ -1813,6 +1838,8 @@ class _Emitter:
         if clips_vec is not None:
             fb.CompositionAddNarrations(b, clips_vec)
         fb.CompositionAddReads(b, reads_vec)
+        if column_reads is not None:
+            fb.CompositionAddColumnReads(b, column_reads)
         if poses_vec is not None:
             fb.CompositionAddLayoutPoses(b, poses_vec)
         if generated_vec is not None:

@@ -13,7 +13,7 @@ struct Arriving : IArriving {
 #ifdef VIEW_AROUND
     float4 around(Lit* lit, float up) {
         if (uint64_t(lit->aroundRest) == 0u) return float4(openSky(up), 1.0);
-        const float4 part = at.index == kFirstSurface ? lit->aroundFirst.Load(int3(p, 0)) : aroundOf(lit->aroundRest[at.index]);
+        const float4 part = at.index == kFirstSurface ? lit->aroundFirst.Load(int3(p, 0)) : aroundIn(lit->aroundRest, lit->aroundRoom, at.index);
         return leans ? leantSky(part, at.normal.z, up) : part;
     }
 #endif

@@ -22,7 +22,7 @@ scene::Mat4 at(float x, float scale = 1, float z = 1) { return {scale, 0, 0, 0, 
 scene::Draw3 draw(std::uint8_t mesh, std::vector<scene::Mat4> model) {
   scene::Draw3 d;
   d.mesh = named(mesh);
-  d.model = std::move(model);
+  d.model.assign(model.begin(), model.end());
   d.domain = schema::RadiometricDomain::SceneReferred;
   d.material.base_color = {.5f, .5f, .5f, 1};
   d.casts_shadows = true;
@@ -39,7 +39,7 @@ scene::Draw3 surface(std::vector<float> leaves) {
 std::shared_ptr<const scene::FrameDescription> frame(std::vector<scene::Draw3> draws) {
   auto d = std::make_shared<scene::FrameDescription>();
   auto s = std::make_shared<scene::Scene3>();
-  s->draws = std::move(draws);
+  s->add(scene::make_run3({draws.begin(), draws.end()}));
   d->scene3 = s;
   return d;
 }
@@ -150,7 +150,7 @@ TEST(Casters, ASurfaceHasAStructureForEveryStepShown) {
   auto bending = surface({0, 1, 2, 3, 4, 5, 6, 7}), still = surface({0});
   std::vector<scene::Mat4> moving;
   for (U s = 0; s < 8; ++s) moving.push_back(at(float(s)));
-  still.model = moving;
+  still.model.assign(moving.begin(), moving.end());
   const auto c = Casters::of(frame({draw(1, {at(0)}), bending, still}), 8);
   ASSERT_EQ(c->parts.size(), 3u);
   EXPECT_EQ(c->parts[1].structures, 8u);

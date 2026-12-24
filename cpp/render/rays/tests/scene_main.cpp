@@ -88,7 +88,7 @@ void check(World& w, const Opened& o) {
     const Oracle oracle(d, o.resources, w.ask->streams, asked.steps);
     const auto met = oracle.ask(first);
     const auto take = [&](const std::vector<Ray>& r, const std::vector<Answer3>& a) {
-      const Compared c = compare(r, w.ask->hits, a);
+      const Compared c = compare(r, w.ask->hits, a, slack_of(w.d));
       all.rays += c.rays, all.met += c.met, all.glass += c.glass, all.at_edges += c.at_edges, all.wrong += c.wrong;
       if (wrong.empty() && c.wrong) wrong = "frame " + std::to_string(frame) + ": " + c.first;
     };
@@ -149,7 +149,7 @@ void time(World& w, const Opened& o) {
 std::map<std::string, double> frame;
     for (const auto& [name, ns] : w.spent()) frame[name.substr(name.find('.', name.find('#')) + 1)] += double(ns) / 1e6;
     for (const auto& [name, v] : frame) took[name].push_back(v);
-    placed = casters->placed.size(), structures = casters->structures.size(), draws = d->scene3->draws.size();
+    placed = casters->placed.size(), structures = casters->structures.size(), draws = d->scene3->draw_count;
     mesh_bytes = 0;
     for (const ProductAnswer& a : w.attempts.back().answers)
       if (a.product)
