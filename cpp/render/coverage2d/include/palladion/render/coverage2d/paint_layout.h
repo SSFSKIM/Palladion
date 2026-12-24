@@ -32,6 +32,9 @@
 // or an image, in a field's place, and past a gradient's, which a linear one then has too.
 #define PAINT_BENT 0x200000u
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
+// Its light isn't what its colours say: a gradient's place then has PLACE_LIGHT. What else can have one has room for it in
+// its row, where the factor is on three of the four that it is multiplied by.
+#define PAINT_LIT 0x400000u
 // A gradient's:
 #define PLACE_PLAIN 0x10000u    // a pixel is its centre's colour, in every cell that has one; without PAINT_RARE all have
 #define PLACE_MINUS 0x20000u    // the root is taken from T
@@ -56,6 +59,17 @@
 #define BLEND_SOFT_LIGHT 7u
 #define BLEND_ATOP 8u
 #define BLEND_KEEPS(mode) ((mode) == BLEND_PLUS || (mode) == BLEND_ATOP)  // the alpha below: it covers nothing
+
+// Above white (Paints::above). The colours of such a step are held in units of 2^ABOVE_BITS times a flat one's, each up to
+// one of them as ever, and alphas are as they are in a flat one. Most of the arithmetic is the same in any unit. Not so
+// these modes, which then go by names of their own, and the luminance of a mask.
+#define ABOVE_BITS 6
+#define COMPOSE_ABOVE 0x40000000u  // of the compose kernels' `base`
+#define BLEND_ABOVE(mode) ((mode) == BLEND_SCREEN || (mode) == BLEND_MULTIPLY || (mode) == BLEND_OVERLAY || (mode) == BLEND_SOFT_LIGHT ? (mode) + 8u : (mode))
+#define BLEND_IS_ABOVE(mode) ((mode) >= 10u)
+// Is the mean of blends the blend of the means, where one side varies? Under any other a tile's pixels are complex from one
+// edge on. Above white a screen takes each colour up to white apart from the rest.
+#define BLEND_LINEAR(mode) ((mode) == BLEND_NORMAL || (mode) == BLEND_SCREEN || (mode) == BLEND_MULTIPLY || (mode) == BLEND_ATOP || (mode) == BLEND_MULTIPLY + 8u)
 #define SPREAD_PAD 0u
 #define SPREAD_REFLECT 1u
 #define SPREAD_REPEAT 2u
@@ -68,7 +82,8 @@
 #define PLACE_V 4
 #define PLACE_LIMIT 7
 
-#define PLACE_NET 8  // of a bent one alone, whose place is four words longer
+#define PLACE_NET 8    // of a bent one and a lit one alone, whose places are four words longer
+#define PLACE_LIGHT 9  // binary32: the factor on its colours
 
 // A net: what its pixels' places at rest are found from, in a frame at rest whose pixels are about as large as the
 // output's. The header; for each square cell of pixels where its triangles begin in the list and how many they are, one at

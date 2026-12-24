@@ -107,7 +107,7 @@ FunctionGraph | better | C3 | FunctionGraph | the same curve for a continuous fu
 ParametricFunction | better | C3 | ParametricFunction | as `FunctionGraph`; also under Palladion's own name `ParametricCurve`. A function that cannot be traced is sampled once at build
 ImplicitFunction | same | C3 | ImplicitFunction | the contour is found once at build
 BarChart | better | C3 | BarChart | the same default picture; ticks are chosen automatically, labels do not collide, and a change of values is a tween of the data
-SampleSpace | same | C3 | SampleSpace |
+SampleSpace | same | C3 | SampleSpace | a probability may be the value of a tracker: the parts, their braces and labels go with it. A turned space is cut along its own sides, where Manim cuts its box; probabilities below 0 or above 1 together are refused, and so is `add_label`, which shows nothing in Manim
 # -- logo
 ManimBanner | general | C3 | compose | Manim's logo: a circle, a square, a triangle and letter outlines, with its `create` and `expand` animations. A scene that wants it draws those shapes and paths and animates them with `Create`, `Write` and the rest of this table; Palladion ships no other product's mark as a built-in
 # -- matrices and tables
@@ -134,9 +134,9 @@ AbstractImageMobject | general | C2 | ImageMobject | the shared base of the imag
 ImageMobjectFromCamera | general | C2+C4 | view | an inset view of the scene through a second camera (see cameras)
 # -- text
 Text | better | C2 | Text | set by the typesetting library from bundled faces, so it is the same on every machine; Manim's default font is whatever Pango finds on the render machine (`font=""`). The bundled faces set Latin, Greek, and mathematical operators, arrows and symbols; a character none of them has (Cyrillic, CJK, most dingbats) is a build error naming it, where Pango substitutes a system font. A `Text`'s letters are members (V6 M6): a member is a shaped glyph (a ligature is one), whitespace none, in the typesetter's order; `t.chars` is the same letters. Where a layout width can reach the text (`palladion.layout.reach.width_reaches`: a text in the flow of a `Flex` or `Grid`, upright, by its own `width`, `grow`, `shrink` or `basis` in a row, or a container that states `width` or column tracks, or gives an enclosing container its width; turned, stretched or mirrored, by its own `width` only), the build sets it on lines Python does not know, so reading a letter's geometry (its extent, its centre, a placement relative to it, a brace on it) is refused: at the read, at the hand-over or at the compile, naming the read's line and what gives the width. Remedy: remove or change what gives the width, or read the letter of a text no layout width reaches. Declaring, painting and animating the letters of a wrapped text is not refused. The count at a ligature follows the face, as Manim's does: `Text("office")` has 5 members in Manim's default face and 4 in the bundled one
-MarkupText | better | C2 | MarkupText | as `Text`; the Pango markup subset that changes glyphs (bold, italic, colour, size, sub and superscript, underline, strikethrough, font)
-Paragraph | better | C2 | Paragraph | as `Text`, with line alignment
-Code | better | C2 | Code | as `Text` in a monospaced face, with Manim's rectangle or window background, line numbers and Pygments token colours computed at build
+MarkupText | better | C3 | MarkupText | as `Text`; the Pango markup that changes glyphs (bold, italic, family, colour, gradient, size, rise, sub and superscript, underline, overline, strikethrough), on words that break into lines and are selected as a `Text`'s are. Its `text` is the words without the tags, and `markup` the string as given
+Paragraph | better | C3 | Paragraph | as `Text`, with line alignment; `p[1]` is the second line, an empty one too
+Code | better | C3 | Code | as `Text` in a monospaced face, with Manim's rectangle or window background, line numbers and Pygments' token colours, read where the scene is built. A line is told by the number it shows and words by themselves, and a `Transform` into another program pairs what the two have in common where Manim pairs their n-th letters. The default style is "palladion", whose every word is read on its card; Manim's is "vim"
 # -- LaTeX
 MathTex | better | C3 | MathTex | typeset in process by the typesetting library in Computer Modern, within A3's layout bar of Manim's LaTeX; parts are addressed by term and syntax node, never by glyph index, so a changed equation does not shift what a selection means; `engine="tex"` opts into real TeX
 SingleStringMathTex | same | C3 | SingleStringMathTex | one `MathTex` part
@@ -151,10 +151,10 @@ Variable | same | C3 | Variable |
 # -- vector fields
 VectorField | better | C3 | VectorField | root I1's name for the field of arrows: constructing it draws the arrows, as `ArrowVectorField` does. Manim's class of this name is the base of the two below, which holds the function and its colour map and draws nothing by itself
 ArrowVectorField | same | C3 | ArrowVectorField | also under root I1's name `VectorField`; the function is traced, so the arrows follow a field that changes
-StreamLines | same | C3 | StreamLines | integrated once at build; `start_animation` becomes a looping reveal on the timeline
+StreamLines | same | C3 | StreamLines | integrated once at build, in steps as fine as the field turns; `start_animation` begins the flow at its line of the script and `end_animation` lets each line run out
 # -- things that change with time
 TracedPath | same | C3 | TracedPath | the path of a point up to the frame's time, computed from the package for any frame, so a frame does not depend on the frames before it
-AnimatedBoundary | same | C3 | AnimatedBoundary |
+AnimatedBoundary | same | C3 | AnimatedBoundary | goes with its object where that is moved, turned and sized; its outline is the one the object had when it was made
 # -- 3D (drawn through Tier 1, with Manim's colours and defaults; root I1's second deliberate difference)
 ThreeDVMobject | general | C5 | embed | a 2D path placed in the world: any path node with a world embedding
 Surface | better | C3+C5 | Surface | also under root I1's name `ParametricSurface`; normals from the function's derivative, not from faces, and drawn lit through Tier 1 with Manim's checkerboard colours
@@ -207,10 +207,10 @@ Unwrite | same | C3 | Unwrite |
 SpiralIn | same | C3 | SpiralIn | reads its subject when the animation starts, where Manim reads it at the constructor
 ShowIncreasingSubsets | same | C3 | ShowIncreasingSubsets |
 ShowSubmobjectsOneByOne | same | C3 | ShowSubmobjectsOneByOne | where the member count shown decreases (the count after the rate function, its reversal and the rounding to a whole member: a rate function that turns back, or `reverse_rate_function=True`), members past the count are left at 0, where Manim leaves what its last frames left; equal while that count never decreases
-AddTextLetterByLetter | same | C3 | AddTextLetterByLetter |
+AddTextLetterByLetter | same | C3 | AddTextLetterByLetter | a letter comes in its own opacity, where Manim makes it opaque
 RemoveTextLetterByLetter | same | C3 | RemoveTextLetterByLetter |
 AddTextWordByWord | better | C3 | AddTextWordByWord | reveals word by word, as its name says. The pinned release walks the text's letters instead (for a three-word text of 11 letters it plays 11 reveals with a pause after each, observed by running it), which its own docstring calls broken; neither corpus uses it
-TypeWithCursor | same | C3 | TypeWithCursor |
+TypeWithCursor | same | C3 | TypeWithCursor | `TypeWithCursor(text)` makes a cursor of the text's own size, `typed.cursor`
 UntypeWithCursor | same | C3 | UntypeWithCursor |
 # -- fading
 FadeIn | same | C3 | FadeIn |

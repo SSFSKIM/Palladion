@@ -225,7 +225,7 @@ class Tracked:
 @dataclass(frozen=True, eq=False)
 class ReadTarget:
     """What a Read leaf reads (C3 AD6; package.fbs Read): `node` by identity, a
-    channel ("property", "world", "anchor_box", "points_box"), the property id for
+    channel ("property", "world", "anchor_box", "points_box", "seen"), the property id for
     the property channel, a component, whether it is captured at the start of
     the clip whose expression holds it, and the node whose coordinates a world or box
     read answers in (Read.frame: `node` or an ancestor, by identity; None, the world)."""
@@ -255,7 +255,27 @@ class ReadTarget:
 
 
 READ_CHANNELS = {"property": fb.ReadChannel.Property, "world": fb.ReadChannel.World,
-                 "anchor_box": fb.ReadChannel.AnchorBox, "points_box": fb.ReadChannel.PointsBox}
+                 "anchor_box": fb.ReadChannel.AnchorBox, "points_box": fb.ReadChannel.PointsBox,
+                 "seen": fb.ReadChannel.Seen, "place_in": fb.ReadChannel.PlaceIn}
+
+
+STANDS = {"world": fb.Stands.World, "flat": fb.Stands.Flat, "fixed": fb.Stands.Fixed}
+
+
+@dataclass(frozen=True)
+class WorldLayer:
+    """One way a layer stands before the camera (package.fbs WorldLayer), laid out at `moment`, a point of the timing. It
+    holds while its node's `world_choice` is its place in `Node.world`, counted from 1."""
+
+    moment: object  # timing.TimePoint
+    stands: str = "world"
+    as_seen: bool = False
+    blurred: bool = True
+    anchor: tuple[float, float] = (0.0, 0.0)
+
+    def __post_init__(self):
+        if self.stands not in STANDS:
+            raise ValueError(f"a layer stands in the {', '.join(STANDS)}: not {self.stands!r}")
 
 
 def _takes_one_more(fn: Callable, n: int) -> bool:
@@ -439,6 +459,11 @@ class Node:
     paint_order = Prop(P.Order, 1)  # beside a node (a value `beside` gives), or 0, its own place among its siblings
     stroke_scale = Prop(P.StrokeScale, 1)
     layer_opacity = Prop(P.LayerOpacity, 1)  # of the picture the node and its subtree make, as one
+    # How the node stands before the camera with all it holds: one of `world`, by its place there from 1; 0, plain flat.
+    world_choice = Prop(P.WorldChoice, 1)
+    distance = Prop(P.Distance, 1)  # from the camera, while it stands in the world
+    brightness = Prop(P.Brightness, 1)  # multiplies the light of the node and its subtree
+    world: tuple[WorldLayer, ...] = ()
 
     # How that picture meets what lies below it, what the node is to its parent, whether what it draws blends
     # among itself alone, and what of its mask counts (package.fbs Node). A node that states none writes none.
@@ -510,7 +535,7 @@ class Node:
             n, parent = stack.pop()
             c = object.__new__(type(n))
             for k, v in vars(n).items():
-                if k not in ("parent", "children", "_clips"):
+                if k not in ("parent", "children", "_clips", "_tracked"):  # its reads (`ValueTracker`) are of this one
                     setattr(c, k, _copied_value(v))
             c.key, c.site, c.parent, c.children, c._clips = None, site, parent, [], []
             if keep_clip is not None:
@@ -864,6 +889,20 @@ class Node:
         if which not in ("anchor", "points") or not 0 <= component < 6:
             raise ValueError('read_box("anchor" | "points", component 0-5)')
         return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured), frame))
+
+    def read_seen(self, component: int, *, captured: bool = False) -> Expr:
+        """Where the camera sees the node: components 0-5 its map from the layout to the frame, 6 how far ahead of the eye
+        it stands (package.fbs ReadChannel.Seen)."""
+        if not 0 <= component < 7:
+            raise ValueError("where a node is seen has 7 components")
+        return read(ReadTarget(self, "seen", P.Translation, int(component), bool(captured)))
+
+    def read_place(self, component: int, part: Node, *, captured: bool = False) -> Expr:
+        """Where the node's origin lies for `part`, in the part's own space: across (0, 1) and towards the viewer (2),
+        whether they lie in one layer or in two (package.fbs ReadChannel.PlaceIn)."""
+        if not 0 <= component < 3:
+            raise ValueError("a place has 3 components")
+        return read(ReadTarget(self, "place_in", P.Translation, int(component), bool(captured), part))
 
     # -- clips of progress and of the state at the start (C3 AD7) ---------------
     def progress(self, prop: str, fn: Callable, *, during, release: bool = False, site=None) -> Clip:
@@ -1962,7 +2001,8 @@ class LayoutPose:
 class ColorBy:
     """A surface's colour by the number at each of its points (package.fbs `ColorBy`), in place of `base_color`."""
 
-    value: str | Expr  # "x", "y", "z" (its own, before its transform), or an expression of param(0) = u, param(1) = v
+    # "x", "y", "z" (its own, before its transform); "vertex", a mesh's `values`; "formula", the fourth component of a function's
+    value: str
     stops: tuple[tuple[tuple[float, float, float], float], ...]  # (sRGB-encoded colour, place 0 to 1), places rising
     range: tuple[float, float] | None = None  # what places 0 and 1 mean; None: the build's, one for the scene
 
@@ -1987,7 +2027,8 @@ class Surface(Node):
     taken as `samples=` with a warning (SURFACE_RESOLUTION_KEYWORD): that name counts faces
     everywhere else.
 
-    A function's surface is shaded by the derivatives of its function. A mesh is shaded flat, a
+    A function's surface is shaded by the derivatives of its function, `fn(u, v) -> (x, y, z)`, which returns a fourth number
+    where a `color_by` of "formula" colours it by that. A mesh is shaded flat, a
     normal for each triangle, unless it brings `normals=` (one for each position, as an imported
     model has them) or `normals="smooth"`, which has them computed: an edge is shaded as round where its
     two sides turn by at most `crease` radians, 30 degrees unless stated, and stays sharp beyond
@@ -1999,24 +2040,34 @@ class Surface(Node):
     `maps`: the images on it (SurfaceMap), in the order of SURFACE_MAPS, each on an ImagePaint that is in the scene, as a
     child of the surface is. A mesh lies them by `uvs`, two numbers for each position, v upwards, or by `uvs2`; a normal's
     image needs `tangents`, four numbers each (resources.fbs), which are worked out from the coordinates where none come.
-    `cut`: beside a map "cut", the alpha under which there is a hole."""
+    `cut`: beside a map "cut", the alpha under which there is a hole.
+
+    `colors`: of a mesh, linear r, g, b, or r, g, b and opacity, for each position, between which the triangles mix. They
+    multiply `base_color`, and the opacity the surface's own, unless that is 1. `values`: a number for each position, which
+    a `color_by` of "vertex" colours it by.
+
+    `trim_start` and `trim_end`: of a function's surface with `lines`, which share of the u range that the lines are counted
+    over its own `u_range` is. Create sets them as it uncovers the surface, so that the lines stay where they are."""
 
     KIND = fb.NodeKind.Surface
     NAMES = ("maps",)
     maps: tuple[SurfaceMap, ...] = ()
     cut = 0.0
-    uvs = uvs2 = tangents = None  # of a mesh, flat arrays
+    whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
+    uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
     base_color = Prop(P.BaseColor, 3)
     metalness = Prop(P.Metalness, 1)
     roughness = Prop(P.Roughness, 1)
     emission = Prop(P.Emission, 3)
     color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
+    trim_start = Prop(P.TrimStart, 1)
+    trim_end = Prop(P.TrimEnd, 1)
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
                  mesh: tuple | None = None, double_sided: bool = False, color_by: ColorBy | None = None,
                  lines: SurfaceLines | None = None, casts_shadows: bool = True, resolution=None, uvs=None, uvs2=None,
-                 tangents=None, **kw):
+                 tangents=None, values=None, colors=None, **kw):
         if resolution is not None:
             if samples is not None:
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
@@ -2033,12 +2084,14 @@ class Surface(Node):
         elif fn is not None:
             if any(v is not None for v in (uvs, uvs2, tangents)):
                 raise TypeError("Surface: uvs= and tangents= belong to a mesh; a function's surface has its own u and v")
+            if values is not None or colors is not None:
+                raise TypeError("Surface: values= and colors= belong to a mesh; a function's surface is coloured by color_by=")
             if normals is not None or crease is not None or positions is not None or indices is not None:
                 raise TypeError("Surface: normals= and crease= belong to a mesh (positions=, indices=); a function's "
                                 "surface is shaded by its derivatives, and is one or the other")
             self.components = trace(fn, 2)
-            if len(self.components) != 3:
-                raise ValueError("a surface has 3 components")
+            if len(self.components) != (4 if color_by is not None and color_by.value == "formula" else 3):
+                raise ValueError("a surface has 3 components, and a fourth, the number its colour follows, with a color_by of \"formula\"")
             self.u_range = (float(u_range[0]), float(u_range[1]))
             self.v_range = (float(v_range[0]), float(v_range[1]))
             self.samples = surface_counts((32, 32) if samples is None else samples, 2, "samples")
@@ -2055,14 +2108,16 @@ class Surface(Node):
             corners = meshes.triangles(indices, len(points))
             n = np.zeros(0)  # none: flat
             skin = [None if a is None else meshes.per_vertex(a, what, each, len(points))
-                    for a, what, each in ((uvs, "uvs", 2), (uvs2, "uvs2", 2), (tangents, "tangents", 4))]
+                    for a, what, each in ((uvs, "uvs", 2), (uvs2, "uvs2", 2), (tangents, "tangents", 4),
+                                          (None if values is None else np.reshape(values, (-1, 1)), "values", 1),
+                                          (colors, "colors", 4 if np.shape(colors)[-1:] == (4,) else 3))]
             if normals is not None and not isinstance(normals, str):
                 n = meshes.author_normals(normals, points, corners)
             elif smooth:
                 points, corners, n, source = meshes.smoothed(points, corners, meshes.crease_angle(crease))
                 skin = [None if a is None else a[source] for a in skin]
             self.mesh = (points.reshape(-1), corners.reshape(-1), n.reshape(-1))
-            self.uvs, self.uvs2, self.tangents = (None if a is None else a.reshape(-1) for a in skin)
+            self.uvs, self.uvs2, self.tangents, self.values, self.colors = (None if a is None else a.reshape(-1) for a in skin)
 
     @property
     def resolution(self) -> tuple[int, int]:
@@ -2136,6 +2191,12 @@ class Camera(Node):
     near = Prop(P.NearClip, 1)
     far = Prop(P.FarClip, 1)
     exposure = Prop(P.ExposureEv100, 1)
+    # The lens, for layers in the world: what is `focus_distance` ahead is sharp, `aperture` how wide it opens, `lens_shift`
+    # how far it slides the picture. The frame's units are true `frame_distance` ahead.
+    focus_distance = Prop(P.FocusDistance, 1)
+    aperture = Prop(P.Aperture, 1)
+    lens_shift = Prop(P.LensShift, 2)
+    frame_distance = 20.0
 
     def __init__(self, *children: Node, orthographic: bool = False, **kw):
         super().__init__(*children, **kw)
@@ -2169,8 +2230,9 @@ class Light(Node):
     - "fill": an artist's light, the same from every side, which only what is near darkens. Without a `color` it is what
       the scene's surfaces send on of its lamps' light.
 
-    A scene has one sky or environments, and one fill. `casts_shadows` False: what a sun or a rectangle lights has no
-    shadows of it."""
+    A scene has one sky or environments, and one fill. `casts_shadows=True`: what a sun or a rectangle lights has
+    shadows, on the machines that draw them; False: it has none. Not stated, it has none today
+    (`lighting.DEFAULT_SHADOWS`)."""
 
     KIND = fb.NodeKind.Light
     color = LightColor(P.LightColor, 3)
@@ -2180,12 +2242,12 @@ class Light(Node):
     ground = SkySide(P.GroundColor, lambda over: [0.15 * (c + h) for c, h in zip(over, _horizon(over), strict=True)])
 
     def __init__(self, *children: Node, kind: str = "directional", color=None, size=None, two_sided: bool = False,
-                 angular_size: float | None = None, horizon=None, ground=None, casts_shadows: bool = True, **kw):
+                 angular_size: float | None = None, horizon=None, ground=None, casts_shadows: bool | None = None, **kw):
         if kind not in LIGHT_KINDS:
             raise ValueError(f"Light(kind={kind!r}): a light is one of {', '.join(map(repr, LIGHT_KINDS))}")
         only = (("size", size is not None, ("rectangle",)), ("two_sided", two_sided, ("rectangle",)),
                 ("angular_size", angular_size is not None, ("directional",)), ("horizon", horizon is not None, ("sky",)),
-                ("ground", ground is not None, ("sky",)), ("casts_shadows=False", not casts_shadows, ("directional", "rectangle")))
+                ("ground", ground is not None, ("sky",)), ("casts_shadows", casts_shadows is not None, ("directional", "rectangle")))
         for what, stated, kinds in only:
             if stated and kind not in kinds:
                 raise TypeError(f"Light(kind={kind!r}): {what} is of a {' or '.join(kinds)} light")
@@ -2202,7 +2264,12 @@ class Light(Node):
         self.light_kind = LIGHT_KINDS[kind]
         self.angular_size = SUN_SIZE if angular_size is None else float(angular_size)
         self.size = size
-        self.two_sided, self.casts_shadows = bool(two_sided), bool(casts_shadows)
+        self.two_sided = bool(two_sided)
+        if casts_shadows is None:
+            from .lighting import DEFAULT_SHADOWS
+
+            casts_shadows = DEFAULT_SHADOWS or kind not in ("directional", "rectangle")  # of another kind it says nothing
+        self.casts_shadows = bool(casts_shadows)
         if color is not None:
             self.color = color
         if horizon is not None:
