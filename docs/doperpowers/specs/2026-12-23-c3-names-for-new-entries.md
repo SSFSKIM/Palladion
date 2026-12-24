@@ -106,7 +106,7 @@ track.pointwise_become_partial(track, 0, share.value)                        # a
 
 Lines in space are `C12-lines-3d`'s layer: `thickness=` and `stroke_width=` are both in its record.
 
-- `emission_strength=1` shows the colour as written where no other light falls and the exposure is 0; above 1 it is what blooms. In `P.Copies` a row has its own.
+- `emission_strength=1` is as bright as white paper in full light, and above 1 it is what blooms. It is light, so the look develops it. `unlit=True` is the word for the very colour written, as a flat card has it: no lamp, haze, look or shadow on it. In `P.Copies` a row has its own.
 - `stroke_width` is the unit of every other stroke and stands in place of `thickness`, which is in scene units. No width is given in pixels: a preview and the film would then be different pictures.
 
 **One camera, and layers at a distance** (C4's page `2026-12-23-c4-one-camera-design.md`). `scene.camera` has `look_at`, `distance`, `azimuth`, `elevation`, `fov`, `focus`, `aperture` and `frame`; to these come `at`, where it stands, in place of the distance and the two angles, and `roll` (`P.Camera(at=(0, -10, 2), look_at=ship)`; a move between two `at` goes straight, a move of the angles goes round), and `turn=` for a camera that comes as data (C4, 51st or after); `P.Camera(...)` is another one, and `page.area("inset").place(P.View(camera))` shows the scene through it. `hills.at_distance(90)` lays a layer out and keeps its look; `figure.animate.move_to_distance(12)` moves it, and it grows. The word is `distance`, since Manim's `depth` is an extent along z. What has no distance is flat, so `hills.at_distance(None)` takes it out of the world again, where it is seen. A thing on the glass is `fix_in_frame()`.
