@@ -628,7 +628,7 @@ class Shapes:
         from palladion.mobject.lowering import _solve, member_frame
 
         item, c = shape.item, self.compiler
-        apart, stands = self._apart(shape) if shape.nodes and not shape.by.lag_ratio else (None, False)
+        apart, stands = (None, False) if not shape.nodes or shape.by.lag_ratio or self._brief(shape) else self._apart(shape)
         what = type(item).__name__
         # What begins at this instant reads where the object stands: `b` is put in the other one's place first.
         beside = () if apart is None or shape.stays else [w for n in shape.nodes for w in self._beginning(n, item)]
@@ -671,6 +671,11 @@ class Shapes:
                     return tuple(x + y for x, y in zip(at(p, cur), v))
             if along is not None or earlier is not None and not self.over(earlier, item):
                 self._put(shape, node, "translation", value, finish, adds=True, stops=earlier)
+
+    def _brief(self, shape: Shape) -> bool:
+        """Whether `shape` takes no time: there is no way then, only the outline it leaves."""
+        c, iv = self.compiler, shape.clock.interval
+        return id(iv) in c.brief or (got := c._solved_pair(iv, iv)) is not None and got[0][0] == got[0][1]
 
     def _beginning(self, node, item) -> tuple:
         """The other animations that begin with `item` and move `node`, or what holds it."""
