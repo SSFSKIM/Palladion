@@ -5674,7 +5674,7 @@ WorldConfig startTight() {
 }
 // It is thrown out at any point, by a revocation, a cancel of its attempt or a refusal before it records.
 WorldConfig startLost(const std::string& how) {
-  WorldConfig w = startIn(how, 2);
+  WorldConfig w = startIn(how, 1);
   if (how == "revoked") w.revokes = 1;
   else if (how == "cancelled") w.cancels = 1;
   else w.jobs[0].positions[1].refuseBeforeRecordOnce = true;
