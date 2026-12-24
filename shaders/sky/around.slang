@@ -1208,7 +1208,7 @@ void gatherFar(bool down, uint2 id) {
         float2 side;
         const Plane m = planeOf(id, keyIn(x, k), side);
         const float each = 1.0 / (32.0 * (down ? side.y : side.x));
-        if (kept.goes == 0u && kept.whole > 0.0 && any(here * each > 1.0)) {
+        if (kept.goes == 0u && kept.whole > 0.0 && openness(kept).x > kDark && any(here * each > 1.0)) {
             float3 out = kept.out * 2.0, asked = kept.asked * 2.0;
             float2 free = float2(kept.free, kept.whole) * 2.0, sum = 2.0;
             Opens opens = times(kept.opens, 2.0);
