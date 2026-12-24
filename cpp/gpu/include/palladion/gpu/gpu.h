@@ -690,6 +690,8 @@ public:
     // an owner that writes a recording's stream before it records: what reads the handle there reads it under a pin the
     // same recording takes.
     virtual uint64_t handle() const = 0;
+    // Likewise the address of a range of bytes, as Pin::address gives it (0 for a texture and where refused).
+    virtual uint64_t address() const = 0;
     // A mapped write is complete: Allocated -> Published.
     virtual bool publish() = 0;
     // The owner is done with it: no new pin; its memory goes when the last pin is released.

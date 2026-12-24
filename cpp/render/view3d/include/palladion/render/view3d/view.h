@@ -54,6 +54,8 @@ struct FrameData final {
   std::span<const std::uint32_t> front(bool glass) const { return glass ? numbered().subspan(glass_) : numbered().subspan(view3d.opaque.size(), glass_ - view3d.opaque.size()); }
   // The images' part of a step's records that only the CPU work of a frame's attempt can write (residency.h, handle).
   void put_images(std::span<std::byte> records) const;
+  // Likewise the records of a draw's images that let light through, for a kernel that asks rays (takes.h, Takes::put).
+  void put_ray_images(std::uint32_t draw, std::byte* to) const;
 
  private:
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, loop::ResidentStore*, const FrameData*,

@@ -19,6 +19,7 @@
 // which stands beside the rays of its neighbours in the filter as it is.
 #include "../view3d/surfaces.slang"
 #include "parts.slang"
+#include "../rays/let_by.slang"
 
 typedef DescriptorHandle<RaytracingAccelerationStructure> CastScene;
 
@@ -40,12 +41,11 @@ struct MoverBox {
     float felt;       // how many times over what it can cover counts: more, as it nears the frame from which it is still
 };
 static const uint kPoints = 256u, kBoxes = 64u;
-static const uint kTakes = 1u << 20, kTakesAll = 1u << 30;  // half the light; all of it
 static const uint kMoved = 1u;  // csNear and what follows it have run
 static const uint kOpen = 2u;   // nothing that stands still is in anything's way: there are no key views, and none is needed
 
 // A node's values, in stream memory; sky.h's Frame. After it, by `draws` and `through`, two tables: view3d::chunk_draws,
-// with the upper bit of a draw that moves; and what each draw takes (kTakes), where some caster is translucent.
+// with the upper bit of a draw that moves; and view3d::Takes (rays/let_by.slang), where some caster is translucent or has holes.
 struct SkyFrame {
     SurfaceCamera camera;
     uint rays;        // of a surface, shared with neighbours: 4
@@ -418,15 +418,19 @@ RayDesc rayOf(float3 from, float3 way, float end) {
     return r;
 }
 #ifdef GLASS
-uint takes(uint draw) { return after(g.frame)[g.frame->through + draw]; }
-float letBy(uint took) { return took == 0u ? 1.0 : exp2(-float(took) / float(kTakes)); }
+// What a candidate takes. Rays that share an answer are about a ninth of a radian apart: 256 over the half sphere.
+uint takes(uint draw, uint triangle, float2 corner, float3x4 placed, float t) {
+    const uint word = after(g.frame)[g.frame->through + draw];
+    return imaged(word) ? takenAt(uint64_t(g.frame), word, triangle, corner, placed, .11 * t) : word;
+}
 // What is taken before `end`: in whole numbers, whose sum is the same in whichever order the structure gives the layers.
 uint tookBefore(CastScene scene, float3 from, float3 way, float end) {
     uint took = 0u;
     RayQuery<RAY_FLAG_CULL_OPAQUE> q;
     q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, end));
     while (q.Proceed())
-        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && q.CandidateTriangleRayT() < end) took = min(took + takes(q.CandidateInstanceID()), kTakesAll);
+        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && q.CandidateTriangleRayT() < end)
+            took = min(took + takes(q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), q.CandidateTriangleRayT()), kTakesAll);
     return took;
 }
 #endif
@@ -442,9 +446,13 @@ Met meet(CastScene scene, float3 from, float3 way, float end = 1e6) {
     q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, r);
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            const uint take = takes(q.CandidateInstanceID());
-            if (take == 0u) continue;
             const float t = q.CandidateTriangleRayT();
+            const uint take = takes(q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), t);
+            if (take == 0u) continue;
+            if (take >= kTakesAll) {  // it blocks, as a wall does
+                q.CommitNonOpaqueTriangleHit();
+                continue;
+            }
             if (layers < 4u) at[layers] = t, part[layers] = take;
             ++layers;
             o.near = min(o.near, t);
@@ -462,7 +470,7 @@ Met meet(CastScene scene, float3 from, float3 way, float end = 1e6) {
     else
         for (uint k = 0; k < layers; ++k)
             if (at[k] < o.far) took = min(took + part[k], kTakesAll);
-    o.through = letBy(took);
+    o.through = lets(took);
 #endif
     return o;
 }
@@ -497,8 +505,8 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, SkyPoint a, inout Rays o
         if (m.blocked && still.far <= m.far) return;
         float before = still.through;  // what stands still, as far as the moving thing that blocks
 #ifdef GLASS
-        if (m.blocked && still.through < 1.0) before = letBy(tookBefore(g.still, from, way, m.far));
-        if (still.blocked && m.through < 1.0) m.through = letBy(tookBefore(g.moving, from, way, still.far));
+        if (m.blocked && still.through < 1.0) before = lets(tookBefore(g.still, from, way, m.far));
+        if (still.blocked && m.through < 1.0) m.through = lets(tookBefore(g.moving, from, way, still.far));
 #endif
         const float open = still.blocked ? 0.0 : still.through, free = freeTo(still, reach);
         o.sum.out += band * (m.blocked ? open : open * (1.0 - m.through));
