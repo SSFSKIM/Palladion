@@ -17,7 +17,10 @@ from palladion import expr as X
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.handle import settling
-from palladion.mobject.frame import Frame, add, affine_vector, inverse, linear_of, matmul3, mul, stand_plain
+from palladion.core.properties import LINEAR
+from palladion.mobject.form import DEEP, TILTED, stands
+from palladion.mobject.frame import Frame, add, affine_vector, inverse, linear_of, matmul3, mul, numbers, stand_plain
+from palladion.mobject.lowering import _chain, _owner_attr
 from palladion.mobject.membership import owner_of, reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
@@ -88,11 +91,16 @@ def together(state, cuts, lengths) -> list | None:
     from . import moves
 
     edits, of, handles = [], {}, {}
+    linear = [{id(c.node) for _, c in cut.changes if c.prop in LINEAR and not c.silent} for cut in cuts]
+    for i, cut in enumerate(cuts):  # what another turns or sizes meanwhile
+        if others := set().union(*(x for j, x in enumerate(linear) if j != i)):
+            for form in {id(c.form): c.form for _, c in cut.changes if c.form is not None}.values():
+                form.general = form.general or any(id(n) in others for n in (form.node, *_chain(form.node)))
     for i, cut in enumerate(cuts):
         handles.update(cut.handles)
         edit = moves.Edit(cut.item, None, 0, 1, index=i, by=(cut.item,))
         for h, c in cut.changes:
-            if c.prop in TRANSFORM:
+            if c.prop in TRANSFORM and not c.silent:
                 edit.takes(c.node, c.prop, lambda p, *cur, c=c: tuple(
                     c.finish(cur) if c.finish is not None and p == 1. else c.value(p, cur)), adds=c.adds)
                 if c.stops is not None:
@@ -246,6 +254,21 @@ class Cut:
             start = tuple(h.node.read(prop, i) if i in mark.fields[prop] else x for i, x in enumerate(start))
         return change.value(1., start)
 
+    def _settle(self, form) -> None:
+        """Whether `form` is written at length, as its node and what that is drawn inside stand here."""
+        def stand(node):
+            h = self.handles.get(id(node)) or getattr(node, _owner_attr(), None)
+            if h is None:
+                return stands(node)
+            mark = self.state.unknown.get(id(h))
+            if mark and mark.fields.keys() & set(LINEAR):
+                return form.own | form.above | {TILTED, DEEP}
+            return stands(self.state.state(h).node)
+
+        own, above = stand(form.node), [stand(n) for n in _chain(form.node)]
+        form.general = not form.short or bool(form.own & own) or any(form.above & x for x in above)
+        form.flat = form.flat and not (own | (frozenset() if form.card else frozenset().union(*above))) & {TILTED, DEEP}
+
     def _map(self, h, change, item):
         """Resolve captures at this cut, but keep the map's input live."""
         from palladion.mobject.values import fold
@@ -311,7 +334,10 @@ class Cut:
                 for prop in v.__dict__.get("_undrawn_paint", ()):
                     record, key = undrawn_field(v, prop)
                     yield h, prop, tuple(map(self._number, _components(record[key]))), True
-        for change in item.changes():
+        changes = item.changes()
+        for form in {id(c.form): c.form for c in changes if c.form is not None}.values():
+            self._settle(form)
+        for change in changes:
             if id(change.node) in inner:  # a colour of a shape's gradient
                 if resumes_binding(change.node, change.prop):
                     continue  # it follows a value, which comes back at the end
@@ -321,7 +347,12 @@ class Cut:
                 yield h, (change.node, change.prop), tuple(map(self._number, to)), False
                 continue
             h = self.handles[id(change.node)]
-            if resumes_binding(self.state.state(h).node, change.prop):
+            if change.silent:
+                self.changes.append((h, change))
+                continue
+            whole = change.form is not None and change.form.general and change.prop in LINEAR and not numbers(
+                self.state.state(h).node)  # at length, each says what all of them are
+            if whole or resumes_binding(self.state.state(h).node, change.prop):
                 held = self.held.get(id(change.node), False)
                 if held or not maps(item, change.prop):
                     continue  # the live value comes back at the end

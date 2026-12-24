@@ -196,7 +196,8 @@ class Move:
         from palladion.mobject.animate import AnimationBuilder
 
         self.writer, self.base, self.clocks = writer, base, clocks
-        self.moves = (writer if isinstance(writer, AnimationBuilder) or chain is None else chain)._moved
+        moves = (writer if isinstance(writer, AnimationBuilder) or chain is None else chain)._moved
+        self.moves = {k: (n, {p: c for p, c in of.items() if not c.silent}) for k, (n, of) in moves.items()}
         self.drawings = drawings or (lambda r: [r.node])
         self.tries = None
 
@@ -211,6 +212,8 @@ class Move:
         if let_go := self._let_go(c):
             return tuple(map(X.lift, fn(progress, *(node.read(prop, i, captured=True) if i in let_go else v
                                                     for i, v in enumerate(live))))), inputs
+        if c.form is not None and c.form.general and prop != "translation":  # its turn, its lean and its size say each other
+            out = X.replace_leaves(out, lambda e: self._live_input(node, e, inputs))
         already = self._already(node, prop)
         if already.any():
             self._check_apart(c, out, already)
@@ -220,6 +223,18 @@ class Move:
         if prop == "translation" and already.any() and len(self.moves[id(node)][1]) > 1:
             held = self._in_place(node, fn, progress, live, inputs)
         return tuple(x if a else v for x, v, a in zip(held, out, already, strict=True)), inputs
+
+    @staticmethod
+    def _live_input(node, e, inputs):
+        """What a captured read of `node`'s own turn, lean or size is as the move finds it at each instant."""
+        if e.op != X.Op.Read or not e.owner.captured or e.owner.node is not node or e.owner.channel != "property":
+            return None
+        key = node, node.property_names()[e.owner.property], e.owner.component
+        if key[1] not in LINEAR:
+            return None
+        if key not in inputs:
+            inputs.append(key)
+        return X.param(inputs.index(key) + 1)
 
     def _in_place(self, node, fn, progress, live, inputs) -> tuple:
         """Where `node` goes when the move turns or sizes it and something it follows places it: its
@@ -301,7 +316,7 @@ class Move:
     def _linear_now(self, node, inputs, found=()) -> np.ndarray:
         """The linear part of `node` as the move finds it at each instant, of parameters added to `inputs`; its sizes in
         `found` as they were captured."""
-        from palladion.mobject.frame import matmul3, matrix
+        from palladion.mobject.frame import lean_matrix, leans, matmul3, matrix
         from palladion.mobject.values import fold
 
         def now(prop, i):
@@ -317,8 +332,10 @@ class Move:
         a = now("angle", 0)
         c, s = X.cos(a), X.sin(a)
         turn = np.array([[c, -s, 0.], [s, c, 0.], [0., 0., 1.]], dtype=object)
-        return matmul3(matmul3(matrix([now("rotation", i) for i in range(4)]), turn),
-                       np.diag(np.array([now("scale", i) for i in range(3)], dtype=object)))
+        turned = matmul3(matrix([now("rotation", i) for i in range(4)]), turn)
+        if leans(skew := [now("skew", i) for i in range(3)]):
+            turned = matmul3(turned, lean_matrix(skew))
+        return matmul3(turned, np.diag(np.array([now("scale", i) for i in range(3)], dtype=object)))
 
     def _middle(self, main) -> list | None:
         """The middle of the object whose node is `main`, as a point `main` carries; None where that is its origin. Of

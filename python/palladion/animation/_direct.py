@@ -42,10 +42,9 @@ class Frame:
     A direct form writes a scene map `x -> c + M (x - c) + v` on such a node as the same
     map in these coordinates, which holds where `M` commutes with `W`: always for a move
     and a uniform scale, for a turn about OUT where every owner above is turned only
-    about OUT and scaled evenly in its plane (checked on the bases by `member_frame`; the
-    compile refuses a clip that breaks it beside or before the turn, `Change.from_scene`),
-    and for a turn about another axis, whose axis `spin.changes` takes in with the point, where
-    every scale above is even (`spin.even` on the bases, `Change.rigid` for the clips)."""
+    about OUT and scaled evenly in its plane, and for a turn about another axis, whose axis
+    `spin.changes` takes in with the point, where every scale above is even. Elsewhere the map
+    is written at length (`mobject.form.Form`, which holds both)."""
 
     def __init__(self, read=None):
         self.read = read  # as `spin.changes` takes it
@@ -78,14 +77,14 @@ def member_frame(node, captured: bool, what: str, subject, **checks):
     return kernel(node, captured, what, subject, **checks)
 
 
-def _framed(node, handle, what: str, turns: bool, tilts: bool) -> Frame:
+def _framed(node, handle, what: str, turns: bool) -> Frame:
     """The frame of `node` (`member_frame`, captured when the animation starts), where a
     direct form's map can be written there; refused as the kernel refuses a member's
     `.animate`, and beyond it where this package cannot prove it keeps a member on an
     in-world card."""
     from palladion.mobject.embed import _card_above, _draws_flat
 
-    read = member_frame(node, True, what, handle, turns=turns, spins=tilts)
+    read = member_frame(node, True, what, handle, turns=turns)
     if read is None:
         return ROOT
     framed = _FRAMING.get()
@@ -179,11 +178,11 @@ def _fmt(components) -> str:
     return "?" if components is None else "(" + ", ".join(f"{c:g}" for c in components) + ")"
 
 
-def placed(handle, what: str, members=None, *, turns: bool = False, tilts: bool = False) -> list[tuple]:
+def placed(handle, what: str, members=None, *, turns: bool = False) -> list[tuple]:
     """`(node, index, count, frame)` of each node a map of `handle`'s family moves: each
     node no other node of the family draws, at the scene's root (or still to be put
-    there) or drawn inside an owner (its `Frame`, where the map can be written there:
-    `turns` about OUT, `tilts` out of the plane); one drawn inside
+    there) or drawn inside an owner (its `Frame`; `turns`: of a map that is written only as a turn of
+    its `angle`, which is refused where it isn't the same there); one drawn inside
     another of the family moves with it. Under a lag, `members` are what it goes over
     (`drawn`, asked at the hand-over), and each node is one of them, at its index; one text's
     letters move apart from the node that holds them."""
@@ -200,7 +199,7 @@ def placed(handle, what: str, members=None, *, turns: bool = False, tilts: bool 
         if p is None or _is_root(p):  # no other node of the family draws it
             # Axes in space move by their lines alone: what the camera places beside them is drawn with them, not moved.
             apart = getattr(getattr(n, "_palladion_owner", None), "_moves_by", None)
-            top += [(m, _framed(m, handle, what, turns, tilts)) for m in ([n] if apart is None else [a.node for a in apart()])]
+            top += [(m, _framed(m, handle, what, turns)) for m in ([n] if apart is None else [a.node for a in apart()])]
     if members is None:
         return [(n, 0, 1, f) for n, f in top]
     index = {id(m.node): i for i, m in enumerate(members) if m.node is not None}

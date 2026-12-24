@@ -19,7 +19,7 @@ from palladion.mobject.animate import RoleBox
 
 from .trails import TraceNode
 
-CHECKS = ("_check_stretches", "_check_tilts", "_check_clocked", "_check_member_turns", "_check_conditioning",
+CHECKS = ("_check_clocked", "_check_conditioning",
           "_refuse_following_functions", "never_on_screen", "check_solve", "_comes_back", "_say_what_comes_back")
 
 
@@ -34,6 +34,7 @@ class OneFrame:
         self.compiler, self.at = compiler, at  # a Fraction
         for name in CHECKS:
             setattr(compiler, name, _left)
+        compiler.stands.check = _left
 
     def reads(self) -> list:
         """The read targets of what the frame reaches (`PresenceMixin.trackers`)."""

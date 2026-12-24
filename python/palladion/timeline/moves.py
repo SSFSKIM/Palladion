@@ -30,7 +30,8 @@ import numpy as np
 from palladion import expr as X
 from palladion.core.nodes import Glyph, Group, Node, Tracker, _Container
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject.frame import _alike, _is, add, affine_vector, edit_live, inverse, less, matmul3, matrix, mul
+from palladion.mobject.frame import (_alike, _is, add, affine_vector, edit_live, inverse, lean_matrix, leans, less, matmul3,
+                                      matrix, mul)
 from palladion.mobject.values import fold
 
 from .mapped import _CLOCK, _PLACE, _apart, _components, _is_place, _numbers, _Some, _travels
@@ -392,12 +393,21 @@ def _since(start, found, now) -> np.ndarray | None:
     if all(same.values()):
         return None
     size = np.diag(np.array([1.] * 3 if same["scale"] else _apart_from("scale", start, found, now), dtype=object))
-    even = _alike(size[0, 0], size[1, 1])
-    if same["rotation"] and same["angle"] and (even and _alike(size[0, 0], size[2, 2]) or _upright(found)):
+    even, lean = _alike(size[0, 0], size[1, 1]), leans(found["skew"]) or leans(now["skew"])
+    all_even = even and _alike(size[0, 0], size[2, 2])
+    if same["rotation"] and same["angle"] and same["skew"] and (all_even or not lean and _upright(found)):
         return size
-    if same["rotation"] and _upright(found, angle=False) and even:
+    if same["rotation"] and same["skew"] and _upright(found, angle=False) and even and (all_even or not lean):
         return matmul3(_about_out(*_apart_from("angle", start, found, now)), size)
+    if lean:
+        return matmul3(matmul3(matmul3(_turn(now), lean_matrix(now["skew"])), size), matmul3(_upright_again(found), _turn(found).T))
     return matmul3(matmul3(_turn(now), size), _turn(found).T)
+
+
+def _upright_again(pose) -> np.ndarray:
+    """What takes the pose's lean back."""
+    xy, xz, yz = pose["skew"]
+    return np.array([[1., mul(-1., xy), less(mul(xy, yz), xz)], [0., 1., mul(-1., yz)], [0., 0., 1.]], dtype=object)
 
 
 def _apart_from(prop, start, found, now) -> list:

@@ -543,7 +543,7 @@ class Call:
                        for n, v in r._paint.items()]
             targets += list(r._values.items())
             got += _toward_changes(self.builder, 0, 1, node, targets)
-            if got:
+            if got := [c for c in got if not c.silent]:
                 out.append((r._real, got))
         return out
 

@@ -81,7 +81,7 @@ from .edits import name as _named
 from .lag import is_typeset, lag_index, lag_units
 from . import stepping as _stepping
 from . import style as _style
-from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward, _toward_arc
+from .lowering import _check_edit, _from_current, _placement_changes, _toward, _toward_arc
 from .frame import in_plane
 from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, _is_zero, _one_value, _paint_color, undrawn_field
@@ -1451,7 +1451,7 @@ class _View:
         if any(op[0] == "ends" for op in self._ops):
             raise _after_ends(self._real)
         self._ops.append(("shift", as_point(v, "shift"), next(_SEQ)))
-        _check_move(self)  # refused at the author's line if it cannot follow its owners' edits before it
+        _check_edit(self)  # refused at the author's line if it cannot follow its owners' edits before it
 
     def _affine_own(self, func, L, about) -> None:
         if any(op[0] == "ends" for op in self._ops):
@@ -1462,25 +1462,17 @@ class _View:
                                       "node's transform: write it as ApplyPointwiseFunction(f, mob, run_time=1)")
         turn = self._vs.turning[-1] if self._vs.turning else None
         L = np.asarray(L)
-        if L.dtype == object:  # a size read at the start: along the axes only (`_sized`)
-            if turn is not None or any(is_expr(L[i, j]) or abs(L[i, j]) > _TOL
-                                       for i in range(3) for j in range(3) if i != j):
-                raise NotImplementedError(f"{_caller_name()} under `.animate` maps {self._real!r} by a length read "
-                                          "at the start, other than along the axes: write it as an animation of its "
-                                          "own")
-            self._ops.append(("affine", L, about, None, next(_SEQ)))
-            _composed(self)
-            return
-        L = L.astype(float)
-        if turn is None and np.any(np.abs(L - np.diag(np.diag(L))) > _TOL):
-            plane = in_plane(L) if getattr(self._vs.builder, "WHOLE", False) else None
-            if plane is None or plane[2] is not None:
-                _refuse_linear(self, L, about)
-            turn = plane[0]
+        if L.dtype != object:
+            L = L.astype(float)
+            if turn is None and np.any(np.abs(L - np.diag(np.diag(L))) > _TOL):
+                self._turned = True  # its box is that of its mapped points
+                plane = in_plane(L) if getattr(self._vs.builder, "WHOLE", False) else None
+                if plane is not None and plane[2] is None:
+                    turn = plane[0]
         self._ops.append(("affine", L, about, turn, next(_SEQ)))
         if turn is not None:
             self._turned = True
-        _composed(self)  # refused at the author's line if a node's transform cannot follow
+        _check_edit(self)  # refused at the author's line if it cannot follow its owners' edits before it
 
     def _frame_edit(self, L, about, v) -> None:
         if v is not None:
@@ -1530,10 +1522,6 @@ class _View:
     def _sized(self, L, about_point, about_edge):
         """A scale or stretch by a factor read from the state at the start (`scale_to_fit_width`,
         `match_height`, ...): an expression of the captured box, along the axes."""
-        if self._vs.turning or self._turned:
-            raise NotImplementedError(f"`.animate.{_caller_name()}` of {self._real!r} sizes it by a length read at "
-                                      "the start after a turn in the same chain: write the turn as an animation of "
-                                      "its own after this one")
         local_pivot = about_point is None
         if local_pivot:
             about_point = self.get_critical_point(C.ORIGIN if about_edge is None else about_edge)
@@ -2262,43 +2250,6 @@ def _builder_args(builder) -> list[str]:
     if getattr(builder, "_path_arc", None) is not None:  # the arc as Manim's builder resolved it, about OUT
         given.append(f"path_arc={builder._path_arc!r}")
     return given
-
-
-def _refuse_linear(view, L, about) -> None:
-    """A linear map under `.animate` that a node's transform cannot hold (a shear, or a turn
-    given as a matrix): Manim's `.animate.apply_matrix(M, about_point=p)` moves each point
-    straight to its image, as `ApplyMatrix(M, mob, about_point=p)` does (`Mobject.apply_matrix`
-    and `ApplyPointwiseFunction` of 0.20.1; ApplyMatrix's own run time is 3 s)."""
-    from palladion.expr import call_site
-
-    def num(x):
-        from palladion.animation.pointwise import number_text
-
-        x = fold(x)
-        return number_text(x) if isinstance(x, float) else repr(x)
-
-    flat = np.allclose(L[2], (0.0, 0.0, 1.0)) and np.allclose(L[:2, 2], 0.0)
-    M = L[:2, :2] if flat else L
-    matrix = "[" + ", ".join("[" + ", ".join(num(x) for x in row) + "]" for row in M) + "]"
-    point = "(" + ", ".join(num(c) for c in (about if about is not None else (0.0, 0.0, 0.0))) + ")"
-    builder = view._vs.builder
-    if getattr(builder, "WHOLE", False):
-        from palladion.animation.updaters import UpdaterRefused
-
-        call = getattr(view._vs, "who", None)
-        raise UpdaterRefused(
-            f"{call() if call is not None else 'an updater'} maps {view._real!r} by the matrix {matrix} about {point}, which "
-            "leans or mirrors it aslant. A node holds a move, a turn and a size along its own axes, and no lean yet: turn "
-            f"it with `rotate`, size it with `scale` or `stretch`, or play `ApplyMatrix({matrix}, mob)` on the timeline")
-    given = ", ".join(_builder_args(builder)) if builder is not None else "run_time=1"
-    subject = builder.mobjects[0] if builder is not None else view._real  # what `.animate` was called on
-    file, line = call_site()
-    raise AnimateFormRefused(
-        "MANIM_FORM_UNSUPPORTED",
-        f"`.animate.{_caller_name()}` of {subject!r} maps it by {matrix} about {point}, a linear map other than a "
-        "scale along the axes or a `rotate`, which a node's transform cannot hold. Write "
-        f"`ApplyMatrix({matrix}, mob, about_point={point}, {given})` in its place (mob being {subject!r}"
-        f"{_rate_note(given)}), which moves each point straight to its image as Manim's `.animate` does", file, line)
 
 
 def _rate_note(given) -> str:
