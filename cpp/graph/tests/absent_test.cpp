@@ -525,6 +525,7 @@ TEST(Absent, APassGoesWithItsLastWrittenSlotAlone) {
     if (p.starts_with("t.part")) passes.push_back(p.substr(p.rfind('.') + 1));
   EXPECT_EQ(passes, (std::vector<std::string>{"a", "c", "main"}));
   EXPECT_LT(slot_of(m->in.instance->units[0], ".gone"), 0);
+  EXPECT_NE(m->in.instance->print().find("absent: 'gone'; passes not emitted: 'b'\n"), std::string::npos) << "named twice";
 }
 
 // A pass that stays without its table has no row, and no memory is laid for one.
