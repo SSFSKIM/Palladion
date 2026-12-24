@@ -16,7 +16,14 @@ How 3D light looks on an HDR10 output: the curves as reference code, their check
 
 **The engine's light.** The patch adds formula views `debug:radianceHigh` and `debug:radianceLow` (the light as the view transform gets it, 16 bits of log2 over 2^-16 to 2^16), `debug:inkColour`, `debug:inkAlpha`, `debug:drawnLight` and `debug:sceneShare`. From them `looks.py` gives the engine's own `film` frames again within one 8-bit code at every pixel of 16 frames of four scenes. The scenes' sun, sky and fill are those of C5's `sky.py` variants.
 
-## What `checks.py` says (2026-12-24)
+## The choices
+
+Proposed: `film`, `vivid` and `soft` of `looks.py`. Two questions are taste, and `alternatives.py` holds the other side of each:
+
+1. `steady`: only what is brighter than a white surface opens, so sunlit surfaces keep the ordinary screen's palette (a white surface at 131 nits, not 171). The slope of its grey falls and then rises again, which the proposed curve's does not. Clips `choice-1-white-*`.
+2. `pale`: coloured lamps get as bright but stay as pale as on the ordinary screen. Clip `choice-2-colour-street`.
+
+## What the checks say (2026-12-24)
 
 Nits on a display with graphics white at 203 and a peak of 1,000. Light 0.18 is a grey card, 1 a white surface in the scene's key light.
 
@@ -34,7 +41,8 @@ Nits on a display with graphics white at 203 and a peak of 1,000. Light 0.18 is 
 
 - At peak 1: `film` and `soft` within 0.03 of an 8-bit code of OpenColorIO's processor of `agx.ocio`, `vivid` equal to Khronos's text.
 - Where no channel after the inset passes 0.18 (`vivid`: no channel of the light passes it) the picture equals today's exactly.
-- Grey rises everywhere, its slope only falls, and no colour's luminance falls with more light (3,013 colours over 22 stops). No colour's path turns more sharply than today's. An orange or red wavers by up to 6 to 9 degrees of hue where one channel opens before the others (median over all colours 2.7, today 0.7).
+- Grey rises everywhere above 2^-9 (the toe below dips slightly, as today), its slope only falls above middle grey, and no colour's luminance falls with more light (3,013 colours over 22 stops).
+- Hue: `film` and `soft` turn back by up to 6 degrees more than today where one channel opens before the others (median 0.9, worst on orange and flame), `vivid` by no more than today. About 1% of colours in `film`, 0.2% in `soft` and none in `vivid` have a sharper corner in their path than today (by more than 5 degrees); most have a gentler one.
 - Shader: today's operations; the curve is a table of 1,024 entries over log2 of light up to 2^12, within 0.35 of a 10-bit code. `vivid` is its formula with one constant changed.
 
-Sources read for the comparison: Godot's `tonemap.glsl` and `environment_storage.cpp` with pull request 106940; Blender's `config.ocio` and EaryChow's `AgXHLG.py`, which darkens middle grey and mixes hue in HSV; `Lib.Academy.Tonescale.ctl`; Report ITU-R BT.2408-2, 2.1, 2.2 and "Mapping of SDR graphics"; E. Lalish's notes on the Neutral operator, which name the start of its compression as the place to adjust for HDR and give no HDR form.
+Sources read for the comparison: Godot's `tonemap.glsl` and `environment_storage.cpp` with pull request 106940; Blender's `config.ocio` and EaryChow's `AgXHLG.py`, which darkens middle grey and mixes hue in HSV; `Lib.Academy.Tonescale.ctl`; Report ITU-R BT.2408-7, sections 2.1, 5.6 and annex 2; E. Lalish's notes on the Neutral operator, which name the start of its compression as the place to adjust for HDR and give no HDR form.
