@@ -104,6 +104,8 @@ std::vector<Step> make(Form form) {
   clear();
   if (key) {
     ask("ask", "csAskAll", "csAloneAll", "csOwnAll", "csAcrossAll", "csDownAll", {{Scene, Read}});
+    for (const auto& [name, entry] : {std::pair{"across far", "csAcrossFar"}, std::pair{"down far", "csDownFar"}})
+      out.push_back({name, entry, Module::Rays, 8, with(keys, {{Work, ReadWrite}, {Edge, Read}})});
     out.push_back({"keep", "csKeep", Module::Keep, 8, with(seen, {{Work, Read}, {Light, Write}, {KeptK, Write}, {KeptRest, Write}})});
     report();
     return out;

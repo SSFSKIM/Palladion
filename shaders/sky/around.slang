@@ -121,7 +121,8 @@ struct Push {
 #ifndef TAKE
     uint4* work;    // Found by pixel and then by Surface::index; and as much again between the filter's two passes
 #endif
-    uint* edge;     // by 4 x 4: how far off what is in the way stands, metres, two halves: for the sky, for a fill
+    uint* edge;     // by 4 x 4: how far off what is in the way stands, metres, two halves: for the sky, for a fill. Less than
+                    // 0 where the rays agree; 0 where nothing is in the way
     uint4* others;  // Surfaces::rest
     uint2* rest;    // the product's
     DescriptorHandle<Texture2D<uint2>> k;  // and these three with `others`, the view's Surfaces
@@ -702,8 +703,9 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, SkyPoint a, inout Rays o
         o.met += float2(1.0, m.near < reach ? 1.0 : 0.0);
     }
 }
-Rays rayed(Ask whose, bool moving, Spot s, uint first, uint count) {
-    const float3x3 axes = framed(s.normal);
+Rays rayed(Ask whose, bool moving, Spot s, uint first, uint count, float2 turn = float2(1, 0)) {
+    float3x3 axes = framed(s.normal);
+    axes = float3x3(axes[0] * turn.x + axes[1] * turn.y, axes[1] * turn.x - axes[0] * turn.y, axes[2]);
     Rays o = {};
     for (uint q = 0; q < count; ++q) ask(whose, moving, s, axes, g.frame->point[(first + q) % kPoints], o);
     const float each = whose == Ask::Moved && !moving ? felt(s) : 1.0;
@@ -716,6 +718,15 @@ groupshared float2 groupLow[64], groupHigh[64], groupWide[64], groupMet[64];
 // How much of the light gets to it, for the sky and for a fill: what an edge is told by.
 float2 openness(Found v) {
     return float2(v.out.x + v.out.y + v.out.z, v.free) / max(float2(v.asked.x + v.asked.y + v.asked.z, v.whole), 1e-3);
+}
+
+// A key view's tiles ask about directions turned about the normal, each of 4 x 4 by another angle, and csAcrossFar and
+// csDownFar put them together. What light comes through a small opening far off is else found by a few of the 256 directions
+// alone, by more or fewer of them from place to place.
+float2 turnOf(uint2 tile) {
+    const uint k = tile.x & 1u | (tile.y & 1u) << 1 | (tile.x & 2u) << 1 | (tile.y & 2u) << 2;
+    const float a = 6.28318531 * frac(float(k) * .618034);
+    return float2(cos(a), sin(a));
 }
 
 void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
@@ -742,7 +753,7 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
                 }
             }
             Rays r = {};
-            if (s.lit) r = rayed(W, W == Ask::Moved && moves(s), spotOf(id, s), share * g.frame->rays, g.frame->rays);
+            if (s.lit) r = rayed(W, W == Ask::Moved && moves(s), spotOf(id, s), share * g.frame->rays, g.frame->rays, W == Ask::All ? turnOf(tile) : float2(1, 0));
             g.work[workAt(p, s.index)] = packFound(r.sum);
             if (!s.lit) continue;
             const float2 v = openness(r.sum);
@@ -763,7 +774,8 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
             wide += groupWide[q], met += groupMet[q];
         }
     const uint2 b = tile * 2u + quarter;
-    if (all(b < blocks())) setEdge(b, select(high - low > 2e-3, max(met * met / max(wide * wide, 1e-12), 1e-4), float2(0.0)));
+    const float2 off = select(met > 0.0, max(met * met / max(wide * wide, 1e-12), 1e-4), float2(0.0));
+    if (all(b < blocks())) setEdge(b, select(high - low > 2e-3, off, -off));
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -1019,6 +1031,53 @@ void csDownAll(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { gather
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csDown(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { gather(false, true, group.x, lane.xy); }
+
+// The last two of a key view's: along a flat thing about which nothing is near, as much of it again at 8 and at 16 pixels
+// each way, where what is in the way stands 32 and 64 pixels off and more, there and here.
+float2 openAbout(int2 p) {
+    const float2 v = abs(edgeAt(p >> 2));
+    return select(v > 0.0, v, float2(1e6));
+}
+void gatherFar(bool down, uint2 id) {
+    if (any(id >= size())) return;
+    const int2 p = int2(id), way = down ? int2(0, 8) : int2(8, 0);
+    const float2 here = openAbout(p);
+    const Pixel x = pixelAt(p);
+    for (uint k = 0; k < x.count; ++k) {
+        const uint index = indexIn(x, k);
+        if (!roomFor(index)) continue;
+        Found kept = unpackFound(g.work[down ? betweenAt(p, index) : workAt(p, index)]);
+        float2 side;
+        const Plane m = planeOf(id, keyIn(x, k), side);
+        const float each = 1.0 / (32.0 * (down ? side.y : side.x));
+        if (kept.goes == 0u && kept.whole > 0.0 && any(here * each > 1.0)) {
+            float3 out = kept.out * 2.0, asked = kept.asked * 2.0;
+            float2 free = float2(kept.free, kept.whole) * 2.0, sum = 2.0;
+            for (int t = -2; t <= 2; ++t) {
+                const int2 q = p + way * t;
+                if (t == 0 || any(q < 0) || any(q >= int2(size()))) continue;
+                const float2 wide = min(here, openAbout(q)) * each;
+                float2 f = abs(t) == 1 ? 2.0 * saturate(wide - 1.0) : saturate(.5 * wide - 1.0);
+                if (!any(f > 0.0)) continue;
+                uint near;
+                float w;
+                Found v;
+                if (!matching(m, q, near, w) || !lent(true, q, near, kWaits.x, 0.0, down, v)) continue;
+                f *= w;
+                out += v.out * f.x, asked += v.asked * f.x, free += float2(v.free, v.whole) * f.y;
+                sum += f;
+            }
+            kept.out = out / sum.x, kept.asked = asked / sum.x, kept.free = free.x / sum.y, kept.whole = free.y / sum.y;
+        }
+        g.work[down ? workAt(p, index) : betweenAt(p, index)] = packFound(kept);
+    }
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csAcrossFar(uint3 id : SV_DispatchThreadID) { gatherFar(false, id.xy); }
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csDownFar(uint3 id : SV_DispatchThreadID) { gatherFar(true, id.xy); }
 #endif  // KEEP
 
 // ---- the product --------------------------------------------------------------------------------------------------
