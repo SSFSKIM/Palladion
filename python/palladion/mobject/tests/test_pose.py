@@ -653,3 +653,13 @@ def test_what_a_line_sheared_since_goes_back(film, edit, line):
     last = len(ev.frames) - 1
     for key in keys:
         np.testing.assert_allclose(middle(ev, key, last), middle(ev, key, 1), atol=1e-4, err_msg=key)
+
+
+def test_what_a_line_made_a_text_of_is_refused():
+    x, scene = square(), P.Scene(fps=10)
+    scene.add(x)
+    home = x.placement
+    scene.wait(.2)
+    x.become(P.Text("ab"))
+    with pytest.raises(NotImplementedError, match="has been drawn as another object since"):
+        x.set(placement=home)

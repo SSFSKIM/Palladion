@@ -21,6 +21,7 @@ Both are asked of the expressions, on numbers (`Move._kinds`, `_Moved`), not of 
 from __future__ import annotations
 
 import math
+import random
 from dataclasses import dataclass, replace
 from functools import cmp_to_key, partial
 from types import SimpleNamespace
@@ -303,57 +304,68 @@ def _outline_of(node) -> tuple:
 
 
 _STILL, _STEPS = (0., 0., 0.), ((1., 0., 0.), (0., 1., 0.), (0., 0., 1.))
-_LEAVES = (X.Op.Const, X.Op.Param, X.Op.Time, X.Op.LoopIndex, X.Op.LoopState)
+# The value rules of what outlines are mostly made of, quicker than the engine's own (`X._EVAL`): on arbitrary numbers.
+_QUICK = {X.Op.Neg: lambda a: -a, X.Op.Add: lambda a, b: a + b, X.Op.Sub: lambda a, b: a - b, X.Op.Mul: lambda a, b: a * b,
+          X.Op.Div: lambda a, b: a / b if b else math.nan, X.Op.Sqrt: lambda a: math.sqrt(a) if a >= 0 else math.nan,
+          X.Op.Lt: lambda a, b: a < b, X.Op.Select: lambda c, a, b: a if c else b}
 
 
 def _steps(exprs, goes) -> list | None:
     """How far each of `exprs` goes along each axis where the boxes it reads with `goes[id(read)]` go by 1 along each of
     their own and nothing else changes; None where that takes another rule than those here. What rests and scales what goes
     counts as an arbitrary number, so what comes out whole does so whatever the reads are."""
-    values = _Numbers(_Some(2).leaf)
+    some = random.Random(2)
 
-    def times(by, e, power=1):
-        v = float(e.value) if e.op == X.Op.Const else float(values([e])[0])
-        k = (v if power == 1 else 1. / v if v else math.nan)
-        return tuple(k * x for x in by)
-
-    def step(e):
-        if e.op == X.Op.Read:
-            return _STEPS[e.owner.component % 3] if goes.get(id(e.owner)) else _STILL
-        if e.op in _LEAVES:
-            return _STILL
-        by = [done[id(a)] for a in e.args]
-        if all(b is _STILL for b in by):
-            return _STILL
+    def step(e, args):
+        """`(its step, its value)`"""
+        if not args:
+            return _STEPS[e.owner.component % 3] if e.op == X.Op.Read and goes.get(id(e.owner)) else _STILL, \
+                float(e.value) if e.op == X.Op.Const else some.uniform(.5, 2.) if e.op in (X.Op.Read, X.Op.Param, X.Op.Time) \
+                else math.nan
+        values = [v for _, v in args]
+        if any(v != v for v in values):
+            v = math.nan
+        elif (rule := _QUICK.get(e.op)) is not None:
+            v = rule(*values)
+        else:
+            try:
+                v = float(X._EVAL[e.op](*map(np.float64, values)))
+            except KeyError:  # a loop, a table
+                v = math.nan
+        by = [b for b, _ in args]
+        if by.count(_STILL) == len(by):
+            return _STILL, v
+        out = None
         if e.op == X.Op.Neg:
-            return tuple(-x for x in by[0])
-        if e.op == X.Op.Add:
-            out = tuple(x + y for x, y in zip(*by))
+            out = tuple([-x for x in by[0]])
+        elif e.op == X.Op.Add:
+            out = tuple([x + y for x, y in zip(*by)])
         elif e.op == X.Op.Sub:
-            out = tuple(x - y for x, y in zip(*by))
+            out = tuple([x - y for x, y in zip(*by)])
         elif e.op == X.Op.Mul and _STILL in by:
             k = by.index(_STILL)
-            out = times(by[1 - k], e.args[k])
-        elif e.op == X.Op.Div and by[1] is _STILL:
-            out = times(by[0], e.args[1], -1)
-        elif e.op in (X.Op.Min, X.Op.Max) or e.op == X.Op.Select and by[0] is _STILL:
-            out = by[-1] if all(abs(x - y) < 1e-9 for x, y in zip(*by[-2:])) else (math.nan,) * 3
-        else:
+            out = tuple([values[k] * x for x in by[1 - k]])
+        elif e.op == X.Op.Div and by[1] == _STILL and values[1]:
+            out = tuple([x / values[1] for x in by[0]])
+        elif e.op in (X.Op.Min, X.Op.Max) or e.op == X.Op.Select and by[0] == _STILL:
+            out = by[-1] if all(abs(x - y) < 1e-9 for x, y in zip(*by[-2:])) else None
+        if out is None or out[0] != out[0]:
             return None
-        return None if out[0] != out[0] else out if any(abs(x) > 1e-9 for x in out) else _STILL
+        return out if max(map(abs, out)) > 1e-9 else _STILL, v
 
     done, stack = {}, [*exprs]
-    while stack:
-        if id(e := stack[-1]) in done:
-            stack.pop()
-        elif todo := [a for a in e.args if id(a) not in done]:
-            stack += todo
-        elif (by := step(e)) is None:
-            return None
-        else:
-            done[id(e)] = by
-            stack.pop()
-    return [done[id(e)] for e in exprs]
+    with np.errstate(all="ignore"):
+        while stack:
+            if id(e := stack[-1]) in done:
+                stack.pop()
+            elif todo := [a for a in e.args if id(a) not in done]:
+                stack += todo
+            elif (found := step(e, [done[id(a)] for a in e.args])) is None:
+                return None
+            else:
+                done[id(e)] = found
+                stack.pop()
+    return [done[id(e)][0] for e in exprs]
 
 
 def _joined(node, place, known, goes) -> np.ndarray | None:

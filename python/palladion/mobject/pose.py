@@ -294,7 +294,8 @@ def _targets(real, pose) -> list:
 def _edited(parts, drawn, shapes) -> list | None:
     """`parts` for the drawing that a line has made of them since by another set of points: a stretch of what stands turned,
     a shear. None where no move, turn or size takes those back."""
-    if not len(parts) == len(shapes) == len(drawn.at) or not all(isinstance(p.outline, np.ndarray) for p in parts):
+    if not len(parts) == len(shapes) == len(drawn.at) or not all(
+            isinstance(outline, np.ndarray) for x, p in zip(shapes, parts) for outline in (p.outline, _outline(x))):
         return None
     try:
         return [_since(x, p)._replace(by=drawn.by, left=left) for x, p, left in zip(shapes, parts, drawn.at)]
