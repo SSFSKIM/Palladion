@@ -1,0 +1,23 @@
+// An image as a paint (picture.h), at a point of it or over a frame's pixel.
+#pragma once
+#include "palladion/reference/picture.h"
+
+namespace palladion::reference::image {
+
+/// Premultiplied encoded, neither tinted nor faded. `p` is in the image's pixels, the first one from (0, 0) to (1, 1).
+class Reader {
+ public:
+  explicit Reader(const Paint& paint);
+  /// The colour at a point: the pixel's it lies in, or the cubic's.
+  Rgba at(P2 p) const;
+  /// Of a smoothed image, what a frame's pixel with its centre at `p` takes. `level`: how finely the mean is taken.
+  Rgba of_pixel(P2 p, int level) const;
+
+ private:
+  const Pixels& image_;
+  Paint::Spread wrap_u_, wrap_v_;
+  bool pixelated_;
+  P2 side_;  // how wide and high the box is whose mean a frame's pixel takes; 0 where the image isn't drawn smaller
+};
+
+}  // namespace palladion::reference::image

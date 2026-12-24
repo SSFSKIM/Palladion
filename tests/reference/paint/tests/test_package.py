@@ -90,8 +90,8 @@ def at(image, x, y):
     return image[round(H / 2 - U * y) - 1, round(W / 2 + U * x)]
 
 
-def close(got, want):
-    np.testing.assert_allclose(got, want, atol=2e-4)
+def close(got, want, atol=2e-4):
+    np.testing.assert_allclose(got, want, atol=atol)
 
 
 def over(color, alpha, below=GROUND):
@@ -215,11 +215,86 @@ def test_what_stands_under_a_camera_or_a_tracker_is_drawn(tmp_path):
 
 
 def test_what_is_not_drawn_is_named(tmp_path):
-    image = N.ImagePaint(np.zeros((2, 2, 4), dtype=np.uint8))
-    p = box(2, 2, 3, 3)
+    p = line([(-2, 0), (2, 0)], (1, 1, 1), .4, widths=(1., .5))
+    assert "width varies" in refused(tmp_path, p)
+
+
+def test_a_group_apart_fades_as_one_picture(tmp_path):
+    both = N.Group(box(-2, -1, 1, 1, (1, 0, 0)), box(-1, -1, 2, 1, (0, 1, 0)))
+    both.isolate, both.opacity = True, .5
+    above = N.Group(both)
+    above.opacity = .5
+    image = drawn(tmp_path, above)
+    close(at(image, 0, 0), over((0, 1, 0), .25))  # the red doesn't show through
+    close(at(image, -1.5, 0), over((1, 0, 0), .25))
+
+
+PICTURE = np.array([[[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 255, 255]],
+                    [[0, 0, 0, 255], [51, 102, 153, 128], [255, 255, 0, 0], [0, 255, 255, 255]],
+                    [[17, 34, 51, 255], [68, 85, 102, 255], [119, 136, 153, 255], [170, 187, 204, 255]]], dtype=np.uint8)
+
+
+def shown(p, *args, place=None, unit="user", **kw):
+    image = N.ImagePaint(*args, **kw)
     p.add(image)
-    p.fill_paint = N.PaintUse(image)
-    assert "an image" in refused(tmp_path, p)
+    p.fill_paint = N.PaintUse(image, place, unit)
+    return p
+
+
+def pixel_over(rgba, below=GROUND, alpha=1.):
+    return over([v / 255 for v in rgba[:3]], alpha * rgba[3] / 255, below)
+
+
+def test_an_image_on_the_pixel_grid_shows_its_own_bytes(tmp_path):
+    # Four pixels by three, 0.4 x 0.3, its first row on top; beyond it the edge's pixels, or itself again or mirrored.
+    pad = shown(box(-1, -1, 1, 1), PICTURE, place=(.4, 0, 0, .3, 0, 0))
+    again = shown(box(2, -1, 4, 1), PICTURE, place=(.4, 0, 0, .3, 2, 0), wrap=("repeat", "reflect"), pixelated=True)
+    veil = shown(box(-4, -1, -2, 1, (1, .5, 0)), PICTURE, place=(.4, 0, 0, .3, -4, 0), tinted=True)
+    veil.fill_opacity = .5
+    image = drawn(tmp_path, pad, again, veil)
+    for row in range(3):
+        for column in range(4):
+            x, y = .1 * column, .1 * (2 - row)
+            close(at(image, x, y), pixel_over(PICTURE[row, column]))
+            close(at(image, 2 + x + .4, y), pixel_over(PICTURE[row, column]))
+            close(at(image, 2 + x + 1.2, y - .3), pixel_over(PICTURE[2 - row, column]))
+            close(at(image, -4 + x, y), over((1, .5, 0), .5 * PICTURE[row, column, 3] / 255))
+    close(at(image, .7, .1), pixel_over(PICTURE[1, 3]))
+    close(at(image, -.5, .8), pixel_over(PICTURE[0, 0]))
+
+
+def cubic(t):
+    """Catmull and Rom's weights by the distance from a pixel's centre."""
+    t = np.abs(t)
+    return np.where(t < 1, 1.5 * t**3 - 2.5 * t**2 + 1, np.where(t < 2, -.5 * t**3 + 2.5 * t**2 - 4 * t + 2, 0))
+
+
+def smooth(u, v):
+    """PICTURE at (u, v) in its pixels, premultiplied; its edges go on."""
+    flat = PICTURE / 255.
+    flat = np.concatenate([flat[..., :3] * flat[..., 3:], flat[..., 3:]], -1)
+    row, column = np.arange(-20, 24), np.arange(-20, 24)
+    whole = flat[np.clip(row, 0, 2)][:, np.clip(column, 0, 3)]
+    c = np.einsum("...i,...j,ijk->...k", cubic(v[..., None] - row - .5), cubic(u[..., None] - column - .5), whole)
+    alpha = np.clip(c[..., 3:], 0, 1)
+    return np.concatenate([np.clip(c[..., :3], 0, alpha), alpha], -1)
+
+
+def test_an_image_larger_and_smaller_than_its_pixels(tmp_path):
+    large = shown(box(-4, 0, 0, 3), PICTURE, unit="box")  # ten of the frame's pixels to one of its own
+    small = shown(box(1, 0, 2, 1), PICTURE, place=(.15, 0, 0, .1, 1, 0))  # 8/3 of its pixels across to one, and 3 down
+    squares = shown(box(3, 0, 5, 1), PICTURE, place=(.15, 0, 0, .1, 3, 0), pixelated=True)
+    image = drawn(tmp_path, large, small, squares)
+    one = lambda c: c[:3] + (1 - c[3]) * np.array(GROUND)
+    for i, j in [(0, 0), (7, 12), (14, 14), (22, 17), (39, 29)]:  # a pixel right, and down from the top
+        close(at(image, -4 + i / 10, 3 - (j + 1) / 10), one(smooth(np.array((i + .5) / 10), np.array((j + .5) / 10))))
+    along = lambda s: (np.arange(400) + .5) / 400 * s - s / 2
+    for i in range(3):
+        u, v = np.meshgrid((i + .5) * 8 / 3 + along(math.sqrt((8 / 3)**2 - 1)), 1.5 + along(math.sqrt(8.)))
+        close(at(image, 1 + i / 10, 0), one(smooth(u, v).mean((0, 1))), 1e-3)
+    # Of the pixelated one's top pixel each row has a third, its first column 3/8, 3/8 the next and 2/8 the third.
+    flat = np.concatenate([PICTURE[..., :3] / 255. * (PICTURE[..., 3:] / 255.), PICTURE[..., 3:] / 255.], -1)
+    close(at(image, 3, 0), one(np.einsum("ijk,j->k", flat, [3 / 8, 3 / 8, 2 / 8, 0]) / 3))
 
 
 def erfs(x, sigma):
@@ -268,7 +343,15 @@ def test_a_picture_that_is_not_blurred_is_sharp(tmp_path):
     seen = box(-1, -1, 1, 0, (0, 0, 0))
     seen.add(soft)
     seen.fill_paint, seen.fill_opacity = N.PaintUse(soft), .5
-    image = drawn(tmp_path, lamp, seen)
+    less = N.SoftPicture(lamp, tinted=True, inverse=True)
+    around = box(-1, -3, 3, .5, (0, 0, 1))
+    around.add(less)
+    around.fill_paint = N.PaintUse(less)
+    around.z_index = -1.
+    beside = N.Group(around)
+    beside.translation = (4., 0., 0.)  # the picture stays where its source lies
+    image = drawn(tmp_path, lamp, seen, beside)
+    close(at(image, 3, 0), over((0, 0, 1), .5))  # the source's fade is on what is painted
     close(at(image, -.5, -.5), over((1, 0, 0), .25))
     close(at(image, .5, -.5), over((0, 1, 0), .25))  # as one: the red doesn't show through
     close(at(image, -.5, -.2), over((1, 1, 1), .25))

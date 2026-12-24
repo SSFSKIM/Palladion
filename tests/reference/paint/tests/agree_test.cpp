@@ -80,8 +80,12 @@ void judge(std::uint64_t seed, const Wants& wants, int pixels, Tally& tally) {
   const OverlayImage image = overlay.draw(ground ? Ground::Background : Ground::Nothing);
   const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   const long rough = std::count_if(image.error.begin(), image.error.end(), [](float e) { return e > 0.25f; });
-  if (seconds > 2 || rough > 0)
-    std::printf("seed %llu took %.1f s, %ld values over the tolerance\n", static_cast<unsigned long long>(seed), seconds, rough);
+  if (seconds > 2 || rough > 0) {
+    std::string levels;
+    for (int k = 1; k <= 6; ++k) levels += " " + std::to_string(std::count(image.level.begin(), image.level.end(), k));
+    std::printf("seed %llu took %.1f s, %ld values over the tolerance; pixels by level%s\n", static_cast<unsigned long long>(seed), seconds,
+                rough, levels.c_str());
+  }
   std::uint64_t s = seed * 104729;
   const auto unit = [&] { return double(mixed(s += 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53; };
   for (int k = 0; k < pixels; ++k) {
@@ -120,6 +124,7 @@ void judge(std::uint64_t seed, const Wants& wants, int pixels, Tally& tally) {
 
 void agree(const Wants& wants, std::uint64_t first, int count, int pixels) {
   if (const char* more = std::getenv("PALLADION_EXACT_CASES")) count = std::atoi(more);
+  if (const char* one = std::getenv("PALLADION_EXACT_SEED")) first = std::uint64_t(std::atoll(one));
   std::setvbuf(stdout, nullptr, _IOLBF, 0);
   Tally tally;
   std::atomic<int> next{0};
@@ -154,9 +159,11 @@ void tell(const Picture& f, P2 p) {
 
 TEST(Agree, Fills) { agree({.strokes = false, .gradients = false, .groups = false}, 1, 200, 12); }
 TEST(Agree, Strokes) { agree({.strokes = true, .gradients = false, .groups = false}, 100001, 300, 12); }
-TEST(Agree, Gradients) { agree({.strokes = false, .gradients = true, .groups = false}, std::getenv("ONE") ? 200015 : 200001, 300, 12); }
+TEST(Agree, Gradients) { agree({.strokes = false, .gradients = true, .groups = false}, 200001, 300, 12); }
 TEST(Agree, Groups) { agree({.strokes = true, .gradients = true, .groups = true}, 300001, 100, 12); }
 
+TEST(Agree, Images) { agree({.strokes = true, .gradients = false, .groups = false, .images = true}, 700001, 300, 12); }
+TEST(Agree, BlurredImages) { agree({.strokes = false, .gradients = false, .groups = false, .blurs = true, .images = true}, 800001, 40, 12); }
 TEST(Agree, Blurs) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true}, 500001, 60, 12); }
 
 // Blurred half planes have a closed form, whatever part of a cell the edge cuts.
