@@ -188,11 +188,11 @@ def test_a_line_keeps_its_widths_with_its_points(tmp_path) -> None:
     drawing = P.SVGMobject(art, height=4)
     line = drawing["line"]
     assert np.allclose(line.node.widths, [0, .5, 1, 1.5, .25]) and drawing["even"].node.widths is None
-    copy = line.copy()
-    line.rotate(.5).scale(2)  # its points are written now, all of them cubics
-    assert len(line.node.points) == 2 * len(line.node.widths)
-    assert np.allclose(line.node.widths, [0, .5, 1, 1.5, 1.5 - 1.25 / 3, .25 + 1.25 / 3, .25])
-    assert np.allclose(copy.node.widths, [0, .5, 1, 1.5, .25])
+    copy = line.copy()  # out of the drawing's frame, so its points are written, all of them cubics
+    line.rotate(.5).scale(2)
+    for one in (line, copy):
+        assert one.node.widths.size == one.node.points.size // 2
+        assert np.allclose(one.node.widths, [0, .5, 1, 1.5, 1.5 - 1.25 / 3, .25 + 1.25 / 3, .25])
     with pytest.warns(SvgWarning, match="is even"):
         copy.append_points(np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]], float))
     assert copy.node.widths is None
