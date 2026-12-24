@@ -570,6 +570,7 @@ CHANGED_TWICE = {
     "bent after a member joined": (lambda: P.Line(LEFT, RIGHT).add(P.Square(.3)), lambda x: x.apply_function(
         lambda p: p + [0, p[0] ** 2, 0]).add(P.Dot()), lambda x: x.apply_function(lambda p: p + [0, p[0] ** 2, 0])),
     "its ends, with a tip": (lambda: P.Line(LEFT, RIGHT), lambda x: x.add_tip(), lambda x: x.put_start_and_end_on(DOWN, UP)),
+    "arranged with its member": (lambda: P.Square().add(P.Dot()), lambda x: x.reverse_direction(), lambda x: x.arrange(DOWN)),
     "a circle's own surround": (lambda: P.Circle(.3), lambda x: x.reverse_direction(), lambda x: x.surround(P.Square(1.2))),
 }
 
