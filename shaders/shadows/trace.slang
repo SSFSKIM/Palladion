@@ -1,6 +1,7 @@
 // What every kernel of the shadows shares: a frame's lamps and their points, a surface's place, and one ray.
 #pragma once
 #include "../view3d/surfaces.slang"
+#include "../rays/let_by.slang"
 
 // A lamp that casts; shadows.h's CastLamp.
 struct CastLamp {
@@ -24,9 +25,8 @@ struct CastPoint {
 static const uint kMoments = 8u;       // of the shutter: rays::kMoments
 static const uint kNodeLamps = 3u;     // the most of one node
 static const uint kPoints = 256u;
-static const uint kTakes = 1u << 20, kTakesAll = 1u << 30;  // half the light; all of it
 
-// A node's values, in stream memory; frame.h's Frame. After it, in GLASS, a word for each draw, what it takes (kTakes); and
+// A node's values, in stream memory; frame.h's Frame. After it, in GLASS, view3d::Takes (let_by.slang): a word for each draw; and
 // from `moves` on, in MOVES, a uint4 whose x is how many things move, for each of them and each moment the three rows that
 // take a point of it from where this view shows it to where it is then, and by view3d::chunk_draws' chunks which of them a
 // surface is of, from 1, or 0.
@@ -160,22 +160,37 @@ bool stopped(CastScene scene, float3 from, float3 way, float far, uint mask, ino
     return true;
 }
 // How much of the light on a way what is translucent lets by, whatever the order; it counts by the farthest that the way
-// meets. Those things lie in a scene of their own (rays::Scenes). Most ways pass by them all, and asking costs as much as
-// the other scene did: so their box first.
-float letBy(CastScene glass, ShadowFrame* f, float3 from, float3 way, float far, uint mask, inout float hit) {
+// meets, or where one of them ends it by the nearest such. Those things, and those with holes, lie in a scene of their own
+// (rays::Scenes). Most ways pass by them all, and asking costs as much as the other scene did: so their box first.
+// `wide`: how far the rays that share an answer are apart where they begin, and how much more at each metre.
+float letBy(CastScene glass, ShadowFrame* f, float3 from, float3 way, float far, uint mask, float2 wide, inout float hit) {
 #ifdef GLASS
-    uint took = 0u;  // in whole numbers, whose sum is the same in any order
+    uint took = 0u;
     const float3 slope = select(abs(way) < 1e-12, float3(1e-12), way);
     const float3 a = (f->glassLo - from) / slope, b = (f->glassHi - from) / slope, near = min(a, b), beyond = max(a, b);
     if (max(max(near.x, near.y), max(near.z, 0.0)) > min(min(beyond.x, beyond.y), min(beyond.z, far))) return 1.0;
+    float last = 0.0;
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            took = min(took + ((uint*)(f + 1))[q.CandidateInstanceID() + q.CandidateGeometryIndex()], kTakesAll);
-            hit = max(hit, q.CandidateTriangleRayT());
+            const float t = q.CandidateTriangleRayT();
+            uint takes = ((uint*)(f + 1))[q.CandidateInstanceID() + q.CandidateGeometryIndex()];
+            if (imaged(takes)) takes = takenAt(uint64_t(f), takes, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), wide.x + wide.y * t);
+            if (takes == 0u) continue;
+            if (takes >= kTakesAll) {
+                q.CommitNonOpaqueTriangleHit();
+                continue;
+            }
+            took = min(took + takes, kTakesAll);
+            last = max(last, t);
         }
-    return took == 0u ? 1.0 : exp2(-float(took) / float(kTakes));
+    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+        hit = max(hit, q.CommittedRayT());
+        return 0.0;
+    }
+    hit = max(hit, last);
+    return lets(took);
 #else
     return 1.0;
 #endif
@@ -217,7 +232,11 @@ void ask<let what : Asks = Asks::Both>(CastScene scene, CastScene glass, ShadowF
     opaque = opaque && f->solid != 0u;
 #endif
     if (opaque && stopped(scene, from, dir, far - s.off, mask, hit)) v = 0.0;
-    else if (what != Asks::Opaque) v = letBy(glass, f, from, dir, far - s.off, mask, hit);
+    else if (what != Asks::Opaque) {
+        // Of the 64 points of a lamp neighbours are an eighth of its width apart.
+        const float2 wide = float2(sqrt(min(dot(s.across, s.across), dot(s.down, s.down))), max(l.halfU, l.halfV) * .25 * (l.kind == kCastSun ? 1.0 : 1.0 / far));
+        v = letBy(glass, f, from, dir, far - s.off, mask, wide, hit);
+    }
     o.arrived += weight * v;
     o.sent += weight;
     if (hit > 0.0) {

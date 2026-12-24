@@ -99,6 +99,7 @@ class ResidentSet {
   // write into the instance's stream data: the frame's attempt has loaded the set by then. The recording that reads it
   // there pins the set.
   virtual std::uint64_t handle(std::uint32_t place) const = 0;
+  virtual std::uint64_t address(std::uint32_t place) const = 0;  // likewise, of a range of bytes
 };
 
 // One per device, shared by every job. Thread-safe. Passed by reference to each producer's FrameData constructor,
