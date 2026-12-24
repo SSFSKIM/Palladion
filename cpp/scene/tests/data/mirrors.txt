@@ -33,7 +33,10 @@
 # C4 read (schema 54): a draw's brightness beside its opacity (static_path.cpp, writer.cpp painted); the layers of
 # Node.world, whose instants, maps and order both writers take from cpp/eval/src/frame_layers.h, and what they show
 # (writer.cpp content_walk, world_layers, apart_draws). What a Seen or a PlaceIn read waits for: varies.cpp has both.
-frame_snapshot.cpp	b32b696a60783d05e1f52e8046007c80
+# C2 read (schema 56): the box a re-based fill is cut and culled by reaches as far as its soft edge does (RebaseInput::soft,
+# which writer.cpp and view_forms.cpp give); a snapshot refuses an Edge and a gradient's grain by name.
+# C4 read (schema 58): the lens of a camera step (lens.h), which both writers take and compare alike.
+frame_snapshot.cpp	d9c7991372d3bd5f5209072155c1bc65
 static_path.cpp	56ca6e4f321018e3fa28370f102ba195
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
@@ -49,7 +52,9 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # varies.cpp and still.cpp as a SoftPicture's.
 # C2 read (schema 50): a paint at rest waits for its net's corners, by the same way, and one of a switch whose alternates
 # paint unlike each other follows its geometry step, which follows its Choice (NodePrep::repaints).
-read_graph	3498f23996738c6f390f83d350a199c1
+# C2 read (schema 56): a path's edge waits for its Edge's numbers, its places and its stops (gradient_follows, still.cpp and
+# presence take the same through EdgePrep::each_value).
+read_graph	45c2987510eac4fbf0cc4892091623da
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

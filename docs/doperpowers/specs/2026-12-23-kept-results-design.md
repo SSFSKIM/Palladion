@@ -15,7 +15,9 @@ his own store of results on disk for this; it saves him 39 of 60 s.
 **What there is.**
 
 1. **A run says where a slow script's time went,** by the script's own functions, when more than 5 s pass before the build
-   (`core/watch.py`). `report.json` has the same under `builder.where`.
+   (`core/watch.py`). `report.json` has the same under `builder.where`. Of a quicker script it names only the functions
+   that took half a second or more, ran next to nothing of the SDK and took 5 ms or more a call, which are the ones to mark
+   (`builder.numbers`): finding a kept result takes 2 to 3 ms.
 2. **`@P.cached`** on a function: the next run with the same function and the same inputs reads the result from disk. The
    run says what that saved, or which input changed, or why a marked function can't be kept.
 
@@ -23,7 +25,7 @@ his own store of results on disk for this; it saves him 39 of 60 s.
 palladion: the script took 33.1 s before the build:
     28.2 s  liquid (scene.py:169), 20.3 at line 201
      3.7 s  envelope (scene.py:434)
-    A function that only computes numbers is computed once if it is marked @P.cached.
+    liquid and envelope seem to compute numbers only: marked @P.cached, each is computed once.
 ```
 
 The name is `functools.cache`'s, which the authors, all of them models, know.

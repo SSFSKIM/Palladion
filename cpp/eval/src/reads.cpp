@@ -965,6 +965,13 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
         for (std::uint32_t c : children[list])
           for (S::PropertyId p : kStopProps) waits_for(gradient(i), prop(c, p));
       }
+      if (const std::uint32_t e = edge_of(*comp->nodes()->Get(i)); e < count) {
+        wait(gradient(i), e, kEdgeProps);
+        for (std::uint32_t c : children[e])
+          if (comp->nodes()->Get(c)->kind_type() == S::NodeKind::EdgePlace) wait(gradient(i), c, kEdgePlaceProps);
+        if (const std::uint32_t list = stops_of(*comp->nodes()->Get(e)); list < count)
+          for (std::uint32_t c : children[list]) wait(gradient(i), c, kStopProps);
+      }
       if (const S::Path2D* path = comp->nodes()->Get(i)->kind_as_Path2D())
         each_drawing(*path, [&](const auto& drawing) {
           if (drawing.rest() < count) waits_for(gradient(i), geometry(drawing.rest()));

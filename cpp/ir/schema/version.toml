@@ -46,6 +46,7 @@
 #     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
 #     world and Draw2D.brightness.
 # 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
+# 56: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge; LinearGradient.grain, RadialGradient.grain.
 # 58: the lens of a frame's camera (CameraStep.shift, aperture, focus).
 version = 58
 fingerprint = "d2cba7cf6a4bc0741c618fbadd5b767c00096dd14104f3b3659572a141278f90"

@@ -243,7 +243,13 @@ bool same_form(const eval::EvaluatedPaint::Form* a, const eval::EvaluatedPaint::
          std::ranges::equal(a->lights, b->lights, [&](const auto& x, const auto& y) { return bits(of(x), of(y)) && bits(x.stops, y.stops); });
 }
 
-bool same_corners(const eval::EvaluatedPaint& a, const eval::EvaluatedPaint& b) {
+bool same_grain(const eval::EvaluatedPaint::Grain& a, const eval::EvaluatedPaint::Grain& b) {
+  return a.image == b.image && std::memcmp(a.place.data(), b.place.data(), sizeof a.place) == 0 && a.size == b.size && a.wrap_u == b.wrap_u && a.wrap_v == b.wrap_v &&
+         std::bit_cast<std::uint64_t>(a.strength) == std::bit_cast<std::uint64_t>(b.strength);
+}
+
+template <class Paint>
+bool same_corners(const Paint& a, const Paint& b) {
   if (a.net != b.net || !a.corners != !b.corners) return false;
   if (a.corners == b.corners) return true;
   const auto &x = a.corners->points, &y = b.corners->points;
@@ -263,7 +269,16 @@ bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optiona
          std::bit_cast<std::uint64_t>(a->brightness) == std::bit_cast<std::uint64_t>(b->brightness) && a->tinted == b->tinted &&
          a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u &&
          a->wrap_v == b->wrap_v &&
-         same_field(a->field, b->field) && same_form(a->form.get(), b->form.get()) && same_corners(*a, *b);
+         same_grain(a->grain, b->grain) && same_field(a->field, b->field) && same_form(a->form.get(), b->form.get()) && same_corners(*a, *b);
+}
+
+bool same_edge(const eval::EvaluatedEdge* a, const eval::EvaluatedEdge* b) {
+  if (!a || !b) return a == b;
+  const auto bits = [](const auto& x, const auto& y) { return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0); };
+  const auto of = [](const eval::EvaluatedEdge& e) { return std::array{e.softness, e.from, e.to}; };
+  static_assert(sizeof(eval::EvaluatedEdge::Place) == 3 * sizeof(double));
+  return bits(of(*a), of(*b)) && bits(a->places, b->places) && bits(a->stops, b->stops) && a->interpolation == b->interpolation && a->premultiplied == b->premultiplied &&
+         same_grain(a->grain, b->grain) && same_corners(*a, *b);
 }
 
 /// The first difference between a scene a worker ran steps in (`a`) and the scene evaluated in
@@ -298,7 +313,7 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
       return at + "paint";
     if (!stale.gradient[i]) {
       if (!x.paints != !y.paints) return at + "paints";
-      if (x.paints && !(same_paint(x.paints->fill, y.paints->fill) && same_paint(x.paints->stroke, y.paints->stroke) &&
+      if (x.paints && !(same_edge(x.paints->edge.get(), y.paints->edge.get()) && same_paint(x.paints->fill, y.paints->fill) && same_paint(x.paints->stroke, y.paints->stroke) &&
                          std::ranges::equal(x.paints->maps, y.paints->maps, [](const auto& p, const auto& q) { return same_paint(p, q); })))
         return at + "gradient";
     }

@@ -1577,7 +1577,10 @@ RebaseDecision decide_rebase(const RebaseInput& in) {
   w[0] = a[0], w[1] = a[1], w[4] = a[2], w[5] = a[3], w[12] = a[4], w[13] = a[5], w[10] = w[15] = 1;
   const std::array<double, 2> h = frame_half(in.frame_size);
   const double r = in.stroke ? in.reach : 0;
-  const std::array<double, 2> fill_box{2 * h[0], 2 * h[1]}, stroke_box{2 * h[0] + r, 2 * h[1] + r};
+  // A soft edge's fill reaches past its outline, and the cut's own sides are edges too, which are to stay off the frame.
+  const double e = in.soft / 2 * std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + a[3] * a[3]);
+  if (in.fill && !(2 * std::max(h[0], h[1]) + e <= 0x1p100)) return d;
+  const std::array<double, 2> fill_box{2 * h[0] + e, 2 * h[1] + e}, stroke_box{2 * h[0] + r, 2 * h[1] + r};
   if (in.stroke && !(stroke_box[0] <= 0x1p100 && stroke_box[1] <= 0x1p100)) return d;  // a reach past float32's
   // The cull, on the bounds alone: a draw whose bounds miss its box cannot reach a pixel. A stroke's
   // bounds count its seams' closing pieces (as the clip kept them): one the plain form left out can
@@ -1681,7 +1684,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   }
   if (impl_->pictures) {
     diagnostics.add(ir::code("PAINT_UNSUPPORTED"),
-                    "a FrameSnapshot holds no SoftPicture, ImagePaint, FieldPaint, FormPaint or paint at rest; the frame program (cpp/scene) describes this package's frames");
+                    "a FrameSnapshot holds no SoftPicture, ImagePaint, FieldPaint, FormPaint, Edge, grain or paint at rest; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
   if (impl_->effects) {
