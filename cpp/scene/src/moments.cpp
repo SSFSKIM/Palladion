@@ -310,7 +310,7 @@ static Between::Place place_of(const Pose& p) {
   return out;
 }
 Between::Between(const Pose& a, const Pose& b) : Between(place_of(a), place_of(b)) {}
-Pose Between::pose(int sixteenths) const {
+Pose Between::pose(double sixteenths) const {
   const Place p = at(sixteenths);
   Pose out;
   std::ranges::transform(p, out.turn.begin(), [](double x) { return float(x); });
@@ -359,7 +359,7 @@ Between::Between(const Place& a, const Place& b) : a_(a), b_(b) {
   grows_at_all_ = size(grows_) > 1e-6 * size(from);
 }
 
-Between::Three Between::turned(int sixteenths) const {
+Between::Three Between::turned(double sixteenths) const {
   const double angle = angle_ * sixteenths / 8, c = std::cos(angle), s = std::sin(angle);
   const auto& n = axis_;
   Three out;
@@ -369,7 +369,7 @@ Between::Three Between::turned(int sixteenths) const {
   return out;
 }
 
-Between::Three Between::shape(int sixteenths) const {
+Between::Three Between::shape(double sixteenths) const {
   Three out = about_origin(a_);
   for (std::size_t k = 0; k < 9; ++k) out[k] += grows_[k] * (sixteenths - 4) / 8;
   return angle_ == 0 ? out : mul(turned(sixteenths - 4), out);
@@ -381,9 +381,9 @@ static Between::Place put(Between::Place place, const std::array<double, 9>& abo
   return place;
 }
 
-Between::Place Between::at(int sixteenths) const { return put(mix(a_, b_, (sixteenths - 4) / 8.), shape(sixteenths)); }
+Between::Place Between::at(double sixteenths) const { return put(mix(a_, b_, (sixteenths - 4) / 8.), shape(sixteenths)); }
 
-Between::Place Between::way(int from, int to) const {
+Between::Place Between::way(double from, double to) const {
   Three about{1, 0, 0, 0, 1, 0, 0, 0, 1};
   if (!grows_at_all_) {
     if (angle_ != 0) about = turned(to - from);
@@ -393,7 +393,7 @@ Between::Place Between::way(int from, int to) const {
   }
   Place out = put({}, about);
   for (std::size_t r = 0; r < 3; ++r) {
-    const auto origin = [&](std::size_t k, int at) { return mix(a_[12 + k], b_[12 + k], (at - 4) / 8.); };
+    const auto origin = [&](std::size_t k, double at) { return mix(a_[12 + k], b_[12 + k], (at - 4) / 8.); };
     out[12 + r] = origin(r, to) - (about[3 * r] * origin(0, from) + about[3 * r + 1] * origin(1, from) + about[3 * r + 2] * origin(2, from));
   }
   out[15] = 1;

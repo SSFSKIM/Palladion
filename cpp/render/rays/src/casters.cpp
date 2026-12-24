@@ -179,7 +179,7 @@ std::uint32_t Places::number(std::uint32_t moment) const {
 }
 scene::Pose Places::at(std::uint32_t moment) const {
   const std::uint32_t n = number(moment);
-  return way_ ? way_->pose(int((2 * n + 1) * 8 / moments_)) : draw_.model.at(n);
+  return way_ ? way_->pose((2 * n + 1) * 8 / moments_) : draw_.model.at(n);
 }
 
 bool Casters::blocks(const scene::Draw3& d, bool blockers) {

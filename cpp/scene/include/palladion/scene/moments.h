@@ -40,15 +40,17 @@ class Between {
   Between(const Place& a, const Place& b);
   Between(const Pose& a, const Pose& b);
   /// `sixteenths` of the shutter after its start, 0 to 16.
-  Place at(int sixteenths) const;
-  Pose pose(int sixteenths) const;
+  Place at(double sixteenths) const;
+  Pose pose(double sixteenths) const;
   /// What takes it from where it is at one time to where it is at another.
-  Place way(int from, int to) const;
+  Place way(double from, double to) const;
+  /// How far it turns in the whole shutter, in radians. Where that is 0, way(from, to) is linear in `to`.
+  double turn() const { return 2 * angle_; }
 
  private:
   using Three = std::array<double, 9>;  // three rows of three
-  Three turned(int sixteenths) const;   // the turn in so long, or back
-  Three shape(int sixteenths) const;    // the matrix without its origin
+  Three turned(double sixteenths) const;  // the turn in so long, or back
+  Three shape(double sixteenths) const;   // the matrix without its origin
   Place a_, b_;
   std::array<double, 3> axis_{};
   double angle_ = 0;        // about it, from the one to the other; what does not turn, or into its mirror image, has none

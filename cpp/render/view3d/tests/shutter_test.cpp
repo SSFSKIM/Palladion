@@ -82,7 +82,7 @@ TEST(Shutter, WhatTurnsGoesOnTurningBetweenTheTwoMomentsAndPastThem) {
   }
 }
 
-TEST(Shutter, TheMiddlesPosesSayWhereEachPointIsWhenTheShutterOpensAndCloses) {
+TEST(Shutter, TheMiddlesPosesSayWhereEachPointIsThroughTheShutter) {
   const Meshes meshes;
   // In perspective: a third of a turn about the vertical while the camera draws near.
   const auto model = [](double t) {
@@ -99,8 +99,15 @@ TEST(Shutter, TheMiddlesPosesSayWhereEachPointIsWhenTheShutterOpensAndCloses) {
   d.model = {model(.25), model(.75)};
   d.material = {{1, 1, 1, 1}, 0, .5f, {}};
   b.draw3(d);
+  // Beside it one that only goes straight on, and one that holds still.
+  scene::Draw3 slides = d, still = d;
+  slides.model[1].at = {0, 1, 0}, slides.model[1].turn = slides.model[0].turn;
+  still.model.pop_back();
+  b.draw3(slides), b.draw3(still);
   const auto poses = prepare_poses(*b.finish(), 100, 100);
-  ASSERT_EQ(poses.size(), 1u);
+  ASSERT_EQ(poses.draws.size(), 3u);
+  EXPECT_EQ(poses.draws[0].count, 29u);  // 120 degrees
+  EXPECT_EQ(poses.draws[1].count, 2u), EXPECT_EQ(poses.draws[2].count, 2u);
   const auto seen = [&](double t, const std::array<double, 3>& p) {  // x px, y px, depth
     const auto m = model(t);
     double q[3];
@@ -111,13 +118,16 @@ TEST(Shutter, TheMiddlesPosesSayWhereEachPointIsWhenTheShutterOpensAndCloses) {
   for (const auto& p : {std::array{1., 1., 1.}, {-1., .4, .2}, {0., 0., 0.}}) {
     const auto now = seen(.5, p);
     const double at[4] = {now[0], now[1], now[2], 1};
-    for (int e = 0; e < 2; ++e) {
-      const auto there = seen(e, p);
-      double by[4]{};
-      for (int row = 0; row < 4; ++row)
-        for (int c = 0; c < 4; ++c) by[row] += poses[0].end[e][row][c] * at[c];
-      for (const auto& [row, k] : {std::pair{0, 0}, {1, 1}, {3, 2}})
-        EXPECT_NEAR((at[k] + by[row]) / (1 + by[2]), there[std::size_t(k)], k == 2 ? 1e-5 : .002) << e << ' ' << row;
+    const auto [first, count] = poses.draws[0];
+    for (std::uint32_t k = 0; k < count; ++k) {
+      const auto there = seen(k / (count - 1.), p);
+      const PoseRows& rows = poses.rows[first + k];
+      const auto by = [&](const float (&row)[4]) { return row[0] * at[0] + row[1] * at[1] + row[2] * at[2] + row[3] * at[3]; };
+      const double w = 1 + by(rows.w);
+      EXPECT_NEAR((at[0] + by(rows.x)) / w, there[0], .002) << k;
+      EXPECT_NEAR((at[1] + by(rows.y)) / w, there[1], .002) << k;
+      EXPECT_NEAR((at[2] + by(rows.depth)) / w, there[2], 1e-5) << k;
+      if (k == count / 2) EXPECT_NEAR(by(rows.x), 0, 1e-3);
     }
   }
 }
