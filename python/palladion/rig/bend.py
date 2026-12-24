@@ -233,7 +233,8 @@ def bendable(verbs, points, marks: Marks, *, reach: float | None = None, moves: 
 def widths_cut(verbs, points, widths, pieces: np.ndarray) -> np.ndarray:
     """A stroke's widths at the points an outline has once each of its curves was cut into so many `pieces`."""
     out, at = [], 0
-    for c, _ in cubics(verbs, np.column_stack([points, widths])):
+    for (c, _), (flat, _) in zip(cubics(verbs, np.column_stack([points, widths])), cubics(verbs, points)):
+        c = c[:len(flat)]  # one that comes back to its start with another width is closed there
         cut = _cut(c, np.asarray(pieces[at:at + len(c)], int))
         at += len(c)
         out += [cut[:1, 0, 2], cut[:, 1:, 2].reshape(-1)]
