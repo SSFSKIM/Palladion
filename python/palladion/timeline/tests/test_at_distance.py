@@ -661,6 +661,26 @@ def test_one_frame_alone_shows_what_the_film_shows(frames):
     assert all(np.array_equal(a, b) for a, b in zip(alone.flat, whole.flat, strict=True))
 
 
+# -- beside what else a drawing may have --------------------------------------------------------------------
+def test_a_lamp_goes_by_what_stands_at_a_distance_and_lights_what_stands_at_another(tmp_path, pld_ir):
+    """It is seen nowhere itself; `palladion.light` and the engine take its place from the layout."""
+    candle, plant = P.Square(.3, fill_opacity=1).move_to((-1, 1, 0)), P.Circle(1, fill_color=P.GREEN, fill_opacity=1)
+    s = scene(plant.at_distance(30), candle.at_distance(9), lamp := P.Lamp(candle, front=1.5))
+    plant.set_light(lamp)
+    s.play(s.camera.animate.travel(3), candle.animate.shift(P.RIGHT))
+    (tmp_path / "s.wire").write_bytes(s.to_wire())
+    built = subprocess.run([pld_ir, "build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
+    assert built.returncode == 0, built.stdout + built.stderr
+
+
+def test_what_is_drawn_beside_another_may_lie_in_one_layer_with_it(frames):
+    under, over = dot(1), dot(2)
+    s = scene(P.VGroup(under, over).at_distance(9), dot(3).at_distance(30))
+    under.node.paint_order = under.node.beside(over.node)
+    s.play(s.camera.animate.travel(3))
+    assert [d[4] for d in frames(s, 5)[0].world[1].draws] == [2, 1]
+
+
 # -- what is refused, and what to write -------------------------------------------------------------------
 def flat_travels():
     s = scene(dot())
@@ -792,6 +812,18 @@ def looks_at_it():
     s.camera.look_at = x
 
 
+def drawn_beside_another_layer():
+    s = scene(x := dot().at_distance(9), y := dot(1).at_distance(30))
+    y.node.paint_order = y.node.beside(x.node)
+    return s
+
+
+def drawn_beside_what_is_flat():
+    s = scene(x := dot().at_distance(9), y := dot(1))
+    y.node.paint_order = y.node.beside(x.node, behind=True)
+    return s
+
+
 def goes_two_ways():
     s = scene(x := dot().at_distance(9))
     s.camera.animate.travel(3).set(look_at=(0, 0, 0))
@@ -812,6 +844,7 @@ def goes_two_ways():
     (lambda: dot().at_distance(0), "above 0"), (lambda: dot().at_distance(None, shutter=True), "is flat"),
     (lambda: dot().animate.at_distance(None), r"P\.Do\(x\.at_distance, None\)"), (lambda: dot().animate.at_distance(3), r"`\.animate\.move_to_distance\(d\)`"),
     (lambda: dot().at_distance(bottom=5, top=40, distance=5), "a few strips"), (lambda: P.Sphere().at_distance(5), "3D world"),
+    (drawn_beside_another_layer, "in front of .*the nearer covers the farther"), (drawn_beside_what_is_flat, "drawn behind .*smaller distance"),
     (looks_at_it, "focus=it"), (goes_two_ways, "one after the other")])
 def test_what_cannot_be_says_what_to_write(script, says):
     with pytest.raises((DiagnosticError, NotImplementedError, ValueError, TypeError), match=says):
