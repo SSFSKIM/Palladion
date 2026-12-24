@@ -40,6 +40,10 @@ class Act(Animation):
     A moment may be a spoken word or another item's start or end: `{voice.cue("hello"): UP, voice.cue("bye") + .3: girl.rest}`. After
     one of these the later ones are said so too, and the act goes on until the last has been and it has come to rest.
 
+    `times`: how often it goes through them, round and round without a stop, the last pose being where the next round begins:
+    `P.Act(bird, {.18: DOWN, .4: UP}, times=9)`. By the overlap a chain's joints follow one another, so a wing's tip trails, and a fish's
+    back bent one way and the other is a wave that runs down it.
+
     What is made of several drawings has poses too: `P.Act(head, {.3: "rising", .8: {"turn": .9}})`.
 
     A hand that the poses have at places, `{.3: {"right hand": {"at": cup}}, .9: {"right hand": {"at": "mouth"}}}`, goes from one to the
@@ -52,7 +56,7 @@ class Act(Animation):
     _off = {}  # what is elsewhere then than when it was made, by how much
 
     def __init__(self, rig: Posed, poses: Mapping[float, Pose | Mapping | str], *, overlap: float | Mapping[str, float] = .06, push: float = 1.0,
-                 arc: float = 1.0, run_time=None, rate_func=linear, key: str | None = None):
+                 arc: float = 1.0, times: int = 1, run_time=None, rate_func=linear, key: str | None = None):
         if not isinstance(rig, Posed):
             raise TypeError(f"an act is of a P.Rig or a P.Drawings, which have poses, not of a {type(rig).__name__}")
         self._moments = [(t, p if isinstance(p, Pose) else rig.pose(p)) for t, p in poses.items()]
@@ -65,6 +69,8 @@ class Act(Animation):
                              "seconds from where the act begins")
         if self._cued and (run_time is not None or rate_func is not linear):
             raise ValueError("an act that keeps to words has their times: leave out run_time= and rate_func=")
+        if times != 1:
+            self._moments = self._again(times)
         self._poses = self._timed(lambda point, last: last + 1.0)  # in some order of theirs, until the words' times are known
         hands = dict.fromkeys(c[0] for _, p in self._moments for c, v in p.items() if c[1] == "reach" and v)
         about = {h: at for h in hands if arc and (at := rig._round(h)) is not None}
@@ -77,6 +83,15 @@ class Act(Animation):
         self.suspend_mobject_updating = False
         if self._cued:
             self.until(self._moments[-1][0] + round(self.seconds - max(self._poses), 6))
+
+    def _again(self, times: int) -> list:
+        """The poses of so many rounds; one of 0 seconds is how the first begins."""
+        if self._cued:
+            raise ValueError("an act that keeps to words goes through its poses once: leave out times=")
+        if isinstance(times, bool) or not isinstance(times, (int, np.integer)) or times < 1:
+            raise ValueError(f"times: how often the act goes through its poses, a whole number, not {times!r}")
+        long = max((float(t) for t, _ in self._moments), default=0.0)
+        return [(k * long + float(t), p) for k in range(times) for t, p in self._moments if t or not k]
 
     def _timed(self, at) -> dict[float, Pose]:
         """The poses by their seconds from the act's start, `at(point, the seconds of the one before)` those of a word."""
