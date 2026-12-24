@@ -35,6 +35,7 @@ struct Kind {
   std::string id = "t.part";
   Plan1 plan;
   Sizes1 sizes;
+  Plan1 published;  // Executable::plan_published, of a kind stored Shared
   bool ids = false, regional = false, list = false;
   std::function<bool(const FitContext&)> fits;
   std::function<void(RecordContext&)> record;  // none: exec_kinds.h's, logged
@@ -53,6 +54,7 @@ struct Parts : World {
     n.params = {u32("seed")};
     n.output = as_port(0);
     n.ids = k.ids;
+    if (k.published) n.reuse = Reuse::Shared;
     r.add_kind(n);
     Implementation i = impl(k.id, k.id, "", PortForms{"t.rgba16", k.ids ? "t.ids" : "", {}},
                             [plan = k.plan](std::span<const NodeShape> s, const PlanContext&) { return plan(s); });
@@ -64,6 +66,7 @@ struct Parts : World {
     x.sizes = k.sizes;
     x.regional = k.regional;
     x.fits = k.fits;
+    if (k.published) x.plan_published = [plan = k.published](std::span<const NodeShape> s, const PlanContext&) { return plan(s); };
     x.cpu = [this](const CpuContext& c) {
       std::lock_guard l(log.m);
       log.cpu.emplace_back();
@@ -871,6 +874,54 @@ TEST(Absent, ARetryThatChoosesOtherwiseIsRefusedByName) {
       }
       run.release();
     }
+}
+
+// A product's fragment follows from its answer (Executable::plan_published), and the two number their slots each its own
+// way: a retry that is answered otherwise is held to nothing the other fragment's sizes named.
+TEST(Absent, ARetryAnsweredOtherwiseIsOfAnotherFragment) {
+  for (const bool first : {true, false}) {
+    SCOPED_TRACE(first ? "published, then kept" : "kept, then published");
+    Kind k = part(true, true);
+    k.published = [](std::span<const NodeShape> s) {
+      Fragment f = picture(s, true);
+      f.slots.push_back(bytes("learned", gpu::Memory::Scratch));
+      std::rotate(f.slots.begin(), f.slots.end() - 1, f.slots.end());
+      for (PassTemplate& p : f.passes) {
+        for (UseTemplate& u : p.uses)
+          if (u.slot.space == SlotRef::Space::Own) ++u.slot.index;
+        if (p.table) ++*p.table;
+      }
+      for (JudgedPoint& j : f.judged)
+        for (std::uint32_t& r : j.readbacks) ++r;
+      f.passes.push_back(pass("learn", PassKind::Compute, {use(SlotRef::own(0), W, kC)}));
+      return f;
+    };
+    Parts w(k);
+    bool publish = first;
+    const auto m = make(w, chain(*w.snapshot(), {{"t.part", seed(1)}, {"t.tint", tint(0.5f)}}));
+    ASSERT_TRUE(m->planned.plan);
+    m->res->own_unit = [](const ProductRequest&) { return false; };
+    m->res->policy = [&](const ProductRequest&) { return publish ? Answer::Publish : Answer::Keep; };
+    m->res->forget();
+    m->in = instantiate(m->ctx);
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    ASSERT_EQ(m->in.instance->units.size(), 1u);
+    Runner run(*w.td);
+    overflow_once(run, m->in.instance->units[0]);
+    const std::vector<UnitOutcome> out = ran(w, *m, *m->in.instance, run);
+    publish = !first;
+    m->res->forget();
+    const Instantiated rt = retry(*m->in.instance, out, m->ctx);
+    ASSERT_TRUE(rt.instance) << rt.error;
+    std::set<bool> published;
+    for (const Instance* in : {&*m->in.instance, &*rt.instance})
+      for (const Unit& u : in->units)
+        for (std::uint32_t x : u.works)
+          if (!in->works[x].sizes.absent.empty()) published.insert(in->works[x].published);
+    EXPECT_EQ(published.size(), 2u);
+    ran(w, *m, *rt.instance, run);
+    run.release();
+  }
 }
 
 // A point with no readback left isn't judged, so nothing is learned or asked of its capacities.

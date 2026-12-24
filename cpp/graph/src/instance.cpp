@@ -220,7 +220,7 @@ struct Carry {
   std::map<Instance::WorkId, std::vector<std::uint32_t>> absent;
 };
 
-Instance::WorkId work_id(const Work& w) { return {w.node, w.member, w.chain, w.ids, w.shadow}; }
+Instance::WorkId work_id(const Work& w) { return {w.node, w.member, w.chain, w.ids, w.shadow, w.published}; }
 
 /// One pass before ordering.
 struct Pending {
@@ -1103,9 +1103,8 @@ class Build {
     d.w.node = i;
     d.w.member = m;
     d.w.exec = &impl->exec;
-    d.w.fragment = with_ids                                              ? &pn.ids_fragments[m]
-                   : published && has_published(pn, m) ? &*pn.published_fragments[m]
-                                                                         : &pn.fragments[m];
+    d.w.published = !with_ids && published && has_published(pn, m);
+    d.w.fragment = with_ids ? &pn.ids_fragments[m] : d.w.published ? &*pn.published_fragments[m] : &pn.fragments[m];
     d.w.ids = with_ids;
     d.w.links = {i};
     d.w.implementation = impl->id;

@@ -517,6 +517,7 @@ struct Work {
   std::vector<std::uint32_t> links;  // canonical nodes: the node, or the chain's links
   std::vector<const Node*> nodes;    // the same, in the graph, with their values
   bool ids = false;     // its fragment writes the ids of its links whose ids are demanded
+  bool published = false;  // its fragment is the one for a published product (Executable::plan_published)
   bool shadow = false;  // a production for ids alone: its main product goes into a shadow slot (L3)
   const void* frame = nullptr;  // the data of the frame its node belongs to
   Sizes sizes;
@@ -770,7 +771,7 @@ struct Instance {
   struct WorkId {
     std::uint32_t node = 0, member = 0;  // as Work's
     std::int32_t chain = -1;
-    bool ids = false, shadow = false;
+    bool ids = false, shadow = false, published = false;
     auto operator<=>(const WorkId&) const = default;
   };
   std::map<WorkId, std::vector<std::uint32_t>> absent;
