@@ -67,10 +67,10 @@ struct Paper {
 };
 
 Body quad(const std::string& name, const Vec& middle, const Vec& right, const Vec& up) {
-  Body b{.name = name, .double_sided = true};
-  b.points = {middle - right - up, middle + right - up, middle + right + up, middle - right + up};
-  b.triangles = {{0, 1, 2}, {0, 2, 3}};
-  return b;
+  auto s = std::make_shared<Shape>();
+  s->points = {middle - right - up, middle + right - up, middle + right + up, middle - right + up};
+  s->triangles = {{0, 1, 2}, {0, 2, 3}};
+  return {.name = name, .shape = s, .double_sided = true};
 }
 Body floor_of(const Paper& p) {
   Body b = quad("floor", {}, {50, 0, 0}, {0, 50, 0});
@@ -331,7 +331,8 @@ TEST(ExactScene, TheFillBesideAWall) {
 TEST(ExactScene, ALitSphere) {
   // 98,000 triangles with the sphere's normals, matte but for the first bounce, against the sum over each pixel's points.
   const Paper p{{0.8, 0.8, 0.8}, 0, 1};
-  Body ball{.name = "ball", .color = p.color, .roughness = 1};
+  auto shape = std::make_shared<Shape>();
+  Shape& ball = *shape;
   constexpr std::uint32_t rings = 160, sides = 320;
   for (std::uint32_t i = 0; i <= rings; ++i)
     for (std::uint32_t j = 0; j <= sides; ++j) {
@@ -345,32 +346,41 @@ TEST(ExactScene, ALitSphere) {
       ball.triangles.push_back({a, b, b + 1}), ball.triangles.push_back({a, b + 1, a + 1});
     }
   World w;
-  w.bodies = {ball};
+  w.bodies = {{.name = "ball", .shape = shape, .color = p.color, .roughness = 1}};
   w.look = "none";
   const Vec to = unit(Vec{0.5, 0.3, 0.8});
   w.lamps = {{.to = to, .lux = 3}};
   w.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 3}}, .perspective = false, .height = 1.6, .ev100 = std::log2(1 / 1.2)};
   const Stage stage(w, kThreads);
   const Picture got = draw(stage, Look("none", ""), {.width = 12, .height = 12, .threads = kThreads});
+  // What depends on the viewer's slant alone, once for each of 200 slants.
   Paper coarse = p;
   coarse.rings = 300, coarse.sectors = 300;
+  std::vector<Paper::Answer> answers;
+  for (int i = 0; i <= 200; ++i) answers.push_back(coarse.answer({std::sqrt(1 - std::pow(std::max(i, 1) / 200.0, 2)), 0, std::max(i, 1) / 200.0}));
+  const auto sent = [&](const Vec& v, const Vec& l) {
+    const int i = std::min(199, int(v.z * 200));
+    const double t = v.z * 200 - i;
+    return coarse.sent(answers[std::size_t(i)], v, l).x * (1 - t) + coarse.sent(answers[std::size_t(i + 1)], v, l).x * t;
+  };
+  constexpr int fine = 24;
   for (int y = 0; y < 12; ++y)
     for (int x = 0; x < 12; ++x) {
       double want = 0;
-      for (int k = 0; k < 16; ++k) {
-        const double px = ((x + (k % 4 + 0.5) / 4) / 12 * 2 - 1) * 0.8, py = (1 - 2 * (y + (k / 4 + 0.5) / 4) / 12) * 0.8;
+      for (int k = 0; k < fine * fine; ++k) {
+        const double px = ((x + (k % fine + 0.5) / fine) / 12 * 2 - 1) * 0.8, py = (1 - 2 * (y + (k / fine + 0.5) / fine) / 12) * 0.8;
         const double r2 = px * px + py * py;
         if (r2 >= 0.97) {
-          want = -1;  // the outline: its closed form is not a sum over 16 points
+          want = -1;  // the outline: its closed form is no such sum
           break;
         }
         const Vec n{px, py, std::sqrt(1 - r2)};
         const Frame f(n);
         const Vec v = f.in({0, 0, 1}), l = f.in(to);
-        if (l.z > 0) want += coarse.sent(coarse.answer(v), v, l).x * 3 / 16;
+        if (l.z > 0) want += sent(v, l) * 3 / (fine * fine);
       }
       const std::size_t i = std::size_t(y * 12 + x) * 3;
-      if (want > 0.01) EXPECT_NEAR(got.value[i] * 255, code(want), 5 * got.error[i] + 0.25) << x << ", " << y;
+      if (want > 0.01) EXPECT_NEAR(got.value[i] * 255, code(want), 5 * got.error[i] + 0.1) << x << ", " << y;
     }
 }
 
@@ -414,7 +424,9 @@ TEST(ExactScene, AStackOfGlass) {
   // One-sided, seen from behind: not there.
   w.bodies = {pane(0.01, a, 1)};
   w.bodies[0].double_sided = false;
-  std::swap(w.bodies[0].triangles[0][0], w.bodies[0].triangles[0][1]), std::swap(w.bodies[0].triangles[1][0], w.bodies[0].triangles[1][1]);
+  auto turned = std::make_shared<Shape>(*w.bodies[0].shape);
+  for (auto& t : turned->triangles) std::swap(t[0], t[1]);
+  w.bodies[0].shape = turned;
   expect_code(one_code(w), w.background, "from behind");
 }
 
@@ -472,7 +484,9 @@ class Dish : public Formula {
 TEST(ExactScene, AFormulaIsItselfAndNotItsTriangles) {
   constexpr int n = 40;
   for (const double k : {1.0, -1.0}) {
-    Body dish{.name = "dish", .formula = std::make_shared<Dish>(k), .color = {0.7, 0.7, 0.7}, .roughness = 1, .double_sided = true};
+    auto shape = std::make_shared<Shape>();
+    Shape& dish = *shape;
+    dish.formula = std::make_shared<Dish>(k);
     for (int j = 0; j <= n; ++j)
       for (int i = 0; i <= n; ++i) dish.places.push_back({2.0 * i / n - 1, 2.0 * j / n - 1}), dish.points.push_back(dish.formula->moves(dish.places.back()[0], dish.places.back()[1])[0]);
     for (std::uint32_t j = 0; j < n; ++j)
@@ -481,7 +495,7 @@ TEST(ExactScene, AFormulaIsItselfAndNotItsTriangles) {
         dish.triangles.push_back({a, a + 1, a + n + 2}), dish.triangles.push_back({a, a + n + 2, a + n + 1});
       }
     World w;
-    w.bodies = {dish};
+    w.bodies = {{.name = "dish", .shape = shape, .color = {0.7, 0.7, 0.7}, .roughness = 1, .double_sided = true}};
     const Vec to = unit({std::cos(0.5), 0, std::sin(0.5)});
     w.lamps = {{.to = to, .lux = 3}};
     w.surfaces = Surfaces::Matte;
@@ -505,6 +519,65 @@ TEST(ExactScene, AFormulaIsItselfAndNotItsTriangles) {
     EXPECT_GT(lit, 100);
     EXPECT_GT(dark, 20) << k;
   }
+}
+
+TEST(ExactScene, WhatMovesIsMetWhereItIs) {
+  // One scene twice: its bodies placed by transforms (a turn, a stretch, a mirror) and moved between two instants, and the
+  // same corners put there by hand, still. Every point of the picture brings the same light.
+  std::mt19937_64 r(3);
+  std::uniform_real_distribution<double> u(-1, 1);
+  auto blob = std::make_shared<Shape>();
+  for (int i = 0; i < 60; ++i) blob->points.push_back({u(r), u(r), u(r)}), blob->normals.push_back({u(r), u(r), 2});
+  for (std::uint32_t i = 0; i < 60; i += 3) blob->triangles.push_back({i, i + 1, i + 2});
+  const Place places[] = {{{0.8, 0.6, 0}, {-0.6, 0.8, 0}, {0, 0, 1}, {0.4, 0, 1}}, {{0.5, 0, 0}, {0.1, 0.9, 0}, {0, 0, 0.4}, {-1, 0.3, 0.6}}, {{-1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, -1, 0.7}}};
+  World moving, flat;
+  for (const Place& p : places) {
+    const bool one_sided = &p == &places[2];
+    moving.bodies.push_back({.shape = blob, .place = p, .color = {0.6, 0.5, 0.4}, .double_sided = !one_sided});
+    auto put = std::make_shared<Shape>(*blob);
+    for (Vec& x : put->points) x = p.point(x);
+    for (Vec& x : put->normals) x = p.normal(x);
+    if (p.determinant() < 0)
+      for (auto& t : put->triangles) std::swap(t[1], t[2]);
+    flat.bodies.push_back({.shape = put, .color = {0.6, 0.5, 0.4}, .double_sided = !one_sided});
+  }
+  for (World* w : {&moving, &flat}) {
+    w->bodies.push_back(floor_of(kGloss));
+    w->lamps = {{.to = unit({0.3, 0.2, 1}), .lux = 2, .across = 0.05}};
+    w->sky = {{0.3, 0.4, 0.5}, {0.5, 0.5, 0.5}, {0.1, 0.1, 0.1}};
+    w->fill = {.radiance = {0.2, 0.2, 0.2}};
+    w->camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 5}}, .height = 1.2};
+    for (std::uint32_t b = 0; b < w->bodies.size(); ++b) w->bodies[b].node = b;
+  }
+  World later = moving;
+  for (int b = 0; b < 3; ++b) later.bodies[std::size_t(b)].place.at.x += 0.1;
+  const World two[] = {moving, later};
+  const Trees trees(two);
+  EXPECT_FALSE(trees.still(moving.bodies[0]));
+  EXPECT_TRUE(trees.still(moving.bodies[3]));
+  const Stage a(moving, trees, 1), b(flat, 1);
+  int differ = 0, lit = 0;
+  for (std::uint32_t i = 0; i < 4000; ++i) {
+    const Point point(9, i);
+    const Pair p = point.pair(0);
+    const Vec x = a.see(p.a, p.b, 1, point, {}).light, y = b.see(p.a, p.b, 1, point, {}).light;
+    lit += largest(x) > 0;
+    differ += largest(x - y) > 1e-6 * (1e-3 + largest(x));
+  }
+  EXPECT_GT(lit, 3000);
+  EXPECT_LE(differ, 8);  // a ray within rounding of an edge may go either way
+}
+
+TEST(ExactScene, TheShutterIsTheMeanBeforeTheLook) {
+  // A pane that glows in one instant of four and is not there in the others.
+  std::vector<World> worlds(4);
+  for (World& w : worlds) w.background = {0.1, 0.1, 0.1}, w.camera = looking({0, 0, 1}, 1e-6);
+  worlds[2].bodies = {pane(0.01, {8, 4, 1}, 1)};
+  const Trees trees(worlds);
+  std::vector<std::unique_ptr<const Stage>> stages;
+  for (const World& w : worlds) stages.push_back(std::make_unique<const Stage>(w, trees, 1));
+  const Picture p = draw(stages, Look("vivid", ""), {.width = 1, .height = 1, .threads = 1});
+  expect_code(Vec{p.value[0], p.value[1], p.value[2]} * 255, Vec{0.075, 0.075, 0.075} + pbr_neutral({8, 4, 1}) * 0.25, "one of four");
 }
 
 TEST(ExactScene, APalette) {

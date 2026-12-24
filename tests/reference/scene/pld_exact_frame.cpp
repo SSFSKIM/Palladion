@@ -34,6 +34,10 @@ const char* kUsage =
     "  --samples-times N     N times the points a pixel was found to need (1; a power of two)\n"
     "  --most N              the most points of a pixel (1048576)\n"
     "  --only FILE           one byte a pixel, non-zero: draw it; the others are written as NaN\n"
+    "  --shutter N|exact     the engine's N steps, or every instant (none: the opening alone)\n"
+    "  --angle DEGREES       how much of the frame the shutter is open (360)\n"
+    "  --instants N          so many stand for every instant (64)\n"
+    "  --held                background, exposure, materials and opacities as they are at the opening\n"
     "  --grid                a formula surface as the package's u_samples by v_samples, not as itself\n"
     "  --finer N             a formula surface's triangles N times closer than 0.01 pixel asks (1)\n"
     "  --surface KIND        matte: every surface is base / pi alone; mirror: D V alone, F = 1\n"
@@ -57,7 +61,8 @@ int run(int argc, char** argv) {
   std::string file, out, look, only;
   std::int64_t frame = -1;
   std::set<std::string> leave_out;
-  bool linear = false;
+  bool linear = false, exact = false, held = false;
+  int steps = 0, angle = 360, instants = 64;
   std::string surface;
   scene::Ask ask{.threads = int(std::max(1u, std::thread::hardware_concurrency() / 2))};
   scene::Choices choices;
@@ -81,6 +86,13 @@ int run(int argc, char** argv) {
     else if (a == "--threads") ask.threads = std::stoi(next());
     else if (a == "--fill-reach") choices.fill_reach = std::stod(next());
     else if (a == "--fill-lean") choices.fill_lean = std::stod(next());
+    else if (a == "--shutter") {
+      const std::string s = next();
+      exact = s == "exact", steps = exact ? 0 : std::stoi(s);
+      if (!exact && steps < 1) throw std::invalid_argument("--shutter takes a number of steps, or exact");
+    } else if (a == "--angle") angle = std::stoi(next());
+    else if (a == "--instants") instants = std::stoi(next());
+    else if (a == "--held") held = true;
     else if (a == "--grid") choices.grid = true;
     else if (a == "--finer") choices.finer = std::stoi(next());
     else if (a == "--linear") linear = true;
@@ -96,7 +108,8 @@ int run(int argc, char** argv) {
     } else if (a.starts_with("--") || !file.empty()) throw std::invalid_argument("does not take " + a);
     else file = a;
   }
-  if (file.empty() || out.empty() || frame < 0 || ask.width < 1 || ask.height < 1) throw std::invalid_argument("needs a package, --frame, --size and --out");
+  if (file.empty() || out.empty() || frame < 0 || ask.width < 1 || ask.height < 1 || angle < 1 || angle > 360 || instants < 1)
+    throw std::invalid_argument("needs a package, --frame, --size and --out");
   ask.most = std::max(ask.least, most / scene::kBatches);
 
   const auto refuse_with = [&](const ir::Diagnostics& d) {
@@ -112,21 +125,46 @@ int run(int argc, char** argv) {
   if (frame >= evaluator->duration()) throw std::invalid_argument("the scene has " + std::to_string(evaluator->duration()) + " frames");
 
   choices.width = ask.width, choices.height = ask.height, choices.threads = ask.threads;
-  scene::Reading reading = scene::read(package->container(), *evaluator, evaluator->grid().frame_start(frame), choices);
+  // The instants: the engine's steps, or for the exact shutter the middles of so many equal parts of it.
+  std::vector<std::int64_t> times;
+  if (steps && !exact) times = evaluator->step_times(frame, {.steps = std::uint32_t(steps), .angle = std::uint32_t(angle)});
+  else {
+    const std::int64_t from = evaluator->grid().frame_start(frame), length = (evaluator->grid().frame_start(frame + 1) - from) * angle / 360;
+    if (!exact) times = {from};
+    for (int k = 0; exact && k < instants; ++k) times.push_back(from + length * (2 * k + 1) / (2 * instants));
+  }
+  scene::Reader reader(package->container(), *evaluator, choices);
+  scene::Reading reading = reader.at(times[0]);
+  std::vector<scene::World> worlds;
+  const scene::World opening = exact ? reader.at(evaluator->grid().frame_start(frame)).world : reading.world;
+  for (std::size_t k = 0; k < times.size(); ++k) {
+    scene::Reading one = k ? reader.at(times[k]) : std::move(reading);
+    if (held) scene::hold_at_opening(one.world, opening);
+    if (!surface.empty()) one.world.surfaces = surface == "matte" ? scene::Surfaces::Matte : scene::Surfaces::Mirror;
+    worlds.push_back(std::move(one.world));
+    if (!k) reading = std::move(one);
+    else {
+      reading.departure = std::max(reading.departure, one.departure);
+      for (auto& [kind, nodes] : one.undrawn) reading.undrawn[kind] = nodes;
+    }
+  }
   std::string refused;
   for (const auto& [kind, nodes] : reading.undrawn)
     if (!leave_out.contains(kind)) refused += "\n  " + kind + ": " + joined(nodes);
   if (!refused.empty()) throw Refused("this frame holds what is not drawn yet:" + refused);
 
-  if (!surface.empty()) reading.world.surfaces = surface == "matte" ? scene::Surfaces::Matte : scene::Surfaces::Mirror;
   if (choices.grid && reading.formulas) reading.undrawn["formula-between-samples"];
   if (surface == "matte") reading.undrawn["gloss"];
   if (surface == "mirror") reading.undrawn["matte"];
   const std::size_t pixels = std::size_t(ask.width) * std::size_t(ask.height);
   if (!only.empty()) ask.only = read_raw_u8(only, ask.width, ask.height, 1).v;
-  const scene::Look view(look.empty() ? reading.world.look : look, PALLADION_AGX_OCIO);
-  const scene::Stage stage(std::move(reading.world), ask.threads);
-  const scene::Picture picture = scene::draw(stage, view, ask);
+  const scene::Look view(look.empty() ? opening.look : look, PALLADION_AGX_OCIO);
+  std::vector<std::unique_ptr<const scene::Stage>> stages;
+  {
+    const scene::Trees trees(worlds);
+    for (scene::World& w : worlds) stages.push_back(std::make_unique<const scene::Stage>(std::move(w), trees, ask.threads));
+  }
+  const scene::Picture picture = scene::draw(stages, view, ask);
 
   std::filesystem::create_directories(out);
   write_raw(out + "/picture.f32", picture.value.data(), picture.value.size() * sizeof(float));
@@ -154,8 +192,10 @@ int run(int argc, char** argv) {
   j.obj();
   j.kv("package", package->container().package_hash.hex()).kv("scene", std::filesystem::path(file).stem().string());
   j.kv("frame", (long long)frame).kv("width", ask.width).kv("height", ask.height);
-  j.key("shutter").obj().kv("steps", 1).end();
-  j.kv("look", view.name()).kv("held_at_opening", true).kv("renderer", kRenderer);
+  if (exact) j.kv("shutter", "exact").kv("angle", angle).kv("instants", instants);
+  else if (steps > 1) j.key("shutter").obj().kv("steps", steps).kv("angle", angle).end();
+  else j.key("shutter").obj().kv("steps", 1).end();
+  j.kv("look", view.name()).kv("held_at_opening", held || times.size() == 1).kv("renderer", kRenderer);
   j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean);
   j.kv("seed", (unsigned long long)ask.seed).kv("tolerance", ask.tolerance).kv("samples_times", int(ask.times));
   j.key("samples").obj().kv("min", drawn ? int(fewest) : 0).kv("mean", drawn ? points / double(drawn) : 0).kv("max", int(highest)).end();

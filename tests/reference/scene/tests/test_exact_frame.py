@@ -11,7 +11,8 @@ import numpy as np
 import pytest
 
 from palladion import InWorld, Mobject, Scene, Square, Wait
-from palladion.core import Camera, ColorBy, ImagePaint, Light, PaintUse, Surface, SurfaceLines, SurfaceMap
+from palladion.core import Camera, ColorBy, ImagePaint, Light, PaintUse, Surface
+from palladion.core.nodes import SurfaceMap
 
 SHEET = dict(positions=[(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], indices=[(0, 1, 2), (0, 2, 3)])
 
@@ -19,7 +20,7 @@ SHEET = dict(positions=[(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], indices
 def camera():
     c = Camera(key="camera")
     c.translation = (0, 0, 3)
-    c.exposure_ev100 = math.log2(1 / 1.2)  # exposure 1
+    c.exposure = math.log2(1 / 1.2)  # exposure 1
     return c
 
 
@@ -91,7 +92,6 @@ def imaged():
 UNDRAWN = {
     "overlay": lambda: [sheet(), Square(key="square")],
     "card": lambda: [sheet(), InWorld(Square(key="square"), key="card")],
-    "surface-lines": lambda: [Surface(lambda u, v: (u, v, 0 * u), lines=SurfaceLines(3, 3), key="sheet")],
     "surface-map": lambda: [imaged()],
 }
 
@@ -110,6 +110,20 @@ def test_what_does_not_show_is_no_reason_to_refuse(tmp_path):
     run, picture, record = draw(tmp_path, sheet(), hidden, sun(), camera())
     assert picture is not None, run.stderr
     assert record["left_out"] == {"gloss": 0}
+
+
+@pytest.mark.parametrize("shutter", [("--shutter", "4"), ("--shutter", "exact", "--instants", "32")])
+def test_a_shutter(tmp_path, shutter):
+    # The sun goes from 0 to 4 lux over the first frame: the mean over its steps, or 2.
+    from palladion.expr import time
+
+    lamp = sun()
+    lamp.illuminance = 4 * 60 * time()
+    _, picture, record = draw(tmp_path, sheet(), lamp, camera(), options=shutter)
+    lux = 4 * np.mean([0, 0.25, 0.5, 0.75]) if shutter[1] == "4" else 2
+    assert np.allclose(picture, encoded(0.5 * lux / math.pi), atol=1e-4)
+    assert record["shutter"] == ("exact" if shutter[1] == "exact" else {"steps": 4, "angle": 360})
+    assert record["held_at_opening"] is False
 
 
 def test_an_unknown_name_is_refused(tmp_path):

@@ -3,8 +3,10 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -14,7 +16,7 @@
 
 namespace palladion::reference::scene {
 
-/// A surface given by a formula of two parameters, in the world.
+/// A surface given by a formula of two parameters, in its own space.
 class Formula {
  public:
   struct At {
@@ -42,18 +44,24 @@ struct Palette {
   Vec color(double value, const Vec& base) const;
 };
 
+/// What a body is made of, in its own space.
+struct Shape {
+  std::vector<Vec> points;
+  std::vector<std::array<std::uint32_t, 3>> triangles;  // counter-clockwise seen from the front
+  std::vector<Vec> normals;    // per corner, towards the front, of any length; empty: flat
+  std::vector<Vec> colors;     // per corner, linear, in place of the body's colour; or empty
+  std::vector<double> values;  // per corner: what a palette is read by, where there is no formula
+  std::shared_ptr<const Formula> formula;     // what the triangles stand for
+  std::vector<std::array<double, 2>> places;  // its parameters per corner
+};
+
 struct Body {
   std::string name;
-  // Corners in the world, counter-clockwise seen from the front whatever the transform mirrors.
-  std::vector<Vec> points;
-  std::vector<std::array<std::uint32_t, 3>> triangles;
-  std::vector<Vec> normals;  // per corner, towards the front, of any length; empty: flat
-  std::vector<Vec> colors;   // per corner, linear, in place of `color`; or empty
-  std::vector<double> values;  // per corner: what `palette` is read by, where there is no formula
-  std::optional<Palette> palette;
-  std::shared_ptr<const Formula> formula;       // what the triangles stand for
-  std::vector<std::array<double, 2>> places;    // its parameters per corner
+  std::uint32_t node = 0;  // of the package
+  std::shared_ptr<const Shape> shape;
+  Place place;  // its front stays its front where this mirrors
   Vec color{0.5, 0.5, 0.5};
+  std::optional<Palette> palette;
   double opacity = 1;
   bool display_referred = false;  // shows `color` as it is, unlit, and is in no light's way
   double metalness = 0, roughness = 0.5;
@@ -116,11 +124,27 @@ struct World {
 /// An automatic fill (package.fbs Light.automatic): its radiance and lean from the lamps that shine.
 Fill automatic_fill(const std::vector<Lamp>& lamps, const Vec& mean_color, double area, double illuminance, double lean);
 
+/// What several instants of a scene have in common: a tree for each shape that moves, and one of all that never does.
+class Trees {
+ public:
+  /// Of the instants of one frame.
+  explicit Trees(std::span<const World> instants);
+  bool still(const Body& body) const;  // has it one shape at one place at every instant
+  const std::shared_ptr<const Tree>& all_still() const { return still_; }
+  std::shared_ptr<const Tree> of(const std::shared_ptr<const Shape>& shape) const { return moving_.at(shape.get()); }
+
+ private:
+  std::shared_ptr<const Tree> still_;
+  std::vector<std::uint32_t> nodes_;  // of the still ones, sorted
+  std::map<const Shape*, std::shared_ptr<const Tree>> moving_;
+};
+
 /// A world made ready for rays.
 class Stage {
  public:
-  /// Keeps `world`. Throws on what is not a scene (an index out of range, a corner that is not finite).
-  explicit Stage(World world, int threads = 1);
+  /// Throws on what is not a scene (an index out of range, a corner that is not finite).
+  explicit Stage(World world, int threads = 1);  // an instant by itself, made by hand
+  Stage(World world, const Trees& trees, int threads);
   const World& world() const { return world_; }
 
   /// Where a ray from the camera ends: the light it brings (in the camera's exposure), or the background.
@@ -155,8 +179,20 @@ class Stage {
   };
   Around around(const Spot& spot, const Vec& way) const;
   bool own_grain(const Spot& spot, const Vec& way, const Meeting& meeting) const;
+  /// Calls `met(Meeting, reach)` for all that a ray meets of every body, as Tree::walk does; the meeting's triangle has
+  /// the body's place among the world's bodies.
+  template <class F>
+  void walk(const Ray& ray, double reach, F&& met) const;
   World world_;
-  Tree tree_;
+  std::shared_ptr<const Tree> still_;
+  std::vector<std::uint32_t> body_of_;  // by node
+  struct Mover {
+    std::uint32_t body;
+    std::shared_ptr<const Tree> tree;
+    Place back;  // from the world to the shape
+    Vec low, high;
+  };
+  std::vector<Mover> movers_;
   std::vector<std::shared_ptr<const Lobe>> lobes_;  // by body
   std::vector<double> grain_;                       // by body: how far off a formula's triangles may meet its own points
   bool skylit_ = false, filled_ = false;

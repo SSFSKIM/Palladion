@@ -32,7 +32,25 @@ struct Choices {
   int threads = 1;
 };
 
-Reading read(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t flicks, const Choices& choices);
+/// Reads the instants of a frame, and gives them the shapes they have in common.
+class Reader {
+ public:
+  /// All three outlive it.
+  Reader(const ir::Container& package, const eval::SceneEvaluator& evaluator, const Choices& choices);
+  ~Reader();
+  Reading at(std::int64_t flicks);
+
+ private:
+  struct Kept;
+  const ir::Container& package_;
+  const eval::SceneEvaluator& evaluator_;
+  const Choices& choices_;
+  std::unique_ptr<Kept> kept_;
+};
+
+/// Gives `world` what the engine holds over a frame's shutter: the background, the exposure and the surfaces' materials and
+/// opacities as they are in `opening`.
+void hold_at_opening(World& world, const World& opening);
 
 /// The names `undrawn` can hold that a frame may be drawn without (pld-exact-frame --leave-out), each with what it is.
 const std::map<std::string, std::string>& may_leave_out();

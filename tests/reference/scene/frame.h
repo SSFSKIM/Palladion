@@ -1,6 +1,8 @@
 // A frame drawn until it states a small enough error for each pixel.
 #pragma once
 #include <cstdint>
+#include <memory>
+#include <span>
 #include <vector>
 
 #include "look.h"
@@ -33,6 +35,8 @@ struct Picture {
   double seconds = 0;
 };
 
+/// The mean over `instants`, evenly weighted, tone-mapped once: the instants of one class.
+Picture draw(std::span<const std::unique_ptr<const Stage>> instants, const Look& look, const Ask& ask);
 Picture draw(const Stage& stage, const Look& look, const Ask& ask);
 
 }  // namespace palladion::reference::scene

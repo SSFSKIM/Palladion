@@ -111,6 +111,9 @@ Tree::Tree(std::vector<Triangle> triangles) {
   std::iota(order.begin(), order.end(), 0u);
   for (std::size_t i = 0; i < triangles.size(); ++i)
     for (const Vec& p : {triangles[i].a, triangles[i].b, triangles[i].c}) boxes[i].take(p), size_ = std::max(size_, largest(p));
+  Box all;
+  for (const Box& b : boxes) all.take(b);
+  low_ = all.low, high_ = all.high;
   build(0, std::uint32_t(triangles.size()), boxes, order);
   triangles_.reserve(triangles.size());
   for (const std::uint32_t i : order) triangles_.push_back(triangles[i]);

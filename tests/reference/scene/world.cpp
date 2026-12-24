@@ -66,27 +66,86 @@ std::uint64_t& Stage::rays() {
   return n;
 }
 
-Stage::Stage(World world, int threads) : world_(std::move(world)) {
+namespace {
+void check(const Body& body) {
+  const Shape& s = *body.shape;
+  if ((!s.normals.empty() && s.normals.size() != s.points.size()) || (!s.colors.empty() && s.colors.size() != s.points.size()))
+    throw std::runtime_error(body.name + ": normals or colours that are not one for each corner");
+  for (const auto& t : s.triangles)
+    for (const std::uint32_t k : t)
+      if (k >= s.points.size() || !finite(body.place.point(s.points[k]))) throw std::runtime_error(body.name + ": a corner that is no point");
+}
+void add(std::vector<Triangle>& all, const Shape& s, const Place& p, std::uint32_t node) {
+  for (std::uint32_t i = 0; i < s.triangles.size(); ++i) {
+    const auto& t = s.triangles[i];
+    all.push_back({p.point(s.points[t[0]]), p.point(s.points[t[1]]), p.point(s.points[t[2]]), node, i});
+  }
+}
+}  // namespace
+
+bool Trees::still(const Body& body) const { return std::binary_search(nodes_.begin(), nodes_.end(), body.node); }
+
+Trees::Trees(std::span<const World> instants) {
+  struct Seen {
+    const Body* first;
+    std::size_t times;
+    bool same;
+  };
+  std::map<std::uint32_t, Seen> seen;
+  for (const World& w : instants)
+    for (const Body& b : w.bodies) {
+      check(b);
+      const auto [it, fresh] = seen.try_emplace(b.node, Seen{&b, 0, true});
+      ++it->second.times;
+      if (!fresh && !(it->second.first->shape == b.shape && it->second.first->place == b.place)) it->second.same = false;
+    }
   std::vector<Triangle> all;
+  for (const auto& [node, s] : seen)
+    if (s.same && s.times == instants.size()) nodes_.push_back(node), add(all, *s.first->shape, s.first->place, node);
+  still_ = std::make_shared<const Tree>(std::move(all));
+  for (const World& w : instants)
+    for (const Body& b : w.bodies)
+      if (!still(b) && !moving_.contains(b.shape.get())) {
+        std::vector<Triangle> own;
+        add(own, *b.shape, {}, 0);
+        moving_[b.shape.get()] = std::make_shared<const Tree>(std::move(own));
+      }
+}
+
+namespace {
+/// A world made by hand has no package's nodes: each of its bodies is one.
+World& numbered(World& w) {
+  for (std::uint32_t b = 0; b < w.bodies.size(); ++b) w.bodies[b].node = b;
+  return w;
+}
+}  // namespace
+Stage::Stage(World world, int threads) : Stage(numbered(world), Trees(std::span(&numbered(world), 1)), threads) {}
+
+Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(world)), still_(trees.all_still()) {
   std::set<double> by_roughness;
   for (std::uint32_t b = 0; b < world_.bodies.size(); ++b) {
     const Body& body = world_.bodies[b];
-    if ((!body.normals.empty() && body.normals.size() != body.points.size()) || (!body.colors.empty() && body.colors.size() != body.points.size()))
-      throw std::runtime_error(body.name + ": normals or colours that are not one for each corner");
-    for (std::uint32_t i = 0; i < body.triangles.size(); ++i) {
-      const auto& t = body.triangles[i];
-      for (const std::uint32_t k : t)
-        if (k >= body.points.size() || !finite(body.points[k])) throw std::runtime_error(body.name + ": a corner that is no point");
-      all.push_back({body.points[t[0]], body.points[t[1]], body.points[t[2]], b, i});
+    if (body.node >= body_of_.size()) body_of_.resize(body.node + 1);
+    body_of_[body.node] = b;
+    if (!trees.still(body) && !body.shape->triangles.empty()) {
+      Mover m{b, trees.of(body.shape), body.place.inverse(), {1e300, 1e300, 1e300}, {-1e300, -1e300, -1e300}};
+      if (!finite(m.back.at) || !finite(m.back.x)) continue;  // drawn as nothing: flat, or without size
+      const Vec low = m.tree->low(), high = m.tree->high();
+      for (int k = 0; k < 8; ++k) {
+        const Vec p = body.place.point({k & 1 ? high.x : low.x, k & 2 ? high.y : low.y, k & 4 ? high.z : low.z});
+        const double stray = 1e-13 * (1 + largest(p));
+        m.low = {std::min(m.low.x, p.x - stray), std::min(m.low.y, p.y - stray), std::min(m.low.z, p.z - stray)};
+        m.high = {std::max(m.high.x, p.x + stray), std::max(m.high.y, p.y + stray), std::max(m.high.z, p.z + stray)};
+      }
+      movers_.push_back(std::move(m));
     }
     by_roughness.insert(body.roughness);
     double grain = 0;
-    if (body.formula)
-      for (const auto& t : body.triangles)
-        for (int k = 0; k < 3; ++k) grain = std::max(grain, length(body.points[t[std::size_t(k)]] - body.points[t[std::size_t((k + 1) % 3)]]));
+    if (const Shape& s = *body.shape; s.formula)
+      for (const auto& t : s.triangles)
+        for (std::size_t k = 0; k < 3; ++k) grain = std::max(grain, length(body.place.direction(s.points[t[k]] - s.points[t[(k + 1) % 3]])));
     grain_.push_back(4 * grain);
   }
-  tree_ = Tree(std::move(all));
   // A lobe's table costs a second or two, and is the same for every scene.
   static std::mutex mutex;
   static std::map<double, std::shared_ptr<const Lobe>> made;
@@ -97,7 +156,7 @@ Stage::Stage(World world, int threads) : world_(std::move(world)) {
   std::atomic<std::size_t> next = 0;
   {
     std::vector<std::jthread> pool;
-    for (int i = 0; i < std::max(1, threads); ++i)
+    for (std::size_t i = 0; i < std::min(todo.size(), std::size_t(std::max(1, threads))); ++i)
       pool.emplace_back([&] {
         for (std::size_t k; (k = next++) < todo.size();) *todo[k].second = std::make_shared<const Lobe>(todo[k].first);
       });
@@ -106,6 +165,27 @@ Stage::Stage(World world, int threads) : world_(std::move(world)) {
   const Sky& s = world_.sky;
   skylit_ = largest(s.overhead) > 0 || largest(s.horizon) > 0 || largest(s.ground) > 0;
   filled_ = largest(world_.fill.radiance) > 0;
+}
+
+template <class F>
+void Stage::walk(const Ray& ray, double reach, F&& met) const {
+  still_->walk(ray, reach, [&](Meeting m, double& r) {
+    m.body = body_of_[m.triangle->node];
+    met(m, r), reach = r;
+  });
+  for (const Mover& o : movers_) {
+    double near = 0, far = reach;
+    for (int k = 0; k < 3; ++k) {
+      const double d = std::fabs(ray.along[k]) < 1e-300 ? 1e-300 : ray.along[k], a = (o.low[k] - ray.from[k]) / d, b = (o.high[k] - ray.from[k]) / d;
+      near = std::max(near, std::min(a, b)), far = std::min(far, std::max(a, b));
+    }
+    if (!(near <= far)) continue;
+    // Its own space keeps the ray's distances: the direction is carried there with its length.
+    o.tree->walk({o.back.point(ray.from), o.back.direction(ray.along)}, reach, [&](Meeting m, double& r) {
+      m.body = o.body;
+      met(m, r), reach = r;
+    });
+  }
 }
 
 /// A point of a surface as its light needs it.
@@ -140,25 +220,27 @@ struct Stage::Spot {
 
 /// Whether a ray from a formula's own point meets one of its triangles only because they lie a little beside the formula.
 bool Stage::own_grain(const Spot& s, const Vec& way, const Meeting& m) const {
-  if (m.triangle->body != s.body || !(m.at < grain_[s.body])) return false;
+  if (m.body != s.body || !(m.at < grain_[s.body])) return false;
   // The formula met from there (Newton): another place on it, ahead, or the ray's own start. Where it is the start, the
   // other place may still be a little farther on, so the search begins there too.
   const Body& body = world_.bodies[s.body];
-  const auto& corner = body.triangles[m.triangle->index];
-  const auto &a = body.places[corner[0]], &b = body.places[corner[1]], &c = body.places[corner[2]];
+  const Shape& shape = *body.shape;
+  const auto& corner = shape.triangles[m.triangle->index];
+  const auto &a = shape.places[corner[0]], &b = shape.places[corner[1]], &c = shape.places[corner[2]];
   const auto place = [&](std::size_t k) { return a[k] * (1 - m.b - m.c) + b[k] * m.b + c[k] * m.c; };
   const double u0 = place(0), v0 = place(1);
   for (const double far : {1.0, 2.0, 4.0, 8.0}) {
     double u = s.place[0] + (u0 - s.place[0]) * far, v = s.place[1] + (v0 - s.place[1]) * far, t = m.at * far;
     for (int i = 0; i < 12; ++i) {
-      const auto [p, du, dv] = body.formula->moves(u, v);
+      const auto own = shape.formula->moves(u, v);
+      const Vec p = body.place.point(own[0]), du = body.place.direction(own[1]), dv = body.place.direction(own[2]);
       const Vec off = s.at + way * t - p, side = cross(du, dv);  // du δu + dv δv − way δt = off
       const double det = -dot(side, way);
       if (!(std::fabs(det) > 0) || !finite(off)) break;
       const double dt = dot(side, off) / det;
       u -= dot(cross(off, dv), way) / det, v -= dot(cross(du, off), way) / det, t += dt;
       if (!(std::fabs(dt) < 1e-12 * (1 + largest(p)))) continue;
-      if (t > 1e-6 * grain_[s.body] && body.formula->has(u, v)) return false;
+      if (t > 1e-6 * grain_[s.body] && shape.formula->has(u, v)) return false;
       break;
     }
   }
@@ -168,8 +250,8 @@ bool Stage::own_grain(const Spot& s, const Vec& way, const Meeting& m) const {
 double Stage::open(const Spot& s, const Vec& way, double reach) const {
   ++rays();
   double left = 1;
-  tree_.walk({s.at, way}, reach, [&](const Meeting& m, double& r) {
-    const Body& b = world_.bodies[m.triangle->body];
+  walk({s.at, way}, reach, [&](const Meeting& m, double& r) {
+    const Body& b = world_.bodies[m.body];
     if (!b.casts_shadows || b.display_referred || own_grain(s, way, m)) return;
     left *= 1 - b.opacity;
     if (left <= 0) r = 0;
@@ -183,8 +265,8 @@ Stage::Around Stage::around(const Spot& s, const Vec& way) const {
   double nearest = std::numeric_limits<double>::infinity();
   thread_local std::vector<std::pair<double, double>> thin;  // see-through ones: how far off, what they let by
   thin.clear();
-  tree_.walk({s.at, way}, nearest, [&](const Meeting& m, double& r) {
-    const Body& b = world_.bodies[m.triangle->body];
+  walk({s.at, way}, nearest, [&](const Meeting& m, double& r) {
+    const Body& b = world_.bodies[m.body];
     if (b.display_referred || own_grain(s, way, m)) return;
     if (b.opacity >= 1) nearest = r = m.at;
     else if (b.casts_shadows) thin.push_back({m.at, 1 - b.opacity});
@@ -343,28 +425,32 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
 
 /// The point of a surface that `v` looks at.
 Stage::Spot Stage::spot(const Meeting& hit, const Vec& v) const {
-  const Triangle& t = *hit.triangle;
-  const Body& body = world_.bodies[t.body];
+  const Body& body = world_.bodies[hit.body];
+  const Shape& shape = *body.shape;
+  const auto& corner = shape.triangles[hit.triangle->index];
   Spot s;
-  const auto& corner = body.triangles[t.index];
   const auto mixed = [&](const auto& of) { return of[corner[0]] * (1 - hit.b - hit.c) + of[corner[1]] * hit.b + of[corner[2]] * hit.c; };
-  Vec p = t.a * (1 - hit.b - hit.c) + t.b * hit.b + t.c * hit.c, g = unit(cross(t.b - t.a, t.c - t.a)), n = g;
-  double side = dot(g, v) < 0 ? -1 : 1, value = 0;
-  if (body.formula) {
-    const auto &a = body.places[corner[0]], &b = body.places[corner[1]], &c = body.places[corner[2]];
+  const auto front = [&](const Vec& own) { return unit(body.place.normal(own)); };
+  Vec p = mixed(shape.points), n, g = cross(shape.points[corner[1]] - shape.points[corner[0]], shape.points[corner[2]] - shape.points[corner[0]]);
+  n = g;
+  double value = 0;
+  if (shape.formula) {
+    const auto &a = shape.places[corner[0]], &b = shape.places[corner[1]], &c = shape.places[corner[2]];
     const auto along = [&](std::size_t k) { return a[k] * (1 - hit.b - hit.c) + b[k] * hit.b + c[k] * hit.c; };
     s.place = {along(0), along(1)};
-    const Formula::At at = body.formula->at(s.place[0], s.place[1]);
-    if (finite(at.point) && finite(at.normal)) p = at.point, n = g = at.normal, value = at.value, side = dot(g, v) < 0 ? -1 : 1;
+    const Formula::At at = shape.formula->at(s.place[0], s.place[1]);
+    if (finite(at.point) && finite(at.normal)) p = at.point, n = g = at.normal, value = at.value;
   } else {
-    if (!body.normals.empty())
-      if (const Vec m = mixed(body.normals); dot(m, m) > 0) n = unit(m);
-    if (!body.values.empty()) value = mixed(body.values);
+    if (!shape.normals.empty())
+      if (const Vec m = mixed(shape.normals); dot(m, m) > 0) n = m;
+    if (!shape.values.empty()) value = mixed(shape.values);
   }
+  p = body.place.point(p), g = front(g), n = front(n);
+  const double side = dot(g, v) < 0 ? -1 : 1;
   g = g * side, n = n * side;
 
-  s.body = t.body, s.at = p + g * (1e-9 * (1 + largest(p))), s.g = g, s.frame = Frame(n), s.lobe = lobes_[t.body].get();
-  s.color = body.palette ? body.palette->color(value, body.color) : body.colors.empty() ? body.color : mixed(body.colors);
+  s.body = hit.body, s.at = p + g * (1e-9 * (1 + largest(p))), s.g = g, s.frame = Frame(n), s.lobe = lobes_[hit.body].get();
+  s.color = body.palette ? body.palette->color(value, body.color) : shape.colors.empty() ? body.color : mixed(shape.colors);
   s.emission = body.emission;
   s.v = s.frame.in(v);
   s.nv = std::max(s.v.z, kLeastFacing);
@@ -395,16 +481,19 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   thread_local std::vector<Meeting> met;
   met.clear();
   constexpr double kSame = 1e-12;
-  tree_.walk({ray.from + ray.along * cam.near, ray.along}, cam.far - cam.near, [&](const Meeting& m, double& reach) {
-    const Triangle& t = *m.triangle;
-    const Body& body = world_.bodies[t.body];
-    if (!body.double_sided && !(dot(cross(t.b - t.a, t.c - t.a), ray.along) < 0)) return;
+  walk({ray.from + ray.along * cam.near, ray.along}, cam.far - cam.near, [&](const Meeting& m, double& reach) {
+    const Body& body = world_.bodies[m.body];
+    if (!body.double_sided) {
+      const auto& t = body.shape->triangles[m.triangle->index];
+      const auto& p = body.shape->points;
+      if (!(dot(body.place.normal(cross(p[t[1]] - p[t[0]], p[t[2]] - p[t[0]])), ray.along) < 0)) return;
+    }
     met.push_back(m);
     if (body.opacity >= 1) reach = m.at * (1 + kSame);
   });
   std::sort(met.begin(), met.end(), [](const Meeting& a, const Meeting& b) { return a.at < b.at; });
   for (std::size_t i = 1; i < met.size(); ++i)
-    for (std::size_t j = i; j && met[j].at <= met[j - 1].at * (1 + kSame) && met[j].triangle->body > met[j - 1].triangle->body; --j)
+    for (std::size_t j = i; j && met[j].at <= met[j - 1].at * (1 + kSame) && met[j].body > met[j - 1].body; --j)
       std::swap(met[j], met[j - 1]);
 
   Seen out;
@@ -412,7 +501,7 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   const Vec v = -unit(ray.along);
   std::uint32_t pair = 2;
   for (const Meeting& m : met) {
-    const Body& body = world_.bodies[m.triangle->body];
+    const Body& body = world_.bodies[m.body];
     const Spot s = spot(m, v);
     const double share = left * body.opacity;
     if (body.display_referred) out.display += s.color * share;

@@ -58,9 +58,14 @@ void rows(int height, int threads, std::atomic<std::uint64_t>& rays, F&& row) {
 
 }  // namespace
 
-Picture draw(const Stage& stage, const Look& look, const Ask& ask) {
+namespace {
+Picture draw_all(std::span<const Stage* const> instants, const Look& look, const Ask& ask) {
   const auto start = std::chrono::steady_clock::now();
   const int w = ask.width, h = ask.height;
+  const Stage& stage = *instants[0];
+  const auto instant = [&](const Point& p) -> const Stage& {
+    return instants.size() == 1 ? stage : *instants[std::min(instants.size() - 1, std::size_t(p.pair(1).a * double(instants.size())))];
+  };
   const auto at = [&](int x, int y) { return std::size_t(y) * std::size_t(w) + std::size_t(x); };
   const double aspect = double(w) / h;
   const auto wanted = [&](int x, int y) { return ask.only.empty() || ask.only[at(x, y)]; };
@@ -76,7 +81,7 @@ Picture draw(const Stage& stage, const Look& look, const Ask& ask) {
       for (std::uint32_t i = from; i < to; ++i) {
         const Point point(mix(pixel + b), i);
         const Pair p = point.pair(0);
-        batch[b].add(stage.see((x + p.a) / w, (y + p.b) / h, aspect, point, search));
+        batch[b].add(instant(point).see((x + p.a) / w, (y + p.b) / h, aspect, point, search));
       }
   };
 
@@ -121,7 +126,7 @@ Picture draw(const Stage& stage, const Look& look, const Ask& ask) {
     for (std::uint32_t i = 0; i < ask.least * 4; ++i, ++n) {
       const Point point(pixel, i);
       const Pair p = point.pair(0);
-      const double l = luminance(stage.see((x + p.a) / w, (y + p.b) / h, aspect, point, {.ways = 2, .bend = &bend, .parted = &parted}).light);
+      const double l = luminance(instant(point).see((x + p.a) / w, (y + p.b) / h, aspect, point, {.ways = 2, .bend = &bend, .parted = &parted}).light);
       all += l * l, mean += l;
     }
     parted /= n, mean /= n, all = std::max(0.0, all / n - mean * mean);  // `parted`: the variance of the two ways' mean
@@ -143,7 +148,8 @@ Picture draw(const Stage& stage, const Look& look, const Ask& ask) {
         n = next;
         if (n >= ask.most || largest(judged(batch, n, look).error) <= 0.7 * ask.tolerance) break;
       }
-      need[at(x, y)] = n;
+      // The first few to look good enough do so partly by luck, and more of the same cost little where they are few.
+      need[at(x, y)] = n <= 16 * ask.least ? std::min(2 * n, ask.most) : n;
     }
   });
   rows(h, ask.threads, rays, [&](int y) {
@@ -176,6 +182,17 @@ Picture draw(const Stage& stage, const Look& look, const Ask& ask) {
   out.rays = rays;
   out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   return out;
+}
+}  // namespace
+
+Picture draw(std::span<const std::unique_ptr<const Stage>> instants, const Look& look, const Ask& ask) {
+  std::vector<const Stage*> all;
+  for (const auto& s : instants) all.push_back(s.get());
+  return draw_all(all, look, ask);
+}
+Picture draw(const Stage& stage, const Look& look, const Ask& ask) {
+  const Stage* one = &stage;
+  return draw_all(std::span(&one, 1), look, ask);
 }
 
 }  // namespace palladion::reference::scene

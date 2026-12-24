@@ -14,13 +14,14 @@ struct Ray {
 
 struct Triangle {
   Vec a, b, c;
-  std::uint32_t body = 0, index = 0;  // whose, and which of its triangles
+  std::uint32_t node = 0, index = 0;  // whose, by the package's node, and which of its triangles
 };
 
 /// Where a ray meets a triangle: its distance, and the weights of the corners b and c.
 struct Meeting {
   double at = std::numeric_limits<double>::infinity();
   const Triangle* triangle = nullptr;
+  std::uint32_t body = 0;  // of a stage
   double b = 0, c = 0;
 };
 
@@ -29,6 +30,8 @@ class Tree {
   Tree() = default;
   explicit Tree(std::vector<Triangle> triangles);
   const std::vector<Triangle>& triangles() const { return triangles_; }
+  Vec low() const { return low_; }
+  Vec high() const { return high_; }
 
   /// Calls `met(Meeting, double& reach)` for every triangle the ray meets in (0, reach), in no order; `met` may bring
   /// `reach` nearer. An edge belongs to both its triangles, so nothing passes between them.
@@ -46,6 +49,7 @@ class Tree {
   std::vector<Triangle> triangles_;
   std::vector<Node> nodes_;
   double size_ = 0;  // the largest coordinate
+  Vec low_, high_;
 };
 
 template <class F>
@@ -97,7 +101,7 @@ void Tree::walk(const Ray& ray, double reach, F&& met) const {
         const double det = u + v + w;
         if (det == 0) continue;
         const double at = (u * a[kz] + v * b[kz] + w * c[kz]) * sz / det;
-        if (at > 0 && at < reach) met(Meeting{at, &t, v / det, w / det}, reach);
+        if (at > 0 && at < reach) met(Meeting{at, &t, 0, v / det, w / det}, reach);
       }
     }
     for (int j = 0; j < n; ++j)

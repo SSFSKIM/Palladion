@@ -11,6 +11,7 @@ inline constexpr double kPi = std::numbers::pi;
 
 struct Vec {
   double x = 0, y = 0, z = 0;
+  bool operator==(const Vec&) const = default;
   double operator[](int k) const { return k == 0 ? x : k == 1 ? y : z; }
   Vec& operator+=(const Vec& b) { return x += b.x, y += b.y, z += b.z, *this; }
 };
@@ -48,6 +49,14 @@ struct Place {
   }
   Vec direction(const Vec& d) const { return x * d.x + y * d.y + z * d.z; }
   Vec point(const Vec& p) const { return direction(p) + at; }
+  Place inverse() const {
+    const double d = determinant();
+    const Vec a = cross(y, z) / d, b = cross(z, x) / d, c = cross(x, y) / d;  // the inverse's rows
+    Place p{{a.x, b.x, c.x}, {a.y, b.y, c.y}, {a.z, b.z, c.z}, {}};
+    p.at = -p.direction(at);
+    return p;
+  }
+  bool operator==(const Place&) const = default;
   double determinant() const { return dot(cross(x, y), z); }
   /// A normal by the inverse transpose, its length unspecified, on the side that the map carries it to.
   Vec normal(const Vec& n) const {
