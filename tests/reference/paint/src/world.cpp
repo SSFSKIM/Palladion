@@ -293,7 +293,17 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
   out.error.assign(pixels * 3, 0);
   out.level.assign(pixels, 0);
   std::vector<std::uint8_t> wanted(pixels, 1), unsure(pixels, 0);
-  if (only != nullptr) std::copy_n(only, pixels, wanted.begin());
+  // With the pixels asked for, those beside them, whose changes count for them too.
+  const auto beside = [&](std::size_t p, auto&& fn) {  // p itself and the eight about it
+    const int x = int(p % std::size_t(width)), y = int(p / std::size_t(width));
+    for (int j = std::max(0, y - 1); j <= std::min(height - 1, y + 1); ++j)
+      for (int i = std::max(0, x - 1); i <= std::min(width - 1, x + 1); ++i) fn(std::size_t(j) * std::size_t(width) + std::size_t(i));
+  };
+  if (only != nullptr) {
+    std::fill(wanted.begin(), wanted.end(), std::uint8_t(0));
+    for (std::size_t p = 0; p < pixels; ++p)
+      if (only[p] != 0) beside(p, [&](std::size_t q) { wanted[q] = 1; });
+  }
   const std::array<double, 3> behind{area::decoded(world.background[0]), area::decoded(world.background[1]), area::decoded(world.background[2])};
   int first = 1;
   for (const Layer& l : layers) first = std::max(first, l.moments);
@@ -381,13 +391,19 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
   };
 
   // A pixel's value is as if all three were halved once more than at `at`, by what each of them alone changes; its error is
-  // the sum of those changes. What still changes too much is halved for good, for the pixels where any does.
+  // the sum of those changes, each the largest in it and the pixels beside it: a change goes from too light to too dark
+  // somewhere, and is 0 there without being right. What still changes too much is halved for good, for the pixels where any does.
   const bool lens = std::any_of(layers.begin(), layers.end(), [](const Layer& l) { return l.blurred > 0; });
   const std::array<bool, 3> counts{moves, true, lens};
   Halved at{0, 0, 0};
   std::vector<double> base = render(at);
   std::array<std::vector<double>, 3> next;       // with each halved once more
   std::array<std::vector<double>, 3> change;     // what that changes, of each pixel as it was last seen
+  struct Codes {
+    double most = 0;
+    int halved = 0;  // so often when it was seen
+  };
+  std::array<std::vector<Codes>, 3> codes;
   std::array<bool, 3> stale = counts;
   while (true) {
     for (std::size_t n = 0; n < 3; ++n) {
@@ -396,28 +412,34 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
       ++h[n];
       next[n] = render(h);
       change[n].resize(pixels * 3);
-      for (std::size_t v = 0; v < pixels * 3; ++v)
-        if (wanted[v / 3] != 0) change[n][v] = next[n][v] - base[v];
+      codes[n].resize(pixels);
+      for (std::size_t p = 0; p < pixels; ++p) {
+        if (wanted[p] == 0) continue;
+        codes[n][p] = {0, at[n]};
+        for (std::size_t v = p * 3; v < p * 3 + 3; ++v) {
+          change[n][v] = next[n][v] - base[v];
+          const double c = 255 * std::fabs(area::encoded(next[n][v]) - area::encoded(base[v]));
+          codes[n][p].most = std::max(codes[n][p].most, c <= 255 ? c : 255);  // no NaN is
+        }
+      }
     }
+    if (only != nullptr)
+      for (std::size_t p = 0; p < pixels; ++p) wanted[p] = wanted[p] != 0 && only[p] != 0;
     std::array<bool, 3> halve{false, false, false};
     bool more = false;
     for (std::size_t p = 0; p < pixels; ++p) {
       if (wanted[p] == 0) continue;
       std::array<double, 3> most{0, 0, 0};
-      double worst = 0;
-      for (std::size_t q = 0; q < 3; ++q) {
-        const std::size_t v = p * 3 + q;
-        double is = base[v], off = 0;
-        for (std::size_t n = 0; n < 3; ++n) {
-          if (!counts[n]) continue;
-          const double codes = 255 * std::fabs(area::encoded(base[v] + change[n][v]) - area::encoded(base[v]));
-          is += change[n][v];
-          off += codes;
-          most[n] = std::max(most[n], codes);
-        }
+      for (std::size_t n = 0; n < 3; ++n)
+        if (counts[n])  // one beside it that is no longer halved with it changes by half as much each time, or less
+          beside(p, [&](std::size_t q) { most[n] = std::max(most[n], std::ldexp(codes[n][q].most, codes[n][q].halved - at[n])); });
+      const double worst = std::min(most[0] + most[1] + most[2], 255.0);
+      for (std::size_t v = p * 3; v < p * 3 + 3; ++v) {
+        double is = base[v];
+        for (std::size_t n = 0; n < 3; ++n)
+          if (counts[n]) is += change[n][v];
         out.light[v] = std::max(is, 0.0);
-        out.error[v] = off <= 255 && unsure[p] == 0 ? float(off) : 255.0F;  // no NaN is
-        worst = std::max(worst, off <= 255 ? off : 255);
+        out.error[v] = unsure[p] == 0 ? float(worst) : 255.0F;
       }
       out.level[p] = std::uint8_t(1 + *std::max_element(at.begin(), at.end()));
       if (worst <= options.tolerance_codes || unsure[p] != 0) {
