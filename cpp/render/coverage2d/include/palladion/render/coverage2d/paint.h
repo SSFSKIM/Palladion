@@ -108,11 +108,13 @@ struct Cells {
   }
 };
 struct ImageCopy;  // image.h
+struct LayerView;  // layer_read.h
 struct PlacedPicture {
   std::array<uint32_t, PICTURE_WORDS> place{};       // a blurred picture's or an image's, without its addresses
   std::shared_ptr<const Later<Cells>> kept, narrow;  // either may be missing
   std::shared_ptr<const Later<Cells>> points;        // the narrow one's alphas at the four positions, with PICTURE_POINTS
   std::array<std::shared_ptr<const Later<ImageCopy>>, 2> copies;  // of an image, whose place it then is
+  std::shared_ptr<const LayerView> layer;            // it is a kept layer's, and none of the above
   std::array<int, 4> reach{};                        // the pixels it can show in: from, up to
   std::array<const std::shared_ptr<const PictureWords>, PLACE_ADDRESSES> sources() const;  // as its addresses, null where there is none
 };
@@ -125,6 +127,8 @@ struct Paint {
 
   uint32_t kind() const { return what & 15u; }
   uint32_t blend() const { return PAINT_BLEND(what); }
+  bool pictured() const { return kind() >= PAINT_PICTURE; }
+  bool whole() const { return kind() == PAINT_PICTURE || kind() == PAINT_LAYER; }  // drawn where it reaches, by a draw without a shape of its own
   bool plain() const { return !(what & 255u); }  // solid and normal
   bool opaque() const { return plain() ? color[3] == 1 : (what & PAINT_OPAQUE) != 0; }
 };
@@ -198,14 +202,15 @@ struct PaintTable {
     std::optional<ResidentPlace> resident;
     size_t own = 0;  // else its first word among the frame's own
   };
-  std::vector<std::array<uint32_t, PICTURE_WORDS>> places;  // by picture, without the addresses
+  std::vector<uint32_t> pictures;  // by picture its PAINT_AT; a kept layer's place is among `words`, not `places`
+  std::vector<std::array<uint32_t, PICTURE_WORDS>> places;  // without the addresses
   std::vector<Source> sources;
-  std::vector<std::array<uint32_t, PLACE_ADDRESSES>> reads;  // by picture and address: 1 + a source; 0: none
+  std::vector<std::array<uint32_t, PLACE_ADDRESSES>> reads;  // by place and address: 1 + a source; 0: none
   size_t own_words = 0;
   size_t picture_words() const { return places.size() * PICTURE_WORDS + own_words; }
   void put_pictures(std::byte* to) const;  // the places, then the words, which are made here
   // The addresses of a picture's place, that of the words behind the places and the set's being given.
-  std::array<uint64_t, PLACE_ADDRESSES> addresses(size_t picture, uint64_t own, std::span<const uint64_t> resident) const;
+  std::array<uint64_t, PLACE_ADDRESSES> addresses(size_t place, uint64_t own, std::span<const uint64_t> resident) const;
 };
 PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPlaces* resident = nullptr);
 // A draw's row.

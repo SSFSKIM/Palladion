@@ -30,7 +30,8 @@ static_assert(layout::g::size == sizeof(ComposePush) && layout::g::offset::found
               layout::g::offset::columns == offsetof(ComposePush, columns) &&
               layout::g::offset::base == offsetof(ComposePush, base) &&
               layout::g::offset::ids == offsetof(ComposePush, ids) && layout::g::offset::ends == offsetof(ComposePush, ends) &&
-              layout::g::offset::one == offsetof(ComposePush, one) && layout::g::offset::places == offsetof(ComposePush, places));
+              layout::g::offset::one == offsetof(ComposePush, one) && layout::g::offset::places == offsetof(ComposePush, places) &&
+              layout::g::offset::products == offsetof(ComposePush, products));
 static_assert(shaders::push::coverage2d_places::g::size == sizeof(PlacesPush));
 static_assert(kMostLevels == 16);  // coverage2d_levels.slang's kMostBelow
 
@@ -85,6 +86,7 @@ Fragment plan_records(std::span<const NodeShape> shapes, const PlanContext& pc, 
     p.uses.push_back({SlotRef::own(uint32_t(f.slots.size())), Write, gpu::kStageCompute});
     f.slots.push_back({"found", gpu::SlotKind::Bytes, gpu::Memory::Readback});
   }
+  if (const uint32_t layers = layers_of(shapes.front())) read_products(f, p, 0, layers);
   f.passes.push_back(std::move(p));
   return f;
 }
@@ -103,6 +105,24 @@ Drawn drawn(const void* frame, std::span<const Node* const> nodes) {
   return {data, hash, *s};
 }
 
+uint64_t pixel_bytes(const StepData& step) {
+  return std::max<uint64_t>(1, step.lists.stored_tiles()) * regions::kOverlayTile * regions::kOverlayTile * 16;
+}
+// Room for the tiles that are stored and no more, where a blurred frame has an overlay for each step of its shutter: eight
+// whole ones were a fifth of its memory. One overlay has room for all, since counting the stored tiles takes drawing the
+// step, and this is asked before it is known whether the picture is kept from an earlier frame.
+bool one_overlay(const regions::FrameContext& ctx) { return ctx.description->overlay.size() < 2; }
+std::vector<std::vector<uint64_t>> outputs_records(const SizeContext& c) {
+  uint64_t pixels = regions::overlay_pixel_bytes(c.width, c.height);
+  try {
+    const regions::FrameContext& ctx = regions::FrameContext::from(c.frame);
+    if (!one_overlay(ctx))
+      if (const StepData* step = frame_data(ctx).build(step_of(c.nodes), ctx); step && step->error.empty()) pixels = pixel_bytes(*step);
+  } catch (const std::exception&) {  // `sizes` says why
+  }
+  return {{pixels, regions::overlay_tile_bytes(c.width, c.height)}, {}};
+}
+
 template <class Fill>
 Sizes sizes(const SizeContext& c, Fill&& fill) {
   Sizes s;
@@ -117,7 +137,7 @@ Sizes sizes(const SizeContext& c, Fill&& fill) {
     if (s.error.empty() && step->lists.paints.places.size() > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in a step";
     if (!s.error.empty()) return s;
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
-    uint64_t largest = regions::overlay_pixel_bytes(c.width, c.height);
+    uint64_t largest = one_overlay(ctx) ? regions::overlay_pixel_bytes(c.width, c.height) : pixel_bytes(*step);
     for (const uint64_t n : s.slots) largest = std::max(largest, n);
     if (largest > limit)
       s.error = "coverage2d: a buffer of " + std::to_string(largest) + " bytes; the device binds at most " + std::to_string(limit);
@@ -143,6 +163,7 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
     for (const size_t bytes : {n.tiles, n.words, n.paints}) s.slots.push_back(std::max<uint64_t>(bytes, 4));
     s.slots.push_back(places_bytes(l.paints));
     if (o.found) s.slots.push_back(tiles * kFoundWords * 4);
+    if (const size_t layers = c.nodes.front()->inputs.at(0).size()) s.slots.push_back(product_table_bytes(0, layers));
     const ListWork &e = l.edged_work, &x = l.complex_work;
     s.counts = {{kTiles, tiles + edged + complex, 1},
                 {kEdgedTiles, edged, std::min(edged, 1u)},
@@ -178,7 +199,8 @@ void record_records(RecordContext& c, const Options& o) {
   if (c.tmpl.name == kPlacesPass)
     return record_places(c, l.paints, 4 * l.places, c.pipelines[kPipelines + kPaintPipelines + kLevelPipelines]);
   uint32_t next = kUseRest;
-  const bool ids = c.uses.size() > size_t(kUseRest) + (o.found ? 1 : 0);
+  const std::vector<UseTemplate>& uses = c.tmpl.uses;
+  const bool ids = uses.size() > kUseRest && uses[kUseRest].slot == SlotRef::output(Port::Ids);
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   ComposePush p;
@@ -190,6 +212,7 @@ void record_records(RecordContext& c, const Options& o) {
   p.records = e->address(c.uses[kUseMain][regions::OverlayTiles]);
   if (ids) p.ids = e->handle(c.uses[next++][0]);
   if (o.found) p.found = e->address(c.uses[next][0]);
+  p.products = write_products(c, *e);
   p.width = c.width, p.height = c.height;
   p.values = l.values.first;
   p.empties = l.empty.count, p.flats = l.flat.count, p.edged = l.edged.first;
@@ -229,6 +252,24 @@ void record_records(RecordContext& c, const Options& o) {
 std::shared_ptr<const gpu::ShaderModule> parts::paint_kernels(const Options& o) {
   return o.paint_module ? o.paint_module : shaders::coverage2d_compose_paint();
 }
+uint32_t parts::layers_of(const NodeShape& s) { return s.inputs.empty() ? 0 : uint32_t(s.inputs[0].size()); }
+void parts::read_products(Fragment& f, PassTemplate& p, uint32_t runs, uint32_t layers) {
+  p.table = uint32_t(f.slots.size());
+  f.slots.push_back({"products", gpu::SlotKind::Bytes, gpu::Memory::Stream});
+  p.uses.push_back({SlotRef::own(*p.table), gpu::Access::Read, gpu::kStageCompute});
+  for (uint32_t k = 0; k < runs; ++k)
+    for (const uint32_t part : {regions::OverlayPixels, regions::OverlayTiles}) p.uses.push_back({SlotRef::input(1, int32_t(k), part), gpu::Access::Read, gpu::kStageCompute});
+  for (uint32_t k = 0; k < layers; ++k) p.uses.push_back({SlotRef::input(0, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
+}
+uint64_t parts::product_table_bytes(size_t runs, size_t layers) { return 8 * (2 * uint64_t(runs) + layers); }
+uint64_t parts::write_products(const RecordContext& c, const gpu::PassEncoder& e) {
+  const TableRow row = c.table(e);
+  for (size_t k = 0, n = row.bytes.size() / 8, first = c.uses.size() - n; k < n; ++k) {  // they are its last uses
+    const uint64_t at = e.address(c.uses[first + k][0]);
+    std::memcpy(row.bytes.data() + 8 * k, &at, 8);
+  }
+  return row.address;
+}
 gpu::ComputePipelineDesc parts::places_kernel(std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules) {
   modules.push_back(shaders::coverage2d_places());
   return {modules.back(), "picture_places", "coverage2d.places"};
@@ -245,17 +286,18 @@ PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, 
   p.uses = {{SlotRef::own(paints), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::own(places), gpu::Access::Write, gpu::kStageCompute}};
   return p;
 }
-void parts::record_places(RecordContext& c, const PaintTable& table, uint64_t at, gpu::Pipeline* pipeline) {
+void parts::record_places(RecordContext& c, const PaintTable& table, uint64_t at, gpu::Pipeline* pipeline, bool residents) {
   std::vector<uint64_t> resident;
   if (table.places.empty()) {  // every pass is opened
     if (gpu::PassEncoder* e = c.open()) e->end();
     return;
   }
-  if (const auto& set = frame_data(regions::FrameContext::from(c.frame)).residents())
-    for (const gpu::Pin& pin : set->pin(c)) {
-      if (!pin.ok()) return;  // the recording is refused
-      resident.push_back(pin.address);
-    }
+  if (residents)
+    if (const auto& set = frame_data(regions::FrameContext::from(c.frame)).residents())
+      for (const gpu::Pin& pin : set->pin(c)) {
+        if (!pin.ok()) return;  // the recording is refused
+        resident.push_back(pin.address);
+      }
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   PlacesPush p;
@@ -282,9 +324,11 @@ uint32_t parts::point_samples() {
 void register_coverage2d(Registry& r, const Options& o) {
   if (!r.form(regions::kOverlayTiled)) throw std::logic_error("coverage2d: register the composite first, with its overlay forms");
   if (o.found && !o.module) throw std::logic_error("coverage2d: the counts found need the check build");
+  ensure_layer_form(r);
   const auto module = o.module ? o.module : shaders::coverage2d_compose();
   // First, so that it is the group's choice wherever it fits.
   std::string error;
+  if (!r.add_implementation(stack_member(), &error)) throw std::logic_error(error);
   if (o.members != Options::Members::Records)
     for (const bool folds : {false, true})
       if (!r.add_implementation(front_member(o, folds), &error)) throw std::logic_error(error);
@@ -307,6 +351,7 @@ void register_coverage2d(Registry& r, const Options& o) {
   }
   i.exec.plan = [o](auto shapes, const PlanContext& pc) { return plan_records(shapes, pc, o); };
   i.exec.sizes = [o](const SizeContext& c) { return sizes_records(c, o); };
+  i.exec.outputs = outputs_records;
   i.exec.cpu = cpu_records;
   i.exec.record = [o](RecordContext& c) { record_records(c, o); };
   if (!r.add_implementation(i, &error)) throw std::logic_error(error);

@@ -4,6 +4,7 @@
 #include <map>
 #include <set>
 
+#include "kept_scenes.h"
 #include "node_fixture.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
@@ -40,8 +41,9 @@ regions::ResourceFn nothing() {
 TEST(CoverageNode, OneMemberOfAGroupNoPresetNames) {
   const auto reg = registry();
   const auto members = reg->members(kKind, kGroup);
-  ASSERT_EQ(members.size(), 1u);
-  EXPECT_EQ(members[0]->id, kRecords);
+  ASSERT_EQ(members.size(), 2u);
+  EXPECT_EQ(members[0]->id, kStack);
+  EXPECT_EQ(members[1]->id, kRecords);
   for (const auto* m : members) {
     EXPECT_EQ(m->forms.main, regions::kOverlayTiled);
     EXPECT_EQ(m->forms.ids, graph::kIds);
@@ -349,11 +351,12 @@ TEST(CoverageNode, ARetryDrawsAndSendsNothingAgain) {
 TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
   const auto reg = registry(fronted());
   const auto members = reg->members(kKind, kGroup);
-  ASSERT_EQ(members.size(), 3u);
-  EXPECT_EQ(members[0]->id, kFront);
-  EXPECT_EQ(members[1]->id, kFrontGroups);
+  ASSERT_EQ(members.size(), 4u);
+  EXPECT_EQ(members[0]->id, kStack);
+  EXPECT_EQ(members[1]->id, kFront);
+  EXPECT_EQ(members[2]->id, kFrontGroups);
   for (const auto* m : members) EXPECT_EQ(m->forms, members[0]->forms);
-  for (const auto& module : members[1]->exec.modules) EXPECT_TRUE(module->noContract) << module->id;
+  for (const auto& module : members[2]->exec.modules) EXPECT_TRUE(module->noContract) << module->id;
   const scene::Draw2 one = square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1);
   const Frame shallow = frame({{one}}), deep = frame({std::vector<scene::Draw2>(G2_MAX_ENT + 1, one)});
   for (const DeviceClass c : kClasses)
@@ -403,6 +406,94 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
   EXPECT_NE(in.error.find("P6 entries"), std::string::npos) << in.error;
 }
 
+// A step with kept layers is one pass that lays them and what its runs show, each a node of its own; what shows nothing is
+// in neither. A draw that blends by what lies below it is one run with all of that.
+TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
+  testing::KeptScenes make(3);
+  const auto ground = make.content(200, 2, true, false), small = make.content(20, 2, false, false);
+  using K = testing::KeptScenes;
+  const auto layer = [](const K::Content& c, double x, uint32_t entity) { return K::layer(c, K::even(1, 0, false, x, 0), 1, entity); };
+  const scene::Draw2 one = square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 9);
+  auto clear = one, shade = one, light = layer(small, 3, 3);
+  clear.opacity = 0;
+  shade.blend = schema::BlendMode::Multiply;
+  light.blend = schema::BlendMode::Plus;
+  const auto below = layer(ground, 0, 1), over = layer(small, 5.5, 2), beside = layer(small, 4000, 4);
+  struct Found {
+    std::vector<uint32_t> under;  // by run
+    std::vector<size_t> draws;
+    uint32_t layers = 0;
+    bool operator==(const Found&) const = default;
+  };
+  const auto found = [&](std::vector<scene::Draw2> draws, std::vector<scene::DrawGroup> groups = {}) {
+    const Frame d = K::frame(std::move(draws), 160, 96, std::move(groups));
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+    NodeFrame f(*dev, registry(fronted()), d, nothing(), {160, 96});
+    EXPECT_TRUE(f.error.empty()) << f.error;
+    const auto in = graph::instantiate(f.ic);
+    EXPECT_TRUE(in.instance) << in.error;
+    if (!in.instance) return Found{};
+    const auto r = record_unit(f, *in.instance, 0);
+    EXPECT_TRUE(r.error.empty()) << r.error;
+    if (r.frame) r.frame->release();
+    const FrameLayers::Step* s = f.data->cut(d->overlay[0]->hash);
+    const graph::Unit& u = in.instance->units.at(0);
+    EXPECT_EQ(node_passes(u, kStackPass).size(), s ? 1u : 0u);
+    const size_t drawn = node_passes(u, "coverage2d.draws").size() + node_passes(u, kComposePass).size();
+    if (!s) {
+      EXPECT_EQ(drawn, 1u);
+      return Found{};
+    }
+    Found out{s->stack->under, {}, uint32_t(s->stack->paints.size())};
+    std::set<ir::Hash> steps;  // two runs of the same draws are one node
+    for (uint32_t k = 0; k < s->runs; ++k) {
+      const auto& run = *f.data->drawn()->overlay[s->first + k];
+      out.draws.push_back(run.draws.size()), steps.insert(run.hash);
+    }
+    EXPECT_EQ(drawn, steps.size());
+    return out;
+  };
+  EXPECT_EQ(found({below, over, clear, beside}), (Found{{}, {}, 2}));
+  EXPECT_EQ(found({below, over, clear, beside, one, over}), (Found{{2}, {1}, 3}));
+  EXPECT_EQ(found({below, over, light, one, over}), (Found{{2}, {2}, 3}));  // one that adds light is as any draw
+  EXPECT_EQ(found({one, below, clear, one, beside, one, over, one}), (Found{{0, 1, 2}, {1, 2, 1}, 2}));
+  EXPECT_EQ(found({below, one, over, shade, one, over, one}), (Found{{0, 1}, {5, 1}, 1}));
+  EXPECT_EQ(found({below, shade}), Found{});
+  EXPECT_EQ(found({below, over, one}, {{.first = 0, .last = 2, .opacity = .5f}}), Found{});
+  // One set apart is as one draw; a multiplied one inside it needs nothing of what is below the group. A clip holds all of its.
+  EXPECT_EQ(found({below, shade, over, one, over}, {{.first = 1, .last = 4, .opacity = .5f}}), (Found{{1}, {3}, 2}));
+  EXPECT_EQ(found({over, one, shade, one, over}, {{.first = 1, .last = 4, .clipped = true}}), (Found{{0}, {4}, 1}));
+  // Past the most runs the lowest are one.
+  EXPECT_EQ(found({one, over, one, over, one, over, one, over, one, over, one, over}), (Found{{0, 1, 2, 3}, {5, 1, 1, 1}, 4}));
+}
+
+// Of layers that would take more than a frame's share of memory the largest are drawn in the frame, whoever drew before.
+TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
+  coverage2d::testing::KeptScenes make(7);
+  const std::array contents{make.content(400, 3, true, false), make.content(60, 3, true, false)};
+  std::vector<scene::Draw2> draws;
+  for (uint32_t i = 0; i < 2; ++i) draws.push_back(coverage2d::testing::KeptScenes::layer(contents[i], coverage2d::testing::KeptScenes::even(1, 0, false, 3, 0), 1, i + 1, .5f));
+  const auto f = coverage2d::testing::KeptScenes::frame(std::move(draws), 160, 96);
+  const auto store = std::make_shared<LayerStore>();
+  const auto read = [&](uint64_t most, const std::shared_ptr<LayerStore>& by) {
+    std::vector<ir::Hash> out;
+    if (const auto got = read_layers(*f, 160, 96, coverage2d::testing::scene_images, by, nullptr, nullptr, most); got.layers) {
+      EXPECT_TRUE(got.data);
+      for (const auto& c : got.layers->contents) out.push_back(c->hash);
+    }
+    return out;
+  };
+  EXPECT_EQ(read(kMostLayerBytes, store).size(), 2u);
+  uint64_t bytes = 0;
+  const auto all = read_layers(*f, 160, 96, coverage2d::testing::scene_images, store);
+  for (const LayerName& n : all.layers->steps.at(0).laid.names)
+    if (const auto facts = all.data->facts(n, coverage2d::testing::scene_images)) bytes += 4 * (facts->place.first() + facts->words);
+  EXPECT_EQ(read(bytes, store).size(), 2u);
+  EXPECT_EQ(read(bytes - 1, store), std::vector{contents[1]->hash});
+  EXPECT_EQ(read(bytes - 1, std::make_shared<LayerStore>()), std::vector{contents[1]->hash});
+  EXPECT_TRUE(read(16, store).empty());
+}
+
 // Of what the front passes could draw, the CPU keeps the steps of few points, unless the frame leaves those to the GPU.
 TEST(CoverageNode, AStepOfFewPointsIsTheCpusWhereTheFrameSaysSo) {
   const scene::Draw2 one = square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1);
@@ -422,6 +513,17 @@ TEST(CoverageNode, AStepOfFewPointsIsTheCpusWhereTheFrameSaysSo) {
     EXPECT_EQ(f.fronted(*in.instance), d == enough);
     EXPECT_EQ(f.data->find_front(d->overlay[0]->hash) != nullptr, d == enough);  // nor is its input laid out
   }
+  // The steps of a blurred frame count together, equal ones once; one that draws nothing stays the CPU's.
+  scene::Draw2 moved = one;
+  moved.transform[4] += .5f;
+  for (const auto& [d, front] : {std::pair{frame({{one}, {moved}}), true}, {frame({{one}, {one}}), false}, {frame({{one}, {moved}, {clear}}), true}}) {
+    NodeFrame f(*dev, reg, d, nothing(), {160, 96}, uint32_t(d->overlay.size()));
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const auto in = graph::instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(f.data->find_front(d->overlay[0]->hash) != nullptr, front);
+    if (d->overlay.size() == 3) EXPECT_EQ(f.data->find_front(d->overlay[2]->hash), nullptr);
+  }
   // As shipped, neither is enough.
   NodeFrame f(*dev, registry(Options{}), enough, nothing(), {160, 96});
   ASSERT_TRUE(f.error.empty()) << f.error;
@@ -440,7 +542,7 @@ TEST(CoverageNode, AStepOfFewPointsIsTheCpusWhereTheFrameSaysSo) {
 
 TEST(CoverageNode, ABrokenPromiseIsNamed) {
   const auto reg = registry(Options{});
-  const auto judge = reg->members(kKind, kGroup)[0]->exec.judge;
+  const auto judge = reg->members(kKind, kGroup)[1]->exec.judge;
   std::array<uint32_t, K_WORDS> report{};
   const auto say = [&] {
     const std::span<const std::byte> bytes = std::as_bytes(std::span(report));
@@ -492,6 +594,16 @@ TEST(CoverageNode, RefusalsAreNamed) {
   }
 }
 
+TEST(CoverageNode, SeveralOverlaysHaveRoomForTheirStoredTilesAlone) {
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  const auto at = [](float x) { return square(9, {1, 0, 0, 1, x, 0}, {1, 1, 1, 1}, 1); };
+  // What RefusalsAreNamed's single one is refused for: that would have to be drawn to know its size.
+  NodeFrame f(*dev, registry(), frame({{at(0)}, {at(0.5f)}}), nothing(), {160, 96}, 2, {{"slot_bytes_limit", 65536}});
+  ASSERT_TRUE(f.error.empty()) << f.error;
+  const auto in = graph::instantiate(f.ic);
+  EXPECT_TRUE(in.instance) << in.error;
+}
+
 TEST(CoverageNode, EveryLoopHasAPrice) {
   for (const CostRow& r : cost_rows()) {
     std::set<std::string> names;
@@ -504,7 +616,7 @@ TEST(CoverageNode, EveryLoopHasAPrice) {
     EXPECT_GT(r.compose.fixed.value(), 0u);
     EXPECT_GT(r.compose.unit.value(), 0u);
     EXPECT_EQ(r.compose.provenance, graph::Cost::Provenance::Provisional);
-    EXPECT_EQ(r.compose.dispatches, 8u);
+    EXPECT_EQ(r.compose.dispatches, 9u);
     EXPECT_GT(r.ids.value(), 0u);
   }
   EXPECT_EQ(cost_rows().size(), std::size(kClasses));

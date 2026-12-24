@@ -15,7 +15,7 @@
 # Source, which neither walk paints. A snapshot holds no picture: the description's oracle alone holds the writer to one.
 # N1 D2 read (c12/n1-path-lanes): narrowed_path writes into a path it is given, whose vectors it empties first; what it
 # writes is the same.
-frame_snapshot.cpp	c4af4fba27e24fb390d2bbd20858a311
+frame_snapshot.cpp	14a58bc6ad947b37c26e76e5d6e31a9a
 static_path.cpp	04254b3ec1acfe640c2d376bcb9b1cfe
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
@@ -37,6 +37,7 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # D2 read (#811, schema 40): both also give the box a gradient lies in, which the memo and the worker carry.
 # C5 read (schema 48): a value of a table has its table's times (facts_through_reads); only a column's formula reads one, and
 # no step evaluates that yet.
-run_geometry	b698ae2172d55e796616bcd3951994e6
+# N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
+run_geometry	2c2d67d3e41592c023affc9a565bfff2
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

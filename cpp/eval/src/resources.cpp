@@ -1,6 +1,7 @@
 #include "palladion/eval/resources.h"
 
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <map>
 #include <string>
@@ -45,6 +46,11 @@ std::string path_data_problem(std::span<const std::uint8_t> bytes) {
   if (points % 2 || used * 2 != points) return "has verbs and points that disagree";
   if (data->verbs() && data->verbs()->size() && S::PathVerb(data->verbs()->Get(0)) != S::PathVerb::MoveTo)
     return "does not begin with a MoveTo";  // C3 V2: every path is drawn from its first point
+  if (const auto* widths = data->widths()) {
+    if (widths->size() != used) return "has widths that are not one for each of its points";
+    for (const float w : *widths)
+      if (!(w >= 0 && w <= std::numeric_limits<float>::max())) return "has a width that is no number of 0 or more";
+  }
   return {};
 }
 
