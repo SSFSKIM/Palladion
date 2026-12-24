@@ -70,6 +70,12 @@ OP_NAME, OP_EXTENSION, OP_MEMORY_MODEL, OP_ENTRY_POINT, OP_EXECUTION_MODE, OP_CA
 OP_DECORATE = 71
 OP_TYPE_INT, OP_CONSTANT, OP_FUNCTION, OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN = 21, 43, 54, 67, 70
 OP_COPY_OBJECT, OP_SCONVERT, OP_BITCAST, OP_SNEGATE, OP_ISUB, OP_IMUL, OP_SDIV = 83, 114, 124, 126, 130, 132, 135
+OP_TYPE_ARRAY, OP_TYPE_STRUCT, OP_TYPE_POINTER, OP_MEMBER_DECORATE = 28, 30, 32, 72
+OP_FUNCTION_PARAMETER, OP_FUNCTION_END, OP_FUNCTION_CALL, OP_VARIABLE = 55, 56, 57, 59
+OP_LOAD, OP_STORE, OP_COPY_MEMORY, OP_COPY_MEMORY_SIZED, OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN = 61, 62, 63, 64, 65, 66
+OP_COMPOSITE_CONSTRUCT, OP_COMPOSITE_EXTRACT, OP_COMPOSITE_INSERT, OP_COPY_LOGICAL = 80, 81, 82, 400
+OP_SELECT, OP_PHI, OP_RETURN_VALUE = 169, 245, 254
+DEC_ARRAY_STRIDE, DEC_OFFSET, STORAGE_PUSH_CONSTANT = 6, 35, 9
 DEC_COHERENT, DEC_BINDING, DEC_DESCRIPTOR_SET = 23, 33, 34
 EXEC_MODEL_STAGE = {0: "vertex", 4: "fragment", 5: "compute"}
 CAP_SAMPLE_MASK_POST_DEPTH_COVERAGE = 4447
@@ -855,7 +861,9 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
 #    size, a multiple of the alignment: the bytes a caller pushes. It goes into each entry's value as `pushBytes` (the
 #    one block the entry's code reads, by its SPIR-V interface; 0 when it reads none), which the layer checks at every
 #    dispatch and draw, and into <name>.push.json, from which the library's header gives each block's `size`,
-#    `alignment` and `offset::<field>` (push::<module>::<block>) for a C++ mirror to assert.
+#    `alignment` and `offset::<field>` (push::<module>::<block>) for a C++ mirror to assert;
+#  * each entry records the pointers of its pushed block that its code reads (spirv_read_pointers), without those marked
+#    `[MayBeNull]` (palladion/gpu/push.slang): the layer refuses a dispatch or draw that pushes one of them null.
 # Carried from the default mode: the `//! patch <entry> <kind>` directives that name an entry point, and `//! targets`.
 # A binding patch names a binding, and a module of this mode has none: refused.
 # New directive: `//! mutation-safe`, the author's declaration that no loop bound, index, address or table index in the
@@ -1117,6 +1125,112 @@ def gpu_block_layouts(module: str, spv_refl: dict, msl_refl: dict | None) -> lis
     return out
 
 
+MAY_BE_NULL = "MayBeNull"  # palladion/gpu/push.slang's MayBeNullAttribute, as the reflection names it
+
+
+def gpu_block_pointers(t: dict, path: str = "", at: int = 0, may: bool = False) -> list[dict]:
+    """Every pointer a pushed block holds: its byte offset, its name from the block on (`steps[2].overlay`) and whether it
+    may be null: `[MayBeNull]` on the field, or on the struct or array it lies in. What a pointer points to is memory, and
+    none of the block."""
+    kind = t.get("kind")
+    if kind == "pointer":
+        return [{"offset": at, "name": path, "may_be_null": may}]
+    if kind == "array":
+        stride = t.get("uniformStride", 0)
+        return [p for i in range(t.get("elementCount", 0))
+                for p in gpu_block_pointers(t["elementType"], f"{path}[{i}]", at + i * stride, may)]
+    if kind != "struct":
+        return []
+    out = []
+    for f in t.get("fields", []):
+        marked = may or any(a.get("name") == MAY_BE_NULL for a in f.get("userAttribs", []))
+        out += gpu_block_pointers(f["type"], f"{path}.{f['name']}" if path else f["name"],
+                                  at + f.get("binding", {}).get("offset", 0), marked)
+    return out
+
+
+def spirv_read_pointers(words: list[int]) -> dict[str, set[int]]:
+    """Entry point name -> the byte offsets, in the pushed block it reads, of the pointers its code loads: in the functions
+    it reaches, by the access chains into the push-constant variable. Slang writes nothing else at -O2. Where something else
+    takes a struct of the block, or the place of one, every pointer inside counts as read, as does each element of an array
+    whose index only the run knows."""
+    types, constants, offsets, strides, variables, functions = {}, {}, {}, {}, {}, {}
+    parameters = code = None
+    for _, op, ops in spirv_instructions(words):
+        if op == OP_MEMBER_DECORATE and ops[2] == DEC_OFFSET:
+            offsets[ops[0], ops[1]] = ops[3]
+        elif op == OP_DECORATE and ops[1] == DEC_ARRAY_STRIDE:
+            strides[ops[0]] = ops[2]
+        elif op == OP_CONSTANT:
+            constants[ops[1]] = ops[2]
+        elif op in (OP_TYPE_ARRAY, OP_TYPE_STRUCT, OP_TYPE_POINTER):
+            types[ops[0]] = (op, ops[1:])
+        elif op == OP_FUNCTION:
+            functions[ops[1]] = parameters, code = [], []
+        elif op == OP_FUNCTION_PARAMETER:
+            parameters.append(ops[1])
+        elif op == OP_FUNCTION_END:
+            code = None
+        elif code is not None:
+            code.append((op, ops))
+        elif op == OP_VARIABLE and ops[2] == STORAGE_PUSH_CONSTANT:
+            variables[ops[1]] = types[ops[0]][1][1]
+
+    def parts(t: int, at: int) -> list[tuple]:
+        """The (type, offset) of each member or element, in order; none of a type that has none."""
+        op, ops = types.get(t, (None, ()))
+        if op == OP_TYPE_STRUCT:
+            return [(m, at + offsets.get((t, i), 0)) for i, m in enumerate(ops)]
+        if op == OP_TYPE_ARRAY:
+            return [(ops[0], at + i * strides.get(t, 0)) for i in range(constants[ops[1]])]
+        return []
+
+    def inside(t: int, at: int) -> set[int]:
+        if types.get(t, (None,))[0] == OP_TYPE_POINTER:
+            return {at}
+        return {x for part in parts(t, at) for x in inside(*part)}
+
+    def step(places: set, indices: list) -> set:
+        """Where the indices lead from each (type, offset); None: only the run knows it."""
+        for i in indices:
+            places = {p for place in places for p in (parts(*place) if i is None else parts(*place)[i:i + 1])}
+        return places
+
+    def visit(function: int, arguments: list, got: set) -> None:
+        names, body = functions[function]
+        # Id -> the (type, offset)s of the block that it is the value of, or points to: the same reads follow from either.
+        held = {v: {(t, 0)} for v, t in variables.items()} | {p: a for p, a in zip(names, arguments) if a}
+
+        def take(result: int, places: set) -> None:
+            for t, at in places:
+                if types.get(t, (None,))[0] == OP_TYPE_POINTER:
+                    got.add(at)
+                elif inside(t, at):
+                    held.setdefault(result, set()).add((t, at))
+
+        for op, ops in body:
+            if op in (OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN) and ops[2] in held:
+                held[ops[1]] = step(held[ops[2]], [constants.get(i) for i in ops[3:]])
+            elif op == OP_LOAD and ops[2] in held:
+                take(ops[1], held[ops[2]])
+            elif op == OP_COMPOSITE_EXTRACT and ops[2] in held:
+                take(ops[1], step(held[ops[2]], ops[3:]))
+            elif op in (OP_COPY_OBJECT, OP_COPY_LOGICAL) and ops[2] in held:
+                held[ops[1]] = held[ops[2]]
+            elif op == OP_FUNCTION_CALL:
+                visit(ops[2], [held.get(a) for a in ops[3:]], got)
+            else:
+                taken = {OP_STORE: ops[:2], OP_COPY_MEMORY: ops[:2], OP_COPY_MEMORY_SIZED: ops[:2], OP_RETURN_VALUE: ops[:1],
+                         OP_COMPOSITE_INSERT: ops[2:4], OP_COMPOSITE_CONSTRUCT: ops[2:], OP_SELECT: ops[2:], OP_PHI: ops[2:],
+                         OP_PTR_ACCESS_CHAIN: ops[2:3], OP_IN_BOUNDS_PTR_ACCESS_CHAIN: ops[2:3]}.get(op, ())
+                got.update(x for i in taken for place in held.get(i, ()) for x in inside(*place))
+
+    out = {}
+    for name, entry in spirv_interface(words).items():
+        visit(entry["id"], [], out.setdefault(name, set()))
+    return out
+
+
 def gpu_entry_buffers(module: str, text: str, entry: str) -> list[int]:
     """The Metal buffer indices entry function `entry` takes; anything but pushed blocks and stage inputs is refused."""
     sig = next((m for m in SLANG_ENTRY_RE.finditer(text) if m.group(1) == entry), None)
@@ -1140,12 +1254,15 @@ def gpu_entry_buffers(module: str, text: str, entry: str) -> list[int]:
 def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | None,
                 sizes: list[int] | None = None, msl_refl: dict | None = None) -> list[dict]:
     """Entry points: name, stage, threads per group, (Metal) the pushed block it reads and every one it takes, and the
-    bytes a caller pushes to it (`sizes`: each block's, in declaration order; 0 when it reads none). "block" is the
+    bytes a caller pushes to it (`sizes`: each block's, in declaration order; 0 when it reads none). "pointers": those of
+    its block that its code reads and that may not be null, (offset, name) by offset. "block" is the
     block's place in declaration order and "push" its Metal buffer, which differ after a block that holds an
     acceleration structure's handle: Slang counts that handle as a buffer of its own."""
     interface = spirv_interface(words)
     names = spirv_names(words)
+    read = spirv_read_pointers(words)
     blocks = [p["name"] for p in spv_refl.get("parameters", [])]
+    held = [{x["offset"]: x for x in gpu_block_pointers(p["type"]["elementType"])} for p in spv_refl.get("parameters", [])]
     buffers = {p["name"]: b["index"] for p in (msl_refl or {}).get("parameters", [])
                for b in p.get("bindings", [p.get("binding", {})]) if b.get("kind") == "constantBuffer"}
     entries = []
@@ -1173,7 +1290,12 @@ def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | N
             mask = sum(1 << i for i in takes)
             if used and not mask & (1 << index):
                 raise ShaderError(f"{module}: {e['name']}'s Metal function does not take buffer {index}, its pushed block")
-        entries.append({"name": e["name"], "stage": stage, "threads": [int(x) for x in tpg], "push": index,
+        known = held[block] if used else {}
+        if stray := read[e["name"]] - known.keys():
+            raise ShaderError(f"{module}: {e['name']} reads pointers at bytes {sorted(stray)} of its pushed block, where the "
+                              f"reflection has none")
+        pointers = [(at, known[at]["name"]) for at in sorted(read[e["name"]]) if not known[at]["may_be_null"]]
+        entries.append({"name": e["name"], "stage": stage, "threads": [int(x) for x in tpg], "push": index, "pointers": pointers,
                         "block": block, "mask": mask, "bytes": (sizes[block] if used else 0) if sizes is not None else None})
     if not entries:
         raise ShaderError(f"{module}: no [shader(...)] entry points")
@@ -1202,7 +1324,8 @@ def emit_gpu_cpp(name: str, namespace: str, spirv: bytes, msl: str, entries: lis
     for e in entries:
         t = e["threads"]
         out.append(f'            {{"{e["name"]}", EntryStage::{GPU_STAGE[e["stage"]]}, {{{t[0]}, {t[1]}, {t[2]}}}, '
-                   f'{e["push"]}, 0x{e["mask"]:x}u, {e["bytes"]}u}},')
+                   f'{e["push"]}, 0x{e["mask"]:x}u, {e["bytes"]}u, PushPointers{{'
+                   + ", ".join(f'{{{at}, "{field}"}}' for at, field in e["pointers"]) + "}},")
     out += ["        };",
             f"        m->noContract = {'true' if no_contract else 'false'};",
             f"        m->mutationSafe = {'true' if mutation_safe else 'false'};",

@@ -22,6 +22,7 @@ shaderc = importlib.util.module_from_spec(spec)
 sys.modules["pld_shaderc"] = shaderc
 spec.loader.exec_module(shaderc)
 
+GPU_MODULES = HERE.parents[2] / "shaders" / "gpu"
 SLANGC = shutil.which("slangc")
 SPIRV_VAL = shutil.which("spirv-val")
 SPIRV_DIS = shutil.which("spirv-dis")
@@ -83,7 +84,13 @@ def gpu_compile(tmp_path: Path, text: str, name: str = "mod", ns: str = "palladi
 def entries_of(cpp: str) -> list[tuple]:
     return [(m.group(1), m.group(2), tuple(int(x) for x in m.group(3).split(", ")), int(m.group(4)), int(m.group(5), 16),
              int(m.group(6)))
-            for m in re.finditer(r'\{"(\w+)", EntryStage::(\w+), \{([\d, ]+)\}, (\d+), 0x([0-9a-f]+)u, (\d+)u\}', cpp)]
+            for m in re.finditer(r'\{"(\w+)", EntryStage::(\w+), \{([\d, ]+)\}, (\d+), 0x([0-9a-f]+)u, (\d+)u, PushPointers\{', cpp)]
+
+
+def pointers_of(cpp: str) -> dict[str, dict[str, int]]:
+    """Entry -> the pointers of its pushed block that must not be null, name -> byte."""
+    return {m.group(1): {n: int(at) for at, n in re.findall(r'\{(\d+), "([^"]+)"\}', m.group(2))}
+            for m in re.finditer(r'\{"(\w+)", EntryStage::.*?u, \d+u, PushPointers\{(.*?)\}\},\n', cpp)}
 
 
 def dis(path: Path) -> str:
@@ -439,3 +446,121 @@ void csFine() {
     *(uint*)(uint64_t(p) - 16ull) = g.n;
 }
 """)
+
+
+POINTERS = """
+import palladion.gpu.push;
+struct Ref { uint* own; [MayBeNull] uint* over; };
+struct Far { uint* deep; };
+struct Push {
+    uint* out;
+    Ref ref;
+    uint* list[3];
+    [MayBeNull] Ref either;
+    [MayBeNull] uint* some[2];
+    Far* far;
+    uint n;
+    uint64_t raw;
+};
+[[vk::push_constant]] ConstantBuffer<Push> g;
+struct Other { uint n; uint* only; };
+[[vk::push_constant]] ConstantBuffer<Other> gOther;
+uint of(Ref r, uint i) { return r.own[i] + (r.over != nullptr ? r.over[i] : 0u); }
+[noinline] uint third(uint i) { return g.list[2][i]; }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csOne(uint3 t : SV_DispatchThreadID) { g.out[t.x] = g.ref.own[t.x]; }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csOver(uint3 t : SV_DispatchThreadID) { g.out[t.x] = of(g.ref, t.x) + of(g.either, t.x) + g.some[t.y % 2][t.x]; }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csSecond(uint3 t : SV_DispatchThreadID) { g.list[1][t.x] = g.n; }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csAny(uint3 t : SV_DispatchThreadID) { g.out[t.x] = g.list[min(g.n, 2)][t.x]; }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csCall(uint3 t : SV_DispatchThreadID) { g.out[t.x] = third(t.x); }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csFar(uint3 t : SV_DispatchThreadID) { g.out[t.x] = g.far.deep[t.x] + ((uint*)g.raw)[t.x]; }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csOther(uint3 t : SV_DispatchThreadID) { gOther.only[t.x] = gOther.n; }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csNone(uint3 t : SV_DispatchThreadID) {}
+"""
+
+
+def test_an_entry_records_the_pointers_its_code_reads_and_that_may_not_be_null(tmp_path):
+    src = tmp_path / "mod.slang"
+    src.write_text(POINTERS)
+    out = tmp_path / "out"
+    shaderc.compile_gpu_module(src, out, "ns", [str(GPU_MODULES)], SLANGC, SPIRV_VAL, None, False)
+    assert pointers_of((out / "mod.gen.cpp").read_text()) == {
+        "csOne": {"out": 0, "ref.own": 8},
+        "csOver": {"out": 0, "ref.own": 8},
+        "csSecond": {"list[1]": 32},
+        "csAny": {"out": 0, "list[0]": 24, "list[1]": 32, "list[2]": 40},
+        "csCall": {"out": 0, "list[2]": 40},
+        "csFar": {"out": 0, "far": 80},
+        "csOther": {"only": 8},
+        "csNone": {},
+    }
+
+
+def spirv_of(tmp_path: Path, body: str) -> list[int]:
+    """A kernel over a pushed block {uint* a; {uint* b; uint* c;} s; uint* d[2]}, whose body is SPIR-V as text: what Slang does
+    not write today."""
+    text = tmp_path / "k.spvasm"
+    text.write_text(f"""
+        OpCapability Shader
+        OpCapability PhysicalStorageBufferAddresses
+        OpMemoryModel PhysicalStorageBuffer64 GLSL450
+        OpEntryPoint GLCompute %main "main" %g
+        OpExecutionMode %main LocalSize 1 1 1
+        OpDecorate %P Block
+        OpMemberDecorate %P 0 Offset 0
+        OpMemberDecorate %P 1 Offset 8
+        OpMemberDecorate %P 2 Offset 24
+        OpMemberDecorate %S 0 Offset 0
+        OpMemberDecorate %S 1 Offset 8
+        OpDecorate %two ArrayStride 8
+        %void = OpTypeVoid
+        %fn = OpTypeFunction %void
+        %uint = OpTypeInt 32 0
+        %0 = OpConstant %uint 0
+        %1 = OpConstant %uint 1
+        %2 = OpConstant %uint 2
+        %p = OpTypePointer PhysicalStorageBuffer %uint
+        %S = OpTypeStruct %p %p
+        %two = OpTypeArray %p %2
+        %P = OpTypeStruct %p %S %two
+        %toP = OpTypePointer PushConstant %P
+        %toS = OpTypePointer PushConstant %S
+        %top = OpTypePointer PushConstant %p
+        %fnS = OpTypeFunction %void %toS
+        %inS = OpTypePointer Function %S
+        %g = OpVariable %toP PushConstant
+        {body}
+        """)
+    subprocess.run([shutil.which("spirv-as"), "--target-env", "spv1.5", "--preserve-numeric-ids", str(text), "-o",
+                    str(tmp_path / "k.spv")], check=True)
+    return shaderc.spirv_words((tmp_path / "k.spv").read_bytes())
+
+
+@pytest.mark.parametrize("body, read", [
+    # The whole block, and one pointer of it.
+    ("%main = OpFunction %void None %fn\n%l = OpLabel\n%v = OpLoad %P %g\n%b = OpCompositeExtract %p %v 1 0\nOpReturn\nOpFunctionEnd", {8}),
+    # A nested struct out of it, and one of that.
+    ("%main = OpFunction %void None %fn\n%l = OpLabel\n%v = OpLoad %P %g\n%s = OpCompositeExtract %S %v 1\n"
+     "%c = OpCompositeExtract %p %s 1\nOpReturn\nOpFunctionEnd", {16}),
+    # A nested struct kept in a variable, where what is read of it is not followed.
+    ("%main = OpFunction %void None %fn\n%l = OpLabel\n%x = OpVariable %inS Function\n%a = OpAccessChain %toS %g %1\n"
+     "%s = OpLoad %S %a\nOpStore %x %s\nOpReturn\nOpFunctionEnd", {8, 16}),
+    # Its place handed to a function, which reads one.
+    ("%f = OpFunction %void None %fnS\n%at = OpFunctionParameter %toS\n%m = OpLabel\n%q = OpAccessChain %top %at %1\n"
+     "%c = OpLoad %p %q\nOpReturn\nOpFunctionEnd\n%main = OpFunction %void None %fn\n%l = OpLabel\n"
+     "%a = OpAccessChain %toS %g %1\n%r = OpFunctionCall %void %f %a\nOpReturn\nOpFunctionEnd", {16}),
+    # A function that no entry reaches.
+    ("%f = OpFunction %void None %fn\n%m = OpLabel\n%v = OpLoad %P %g\n%d = OpCompositeExtract %p %v 2 1\nOpReturn\n"
+     "OpFunctionEnd\n%main = OpFunction %void None %fn\n%l = OpLabel\nOpReturn\nOpFunctionEnd", set()),
+    # Loaded whole and never looked into.
+    ("%main = OpFunction %void None %fn\n%l = OpLabel\n%v = OpLoad %P %g\nOpReturn\nOpFunctionEnd", set()),
+])
+def test_what_a_loaded_struct_of_the_block_is_read_for(tmp_path, body, read):
+    assert shaderc.spirv_read_pointers(spirv_of(tmp_path, body)) == {"main": read}
