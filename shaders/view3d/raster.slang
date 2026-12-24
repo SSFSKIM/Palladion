@@ -1,3 +1,4 @@
+import palladion.gpu.push;
 #include "shade.slang"
 // A draw command is of the triangles of a range of chunks (shade.slang), with those that the last chunk of each draw
 // lacks: rasterCorner finds a vertex's place from its number. One of cards has the three Slug arrays, and its glyphs' own

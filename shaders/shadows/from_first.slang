@@ -4,6 +4,7 @@
 // none is listed, and csOwn asks for it.
 //
 // It is asked for the whole shutter in the first view, so what is taken needs no change but the place.
+import palladion.gpu.push;
 #include "trace.slang"
 #include "arrives.slang"
 
