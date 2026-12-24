@@ -661,6 +661,25 @@ Packages open_mixed(const JobRequest& q, const std::string& what, const flatbuff
   return out;
 }
 
+// What a request's packages hold that only the loop draws (loop_only), for its refusal to be the job's.
+std::string only_the_loops(const JobRequest& q, const flatbuffers::String* path, const flatbuffers::String* hash) {
+  if (!path) return {};
+  std::optional<PackageFacts> facts;
+  if (const std::optional<ir::Hash> h = hash ? ir::Hash::from_hex(hash->str()) : std::nullopt) facts = facts_of(*h);
+  if (!facts) {
+    ir::Diagnostics d;
+    if (const auto pkg = dl::PackageFrames::open(opened_packages().open(resolve(q, path, "package"), d), d)) facts = known_facts(*pkg);
+  }
+  return facts ? facts->loop_only : "";
+}
+std::string only_the_loops(const JobRequest& q, const W::FrameRequest& r) { return only_the_loops(q, r.package(), r.package_hash()); }
+std::string only_the_loops(const JobRequest& q, const W::SheetRequest& r) {
+  if (!r.parts()) return only_the_loops(q, r.package(), r.package_hash());
+  for (const W::SheetPart* p : *r.parts())
+    if (const std::string what = only_the_loops(q, p->package(), p->package_hash()); !what.empty()) return p->package()->str() + ": " + what;
+  return {};
+}
+
 std::vector<fs::path> files_of(const JobRequest& q, const flatbuffers::Vector<flatbuffers::Offset<W::PackageRef>>& refs) {
   std::vector<fs::path> out;
   for (const W::PackageRef* p : refs) out.push_back(resolve(q, p->path(), "package"));
@@ -668,8 +687,8 @@ std::vector<fs::path> files_of(const JobRequest& q, const flatbuffers::Vector<fl
 }
 
 // A picture that somebody waits for, with who draws it (ipc/frame_path.h): whom the request names, and else each package's
-// usual_painter. What the loop refuses by default the present renderer draws: the job begins again, and writes over what it
-// had written. Of a sheet with a film's passages on it, every cell but theirs.
+// usual_painter. What the loop refuses by default the present renderer draws, unless a package holds what the loop alone
+// can draw: the job begins again, and writes over what it had written. Of a sheet with a film's passages on it, every cell but theirs.
 template <class Request, JobReply (*Job)(const JobRequest&, std::optional<Painter>, bool after_the_loop)>
 JobReply painted(const JobRequest& q) {
   const Request& r = request<Request>(q);
@@ -687,6 +706,7 @@ JobReply painted(const JobRequest& q) {
       if (e.of_mixed) throw;
       if (const std::string overlay = overlay_name(r.settings()); !overlay.empty() && overlay != ipc::kTodaysOverlay) throw;
       refused = e.what();
+      if (const std::string what = only_the_loops(q, r); !what.empty()) throw JobError(refused + "; " + what);
       std::fprintf(stderr, "palladiond: FRAME_LOOP_REFUSED: the present renderer draws this picture: %s\n", refused.c_str());
     }
   try {

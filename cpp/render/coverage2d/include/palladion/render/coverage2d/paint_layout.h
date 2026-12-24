@@ -35,9 +35,11 @@
 // Its colour counts as much as the draw's soft edge has of the pixel (EDGE_*), whose record's word is then in PAINT_MORE; that
 // record has the word that stood there. The draw covers all that the edge reaches.
 #define PAINT_EDGE 0x400000u
-// The ways between a gradient's colours are broken up in grain (PLACE_GRAIN); a linear one then has a place too.
-#define PAINT_GRAIN 0x800000u
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
+// A gradient whose light isn't what its colours say, or whose ways between them are broken up in grain: its place then has
+// PLACE_LIGHT and PLACE_STOPS, a linear one's too. What else can have a light has room for it in its row, where the factor
+// is on three of the four that it is multiplied by.
+#define PAINT_PLACED 0x800000u
 // A gradient's:
 #define PLACE_PLAIN 0x10000u    // a pixel is its centre's colour, in every cell that has one; without PAINT_RARE all have
 #define PLACE_MINUS 0x20000u    // the root is taken from T
@@ -62,6 +64,17 @@
 #define BLEND_SOFT_LIGHT 7u
 #define BLEND_ATOP 8u
 #define BLEND_KEEPS(mode) ((mode) == BLEND_PLUS || (mode) == BLEND_ATOP)  // the alpha below: it covers nothing
+
+// Above white (Paints::above). The colours of such a step are held in units of 2^ABOVE_BITS times a flat one's, each up to
+// one of them as ever, and alphas are as they are in a flat one. Most of the arithmetic is the same in any unit. Not so
+// these modes, which then go by names of their own, and the luminance of a mask.
+#define ABOVE_BITS 6
+#define COMPOSE_ABOVE 0x40000000u  // of the compose kernels' `base`
+#define BLEND_ABOVE(mode) ((mode) == BLEND_SCREEN || (mode) == BLEND_MULTIPLY || (mode) == BLEND_OVERLAY || (mode) == BLEND_SOFT_LIGHT ? (mode) + 8u : (mode))
+#define BLEND_IS_ABOVE(mode) ((mode) >= 10u)
+// Is the mean of blends the blend of the means, where one side varies? Under any other a tile's pixels are complex from one
+// edge on. Above white a screen takes each colour up to white apart from the rest.
+#define BLEND_LINEAR(mode) ((mode) == BLEND_NORMAL || (mode) == BLEND_SCREEN || (mode) == BLEND_MULTIPLY || (mode) == BLEND_ATOP || (mode) == BLEND_MULTIPLY + 8u)
 #define SPREAD_PAD 0u
 #define SPREAD_REFLECT 1u
 #define SPREAD_REPEAT 2u
@@ -74,13 +87,14 @@
 #define PLACE_V 4
 #define PLACE_LIMIT 7
 
-// Of a bent one and of one with a grain alone, four words longer; then a grained one's stops, their places in the list in
-// binary32, never falling, four words at a time.
+// Of a bent one (PAINT_BENT) and one with PAINT_PLACED alone, four words longer; then of one with stops the grain's strength,
+// and the stops' places in the list in binary32, never falling.
 #define PLACE_NET 8
-#define PLACE_GRAIN 9      // whole: the place of the grain's image, in fours of words
-#define PLACE_STRENGTH 10  // of it, 0 to 1
-#define PLACE_STOPS 11     // whole: how many
-#define PLACE_FIRST 12
+#define PLACE_LIGHT 9      // binary32: the factor on its colours
+#define PLACE_GRAIN 10     // whole: the place of the grain's image, in fours of words
+#define PLACE_STOPS 11     // whole: how many; 0: it has no grain
+#define PLACE_STRENGTH 12  // 0 to 1
+#define PLACE_FIRST 13
 
 // A net: what its pixels' places at rest are found from, in a frame at rest whose pixels are about as large as the
 // output's. The header; for each square cell of pixels where its triangles begin in the list and how many they are, one at

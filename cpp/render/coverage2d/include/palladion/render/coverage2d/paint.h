@@ -61,8 +61,9 @@ struct PlacedGradient {
   std::array<float, 3> form{};              // T
   float reach = 0;                          // PLACE_REACH
   std::array<uint32_t, PLACE_WORDS> place{};  // a radial one's
+  float light = 1;                            // PLACE_LIGHT
   std::shared_ptr<const ColourList> list;
-  // With PAINT_GRAIN: the grain's image, by its place among the pictures, as strong as it is, and the places of the stops.
+  // With PAINT_PLACED: the grain's image, by its place among the pictures, as strong as it is, and the places of the stops; none without one.
   uint32_t grain = 0;
   float strength = 0;
   std::vector<float> stops;
@@ -191,7 +192,7 @@ struct Placed {
 };
 
 struct Paint {
-  std::array<float, 4> color{};  // solid: premultiplied, encoded. A gradient: its opacity in [3]. A picture: its tint
+  std::array<float, 4> color{};  // solid: premultiplied, encoded. A gradient: its opacity in [3]. Any other: what multiplies it
   uint32_t entity = 0;
   uint32_t what = PAINT_SOLID;   // PAINT_WHAT's word
   uint32_t gradient = 0;         // of Paints::gradients, or of its pictures, images and fields' first sets among them, or of its forms
@@ -207,8 +208,8 @@ struct Paint {
   bool opaque() const { return plain() ? color[3] == 1 : (what & PAINT_OPAQUE) != 0; }
 };
 
-// Is the mean of blends the blend of the means, where one side varies?
-constexpr bool linear_blend(uint32_t mode) { return mode == BLEND_NORMAL || mode == BLEND_SCREEN || mode == BLEND_MULTIPLY || mode == BLEND_ATOP; }
+constexpr bool linear_blend(uint32_t mode) { return BLEND_LINEAR(mode); }
+constexpr float kAboveWhite = 1 << ABOVE_BITS;  // the most that a colour above white is held at
 
 struct GroupTable;  // groups.h
 
@@ -222,24 +223,28 @@ struct Paints {
   std::span<const PlacedEdge> edges{};
   std::optional<C4> base;  // what the draws lie on, opaque; nothing where absent
   const GroupTable* groups = nullptr;
+  bool above = false;  // colours may pass white: they are held in units of kAboveWhite (paint_layout.h, ABOVE_BITS)
 
   Paints(std::span<const Paint> d, std::span<const PlacedGradient> g = {}, std::optional<C4> b = {}, const GroupTable* t = nullptr,
          std::span<const PlacedPicture> p = {}, std::span<const PlacedNet> n = {}, std::span<const PlacedForm> f = {},
-         std::span<const PlacedEdge> e = {})
-      : draws(d), gradients(g), pictures(p), nets(n), forms(f), edges(e), base(b), groups(t) {}
+         std::span<const PlacedEdge> e = {}, bool white_passed = false)
+      : draws(d), gradients(g), pictures(p), nets(n), forms(f), edges(e), base(b), groups(t), above(white_passed) {}
   Paints(const std::vector<Paint>& d) : draws(d) {}
   size_t size() const { return draws.size(); }
   const Paint* data() const { return draws.data(); }
   const Paint& operator[](size_t i) const { return draws[i]; }
   bool plain() const;  // no gradient, no blend: every kernel's older half draws it
 };
-C4 base_colour(const scene::Vec3& encoded);
+C4 base_colour(const scene::Vec3& encoded, bool above = false);
 
 // A description's draw, `alpha` being its colour's times its opacity. `px` takes the draw's geometry to pixels, y down.
 // The gradients it needs are added to `gradients`; one that shows a single colour becomes solid.
 // With a net, `px` is its frame.
 Paint paint_of(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, std::vector<PlacedGradient>& gradients,
                const PlacedNet* net = nullptr);
+// What the draw's brightness makes of the colours of `paint`, its own, and `above` the unit that they are in. A factor on
+// encoded, premultiplied colours, sRGB's curve taken at the brightness; the alpha keeps. Without `above` it is at most 1.
+void light_paint(Paint& paint, std::vector<PlacedGradient>& gradients, float brightness, bool above);
 // The draw's geometry to pixels, before any rounding to binary32.
 scene::Affine2d to_pixels(const scene::Draw2& draw, const std::optional<scene::OverlayHeader>& header, float px, int width, int height);
 // The colour at pixel (x, y).

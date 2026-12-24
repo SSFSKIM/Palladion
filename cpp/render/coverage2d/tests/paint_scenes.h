@@ -278,12 +278,14 @@ class PaintScenes {
       e.grain = grain(g, size);
     }
     d.edge = scene::make_edge(std::move(e));
+    const auto kept = rng_;  // so that the scenes after it are the ones they were
     if (d.gradient && pick(3)) {
       auto g = std::make_shared<scene::Gradient>(*d.gradient);
       g->grain = grain(.02 * size * std::exp2(signed_(3)), size);
       d.gradient = std::move(g);
       if (pick(2)) d.edge = nullptr;
     }
+    rng_ = kept;
   }
   // Lays the paint of `d` on a net: whole, bent, folded over itself, squeezed flat, with corners that are nowhere, off the
   // frame, smaller than what it paints, or so fine that its triangles are below a pixel.

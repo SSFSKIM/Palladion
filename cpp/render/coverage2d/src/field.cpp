@@ -74,7 +74,7 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, int width, int heig
   const scene::FieldUse& f = *d.field;
   if (!f.stops || !(f.from < f.to)) throw std::invalid_argument("coverage2d: a field without stops, or with ends out of order");
   const float a = d.color[3] * d.opacity;
-  Paint p{{0, 0, 0, a}, d.entity, uint32_t(d.blend) << 4};
+  Paint p{{a, a, a, a}, d.entity, uint32_t(d.blend) << 4};
   const auto nothing = [&] {  // it stays in the records, and paints nothing
     p.color = {}, p.what = BLEND_PLUS << 4;
     return p;
@@ -156,7 +156,7 @@ Paint paint_draw(const scene::Draw2& d, const Affine2d& px, int width, int heigh
       PlacedGradient& g = to.gradients[p.gradient];
       g.grain = image, g.strength = strength;
       for (const scene::GradientStop& s : d.gradient->stops->stops) g.stops.push_back(s.place);
-      p.what |= PAINT_GRAIN | PAINT_RARE;
+      p.what |= PAINT_PLACED | PAINT_RARE;
     }
   if (d.edge && !(p.color[3] > 0 && paint_edge(d, px, width, height, resources, store, to, p, net))) return {{}, d.entity, BLEND_PLUS << 4};
   if (net && p.kind() != PAINT_SOLID) p.what |= PAINT_BENT | PAINT_RARE, p.net = at;
