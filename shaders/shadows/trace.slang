@@ -60,7 +60,13 @@ static const float kBits = 8.0 / 8388608.0, kAside = .1;
 struct Spot {
     float3 at, flat, normal;  // the last as answering() has it
     float off;            // how far from the surface its rays begin: past what the bits of its place are worth
+    float3 lift;          // and the way there
     float3 across, down;  // the pixel's two sides on the surface's plane
+    Within within;        // and how much of them is its own
+    float3 start(float2 pixel) {  // of a ray from a place in the pixel, before its lift
+        const float2 o = within.at(pixel);
+        return at + across * o.x + down * o.y;
+    }
 #ifdef MOVES
     uint mover;           // from 1; 0: it stands still
     uint only;            // the one moment that all of its rays are of, or kMoments
@@ -92,6 +98,7 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     sides(c, way, s.depth, s.flat, o.across, o.down);
     const float3 large = max(abs(o.at), abs(c.origin));
     o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
+    o.lift = lifted(way, s.flat, o.off), o.within = within(s);
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
     const uint whose = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);
@@ -114,6 +121,7 @@ Spot spotThen(ShadowFrame* f, Spot s, uint moment) {
         const float3 flat = float3(dot(x, s.flat), dot(y, s.flat), dot(z, s.flat)) * side;
         const float3 normal = float3(dot(x, s.normal), dot(y, s.normal), dot(z, s.normal)) * side;
         if (dot(flat, flat) > 0.0) s.flat = normalize(flat), s.normal = normalize(normal);
+        s.lift = turned(rows, s.lift);
     }
 #endif
     return s;
@@ -225,11 +233,11 @@ void ask<let what : Asks = Asks::Both>(CastScene scene, CastScene glass, ShadowF
     const uint mask = f->mask;
 #endif
     const Spot s = spotThen(f, shown, momentOf(a));
-    const float3 at = s.at + s.across * a.pixel.x + s.down * a.pixel.y;
+    const float3 at = s.start(a.pixel);
     float far, weight;
     const float3 way = towards(l, at, a.lamp, s.normal, far, weight);
     if (weight <= 0.0) return;
-    const float3 from = at + s.flat * s.off, dir = above(way, s.flat);
+    const float3 from = at + s.lift, dir = above(way, s.flat);
     float hit = 0.0, v = 1.0;
     bool opaque = what != Asks::Glass;
 #ifdef GLASS

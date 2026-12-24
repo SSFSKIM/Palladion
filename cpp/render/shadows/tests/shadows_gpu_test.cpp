@@ -251,6 +251,48 @@ TEST(ShadowsGpu, ASurfaceMovesWithItsMoment) {
   EXPECT_GT(std::ranges::count_if(rises, [](const Seen& s) { return s.arrives[0] > .1f && s.arrives[0] < .9f; }), 3000);
 }
 
+// Where two walls of a closed room meet, a pixel goes past the joint, and the room's walls are thinner than a pixel: a ray from
+// there would be outside, in the sun.
+TEST(ShadowsGpu, AClosedRoomIsDark) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 480, w.ask->height = 270;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  constexpr float kThin = .0005f;
+  for (int k = 0; k < 12; ++k) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {16, 9};
+    scene::CameraStep c;
+    // From the middle, about a leaning axis: its three axes are the view's rows.
+    const float a = float(k) * .55f + .1f, s = std::sin(a), o = std::cos(a), t = .35f * std::sin(1.7f * a), u = std::cos(t), q = std::sin(t);
+    const float right[3] = {o, s, 0}, up[3] = {-s * q, o * q, u}, back[3] = {s * u, -o * u, q};
+    for (int i = 0; i < 3; ++i) c.view_from_world[4 * i] = right[i], c.view_from_world[4 * i + 1] = up[i], c.view_from_world[4 * i + 2] = back[i], c.view_from_world[12 + i] = 0;
+    c.view_from_world[3] = c.view_from_world[7] = c.view_from_world[11] = 0, c.view_from_world[15] = 1;
+    c.projection = schema::Projection::Perspective;
+    c.vertical_fov = 1, c.near = .01f, c.far = 100;
+    v.steps = {c};
+    b.view(v);
+    b.lamp(sun({.5f, .6f, .4f}, .02f));
+    for (int axis = 0; axis < 3; ++axis)
+      for (const float side : {-1.f, 1.f}) {
+        Box wall{{0, 0, 0}, {1.3f, 1.7f, .9f}};
+        wall.at[axis] = side * (wall.half[axis] + kThin), wall.half[axis] = kThin;
+        for (int i = 0; i < 3; ++i)
+          if (i != axis) wall.half[i] += 2 * kThin;
+        b.draw3(box(wall));
+      }
+    const auto d = b.finish();
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    U lit = 0, seen = 0;
+    float most = 0;
+    for (const Seen& at : w.seen)
+      if (const float light = at.picture[0] + at.picture[1] + at.picture[2]; at.picture[3] > 0) ++seen, lit += light > 0, most = std::max(most, light);
+    EXPECT_EQ(seen, 480u * 270u);
+    EXPECT_EQ(lit, 0u) << "seen from " << k << ": " << most << " at most";
+  }
+}
+
 // A surface that changes its shape has another at each moment, none of which is to shade the one that the view shows.
 TEST(ShadowsGpu, AShapeThatChangesDoesNotShadeItself) {
   PLD_SHADOWS_OPEN(dev);

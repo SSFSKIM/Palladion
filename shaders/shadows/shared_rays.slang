@@ -242,7 +242,7 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
                     const CastPoint a = pointFor(f, j, spot, share * f->rays + first);
                     const Spot then = spotThen(f, spot, momentOf(a));
                     float far, weight;
-                    towards(lampAt(f, j, a), then.at + then.across * a.pixel.x + then.down * a.pixel.y, a.lamp, then.normal, far, weight);
+                    towards(lampAt(f, j, a), then.start(a.pixel), a.lamp, then.normal, far, weight);
                     if (weight > 0.0) o.arrived = weight * light0[j], o.sent = weight, o.width = width0[j], o.met = width0[j] > 0.0 ? 1.0 : 0.0;
                 }
 #ifdef GLASS
