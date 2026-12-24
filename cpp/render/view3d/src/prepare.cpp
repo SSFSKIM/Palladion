@@ -557,40 +557,93 @@ M4 raster_of(uint32_t width, uint32_t height) {  // clip to pixels
   return m;
 }
 
-// Where the ends of a view's part of the shutter have the world in pixels, and a draw in the world. A frame described at its
-// views' instants has no step at the ends, a quarter of the shutter before each of them and a quarter after.
+// Where a view's instant and the ends of its part of the shutter have the world in pixels, and a draw in the world. A frame
+// described at two instants, a quarter and three quarters into the shutter, has no step at any other: the draws and the
+// camera go on there as they went between the two.
 struct Way {
   struct Places {
     M4 at[2];
   };
   bool two;
-  ViewPart part;
-  M4 there[2];
-  Way(const scene::FrameDescription& d, uint32_t width, uint32_t height, ViewPart part) : two(scene::moving_steps(d) == 2), part(part) {
-    const auto& cameras = d.view->steps;
-    const double aspect = double(width) / height;
-    const M4 raster = raster_of(width, height);
-    const auto lens = [&](size_t k) { return mul(raster, projection(cameras[k], aspect)); };
-    if (two && cameras.size() == 2) {
-      const scene::Between eye(inverse(of(cameras[0].view_from_world)).m, inverse(of(cameras[1].view_from_world)).m, 4);
-      for (int e = 0; e < 2; ++e) there[e] = mul(mix(lens(0), lens(1), part.at + (e ? .5 : -.5)), inverse(M4{eye.at(end(e))}));
-    } else {
-      for (int e = 0; e < 2; ++e) {
-        const size_t k = std::min<size_t>(e ? part.to : part.from, cameras.size() - 1);
-        there[e] = mul(lens(k), of(cameras[k].view_from_world));
-      }
-    }
-  }
-  int own() const { return part.at ? 12 : 4; }  // the view's instant and an end, in sixteenths: of a frame of two steps
-  int end(int e) const { return own() + (e ? 4 : -4); }
+  ViewPart part;    // of a frame described at every step
+  int own, end[2];  // of one described at two, in sixteenths of the shutter
+  M4 there[2], unview;  // the world to pixels at the ends, and pixels to the world at the view's instant
+  Way(const scene::FrameDescription& d, uint32_t width, uint32_t height, ViewPart part)
+      : Way(d, width, height, part, part.at ? 12 : 4, part.at ? 8 : 0, part.at ? 16 : 8) {}
+  static Way whole(const scene::FrameDescription& d, uint32_t width, uint32_t height) { return Way(d, width, height, {}, 8, 0, 16); }
   Places of_draw(const scene::Scene3& s, const scene::Draw3& d) const {
     const auto model = [&](uint32_t step) { return of(seen_from(d.model[step], s.origin)); };
     if (d.model.size() < 2) return {{model(0), model(0)}};
     if (!two) return {{model(part.from), model(part.to)}};
     const scene::Between way(model(0).m, model(1).m, 4);
-    return {{M4{way.at(end(0))}, M4{way.at(end(1))}}};
+    return {{M4{way.at(end[0])}, M4{way.at(end[1])}}};
+  }
+
+ private:
+  Way(const scene::FrameDescription& d, uint32_t width, uint32_t height, ViewPart part, int own, int from, int to)
+      : two(scene::moving_steps(d) == 2), part(part), own(own), end{from, to} {
+    const auto& cameras = d.view->steps;
+    const double aspect = double(width) / height;
+    const M4 raster = raster_of(width, height);
+    M4 back;  // pixels to clip
+    back.at(0, 0) = 2. / width, back.at(0, 3) = -1;
+    back.at(1, 1) = -2. / height, back.at(1, 3) = 1;
+    back.at(2, 2) = back.at(3, 3) = 1;
+    if (two && cameras.size() == 2) {
+      const scene::Between eye(inverse(of(cameras[0].view_from_world)).m, inverse(of(cameras[1].view_from_world)).m, 4);
+      const auto lens = [&](int sixteenths) { return mix(projection(cameras[0], aspect), projection(cameras[1], aspect), (sixteenths - 4) / 8.); };
+      for (int e = 0; e < 2; ++e) there[e] = mul(mul(raster, lens(end[e])), inverse(M4{eye.at(end[e])}));
+      unview = mul(M4{eye.at(own)}, mul(inverse(lens(own)), back));
+    } else {
+      const auto camera = [&](size_t step) { return cameras[std::min(step, cameras.size() - 1)]; };
+      for (int e = 0; e < 2; ++e) {
+        const auto cam = camera(e ? part.to : part.from);
+        there[e] = mul(raster, mul(projection(cam, aspect), of(cam.view_from_world)));
+      }
+      const auto cam = camera(part.at);
+      unview = mul(inverse(of(cam.view_from_world)), mul(inverse(projection(cam, aspect)), back));
+    }
   }
 };
+
+// Each draw's rows for its two ends, by what takes the world's points on it from the view's instant to them. `kRows` of
+// them, of (x px, y px, 1, depth) times w, less the identity's.
+template <int kRows, class Moves>
+void put_ends(const scene::FrameDescription& d, std::span<const Way> ways, Moves&& out) {
+  const scene::Scene3& s = *d.scene3;
+  const auto put = [](float (&to)[kRows][4], const Way& v, int e, const M4& goes) {  // goes: affine
+    const M4& there = v.there[e];
+    constexpr int kOf[4] = {0, 1, 3, 2};
+    for (int k = 0; k < kRows; ++k) {
+      const int row = kOf[k];
+      double at[4];
+      for (int c = 0; c < 4; ++c)
+        at[c] = there.at(row, 0) * goes.at(0, c) + there.at(row, 1) * goes.at(1, c) + there.at(row, 2) * goes.at(2, c) + (c == 3 ? there.at(row, 3) : 0);
+      for (int c = 0; c < 4; ++c)
+        to[k][c] = float(at[0] * v.unview.at(0, c) + at[1] * v.unview.at(1, c) + at[2] * v.unview.at(2, c) + at[3] * v.unview.at(3, c) - (c == row));
+    }
+  };
+  M4 stays;
+  for (int k = 0; k < 4; ++k) stays.at(k, k) = 1;
+  const auto move = [&](size_t i, bool moves, const auto& model) {  // model(step): of one that moves
+    if (!moves && d.view->steps.size() == 1) return;
+    std::optional<scene::Between> between;
+    if (moves && ways.front().two) between.emplace(model(0).m, model(1).m, 4);
+    for (size_t k = 0; k < ways.size(); ++k) {
+      const Way& way = ways[k];
+      M4 now;  // the world to the draw's own
+      if (moves && !between) now = inverse(M4{scene::thickened(model(way.part.at).m)});
+      for (int e = 0; e < 2; ++e)
+        put(out(k, i).end[e], way, e,
+            !moves ? stays : between ? M4{between->way(way.own, way.end[e])} : mul(model(e ? way.part.to : way.part.from), now));
+    }
+  };
+  s.each_draw([&](uint32_t i, const scene::Draw3& draw) {
+    move(i, draw.model.size() > 1, [&](uint32_t step) { return of(seen_from(draw.model[step], s.origin)); });
+  });
+  for (size_t c = 0; c < s.cards.size(); ++c)
+    move(s.draw_count + c, s.cards[c].plane.size() > 1, [&](uint32_t step) { return of(s.cards[c].plane[step]); });
+}
 }  // namespace
 
 std::array<double, 16> card_clip(const scene::FrameDescription& d, size_t card, uint32_t width, uint32_t height) {
@@ -670,55 +723,18 @@ std::vector<DrawEnds> prepare_ends(const scene::FrameDescription& d, uint32_t wi
 
 std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescription& d, uint32_t width, uint32_t height,
                                                      std::span<const ViewPart> parts) {
-  const auto& cameras = d.view->steps;
-  const scene::Scene3& s = *d.scene3;
-  std::vector<std::vector<DrawMotion>> out(parts.size(), std::vector<DrawMotion>(s.draw_count + s.cards.size()));
-  if (!(s.draw_count + s.cards.size())) return out;
-  M4 back;  // pixels to clip
-  back.at(0, 0) = 2. / width, back.at(0, 3) = -1;
-  back.at(1, 1) = -2. / height, back.at(1, 3) = 1;
-  back.at(2, 2) = back.at(3, 3) = 1;
-  // A view's pixels to the world, and the world to where the part's ends have it in pixels.
-  struct View {
-    Way way;
-    M4 unview;
-  };
-  std::vector<View> views;
-  for (const ViewPart& part : parts) {
-    const auto& cam = at_step(cameras, part.at);
-    views.push_back({Way(d, width, height, part), mul(inverse(of(cam.view_from_world)), mul(inverse(projection(cam, double(width) / height)), back))});
-  }
-  const auto put = [](DrawMotion& motion, int e, const View& v, const M4& goes) {  // goes: affine, from the view's instant to the end
-    const M4& to = v.way.there[e];
-    constexpr int kRows[3] = {0, 1, 3};
-    for (int row = 0; row < 3; ++row) {
-      double at[4];
-      for (int k = 0; k < 4; ++k)
-        at[k] = to.at(kRows[row], 0) * goes.at(0, k) + to.at(kRows[row], 1) * goes.at(1, k) + to.at(kRows[row], 2) * goes.at(2, k) + (k == 3 ? to.at(kRows[row], 3) : 0);
-      for (int c = 0; c < 4; ++c)
-        motion.end[e][row][c] = float(at[0] * v.unview.at(0, c) + at[1] * v.unview.at(1, c) + at[2] * v.unview.at(2, c) + at[3] * v.unview.at(3, c) - (c == kRows[row]));
-    }
-  };
-  M4 stays;
-  for (int k = 0; k < 4; ++k) stays.at(k, k) = 1;
-  const auto move = [&](size_t i, bool moves, const auto& model) {  // model(step): of one that moves
-    if (!moves && cameras.size() == 1) return;
-    std::optional<scene::Between> between;
-    if (moves && views.front().way.two) between.emplace(model(0).m, model(1).m, 4);
-    for (size_t k = 0; k < views.size(); ++k) {
-      const Way& way = views[k].way;
-      M4 now;  // the world to the draw's own
-      if (moves && !between) now = inverse(M4{scene::thickened(model(way.part.at).m)});
-      for (int e = 0; e < 2; ++e)
-        put(out[k][i], e, views[k],
-            !moves ? stays : between ? M4{between->way(way.own(), way.end(e))} : mul(model(e ? way.part.to : way.part.from), now));
-    }
-  };
-  s.each_draw([&](uint32_t i, const scene::Draw3& draw) {
-    move(i, draw.model.size() > 1, [&](uint32_t step) { return of(seen_from(draw.model[step], s.origin)); });
-  });
-  for (size_t c = 0; c < s.cards.size(); ++c)
-    move(s.draw_count + c, s.cards[c].plane.size() > 1, [&](uint32_t step) { return of(s.cards[c].plane[step]); });
+  std::vector<std::vector<DrawMotion>> out(parts.size(), std::vector<DrawMotion>(d.scene3->draw_count + d.scene3->cards.size()));
+  std::vector<Way> ways;
+  for (const ViewPart& part : parts) ways.emplace_back(d, width, height, part);
+  put_ends<3>(d, ways, [&](size_t view, size_t draw) -> DrawMotion& { return out[view][draw]; });
+  return out;
+}
+
+std::vector<DrawPoses> prepare_poses(const scene::FrameDescription& d, uint32_t width, uint32_t height) {
+  if (scene::moving_steps(d) > 2) throw std::invalid_argument("view3d: the poses are those of a frame described at two instants");
+  std::vector<DrawPoses> out(d.scene3->draw_count + d.scene3->cards.size());
+  const Way whole = Way::whole(d, width, height);
+  put_ends<4>(d, {&whole, 1}, [&](size_t, size_t draw) -> DrawPoses& { return out[draw]; });
   return out;
 }
 

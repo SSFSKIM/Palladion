@@ -216,6 +216,15 @@ struct ViewPart {
 std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                                                      std::span<const ViewPart> views);
 
+// The poses of a frame described at two instants (scene/moments.h), for a view in the middle of its shutter: where each of its
+// draws has what the view shows of it when the shutter opens and when it closes. DrawMotion's rows, and the depth's as the
+// fourth, all of what is added; all zero for one that stands still. Of the scene's draws, then of its cards, in px of the frame.
+struct DrawPoses {
+  float end[2][4][4]{};
+};
+static_assert(sizeof(DrawPoses) == 128);
+std::vector<DrawPoses> prepare_poses(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
+
 // Where the points of a draw are at the two ends, for one whose points themselves change: shape.slang's Ends, rows of
 // (x px, y px, 1) times w.
 struct DrawEnds {

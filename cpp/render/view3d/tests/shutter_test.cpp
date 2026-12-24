@@ -82,6 +82,46 @@ TEST(Shutter, WhatTurnsGoesOnTurningBetweenTheTwoMomentsAndPastThem) {
   }
 }
 
+TEST(Shutter, TheMiddlesPosesSayWhereEachPointIsWhenTheShutterOpensAndCloses) {
+  const Meshes meshes;
+  // In perspective: a third of a turn about the vertical while the camera draws near.
+  const auto model = [](double t) {
+    const double a = 2.1 * t, c = std::cos(a), n = std::sin(a);
+    return scene::Mat4{float(c), 0, float(-n), 0, 0, 1, 0, 0, float(n), 0, float(c), 0, float(t), .3f, 0, 1};
+  };
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {10, 10};
+  for (const float t : {.25f, .75f}) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10 + t, 1}, schema::Projection::Perspective, .8f, 0, .5f, 50.f});
+  b.view(v);
+  scene::Draw3 d;
+  d.mesh = meshes.cube;
+  d.model = {model(.25), model(.75)};
+  d.material = {{1, 1, 1, 1}, 0, .5f, {}};
+  b.draw3(d);
+  const auto poses = prepare_poses(*b.finish(), 100, 100);
+  ASSERT_EQ(poses.size(), 1u);
+  const auto seen = [&](double t, const std::array<double, 3>& p) {  // x px, y px, depth
+    const auto m = model(t);
+    double q[3];
+    for (std::size_t r = 0; r < 3; ++r) q[r] = m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r];
+    const double ahead = 10 - t - q[2], lens = 1 / std::tan(.4);
+    return std::array{50 + 50 * lens * q[0] / ahead, 50 - 50 * lens * q[1] / ahead, .5 / 49.5 * (50 / ahead - 1)};
+  };
+  for (const auto& p : {std::array{1., 1., 1.}, {-1., .4, .2}, {0., 0., 0.}}) {
+    const auto now = seen(.5, p);
+    const double at[4] = {now[0], now[1], now[2], 1};
+    for (int e = 0; e < 2; ++e) {
+      const auto there = seen(e, p);
+      double by[4]{};
+      for (int row = 0; row < 4; ++row)
+        for (int c = 0; c < 4; ++c) by[row] += poses[0].end[e][row][c] * at[c];
+      for (const auto& [row, k] : {std::pair{0, 0}, {1, 1}, {3, 2}})
+        EXPECT_NEAR((at[k] + by[row]) / (1 + by[2]), there[std::size_t(k)], k == 2 ? 1e-5 : .002) << e << ' ' << row;
+    }
+  }
+}
+
 TEST(Shutter, AFlatObjectsMotionIsThatOfItsPlane) {
   const Meshes meshes;
   // A cube pressed flat along a direction that is not an axis of its own, moving by one unit in x.
