@@ -287,9 +287,8 @@ class ParametricFunction(Mobject):
         # `_held(ts)`: the function at each of many parameters at once, rows bit for bit
         # `self.function`'s, for the samples taken while the curve is made (a plot's, its
         # axes read once: `graphing.py` `_plot`). Not kept: a later call reads the axes anew.
-        if _held is None and not use_vectorized:
-            _held = _sampled(function)
-        node = self._curve_node(samples, key, None if use_vectorized else _held)
+        held = None if use_vectorized else _held or _sampled(function)
+        node = self._curve_node(samples, key, held)
         if isinstance(function, _PathCapture):
             self._path_data = function.finish(node)
             self._polar = function.polar
@@ -299,7 +298,7 @@ class ParametricFunction(Mobject):
         # failure of that grid (a range too long for its step, a function that fails where
         # the drawn samples do not fall) is kept and raised by the first read that needs it.
         try:
-            self._manim_points = self._generate_points(None if use_vectorized else _held)
+            self._manim_points = self._generate_points(held)
         except Exception as e:  # noqa: BLE001 -- raised afresh at each read that needs it
             self._manim_points = _Deferred(e)
         super().__init__(node)
@@ -414,13 +413,11 @@ class ParametricFunction(Mobject):
             if self.use_vectorized:
                 out = self.function(scale(ts))
                 points = [out] if varies(out) else list(zip(*_planar_rows(out, n, name), strict=True))
-            elif held is not None:
+            else:
                 points = held([float(scale(t)) for t in ts])
                 if _flat(points):
                     rows.extend(zip(points[:, 0].tolist(), points[:, 1].tolist(), strict=True))
                     continue
-            else:
-                points = [self.function(float(scale(t))) for t in ts]
             for p in points:
                 if varies(p):
                     reason = (f"samples={n} requests fixed points" if samples is not None else
@@ -612,7 +609,7 @@ class ParametricFunction(Mobject):
                 x, y = _planar_rows(out, len(t_range), name)
                 points = np.stack([x, y, np.zeros(len(t_range))], axis=1).astype(float)
             else:
-                values = [self.function(t) for t in t_range] if held is None else held(t_range)
+                values = held(t_range)
                 if _flat(values):
                     points = np.column_stack([values[:, 0], values[:, 1], np.zeros(len(t_range))])
                 elif any(varies(p) for p in values):

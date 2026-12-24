@@ -15,6 +15,7 @@ import pytest
 from palladion import expr as X
 from palladion.plot import Axes, LogBase, ParametricFunction
 from palladion.plot import functions
+from palladion.plot._values import contains_expr
 from palladion.plot.axes import Axes as _Axes
 from palladion.timeline import Scene
 
@@ -165,5 +166,6 @@ def test_a_curve_sampled_at_once_is_its_samples(monkeypatch, fn, kw):
         return getattr(points, "tobytes", lambda: getattr(points, "args", points))(), np.asarray(c.node.values).tobytes() if kw.get("samples") else ()
 
     got = made()
-    monkeypatch.setattr(functions, "_sampled", lambda f: None)
+    monkeypatch.setattr(functions, "_sampled", lambda f: lambda ts: [
+        p if contains_expr(p) else np.asarray(p) for p in map(f, ts)])
     assert got == made()
