@@ -58,7 +58,7 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     if (all(id.xy < uint2(f->camera.width, f->camera.height))) {
         const Surfaces surfaces = { gFrom.others, gFrom.k, gFrom.s, gFrom.more };
         const uint count = surfaceCount(surfaces, p);
-        if (count != 0u) InterlockedMax(groupRest, restNeeded(count, gFrom.s.Load(int3(p, 0)), gFrom.more, p));
+        if (count > 1u) InterlockedMax(groupRest, gFrom.more.Load(int3(p, 0)) + count - 1u);
         if (count == 0u) gFrom.light.Store(p, ~0u);
         for (uint k = 0; k < count; ++k) {
             const Surface s = surfaceAt(surfaces, p, k);

@@ -486,7 +486,7 @@ enum class Failure : std::uint8_t {
   None,
   Incident,       // a counted error attributed to it (S7); the text is the count's
   Impossible,     // a request its budget could never hold (S4)
-  RetryLimit,     // a frame retried past its bound (the admission policy's four)
+  RetryLimit,     // a frame retried past its bound (Config::retryLimit)
   DrainFailed,    // a sink whose consumer released nothing under an active drain (S7's sinks)
   Instantiation,  // an instance could not be made
   Cancelled,      // its client cancelled it
@@ -841,7 +841,10 @@ struct Config {
   std::uint64_t reportedBudget = 0;  // device's report at open: diagnostic only, not a hard limit
   std::uint64_t tq = 4'000'000;
   std::uint32_t packMax = 1;        // units per submission (S3: off by default)
-  std::uint32_t retryLimit = 4;     // retries of one frame (the admission policy)
+  // Retries of one frame. A frame goes as far as the first of its stages that ran out of room, so a new scene may take one
+  // retry for each: a blurred frame with glass and a sky has eight (its rays' structures and surfaces, the shares and key
+  // views, the sky, the view; and the last four again for what its second view opens).
+  std::uint32_t retryLimit = 8;
   bool transferQueue = false;       // a committed copy goes at once in a submission of its own
   // keep_clean_pack_segments (S7): a serial that is not Completed and has no counted incident (a pack's rejection)
   // keeps its clean Completed segments; only the rejected recording's position goes cold, with its dependents. Off

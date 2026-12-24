@@ -121,17 +121,11 @@ void find(int2 p) {
         found[k].samples |= t.samples;
     }
 
-    uint rest = 0, refused = 0;
+    uint rest = 0;
     if (count > 1u) {
         const uint words = bumpTakeGuarded(g.pool, 4u * (count - 1u));
-        if (bumpRefused(words)) {  // the frame is drawn again
-            uint beyond;
-            InterlockedAdd(g.pool->restLo, 0u, beyond);
-            rest = (g.pool->capacity + beyond) / 4u, refused = kRefusedOthers, count = 1u;
-        } else {
-            rest = words / 4u;
-        }
-        g.more.Store(p, rest);
+        if (bumpRefused(words)) count = 1u;  // the frame is drawn again
+        else rest = words / 4u, g.more.Store(p, rest);
     }
     for (uint k = 0; k < count; ++k) {
         const Found f = found[k];
@@ -162,7 +156,7 @@ void find(int2 p) {
         }
         const uint2 a = packK(depth, up, k == 0u ? count : 0u);
         const uint2 b = packS(normalize(f.normal), f.samples, named, (lit >> of & 1u) != 0u, id[of]);
-        if (k == 0u) g.k.Store(p, a), g.s.Store(p, uint2(b.x | refused, b.y));
+        if (k == 0u) g.k.Store(p, a), g.s.Store(p, b);
         else g.rest[rest + k - 1u] = uint4(a, b);
     }
 }

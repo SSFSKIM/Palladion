@@ -189,7 +189,6 @@ Surface surfaceIn(Pixel x, int2 p, uint k) {
     const uint4 r = g.others[x.more + k - 1u];
     return unpackSurface(r.xy, r.zw, x.more + k - 1u);
 }
-uint needsOfRest(Pixel x, int2 p) { return restNeeded(x.count, g.s.Load(texel(p)), g.more, texel(p).xy); }
 // Past the room for the others nothing is kept, and the frame is drawn again.
 bool roomFor(uint index) { return index == kFirstSurface || index < g.frame->room; }
 #ifndef TAKE
@@ -279,7 +278,7 @@ void csNear(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
         const int2 p = int2(id.xy);
         const Pixel x = pixelAt(p);
         bool some = false;
-        if (x.count != 0u) InterlockedMax(groupRest, needsOfRest(x, p));
+        if (x.count > 1u) InterlockedMax(groupRest, x.more + x.count - 1u);
         if (x.count == 0u) setLight(p, 0.0);
         for (uint k = 0; k < x.count; ++k) {
             const Surface s = surfaceIn(x, p, k);
@@ -439,7 +438,7 @@ void csTake(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
     if (all(id.xy < size())) {
         const int2 p = int2(id.xy);
         const Pixel x = pixelAt(p);
-        if (x.count != 0u) InterlockedMax(groupRest, needsOfRest(x, p));
+        if (x.count > 1u) InterlockedMax(groupRest, x.more + x.count - 1u);
         bool lost = false;
         if (x.count == 0u) setLight(p, 0.0);
         for (uint k = 0; k < x.count; ++k) {
@@ -662,7 +661,7 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
         const int2 p = int2(id);
         const Pixel x = pixelAt(p);
         const uint share = shareOf(id);
-        if (W == Ask::All && x.count != 0u) InterlockedMax(groupRest, needsOfRest(x, p));
+        if (W == Ask::All && x.count > 1u) InterlockedMax(groupRest, x.more + x.count - 1u);
         for (uint k = 0; k < x.count; ++k) {
             const Surface s = surfaceIn(x, p, k);
             if (!roomFor(s.index)) continue;
