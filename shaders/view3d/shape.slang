@@ -41,7 +41,7 @@ struct ShapePush {
     uint cull;     // 0: both faces are drawn; else one more than whether the front faces are the culled ones
     uint under;    // of the layer under the nearest surfaces: not where the draw is a pixel's nearest, which `nearest` has (1) or `given` (2)
     DescriptorHandle<Texture2D<float2>> nearest;  // in y, the code of each pixel's nearest draw
-    DescriptorHandle<Texture2D<uint2>> given;     // in y, one more than it (surfaces.slang)
+    DescriptorHandle<Texture2D<uint2>> given;     // in y, one more than its thingOf (moved.slang)
 };
 #endif
 [[vk::push_constant]] ConstantBuffer<ShapePush> g;
@@ -52,6 +52,7 @@ struct Corner {
     float3 to : TO;
 #ifdef SHAPE_COPIES
     nointerpolation uint faces : FACES;  // the draw << 2 | whether its back faces are left out << 1 | its front faces
+    nointerpolation uint thing : THING;  // thingOf
 #endif
 };
 float3 ended(float3 p, float4 rows[3]) {
@@ -73,7 +74,7 @@ bool placed(Place* places, uint place, float3 p, inout float3 to) {
 [shader("vertex")]
 Corner vsShape(uint v : SV_VertexID) {
     Corner o;
-    o.pos = float4(2.0, 2.0, 2.0, 1.0), o.from = o.to = float3(0.0, 0.0, 1.0), o.faces = 0u;
+    o.pos = float4(2.0, 2.0, 2.0, 1.0), o.from = o.to = float3(0.0, 0.0, 1.0), o.faces = o.thing = 0u;
     const uint triangle = g.first + v / 3u, k = triangle & ((1u << g.bits) - 1u);
     const Chunk chunk = g.chunks[triangle >> g.bits];
     if (k >= chunk.triangles) return o;
@@ -88,10 +89,12 @@ Corner vsShape(uint v : SV_VertexID) {
     o.from = ended(from, g.ends->from), o.to = ended(to, g.ends->to);
     const bool mirrored = (g.now[chunk.place].word & 1u) != g.ends->mirrored;
     o.faces = chunk.draw << 2 | ((chunk.places & kFlagDoubleSided) != 0u ? 0u : mirrored ? 1u : 2u);
+    o.thing = thingOf(chunk.draw, chunk.place);
     return o;
 }
 bool left(Corner i, bool front) { return (i.faces & (front ? 1u : 2u)) != 0u; }
 float codeOf(Corner i) { return drawCode(i.faces >> 2, false); }
+uint thingIn(Corner i, float code) { return i.thing; }
 #else
 float3 at(float* points, uint i) { return float3(points[6u * i], points[6u * i + 1u], points[6u * i + 2u]); }
 // A corner that the surface doesn't have at that end stays where the view has it.
@@ -112,13 +115,14 @@ Corner vsShape(uint v : SV_VertexID) {
 }
 bool left(Corner i, bool front) { return g.cull != 0u && front == (g.cull == 2u); }
 float codeOf(Corner i) { return g.code; }
+uint thingIn(Corner i, float code) { return drawOf(code); }
 #endif
 [shader("fragment")]
 float4 fsShape(Corner i, bool front : SV_IsFrontFace) : SV_Target0 {
     if (left(i, front)) discard;
     const float code = codeOf(i);
     if (g.under == 1u && g.nearest.Load(int3(int2(i.pos.xy), 0)).y == code) discard;
-    if (g.under == 2u && g.given.Load(int3(int2(i.pos.xy), 0)).y == drawOf(code) + 1u) discard;
+    if (g.under == 2u && g.given.Load(int3(int2(i.pos.xy), 0)).y == thingIn(i, code) + 1u) discard;
     const float2 way = i.to.xy / max(i.to.z, 1e-3) - i.from.xy / max(i.from.z, 1e-3);
     return float4(clamp(way * g.scale, -8192.0, 8192.0), i.pos.z, code);
 }

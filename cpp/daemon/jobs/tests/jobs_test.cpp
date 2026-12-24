@@ -802,6 +802,7 @@ TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::LayerOpacity, et::constant({0.5})); }), "");
   EXPECT_EQ(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::LayerOpacity, et::constant({1})); }), "");
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.paint_with(i, false, 0); }).find("is painted by"), std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).kind.Set(S::CopiesT{}); }).find("('it') draws copies"), std::string::npos);
 }
 
 // Shadows are the loop's where its device traces rays, and nobody's elsewhere: a Mac draws the scene as it did.

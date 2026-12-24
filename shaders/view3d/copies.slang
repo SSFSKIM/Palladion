@@ -71,6 +71,16 @@ void rowOf(Draw d, uint step, uint row, out float4 r[3]) {
     r[0] = at[0], r[1] = at[1], r[2] = at[2];
 }
 
+// Whether the row has all of its own look, which is worked out as the shutter opens: one that comes later has none until the
+// next frame, and is not drawn before.
+bool looked(Draw d, uint row) {
+    bool all = true;
+    for (uint k = 0; k < 4; ++k)
+        for (uint j = 0; d.own[k] != kNone && j < (k % 3 == 0 ? 3 : 1); ++j)
+            all = all && (asuint(d.values[d.own[k] + (k % 3 == 0 ? 3 * row + j : row)]) & 0x7F800000u) != 0x7F800000u;
+    return all;
+}
+
 // Whether any sample of the picture may lie in the copy's box. What is rounded on the way is covered by a 64th of a pixel.
 bool seen(Step s, float4 r[3], float2 size, float2 reach) {
     float4 k[4];
@@ -116,7 +126,7 @@ void copiesTest(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             rowOf(d, s, row, r);
             shown = seen(steps()[d.firstStep + s], r, float2(head.size), head.reach);
         }
-        if (shown) InterlockedOr(gRows[thread.x / 32], 1u << (thread.x % 32));
+        if (shown && looked(d, row)) InterlockedOr(gRows[thread.x / 32], 1u << (thread.x % 32));
     }
     GroupMemoryBarrierWithGroupSync();
     if (thread.x != 0 || unit >= gPush.end) return;

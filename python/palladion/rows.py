@@ -42,6 +42,10 @@ def _refuse(message: str, fix: str | None = None):
     raise DiagnosticError("TABLE_INVALID", message, *call_site(), fix=fix)
 
 
+class _Turns(np.ndarray):
+    """What `quaternion` gives: four numbers of it are one turn, however many rows there are."""
+
+
 def quaternion(angle, axis=C.OUT):
     """The turn by `angle` radians about `axis`, as the four numbers x, y, z, w that a row's `turn` takes. Of an array of
     angles, or of axes, a row each; of an angle that follows a value, four expressions."""
@@ -56,11 +60,15 @@ def quaternion(angle, axis=C.OUT):
     if a.shape[-1] != 3 or not (long > 0).all():
         raise ValueError(f"quaternion(axis={axis!r}): a direction of 3 numbers, not all of them 0")
     half, a = np.broadcast_arrays(half[..., None], a / long)
-    return np.concatenate([np.sin(half) * a, np.cos(half[..., :1])], axis=-1)
+    return np.concatenate([np.sin(half) * a, np.cos(half[..., :1])], axis=-1).view(_Turns)
 
 
 def _is_color(v) -> bool:
     return isinstance(v, (str, Color, ManimColor, LiveColor))
+
+
+_CLEAR = ("has a colour that lets light through, and a row's colour does not say how much yet.",
+          "Give the colours without an opacity, and leave a copy out by `shown`.")
 
 
 def _array(name: str, given) -> tuple[str, np.ndarray]:
@@ -69,10 +77,11 @@ def _array(name: str, given) -> tuple[str, np.ndarray]:
     if _is_color(given) or listed and len(given) and _is_color(given[0]):
         rgba = np.array([ManimColor(c).to_rgba() for c in ([given] if _is_color(given) else given)])
         if (rgba[:, 3] < 1).any():
-            _refuse(f"Rows({name}=...) has a colour that lets light through, and a row's colour does not say how much yet.",
-                    "Give the colours without an opacity, and leave a copy out by `shown`.")
+            _refuse(f"Rows({name}=...) {_CLEAR[0]}", _CLEAR[1])
         a = rgba[:, :3].astype(np.float32)
         return "color", a[0] if _is_color(given) else a
+    if isinstance(given, _Turns) and given.shape == (4,):
+        return _KINDS.get(name, "number"), np.asarray(given)[None]
     try:
         a = np.asarray(given)
         a = a if a.dtype.kind in "biuf" else a.astype(float)
@@ -139,7 +148,7 @@ def _over_time(table: Table, c, component: int, at) -> Expr | float:
         there = s.rows is None or k < len(s.rows) and s.rows[k] == at
         n = table.rows if s.rows is None else len(s.rows)
         for name, out, width in ((c.name, y, c.width), (c.rate, slope, c.width)):
-            if name is not None:
+            if name is not None and not (out is slope and c.kind == "turn"):
                 got = s.values[name].reshape(s.count, n, width)[:, k, component] if there else np.full(s.count, np.nan)
                 out.extend(got.astype(float))
     y = np.array(y)
@@ -244,7 +253,8 @@ class Rows:
             if len({a.shape[:2] for a in moved.values()}) > 1:
                 _refuse("Rows.from_samples: its arrays disagree on how many moments and rows there are: "
                         + ", ".join(f"{n} {a.shape[0]} by {a.shape[1]}" for n, a in moved.items()) + ".")
-        lengths = {n: len(a) for n, (kind, a) in arrays.items() if a.ndim == 2 or a.ndim == 1 and not self._one(n, kind, a, count)}
+        lengths = {n: len(a) for n, (kind, a) in arrays.items()
+                   if not isinstance(given[n], _Turns) or given[n].ndim > 1 if a.ndim == 2 or a.ndim == 1 and not self._one(n, kind, a, count)}
         lengths |= {n: a.shape[1] for n, a in moved.items()}
         if numbers is not None:
             lengths["numbers"] = len(numbers)
@@ -282,7 +292,12 @@ class Rows:
 
     def _constant(self, name: str, kind: str, a: np.ndarray) -> None:
         a = _formed(name, a)
-        if a.ndim == 0 or a.ndim == 1 and (kind == "color" or len(a) != self.count or name == "place"):
+        if name == "turn" and a.shape == (4,) and self.count == 4 and abs(np.linalg.norm(a) - 1) < 1e-3:
+            _refuse("Rows(turn=...): four numbers for four rows are four angles or one turn's x, y, z, w.",
+                    "Give the angles as rows by 1, np.c_[angles]; one turn for all by P.quaternion(angle, axis).")
+        if a.shape == (1, 4) and name == "turn":
+            a = np.broadcast_to(a, (self.count, 4))
+        elif a.ndim == 0 or a.ndim == 1 and (kind == "color" or len(a) != self.count or name == "place"):
             a = np.broadcast_to(a.reshape(1, -1), (self.count, a.size))
         elif a.ndim > 2:
             _refuse(f"Rows({name}=...): {a.shape} numbers; an array is a row each, or rows by 2, 3 or 4.")
@@ -299,7 +314,9 @@ class Rows:
         moments, table, values = len(next(iter(moved.values()))), self.table, {}
         rate_of = {of: name for name, of in _RATES.items() if name in moved and of in moved}
         for name, a in moved.items():
-            a = _formed(name, a.reshape(moments, self.count, -1))
+            a = _formed("place" if rate_of.get("place") == name else name, a.reshape(moments, self.count, -1))
+            if rate_of.get("turn") == name and moved["turn"].reshape(moments, self.count, -1).shape[2] == 1:
+                a = a[..., -1:]  # of an angle about z, what the angular velocity has about it
             width, to = a.shape[2], name
             kind = _KINDS.get(name, "whole" if a.dtype.kind in "biu" and name not in rate_of.values() else "number")
             if name == "turn" and width == 1:  # an angle, which goes round as often as it says
@@ -342,7 +359,10 @@ class Rows:
     def _formula(self, name: str, v) -> None:
         kind = _KINDS.get(name, "number")
         if _is_color(v):
-            kind, v = "color", tuple(_color(v))[:3]
+            v = _color(v)
+            if isinstance(v, ManimColor) and v.to_rgba()[3] < 1:
+                _refuse(f"Rows({name}=...) {_CLEAR[0]}", _CLEAR[1])
+            kind, v = "color", tuple(v)[:3]
         elif not isinstance(v, (tuple, list, np.ndarray)):
             v = (v,)
         v = [X.lift(x) for x in (as_point(v, f"Rows({name}=...)") if name == "place" else v)]

@@ -40,6 +40,18 @@ def test_each_array_is_a_column() -> None:
     assert np.allclose(columns(P.Rows(place=AT, turn=P.quaternion(np.array([0, 1, 2.]), P.RIGHT)))["turn"].values[:, 1:3], 0)
 
 
+def test_one_turn_is_all_rows_also_where_there_are_four() -> None:
+    four = np.zeros((4, 3))
+    one = P.quaternion(.7, P.RIGHT)
+    assert np.allclose(columns(P.Rows(place=four, turn=one))["turn"].values, one) and columns(P.Rows(place=AT, turn=one))["turn"].values.shape == (3, 4)
+    assert np.allclose(columns(P.Rows(place=four, turn=[0, 1, 2, 3]))["turn"].values, P.quaternion(np.arange(4.)))
+    with refused("TABLE_INVALID", "four angles or one turn"):
+        P.Rows(place=four, turn=[0, 0, 0, 1])
+    for tint in ([P.ManimColor([1, 0, 0, .3])] * 4, lambda r: P.ManimColor([1, 0, 0, .3])):
+        with refused("TABLE_INVALID", "lets light through"):
+            P.Rows(place=four, tint=tint)
+
+
 def test_a_function_is_worked_out_for_every_row_and_reads_the_others() -> None:
     rows = P.Rows(place=lambda r: (r.far, 0, X.time() + r.number), far=lambda r: 2 * r.heat, heat=[1., 2., 3.], shown=lambda r: r.far > 3,
                   tint=lambda r: P.interpolate_color(P.RED, P.BLUE, r.number / r.count))
@@ -83,6 +95,11 @@ def test_samples_are_read_between_moments_and_kept_where_a_row_is_gone() -> None
     t = np.arange(4) / 2
     fall = P.Rows.from_samples(2, dict(place=(t**2)[:, None, None] * np.ones((4, 1, 3)), velocity=(2 * t)[:, None, None] * np.ones((4, 1, 3))))
     assert value(fall[0].place[2], .75) == pytest.approx(.5625)
+    flat = P.Rows.from_samples(2, dict(place=np.zeros((4, 2, 2)), velocity=np.ones((4, 2, 2)), turn=np.zeros((4, 2)), spin=np.arange(24.).reshape(4, 2, 3)))
+    assert {c.name: c.width for c in flat.table.columns} == {"place": 3, "velocity": 3, "turn angle": 1, "spin": 1, "turn": 4}
+    assert value(X.lift(flat[1].place[2]), .5) == 0 and flat.table.samples[0].values["spin"].reshape(-1)[:2].tolist() == [2, 5]
+    round_ = P.Rows.from_samples(2, dict(turn=np.broadcast_to(P.quaternion(1., P.OUT), (5, 3, 4)), spin=np.zeros((5, 3, 3))))
+    assert value(round_[1].turn[2], .3) == pytest.approx(np.sin(.5))
     with refused("TABLE_INVALID", "disagree"):
         P.Rows.from_samples(2, dict(place=at, size=np.zeros((3, 2))))
 
@@ -131,3 +148,12 @@ def test_a_surfaces_colour_may_follow_a_value() -> None:
     ball = P.Sphere(color=P.interpolate_color(P.RED, P.BLUE, v.value))
     now = X.replace_leaves(ball.node.base("base_color"), lambda x: X.const(.5) if x.op == X.Op.Read else None)
     assert [float(c) for c in now] == pytest.approx(srgb_to_linear(P.interpolate_color(P.RED, P.BLUE, .5)))
+
+
+def test_a_fill_reads_a_row_that_reads_another_table() -> None:
+    from palladion.core.lighting import _OfRow
+
+    nodes = P.Rows(size=[1., 2., 3.])
+    edges = P.Rows(start=[2, 0], size=lambda r: nodes[r.start].size)
+    at = [c.name for c in edges.table.columns].index("size")
+    assert [float(_OfRow(edges.table, r).read(at, 0)) for r in range(2)] == [3, 1]

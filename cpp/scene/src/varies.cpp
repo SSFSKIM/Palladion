@@ -135,7 +135,12 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     if (p.copies && p.copies->time) {  // its rows: with the samples of their tables, and with the time in what works them out
       geometry_time_[i] = 1;
       std::vector<TimeChange> changes;
-      if (!own.of(p.copies->outputs) || times.of(p.copies->outputs, changes)) {
+      // Where the time itself is in a formula, the GPU works it out, and what it is given is each instant's own (as of a
+      // surface's formula, above), even where a clamp holds the value.
+      const auto by_time = [](const std::shared_ptr<const eval::RowAsk>& ask) {
+        return ask && std::ranges::any_of(ask->plan.values, [](const eval::RowPlan::Value& v) { return std::ranges::count(v.leaves, eval::kNone) > 0; });
+      };
+      if (!own.of(p.copies->outputs) || (!by_time(p.copies->places) && !by_time(p.copies->looks) && times.of(p.copies->outputs, changes))) {
         if (p.copies->sampled_until > 0) changes.push_back({0, p.copies->sampled_until});
         TimeChanges::join(changes);
         keep(geometry_at(i), changes);

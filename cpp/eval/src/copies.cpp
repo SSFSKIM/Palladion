@@ -5,6 +5,7 @@
 #include <string>
 #include <utility>
 
+#include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/tables.h"
 
@@ -155,6 +156,9 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       if (nodes->Get(i)->kind_type() != S::NodeKind::Surface || !own_of_each_copy(p.id()))
         refuse(ir::code("NOT_DRAWN_YET"), i, "has a " + property + " that each copy has its own of; only a surface's BaseColor, Metalness, "
                                                  "Roughness and Emission can be so yet, and place, turn and size by the table's columns");
+      else if (outputs.size() != property_info(p.id())->components)
+        refuse(ir::code("COPIES_INVALID"), i, "has a " + property + " of " + std::to_string(outputs.size()) + " values, and it is " +
+                                                  std::to_string(property_info(p.id())->components));
       own.push_back({i, p.id()});
     }
   }

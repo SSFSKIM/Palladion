@@ -1103,8 +1103,11 @@ template <class Encoder>
 bool card_push(RecordContext& c, Encoder& e, const FrameData& f, abi::Raster& push, U first) {
   push.first = 0, push.bits = f.triangle_ids().bits;
   push.chunks = chunks_at(f, f.residents() ? f.residents()->pin(c) : std::span<const Bytes>{}, push.draws);
-  if (!f.view3d.list->copied.empty()) push.others = copied_chunks_at(c, f, e.address(c.uses[surface_uses(c, first).back()][0]));
-  return push.chunks != 0;
+  if (f.chunk_count() && !push.chunks) return false;
+  if (f.view3d.list->copied.empty()) return push.chunks != 0;
+  push.others = copied_chunks_at(c, f, e.address(c.uses[surface_uses(c, first).back()][0]));
+  if (!f.chunk_count()) std::swap(push.chunks, push.others);  // the raster takes a pass whose first chunk is not the frame's own for the copies'
+  return true;
 }
 // Where all that a view's triangles are drawn and shaded from is in this recording: the head, and into `to`, which is read at
 // `at`, the meshes, the surfaces given as a formula, whose products are the pass's uses from `first` on (use_surfaces), and the

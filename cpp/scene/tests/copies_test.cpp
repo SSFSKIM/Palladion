@@ -134,6 +134,24 @@ TEST(SceneCopies, WhatWorksARowOutIsFollowedToItsNodes) {
   EXPECT_EQ(std::set<ir::Hash>(h.begin() + 24, h.end()).size(), 1u);
 }
 
+TEST(SceneCopies, AFrameIsTheSameWhicheverWasDescribedFirst) {
+  // A formula with the time in it, held from some frame on: each frame's record is its own.
+  Field s;
+  auto& c = s.formula(s.rocks, "shown", {min(s.b.time(), s.b.constant(.1)) * s.b.param(0)});
+  (void)c;
+  s.of_copies().shown = 3;
+  s.of_copies().place = eval::kNone;
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  std::vector<ir::Hash> up, down;
+  const auto one = open(*built), other = open(*built);
+  ASSERT_TRUE(one && other);
+  Worker a(one), b(other);
+  for (std::int64_t f = 0; f < 24; ++f) up.push_back(described(a, f)->scene3->hash);
+  for (std::int64_t f = 24; f-- > 0;) down.insert(down.begin(), described(b, f)->scene3->hash);
+  EXPECT_EQ(up, down);
+}
+
 TEST(SceneCopies, EveryModeGivesOnePicture) {
   Field s;
   s.tween(s.copies, P::Translation, Spans{s, {}}(0, 24), constant({0, 0, 5}), constant({1, 0, 6}));

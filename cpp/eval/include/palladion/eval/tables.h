@@ -80,7 +80,7 @@ class RowTable {
   /// Of a sample that lacks rows, where each stands in it: for every 32 rows their bits and how many are there before them.
   std::size_t places_size() const { return 2 * ((std::size_t(rows_) + 31) / 32); }
   void places(std::uint32_t k, std::span<std::uint32_t> out) const;
-  ir::Hash places_key(std::uint32_t k) const { return entry(k).rows_key; }
+  ir::Hash places_key(std::uint32_t k) const { return entry(k).places_key; }
   double seconds() const;  // from one sample to the next
   std::int64_t last() const { return samples_ ? step_ * std::int64_t(samples_ - 1) : 0; }  // the last sample's flicks
 
@@ -102,7 +102,7 @@ class RowTable {
     std::uint32_t first = 0;               // its first sample
     bool all = true;                       // every row is there
     std::span<const std::uint32_t> list;   // else those that are
-    ir::Hash rows_key;
+    ir::Hash rows_key, places_key;         // of the list; and of what places() makes of it
     std::vector<Numbers> values;  // by sampled column
   };
   /// One sample of a sampled column: the hash of its values, and whether all are 0. Worked out when first asked.

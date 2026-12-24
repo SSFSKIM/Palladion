@@ -347,7 +347,7 @@ RowTable::RowTable(const S::Table& t, const PackageResources& resources) : rows_
     return v ? std::span<const std::uint32_t>(v->data(), v->size()) : std::span<const std::uint32_t>();
   };
   if (t.numbers()) numbers_ = list(t.numbers());
-  numbers_key_ = hash_of(numbers_);
+  numbers_key_ = Preimage("palladion.table.numbers").hash(hash_of(numbers_)).done();
   std::uint32_t sampled = 0;
   for (std::uint32_t c = 0; c < size_of(t.columns()); ++c) {
     const S::Column& x = *t.columns()->Get(c);
@@ -364,7 +364,7 @@ RowTable::RowTable(const S::Table& t, const PackageResources& resources) : rows_
     Entry out;
     out.first = samples_;
     if (s.rows()) out.list = list(s.rows()), out.all = out.list.size() == rows_;  // ascending and below: every row
-    if (!out.all) out.rows_key = hash_of(out.list);
+    if (!out.all) out.rows_key = hash_of(out.list), out.places_key = Preimage("palladion.table.places").u32(rows_).hash(out.rows_key).done();
     for (std::uint32_t k = 0; k < sampled; ++k) {
       const S::ResourceRef ref = *s.values()->Get(k);
       out.values.push_back(numbers(&ref));

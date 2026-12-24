@@ -23,7 +23,7 @@ struct Find {
 
 struct Found {
     float3 at, normal, flat;  // sums over its samples, of unit normals
-    uint samples, first, draw;
+    uint samples, first, draw, place;  // the place: two copies of one draw are two surfaces
 };
 
 // Towards the camera from a point.
@@ -100,7 +100,7 @@ void find(int2 p) {
         const Seen v = seenOf(which, chunk);
         Found t;
         t.at = 0.0, t.normal = 0.0, t.flat = 0.0, t.samples = 0u;
-        t.first = firstbitlow(todo), t.draw = chunk.draw;
+        t.first = firstbitlow(todo), t.draw = chunk.draw, t.place = chunk.place;
         [ForceUnroll] for (uint s = 0; s < 4; ++s)
             if (id[s] == which) {
                 const float3 w = v.t.shares(float2(p) + kSurfaceSamples[s], pictureSize());
@@ -114,7 +114,7 @@ void find(int2 p) {
         const float near = kNear * camera->pixel * (camera->perspective != 0.0 ? depthAt(mean) : 1.0);
         uint k = 0;
         for (; k < count; ++k)
-            if (found[k].draw == t.draw && dot(normalize(found[k].normal), normal) > kAlike &&
+            if (found[k].draw == t.draw && found[k].place == t.place && dot(normalize(found[k].normal), normal) > kAlike &&
                 abs(dot(mean - found[k].at / float(countbits(found[k].samples)), normalize(found[k].flat))) < near) break;
         if (k == count) {
             found[count++] = t;

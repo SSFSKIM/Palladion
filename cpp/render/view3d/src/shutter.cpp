@@ -136,8 +136,8 @@ U overlays_pipeline(bool glass) { return glass ? GlassStep + glass_step::kPipeli
 constexpr const char* kKernels[] = {"csRefs", "csSweep", "csClear", "csAgain", "csLists", "csNeed", "csKinds", "csStill", "csPlain", "csGeneral", "csGlass", "csPlainGlass", "csHidden", "csHiddenGlass", "csOver", "csOverGlass"};
 
 bool has_glass(const void* frame) {
-  const auto& v = regions::FrameContext::from(frame).producers.view->view3d;
-  return !v.list->translucent().empty() || !v.glyphs.empty();
+  const auto& f = *regions::FrameContext::from(frame).producers.view;
+  return !f.view3d.list->translucent().empty() || !f.view3d.glyphs.empty() || f.front_copies(false) || f.front_copies(true);
 }
 // draw_code.slang's: a normal half, as a float.
 float draw_code(U draw) { return std::ldexp(1.f + float(draw % 1024) / 1024, int(draw / 1024) - 14); }
@@ -849,7 +849,7 @@ bool changes(const scene::Draw3& d) {
 std::uint64_t changing_shapes(const scene::Scene3& s) {
   std::uint64_t n = 0;
   for (const auto& placed : s.runs)
-    if (placed.run->formula && placed.run->steps > 1) n += std::uint64_t(std::ranges::count_if(placed.run->draws, changes));
+    if ((placed.run->formula || placed.run->copied) && placed.run->steps > 1) n += std::uint64_t(std::ranges::count_if(placed.run->draws, changes));
   return n;
 }
 const scene::CameraStep& camera_of(const void* frame, U step) {

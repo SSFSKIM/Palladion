@@ -312,7 +312,7 @@ class _OfRow(_Start):
         if e.op != Op.Column:
             return super().value(e, frame)
         if e.args:
-            at = super().value(e.args[0], frame)
+            at = self.value(e.args[0], frame)
             return _OfRow(e.owner.table, int(np.clip(np.floor(at + 0.5), 0, e.owner.table.rows - 1))).read(e.owner.column, e.owner.component)
         return (self if e.owner.table is self.table else _OfRow(e.owner.table, self.row)).read(e.owner.column, e.owner.component)
 

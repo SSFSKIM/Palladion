@@ -69,8 +69,9 @@ Sizes sizes(const SizeContext& c) {
       s.error = "engine.copies: the copies need " + std::to_string(most) + " bytes as one buffer; the device binds at most " + std::to_string(c.slot_bytes_limit);
     if (c.nodes.front()->inputs[0].size() != all.works.size()) s.error = "engine.copies: the frame's rows are not the node's inputs";
     if (!s.error.empty()) return s;
-    s.counts = {{"units", all.head.units, std::nullopt}, {"blocks", (all.head.units + kBlock - 1) / kBlock, std::nullopt}};
-    s.slots = {sizeof(abi::CopyHead) + all.places.size() * sizeof(abi::CopyStep), all.draws.size() * sizeof(abi::CopyDraw), scratch_bytes(all)};
+    const U units = std::max(all.head.units, 1u);  // where what is copied has no triangle there are none
+    s.counts = {{"units", units, std::nullopt}, {"blocks", (units + kBlock - 1) / kBlock, std::nullopt}};
+    s.slots = {sizeof(abi::CopyHead) + all.places.size() * sizeof(abi::CopyStep), std::max<std::size_t>(all.draws.size(), 1) * sizeof(abi::CopyDraw), scratch_bytes(all)};
   } catch (const std::exception& e) {
     s.error = e.what();
   }
@@ -115,6 +116,7 @@ void record(RecordContext& c) {
     push.draws = row.address;
   }
   const bool whole = pass == Starts || pass == Arguments;
+  if (!all.head.units) push.end = push.base;
   const U count = whole ? 1 : push.end - push.base;
   if (count) e->dispatch(c.pipelines[pass], &push, sizeof push, std::min(count, kFold), (count + kFold - 1) / kFold);
   e->end();
@@ -179,7 +181,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
     }
     d.draw.chunks = U((Bytes(triangles) + (Bytes(1) << bits) - 1) >> bits);
     units += d.draw.units, chunks += Bytes(c.rows) * d.draw.chunks, places += c.rows;
-    if (units > kMostCopyUnits || ((chunks + f.chunk_count()) << bits) > UINT32_MAX)
+    if (units > kMostCopyUnits || ((chunks + f.chunk_count()) << bits) > UINT32_MAX / 3)  // an indirect draw counts corners
       throw std::invalid_argument("copies: " + std::to_string(places) + " copies of parts with " + std::to_string(triangles) + " triangles and more in one frame are over what it numbers");
     boxes.emplace_back(c.draw, mesh.bounds);
     out->draws.push_back(d);
@@ -199,7 +201,11 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
 NodeRef add_copies(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, U margin) {
   std::vector<graph::Input> rows;
   for (const auto& w : rows::works_of(*d.scene3)) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
-  return b.add(kCopies, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(width), Value::u32(height), Value::u32(margin)}, {rows});
+  // The list says of each copy which run its material is in, and the scene's hash doesn't tell where a run ends.
+  std::vector<U> runs;
+  for (const auto& placed : d.scene3->runs) runs.push_back(U(placed.first));
+  return b.add(kCopies, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::of(ir::blake3({reinterpret_cast<const std::uint8_t*>(runs.data()), runs.size() * sizeof(U)})),
+                         Value::u32(width), Value::u32(height), Value::u32(margin)}, {rows});
 }
 
 void register_copies_kind(Registry& r) {
@@ -219,7 +225,7 @@ void register_copies_kind(Registry& r) {
     p.name = std::move(name), p.type = type;
     return p;
   };
-  k.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("width", ParamType::U32), param("height", ParamType::U32),
+  k.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("runs", ParamType::Hash), param("width", ParamType::U32), param("height", ParamType::U32),
               param("margin", ParamType::U32)};
   k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   k.ids = false;
