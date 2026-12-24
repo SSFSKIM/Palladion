@@ -9,6 +9,7 @@
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
+#include "palladion/shaders/pld_sky_check_shaders.h"
 #include "raster_frames.h"
 
 namespace palladion::render::sky::test {
@@ -51,22 +52,28 @@ inline void register_reader(Registry& r) {
   i.kind = kRead, i.id = "read";
   i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
   i.forms = {kRow, "", {{view3d::kAroundForm}}};
+  i.exec.modules = {check::read_back()};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csReadBack", "check.read_around"}};
   i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
-    for (const U part : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB}) {
-      PassTemplate back;
-      back.name = "back " + std::to_string(part), back.kind = gpu::PassKind::Copy;
-      back.uses = {{SlotRef::input(0, 0, part), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(Port::Main, part), gpu::Access::Write, gpu::kStageCopy}};
-      if (part) back.uses.push_back({SlotRef::input(0, 0, view3d::AroundLightPart), gpu::Access::Read, gpu::kStageCopy});  // which says where it is defined
-      f.passes.push_back(back);
-    }
+    PassTemplate p;
+    p.name = "read back";
+    for (const U part : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB})
+      p.uses.push_back({SlotRef::output(Port::Main, part), gpu::Access::Write, gpu::kStageCompute}), p.uses.push_back({SlotRef::input(0, 0, part), gpu::Access::Read, gpu::kStageCompute});
+    f.passes.push_back(std::move(p));
     return f;
   };
   i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{A(c.width) * c.height * 8, A(c.width) * c.height * 4, A(c.width) * c.height * 4}}; };
   i.exec.sizes = [](const SizeContext&) { return Sizes{}; };
   i.exec.record = [](RecordContext& c) {
-    const U each = c.template_index ? 4 : 8;
-    c.list.copy(c.pass, 0, 0, A(c.width) * c.height * each, 0, c.width * each);
+    gpu::PassEncoder* e = c.open();
+    if (!e) return;
+    check::push::read_back::g p{};
+    p.light = e->address(c.uses[0].at(0)), p.a = e->address(c.uses[2].at(0)), p.b = e->address(c.uses[4].at(0));
+    p.from = e->handle(c.uses[1].at(0)), p.openA = e->handle(c.uses[3].at(0)), p.openB = e->handle(c.uses[5].at(0));
+    p.width = c.width, p.height = c.height;
+    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->end();
   };
   ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
   for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) ASSERT_TRUE(r.prefer(kRead, cls, {"read"}, &why)) << why;
