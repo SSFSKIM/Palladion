@@ -1,6 +1,6 @@
 # Cards as pictures: drawn content standing in 3D
 
-> **Parent:** `C12` (`2026-12-11-below-package-design.md`), beside the kept layers of `N5` (`2026-12-23-n5-kept-layers-design.md`), whose picture it reads. Status: steps 1 and 2 are built and timed on an L4, switched off (`graph::TodayRoots::cards`), 2026-12-24. Owner: `C12-cards`.
+> **Parent:** `C12` (`2026-12-11-below-package-design.md`), beside the kept layers of `N5` (`2026-12-23-n5-kept-layers-design.md`), whose picture it reads. Status: steps 1, 2 and, of step 4, `engine.shutter` are built and timed on an L4, switched off (`graph::TodayRoots::cards`), 2026-12-24. Owner: `C12-cards`.
 
 ## What it is for
 
@@ -87,6 +87,26 @@ The clocks dipped in 9 of 123 samples; an earlier run gave `branch` 1.17. Its pa
 `branch`, passes in µs: the resolve 926, the opaque raster 149, the changing cards 240 (`engine.cards2d`: 7 cards take one run of its passes, so 12 dispatches wait for nothing), output 102, sorting and joining 55, formula surfaces 21, lists 58. What is left above 1.6 is the resolve.
 
 `trick` is not the GPU's: it works 27% of the time. Its camera moves along the view, so its cards go up the ladder of sizes at different frames, and each new part is made behind the frames already in flight, while all its readers wait for it. A window of 6 frames gives 1.9 ms, one of 26 gives 3.1, and once no part is new both give 1.5. The frame loop should hand in what makes a product ahead of the frames that don't need it (`N4`); the flat kept layers of a zoom meet the same.
+
+**Step 4, with motion blur.** 1080p, 8 moments from two views, an L4 (`palladion-l4-spot2`), clocks free, 120 frames from frame 500 (`drops`: 400), before the 49th was merged in:
+
+| ms a frame, steady | paths | pictures | GPU |
+|---|---|---|---|
+| `branch` | 31.3 | 6.0 | 6.6 |
+| `echoed` | 29.1 | 5.35 | 5.7 |
+| `drops` | 9.0 | 3.9 | 4.3 |
+| `trick` | 20.6 | 10.1 | 5.3 |
+
+`branch`, passes in µs: the lookup of the picture 1547, the two views 626 and 663, their layers of cards about 633 each, their motion 393 each, the tiles' lists 107, output 98. So the cards are laid twice and then looked up at every moment.
+
+**What one more card costs.** Cards over the whole picture, one on another, all see-through, sharp, 1080p; the resolve's ms by their number:
+
+| cards | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| order known to the CPU | 0.32 | 0.44 | 0.69 | 1.20 | 2.37 | 5.16 |
+| order found at each pixel | 0.36 | 0.51 | 0.84 | 1.59 | 3.89 | 10.6 |
+
+Eight cards of one flat colour take 0.97 and 1.31, little less than eight full of drawing, so most of the cost is finding a card's record and tile, not reading its cells. With the depth in the record and not worked out at each pixel, 32 flat cards whose order is found at the pixel went from 15.1 to 9.4, and busy ones from 11.9 to 10.6.
 
 ## Risks, and what settles each
 
