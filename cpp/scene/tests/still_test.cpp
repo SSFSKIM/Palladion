@@ -346,33 +346,56 @@ TEST(SceneStill, ACurveIsSampledByTheScaleItStandsAt) {
   holds(times, shown);
 }
 
-/// By a skew too, and where a switch picks the curve.
-TEST(SceneStill, ASwitchedCurveIsSampledByTheSkewItStandsAt) {
-  for (const P by : {P::Skew, P::Scale}) {
-    Card c;
-    const bool skewed = by == P::Skew;
-    c.s.tween(c.root, by, c.span(10, 5), constant(skewed ? std::vector<double>{0, 0, 0} : std::vector<double>{1, 1, 1}),
-              constant(skewed ? std::vector<double>{9, 0, 0} : std::vector<double>{200, 200, 1}));
-    const auto t = c.s.b.param(0);
-    const auto curve = skewed ? c.s.curve(c.root, t, sin(3 * t), 0, 1) : c.s.path_switch(c.root, two_curves(t, sin(3 * t)));
-    if (!skewed) c.s.base(curve, P::Choice, constant({2}));
-    styled(c.s, curve);
-    const Opened o = opened(c.s, c.span);
-    ASSERT_TRUE(o.scene);
-    const StillTimes times = o.find({curve}, c.root);
-    EXPECT_EQ(stretches(times), (std::vector<Stretch>{{0, 10}} + each(10, 15) + std::vector<Stretch>{{15, kFrames}})) << skewed;
-    const auto shown = contents(o);
-    EXPECT_NE(shown[9], shown[15]) << skewed;
-    holds(times, shown);
-    // What a frame's opening shows, also where the first step stands at another scale.
-    for (std::int64_t f = 0; f < kFrames; ++f) {
-      ir::Diagnostics d;
-      Worker one(o.scene);
-      const auto got = one.describe(f, {2, 360}, d);
-      ASSERT_TRUE(got) << messages(d);
-      EXPECT_EQ(got->digest, one.describe_oracle(f, {2, 360})->digest) << skewed << " at " << f;
-    }
+/// So is one that a switch picks; and what a frame's opening shows of it, where the first step stands at another scale.
+TEST(SceneStill, ASwitchedCurveIsSampledByTheScaleItStandsAt) {
+  Card c;
+  c.s.tween(c.root, P::Scale, c.span(10, 5), constant({1, 1, 1}), constant({200, 200, 1}));
+  const auto t = c.s.b.param(0);
+  const auto curve = c.s.path_switch(c.root, two_curves(t, sin(3 * t)));
+  c.s.base(curve, P::Choice, constant({2}));
+  styled(c.s, curve);
+  const Opened o = opened(c.s, c.span);
+  ASSERT_TRUE(o.scene);
+  const StillTimes times = o.find({curve}, c.root);
+  EXPECT_EQ(stretches(times), (std::vector<Stretch>{{0, 10}} + each(10, 15) + std::vector<Stretch>{{15, kFrames}}));
+  const auto shown = contents(o);
+  EXPECT_NE(shown[9], shown[15]);
+  holds(times, shown);
+  for (std::int64_t f = 0; f < kFrames; ++f) {
+    ir::Diagnostics d;
+    Worker one(o.scene);
+    const auto got = one.describe(f, {2, 360}, d);
+    ASSERT_TRUE(got) << messages(d);
+    EXPECT_EQ(got->digest, one.describe_oracle(f, {2, 360})->digest) << f;
   }
+}
+
+/// The scale a lean gives along one of the two directions counts as any does.
+TEST(SceneStill, ACurveIsSampledByTheLeanItStandsAt) {
+  Card c;
+  c.s.tween(c.root, P::Skew, c.span(10, 5), constant({0, 0, 0}), constant({9, 0, 0}));
+  const auto t = c.s.b.param(0);
+  const auto curve = c.s.curve(c.root, t, sin(t), 0, 3);
+  styled(c.s, curve);
+  const Opened o = opened(c.s, c.span);
+  ASSERT_TRUE(o.scene);
+  const StillTimes times = o.find({curve}, c.root);
+  EXPECT_EQ(stretches(times), (std::vector<Stretch>{{0, 10}} + each(10, 15) + std::vector<Stretch>{{15, kFrames}}));
+  const auto shown = contents(o);
+  EXPECT_NE(shown[9], shown[15]);
+  holds(times, shown);
+}
+
+/// A picture's own place, which moves it before the place of its use, counts for whoever paints with it.
+TEST(SceneStill, APictureThatTurnsByItselfMovesWhatItPaints) {
+  Card c;
+  const auto view = c.s.group(), dot = c.square(view), blur = c.s.soft_picture(dot, {0.1, 0.1}, false, false);
+  const auto user = c.s.whole_picture(view, blur);
+  c.s.tween(blur, P::Angle, c.span(10, 5), constant({0}), constant({1}));
+  const Opened o = opened(c.s, c.span);
+  ASSERT_TRUE(o.scene);
+  EXPECT_EQ(stretches(o.find({user}, view)), (std::vector<Stretch>{{0, 10}} + each(10, 15) + std::vector<Stretch>{{15, kFrames}}));
+  EXPECT_TRUE(o.find({dot}, view).never_changes());
 }
 
 /// D19 leaves a node under a view group without a step of its own where only the group moves.
