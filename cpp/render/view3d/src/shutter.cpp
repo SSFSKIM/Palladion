@@ -800,17 +800,17 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   const Cards cards = cards_of(member, overlays > 1);
   const auto card_pipeline = [&](CardPipeline p) { return c.pipelines[overlays_pipeline(true) + 1 + p]; };
   // The opaque tiles of the view's cards, with what is given of the push block.
-  const auto draw_tiles = [&](CardPipeline which, Address nearest) -> raster_step::More {
+  const auto draw_tiles = [&](CardPipeline which, U nearest = ~0u) -> raster_step::More {
     if (!pictures) return {};
     return [&, which, nearest](gpu::PassEncoder& e, Address step, Address records) {
       const U shaded = use(SlotRef::own(cards(view, CardShaded)));
       const Address runs = e.address(use(SlotRef::own(cards(view, CardRuns)))) + card_step::runs_offset(pictures->views[view], room.width, room.height);
-      card_step::draw_tiles(e, card_pipeline(which), step, records, e.address(shaded), runs, e.address(use(SlotRef::own(cards(view, CardRecords)))), nearest, shaded,
+      card_step::draw_tiles(e, card_pipeline(which), step, records, e.address(shaded), runs, e.address(use(SlotRef::own(cards(view, CardRecords)))), nearest == ~0u ? 0 : e.handle(nearest), shaded,
                             kShadedBytes + pictures->products() * sizeof(Address));
     };
   };
   switch (pass) {
-    case Raster: return raster_step::record(c, c.pipelines[DrawView], part(view, steps).step, room, draw_tiles(DrawTiles, 0));
+    case Raster: return raster_step::record(c, c.pipelines[DrawView], part(view, steps).step, room, draw_tiles(DrawTiles));
     case ClearBins: c.list.fill(c.pass, 0, card_step::bin_bytes(pictures->views[view], room.width, room.height), 0); return;
     case ClearHeads: return glass_step::record_clear(c);
     case InitPools: return glass_step::record_initialize(c);
