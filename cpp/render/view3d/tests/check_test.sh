@@ -130,7 +130,7 @@ ViewControl.ForecastViews
 CASES
         else
           diff -u - calls <<'CASES'
-ViewControl.LegacyOverlayAfterOverlayFree
+ViewControl.AnOverlayOverMovingViews
 ViewControl.FourMoversWithFixedCameraAndCards
 ViewControl.DeepColourAndOpeningPick
 ViewControl.Opacity

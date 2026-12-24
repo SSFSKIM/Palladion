@@ -312,8 +312,8 @@ RowHashes fold_row_cells(const RowCells& of, std::span<const std::byte> cells, s
 
 VideoRows video_rows(std::uint32_t bits, ir::OutputTransform output) {
   // videoTags (cpp/media/include/palladion/media/video.h): BT.709's luma weights Kr = 0.2126 and Kb = 0.0722, limited
-  // range (luma 219 codes from 16, chroma 224 about 128), applied to the sRGB-encoded R'G'B'. The rows as the present
-  // Converter's rows() makes them (cpp/media/src/convert.cpp): each coefficient in binary64, then rounded to binary32.
+  // range (luma 219 codes from 16, chroma 224 about 128), applied to the sRGB-encoded R'G'B'. Each coefficient is made
+  // in binary64, then rounded to binary32.
   // PQ's weights are BT.2020's, Kr = 0.2627 and Kb = 0.0593.
   const bool pq = output == ir::OutputTransform::Pq;
   const double kr = pq ? 0.2627 : 0.2126, kb = pq ? 0.0593 : 0.0722, kg = 1.0 - kr - kb;

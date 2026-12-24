@@ -1,6 +1,6 @@
 # cpp/render/loop/ — C12 N4's third part (the plan docs/doperpowers/plans/2026-12-14-p1-c12-n4-frame-loop.md): the frame
-# loop and the job scheduler. Beside the present path: nothing here includes or links cpp/rhi, cpp/render/frame,
-# cpp/render/delegate or the present pld_media.
+# loop and the job scheduler. Nothing here, its tests included, links cpp/rhi, cpp/render/frame, cpp/render/delegate or
+# pld_media: of cpp/media only pld_media_io and the loop's own sinks.
 set(_pld_loop_prefix_map "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")  # the repository is public
 
 # The scheduler core (S1): a deterministic state machine with no thread, clock or lock, and the sink interface's
@@ -217,23 +217,12 @@ target_compile_options(pld_loop_mix_test PRIVATE ${_pld_loop_prefix_map})
 # wide, odd widths and heights, the last chunk's guard), whole and cut into chunks; and each fused form's equal the
 # bytes of the chain it replaces.
 pld_test(pld_loop_output_gpu_test SOURCES tests/output_gpu_test.cpp tests/output_fused_gpu_test.cpp tests/mix_gpu_test.cpp
-  DEPS pld_loop_outputs pld_loop_fused_outputs pld_loop_mix pld_motion_composite pld_loop_output_reference pld_loop_check_shaders pld_loop_present_shaders pld_render_context
+  DEPS pld_loop_outputs pld_loop_fused_outputs pld_loop_mix pld_motion_composite pld_loop_output_reference pld_loop_check_shaders pld_render_context
        pld_gpu_testkit LABELS gpu)
 target_compile_options(pld_loop_output_gpu_test PRIVATE ${_pld_loop_prefix_map})
 set_tests_properties(pld_loop_output_gpu_test PROPERTIES TIMEOUT 600)
-# Both GPU tests here open their device with validation, and Metal reads its switches when the process starts.
-set(_pld_loop_metal_validation "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+# It opens its device with validation, and Metal reads its switches when the process starts.
 if(APPLE)
-  set_tests_properties(pld_loop_output_gpu_test PROPERTIES ENVIRONMENT "${_pld_loop_metal_validation}")
-endif()
-
-# The conversion's identity case, the one test here that links the present path (pld_media, and through it cpp/rhi), as
-# a baseline only ("Beside, not on top"): the kinds' matrix rows held to videoTags (gated), and the present Converter's
-# NV12 against the kinds' bytes on a GPU (reported, not gated).
-pld_test(pld_loop_output_baseline_test SOURCES tests/output_baseline_test.cpp
-  DEPS pld_loop_outputs pld_loop_output_reference pld_media LABELS gpu)
-target_include_directories(pld_loop_output_baseline_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/media/src")
-target_compile_options(pld_loop_output_baseline_test PRIVATE ${_pld_loop_prefix_map})
-if(APPLE)
-  set_tests_properties(pld_loop_output_baseline_test PROPERTIES ENVIRONMENT "${_pld_loop_metal_validation}")
+  set_tests_properties(pld_loop_output_gpu_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()

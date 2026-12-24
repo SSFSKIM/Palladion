@@ -31,6 +31,7 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/process.h"
 #include "palladion/media/readback_args.h"
+#include "palladion/media/video.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/loop/tally_view.h"
@@ -73,8 +74,8 @@ media::VideoFormat format() { return {kW, kH, {30, 1}}; }
 
 // ---- The pinned command line ----------------------------------------------------------------------------------------
 
-// B18's settings are the present sink's: both sinks build them in one place (readback_args.h).
-TEST(LoopSinks, FfmpegArgumentsAreThePresentSinks) {
+// B18's settings, which every readback sink builds in one place (readback_args.h).
+TEST(LoopSinks, FfmpegArgumentsArePinned) {
   const std::vector<std::string> rgba = {
       "-hide_banner", "-nostats", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "64x64",
       "-framerate", "30/1", "-color_primaries", "bt709", "-color_trc", "iec61966-2-1", "-i", "pipe:0", "-c:v", "ffv1",
@@ -86,6 +87,33 @@ TEST(LoopSinks, FfmpegArgumentsAreThePresentSinks) {
   EXPECT_EQ(nv12[8], "nv12");
   EXPECT_NE(std::find(nv12.begin(), nv12.end(), "yuv420p"), nv12.end());
   EXPECT_NE(std::find(nv12.begin(), nv12.end(), "-colorspace"), nv12.end()) << "NV12 carries the matrix and range";
+}
+
+// ---- The colour tags ------------------------------------------------------------------------------------------------
+
+// A player decodes a file by its tags: they have to name the matrix, the range and the chroma's place that the output
+// kinds coded it with. The rows, from the tags' weights by H.273 (equations 39 to 44 and, for the range, 24 to 26).
+TEST(LoopSinks, AFileIsTaggedAsItsKindCodesIt) {
+  using ir::OutputTransform;
+  for (const auto& [output, bits] : {std::pair{OutputTransform::Srgb, 8u}, {OutputTransform::Srgb, 10u}, {OutputTransform::Rec709, 10u},
+                                     {OutputTransform::DisplayP3, 10u}, {OutputTransform::Pq, 10u}}) {
+    SCOPED_TRACE(std::string(ir::name(output)) + " in " + std::to_string(bits) + " bits");
+    const media::ColourTags& tags = media::videoTags(output);
+    EXPECT_FALSE(tags.fullRange);
+    EXPECT_EQ(tags.matrix, output == OutputTransform::Pq ? 9 : 1);
+    EXPECT_EQ(tags.chromaLocation, chroma_top_left(output) ? 2 : 1);
+    const double kr = tags.kr, kb = tags.kb, kg = 1 - kr - kb, unit = 1 << (bits - 8);
+    const double luma[] = {kr, kg, kb}, blue[] = {-kr, -kg, 1 - kb}, red[] = {1 - kr, -kg, -kb};
+    const VideoRows rows = video_rows(bits, output);
+    for (int i = 0; i < 3; ++i) {
+      EXPECT_FLOAT_EQ(rows.y[i], float(219 * unit * luma[i])) << i;
+      EXPECT_FLOAT_EQ(rows.cb[i], float(224 * unit * blue[i] / (2 * (1 - kb)))) << i;
+      EXPECT_FLOAT_EQ(rows.cr[i], float(224 * unit * red[i] / (2 * (1 - kr)))) << i;
+    }
+    EXPECT_EQ(rows.y[3], 16 * unit);
+    EXPECT_EQ(rows.cb[3], 128 * unit);
+    EXPECT_EQ(rows.cr[3], 128 * unit);
+  }
 }
 
 // ---- The sinks alone ------------------------------------------------------------------------------------------------

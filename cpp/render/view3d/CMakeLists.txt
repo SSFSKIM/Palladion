@@ -7,10 +7,6 @@ pld_library(pld_view3d_prepare SOURCES src/prepare.cpp src/card.cpp ../tier1/src
 target_include_directories(pld_view3d_prepare PRIVATE ../tier1/src)
 pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_prepare pld_perf_w3d)
 
-# The light that a step is given, against what Tier 1 gives it for the same frame.
-pld_test(pld_view3d_lights_test SOURCES tests/lights_test.cpp DEPS pld_view3d_prepare pld_render_tier1)
-target_include_directories(pld_view3d_lights_test PRIVATE ../tier1/src)
-
 pld_library(pld_view3d SOURCES src/view.cpp src/shutter.cpp src/surfaces.cpp src/lit.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
   DEPS pld_view3d_shaders pld_view3d_exact_shaders pld_shutter_shaders pld_light pld_render_pictures)
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
@@ -46,18 +42,10 @@ if(APPLE)  # Metal reads its validation switches when the process starts
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 
-# Only test executables link the RHI. Even CPU preparation by
-# Tier1Pass needs a validated native device. Run explicitly, not in CPU ctest.
-add_executable(pld-view3d-compare tests/compare.cpp)
-target_include_directories(pld-view3d-compare PRIVATE ../tier1/src)
-target_link_libraries(pld-view3d-compare PRIVATE pld_view3d_prepare pld_perf_w3d pld_render_tier1
-  GTest::gtest_main pld_gpu_test_guard)
-set_target_properties(pld-view3d-compare PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-
-# Explicit wiring control, no production target links either the fixture or the legacy renderer.
+# The views through the graph, against themselves drawn in other ways and against closed forms (ci/jobs.d/n4-view3d*.toml).
 add_executable(pld-view3d-pixels tests/pixels.cpp)
-target_link_libraries(pld-view3d-pixels PRIVATE pld_view3d pld_view3d_control_shaders pld_view3d_control_exact_shaders pld_motion_reference pld_gpu_testkit
-  pld_gpu_trace pld_perf_w3d pld_render_frame_testing GTest::gtest_main pld_gpu_test_guard)
+target_link_libraries(pld-view3d-pixels PRIVATE pld_view3d pld_view3d_control_shaders pld_view3d_control_exact_shaders pld_gpu_testkit
+  pld_gpu_trace pld_perf_w3d GTest::gtest_main pld_gpu_test_guard)
 set_target_properties(pld-view3d-pixels PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_executable(pld-view3d-foldgroup tests/fold_group.cpp)
 target_link_libraries(pld-view3d-foldgroup PRIVATE pld_view3d pld_view3d_control_shaders pld_view3d_control_exact_shaders pld_regions_check_shaders

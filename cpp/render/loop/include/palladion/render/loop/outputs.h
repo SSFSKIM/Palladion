@@ -6,9 +6,8 @@
 //   loop.rgba8.v1   RGBA8 sRGB-encoded in Readback memory: four bytes a texel, R, G, B and 255, rows 4 * width bytes
 //                   apart, width the picture's. The frame cache's stored layout (a cache write roots this node).
 //   loop.nv12.v1    NV12 in Readback memory, of the even extent (an odd width or height padded by repeating the last
-//                   column or row): luma rows `width` bytes apart, then the interleaved CbCr rows, as the present
-//                   readback sink lays a frame out (media's VideoFormat::nv12Bytes(width)), in whole 4-byte words, the
-//                   last word's tail zero.
+//                   column or row): luma rows `width` bytes apart, then the interleaved CbCr rows (media's
+//                   VideoFormat::nv12Bytes(width)), in whole 4-byte words, the last word's tail zero.
 //   loop.nv12-surface.v1  the same NV12 in an encoder surface's two planes: R8Unorm luma of the even extent, RG8Unorm
 //                   CbCr of half of it. The lowering's HandOff follows the pass (gpu.h, Surface).
 //   loop.nv12-linear.v1  loop.nv12.v1's rows `surface_pitch` bytes apart in an encoder surface's one linear plane (NVENC
@@ -111,9 +110,9 @@ graph::Judgement judge_row_cells(std::uint32_t point, std::span<const std::span<
 /// they are in. Cheap enough for a completion's hook.
 RowHashes fold_row_cells(const RowCells& of, std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height);
 
-/// The matrix's rows in codes, as the present Converter's rows() makes them from videoTags (BT.709, limited range):
-/// code = ((r * row[0] + g * row[1]) + b * row[2]) + row[3], rounded and clamped to 0..255, or to 0..1023 for `bits` of 10. The loop cannot include
-/// media's header until R7's split lands; a baseline test holds these equal to videoTags' derivation.
+/// The matrix's rows in codes (BT.709, limited range):
+/// code = ((r * row[0] + g * row[1]) + b * row[2]) + row[3], rounded and clamped to 0..255, or to 0..1023 for `bits` of 10. The files say
+/// which matrix that is by videoTags (cpp/media, which the loop does not link): sinks_test.cpp holds the two together.
 struct VideoRows {
   float y[4], cb[4], cr[4];
 };

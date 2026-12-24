@@ -1,4 +1,4 @@
-// Fixture only. Replay the old renderer's screen layer; never read its backdrop.
+// Fixture only: a screen layer from records the test made (view3d/tests/pixels.cpp), and the picture read back.
 struct Args {
     uint4* overlay;
     uint* entities;
