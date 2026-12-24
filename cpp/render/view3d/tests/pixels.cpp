@@ -1,7 +1,6 @@
-// The legacy comparison supplies captured overlays, never a legacy 3D pixel.
-// Same abuf_px_cs, overlay records, shutter order, sRGB rounding and opening pick.
-// Match legacy exactly with its contraction policy. Isolate the production pin
-// with the same shader source and an unchanged output pass.
+// The views drawn by the graph, each against the same frame drawn another way (whole and swept folds, cut dispatches,
+// stored and recycled views, one sort and another) and against closed forms. The screen layer is made here, record by
+// record, so that nothing about it is another renderer's.
 #include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
 
@@ -15,7 +14,6 @@
 #include <stdexcept>
 #include <string_view>
 
-#include "closedform_render.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
 #include "plane_proxy.h"
@@ -35,7 +33,6 @@
 #include "palladion/perf/w3d.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/exprnodes/form.h"
-#include "palladion/render/regions/reference.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/view.h"
@@ -66,7 +63,10 @@ struct Intervals {
 
 using Pools = std::array<A, 7>;  // of a view, in the order of its capacities
 
-struct Result : frame::CpuFrame {
+struct Result {
+  U width = 0, height = 0;
+  std::vector<std::uint8_t> rgba8;  // row after row from the top
+  std::vector<U> entity;
   Intervals gpu;
   regions::ProducerCounts work;
   U attempts = 0, fitted = 0, views = 0;
@@ -116,40 +116,9 @@ U views_before_pick(const Instance& inst, const Plan& plan) {
   return U(std::ranges::count(before, true));
 }
 
+// A record a pixel and step (regions/composite.h, kOverlay), and the opening's entities.
 struct Overlay {
   std::vector<U> records, ids;
-};
-
-struct Capture {
-  rhi::Device& device;
-  rhi::Buffer *records = nullptr, *ids = nullptr;
-  ~Capture() {
-    if (records) device.destroy(records);
-    if (ids) device.destroy(ids);
-  }
-  void copy(rhi::CommandEncoder& e, const frame::StepCapture& c) {
-    if (c.step || !c.overlay || !c.overlay->steps) return;
-    const auto& y = *c.overlay;
-    if (y.width != width || y.height != height || y.steps != steps || !y.overlay || !y.entity)
-      throw std::runtime_error("unexpected W-3d overlay");
-    auto take = [&](rhi::Buffer*& b, rhi::Buffer* src, A bytes) {
-      if (!b) b = device.createBuffer({bytes, rhi::kBufReadback | rhi::kBufCopyDst, "control.y5"});
-      if (!b) throw std::runtime_error("overlay readback allocation");
-      e.copyBufferToBuffer(src, 0, b, 0, bytes);
-    };
-    take(records, y.overlay, A(count) * steps * 16);
-    take(ids, y.entity, A(count) * 4);
-  }
-  void read(Overlay& y) {
-    ASSERT_TRUE(records && ids);
-    const auto* r = static_cast<const U*>(device.mapRead(records));
-    const auto* i = static_cast<const U*>(device.mapRead(ids));
-    ASSERT_TRUE(r && i);
-    y.records.assign(r, r + count * steps * 4);
-    y.ids.assign(i, i + count);
-    ASSERT_TRUE(std::ranges::any_of(y.ids, [](U id) { return id != 0; }));
-    ASSERT_NE(std::memcmp(r, r + (steps - 1) * count * 4, count * 16), 0) << "stationary control bar";
-  }
 };
 
 enum class Shot { Workload, NoOverlay, Movers, Frozen, InkMovers, InkStatic };
@@ -174,7 +143,7 @@ std::vector<std::uint8_t> snapshot(const perf::w3d::Workload& scene, Shot shot, 
   return {fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()};
 }
 
-void compare_pixels(const frame::CpuFrame& expected, const frame::CpuFrame& actual) {
+void compare_pixels(const Result& expected, const Result& actual) {
   ASSERT_EQ(expected.rgba8.size(), count * 4);
   ASSERT_EQ(actual.rgba8.size(), expected.rgba8.size());
   ASSERT_EQ(expected.entity.size(), count);
@@ -259,7 +228,7 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
   i.exec.sizes = [replay](const SizeContext& c) {
     Sizes s;
     if (replay && (c.width != width || c.height != height)) {
-      s.error = "control requires the captured extent";
+      s.error = "the screen layer has another extent";
       return s;
     }
     s.counts = {{"rows", c.height, 1}, {"pixels", A(c.width) * c.height, c.width}};
@@ -275,7 +244,7 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
       for (U k = 0; k < desc.overlay.size(); ++k) {
         if (desc.overlay[k]->hash != key) continue;
         if (y.records.size() < (k + 1) * count * 4 || y.ids.size() != count)
-          throw std::runtime_error("incomplete Y5 capture");
+          throw std::runtime_error("incomplete screen layer");
         std::memcpy(c.stream[0].data(), y.records.data() + k * count * 4, count * 16);
         // There is no Y5 entity plane except at step zero. Older plans
         // demand one for all steps, but none of those later ids may be read.
@@ -377,7 +346,6 @@ void register_plane_trial(Registry& r) {
 }
 
 enum class Fold { Whole, Swept, Tier0, Adaptive };
-enum class Arithmetic { Pinned, Default };
 
 // Keep the real scissor in both controls. Only the test resolve's poison
 // boundary moves, so missing geometry cannot explain the lost column.
@@ -912,8 +880,7 @@ void replay(const InstanceContext& ctx, Instantiated& inst, std::shared_ptr<gpu:
 void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
                const std::shared_ptr<const scene::FrameDescription>& source,
                const ResourceFn& resources, TestStore& meshes, ShapeCache& shapes, const Overlay& y,
-               Result& result, Fold fold = Fold::Whole, Arithmetic arithmetic = Arithmetic::Pinned,
-               bool cut = false, bool control = false, Cycle cycle = {}) {
+               Result& result, Fold fold = Fold::Whole, bool cut = false, bool control = false, Cycle cycle = {}) {
   const auto& desc = *source;
   Registry r;
   register_today_kinds(r);
@@ -944,11 +911,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     register_view3d(r, storage, counts);
   }
   if (cycle.tail != tail_control::Trial::Off) register_other_tail_sort(r, counts);
-  if (arithmetic == Arithmetic::Default) {
-    regions::testing::default_contraction(r);
-  } else {
-    regions::register_composite(r, cycle.restrict_views ? regions::ViewReads::ActiveTiles : regions::ViewReads::Whole);
-  }
+  regions::register_composite(r, cycle.restrict_views ? regions::ViewReads::ActiveTiles : regions::ViewReads::Whole);
   ASSERT_NO_FATAL_FAILURE(fixture(r, desc, y, false));
   ASSERT_NO_FATAL_FAILURE(fixture(r, desc, y, true));
   auto registry = r.freeze();
@@ -1236,7 +1199,7 @@ void check_card_support(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   for (bool proxy : {false, true}) {
     Result result;
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, {}, cache, shapes, {}, result, Fold::Whole,
-                                      Arithmetic::Pinned, false, false, {.plane_proxy = proxy}));
+                                      false, false, {.plane_proxy = proxy}));
     if (trace) continue;
     constexpr U codes[] = {0, 69, 69, 96, 69};
     constexpr bool picked[] = {false, true, false, true, false};
@@ -1276,7 +1239,7 @@ void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     Result before;
     for (auto fold : {Fold::Whole, Fold::Swept})
       ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, before,
-                                        fold, Arithmetic::Pinned, false, true));
+                                        fold, false, true));
   }
   Result whole, swept;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, whole));
@@ -1319,7 +1282,7 @@ void check_deep(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   // first 512 outputs (the first class reserves 16,384 / 16 pages).
   Result narrow;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, shot.frame, resources, cache, shapes, {}, narrow,
-                                    Fold::Whole, Arithmetic::Pinned, false, false, {.group_limit = 16}));
+                                    Fold::Whole, false, false, {.group_limit = 16}));
   if (!trace) {
     ASSERT_EQ(narrow.linear, result.linear);
     ASSERT_EQ(narrow.rgba8, result.rgba8);
@@ -1397,7 +1360,7 @@ void check_opacity(gpu::Device& d, gpu::trace::TraceDevice* trace) {
                 .group_limit = motion ? 32u : 0u, .restrict_views = motion,
                 .memo = &memo, .force_lists = force, .expect_opaque = opaque && !force};
         ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, force ? reference : got,
-            motion ? Fold::Adaptive : Fold::Whole, Arithmetic::Pinned, !motion, false, c));
+            motion ? Fold::Adaptive : Fold::Whole, !motion, false, c));
       }
       ASSERT_EQ(memo.size(), 1u);
       if (opaque) EXPECT_LT(got.initial_bytes, reference.initial_bytes);
@@ -1487,7 +1450,7 @@ void check_region_pools(gpu::Device& d, gpu::trace::TraceDevice* trace, bool emp
   Result result;
   Cycle c{.enabled = true, .position = trace ? UINT32_MAX : 0u, .restrict_views = true};
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, result,
-                                    Fold::Adaptive, Arithmetic::Pinned, false, false, c));
+                                    Fold::Adaptive, false, false, c));
   ASSERT_EQ(result.middle, empty ? regions::Rect{} : (regions::Rect{184, 112, 200, 128}));
   const U area = empty ? 0 : 16 * 16;
   ASSERT_EQ(result.work.view_raster_pixels, 2 * count + (steps - 2) * area);
@@ -1510,10 +1473,10 @@ void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   Cycle c{.enabled = true, .position = trace ? UINT32_MAX : 0u};
   Result whole, restricted;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, whole,
-                                    Fold::Swept, Arithmetic::Pinned, false, false, c));
+                                    Fold::Swept, false, false, c));
   c.restrict_views = true;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, restricted,
-                                    Fold::Swept, Arithmetic::Pinned, false, false, c));
+                                    Fold::Swept, false, false, c));
   ASSERT_EQ(whole.initial_bytes, restricted.initial_bytes);
   ASSERT_EQ(whole.work.restricted_views, 0u);
   ASSERT_EQ(restricted.work.restricted_views, steps - 2);
@@ -1528,7 +1491,7 @@ void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   Result cut;
   c.fill = 1;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, cut,
-                                    Fold::Swept, Arithmetic::Pinned, true, false, c));
+                                    Fold::Swept, true, false, c));
   c.fill = 0;
   // A tile that two chunks share is listed for both.
   ASSERT_GE(cut.work.view_resolve_pixels, restricted.work.view_resolve_pixels);
@@ -1537,7 +1500,7 @@ void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   Result retry;
   c.fail = 3;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, retry,
-                                    Fold::Swept, Arithmetic::Pinned, false, false, c));
+                                    Fold::Swept, false, false, c));
   ASSERT_EQ(retry.work.restricted_views, 2 * (steps - 2));
   c.fail = UINT32_MAX;
   if (!trace) {
@@ -1558,7 +1521,7 @@ void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   Result stored;
   c.enabled = false;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, stored,
-                                    Fold::Swept, Arithmetic::Pinned, false, false, c));
+                                    Fold::Swept, false, false, c));
   ASSERT_EQ(stored.work.restricted_views, 0u);
   ASSERT_EQ(stored.accepted, whole.accepted);
   if (!trace) ASSERT_NO_FATAL_FAILURE(exact(whole, stored));
@@ -1567,7 +1530,7 @@ void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ASSERT_TRUE(camera);
   Result orbit, dense;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, camera, resources, cache, shapes, {}, orbit,
-                                    Fold::Adaptive, Arithmetic::Pinned, false, false, c));
+                                    Fold::Adaptive, false, false, c));
   // Every draw moves on screen, but the background beyond them holds.
   ASSERT_EQ(orbit.work.restricted_views, steps - 2);
   ASSERT_LT(orbit.work.view_raster_pixels, count * steps);
@@ -1581,7 +1544,7 @@ void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     c.poison = true;
     c.shrink = shrink;
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, poisoned,
-                                      Fold::Swept, Arithmetic::Pinned, false, false, c));
+                                      Fold::Swept, false, false, c));
     ASSERT_EQ(poisoned.work.view_raster_pixels, restricted.work.view_raster_pixels);
     ASSERT_EQ(poisoned.work.view_draws, restricted.work.view_draws);
     ASSERT_EQ(poisoned.work.view_triangles, restricted.work.view_triangles);
@@ -1645,7 +1608,7 @@ void check_cycles(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         SCOPED_TRACE(recycle);
         Result actual;
         ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, actual,
-                                          fold, Arithmetic::Pinned, false, false, {recycle, U(k)}));
+                                          fold, false, false, {recycle, U(k)}));
         ASSERT_EQ(d.errorCount(), 0u);
         // A stored retry carries the views before the cut that are judged before the pick (views_before_pick).
         const U views = steps + (k < 0 ? 0 : recycle ? steps : steps - std::min(U(k), actual.before_pick));
@@ -1686,7 +1649,7 @@ void check_learning(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         SCOPED_TRACE(arm);
         Result actual;
         ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, actual,
-            Fold::Swept, Arithmetic::Pinned, false, false, {arm != 0, UINT32_MAX, &tables[arm]}));
+            Fold::Swept, false, false, {arm != 0, UINT32_MAX, &tables[arm]}));
         ASSERT_EQ(d.errorCount(), 0u);
         if (lap) ASSERT_EQ(actual.attempts, 1u) << "unexpected retry after learning the identical sequence";
         if (!trace) ASSERT_NO_FATAL_FAILURE(exact(expected[i], actual));
@@ -1711,7 +1674,7 @@ void check_learning(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         for (U n : {0u, 1u}) {
           Result actual;
           ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, actual,
-              Fold::Swept, Arithmetic::Pinned, false, false, {arm != 0, UINT32_MAX, &tiny}));
+              Fold::Swept, false, false, {arm != 0, UINT32_MAX, &tiny}));
           ASSERT_EQ(d.errorCount(), 0u);
           ASSERT_GT(tiny.get(nodes[arm]).value_or(0), 1u);
           ASSERT_EQ(actual.attempts > 1, n == 0);
@@ -1772,7 +1735,7 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, boo
       if (capacity_only)
         std::cout << "capacity frame=" << first + i << " recycle=" << recycle << arm_field << aware << "\n";
       ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, actual,
-          Fold::Swept, Arithmetic::Pinned, false, false,
+          Fold::Swept, false, false,
           {recycle, UINT32_MAX, &slot, &arm.previous, i, (compare_policy || aware) ? feedback_lag : 1u,
            capacity_only, compare_policy, candidate, early_test, early_test && aware}));
       if (early_test && aware) {
@@ -1966,9 +1929,9 @@ void check_tail(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     Result first, second;
     tail_control::Audit a, b;
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, source, resources, cache, shapes, {}, first,
-        Fold::Whole, Arithmetic::Pinned, false, false, {.tail = Trial::Serial, .audit = &a}));
+        Fold::Whole, false, false, {.tail = Trial::Serial, .audit = &a}));
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, source, resources, cache, shapes, {}, second,
-        Fold::Whole, Arithmetic::Pinned, false, false, {.tail = Trial::Parallel, .audit = &b}));
+        Fold::Whole, false, false, {.tail = Trial::Parallel, .audit = &b}));
     ASSERT_EQ(first.node_pool.preset, second.node_pool.preset);
     ASSERT_EQ(first.charge, second.charge);
     ASSERT_TRUE(a.complete() && b.complete());
@@ -2006,9 +1969,9 @@ void check_tail(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ASSERT_TRUE(movers);
   Result first, second;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, movers, resources, cache, shapes, {}, first,
-      Fold::Swept, Arithmetic::Pinned, false, false, {.enabled = true, .fail = 3, .tail = Trial::Serial}));
+      Fold::Swept, false, false, {.enabled = true, .fail = 3, .tail = Trial::Serial}));
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, movers, resources, cache, shapes, {}, second,
-      Fold::Swept, Arithmetic::Pinned, false, false, {.enabled = true, .fail = 3, .tail = Trial::Parallel}));
+      Fold::Swept, false, false, {.enabled = true, .fail = 3, .tail = Trial::Parallel}));
   ASSERT_EQ(second.attempts, 2u);
   if (!trace) ASSERT_NO_FATAL_FAILURE(exact(first, second));
 }
@@ -2043,7 +2006,7 @@ void large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace, bool tails) {
       if (tails) c.tail = arm & 1 ? tail_control::Trial::Parallel : tail_control::Trial::Serial;
       Result picture;
       ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, picture,
-          tails || arm ? Fold::Swept : Fold::Whole, Arithmetic::Pinned, false, false, c));
+          tails || arm ? Fold::Swept : Fold::Whole, false, false, c));
       ASSERT_EQ(picture.width, trace ? 256u : 3840u);
       ASSERT_EQ(picture.height, trace ? 144u : 2160u);
       const U pixels = picture.width * picture.height;
@@ -2208,14 +2171,14 @@ void paired_frames(gpu::Device& d, gpu::trace::TraceDevice* trace, bool profile)
       capture.previous = &previous;
       Result seed, regional;
       ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, seed,
-                                        fold, Arithmetic::Pinned, false, false, capture));
+                                        fold, false, false, capture));
       ASSERT_GT(hints.size(), 0u);
       auto capacities = hints;
       capture.history = &capacities;
       capture.previous = nullptr;
       capture.restrict_views = true;
       ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, regional,
-                                        fold, Arithmetic::Pinned, false, false, capture));
+                                        fold, false, false, capture));
       ASSERT_EQ(regional.attempts, 1u);
       ASSERT_EQ(regional.fitted, (1u << steps) - 1);
       ASSERT_EQ(regional.middle, seed.middle);
@@ -2257,7 +2220,7 @@ void paired_frames(gpu::Device& d, gpu::trace::TraceDevice* trace, bool profile)
         c.view_profile = meter;
         if (meter) meter->source = source_pool;
         ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, f,
-                                          fold, Arithmetic::Pinned, false, false, c));
+                                          fold, false, false, c));
         ASSERT_EQ(f.attempts, 1u);
         ASSERT_EQ(f.fitted, (1u << steps) - 1);
         ASSERT_EQ(f.middle, r);
@@ -2294,7 +2257,7 @@ void paired_frames(gpu::Device& d, gpu::trace::TraceDevice* trace, bool profile)
         c.restrict_views = (pair + turn) % 2;
         Result frame;
         ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, frame,
-                                          fold, Arithmetic::Pinned, false, false, c));
+                                          fold, false, false, c));
         ASSERT_EQ(frame.attempts, 1u);
         ASSERT_TRUE(frame.linear.empty() && frame.rgba8.empty());
         ASSERT_EQ(frame.entity, ids);
@@ -2487,7 +2450,7 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
                     .tail = arm ? tail_control::Trial::Parallel : tail_control::Trial::Serial,
                     .meter = split ? &meter : nullptr};
         ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, r, Fold::Swept,
-                                          Arithmetic::Pinned, false, false, cycle));
+                                          false, false, cycle));
         ASSERT_EQ(r.fitted, (1u << steps) - 1);
         ASSERT_GT(r.demand[2], 0u);
         if (split) {
@@ -2556,8 +2519,7 @@ TEST(ViewControl, FourMoversWithFixedCameraAndCards) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
-// The camera and card variants change only the backdrop. Verify the
-// captured Tier 0 sections still correspond to every replayed step.
+// The camera and card variants change only the backdrop: every step's overlay is the original's.
 void check_ink(gpu::Device& d, gpu::trace::TraceDevice* trace, const perf::w3d::Workload& workload,
                const scene::FrameDescription& original, const ResourceFn& resources,
                TestStore& cache, ShapeCache& shapes, const Overlay& y) {
@@ -2580,7 +2542,7 @@ void check_ink(gpu::Device& d, gpu::trace::TraceDevice* trace, const perf::w3d::
     if (shot == Shot::InkMovers) {
       Result restricted;
       ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, y, restricted,
-          Fold::Tier0, Arithmetic::Pinned, false, false, {.enabled = true, .restrict_views = true}));
+          Fold::Tier0, false, false, {.enabled = true, .restrict_views = true}));
       // The progress bar reaches beyond the 3D movers. Its changing strip
       // requires the entire tile row even where the view alone holds.
       EXPECT_EQ(restricted.middle.x0, 0u);
@@ -2590,98 +2552,66 @@ void check_ink(gpu::Device& d, gpu::trace::TraceDevice* trace, const perf::w3d::
   }
 }
 
-void check_legacy() {
-  // Never compare a trace or a software executor with a native reference.
-#ifdef __APPLE__
-  ASSERT_EQ(tk::executor(), "metal");
-#else
-  ASSERT_EQ(tk::executor(), "vulkan");
-#endif
-  PLD_GPU_OPEN(d, tk::options());
-  ASSERT_TRUE(d->validationState().api);
-  rhi::DeviceOptions options;
-  options.validation = true;
-  options.onError = [](const char* error) { ADD_FAILURE() << error; };
-#ifdef __APPLE__
-  ASSERT_EQ(d->facts().backend, gpu::Backend::Metal);
-  ASSERT_TRUE(d->validationState().shader);
-  auto dev = rhi::createDevice(rhi::Backend::Metal, options);
-#else
-  ASSERT_EQ(d->facts().backend, gpu::Backend::Vulkan);
-  options.adapter = d->facts().adapter.c_str();
-  auto dev = rhi::createDevice(rhi::Backend::Vulkan, options);
-#endif
-  ASSERT_TRUE(dev && dev->caps().validation);
-  ASSERT_EQ(dev->caps().adapter, d->facts().adapter);
+// A screen layer like W-3d's own: a bar in the rows of the workload's that grows with the shutter, a pixel at its end
+// that two samples of four hold, and a translucent label that holds still. Premultiplied halves: red and green, blue and
+// the mean alpha, and the four samples' alphas.
+constexpr U bar_top = 170, bar_bottom = 175, bar_end = 100, label_top = 20;
+Overlay bar_and_label() {
+  Overlay y;
+  y.records.resize(steps * count * 4);
+  y.ids.resize(count);
+  const auto put = [&](U k, U px, U py, std::array<U, 4> record) {
+    std::ranges::copy(record, y.records.begin() + (k * count + py * width + px) * 4);
+  };
+  for (U k = 0; k < steps; ++k) {
+    const U end = bar_end + 3 * k;
+    for (U py = bar_top; py < bar_bottom; ++py) {
+      for (U px = 0; px < end; ++px) put(k, px, py, {0x3c003c00, 0x3c003c00, 0x3c003c00, 0x3c003c00});
+      put(k, end, py, {0x38003800, 0x38003800, 0x3c003c00, 0});
+    }
+    for (U py = label_top; py < label_top + 12; ++py)
+      for (U px = width / 2; px < width / 2 + 40; ++px) put(k, px, py, {0x34000000, 0x38003400, 0x38003800, 0x38003800});
+  }
+  for (U py = bar_top; py < bar_bottom; ++py)
+    for (U px = 0; px < bar_end; ++px) y.ids[py * width + px] = 42;
+  return y;
+}
+
+void check_overlay(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
-  const auto settings = frame::testing::resolve(workload.preset(width, height, "AgX"), dev->caps(), "abuf_px_cs");
-  TestStore cache(*d);
+  ir::Diagnostics diagnostics;
+  const auto desc = scene::describe_snapshot(snapshot(workload, Shot::Workload), diagnostics);
+  ASSERT_TRUE(desc);
+  ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
+  const Overlay y = bar_and_label();
+  TestStore cache(d);
   ShapeCache shapes;
-  for (auto shot : {Shot::NoOverlay, Shot::Workload}) {
-    SCOPED_TRACE(U(shot));
-    const bool with_overlay = shot != Shot::NoOverlay;
-    auto bytes = snapshot(workload, shot);
-    ir::Diagnostics diagnostics;
-    auto desc = scene::describe_snapshot(bytes, diagnostics);
-    ASSERT_TRUE(desc);
-    ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
-    Capture capture{*dev};
-    frame::FrameRenderer legacy(*dev, settings, {.slots = 1});
-    frame::FrameInput input{bytes, resources, true, [&](auto& e, const auto& c) { capture.copy(e, c); }};
-    const auto expected = legacy.read(legacy.render(input));
-    Overlay y;
-    if (with_overlay) {
-      ASSERT_NO_FATAL_FAILURE(capture.read(y));
-    } else {
-      ASSERT_FALSE(capture.records || capture.ids);
-    }
-    Result control, actual, repeat;
-    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, control,
-                                      Fold::Whole, Arithmetic::Default));
-    compare_pixels(expected, control);
-    if (::testing::Test::HasFailure()) return;  // no attribution is possible without an exact control
-    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, actual));
-    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, repeat));
-    compare_pixels(actual, repeat);
-    if (with_overlay) {
-      Result orbit;
-      ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, orbit, Fold::Tier0));
-      ASSERT_NO_FATAL_FAILURE(exact(actual, orbit));
-      ASSERT_NO_FATAL_FAILURE(check_ink(*d, nullptr, workload, *desc, resources, cache, shapes, y));
-    }
-    Result sliced;
-    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, sliced,
-                                      Fold::Whole, Arithmetic::Pinned, true));
-    compare_pixels(actual, sliced);
-    ASSERT_EQ(actual.linear, sliced.linear);
-    ASSERT_EQ(actual.entity, sliced.entity);
-    ASSERT_EQ(actual.linear, repeat.linear);
-    ASSERT_EQ(actual.entity, expected.entity);
-    U classified = 0;
-    for (U j = 0; j < 4 * count; ++j) {
-      const int a = control.rgba8[j], b = actual.rgba8[j];
-      if (a == b) continue;
-      const U pixel = j / 4;
-      std::cout << "contraction toggle at (" << pixel % width << ", " << pixel / width
-                << ") channel " << j % 4 << ": default " << a << ", pinned " << b
-                << "; linear bits " << std::hex << control.linear[j] << " -> "
-                << actual.linear[j] << std::dec << std::endl;
-      ASSERT_LT(j % 4, 3u);
-      ASSERT_NE(control.linear[j], actual.linear[j]) << "unchanged input to the same encode";
-      ASSERT_EQ(std::abs(b - a), 1) << "more than a last-code change";
-      ++classified;
-    }
-    std::cout << "legacy control exact, pinned repeat exact, " << classified
-              << " changed channels explained by the composite contraction toggle\n";
-  }
-  EXPECT_EQ(dev->errorCount(), 0u);
+  Result whole, repeat, orbit, sliced;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, y, whole));
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, y, repeat));
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, y, orbit, Fold::Tier0));
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, y, sliced, Fold::Whole, true));
+  ASSERT_NO_FATAL_FAILURE(exact(whole, repeat));
+  ASSERT_NO_FATAL_FAILURE(exact(whole, orbit));
+  ASSERT_NO_FATAL_FAILURE(exact(whole, sliced));
+  // The layer is in the picture: white under the bar whatever lies behind it, and its entity.
+  const U inside = (bar_top + 1) * width + bar_end / 2;
+  for (U c = 0; c < 4; ++c) EXPECT_EQ(whole.rgba8[4 * inside + c], 255u);
+  EXPECT_EQ(whole.entity[inside], 42u);
+  ASSERT_NO_FATAL_FAILURE(check_ink(d, trace, workload, *desc, resources, cache, shapes, y));
+}
+
+TEST(ViewControl, AnOverlayOverMovingViews) { validated(check_overlay); }
+TEST(ViewControlSoftware, AnOverlayOverMovingViews) {
+  ASSERT_EQ(tk::executor(), "lavapipe");
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  ASSERT_NO_FATAL_FAILURE(check_overlay(*d, nullptr));
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
-TEST(ViewControl, LegacyOverlayAfterOverlayFree) { check_legacy(); }
-
-TEST(ViewControlTrace, EveryCapturedStepReachesItsOwnUpload) {
+TEST(ViewControlTrace, EveryStepsOverlayReachesItsOwnUpload) {
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   const auto bytes = snapshot(workload, Shot::Workload);
@@ -2701,7 +2631,7 @@ TEST(ViewControlTrace, EveryCapturedStepReachesItsOwnUpload) {
     Result result;
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, y, result));
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, y, result,
-                                      Fold::Whole, Arithmetic::Pinned, true));
+                                      Fold::Whole, true));
     ASSERT_NO_FATAL_FAILURE(check_ink(d, trace.get(), workload, *desc, resources, cache, shapes, y));
     EXPECT_EQ(d.errorCount(), 0u);
     EXPECT_EQ(trace->lifetimeViolations(), 0u);

@@ -47,6 +47,7 @@
 #include <fnmatch.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <atomic>
 #include <condition_variable>
@@ -59,6 +60,7 @@
 #include <mutex>
 #include <set>
 #include <sstream>
+#include <system_error>
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
@@ -67,6 +69,8 @@
 
 namespace palladion::gpu::detail {
 namespace {
+
+constexpr uint32_t kMarksPerPool = 1024;  // Marks: a pool's queries; a longer list takes more pools
 
 // A driver call refused for want of memory (device or host): physical, as the core reports it (noteRefusal).
 bool outOfMemory(VkResult r) { return r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY; }
@@ -457,12 +461,21 @@ public:
     uint32_t threads_ = 0;
 };
 
+// PALLADION_MARKS=1 (watchdog.h, marksAsked): a command buffer's marks. Mark i is a timestamp written once all work
+// recorded before it has completed; what the watchdog reads is whether it was written.
+struct Marks {
+    std::vector<VkQueryPool> pools;  // kMarksPerPool each
+    std::vector<std::string> names;  // mark i's work; its size, the marks recorded
+    uint64_t leftOut = 0;            // work after the driver refused a further pool
+};
+
 // A command pool with one primary command buffer and a small timestamp pool: a list's, or a submission's glue.
 struct CmdSet {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer cb = VK_NULL_HANDLE;
     VkQueryPool queries = VK_NULL_HANDLE;
     VkQueryPool sizes = VK_NULL_HANDLE;  // compacted sizes, made by the first list that asks for one
+    Marks* marks = nullptr;  // the set's own, kept with it (~VkBackend frees it); null unless marks are on
 };
 
 class VkList final : public NativeList {
@@ -492,6 +505,8 @@ public:
 
     void barriers(std::span<const Command>);
     void bind(VkPipe&, const void* push, uint32_t bytes);
+    void mark(const VkPipe&);
+    void markIndexed();
 
     VkBackend& b;
     CmdSet set;
@@ -502,6 +517,9 @@ public:
     uint32_t queries = 0;
     uint32_t sizesAsked = 0;                            // of set.sizes
     ListStructures<VkStructure> structures;  // the objects its commands name
+    // Marks on only: the open pass, and its indexed draws since the last mark, all of one pipeline (markIndexed).
+    uint32_t pass = 0, indexedDraws = 0;
+    const VkPipe* indexedPipe = nullptr;
 };
 
 class VkBackend final : public BackendImpl {
@@ -613,6 +631,10 @@ public:
     VkImageView attachView(VkTex&, uint32_t level, uint32_t layer);
     CmdSet takeSet();
     void giveSet(CmdSet);
+    bool marksOn = false;  // PALLADION_MARKS=1, on a device that can (init)
+    // Marks the work recorded into `s` so far. Only where marksOn: a caller asks first, so that no name is made for
+    // nothing.
+    void mark(const CmdSet& s, std::string name);
     void recordBarrier(VkCommandBuffer, const Barrier&);
     // A validation message. One raised while the device opens, before the core exists, is counted against the first
     // submission; one raised as it closes, after the core has gone (what vkDestroyDevice finds), has nothing to count
@@ -722,6 +744,8 @@ private:
     void destroyTexture(VkTex&);
     void complete();  // the completion thread
     void watch();     // the watchdog thread
+    void reportMarks();
+    void readMarks(const std::function<void(std::string)>& say);
 
     DeviceFacts facts_;
     std::string manifest_;
@@ -1060,7 +1084,6 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
             transferFamily = true;
     }
     if (family == n) return fail(std::string("no graphics and compute queue on ") + props.deviceName);
-
     // The facts (NX8), and the manifest.
     DeviceFacts& F = facts_;
     F.backend = Backend::Vulkan;
@@ -1144,6 +1167,14 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     F.encoderInterop = props.vendorID == 0x10DE && exportFacts_.surfaces ? kInteropNvenc : 0;
     // KosmicKrisp's timestamps do not bracket the work (cpp/rhi measured it): a device of an Apple GPU reports none.
     F.timestamps = props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0 && !F.appleGpu;
+    if (marksAsked()) {
+        // A mark's query is reset on the host: a reset recorded in the command buffer would not have run where the
+        // device stalled before it, and the query would still read as its last use left it, written.
+        marksOn = F.timestamps && have.f12.hostQueryReset;
+        if (marksOn) want.f12.hostQueryReset = VK_TRUE;
+        else std::fprintf(stderr, "[gpu][vulkan] marks: PALLADION_MARKS is ignored: %s has no timestamps that tell what "
+                                  "has ended, or no hostQueryReset\n", props.deviceName);
+    }
     tsPeriod = props.limits.timestampPeriod;
     F.shaderFloat16 = have.f12.shaderFloat16 == VK_TRUE;  // read, never enabled
     F.roundingModeRTEFloat16 = p12.shaderRoundingModeRTEFloat16 == VK_TRUE;
@@ -1437,6 +1468,9 @@ VkBackend::~VkBackend() {
     for (CmdSet& s : freeSets) {
         if (s.queries) vkDestroyQueryPool(dev, s.queries, nullptr);
         if (s.sizes) vkDestroyQueryPool(dev, s.sizes, nullptr);
+        if (s.marks)
+            for (VkQueryPool q : s.marks->pools) vkDestroyQueryPool(dev, q, nullptr);
+        delete s.marks;
         vkDestroyCommandPool(dev, s.pool, nullptr);
     }
     for (auto& [id, t] : textures) destroyTexture(*t);
@@ -1709,6 +1743,7 @@ public:
 std::shared_ptr<NativeUpload> VkBackend::recordUpload(const UploadRec& up, std::span<const Command> lowered) {
     CmdSet s = takeSet();
     recordCopies(s.cb, lowered, {&up, 1});
+    if (marksOn) mark(s, "upload, " + up.label);
     vkEndCommandBuffer(s.cb);
     return std::make_shared<VkUpload>(*this, s);
 }
@@ -2179,6 +2214,13 @@ CmdSet VkBackend::takeSet() {
     } else {
         vkResetCommandPool(dev, s.pool, 0);
     }
+    if (marksOn && !s.marks) s.marks = new Marks;
+    if (s.marks) {  // the device has ended their last use, as it has the command buffer's
+        for (size_t at = 0; at < s.marks->names.size(); at += kMarksPerPool)
+            vkResetQueryPool(dev, s.marks->pools[at / kMarksPerPool], 0,
+                             uint32_t(std::min<size_t>(kMarksPerPool, s.marks->names.size() - at)));
+        s.marks->names.clear(), s.marks->leftOut = 0;
+    }
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(s.cb, &bi);
@@ -2189,6 +2231,27 @@ void VkBackend::giveSet(CmdSet s) {
     if (!s.pool) return;
     std::lock_guard<std::mutex> l(setsM);
     freeSets.give(s);
+}
+
+void VkBackend::mark(const CmdSet& s, std::string name) {
+    Marks& k = *s.marks;
+    const size_t i = k.names.size();
+    if (i == k.pools.size() * kMarksPerPool) {
+        VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        qi.queryCount = kMarksPerPool;
+        VkQueryPool q = VK_NULL_HANDLE;
+        countDriver(DriverOp::Made, DriverClass::QueryPool);
+        if (k.leftOut || vkCreateQueryPool(dev, &qi, nullptr, &q) != VK_SUCCESS) {
+            ++k.leftOut;
+            return;
+        }
+        vkResetQueryPool(dev, q, 0, kMarksPerPool);
+        k.pools.push_back(q);
+    }
+    vkCmdWriteTimestamp2(s.cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, k.pools[i / kMarksPerPool],
+                         uint32_t(i % kMarksPerPool));
+    k.names.push_back(std::move(name));
 }
 
 void VkBackend::recordBarrier(VkCommandBuffer cb, const Barrier& br) {
@@ -2245,7 +2308,19 @@ void VkList::bind(VkPipe& p, const void* push, uint32_t bytes) {
     if (bytes) vkCmdPushConstants(set.cb, b.layout, VK_SHADER_STAGE_ALL, 0, bytes, push);
 }
 
+void VkList::mark(const VkPipe& p) {
+    if (b.marksOn) b.mark(set, p.label());
+}
+// Indexed draws take one mark for each run of one pipeline's in a pass, not one each: a pass has hundreds of them, one
+// an object, and a stall in one is told by its pipeline.
+void VkList::markIndexed() {
+    if (!indexedDraws) return;
+    b.mark(set, indexedPipe->label() + " (" + std::to_string(indexedDraws) + " indexed draws)");
+    indexedDraws = 0;
+}
+
 void VkList::open(const PassOpen& po) {
+    pass = po.pass;
     barriers(po.lowered);
     VkCommandBuffer cb = set.cb;
     switch (po.kind) {
@@ -2323,10 +2398,12 @@ void VkList::open(const PassOpen& po) {
                 else
                     vkCmdCopyBufferToImage(cb, reinterpret_cast<VkBuffer>(bv.buffer), t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
             }
+            if (b.marksOn) b.mark(set, "copy, pass " + std::to_string(pass));
             break;
         }
         case PassKind::Fill:
             vkCmdFillBuffer(cb, reinterpret_cast<VkBuffer>(po.dst.buffer), po.dst.offset + po.dstOffset, po.size, po.value);
+            if (b.marksOn) b.mark(set, "fill, pass " + std::to_string(pass));
             break;
         case PassKind::HandOff: {
             // The linear planes leave for the API that imported them (export.h): released to it, their writes made
@@ -2387,27 +2464,35 @@ void VkList::open(const PassOpen& po) {
 void VkList::dispatch(Pipeline& p, const void* push, uint32_t bytes, uint32_t x, uint32_t y, uint32_t z) {
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdDispatch(set.cb, x, y, z);
+    mark(static_cast<VkPipe&>(p));
 }
 void VkList::dispatchIndirect(Pipeline& p, const void* push, uint32_t bytes, const SlotView& a, uint64_t offset) {
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdDispatchIndirect(set.cb, reinterpret_cast<VkBuffer>(a.buffer), a.offset + offset);
+    mark(static_cast<VkPipe&>(p));
 }
 void VkList::draw(Pipeline& p, const void* push, uint32_t bytes, uint32_t vertices, uint32_t instances) {
+    markIndexed();
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdDraw(set.cb, vertices, instances, 0, 0);
+    mark(static_cast<VkPipe&>(p));
 }
 void VkList::drawIndirect(Pipeline& p, const void* push, uint32_t bytes, const SlotView& a, uint64_t offset) {
+    markIndexed();
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdDrawIndirect(set.cb, reinterpret_cast<VkBuffer>(a.buffer), a.offset + offset, 1, 16);
+    mark(static_cast<VkPipe&>(p));
 }
 // The offset is a multiple of 4 and the indices lie inside the buffer (the core's checks): VUID-vkCmdBindIndexBuffer-
 // offset-08783 and -08784. No vertex offset, first index or first instance; the pipeline has no primitive restart.
 void VkList::drawIndexed(Pipeline& p, const void* push, uint32_t bytes, const SlotView& indices, uint64_t offset,
                          uint32_t count, uint32_t instances) {
+    if (indexedPipe != &p) markIndexed();
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdBindIndexBuffer(set.cb, reinterpret_cast<VkBuffer>(indices.buffer), indices.offset + offset,
                          VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexed(set.cb, count, instances, 0, 0, 0);
+    if (b.marksOn) indexedPipe = &static_cast<VkPipe&>(p), ++indexedDraws;
 }
 
 // ---- Rays (gpu.h, "Rays") -------------------------------------------------------------------------------------------
@@ -2629,6 +2714,8 @@ void VkList::compact(const StructureView& from, const StructureView& into) {
 }
 
 void VkList::close() {
+    markIndexed();  // inside the render pass: nothing may be recorded after one that suspends
+    if (b.marksOn && nativeOpen) b.mark(set, "native, pass " + std::to_string(pass));
     if (rendering) vkCmdEndRendering(set.cb);
     rendering = nativeOpen = false;
     bound = VK_NULL_HANDLE;
@@ -2715,6 +2802,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
             vkCmdPipelineBarrier2(g.cb, &di);
         }
         if (!uploadsRecorded) recordCopies(g.cb, rec->head, rec->uploads);
+        if (marksOn) mark(g, "the submission's head");
         vkEndCommandBuffer(g.cb);
         add(g.cb);
         f.glue.push_back(g);
@@ -2928,6 +3016,83 @@ void VkBackend::observe() {
     }
 }
 
+// The marks of what is outstanding, on the watchdog's way to its abort. They are read on a thread of their own, given two
+// seconds: that thread takes `m` and calls the driver, and either may be held by whatever is stuck, while this one must
+// go on to abort whatever they do. It alone writes, what the other has read by then: two writers would race for the mode
+// of fd 2 (watchdogWrite), and one of them could then wait on a full pipe.
+void VkBackend::reportMarks() {
+    struct Read {
+        std::mutex m;  // held for an append or a move only
+        std::string text;
+        bool done = false;
+    };
+    const auto read = std::make_shared<Read>();
+    try {
+        std::thread([this, read] {
+            readMarks([&](std::string s) {
+                std::lock_guard<std::mutex> l(read->m);
+                read->text += s;
+            });
+            std::lock_guard<std::mutex> l(read->m);
+            read->done = true;
+        }).detach();
+    } catch (const std::system_error&) {
+        return;  // no thread to be had: the abort's own line alone
+    }
+    std::string text;
+    bool done = false;
+    for (int i = 0; i < 40 && !done; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        std::lock_guard<std::mutex> l(read->m);
+        done = read->done;
+        if (done || i == 39) text = std::move(read->text);
+    }
+    if (!done) text += "[gpu][vulkan] marks: not read within 2 s (the backend's lock or the driver)\n";
+    watchdogWrite(text.data(), text.size());
+}
+
+void VkBackend::readMarks(const std::function<void(std::string)>& say) {
+    // Under `m` a flight whose serial the timeline has not reached still has its command sets: the completion thread
+    // takes `m` between its wait and their return (complete()). One it has reached is left out: its sets may be another
+    // list's by now.
+    std::lock_guard<std::mutex> l(m);
+    uint64_t ended = 0;
+    if (vkGetSemaphoreCounterValue(dev, timeline, &ended) != VK_SUCCESS)
+        return say("[gpu][vulkan] marks: not read: the device is lost\n");
+    size_t outstanding = 0;
+    for (const Flight& f : flights) {
+        if (f.serial <= ended) continue;
+        ++outstanding;
+        std::vector<MarkState> marks;
+        uint64_t leftOut = 0;
+        VkResult r = VK_SUCCESS;
+        const auto add = [&](const CmdSet& s) {
+            if (!s.marks) return;
+            const Marks& k = *s.marks;
+            leftOut += k.leftOut;
+            for (size_t at = 0; at < k.names.size(); at += kMarksPerPool) {
+                const size_t n = std::min<size_t>(kMarksPerPool, k.names.size() - at);
+                std::vector<std::array<uint64_t, 2>> v(n);  // the timestamp, and whether it was written
+                const VkResult q = vkGetQueryPoolResults(
+                    dev, k.pools[at / kMarksPerPool], 0, uint32_t(n), n * sizeof v[0], v.data(), sizeof v[0],
+                    VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+                if (q < 0) r = q;
+                for (size_t i = 0; i < n; ++i) marks.push_back({&k.names[at + i], v[i][1] != 0});
+            }
+        };
+        // In the order the submission runs them (submit()); of its glue only the head's has marks.
+        for (const CmdSet& g : f.glue) add(g);
+        for (const auto& n : f.rec->nativeUploads) add(static_cast<VkUpload&>(*n).set);
+        for (const SegmentRec& s : f.rec->segments)
+            for (const auto& n : s.native)
+                if (n) add(static_cast<VkList&>(*n).set);
+        say(r == VK_SUCCESS ? marksReport("vulkan", f.serial, marks, leftOut)
+                            : "[gpu][vulkan] marks: submission " + std::to_string(f.serial) + ": not read: " +
+                                  vkResultName(r) + "\n");
+    }
+    if (!outstanding) say("[gpu][vulkan] marks: no submission is outstanding on the device\n");
+}
+
 void VkBackend::watch() {
     // The bound is on delivery (DeliveryWatch). What the device has ended is the timeline semaphore's value, read with
     // no lock.
@@ -2943,7 +3108,10 @@ void VkBackend::watch() {
         ended = std::max<uint64_t>(ended, doneSerial.load());
         char line[1024];
         const auto now = DeliveryWatch::Clock::now();
-        if (watch.observe(delivery, ended, now, line, sizeof line, "vulkan")) stallAbort("%s", line);
+        if (watch.observe(delivery, ended, now, line, sizeof line, "vulkan")) {
+            if (marksOn) reportMarks();
+            stallAbort("%s", line);
+        }
         if (lines && watch.periodic(delivery, now, line, sizeof line, "vulkan")) watchdogWrite(line, std::strlen(line));
     }
 }

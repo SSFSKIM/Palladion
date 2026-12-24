@@ -1,4 +1,4 @@
-// lamps.slang against closed forms and brute force in float64, and its directional lamp against today's shading.
+// lamps.slang against closed forms and brute force in float64.
 #include <gtest/gtest.h>
 
 #include <bit>
@@ -202,55 +202,65 @@ struct Errors {
   double rms() const { return n ? std::sqrt(square / n) : 0; }
 };
 
-TEST_F(LampsGpu, ADirectionalLampHasTheBitsOfToday) {
+// A whole pixel under one: emission, an even environment and the lamp, each channel by the model in float64. A polished
+// surface has a looser bound: there GGX magnifies the last bits of a float's half vector.
+TEST_F(LampsGpu, ADirectionalLampIsTheModelInFloat64) {
+  constexpr double emitted[] = {.0625, .03, .2}, around[] = {.3, .4, .55};  // csTotal's
   Random r;
   std::vector<Case> cases;
-  int below = 0;
+  std::vector<std::array<double, 3>> want;
+  int below = 0, lit = 0, polished = 0;
   for (int i = 0; i < 20000; ++i) {
     Case c;
     c.position = single({r.in(-9, 9), r.in(-9, 9), r.in(-9, 9)});
     c.normal = single(r.way() * r.in(.5, 2));
-    c.eye = single(r.way() * r.in(1, 30));
+    c.eye = single(r.way() * r.in(10, 30));
     c.metal = i % 3 == 0 ? 0.f : i % 3 == 1 ? 1.f : float(r.in(0, 1));
     c.roughness = i % 7 == 0 ? 0.f : float(r.in(0, 1));
     c.base = single({r.in(0, 1), r.in(0, 1), r.in(0, 1)});
+    // Seen from in front, as a pixel's surface is.
+    if (ref::dot(twice(c.normal), twice(c.eye) - twice(c.position)) < 0) c.normal = single(twice(c.normal) * -1);
     const V l = i % 5 == 0 ? ref::unit(twice(c.normal) + r.way() * .1) : r.way();
-    below += ref::dot(l, twice(c.normal)) <= 0;
-    c.lamp = directional(single(l), single({r.in(0, 1), r.in(0, 1), r.in(0, 1)}), r.in(0, 9), 0, exposure(r.in(-2, 2)));
-    cases.push_back(c);
+    const V colour{r.in(0, 1), r.in(0, 1), r.in(0, 1)};
+    const double lux = r.in(0, 9), exposed = exposure(r.in(-2, 2));
+    c.lamp = directional(single(l), single(colour), lux, 0, exposed);
+
+    ref::Surface s;
+    s.n = ref::unit(twice(c.normal));
+    s.v = ref::unit(twice(c.eye) - twice(c.position));
+    s.a = std::max(double(c.roughness) * c.roughness, .002);
+    const V toward = twice(c.lamp.at);
+    below += ref::dot(toward, s.n) <= 0;
+    std::array<double, 3> sum{};
+    for (int k = 0; k < 3; ++k) {
+      s.f0 = .04 + (c.base[k] - .04) * c.metal;
+      s.diffuse = c.base[k] * (1. - c.metal);
+      const auto a = ref::answer(s, toward);
+      const double lamp = (a.diffuse + a.mirrored) * twice(single(colour)).*(k == 0 ? &V::x : k == 1 ? &V::y : &V::z) * lux * exposed;
+      sum[k] = emitted[k] + around[k] * (s.diffuse * (1 - s.f0) + s.f0) + lamp;
+      if (k == 0) lit += lamp > .1 * sum[k];
+    }
+    polished += c.roughness < .2f;
+    cases.push_back(c), want.push_back(sum);
   }
   ASSERT_GT(below, 5000);
+  ASSERT_GT(lit, 3000) << "too few pixels that the lamp lights";
+  ASSERT_GT(polished, 3000);
   for (bool exact : {false, true}) {
-    auto ours = pipeline(*d, "csTotal", exact), theirs = pipeline(*d, "csToday", exact);
-    const auto got = run(cases, ours.get()), today = run(cases, theirs.get());
-    int apart = 0, lit = 0, stored = 0;
-    double most = 0;
-    auto half = [](float x) {  // eleven bits, as a stored view keeps
-      int e = 0;
-      const double m = std::frexp(double(x), &e);
-      return std::ldexp(std::nearbyint(m * 2048), e - 11);
-    };
-    for (std::size_t i = 0; i < got.size(); ++i) {
-      apart += std::memcmp(&got[i].total, &today[i].total, sizeof got[i].total) != 0;
-      bool changed = false;
+    auto kernel = pipeline(*d, "csTotal", exact);
+    const auto got = run(cases, kernel.get());
+    Errors rough, all;
+    for (std::size_t i = 0; i < got.size(); ++i)
       for (int k = 0; k < 3; ++k) {
-        most = std::max(most, std::abs(double(got[i].total[k]) / today[i].total[k] - 1));
-        changed |= half(got[i].total[k]) != half(today[i].total[k]);
+        const double off = got[i].total[k] / want[i][k] - 1;
+        all.add(off);
+        if (cases[i].roughness >= .2f) rough.add(off);
       }
-      stored += changed;
-      lit += ref::dot(twice(cases[i].normal), twice(cases[i].lamp.at)) > 0 && today[i].total[0] > .0625f;
-    }
-    std::printf("[lamps] %s contraction: %d of %zu pixels apart from today's, at most by %.2g of themselves, %d of them once stored in halves\n",
-                exact ? "without" : "with", apart, got.size(), most, stored);
-    // Metal fuses a product with a sum where one statement holds both. Today's holds diffuse + mirrored in one; here the
-    // two are kept apart, so a Metal kernel that may contract rounds once more. Without contraction it is the same bits.
-    if (!exact && d->facts().backend == gpu::Backend::Metal) {
-      EXPECT_LT(most, 1e-6);
-      EXPECT_LT(stored, 40);
-    } else {
-      EXPECT_EQ(apart, 0) << (exact ? "without" : "with") << " contraction";
-    }
-    EXPECT_GT(lit, 5000);
+    std::printf("[lamps] a directional lamp, %s contraction: rms %.2g, most %.2g of the pixel; polished ones too: rms %.2g, most %.2g\n",
+                exact ? "without" : "with", rough.rms(), rough.most, all.rms(), all.most);
+    EXPECT_LT(rough.most, 1e-3);
+    EXPECT_LT(all.rms(), 1e-3);
+    EXPECT_LT(all.most, .01);
   }
 }
 

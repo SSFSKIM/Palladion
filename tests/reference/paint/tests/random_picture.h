@@ -8,7 +8,7 @@
 namespace palladion::reference::testing {
 
 struct Wants {
-  bool strokes = true, gradients = true, groups = true, blurs = false;
+  bool strokes = true, gradients = true, groups = true, blurs = false, images = false;
 };
 Picture random_picture(std::uint64_t seed, const Wants& wants);
 

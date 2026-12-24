@@ -296,6 +296,53 @@ TEST(View3dPrepare, ALampsStepsAreItsOwnAndTheirMeanFollowsWhereItOnlyDims) {
   EXPECT_EQ(prepared(dim, true).steps.size(), 4u);
 }
 
+// Several lamps under one shutter: each at its own index, with its own light at every step, whatever the others do.
+TEST(View3dPrepare, EachLampHoldsItsPlaceAndItsLightAtEveryStep) {
+  auto settings = preset();
+  settings.shutter_steps = 4;
+  constexpr float kEv = 3.25f;
+  const double exposure = 1 / (1.2 * std::exp2(double(kEv)));
+  // Towards the lamp, colour and lux at each step; out at one step, turning, and one that holds still.
+  struct Lit {
+    float toward[3], colour[3];
+    double lux;
+  };
+  constexpr Lit kDark{{0, 0, 0}, {0, 0, 0}, 0};
+  constexpr Lit kSteps[4][3] = {
+      {{{.36f, .48f, .8f}, {1, .9f, .7f}, 3000}, {{0, .6f, .8f}, {.2f, .4f, 1}, 41}, {{0, 0, 1}, {1, 1, 1}, 7}},
+      {kDark, {{0, .6f, .8f}, {.2f, .4f, 1}, 41}, {{0, 0, 1}, {1, 1, 1}, 7}},
+      {{{.36f, .48f, .8f}, {1, .3f, .1f}, 700}, {{0, 1, 0}, {.2f, .4f, 1}, 41}, {{0, 0, 1}, {1, 1, 1}, 7}},
+      {{{.36f, .48f, .8f}, {1, .9f, .7f}, 3000}, {{0, 1, 0}, {.2f, .4f, 1}, 41}, {{0, 0, 1}, {1, 1, 1}, 7}}};
+  scene::DescriptionBuilder b;
+  auto view = ortho();
+  view.exposure_ev100 = kEv;
+  b.view(view);
+  b.lamp({.value = {{{{.36f, .48f, .8f}, {}, {1, .9f, .7f}, 3000}, {}, {{.36f, .48f, .8f}, {}, {1, .3f, .1f}, 700}}, {0, 1, 2, 0}}});
+  b.lamp({.value = {{{{0, .6f, .8f}, {}, {.2f, .4f, 1}, 41}, {{0, 1, 0}, {}, {.2f, .4f, 1}, 41}}, {0, 0, 1, 1}}});
+  b.light({{0, 0, 1}, {1, 1, 1}, 7});
+  scene::Draw3 d;
+  d.domain = RadiometricDomain::SceneReferred;
+  d.model = {identity};
+  b.draw3(d);
+  b.overlay_step({});
+  const auto desc = b.finish();
+  ASSERT_FALSE(scene::validate_description(*desc, 4).has_errors());
+  const auto p = prepare_view(*desc, settings, {});
+  ASSERT_EQ(p.steps3d, 4u);
+  ASSERT_EQ(p.lights, 3u);
+  for (uint32_t k = 0; k < 4; ++k) {
+    EXPECT_EQ(p.steps[k].band[1], 3u);
+    for (uint32_t l = 0; l < 3; ++l) {
+      SCOPED_TRACE(::testing::Message() << "step " << k << " lamp " << l);
+      const Lit& want = kSteps[k][l];
+      for (int c = 0; c < 3; ++c) {
+        EXPECT_FLOAT_EQ(p.steps[k].lightDir[l][c], want.toward[c]);
+        EXPECT_FLOAT_EQ(p.steps[k].lightE[l][c], float(double(want.colour[c]) * want.lux * exposure));
+      }
+    }
+  }
+}
+
 TEST(View3dPrepare, EmptyOutlinesKeepTheirSlotsAndMapsRetainSubpixelPrecision) {
   scene::DescriptionBuilder b;
   b.view(ortho());
@@ -365,7 +412,7 @@ TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
   ASSERT_GT(clip[14], 0.f);
   ASSERT_LT(clip[14], 1.f);
   constexpr scene::Vec2 samples[] = {{.375f,.125f}, {.875f,.375f}, {.125f,.625f}, {.625f,.875f}};
-  constexpr uint32_t legacy[] = {0, 9, 6, 15, 6};
+  constexpr uint32_t stock[] = {0, 9, 6, 15, 6};
   for (size_t k = 0; k < p.glyphs.size(); ++k) {
     SCOPED_TRACE(k);
     const auto& source = p.glyphs[k];
@@ -389,7 +436,7 @@ TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
       }
       return mask;
     };
-    EXPECT_EQ(support(source), legacy[k]);  // The failing default remains a control.
+    EXPECT_EQ(support(source), stock[k]);  // The failing default remains a control.
     const auto& g = boxes->at(k);
     EXPECT_EQ(support(g), 15u);
     EXPECT_EQ(g.box[2] - g.box[0], 2 + 2*radius);  // Even after shear by 32.

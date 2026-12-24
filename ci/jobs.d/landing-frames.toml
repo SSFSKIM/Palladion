@@ -1,0 +1,14 @@
+# The frame loop's pictures against the landing before (below-package design, NA1 and NA2): tests/landing/frames.py.
+
+[[job]]
+# `tools/gate run landing-frames`, on the branch that is to land: 100 frames of 26 scenes (tests/landing/set.json) drawn by what
+# `main` holds and by this checkout, raw. Its report (report.md; before, after and difference as pictures) names each frame that
+# changed, by how much and where, and whether the new one is nearer to the exact picture. A change is no failure: whoever composes
+# the landing traces those that no row declares. It fails where a frame is visibly further from the exact picture, or isn't drawn
+# any more. The landing before is built on the host, in ~/.local/share/palladion-landing, which it keeps: about 20 minutes the first
+# time there, and later what the last landing changed.
+name = "landing-frames"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 tests/landing/frames.py --out "$PALLADION_ARTIFACTS/landing-frames"'
+timeout = 45

@@ -7,9 +7,6 @@
 // with the hardware sinks), which a fixture kernel reads back. Zero counted errors.
 //
 // engine.out.surface10 the same for the outputs beside sRGB, from both of its forms.
-//
-// Reported, not gated: how many of engine.out.rgba8's codes differ from the present writeFinal's (its pow, unpinned) on
-// the binary32 neighbourhoods of every threshold, where alone the two can differ.
 #include <gtest/gtest.h>
 
 #include <bit>
@@ -30,7 +27,6 @@
 #include "palladion/render/regions/composite.h"
 #include "palladion/scene/description.h"
 #include "palladion/shaders/pld_loop_check_shaders.h"
-#include "palladion/shaders/pld_loop_present_shaders.h"
 
 namespace palladion::render::loop {
 namespace {
@@ -94,26 +90,7 @@ void picture_fixture(Registry& r) {
   for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &error)) << error;
 }
 
-// The present writeFinal (present.slang), as an implementation of engine.out.rgba8 with the production one's cut.
-Implementation present_rgba8() {
-  Implementation i = output_implementation_of(OutputKind::Rgba8);
-  i.id = "check.out.rgba8.present";
-  auto m = present::present();
-  i.exec.modules = {m};
-  i.exec.pipelines = {gpu::ComputePipelineDesc{m, "csWriteFinal", i.id}};
-  // present.slang has only the 8x8 kernel, including on Vulkan.
-  i.exec.record = [](RecordContext& c) {
-    auto* e = c.open();
-    if (!e) return;
-    const abi::Rgba8 p{e->address(c.uses[1][0]), c.width, c.height, U(c.chunk.begin), U(c.chunk.end - c.chunk.begin),
-                       e->handle(c.uses[0][0])};
-    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (p.rows + 7) / 8);
-    e->end();
-  };
-  return i;
-}
-
-enum class World { Production, Present, Linear, Wide, WideLinear };
+enum class World { Production, Linear, Wide, WideLinear };
 
 std::shared_ptr<const RegistrySnapshot> registry(World which) {
   Registry r;
@@ -121,8 +98,7 @@ std::shared_ptr<const RegistrySnapshot> registry(World which) {
     register_output_forms(r);
     register_readback_forms(r);
     std::string error;
-    for (Implementation i : {which == World::Present ? present_rgba8() : output_implementation_of(OutputKind::Rgba8),
-                             output_implementation_of(OutputKind::Nv12),
+    for (Implementation i : {output_implementation_of(OutputKind::Rgba8), output_implementation_of(OutputKind::Nv12),
                              which == World::Linear ? linear_check() : planes_check()}) {
       ASSERT_TRUE(r.add_implementation(i, &error)) << error;
       for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &error)) << error;
@@ -339,8 +315,8 @@ std::vector<std::uint8_t> rows(const std::vector<std::uint8_t>& bytes, U width, 
   return out;
 }
 
-// The padded buffer NVENC reads: every row's bytes are the reference's NV12 (the readback kind's order of sums, today's
-// encoder's), `surface_pitch` bytes apart, whole and cut into chunks. What lies past a row's width is unspecified.
+// The padded buffer NVENC reads: every row's bytes are the reference's NV12 (the readback kind's order of sums),
+// `surface_pitch` bytes apart, whole and cut into chunks. What lies past a row's width is unspecified.
 TEST(OutputKindsGpu, TheLinearSurfacesRowsEqualTheReference) {
   PLD_GPU_OPEN(dev, tk::options());
   expectValidated(*dev);
@@ -436,54 +412,6 @@ TEST(OutputKindsGpu, RoundingWitnesses) {
     EXPECT_EQ(g.chroma[test::kWitnessPlanesCb], test::kWitnessCbRows);
     EXPECT_EQ(first_difference(nv12, reference::nv12(pic)), "");
   }
-  EXPECT_TRUE(tk::noErrors(*dev));
-}
-
-// Reported: engine.out.rgba8's threshold rule against the present writeFinal's pow, over the binary32 neighbourhood of
-// every threshold (4,096 values each side), where alone the two can differ (pow's error is a few ulps of its result).
-TEST(OutputKindsGpu, ReportedDifferencesFromThePresentWriteFinal) {
-  PLD_GPU_OPEN(dev, tk::options());
-  expectValidated(*dev);
-  const auto reg = registry(World::Present);
-  std::string why;
-  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
-  ASSERT_TRUE(pl) << why;
-  constexpr U kSide = 4096, kWidth = 1024;
-  std::vector<float> values;
-  for (U k = 1; k <= 255; ++k) {
-    U lo = 0, hi = 0x3F800000u;
-    while (lo < hi) {
-      const U mid = lo + (hi - lo) / 2;
-      if (reference::srgb_code(as_float(mid)) >= k) hi = mid;
-      else lo = mid + 1;
-    }
-    for (U b = lo - kSide; b < lo + kSide; ++b) values.push_back(as_float(b));
-  }
-  reference::Picture pic;
-  pic.width = kWidth;
-  pic.height = U((values.size() + 3 * kWidth - 1) / (3 * kWidth));
-  pic.rgba.assign(std::size_t(pic.width) * pic.height * 4, 0.0f);
-  for (std::size_t i = 0; i < values.size(); ++i) pic.rgba[(i / 3) * 4 + i % 3] = values[i];
-  Captured got;
-  ASSERT_NO_FATAL_FAILURE(run(*dev, reg, pl, pic, 0, got));
-  const auto& bytes = got.bytes["engine.out.rgba8"];
-  ASSERT_EQ(bytes.size(), pic.rgba.size());
-  std::map<U, U> by_code;  // the rule's code -> how many differ there
-  U differ = 0, most = 0;
-  for (std::size_t i = 0; i < values.size(); ++i) {
-    const std::size_t at = (i / 3) * 4 + i % 3;
-    const U rule = reference::srgb_code(values[i]), present = bytes[at];
-    if (rule != present) {
-      ++differ;
-      ++by_code[rule];
-      most = std::max<U>(most, rule > present ? rule - present : present - rule);
-    }
-  }
-  std::printf("[outputs] present writeFinal against the threshold rule on %s: %u of %zu values near the 255 thresholds "
-              "differ, by at most %u; codes with differences: %zu\n",
-              gpu::className(dev->deviceClass()), differ, values.size(), most, by_code.size());
-  for (const auto& [code, n] : by_code) std::printf("[outputs]   code %u: %u\n", code, n);
-  EXPECT_LE(most, 1u);  // a tie flipped, never more
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

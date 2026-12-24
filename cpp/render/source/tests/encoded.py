@@ -1,5 +1,6 @@
-"""Whole 2D videos into finished files: today's renderer and the new core, each through its own NVENC sink. See video.md."""
+"""Whole 2D videos into finished files, through the frame loop's NVENC sink. See video.md."""
 import argparse
+from fractions import Fraction
 import hashlib
 import json
 import os
@@ -16,6 +17,9 @@ import video
 BUILD = video.BUILD
 SAME = ("package", "adapter", "count", "width", "height")
 LEAST_DB = 35  # encode-check's bound for a scene (decode-scene)
+# What a preview's file is, whoever encodes it: HEVC of sRGB pictures under BT.709's matrix in limited range (media/video.h).
+STREAM = dict(codec_name="hevc", profile="Main", pix_fmt="yuv420p", color_range="tv", color_space="bt709",
+              color_transfer="iec61966-2-1", color_primaries="bt709")
 
 
 def tool(name):
@@ -47,8 +51,8 @@ def pictures(path):
 
 
 def likeness(ours, theirs, log):
-    """PSNR of each decoded picture against today's file. Both are lossy and the renderers need not agree to the bit, so
-    this finds a wrong, missing or broken picture, not a slightly worse one."""
+    """PSNR of each decoded picture against the first row's file. Both are lossy, and N5's function need not agree with
+    tier0 to the bit, so this finds a wrong, missing or broken picture, not a slightly worse one."""
     subprocess.run([tool("ffmpeg"), "-v", "error", "-i", str(ours), "-i", str(theirs), "-lavfi",
                     f"psnr=stats_file={log.name}", "-f", "null", "-"], cwd=log.parent, check=True)
     db = [float(v) for v in re.findall(r"psnr_avg:(\S+)", log.read_text())]
@@ -62,14 +66,13 @@ def metrics(row):
                   fps_with_session=1e9 * n / whole, open_ms=row["open_ns"] / 1e6,
                   close_ms=row["close_ns"] / 1e6, cpu_ms_per_frame=row["cpu_ns"] / n / 1e6)
     listed = [(t["name"], t["ran_ns"]) for t in row["threads"]]
-    if encoder := row.get("encoder"):  # its threads end with the file, before the threads are listed
-        result.update({k.replace("_ns", "_ms_per_frame"): v / n / 1e6 for k, v in encoder.items() if k.endswith("_ns")})
-        listed.append(("collector", encoder["collector_cpu_ns"]))
-        result["most_queued"] = encoder["most_queued"]
-        result.update({f"opening_{k[:-3]}_ms": v / 1e6 for k, v in row["opening"].items()})
-    if listed:
-        name, ran = max(listed, key=lambda t: t[1])
-        result.update(busiest=name, busiest_ms_per_frame=ran / n / 1e6)
+    encoder = row["encoder"]
+    result.update({k.replace("_ns", "_ms_per_frame"): v / n / 1e6 for k, v in encoder.items() if k.endswith("_ns")})
+    listed.append(("collector", encoder["collector_cpu_ns"]))  # the encoder's threads end with the file, unlisted
+    result["most_queued"] = encoder["most_queued"]
+    result.update({f"opening_{k[:-3]}_ms": v / 1e6 for k, v in row["opening"].items()})
+    name, ran = max(listed, key=lambda t: t[1])
+    result.update(busiest=name, busiest_ms_per_frame=ran / n / 1e6)
     return result
 
 
@@ -90,24 +93,23 @@ def main():
     parser.add_argument("--frames", type=int, help="only the first frames of each shot: a check, not a video")
     parser.add_argument("--blocks", type=int, default=6, help="at least this many, rounded up to balance the rows")
     parser.add_argument("--verify-only", action="store_true", help="validated files and their comparison, no timing")
-    parser.add_argument("--draw", action="store_true", help="also today's renderer drawing every frame")
     parser.add_argument("--settings", type=rate.setting, nargs="+", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
                         default=[(os.cpu_count() or 4, 2 * max(2, (os.cpu_count() or 4) - 3), rate.QUEUE_MS, rate.AHEAD)])
     parser.add_argument("--functions", nargs="+", choices=["tier0", "coverage2d", "coverage2d.front", "coverage2d.records"], default=["tier0"],
-                        help="the new core's rows by 2D function: today's, N5's (rows named coverage-...) or both")
+                        help="the rows by 2D function: tier0 (named core-...), N5's (coverage-...) or both")
     parser.add_argument("--frames-too", action="store_true",
-                        help="also the new core with every frame a position of its own, held ones drawn and encoded again")
+                        help="also every frame a position of its own, held ones drawn and encoded again")
     parser.add_argument("--cold", action="store_true",
-                        help="also the new core with the video's own encoder, opened inside the clock beside its first frames")
+                        help="also the video's own encoder, opened inside the clock beside its first frames")
     parser.add_argument("--two", action="store_true",
-                        help="also the new core with two encoder sessions, on one half of the video's pictures each")
+                        help="also two encoder sessions, on one half of the video's pictures each")
     parser.add_argument("--cold-two", action="store_true", help="also --cold with two sessions")
     parser.add_argument("--strips", action="store_true",
-                        help="also the new core encoding only the strips of a picture whose rows changed (below 1,080 lines: "
+                        help="also encoding only the strips of a picture whose rows changed (below 1,080 lines: "
                              "whole pictures, those whose rows are all equal repeated)")
     parser.add_argument("--cold-strips", action="store_true", help="also --cold with --strips")
     parser.add_argument("--ten", action="store_true",
-                        help="also each of the new core's rows, but --frames-too, in 10 bits a sample (HEVC Main 10)")
+                        help="also each of the rows, but --frames-too, in 10 bits a sample (HEVC Main 10)")
     args = parser.parse_args()
     if args.frames is not None and args.frames < 60:
         parser.error("need at least 60 frames")
@@ -121,7 +123,7 @@ def main():
                     ("-strips", "strips", args.strips), ("-cold-strips", "cold-strips", args.cold_strips)) if asked})
     if args.ten:
         core.update({f"{row}-ten": (*arm[:-1], f"{arm[-1]}-10") for row, arm in list(core.items()) if arm[-1] != "frames"})
-    rows = ["reuse", *(["draw"] if args.draw else []), *core]
+    rows = list(core)
     sizes = [tuple(map(int, s.split("x"))) for s in args.size] if args.size else video.SIZES
     out = args.output.resolve()
     out.mkdir()
@@ -132,25 +134,22 @@ def main():
     def launch(shot, row, mode, width, height, index=0):
         package, count = packages[shot], len(packages[shot]["keys"])
         path = out / f"{height}-{shot}-{row}-{mode}-{index}.json"
-        if row in core:
-            cmd = [BUILD / "bin/pld-source-2d", package["path"], path, *map(str, (count, width, height)), mode, "hardware",
-                   *map(str, core[row])]
-        else:
-            cmd = [BUILD / "bin/pld-source-legacy", package["path"], path, *map(str, (0, count, width, height, 1)), mode, row]
+        cmd = [BUILD / "bin/pld-source-2d", package["path"], path, *map(str, (count, width, height)), mode, "hardware",
+               *map(str, core[row])]
         with path.with_suffix(".log").open("x") as log:
             if subprocess.run(cmd, env=rate.environment(mode == "encode-verify", out), stdout=log, stderr=log,
                               timeout=1800).returncode:
                 raise RuntimeError(f"{path.stem} failed: {path.with_suffix('.log').read_text()[-2000:]}")
         got = json.loads(path.read_text())
-        # Neighbours with equal keys are drawn once, by today's `reuse` and by the new core.
-        want = video.runs(package["keys"]) if row == "reuse" or (row in core and row[-5:] != "-each") else count
+        # Neighbours with equal keys are drawn once, unless every frame is asked for.
+        want = count if row.endswith("-each") else video.runs(package["keys"])
         if got["package"] != package["hash"] or got["count"] != count or got["drawn"] != want:
             raise ValueError(f"{path.name}: wrong video, or {got['drawn']} frames drawn and not {want}")
-        if row in core and got["overlay"] != core[row][-2]:
+        if got["overlay"] != core[row][-2]:
             raise ValueError(f"{path.name}: drawn by {got['overlay']}")
-        if got.get("encoder", {}).get("repeats_refused"):
+        if got["encoder"]["repeats_refused"]:
             raise ValueError(f"{path.name}: the writer refused this encoder's stream")
-        if got.get("encoder", {}).get("strips_refused"):
+        if got["encoder"]["strips_refused"]:
             raise ValueError(f"{path.name}: the strips' sessions were refused")
         return got, path.with_suffix(".mp4")
 
@@ -167,17 +166,17 @@ def main():
                 got, path = launch(shot, row, "encode-verify", width, height)
                 refs[shot][row] = got, path, digest(path)
                 file = pictures(path)
-                first, today = refs[shot]["reuse"][:2]
-                if file["nb_read_packets"] != len(package["keys"]) or (file["width"], file["height"]) != (width, height):
-                    raise ValueError(f"{path.name}: {file}")
-                like = data["files"][shot]["reuse"]["stream"] if row != "reuse" else file
+                first, plain = refs[shot][rows[0]][:2]
+                want = dict(STREAM, width=width, height=height, nb_read_packets=len(package["keys"]))
                 if row.endswith("-ten"):
-                    like = dict(like, profile="Main 10", pix_fmt="yuv420p10le")
-                if any(got[k] != first[k] for k in SAME) or file != like:
-                    raise ValueError(f"{path.name}: another device, video or stream than today's")
-                data["files"][shot][row] = checked = dict(stream=file, bytes=got["file_bytes"], drawn=got["drawn"], **{k: got["encoder"][k] for k in ("coded", "equal", "in_strips", "strips") if row in core}, sha256=refs[shot][row][2])
-                if row != "reuse":
-                    checked["psnr"] = db = likeness(path, today, path.with_suffix(".psnr"))
+                    want.update(profile="Main 10", pix_fmt="yuv420p10le")
+                if any(file[k] != v for k, v in want.items()) or Fraction(file["avg_frame_rate"]) != Fraction(str(package["fps"])):
+                    raise ValueError(f"{path.name}: {file}, not {want} at {package['fps']} a second")
+                if any(got[k] != first[k] for k in SAME) or file["step"] != data["files"][shot].get(rows[0], {}).get("stream", file)["step"]:
+                    raise ValueError(f"{path.name}: another device, video or time base than {rows[0]}'s")
+                data["files"][shot][row] = checked = dict(stream=file, bytes=got["file_bytes"], drawn=got["drawn"], **{k: got["encoder"][k] for k in ("coded", "equal", "in_strips", "strips")}, sha256=refs[shot][row][2])
+                if row != rows[0]:
+                    checked["psnr"] = db = likeness(path, plain, path.with_suffix(".psnr"))
                     if db["pictures"] != file["nb_read_packets"] or db["least"] < LEAST_DB:
                         raise ValueError(f"{path.name}: {db}")
                 print(height, shot, row, "verified:", json.dumps(checked), f"{time.monotonic() - began:.0f} s", flush=True)

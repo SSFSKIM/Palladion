@@ -256,7 +256,7 @@ TEST(OutputKinds, PictureFormIsTheComposites) {
 
 TEST(OutputKinds, Layouts) {
   EXPECT_EQ(rgba8_bytes(1366, 768), 1366ull * 768 * 4);
-  EXPECT_EQ(nv12_bytes(1366, 768), 1366ull * 768 * 3 / 2);  // the present readback sink's nv12Bytes(width)
+  EXPECT_EQ(nv12_bytes(1366, 768), 1366ull * 768 * 3 / 2);
   EXPECT_EQ(nv12_bytes(1, 1), 8u);                          // 2x2: 6 bytes, in two words
   EXPECT_EQ(nv12_bytes(65, 33), (66ull * 34 * 3 / 2 + 3) / 4 * 4);  // 3366 bytes, in 842 words
   const Extent e = even_extent(65, 33);
