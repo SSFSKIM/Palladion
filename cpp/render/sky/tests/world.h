@@ -29,6 +29,12 @@ inline float of_half(std::uint16_t h) {
   return h >> 15 ? -v : v;
 }
 
+struct ReadBackPush {  // shaders/sky/read_back.slang
+  A light, a, b, from, open_a, open_b;
+  U width, height;
+};
+static_assert(sizeof(ReadBackPush) == check::push::read_back::g::size);
+
 inline void register_reader(Registry& r) {
   std::string why;
   NodeKind k;
@@ -68,9 +74,9 @@ inline void register_reader(Registry& r) {
   i.exec.record = [](RecordContext& c) {
     gpu::PassEncoder* e = c.open();
     if (!e) return;
-    check::push::read_back::g p{};
+    ReadBackPush p{};
     p.light = e->address(c.uses[0].at(0)), p.a = e->address(c.uses[2].at(0)), p.b = e->address(c.uses[4].at(0));
-    p.from = e->handle(c.uses[1].at(0)), p.openA = e->handle(c.uses[3].at(0)), p.openB = e->handle(c.uses[5].at(0));
+    p.from = e->handle(c.uses[1].at(0)), p.open_a = e->handle(c.uses[3].at(0)), p.open_b = e->handle(c.uses[5].at(0));
     p.width = c.width, p.height = c.height;
     e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();

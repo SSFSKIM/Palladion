@@ -93,7 +93,8 @@ std::vector<Step> make(Form form) {
   const Uses seen{{Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}};
   const bool key = form == Form::Key;
   // The product as it is while the frame is worked on, for what reads it beside the rays.
-  const Uses light = key ? Uses{} : Uses{{Light, Read}, {Rest, Read}}, has = key ? Uses{} : with(light, {{OpenA, Read}, {OpenB, Read}});
+  const Uses has = key ? Uses{} : Uses{{Light, Read}, {OpenA, Read}, {OpenB, Read}, {Rest, Read}};
+  const Uses lent = key ? Uses{} : Uses{{Light, Read}, {Rest, Read}};  // of it what tells an edge
   const Uses opens{{OpenA, Write}, {OpenB, Write}};
   std::vector<Step> out;
   const auto clear = [&] {
@@ -103,10 +104,10 @@ std::vector<Step> make(Form form) {
   const auto report = [&] { out.push_back({"report", "", {}, 0, {{Own, Read}, {Report, Write}}, gpu::PassKind::Copy}); };
   const auto ask = [&](const char* name, const char* asked, const char* alone, const char* own, const char* across, const char* down, Uses scenes) {
     if (key) out.push_back({name, asked, Module::Rays, 8, with(with(seen, scenes), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Work, Write}, {Edge, Write}})});
-    else out.push_back({name, asked, Module::Rays, kAsk, with(with(with(seen, scenes), light), {{Tiles, Read, true}, {Work, Write}, {Edge, ReadWrite}})});
+    else out.push_back({name, asked, Module::Rays, kAsk, with(with(with(seen, scenes), lent), {{Tiles, Read, true}, {Work, Write}, {Edge, ReadWrite}})});
     out.push_back({"edges", "csEdges", Module::Rays, 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}});
-    out.push_back({"alone", alone, Module::Rays, kEdge, with(with(seen, light), {{Tiles, Read, true}, {Work, Read}, {Edge, Read}, {Own, ReadWrite}})});
-    out.push_back({"own", own, Module::Rays, kList, with(with(seen, scenes), {{Own, Read, true}, {Work, ReadWrite}})});
+    out.push_back({"alone", alone, Module::Rays, kEdge, with(with(seen, lent), {{Tiles, Read, true}, {Work, Read}, {Edge, Read}, {Own, ReadWrite}})});
+    out.push_back({"own", own, Module::Rays, kList, with(with(seen, scenes), {{Own, Read, true}, {Tiles, ReadWrite}, {Work, ReadWrite}})});
     out.push_back({"across", across, Module::Rays, kNear, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
     out.push_back({"down", down, Module::Rays, kEdge, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
   };
