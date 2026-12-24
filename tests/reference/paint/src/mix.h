@@ -16,6 +16,8 @@ class Shader {
   bool constant() const { return constant_; }
   /// `level`: how finely a blurred picture is made, or the mean of an image.
   Rgba at(double x, double y, int level) const;
+  /// Whether it is seen that it paints nothing in the rectangle from `lo` to `hi`.
+  bool nothing(P2 lo, P2 hi) const;
   /// Whether all of a frame's pixel has one colour, that at its centre.
   bool by_pixel() const { return image_ && !draw_->paint.pixelated && !draw_->paint.pointwise; }
   bool known() const { return image_->known(); }  // that colour
@@ -49,6 +51,7 @@ class Shader {
   Rgba color(double t) const;
   bool places(double lo, double hi, std::vector<double>& out) const;
   Rgba painted(Rgba v) const;
+  std::pair<P2, P2> box_in_paint(P2 low, P2 high) const;  // its middle and half its size
   P2 in_paint(double x, double y) const {
     const auto& m = draw_->paint.to_gradient;
     return {m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]};

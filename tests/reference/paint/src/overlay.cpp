@@ -706,7 +706,10 @@ struct Overlay::Impl {
         [&](int i, bool edges) {
           plain = constant(w.candidates);
           w.detail.clear();
-          if (!plain) add_seams(w, i, j, k);
+          if (!plain) {
+            std::erase_if(w.candidates, [&](std::uint32_t d) { return shaders[d].nothing(place(i, j), place(i + 1, j + 1)); });
+            add_seams(w, i, j, k);
+          }
           out[i] = flat = pixel(w, i, j, k, ground);
           if (w.unresolved && unsure) unsure(i);
           plain = plain && !edges;
@@ -909,6 +912,8 @@ struct Field::Impl {
     std::vector<std::vector<Edge>> of;  // by region, in the source's coordinates
   };
   mutable std::array<Edges, 9> edges;
+  mutable std::once_flag bounded;
+  mutable P2 low{INFINITY, INFINITY}, high{-INFINITY, -INFINITY};  // all edges'
   mutable Tiles drawn, spread;  // the source's cells, and what the Gaussian makes of them
 
   static int cells(int level) { return 8 << level; }  // a sigma
@@ -1064,6 +1069,20 @@ double Field::sigmas(P2 low, P2 high) const {
   // Farther than this from every edge the blurred picture is as its source.
   const P2 reach{(kReach + 1) * s[0], (kReach + 1) * s[1]};
   return crossed(impl_->edges_at(0), low - reach, high + reach) ? most : 0;
+}
+
+bool Field::reaches(P2 low, P2 high) const {
+  const Impl& m = *impl_;
+  std::call_once(m.bounded, [&] {
+    for (const auto& region : m.edges_at(0))
+      for (const Edge& e : region) {
+        m.low = {std::min({m.low.x, e.xa, e.xb}), std::min(m.low.y, e.ya)};
+        m.high = {std::max({m.high.x, e.xa, e.xb}), std::max(m.high.y, e.yb)};
+      }
+  });
+  // A cell or two more for the cubic and for the chords.
+  const P2 reach{(kReach + 1) * m.sigma[0], (kReach + 1) * m.sigma[1]};
+  return high.x > m.low.x - reach.x && low.x < m.high.x + reach.x && high.y > m.low.y - reach.y && low.y < m.high.y + reach.y;
 }
 
 Rgba Field::at(P2 p, int level) const {

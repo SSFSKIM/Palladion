@@ -213,13 +213,24 @@ std::array<Shader::Lines, 2> Shader::between_squares() const {
   return {along(0, p.image->width), along(1, p.image->height)};
 }
 
+// The box of a rectangle in the picture's or the image's coordinates.
+std::pair<P2, P2> Shader::box_in_paint(P2 low, P2 high) const {
+  const auto& m = draw_->paint.to_gradient;
+  const P2 half{0.5 * (high.x - low.x), 0.5 * (high.y - low.y)};
+  return {in_paint(0.5 * (low.x + high.x), 0.5 * (low.y + high.y)),
+          {std::fabs(m[0]) * half.x + std::fabs(m[2]) * half.y, std::fabs(m[1]) * half.x + std::fabs(m[3]) * half.y}};
+}
+
+bool Shader::nothing(P2 low, P2 high) const {
+  if (!field_ || draw_->paint.inverse) return false;
+  const auto [c, h] = box_in_paint(low, high);
+  return !field_->reaches(c - h, c + h);
+}
+
 double Shader::seams(P2 low, P2 high, std::vector<Line>& lines, std::vector<Circle>& circles) const {
   if (constant_) return 0;
   if (field_ || image_) {
-    // The box of the rectangle in the picture's or the image's coordinates: its middle and half its size.
-    const auto& m = draw_->paint.to_gradient;
-    const P2 half{0.5 * (high.x - low.x), 0.5 * (high.y - low.y)}, c = in_paint(0.5 * (low.x + high.x), 0.5 * (low.y + high.y));
-    const P2 h{std::fabs(m[0]) * half.x + std::fabs(m[2]) * half.y, std::fabs(m[1]) * half.x + std::fabs(m[3]) * half.y};
+    const auto [c, h] = box_in_paint(low, high);
     if (image_) {
       const double most = std::max(h.x, h.y);
       return draw_->paint.pixelated ? (most > kMostSquares ? most : 0) : most > 0.5 ? most / 1.25 : 0;
