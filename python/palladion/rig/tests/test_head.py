@@ -328,6 +328,12 @@ def test_a_figure_has_a_face_in_its_poses(pld_ir, tmp_path) -> None:  # noqa: F8
     assert g["face"] is f and np.allclose(f["mouth"].get_center(), at + (0, -.23, 0), atol=.02)
     with pytest.raises(ValueError, match="'face' already"):
         g.add(face(), on="head")
+    drawn = skull.get_center()
+    g.set_pose({"head": -20 * D})  # read at once after a line about the figure, the head's foot is where that has it
+    at_once = skull.get_center()
+    g["head"].get_center()
+    assert np.allclose(skull.get_center(), at_once) and not np.allclose(at_once, drawn, atol=1e-3)
+    g.set_pose({"head": 0})
     UP = g.pose({"face": {"happy": 1, "turn": .2}, "right shoulder": 60 * D})
     assert ("mouth", ("drawing", "grin")) in UP and ("face", ("number", "turn")) in UP
     s.add(g)

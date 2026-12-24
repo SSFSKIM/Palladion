@@ -494,6 +494,13 @@ class Face(Posed):
         self._stands = body, head, *place_of(self)
         self._unsettled = True
 
+    def _settle(self) -> None:
+        """The collar goes with the figure, so what was said of that comes first."""
+        stands = self._itself.__dict__.get("_stands")
+        if stands is not None and (figure := stands[0].rig) is not None:
+            figure._settle()
+        super()._settle()
+
     def _calls(self, name: str) -> str:
         """What a figure's poses call `name` of it, in its own."""
         return name if name in self._controls.drawings else ALONE

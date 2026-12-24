@@ -110,6 +110,13 @@ def test_the_core_draws_it() -> None:
     assert n.terms[1][0].dtype == np.float32 and n.terms[0][0].dtype == np.float64
 
 
+def test_a_loop_of_a_line_may_end_with_another_width_than_it_begins() -> None:
+    from palladion.rig.bend import widths_cut
+
+    verbs, points = [0, 1, 1, 1, 4], [(0, 0), (1, 0), (1, 1), (0, 0)]
+    assert np.allclose(widths_cut(verbs, points, [1.0, .8, .6, .2], np.array([1, 2, 1])), [1, .933333, .866667, .8, .766667, .733333, .7, .666667, .633333, .6, .466667, .333333, .2], atol=1e-5)
+
+
 def test_a_strokes_widths_go_with_its_outline(pld_ir, tmp_path) -> None:  # noqa: F811
     """A line that swells along itself keeps its widths where it bends, at each of the points its curves were cut into."""
     import json
