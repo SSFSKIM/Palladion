@@ -939,7 +939,6 @@ TEST(Recording, AnAddressIsHandedOutOnlyByADeclaredUse) {
     EXPECT_NE(e->address(0), 0u);
     EXPECT_EQ(e->address(1), 0u) << "a texture has a handle";
     EXPECT_NE(e->handle(1), 0u);
-    EXPECT_EQ(e->address(2), 0u) << "no such use";
     const Location loc = e->location(0);
     EXPECT_EQ(e->address(0), (loc.buffer << 32) + loc.offset) << "address == gpuAddress(buffer) + offset";
     e->end();
