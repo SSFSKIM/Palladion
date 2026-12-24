@@ -1,6 +1,7 @@
-// When what some nodes draw stays as it is (still.h, the plan's D23). The judge is the description itself: a card's
-// content is written in the card's own space at every frame, so over a stretch that is told still its hash is one, and
-// each case also names the stretches, which a rule that called everything moving would miss.
+// When what some nodes draw stays as it is (still.h, the plan's D23). The judge is the description's oracle: it writes a
+// card's content in the card's own space at every frame, so over a stretch that is told still its hash is one, and each
+// case also names the stretches, which a rule that called everything moving would miss. Then what is made of it (D24):
+// over such a stretch every frame holds one object, whoever describes it.
 #include <algorithm>
 #include <map>
 #include <random>
@@ -8,6 +9,7 @@
 
 #include "corpus.h"
 #include "layers.h"
+#include "palladion/scene/hashes.h"
 #include "still.h"
 
 namespace palladion::scene::test {
@@ -59,14 +61,13 @@ std::vector<Stretch> operator+(std::vector<Stretch> a, const std::vector<Stretch
   return a;
 }
 
-/// Per frame the hash of what the scene's one card shows.
+/// Per frame the hash of what the scene's one card shows, written for that frame.
 std::vector<Hash> contents(const Opened& o, std::int64_t frames = kFrames) {
   Worker w(o.scene);
   std::vector<Hash> out;
   for (std::int64_t f = 0; f < frames; ++f) {
-    ir::Diagnostics d;
-    const auto got = w.describe(f, {1}, d);
-    EXPECT_TRUE(got) << messages(d);
+    const auto got = w.describe_oracle(f, {1});
+    EXPECT_TRUE(got) << "frame " << f;
     out.push_back(got && got->scene3 && !got->scene3->cards.empty() ? got->scene3->cards[0].content->hash : Hash{});
   }
   return out;
@@ -147,6 +148,44 @@ TEST(SceneStill, AFrameSaysWhichOfItsCardsStandStill) {
   EXPECT_EQ(seen.size(), 2u);
 }
 
+TEST(SceneStill, WhatACardShowsIsOneObjectWhileItStands) {
+  Card c;  // the camera and the card move all through
+  c.s.tween(c.above, P::Translation, c.span(0, kFrames), constant({0, 0, 0}), constant({4, 0, 1}));
+  const auto a = c.square(c.root);
+  c.square(c.root, 1);
+  c.s.tween(a, P::FillColor, c.span(20, 2), constant({0, 0, 0}), constant({1, 0, 0}));
+  c.s.tween(c.root, P::Visible, c.span(30, 0), constant({1}), constant({0}));
+  c.s.tween(c.root, P::Visible, c.span(33, 0), constant({0}), constant({1}));
+  const Opened o = opened(c.s, c.span);
+  ASSERT_TRUE(o.scene);
+  Worker one(o.scene), other(o.scene);
+  for (const std::uint32_t steps : {1u, 8u}) {
+    std::map<const CardContent*, std::set<std::int64_t>> shown;
+    std::vector<std::shared_ptr<const FrameDescription>> held;
+    for (std::int64_t f = 0; f < kFrames; ++f) {
+      ir::Diagnostics d;
+      held.push_back((f % 3 ? one : other).describe(f, {steps}, d));
+      ASSERT_TRUE(held.back()) << messages(d);
+      EXPECT_EQ(held.back()->digest, one.describe_oracle(f, {steps})->digest) << "frame " << f;
+      const auto& cards = held.back()->scene3->cards;
+      ASSERT_EQ(cards.size(), f >= 30 && f < 33 ? 0u : 1u) << "frame " << f;
+      if (!cards.empty()) shown[cards[0].content.get()].insert(f);
+      if (f == 10) o.scene->empty_slots();  // what frames hold stays, and the next one makes it anew
+    }
+    std::multiset<std::size_t> frames;
+    for (const auto& [at, of] : shown) frames.insert(of.size());
+    // Up to frame 10, from there to 19, the change's two, up to where it hides, and from where it is back.
+    EXPECT_EQ(frames, (std::multiset<std::size_t>{11, 9, 1, 1, 8, 7})) << steps;
+    for (const auto& d : held)
+      for (const auto& card : d->scene3->cards) EXPECT_EQ(card.content->hash, card_content_hash(card.content->draws));
+  }
+  const WorkerCounts x = one.counts(), y = other.counts();
+  EXPECT_EQ(x.cards.written + y.cards.written, 4u);  // the change's two frames, at 1 step and at 8
+  EXPECT_LE(x.cards.made + y.cards.made, 10u);
+  EXPECT_GT(x.cards.found + y.cards.found, 0u);
+  EXPECT_GT(x.cards.kept, 30u);
+}
+
 TEST(SceneStill, WhatADrawTakesFromTheNodesOverItCounts) {
   struct Case {
     const char* name;
@@ -160,6 +199,8 @@ TEST(SceneStill, WhatADrawTakesFromTheNodesOverItCounts) {
       {"a group's rank inside", [](Card& c, auto inner, auto, auto i) { c.s.tween(inner, P::ZIndex, i, constant({0}), constant({3})); }},
       {"the card's opacity", [](Card& c, auto, auto, auto i) { c.s.tween(c.root, P::Opacity, i, constant({1}), constant({0.5})); }},
       {"the opacity over the card", [](Card& c, auto, auto, auto i) { c.s.tween(c.above, P::Opacity, i, constant({1}), constant({0.5})); }},
+      {"a brightness over the card", [](Card& c, auto, auto, auto i) { c.s.tween(c.above, P::Brightness, i, constant({1}), constant({0.5})); }},
+      {"what a group stands beside", [](Card& c, auto inner, auto, auto i) { c.s.pkg->composition->nodes[inner]->order_by.emplace_back(inner + 1, S::OrderSide::Behind), c.s.tween(inner, P::Order, i, constant({0}), constant({1})); }},
       {"the card's stroke scale", [](Card& c, auto, auto, auto i) { c.s.tween(c.root, P::StrokeScale, i, constant({1}), constant({2})); }},
   };
   for (const Case& k : cases) {
@@ -277,6 +318,18 @@ TEST(SceneStill, APaintAtRestStandsWithItsNet) {
   EXPECT_EQ(stretches(o.find({head}, root)), (std::vector<Stretch>{{0, 20}, {20, kFrames}}));
 }
 
+/// The curve (x, y) and the one with the two exchanged, for a switch.
+std::vector<S::PathSourceUnion> two_curves(E x, E y) {
+  std::vector<S::PathSourceUnion> out(2);
+  for (std::size_t k = 0; k < 2; ++k) {
+    S::ParametricCurveT c;
+    c.x = (k ? y : x).id, c.y = (k ? x : y).id;
+    c.t_max = 1;
+    out[k].Set(std::move(c));
+  }
+  return out;
+}
+
 TEST(SceneStill, ACurveIsSampledByTheScaleItStandsAt) {
   Card c;
   c.s.tween(c.above, P::Translation, c.span(0, kFrames), constant({0, 0, 0}), constant({4, 0, 1}));
@@ -293,6 +346,30 @@ TEST(SceneStill, ACurveIsSampledByTheScaleItStandsAt) {
   const auto shown = contents(o);
   EXPECT_NE(shown[9], shown[15]);
   holds(times, shown);
+}
+
+/// So is one that a switch picks; and what a frame's opening shows of it, where the first step stands at another scale.
+TEST(SceneStill, ASwitchedCurveIsSampledByTheScaleItStandsAt) {
+  Card c;
+  c.s.tween(c.root, P::Scale, c.span(10, 5), constant({1, 1, 1}), constant({200, 200, 1}));
+  const auto t = c.s.b.param(0);
+  const auto curve = c.s.path_switch(c.root, two_curves(t, sin(3 * t)));
+  c.s.base(curve, P::Choice, constant({2}));
+  styled(c.s, curve);
+  const Opened o = opened(c.s, c.span);
+  ASSERT_TRUE(o.scene);
+  const StillTimes times = o.find({curve}, c.root);
+  EXPECT_EQ(stretches(times), (std::vector<Stretch>{{0, 10}} + each(10, 15) + std::vector<Stretch>{{15, kFrames}}));
+  const auto shown = contents(o);
+  EXPECT_NE(shown[9], shown[15]);
+  holds(times, shown);
+  for (std::int64_t f = 0; f < kFrames; ++f) {
+    ir::Diagnostics d;
+    Worker one(o.scene);
+    const auto got = one.describe(f, {2, 360}, d);
+    ASSERT_TRUE(got) << messages(d);
+    EXPECT_EQ(got->digest, one.describe_oracle(f, {2, 360})->digest) << f;
+  }
 }
 
 /// The scale a lean gives along one of the two directions counts as any does.
@@ -342,6 +419,38 @@ TEST(SceneStill, AViewGroupMovesWhatStandsUnderIt) {
   EXPECT_EQ(stretches(o.find({label}, eval::kWorldFrame)), (std::vector<Stretch>{{0, 10}} + moved + std::vector<Stretch>{{15, 20}} + wide + std::vector<Stretch>{{25, kFrames}}));
   EXPECT_EQ(stretches(o.find({label, other}, eval::kWorldFrame)),
             (std::vector<Stretch>{{0, 10}} + moved + std::vector<Stretch>{{15, 20}} + wide + std::vector<Stretch>{{25, 30}} + turned + std::vector<Stretch>{{35, kFrames}}));
+}
+
+/// What a shape is painted with moves in it while the shape stands: a gradient's stop and end, a picture, a blurred one.
+TEST(SceneStill, WhatPaintsAShapeCounts) {
+  Package s;
+  Spans span{s, {}};
+  std::array<std::uint32_t, 5> shapes;
+  for (std::uint32_t& n : shapes) n = s.path(0, unit_square()), styled(s, n);
+  std::array<std::uint32_t, 2> stops, ways, images;
+  for (std::size_t k = 0; k < 2; ++k) {
+    stops[k] = s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}});
+    ways[k] = s.gradient<S::LinearGradientT>(stops[k], {0, 0, 0}, {1, 0, 0});
+    images[k] = s.image_paint(eval::test::image_data(2, 1, std::vector<std::uint8_t>(8, 200)));
+    s.paint_with(shapes[k], k == 0, ways[k]);
+    s.paint_with(shapes[2 + k], k == 0, images[k]);
+  }
+  s.tween(stops[0] + 1, P::StopOffset, span(5, 4), constant({0}), constant({0.5}));
+  s.tween(ways[1], P::GradientTo, span(15, 4), constant({1, 0, 0}), constant({2, 1, 0}));
+  s.tween(images[0], P::Translation, span(25, 4), constant({0, 0, 0}), constant({1, 0.5, 0}));
+  s.tween(images[1], P::Angle, span(33, 4), constant({0}), constant({1}));
+  const auto ink = s.group();
+  s.pkg->composition->nodes[ink]->part = S::Part::Source;
+  styled(s, s.path(ink, unit_square()));
+  const auto blurred = s.soft_picture(ink, {0.1, 0.1});
+  s.paint_with(shapes[4], true, blurred);
+  s.tween(blurred, P::Translation, span(20, 4), constant({0, 0, 0}), constant({1, 0.5, 0}));
+  const Opened o = opened(s, span);
+  ASSERT_TRUE(o.scene);
+  for (std::size_t k = 0; k < shapes.size(); ++k) {
+    const std::int64_t at = std::array{5, 15, 25, 33, 20}[k];
+    EXPECT_EQ(stretches(o.find({shapes[k]}, eval::kWorldFrame)), (std::vector<Stretch>{{0, at}} + each(at, at + 4) + std::vector<Stretch>{{at + 4, kFrames}})) << k;
+  }
 }
 
 /// A mask that is shown and draws nothing hides its group: its coming counts, and not its shape's alone.
@@ -423,13 +532,13 @@ TEST(SceneStill, AShutterSeesWhatChangesWhileItIsOpen) {
 /// Cards made at random of all of the above, one in another: what is told still is.
 TEST(SceneStill, RandomCardsHoldOverTheirStretches) {
   constexpr std::int64_t kShort = 24;
-  std::uint64_t longest = 0, changes = 0;
+  std::uint64_t longest = 0, changes = 0, kept = 0, written = 0;
   for (std::uint32_t seed = 0; seed < 60; ++seed) {
     SCOPED_TRACE(seed);
     std::mt19937_64 random(seed);
     const auto pick = [&](std::uint64_t n) { return std::uint32_t(random() % n); };
     Card c;
-    std::vector<std::uint32_t> groups{c.root}, drawn;
+    std::vector<std::uint32_t> groups{c.root}, drawn, switches;
     std::vector<std::uint32_t> trackers{tracker(c.s), tracker(c.s)};
     std::map<std::pair<std::uint32_t, P>, std::int64_t> free_from;
     const auto tween = [&](std::uint32_t n, P p, std::vector<double> a, std::vector<double> b) {
@@ -441,10 +550,14 @@ TEST(SceneStill, RandomCardsHoldOverTheirStretches) {
     };
     const auto value = [&] { return double(pick(8)) / 4 + 0.25; };
     for (int k = 0; k < 2; ++k) groups.push_back(c.s.group(groups[pick(groups.size())]));
-    const E u = c.s.b.param(0);
+    const E u = c.s.b.param(0), high = u * u * u * u * u;  // no cubic has it: its pieces follow the scale it stands at
     for (int k = 0; k < 5; ++k) {
       const auto parent = groups[pick(groups.size())];
-      const auto n = pick(4) == 0 ? c.s.curve(parent, u, u * u, 0, 1) : c.s.path(parent, unit_square());
+      const auto kind = pick(6);
+      const auto n = kind == 0   ? c.s.curve(parent, u, high, 0, 1)
+                     : kind == 1 ? c.s.path_switch(parent, two_curves(u, high))
+                                 : c.s.path(parent, unit_square());
+      if (kind == 1) c.s.base(n, P::Choice, constant({1})), switches.push_back(n);
       styled(c.s, n);
       if (pick(3) == 0)
         c.s.base(n, P::Translation, expr({read(c.s, trackers[pick(2)], C::Property, 0, P::Value).id, c.s.b.constant(0.0).id, c.s.b.constant(0.0).id}));
@@ -457,7 +570,11 @@ TEST(SceneStill, RandomCardsHoldOverTheirStretches) {
     any.push_back(c.above);
     for (int k = 0; k < 7; ++k) {
       const auto n = any[pick(any.size())];
-      switch (pick(7)) {
+      switch (pick(9)) {
+        case 7: tween(n, P::Skew, {value() - 1, 0, 0}, {value() - 1, 0, 0}); break;
+        case 8:
+          if (!switches.empty()) c.span.choose(switches[pick(switches.size())], 16 + k, pick(3));
+          break;
         case 0: tween(n, P::Scale, {value(), value(), 1}, {value(), value(), 1}); break;
         case 1: tween(n, P::Angle, {value()}, {value()}); break;
         case 2: tween(n, P::Opacity, {value() / 4}, {value() / 4}); break;
@@ -470,6 +587,17 @@ TEST(SceneStill, RandomCardsHoldOverTheirStretches) {
     const Opened o = opened(c.s, c.span, kShort);
     ASSERT_TRUE(o.scene);
     auto shown = contents(o, kShort);
+    Worker one(o.scene), other(o.scene);
+    for (std::uint32_t k = 0; k < 2 * kShort; ++k) {
+      const std::int64_t f = pick(kShort);
+      const std::uint32_t steps = pick(3) ? 1 : 8;
+      ir::Diagnostics d;
+      const auto got = (pick(2) ? one : other).describe(f, {steps}, d);
+      ASSERT_TRUE(got) << messages(d);
+      ASSERT_EQ(got->digest, one.describe_oracle(f, {steps})->digest) << "frame " << f << " at " << steps;
+      kept += !got->scene3->cards.empty();
+    }
+    for (const Worker* w : {&one, &other}) written += w->counts().cards.written;
     const StillTimes t = o.find(drawn, c.root);
     for (std::int64_t f = 0; f < kShort; ++f) {
       const Stretch s = t.about(f, {1}, kShort);
@@ -481,6 +609,7 @@ TEST(SceneStill, RandomCardsHoldOverTheirStretches) {
     for (std::int64_t f = 1; f < kShort; ++f) changes += shown[std::size_t(f)] != shown[std::size_t(f - 1)];
   }
   EXPECT_GT(changes, 200u);  // the cards do change
+  EXPECT_LT(written, kept) << "some are shared";
   EXPECT_GT(longest, 8u);
 }
 

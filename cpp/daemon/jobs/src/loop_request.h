@@ -53,6 +53,7 @@ class Presence {
   void enter(bool video);
   void leave(bool video);
   std::uint32_t videos() const { return videos_; }
+  std::uint32_t pictures() const { return pictures_; }
   // Alone at once, or not at all: from outside, or from a request (`inside`), which stays in.
   bool try_alone(bool inside);
   // From outside: alone once those in it have left, or not at all where one of them makes a video.
@@ -73,6 +74,7 @@ class Presence {
   std::mutex m_;
   std::condition_variable cv_;
   std::uint32_t in_ = 0, wanted_ = 0;
+  std::atomic<std::uint32_t> pictures_{0};
   std::atomic<std::uint32_t> videos_{0};  // one that is out for a moment is one still
   bool alone_ = false;
 };
@@ -180,6 +182,7 @@ class Running {
   explicit Running(LoopRequest& by) : engine(by.engine()), by_(by) {}
   ~Running();
   render::loop::JobId add(render::loop::EngineJob job);
+  void extend(render::loop::JobId, std::uint32_t had, render::loop::StreamMore);  // its first stream, which had so many positions
   void wait();    // until the last job has ended
   void settle();  // until nothing of any is left: ends the daemon where that does not come
   // Throws where this job did not end well, or the last one where none is named. A LoopRefusal where it asked for what the

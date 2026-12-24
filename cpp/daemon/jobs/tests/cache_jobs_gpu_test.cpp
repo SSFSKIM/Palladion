@@ -5,6 +5,7 @@
 // (encode_seam.h), a sink that fails mid-stream or cannot be made.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <fstream>
@@ -798,6 +799,70 @@ TEST(CacheJobsGpu, PicturesBesideTheLoopsVideoAreTheLoops) {
       EXPECT_EQ(shown(beside / fs::relative(e.path(), alone)), shown(e.path())) << e.path();
     }
   EXPECT_EQ(files, plan->chunks()->size());
+}
+
+// A film that is planned while it is drawn, left for another job after each chunk: the same request goes on from there, and
+// at the end the keys, the chunks and every chunk's bytes are those of a film nobody interrupted. No chunk is made twice.
+TEST(CacheJobsGpu, AFilmLeftForAnotherJobIsFinishedByTheRequestsAfterIt) {
+  if (!have_device()) GTEST_SKIP();
+  Scene film(sliding_square(1500));
+  const auto ask = [&](const fs::path& out) {
+    flatbuffers::FlatBufferBuilder b;
+    const std::vector refs{W::CreatePackageRefDirect(b, film.pkg.c_str(), film.hash.c_str())};
+    const std::vector parts{W::CreateChunkPartDirect(b, 0), W::CreateChunkPartDirect(b, 0, 100, 700)};
+    const auto set = W::CreateRenderSettingsDirect(b, "preview", 320, 180);
+    const auto id = b.CreateString(schema_id()), sink = b.CreateString("hardware"), to = b.CreateString(out.string()), by = b.CreateString("loop");
+    const auto rv = b.CreateVector(refs);
+    const auto pv = b.CreateVector(parts);
+    W::ChunkEncodeRequestBuilder q(b);
+    q.add_jobs_schema(id), q.add_settings(set), q.add_sink(sink), q.add_out(to), q.add_renderer(by), q.add_packages(rv), q.add_parts(pv);
+    b.Finish(q.Finish());
+    fs::create_directories(out);
+    return film.daemon.call<W::ChunkEncodeReply>("chunk_encode", b);
+  };
+  const auto files = [](const fs::path& in) {
+    std::map<std::string, std::vector<std::uint8_t>> all;
+    for (const auto& e : fs::recursive_directory_iterator(in))
+      if (e.is_regular_file() && e.path().filename() == "stream.hevc") all[fs::relative(e.path(), in).string()] = bytes_of(e.path());
+    return all;
+  };
+  const W::ChunkEncodeReply* whole = nullptr;
+  try {
+    whole = ask(film.daemon.dir / "alone");
+  } catch (const JobError& x) {
+    if (std::string(x.what()).find("no hardware sink") != std::string::npos && !std::getenv("PALLADION_REQUIRE_HARDWARE_ENCODER"))
+      GTEST_SKIP() << x.what();
+    throw;
+  }
+  ASSERT_TRUE(whole->outcome()->ok()) << diagnostics(whole->outcome());
+  if (whole->by_plans() && !std::getenv("PALLADION_REQUIRE_HARDWARE_ENCODER")) GTEST_SKIP() << "no hardware sink";
+  ASSERT_FALSE(whole->unfinished());
+  film.daemon.waiting = [] { return palladion::daemon::Waiting::Edit; };
+  std::set<std::string> made;
+  const W::ChunkEncodeReply* last = nullptr;
+  int requests = 0;
+  do {
+    last = ask(film.daemon.dir / "left");
+    ASSERT_TRUE(last->outcome()->ok()) << diagnostics(last->outcome());
+    ASSERT_FALSE(last->by_plans());
+    for (const auto* c : *last->done()) EXPECT_TRUE(made.insert(c->key()->str()).second) << "made twice";
+  } while (last->unfinished() && ++requests < 100);
+  EXPECT_GT(requests, 0) << "it left for nobody";
+  EXPECT_FALSE(last->unfinished());
+  EXPECT_EQ(made.size(), whole->done()->size());
+  ASSERT_EQ(last->parts()->size(), 2u);
+  for (std::uint32_t i = 0; i < 2; ++i) {
+    const auto *a = whole->parts()->Get(i), *b = last->parts()->Get(i);
+    EXPECT_TRUE(std::ranges::equal(*a->frame_keys(), *b->frame_keys())) << i;
+    ASSERT_EQ(a->chunks()->size(), b->chunks()->size()) << i;
+    for (std::uint32_t k = 0; k < a->chunks()->size(); ++k) {
+      EXPECT_EQ(a->chunks()->Get(k)->key()->str(), b->chunks()->Get(k)->key()->str());
+      EXPECT_EQ(a->chunks()->Get(k)->first(), b->chunks()->Get(k)->first());
+    }
+  }
+  const auto alone = files(film.daemon.dir / "alone");
+  EXPECT_EQ(alone.size(), made.size());
+  EXPECT_TRUE(alone == files(film.daemon.dir / "left")) << "a chunk has other bytes";
 }
 
 // A sink that cannot be made leaves no temporary behind (the NV12 file is created before it).
