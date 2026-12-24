@@ -203,11 +203,14 @@ bool clips_curve(const NodePrep& p) {
 
 // ------------------------------------------------------------------ curves
 
-/// An enclosure of a parametric surface over its whole domain, by the interval evaluator.
+/// An enclosure of a parametric surface over its whole domain, by the interval evaluator. `named`: the reads its program
+/// has, a few of the thousands a scene can hold.
 Bounds surface_bounds(const Program& surface, const KernelInfo& k, double seconds,
-                      std::span<const double> reads = {}) {
-  std::vector<Interval> rd;
-  for (double v : reads) rd.push_back(Interval::point(v));
+                      std::span<const double> reads = {}, std::span<const std::uint32_t> named = {}) {
+  thread_local std::vector<Interval> points;
+  if (points.size() < reads.size()) points.resize(reads.size());
+  for (std::uint32_t r : named) points[r] = Interval::point(reads[r]);
+  const std::span<const Interval> rd = std::span(points).first(reads.size());
   const Interval params[2] = {Interval::of(std::min(k.domain[0], k.domain[1]), std::max(k.domain[0], k.domain[1])),
                               Interval::of(std::min(k.domain[2], k.domain[3]), std::max(k.domain[2], k.domain[3]))};
   Interval xyz[3];
@@ -1323,6 +1326,7 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   if (!p.surface) return false;
   p.surface_varies = varies(outputs);
   p.surface_time = timed(outputs);
+  p.surface_reads = reads_of(e_.graph, outputs);
 
   std::vector<std::uint32_t> renumbered, values;
   KernelInfo& k = p.kernel;
@@ -2604,7 +2608,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     }
     curve_tolerance_used = tolerance;
   } else if (p.surface_varies) {
-    local_bounds = surface_bounds(*p.surface, p.kernel, seconds, scene.reads);
+    local_bounds = surface_bounds(*p.surface, p.kernel, seconds, scene.reads, p.surface_reads);
   } else if (p.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)
     n.geometry.path = points ? *points : realize_expr_path(p.expr_path, seconds, scene.reads);
     local_bounds = points ? *box : path_bounds(*n.geometry.path);
