@@ -1077,7 +1077,7 @@ void csAskMore(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at
     // Sixteen pixels' rays along the ways are one even set, and so are a tile's.
     const uint2 tile = id.xy >> 3;
     const Along f = along(tile.x * 0x9e3779b1u ^ tile.y * 0x85ebca77u, kAlong * shareOf(id.xy), kAlong, many, sum.y / of);
-    keepFound(workAt(p, kFirstSurface), again<true>(spotOf(id.xy, surfaceIn(x, p, 0u)), has, 0, f,
+    keepFound(workAt(p, kFirstSurface), again<true>(spotOf(id.xy, surfaceIn(x, p, 0u)), has, nullptr, f,
               setOf(inFour(id.xy >> 2) + 5u & 15u), kEven * (inFour(id.xy) + 16u * ((id.x ^ id.y) >> 4 & 1u)), kEven));
 }
 
