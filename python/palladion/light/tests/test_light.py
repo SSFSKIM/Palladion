@@ -6,7 +6,9 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import light
 from palladion.core import nodes as N
+from palladion.expr import Expr
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.light import _made
@@ -166,6 +168,29 @@ def test_a_painted_surface_is_lit_as_it_is_painted() -> None:
             assert of(n, fb.FormLight).OnBase()
     assert sorted(kinds, key=str) == sorted([K.LinearGradient, K.ImagePaint, None], key=str)
     assert sky.node.fill_paint.node.KIND == K.LinearGradient and scene.to_wire() == scene.to_wire()
+
+
+def test_another_lamp_shines_on_the_shapes_own_colour_under_a_palette(monkeypatch) -> None:
+    lamps = P.Lamp((1, 1)), P.Lamp(direction=(.8, .5, .3), color="#5989ff")
+    face, turns = (P.Circle(fill_color="#e8935f", fill_opacity=1, stroke_width=0) for _ in range(2))
+    for m in (face, turns):
+        m.set_light(*lamps, palette=P.Palette("#46263f", "#b23f1e", "#ea8a42", "#ffc684"))
+    scene, made = P.Scene(), []
+    scene.add(face, turns)
+    scene.play(turns.animate.set_color(P.BLUE))
+
+    def seen(core) -> None:  # the nodes as they are written
+        settle(core)
+        for m in (face, turns):
+            other = m.node.fill_paint.node.children[0]
+            made.append((other.on_base, other.children[0].children[0].base("fill_color")))
+
+    settle = light.settle
+    monkeypatch.setattr(light, "settle", seen)
+    scene.to_wire()
+    (_, still), (_, moves) = made
+    assert [round(255 * v) for v in still] == [85, 104, 175] and made[0][0] is None
+    assert not isinstance(still[0], Expr) and isinstance(moves[0], Expr)
 
 
 def spread(h) -> np.ndarray:

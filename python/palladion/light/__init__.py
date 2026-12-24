@@ -503,6 +503,12 @@ def settle(core) -> None:
             paint.shade, paint.shade_sheen = paint.by.said.said["shade"], F.SHADE_SHEEN
         else:
             paint.fill_color = palette.shade[:3]
+            for light in (c for c in paint.children if isinstance(c, FormLight) and c.on_base is not None):
+                # Another lamp shines on the shape's own colour, which the palette's shade has taken the place of.
+                color = tuple(map(fold, F.shone_on(_now(node), light.lamp.fill_color, light.on_base)))
+                light.on_base = None
+                for stop in light.children[0].children:
+                    stop.fill_color = color
         node.fill_paint = PaintUse(paint)
     if bare := [_paint._named(n) for said, n in bare.items() if said not in shone]:
         warnings.warn(f"set_light: {', '.join(sorted(bare))} never has a fill, and light is on what is filled: give it `fill_opacity=1`",
