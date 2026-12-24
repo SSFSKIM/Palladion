@@ -202,6 +202,16 @@ def test_a_frame_without_3d(tmp_path):
     assert draw(tmp_path, square(), size=WIDE, options=("--leave-out", "overlay"))[0].returncode == 3
 
 
+def test_a_crop_is_part_of_the_picture(tmp_path):
+    _, whole, _ = draw(tmp_path, sheet(), square(opacity=0.5), sun(), camera(), size=WIDE)
+    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], tmp_path / "a.pldn", "--frame", "0", "--size", "32x18", "--crop", "10,4,5x7", "--threads", "2",
+                          "--surface", "matte", "--look", "none", "--out", tmp_path / "crop"], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    record = json.loads((tmp_path / "crop" / "record.json").read_text())
+    assert (record["width"], record["height"], record["crop"]) == (5, 7, {"x": 10, "y": 4, "of_width": 32, "of_height": 18})
+    assert np.array_equal(np.fromfile(tmp_path / "crop" / "picture.f32", "f4").reshape(7, 5, 3), whole[4:11, 10:15])
+
+
 def test_a_traced_curve_is_stated(tmp_path):
     from palladion.expr import sin
 

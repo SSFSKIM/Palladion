@@ -40,6 +40,7 @@ const char* kUsage =
     "  --most N              the most points of a pixel (1048576)\n"
     "  --least N             the fewest points of a pixel in a round (1024)\n"
     "  --only FILE           one byte a pixel, non-zero: draw it; the others are written as NaN\n"
+    "  --crop X,Y,WxH        only these pixels of the picture, from its top left corner, and the files are of that size\n"
     "  --shutter N|exact     the engine's N steps, or every instant (none: the opening alone)\n"
     "  --angle DEGREES       how much of the frame the shutter is open (360)\n"
     "  --instants N          so many stand for every instant (64)\n"
@@ -69,6 +70,7 @@ std::string joined(const std::vector<std::string>& v) {
 int run(int argc, char** argv) {
   std::string file, out, look, only;
   std::int64_t frame = -1;
+  std::array<int, 4> crop{};  // x, y, width, height; none without a width
   bool unchecked = false, linear = false, exact = false, held = false;
   int steps = 0, angle = 360, instants = 64, motion = 0;
   std::string surface;
@@ -90,7 +92,9 @@ int run(int argc, char** argv) {
     else if (a == "--seed") ask.seed = std::stoull(next());
     else if (a == "--samples-times") ask.times = std::uint32_t(std::stoul(next()));
     else if (a == "--most") most = std::uint32_t(std::stoul(next()));
-    else if (a == "--least") ask.least = std::max(16u, std::uint32_t(std::stoul(next())) / scene::kBatches);
+    else if (a == "--crop") {
+      if (std::sscanf(next().c_str(), "%d,%d,%dx%d", &crop[0], &crop[1], &crop[2], &crop[3]) != 4) throw std::invalid_argument("--crop takes X,Y,WxH");
+    } else if (a == "--least") ask.least = std::max(16u, std::uint32_t(std::stoul(next())) / scene::kBatches);
     else if (a == "--unchecked") unchecked = true;
     else if (a == "--only") only = next();
     else if (a == "--threads") ask.threads = std::stoi(next());
@@ -138,6 +142,9 @@ int run(int argc, char** argv) {
   if (!evaluator) refuse_with(said);
   if (frame >= evaluator->duration()) throw std::invalid_argument("the scene has " + std::to_string(evaluator->duration()) + " frames");
 
+  if (crop[2] && (crop[0] < 0 || crop[1] < 0 || crop[2] < 1 || crop[3] < 1 || crop[0] + crop[2] > ask.width || crop[1] + crop[3] > ask.height))
+    throw std::invalid_argument("--crop reaches out of the picture");
+  if (crop[2] && !only.empty()) throw std::invalid_argument("takes --crop or --only");
   choices.width = ask.width, choices.height = ask.height, choices.threads = ask.threads;
   if (motion) {
     scene::Reader reader(package->container(), *evaluator, choices);
@@ -218,8 +225,12 @@ int run(int argc, char** argv) {
       for (std::size_t k = 0; k < (std::equal(o.begin() + 1, o.end(), o.begin()) ? 1 : o.size()); ++k) with.over.push_back(o[k] ? o[k].get() : &nothing);
     return scene::draw(all.stages, view, with);
   };
-  const std::size_t pixels = std::size_t(ask.width) * std::size_t(ask.height);
+  std::size_t pixels = std::size_t(ask.width) * std::size_t(ask.height);
   if (!only.empty()) ask.only = read_raw_u8(only, ask.width, ask.height, 1).v;
+  if (crop[2]) {
+    ask.only.assign(pixels, 0);
+    for (int y = 0; y < crop[3]; ++y) std::fill_n(ask.only.begin() + (std::ptrdiff_t(crop[1] + y) * ask.width + crop[0]), crop[2], std::uint8_t(1));
+  }
   // A frame without 3D has no points: it is drawn by exact area, all of it (its background is what the 3D leaves of it).
   std::vector<std::int64_t> asked = times_of(instants);
   if (held) asked.push_back(opens);  // which may show what none of them does
@@ -243,7 +254,7 @@ int run(int argc, char** argv) {
   if (surface == "mirror") reading.undrawn["matte"];
   const scene::Look view(flat ? "none" : look, PALLADION_AGX_OCIO);
   ask.covered = linear;
-  const scene::Picture picture = flat ? flat_of(instants, ask.only) : drawn_of(all, view, ask);
+  scene::Picture picture = flat ? flat_of(instants, ask.only) : drawn_of(all, view, ask);
   if (flat) reading.traced = std::size_t(drawing.traced), reading.traced_departure = drawing.traced_departure;
 
   // What more points do not better: every sixteenth pixel again with twice the instants, or a formula's triangles twice as
@@ -276,6 +287,20 @@ int run(int argc, char** argv) {
     again("formula", instants, finer);
   }
 
+  const std::array<int, 2> whole{ask.width, ask.height};
+  if (crop[2]) {
+    const auto cut = [&](auto& of, std::size_t each) {
+      if (of.empty()) return;
+      std::remove_reference_t<decltype(of)> some;
+      for (int y = 0; y < crop[3]; ++y) {
+        const auto row = of.begin() + std::ptrdiff_t((std::size_t(crop[1] + y) * std::size_t(whole[0]) + std::size_t(crop[0])) * each);
+        some.insert(some.end(), row, row + std::ptrdiff_t(std::size_t(crop[2]) * each));
+      }
+      of = std::move(some);
+    };
+    cut(picture.value, 3), cut(picture.error, 3), cut(picture.samples, 1), cut(picture.radiance, 3), cut(picture.radiance_error, 3);
+    pixels = std::size_t(crop[2]) * std::size_t(crop[3]), ask.width = crop[2], ask.height = crop[3];
+  }
   std::filesystem::create_directories(out);
   write_raw(out + "/picture.f32", picture.value.data(), picture.value.size() * sizeof(float));
   write_raw(out + "/error.f32", picture.error.data(), picture.error.size() * sizeof(float));
@@ -304,6 +329,7 @@ int run(int argc, char** argv) {
   j.obj();
   j.kv("package", package->container().package_hash.hex()).kv("scene", std::filesystem::path(file).stem().string());
   j.kv("frame", (long long)frame).kv("width", ask.width).kv("height", ask.height);
+  if (crop[2]) j.key("crop").obj().kv("x", crop[0]).kv("y", crop[1]).kv("of_width", whole[0]).kv("of_height", whole[1]).end();
   if (exact) j.kv("shutter", "exact").kv("angle", angle).kv("instants", instants);
   else if (steps > 1) j.key("shutter").obj().kv("steps", steps).kv("angle", angle).end();
   else j.key("shutter").obj().kv("steps", 1).end();
