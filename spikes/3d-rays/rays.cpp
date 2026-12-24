@@ -8,7 +8,7 @@
 //   agree[:STEP]                rays against the raster's numbers at its own places
 //   edge:NAME,SAMPLES,RAYS,NEAR,STEP   one instant; RAYS more at pixels whose samples see several surfaces (NEAR: or beside one)
 //   blur:NAME,RAYS,HOW,FIRST,STAY      the tiles of TILES; HOW: m8, m8xK (K structures of 8 moments) or motion (the driver's)
-// Environment: TILES (a file of x | y << 16), SECONDS (of timing for each arm, 0: none), REPEAT, BAKED=1 (all that stands
+// Environment: TILES (a file of x | y << 16), TIMED (seconds of timing for each arm, 0: none), REPEAT, BAKED=1 (all that stands
 // still in one structure), SLANGC, SHADERS. A picture is OUT.NAME.f16: RGBA16F twice, W x H each: display-linear light, then
 // radiance and its share; the truth's are 32-bit floats (.f32). One JSON object a line on standard output.
 #include <vulkan/vulkan.h>
@@ -481,7 +481,7 @@ class Study {
     }
     VkQueryPoolCreateInfo q{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, nullptr, 0, VK_QUERY_TYPE_TIMESTAMP, kQueries * kFlight, 0};
     VK(vkCreateQueryPool(g.device, &q, nullptr, &queries));
-    seconds = std::stod(env("SECONDS", "0"));
+    seconds = std::stod(env("TIMED", "0"));
     std::printf("{\"what\":\"frame\",\"draws\":%zu,\"triangles\":%zu,\"groups\":%zu,\"moving_groups\":%u,\"camera_moves\":%d,\"near\":%g,\"far\":%g,\"look\":%u,\"tiles\":%u,\"blas_mb\":%.1f}\n", f.draws.size(), triangles, groups.size(),
                 U(std::count_if(groups.begin(), groups.end(), [](auto& x) { return x.moves; })), moving, s.near, s.far, f.look, ntiles, double(blas_bytes) / 1e6);
   }
