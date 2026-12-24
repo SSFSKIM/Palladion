@@ -55,7 +55,7 @@ SlotRef layer(U component) { return SlotRef::input(Layer, 0, component); }
 
 // Where the sorted tiles' passes have what they read and write: what a later node reads is a product.
 const tile_step::Where kTiles = {SlotRef::own(Values), out(ViewLists), out(ViewLists), SlotRef::own(Counts), SlotRef::own(Given), SlotRef::own(Over),
-                                 out(ViewKinds), out(ViewQueue), out(ViewTiles), {}};
+                                 out(ViewKinds), out(ViewQueue), out(ViewTiles), {}, {}};
 std::optional<tile_step::Pass> tiles_of(Pass p) {
   switch (p) {
     case Sweep: return tile_step::Pass::Sweep;

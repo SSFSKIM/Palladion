@@ -1,5 +1,6 @@
 #include "tile_step.h"
 
+#include <stdexcept>
 #include <string>
 
 #include "palladion/shaders/pld_shutter_shaders.h"
@@ -12,12 +13,18 @@ using enum gpu::Access;
 constexpr const char* kEntries[] = {"csSweep", "csClear", "csAgain", "csLists", "csNeed", "csKinds", "csFile"};
 static_assert(std::size(kEntries) == kPipelines);
 
-// shutter_tiles.slang's.
-struct TilePush {
-  Address params = 0, own = 0, lists = 0, counts = 0, given = 0, over = 0, kinds = 0, second = 0, queue = 0, overlays = 0;
-  U moments = 0, which = 0;
-};
-static_assert(sizeof(TilePush) == regions::shaders::push::shutter_tiles::g::size);
+// shutter_tiles.slang's: what each kernel reads, and nothing else.
+struct SweepPush { Address params, own, counts, given, over, kinds; U which, zero = 0; };
+struct ClearPush { Address params, counts, given; U which, zero = 0; };
+struct AgainPush { Address params, own, counts, given; U which, zero = 0; };
+struct ListsPush { Address params, own, lists, counts, given, kinds; U which, zero = 0; };
+struct NeedPush { Address params, own, lists, kinds, second, finished; };
+struct KindsPush { Address params, own, lists, kinds, queue, overlays; U moments, zero = 0; };
+struct FilePush { Address params, kinds, queue, overlays; U moments, zero = 0; };
+namespace push = regions::shaders::push::shutter_tiles;
+static_assert(sizeof(SweepPush) == push::forSweep::size && sizeof(ClearPush) == push::forClear::size && sizeof(AgainPush) == push::forAgain::size &&
+              sizeof(ListsPush) == push::forLists::size && sizeof(NeedPush) == push::forNeed::size && sizeof(KindsPush) == push::forKinds::size &&
+              sizeof(FilePush) == push::forFile::size);
 }  // namespace
 
 std::shared_ptr<const gpu::ShaderModule> module() { return regions::shaders::shutter_tiles(); }
@@ -37,15 +44,16 @@ PassTemplate uses(Pass pass, const Where& at, U layers, bool kept) {
   };
   const gpu::Access grows = kept ? ReadWrite : Write;
   add(at.values, Read, cs);
-  if (pass != Pass::File) add(at.own, Read, cs);
+  if (pass != Pass::File && pass != Pass::Clear) add(at.own, Read, cs);
   switch (pass) {
     case Pass::Sweep: add(at.counts, ReadWrite, cs), add(at.over, ReadWrite, cs), add(at.given, grows, cs), add(at.kinds, ReadWrite, cs); break;
     case Pass::Clear:
-    case Pass::Again: add(at.counts, Read, cs), add(at.over, Read, indirect), add(at.given, ReadWrite, cs), add(at.kinds, ReadWrite, cs); break;
+    case Pass::Again: add(at.counts, Read, cs), add(at.over, Read, indirect), add(at.given, ReadWrite, cs); break;
     case Pass::Lists: add(at.counts, Read, cs), add(at.given, Read, cs), add(at.kinds, Read, cs), add(at.lists, grows, cs); break;
     case Pass::Need:
       add(at.lists, Read, cs), add(at.kinds, ReadWrite, cs);
       if (at.second) add(*at.second, ReadWrite, cs);
+      if (at.finished) add(*at.finished, ReadWrite, cs);
       break;
     case Pass::Kinds: add(at.lists, Read, cs), add(at.kinds, ReadWrite, cs), add(at.queue, ReadWrite, cs); break;
     case Pass::File: add(at.kinds, Read, cs), add(at.queue, ReadWrite, cs); break;
@@ -57,18 +65,34 @@ PassTemplate uses(Pass pass, const Where& at, U layers, bool kept) {
 }
 
 void record(const Named& by, std::span<gpu::Pipeline* const> pipelines, Pass pass, const Where& at, const Run& run) {
-  TilePush p;
-  const auto of = [&](const std::optional<SlotRef>& s, Address from = 0) { const Address a = s ? by.address(*s) : 0; return a ? a + from : 0; };
-  p.params = of(at.values), p.own = of(at.own, run.own), p.lists = of(at.lists), p.counts = of(at.counts), p.given = of(at.given), p.over = of(at.over, run.over);
-  p.kinds = of(at.kinds), p.second = of(at.second), p.queue = of(at.queue), p.overlays = of(at.overlays, run.overlays), p.moments = run.moments;
   auto* pipeline = pipelines[U(pass)];
   const U groups = (run.tiles + 63) / 64;
-  if (pass > Pass::Lists) return by.e->dispatch(pipeline, &p, sizeof p, groups);
+  // A buffer that a kernel reads is there, or the frame is refused: a null address would hang the device.
+  const auto of = [&](SlotRef s, Address from = 0) {
+    const Address a = by.address(s);
+    if (!a) throw std::logic_error("tile_step: " + std::string(kEntries[U(pass)]) + " reads a slot that " + by.c.tmpl.name + " doesn't name or that isn't there");
+    return a + from;
+  };
+  const auto may = [&](const std::optional<SlotRef>& s, Address from = 0) { return s ? of(*s, from) : 0; };
+  const auto once = [&](const auto& p) { by.e->dispatch(pipeline, &p, sizeof p, groups); };
+  const auto params = of(at.values);
+  switch (pass) {
+    case Pass::Need: return once(NeedPush{params, of(at.own, run.own), of(at.lists), of(at.kinds), may(at.second), may(at.finished)});
+    case Pass::Kinds:
+      return once(KindsPush{params, of(at.own, run.own), of(at.lists), of(at.kinds), of(at.queue), may(at.overlays, run.overlays), run.moments});
+    case Pass::File: return once(FilePush{params, of(at.kinds), of(at.queue), may(at.overlays, run.overlays), run.moments});
+    default: break;
+  }
   for (U layer = 0; layer < run.layers; ++layer) {
-    p.which = 2 * layer + run.view;
-    if (pass == Pass::Sweep) by.e->dispatch(pipeline, &p, sizeof p, groups);
-    else if (pass == Pass::Lists) by.e->dispatch(pipeline, &p, sizeof p, (2 * run.tiles + 63) / 64);
-    else by.e->dispatchIndirect(pipeline, &p, sizeof p, by.use(at.over), run.over);
+    const U which = 2 * layer + run.view;
+    const auto fitted = [&](const auto& p) { by.e->dispatchIndirect(pipeline, &p, sizeof p, by.use(at.over), run.over); };
+    if (pass == Pass::Sweep) once(SweepPush{params, of(at.own, run.own), of(at.counts), of(at.given), of(at.over, run.over), of(at.kinds), which});
+    else if (pass == Pass::Clear) fitted(ClearPush{params, of(at.counts), of(at.given), which});
+    else if (pass == Pass::Again) fitted(AgainPush{params, of(at.own, run.own), of(at.counts), of(at.given), which});
+    else {
+      const ListsPush p{params, of(at.own, run.own), of(at.lists), of(at.counts), of(at.given), of(at.kinds), which};
+      by.e->dispatch(pipeline, &p, sizeof p, (2 * run.tiles + 63) / 64);
+    }
   }
 }
 

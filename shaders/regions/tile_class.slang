@@ -17,6 +17,7 @@ static const uint kOne = 1u << 21u;     // the first view is enough, and all of 
 static const uint kHeld = 1u << 22u;    // the first view is enough, and nothing of it moves
 static const uint kSecond = 1u << 23u;  // the second view is drawn there, since some tile reads it
 static const uint kKindAt = 24u;        // four bits
+static const uint kFinished = 1u << 28u;  // some ALONG_GLASS tile reads it: its finished pixels are stored
 static const uint kOpened = 1u << 31u;  // what lies under the nearest surfaces is drawn there
 uint kindIn(uint word) { return word >> kKindAt & 0xfu; }
 

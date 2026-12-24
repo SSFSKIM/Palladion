@@ -55,7 +55,7 @@ SlotRef lit(U view, U component) { return SlotRef::input(Lit, std::int32_t(view)
 SlotRef layer(U view, U component) { return SlotRef::input(Layer, std::int32_t(view), component); }
 // The tiles once more, now that the overlay is known; their kinds are the motion's.
 const tile_step::Where kTiles = {.values = SlotRef::own(Values), .own = {}, .lists = {}, .counts = {}, .given = {}, .over = {}, .kinds = motion(ViewKinds),
-                                 .queue = SlotRef::own(Queue), .second = {}, .overlays = SlotRef::own(Refs)};
+                                 .queue = SlotRef::own(Queue), .second = {}, .finished = {}, .overlays = SlotRef::own(Refs)};
 
 Fragment plan(std::span<const NodeShape> nodes, bool shapes) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy, indirect = cs | gpu::kStageIndirect;

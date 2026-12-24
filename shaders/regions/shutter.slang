@@ -173,6 +173,11 @@ static const bool kTwoLights = false;
 #else
 static const bool kTwoLights = true;
 #endif
+#ifdef BARE
+static const bool kBare = true;  // for tiles that no overlay has anything in
+#else
+static const bool kBare = false;
+#endif
 bool oneLight() { return !kTwoLights; }
 void apart(inout float4 ow, inout float3 s) {
     if (!oneLight()) return;
@@ -591,11 +596,15 @@ void sharp<let glass : bool>(uint2 xy, OverlayRec ov, out float4 ow, out float3 
 void sharp<let glass : bool>(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
     const ViewRef r = g.views[0];
     const bool whole = glass && listed(r, xy);
-    if (whole && overlays() < 2u) storedPixel(r, xy, ow, s);
-    else if (whole || oneLight() || ov.a > 0.0) under(samplesOf<glass>(xy), ov, ow, s);
+    // A stored pixel is the mean of its samples (with one overlay for all steps, one with something transparent has that one's
+    // shares already). They are asked for one by one only where an overlay lets more through at one than at another.
+    if (!kBare && !(whole && overlays() < 2u) && any(sampleShares(ov) != 0.25)) under(samplesOf<glass>(xy), ov, ow, s);
+    else if (whole) storedPixel(r, xy, ow, s);
     else {
         ow = r.ow.Load(int3(xy, 0));
-        s = r.s.Load(int3(xy, 0)).xyz;
+        s = float3(0);
+        if (oneLight()) apart(ow, s);
+        else s = r.s.Load(int3(xy, 0)).xyz;
     }
 }
 #endif
@@ -732,9 +741,15 @@ float integral(float x) {  // the cubic filter's, from 0 to x
     const float r = a < 1.0 ? a * (1.0 + a * a * (0.375 * a - 0.8333333)) : -0.16666667 + a * (2.0 + a * (-2.0 + a * (0.8333333 - 0.125 * a)));
     return x < 0.0 ? -r : r;
 }
+#ifdef GIVEN
+static const bool kFinishes = false;  // nobody stores the finished picture of a given view as yet
+#else
+static const bool kFinishes = true;
+#endif
 struct Filter { DescriptorHandle<SamplerState> between; };  // after the overlays' records
 static const int kColumns = 128;
-void lightAlong(ViewRef r, float2 at, float2 motion, out float4 ow, out float3 s) {
+// `whole`: the finished picture, what is transparent with it, which is stored where such a tile reads (motion.slang's csFinish).
+void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, out float4 ow, out float3 s) {
     // Where what is seen here at the shutter's two ends is in the view: `time` as along() has it.
     float2 a = at - 0.5 + r.time.x / (r.time.z - r.time.y) * motion, b = at - 0.5 - (1.0 - r.time.x) / (r.time.z - r.time.y) * motion;
     const bool steep = abs(b.y - a.y) > abs(b.x - a.x);
@@ -758,13 +773,17 @@ void lightAlong(ViewRef r, float2 at, float2 motion, out float4 ow, out float3 s
 #ifdef GIVEN
         const float4 c = oneLight() ? r.s.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0);
 #else
-        const float4 c = r.ow.SampleLevel(between, on, 0.0);
+        const float4 c = whole ? r.sharpOw.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0);
 #endif
         sum.c += w * c;
         sum.low = min(sum.low, c);
         sum.high = max(sum.high, c);
         if (oneLight()) continue;
+#ifdef GIVEN
         const float3 d = r.s.SampleLevel(between, on, 0.0).xyz;
+#else
+        const float3 d = whole ? r.sharpS.SampleLevel(between, on, 0.0).xyz : r.s.SampleLevel(between, on, 0.0).xyz;
+#endif
         sum.d += w * d;
         sum.lowS = min(sum.lowS, d);
         sum.highS = max(sum.highS, d);
@@ -800,10 +819,10 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     float4 ow = float4(0);
     float3 s = float3(0);
     bool moved = false;
-    if (kind == ALONG) {
-        const float2 motion = g.views[0].motion0.Load(int3(xy, 0));
+    if (kind == ALONG || (kind == ALONG_GLASS && kFinishes)) {
+        const float2 motion = motionAt<kind == ALONG_GLASS ? 1u : 0u>(g.views[0], at);
         moved = any(motion != 0.0);
-        if (moved) lightAlong(g.views[0], at, motion, ow, s);
+        if (moved) lightAlong<kind == ALONG_GLASS>(g.views[0], at, motion, ow, s);
     } else if (kind != STILL && (g.kinds[tile] & 0xffffu) != 0u) {
         bool hidden = false;
         for (uint k = 0; k < ((g.kinds[tile] & kOne) != 0u ? 1u : g.p->views); ++k) {

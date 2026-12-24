@@ -9,6 +9,7 @@
 #include "distinct.slang"
 #include "tail_route.slang"
 #include "tail_enqueue.slang"
+#include "palladion/tile_list.slang"
 import palladion.gpu.bump;
 
 struct MotionPush {
@@ -191,6 +192,31 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
     GroupMemoryBarrierWithGroupSync();
     distinct(i, ours, kMost, layer.tolerance, layer.own + 2u * tiles.x * tiles.y + at);
 }
+
+// The finished picture of the first view, in the tiles that some reader wants it in: glass_pixel.slang has stored the pixels
+// that have something transparent, whole; the others are what motion.slang stored of them.
+struct FinishPush {
+    uint* tiles;  // common/palladion/tile_list.slang's, of one class
+    uint2 size;
+    DescriptorHandle<Texture2D<float2>> near;  // the transparent layer's
+    DescriptorHandle<Texture2D<float4>> ow;
+    DescriptorHandle<Texture2D<float4>> s;
+    DescriptorHandle<WTexture2D<float4>> sharpOw;
+    DescriptorHandle<WTexture2D<float4>> sharpS;
+};
+[[vk::push_constant]] ConstantBuffer<FinishPush> finish;
+void finished<let one : bool>(uint group, uint2 place) {
+    const uint2 xy = tileOf(finish.tiles, 0u, group) * 16u + place;
+    if (any(xy >= finish.size) || finish.near.Load(int3(xy, 0)).y != 0.0) return;
+    finish.sharpOw.Store(xy, finish.ow.Load(int3(xy, 0)));
+    if (!one) finish.sharpS.Store(xy, finish.s.Load(int3(xy, 0)));
+}
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csFinish(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { finished<false>(gid.x, lid.xy); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csFinishOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { finished<true>(gid.x, lid.xy); }
 
 // The layer under the nearest surfaces, in the tiles that it was drawn in; its motions are listed nowhere.
 void under<let one : bool>(uint group, uint2 place) {

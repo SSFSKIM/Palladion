@@ -33,6 +33,7 @@ std::shared_ptr<const gpu::ShaderModule> module();
 struct Where {
   graph::SlotRef values, own, lists, counts, given, over, kinds, queue;
   std::optional<graph::SlotRef> second;    // Need's list of the second view's tiles
+  std::optional<graph::SlotRef> finished;  // and of the first one's whose finished picture some tile reads: a tile_list of one class
   std::optional<graph::SlotRef> overlays;  // Kinds' and File's OverlayRefs, one a moment, with their tiles' records among the uses
 };
 struct Run {
