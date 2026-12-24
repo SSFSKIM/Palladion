@@ -18,7 +18,6 @@ import pytest
 from palladion.timeline import owners as O
 
 from . import base_outcomes as B
-from .test_owners import _by_hand
 
 ROOT = Path(__file__).resolve().parents[4]
 _sources = cache(B.sources)  # immutable source strings and leaf names; each compile gets a fresh namespace
@@ -35,16 +34,6 @@ EDITS = [
      ("ModelStopped", "")),
     ("own0581", "write the members in a Sequential", [("i_a15 = Succession(", "i_a15 = Sequential(")],
      ("ModelStopped", "")),
-    # the TransformFromCopy into x1 plays beside the LaggedStart that fades x1 out; past it, the last
-    # ReplacementTransform of x0 plays beside the FadeIn of g1, which holds x0 (the same check, another item)
-    ("own0503", "fade before the morph",
-     [("i_a3 = LaggedStart(i_a4, i_a5)", "i_a3 = LaggedStart(i_a4)"),
-      ("s.timeline = Sequential(i_a6,", "s.timeline = Sequential(i_a5, i_a6,")],
-     ("NotImplementedError", "ReplacementTransform at <own0503>:30: FadeIn changes its source's opacity while it plays")),
-    ("own0503", "fade the result after it",
-     [("i_a3 = LaggedStart(i_a4, i_a5)", "i_a3 = LaggedStart(i_a4)"),
-      ("s.timeline = Sequential(i_a6,", "s.timeline = Sequential(i_a6, i_a5,")],
-     ("NotImplementedError", "ReplacementTransform at <own0503>:30: FadeIn changes its source's opacity while it plays")),
     # the ReplacementTransform of g0 plays beside the group that fades its member x0 out and in
     ("own0833", "fade before the morph",
      [("s.timeline = Sequential(Parallel(i_a5, i_a6),", "s.timeline = Sequential(i_a5, i_a6,")], None),
@@ -91,8 +80,7 @@ def test_a_remedy_as_worded_gets_past_its_refusal(monkeypatch, needs_solver, nam
 
 def test_the_owner_refusal_satisfied_by_hand_gets_past_it(monkeypatch, needs_solver, pld_ir) -> None:
     """Two branches try to replace x1 at the same cut. Playing the branch
-    that brings x1 back first resolves it; the opposite order exposes a
-    changed collection whose new membership can be named explicitly."""
+    that brings x1 back first resolves it, and so does the opposite order."""
     name = "own0843"
     source = _sources()[name]["source"]
     err, _ = _run(monkeypatch, name, source)
@@ -102,19 +90,8 @@ def test_the_owner_refusal_satisfied_by_hand_gets_past_it(monkeypatch, needs_sol
 
     pair = "Parallel(i_a4, i_a5)"
     _package(monkeypatch, name, source.replace(pair, "i_a4, i_a5"), pld_ir)
-    source = source.replace(pair, "i_a5, i_a4")
-    met = []
-    for _ in range(3):
-        err, ns = _run(monkeypatch, name, source)
-        if type(err) is not O.OwnerRefused or err.kind != "ordered":
-            break  # built, or a later refusal of another kind
-        met.append(err)
-        handle = next(k for k, v in ns.items() if v is err.item)
-        line = re.search(rf"^{handle} = (.*)$", source, re.M)
-        source = source.replace(line.group(0), f"{handle} = {_by_hand(line.group(1), err, ns)}")
-    else:
-        pytest.fail(f"{name}: still refused after three owners written by hand: {met[-1]}")
-    assert met and err is None, str(err)
+    # The other way round `g0` is played after the group's members changed: it acts on what stands in its slots now.
+    _package(monkeypatch, name, source.replace(pair, "i_a5, i_a4"), pld_ir)
 
 
 # Group numbers in the recorded scripts, not line numbers. Four scripts also

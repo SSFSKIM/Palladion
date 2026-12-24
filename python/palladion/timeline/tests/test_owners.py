@@ -37,6 +37,7 @@ from palladion import (
 from palladion import rate as R
 from palladion.animation import Add, ChangeSpeed, ShowSubmobjectsOneByOne, Unwrite
 from palladion.morph import ClockwiseTransform, CounterclockwiseTransform
+from palladion.morph.family import DuplicateMember
 from palladion.mobject.typeset import using_measure_provider
 from palladion.tex.tests.conftest import FakeStructures
 from palladion.timeline import owners as O
@@ -2726,8 +2727,8 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
             script.ordered.add(label)
             met.append((label, e, ns))
             continue
-        except NeverOnScreen as e:
-            return ns, met, e  # structural projection exposed an implicit introduction
+        except (NeverOnScreen, DuplicateMember) as e:
+            return ns, met, e  # structural projection exposed an implicit introduction; one thing held twice
         except (NotImplementedError, ValueError, TypeError) as e:
             if not met:
                 raise
@@ -3545,7 +3546,7 @@ BLOCKED: dict[str, str] = {
     # through one stops the model
     "gen0027": _MET,
     "gen0134": _MET,
-    "gen0158": _MET,
+    "gen0158": "MORPH_DUPLICATE_MEMBER",  # a group that holds one dot twice
     "gen0372": _MET,
     "gen0419": _MET,
     "gen0551": _MET,

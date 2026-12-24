@@ -274,9 +274,9 @@ def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -
 # draws its record, and the windows route differs as listdiff_windows.json lists.
 # gen0040, own0081 and own0506: the solve also puts a morph after the animation of its source, which
 # the tree leaves beside it and the check of the change refuses.
-# own0463, own0503 and own0544 joined it when what a fade or an accent does beside a replacement
+# own0503 and own0544 joined it when what a fade or an accent does beside a replacement
 # came to play on: they were refused before the model was asked.
-NEWLY_DECIDED = {"gen0040", "gen0079", "gen0352", "own0081", "own0120", "own0348", "own0463", "own0503", "own0506",
+NEWLY_DECIDED = {"gen0040", "gen0079", "gen0352", "own0081", "own0120", "own0348", "own0503", "own0506",
                  "own0544", "own0577", "own0863", "own0890"}
 
 

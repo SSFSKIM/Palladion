@@ -1291,7 +1291,7 @@ def _comes_back(clip) -> bool:
     cur = tuple(0.3 + 0.17 * i for i in range(len(clip.expr)))
     try:
         end = [X._evaluate(x) for x in X.substitute(tuple(map(X.lift, clip.expr)), {0: 1.0, **{i + 1: v for i, v in enumerate(cur)}})]
-    except (TypeError, ValueError, AttributeError, ArithmeticError):  # it reads what no number here stands for
+    except (LookupError, TypeError, ValueError, AttributeError, ArithmeticError):  # it reads what no number stands for
         return False
     return all(abs(a - b) < NOWHERE for a, b in zip(end, cur))
 

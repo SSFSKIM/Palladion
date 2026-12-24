@@ -37,13 +37,17 @@ def test_two_changes_into_one_object_at_once_name_the_two_forms_that_build() -> 
         s.timeline = Sequential(Sequential(first, second) if how == "later" else Parallel(first, second))
         return s, second
 
-    for change in (ReplacementTransform, TransformFromCopy):
-        s, item = case(change, "at once")
-        _refused(s.to_wire, ShapeOrder, "MANIM_FORM_UNSUPPORTED",
-                 rf"ReplacementTransform at .* and {change.__name__} at .* begin at once and both change the shape of "
-                 r"Star.*Start one of them later, or change a copy", item)
-        for how in ("later", "a copy"):
-            case(change, how)[0].to_wire()
+    s, item = case(TransformFromCopy, "at once")
+    _refused(s.to_wire, ShapeOrder, "MANIM_FORM_UNSUPPORTED",
+             r"ReplacementTransform at .* and TransformFromCopy at .* begin at once and both change the shape of "
+             r"Star.*Start one of them later, or change a copy: `ReplacementTransform\(x\.copy\(\), y\)`", item)
+    for how in ("later", "a copy"):
+        case(TransformFromCopy, how)[0].to_wire()
+    s = Scene(fps=30)  # two that become one: the second goes there and leaves
+    a, b, t = Square(), Dot(), Star()
+    s.add(a, b)
+    s.timeline = Parallel(ReplacementTransform(a, t), ReplacementTransform(b.copy(), t))
+    s.to_wire()
 
 
 def test_an_animation_of_an_object_never_on_screen_names_add_which_builds() -> None:
