@@ -6,8 +6,8 @@
 //    the shutter shows it: on the frame's pixels, as far around the frame as blur and shutter look, or on coarser cells
 //    where the lens blurs it widely.
 //  * Blurred by a disc of 0.7 pixels or more, it is read from a copy of its picture, blurred by a disc of that width
-//    (engine.lens2d). The copy is in the layer's own units, so it holds while the layer moves across, and its cells are a
-//    twelfth of a wide disc. From there to 1.4 pixels the picture itself passes over into it, evenly. Of a layer that comes
+//    (engine.lens2d). The copy is in the layer's own units, so it holds while the layer moves across, and its cells are an
+//    eighteenth of a wide disc. From there to 1.4 pixels the picture itself passes over into it, evenly. Of a layer that comes
 //    nearer or goes away over the shutter, whose disc changes with every frame, a disc under 6 pixels is mixed from two
 //    copies of widths that go in steps of the eighth root of two, so that those last for some frames.
 //  * What else spreads light in a copy, its cells and how they are read, is counted into its disc; what it spreads there

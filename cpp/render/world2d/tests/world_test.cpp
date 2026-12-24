@@ -45,7 +45,7 @@ TEST(Copies, TheWidestGetCoarserFirst) {
   const auto bytes = [&](const std::vector<double>& k) {
     double all = 0;
     for (std::size_t i = 0; i < layers.size(); ++i) {
-      const double d = layers[i].disc, cell = k[i] * std::min(std::sqrt((.25 * d * d + 4. / 3) / (20. / 3)), std::max(1., d / 12));
+      const double d = layers[i].disc, cell = k[i] * std::min(std::sqrt((.25 * d * d + 4. / 3) / (20. / 3)), std::max(1., d / 18));
       if (d > .7) all += 8 * layers[i].area / (cell * cell);
     }
     return all;

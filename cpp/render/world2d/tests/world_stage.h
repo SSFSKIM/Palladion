@@ -176,7 +176,10 @@ class Stage {
       if (!room) return out;
       must(turn < 4, "a kept picture finds no room");
       static_cast<graph::LocalResolver*>(ic.resolver)->forget();
-      for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) demands[{coverage2d::kLayerKind, member, "words", preset->key}] = room;
+      for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) {
+        auto& has = demands[{coverage2d::kLayerKind, member, "words", preset->key}];
+        has = std::max(has, room);
+      }
     }
   }
 

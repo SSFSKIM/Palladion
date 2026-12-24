@@ -238,6 +238,8 @@ int drive(const std::string& name, int H, int first, int frames) {
   const Frame none = world({standing(scene::make_picture_content({box(0, 0, .1f, .1f, {1, 1, 1, 1}), box(0, 0, .05f, .05f, {1, 0, 0, 1})}), {{1, 0, 0, 1, 0, 0}})});
   double least = 1e30;
   for (int k = 0; k < 12; ++k) s.draw(none, W, H), least = std::min(least, s.whole);
+  // Once for how much room its kept pictures need, which the stage learns by making everything again.
+  for (int f = first - 1; f < first + frames; ++f) s.draw(scene(f), W, H);
   s.forget();
   double sum = 0, most = 0;
   std::string rows;

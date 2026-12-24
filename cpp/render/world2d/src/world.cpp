@@ -20,8 +20,9 @@ constexpr double kNoDisc = .7, kAllDisc = 1.4;  // px across: up to here the pic
 constexpr double kLeastDisc = .5;               // of the wanted width: what a copy's own disc has at least
 constexpr double kStepped = 6;                  // px: a smaller disc that changes is mixed from two of fixed widths
 constexpr std::uint64_t kMostCopyBytes = std::uint64_t{1} << 30;
-/// Px of a cell of a copy that a disc of so many is made for: never more than a pixel for a small one, and a twelfth of a wide one.
-double cell_of(double disc) { return std::min(std::sqrt((.25 * disc * disc + 4. / 3) / (20. / 3)), std::max(1., disc / 12)); }
+/// Px of a cell of a copy that a disc of so many is made for: a pixel at most for a small one, and an eighteenth of a wide one,
+/// at whose dark side a little light is many codes.
+double cell_of(double disc) { return std::min(std::sqrt((.25 * disc * disc + 4. / 3) / (20. / 3)), std::max(1., disc / 18)); }
 /// What a copy's own disc spreads, px², of what it should spread together with cells of `cell` px and their spline.
 double spread_of(double disc, double cell) { return disc * disc + 4. / 3 - 20. / 3 * cell * cell; }
 
@@ -254,9 +255,14 @@ void Maker::copies(const Source& of, double disc, const Box& looks) {
     // last for as long as the disc is between them. Their edges are less than half a pixel apart, too little to be seen as two.
     const double want = whole / (scale * scale), step = std::floor(4 * std::log2(want)), low = std::exp2(step / 4), high = std::exp2((step + 1) / 4);
     const double share = (want - low) / (high - low), most = std::sqrt(.8 * low / (20. / 3));
-    const double cell = std::exp2(std::floor(4 * std::log2(std::min(fine / scale, most))) / 4);
-    if (share < 1 - 1e-3) one(0, 1 - share, {cell, cell}, {low, low}, {0, 0});
-    if (share > 1e-3) one(1, share, {cell, cell}, {high, high}, {0, 0});
+    const double cell = std::exp2(std::floor(4 * std::log2(of.coarse > 1 ? fine / scale : std::min(fine / scale, most))) / 4);
+    // What a copy's own disc keeps under coarser cells follows from its step, to last as long.
+    const auto step_of = [&](std::size_t which, double part, double all) {
+      const double least = .7 * kLeastDisc * std::sqrt(all);
+      one(which, part, {cell, cell}, {all, all}, {least, least});
+    };
+    if (share < 1 - 1e-3) step_of(0, 1 - share, low);
+    if (share > 1e-3) step_of(1, share, high);
     return;
   }
   // The copy is made for this one width and holds for as long as the width does. A wide disc's edge is sharp enough to show
@@ -422,7 +428,7 @@ void Maker::draw(const Sight& at, double coarse) {
   // What of it the frame can see, through the lens and over the shutter.
   const Box shown = widened(mapped(at.m, at.box), 1, 1), seen = widened(at.looks, .5 * disc + 3, .5 * disc + 3);
   // Under a wide disc cells of two pixels at most, near what the copy's are, so that light is averaged and not its code.
-  of.cells = disc < kAllDisc ? 1 : std::clamp(12 / disc, .5, 1.);
+  of.cells = disc < kAllDisc ? 1 : std::clamp(18 / disc, .5, 1.);
   std::array<std::uint32_t, 2> size;
   for (std::size_t i = 0; i < 2; ++i) {
     const double low = std::floor(std::max(shown[i], seen[i]) * of.cells), high = std::ceil(std::min(shown[i + 2], seen[i + 2]) * of.cells);
