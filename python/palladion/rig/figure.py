@@ -79,7 +79,9 @@ class Rig(Posed):
         self._bends: dict[str, int | None] = {}
         self._walks: list = []  # its walks as they were written (`acting.Walk`)
         self._sole, self._limbs = sole if sole is None or isinstance(sole, Sole) else Sole(*sole), None
-        super().__init__(*(() if art is None else (art,)), key=key, **layer)
+        super().__init__(key=key, **layer)
+        if art is not None:
+            super().add(art)
         for n in self.skeleton.order:
             self._places[n] = Joint(self, n, self.skeleton.rest[n])
         self._loose = {j: (i, how) for c, how in (loose or {}).items() for name in self._sided(c)
