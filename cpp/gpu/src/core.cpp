@@ -1,3 +1,4 @@
+#include <ranges>
 // The device core (core.h): the state machines of gpu.h over a backend.
 //
 // One lock (DeviceImpl::m_) guards every state machine. No callback runs under it: a call collects what it must call
@@ -2551,6 +2552,7 @@ public:
     // A pool's chunk to its free (the retire list, which only the reclaim step frees), counted as started.
     // `pressed`: a qualifying free (a batch's, a lowered limit's): Reclaimed::pressure for the call that asks it first.
     void retirePoolChunk(BudgetImpl* root, const Allocation& a, bool pressed) {
+        if (std::getenv("PQ_MEM")) std::fprintf(stderr, "PQFREE kind %d %.1f MB pressed %d held %.1f bound %.1f\n", int(a.kind), a.bytes / 1e6, int(pressed), root->pool.held / 1e6, root->bound() / 1e6);
         retireImagesOf(a.id, retired_);
         Retired x{a};
         x.pool = root, x.pressed = pressed;
@@ -6645,6 +6647,7 @@ bool DeviceImpl::makeChunk(Growth& g) {
     }
     parkAt(ParkPoint::Growth);
     Allocation a;
+    if (std::getenv("PQ_MEM")) std::fprintf(stderr, "PQALLOC growth kind %d %.1f MB\n", int(g.kind), g.size / 1e6);
     const bool ok = backend_->allocate(g.kind, g.size, a);  // a throw: the call's exit gives the reservation back
     if (ok) countBackendAlloc(g.kind);
     parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
@@ -7297,7 +7300,9 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
         }
         parkAt(ParkPoint::Growth);
         Allocation a;
+        const auto pq0 = std::chrono::steady_clock::now();
         const bool ok = backend_->allocate(kind, c.parts[k], a);
+        if (std::getenv("PQ_MEM")) std::fprintf(stderr, "PQALLOC admission kind %d %.1f MB in %.2f ms\n", int(kind), c.parts[k] / 1e6, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pq0).count());
         if (ok) countBackendAlloc(kind);
         parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
         {
@@ -7570,6 +7575,30 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
     // The call's exit (one hold): what it made and did not use goes idle, it leaves as a maker, and what makeChunk met
     // is answered now that it has left (gpu.h, "Room").
     auto ri = std::static_pointer_cast<RecordingImpl>(r);
+    if (static const bool on = std::getenv("PQ_MEM"); on) {
+        static std::mutex pm; static std::set<std::string> told; std::lock_guard pl(pm);
+        struct S { uint64_t b; uint32_t f, l; std::string n; bool fix; };
+        std::vector<S> all(graph.slots.size()); uint64_t sum = 0, stream = 0, shared = 0; const uint32_t np = uint32_t(graph.passes.size());
+        for (uint32_t i = 0; i < graph.slots.size(); ++i) {
+            const SlotDecl& sd = graph.slots[i]; all[i] = {placed(sd) ? placeOf(sd).bytes : 0, np, 0, i < labels.slots.size() ? labels.slots[i] : "?", sd.carried || sd.kept || sd.memory != Memory::Scratch};
+            if (sd.own == Ownership::SharedDerived) shared += sd.bytes;
+            if (sd.memory == Memory::Stream) stream += sd.bytes;
+            if (all[i].fix) all[i].f = 0, all[i].l = np;
+        }
+        for (uint32_t p = 0; p < np; ++p) for (uint32_t u = 0; u < graph.passes[p].useCount; ++u) { S& x = all[graph.uses[graph.passes[p].firstUse + u].slot]; if (x.fix) continue; x.f = std::min(x.f, p), x.l = std::max(x.l, p); }
+        uint64_t live = 0; uint32_t at = 0;
+        for (uint32_t p = 0; p < np; ++p) { uint64_t n = 0; for (const S& x : all) if (x.b && x.f <= p && p <= x.l) n += x.b; if (n > live) live = n, at = p; }
+        for (const S& x : all) sum += x.b;
+        // largest first, each at the lowest place free over its passes
+        std::vector<S> by = all; std::ranges::sort(by, [](const S& a, const S& b) { return a.b > b.b; });
+        std::vector<std::pair<S, uint64_t>> put; uint64_t top = 0;
+        for (const S& x : by) { if (!x.b) continue; std::vector<std::pair<uint64_t, uint64_t>> busy; for (auto& [y, o] : put) if (y.f <= x.l && x.f <= y.l) busy.push_back({o, o + y.b}); std::ranges::sort(busy); uint64_t o = 0; for (auto [lo, hi] : busy) { if (o + x.b <= lo) break; o = std::max(o, hi); } put.push_back({x, o}); top = std::max(top, o + x.b); }
+        const std::string key = std::to_string(sum >> 22) + "/" + std::to_string(np);
+        if (told.insert(key).second) {
+            std::fprintf(stderr, "PQMEM passes %u slots %zu sum %.1f MB live %.1f at %s packed %.1f stream %.1f shared %.1f\n", np, all.size(), sum / 1e6, live / 1e6, at < labels.passes.size() ? labels.passes[at].c_str() : "?", top / 1e6, stream / 1e6, shared / 1e6);
+            for (size_t i = 0; i < by.size() && i < 26; ++i) std::fprintf(stderr, "PQMEM   %8.1f MB  %s  %u-%u of %u\n", by[i].b / 1e6, by[i].n.c_str(), by[i].f, by[i].l, np);
+        }
+    }
     // A refused recording is this thread's until returned: its own answer is read without the lock. A refusal for
     // memory carries its kind (Placement or Physical); any other is final.
     const bool published = ri->state() != RecordingState::Refused;
