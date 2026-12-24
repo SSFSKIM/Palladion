@@ -2676,7 +2676,11 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
       l.on_base = false;
     }
   }
-  if (!finite) return g;
+  if (!finite) {
+    if (!f.base) return g;
+    f.marks = std::make_shared<const EvaluatedPath>(), f.pieces = std::make_shared<const std::vector<EvaluatedPaint::FormPiece>>();
+    f.melt = 0, f.lights.clear();
+  }
   g.kind = EvaluatedPaint::Kind::Form;
   g.form = std::make_shared<const EvaluatedPaint::Form>(std::move(f));
   return g;

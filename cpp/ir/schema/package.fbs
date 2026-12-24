@@ -686,7 +686,7 @@ table FormLamp {
 /// both held to 1. Such a light takes its stops' alpha alone, lies on what is there as far as that covers, and leaves its
 /// alpha.
 /// PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
-/// paints the colour alone. It is a definition as a gradient is.
+/// paints the surface that no light reaches. It is a definition as a gradient is.
 table FormPaint {
   form:uint = 4294967295 (id: 0);  // a Form
   /// An ImagePaint, of which only the image and its sides count, read as numbers: red and green are the way from a place to

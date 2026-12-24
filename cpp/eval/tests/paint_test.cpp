@@ -330,7 +330,7 @@ TEST(Forms, LightsTakeTheSurfacesColour) {
   const auto light_of = [](double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); };
   const auto code_of = [](double v) { return v <= .0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - .055; };
   const std::array<double, 3> own{0.1, 0.3, 0.05}, lamp_colour{1, 0.8, 0.6}, shade{0.3, 0.25, 0.45};
-  for (const int kind : {0, 1, 2}) {  // one colour, one that lets through, a gradient
+  for (const int kind : {0, 1, 2, 3}) {  // one colour, one that lets through, a gradient, the same under a light that is no number
     Package s;
     const auto n = square(s, 0);
     const E zero = s.b.constant(0), one = s.b.constant(1);
@@ -344,7 +344,8 @@ TEST(Forms, LightsTakeTheSurfacesColour) {
     l.on_base = true, l.strength = 2, l.power = 1.5, l.sheen = 0.1;
     auto& p = *s.pkg->composition->nodes[paint]->kind.AsFormPaint();
     p.shade_sheen = 0.2;
-    if (kind == 2) {
+    if (kind == 3) s.base(light, P::LightAt, expr({sqrt(s.b.time() - 1.0).id}));
+    if (kind >= 2) {
       p.base = std::make_unique<S::PaintUseT>();
       p.base->node = s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0});
       p.base->unit = S::PaintUnit::Box;
@@ -357,6 +358,13 @@ TEST(Forms, LightsTakeTheSurfacesColour) {
     ASSERT_TRUE(e);
     const EvaluatedPaint g = *e->evaluate(0).nodes[n].paints->fill;
     ASSERT_EQ(g.kind, EvaluatedPaint::Kind::Form);
+    if (kind == 3) {  // the surface as no light reaches it, and not FillColor
+      EXPECT_TRUE(g.form->lights.empty() && g.form->pieces->empty() && g.form->marks);
+      ASSERT_TRUE(g.form->base);
+      EXPECT_EQ(g.form->base->kind, EvaluatedPaint::Kind::Linear);
+      EXPECT_NEAR(g.form->shade[0], light_of(shade[0]), 1e-12);
+      continue;
+    }
     const EvaluatedPaint::FormLight& got = g.form->lights.at(0);
     std::array<double, 3> c, factor;
     for (std::size_t k = 0; k < 3; ++k) c[k] = light_of(own[k]), factor[k] = 2 * std::pow(light_of(lamp_colour[k]), 1.5);

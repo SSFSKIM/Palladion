@@ -43,4 +43,4 @@
 # 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
 # 53: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
 version = 53
-fingerprint = "50f712c25d0376fc2116713077229f12e9dd6fed8a521c6a8eb5a1f2096ab17f"
+fingerprint = "f4cfbe1eef987d1086de21449eb28a2aadb34344d5a61dd064f9d46237d0be69"
