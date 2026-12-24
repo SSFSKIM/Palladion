@@ -143,6 +143,7 @@ struct HostStore final : loop::ResidentStore {
     std::vector<gpu::Pin> pin(const graph::RecordContext&) const override { return {}; }
     gpu::Pin pin(const graph::RecordContext&, uint32_t) const override { return {}; }
     uint64_t handle(uint32_t) const override { return 0; }
+    uint64_t address(uint32_t) const override { return 0; }
   };
   std::shared_ptr<const loop::ResidentSet> request(std::span<const loop::ResidentRequest> all) override {
     const loop::ResidentRequest& r = all[0];
