@@ -23,7 +23,7 @@ namespace palladion::render::view3d::moment_step {
 using U = std::uint32_t;
 using Bytes = std::uint64_t;
 
-enum Slot : U { Stream, Ref, Bins, Tiles, Light, Spans, Ranks, Front, Ranks1, Front1, RanksUnder, kSlots };  // a view's two after the other's
+enum Slot : U { Stream, Ref, Bins, Tiles, Light, Spans, Ranks, Front, Ranks1, Front1, RanksUnder, Table, kSlots };  // a view's two after the other's
 constexpr U ranks(U view) { return Ranks + 2 * view; }
 constexpr U front(U view) { return Front + 2 * view; }
 std::vector<graph::SlotTemplate> slots();
@@ -46,8 +46,9 @@ inline constexpr U kMostSorts = 4096;  // dispatches of the pass that fills the 
 /// What `ranks` has where a view shows nothing, or was not drawn.
 U rank_of_nothing(const CardPictures&);
 Bytes bin_bytes(const CardPictures&, const Shape&);
-/// Their addresses by Slot, as far as Spans; `products`: of the pictures' products, in the order of their numbers.
-void record_addresses(gpu::PassEncoder&, gpu::Pipeline*, const CardPictures&, const Shape&, std::span<const Bytes> slots, std::span<const Bytes> products, std::span<const float> range);
+/// `row`: the pass's table, Slot's Table. Their addresses by Slot, as far as Spans; `products`: of the pictures' products, in
+/// the order of their numbers.
+void record_addresses(gpu::PassEncoder&, gpu::Pipeline*, const graph::TableRow& row, const CardPictures&, const Shape&, std::span<const Bytes> slots, std::span<const Bytes> products, std::span<const float> range);
 void record_bins(gpu::PassEncoder&, gpu::Pipeline*, const CardPictures&, Bytes ref);
 struct RankPush {  // card_moments.slang's
   Bytes cards, tiles;  // `tiles`: those that the dispatch is for, or null for all

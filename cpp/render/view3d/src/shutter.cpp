@@ -465,7 +465,10 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
         for (U s : {moment_step::Ref, moment_step::Bins, moment_step::Tiles, moment_step::Light, moment_step::Spans}) uses.push_back(own(cards + s, Write, cs));
         for (U e = 0; e < pictures.size(); ++e)
           if (pictures[e].first_same == e) uses.push_back({SlotRef::input(Pictures, std::int32_t(e)), Read, cs});
-        return compute(std::move(uses), 8 + U(pictures.size() + CardPictures::kMost) / 14, 0);
+        uses.push_back(own(cards + moment_step::Table, Read, cs));
+        auto p = compute(std::move(uses), 1, 0);
+        p.table = cards + moment_step::Table;
+        return p;
       }
       case ClearBins: return fill(cards + moment_step::Bins);
       case CardBins: {
@@ -782,7 +785,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     if (pictures->drawn)
       for (const auto& drawn : pictures->drawn->laid()) products.push_back(product(kept) + drawn.first);
     const float ranges[] = {depth_range(c.frame, part(0, steps).step), depth_range(c.frame, part(1, steps).step)};
-    moment_step::record_addresses(*e, c.pipelines[card_first + moment_step::WriteAddresses], *pictures, cards_shape, slots, products, ranges);
+    moment_step::record_addresses(*e, c.pipelines[card_first + moment_step::WriteAddresses], c.table(*e), *pictures, cards_shape, slots, products, ranges);
     e->end();
     return;
   }
