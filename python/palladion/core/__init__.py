@@ -7,6 +7,7 @@ from .nodes import (FROM_CURRENT, Avoid, Camera, ColorBy, Dash, Equation, ExprPa
                     GridTrack, Group, ImagePaint, LatticeLines, LayoutPose, Light, LinearGradient, LinearPath, Morph, Node,
                     PaintUse, ParametricCurve, Path, PathSwitch, RadialGradient, SampledCurve, SoftPicture, StepTrail, StopList,
                     Surface, SurfaceKeywordWarning, SurfaceLines, Text, TextStyle, Tracker, Updater, WholePicture)
+from .properties import LINEAR, PLACING, UNPLACED
 from .scene import Blob, Scene
 from .timing import SCENE_START, Flicks, to_flicks
 
@@ -15,4 +16,4 @@ __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "Sampled
            "SCENE_START",
            "ExprPath", "LinearPath", "PathSwitch", "LatticeLines", "Morph", "Dash", "Glyph", "Tracker", "GridTrack", "LayoutPose", "Avoid", "Updater",
            "StepTrail", "ColorBy", "PaintUse", "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture",
-           "WholePicture", "ImagePaint"]
+           "WholePicture", "ImagePaint", "LINEAR", "PLACING", "UNPLACED"]

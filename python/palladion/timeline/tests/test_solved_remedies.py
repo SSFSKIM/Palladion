@@ -121,7 +121,7 @@ def test_the_owner_refusal_satisfied_by_hand_gets_past_it(monkeypatch, needs_sol
 # have conflicting Parallels outside the group (already rejected by the
 # engine on trunk). Separate those too: a valid wire alone isn't a remedy.
 CONFLICTS = {
-    "gen0204": (8,), "gen0309": (3,), "own0063": (5,), "own0116": (3,), "own0152": (8,),
+    "gen0204": (8,), "gen0309": (3,), "own0063": (5,), "own0152": (8,),
     "own0183": (5,), "own0311": (3, 10), "own0432": (7,), "own0434": (4,), "own0558": (5,),
     "own0750": (3,), "own0775": (6, 9), "own0784": (3,),
 }

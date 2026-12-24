@@ -21,6 +21,7 @@ from palladion import Add, AddUpdater, AnimationGroup, Dot, FadeIn, Indicate, Sq
 from palladion.animation import bake, running, updaters
 from palladion.animation.do import Do
 from palladion.animation.updaters import UpdaterRefused
+from palladion.core import UNPLACED
 from palladion.expr import time
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear, smooth
@@ -161,10 +162,8 @@ def test_every_read_of_a_property_goes_through_the_source_but_one_the_call_wrote
         m.shift(C.RIGHT * dt)
         seen["d after"] = m.get_x()  # the call's own write: taken, not the source's
 
-    source = _Fixed({("d", "translation"): (5.0, 0.0, 0.0), ("e", "translation"): (-3.0, 0.0, 0.0)})
-    for k in ("rotation", "angle", "scale"):
-        for n in ("d", "e"):
-            source.values[(n, k)] = {"rotation": (0.0, 0.0, 0.0, 1.0), "angle": (0.0,), "scale": (1.0, 1.0, 1.0)}[k]
+    source = _Fixed({**{(n, k): v for n in ("d", "e") for k, v in UNPLACED.items()},
+                     ("d", "translation"): (5.0, 0.0, 0.0), ("e", "translation"): (-3.0, 0.0, 0.0)})
     writes = bake.Builder(source).call(d, [(step, 0.5)], 0)
     assert seen == {"e before": -3.0, "d before": 5.0, "d after": 5.5}
     ((node, value),) = writes.values()
