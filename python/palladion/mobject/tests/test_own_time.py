@@ -125,6 +125,45 @@ def test_a_round_begins_and_ends_at_a_line(pld_ir) -> None:
     assert near(got[15:], [1.5, 1.6, 7, 7, 1.9, 2.1])
 
 
+F = np.arange(10)  # the frames of a play of a second, and what is shown in them of what was at .4 s at its start
+
+
+@pytest.mark.parametrize("before, play, line, during, after", [
+    ({}, {"frames_held": 2}, {"frames_held": 1}, .4 + F // 2 / 5, 1.4), ({"frames_held": 2}, {"frames_held": [1, 2]}, {"frames_held": 1},
+     .4 + F // 3 * .3 + (F % 3 > 0) / 10, 1.4), ({}, {"loop": .4}, {"loop": None}, F % 4 / 10, 1.4),
+    ({"loop": .4}, {"loop": .8}, {"loop": .3}, (F + 4) % 8 / 10, None), ({"loop": .4}, {"drawings": 2}, {"drawings": None}, F % 4 // 2 / 5, None),
+    ({}, {"time": lambda t: 7}, {"time": None}, 7 + 0 * F, 1.4), ({}, {"time": lambda t: 7}, {"time": lambda t: 8 + t}, 7 + 0 * F, 9.4),
+    ({}, {"speed": 0}, {"speed": 1}, .4 + F / 10 - F * F / 200, .9), ({}, {"delay": .5}, {"delay": 0}, .4 + F / 20, 1.4)])
+def test_a_line_at_the_end_of_a_play_leaves_the_play_as_it_was(pld_ir, before, play, line, during, after) -> None:
+    """The word of the play counts while it plays, though a line right after it says the same word anew."""
+    s = scene(w := runner(**before))
+    s.wait(.4)
+    s.play(w.animate(rate_func=P.linear).set(**play).shift(P.UP), run_time=1)
+    w.set(**line)
+    s.wait(.4)
+    got = places(pld_ir, s)
+    assert near(got[4:14], during)
+    if after is not None:
+        assert near(got[14:], after + np.arange(4) / 10)
+    elif "loop" in line:
+        assert near(got[14:], np.arange(14, 18) % 3 / 10)
+    else:
+        assert near(got[14:], np.arange(14, 18) % 4 / 10)
+
+
+def test_a_layer_on_ones_in_one_on_twos(pld_ir) -> None:
+    s = scene(P.Layer(runner("ones", frames_held=1), face := runner("later"), unsaid := runner("twos", frames_held=3), frames_held=2))
+    unsaid.set(frames_held=None)
+    s.wait(1)
+    face.set(frames_held=1)
+    s.wait(.5)
+    face.set(frames_held=None)
+    s.wait(.5)
+    assert near(places(pld_ir, s, "ones"), T) and near(places(pld_ir, s, "twos"), twos := np.arange(20) // 2 / 5)
+    assert near(places(pld_ir, s, "later"), [*twos[:10], *T[10:15], *twos[15:]])
+    assert scene(runner(frames_held=1)).to_wire() == scene(runner()).to_wire()  # in no other, that is as ever
+
+
 def test_the_layer_itself_goes_by_the_films_time(pld_ir) -> None:
     """A loop doesn't keep it from coming, going and walking on; and a part comes back every round."""
     dot = P.Dot(key="w")
@@ -270,10 +309,107 @@ def test_a_line_reads_a_part_where_its_layer_draws_it(pld_ir) -> None:
     s = scene(w, beside, k)
     s.play(k.animate(rate_func=P.linear).set_value(1.5))
     w.set(speed=2)
-    with pytest.raises(NotImplementedError, match="live.get_center"):
-        w[0].get_center()
-    want = T[:10] / 2 + .5 + T[:10] / 2
+    s.add(P.Dot(key="later").next_to(w[0], P.UP))
+    s.wait(1)
+    shown = np.array([*T[:10] / 2, *(.5 + 2 * T[:10])])
+    want = shown + .5 + np.minimum(shown, 1)
+    assert near(places(pld_ir, s), want) and near(places(pld_ir, s, "q"), want) and near(places(pld_ir, s, "later")[10:], want[10:])
+
+
+HELD = {"held": {"frames_held": 3}, "held in turns": {"frames_held": [1, 3, 2]}, "held, late": {"frames_held": 3, "delay": .17},
+        "round": {"loop": .4}, "slow": {"speed": .5, "delay": -.2}, "on ones": {"frames_held": 1}}
+LAYERS = {
+    "its part moves": lambda d, moves, k, w: P.Layer(d.shift(moves), **w),
+    "it moves and turns": lambda d, moves, k, w: P.Layer(d.shift(P.LEFT), **w).shift(moves).rotate(X.time() * k),
+    "in one that is late": lambda d, moves, k, w: P.Layer(P.Layer(d.shift(moves), **w).shift(moves), delay=.2, speed=2),
+    "around one that is late": lambda d, moves, k, w: P.Layer(P.Layer(d.shift(moves), delay=.2, speed=2), **w),
+    "around one on twos": lambda d, moves, k, w: P.Layer(P.Layer(d.shift(moves), frames_held=2).shift(moves), **w),
+    "in one on twos": lambda d, moves, k, w: P.Layer(P.Layer(d.shift(moves), **w), frames_held=2).shift(moves),
+    "sized about its middle": lambda d, moves, k, w: P.Layer(P.Dot().shift(3 * P.LEFT), d.shift(moves), **w).scale(2)}
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+@pytest.mark.parametrize("words", HELD)
+def test_a_line_reads_a_part_as_it_is_drawn_whatever_the_layers_say_of_their_time(pld_ir, words, layer) -> None:
+    k = P.ValueTracker(.5)
+    LAYERS[layer](d := P.Dot(key="w"), P.RIGHT * (X.time() + X.time() * k.value), k.value, HELD[words])
+    top = d
+    while top.node.parent is not None and (above := next((ref() for ref in top._parents.values()), None)) is not None:
+        top = above
+    s = scene(top, k, P.Dot(key="q").move_to(d.get_center()))
+    s.play(k.animate(rate_func=P.linear).set_value(1.5))
+    s.wait(.3)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    got, want = ([ev.points(key, f)[:, :2].min(0) + ev.points(key, f)[:, :2].max(0) for f in range(13)] for key in ("q", "w"))
+    assert np.allclose(got, want, atol=1e-6) and np.ptp(want, axis=0).max() > .3
+
+
+@pytest.mark.parametrize("words", [*HELD.values(), {"loop": .6, "drawings": 3}, {"time": lambda t: 1 - t}], ids=lambda words: "-".join(words))
+def test_a_part_of_a_layer_that_is_not_in_the_film_is_read_as_it_would_be_drawn(pld_ir, words) -> None:
+    s = scene(P.Dot(key="q").next_to((w := runner(key=None, **words))[0], P.UP), same := w.copy())
+    same[0].node.key = "w"
+    s.wait(1)
+    assert near(places(pld_ir, s, "q"), places(pld_ir, s))
+
+
+def test_a_layer_that_stands_still_at_the_start_is_read_there(pld_ir) -> None:
+    for time in (0, 0.0, lambda t: 0 * t):
+        w = P.Layer(P.Dot(key="w").shift(P.RIGHT * (X.time() + 2)), time=time)
+        s = scene(w, P.Dot(key="q").next_to(w[0], P.UP))
+        s.wait(.5)
+        assert near(places(pld_ir, s), [2] * 5) and near(places(pld_ir, s, "q"), [2] * 5)
+
+
+def test_a_part_of_a_layer_whose_delay_follows_a_value_is_read(pld_ir) -> None:
+    k = P.ValueTracker(0)
+    w = P.Layer(P.Dot(key="w").shift(P.RIGHT * X.time()), P.Dot(key="still").shift(P.LEFT), delay=k.value)
+    beside = P.Dot(key="q").next_to(w[0], P.UP)
+    assert np.allclose(w[1].get_center(), P.LEFT)
+    s = scene(k, w, beside)
+    w.move_to(w.get_center() + P.UP)
+    s.play(k.animate(rate_func=P.linear).set_value(.5))
+    s.wait(1)
+    want = T - np.minimum(T, 1) / 2
     assert near(places(pld_ir, s), want) and near(places(pld_ir, s, "q"), want)
+    for words in ({"delay": (k := P.ValueTracker(.1)).value}, {"time": 0}):  # each another time than the scene's
+        s = scene(P.Layer(dot := P.Dot(key="w"), **words), *([k] if "delay" in words else []))
+        s.play(dot.animate.shift(P.UP))
+        with pytest.raises(DiagnosticError, match="keeps time of its own.*live"):
+            dot.get_center()
+        s.to_wire()
+
+
+def test_what_a_part_is_put_by_in_its_own_layer_is_in_their_time(pld_ir) -> None:
+    """A line that sizes a part about its middle, or puts another beside it, reads where it is as both of them see it."""
+    for words, shown in (({"delay": .4}, T[:10] - .4), ({"loop": .5}, T[:10] % .5), ({"frames_held": 3}, np.arange(10) // 3 * .3),
+                         ({"frames_held": 2, "speed": 2}, np.arange(10) // 2 * .4)):
+        w = P.Layer(P.Dot(key="w").shift(P.RIGHT * X.time()), **words)
+        w[0].scale(2)
+        w.add(P.Dot(key="q").next_to(w[0], P.UP))
+        s = scene(w)
+        s.wait(1)
+        assert near(places(pld_ir, s), shown) and near(places(pld_ir, s, "q"), shown)
+
+
+def test_what_is_put_by_a_part_after_a_play_of_its_layer_or_copied_with_it_follows_it(pld_ir) -> None:
+    lead = P.Dot().shift(P.RIGHT * X.time())
+    w = P.Layer(lead, part := P.Dot(key="w").shift(P.RIGHT * lead.live.get_center()[0]))
+    s = scene(w)
+    s.play(w.animate.shift(P.UP), run_time=.5)
+    w.set(speed=2, frames_held=3)
+    s.add(P.Dot(key="q").next_to(part, P.UP))
+    s.wait(1)
+    got = places(pld_ir, s)
+    assert near(got[5:], .5 + np.arange(10) // 3 * .6) and near(places(pld_ir, s, "q")[5:], got[5:])
+
+    w = P.Layer(P.Dot(key="w").shift(P.RIGHT * X.time()), delay=.4)
+    both = P.VGroup(w, P.Dot(key="q").next_to(w[0], P.UP))
+    other = both.copy()
+    other[0].set(delay=.1), setattr(other[0][0].node, "key", "w2"), setattr(other[1].node, "key", "q2")
+    s = scene(both, other)
+    s.wait(1)
+    for a, b, late in (("w", "q", .4), ("w2", "q2", .1)):
+        assert near(places(pld_ir, s, a), T[:10] - late) and near(places(pld_ir, s, b), T[:10] - late)
 
 
 def test_a_line_after_a_play_of_a_part_does_not_say_where_it_is(pld_ir) -> None:
@@ -312,9 +448,31 @@ def test_a_copy_goes_on_as_the_first_one_does(pld_ir) -> None:
     assert near(first[there], [*going[:4], going[3]])
     assert near(places(pld_ir, s, "same")[there], going) and near(places(pld_ir, s, "late")[there], going - .2)
     assert near(places(pld_ir, s, "fast")[there], [*going[:4], going[3] + .3])
+    s = scene(w := runner())  # where a line has said the word first
+    s.wait(.5)
+    w.set(speed=.5)
+    s.wait(.5)
+    s.add(same := w.copy())
+    same[0].node.key = "same"
+    s.wait(.5)
+    assert near(places(pld_ir, s)[10:], .75 + np.arange(5) / 20) and near(places(pld_ir, s, "same")[10:], .75 + np.arange(5) / 20)
     w = P.Layer(P.Dot(), delay=.1)
     c = w.copy().set(speed=3)
     assert (w.delay, w.speed, c.delay, c.speed, c.loop, c.frames_held) == (.1, 1, .1, 3, None, 1)
+
+
+@pytest.mark.parametrize("words", [{"frames_held": 3}, {"delay": .2}, {"speed": .5, "frames_held": 2}, {}], ids=lambda words: "-".join(words))
+def test_a_copy_of_a_part_alone_is_drawn_as_that_part_is(pld_ir, words) -> None:
+    """In a layer that turns, grows and moves by itself, in one that keeps the time said."""
+    inner = P.Layer(P.Square(.5, key="part").shift(P.RIGHT), frames_held=2, loop=.5)
+    inner.rotate(X.time()).shift(P.UP * X.time())
+    w = P.Layer(inner, **words).rotate(X.time() / 2, about_point=P.ORIGIN)
+    alone = inner[0].copy()
+    alone.node.key = "alone"
+    s = scene(w, alone)
+    s.wait(1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert all(np.allclose(ev.points("alone", f), ev.points("part", f), atol=1e-6) for f in range(10))
 
 
 # -- one frame, and a scene that says nothing of it ----------------------------------------------------------------------------

@@ -645,12 +645,12 @@ def _put(ends: list) -> None:
         setattr(n, prop, v if len(v) > 1 else v[0])
 
 
-def restate(h, kind: str, given, changes: dict) -> None:
-    """Says of `h`, a state of an object at a line of the script, what an animation has left it with."""
+def restate(h, kind: str, given, changes: dict, of) -> None:
+    """Says of `h`, the state of the object `of` at a line of the script, what an animation has left it with."""
     if kind == "time":
         from .own_time import restate
 
-        restate(h, changes)
+        restate(h, changes, of)
         return
     _put(say(h, kind, given, changes, later=False, whole=True))
 

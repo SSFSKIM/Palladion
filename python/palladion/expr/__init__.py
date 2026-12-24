@@ -294,14 +294,20 @@ _CONVERSIONS = ("float()", "int()", "an integer use", "bool()", "format()", "rou
 _REACTIVE_GENERIC = "keep it an expression (attach it to a property, or use where() for a choice)"
 _REACTIVE_FORMS: dict[str, str] = {}
 
-# Two nodes of Python's own, which no package holds: the timeline's compile writes each out in the
-# engine's operations once the solve has said when everything plays (`timeline/moments.py`). `AT`
-# is its first operand as it is at the second, a time (`ago`), and `SINCE` the scene's time less
-# its owner's, a point of the timeline (`time(since=...)`). Both read the time, and their operands
-# are operands like any other, so whatever looks for what an expression reads finds it.
-AT, SINCE = 254, 255
-_OP_NAMES.update({AT: "at", SINCE: "since"})
-moments_made = False  # whether this process made either: a compile looks for them only then
+# Three nodes of Python's own, which no package holds: the timeline's compile writes each out in the
+# engine's operations once the solve has said when everything plays (`timeline/moments.py`).
+# - `AT` is its first operand as it is at the second, a time (`ago`). A third, a `DRAWN`, says which
+#   layer's part reads it there.
+# - `SINCE` is the scene's time less its owner's, a point of the timeline (`time(since=...)`).
+# - `DRAWN` is the time at which its owner, a layer that keeps time of its own (`mobject/own_time.py`'s
+#   `Keeper`), is drawn at its operand, a time around that: the layer itself (index 0, by `frames_held`),
+#   or what it holds (index 1, by the other words), whose operand is the layer's time.
+# All read the time, and their operands are operands like any other, so whatever looks for what an
+# expression reads finds it.
+DRAWN, AT, SINCE = 253, 254, 255
+_OP_NAMES.update({DRAWN: "drawn", AT: "at", SINCE: "since"})
+_MOMENTS = {DRAWN: "where a layer with time of its own is drawn", AT: "ago(...)", SINCE: "time(since=...)"}
+moments_made = False  # whether this process made one: a compile looks for them only then
 
 
 def set_reactive_form(what: str, text: str) -> None:
@@ -1067,7 +1073,7 @@ _EVAL = _EvalRules({
     Op.Or: lambda a, b: _f(a != 0 or b != 0), Op.Mod: _mod,
     # Before the timeline is solved, at the values a scene starts with: a value was what it starts as,
     # and what `since` names begins.
-    AT: lambda v, when: v, SINCE: lambda now: now,
+    AT: lambda v, *when: v, SINCE: lambda now: now, DRAWN: lambda now: now,
 })
 
 
@@ -1176,8 +1182,8 @@ class Graph(_NODES.Graph):
                              "(Graph.write(b, tables)); a bare graph has no resources")
         if self.unbound is not None:
             raise ValueError("a loop variable is used outside its loop")
-        if moments_made and (e := next((e for e in self.nodes if e.op in (AT, SINCE)), None)) is not None:
-            raise NotImplementedError(f"{'ago(...)' if e.op == AT else 'time(since=...)'} in a value the timeline "
+        if moments_made and (e := next((e for e in self.nodes if e.op in _MOMENTS), None)) is not None:
+            raise NotImplementedError(f"{_MOMENTS[e.op]} in a value the timeline "
                                       "does not write out: give it to a ValueTracker, and read the tracker there")
         if self._meets(b):
             return b.ExprGraph(*self.records(tables))

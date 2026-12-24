@@ -346,6 +346,6 @@ class Cut:
             for h, prop, result, style in self.writes:
                 self.state.settle_field(self.item, h, prop, result, style, self.reason)
             for h, kind, given, changes in self.casts:
-                restate(self.state.touch(h), kind, given, changes)
+                restate(self.state.touch(h), kind, given, changes, h)
             for placed in vars(self.item).get("_placed_in", ())[-1:]:  # what `place_in` leaves an object knowing
                 placed.settle(self.state, self.item.mobjects[0])

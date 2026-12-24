@@ -1982,6 +1982,8 @@ class ScriptState:
             if "_play_site" not in vars(of):
                 return 0.0  # as `since` begins (`expr.time`)
             raise _ValueUnknown("its value follows the seconds since an action, which only the build knows")
+        if e.op == X.DRAWN:
+            raise _ValueUnknown("its value follows a part of a layer that keeps time of its own, which only the build knows")
         raise _ValueUnknown("its value follows what another was a moment ago, which only the build knows")
 
     def _time(self) -> float:

@@ -110,7 +110,7 @@ def of_frame(core, at) -> Reached | None:
 
 def _at(e: Expr, seconds: float, frame: int = 0) -> float | None:
     """The number `e`, an expression of time, is at `seconds`, its parameter `frame`; None where it takes more to say."""
-    if X.holds(e, Op.Read, X.AT, X.SINCE):
+    if X.holds(e, Op.Read, X.DRAWN, X.AT, X.SINCE):
         return None
     v, = X.replace_leaves([e], lambda x: seconds if x.op == Op.Time else frame if x.op == Op.Param else None)
     got = float(v)
@@ -418,7 +418,7 @@ class Reached:
         varying = [e for e in exprs if e.has_time]  # as a read does
         if not varying:
             return
-        if t != ALL and X.moments_made and (past := [e for e in varying if X.holds(e, X.AT)]):
+        if t != ALL and X.moments_made and (past := [e for e in varying if X.holds(e, X.AT, X.DRAWN)]):
             self._read(n, past, ALL, ALL)  # what an `ago` reads is of an earlier instant, which may itself vary
         own = () if n is None else self._domains(n)
         key = t, captured, *map(id, own)

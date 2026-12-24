@@ -482,7 +482,7 @@ P.run(scene)
 - **`loop=1.2`** begins again every 1.2 s, and `drawings=12` holds a round to twelve pictures. **`delay=.3`** is that much later, and `speed=.5` half as fast.
 - **`time=lambda t: ...`** is any other time in place of these, a function of the scene's seconds: `clouds.set(time=lambda t: 3*X.sin(t/3))` goes to and fro.
 - These go by what the layer *holds*. The layer itself is moved, faded and turned by the film as ever, so a walker that comes round walks on. A play that moves a part is in the layer's time: in a round, say it before the round is over.
-- After a play, `friend.set(speed=.5)` is from that line on, and nothing jumps; `walker.animate.set(speed=0)` slows it to a stop. A new `delay`, `loop` or `drawings` counts at once. What follows a part (`always`, `.live`) follows it where it is drawn.
+- After a play, `friend.set(speed=.5)` is from that line on, and nothing jumps; `walker.animate.set(speed=0)` slows it to a stop. A new `delay`, `loop` or `drawings` counts at once. What is put beside a part, or follows it (`always`, `.live`), goes by where that is drawn.
 
 ### Artwork from an SVG file
 

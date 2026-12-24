@@ -23,7 +23,7 @@ from . import effects
 from . import stepping as _stepping
 from .handle import Mobject
 from .membership import _PROBE, _affine, last_held, owner_of
-from .own_time import OwnTimeMixin, seen
+from .own_time import OwnTimeMixin, held, seen
 from .owner import LayoutOwner, Owner
 from .stepping import CALL
 from .frame import Turned, add, mul
@@ -191,7 +191,14 @@ class Layer(OwnTimeMixin, Owner):
         return not any(member is p for p in self._parts())
 
     def _member_groups(self, member, groups: list) -> list:
-        return super()._member_groups(member, seen(self, member, groups) if "_own_time" in self.__dict__ and self._boxed(member) else groups)
+        if "_own_time" not in self.__dict__:
+            return super()._member_groups(member, groups)
+        return held(self, super()._member_groups(member, seen(self, member, groups) if self._boxed(member) else groups))
+
+    def _member_edits(self, member, edits: list, own: list) -> list:
+        if "_own_time" not in self.__dict__:
+            return edits + own
+        return held(self, (seen(self, member, edits) if self._boxed(member) else edits) + own)
 
     def _copied(self) -> None:
         super()._copied()

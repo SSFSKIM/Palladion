@@ -18,12 +18,12 @@ an ease is any function."""
 from __future__ import annotations
 
 import math
+from typing import NamedTuple
 
 import numpy as np
 
 from palladion import expr as X
 from palladion.core import Group, Tracker
-from palladion.core.nodes import ReadTarget
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr.containers import expressions, mapped
 from palladion.ir import schema_fb as fb
@@ -36,7 +36,7 @@ from .values import fold, is_expr
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
 
-WORDS = {"delay": 0.0, "speed": 1.0, "loop": 0.0, "drawings": 0.0, "time": 0.0, "frames_held": 1.0}  # and what each is unsaid
+WORDS = {"delay": 0.0, "speed": 1.0, "loop": 0.0, "drawings": 0.0, "time": 0.0, "frames_held": 0.0}  # and what each is unsaid
 _SOON = 1e-7  # seconds: far under a frame, and over what the sums round
 _STEPS = 96  # at least, of the table of a speed that eases, some of them to each frame
 
@@ -78,9 +78,9 @@ def _taken(word: str, v):
         if not is_expr(v) and not math.isfinite(v):
             raise ValueError(f"time= is a finite number of seconds, not {v}")
         return None, X.lift(v)
-    if word == "frames_held":
+    if word == "frames_held":  # unsaid, it is held as the layer around it is
         if v is None:
-            return 1.0, None
+            return WORDS[word], None
         holds = tuple(v) if isinstance(v, (list, tuple)) else (v,)
         if not holds or any(isinstance(h, bool) or is_expr(fold(h)) or float(h) != int(h) or h < 1 for h in holds):
             raise ValueError(f"frames_held= is how many frames each drawing is held, a whole number from 1, or a list of them that "
@@ -131,7 +131,6 @@ def say(h, changes: dict, later: bool) -> list:
             number = -float(len(words[w].forms))
         out.append((words[w], "value", (number, 0.0)))
     h.__dict__["_said_time"] = said
-    h.__dict__["_time_turns"] = later or h.__dict__.get("_time_turns", False)
     if len(words) != len(h.__dict__.get("_own_time", {})):
         h.__dict__["_own_time"] = words
         _lay(h)
@@ -152,72 +151,151 @@ def _lay(h) -> None:
                 follow(p)
 
 
-def restate(h, changes: dict) -> None:
-    """Says of `h`, the state of a layer at a line of the script, what an animation has left it with."""
+def restate(h, changes: dict, of) -> None:
+    """Says of `h`, the state of the layer `of` at a line of the script, what an animation has left it with."""
     from .effects import _put
 
     _put(say(h, changes, later=False))
-    h.__dict__["_time_turns"] = True
+    for w, word in h.__dict__.get("_own_time", {}).items():
+        if word.like is None and w in of.__dict__.get("_own_time", {}):  # said since that state was made
+            word.like, word.unseen = of.__dict__["_own_time"][w].me, True
 
 
 def shown(h) -> bool:
-    """Whether what the layer `h` holds is drawn at another time than the scene's."""
-    return any(w != "frames_held" and v != WORDS[w] for w, v in h.__dict__.get("_said_time", {}).items())
+    """Whether what the layer `h` holds is drawn at another time than the layer itself is."""
+    said = {w: fold(v) for w, v in h.__dict__.get("_said_time", {}).items() if w not in ("time", "frames_held")}
+    return h.time is not None or any(is_expr(v) or v != WORDS[w] for w, v in said.items())
 
+
+# Where a part is, as a line of the script reads it, is an expression, which goes on to be read wherever the line puts it. What
+# in it goes by the time goes by the time at which the layers above the part draw it. Each layer on the way up says so, of what
+# it holds (`seen`) and then of all of it (`held`), by `expr.DRAWN`. What that time is, is worked out once the timeline is
+# solved and what the words say over the film is known, for whoever reads it then: to another part of the layer it is the time
+# they share (`moments._Moments._drawn`).
 
 def seen(h, part, groups: list) -> list:
     """`groups`, the points of `part` of the layer `h` with their offsets, as a line of the script reads them: what in them goes
     by the time goes by the layer's own. (What a play has made of a part is refused where the script asks,
     `ScriptState.answer`.)"""
+    return _drawn(h, groups, 1) if shown(h) else groups
+
+
+def held(h, groups: list) -> list:
+    """`groups`, points in the layer `h` where the layer lies, as a line of the script reads them: a drawing of it is held for
+    some frames, its place included."""
+    return _drawn(h, groups, 0) if "frames_held" in h.__dict__.get("_own_time", {}) else groups
+
+
+def _drawn(h, groups: list, inside: int) -> list:
     from . import plain_reads
-    from .frame import Placed, Turned
 
-    if plain_reads._OFF or not shown(h):
-        return groups
-
-    def held(a) -> tuple:
-        """What in the points `a` can follow a value."""
-        if not isinstance(a, Placed):
-            return (a,)
-        turn = (a.M.angle, a.M.quaternion) if isinstance(a.M, Turned) else ()
-        return a.M, a.c, a.size, turn
-
-    varying = [e for a, off in groups for e in expressions((held(a), off), []) if e.has_time]
+    varying = [] if plain_reads._OFF else [e for a, off in groups for e in expressions((_follows_values(a), off), []) if e.has_time]
     if not varying:
         return groups
-    if h.__dict__.get("_time_turns"):
-        raise NotImplementedError(f"where a part of {h!r} is follows the time, and the time {h!r} keeps for it changes in the film: "
-                                  "read where it is drawn, `part.live.get_center()`, or say how it lies before the film")
-    now, new = _now(h), {}
-    reader = X.read(ReadTarget(part.node, "property", Group.visible.pid, 0, False))  # what is read in them is as the part sees it
-    for e in varying:
-        if X.holds(e, X.Op.Read, X.AT, X.SINCE):
-            X.moments_made = True
-            new[id(e)] = X.Expr(X.AT, e.type, (e, now, reader), 0.0, 0, X.call_site())
+    X.moments_made = True
+    now, layer = X.time(), _keeper(h)
+
+    def time(t):
+        return X.Expr(X.DRAWN, t.type, (t,), 0.0, inside, layer)
+
+    done, stack = {}, [(e, False) for e in varying]
+    while stack:
+        x, ready = stack.pop()
+        if id(x) in done:
+            continue
+        if x.op == X.DRAWN and not x.index:  # a layer in this one is held: all is, first, and the innermost counts
+            done[id(x)] = time(x) if inside else x
+        elif x is now:
+            done[id(x)] = time(x)
+        elif x.op == X.Op.Read or x.op == X.AT and len(x.args) == 2:  # as a part sees it, or saw it a moment ago
+            done[id(x)] = X.Expr(X.AT, x.type, (x, time(now), time(now)), 0.0, 0, x.owner if x.op == X.AT else X.call_site())
+        elif not x.has_time:
+            done[id(x)] = x
+        elif not ready:
+            stack += [(x, True), *((a, False) for a in (x.args[1:2] if x.op == X.AT else x.args))]
         else:
-            new[id(e)], = X.replace_leaves([e], lambda x: now if x.op == X.Op.Time else None)
+            args = (x.args[0], done[id(x.args[1])], x.args[2]) if x.op == X.AT else tuple(done[id(a)] for a in x.args)
+            done[id(x)] = X.Expr(x.op, x.type, args, x.value, x.index, x.owner)
+    return _given(groups, done)
+
+
+class Keeper(NamedTuple):
+    """A layer that keeps time of its own, as `expr.DRAWN` names it: its node, and the words that say the time."""
+
+    node: object
+    words: tuple
+
+    def time(self, inside: int):
+        """What the words say, of a layer that the film doesn't hold, so that nothing there changes them: `Node.own_time`
+        (`inside`) or `Node.shown_frame`, or None."""
+        said = {w.word: (w, fold(w.base("value")[0])) for w in self.words}
+
+        def at(name: str):
+            return said[name][1] if name in said else WORDS[name]
+
+        def form(name: str):
+            return said[name][0].forms[round(-at(name)) - 1]
+
+        if not inside:
+            n = at("frames_held")
+            return None if not n else _held(X.param(0), form("frames_held") if n < 0 else (round(n),))
+        e = form("time") if at("time") else _line(at("speed"), at("delay"))
+        return _round(e, at("loop"), at("drawings")) if at("loop") and not at("time") else e
+
+
+def _keeper(h) -> Keeper:
+    """The layer that `h` is, or that it is the state of at a line of the script: the one the film shows."""
+    words = []
+    for word in h.__dict__["_own_time"].values():
+        while word.unseen and word.like is not None:
+            word = word.like
+        words.append(word)
+    return Keeper(words[0].of, tuple(words))
+
+
+def _follows_values(a) -> tuple:
+    """What in the points `a` of a group, or in the matrix of an edit, can follow a value."""
+    from .frame import Placed, Turned
+
+    M = a.M if isinstance(a, Placed) else a
+    turn = (M.angle, M.quaternion) if isinstance(M, Turned) else ()
+    return (M, turn, a.c, a.size) if isinstance(a, Placed) else (M, turn)
+
+
+def _given(groups: list, new: dict) -> list:
+    """`groups` with the expression `new[id(e)]` for each `e` in them that changes."""
+    from .frame import Placed, Turned
+
     out = []
     for a, off in groups:
-        got = mapped(held(a), new)
-        if isinstance(a, Placed):
-            M, c, size, turn = got
-            if turn:
-                M = np.array(M, dtype=object).view(Turned)
-                M.axis, (M.angle, M.quaternion) = a.M.axis, turn
-            out.append((Placed(a.points, M, c, size), mapped(off, new)))
-        else:
-            out.append((got[0], mapped(off, new)))
+        was = a.M if isinstance(a, Placed) else a
+        M, turn, *place = mapped(_follows_values(a), new)
+        if turn and M is not was:
+            M = M.view(Turned)
+            M.axis, (M.angle, M.quaternion) = was.axis, turn
+        out.append((Placed(a.points, M, *place) if place else M, mapped(off, new)))
     return out
 
 
-def _now(h):
-    """The time of what `h` holds, as nothing on the timeline changes it."""
-    words = h.__dict__["_own_time"]
-    said = {w: fold(words[w].base("value")[0]) if w in words else unsaid for w, unsaid in WORDS.items()}
-    if said["time"]:
-        return words["time"].forms[int(-said["time"]) - 1]
-    e = _line(said["speed"], said["delay"])
-    return _round(e, said["loop"], said["drawings"]) if said["loop"] else e
+def of_copies(e, memo: dict):
+    """The expression `e` as a copy holds it: the layers it is drawn in are their copies, where they were copied with it
+    (`copying.rebind_reads`)."""
+    done, stack = {}, [(e, False)]
+    while stack:
+        x, ready = stack.pop()
+        if id(x) in done:
+            continue
+        if not x.args:
+            done[id(x)] = x
+        elif not ready:
+            stack += [(x, True), *((a, False) for a in x.args)]
+        else:
+            args, owner = tuple(done[id(a)] for a in x.args), x.owner
+            if x.op == X.DRAWN and id(owner.node) in memo:
+                owner = Keeper(memo[id(owner.node)], tuple(memo.get(id(w), w) for w in owner.words))
+            same = owner is x.owner and all(a is b for a, b in zip(args, x.args, strict=True))
+            done[id(x)] = x if same else X.Expr(x.op, x.type, args, x.value, x.index, owner)
+    return done[id(e)]
 
 
 def _word(name: str, what: str) -> property:
@@ -280,7 +358,8 @@ def lower(compiler) -> None:
     from palladion.timeline.moments import _Moments
 
     film = _Film(compiler, _Moments(compiler))
-    for said in words.values():
+    compiler.__dict__["_keepers"] = words.keys()
+    for said in words.values():  # a layer before those in it
         node = next(iter(said.values())).of
         if (held := said.pop("frames_held", None)) is not None:
             node.shown_frame = film.holds(held)
@@ -334,8 +413,8 @@ class _Film:
         return None if like is None else max((e for _, e, line in self._spans(like) if line < word.at), default=None)
 
     def _value(self, word: Word, flicks: int, side: str = "now"):
-        """What `word` holds from an instant on, or (`side` "left") just before it: a number, or the expression of a delay that
-        follows one."""
+        """What `word` holds from an instant on, or (`side`, as `moments._When` has it) just before it, or once the lines there
+        have said it and before a play that starts there: a number, or the expression of a delay that follows one."""
         from palladion.timeline.moments import _When
 
         self.moments.reader = word  # it changes in the time around the layer
@@ -345,26 +424,31 @@ class _Film:
         return fold(self.moments.property(word, "value", 0, _When(flicks / FLICKS_PER_SECOND, flicks, side)))
 
     def _steps(self, word: Word) -> list:
-        """What a word that changes at once holds, as (from which Flick, the number)."""
+        """What a word that changes at once holds, as (from which Flick, the number). A play counts from its start as it ends,
+        before a line there says something else."""
         out = [(0, self._value(word, 0, "left"))]
         for start, end, _ in self._spans(word):
-            if (v := self._value(word, end)) != out[-1][1]:
+            if (v := self._value(word, end, "left" if end > start else "capture")) != out[-1][1]:
                 out.append((start, v))
         return out
 
     # -- the frame shown ----------------------------------------------------------------------------------------
     def holds(self, word: Word):
-        """`shown_frame`, None where every frame shows its own. A drawing is held from the frame on at which that was said."""
-        k = X.param(0)
+        """`shown_frame`, None where every frame shows its own. A drawing is held from the frame on at which that was said, and
+        where nothing is, as in the layer around."""
+        k, around = X.param(0), word.of.parent
+        while around is not None and around.shown_frame is None:
+            around = around.parent
+        unsaid = k if around is None else around.shown_frame
         pieces = []
         for flicks, n in self._steps(word):
             first = flicks // self.frame
-            of = word.forms[int(-n) - 1] if n < 0 else (int(n),)
-            pieces.append((first, k if of == (1,) else _held(k - first, of) + first if first else _held(k, of)))
+            of = word.forms[round(-n) - 1] if n < 0 else (round(n),)
+            pieces.append((first, unsaid if not n else k if of == (1,) else _held(k - first, of) + first if first else _held(k, of)))
         out = pieces[-1][1]
         for (_, e), (until, _) in zip(pieces[-2::-1], pieces[:0:-1], strict=True):
             out = X.where(k < until, e, out)
-        return None if out is k else out
+        return None if out is k and around is None else out
 
     # -- the time shown -----------------------------------------------------------------------------------------------
     def time(self, said: dict):
@@ -374,7 +458,7 @@ class _Film:
         out = until = None
         for t in sorted({t for s in (*steps.values(), sums) for t, _ in s}, reverse=True):
             form, loop, drawings = (_at(steps[w], t) if w in steps else 0.0 for w in ("time", "loop", "drawings"))
-            e = said["time"].forms[int(-form) - 1] if form else _at(sums, t)
+            e = said["time"].forms[round(-form) - 1] if form else _at(sums, t)
             e = _round(e, loop, drawings) if loop and not form else e
             out = e if out is None else X.where(X.time() < until / FLICKS_PER_SECOND - _SOON, e, out)
             until = t
@@ -483,7 +567,7 @@ class _Film:
             stack.extend(() if n.keeps_time() else n.children)
             clips += [(self._span(c)[0], c, n) for c in n.clips()]
         clips = [c for c in clips if c[0] > 0]
-        if not clips or X.holds(inner.own_time, X.Op.Read, X.AT, X.SINCE):
+        if not clips or X.holds(inner.own_time, X.Op.Read, X.DRAWN, X.AT, X.SINCE):
             return
         from palladion.core.reach import _at as at_time
         from palladion.ir.diagnostics import DiagnosticError

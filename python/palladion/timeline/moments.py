@@ -1,5 +1,6 @@
-"""A value a moment ago (`expr.ago`) and the time since a point of the timeline
-(`expr.time(since=...)`), written out in the engine's own operations.
+"""A value a moment ago (`expr.ago`), the time since a point of the timeline
+(`expr.time(since=...)`) and the time at which a layer is drawn that keeps its own
+(`expr.DRAWN`), written out in the engine's own operations.
 
 An engine expression reads the state of its own instant alone. What a property was at
 another instant is known all the same once the timeline is solved: each of its clips says
@@ -85,7 +86,7 @@ class _When:
 
 
 def settle(compiler) -> None:
-    """Writes out every `ago` and `time(since=...)` the scene's nodes and clips hold."""
+    """Writes out every `ago`, `time(since=...)` and time of a layer's own that the scene's nodes and clips hold."""
     if not X.moments_made:
         return
     moments = _Moments(compiler)
@@ -139,7 +140,7 @@ class _Moments:
         new = {}
         for e in expressions(v, []):
             if id(e) not in self.plain and id(e) not in new:
-                if X.holds(e, X.AT, X.SINCE):
+                if X.holds(e, X.DRAWN, X.AT, X.SINCE):
                     new[id(e)] = self.at(e, None, clip=clip)
                 else:
                     self.plain[id(e)] = e
@@ -157,11 +158,16 @@ class _Moments:
                 continue
             if x.op == X.AT:
                 site, reader = self.site, self.reader
-                self.site, then = x.owner, self._then(x.args[1], when, params, clip)
-                if len(x.args) == 3:  # as a part of a layer sees it, at an instant of that layer's time
-                    self.reader = x.args[2].owner.node
+                self.site = x.owner
+                if len(x.args) == 3:  # as a layer with time of its own sees it, or what it holds, at an instant of that time
+                    then = self._instant(self.at(x.args[1], when, params, clip), "now")
+                    self.reader = _keeps(x.args[2])
+                else:
+                    then = self._then(x.args[1], when, params, clip)
                 done[id(x)] = X.lift(self.at(x.args[0], then, params, clip))
                 self.site, self.reader = site, reader
+            elif x.op == X.DRAWN:
+                done[id(x)] = X.lift(self._drawn(x, self.at(x.args[0], when, params, clip)))
             elif x.op == X.SINCE:
                 done[id(x)] = X.lift(self.at(x.args[0], when, params, clip) - self._seconds_of(x.owner))
             elif not x.args:
@@ -245,27 +251,47 @@ class _Moments:
             self.reader = reader
         return self.carried[key][0]
 
+    def _drawn(self, x, t):
+        """The time that the `DRAWN` `x` is at `t`, a time around its layer: `t` itself where the reader is in that, whose time
+        it is."""
+        node = _keeps(x)
+        if any(n is node for n in _own_times(self.reader)):
+            return t
+        e = node.own_time if x.index else node.shown_frame
+        if id(x.owner.node) not in self.compiler.__dict__.get("_keepers", ()):  # the film doesn't hold it
+            e = x.owner.time(x.index)
+        if e is None:
+            return t
+        reader, when = self.reader, self._instant(t, "now")
+        when = self._through(e, node.parent, when) if x.index else self._hold([], e, node.parent, when)
+        self.reader = reader
+        return when.time
+
     def _carry(self, own: list, when: _When) -> _When:
-        frame = self.compiler.core.frame
-        second = frame / FLICKS_PER_SECOND  # of a frame
         held = max((i for i, n in enumerate(own) if n.shown_frame is not None), default=None)
         if held is not None:  # the innermost counts, at the start of the frame
-            k = when.flicks // frame if when.flicks is not None else X.floor(when.time / second + _SOON)
-            start = _When(k * second, None if when.flicks is None else k * frame, when.side)
-            for n in own[:held]:
-                start = self._through(n, start)
-            self.reader = own[held].parent
-            k = X.floor(self.at(own[held].shown_frame, start, {0: k}) + .5)
-            when = self._instant(k * second, when.side)
+            when = self._hold(own[:held], own[held].shown_frame, own[held].parent, when)
         for n in own:
-            when = self._through(n, when)
+            when = self._through(n.own_time, n.parent, when)
         return when
 
-    def _through(self, node, when: _When) -> _When:
-        if node.own_time is None:
+    def _hold(self, around: list, shown, by, when: _When) -> _When:
+        """`when` at the start of the drawing that is shown then, as `shown`, read by the node `by`, says of a frame."""
+        frame = self.compiler.core.frame
+        second = frame / FLICKS_PER_SECOND  # of a frame
+        k = when.flicks // frame if when.flicks is not None else X.floor(when.time / second + _SOON)
+        start = _When(k * second, None if when.flicks is None else k * frame, when.side)
+        for n in around:
+            start = self._through(n.own_time, n.parent, start)
+        self.reader = by
+        k = X.floor(self.at(shown, start, {0: k}) + .5)
+        return self._instant(k * second, when.side)
+
+    def _through(self, own, by, when: _When) -> _When:
+        if own is None:
             return when
-        self.reader = node.parent
-        return self._instant(self.at(node.own_time, when), when.side)
+        self.reader = by
+        return self._instant(self.at(own, when), when.side)
 
     def _instant(self, t, side: str) -> _When:
         t = X.lift(t)
@@ -434,6 +460,13 @@ def _own_times(node) -> list:
             out.append(node)
         node = node.parent
     return out[::-1]
+
+
+def _keeps(drawn):
+    """The node whose time a `DRAWN` is: a layer, or where its words say another time for what it holds, the group of that
+    (`mobject.own_time.lower`)."""
+    layer = drawn.owner.node
+    return next((c for c in layer.children if c.type_name == "OwnTime" and c.own_time is not None), layer) if drawn.index else layer
 
 
 def _plain(node) -> bool:
