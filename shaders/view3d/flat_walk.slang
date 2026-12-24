@@ -47,7 +47,7 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
     Flat f;
     f.z = float3(0), f.samples = 0u, f.draw = c.draw, f.spot = cardSpot(gRes.shaded, cards, c, uint2(p));
     if ((f.spot.word & 7u) == LAYER_EMPTY) return f;
-    const DrawRec q = gScene.draws[gScene.draws[c.draw].meta.w];
+    const DrawRec q = gScene.draws[cardOf(c.draw).look.meta.w];
     f.z = cardPlaneDepth(q.mvp[0], q.mvp[1], q.mvp[2], q.mvp[3], p);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const float at = f.depth(s);

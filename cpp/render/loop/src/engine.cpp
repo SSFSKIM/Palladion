@@ -2730,6 +2730,11 @@ graph::InstanceContext Engine::contextOf(const JobRt& j, const Described& d) con
   }
   // frame_at stays unset, in every context: no neighbour context is built yet (S11), and a plan that needs one is refused
   // (buildInstance).
+  if (!d.others.empty())  // the description outlives the context
+    c.node_frame = [&others = d.others](const ir::Hash& node) -> const void* {
+      const auto it = others.find(node);
+      return it == others.end() ? nullptr : it->second->context();
+    };
   c.pipelines = j.job.pipelines;
   c.device = &dev_;
   return c;

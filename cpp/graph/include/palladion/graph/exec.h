@@ -125,6 +125,12 @@ struct Form {
   ///   - a retry carries no private one over from the attempt before it, and makes it again.
   /// Of a form whose every component is a Structure (Registry::add_form).
   bool names_inputs = false;
+  /// Its records lie where those of its producer's inputs do, and are read by their places. An input that is made again
+  /// may lay its own out in another order (a list that many threads add to at once), and after an overflow the inputs may
+  /// be made again though they were clean: they were sent with what failed. So a retry carries no product of the form from
+  /// the attempt before it, and makes it again over the inputs that it has. Between frames the kind says the same by its
+  /// reuse (Reuse::Frame).
+  bool lies_as_inputs = false;
   // A frame that makes such products makes many, each with much scratch: the scheduler lets its own unit write them
   // (Resolution::own_unit), so that they share it, also where other frames wait for them. No key or plan has this.
   bool together = false;
@@ -896,7 +902,8 @@ struct RecordContext {
   ///   - The use became several graph uses (every component of a form that has more, a product in parts, every element),
   ///     and `ask` names no part, or one past the last. Of structures asked for rays part 0 is their own, and the others
   ///     are those that they name (Form::names_inputs).
-  /// Where a template names a slot twice, either use gives the same memory; `use` gives the first.
+  /// Where a template names a slot twice, the first use that has what is asked answers. The two may differ in their
+  /// parts (one of them kPerRepetition), and which of them answered isn't told: name such a slot by its place in `uses`.
   ///
   /// A callback that serves many passes, and gives each what it names, asks `names` first. What it then leaves 0 is its
   /// own to answer for.
@@ -919,6 +926,9 @@ struct RecordContext {
   /// Refused, naming the range; `record` then fails with that refusal. A context that holds no recording (one not made
   /// by `record`) refuses every pin the same way, naming the range and the cause in refusal().
   gpu::Pin pin(const std::shared_ptr<gpu::ResidentRange>& range) const;
+  /// The same of a group's every range at once (gpu::Recording::pin): in its order the addresses of bytes and the handles of
+  /// textures, none where refused.
+  std::span<const std::uint64_t> pin(const std::shared_ptr<gpu::ResidentGroup>& group) const;
   /// The first refusal, by name ("" when there was none): of a slot asked for by its name (use), of a pin this context
   /// could not take for want of a recording, or of a bump the checking encoder refused (below).
   ///

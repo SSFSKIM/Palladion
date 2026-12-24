@@ -147,6 +147,8 @@ TEST(SlotName, WhatThePassDoesNotNameOrDoesNotHaveFailsTheRecordingByName) {
       {SlotRef::own(7), {.may_be_missing = true}, "own slot 7, which its pass template does not name"},
       {SlotRef::output(Port::Ids), {}, "its ids output, which its pass template does not name"},
       {SlotRef::input(Pair, 1), {}, "input 0 (element 1), which its pass template does not name"},
+      {SlotRef::input(Pair, SlotRef::kStep), {}, "input 0 (its step's element), which its pass template does not name"},
+      {SlotRef::input(Pair, 0, 1, Port::Ids), {}, "input 0's ids (component 1), which its pass template does not name"},
       {SlotRef::own(Gone), {}, "own slot 1 'gone', which this frame has none of"},
       {SlotRef::input(Maybe), {}, "input 1, which this frame has none of"},
       {SlotRef::input(Pair), {}, "input 0, which is in 2 parts, and says not which"},

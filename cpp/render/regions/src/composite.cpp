@@ -168,11 +168,11 @@ OverlayAddress overlay_address(const RecordContext& c, const gpu::PassEncoder& e
   return {at(use), tiled(c, use) ? at(use + 1) : 0};
 }
 // The same, of an element of the composite's overlays, in a pass that shows it: it names the pixels, though there may be
-// none, and the tiles of a tiled one.
+// none, and the tiles of a tiled one, which come with its pixels.
 OverlayAddress overlay_of(const RecordContext& c, const gpu::PassEncoder& e, U element) {
   const auto at = [&](U component) { return SlotRef::input(1, std::int32_t(element), component); };
-  const SlotAsk maybe{.may_be_missing = true};
-  return {c.address(e, at(OverlayPixels), maybe), c.names(at(OverlayTiles)) ? c.address(e, at(OverlayTiles), maybe) : 0};
+  const Address pixels = c.address(e, at(OverlayPixels), {.may_be_missing = true});
+  return {pixels, c.names(at(OverlayTiles)) ? c.address(e, at(OverlayTiles), {.may_be_missing = !pixels}) : 0};
 }
 bool there(const RecordContext& c, const SlotRef& slot) { return c.use(slot, {.may_be_missing = true}) != RecordContext::kNoUse; }
 // The element of an input port that a step reads: one held through the shutter has a single element.
@@ -300,6 +300,7 @@ void upload(const CpuContext& c) {
 
 // How many edge pixels' samples the store bound to this use of the pass holds.
 U store_records(const RecordContext& c, U use) {
+  if (use == RecordContext::kNoUse) return 0;  // refused
   const auto& store = c.graph.uses[c.graph.passes[c.pass].firstUse + use];
   return U(std::min<Address>(UINT32_MAX, c.graph.slots[store.slot].bytes / 64));
 }
@@ -352,8 +353,8 @@ void record(RecordContext& c) {
   if (last) p.picture = c.handle(*e, SlotRef::output());
   if (c.names(SlotRef::output(Port::Ids))) {
     p.flags |= Ids;
-    p.view_ids = c.handle(*e, SlotRef::input(0, 0, 0, Port::Ids), {.may_be_missing = true});
-    p.overlay_ids = c.handle(*e, SlotRef::input(1, 0, 0, Port::Ids), {.may_be_missing = true});
+    p.view_ids = c.handle(*e, SlotRef::input(0, 0, 0, Port::Ids), {.may_be_missing = !(p.flags & HasView)});
+    p.overlay_ids = c.handle(*e, SlotRef::input(1, 0, 0, Port::Ids), {.may_be_missing = !(p.flags & HasOverlay)});
     p.ids = c.address(*e, SlotRef::output(Port::Ids));
   }
   if (f.local()) p.flags |= Local;
@@ -483,14 +484,14 @@ void views_record(U views, RecordContext& c) {
   if (last) p.flags |= Last;
   if (!f.active()) p.flags |= Empty;
   if (f.local()) p.flags |= Local;
-  if (c.names(SlotRef::output(Port::Ids))) {
-    p.flags |= Ids;
-    p.view_ids = c.handle(*e, SlotRef::input(0, 0, 0, Port::Ids), {.may_be_missing = true});
-    p.overlay_ids = c.handle(*e, SlotRef::input(1, 0, 0, Port::Ids), {.may_be_missing = true});
-    p.ids = c.address(*e, SlotRef::output(Port::Ids));
-  }
   if (there(c, view(k, 0))) p.flags |= HasView;
   if (there(c, SlotRef::input(1, std::int32_t(element(node.inputs[1].size(), k)), OverlayPixels))) p.flags |= HasOverlay;
+  if (c.names(SlotRef::output(Port::Ids))) {
+    p.flags |= Ids;
+    p.view_ids = c.handle(*e, SlotRef::input(0, 0, 0, Port::Ids), {.may_be_missing = !(p.flags & HasView)});
+    p.overlay_ids = c.handle(*e, SlotRef::input(1, 0, 0, Port::Ids), {.may_be_missing = !(p.flags & HasOverlay)});
+    p.ids = c.address(*e, SlotRef::output(Port::Ids));
+  }
   const bool wide = c.device.deviceClass() == gpu::DeviceClass::VulkanCore;
   const U side = wide ? kWideGroup / kGroup : 1;  // a group's, in tiles; the first begins at the rectangle's first tile
   const U across = groups(rect.x1) - rect.x0 / kGroup, down = groups(rect.y1) - rect.y0 / kGroup;

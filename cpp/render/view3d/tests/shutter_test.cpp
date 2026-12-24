@@ -127,7 +127,8 @@ TEST(Shutter, TheMarginHoldsWhatComesIn) {
 
 // Every pass of the shutter's members, and of the composite's, is recorded over the shapes that a frame gives them, and none
 // of them asks for a slot that its pass doesn't name or that the frame has none of (RecordContext::use): such a pass fails
-// a frame by the refusal, and would else have pushed a null pointer.
+// a frame by the refusal, and would else have pushed a null pointer. Of the block that the shutter's sweep, sort and shading
+// share this says nothing: it holds the slots that each pass names, whatever its kernel reads.
 struct Fold final : Chooser {
   std::string member;
   U choose(std::string_view kind, std::string_view, std::span<const std::string> members) override {
