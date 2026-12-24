@@ -71,7 +71,7 @@ struct TileLists {
   uint64_t level_entries = 0;         // more in the few, many and drawn: a tile's entries and batch entries, by its levels, 2 at least
   uint64_t most_level_entries = 0;    // of one tile
   std::vector<uint32_t> tiles;  // the stream
-  uint32_t stored_tiles() const { return edged.count + few.count + many.count; }
+  uint32_t stored_tiles() const { return edged.count + few.count + many.count + drawn.count; }
   bool plain = true;            // Paints::plain, and the step has no groups and no colours above white
   uint32_t base = 0;            // 1 + the row of the base; 0: none
   bool above = false;           // Paints::above

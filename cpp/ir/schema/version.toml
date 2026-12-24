@@ -48,4 +48,4 @@
 # 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
 # 56: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
 version = 56
-fingerprint = "a02ac724f303ad100df25809b62cdf9453bcac1cf1735e87f2a3a9c9a8eb9fed"
+fingerprint = "9f7a06faa8112800571297929afdc9055ecc2933865871778d1941550b871dab"
