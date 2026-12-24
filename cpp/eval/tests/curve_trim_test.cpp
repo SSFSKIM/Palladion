@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -739,6 +740,49 @@ TEST(CurveTrim, AHalfTrimAtTwoViewScalesEndsWithinTheirTwoTolerances) {
   double t1 = 0, t4 = 0;
   const XY e1 = end_at(1, t1), e4 = end_at(4, t4);
   EXPECT_LE(distance(e1, e4), t1 + t4);
+}
+
+TEST(CurveTrim, AnEndBesideACuspIsWhereTheCurveIs) {
+  // At a cusp a curve's slope passes 0, and the step to the nearest point of its cubic with it. A reveal past the
+  // cusps of a cycloid, an astroid and a deltoid, in steps down to a millionth of the range on either side of each.
+  using Shape = std::pair<E, E> (*)(Package&, E);
+  using Exact = std::array<double, 2> (*)(double);
+  const std::pair<Shape, Exact> shapes[] = {
+      {[](Package&, E t) { return std::pair{t - sin(t), 1.0 - cos(t)}; },
+       [](double t) { return std::array{t - std::sin(t), 1 - std::cos(t)}; }},
+      {[](Package&, E t) { return std::pair{cos(t) * 3.0 + cos(t * 3.0), sin(t) * 3.0 - sin(t * 3.0)}; },
+       [](double t) { return std::array{3 * std::cos(t) + std::cos(3 * t), 3 * std::sin(t) - std::sin(3 * t)}; }},
+      {[](Package&, E t) { return std::pair{cos(t) * 2.0 + cos(t * 2.0), sin(t) * 2.0 - sin(t * 2.0)}; },
+       [](double t) { return std::array{2 * std::cos(t) + std::cos(2 * t), 2 * std::sin(t) - std::sin(2 * t)}; }}};
+  constexpr double kEnd = 6.9;  // past the cusp at 2 pi of each, and those of the last two before it
+  std::vector<double> ends;
+  for (const double cusp : {std::numbers::pi / 2, 2 * std::numbers::pi / 3, std::numbers::pi, 4 * std::numbers::pi / 3,
+                            3 * std::numbers::pi / 2, 2 * std::numbers::pi})
+    for (double away = 1e-6; away < 0.1; away *= 1.7)
+      for (const double t : {cusp - away, cusp + away}) ends.push_back(t / kEnd);
+  for (const auto& [make, exact] : shapes) {
+    Package s;
+    const E t = s.b.param(0), frame = floor(s.b.time() * 60.0 + 0.5);
+    s.t().root = s.frames(std::int64_t(ends.size()));
+    const auto [x, y] = make(s, t);
+    const auto plot = s.curve(0, x, y, 0, kEnd);
+    SampledTable table{0, double(ends.size() - 1), 1, ends};
+    const auto r = s.resource(sampled_function(table.domain_min, table.domain_max, 1, ends));
+    s.base(plot, P::TrimEnd, expr({s.b.sampled(std::make_shared<const SampledTable>(table), r, frame).id}));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    double worst = 0;
+    for (std::size_t f = 0; f < ends.size(); ++f) {
+      const EvaluatedScene sc = e->evaluate(e->grid().frame_start(std::int64_t(f)));
+      const auto& p = sc.nodes[plot].geometry.path->points;
+      ASSERT_GE(p.size(), 2u);
+      const auto at = exact(ends[f] * kEnd);
+      worst = std::max(worst, std::hypot(p[p.size() - 2] - at[0], p[p.size() - 1] - at[1]));
+    }
+    EXPECT_LT(worst, 0x1p-13);  // the sampling's tolerance in a frame 8 units high, an 0.016th of a pixel
+  }
 }
 
 TEST(CurveTrim, ADashedCurvesDashesDoNotMoveAsTheTrimMoves) {

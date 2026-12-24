@@ -128,6 +128,7 @@ struct Sample {
 };
 struct Segment {
   Sample a, b;
+  bool corner_a = false, corner_b = false;  // of a curve drawn in cubics: a known corner lies at that end
 };
 struct Vertex {
   Sample at;
@@ -170,6 +171,8 @@ class Curve {
       out[i] = xy[0], out[lo.size() + i] = xy[1];
     }
   }
+  /// Where it is known to have corners within (lo, hi).
+  std::vector<double> corners(double lo, double hi) const { return line_ ? line_->knots_between(lo, hi) : std::vector<double>{}; }
   /// The same with their higher orders: none of a program too long to write out.
   void jets(std::span<const double> lo, std::span<const double> hi, Jet* out) {
     if (line_) return line_->jets(lo, hi, out);
@@ -268,6 +271,7 @@ template <bool kCertify>
 
 constexpr std::uint32_t kCubicParts = 8;   // cubics of equal steps that one enclosure may answer for
 constexpr std::uint32_t kCubicSplit = 4;   // parts a segment is cut into whose enclosures answer for too many
+constexpr double kBeside = 0x1p-32;          // of a segment, what is left out of it beside a known corner: plot_breaks' resolution
 constexpr std::size_t kNothing = 1u << 12;  // segment visits of a piece none of whose points so far is finite
 constexpr double kCubicSpan = 0x1p19;      // tolerances a cubic reaches along an axis, about 8 frames: a renderer cuts one into equal steps, and only some show
 
@@ -277,8 +281,9 @@ struct Steps {
   bool curved = false;
 };
 /// The fewest steps of a segment of length `h` that the enclosures of x and y over all of it certify, of
-/// chords or of the cubics through the curve's points with its slopes (expr_line.h, Jet).
-Steps fewest_steps(const Jet& x, const Jet& y, double h, double tolerance) {
+/// chords or of the cubics through the curve's points with its slopes (expr_line.h, Jet); of chords alone where
+/// an end is a corner, whose slope is not the segment's.
+Steps fewest_steps(const Jet& x, const Jet& y, double h, double tolerance, bool corner) {
   const double bend = std::hypot(x.bend, y.bend), twist = std::hypot(x.twist, y.twist);
   if (!(std::isfinite(bend) && std::isfinite(twist))) return {};
   // Of n steps a chord strays bend / (4 n^2) at most from the point at the same parameter, and a cubic
@@ -313,7 +318,7 @@ Steps fewest_steps(const Jet& x, const Jet& y, double h, double tolerance) {
     }
   }
   cubics = std::max(cubics, std::ceil(std::max(x_most, y_most) / (kCubicSpan * tolerance)));
-  return chords <= cubics ? Steps{chords, false} : Steps{cubics, true};
+  return corner || chords <= cubics ? Steps{chords, false} : Steps{cubics, true};
 }
 
 /// Fewer vertices for the stretches of `line` that nothing certifies, for the same picture: of those that
@@ -613,35 +618,90 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   // The segments of a piece from `first` to `last`, its first point put, drawn in cubics and, where they
   // do, chords: the enclosures over a segment say in how many equal steps it is certified. Where that is
   // more than one enclosure should answer for, or none is known to do, it is cut and each part enclosed.
+  // It is cut at the corners that are known in it, all of them where they are few, else at some of them; what is
+  // enclosed of a segment from a corner on begins just past it, so that it is as smooth there as between.
+  const std::vector<double> corners = form == CurveForm::Cubics ? curve.corners(std::min(t0, t1), std::max(t0, t1)) : std::vector<double>{};
+  const auto corners_in = [&](double a, double b) -> std::span<const double> {
+    if (corners.empty()) return {};
+    const double lo = std::min(a, b), hi = std::max(a, b), beside = (hi - lo) * kBeside;
+    const auto from = std::upper_bound(corners.begin(), corners.end(), lo + beside), to = std::lower_bound(from, corners.end(), hi - beside);
+    return {from, to};
+  };
+  // Appends to `ts` where a segment from a to b is cut into `most` parts, or fewer where the doubles between them are
+  // too few, and gives their number (0: none lies between).
+  const auto cut_at = [&](double a, double b, std::uint32_t most, std::span<const double> in) -> std::uint32_t {
+    if (const std::size_t m = in.size(); m > 0) {
+      const std::size_t k = m < kCubicParts ? m + 1 : most;
+      for (std::size_t j = 1; j < k; ++j) {
+        const std::size_t at = m < kCubicParts ? j - 1 : j * m / k;
+        ts.push_back(in[a < b ? at : m - 1 - at]);
+      }
+      return std::uint32_t(k);
+    }
+    for (std::uint32_t k = most; k > 1; k /= 2) {
+      const auto step = [&](std::uint32_t j) { return j == k ? b : lerp(a, b, j, k); };
+      bool apart = true;
+      for (std::uint32_t j = 0; j < k && apart; ++j) apart = step(j) != step(j + 1);
+      if (!apart) continue;
+      for (std::uint32_t j = 1; j < k; ++j) ts.push_back(step(j));
+      return k;
+    }
+    return 0;
+  };
   std::vector<Jet> jets;
   std::vector<Steps> plan;  // what is made of each segment: its certified steps, or the parts it is cut into (`parts`)
   std::vector<std::uint32_t> parts;
+  std::vector<std::uint8_t> at_corners;  // whether those parts meet at corners
   const auto refine = [&](double first, double last, std::size_t budget) {
-    ts.resize(kCubicSplit + 1);
-    for (std::uint32_t i = 0; i <= kCubicSplit; ++i) ts[i] = i == kCubicSplit ? last : lerp(first, last, i, kCubicSplit);
+    const double beside = std::abs(last - first) * kBeside / kCubicSplit;
+    const auto corner_at = [&](double t) {
+      const auto k = std::lower_bound(corners.begin(), corners.end(), t - beside);
+      return k != corners.end() && *k <= t + beside;
+    };
+    const std::span<const double> in = corners_in(first, last);
+    ts.assign(1, first);
+    cut_at(first, last, kCubicSplit, in);
+    ts.push_back(last);
     probe_knots(ts, middles);
     put(middles[0]);
     level.clear();
-    for (std::uint32_t i = 0; i < kCubicSplit; ++i) level.push_back({middles[i], middles[i + 1]});
-    std::size_t visits = 0;
+    for (std::size_t i = 0; i + 1 < middles.size(); ++i) level.push_back({middles[i], middles[i + 1], !in.empty(), !in.empty()});
+    level.front().corner_a = corner_at(first), level.back().corner_b = corner_at(last);
+    // A segment whose higher orders are known is answered for by up to `kCubicParts` cubics at once, and has the
+    // smaller part of the budget; one with a corner in it, or an operation without a rule, is no better off than in
+    // chords (`rough`), and has as much as there.
+    std::size_t known = 0, rough = 0;
     bool found = false;  // a finite point
     for (int depth = 0; !level.empty(); ++depth) {
       const std::size_t n = level.size();
       for (const Sample& s : middles) found = found || (std::isfinite(s.xy[0]) && std::isfinite(s.xy[1]));
-      const bool spent = visits + n > (found ? budget : std::min(budget, kNothing));  // no segment is cut any more
-      visits += n;
       from.resize(n), to.resize(n), jets.resize(2 * n);
-      for (std::size_t i = 0; i < n; ++i)
-        from[i] = std::min(level[i].a.t, level[i].b.t), to[i] = std::max(level[i].a.t, level[i].b.t);
+      for (std::size_t i = 0; i < n; ++i) {
+        const Segment& s = level[i];
+        const bool up = s.a.t < s.b.t;
+        from[i] = std::min(s.a.t, s.b.t), to[i] = std::max(s.a.t, s.b.t);
+        const double beside = (to[i] - from[i]) * kBeside;
+        if (up ? s.corner_a : s.corner_b) from[i] += beside;
+        if (up ? s.corner_b : s.corner_a) to[i] -= beside;
+      }
       curve.jets(from, to, jets.data());
-      const std::uint32_t split = visits + n * kCubicSplit > budget ? 2 : kCubicSplit;
-      plan.assign(n, {}), parts.assign(n, 0), ts.clear();
+      const auto is_known = [&](std::size_t i) { return std::isfinite(jets[i].twist) && std::isfinite(jets[n + i].twist); };
+      std::size_t here = 0;
+      for (std::size_t i = 0; i < n; ++i) here += is_known(i);
+      known += here, rough += n - here;
+      // Into how many parts one of either kind is cut: none any more once its budget is spent.
+      const auto parts_within = [&](std::size_t used, std::size_t more, std::size_t limit) -> std::uint32_t {
+        if (used > (found ? limit : std::min(limit, kNothing))) return 0;
+        return used + more * kCubicSplit > limit ? 2 : kCubicSplit;
+      };
+      const std::uint32_t cut_known = parts_within(known, here, budget / 4), cut_rough = parts_within(rough, n - here, budget);
+      plan.assign(n, {}), parts.assign(n, 0), at_corners.assign(n, 0), ts.clear();
       for (std::size_t i = 0; i < n; ++i) {
         const Segment& s = level[i];
         const auto finite = [](const Sample& p) { return std::isfinite(p.xy[0]) && std::isfinite(p.xy[1]); };
         const auto step = [&](std::uint32_t j, std::uint32_t of) { return lerp(s.a.t, s.b.t, j, of); };
         if (finite(s.a) && finite(s.b)) {
-          Steps steps = fewest_steps(jets[i], jets[n + i], to[i] - from[i], tolerance);
+          Steps steps = fewest_steps(jets[i], jets[n + i], to[i] - from[i], tolerance, s.corner_a || s.corner_b);
           if (steps.count > 1 && farthest<true>(s.a, s.b, {jets[i].e, jets[n + i].e}, tolerance) <= tolerance) steps = {1, false};
           // Steps between two doubles too close to hold them are not steps.
           const std::uint32_t k = std::uint32_t(std::min(steps.count, 2.0 * kCubicParts));
@@ -651,14 +711,10 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
             continue;
           }
         }
-        if (spent || depth >= kCurveDepth) continue;
-        for (std::uint32_t k = split; k > 1; k /= 2) {
-          bool apart = true;
-          for (std::uint32_t j = 0; j < k && apart; ++j) apart = step(j, k) != (j + 1 == k ? s.b.t : step(j + 1, k));
-          if (!apart) continue;
-          parts[i] = k;
-          for (std::uint32_t j = 1; j < k; ++j) ts.push_back(step(j, k));
-          break;
+        if (depth >= kCurveDepth) continue;
+        if (const std::uint32_t most = is_known(i) ? cut_known : cut_rough) {
+          const std::span<const double> in = corners_in(s.a.t, s.b.t);
+          parts[i] = cut_at(s.a.t, s.b.t, most, in), at_corners[i] = !in.empty();
         }
       }
       probe_knots(ts, middles);
@@ -667,9 +723,11 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
       for (std::size_t i = 0; i < n; ++i) {
         const Segment& s = level[i];
         if (parts[i]) {
+          const bool corner = at_corners[i];
           Sample a = s.a;
-          for (std::uint32_t j = 1; j < parts[i]; ++j, ++m) next.push_back({a, *m}), a = *m;
-          next.push_back({a, s.b});
+          bool corner_a = s.corner_a;
+          for (std::uint32_t j = 1; j < parts[i]; ++j, ++m) next.push_back({a, *m, corner_a, corner}), a = *m, corner_a = corner;
+          next.push_back({a, s.b, corner_a, s.corner_b});
         } else if (std::isfinite(plan[i].count)) {
           for (std::uint32_t j = 1; j < std::uint32_t(plan[i].count); ++j, ++m) kept.push_back({*m, false, false, plan[i].curved});
           kept.push_back({s.b, false, false, plan[i].curved});
@@ -733,7 +791,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     }
   };
   bool thinned = false;
-  std::size_t budget = form == CurveForm::Cubics ? kCurveBudget / 4 : kCurveBudget;  // a visit answers for up to 8 of them
+  std::size_t budget = kCurveBudget;
   for (std::size_t k = 0; k < breaks.pieces.size(); ++k) {
     const PlotPiece& piece = breaks.pieces[descending ? breaks.pieces.size() - 1 - k : k];
     if (!(piece.t0 < piece.t1)) {

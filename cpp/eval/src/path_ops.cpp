@@ -358,14 +358,25 @@ CurveCut cut_ends(const EvaluatedPath& path, const Vertices& vertex, const std::
       const double t0 = params[std::size_t(k - 1)], t1 = params[std::size_t(k)];
       e.along = std::clamp((t - t0) / (t1 - t0), 0.0, 1.0);
       // On a steep run the two are as near as the tolerance, but not at the same share: from that one,
-      // Newton's steps to the foot of the perpendicular.
+      // Newton's steps to the foot of the perpendicular, each as far as it comes nearer (beside a cusp the
+      // slope is next to nothing, and a whole step goes anywhere).
       const std::array<double, 2> q = context.at(t);
-      for (int i = 0; i < 8 && std::isfinite(q[0]) && std::isfinite(q[1]); ++i) {
-        const auto [at, slope] = vertex.knot(k, e.along);
-        const double l2 = slope[0] * slope[0] + slope[1] * slope[1];
-        const double step = l2 > 0 ? ((q[0] - at[0]) * slope[0] + (q[1] - at[1]) * slope[1]) / l2 : 0;
-        e.along = std::clamp(e.along + step, 0.0, 1.0);
-        if (!(std::abs(step) > 1e-12)) break;
+      if (std::isfinite(q[0]) && std::isfinite(q[1])) {
+        const auto gap = [&](double along) {
+          const auto at = vertex.knot(k, along)[0];
+          return std::hypot(q[0] - at[0], q[1] - at[1]);
+        };
+        double nearest = gap(e.along), step = 1;
+        for (int i = 0; i < 8 && std::abs(step) > 1e-12; ++i) {
+          const auto [at, slope] = vertex.knot(k, e.along);
+          const double l2 = slope[0] * slope[0] + slope[1] * slope[1];
+          if (!(l2 > 0)) break;
+          step = std::clamp(e.along + ((q[0] - at[0]) * slope[0] + (q[1] - at[1]) * slope[1]) / l2, 0.0, 1.0) - e.along;
+          double off = gap(e.along + step);
+          for (int h = 0; h < 12 && !(off < nearest); ++h) off = gap(e.along + (step *= 0.5));
+          if (!(off < nearest)) break;
+          e.along += step, nearest = off;
+        }
       }
       e.point = vertex.knot(k, e.along)[0];
       return e;

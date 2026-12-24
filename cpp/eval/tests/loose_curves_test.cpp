@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <random>
 #include <vector>
 
 #include "palladion/eval/plot.h"
@@ -129,6 +130,100 @@ TEST(LooseCurves, AStripThinnerThanTheToleranceIsDrawnByItsEnds) {
   EXPECT_LT(low, -0.999);
   EXPECT_GT(high, 0.999);
   EXPECT_LT(c.path.verbs.size(), 1u << 18);
+}
+
+/// How far the curve is, at `looks` of its points, from what is drawn between the vertices on either side: at the same
+/// parameter, or on a steep run at the nearest place, which is another.
+template <class F>
+double strays(const Curve& c, F y, std::size_t looks) {
+  double worst = 0;
+  std::size_t k = 1;
+  std::vector<std::size_t> at(c.params.size());  // each vertex's own point
+  for (std::size_t i = 0, end = 0; i < at.size(); ++i)
+    at[i] = (end += c.path.verbs[i] == std::uint8_t(V::CubicTo) ? 3 : 1) - 1;
+  for (std::size_t i = 0; i <= looks; ++i) {
+    const double t = std::lerp(c.params.front(), c.params.back(), double(i) / double(looks));
+    while (k + 1 < c.params.size() && (c.params[k] < t) == (c.params.front() < c.params.back())) ++k;
+    if (c.path.verbs[k] == std::uint8_t(V::MoveTo)) continue;
+    const std::size_t a = at[k - 1], b = at[k];
+    const auto drawn = [&](double u) {  // and its derivative
+      std::array<std::array<double, 2>, 2> r;
+      for (int d = 0; d < 2; ++d) {
+        const auto p = [&](std::size_t v) { return c.path.points[2 * v + std::size_t(d)]; };
+        const double w = 1 - u;
+        if (b - a == 3)
+          r[d] = {w * w * w * p(a) + 3 * w * w * u * p(a + 1) + 3 * w * u * u * p(a + 2) + u * u * u * p(b),
+                  3 * (w * w * (p(a + 1) - p(a)) + 2 * w * u * (p(a + 2) - p(a + 1)) + u * u * (p(b) - p(a + 2)))};
+        else
+          r[d] = {w * p(a) + u * p(b), p(b) - p(a)};
+      }
+      return r;
+    };
+    double off = std::numeric_limits<double>::infinity();
+    double u = std::clamp((t - c.params[k - 1]) / (c.params[k] - c.params[k - 1]), 0.0, 1.0);
+    for (int step = 0; step < 6; ++step) {
+      const auto [x, h] = drawn(u);
+      const double ex = t - x[0], ey = y(t) - h[0];
+      off = std::min(off, std::hypot(ex, ey));
+      u = std::clamp(u + (ex * x[1] + ey * h[1]) / (x[1] * x[1] + h[1] * h[1]), 0.0, 1.0);
+    }
+    worst = std::max(worst, off);
+  }
+  return worst;
+}
+
+TEST(LooseCurves, ATableOfNoiseIsDrawnThroughItsSamples) {
+  // Thousands of samples at random, whose corners are where the table has them: read along the parameter or
+  // backwards and at another speed; times a smooth function; and the sum of two tables.
+  std::mt19937 rng(3);
+  std::uniform_real_distribution<double> at(-1, 1);
+  for (const std::uint32_t count : {3000u, 6000u, 20000u}) {
+    const auto noise = [&](std::uint32_t n, double lo, double hi) {
+      SampledTable t{lo, hi, 1, {}};
+      for (std::uint32_t k = 0; k < n; ++k) t.values.push_back(at(rng));
+      return std::make_shared<const SampledTable>(std::move(t));
+    };
+    const auto one = noise(count, -6, 6), other = noise(777, -5, 3);
+    const auto value = [](const SampledTable& t, double x) {
+      const double s = std::clamp((x - t.domain_min) / (t.domain_max - t.domain_min), 0.0, 1.0) * (t.count() - 1);
+      const std::size_t k = std::min(std::size_t(s), std::size_t(t.count() - 2));
+      return std::lerp(t.values[k], t.values[k + 1], s - double(k));
+    };
+    const Curve plain = sampled([&](E t) { return t.b->sampled(one, 0, t); }, -6, 6, kTolerance, CurveForm::Cubics);
+    EXPECT_TRUE(plain.path.complete) << count << ": " << plain.path.loose.bound;
+    EXPECT_LE(plain.path.verbs.size(), count);
+    EXPECT_LT(strays(plain, [&](double t) { return value(*one, t); }, 100000), kTolerance) << count;
+
+    const Curve back = sampled([&](E t) { return t.b->sampled(one, 0, 1.0 - t * 2.0); }, 3, -2, kTolerance, CurveForm::Cubics);
+    EXPECT_TRUE(back.path.complete) << count << ": " << back.path.loose.bound;
+    EXPECT_LE(back.path.verbs.size(), count);
+    EXPECT_LT(strays(back, [&](double t) { return value(*one, 1 - 2 * t); }, 100000), kTolerance) << count;
+
+    const Curve shaped = sampled([&](E t) { return t.b->sampled(one, 0, t) * sin(t * 3.0) + t.b->sampled(other, 1, t); }, -6, 6,
+                                 kTolerance, CurveForm::Cubics);
+    EXPECT_TRUE(shaped.path.complete) << count << ": " << shaped.path.loose.bound;
+    EXPECT_LT(strays(shaped, [&](double t) { return value(*one, t) * std::sin(3 * t) + value(*other, t); }, 100000), 1.01 * kTolerance);
+  }
+}
+
+TEST(LooseCurves, ASmoothTableTakesNoVertexForEachOfItsSamples) {
+  SampledTable t{-6, 6, 1, {}};
+  for (int k = 0; k <= 50000; ++k) t.values.push_back(std::sin(12.0 * k / 50000 - 6));
+  const auto table = std::make_shared<const SampledTable>(std::move(t));
+  const Curve c = sampled([&](E x) { return x.b->sampled(table, 0, x); }, -6, 6, kTolerance, CurveForm::Cubics);
+  EXPECT_TRUE(c.path.complete);
+  EXPECT_LT(c.path.verbs.size(), 2000u);
+  EXPECT_LT(strays(c, [](double x) { return std::sin(x); }, 100000), 1.01 * kTolerance);
+}
+
+TEST(LooseCurves, ThousandsOfCornersAndAnOperationWithoutHigherOrdersAreResolved) {
+  const auto corners = [](E t) { return abs(sin(t * 1000.0)); };
+  const auto turns = [](E t) { return t.b->op(ExprOp::Atan2, sin(t * 300.0), cos(t * 300.0) + 1.5); };
+  const Curve a = sampled(corners, -6, 6, kTolerance, CurveForm::Cubics), b = sampled(turns, -6, 6, kTolerance, CurveForm::Cubics);
+  EXPECT_TRUE(a.path.complete) << a.path.loose.bound;
+  EXPECT_LT(strays(a, [](double t) { return std::abs(std::sin(1000 * t)); }, 100000), 1.01 * kTolerance);
+  EXPECT_TRUE(b.path.complete) << b.path.loose.bound;
+  EXPECT_LT(strays(b, [](double t) { return std::atan2(std::sin(300 * t), 1.5 + std::cos(300 * t)); }, 100000), 1.01 * kTolerance);
 }
 
 TEST(LooseCurves, AShortRangeThatRunsFarIsSaid) {

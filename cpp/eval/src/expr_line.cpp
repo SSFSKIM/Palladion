@@ -440,4 +440,46 @@ void LineProgram::enclose(std::span<const double> lo, std::span<const double> hi
   }
 }
 
+std::vector<double> LineProgram::knots_between(double lo, double hi) const {
+  std::vector<double> out;
+  if (std::none_of(ops_.begin(), ops_.end(), [](const Op& op) { return op.op == ExprOp::Sampled; })) return out;
+  struct Affine {  // a + b t, where it is one
+    double a = 0, b = 0;
+    bool is = false;
+  };
+  std::vector<Affine> values(registers_);
+  values[0] = {0, 1, true};
+  for (const Op& op : ops_) {
+    const auto of = [&](int k) { return op.in[k] < 0 ? Affine{constants_[std::size_t(~op.in[k])].value, 0, true} : values[std::size_t(op.in[k])]; };
+    Affine r, x = of(0), y = op.count > 1 ? of(1) : Affine{};
+    const bool both = x.is && y.is;
+    switch (op.op) {
+      case ExprOp::Neg: r = {-x.a, -x.b, x.is}; break;
+      case ExprOp::Add: r = {x.a + y.a, x.b + y.b, both}; break;
+      case ExprOp::Sub: r = {x.a - y.a, x.b - y.b, both}; break;
+      case ExprOp::Mul:
+        if (y.b != 0) std::swap(x, y);
+        r = {x.a * y.a, x.b * y.a, both && y.b == 0};
+        break;
+      case ExprOp::Div: r = {x.a / y.a, x.b / y.a, both && y.b == 0 && y.a != 0}; break;
+      case ExprOp::Sampled: {
+        const SampledTable& table = *op.table;
+        const double last = double(table.count()) - 1, step = (table.domain_max - table.domain_min) / last;
+        if (!x.is || x.b == 0 || !(last >= 1)) break;
+        const double from = (x.a + x.b * lo - table.domain_min) / step, to = (x.a + x.b * hi - table.domain_min) / step;
+        const double first = std::max(0.0, std::ceil(std::min(from, to))), end = std::min(last, std::floor(std::max(from, to)));
+        if (!(end - first < kMostKnots)) break;
+        for (double k = first; k <= end; ++k)
+          if (const double t = (table.domain_min + k * step - x.a) / x.b; lo < t && t < hi) out.push_back(t);
+        break;
+      }
+      default: break;
+    }
+    values[std::size_t(op.out)] = r;
+  }
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
 }  // namespace palladion::eval

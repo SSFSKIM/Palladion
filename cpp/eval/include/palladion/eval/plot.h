@@ -103,7 +103,9 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
 /// own points and slopes at its two ends, which are at its parameters 0 and 1 (between them the cubic's
 /// parameter is the share of the curve's). It is certified as a chord is, by the enclosure of the fourth
 /// derivative, so a smooth curve takes a fiftieth of the enclosures and a tenth of the vertices; where
-/// the curve has no such derivative (a corner, a pole's last steps) it is chords.
+/// the curve has no such derivative (a corner, a pole's last steps) it is chords. One such enclosure answers for
+/// up to eight cubics, and those segments have a quarter of the budget; the others have all of it, as in chords.
+/// A table read along the parameter (Sampled) says where its corners are: the curve is cut at them.
 enum class CurveForm : std::uint8_t { Lines, Cubics };
 EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds,
                            std::span<const double> reads, double tolerance, std::vector<double>* params = nullptr,
