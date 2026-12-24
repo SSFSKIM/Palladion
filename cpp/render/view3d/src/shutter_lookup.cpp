@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "images_step.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
@@ -215,7 +216,7 @@ void record(RecordContext& c, bool shapes) {
   const U width = c.width + 2 * data.margin, height = c.height + 2 * data.margin;
   switch (pass) {
     case ClearVaried: c.list.fill(c.pass, 0, 16, 0); return;
-    case ShapesBelow: return record_shapes(c, c.pipelines[DrawShape], 0, steps, width, height, false, 2);
+    case ShapesBelow: return record_shapes(c, images_step::of_draws(c.pipelines, DrawShape), 0, steps, width, height, false, 2);
     default: break;
   }
   auto* e = c.open();
@@ -324,7 +325,7 @@ void register_shutter_lookup(Registry& r, U fits) {
     for (const auto& module : {lookup, lookup_one})
       for (const char* entry : {"csStill", "csPlain", "csGeneral", "csGlass", "csPlainGlass", "csOver", "csOverGlass"})
         x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string(module == lookup ? "shutter.given." : "shutter.given.one.") + entry});
-    if (shapes) x.modules.push_back(shaders::view_shape()), x.pipelines.push_back(shape_pipeline());
+    if (shapes) x.modules.push_back(shaders::view_shape()), x.pipelines.push_back(shape_pipeline()), images_step::with_images(x);
     x.plan = [shapes](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, shapes); };
     x.sizes = [shapes](const SizeContext& c) { return sizes(c, shapes); };
     x.cpu = [fits, shapes](const CpuContext& c) { upload(c, fits, shapes); };

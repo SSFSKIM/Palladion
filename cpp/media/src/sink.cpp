@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <string>
+
+#include "quantizer.h"
 
 namespace palladion::media {
 
@@ -34,9 +37,11 @@ std::string streamSettings(rhi::Backend backend, const HardwareSinkOptions& o) {
     const uint32_t gop = o.keyframeInterval ? o.keyframeInterval : std::max(1u, 2 * o.format.rate.num / o.format.rate.den);
     if (backend == rhi::Backend::Metal)
         std::snprintf(b, sizeof b, "hevc videotoolbox quality=%.6g keyframes=%u rate=%s", o.quality, gop, o.format.rate.str().c_str());
-    else
-        std::snprintf(b, sizeof b, "hevc nvenc%s qp=%u keyframes=%u rate=%s", o.format.bits == 10 ? " main10" : "", o.qp, gop,
-                      o.format.rate.str().c_str());
+    else {
+        const Quantizer q = quantizer(o.qp, o.format);
+        std::snprintf(b, sizeof b, "hevc nvenc%s qp=%u%s keyframes=%u rate=%s", o.format.bits == 10 ? " main10" : "", q.qp,
+                      q.chroma ? (" chroma=" + std::to_string(q.chroma)).c_str() : "", gop, o.format.rate.str().c_str());
+    }
     return b;
 }
 

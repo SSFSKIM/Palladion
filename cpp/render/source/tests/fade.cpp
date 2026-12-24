@@ -8,9 +8,10 @@
 //   the engine's rule stores (Engine::keeps). The bytes are the same, and both lists of what was stored are printed.
 // rate: the frames as they are and the passage in turn, five times, each in an engine of its own: frames a second, and the
 //   GPU's time a frame with one in flight.
-// film: COUNT frames of the one, COUNT of the passage and COUNT of the other (of a fade: of the one again), as one job;
-//   which positions were drawn more than once, for want of which capacities, there and where a cut stands in the
-//   passage's place.
+// film: COUNT frames of the one, COUNT of the passage and COUNT of the other (of a fade: of the one again), as one job, or
+//   a cut in the passage's place; three times each, with what begins a shot told to the loop (StreamSpec::starts) and not.
+//   Which positions were drawn more than once, for want of which capacities; the rate; and how long the GPU stood idle
+//   around the second's beginning.
 // tiles: the composite that reads a view's active tiles alone (setup.h, Parts::reads).
 // On Mesa's CPU driver, or the device that $PALLADION_GPU_ADAPTER names.
 #include <algorithm>
@@ -25,6 +26,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "keys.h"
@@ -55,7 +57,7 @@ struct Package {
   // Its frames from `first` on; keyed so that a still run is one position, as the daemon plans them.
   source::Shot shot(std::int64_t first, U count, const eval::Shutter& shutter) const {
     source::Shot s;
-    s.name = name, s.duration = scene->duration();
+    s.name = name, s.duration = scene->duration(), s.draws_3d = scene->draws_3d();
     s.open = [scene = scene] { return std::make_shared<source::SceneWorkers>(scene); };
     if (!count) return s;
     s.frames.resize(count);
@@ -73,6 +75,7 @@ struct Film {
 struct Drawn {
   double seconds = 0;
   std::uint64_t gpu_ns = 0;        // all frames', where asked for
+  std::uint64_t idle_ns = 0, longest_ns = 0;  // the GPU's around `around`
   std::uint32_t frames = 0;
   std::map<std::string, U> works, stored;  // by the implementations that ran
   std::map<U, std::map<std::string, std::uint64_t>> lacked;  // by position
@@ -99,7 +102,7 @@ class Program {
     options.publishAll = publishAll;
     works.hook(options);
     std::optional<source::rate::GpuTimes> times;
-    if (timed) times.emplace(device_), times->hook(options);
+    if (timed || around) times.emplace(device_), times->hook(options);
     loop::Engine engine(device_, options);
     loop::EngineJob job = job_;
     const auto film = std::make_shared<source::FilmSource>(
@@ -115,7 +118,7 @@ class Program {
     require(job.sinks.back() != nullptr, why);
     job.spec.id = 1;
     if (timed) job.spec.window = 1;
-    job.spec.streams.push_back({film->positions(), 0});
+    job.spec.streams.push_back({.positions = film->positions(), .starts = together ? std::vector<U>{} : film->starts()});
     job.source = film;
     const auto start = std::chrono::steady_clock::now();
     engine.add(std::move(job));
@@ -130,10 +133,16 @@ class Program {
     require(!device_.errorCount() && out.frames == asked, "GPU errors, or frames missing");
     out.works = works.drawn(), out.again = works.again(1), out.stored = works.stored(), out.lacked = works.lacked(1);
     if (times) times->finish(), out.gpu_ns = times->busy();
+    if (around) {
+      const U last = film->positions() - 1, at = std::min(around, last);  // equal frames are one position
+      std::tie(out.idle_ns, out.longest_ns) = times->idle(at - std::min(at, 10u), std::min(at + 20, last));
+    }
     return out;
   }
 
   const eval::Shutter shutter;
+  bool together = false;  // the loop isn't told where a shot begins
+  U around = 0;           // the position whose neighbourhood `idle_ns` is of; none: not timed
 
  private:
   gpu::Device& device_;
@@ -257,10 +266,14 @@ void film(Program& program, const std::vector<Package>& packages, std::int64_t f
   f.passages.push_back({1, mixes(first + count, packages.size() > 1 ? std::optional(first) : std::nullopt, count)});
   Film cut;
   cut.shots = f.shots;
-  for (int turn = 0; turn < 6; ++turn) {
+  program.around = count;
+  for (int turn = 0; turn < 12; ++turn) {
     const bool passage = turn % 2;
+    program.together = (turn / 2 + turn / 4) % 2;  // either is first in turn
     const Drawn d = program.draw(passage ? f : cut);
-    std::printf("%u frames, %s from %u: %.1f frames/s; %zu positions drawn again:", d.frames, passage ? "the passage's" : "the other's", count, d.frames / d.seconds, d.again.size());
+    std::printf("%u frames, %s from %u, %s: %.1f frames/s; GPU idle %.2f ms around it, %.2f at once; %zu positions drawn again:", d.frames,
+                passage ? "the passage's" : "the other's", count, program.together ? "its window at once" : "its first frame ahead",
+                d.frames / d.seconds, double(d.idle_ns) / 1e6, double(d.longest_ns) / 1e6, d.again.size());
     for (const U p : d.again) std::printf(" %u", p);
     std::printf("\n");
     std::map<std::string, std::vector<std::pair<U, std::uint64_t>>> lacked;
@@ -296,7 +309,7 @@ int main(int argc, char** argv) try {
   std::string why;
   gpu::DeviceOptions options;
   options.validation = mode == "check" || mode == "stores";
-  options.submissionTiming = mode == "rate";
+  options.submissionTiming = mode == "rate" || mode == "film";
   const char* asked = std::getenv("PALLADION_GPU_ADAPTER");
   options.adapter = asked ? asked : "llvmpipe";
   auto device = gpu::Device::create(options, &why);

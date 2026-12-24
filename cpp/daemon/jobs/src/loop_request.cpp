@@ -330,7 +330,7 @@ void Presence::step_in() {
 
 Running::~Running() {
   if (jobs_.empty()) return;
-  bool well = true, learned = true;
+  bool well = true;
   for (const loop::JobId id : jobs_) {
     const bool ended = engine.wait(id, 0ms);
     if (!ended) engine.cancel(id);
@@ -339,12 +339,7 @@ Running::~Running() {
   // Of a job that ended well nothing is left that could fail. Any other may have frames on the device yet, whose errors
   // would be the next request's.
   if (!well) settle();
-  for (const loop::JobId id : jobs_) {
-    const loop::Failure failure = engine.failure(id);
-    learned &= failure != loop::Failure::Impossible && failure != loop::Failure::Instantiation;
-  }
-  // Where others are under way, what their frames needed so far counts as an earlier request's from here on.
-  engine.requestEnded(learned);
+  engine.requestEnded();
   const char* mine = by_.job;
   by_.g.held.compare_exchange_strong(mine, nullptr);
 }

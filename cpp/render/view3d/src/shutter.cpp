@@ -21,6 +21,7 @@
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "glass_step.h"
 #include "shutter_step.h"
+#include "images_step.h"
 
 namespace palladion::render::view3d {
 namespace {
@@ -589,7 +590,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   const auto glass_pipelines = [&] { return c.pipelines.subspan(GlassStep); };
   switch (pass) {
     case Raster: {
-      const raster_step::Pipelines draws{c.pipelines[DrawView], c.pipelines[overlays_pipeline(member.glass) + 1]};
+      const raster_step::Pipelines draws = images_step::of_draws(c.pipelines, DrawView, overlays_pipeline(member.glass) + 1);
       if (view) return raster_step::record_under(c, draws, part(view, steps).step, room, {c.pipelines[DrawOpen], raster_step::kAll, Named{c}.use(SlotRef::own(Second))});
       return raster_step::record(c, draws, part(view, steps).step, room);
     }
@@ -598,15 +599,15 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case ReportGlass: return glass_step::record_report(c);
     case ClearSeen: c.list.fill(c.pass, 0, 16, 0); return;
     case ShapesOf:
-    case ShapesOfGlass: return record_shapes(c, c.pipelines[DrawShape], view, steps, width, height, pass == ShapesOfGlass);
-    case ShapesUnder: return record_shapes(c, c.pipelines[DrawShape], 0, steps, width, height, false, 1);
+    case ShapesOfGlass: return record_shapes(c, images_step::of_draws(c.pipelines, DrawShape), view, steps, width, height, pass == ShapesOfGlass);
+    case ShapesUnder: return record_shapes(c, images_step::of_draws(c.pipelines, DrawShape), 0, steps, width, height, false, 1);
     case BuildGlass:
       if (!glassy) {
         const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
         if (auto* e = c.list.render(c.pass, {&extent, 1}, {})) e->end();
         return;
       }
-      return glass_step::record_build(c, glass_pipelines(), view, part(view, steps).step, room);
+      return glass_step::record_build(c, images_step::of_draws(c.pipelines, GlassStep), c.pipelines[GlassStep + 1], view, part(view, steps).step, room);
     case GlassArguments: return glass_step::record_arguments(c, glass_pipelines(), view);
     case ClearView:
     case ClearViewS:
@@ -633,7 +634,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   }
   const auto use = [&](SlotRef s) { return Named{c}.use(s); };
   if (pass == RasterUnder)
-    return raster_step::record_under(c, {c.pipelines[DrawUnder], c.pipelines[overlays_pipeline(member.glass) + 2]}, part(0, steps).step, room,
+    return raster_step::record_under(c, images_step::of_draws(c.pipelines, DrawUnder, overlays_pipeline(member.glass) + 2), part(0, steps).step, room,
                                      {c.pipelines[DrawOpen], use(SlotRef::own(slot(0, Near))), use(SlotRef::own(Opened))});
   auto* e = c.open();
   if (!e) return;
@@ -862,7 +863,7 @@ gpu::RenderPipelineDesc shape_pipeline() {
   p.module = shaders::view_shape(), p.vertex = "vsShape", p.fragment = "fsShape";
   return p;
 }
-void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U width, U height, bool translucent, U under) {
+void record_shapes(RecordContext& c, const raster_step::Pipelines& pipelines, U view, U steps, U width, U height, bool translucent, U under) {
   const auto& f = regions::FrameContext::from(c.frame);
   const auto& s = *f.producers.shutter;
   const auto& data = *f.producers.view;
@@ -884,7 +885,7 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U
                          streams + surface->vertices(p.step), streams + surface->vertices(p.from), streams + surface->vertices(p.to),
                          streams + surface->triangles(p.step), p.scale, draw_code(draw),
                          data.view3d.double_sided[draw] ? 0u : 1u + data.view3d.mirrored(p.step, draw), under, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
-    e->draw(pipeline, &push, sizeof push, surface->indices());
+    e->draw(data.view3d.has_images(draw) ? pipelines.images : pipelines.whole, &push, sizeof push, surface->indices());
   }
   e->end();
 }
@@ -1016,6 +1017,7 @@ void register_shutter(Registry& r, U most, bool under) {
     }
     x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, "csOverlays", "shutter.csOverlays"});
     x.pipelines.push_back(raster_step::cut(draw)), x.pipelines.push_back(raster_step::cut(again));
+    images_step::with_images(x);
     x.plan = [member](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, member); };
     x.sizes = [member](const SizeContext& c) { return sizes(c, member); };
     x.cpu = [most, member](const CpuContext& c) { upload(c, most, member); };

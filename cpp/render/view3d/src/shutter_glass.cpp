@@ -8,6 +8,7 @@
 
 #include "glass_step.h"
 #include "id_step.h"
+#include "images_step.h"
 #include "lit_step.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
@@ -161,7 +162,7 @@ void record(RecordContext& c) {
   const U step = c.nodes.front()->params[2].u;
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[CsAddresses], true);
-    case Solid: return id_step::record(c, {c.pipelines[DrawIds], c.pipelines[DrawCutIds]}, {}, true, c.nodes.front()->inputs[kOpen].empty() ? nullptr : c.pipelines[DrawOpen]);
+    case Solid: return id_step::record(c, {c.pipelines[DrawIds], c.pipelines[DrawCutIds], c.pipelines[DrawIds]}, {}, true, c.nodes.front()->inputs[kOpen].empty() ? nullptr : c.pipelines[DrawOpen]);
     case ClearHeads: return glass_step::record_clear(c);
     case InitPools: return glass_step::record_initialize(c);
     case Report: return glass_step::record_report(c);
@@ -171,7 +172,7 @@ void record(RecordContext& c) {
       if (auto* e = c.list.render(c.pass, targets, {})) e->end();
       return;
     }
-    case Build: return glass_step::record_build(c, glass(), 0, step, {c.width, c.height, 0}, true);
+    case Build: return glass_step::record_build(c, images_step::of_draws(c.pipelines, GlassStep), c.pipelines[GlassStep + 1], 0, step, {c.width, c.height, 0}, true);
     case Arguments: return glass_step::record_arguments(c, glass(), 0);
     default: break;
   }
@@ -260,6 +261,7 @@ void register_shutter_glass(Registry& r) {
   x.pipelines.push_back(id_step::open_pipeline("shutter.given.glass.open"));
   std::ranges::copy(glass_step::pipelines(true), std::back_inserter(x.pipelines));
   std::ranges::copy(glass_step::modules(true), std::back_inserter(x.modules));
+  images_step::with_images(x);
   x.plan = plan;
   x.outputs = [](const SizeContext& c) {
     return std::vector<std::vector<Address>>{{0, 0, 0, 16 + Address(tiles(c.width)) * tiles(c.height) * 4, 0, 0, 0, edge_records(c) * 64}};

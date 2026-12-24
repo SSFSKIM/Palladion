@@ -7,6 +7,13 @@ from pathlib import Path
 import sys
 
 
+# The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
+SHADES = ["opaque", "coded", "under", "glass_build", "shade", "shade_cards", "opaque_shade", "lit", "opaque_lit",
+          "lit_around", "opaque_lit_around", "lit_build", "shape", "shaded_lists",
+          *(f"{form}build{end}" for form in ("count_", "requested_") for end in ("", "_metal")),
+          *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
+
+
 def replace(text, old, new):
     if text.count(old) != 1:
         raise ValueError(f"expected one Tier 1 binding: {old!r}")
@@ -267,6 +274,9 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
         emit(f"view_{name}_tail_32", glass + fours)
         emit(f"view_{name}_tail_128", glass + middle)
         emit(f"view_{name}_lists", glass + "#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
+    # What shades, once more for the surfaces with images (images.slang).
+    for name in SHADES:
+        (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())
 
 
 if __name__ == "__main__":

@@ -105,8 +105,8 @@ void record(RecordContext& c, Of of) {
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[0]);
     case Numbers:
-      if (of == Of::Under) return id_step::record_under(c, {c.pipelines[1], c.pipelines[3]}, c.pipelines[4]);
-      return id_step::record(c, {c.pipelines[1], c.pipelines[3]}, of == Of::Front ? front_of(c) : std::span<const U>{}, false, opened(*c.nodes.front()) ? c.pipelines[4] : nullptr);
+      if (of == Of::Under) return id_step::record_under(c, {c.pipelines[1], c.pipelines[3], c.pipelines[1]}, c.pipelines[4]);
+      return id_step::record(c, {c.pipelines[1], c.pipelines[3], c.pipelines[1]}, of == Of::Front ? front_of(c) : std::span<const U>{}, false, opened(*c.nodes.front()) ? c.pipelines[4] : nullptr);
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
     default: break;
