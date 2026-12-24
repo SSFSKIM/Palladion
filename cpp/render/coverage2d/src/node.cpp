@@ -130,6 +130,12 @@ Sizes sizes(const SizeContext& c, Fill&& fill) {
 }
 
 uint64_t tiles_of(const TileLists& l) { return uint64_t(l.tiles_x) * ((l.height + kTile - 1) / kTile); }
+// Each tile is in one list of those that write its record, by whose counts the passes go on: empty if so.
+std::string lists_error(const TileLists& l) {
+  const uint64_t tiles = tiles_of(l), flat = uint64_t(l.empty.count) + l.flat.count, edged = uint64_t(l.edged.count) + l.few.count + l.many.count;
+  if (l.empty.first == 0 && flat + edged == tiles) return {};
+  return "coverage2d: the lists hold " + std::to_string(flat) + " + " + std::to_string(edged) + " of " + std::to_string(tiles) + " tiles";
+}
 std::vector<Count> list_counts(const TileLists& l) {
   const uint32_t edged = l.edged.count + l.few.count + l.many.count, complex = l.complex.count + l.few_complex.count + l.many_complex.count;
   const ListWork &e = l.edged_work, &x = l.complex_work;
@@ -148,13 +154,7 @@ std::vector<Count> list_counts(const TileLists& l) {
 Sizes sizes_records(const SizeContext& c, const Options& o) {
   return sizes(c, [&](const StepData& step, Sizes& s) {
     const TileLists& l = step.lists;
-    const uint64_t tiles = tiles_of(l), flat = uint64_t(l.empty.count) + l.flat.count;
-    const uint32_t edged = l.edged.count + l.few.count + l.many.count;
-    if (l.empty.first != 0 || flat + edged != tiles) {
-      s.error = "coverage2d: the lists hold " + std::to_string(flat) + " + " + std::to_string(edged) + " of " +
-                std::to_string(tiles) + " tiles";
-      return;
-    }
+    if (s.error = lists_error(l); !s.error.empty()) return;
     // A slot has at least one word.
     const StreamBytes n = stream_bytes(l, *step.drawn);
     for (const size_t bytes : {n.tiles, n.words, n.paints}) s.slots.push_back(std::max<uint64_t>(bytes, 4));
@@ -279,7 +279,7 @@ Sizes sizes_pictures(const SizeContext& c) {
     size_t places = 0;
     for (size_t i = 0; i < all.pictures().size() && s.error.empty(); ++i) {
       const StepData& step = data.build_picture(i, ctx);
-      s.error = step.error;
+      s.error = step.error.empty() ? lists_error(step.lists) : step.error;
       if (!s.error.empty()) return s;
       places += step.lists.paints.places.size();
       const auto own = list_counts(step.lists);
