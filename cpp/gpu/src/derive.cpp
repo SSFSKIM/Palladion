@@ -61,9 +61,9 @@ struct SlotState {
     }
 };
 
-// The barriers recorded last on Vulkan. Each is over all memory, and its second half reaches every later command, so it
-// serves every slot whose obligations it names and that nothing has used since: passes that wait on different things and
-// follow one another wait once. A pass looks this far back, which bounds the work of a graph.
+// The barriers recorded last, of one kind. Each is over all memory, and its second half reaches every later command of its
+// scope, so it serves every slot whose obligations it names and that nothing has used since: passes that wait on
+// different things and follow one another wait once. A pass looks this far back, which bounds the work of a graph.
 class Recorded {
 public:
     void add(int32_t pass, const Dep& d) {
@@ -77,6 +77,7 @@ public:
                 return true;
         return false;
     }
+    void clear() { *this = {}; }
 
 private:
     std::array<std::pair<int32_t, Dep>, 16> last_ = none();
@@ -118,7 +119,9 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
             d.segmentOfList[l] = s;
 
     std::vector<SlotState> st(nSlots);
-    Recorded recorded;
+    // On Metal an encoder barrier serves what this encoder did, a consumer barrier what came before it, and each reaches its
+    // own encoder only. On Vulkan a pass's one barrier serves both, for good.
+    Recorded inside, before;
     for (uint32_t s = 0; s < nSlots; ++s) {
         const SlotDecl& sd = g.slots[s];
         if (sd.own == Ownership::FrameLocal && sd.carried) st[s].seedWrites = st[s].seedReads = true;
@@ -151,6 +154,7 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
                     ps.beginsEncoder = true;
                     ps.encoder = e;
                     open = true, openShareable = shareable;
+                    inside.clear(), before.clear();
                     for (SlotState& s : st) {
                         s.group[kEarlierEncoder].fold(s.group[kSameEncoder]);
                         s.visible.clear();
@@ -173,15 +177,16 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
                 const uint32_t access = accessOf(u.stages, read, write, structure);
                 SlotState& s = st[u.slot];
                 const bool covered = !write && s.covers(u.stages, access);
-                // Not a copy's or a fill's, whose barrier is directly before it: in that place alone #343's rule
-                // (computeSrc) has been seen to hold against a driver fault that nobody has explained. Nor on Metal,
-                // until a Mac has run it.
-                const bool shares = api == Api::Vulkan && !(u.stages & kTransferStages);
+                // A copy or fill on Vulkan has its own barrier directly before it: in that place alone #343's rule
+                // (computeSrc) has been seen to hold against a driver fault that nobody has explained.
+                const bool alone = api == Api::Vulkan && (u.stages & kTransferStages);
                 for (int o = 0; o < kOrigins && !covered; ++o) {
                     const Group& left = s.group[o];
                     if (!left.writeStages && !(write && left.readStages)) continue;
                     const Dep need{left.writeStages | (write ? left.readStages : 0), left.writeAccess, u.stages, access};
-                    if (!shares || !recorded.does(need, write ? s.lastUse : s.lastWrite)) ps.dep[o].merge(need);
+                    // What came before the encoder is before every barrier recorded in it.
+                    const int32_t after = api == Api::Metal && o != kSameEncoder ? -1 : write ? s.lastUse : s.lastWrite;
+                    if (alone || !(api == Api::Metal && o != kSameEncoder ? before : inside).does(need, after)) ps.dep[o].merge(need);
                 }
                 if (write) {
                     if (s.seedWrites || s.seedReads)
@@ -192,9 +197,11 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
                 }
             }
             ps.seedCount = uint32_t(d.seeds.size()) - ps.firstSeed;
-            Dep all = ps.dep[kSameEncoder];
-            all.merge(ps.dep[kEarlierEncoder]), all.merge(ps.dep[kEarlierList]);
-            recorded.add(int32_t(p), all);  // on Vulkan the pass's one barrier
+            Dep prior = ps.dep[kEarlierEncoder];
+            prior.merge(ps.dep[kEarlierList]);
+            if (api == Api::Vulkan) prior.merge(ps.dep[kSameEncoder]);
+            inside.add(int32_t(p), api == Api::Vulkan ? prior : ps.dep[kSameEncoder]);
+            if (api == Api::Metal) before.add(int32_t(p), prior);
             for (uint32_t i = pd.firstUse; i < pd.firstUse + pd.useCount; ++i) {
                 const UseDecl& u = g.uses[i];
                 if (u.stages == 0) continue;

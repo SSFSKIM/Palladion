@@ -13,8 +13,8 @@
 //    (barrierAfterQueueStages:beforeStages: and barrierAfterEncoderStages:beforeEncoderStages:, MTL4CommandEncoder.h,
 //    read narrowly as cpp/rhi reads it). So coverage resets at every Metal encoder.
 //  - A dependency recorded for one slot is recorded over all memory, so it does as much for every slot whose obligations
-//    it names and that nothing has used since. On Vulkan such a use is given none (Recorded, derive.cpp), unless it is
-//    a copy's or a fill's (#343).
+//    it names and that nothing has used since. In its scope such a use is given none (Recorded, derive.cpp), unless
+//    it is a copy's or a fill's on Vulkan (#343).
 //  - Obligations are kept by origin, so the backend can record each with the barrier its source needs and a mutation
 //    can remove one: the same encoder (Metal: an encoder barrier; Vulkan: the same list), an earlier encoder of the same
 //    list (Metal: a consumer barrier), an earlier list of the graph, and the seed (what an earlier graph left: a

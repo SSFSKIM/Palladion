@@ -106,7 +106,7 @@ TEST(Derive, OnVulkanOneBarrierServesEverySlotWhoseObligationsItNames) {
     EXPECT_EQ(all(v.passes[5]).dstStages, uint32_t(kStageCompute)) << "c's reads were served";
     EXPECT_TRUE(all(v.passes[6]).srcStages & kStageIndirect) << "5's barrier names compute alone";
     EXPECT_TRUE(all(v.passes[7]).dstStages & kStageCopy);
-    // A copy has a barrier of its own, even where the one before the pass before it does as much (#343's rule).
+    // A copy on Vulkan has a barrier of its own, even where the one before the pass before it does as much (#343's rule).
     Builder t;
     const uint32_t m = t.scratch(), n = t.scratch(), to = t.scratch(), other = t.scratch();
     t.compute({{m, W, kStageCompute}});
@@ -116,6 +116,9 @@ TEST(Derive, OnVulkanOneBarrierServesEverySlotWhoseObligationsItNames) {
     const Derivation& w = derived(t.build(), Api::Vulkan);
     EXPECT_TRUE(all(w.passes[2]).any());
     EXPECT_TRUE(all(w.passes[3]).any());
+    const Derivation& mtl = derived(t.build(), Api::Metal);
+    EXPECT_TRUE(all(mtl.passes[2]).any());
+    EXPECT_FALSE(all(mtl.passes[3]).any());
     // A slot an earlier graph left something on keeps its own: what that was is known when the graph is recorded.
     Builder s;
     const uint32_t x = s.scratch(), y = s.scratch(), carried = s.scratch();
