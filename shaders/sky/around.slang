@@ -861,9 +861,10 @@ float2 openness(Found v) {
     return float2(v.out.x + v.out.y + v.out.z, v.free) / max(float2(v.asked.x + v.asked.y + v.asked.z, v.whole), 1e-3);
 }
 
-// A key view's blocks of 4 x 4 each ask about another set of directions, sixteen of them, and csAcrossFar and csDownFar put
-// them together; a surface that asks for itself has one of them by its pixel. What light comes through a small opening far
+// Each pixel of a key view's 4 x 4 asks a few directions of another set, sixteen of them, and each block of 4 x 4 another few
+// of each: what the filter puts together about any pixel then has all sets in it. What light comes through a small opening far
 // off is else found by a few of 256 directions, by more or fewer of them from place to place, and that shows as blotches.
+uint inFour(uint2 p) { return p.x & 3u | (p.y & 3u) << 2; }
 void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
     if (at == 0u) groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
@@ -875,8 +876,8 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
         const Pixel x = pixelAt(p);
         const uint2 block = id >> 2;
         const bool all = W == Ask::All;
-        const uint share = all ? (shareOf(id) & 15u) + 16u * ((block.x ^ block.y) >> 2 & 1u) : shareOf(id);
-        SkyPoint* points = all ? setOf(block.x & 3u | (block.y & 3u) << 2) : &g.frame->point[0];
+        const uint first = all ? 16u * inFour(block) + 8u * ((block.x ^ block.y) >> 2 & 1u) : shareOf(id) * g.frame->rays;
+        SkyPoint* points = all ? setOf(inFour(id)) : &g.frame->point[0];
         if (W == Ask::All && x.count > 1u) InterlockedMax(groupRest, x.more + x.count - 1u);
         for (uint k = 0; k < x.count; ++k) {
             const Surface s = surfaceIn(x, p, k);
@@ -891,7 +892,7 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
                 }
             }
             Rays r = {};
-            if (s.lit) r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(id, s), points, share * g.frame->rays, g.frame->rays);
+            if (s.lit) r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(id, s), points, first, g.frame->rays);
             keepFound(workAt(p, s.index), r.sum);
             if (!s.lit) continue;
             const float2 v = openness(r.sum);
@@ -949,14 +950,13 @@ void csAskMore(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     float sum = 0.0, of = 0.0;
     [ForceUnroll] for (uint q = 0; q < 64u; ++q) sum += max(groupGets[q], 0.0), of += groupGets[q] >= 0.0 ? 1.0 : 0.0;
     if (sum <= 0.0 || sum > kDark * of) return;
-    const uint2 block = id.xy >> 2;
-    const uint set = block.x & 3u | (block.y & 3u) << 2, rays = g.frame->rays, share = shareOf(id.xy) & 15u;
+    const uint rays = g.frame->rays;
     const Spot spot = spotOf(id.xy, surfaceIn(x, p, 0u));
     Found all = foundAt(workAt(p, kFirstSurface));
     const float one = float(rays) / float(rays + kMore * kMoreSets), each = float(kMore) / float(rays + kMore * kMoreSets);
     all.out *= one, all.free *= one, all.asked *= one, all.whole *= one, all.opens = times(all.opens, one);
     for (uint n = 0; n < kMoreSets; ++n) {
-        const Rays r = rayed(Ask::All, false, spot, setOf((set + 5u + 6u * n) & 15u), share * kMore, kMore);
+        const Rays r = rayed(Ask::All, false, spot, setOf((inFour(id.xy) + 5u + 6u * n) & 15u), kMore * inFour(id.xy >> 2), kMore);
         all.out += r.sum.out * each, all.free += r.sum.free * each, all.asked += r.sum.asked * each, all.whole += r.sum.whole * each, all.opens = plus(all.opens, r.sum.opens, each);
     }
     keepFound(workAt(p, kFirstSurface), all);
@@ -1122,7 +1122,7 @@ void own<let W : Ask>(uint id) {
     const Surface s = surfaceIn(pixelAt(p), p, what & 3u);
     if (!s.lit) return;
     const bool all = W == Ask::All;
-    Rays r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(px, s), all ? setOf(px.x & 3u | (px.y & 3u) << 2) : &g.frame->point[0], all ? 0u : 16u * set, g.frame->own);
+    Rays r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(px, s), all ? setOf(inFour(px)) : &g.frame->point[0], all ? 0u : 16u * set, g.frame->own);
     r.sum.goes = goes;
     keepFound(workAt(p, s.index), r.sum);
 }
