@@ -466,7 +466,12 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
   EXPECT_EQ(found({below, shade, over, one, over}, {{.first = 1, .last = 4, .opacity = .5f}}), (Found{{1}, {3}, 2}));
   EXPECT_EQ(found({over, one, shade, one, over}, {{.first = 1, .last = 4, .clipped = true}}), (Found{{0}, {4}, 1}));
   // Past the most runs the lowest are one.
-  EXPECT_EQ(found({one, over, one, over, one, over, one, over, one, over, one, over}), (Found{{0, 1, 2, 3}, {5, 1, 1, 1}, 4}));
+  std::vector<scene::Draw2> many;
+  for (uint32_t i = 0; i < kMostRuns + 2; ++i) many.push_back(one), many.push_back(over);
+  Found lowest;
+  for (uint32_t i = 0; i < kMostRuns; ++i) lowest.under.push_back(i), lowest.draws.push_back(i ? 1 : 5);
+  lowest.layers = kMostRuns;
+  EXPECT_EQ(found(many), lowest);
 }
 
 // Of layers that would take more than a frame's share of memory the largest are drawn in the frame, whoever drew before.
