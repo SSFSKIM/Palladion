@@ -641,7 +641,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
         p.uses.push_back(own(Hidden, Read, indirect));
         return p;
       }
-      case Codes: return codes_step::pass(codes, SlotRef::own(Values), SlotRef::own(Queue), has);
+      case Codes: return codes_step::pass(codes, SlotRef::own(Values), SlotRef::own(Queue), {glassy, !pictures.empty(), !overlays.empty()});
     }
     throw std::logic_error("shutter: no such pass");
   };

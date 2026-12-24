@@ -267,6 +267,12 @@ void record(RecordContext& c, const Member& member) {
     e->end();
     return;
   }
+  const U codes = member.codes_slots();
+  if (pass == Codes) {
+    codes_step::record(by, c.pipelines[member.codes_pipelines() + codes_step::kPipelines - 1], codes, SlotRef::own(Values), SlotRef::own(Queue), {asked.glass, false, overlays > 0});
+    e->end();
+    return;
+  }
   const Address refs = by.address(SlotRef::own(Refs));
   if (pass == Views) {
     for (U v = 0; v < (asked.below ? kViews + 1 : kViews); ++v) {
@@ -302,12 +308,6 @@ void record(RecordContext& c, const Member& member) {
   const Address overlay_refs = (kViews + 1) * kGivenRef;
   if (pass == File) {
     tile_step::record(by, c.pipelines.subspan(Tiles, tile_step::kPipelines), tile_step::Pass::File, kTiles, {.tiles = tiles(width) * tiles(height), .moments = overlays, .overlays = overlay_refs});
-    e->end();
-    return;
-  }
-  const U codes = member.codes_slots();
-  if (pass == Codes) {
-    codes_step::record(by, c.pipelines[member.codes_pipelines() + codes_step::kPipelines - 1], codes, SlotRef::own(Values), SlotRef::own(Queue), {asked.glass, false, overlays > 0});
     e->end();
     return;
   }
