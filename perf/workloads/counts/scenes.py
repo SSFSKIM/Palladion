@@ -338,7 +338,7 @@ KINDS: dict[str, Kind] = {
     "surfaces": Kind(surfaces, (4, 32, 256, 2048), (8192,), True, "holds_formulas", what="surface"),
     "suns": Kind(suns, (1, 2, 4, 8, 16), (), True, "holds_lamps", what="sun"),
     "panels": Kind(panels, (1, 4, 16), (64,), True, "holds_lamps", what="panel"),
-    "labels": Kind(labels, (4, 16, 64, 256), (1024,), True, "holds_2d", what="label"),
+    "labels": Kind(labels, (4, 16, 32, 64, 256), (1024,), True, "holds_2d", what="label"),
 }
 
 
