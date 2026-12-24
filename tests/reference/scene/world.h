@@ -175,9 +175,10 @@ struct World {
   std::vector<Lamp> lamps;
   Sky sky;
   Fill fill;
-  /// Along a mirrored direction comes the light of what stands there (the definition's "What a surface mirrors"); without
-  /// it only the sky's and the fill's, and what stands there is black.
-  bool neighbours = false;
+  /// How many mirrored steps (the definition's "What a surface mirrors"). Along a mirrored direction comes the light of
+  /// what stands there, each thing's own with one step less; with none only the sky's and the fill's, and what stands
+  /// there is black.
+  int steps = 0;
   Camera camera;
   Vec background;  // display-linear
   std::string look = "film";
@@ -222,7 +223,7 @@ class Stage {
     const Bend* bend = nullptr;  // where they go oftener
     Bend* learnt = nullptr;      // takes in where it was found, without a bend
     double* parted = nullptr;    // with two ways: adds the square of half the difference between what the two brought
-    // With World::neighbours the mirrored directions, which cost more, have a number of their own.
+    // With World::steps the mirrored directions, which cost more, have a number of their own.
     std::uint32_t mirrored = 0;  // 0: as many as `ways`
     const Bend* bend_mirrored = nullptr;  // as `bend` and `learnt`, of the lobe's own directions
     Bend* learnt_mirrored = nullptr;
@@ -248,15 +249,15 @@ class Stage {
     double x, y;     // of a card's own space
     double opacity;  // of a body
   };
-  /// With `last`, as if there were no World::neighbours.
-  Vec shade(const Spot& spot, const Point& point, std::uint32_t pair, const Search& search, bool last = false) const;
+  /// With so many mirrored steps, of World::steps.
+  Vec shade(const Spot& spot, const Point& point, std::uint32_t pair, const Search& search, int steps) const;
   /// Puts the cards that `ray` meets, or those of them that surfaces mirror, as far as `end` to what it met, and all in the order in which it is seen.
   void put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met>& met) const;
   /// What shows of `met` towards `v`: `opacity` is a card's too, and with `display` only the spot's colour counts. False
   /// where a card has nothing there.
   bool shown(const Met& met, const Ray& ray, const Vec& v, Spot& spot, double& opacity, bool& display) const;
-  /// Adds the light of all that stands along `way` to `light`, and gives what that lets through.
-  double neighbours(const Spot& spot, const Vec& way, const Point& point, std::uint32_t pair, Vec& light) const;
+  /// Adds the light of all that stands along `way`, of so many steps, to `light`, and gives what that lets through.
+  double neighbours(const Spot& spot, const Vec& way, const Point& point, std::uint32_t pair, int steps, Vec& light) const;
   Vec lamp_light(const Spot& spot, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const;
   Spot spot(const Meeting& meeting, const Vec& v) const;
   Spot spot(const Card& card, const Vec& at, const Vec& color, const Vec& v) const;

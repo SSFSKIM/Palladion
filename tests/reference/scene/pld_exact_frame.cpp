@@ -24,7 +24,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 7";
+constexpr const char* kRenderer = "exact-3d 8";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -55,6 +55,7 @@ const char* kUsage =
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
     "  --mirror neighbours   a mirrored direction brings the light of what stands there (sky: the sky's alone, and what\n"
     "                        stands there is black)\n"
+    "  --mirror-steps N      so many times over: what stands in a mirror shows its own neighbours with one step less (1)\n"
     "  --places N            a pixel is the mean of 4 (a rotated grid), 8, 16 or 64 places in it, the light at each exact,\n"
     "                        in place of its whole square: what a renderer with so many samples draws at best at edges\n"
     "  --motion N            draws nothing: how far the corners of what is in the picture move over each of N frames,\n"
@@ -80,6 +81,8 @@ int run(int argc, char** argv) {
   scene::Ask ask{.threads = int(std::max(1u, std::thread::hardware_concurrency() / 2))};
   scene::Choices choices;
   std::uint32_t most = 1048576;
+  bool neighbours = false;
+  std::optional<int> mirror_steps;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     const auto next = [&]() -> std::string {
@@ -120,8 +123,9 @@ int run(int argc, char** argv) {
     } else if (a == "--mirror") {
       const std::string m = next();
       if (m != "neighbours" && m != "sky") throw std::invalid_argument("--mirror takes neighbours or sky");
-      choices.neighbours = m == "neighbours";
-    } else if (a == "--fill-whole") choices.fill_whole = true;
+      neighbours = m == "neighbours";
+    } else if (a == "--mirror-steps") mirror_steps = std::stoi(next());
+    else if (a == "--fill-whole") choices.fill_whole = true;
     else if (a == "--places") ask.places = scene::sample_places(std::stoi(next()));
     else if (a == "--motion") motion = std::stoi(next());
     else if (a == "--card-paths") choices.card_paths = true;
@@ -136,6 +140,9 @@ int run(int argc, char** argv) {
   }
   if (file.empty() || (out.empty() && !motion) || frame < 0 || ask.width < 1 || ask.height < 1 || angle < 1 || angle > 360 || instants < 1)
     throw std::invalid_argument("needs a package, --frame, --size and --out");
+  if (mirror_steps && !neighbours) throw std::invalid_argument("--mirror-steps goes with --mirror neighbours");
+  if (mirror_steps && (*mirror_steps < 1 || *mirror_steps > 64)) throw std::invalid_argument("--mirror-steps takes 1 to 64");
+  if (neighbours) choices.mirror_steps = mirror_steps.value_or(1);
   // Powers of two, and all of a pixel's places in each batch.
   ask.least = std::bit_ceil(std::max(ask.least, std::uint32_t(ask.places.size())));
   ask.most = std::max(ask.least, std::bit_floor(std::max(1u, most / scene::kBatches)));
@@ -364,7 +371,7 @@ int run(int argc, char** argv) {
   else j.key("shutter").obj().kv("steps", 1).end();
   j.kv("look", view.name()).kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
   j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole);
-  j.kv("mirror", choices.neighbours ? "neighbours" : "sky");
+  j.kv("mirror", neighbours ? "neighbours" : "sky").kv("mirror_steps", choices.mirror_steps);
   if (ask.places.empty()) j.kv("pixel", "whole");
   else j.kv("pixel", std::to_string(ask.places.size()) + " places");
   j.kv("least", int(ask.least) * scene::kBatches);

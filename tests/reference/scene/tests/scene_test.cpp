@@ -719,7 +719,7 @@ TEST(ExactScene, AGlowingRoomInWhatStandsInIt) {
   for (const Paper& p : {Paper{white, 1, 0.02}, Paper{white, 1, 0.4}, Paper{white, 1, 1}, kMetal, kMixed, kGloss})
     for (const double slant : {15.0, 80.0}) {
       World w;
-      w.neighbours = true;
+      w.steps = 1;
       w.bodies = {floor_of(p), pane(3, glow, 1)};
       const bool filled = slant < 45;
       for (const double side : {-2.0, 2.0})
@@ -763,7 +763,7 @@ TEST(ExactScene, ALitWallInAPolishedFloor) {
   for (const double y : {-0.2, 0.06, 0.12}) {  // in the light, by the post's edge, behind it
     const Vec v = unit({-1, 0, 0.45});
     World seen = w, in_floor = w;
-    in_floor.neighbours = true;
+    in_floor.steps = 1;
     in_floor.camera = looking(v, 1e-6), in_floor.camera.place.at += Vec{0, y, 0};
     // The same ray after the floor: from its point along the mirrored way.
     seen.camera = looking({v.x, v.y, -v.z}, 1e-6);
@@ -787,7 +787,7 @@ TEST(ExactScene, LayersInAMirror) {
   // the scene is white at 1 after it.
   const Vec glow{0.2, 0.05, 0.1}, sky{0.1, 0.2, 0.3}, fill{0.05, 0.1, 0.02}, ink{0.6, 0.7, 0.2}, shown{0.5, 0.2, 0.7};
   World w;
-  w.neighbours = true;
+  w.steps = 1;
   w.bodies = {floor_of({{1, 1, 1}, 1, 0}), pane(1, glow, 0.4), pane(3, {}, 0.5)};
   w.bodies[1].metalness = 1, w.bodies[1].roughness = 0, w.bodies[1].casts_shadows = false;  // it mirrors nothing straight back
   w.bodies[1].double_sided = false;                                                        // and is seen from behind
@@ -805,8 +805,11 @@ TEST(ExactScene, LayersInAMirror) {
   w.bodies = {w.bodies[0], pane(1, {}, 1)}, w.cards.clear();
   w.bodies[1].color = {1, 1, 1}, w.bodies[1].metalness = 1, w.bodies[1].roughness = 0, w.bodies[1].emission = glow;
   expect_code(one_code(w), (glow + fill * (1 / 2.4)) * 2, "a mirror over a mirror", 0.2);
-  w.neighbours = false;
-  expect_code(one_code(w), fill * (1 / 2.4) * 2, "by the rule without neighbours", 0.2);
+  // With more steps it goes on: the floor shows itself in the ceiling, and in that the ceiling's glow once more.
+  for (const auto& [steps, times] : {std::pair{0, 0}, {2, 1}, {3, 2}, {4, 2}}) {
+    w.steps = steps;
+    expect_code(one_code(w), (glow * times + fill * (1 / 2.4)) * 2, std::to_string(steps) + " steps", 0.2);
+  }
 }
 
 TEST(ExactScene, AFormulaIsItselfAndNotItsTriangles) {

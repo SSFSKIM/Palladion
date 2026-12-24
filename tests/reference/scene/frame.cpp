@@ -198,7 +198,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     for (int j = std::max(0, y - 1); j <= std::min(h - 1, y + 1); ++j)
       for (int i = std::max(0, x - 1); i <= std::min(w - 1, x + 1); ++i) f(at(i, j));
   };
-  const bool neighbours = stage.world().neighbours;
+  const bool neighbours = stage.world().steps > 0;
   std::vector<Bend> found(pixels), found_mirrored(neighbours ? pixels : 0);
   rows(h, ask.threads, rays, [&](int y) {
     for (int x = 0; x < w; ++x) {

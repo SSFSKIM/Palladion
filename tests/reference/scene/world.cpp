@@ -500,9 +500,11 @@ bool Stage::shown(const Met& m, const Ray& ray, const Vec& v, Spot& s, double& o
   return true;
 }
 
-double Stage::neighbours(const Spot& s, const Vec& way, const Point& point, std::uint32_t k, Vec& light) const {
+double Stage::neighbours(const Spot& s, const Vec& way, const Point& point, std::uint32_t k, int steps, Vec& light) const {
   ++rays();
-  thread_local std::vector<Met> met;  // no neighbour asks for its own in turn
+  thread_local std::vector<std::vector<Met>> kept;  // by steps: each thing met asks for what stands about it in turn
+  if (kept.size() <= std::size_t(world_.steps)) kept.resize(std::size_t(world_.steps) + 1);
+  std::vector<Met>& met = kept[std::size_t(steps)];
   met.clear();
   const Ray ray{s.at, way};
   double end = 1e300;
@@ -522,13 +524,13 @@ double Stage::neighbours(const Spot& s, const Vec& way, const Point& point, std:
     Spot y;
     if (!shown(met[i], ray, -way, y, opacity, display)) continue;
     // What is not lit by the scene has white at 1 after the exposure.
-    light += (display ? y.color / world_.camera.exposure() : y.emission + shade(y, point, k, {}, true)) * (left * opacity);
+    light += (display ? y.color / world_.camera.exposure() : y.emission + shade(y, point, k, {}, steps)) * (left * opacity);
     left *= 1 - opacity, k += 2 + std::uint32_t(world_.lamps.size());
   }
   return left;
 }
 
-Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Search& search, bool last) const {
+Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Search& search, int steps) const {
   Vec out;
   const std::uint32_t even_pair = k++, mirrored_pair = k++;
   if (!world_.lamps.empty()) {
@@ -536,7 +538,7 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
     const double density = s.lobe().density(s.from, way);
     for (const Lamp& lamp : world_.lamps) out += lamp_light(s, lamp, point.pair(k++), way, density);
   }
-  const bool open_air = skylit_ || filled_, others = world_.neighbours && !last;
+  const bool open_air = skylit_ || filled_, others = steps > 0;
   if (!open_air && !others) return out;
 
   // The sky and the fill come from every side: one direction for the matte part and one for the mirrored part.
@@ -549,7 +551,9 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
   const auto arrives_mirrored = [&](const Vec& l, std::uint32_t pair, std::uint32_t j) {
     if (!others) return arrives(l);
     Vec met;
-    const double through = neighbours(s, s.way(l), point.part(j, pair == mirrored_pair ? mirrored : search.ways), (pair + 64) << 10, met);
+    // Pairs that nothing else at the point uses.
+    const std::uint32_t own = pair < 1u << 16 ? (pair + 64) << 10 : std::uint32_t(mix(pair)) & ~7u;
+    const double through = neighbours(s, s.way(l), point.part(j, pair == mirrored_pair ? mirrored : search.ways), own, steps - 1, met);
     return (met + (world_.sky.from(s.frame.out(l)) + fill) * through) * s.shaded;
   };
   // Seen from under its shading normal the lobe's own directions miss most of the light, and the even ones share it.
@@ -729,7 +733,7 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
     if (display) out.display += s.color * share;
     else {
       out.scene += share;
-      const Vec light = (s.emission + shade(s, point, pair, search)) * share;
+      const Vec light = (s.emission + shade(s, point, pair, search, world_.steps)) * share;
       out.radiance += light, out.light += light * cam.exposure();
       pair += 2 + std::uint32_t(world_.lamps.size());
     }

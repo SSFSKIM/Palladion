@@ -216,7 +216,10 @@ def test_what_a_surface_mirrors(tmp_path):
     for rule, light in ((), 0.0), (("--mirror", "sky"), 0.0), (("--mirror", "neighbours"), 0.25):
         _, picture, record = draw(tmp_path, floor(), ceiling(), sun(), camera(), options=(*rule, "--surface", "defined"))
         assert np.allclose(picture, encoded(light) if light else 0, atol=1e-3)
-        assert record["mirror"] == (rule[1] if rule else "sky")
+        assert record["mirror"] == (rule[1] if rule else "sky") and record["mirror_steps"] == (light > 0)
+    run, _, _ = draw(tmp_path, floor(), sun(), camera(), options=("--mirror-steps", "2"))
+    assert run.returncode == 2
+    assert draw(tmp_path, floor(), sun(), camera(), options=("--mirror", "neighbours", "--mirror-steps", "3"))[2]["mirror_steps"] == 3
     run, _, _ = draw(tmp_path, floor(), InWorld(square(), key="card"), sun(), camera(), options=("--mirror", "neighbours"))
     assert run.returncode == 3 and "mirrored-card" in run.stderr
     behind = InWorld(square(), key="card")
