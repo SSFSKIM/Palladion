@@ -61,17 +61,53 @@ A rare paint: record, list of pieces by cells of 16 pixels, and the lights, in t
 | a figure of one-coloured forms, 1080p / 4K | .748 / .516 | .777 / .538 | 4 % |
 | a head on a net under light, 1080p / 4K | .580 / 1.508 | .605 / 1.590 | 4 to 5 % |
 
-So a tile that holds a net, a field, a form, a soft edge or a gradient with a grain or a light of its own (`PAINT_DRAWN`) is in a list of its own, the fourth beside edges, few and many, and has the kernel that knows them; images and blurred pictures keep the smaller one.
+So a tile that holds a net, a field, a form, a soft edge or a gradient with a grain or a light of its own (`PAINT_DRAWN`) is in a list of its own, the fourth beside edges, few and many, and has the kernel that knows them; images and blurred pictures keep the smaller one. With soft edges and grain from the 50th in as well (2026-12-25): the landscape is 6.49 ms with one kernel and 5.75 with two, the cell 8.64 and 7.68; one-coloured forms pay 3 to 6 % for sharing theirs with the edges.
 
-## 4. Later on the same forms: the shadow of part on part
+## 4. The shadow of part on part
 
-`cinematic-2d` drew the shot without it (2026-12-24): 1.9 % of the picture changes, on the chest under the beard, the sleeve and the far shoulder. It gives depth where the lamp is lifted, and comes after edges and strokes; until then an author lays such a shadow as a drawn shape on the part. The dark at contacts changed 0.1 % and is dropped.
+What stands before a part takes the lamp from it: the beard from the chest, a raised forearm from the sleeve. `cinematic-2d` drew the shot without it (2026-12-24): 1.9 % of the picture changes, on the chest under the beard, the sleeve and the far shoulder; the author of the first remake and `cinematic-2d` both name it among the first things that are missing (2026-12-25). The dark at contacts changed 0.1 % and is dropped. A drawn dark shape on the part (`P.Shadow(atop=True)`) is the soft kind and stays; it darkens every light alike and doesn't follow the lamp.
 
-It needs the heights of the whole figure, each part inside its own outline. Two ways are timed before one is fixed: the line from a place to the lamp against a picture of the figure's heights at half size, drawn by this same 2D engine from the same parts in paint order; and the same line against the pieces themselves, which has no steps but doesn't know the outlines. What holds for either:
+**The casters' own pieces cast it, in closed form.** Three ways were drawn into the target's own frames (90 and 140, 2026-12-25) beside its march through a picture of the figure's heights:
 
-- Where two parts share a pixel its height is one of theirs, never a mean of both. A mean would stand up as a wall along every outline.
-- Its lengths are the figure's, not pixels, so 1080p and 4K show the same shadow.
-- It is a factor of a light's share, by the light's `shadowed` from 0 to 1, and is read half the way to the stroke's middle, so its edge is painted too.
+- *the line to the lamp against the capsules of the other parts' forms*: the beard's shadow on the chest and the forearm's on the sleeve come out as the target's do, to the eye the same shapes;
+- *each caster's outline and one plane through it*: the beard's is missing and a false one lies on the shoulder, since a head isn't one plane;
+- *a picture of the heights* needs a pass of its own before the frame, made anew whenever the figure moves, and has steps.
+
+So the first. An outline that its pieces don't fill casts a little less than it covers, and that lies under the caster or in the torn edge. (An adversarial read of 2026-12-25 changed what follows: casters with a form of their own, a shadow without jumps, the caster's own coordinates, a property where a number stood.)
+
+A capsule is a row of balls. For a place with its height `P` (section 2), lifted by `lift` towards the viewer, and a lamp at `L`, or along `D` without an end, one ball at `C` with radius `r` gives
+
+    A         the point of the line from P to the lamp that is nearest to C;  d = |A - C|
+    share     clamp((r - d) / w + 1/2, 0, 1) x clamp(2 r / w, 0, 1) x clamp(|A - P| / w, 0, 1)     w: softness, at least a pixel
+    way       from P to where the line meets the ball, across the drawing's plane: to A, less the part of sqrt(max(r^2 - d^2, 0)) that lies in it
+    shadow    share x clamp((reach - way) / (.6 reach), 0, 1)                                        without the second for a reach of 0
+
+and a capsule the most of three: the balls at its two marks, and the one at the point of its axis that is nearest to the line. The most of all capsules counts, times the caster's own opacity.
+
+- **[binding] It has no jumps**, as the place, the lamp or the marks move, or a radius grows from nothing. That is why the balls at the marks count too: where a limb turns through the way to the lamp, the nearest point of its axis leaps from one end to the other. And why the share goes to 0 with `|A - P|`: where two parts meet, a place lies in the other's body, and the shadow there has to begin at nothing.
+- **[binding] The line is taken into the caster's own coordinates**, its heights divided by the capsule's flattening, since its bodies are round there: exact for a caster or a part that is squashed or turned by its scale. `w` goes across by sqrt |A|; `way` is measured in the part's drawing.
+- **[binding]** Lengths are the drawing's, not pixels, so 1080p and 4K show the same shadow, each edge smoothed at its own size.
+- A light keeps `1 - shadowed x shadow` of its share. `shadowed` is a property of the light, base 0: the lamp's three lights are taken, the moon's is not, and an arm that reaches for the lamp is let off as it reaches.
+- With strokes the shadow is read half the way to the stroke's middle, at the mean of the two heights that are known, so its edge is painted as the light's are.
+- Pictures of height and swells cast nothing.
+
+```
+FormPaint   + casters:[FormCaster];
+            + shadow_reach:double; shadow_softness:double; shadow_lift:double;     // lengths of the figure, so not the lamp's; a reach of 0 has no end
+FormCaster    node:uint;                    // a node of 2D: where the caster lies, and how much of it there is
+              form:uint = none;             // the Form that casts, in that node's coordinates; without one, that of the node's paint as it is now drawn
+FormLight   + property LightShadowed: 0 to 1, base 0
+```
+
+- A `form` of its own lets a hand that is lit by a picture cast with three capsules, a detailed head with four, a staff without light of its own at all, and an arm that shares one melted form with the chest throw its shadow on it.
+- A caster counts as far as it is there: the opacities and layer fades of its ancestors that the part doesn't share, as a SoftPicture's source has it. One that is hidden, masked away, without area or not finite casts nothing, and leaves the light alone. A drawing switched by a Choice casts with the paint that it has now.
+- Nothing shades itself: for each user of the paint, a caster is passed over that is the user, or that casts with the Form that the user is lit by.
+- A caster may lie in another layer, by the lamp's rules.
+- A lamp at the place itself, or a far one without a direction, gives no shadow.
+
+Cells of 16 pixels list the capsules that can reach them: the line from the cell towards the lamp, as long as the reach, against the axis across the plane. Expected: some 60 operations a capsule, two or three in a cell that has any.
+
+Must be true at the end, beside what section 3's build had to show: the scholar's frames 20, 90 and 140 with `C2-rigs`' forms beside the target's; an elbow of two parts, a limb turning through the way to the lamp, a tapered one too, a piece growing from nothing and a caster fading out, each followed over frames without a step; a figure of 40 pixels without flicker; frames without casters cost what they do now.
 
 ## 5. The package
 

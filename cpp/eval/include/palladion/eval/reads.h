@@ -306,6 +306,7 @@ inline constexpr schema::PropertyId kEdgePlaceProps[] = {schema::PropertyId::Tra
 inline bool is_form(schema::NodeKind k) {
   return k == schema::NodeKind::Form || k == schema::NodeKind::FormLamp || k == schema::NodeKind::FormPaint || k == schema::NodeKind::FormLight;
 }
+inline constexpr schema::PropertyId kShaderProps[] = {schema::PropertyId::ShaderElement};  // of a shader's ShaderValue nodes
 /// A shader of the package, or a value of one (package.fbs Shader).
 inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue; }
 /// A node that only what uses it sees (package.fbs LinearGradient).
@@ -385,13 +386,18 @@ inline std::vector<const schema::PaintUse*> paint_uses(const schema::Node& n) {
       if (m->paint()) out.push_back(m->paint());
   return out;
 }
+/// The Shader node that gives a surface's material (package.fbs Surface.shader); 0xFFFFFFFF for none, and for any other node.
+inline std::uint32_t material_of(const schema::Node& n) {
+  const schema::Surface* s = n.kind_as_Surface();
+  return s ? s->shader() : 0xFFFFFFFFu;
+}
 /// The Edge of a path's fill; 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t edge_of(const schema::Node& n) {
   const schema::Path2D* path = n.kind_as_Path2D();
   return path ? path->edge() : 0xFFFFFFFFu;
 }
-/// Whether it has a definition to paint with, or an edge.
-inline bool uses_paint(const schema::Node& n) { return edge_of(n) != 0xFFFFFFFFu || !paint_uses(n).empty(); }
+/// Whether it has a definition to paint with, an edge, or a shader's material.
+inline bool uses_paint(const schema::Node& n) { return edge_of(n) != 0xFFFFFFFFu || material_of(n) != 0xFFFFFFFFu || !paint_uses(n).empty(); }
 /// The StopList of a gradient, a FieldPaint, a FormLight or an Edge; 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t stops_of(const schema::Node& n) {
   if (const auto* g = n.kind_as_LinearGradient()) return g->stops();

@@ -37,6 +37,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/tables.h"
 #include "palladion/eval/trail.h"
 
 namespace palladion::eval {
@@ -366,6 +367,22 @@ struct NodePrep : SourcePrep {
   S::Embedding embedding = S::Embedding::Screen;                // resolved
   S::RadiometricDomain domain = S::RadiometricDomain::Inherit;  // resolved, or Inherit
   std::int32_t card = -1;  // the in-world card this 2D content lies on (its root node)
+  std::int32_t copied = -1;  // the Copies above it, whose rows it is drawn for
+  std::uint32_t child = 0;   // and which of that one's children it is or lies below
+  /// Of a Copies (package.fbs): the columns by which its rows are placed; its table is `table`'s of Impl::rows.
+  struct CopiesPrep {
+    std::uint32_t table = kNone;
+    std::shared_ptr<const RowAsk> places;
+    /// What the surfaces below it have by the row, one for all of them: null for nothing. The k-th value wanted is a
+    /// surface's property.
+    std::shared_ptr<const RowAsk> looks;
+    std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
+    // What its Geometry step follows: the rows, as another node's follows its shape (row_sources).
+    std::vector<std::uint32_t> outputs;
+    std::int64_t sampled_until = 0;  // the last sample of a table that is read by the scene's own time
+    bool time = false;               // the rows change by themselves as time goes on
+  };
+  std::shared_ptr<const CopiesPrep> copies;
   /// Below the composition's view group (package.fbs Composition.view_group): its overlay
   /// draws carry Draw2D.scene_map, the product of the locals below the group (relative).
   bool in_view = false;
@@ -525,6 +542,10 @@ struct NodePrep : SourcePrep {
   std::vector<MapPrep> maps;
   std::shared_ptr<const EdgePrep> edge;  // a path's
   float cut = 0;
+  /// The Shader node of its material (package.fbs Surface.shader), and the ShaderValue nodes of that and of those whose
+  /// textures it reads, ascending.
+  std::int32_t shader = -1;
+  std::vector<std::uint32_t> shader_values;
   /// The net that a RestMesh has at rest, in its package's resources; its corners now are its geometry's points.
   const S::RestPlaces* net = nullptr;
   /// What its fill or stroke takes from elsewhere in the scene, so that its Gradient step follows what it waits for (PictureWaits).
@@ -533,7 +554,7 @@ struct NodePrep : SourcePrep {
            any_source([](const SourcePrep& s) { return s.grain_rest != 0xFFFFFFFFu; });
   }
   bool uses_paint() const {
-    return edge || any_paint([](const PaintPrep&) { return true; });
+    return shader >= 0 || edge || any_paint([](const PaintPrep&) { return true; });
   }
   /// Each of its own paints, and each that an alternate has in place of one; of a form's light, what lies under it too.
   template <class F>
@@ -615,6 +636,7 @@ bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
     for (std::uint32_t s : use.stops) follows = follows || any(s, std::span<const S::PropertyId>(kStopProps));
     for (std::uint32_t s : use.sets) follows = follows || any(s, std::span<const S::PropertyId>(kSetProps));
   });
+  for (std::uint32_t v : p.shader_values) follows = follows || any(v, std::span<const S::PropertyId>(kShaderProps));
   if (p.edge) p.edge->each_value([&](std::uint32_t n, std::span<const S::PropertyId> ids) { follows = follows || any(n, ids); });
   return follows;
 }
@@ -868,6 +890,7 @@ struct SceneEvaluator::Impl {
   FrameGrid grid{1, 1};
   std::int64_t duration = 0;
   Graph graph;
+  std::shared_ptr<const RowTables> rows;  // of a package with copies
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   std::vector<Ordered> ordered;  // the nodes with an order_by (NodePrep::ordered)
@@ -994,7 +1017,9 @@ struct SceneEvaluator::Impl {
   bool pictures = false;
   /// The scene has effects (Composition.effects), which none holds either.
   bool effects = false;
-  bool has_snapshots() const { return !pictures && !effects; }
+  /// A surface's material is a shader's, which none holds either.
+  bool materials = false;
+  bool has_snapshots() const { return !pictures && !effects && !materials && !rows; }
   /// The nodes with entries (package.fbs Node.world), and per entry how it is laid out (LayoutMemo), at entry_at[layer] on.
   /// `in_world`: an entry stands in the world, so the camera is asked for its pose and its lens.
   std::vector<LayerPrep> layers;

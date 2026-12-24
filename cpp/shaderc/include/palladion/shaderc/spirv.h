@@ -88,6 +88,9 @@ struct Given {
 /// it shares, no bits of a handle, and no value that was never set.
 std::vector<Fault> scan(const Module& module, const Given& given);
 
+/// Which leaves of its pushed block a module reads, by any way it may take; of one that scan() found nothing in.
+std::vector<bool> pushed_leaves_read(const Module& module, const Given& given);
+
 /// What one pixel or texel can take at most, each loop going round as often as its text allows. Every loop has to be counted
 /// by a step in one direction towards a limit with a greatest value, whatever the shader is given and reads: such a shader
 /// ends. Of a module that scan() found nothing in.

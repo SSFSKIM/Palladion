@@ -12,6 +12,7 @@
 
 #include "palladion/eval/properties.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/shaders.h"
 #include "node_marks.h"
 #include "scene_impl.h"
 
@@ -95,6 +96,7 @@ struct Roots {
 
   explicit Roots(const S::Composition& comp) {
     const auto* nodes = comp.nodes();
+    std::optional<Graph> graph;  // of one with copies
     for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
       const S::Node& n = *nodes->Get(i);
       if (const auto* props = n.properties())
@@ -115,6 +117,10 @@ struct Roots {
         append(g, f->values());
       } else if (const S::RestMesh* net = n.kind_as_RestMesh(); net && net->terms()) {
         for (const S::LinearTerm* t : *net->terms()) append(g, t->values());
+      }
+      if (n.kind_as_Copies()) {  // its rows
+        if (!graph) graph = from_schema(comp.expr());
+        g = row_sources(comp, *graph, i).outputs;
       }
       if (!g.empty()) geometry[i] = std::move(g);
     }
@@ -916,6 +922,10 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       waits_for(geometry(i), prop(i, S::PropertyId::Choice));
     if (uses_paint(*comp->nodes()->Get(i))) {
       waits_for(gradient(i), geometry(i));
+      if (const std::uint32_t shader = material_of(*comp->nodes()->Get(i)); shader < count && comp->nodes()->Get(shader)->kind_as_Shader())
+        for (const std::uint32_t s : shaders_of(*comp, shader))
+          for (const std::uint32_t c : children[s])
+            if (comp->nodes()->Get(c)->kind_as_ShaderValue()) waits_for(gradient(i), prop(c, S::PropertyId::ShaderElement));
       auto uses = paint_uses(*comp->nodes()->Get(i));
       for (std::size_t k = 0, own = uses.size(); k < own; ++k)  // and what lies under a form's lights
         if (const S::FormPaint* lit = uses[k]->node() < count ? comp->nodes()->Get(uses[k]->node())->kind_as_FormPaint() : nullptr; lit && lit->base()) uses.push_back(lit->base());
