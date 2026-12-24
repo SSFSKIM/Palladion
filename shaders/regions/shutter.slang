@@ -457,6 +457,64 @@ void lightOf<let glass : bool>(ViewRef r, float2 at, out float4 c, out float3 d)
     }
     close<kTwoLights>(sum, c, d);
 }
+// A view's light along a way through it, from `from` to `to`: the light's mean along that line, which is a fixed weight for each
+// texel about it. Along the line's longer side a column of texels has exactly the weight that the cubic filter has when it goes
+// along the line; across, the hardware's filter reads the column where the line passes it. A way that shrinks goes over into the
+// pixel itself, so nothing changes over between a short one and none. A clamp as with close().
+float integral(float x) {  // the cubic filter's, from 0 to x
+    const float a = min(abs(x), 2.0);
+    const float r = a < 1.0 ? a * (1.0 + a * a * (0.375 * a - 0.8333333)) : -0.16666667 + a * (2.0 + a * (-2.0 + a * (0.8333333 - 0.125 * a)));
+    return x < 0.0 ? -r : r;
+}
+struct Filter { DescriptorHandle<SamplerState> between; };  // after the overlays' records
+static const int kColumns = 512;  // kFarthest's, and what the filter has past both ends
+// `whole`: the finished picture, what is transparent with it, which is stored where such a tile reads (motion.slang's csFinish, csFinishGiven).
+void lightAlong<let whole : bool>(ViewRef r, float2 from, float2 to, out float4 ow, out float3 s) {
+    float2 a = from - 0.5, b = to - 0.5;
+    const bool steep = abs(b.y - a.y) > abs(b.x - a.x);
+    if (steep) { a = a.yx; b = b.yx; }
+    if (a.x > b.x) { const float2 c = a; a = b; b = c; }
+    const float way = b.x - a.x, least = 1.0 / 64.0, more = max(least - way, 0.0) * 0.5, slope = way > least ? (b.y - a.y) / way : 0.0;
+    const float low = a.x - more, high = b.x + more, row = way > least ? a.y : 0.5 * (a.y + b.y), over = 1.0 / (high - low);
+    const int first = int(floor(low)) - 1, last = min(int(floor(high)) + 2, first + kColumns - 1);
+    const DescriptorHandle<SamplerState> between = ((Filter*)(g.overlays + kOverlays))->between;
+    uint2 room;
+    r.s.GetDimensions(room.x, room.y);
+#ifndef GIVEN
+    r.ow.GetDimensions(room.x, room.y);
+#endif
+    const float2 texel = 1.0 / float2(room), edge = float2(g.p->size - 1u);  // the textures may have more than the view, which nobody wrote
+    Read sum = reading();
+    for (int k = first; k <= last; ++k) {
+        const float column = float(k), w = (integral(high - column) - integral(low - column)) * over;
+        const float place = row + slope * (clamp(column, low, high) - low);
+        const float2 on = (clamp(steep ? float2(place, column) : float2(column, place), float2(0.0), edge) + 0.5) * texel;
+#ifdef GIVEN
+        float4 c;
+        if (oneLight()) c = whole ? r.sharpS.SampleLevel(between, on, 0.0) : r.s.SampleLevel(between, on, 0.0);
+        else c = whole ? r.sharpOw.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0);
+#else
+        const float4 c = whole ? r.sharpOw.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0);
+#endif
+        sum.c += w * c;
+        sum.low = min(sum.low, c);
+        sum.high = max(sum.high, c);
+        if (oneLight()) continue;
+        const float3 d = whole ? r.sharpS.SampleLevel(between, on, 0.0).xyz : r.s.SampleLevel(between, on, 0.0).xyz;
+        sum.d += w * d;
+        sum.lowS = min(sum.lowS, d);
+        sum.highS = max(sum.highS, d);
+    }
+    close<kTwoLights>(sum, ow, s);
+}
+// A view's solid light at a place within a moment, where what is seen there goes on by `way`: along all of that way, so that the
+// moments' ways follow on each other. Read at the middle alone, a line narrower than the way from one moment to the next leaves
+// a comb. A short way is read as one place, by the cubic both ways.
+static const float kShortWay = 1.0;
+void lightWithin(ViewRef r, float2 at, float2 way, out float4 c, out float3 d) {
+    if (dot(way, way) > kShortWay * kShortWay) lightAlong<false>(r, at - 0.5 * way, at + 0.5 * way, c, d);
+    else lightOf<false>(r, at, c, d);
+}
 // The transparent layer about a place that has the surface as near as `near`. Where something solid is before it the layer
 // has nothing, though the surface goes on behind: such pixels are left out. `none`: all of them are.
 struct Shares { int3 at[4]; float share[4]; bool none; };
@@ -959,7 +1017,7 @@ struct CardsOver {
 
 // What the views show at a pixel at `t`, which is of view k's part of the shutter: where view `v` has the solid surface, and the transparent layer
 // over that. False: both views hide it (never with `again`).
-struct Found { uint v, seen; float2 at; Over over; Layer layer; float near; };
+struct Found { uint v, seen; float2 at, motion; Over over; Layer layer; float near; };  // `motion`: the solid surface's, over the view's part
 bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, inout Starts starts, inout bool moved, out Found to) {
     const ViewRef r = g.views[k];
     const bool one = kind == AMONG_CARDS && onlyFirst(tile);
@@ -967,7 +1025,7 @@ bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, flo
     Hit hit = {at - past(r, t) * starts.here, 0.0, starts.here};
     if (!one) hit = place<0, again>(k, tile, at, t, starts.own, starts.solid, starts.here, from);
     moved = moved || from != k || any(abs(hit.motion) > kStill);
-    to.v = from, to.seen = k, to.at = hit.at, to.over = Over.Nothing, to.near = kNone;
+    to.v = from, to.seen = k, to.at = hit.at, to.motion = hit.motion, to.over = Over.Nothing, to.near = kNone;
     to.layer = {float4(0), float3(0), 1.0};
     if (!again && from == 2u) return false;
     // csHiddenGlass and csOverGlass come to tiles that no transparent layer reaches too: those have the solid light alone.
@@ -1001,8 +1059,8 @@ bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, flo
     }
     return true;
 }
-// A pixel's light then.
-bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
+// A pixel's light then, in a moment that is `lasts` of the shutter.
+bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, float lasts, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
     const ViewRef r = g.views[k];
     c = float4(0);
     d = float3(0);
@@ -1010,7 +1068,8 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
         moved = moved || any(abs(starts.here) > kStill);
         const float2 place = at - past(r, t) * starts.here;
         if (kind == GLASS) lightUnder(r, place, Over.Whole, {float4(0), float3(0), 1.0}, 0.0, c, d);
-        else lightOf<kind == ALONG_GLASS>(r, place, c, d);
+        else if (kind == ALONG_GLASS) lightOf<true>(r, place, c, d);
+        else lightWithin(r, place, past(r, r.time.x + lasts) * starts.here, c, d);
         return true;
     }
     Found found;
@@ -1018,7 +1077,7 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     [loop] for (uint v = 0; v < (again ? 3u : 2u); ++v) {
         if (v != found.v) continue;
         if (kind == GLASS) lightUnder(g.views[v], found.at, found.over, found.layer, found.near, c, d);
-        else lightOf<false>(g.views[v], found.at, c, d);
+        else lightWithin(g.views[v], found.at, past(g.views[v], g.views[v].time.x + lasts) * found.motion, c, d);
     }
     return true;
 }
@@ -1028,18 +1087,6 @@ float2 partOf(uint k, uint tile) { return onlyFirst(tile) ? float2(0.0, 1.0) : g
 #include "shutter_among.slang"
 bool cardsMove(uint tile) { const CardWord word = CardWord(cardsOf()->tiles[tile]); return word.word != 0u && !word.still(); }
 
-// The whole shutter at once, where one view is enough and all moves as one: an image that moves along a line leaves in a pixel
-// the image's integral along that line, which is a fixed weight for each texel about it. Along the line's longer side a column
-// of texels has exactly the weight that the cubic filter has when it goes along the line; across, the hardware's filter reads
-// the column where the line passes it. A way that shrinks goes over into the pixel itself, so nothing changes over between a
-// short one and none. A clamp as with close().
-float integral(float x) {  // the cubic filter's, from 0 to x
-    const float a = min(abs(x), 2.0);
-    const float r = a < 1.0 ? a * (1.0 + a * a * (0.375 * a - 0.8333333)) : -0.16666667 + a * (2.0 + a * (-2.0 + a * (0.8333333 - 0.125 * a)));
-    return x < 0.0 ? -r : r;
-}
-struct Filter { DescriptorHandle<SamplerState> between; };  // after the overlays' records
-static const int kColumns = 512;  // kFarthest's, and what the filter has past both ends
 // What a kernel leaves of a pixel.
 #ifdef CODES
 groupshared float3 groupPicture[kTile * kTile];
@@ -1081,47 +1128,6 @@ void codes(uint2 tile, uint i) {
 #else
 void leave(uint2 out, float3 linear) { g.picture[out] = roundHalf4(float4(linear, 1)); }
 #endif
-// `whole`: the finished picture, what is transparent with it, which is stored where such a tile reads (motion.slang's csFinish, csFinishGiven).
-void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, out float4 ow, out float3 s) {
-    // Where what is seen here at the shutter's two ends is in the view: `time` as along() has it.
-    float2 a = at - 0.5 + r.time.x / (r.time.z - r.time.y) * motion, b = at - 0.5 - (1.0 - r.time.x) / (r.time.z - r.time.y) * motion;
-    const bool steep = abs(b.y - a.y) > abs(b.x - a.x);
-    if (steep) { a = a.yx; b = b.yx; }
-    if (a.x > b.x) { const float2 c = a; a = b; b = c; }
-    const float way = b.x - a.x, least = 1.0 / 64.0, more = max(least - way, 0.0) * 0.5, slope = way > least ? (b.y - a.y) / way : 0.0;
-    const float low = a.x - more, high = b.x + more, row = way > least ? a.y : 0.5 * (a.y + b.y), over = 1.0 / (high - low);
-    const int first = int(floor(low)) - 1, last = min(int(floor(high)) + 2, first + kColumns - 1);
-    const DescriptorHandle<SamplerState> between = ((Filter*)(g.overlays + kOverlays))->between;
-    uint2 room;
-    r.s.GetDimensions(room.x, room.y);
-#ifndef GIVEN
-    r.ow.GetDimensions(room.x, room.y);
-#endif
-    const float2 texel = 1.0 / float2(room), edge = float2(g.p->size - 1u);  // the textures may have more than the view, which nobody wrote
-    Read sum = reading();
-    for (int k = first; k <= last; ++k) {
-        const float column = float(k), w = (integral(high - column) - integral(low - column)) * over;
-        const float place = row + slope * (clamp(column, low, high) - low);
-        const float2 on = (clamp(steep ? float2(place, column) : float2(column, place), float2(0.0), edge) + 0.5) * texel;
-#ifdef GIVEN
-        float4 c;
-        if (oneLight()) c = whole ? r.sharpS.SampleLevel(between, on, 0.0) : r.s.SampleLevel(between, on, 0.0);
-        else c = whole ? r.sharpOw.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0);
-#else
-        const float4 c = whole ? r.sharpOw.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0);
-#endif
-        sum.c += w * c;
-        sum.low = min(sum.low, c);
-        sum.high = max(sum.high, c);
-        if (oneLight()) continue;
-        const float3 d = whole ? r.sharpS.SampleLevel(between, on, 0.0).xyz : r.s.SampleLevel(between, on, 0.0).xyz;
-        sum.d += w * d;
-        sum.lowS = min(sum.lowS, d);
-        sum.highS = max(sum.highS, d);
-    }
-    close<kTwoLights>(sum, ow, s);
-}
-
 void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     const uint2 out = xy - g.p->margin, extent = g.p->size - 2u * g.p->margin;
     if (any(xy < g.p->margin) || any(out >= extent)) return;
@@ -1160,7 +1166,8 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     if (kind == ALONG || kind == ALONG_GLASS) {
         const float2 motion = oneMotion<kind == ALONG_GLASS ? 1u : 0u>(tile, at);
         moved = any(motion != 0.0);
-        if (moved) lightAlong<kind == ALONG_GLASS>(g.views[0], at, motion, ow, s);
+        // Where what is seen here at the shutter's two ends is in the view.
+        if (moved) lightAlong<kind == ALONG_GLASS>(g.views[0], at - past(g.views[0], 0.0) * motion, at - past(g.views[0], 1.0) * motion, ow, s);
     } else if (kind == AMONG_CARDS) {
         MeanLight mean = {float4(0), float3(0)};
         if ((moved || (g.kinds[tile] & 0xffffu) != 0u) && !alongCards<again>(tile, xy, 1u, moved, mean)) {
@@ -1182,7 +1189,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
             for (uint i = 0; i < n; ++i) {
                 float4 c;
                 float3 d;
-                if (!lightAt<kind, again>(k, tile, at, part.x + share * (float(i) + 0.5) / float(n), starts, moved, c, d)) hidden = true;
+                if (!lightAt<kind, again>(k, tile, at, part.x + share * (float(i) + 0.5) / float(n), share / float(n), starts, moved, c, d)) hidden = true;
                 if (over) {
                     if (kind != GLASS) apart(c, d);
                     const float through = cards.through(part.x + share * float(i) / float(n), part.x + share * float(i + 1u) / float(n));
@@ -1237,7 +1244,7 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
                 for (uint i = 0; i < n; ++i) {
                     float4 c;
                     float3 d;
-                    if (!lightAt<kind, again>(k, tile, at, (float(j) + (float(i) + 0.5) / float(n)) / float(steps), starts, moved, c, d)) hidden = true;
+                    if (!lightAt<kind, again>(k, tile, at, (float(j) + (float(i) + 0.5) / float(n)) / float(steps), 1.0 / float(n * steps), starts, moved, c, d)) hidden = true;
                     a += c;
                     b += d;
                 }
