@@ -563,6 +563,17 @@ TEST(ShadercPasses, EachPassIsRunOnWhatTheOneBeforeItWrote) {
   EXPECT_GT(runs, 100u);
   EXPECT_EQ(tried(kPasses, "Grow", true, {2000, bits(0.04f)}), "");
   EXPECT_GT(runs, 50u);  // of its 2000 passes, as many as the steps last for
+  // One that reads such a texture.
+  const auto grow = client().ask(compile(kPasses, "Grow", true)), laid = client().ask(compile(effect("return p.t.SampleLevel(p.s, at.uv, 0.0);", "Tex2D t; Sampler s;"), "E"));
+  auto q = check(*laid->compiled, {});
+  auto maker = check(*grow->compiled, {4000, bits(0.04f)});
+  maker.check->passes = grow->compiled->passes;
+  maker.check->format = grow->compiled->format;
+  q.check->scene[0]->textures[0]->maker = std::move(maker.check);
+  q.check->scene[0]->textures[0]->maker->width = 448, q.check->scene[0]->textures[0]->maker->height = 252;
+  const auto both = client().ask(q);
+  EXPECT_EQ(both->ended, wire::Ended::Well);
+  EXPECT_EQ(said(both->checked->messages), "");
   // The first pass has the frame before it, the third what the second made of it: 1 - 1 here, and so a division by 0.
   const std::string wrong = tried(in_passes("return 5;", "const float4 b = before.load(at.pixel + int2(pass.index, 0));\nif (pass.index == 0) return float4(1.0, 1.0, 1.0, 1.0);\n"
                                             "if (pass.index == 1) return b - 1.0;\nreturn float4(1.0 / b.x, 0.0, 0.0, 1.0);"), "E", false, {bits(1)});

@@ -21,8 +21,9 @@ namespace {
 constexpr std::uint64_t kMostSteps = 4'000'000, kAllSteps = 40'000'000;
 // Of a shader with several passes, whose last stands on all before it, the same; and of a texture such a shader makes, for one that reads it.
 constexpr std::uint64_t kPassesSteps = 15'000'000, kMakerSteps = 2'000'000;
+constexpr std::uint32_t kDeepest = 100;  // passes that stand on one another in one try, each a run inside the next's
 
-/// The steps a pixel of a late pass may take, with all it stands on, are spent: it is not tried.
+/// The steps a pixel of a late pass may take, with all it stands on, are spent, or it stands on too many: it is not tried.
 struct Enough {};
 /// An earlier pass went wrong where a later one reads it.
 struct Below {
@@ -201,7 +202,11 @@ class Shader {
     push[block_.handles_to()] = 0xffffu;
     push[block_.handles_to() + 2] = frame_;
     push[block_.handles_to() + 4] = k ? frame_ + 1 : frame_;
-    if (spent_ > most_) throw Enough{};
+    if (spent_ > most_ || deep_ == kDeepest) throw Enough{};
+    struct Deeper {
+      std::uint32_t& n;
+      ~Deeper() { --n; }
+    } deeper{++deep_};
     Outcome o = runner_->run(push, {x, y, 0}, with, kMostSteps);
     spent_ += o.steps + std::exchange(*making_, 0);
     return o;
@@ -296,6 +301,7 @@ class Shader {
   PassExtents extents_;
   std::vector<Pass> passes_;
   std::uint64_t most_ = 0, spent_ = 0;
+  std::uint32_t deep_ = 0;
 };
 
 class Check {

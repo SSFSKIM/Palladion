@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -257,6 +258,18 @@ struct Film {
     s.shader_texture(many, "paper", {}, paper);
     s.pkg->composition->effects = {backdrop, grade, photo, smear, many};
   }
+  /// Only the pattern's own, of so many steps.
+  static void grown(et::Package& s, U steps, U width, U height) {
+    const U grow = s.shader(At::DataTexel, "Grow", kPasses), laid = s.shader(At::FrameEffect, "Laid", kPasses), life = s.shader(At::DataTexel, "Life", kPasses);
+    s.shader_of(grow).width = width, s.shader_of(grow).height = height, s.shader_of(grow).format = S::TexelFormat::Half2;
+    s.shader_value(grow, "steps", {double(steps)});
+    s.shader_value(grow, "feed", {0.04});
+    s.shader_of(life).width = s.shader_of(life).height = 8, s.shader_of(life).format = S::TexelFormat::Uint;
+    s.shader_value(life, "steps", {1});
+    s.shader_texture(laid, "pattern", {}, grow);
+    s.shader_texture(laid, "cells", {}, life);
+    s.pkg->composition->effects = {laid};
+  }
   /// Of kPasses: a backdrop, then the flood, the glow, the pattern in passes, and it again by a shader for each step.
   static void in_passes(et::Package& s) {
     const U backdrop = s.shader(At::FrameEffect, "Backdrop", kPasses);
@@ -366,6 +379,7 @@ class Drawer {
     Picture picture;
     std::size_t passes = 0;  // of the package's shaders
     std::string* refused = nullptr;  // where a refusal of the frame is looked for
+    double plan_ms = 0, make_ms = 0, record_ms = 0, gpu_ms = 0;  // by this process's clock; the last from submission to its end
   };
   void draw(std::size_t effects, Drawn& out, std::uint64_t dispatch_ns = 0, const Film& f = film()) {
     auto cut = std::make_shared<scene::FrameDescription>(*f.frame);
@@ -388,8 +402,15 @@ class Drawer {
     regions::Producers producers;
     producers.shaders = std::make_shared<const FrameData>(*cut, f.package, asked.empty() ? nullptr : store_.request(asked), 0, store_, std::array{kWide, kHigh});
     const regions::FrameContext frame(cut, *p->settings, f.resources(), producers);
+    using Clock = std::chrono::steady_clock;
+    const auto since = [](Clock::time_point& t) {
+      const Clock::time_point now = Clock::now();
+      return std::chrono::duration<double, std::milli>(now - std::exchange(t, now)).count();
+    };
+    Clock::time_point clock = Clock::now();
     const Canonical canon = canonical(*built.graph);
     const Lowered lowered = lower(canon.shape, *preset, *registry_);
+    out.plan_ms = since(clock);
     ASSERT_TRUE(lowered.plan) << lowered.error;
     LocalResolver resolver(device_, device_.derivedBudget());
     LocalCapacityTable capacities;
@@ -397,12 +418,16 @@ class Drawer {
     c.graph = &*built.graph, c.canonical = &canon, c.plan = lowered.plan.get(), c.registry = registry_, c.preset = &*preset;
     c.resolver = &resolver, c.capacities = &capacities, c.pipelines = pipelines_, c.device = &device_, c.frame = frame.context();
     c.count_dispatches = true;
+    since(clock);
     const Instantiated made = instantiate(c);
+    out.make_ms = since(clock);
+    out.record_ms = out.gpu_ms = 0;
     if (out.refused && !made.instance) return void(*out.refused = made.error);
     ASSERT_TRUE(made.instance) << made.error;
     for (U n = 0; n < made.instance->units.size(); ++n) {
       const Unit& unit = made.instance->units[n];
       for (const PassSite& s : unit.passes) out.passes += s.kind == PassSite::Kind::Work && made.instance->works[s.work].implementation.starts_with("package.");
+      since(clock);
       const auto a = device_.admit(device_.frameBudget(), unit.reservation);
       ASSERT_TRUE(a.frame);
       ASSERT_TRUE(prepare(*made.instance, n, *a.frame, c, &why)) << why;
@@ -423,9 +448,11 @@ class Drawer {
       });
       std::vector<gpu::SegmentRef> segments;
       for (U s = 0; s < unit.graph.segments.size(); ++s) segments.push_back({rec, s});
+      out.record_ms += since(clock);
       const auto serial = device_.submit(segments);
       ASSERT_NE(serial, 0u) << rec->refusal();
       ASSERT_EQ(device_.wait(serial).outcome, gpu::Outcome::Completed);
+      out.gpu_ms += since(clock);
       a.frame->release();
       device_.reclaim();
     }
@@ -789,6 +816,26 @@ TEST(PackageGpu, APictureInPassesIsWhatTheCheckerReadsInTheCode) {
   EXPECT_GT(cells, 100);
   EXPECT_LT(cells, kWide * kHigh);
   EXPECT_TRUE(tk::noErrors(*device));
+}
+
+// By hand: what a frame of many passes takes of the processor and of the GPU.
+TEST(PackageGpu, DISABLED_WhatPassesTake) {
+  PLD_GPU_OPEN(device, tk::options());
+  for (const U steps : {1u, 64u, 1024u, 4096u}) {
+    const Film f(kFrameHeight, [&](et::Package& s) { Film::grown(s, steps, 448, 252); });
+    ASSERT_TRUE(f.package) << f.error;
+    Drawer drawer(*device, f.package);
+    std::vector<Drawer::Drawn> all(7);
+    for (auto& one : all) ASSERT_NO_FATAL_FAILURE(drawer.draw(1, one, 0, f));
+    const auto middle = [&](double Drawer::Drawn::* of) {
+      std::vector<double> v;
+      for (const auto& one : all) v.push_back(one.*of);
+      std::nth_element(v.begin(), v.begin() + 3, v.end());
+      return v[3];
+    };
+    std::printf("%4u passes: plan %.2f, make %.2f, record %.2f, GPU %.2f ms\n", steps, middle(&Drawer::Drawn::plan_ms), middle(&Drawer::Drawn::make_ms), middle(&Drawer::Drawn::record_ms),
+                middle(&Drawer::Drawn::gpu_ms));
+  }
 }
 
 TEST(PackageGpu, APictureInPassesIsTheSameDrawnInParts) {

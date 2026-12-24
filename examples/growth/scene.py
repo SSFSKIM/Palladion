@@ -20,11 +20,11 @@ def build():
     s.add(P.FullScreenRectangle(fill_color=P.RadialGradient("#12283a", "#060a12"), fill_opacity=1, stroke_width=0))
     coral = P.ShaderTexture(LOOK, "Coral", size=(448, 252), steps=1, feed=.0545, decay=.062)
     relief = P.ShaderEffect(LOOK, "Relief", pattern=coral, coral="#c2375a", tip="#ffc9a3", light=.25)
-    glow = P.ShaderEffect(LOOK, "Glow", radius=.6, amount=.35)
+    glow = P.ShaderEffect(LOOK, "Glow", radius=.4, amount=.4)
     s.camera.add_effects(relief, glow)
 
     s.play(coral.animate(run_time=8, rate_func=P.smooth).set(steps=3600))
-    s.play(glow.animate(run_time=1.5).set(radius=1.8, amount=.6))
+    s.play(glow.animate(run_time=1.5).set(radius=1.1, amount=.6))
     s.wait(.5)
     return s
 
