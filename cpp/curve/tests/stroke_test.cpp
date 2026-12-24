@@ -174,7 +174,8 @@ struct Curve {  // a quadratic or cubic in double precision
 // [B(t) - r N(t), B(t) + r N(t)], sampled where the normal turns by at most 0.002 and the curve
 // moves by at most 0.005 between samples (bisecting in t), so that a point between two sampled
 // segments lies within kSlack of one: the measured distance overstates the true one by at most
-// that, near cusps included, where the normal sweeps half a turn in a tiny stretch of t.
+// that, near cusps included, where the normal sweeps half a turn in a tiny stretch of t. At a cusp the
+// direction turns round in place, and all its normals there sweep is the stroke's: the disc.
 constexpr double kSlack = 0.006;
 struct TrueStroke {
   double r;
@@ -204,7 +205,13 @@ struct TrueStroke {
     c.at(t1, a, b, u, v);
     size_t k = x.size() - 1;
     bool fine = std::hypot(a - x[k], b - y[k]) <= 0.005 && u * tx[k] + v * ty[k] >= std::cos(0.002);
-    if (fine || depth >= 40) return add(c, t1);
+    if (fine) return add(c, t1);
+    if (depth >= 40) {  // a cusp
+      const double tx0 = tx[k], ty0 = ty[k], x0 = x[k], y0 = y[k], from = std::atan2(ty0, tx0);
+      for (int i = 1; i < 3200; ++i)
+        x.push_back(x0), y.push_back(y0), tx.push_back(std::cos(from + i * kPi / 3200)), ty.push_back(std::sin(from + i * kPi / 3200));
+      return add(c, t1);
+    }
     refine(c, t0, 0.5 * (t0 + t1), depth + 1);
     refine(c, 0.5 * (t0 + t1), t1, depth + 1);
   }
@@ -293,7 +300,7 @@ Path unbent(const Path& p) {
 // every vertex is finite; the outline's edges stay within tol of the true stroke; every point
 // farther than tol from it is outside; and every point on a normal within r - tol of the curve
 // is inside unless it lies within tol of the true stroke's edge (near the cusp of an inner
-// offset, or at a cusp of the curve, the true stroke is thinner than that around its normals).
+// offset the true stroke is thinner than that around its normals).
 void expect_true_stroke(const Curve& c, double r, float tol, const std::string& what, bool curves);
 void expect_true_stroke(const Curve& c, double r, float tol, const std::string& what) {
   for (bool curves : {false, true}) expect_true_stroke(c, r, tol, what + (curves ? ", with curves" : ""), curves);
@@ -375,14 +382,13 @@ TEST(Stroke, TightTurnsNearAnEndStayWithinTheTrueStroke) {
 TEST(Stroke, CuspsAwayFromBisectionPointsStayFiniteAndTrue) {
   // A curve that stops and turns back where no subdivision lands: the pieces split down around
   // it round their control points together, but every tangent comes from the whole curve, and
-  // the outline crosses the cusp straight (the normals on both sides lie on one line).
+  // the disc around the cusp is the stroke's, as it is that of every curve near this one.
   const float tol = 0.05f;
   expect_true_stroke(Curve{{{8, 5}, {10, 5}, {9, 5}}}, 2, tol, "the review's probe, cusp at t = 2/3");
   expect_true_stroke(Curve{{{8, 5}, {11, 8}, {9, 6}}}, 2, tol, "a slanted straight quadratic");
   expect_true_stroke(Curve{{{0, 0}, {6, 0}, {-2, 0}, {3, 0}}}, 1.5, tol, "a straight cubic with two cusps");
   // Cubics with an exact interior cusp, (a s^2, b s^3) for s = k t - j in integer control points,
-  // one of them turned 45 degrees and scaled by a power of two: each side ends on its one-sided tangent and the
-  // outline crosses the cusp straight.
+  // one of them turned 45 degrees and scaled by a power of two: each side ends on its one-sided tangent.
   const std::pair<Curve, const char*> cubics[] = {
       {Curve{{{1, -1}, {-1, 2}, {0, -4}, {4, 8}}}, "cusp at t = 1/3"},
       {Curve{{{5, 1}, {-5, 1}, {3.75f, -5.25f}, {0, 13.5f}}}, "cusp at t = 2/5, turned"},
@@ -390,6 +396,23 @@ TEST(Stroke, CuspsAwayFromBisectionPointsStayFiniteAndTrue) {
   for (const auto& [c, what] : cubics) {
     expect_true_stroke(c, 1.2, tol, what);
     if (HasFatalFailure()) return;
+  }
+}
+
+TEST(Stroke, TheDiscAroundACuspIsTheStrokes) {
+  // Out to (2, 0) and back; the turn is inside the curve, so its join is no matter and its caps are elsewhere.
+  Path line, cusp;
+  line.move_to({0, 0}), line.quad_to({4, 0}, {0, 0});
+  cusp.move_to({1, -1}), cusp.cubic_to({-1, 2}, {0, -4}, {4, 8});  // (s^2, s^3) for s = 3 t - 1
+  for (auto [join, limit] : {std::pair{Join::Miter, 4.f}, {Join::Bevel, 4.f}, {Join::Round, 4.f}}) {
+    StrokeStyle s = style(2, Cap::Butt, join);
+    s.miter_limit = limit;
+    for (double a = 0.05; a < 2 * kPi; a += 0.3) {
+      const double x = 0.97 * std::cos(a), y = 0.97 * std::sin(a);
+      EXPECT_NE(curve_test::winding_at(stroke(line, s, 0.01f), 2 + x, y), 0) << a;
+      EXPECT_EQ(curve_test::winding_at(stroke(line, s, 0.01f), 2 + std::sqrt(std::max(0.0, 1.05 - y * y)), y), 0) << a;
+      EXPECT_NE(curve_test::winding_at(stroke(cusp, s, 0.01f), x, y), 0) << a;
+    }
   }
 }
 

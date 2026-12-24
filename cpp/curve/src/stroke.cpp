@@ -33,8 +33,8 @@ V2 v2(Point p) { return {p.x, p.y}; }
 // arriving at and leaving it (equal inside a curve but at a cusp; a line's direction along it);
 // offsets, caps and joins are built on them, never on chords. smooth: the join here is round
 // whatever the style (inside a curve, or where two pieces meet with one tangent). cusp: the curve
-// stops and turns back here (its tangents are opposite); the normals on either side lie on one
-// line, so the outline crosses straight through the vertex.
+// stops and turns back here (its tangents are opposite): the whole disc around the vertex is the
+// stroke's, as it is that of every curve near this one, which turns there within a tiny stretch.
 struct Vertex {
   V2 p, in, out;
   bool smooth, cusp;
@@ -918,12 +918,12 @@ class Outline {
     X a = walk[0];
     if (walk.closed) {
       emit(foot(a, a.in));
-      vertex(walk[n - 1], a, walk[1]);
+      vertex(walk[n - 1], a, walk[1], Back);
       const X first = a;
       for (size_t k = 1; k < n; ++k) {
         const X b = walk[k];
         step(a, b, true);
-        if (!same_dir(b.in, b.out)) vertex(a, b, k + 1 < n ? walk[k + 1] : first);
+        if (!same_dir(b.in, b.out)) vertex(a, b, k + 1 < n ? walk[k + 1] : first, Back);
         a = b;
       }
       step(a, first, false);
@@ -932,7 +932,7 @@ class Outline {
       for (size_t k = 1; k < n; ++k) {
         const X b = walk[k];
         step(a, b, true);
-        if (k + 1 < n && !same_dir(b.in, b.out)) vertex(a, b, walk[k + 1]);
+        if (k + 1 < n && !same_dir(b.in, b.out)) vertex(a, b, walk[k + 1], Back);
         a = b;
       }
       here(a);
@@ -984,13 +984,15 @@ class Outline {
   // tangent; ends at that of its leaving one). Between two straight steps, whose true tangents are
   // their direction, it may be cut short (join()); elsewhere it turns on the
   // true tangents, round inside a curve.
-  void vertex(const X& a, const X& b, const X& c) {
+  void vertex(const X& a, const X& b, const X& c, bool back) {
     here(b);
     const V2 u = b.in, v = b.out;
     if (same_dir(u, v)) return;
     // A curve's tangent flipping in place (a cusp found as a stationary sample, or two samples
-    // of a straight curve that met in one point): the normals on both sides lie on one line.
+    // of a straight curve that met in one point): the normals on both sides lie on one line. One side
+    // goes round the whole disc, the other straight across.
     const bool flip = b.smooth && (b.cusp || same_dir(u, v * -1.0));
+    if (flip && !back) return round_and_on(b.p, rot_ccw(u), rot_ccw(v));
     const auto straight = [](const Vertex& s, const Vertex& e) {
       const V2 d = unit(e.p - s.p);
       return same_dir(s.out, d) && same_dir(e.in, d);
@@ -1011,6 +1013,17 @@ class Outline {
       join(b.p, u, length(b.p - a.p), v, length(c.p - b.p), join_);
     else
       transition(b.p, u, v, flip ? Join::Bevel : b.smooth ? Join::Round : join_);
+  }
+
+  // Once around the vertex at p from normal nu, and on to nv the way that passes its front.
+  void round_and_on(V2 p, V2 nu, V2 nv) {
+    arc(p, nu, nu * -1.0);
+    emit(p - nu * r_);
+    arc(p, nu * -1.0, nu);
+    emit(p + nu * r_);
+    if (cross(nu, nv) > 0) return past_half(p, nu, nv, true);
+    arc(p, nu, nv);
+    emit(p + nv * r_);
   }
 
   // The outer side of a join that turns by more than half a turn, from normal nu to nv.

@@ -119,6 +119,11 @@ std::atomic<bool> g_clip_reuse{true};          // set_clip_reuse
 std::atomic<std::uint64_t> g_clip_entries{0};  // clip_entries
 
 double clamp01(double v) { return v > 0 ? (v < 1 ? v : 1) : 0; }
+/// A colour as it is painted: a clip whose rate overshoots leaves 0 to 1, and is held there (a NaN stays one, and is refused).
+std::array<double, 4> held(const std::array<double, 4>& c) {
+  const auto in = [](double v) { return v >= 0 ? std::min(v, 1.0) : v < 0 ? 0.0 : v; };
+  return {in(c[0]), in(c[1]), in(c[2]), c[3]};
+}
 
 S::Mat4f mat4f(const Mat4& m) {
   float f[16];
@@ -270,7 +275,7 @@ bool painted(S::Draw2DT& d, const EvaluatedNode& n, const NodePrep& p, S::Proper
   if (p.part == S::Part::Clip) return solid({}, 1);  // its paint shows nowhere, so it is always the same one
   const std::optional<EvaluatedPaint>* use =
       n.paints ? (color == S::PropertyId::FillColor ? &n.paints->fill : &n.paints->stroke) : nullptr;
-  if (!use || !*use) return solid(n[color], alpha);
+  if (!use || !*use) return solid(held(n[color]), alpha);
   using K = EvaluatedPaint::Kind;
   const EvaluatedPaint& g = **use;
   if (g.kind == K::None) return false;
@@ -578,7 +583,7 @@ class Realizer {
       d->transform = affine2f(rebased(affine2(world), q0));
       if (to_scene) d->scene_map = affine2f(rebased(*to_scene, q0));
       S::SolidPaintT paint;
-      const auto& c = n[S::PropertyId::StrokeColor];
+      const auto c = held(n[S::PropertyId::StrokeColor]);
       paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), f32(clamp01(a)));
       d->paint.Set(std::move(paint));
       set_blend(*d, prep(i));
