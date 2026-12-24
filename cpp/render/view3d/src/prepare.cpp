@@ -314,7 +314,7 @@ void pad_box(float b[4], double need) {
   b[3] = float(b[3] + pad);
 }
 
-void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots,
+void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots, const Pictured& pictured,
                    uint32_t width, uint32_t height) {
   const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100)));
   const double aspect = double(width) / height;
@@ -482,7 +482,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   }
   std::ranges::sort(p.surfaces, {}, &PreparedView::Surface::draw);
   const auto slots = pack_cards(p, s, resources, shapes, pictured);
-  write_records(p, s, *desc.view, slots, width, height);
+  write_records(p, s, *desc.view, slots, pictured, width, height);
   if (p.steps3d > 1 && scene::moving_steps(desc) == 1 && scene::only_dims(s)) add_mean_light(p);
   return p;
 }
