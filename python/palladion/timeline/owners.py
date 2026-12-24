@@ -469,11 +469,13 @@ def table(compiler) -> Owners:
     # an explicit introduction can establish an owner, but neither a hide
     # nor a transient selection edits it. In particular a replacement group
     # becomes reachable here for subsequent edits to its *own* slots.
+    from palladion.animation.add import lists
+
     slots = SL.SceneList(manim.mobjects, manim.foreground, members=members)
     entries: dict[int, list] = {}
     for item in compiler.items:
         mark = marks.get((id(item), "start"))
-        if mark is not None and getattr(item, "introducer", False):
+        if mark is not None and lists(item):
             entries.setdefault(mark[0], []).extend(getattr(item, "_subjects_given", item.mobjects))
     for i, write in enumerate(sl.writes):
         try:

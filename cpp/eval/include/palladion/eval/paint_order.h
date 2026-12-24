@@ -174,6 +174,20 @@ double opacity_apart(std::uint32_t i, std::span<const std::uint32_t> around, boo
   return out;
 }
 
+/// What is left of `opacity`, which reached the node `top`, for the draws of node i, which stands beside another below it:
+/// all of it where i's own fades go up to `top`, and 1 where a group that fades as one has it: `top` itself, one above i,
+/// or one that holds i's place.
+template <class Parent, class Host, class Fades, class Above>
+double opacity_from(std::uint32_t top, std::uint32_t i, double opacity, const Parent& parent, const Host& host, const Fades& fades,
+                    const Above& above) {
+  std::int32_t a = std::int32_t(i);
+  while (a >= 0 && a != std::int32_t(top) && (a == std::int32_t(i) || !fades(std::uint32_t(a)))) a = above(std::uint32_t(a));
+  if (a != std::int32_t(top) || fades(top)) return 1;
+  std::vector<std::uint32_t> around;
+  opacities_around(i, parent, host, fades, above, around);
+  return std::find(around.begin(), around.end(), top) == around.end() ? opacity : 1;
+}
+
 /// Calls `emit` on the nodes under `siblings` that `shows` holds of, in paint order. `at(i)` is node i's EvaluatedNode,
 /// `children(i)` its children in node order, `part(i)` what it is to its parent. No Source is painted. A hidden node's
 /// subtree is hidden with it, and what stands beside the node is not: its own visibility says whether it shows
