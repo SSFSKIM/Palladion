@@ -47,7 +47,7 @@ bool one_value(const CpuStep& step, size_t tile) {
   if (!v.index[tile].length) return true;
   const TileCounts& c = step.counts()[tile];
   const Paints paints = step.paints();
-  return !c.edged && ((paints.gradients.empty() && paints.pictures.empty()) || std::ranges::none_of(v.tile(tile).subspan(2, c.entries), [&](uint32_t e) {
+  return !c.edged && ((paints.gradients.empty() && paints.pictures.empty() && paints.forms.empty()) || std::ranges::none_of(v.tile(tile).subspan(2, c.entries), [&](uint32_t e) {
     return e < kBorder && paints[e & kIndexMask].kind() != PAINT_SOLID;
   }));
 }

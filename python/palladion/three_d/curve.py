@@ -11,12 +11,12 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Surface
+from palladion.mobject.frame import add, is_live, matrix_quaternion, mul
 from palladion.mobject.values import as_point, fold, is_expr
 from palladion.theme.colors import PURE_YELLOW
 
-from . import placing, shapes, tubes
+from . import shapes, tubes
 from .coloring import SurfaceHandle, surface_color
-from .placing import add, mul
 from .solids import _number, _refuse, _size
 
 _LOOKS = 2048  # places a function is looked at to find how finely it bends
@@ -106,15 +106,15 @@ class Curve3D(SurfaceHandle):
             low, high = (fold(v) for v in tuple(t_range)[:2])
         except (TypeError, ValueError):
             _refuse(f"{what}(t_range={t_range!r}): (first, last), where the function's number starts and ends")
-        if low is high or not placing.is_live(low, high) and not (math.isfinite(low) and math.isfinite(high) and low != high):
+        if low is high or not is_live(low, high) and not (math.isfinite(low) and math.isfinite(high) and low != high):
             _refuse(f"{what}(t_range={t_range!r}): (first, last), two different numbers, or values that change")
         at = lambda s: add(low, mul(s, add(high, mul(-1.0, low))))  # noqa: E731
         try:
             traced = tuple(X.lift(c) for c in as_point(fn(X.param(0)), "a point of the curve"))
         except Exception:  # noqa: BLE001 -- it needs a number (math, an if): looked at with numbers below, where an error shows
             traced = None
-        ends = (low, high) if not placing.is_live(low, high) else _at_start((X.lift(low), X.lift(high)), np.zeros(1))
-        live = placing.is_live(low, high) or traced is not None and any(c.has_time for c in traced)
+        ends = (low, high) if not is_live(low, high) else _at_start((X.lift(low), X.lift(high)), np.zeros(1))
+        live = is_live(low, high) or traced is not None and any(c.has_time for c in traced)
         if traced is None and live:
             _refuse(f"{what}(t_range=...) follows a value, and this function needs numbers: write it with palladion's functions "
                     "(P.expr.sin, P.expr.where), not math's or an if")
@@ -191,7 +191,7 @@ class Curve3D(SurfaceHandle):
         self._rest, self._stretches = below(rest, "rest"), []
         for i, piece in enumerate(pieces):
             part = below(piece.shape, f"stretch{i}")
-            part.translation, part.rotation = tuple(piece.place), placing.matrix_quaternion(piece.turn)
+            part.translation, part.rotation = tuple(piece.place), matrix_quaternion(piece.turn)
             part.scale = (0.0, 0.0, 0.0)
             self._stretches.append((shares[int(piece.first)], shares[int(piece.last)], part))
         node.mesh = start.mesh

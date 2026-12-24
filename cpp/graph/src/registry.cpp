@@ -110,6 +110,7 @@ class Item {
     for (const ParamDecl& d : k.params) {
       text(d.name).u8(std::uint8_t(d.type)).u8(d.count).u8(d.shape).u32(std::uint32_t(d.values.size()));
       for (std::uint32_t v : d.values) u32(v);
+      if (d.derived) u8(1);  // only when declared, as frame_cache below
     }
     u8(bool(k.output)).u8(k.ids).u8(k.identity.has_value()).u32(k.identity ? std::uint32_t(k.identity->input) : 0);
     u8(bool(k.reach)).u8(k.entity.has_value()).u8(k.entity ? std::uint8_t(*k.entity) : 0);

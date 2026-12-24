@@ -9,8 +9,9 @@ sheet as an overview, not as a first look at the requested change.
 
 [Record](sheet-audit.json.gz) at `b7f5f08d5`, Linux release. One
 ordinary edit for each development math and illustration timeline:
-30,675 positions, 17 origin labels, nine [native alternatives](library/native-cuts.md)
-instead of their originals. No A1, AMC 10, 3D or mixed content. The
+30,675 positions, 17 origin labels. The record has nine timelines,
+the [native cuts](library/native-cuts.md), under the names that end in
+`_native`. No A1, AMC 10, 3D or mixed content. The
 edits were chosen as probes, not sampled from production frequencies.
 
 Use the [CLI's 12 cells](../../cpp/daemon/cli/src/palladion.cpp#L336),
