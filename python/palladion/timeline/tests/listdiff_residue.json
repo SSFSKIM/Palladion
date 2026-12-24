@@ -3131,7 +3131,7 @@
   "refused": "ModelStopped"
  },
  "own0831": {
-  "refused": "RuntimeError"
+  "refused": "PresenceRefused"
  },
  "own0833": {
   "refused": "DiagnosticError"
