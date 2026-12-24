@@ -21,15 +21,16 @@ struct Slab { uint x; Atomic<uint> y; uint z; Atomic<uint> runs; };  // an indir
 struct Find {
     Shaded* shaded;  // its step's record is followed by the draws' alone
     SurfaceCamera* camera;
-    uint* tables;     // {codes, where the looks' materials begin, where their heads do, 0}, in words from here; then a Code
-                      // for each material, a word for each draw, 0 or 1 + its look, and those two
+    uint* tables;     // {codes, where the looks' materials begin, where their heads do, the runs each code has room for}, in
+                      // words from here; then a Code for each material, a word for each draw, 0 or 1 + its look, and those two
     BumpCounter* pool;  // of the points, in words
     uint* points;
-    Atomic<uint>* counts;  // of each material's runs
+    Atomic<uint>* counts;  // of each material's runs; and after them the records of `rest` that the view's would need, past `room`
     Slab* slabs;
     MaterialRun* runs;
     uint2 origin, end;  // px: a multiple of eight, and where the picture or the chunk ends
     uint4* rest;        // the view's Surfaces
+    uint room, pad;     // records that there will be for `rest`'s
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
@@ -89,10 +90,12 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint i : SV_GroupIndex) {
     uint look[4], code[4];
     [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
         look[k] = 0u, code[k] = kNone;
-        if (k < count) {
-            look[k] = g.tables[4u + 4u * g.tables[0] + drawOf(SHADED, surfaceAt(surfaces, p, k).triangle)];
-            if (look[k] != 0u) code[k] = g.tables[g.tables[1] + look[k] - 1u];
-        }
+        if (k >= count) continue;
+        const Surface s = surfaceAt(surfaces, p, k);
+        look[k] = g.tables[4u + 4u * g.tables[0] + drawOf(SHADED, s.triangle)];
+        if (look[k] == 0u) continue;
+        if (s.index == kFirstSurface || s.index < g.room) code[k] = g.tables[g.tables[1] + look[k] - 1u];
+        else g.counts[g.tables[0]].max(s.index + 1u);  // the frame is drawn again
     }
     for (uint turn = 0u; turn < 256u; ++turn) {  // a turn for each material that the group shows
         if (i == 0u) {
@@ -122,6 +125,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint i : SV_GroupIndex) {
                 gFirst = first;
                 for (uint done = 0u; done < total; done += kRunPoints) {
                     const uint run = g.counts[mine].add(1u);
+                    if (run >= g.tables[3]) continue;  // likewise
                     const MaterialRun r = { first + done * words, min(total - done, kRunPoints) };
                     g.runs[c.runs + run] = r;
                     Slab* slab = g.slabs + c.slabs + (run >> c.shift);

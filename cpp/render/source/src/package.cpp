@@ -18,6 +18,7 @@
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
+#include "palladion/render/materials/materials.h"
 #include "palladion/render/package/node.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/shadows/shadows.h"
@@ -285,6 +286,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         return shadows::add_shares(b, *description, surfaces, *scenes, step, whole, opacity);
       };
   }
+  const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });
+  if (worn) {
+    if (preset.group(view3d::kMaterialLit).empty())
+      return refuse("a surface wears a shader of the package (ShaderMaterial), which this engine draws on Vulkan alone so far");
+    roots.lit = true;
+  }
   regions::Producers data;
   const auto failed = [&](const std::exception& e) {
     // The mesh's loader names the content. Add its package draw(s) to the
@@ -333,7 +340,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const auto& shaders = brought.shaders;
   std::vector<loop::ResidentRequest> also;
   try {
-    if (!description->effects.empty() && shaders) also = package::pictures(*description, *shaders, resources);
+    if ((worn || !description->effects.empty()) && shaders) also = package::pictures(*description, *shaders, resources);
   } catch (const std::exception& e) {
     return failed(e);
   }
@@ -402,9 +409,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });
-    if (!description->effects.empty())
+    if (worn || !description->effects.empty())
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
+    if (worn) data.materials = std::make_shared<const materials::FrameData>(data.view, data.shaders);
     const std::array both{first, data.coverage ? data.coverage->residents() : nullptr};
     result->residents = store_->join(both);
     if (lit) result->others = lit->contexts(*result->graph, data.view, resources, brought.formulas, *key_views_);

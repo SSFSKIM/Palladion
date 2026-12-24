@@ -65,6 +65,7 @@ struct TodayRoots {
   bool two_views = false;
   /// The 3D views are engine.lit3d's, which can be in shadow (cpp/render/view3d/lit.h), each over an engine.surfaces of its
   /// own; not those of engine.shutter, for which such a frame takes `wide`, or a view for each step.
+  /// Where a surface wears a package's shader they have to be: engine.lit3d.materials' then, over engine.materials (lit.h).
   bool lit = false;
   /// The width and height of the two views that `two_views` takes, margin and all, where they are nodes of their own
   /// (view3d::ShutterData, made with `wide`): engine.shutter.lookup draws the frame then, `lit` or not, over

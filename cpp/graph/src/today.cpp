@@ -170,6 +170,22 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   for (const Params& p : pictures) cards.push_back(Input::of(b.add("engine.layer2d", p)));
   if (drawn) cards.push_back(Input::of(b.add("engine.cards2d", *drawn)));
   const bool pair = looked_up(d, roots) && (!roots.lit || roots.wide[0]);
+  const auto params = [&](const scene::ShaderCall& c) { return package_params(c, passes ? passes(c) : ShaderPasses{}); };
+  // A texture that a shader makes reads those that others make for it, in the order of its fields.
+  std::function<std::vector<Input>(const scene::ShaderCall&)> made = [&](const scene::ShaderCall& c) {
+    std::vector<Input> all;
+    for (const scene::ShaderCall::Texture& t : c.textures)
+      if (t.made) all.push_back(Input::of(b.add(package_texel_kind(t.made->format), params(*t.made), {made(*t.made)})));
+    return all;
+  };
+  // What the package's shaders make of the surfaces that wear one, of a view and its surfaces: for the last port of what lights it.
+  const auto worn = scene::material_calls(s3);
+  const auto materials = [&](const char* kind, const Params& what, NodeRef seen) {
+    std::vector<Input> textures;
+    for (const auto& c : worn)
+      for (Input& i : made(*c)) textures.push_back(std::move(i));
+    return std::vector<Input>{Input::of(b.add(kind, what, {surfaces, {Input::of(seen)}, std::move(textures)}))};
+  };
   // What says how much of the light arrives at a view's surfaces. Of a pair's, each lamp is asked at every moment of the
   // shutter; the light from all round as the view's own step has it.
   // `taken`: where a pair's first view leaves what its second one takes from.
@@ -222,7 +238,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       auto [shares, around] = arriving(seen, step, lamps_alone);
       std::array<std::vector<Input>, 3> front;
       if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", what, step, lamps_alone);
-      v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(front[0]), std::move(front[1]), std::move(front[2])});
+      std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(front[0]), std::move(front[1]), std::move(front[2])};
+      if (!worn.empty()) of.push_back(materials("engine.materials", what, seen));
+      v3[k] = b.add(worn.empty() ? "engine.lit3d" : "engine.lit3d.materials", what, std::move(of));
     }
 
   // The overlay: one node per step with draws (equal hashes become one node).
@@ -272,8 +290,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
       auto [shares, around] = arriving(seen, step, true, taken);
       shaded = shaded || !shares.empty() || !around.empty();
-      return Input::of(b.add("engine.lit3d.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)},
-                             {surfaces, {Input::of(seen)}, std::move(shares), std::move(around)}));
+      std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around)};
+      if (!worn.empty()) of.resize(7), of.push_back(materials("engine.materials.wide", what(step), seen));
+      return Input::of(b.add(worn.empty() ? "engine.lit3d.wide" : "engine.lit3d.materials.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, std::move(of)));
     };
     // What is transparent in a view, by itself; `opened`: the tiles it is drawn in, or none for all.
     const bool layered = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
@@ -308,14 +327,6 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size), look},
                  {std::move(view_in), std::move(overlay_in)});
   }
-  const auto params = [&](const scene::ShaderCall& c) { return package_params(c, passes ? passes(c) : ShaderPasses{}); };
-  // A texture that a shader makes reads those that others make for it, in the order of its fields.
-  std::function<std::vector<Input>(const scene::ShaderCall&)> made = [&](const scene::ShaderCall& c) {
-    std::vector<Input> all;
-    for (const scene::ShaderCall::Texture& t : c.textures)
-      if (t.made) all.push_back(Input::of(b.add(package_texel_kind(t.made->format), params(*t.made), {made(*t.made)})));
-    return all;
-  };
   NodeRef shown = comp;
   for (const auto& e : d.effects)
     shown = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, params(*e), {{Input::of(shown)}, made(*e)});

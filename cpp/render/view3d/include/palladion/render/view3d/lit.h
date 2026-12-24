@@ -64,9 +64,24 @@ std::uint32_t shares_where(const scene::Scene3&);
 /// one more parameter, last: the step whose lamps and sky light it, which may be another than the camera's.
 inline constexpr char kWideLit[] = "engine.lit3d.wide";
 
-/// The kinds; after register_surfaces_kind.
+/// The two again for a frame where a package's shader gives surfaces their material (cpp/render/materials): kinds of their own,
+/// so that no other frame's kernels have it in them. Each has one port more, `materials`, after engine.lit3d's: a product in
+/// kMaterialsForm made from the same surfaces, or nothing. Of the wide one the three ports before it are always empty.
+inline constexpr char kMaterialLit[] = "engine.lit3d.materials", kWideMaterialLit[] = "engine.lit3d.materials.wide";
+/// What makes it, of kSurfaces' product and of kWideSurfaces': engine.view3d's port and parameters (a wide one's), the
+/// surfaces, and the textures that shaders of the package make for those materials, in the order of scene::material_calls.
+inline constexpr char kMaterials[] = "engine.materials", kWideMaterials[] = "engine.materials.wide";
+/// The material of each surface that wears a shader, of the others nothing: palladion.shader's Material::packed.
+///   first  RGBA32Uint  a pixel's first surface
+///   rest   16 bytes    the others', by Surface::index
+inline constexpr char kMaterialsForm[] = "materials.v1";
+enum MaterialsComponent : std::uint32_t { MaterialsFirst, MaterialsRest };
+
+/// The kinds and their forms; after register_surfaces_kind.
 void register_lit_kind(graph::Registry&);
 /// Their implementations, for Vulkan alone, as register_view3d's.
 void register_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame);
+/// Those of kMaterialLit and kWideMaterialLit, for a registry of a package that has such a shader.
+void register_material_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame);
 
 }  // namespace palladion::render::view3d

@@ -9,8 +9,8 @@
 
 namespace palladion::render::view3d::lit_step {
 
-enum Port : std::uint32_t { Formulas, Seen, Shares, AllRound, Front, FrontShares, FrontAround };
-/// What a pass that shades from the opaque surfaces reads of the ports from the second to the fourth.
+enum Port : std::uint32_t { Formulas, Seen, Shares, AllRound, Front, FrontShares, FrontAround, Materials };
+/// What a pass that shades from the opaque surfaces reads of the ports from the second to the fourth, and of the last.
 void uses(graph::PassTemplate&, const graph::NodeShape&);
 /// And what one that shades transparent fragments reads of the rest, at `stage`.
 void front_uses(graph::PassTemplate&, const graph::NodeShape&, std::uint32_t stage);
@@ -27,7 +27,7 @@ std::uint64_t bytes(const FrameData&);
 void put(const FrameData&, std::uint32_t step, std::uint32_t light, std::uint32_t width, std::byte* to);
 /// lamps_of.slang's Lit, which a pass with `uses` and `front_uses` writes before the view's Shaded, and before it, where the
 /// node has any of the last three ports, its Front: so many words of 8 bytes.
-inline constexpr std::uint32_t kLitWords = 18, kFrontWords = 28;
+inline constexpr std::uint32_t kLitWords = 20, kFrontWords = 28;
 template <class Node>
 std::uint32_t head_words(const Node& n) { return kLitWords + (n.inputs.size() <= Front || n.inputs[Front].empty() ? 0 : kFrontWords); }
 std::vector<std::uint64_t> head(const graph::RecordContext&, const gpu::PassEncoder&, const FrameData&, std::uint64_t camera);

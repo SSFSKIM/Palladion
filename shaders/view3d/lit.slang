@@ -47,7 +47,9 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     float open = 1.0 - d.params.z, spread = 0.0;
 #ifdef VIEW_MATERIALS
     if (wearsShader(d)) {
-        const MaterialRecord r = unpackMaterial(f.index == kFirstSurface ? lit->materialFirst.Load(int3(p, 0)) : lit->materialRest[f.index], normal);
+        // Past the room for the others the frame is drawn again.
+        const uint4 words = f.index == kFirstSurface ? lit->materialFirst.Load(int3(p, 0)) : f.index < lit->materialRoom ? lit->materialRest[f.index] : 0u;
+        const MaterialRecord r = unpackMaterial(words, normal);
         d.base.rgb = r.base, d.params.x = r.metal, d.emission = float4(r.emitted, r.roughness);
         open = r.open, spread = r.spread;
         if (r.bent) normal = towardsViewer(r.normal, toEye), leans = true;

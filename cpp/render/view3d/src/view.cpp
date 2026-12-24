@@ -173,6 +173,7 @@ void FrameData::put_images(std::span<std::byte> records) const {
 
 bool reads_view(std::string_view kind) {
   return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
+         kind == kMaterialLit || kind == kWideMaterialLit || kind == kMaterials || kind == kWideMaterials ||
          kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass ||
          kind == kFrontSurfaces || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
          kind.starts_with(kKeySurfaces);
@@ -576,7 +577,7 @@ bool opaque_fits(const FitContext& c) {
 }
 
 // The step that lights a view: its own, but for lit.h's kWideLit and what lies over that, which say.
-U light_of(const Node& view) { return view.params[view.kind && (view.kind->id == kWideLit || view.kind->id == kShutterGlass) ? 3 : 2].u; }
+U light_of(const Node& view) { return view.params[view.kind && (view.kind->id == kWideLit || view.kind->id == kWideMaterialLit || view.kind->id == kShutterGlass) ? 3 : 2].u; }
 
 // Why the view's node is not the one that this frame's data was prepared for, or "".
 std::string mismatch(const SizeContext& c, const FrameData& f) {
@@ -1627,12 +1628,12 @@ static gpu::ComputePipelineDesc tail128_pipeline(TailSort sort, bool shaded) {
 }
 
 static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts,
-                             TileResolve tiles, bool lit = false, bool cards = false) {
+                             TileResolve tiles, bool lit = false, bool cards = false, bool materials = false) {
   const bool metal = cls == gpu::DeviceClass::AppleTile, shaded = shades(cls);
   // Only a recyclable view is granted less than the whole of itself.
   if (storage != ViewStorage::Recyclable || (metal && tiles == TileResolve::PerFrame)) tiles = TileResolve::Never;
   graph::Implementation i;
-  i.kind = lit ? kLit : "engine.view3d";
+  i.kind = materials ? kMaterialLit : lit ? kLit : "engine.view3d";
   i.id = lit ? "lit.surfaces" : view_implementation(cls, counts);
   i.classes = {cls};
   // Opaque writes three targets later read per sample; build uses a
@@ -1652,10 +1653,11 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     i.forms.inputs.push_back({coverage2d::kLayerForm});
   }
   if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}});
+  if (materials) i.forms.inputs.push_back({kMaterialsForm});
   const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded), tail128 = tail128_pipeline(device_tail_sort(cls), shaded);
   auto& x = i.exec;
   x.modules = {shaded ? shaders::view_ids() : shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_count_build(),
-               metal ? shaders::view_count_card_build_metal() : shaders::view_count_card_build(), lit ? shaders::view_lit() : shaded ? shaders::view_shade() : shaders::view_shallow(),
+               metal ? shaders::view_count_card_build_metal() : shaders::view_count_card_build(), materials ? shaders::view_lit_materials() : lit ? shaders::view_lit() : shaded ? shaders::view_shade() : shaders::view_shallow(),
                shaders::tail_args(), tail32.module, tail128.module,
                shaded ? shaders::view_shaded_tail_512() : shaders::view_tail_512(),
                shaded ? shaders::view_shaded_tail_4096() : shaders::view_tail_4096()};
@@ -1694,7 +1696,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     to.modules.push_back(module);
     for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"}) to.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, label});
   };
-  if (lit) add_around(x, shaders::view_lit_around(), "view3d.resolve.around");
+  if (lit) add_around(x, materials ? shaders::view_lit_materials_around() : shaders::view_lit_around(), "view3d.resolve.around");
   if (shaded && !lit && cards) {
     const std::size_t first = x.modules.size();
     x.modules.insert(x.modules.end(), {shaders::sort_cards(), shaders::view_card_ids(), shaders::view_shade_cards()});
@@ -1735,13 +1737,13 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       member.id += ".opaque";
       exec.fits = opaque_fits;
       exec.judge = judge_samples;
-      const auto resolve = lit ? shaders::view_opaque_lit() : shaded ? shaders::view_opaque_shade() : shaders::view_opaque_resolve();
+      const auto resolve = materials ? shaders::view_opaque_lit_materials() : lit ? shaders::view_opaque_lit() : shaded ? shaders::view_opaque_shade() : shaders::view_opaque_resolve();
       exec.modules = {x.modules[0], resolve};  // the raster too where it is not drawn, so that the pipelines keep their places
       exec.pipelines = {x.pipelines[OpaqueMesh],
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixelsLimited" : "csLimited", "view3d.resolve.opaque.limited"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh]};
-      if (lit) add_around(exec, shaders::view_opaque_lit_around(), "view3d.resolve.opaque.around");
+      if (lit) add_around(exec, materials ? shaders::view_opaque_lit_materials_around() : shaders::view_opaque_lit_around(), "view3d.resolve.opaque.around");
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());
     }
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
@@ -1756,18 +1758,21 @@ void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts,
   register_variant(r, gpu::DeviceClass::AppleTile, storage, counts, tiles);
 }
 
-void register_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) {
-  register_variant(r, gpu::DeviceClass::VulkanCore, storage, CountLinks::Granted, tiles, true);
+static void register_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles, bool materials) {
+  register_variant(r, gpu::DeviceClass::VulkanCore, storage, CountLinks::Granted, tiles, true, false, materials);
   // What draws a picture without transparent things draws the opaque part of any.
-  auto wide = *r.implementation(kLit, "lit.surfaces.opaque");
-  wide.kind = kWideLit, wide.id = "lit.surfaces.wide", wide.group.clear();
+  const char* kind = materials ? kWideMaterialLit : kWideLit;
+  auto wide = *r.implementation(materials ? kMaterialLit : kLit, "lit.surfaces.opaque");
+  wide.kind = kind, wide.id = "lit.surfaces.wide", wide.group.clear();
   wide.forms.ids.clear();
-  wide.forms.inputs.resize(lit_step::Front);
+  if (!materials) wide.forms.inputs.resize(lit_step::Front);
   wide.exec.fits = nullptr;
   std::string error;
-  if (!r.add_implementation(std::move(wide), &error) || !r.prefer(kWideLit, gpu::DeviceClass::VulkanCore, {"lit.surfaces.wide"}, &error))
+  if (!r.add_implementation(std::move(wide), &error) || !r.prefer(kind, gpu::DeviceClass::VulkanCore, {"lit.surfaces.wide"}, &error))
     throw std::logic_error("register_lit: " + error);
 }
+void register_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) { register_lit(r, storage, tiles, false); }
+void register_material_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) { register_lit(r, storage, tiles, true); }
 
 void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
   for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {

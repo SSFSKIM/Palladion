@@ -84,12 +84,18 @@ std::int64_t pipeline_of(const Impl& im, const Shader& shader) {
 /// Measured with shader-cost (../tests/shader_cost.cpp) on an L4 and an M2 Pro. An operation took 45 to 90 fs and 240 to
 /// 580; a texel read beside its neighbours 2 to 5 ps on both, one far from them 60 to 70. An Apple GPU ends a dispatch that
 /// lasts, so its prices lean to the dear side; reads far apart may take 2.3 times theirs, and the ceiling has 3.6 in hand. The operations are the most a pixel can take, each loop at its limit.
+}  // namespace
+
+graph::Cost::Fs operation_price(gpu::DeviceClass cls) { return Cost::Fs::fs(cls == gpu::DeviceClass::AppleTile ? 600 : 75); }
+graph::Cost::Fs read_price() { return Cost::Fs::fs(30'000); }
+
+namespace {
+
 Cost cost(gpu::DeviceClass cls) {
-  const bool apple = cls == gpu::DeviceClass::AppleTile;
-  const std::uint64_t op = apple ? 600 : 75, read = 30'000;
+  const std::uint64_t op = operation_price(cls).value();
   Cost c;
   c.fixed = Cost::Fs::fs(5'000'000'000);
-  c.counts = {{"operations", Cost::Fs::fs(op)}, {"reads", Cost::Fs::fs(read)}, {std::string(graph::kTexels), Cost::Fs::fs(32 * op)}};
+  c.counts = {{"operations", Cost::Fs::fs(op)}, {"reads", read_price()}, {std::string(graph::kTexels), Cost::Fs::fs(32 * op)}};
   return c;
 }
 
@@ -373,6 +379,7 @@ void each_call(const scene::FrameDescription& d, F&& f) {
       if (t.made) self(self, t.made);
     f(c);
   };
+  for (const auto& c : scene::material_calls(*d.scene3)) visit(visit, c);
   for (const auto& c : d.effects) visit(visit, c);
 }
 /// The pictures of a call, each with whether its field holds colours.

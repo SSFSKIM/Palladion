@@ -22,6 +22,7 @@
 #include "palladion/render/package/node.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/shadows/shadows.h"
+#include "palladion/render/materials/materials.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
@@ -107,7 +108,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
 std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::RegistrySnapshot& base,
                                                            std::shared_ptr<const package::Package> shaders) {
   graph::Registry r(base);
-  package::add_shaders(r, std::move(shaders));
+  package::add_shaders(r, shaders);
+  materials::add_materials(r, std::move(shaders));
   return r.freeze();
 }
 

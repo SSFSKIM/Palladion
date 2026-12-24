@@ -1,5 +1,6 @@
 #include "palladion/scene/description.h"
 
+#include <set>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -628,6 +629,16 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     if (std::none_of(out.items().begin(), out.items().end(), [&](const ir::Diagnostic& o) { return o.message == c.message; }))
       out.add(*c.code, c.message);
   return out;
+}
+
+std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3& s) {
+  std::vector<std::shared_ptr<const ShaderCall>> all;
+  std::set<Hash> had;
+  for (const Scene3::Placed& p : s.runs)
+    if (p.run->shaded)
+      for (const Draw3& d : p.run->draws)
+        if (d.shader && had.insert(d.shader->hash).second) all.push_back(d.shader);
+  return all;
 }
 
 }  // namespace palladion::scene

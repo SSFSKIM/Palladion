@@ -549,6 +549,9 @@ struct ShaderCall {
   Hash hash;
 };
 
+/// The calls that give a frame's surfaces their material (Draw3::shader), each once, in the order of the first draw that wears it.
+std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3&);
+
 struct FrameDescription {
   std::shared_ptr<const View> view;
   std::shared_ptr<const Scene3> scene3;

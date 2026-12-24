@@ -37,6 +37,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/exprnodes                              # N4 expression nodes (C12)
   cpp/render/pictures                               # a package's pictures as textures (C12 N6)
   cpp/render/package                                # a package's shaders as nodes (C12 N6)
+  cpp/render/materials                              # the materials its shaders give surfaces
   cpp/render/delegate                               # K9
   cpp/media                                         # K7
   cpp/daemon/core cpp/daemon/ipc                    # K3

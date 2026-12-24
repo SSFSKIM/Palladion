@@ -22,7 +22,7 @@ struct Lit {
     LampShares shares;
     uint2* aroundRest;      // how much of the light from all round arrives (sky/parts.slang); 0: all of it
     DescriptorHandle<Texture2D<float4>> aroundFirst;
-    uint aroundRoom, pad0, pad1, pad2;  // records of `aroundRest`
+    uint aroundRoom, materialRoom, pad0, pad1;  // records of `aroundRest`, and of the next
     uint4* materialRest;    // the records of the surfaces that wear a package's material, by Surface::index and by the pixel
     DescriptorHandle<Texture2D<uint4>> materialFirst;
 };

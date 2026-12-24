@@ -21,6 +21,8 @@ inline constexpr std::uint32_t kMaxLights = 8;
 // DrawRecord::meta[0]: two flags, a bit for each kind of image on the draw (1 << kImageKindsFrom + its kind), a third flag,
 // and from kFirstImageFrom on the first image's entry.
 inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kImageKindsFrom = 2, kFlagGlass = 256, kFirstImageFrom = 9;
+// Of a draw without images, whose first entry has that place: a package's shader gives its material (images.slang, wearsShader).
+inline constexpr std::uint32_t kWearsShader = 1u << kFirstImageFrom;
 static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::MAX) < 8);
 
 // Shader records. The band and pool fields not known until recording are zero.

@@ -5,6 +5,8 @@
 //   package.filter        likewise, reading the pixels within its reach
 //   package.texel.<form>  a texture of its own extent, shared by every frame whose call is the same
 //
+// A surface's material is no node here: cpp/render/materials runs all of a view's in one.
+//
 // A shader with several passes is one node of several passes, which hand on their work in textures of the node's own: two that take
 // turns, or one for each where the author gives them sizes. No key and no store knows of these.
 //
@@ -17,6 +19,7 @@
 #include <memory>
 #include <vector>
 
+#include "palladion/graph/exec.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/package/package.h"
@@ -29,6 +32,11 @@ void register_kinds(graph::Registry& r);
 /// One implementation for each kind the package's shaders are of, with a pipeline for each of them, and the preset's line
 /// for it.
 void add_shaders(graph::Registry& r, std::shared_ptr<const Package> package);
+
+/// What an operation and a texel's read are held to take of a device of this class: what a pass that runs a package's shader is
+/// planned by.
+graph::Cost::Fs operation_price(gpu::DeviceClass);
+graph::Cost::Fs read_price();
 
 /// The pictures a frame's shaders read, for the store: with whatever else the frame reads, in one request.
 std::vector<loop::ResidentRequest> pictures(const scene::FrameDescription& d, const Package& package, const ResourceFn& resources);
