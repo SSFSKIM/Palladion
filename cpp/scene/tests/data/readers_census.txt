@@ -43,12 +43,13 @@ cpp/scene/src/carry.cpp 0
 cpp/scene/src/compare.cpp 9
 cpp/scene/src/compare.h 1
 cpp/scene/src/compose.cpp 1
-cpp/scene/src/description.cpp 9
+cpp/scene/src/description.cpp 10
 cpp/scene/src/hashes.cpp 2
 cpp/scene/src/layers.cpp 4
 cpp/scene/src/leaf4.cpp 0
 cpp/scene/src/math_identity.cpp 0
 cpp/scene/src/memo.h 0
+cpp/scene/src/moments.cpp 3
 cpp/scene/src/open.cpp 1
 cpp/scene/src/program.h 0
 cpp/scene/src/readers.cpp 14

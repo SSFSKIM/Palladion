@@ -80,7 +80,6 @@ class StillFinder {
   /// the root, else to below the space.
   void take_place(std::uint32_t node, bool scene);
   void take_paint(std::uint32_t node);
-  void take_beside(std::uint32_t node);
   void take_size(std::uint32_t node);
   StillTimes found(std::span<const std::uint32_t> nodes);
   template <class Of>
