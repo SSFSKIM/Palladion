@@ -58,7 +58,7 @@ from palladion.ir import schema_fb as fb
 from palladion.mobject.membership import is_item_group, owner_of, reachable
 from palladion.mobject.typeset import (MeasureProviderUnset, RecordedBoxes, Typeset, TypesetRequest, node_request,
                                        measure_provider)
-from palladion.mobject.values import fold
+from palladion.mobject.values import fold, is_expr
 
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
 _NAMES = {k: {v: n for n, v in table.items()} for k, table in
@@ -422,7 +422,9 @@ def measured_linear(node: Node, *, refuse: bool = False) -> tuple[tuple[float, f
 
 def uniform_scale(m) -> float | None:
     """The positive uniform scale `m` acts as in the plane, to the stage's relative
-    tolerance (layout_items.cpp, `uniform_scale`); None where it is not one."""
+    tolerance (layout_items.cpp, `uniform_scale`); None where it is not one, or follows a value."""
+    if any(is_expr(v) for row in m for v in row):
+        return None
     k = max(abs(m[0][0]), abs(m[0][1]), abs(m[1][0]), abs(m[1][1]))
     tol = 1e-12 * k
     if not (m[0][0] > 0 and m[1][1] > 0 and math.isfinite(k) and abs(m[0][1]) <= tol and abs(m[1][0]) <= tol

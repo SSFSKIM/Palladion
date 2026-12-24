@@ -12,7 +12,7 @@ namespace palladion::render::view3d::raster_test {
 
 constexpr U kGlassViews = 2, kGlassSteps = 4, kGlassWords = 10;
 constexpr const char* kGlassCheck = "shutter.lookup.check";
-constexpr U glass_step_of(U view) { return 2 * view + 1; }  // the step that a view stands at
+constexpr U glass_step_of(U view) { return view + 1; }  // the step that a view stands at
 
 /// The frame, and the margin of its views, which the frame's motion decides.
 struct Extent {

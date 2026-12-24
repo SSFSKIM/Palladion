@@ -12,6 +12,7 @@ import numpy as np
 from palladion.core import Shader, ShaderValue
 from palladion.core.shaders import REACH_UNITS, WRAPS, Sampler
 from palladion.expr import Expr, call_site, where
+from palladion.mobject import at_line
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
@@ -144,7 +145,7 @@ class _Shader(Mobject):
     def __setattr__(self, name: str, value) -> None:
         if "fields" not in self.__dict__ or name.startswith("_") or name in self.__dict__ or hasattr(type(self), name):
             super().__setattr__(name, value)
-        else:  # a field, or a name `set` refuses
+        elif not at_line.plays(self, lambda: self.animate(run_time=0).set(**{name: value})):  # a field, or a name `set` refuses
             self.set(**{name: value})
 
     def copy(self):
@@ -183,8 +184,8 @@ class _Shader(Mobject):
 
 
 class ShaderTexture(_Shader):
-    """A picture a shader makes, for other shaders to read: `type_name`, an IDataTexel of the Slang file `file`, at each of
-    `size=(width, height)` texels.
+    """A picture a shader makes, for other shaders to read: `type_name`, an IDataTexel (or an IDataPasses,
+    which runs in several passes) of the Slang file `file`, at each of `size=(width, height)` texels.
 
         paper = P.ShaderTexture("look.slang", "Paper", size=(1024, 1024), cell=.02)
         grade = P.ShaderEffect("look.slang", "Grade", amount=0, ink=P.RED, paper=paper)
@@ -203,8 +204,8 @@ class ShaderTexture(_Shader):
 
 
 class ShaderEffect(_Shader):
-    """What a shader of your own does to a finished picture: `type_name`, an IFrameEffect or an IFrameFilter of the Slang
-    file `file`, which is found from the script's directory.
+    """What a shader of your own does to a finished picture: `type_name`, an IFrameEffect, an IFrameFilter or an
+    IFramePasses of the Slang file `file`, which is found from the script's directory.
 
         grade = P.ShaderEffect("look.slang", "Grade", amount=0, ink=P.RED, photo="wall.png")
         scene.camera.add_effects(grade)

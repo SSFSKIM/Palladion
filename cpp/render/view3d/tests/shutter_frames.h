@@ -35,7 +35,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   v.frame_size = {8.f * float(width) / float(height), 8.f};
   std::vector<float> times;
   for (U k = 0; k < s.steps; ++k)
-    if (s.only < 0 || int(k) == s.only) times.push_back(s.way * float(k) / float(s.steps));
+    if (s.only < 0 || int(k) == s.only) times.push_back(s.way * (float(k) + .5f) / float(s.steps));
   for (float t : s.pan ? times : std::vector{0.f}) {
     const float a = .12f * t;
     if (s.ortho) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, .6f * t, 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 12000.f});

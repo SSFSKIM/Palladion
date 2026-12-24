@@ -1,8 +1,8 @@
 """C3's condition on the solved order's stop by name (`scenelist.Contradicted`: the solve
 places a play's events out of the play's own order, so presence stops and the owners' table
 takes the tree's order): it is met by no recorded scene. Every
-recorded case and hand row (`base_outcomes.sources`) and every native-shaped scene the census
-makes of the cases (`listcensus.natives`) is compiled on the solved route, and none meets it.
+recorded case and hand row (`base_outcomes.sources`) and every native-shaped scene made of the
+cases (`natives`) is compiled on the solved route, and none meets it.
 A scene refused for any other reason is not counted."""
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import pytest
 from palladion.timeline import scenelist as SL
 
 from . import base_outcomes as B
-from .listcensus import natives as N
+from . import natives as N
 
 
 def _fires(monkeypatch) -> list:
