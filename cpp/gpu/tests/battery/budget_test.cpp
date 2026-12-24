@@ -101,6 +101,9 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
     std::vector<Outcome> outcomes;
     std::mutex m;
     PLD_GPU_OPEN(d, o);
+    if (testkit::guards(*d)) 
+        GTEST_SKIP() << "the guard mode holds what a frame places a second time, outside the budget: a full budget is "
+                        "past the card";
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
