@@ -53,6 +53,7 @@ def main():
     p.add_argument("--score", type=float, default=9.75)
     p.add_argument("--night", action="store_true")
     p.add_argument("--encoded", action="store_true")
+    p.add_argument("--only", default="", help="the kinds whose name has this in it")
     a = p.parse_args()
     least = a.score
     rng = np.random.default_rng(7)
@@ -79,7 +80,7 @@ def main():
         "Grain that stands on the screen": np.stack([noise(W, 0)]*N),
         "Grain that lies on the surface": passing(noise(WIDE, 0)),
         "Grain, new in every frame": np.stack([noise(W, 0) for _ in range(N)]),
-        "A shade that is off, on part of the surface": passing((truth.mean(-1, keepdims=True) > 110)*1.),
+        "A shade that is off, on part of the surface": passing((truth.mean(-1, keepdims=True) > np.median(truth))*1.),
         "Edges from four places in a pixel": passing(four-truth),
     }
     score, lab, none = stretch.viewer(FPS, dark=a.night), 100*stretch.oklab(exact), np.zeros(exact.shape)
@@ -88,7 +89,7 @@ def main():
     if a.encoded:
         print(f"The picture without any error, encoded: {min(score(shown, exact), score(along(shown), along(exact))):.2f}\n")
     print(f"| Seen at {least:g} | codes, RMS | Difference | Its change a frame | Bits it adds |\n|---|---:|---:|---:|---:|")
-    for name, error in kinds.items():
+    for name, error in ((n, e) for n, e in kinds.items() if a.only in n):
         error = error*np.ones(3)
 
         def seen(size):

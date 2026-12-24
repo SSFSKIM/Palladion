@@ -115,3 +115,22 @@ def test_a_stretch_is_judged_and_shown(tmp_path, monkeypatch):
     (tmp_path/"gearbox/303/record.json").unlink()
     with pytest.raises(SystemExit, match="has only"):
         stretch.judge(tmp_path/"gearbox", drawn, partly=True)
+
+
+def test_a_finished_files_frames_stand_beside_the_drawn_ones_of_the_same_number(tmp_path):
+    # Grey pictures that say their number, in a lossless file: colour at half the size takes nothing from them.
+    tools = tmp_path/"tree/build/release/bin"
+    tools.mkdir(parents=True)
+    (tmp_path/"all").mkdir()
+    grey = np.stack([np.full((36, 64, 3), 40+6*k, "u1") for k in range(20)])
+    grey[:, 8:20, 10:30] = 200
+    for k, picture in enumerate(grey):
+        stretch.write_png(tmp_path/f"all/{k}.png", picture)
+    (tools/"palladion").write_text(f'#!/bin/sh\n[ "$1" = frame ] || exit 0\nwhile [ "$1" != --frame ]; do shift; done\ncp {tmp_path}/all/$2.png "$4"\n')
+    (tools/"palladion").chmod(0o755)
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-framerate", "60", "-i", tmp_path/"all/%d.png", "-vf", "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd,format=yuv420p10le",
+                    "-c:v", "ffv1", tmp_path/"movie.mkv"], check=True)
+    stretch.file(tmp_path/"tree", tmp_path/"scene.pldn", tmp_path/"movie.mkv", 7, 9, tmp_path/"out")
+    for name in ("drawn", "halved", "file"):
+        found = stretch.folder(tmp_path/"out"/name)
+        assert sorted(found) == list(range(7, 16)) and all(np.abs(p-grey[k]).max() <= 1 for k, (p, _) in found.items()), name

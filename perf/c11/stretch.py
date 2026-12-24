@@ -8,6 +8,7 @@
     python3 perf/c11/stretch.py take HOST COMMIT EXACT/SCENE --out DIR [--form NAME="FLAGS"] ... [--under COMMAND]    # both of these, there
     tools/env python3 perf/c11/stretch.py draw TREE SCENE FIRST COUNT --size WxH --out DIR [--form ...]    # with TREE's release build, on its GPU
     uv run perf/c11/stretch.py judge EXACT/SCENE DIR    # any machine; some minutes with a GPU, an hour without
+    tools/env python3 perf/c11/stretch.py file TREE PACKAGE MOVIE FIRST COUNT --out DIR    # a finished file beside the pictures it was made from: drawn/, halved/, file/
     uv run perf/c11/stretch.py compare ORIGINAL OTHER --out DIR    # two folders of pictures and no scene: NUMBER.png, or NUMBER/ as pld-exact-frame writes it
 
 EXACT/SCENE holds a directory for each frame as `pld-exact-frame` writes it, and values.jsonl.zst, what `pld-ir evaluate` says of
@@ -59,6 +60,32 @@ def draw(tree, scene, first, count, size, out, forms):
         finally:
             subprocess.run([tools/"palladion", "daemon", "stop", "--wait", "30"], env=env, stdout=subprocess.DEVNULL)
     (out/"drawn.json").write_text(json.dumps(record, indent=1) + "\n")
+
+
+def file(tree, package, movie, first, count, out):
+    """Three folders of pictures for `compare`: drawn/ as `palladion frame` gives them, which is what a finished video is made from; file/ as a player shows
+    the finished file on a screen of 8 bits; and halved/, the drawn ones with their colour at half the size and back and no other loss."""
+    out.mkdir(parents=True)
+    for name in ("drawn", "halved", "file"):
+        (out/name).mkdir()
+    tools = tree/"build/release/bin"
+    said = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate", "-of", "json", movie], check=True, stdout=subprocess.PIPE).stdout)["streams"][0]
+    size = f"{said['width']}x{said['height']}"
+    with tempfile.TemporaryDirectory(prefix="c11-stretch-", dir="/tmp") as root:
+        env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(tools/"palladiond"))
+        try:
+            for k in range(first, first+count):
+                subprocess.run([tools/"palladion", "frame", package, "--preset", "master-1080p", "--size", size, "--shutter-angle", "180", "--frame", str(k), "--png", out/"drawn"/f"{k}.png", "--no-cache"],
+                               check=True, env=env, stdout=subprocess.DEVNULL)
+        finally:
+            subprocess.run([tools/"palladion", "daemon", "stop", "--wait", "30"], env=env, stdout=subprocess.DEVNULL)
+    careful = "flags=bicubic+accurate_rnd+full_chroma_int"
+    shown = f"scale=in_color_matrix=bt709:in_range=tv:{careful},format=rgb24"
+    pictures = lambda name: ("-fps_mode", "passthrough", "-start_number", str(first), out/name/"%d.png")
+    run = lambda *command: subprocess.run(["ffmpeg", "-nostdin", "-v", "error", *command], check=True)
+    run("-i", movie, "-vf", f"select=between(n\\,{first}\\,{first+count-1}),{shown}", *pictures("file"))
+    run("-start_number", str(first), "-i", out/"drawn/%d.png", "-vf", f"scale=out_color_matrix=bt709:out_range=tv:{careful},format=yuv420p10le,{shown}", *pictures("halved"))
+    (out/"file.json").write_text(json.dumps(dict(package=str(package), movie=str(movie), first=first, count=count, size=size, rate=said["r_frame_rate"]), indent=1) + "\n")
 
 
 # ---------------------------------------------------------------- numbers
@@ -123,18 +150,18 @@ def path(lab, y, x, reach=8):
     """Where what lies in the tile around (y, x) in the middle frame lies in each other, pixels down and right: from frame to frame the whole
     pixels under which the exact tile changes least, and then the rest by its slopes."""
     from scipy.ndimage import map_coordinates
-    n, half = len(lab), TILE//2
+    n, half, rim = len(lab), TILE//2, reach+8  # so far out a spline's ends don't matter
     whole = [(a, b) for a in range(-reach, reach+1) for b in range(-reach, reach+1)]
-    rows, cols = np.mgrid[-half:half, -half:half]
+    rows, cols = np.mgrid[rim:rim+TILE, rim:rim+TILE]
 
     def step(t, u, at):
         cy, cx = (int(np.clip(round(c), half, s-half)) for c, s in zip(at, lab.shape[1:3]))
-        far = np.pad(lab[u], ((reach, reach), (reach, reach), (0, 0)), mode="edge")
+        far = lab[u][np.ix_(*(np.arange(c-half-rim, c+half+rim).clip(0, s-1) for c, s in zip((cy, cx), lab.shape[1:3])))]
         here = lab[t, cy-half:cy+half, cx-half:cx+half]
-        moved = np.array(min(whole, key=lambda m: ((far[(top := cy-half+reach+m[0]):top+TILE, (left := cx-half+reach+m[1]):left+TILE]-here)**2).mean() + 1e-3*(m[0]**2+m[1]**2)), float)
+        moved = np.array(min(whole, key=lambda m: ((far[rim+m[0]:rim+m[0]+TILE, rim+m[1]:rim+m[1]+TILE]-here)**2).mean() + 1e-3*(m[0]**2+m[1]**2)), float)
         slopes = np.stack([np.gradient(here, axis=k)[1:-1, 1:-1].ravel() for k in (0, 1)], 1)
         for _ in range(3):
-            there = np.stack([map_coordinates(lab[u, :, :, c], [rows+cy+moved[0], cols+cx+moved[1]], order=3, mode="nearest") for c in range(3)], -1)
+            there = np.stack([map_coordinates(far[..., c], [rows+moved[0], cols+moved[1]], order=3, mode="nearest") for c in range(3)], -1)
             rest = np.linalg.lstsq(slopes, (here-there)[1:-1, 1:-1].ravel(), rcond=1e-3)[0]
             if not np.abs(rest).max() < 1:  # nothing there to hold on to
                 break
@@ -208,7 +235,7 @@ def parts(exact, engine, fps):
 
 
 # ---------------------------------------------------------------- to look at
-def film(exact, engine, fps, out, scale=2, times=16):
+def film(exact, engine, fps, out, times=16):
     """Exact and engine above, their difference and its change below, sixteen times as large about grey; four times round, and once at a
     quarter of the speed."""
     d = engine-exact
@@ -217,6 +244,7 @@ def film(exact, engine, fps, out, scale=2, times=16):
     pictures = np.concatenate([np.concatenate([exact, engine], 2), np.concatenate([grey(d), grey(change)], 2)], 1).round().clip(0, 255).astype("u1")
     order = [*range(len(pictures))]*4 + [t for t in range(len(pictures)) for _ in range(4)]
     h, w = pictures.shape[1:3]
+    scale = 2 if w < 1920 else 1
     coder = "h264_videotoolbox" if sys.platform == "darwin" else "h264_nvenc" if Path("/dev/nvidia0").exists() else "mpeg4"
     run = subprocess.Popen(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-", "-vf",
                             f"scale={w*scale}:{h*scale}:flags=neighbor:out_color_matrix=bt709", "-c:v", coder, "-b:v", "60M", "-pix_fmt", "yuv420p", "-colorspace", "bt709",
@@ -349,7 +377,8 @@ def take(a):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
-    t, d, j, c = (sub.add_parser(n) for n in ("take", "draw", "judge", "compare"))
+    t, d, j, c, f = (sub.add_parser(n) for n in ("take", "draw", "judge", "compare", "file"))
+    f.add_argument("tree", type=Path), f.add_argument("package", type=Path), f.add_argument("movie", type=Path), f.add_argument("first", type=int), f.add_argument("count", type=int), f.add_argument("--out", type=Path, required=True)
     c.add_argument("original", type=Path), c.add_argument("other", type=Path), c.add_argument("--fps", type=float, default=60), c.add_argument("--out", type=Path, required=True)
     t.add_argument("host"), t.add_argument("commit"), t.add_argument("exact", type=Path)
     t.add_argument("--under", default="", metavar="COMMAND", help="what the GPU's part is run by there: a host's queue")
@@ -364,6 +393,8 @@ def main():
         return draw(a.tree.resolve(), a.scene, a.first, a.count, a.size, a.out.resolve(), forms or {"delivered": ["--shutter-angle", "180"]})
     if a.command == "take":
         return take(a)
+    if a.command == "file":
+        return file(a.tree.resolve(), a.package.resolve(), a.movie.resolve(), a.first, a.count, a.out.resolve())
     result = compare(a.original, a.other, a.fps, a.out) if a.command == "compare" else judge(a.exact, a.drawn, a.partly)
     print(table([result]))
     if result["unlike"]:
