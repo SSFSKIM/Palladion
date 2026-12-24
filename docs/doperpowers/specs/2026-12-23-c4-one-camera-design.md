@@ -79,6 +79,35 @@ Shot 3 of `cinematic-2d`'s four (a square in Syene at noon: 70 drawn layers, a r
 
 **The order of the finish,** agreed with `C12-package-shaders`: the composed picture, bloom and halation, grade, an author's own effects, the bend of what is above white to the output's peak, grain, what is fixed to the frame, the output's codes. Effects read and return light that is not clamped.
 
+## The finish in a package, and its words
+
+Agreed with `C3` on 2026-12-24. The passes are built (`c4/finish`); this is what stands between an author and them.
+
+```python
+scene.camera.set(bloom=1, halation=1, grain=1)                       # 0, the default, is none; 1 the natural amount; 2 twice that
+scene.camera.set(contrast=1.2, contrast_around=0.9, saturation=1.05)
+scene.camera.set(tint_darks=P.TEAL, tint_lights=P.ORANGE, tint=0.15)
+scene.play(scene.camera.animate.set(exposure=-2))
+```
+
+| Word | Default | In the record |
+|---|---|---|
+| `bloom` | 0 | the share of light scattered, 0.28 at 1; no more than 1 |
+| `bloom_from` | 1 | the level above which light glows, white being 1; 0 is all light |
+| `halation` | 0 | 0.15 at 1 |
+| `contrast`, `contrast_around` | 1, 0.18 | as they are |
+| `saturation` | 1 | as it is |
+| `tint_darks`, `tint_lights`, `tint` | none, none, found by eye | three numbers for each: `tint` times what the encoded colour differs from its own grey. So only hue and saturation count, and a tint neither lightens the blacks nor greys the paper |
+| `grain` | 0 | 0.0075 at 1 |
+| `exposure` | 0 | stops |
+
+- **All move in a play,** with 2D alone too. What is fixed to the frame is under none of them, so a fade to black by `exposure` leaves the captions, and its docstring says so.
+- **`exposure` is the whole picture's:** 3D light is multiplied before its look, drawn light as light, the background with it. The bare property of that name on the core's camera node, which acts on 3D alone and which no script uses, isn't offered on `scene.camera`.
+- **For a whole video** the same words are given once where `look` is given for the film; a scene's own win, word by word.
+- **A second camera** (`P.View(camera)`) refuses them by name for now.
+
+**The record:** a node of its own kind, `Finish`, which draws nothing and holds the numbers of the table's last column as properties; `Composition.finish` names it, at most one. So values, clips, tracks and reads work on it as on any node. The frame's description holds them beside the effects, where they are part of the frame's name; a frame whose finish changes nothing has the name, the bytes and the time of one without. The mark that a picture may hold light above white, and so has the bend, is one for the whole scene and not each frame's: a finish that fades in would otherwise start the bend with a jump.
+
 ## Order of building
 
 1. Standing layers with depth, `camera.frame`, travel, aperture and focus, 2D alone.
