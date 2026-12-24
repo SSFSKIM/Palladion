@@ -43,9 +43,8 @@ struct MirrorFrame {
     float seen;        // codes of 255: a surface that is less certain than this sends more rays
     float rises;       // how often such a one stands in the list, by how many times that it is off, no more than `times`
     uint times;
-    float aimed;       // how many of those go where the first have found light, as a share
     uint over;         // a bit for each pass of csOver that shares means
-    uint pad;
+    uint pad0, pad1;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -243,19 +242,23 @@ uint momentOf(uint n) {
     for (n %= max(countbits(all), 1u); n != 0u; --n) all &= all - 1u;
     return all & (0u - all);
 }
-// A ray's numbers: the `i`th of its pixel's in each of as many pairs as are asked for, evenly spread over the pixel's rays.
+// A ray's numbers, by its place in one long row in which those that follow one another lie evenly, any so many of them. The
+// pixels stand in that row as they do in Morton's order: 4 x 4 of them, 8 x 8 and so on are an even set each, and another.
 struct Numbers {
-    float2 offset;
     uint i, pair;
     [mutating] float2 next() {
-        static const float2 kBy[8] = { float2(.7548776662, .5698402910), float2(.8191725134, .6710436067), float2(.6180339887, .4142135624), float2(.7320508076, .2360679775),
-                                       float2(.6457513111, .3166247904), float2(.6055512755, .1231056256), float2(.3588989435, .7958315233), float2(.3851648071, .5677643628) };
-        const float2 o = frac((pair & 1u) != 0u ? offset.yx * float(pair) * 1.32471796 : offset * float(1u + pair));
-        const float2 v = frac(o + (float(i) + .5) * kBy[pair & 7u]);
+        static const uint2 kBy[8] = { uint2(3242174889u, 2447445414u), uint2(3518319155u, 2882110345u), uint2(2654435769u, 1779033704u), uint2(3144134277u, 1013904242u),
+                                      uint2(2773480762u, 1359893119u), uint2(2600822924u, 528734635u), uint2(1541459225u, 3418070365u), uint2(1654269980u, 2438541523u) };
+        const uint k = pair & 7u, turn = pair >> 3;
+        const uint2 v = i * (turn == 0u ? kBy[k] : kBy[k].yx * (2u * turn + 1u)) + uint2(0x9e3779b9u, 0x7f4a7c15u) * (pair + 1u);
         ++pair;
-        return v;
+        return float2(v >> 8) * (1.0 / 16777216.0);
     }
 };
+uint spreadBits(uint v) {
+    v = (v | v << 4) & 0x0f0f0f0fu, v = (v | v << 2) & 0x33333333u;
+    return (v | v << 1) & 0x55555555u;
+}
 
 // ---- a lobe's rays --------------------------------------------------------------------------------------------------
 
@@ -499,50 +502,19 @@ void hear(inout Heard o, AroundLight c, float3 fill, float3 way, float3 share, f
     const float gets = dot(share * (along * through + fill * left + sent), float3(1.0 / 3.0));
     o.weight += weight, o.squares += weight * weight, o.light += weight * gets, o.lights += weight * gets * gets;
 }
-// Where light has been found that a surface mirrors: ways, each with how much of all it brings, and round it a cap of ways that it
-// stands for. Rays aimed there lie as thickly as `aimedAt` says beside the lobe's own.
-struct Aims {
-    float3 way;
-    float share, cap;  // of a cap, the least cosine to its way
-};
-static Aims aims[24];
-static uint aimsCount = 0u;
-static const float kStandsFor = 1.0 / 24.0;  // of a lobe's ways, about, one found way
-float aimedAt(float3 way) {
-    float o = 0.0;
-    for (uint k = 0; k < aimsCount; ++k)
-        if (dot(aims[k].way, way) >= aims[k].cap) o += aims[k].share / (6.28318531 * (1.0 - aims[k].cap));
-    return o;
-}
-float3 aim(float2 u) {
-    uint k = 0;
-    for (; k + 1u < aimsCount && u.x >= aims[k].share; ++k) u.x -= aims[k].share;
-    u.x = saturate(u.x / max(aims[k].share, 1e-9));
-    const float z = lerp(1.0, aims[k].cap, u.x), r = sqrt(max(1.0 - z * z, 0.0)), turn = 6.28318531 * u.y;
-    const float3x3 axes = openFrame(aims[k].way);
-    return normalize(axes[0] * (r * cos(turn)) + axes[1] * (r * sin(turn)) + axes[2] * z);
-}
-
-// The `i`th ray of a surface of pixel `p`: every pixel of 4 x 4 has another of each sixteen in a row.
+// The `i`th ray of a surface of pixel `p`.
 Ray rayFor(Asking v, Mirrors m, AroundLight c, uint2 p, uint i) {
     Ray o = (Ray)0;
-    const uint turn = p.x & 1u | (p.y & 1u) << 1 | (p.x >> 1 & 1u | (p.y >> 1 & 1u) << 1) << 2, moment = momentOf(turn * 5u + i);
-    Numbers u = { float2(.5, .25), turn + 16u * i, 0u };
+    // The first rays are one row, by pixels; the further ones another, 64 of a pixel's after another.
+    const uint turn = spreadBits(p.x & 255u) | spreadBits(p.y & 255u) << 1, first = g.frame->first;
+    Numbers u = { i < first ? turn * first + i : (1u << 24) + turn * 64u + i - first, 0u };
+    const uint moment = momentOf(u.i * 5u);
     float3 way, share, sent = 0.0;
     const float2 lobe = u.next(), place = u.next() - .5;
-    bool some;
-    const float aimed = aimsCount != 0u ? g.frame->aimed : 0.0;
-    // Of every few in a row the same share is aimed.
-    if (frac((float(i) + .5) * aimed + float(turn) * .618034) < aimed) {
-        way = aim(lobe);
-        share = shareOf(m, v.s, way, o.density);
-        some = o.density > 0.0;
-    } else some = wayOf(m, v.s, lobe, way, share, o.density);
-    if (!some) {
+    if (!wayOf(m, v.s, lobe, way, share, o.density)) {
         o.density = 0.0;
         return o;
     }
-    if (aimed > 0.0) o.density = lerp(o.density, aimedAt(way), aimed);
     const float3 from = v.at + v.across * place.x + v.down * place.y;
     const Hit hit = hitOf(from, way, moment, v.s.width);
     if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, hit.far * v.s.width, share, moment, u);
@@ -736,32 +708,6 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
     const Asking v = askingOf(p, f);
     const Mirrors m = mirrorsOf(v.s, v.flat);
     const AroundLight c = *sky();
-    if (g.frame->aimed > 0.0) {
-        const Surfaces surfaces = { t.others, t.k, t.s, t.more };
-        const float3 fill = fillOf(c, v.s.normal);
-        const float near = 4.0 * surfacePixel(camera(), f);
-        float sum = 0.0;
-        for (uint k = 0; k < 25u; ++k) {
-            const int2 q = int2(p) + int2(k % 5u, k / 5u) - 2;
-            if (any(q < 0) || any(q >= int2(size())) || aimsCount == 24u) continue;
-            const Ray r = g.rays[rayAt(uint2(q), kFirstSurface)];
-            if (r.density <= 0.0) continue;
-            const float3 at = surfacePoint(camera(), q, surfaceAt(surfaces, q, 0u));
-            if (abs(dot(at - v.s.position, v.flat)) > near) continue;
-            float3 way = fromOctahedral(r.way, 16);
-            const float far = f16tof32(r.far & 0xffffu), through = f16tof32(r.far >> 16);
-            if (far < 5.9e4) way = normalize(at + way * far - v.s.position);
-            float density;
-            const float3 share = shareOf(m, v.s, way, density);
-            if (!(density > 0.0)) continue;
-            const float brings = min(density / r.density, 2.0) * dot(share * ((skyAlong(c, way) + fill) * through + fromSharedExponent(r.sent)), float3(1));
-            if (!(brings > 0.0)) continue;
-            const Aims one = { way, brings, max(1.0 - kStandsFor / (6.28318531 * density), 0.0) };
-            aims[aimsCount++] = one;
-            sum += brings;
-        }
-        for (uint k = 0; k < aimsCount; ++k) aims[k].share /= sum;
-    }
     for (uint i = 0; i < g.frame->own; ++i) g.more[id.x * g.frame->own + i] = rayFor(v, m, c, p, g.frame->first + time * g.frame->own + i);
 }
 [shader("compute")]
