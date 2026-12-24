@@ -54,5 +54,12 @@ pipelines took 0.54 ms to warm. This version removes both; its own times are in 
 [cost ledger](../2026-12-22-view3d-card-cost.md).
 
 **Cards read as pictures** (the 50th landing, off by default) have no glyphs, so this pass does not meet
-them. Lit and leaning cards, moving ones and those the 2D front passes refuse are still drawn from their
-paths, and are what it is for. There it also heeds the depth that the order among cards gives them.
+them. Display cards that lean, that move or that the 2D front passes refuse are still drawn from their
+paths, and are what it is for; lit cards are too, and keep the fault. It also heeds the depth that the
+order among cards gives them.
+
+**A card that changes its size a lot in one shutter** (it grows out of nothing, or turns through edge-on).
+One box for all steps would take its padding from the step at which the card is smallest: 6,000 px around
+a 13-px letter where the scale runs from 1e-4 to 0.3. A step that asks for more than 4 times the least
+displacement of any step is therefore left out of the box, and loses samples as before; it shows the mark
+at a quarter of its size or less in some direction. A step at which the card has no area is skipped.

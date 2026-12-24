@@ -659,6 +659,44 @@ TEST(View3dPrepare, CardSupportLeavesPicturedCardsAndHeedsTheOthersDepth) {
   EXPECT_EQ(std::memcmp(p.glyphs[1].box, before.glyphs[2].box, sizeof(CardGlyph::box)), 0);
 }
 
+// A card that grows out of nothing in the shutter: the steps at which it is tiny ask for a padding that would be the
+// whole frame at the others. They don't get it, nor do they keep the others from theirs.
+TEST(View3dPrepare, CardSupportStaysSmallWhereACardGrowsFromNothing) {
+  auto s = preset();
+  s.output_width = 1920, s.output_height = 1080, s.shutter_steps = 8;
+  auto view = ortho();
+  view.frame_size = {1920, 1080};
+  auto& cam = view.steps.front();
+  cam.projection = schema::Projection::Perspective;
+  cam.ortho_height = 0;
+  cam.vertical_fov = float(2 * std::atan(.5));  // 5 away: 216 px to a unit
+  auto letter = plane_trial::squares(1920, 1080)->scene3->cards.front().content->draws.front(), mark = letter;
+  letter.transform = {.1f, 0, 0, .1f, -.5f, 0};   // 13 px at the last step
+  mark.transform = {.002f, 0, 0, .002f, .5f, 0};  // a quarter of one
+  for (const float from : {0.f, 1e-4f, 1e-3f}) {
+    SCOPED_TRACE(from);
+    std::vector<scene::Mat4> planes;
+    for (uint32_t k = 0; k < s.shutter_steps; ++k) {
+      auto m = identity;
+      m[0] = m[5] = m[10] = from + (.3f - from) * float(k) / float(s.shutter_steps - 1);
+      planes.push_back(m);
+    }
+    scene::DescriptionBuilder b;
+    b.view(view);
+    b.card(planes, RadiometricDomain::DisplayReferred, {letter, mark}, 1);
+    b.overlay_step({});
+    const auto desc = b.finish();
+    ASSERT_FALSE(scene::validate_description(*desc, s.shutter_steps).has_errors());
+    const auto before = detail::prepare_tier1(*desc, s, {}), p = prepare_view(*desc, s, {});
+    ASSERT_EQ(p.glyphs.size(), 2u);
+    const auto wide = [](const CardGlyph& g) { return .3 * 216 * g.xf[0] * (g.box[2] - g.box[0]); };  // px at the last step
+    EXPECT_EQ(std::memcmp(&p.glyphs[0], &before.glyphs[0], sizeof(CardGlyph)), 0);
+    EXPECT_LE(wide(p.glyphs[1]), .3 + 2 * 4.1);
+    EXPECT_LT(wide(before.glyphs[1]), 1);
+    EXPECT_GE(wide(p.glyphs[1]), .25 + 2 * .875);
+  }
+}
+
 // The surfaces with a grid, whatever is drawn between them, one after another in the product of their group.
 TEST(View3dPrepare, SurfacesKeepTheirDrawIndicesAndStepCounts) {
   scene::Draw3 d;

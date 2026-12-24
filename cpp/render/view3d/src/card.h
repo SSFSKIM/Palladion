@@ -26,7 +26,8 @@ std::array<std::uint32_t, 2> card_anchor(const float mvp[16], std::uint32_t widt
 // path is written in. Keep the ordinary padded quad where it does at every step. Otherwise give the
 // glyph a box in the card's plane, one for all steps like that padding, and an identity transform:
 // a display card's colour reads neither. A glyph stays as it was if at any step its view has a
-// horizon in reach or the box's corners would not survive the vertex stage's float arithmetic.
+// horizon in reach or the box's corners would not survive the vertex stage's float arithmetic. Steps at
+// which the card is far smaller than at others have no say, and those at which it has no area none at all.
 // clips: the card's double clip matrix at every step, or one for all.
 struct Outline {
   std::span<const float> curves;  // two float4s a curve, the first three points its controls

@@ -229,6 +229,7 @@ struct Region {
 // common to its glyphs. A zero radius: no safe expansion was found.
 struct StepReach {
   double inverse[3][2]{}, projection[4][3]{}, half_size[2], radius = 0;
+  bool flat = false;  // no area on screen, so nothing to reach: a scale of zero, or edge-on
 
   StepReach(const std::array<double, 16>& clip, uint32_t width, uint32_t height);
   bool pads(const double lo[2], const double hi[2], double out[4]) const;
@@ -253,7 +254,8 @@ StepReach::StepReach(const std::array<double, 16>& clip, uint32_t width, uint32_
   }
   const auto& w = projection[3];
   const double det = a * (e * w[2] - f * w[1]) + b * (f * w[0] - d * w[2]) + c * (d * w[1] - e * w[0]);
-  if (!det || !std::isfinite(det)) return;
+  flat = !det;
+  if (flat || !std::isfinite(det)) return;
   inverse[0][0] = (e * w[2] - f * w[1]) / det;
   inverse[0][1] = (c * w[1] - b * w[2]) / det;
   inverse[1][0] = (f * w[0] - d * w[2]) / det;
@@ -416,9 +418,12 @@ void cover_card(std::span<CardGlyph> glyphs, std::span<const Outline* const> out
   std::vector<StepReach> steps;
   steps.reserve(clips.size());
   for (const auto& clip : clips) {
-    steps.emplace_back(clip, width, height);
-    if (!(steps.back().radius > 0)) return;
+    const StepReach step(clip, width, height);
+    if (step.flat) continue;
+    if (!(step.radius > 0)) return;
+    steps.push_back(step);
   }
+  if (steps.empty()) return;
   // Most cards end here, on one bound for all their glyphs per step.
   Region quads;
   double spare = INFINITY;
@@ -433,14 +438,27 @@ void cover_card(std::span<CardGlyph> glyphs, std::span<const Outline* const> out
   });
   if (enough && all_safe(quads)) return;
 
-  // One box a glyph, for the furthest displacement at any step.
+  // One box a glyph, for the furthest displacement at any step. A pixel of a step at which the card is far smaller than
+  // at another is many pixels there, without a limit as a card grows out of nothing in the shutter. Such a step goes
+  // without: it shows the least of the mark, and the box would cost the others the whole frame.
+  constexpr double kFar = 4;  // times the least displacement
   using Box = std::array<double, 4>;  // lo x, y, hi x, y
+  std::vector<Box> each(steps.size());
   const auto bound = [&](const double lo[2], const double hi[2], auto&& pads, double most[4]) -> std::optional<Box> {
-    for (const auto& s : steps) {
-      double pad[4];
-      if (!pads(s, pad)) return std::nullopt;
+    Box least{INFINITY, INFINITY, INFINITY, INFINITY};
+    for (size_t k = 0; k < steps.size(); ++k) {
+      if (!pads(steps[k], each[k].data())) return std::nullopt;
+      for (int e = 0; e < 4; ++e) least[e] = std::min(least[e], each[k][e]);
+    }
+    bool any = false;
+    for (const auto& pad : each) {
+      bool far = false;
+      for (int e = 0; e < 4; ++e) far |= pad[e] > kFar * least[e];
+      if (far) continue;
+      any = true;
       for (int e = 0; e < 4; ++e) most[e] = std::max(most[e], pad[e]);
     }
+    if (!any) return std::nullopt;
     const Box b{outward(lo[0] - most[0], false), outward(lo[1] - most[1], false),
                 outward(hi[0] + most[2], true), outward(hi[1] + most[3], true)};
     if (!std::ranges::all_of(b, [](double v) { return std::isfinite(v); })) return std::nullopt;
