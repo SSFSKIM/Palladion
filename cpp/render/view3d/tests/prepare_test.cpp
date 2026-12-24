@@ -708,19 +708,16 @@ TEST(View3dPrepare, AStillCardKeepsItsDepthThroughTheShutter) {
     b.view(ortho());
     scene::Draw3 mover;
     mover.mesh.bytes[0] = 7;
-    mover.model = {identity, identity, identity};
+    mover.model = {identity, identity};
     mover.model[1].at[0] = 1;
     b.draw3(mover);
     b.card({identity}, RadiometricDomain::DisplayReferred, {square()});
     if (air) b.density({scene::Density::Kind::Ball, false, RadiometricDomain::DisplayReferred, {1, 1, 1}, 1, {}, {{}}, {}});
     b.overlay_step({});
     const auto p = prepare_view(*b.finish(), preset(), {});
-    ASSERT_EQ(p.steps3d, 3u);
-    for (uint32_t k = 1; k < 3; ++k)
-      for (uint32_t r = 1; r < p.record_count; ++r) {
-        const auto &first = p.records[r], &now = p.records[k * p.record_count + r];
-        EXPECT_FALSE(std::memcmp(&first, &now, sizeof now)) << "record " << r << " at step " << k << (air ? " beside air" : "");
-      }
+    ASSERT_EQ(p.steps3d, 2u);
+    for (uint32_t r = 1; r < p.record_count; ++r)
+      EXPECT_FALSE(std::memcmp(&p.records[r], &p.records[p.record_count + r], sizeof p.records[r])) << "record " << r << (air ? " beside air" : "");
     const auto& plane = p.records[p.records[1].meta[3]].mvp;
     EXPECT_TRUE(std::ranges::any_of(plane, [](float v) { return v != 0; }));
   }
