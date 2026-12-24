@@ -147,3 +147,16 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
   | classroom 300 | 2.3 | 1.4 | 1.2 | |
 
   Beside edges, a highlight far brighter than white can fill a sliver of a pixel on `gearbox`'s metal rims; light is averaged before the look, so the pixel is near white (214 in the worst), and whether a set of places finds it is luck: 8 come close there, 4, 16 and 64 do not. It is rare: 10 pixels of the frame are over 16 codes off at every count, none over 40.
+- [x] (2026-12-24) **The same paints at 1920 by 1080** (the worst of three frames a scene; exact within 0.25 code everywhere, none unproven). RMS in codes in flat places and at edges, the thousandth part that is farthest off, and the largest:
+
+  | Scene | Flat | Edges | 99.9% | Largest |
+  |---|---|---|---|---|
+  | paint_grad | 0.29 | 0.46 | 1.2 | 7 |
+  | paint_fx | 0.22 | 0.35 | 1.6 | 12 |
+  | paint_fox | 0.10 | 0.51 | 0.8 | 7 |
+  | paint_paper | 0.29 | 0.30 | 1.6 | 6 |
+  | target_calculus | 0.29 | 0.36 | 3.9 | 11 |
+  | target_landscape | 0.26 | 0.33 | 3.2 | 8 |
+  | paint_inner | 0.10 | 1.73 | 12.0 | 37 |
+
+  An RMS of 0.29 is rounding to whole codes alone. So 2D paints are right at the size that is watched, but for the inner shadow's edge, the fault known from the small frames, whose repair (`Atop`) comes with the 50th landing. `paint_note` and `target_cell` follow.
