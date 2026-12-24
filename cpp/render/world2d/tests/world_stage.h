@@ -89,6 +89,7 @@ class Stage {
   std::shared_ptr<coverage2d::LayerStore> store = std::make_shared<coverage2d::LayerStore>();
   std::map<graph::CapacityId, std::uint64_t> demands;
   coverage2d::CpuResources resources = [](const ir::Hash&) -> std::span<const std::uint8_t> { throw std::runtime_error("no resource of that name"); };
+  bool keep_copies = true;              // for the next frames, as a render does
   std::map<std::string, double> times;  // of the last frame, by pass, us
 
   explicit Stage(std::uint32_t instants = 128) {
@@ -107,6 +108,7 @@ class Stage {
     if (device) device->wait(device->mark());
   }
 
+  void forget() { products->forget(), exact_products->forget(); }
   /// `apart`: each pass of the world's nodes has a time of its own.
   Picture draw(const Frame& d, int width, int height, bool by_instants = false, bool apart = false) {
     std::string why;
@@ -167,8 +169,8 @@ class Stage {
  private:
   std::unique_ptr<graph::LocalResolver> resolver() {
     auto r = std::make_unique<graph::LocalResolver>(*device, device->derivedBudget());
-    r->policy = [](const graph::ProductRequest& q) {
-      return q.label.find("layer2d") != std::string::npos || q.label.find("lens2d") != std::string::npos ? graph::Answer::Publish : graph::Answer::Keep;
+    r->policy = [this](const graph::ProductRequest& q) {
+      return q.label.starts_with(coverage2d::kLayerForm) || (keep_copies && q.label.starts_with(kCopyForm)) ? graph::Answer::Publish : graph::Answer::Keep;
     };
     r->own_unit = [](const graph::ProductRequest&) { return false; };
     return r;

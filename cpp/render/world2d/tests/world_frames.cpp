@@ -230,21 +230,34 @@ int times(int laps, int H, const std::string& name) {
   Stage s;
   const int W = (H * 16 / 9 + 1) / 2 * 2;
   const auto scene = scene_named(name, s, 8.f / float(H));
-  std::map<std::string, double> best;  // by pass, of all nodes of a kind
   const auto world = frame_world(scene(10), W, H, s.resources, s.store->cells());
-  std::printf("{\"scene\": \"%s\", \"height\": %d, \"layers\": %u, \"screens\": %.1f, \"parts\": %zu, \"copies\": %zu", name.c_str(), H, world->layers, world->screens,
-              world->read.size(), world->copies.size());
-  s.draw(scene(10), W, H);
-  for (int lap = 0; lap < laps; ++lap) {
-    s.draw(scene(10), W, H, false, true);
-    std::map<std::string, double> now;
-    for (const auto& [pass, us] : s.times) now[pass.substr(pass.rfind('.', pass.rfind('.') - 1) + 1)] += us;
-    for (const auto& [pass, us] : now) {
-      auto& b = best.try_emplace(pass, 1e30).first->second;
-      b = std::min(b, us);
+  std::uint64_t cells = 0;
+  for (const auto& c : world->copies) cells += std::uint64_t(c.across()) * c.down();
+  std::printf("{\"scene\": \"%s\", \"height\": %d, \"layers\": %u, \"screens\": %.1f, \"parts\": %zu, \"copies\": %zu, \"copies' cells, M\": %.2f", name.c_str(), H, world->layers,
+              world->screens, world->read.size(), world->copies.size(), double(cells) / 1e6);
+  // With the pictures and copies that an earlier frame made; then making the copies too, of which the device's queries
+  // may time some only.
+  for (const bool keep : {true, false}) {
+    s.keep_copies = keep;
+    if (!keep) s.forget();
+    s.draw(scene(10), W, H);
+    std::map<std::string, double> best;  // by pass, of all nodes of a kind
+    std::size_t timed = 0;
+    for (int lap = 0; lap < laps; ++lap) {
+      s.draw(scene(10), W, H, false, true);
+      std::map<std::string, double> now;
+      timed = 0;
+      for (const auto& [pass, us] : s.times) now[pass.substr(pass.rfind('.', pass.rfind('.') - 1) + 1)] += us, timed += pass.ends_with("lens2d.gather");
+      for (const auto& [pass, us] : now) {
+        auto& b = best.try_emplace(pass, 1e30).first->second;
+        b = std::min(b, us);
+      }
     }
+    if (!keep) std::printf(", \"made and timed\": %zu", timed);
+    for (const auto& [pass, us] : best)
+      if (keep || pass.starts_with("lens2d")) std::printf(", \"%s\": %.0f", pass.c_str(), us);
+    if (world->copies.empty()) break;
   }
-  for (const auto& [pass, us] : best) std::printf(", \"%s\": %.0f", pass.c_str(), us);
   std::printf("}\n");
   return 0;
 }

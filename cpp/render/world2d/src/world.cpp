@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 
 #include "../../coverage2d/src/maps.h"
@@ -18,6 +19,7 @@ using graph::Value;
 constexpr double kNoDisc = .7, kAllDisc = 1.4;  // px across: up to here the picture alone, from here on its copies alone
 constexpr double kOneDisc = 10;                 // px: from here on one copy, of the disc's own width
 constexpr double kLeastDisc = .5;               // of the wanted width: what a copy's own disc has at least
+constexpr std::uint64_t kMostCopyBytes = std::uint64_t{1} << 30;
 constexpr std::uint32_t kIdentity = 0;
 
 std::uint32_t bits(double v) { return std::bit_cast<std::uint32_t>(float(std::fabs(v) < 0x1p-60 ? 0 : v)); }
@@ -135,7 +137,8 @@ bool move_alike(const Record& a, const Record& b, int width, int height) {
 
 struct Maker {
   const int width, height;
-  const double unit;  // px of a unit of the frame
+  const double unit;    // px of a unit of the frame
+  const double coarse;  // the copies' cells, over what they should be
   const CpuResources& resources;
   const std::shared_ptr<LayerCells>& cells;
   FrameWorld& out;
@@ -201,17 +204,17 @@ void Maker::copies(const std::shared_ptr<const scene::PictureContent>& content, 
   // copy is made for this one width, its cells a twelfth of it, and holds for as long as the width does. What of that is
   // rounding is left out, so that a pan makes no new copies.
   const bool one = d >= kOneDisc;
-  const double fine = one ? d / 12 : std::min(std::sqrt((.25 * square + 4. / 3) / (20. / 3)), 1.);
+  const double fine = coarse * (one ? d / 12 : std::min(std::sqrt((.25 * square + 4. / 3) / (20. / 3)), 1.));
   for (std::size_t i = 0; i < 2; ++i) {
-    // The picture's cells: near its own at rest, so that light is averaged and not its code; coarser for a wide disc.
-    const double cell = fine / scale[i], near = std::clamp(d / scale[i] / 24, .5 / rest, 1 / rest);
+    // The picture's cells: near its own at rest, so that light is averaged and not its code.
+    const double cell = fine / scale[i], near = std::clamp(cell, .5 / rest, 1 / rest);
     // The coarsest of them, in steps of 2^(1/2), of which a whole number of halvings makes one as fine as wanted.
     const double want = std::ldexp(cell, -std::max(0, int(std::round(std::log2(cell / near)))));
     name.cells[i] = coverage2d::layer_cells(rest, std::exp2(-.5 * std::floor(2 * std::log2(2 * rest * want) + 1e-6)));
     if (one) {
       const double units = std::exp2(std::round(1024 * std::log2(d / scale[i])) / 1024);
-      wide[i] = units / 12;
-      discs[0][i] = float(units * std::sqrt(1 - 20. / 3 / 144));
+      wide[i] = units / 12 * coarse;
+      discs[0][i] = float(units * std::sqrt(std::max(1 - 20. / 3 / 144 * coarse * coarse, kLeastDisc * kLeastDisc)));
     } else {
       wide[i] = std::ldexp(1 / double(name.cells[i]), int(std::round(std::log2(cell / want))));
       const double px = wide[i] * scale[i], own = std::max(square + 4. / 3 - 20. / 3 * px * px, kLeastDisc * kLeastDisc * square);
@@ -408,10 +411,10 @@ const Copy* FrameWorld::copy(const CopyName& name) const {
   return at == copies.end() ? nullptr : &*at;
 }
 
-std::shared_ptr<const FrameWorld> frame_world(const std::shared_ptr<const scene::FrameDescription>& frame, int width, int height,
-                                              const CpuResources& resources, const std::shared_ptr<LayerCells>& cells) {
-  if (!frame || frame->world.empty()) return nullptr;
-  if (width <= 0 || height <= 0 || std::max(width, height) > 65535) throw std::invalid_argument("world2d: a frame of no size, or too large");
+namespace {
+/// Of a frame of a size, with copies whose cells are `coarse` times as wide as they should be.
+std::shared_ptr<const FrameWorld> lay_out(const std::shared_ptr<const scene::FrameDescription>& frame, int width, int height, const CpuResources& resources,
+                                          const std::shared_ptr<LayerCells>& cells, double coarse) {
   auto out = std::make_shared<FrameWorld>();
   scene::Encoder e("palladion.world2d.layers.v1");
   e.count(frame->world);
@@ -423,7 +426,7 @@ std::shared_ptr<const FrameWorld> frame_world(const std::shared_ptr<const scene:
     out->background[i] = float(v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4));
   }
   out->drawn = frame;
-  Maker make{width, height, double(width) / double(frame->view->frame_size[0]), resources, cells, *out, {}, {}, {}};
+  Maker make{width, height, double(width) / double(frame->view->frame_size[0]), coarse, resources, cells, *out, {}, {}, {}};
   for (const auto& l : frame->world) make.layer(l);
   out->layers = std::uint32_t(make.records.size());
   // Neighbours that move alike, as all at one distance do.
@@ -439,6 +442,22 @@ std::shared_ptr<const FrameWorld> frame_world(const std::shared_ptr<const scene:
   out->table.insert(out->table.end(), make.parts.begin(), make.parts.end());
   if (out->table.empty()) out->table.push_back(0);
   return out;
+}
+
+}  // namespace
+
+std::shared_ptr<const FrameWorld> frame_world(const std::shared_ptr<const scene::FrameDescription>& frame, int width, int height,
+                                              const CpuResources& resources, const std::shared_ptr<LayerCells>& cells) {
+  if (!frame || frame->world.empty()) return nullptr;
+  if (width <= 0 || height <= 0 || std::max(width, height) > 65535) throw std::invalid_argument("world2d: a frame of no size, or too large");
+  // A frame's copies take a gigabyte at most, half of a 24 GB device's room for what frames share beside the pictures: where
+  // they would take more, their cells are coarser, and all of them alike. So this too follows from the frame alone.
+  for (double coarse = 1;; coarse *= std::numbers::sqrt2) {
+    auto out = lay_out(frame, width, height, resources, cells, coarse);
+    std::uint64_t bytes = 0;
+    for (const Copy& c : out->copies) bytes += 4 * c.words();
+    if (bytes <= kMostCopyBytes || coarse > 8) return out;
+  }
 }
 
 }  // namespace palladion::render::world2d

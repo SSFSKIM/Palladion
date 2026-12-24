@@ -26,30 +26,39 @@ struct Lens {
 };
 [[vk::push_constant]] ConstantBuffer<Lens> g;
 
-// A cell of the picture, encoded.
-float4 pictureCell(int2 at) {
-    uint* word = tileWord(0u, g.parts, 0u, at >> 4, uint(LAYER_PART));
-    if (word == nullptr) return float4(0.0f);
-    const uint kind = *word & 7u;
-    if (kind == LAYER_EMPTY) return float4(0.0f);
-    const uint2 in = uint2(at & 15);
-    const uint2 tile = uint2(at >> 4), of = tile / uint(LAYER_PART);
-    uint4* part = (uint4*)g.table + LAYER_PART_WORDS / 4 * (of.y * g.parts.x + of.x);
-    uint* w = (uint*)g.products[part[1].x] + (*word >> 4);
-    float4 v = float4(0.0f);
-    if (kind == LAYER_ONE) v = layerWide(*(uint2*)w);
-    else if (kind == LAYER_EIGHTH) {
-        const float3 x = layerParabola(float(in.x) * 0.125f), y = layerParabola(float(in.y) * 0.125f);
-        [ForceUnroll] for (uint b = 0u; b < 3u; ++b)
-            [ForceUnroll] for (uint a = 0u; a < 3u; ++a) v += (x[a] * y[b]) * layerWide(((uint2*)w)[3u * b + a]);
-    } else {
-        const uint4 ends = ((uint4*)w)[0];
-        v = layerWide(ends.xy) + (layerBytes(w[4u + (in.y + LAYER_BORDER) * LAYER_PITCH + in.x + LAYER_BORDER]) * layerWide(ends.zw)) * (1.0f / 255.0f);
+// A tile of the picture, and a cell of it, encoded; of one that is smooth, any place in it.
+struct Source {
+    uint word;
+    uint* at;
+    __init(int2 tile) {
+        uint* w = tileWord(0u, g.parts, 0u, tile, uint(LAYER_PART));
+        word = w == nullptr ? LAYER_EMPTY : *w;
+        at = nullptr;
+        if (kind() == LAYER_EMPTY) return;
+        const uint2 of = uint2(tile) / uint(LAYER_PART);
+        uint4* part = (uint4*)g.table + LAYER_PART_WORDS / 4 * (of.y * g.parts.x + of.x);
+        at = (uint*)g.products[part[1].x] + (word >> 4);
     }
-    v *= 1.0f / 65535.0f;
-    const float a = (*word & LAYER_OPAQUE) != 0u ? 1.0f : clamp(v.w, 0.0f, 1.0f);
-    return float4(clamp(v.xyz, float3(0.0f), float3(a)), a);
-}
+    uint kind() { return word & 7u; }
+    float4 finished(float4 v) {
+        v = clamp(v * (1.0f / 65535.0f), float4(0.0f), float4(1.0f));
+        if ((word & LAYER_OPAQUE) != 0u) v.w = 1.0f;
+        return v;
+    }
+    float4 smooth(float2 in) {
+        if (kind() == LAYER_EMPTY) return float4(0.0f);
+        if (kind() == LAYER_ONE) return finished(layerWide(*(uint2*)at));
+        const float3 x = layerParabola((in.x - 0.5f) * 0.125f), y = layerParabola((in.y - 0.5f) * 0.125f);
+        float4 v = float4(0.0f);
+        [ForceUnroll] for (uint b = 0u; b < 3u; ++b)
+            [ForceUnroll] for (uint a = 0u; a < 3u; ++a) v += (x[a] * y[b]) * layerWide(((uint2*)at)[3u * b + a]);
+        return finished(v);
+    }
+    float4 cell(uint2 in) {
+        const uint4 ends = ((uint4*)at)[0];
+        return finished(layerWide(ends.xy) + (layerBytes(at[4u + (in.y + LAYER_BORDER) * LAYER_PITCH + in.x + LAYER_BORDER]) * layerWide(ends.zw)) * (1.0f / 255.0f));
+    }
+};
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -58,18 +67,30 @@ void lensLight(uint3 t : SV_DispatchThreadID) {
     // The mean over the cell, whose edges lie anywhere in the picture's: a size of those goes in steps, and its own doesn't.
     const float2 a = g.from + float2(t.xy) * g.step, b = a + g.step;
     const int2 low = int2(floor(a + 1.0f / 256.0f)), high = int2(ceil(b - 1.0f / 256.0f));
-    float4 sum = float4(0.0f), first = float4(0.0f);
+    const int2 tile = low >> 4, last = (high - 1) >> 4;
+    float4 v = float4(0.0f);
     float whole = 0.0f;
-    bool one = true;
-    for (int y = low.y; y < high.y; ++y)
-        for (int x = low.x; x < high.x; ++x) {
-            const float2 in = min(b, float2(x, y) + 1.0f) - max(a, float2(x, y));
-            const float4 v = lightOf(pictureCell(int2(x, y)), g.adding != 0u, g.most);
-            if (whole == 0.0f) first = v;
-            one = one && all(v == first);
-            sum += in.x * in.y * v, whole += in.x * in.y;
+    // By the tiles that it lies in, one or two each way: a smooth one is read once.
+    for (int ty = tile.y; ty <= last.y; ++ty)
+        for (int tx = tile.x; tx <= last.x; ++tx) {
+            const int2 corner = 16 * int2(tx, ty);
+            const float2 from = max(a, float2(corner)), to = min(b, float2(corner + 16));
+            const float part = max(to.x - from.x, 0.0f) * max(to.y - from.y, 0.0f);
+            const Source source = Source(int2(tx, ty));
+            if (source.kind() != LAYER_FULL) {
+                v += part * lightOf(source.smooth(0.5f * (from + to) - float2(corner)), g.adding != 0u, g.most), whole += part;
+                continue;
+            }
+            const int2 first = max(low, corner), end = min(high, corner + 16);
+            for (int y = first.y; y < end.y; ++y)
+                for (int x = first.x; x < end.x; ++x) {
+                    const float2 in = min(b, float2(x, y) + 1.0f) - max(a, float2(x, y));
+                    v += in.x * in.y * lightOf(source.cell(uint2(x, y) & 15u), g.adding != 0u, g.most), whole += in.x * in.y;
+                }
         }
-    g.light[t.y * g.size.x + t.x] = asuint(one ? first : sum * (1.0f / whole));  // one colour stays what it is
+    // To so many bits that one colour stays one, however its cells lie.
+    const float4 out = v * (1.0f / whole);
+    g.light[t.y * g.size.x + t.x] = (asuint(out) + 32u) & ~63u;
 }
 
 uint2 cells() { return uint2(g.tiles & 0xFFFFu, g.tiles >> 16) * uint(COPY_TILE) + 2u; }
@@ -110,7 +131,8 @@ void lensGather(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const bool inside = all(cell < size);
     uint2* to = (uint2*)(g.copy + firstCell()) + (cell.y * size.x + cell.x);
     if (sDiffers == 0u) {  // nothing there, or one colour
-        const float4 v = asfloat(first);
+        float4 v = asfloat(first);
+        v.w = v.w > 1.0f - 1.0f / 4096.0f ? 1.0f : v.w;
         if (inside) *to = uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w));
         return;
     }
