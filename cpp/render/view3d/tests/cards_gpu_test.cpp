@@ -372,7 +372,7 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
                                 {"both", {}},
                                 {"no surfaces", {.surfaces = false}},
                                 {"under glass", {.glass = true}},
-                                {"many", {.cards = 90, .width = 250, .height = 141}},
+                                {"many", {.cards = 90, .width = 250, .height = 141, .fine = 4}},  // twice as fine, one dispatch kept an L4 from other programs for so long that its driver gave up
                                 {"turned", {.turned = true}},
                                 {"a pile", {.which = Shot::Drawn, .cards = 4, .pile = 14}},
                                 {"a pile under glass", {.which = Shot::Kept, .cards = 0, .glass = true, .pile = 9}},
