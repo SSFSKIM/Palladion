@@ -29,6 +29,8 @@ Means of the frames, and the worst place of any. The branches `c5/surface-light`
   four places in it. Exact areas at edges of visible contrast are [decided on](../../docs/doperpowers/specs/2026-12-24-c12-3d-picture-design.md).
 - **The dotted edge of a patch of sun** on the front chair's back changes in every frame. It is the soft shadow's.
 - **On `gearbox` the wheels' metal turns its error along with them:** bright and dark sectors on the discs.
+- **At 1080p `classroom` is no nearer.** 480 by 270 pixels of its frame 300 drawn at 1920 by 1080, paused, stand at 7.96 against the exact ones, their worst place, the legs of the chairs, at 5.46. The dark
+  wall behind them is at 9.2 to 9.6: soft upright stripes, about a code strong, where the sky's light is found for blocks.
 - **A steady error scores lower in motion than paused,** 7.33 against 8.31 on `gearbox`: one looks at it longer. So the table of paused frames is too friendly where it is bad.
 
 The first eight frames gave the same figures within 0.3, but for `classroom`'s flicker at its worst place (5.84, and 5.23 over 24). Each stretch has a film to look at: exact and engine above, their difference and its change below. [Record](stretch/moving.json).
