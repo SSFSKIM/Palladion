@@ -41,7 +41,7 @@ void shade(FusedForm& f, FusedOutput o) {
   constexpr std::uint32_t kTables = tables(true);
   enum Pass : std::uint32_t { Addresses, Raster, Compose };
   const auto kernel = planar(o) ? shaders::shaded_planes() : shaders::shaded_bytes();
-  const std::array with_images{std::array{kernel, planar(o) ? shaders::shaded_planes_images() : shaders::shaded_bytes_images()}};
+  const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> with_images[]{{kernel, planar(o) ? shaders::shaded_planes_images() : shaders::shaded_bytes_images()}};
   f.exec.modules = {shaders::addresses(), shaders::view_ids(), kernel};
   f.exec.pipelines = {id_step::addresses_pipeline(), id_step::pipeline(f.id + ".view"), raster_step::cut(id_step::pipeline(f.id + ".view"))};
   for (auto& p : fused::pipelines(o, kernel, f.id, fused::Backdrop::Shaded)) f.exec.pipelines.push_back(std::move(p));
