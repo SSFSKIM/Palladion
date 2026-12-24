@@ -15,12 +15,14 @@ struct Arriving : IArriving {
     float share(uint lamp) { return lampArrives(shares, p, at, lamp); }
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
+    Mirrored mirrored(Lit* lit) { return mirrorIn(lit->mirror, p, at); }
 #endif
 };
 
 // What the surface scatters at its point, by its draw and by what its images or its shader say there; whether one of them
 // leans it from its normal; and how much of the light from all round they let to it. Not of one that has its light already, which is d.base's colour.
-Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans, out float open) {
+// `lit`: what a package's shader made of it lies there.
+Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out Look d, out bool leans, out float open) {
     const Chunk chunk = chunkOf(SHADED, f.triangle);
     d = lookOf(chunk);
     leans = leansBy(chunk.looks);
@@ -41,7 +43,7 @@ Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans,
     holdMaterial(d);
     open = 1.0 - d.params.z;
     if (!f.lit) return (Scattering)0;
-    const float3 at = surfacePoint(lit->camera, p, f);
+    const float3 at = surfacePoint(camera, p, f);
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;
 #ifdef VIEW_MATERIALS
     float spread = 0.0;
@@ -66,7 +68,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     Look d;
     bool leans;
     float open;
-    const Scattering s = scatteringOf(lit, f, p, d, leans, open);
+    const Scattering s = scatteringOf(lit->camera, lit, f, p, d, leans, open);
     if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
     const Arriving arriving = { lit->shares, f, p, leans };
     return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, open, arriving)), 1.0);

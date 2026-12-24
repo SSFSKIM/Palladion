@@ -153,6 +153,9 @@ struct Casters {
   std::vector<CopiesOf> copies;  // their instances come after `placed`
   std::vector<std::shared_ptr<const eval::RowWork>> works;  // of the copies: each a node's product (engine.rows)
   std::uint32_t instances = 0;   // of all
+  /// By draw, the one after it in the structure that a hit's instance names by its first: none is ~0. So a hit of geometry g
+  /// is of the g'th after that.
+  std::vector<std::uint32_t> next;
   ir::Hash key;  // of what is above, but for the parts' own hashes
   std::shared_ptr<const scene::FrameDescription> description;
   /// Which draws. Without `blockers`, those that cast a shadow; with them, for light from all round, every one that is

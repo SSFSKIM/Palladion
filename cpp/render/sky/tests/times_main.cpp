@@ -7,6 +7,7 @@
 //       the middle of what the key views cost, where one was; the mean of all frames, and the slowest; and how many of each kind of
 //       structure and of key views were built in one; and each node by itself, where a frame has several of a kind; and what
 //       asked for a frame again, with how much; and what each node of the last frame reported. UNLIT=1: without shadows, as if the device had no rays.
+//       MIRROR: one of mirror.h's qualities.
 #include <iostream>
 #include <map>
 #include <numeric>
@@ -47,6 +48,8 @@ TEST(Package, Times) {
     for (auto& line : preset.class_preferences)
       if (group.starts_with("shared_rays") ? (line->node == shadows::kLampSharesKind || line->node == shadows::kLampSharesFromFirst) : !group.empty() && (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight))
         line->implementations = {group};
+    for (auto& line : preset.class_preferences)
+      if (const char* mirror = std::getenv("MIRROR"); mirror && line->node == kSkyMirror) line->implementations = {mirror};
   }, parts);
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,

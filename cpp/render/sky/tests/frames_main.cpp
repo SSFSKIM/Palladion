@@ -44,6 +44,7 @@ int main(int argc, char** argv) try {
 
   std::string why;
   gpu::DeviceOptions options;
+  if (const char* adapter = std::getenv("PALLADION_GPU_ADAPTER")) options.adapter = adapter;  // the CPU's driver by its name
   options.validation = false, options.rays = true;
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);

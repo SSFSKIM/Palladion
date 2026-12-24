@@ -1,5 +1,7 @@
 // An image on a surface, as every kernel reads it: view3d/abi.h's SurfaceImage, and images.slang says what is made of it.
-#pragma once
+// A guard and not #pragma once: a kernel may meet it under two paths.
+#ifndef PALLADION_SURFACE_IMAGE
+#define PALLADION_SURFACE_IMAGE
 struct SurfaceImage {
     float3 u;            // times (u, v, 1), the place on the image from its left edge to its right
     float strength;       // of a Cut the threshold
@@ -10,3 +12,4 @@ struct SurfaceImage {
 };
 float2 imageAt(SurfaceImage m, float2 uv) { return float2(dot(m.u.xy, uv) + m.u.z, dot(m.v.xy, uv) + m.v.z); }
 float2 texelsOf(SurfaceImage m) { return float2((m.bits >> 2 & 16383u) + 1u, (m.bits >> 16 & 16383u) + 1u); }
+#endif
