@@ -163,7 +163,7 @@ class Stands:
             if clip is not None and follows and change.prop in LINEAR:  # an edit of what it follows, no clip
                 node.drop_clip(clip)
                 key = id(node), change.prop
-                c.moves.written[key] = [w for w in c.moves.written.get(key, ()) if w[3] is not clip]
+                c.moves.of[id(node)] = [w for w in c.moves.of.get(id(node), ()) if w.clip is not clip]
                 c.written[key] = [w for w in c.written.get(key, ()) if not (w[0] is m.item and w[1] == (change.by or (m.item,)))]
                 c.change(change, interval)
             elif clip is not None:

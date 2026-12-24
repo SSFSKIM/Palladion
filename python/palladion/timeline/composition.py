@@ -351,10 +351,13 @@ class AnimationGroup(Animation):
 
     def _window(self, k: int, c: Change) -> tuple:
         """The part of the group's progress over which member `k` makes the change `c`."""
-        starts, ends, total = self._float_timings()
-        return tuple(self._reaches((starts[k] + w * (ends[k] - starts[k])) / total) if total else w for w in c.window)
+        from palladion.core import timing as T
 
-    def _reaches(self, share: float) -> float:
+        (start, end), total = map(_exact, self.timings[k]), T.to_flicks(_exact(self.max_end_time))
+        return tuple(self._reaches(Fraction(T.to_flicks(start + w * (end - start)), total)) if total else w
+                     for w in c.window)  # in flicks, as times are kept: .4 s is no binary fraction
+
+    def _reaches(self, share):
         """The first progress at which `share` of the group's time is over."""
         if self._linear() or not 0 < share < 1:
             return share

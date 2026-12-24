@@ -1163,22 +1163,34 @@ class ScriptState:
         if None in cuts:
             return False
         writes = [(id(h) if style else id(h.node), prop) for cut in cuts for h, prop, _, style in cut.writes]
-        shared = {w for w, n in Counter(writes).items() if n > 1}
-        if any(prop not in TRANSFORM for _, prop in shared):
+        if any(n > 1 and prop not in TRANSFORM for (_, prop), n in Counter(writes).items()):
             return False
-        if shared:
+        if sum(bool(cut.changes) for cut in cuts) > 1:
             from .settled import together
 
-            made = together(self, cuts, [leaf.place.length[1] for leaf in leaves])
+            lengths = self._how_long(leaves)
+            made = None if lengths is None else together(self, cuts, lengths)
             if made is None:
                 return False
+            taken = {(id(h), prop) for h, prop, *_ in made}
             for cut in cuts:
-                cut.writes = [w for w in cut.writes if w[3] or w[1] not in TRANSFORM]
+                cut.writes = [w for w in cut.writes if w[3] or (id(w[0]), w[1]) not in taken]
             cuts[-1].writes += made
         for leaf, cut in zip(leaves, cuts):
             self._slots(leaf, True)
             cut.publish()
         return True
+
+    @staticmethod
+    def _how_long(leaves) -> list | None:
+        """How long each lasts, in flicks, or one number for all where they are given alike; None where nothing says which
+        ends first."""
+        from palladion.core import timing as T
+
+        lengths = [leaf.place.length for leaf in leaves]
+        if all(kind == "fixed" for kind, *_ in lengths):
+            return [T.to_flicks(lo) for _, lo, *_ in lengths]
+        return None if len(set(lengths)) > 1 else [1] * len(leaves)
 
     def _common_start(self, play, leaves, uses, order):
         """Direct, unanchored edits of a frame or more capture the same start, and what they read of

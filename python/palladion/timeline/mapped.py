@@ -92,7 +92,7 @@ class _Moved:
     def __init__(self, moves, base, drawings, clocks, seed):
         self.moves, self.base, self.drawings, self.clocks = moves, base, drawings, clocks
         self.some = _Some(seed)
-        self.props, self.worlds, self.shapes = {}, {}, {}
+        self.props, self.worlds, self.shapes, self.boxes = {}, {}, {}, {}
 
     def both(self, exprs, but=None) -> tuple:
         """`exprs` before and after. A read of the node `but` itself stays as it was."""
@@ -114,7 +114,10 @@ class _Moved:
         elif r.channel == "world":
             pair, i = [m.T.ravel() for m in self.world(r.node, r.frame)], r.component
         else:
-            pair, i = self.box(r), r.component
+            key, i = replace(r, component=0)._key(), r.component
+            if key not in self.boxes:
+                self.boxes[key] = self.box(r)
+            pair = self.boxes[key]
         return pair[0][i], pair[1][i]
 
     def prop(self, node, name) -> tuple:
@@ -164,6 +167,8 @@ class _Moved:
                 return np.array([[self.some((id(node), what, k, i)) for i in range(3)] for k in range(2)])
 
             a = b = corners("drawn")
+            if _drawn_about_origin(node):
+                a[1] = -a[0]
             exprs = [e for name in ("points", "components") if isinstance(v := getattr(node, name, None), tuple)
                      for e in v if isinstance(e, X.Expr)]
             if exprs and _apart(*self.both(exprs)).any():
@@ -513,24 +518,6 @@ def swings(node) -> bool:
     from palladion.mobject.frame import numbers
 
     return not numbers(node) and not _drawn_about_origin(node)
-
-
-def _carries(c) -> bool:
-    """Whether the edit `c` moves its node by the same however far the node, and what it draws, was moved before."""
-    if c.prop not in ("translation", "angle"):
-        return False
-    n = getattr(type(c.node), c.prop).components
-    away = [X.param(n + 1 + i) for i in range(3)]
-    out = [X.lift(v) for v in c.value(X.param(), tuple(X.param(i + 1) for i in range(n)))]
-    if c.prop == "translation":
-        out = X.replace_leaves(out, _travels(c.node, {id(m) for m in _subtree(c.node)}, away))
-
-    def by(some, p, k):
-        cur = [some(i) + k * some(("away", i)) for i in range(n)]
-        return _numbers(out, lambda e: some.leaf(e) if e.op != X.Op.Param else p if e.index == 0 else cur[
-            e.index - 1] if e.index <= n else k * some(("away", e.index - n - 1))) - cur
-
-    return not any(_apart(*(by(_Some(seed), p, k) for k in (0., 1.))).any() for seed, p in enumerate(_CLOCK))
 
 
 def _held_clips(node) -> list:
@@ -965,7 +952,6 @@ def _by(item) -> str:
 class Maps:
     def __init__(self):
         self.offsets = []
-        self.accents = []  # (item, change) of each of these
         self.edits = {}  # id(interval) -> (interval, [(item, change, writer, fn)])
 
     def record(self, compiler, c, interval, fn, mode="MAP"):
@@ -1090,13 +1076,10 @@ class Maps:
                         "(`x.animate.shift(...)`), alone at its time, which keeps what the value does", *item.site[:2])
 
     def _check_order(self, compiler) -> None:
-        """Refuses two edits of one binding that no time puts apart and that don't leave one another as they are
-        (`_add_up`). They are writers of the same property even though the engine sees clips of different trackers."""
+        """Refuses two edits of one binding that no time puts apart, but for those of a place, a turn or a size, which the
+        moves have judged (`Moves._check_alone`). They are writers of the same property even though the engine sees clips
+        of different trackers."""
         edits = [e for _, es in self.edits.values() for e in es]
-        changes = {(id(c.node), c.prop): [] for _, c, *_ in edits}  # what is known to move what it finds
-        for item, c in (*((item, c) for item, c, _, _, mode in edits if mode == "MAP"), *self.accents):
-            if (id(c.node), c.prop) in changes:
-                changes[id(c.node), c.prop].append((item, c))
         for node, prop in {(id(c.node), c.prop): (c.node, c.prop) for _, c, *_ in edits}.values():
             key, apart = (id(node), prop), True
 
@@ -1108,18 +1091,14 @@ class Maps:
             writers = sorted(compiler.absolute_writers[key], key=cmp_to_key(order))
             for i, b in enumerate(() if apart else writers):
                 for a in writers[:i]:
-                    if a is not b and not compiler.before(a, b) and not compiler.before(b, a) and not self._add_up(
-                            compiler, node, *([c for x, c in changes[key] if x is w or w in c.by] for w in (a, b)), a, b):
+                    if a is not b and not compiler.before(a, b) and not compiler.before(b, a) and not self._asked(
+                            compiler, node, prop, a, b):
                         raise DiagnosticError(
                             "PROPERTY_CONFLICT", f"Two clips move {node.key or node.type_name}'s {prop} at once, which "
                             f"follows a value. {compiler.put_in_order(a, b)}", *b.site[:2])
 
-    def _add_up(self, compiler, node, first, second, a, b) -> bool:
-        """Whether two moves of a place that follows a value give the same together as one after the other: each only
-        carries the place it finds further, and where both turn or size the object, it is drawn about that place."""
-        def shapes(item) -> bool:
-            return any(r[0] is item or item in r[1] for p in _LINEAR for r in compiler.written.get((id(node), p), ()))
-
-        return bool(first and second) and all(map(_carries, (*first, *second))) and (
-            not (shapes(a) and shapes(b)) or _drawn_about_origin(node)) and (_drawn_about_origin(node) or not any(
-                isinstance(v, X.Expr) for p in _LINEAR for v in _components(node.base(p))))
+    @staticmethod
+    def _asked(compiler, node, prop, a, b) -> bool:
+        """Whether the moves have both `a`'s edit of `prop` and `b`'s, and so have asked what the one does to the other."""
+        written = [w for w in compiler.moves.of.get(id(node), ()) if w.change.prop == prop]
+        return all(any(w.item is x or x in w.change.by for w in written) for x in (a, b))
