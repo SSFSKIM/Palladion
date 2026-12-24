@@ -6,7 +6,8 @@ import numpy as np
 import pytest
 
 from palladion.ir import schema_fb as fb
-from palladion.rig.light import Lights, covered, distances, lights, lit, painted, step, widths
+from palladion.rig.form import Form, Turn
+from palladion.rig.light import Lights, covered, distances, lights, lit, painted, relief, step, toward, widths
 
 V = fb.PathVerb
 H, W = 200, 300
@@ -162,7 +163,7 @@ def test_what_is_refused():
     share = disc(150, 100, 50)
     with pytest.raises(ValueError, match="same rows"):
         lights([share, share[1:]], BOX)
-    with pytest.raises(ValueError, match="square"):
+    with pytest.raises(ValueError, match="squares"):
         lights([share], (0, 0, 1, 1))
     with pytest.raises(ValueError, match="2 softnesses for 1"):
         lights([share], BOX, softness=[1, 2])
@@ -170,3 +171,70 @@ def test_what_is_refused():
         lights([share], BOX, own=np.zeros((H, W), bool))
     with pytest.raises(ValueError, match="same"):
         lit(np.zeros((2, 2, 3)), (1, 0, 0), (1, 0, 0))
+
+
+def normals(l: Lights, x, y):
+    return -l.read(np.asarray(x, float), np.asarray(y, float))[0]
+
+
+def test_a_limb_is_lit_as_a_round_bar() -> None:
+    own = (np.abs(X - 150) < 40) & (Y > -1)
+    l = relief(own, BOX)
+    x = np.linspace(1.5 - .34, 1.5 + .34, 21)
+    n = normals(l, x, np.full(21, 1.0))
+    assert np.abs(n[0] - (x - 1.5) / .4).max() < .07 and np.abs(n[1]).max() < .02
+    way = toward((4, 1, 0), (1.5, 1), m=np)
+    assert np.allclose(way, (1, 0, 0))
+    lit_ = l.depth(x, np.full(21, 1.0), way, offset=.5) < 0  # half a radius out from the middle
+    assert np.abs(x[lit_].min() - 1.7) < .04 and np.all(lit_[x > 1.74])
+
+
+def test_an_arm_that_turns_is_lit_from_the_lamp_s_side() -> None:
+    lamp, place = (3.0, 1.0, .5), (1.0, 1.0)
+    assert np.allclose(np.linalg.norm(toward(lamp, place, .7, np)), 1)
+    for turn in (0, .5, np.pi / 2, 3):
+        x, y, z = toward(lamp, place, turn, np)
+        c, s = np.cos(turn), np.sin(turn)
+        back = np.array([x * c - y * s, x * s + y * c, z])
+        assert np.allclose(back, np.array([2, 0, .5]) / np.hypot(2, .5))
+
+
+def test_folds_have_a_light_side_each() -> None:
+    own = (np.abs(X - 150) < 90) & (np.abs(Y - 100) < 90)
+    lines = own & (np.abs((X - 60) % 45) < 2)
+    x, y = np.arange(.7, 2.3, .01), np.full(160, 1.0)
+    turns = [np.sum(np.diff(np.sign(normals(relief(own, BOX, lines=k, creases=.6), x, y)[0])) != 0) for k in (None, lines)]
+    assert turns[0] == 1 and turns[1] >= 5
+
+
+def test_a_bending_part_takes_the_lamp_bone_by_bone() -> None:
+    own = (np.abs(Y - 100) < 30) & (np.abs(X - 150) < 140)
+    second = np.clip((X - 130) / 40, 0, 1)
+    whole, bones = relief(own, BOX), relief(own, BOX, parts=[1 - second, second])
+    x, y = np.linspace(.3, 2.7, 30), np.linspace(.8, 1.2, 30)
+    way = toward((3, 3, 1), (1.5, 1), m=np)
+    assert bones.distance.shape[0] == 6
+    assert np.abs(bones.depth(x, y, (*way, *way), offset=.2, softness=1) - whole.depth(x, y, way, offset=.2, softness=1)).max() < .02
+    other = (0.0, -1.0, 0.0)
+    left, right = x < 1.2, x > 1.8
+    got = bones.depth(x, y, (*way, *other), softness=1)
+    assert np.allclose(got[left], whole.depth(x, y, way, softness=1)[left], atol=.02)
+    assert np.allclose(got[right], whole.depth(x, y, other, softness=1)[right], atol=.02)
+
+
+def test_a_head_that_turns_keeps_its_lamp() -> None:
+    form = Form((1.5, 1.0), (.7, .9), view=(.3, 0))
+    own = ((X - 150) / 70) ** 2 + ((Y - 100) / 90) ** 4 < .9
+    l = relief(own, BOX, form=form)
+    x, y = np.array([1.2, 1.5, 1.8]), np.array([1.2, 1.0, .7])
+    d = form.slope(np.c_[x, y])
+    n = np.c_[-d, np.ones(3)] / np.sqrt(1 + (d ** 2).sum(1))[:, None]
+    assert np.abs(normals(l, x, y).T - n).max() < .02
+    way = np.array(toward((4, 2, 1), (1.5, 1), m=np))
+    assert np.allclose(form.light(way, Turn(), np), way)
+    # Turned about, the light in the head's own space turns back as the head goes; its length stays.
+    turned = np.array(form.light(way, Turn(.4, .1, -.2), np))
+    assert np.allclose(np.linalg.norm(turned), 1)
+    r = np.array(form.frame(Turn(.4, .1, -.2))[0])
+    whole, rest = np.vstack([r, np.cross(*r)]), np.vstack([form._rest, np.cross(*form._rest)])
+    assert np.allclose(whole @ rest.T @ turned, way)

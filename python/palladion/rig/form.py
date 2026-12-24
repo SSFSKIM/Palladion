@@ -103,6 +103,19 @@ class Form:
         out[:, :, 2] = d
         return np.concatenate([out @ self._back.T, np.zeros((len(p), 2, 1))], axis=2)
 
+    def slope(self, points) -> np.ndarray:
+        """How the form comes towards the viewer along x and along y at places of the drawing, points x 2: what light on it
+        goes by (`light.relief`)."""
+        return self._depth(np.asarray(points, float).reshape(-1, 2) - self.centre, self.raised)[1]
+
+    def light(self, way: Sequence, turn: Sequence = Turn(), m=X) -> tuple:
+        """A direction of light (x, y, and towards the viewer), as the head has it at rest that is in this `turn` now."""
+        r = self.frame(turn, m)[0]
+        third = [r[0][1] * r[1][2] - r[0][2] * r[1][1], r[0][2] * r[1][0] - r[0][0] * r[1][2], r[0][0] * r[1][1] - r[0][1] * r[1][0]]
+        own = [way[0] * a + way[1] * b + way[2] * c for a, b, c in zip(*r, third)]
+        rest = np.vstack([self._rest, np.cross(*self._rest)])
+        return tuple(sum((float(k) * v for k, v in zip(row, own)), 0.0) for row in rest)
+
     def moves(self, turn: Sequence, m=X) -> list[tuple]:
         """The values, less those of the view it was drawn in."""
         r, at = self.frame(turn, m)

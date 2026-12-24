@@ -14,7 +14,12 @@ Python.
 A distance alone doesn't do. Its creases halfway between two borders show as corners and hairs in a mix, and a light
 narrower than its softness gets a bright ridge. So the numbers here are the light's blur read back as a distance, in a
 window that is as wide as the softness near the border and grows with the distance from it. One place alone then shows
-exactly the light as drawn, blurred by its softness; a border's distance is right near it, and far off the numbers are smooth."""
+exactly the light as drawn, blurred by its softness; a border's distance is right near it, and far off the numbers are smooth.
+
+**A part nobody painted under a lamp** is lit by its form (`relief`): its outline blown up like a cushion, its lines as
+creases, or a head's rounded form. The same sum then has the form's normals for its pictures and the lamp's direction for its
+weights (`toward`), and light turns to shade where they meet at the angle that `offset` says. Such a light falls from
+anywhere, but throws no shadow of a nose or a chin: those want paintings."""
 
 from __future__ import annotations
 
@@ -23,6 +28,7 @@ from typing import Mapping, Sequence
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.ir import schema_fb as fb
 
 _V = fb.PathVerb
@@ -221,6 +227,8 @@ class Lights:
     box: tuple[float, float, float, float]
     distance: np.ndarray
     softness: np.ndarray
+    #: Whether the numbers are distances, whose mixes keep a border's width; a form's normals are none.
+    distances: bool = True
 
     def numbers(self) -> tuple[np.ndarray, tuple[float, float], float]:
         """For the package: (places, rows, columns, 2) whole numbers of 16 bits, distance and softness; the distances that 0
@@ -245,8 +253,27 @@ class Lights:
         w = np.asarray(weights, float)
         d, gx, gy, s = self.read(x, y)
         whole, parts = np.hypot(w @ gx, w @ gy), np.abs(w) @ np.hypot(gx, gy)
-        kept = np.maximum(np.divide(whole, parts, out=np.ones_like(parts), where=parts > 0), KEPT)
+        kept = np.maximum(np.divide(whole, parts, out=np.ones_like(parts), where=parts > 0), KEPT) if self.distances else 1.0
         return (w @ d + offset) / np.maximum((np.abs(w) @ s + softness) * kept, 1e-12)
+
+
+def _kept(own: np.ndarray, box: Sequence[float], cell: float):
+    """What is kept of a part's pictures: which of their pixels (`np.ix_`), the two matrices that take these to cells, the box
+    around them, a pixel's size, and `own` there. Two cells of margin on every side, past the pictures' edge too."""
+    (h, w), (x0, y0, x1, y1) = own.shape, (float(v) for v in box)
+    pixel = (x1 - x0) / w
+    if not (pixel > 0 and abs((y1 - y0) / h / pixel - 1) < .02):
+        raise ValueError("a light's pictures: their pixels must be squares of the box (left, bottom, right, top)")
+    ys, xs = np.flatnonzero(own.any(1)), np.flatnonzero(own.any(0))
+    if not len(ys):
+        raise ValueError("a light's own pixels: `own` is empty, so no picture shows the part")
+    edge = int(np.ceil(2 * cell))
+    a, b, c, d = ys[0] - edge, ys[-1] + 1 + edge, xs[0] - edge, xs[-1] + 1 + edge
+    cut = np.ix_(np.clip(np.arange(a, b), 0, h - 1), np.clip(np.arange(c, d), 0, w - 1))
+    fit = _fit(b - a, max(3, int(np.ceil((b - a) / cell)))), _fit(d - c, max(3, int(np.ceil((d - c) / cell)))).T
+    mine = own[cut]
+    mine[:edge] = mine[-edge:] = mine[:, :edge] = mine[:, -edge:] = False
+    return cut, fit, (x0 + c * pixel, y1 - b * pixel, x0 + d * pixel, y1 - a * pixel), pixel, mine
 
 
 def lights(shares: Sequence[np.ndarray], box: Sequence[float], *, own: np.ndarray | None = None, softness=None, cell: float = 6) -> Lights:
@@ -262,25 +289,12 @@ def lights(shares: Sequence[np.ndarray], box: Sequence[float], *, own: np.ndarra
     if not shares or any(s.ndim != 2 or s.shape != shares[0].shape for s in shares):
         raise ValueError("lights: give one picture or more, all of the same rows and columns")
     h, w = shares[0].shape
-    x0, y0, x1, y1 = (float(v) for v in box)
-    pixel = (x1 - x0) / w
-    if not (pixel > 0 and abs((y1 - y0) / h / pixel - 1) < .02):
-        raise ValueError("lights: a pixel of the pictures must be a square of the box (left, bottom, right, top)")
     own = np.ones((h, w), bool) if own is None else np.asarray(own, bool)
     each = softness if isinstance(softness, (list, tuple)) else [softness] * len(shares)
     if len(each) != len(shares):
         raise ValueError(f"lights: {len(each)} softnesses for {len(shares)} places of the lamp")
-    ys, xs = np.flatnonzero(own.any(1)), np.flatnonzero(own.any(0))
-    if not len(ys):
-        raise ValueError("lights: `own` is empty, so no picture shows the part")
-    edge = int(np.ceil(2 * cell))
-    a, b, c, d = ys[0] - edge, ys[-1] + 1 + edge, xs[0] - edge, xs[-1] + 1 + edge  # a margin past the part, past the picture too
-    rows, columns = b - a, d - c
-    cut = np.ix_(np.clip(np.arange(a, b), 0, h - 1), np.clip(np.arange(c, d), 0, w - 1))
-    down, across = max(3, int(np.ceil(rows / cell))), max(3, int(np.ceil(columns / cell)))
-    fit = _fit(rows, down), _fit(columns, across).T
-    mine, far, near = own[cut], [], []
-    mine[:edge] = mine[-edge:] = mine[:, :edge] = mine[:, -edge:] = False
+    cut, fit, around, pixel, mine = _kept(own, box, cell)
+    far, near = [], []
     for share, soft in zip(shares, each):
         share = share[cut]
         if soft is None:
@@ -291,4 +305,82 @@ def lights(shares: Sequence[np.ndarray], box: Sequence[float], *, own: np.ndarra
         f = distances(share, mine, wide, drawn)
         far.append(fit[0] @ f @ fit[1] * pixel)
         near.append(np.maximum(fit[0] @ wide @ fit[1], 0) * pixel)
-    return Lights((x0 + c * pixel, y1 - b * pixel, x0 + d * pixel, y1 - a * pixel), np.array(far), np.array(near))
+    return Lights(around, np.array(far), np.array(near))
+
+
+def _cushion(own: np.ndarray, step: int) -> np.ndarray:
+    """How high each pixel of a region stands, the region blown up over its rim, in pixels: a long strip becomes half a round
+    bar, a disc a flat dome. Worked out at every `step`th pixel."""
+    from scipy import ndimage
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.linalg import spsolve
+
+    h, w = own.shape
+    few = np.pad(own.astype(float), ((1, -h % step + step), (1, -w % step + step)))[1:, 1:]
+    few = few[:few.shape[0] // step * step, :few.shape[1] // step * step]
+    few = np.pad(few.reshape(few.shape[0] // step, step, few.shape[1] // step, step).mean((1, 3)) >= .5, 1)
+    ys, xs = np.nonzero(few)
+    if not len(ys):
+        return np.zeros((h, w))
+    at = np.full(few.shape, -1)
+    at[ys, xs] = every = np.arange(len(ys))
+    rows, columns, values = [every], [every], [np.full(len(ys), 4.0)]
+    for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+        j = at[ys + dy, xs + dx]
+        rows.append(every[j >= 0]), columns.append(j[j >= 0]), values.append(np.full((j >= 0).sum(), -1.0))
+    a = coo_matrix((np.concatenate(values), (np.concatenate(rows), np.concatenate(columns)))).tocsc()
+    high = np.zeros(few.shape)
+    high[ys, xs] = spsolve(a, np.ones(len(ys)))  # for a strip (r^2 - x^2) / 2, so its root below is the round bar's
+    high = np.sqrt(2 * high) * step
+    y, x = (np.arange(h) + .5) / step + .5, (np.arange(w) + .5) / step + .5
+    return ndimage.map_coordinates(high, np.meshgrid(y, x, indexing="ij"), order=1)
+
+
+def relief(own: np.ndarray, box: Sequence[float], *, lines: np.ndarray | None = None, form=None, puff: float = 1.0, creases: float = .5,
+           parts: Sequence[np.ndarray] | None = None, cell: float = 6) -> Lights:
+    """The light on a part by its form, for a lamp anywhere. `own` is where the part is, over `box`, rows from the top
+    (`covered(...) > .5` of its outlines).
+
+    The part is blown up over its outline, `puff` times as high as a round limb would be, and as high as the regions between
+    its `lines` for a share of `creases`: folds of cloth and locks of hair then have a light side each. Or it is a head's
+    `form`, with the creases on it.
+
+    Its pictures are the form's normals, taken from 0: to the right, up, and towards the viewer. Its weights are the way to
+    the lamp as the part lies at rest (`toward`), its `offset` how far round the light reaches: 0 to a quarter turn from the
+    lamp, .3 less far. The softness is a share of the same measure, 0 a hard edge. Where the part bends, `parts` says how much
+    of each pixel goes with each of its bones, adding up to 1; then there are three pictures a bone, and three weights."""
+    from scipy import ndimage
+
+    own = np.asarray(own, bool)
+    cut, fit, around, pixel, mine = _kept(own, box, cell)
+    if not 0 <= creases <= 1:
+        raise ValueError(f"creases: a share, 0 to 1, not {creases!r}")
+    step = max(1, int(cell / 3))
+    between = None if lines is None else mine & ~ndimage.binary_dilation(np.asarray(lines, bool)[cut])
+    high = np.zeros(mine.shape)
+    if form is None:
+        high += puff * (1 if between is None else 1 - creases) * _cushion(mine, step)
+    if between is not None:
+        high += puff * creases * _cushion(between, step)
+    high = ndimage.gaussian_filter(high, step)
+    down, right = np.gradient(high)
+    slope = np.stack([right, -down], -1)
+    if form is not None:
+        x0, _, _, y1 = around
+        y, x = np.mgrid[:mine.shape[0], :mine.shape[1]] + .5
+        slope += form.slope(np.stack([x0 + x * pixel, y1 - y * pixel], -1).reshape(-1, 2)).reshape(slope.shape)
+    known = ndimage.binary_erosion(mine, iterations=step) if mine.sum() > 100 * step * step else mine  # the rim itself is read badly
+    slope = slope[tuple(ndimage.distance_transform_edt(~known, return_distances=False, return_indices=True))]
+    normal = np.stack([-slope[..., 0], -slope[..., 1], np.ones(mine.shape)]) / np.sqrt(1 + (slope ** 2).sum(-1))
+    normal = [n * np.asarray(share, float)[cut] for share in parts for n in normal] if parts is not None else normal
+    kept = np.array([fit[0] @ -n @ fit[1] for n in normal])
+    return Lights(around, kept, np.zeros_like(kept), distances=False)
+
+
+def toward(lamp: Sequence, place: Sequence, turn=0.0, m=X) -> tuple:
+    """The way from a part at `place` to the `lamp` (x, y, and how far before the picture it is), of length 1, as the part lies at
+    rest that is turned by `turn` now: the weights of its `relief`."""
+    x, y, z = lamp[0] - place[0], lamp[1] - place[1], lamp[2] - (place[2] if len(place) > 2 else 0.0)
+    far = m.sqrt(x * x + y * y + z * z)
+    c, s = m.cos(turn), m.sin(turn)
+    return (x * c + y * s) / far, (y * c - x * s) / far, z / far
