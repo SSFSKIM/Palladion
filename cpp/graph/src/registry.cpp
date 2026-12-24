@@ -175,6 +175,9 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
     return fail(error, who + " declares pipeline " + std::to_string(*k2) + " from a module that is not one of its modules");
   if (!form_known(*this, i.forms.main) || !form_known(*this, i.forms.ids))
     return fail(error, who + " writes a form that is not registered");
+  if (const Form* main = form(i.forms.main); main && main->lies_as_inputs && k.reuse != Reuse::Frame)
+    return fail(error, who + " writes form '" + main->id + "', which is read by the places of the kind's inputs, and the kind is kept from frame to " +
+                           "frame (Reuse::Shared): its inputs may be made again and lie otherwise");
   if (!i.forms.ids.empty() && !k.ids) return fail(error, who + " names an ids form, and the kind has no ids port");
   if (const Form* ids = form(i.forms.ids))
     for (const Component& c : ids->components)

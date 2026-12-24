@@ -269,6 +269,7 @@ void register_lit_kind(Registry& r) {
     PortDecl textures;
     textures.name = "textures", textures.list = true;
     m.inputs = {view->inputs.at(0), seen, textures};
+    m.reuse = Reuse::Frame;  // read by the places of the surfaces' records, which lie otherwise once they are found again
     require(r.add_kind(std::move(m), &error));
   }
 }
