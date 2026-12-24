@@ -155,8 +155,7 @@ def test_what_sends_out_light_already_keeps_it():
     bulb = P.Sphere(color=P.BLACK)
     bulb.node.emission = (3, 2, 1)  # as a model's material may
     bulb.set_glow(strength=1)
-    bulb.set_glow(strength=2)
-    packed(bulb)
+    packed(bulb.copy().set_glow(strength=2))
     assert [round(float(v), 6) for v in bulb.set_glow(False).node.base("emission")] == [3, 2, 1]
 
 

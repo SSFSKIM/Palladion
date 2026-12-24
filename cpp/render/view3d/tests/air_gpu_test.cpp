@@ -208,8 +208,8 @@ D3 seen(const AirShot& s, double px, double py) {
       left *= std::exp(-all);
     }
     from = h.at;
-    // Lights add up, shown ones as `screen` does. All that is seen here is shown as it is, so the scene's light is developed
-    // as root I4 has it: by how bright that is, as before black and as before white.
+    // Lights add up, shown ones as `screen` does. The scene's light is developed as root I4 has it: by how bright what is shown
+    // there is, as before black and as before white.
     D3 S = mist_scene, open{1, 1, 1};
     for (std::size_t k = 0; k < s.air.size(); ++k)
       for (std::size_t c = 0; c < 3; ++c)
@@ -217,9 +217,11 @@ D3 seen(const AirShot& s, double px, double py) {
         else if (s.air[k].domain == kScene) S[c] += light[k] * s.air[k].color[c];
         else open[c] *= 1 - std::min(light[k] * s.air[k].color[c], 1.);
     const double alpha = h.cube ? h.cube->colour[3] : 1;
-    const D3 black = neutral(S), white = lit > 1e-9 ? lit * neutral(1 / lit * S) : D3{};
+    const bool dark = h.cube && h.cube->lit;  // what is in light covers its part of the pixel as light
+    const double W = dark ? lit + left : lit;
+    const D3 black = neutral(S), white = W > 1e-9 ? W * neutral(1 / W * S) : D3{};
     for (std::size_t c = 0; c < 3; ++c) {
-      const double O = left * (h.cube ? h.cube->colour[c] : linear(s.ground[c])) + mist_shown[c], k = std::clamp(O / std::max(1 - lit, 1e-9), 0., 1.);
+      const double O = (dark ? 0 : left * (h.cube ? h.cube->colour[c] : linear(s.ground[c]))) + mist_shown[c], k = std::clamp(O / std::max(1 - W, 1e-9), 0., 1.);
       out[c] += clear * alpha * (1 - (1 - (O + (1 - k) * black[c] + k * white[c])) * open[c]);
     }
     clear *= 1 - alpha;
@@ -283,6 +285,12 @@ std::vector<Cube> with_glass() {
   return out;
 }
 
+std::vector<Cube> with_dark() {
+  auto out = kSolids;
+  out.push_back({{-1, .4, -3}, 1.6, .5, {0, 0, 0, 1}, true});
+  return out;
+}
+
 TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
@@ -321,6 +329,7 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
       {"cones and shafts of scene light in mist, and glass", {lamp(with_glass()), {cone(kScene, .3f), shaft(kScene, .5f), even(kScene), puff(kScene, -.8, 1)}}},
       {"scene light over nothing", {{}, {glow(kScene, 1.2, .6), cone(kScene, .3f), halo(kScene), puff(kScene, -.8, 1)}}},
       {"smoke and a glow over paper", {with_glass(), {puff(kScene, -.8, 1, {.03f, .03f, .035f}), glow(kScene, 1.2, .6)}, false, 160, 90, {.96f, .94f, .9f}}},
+      {"both kinds before what is in light", {with_dark(), {glow(kScene, 1.2, .6), even(kShown), puff(kShown, -.8, 1), halo(kScene)}}},
       {"both kinds", {with_glass(), {glow(kScene, 1.2, .6), even(kShown), low(kScene), halo(kShown)}}},
   };
   for (const auto& [name, s] : shots) {

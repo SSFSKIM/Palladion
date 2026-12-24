@@ -489,7 +489,7 @@ class Projection(object):
 # mist, which covers that in its colour. Each is a simple shape in its node's own space, whose sum along any line of sight a
 # formula gives, so nothing of it is sampled:
 # Ball: within the unit ball, (1 - r^2)^2 at the distance r from its middle. A soft glow, a puff of a cloud.
-# Halo: there too, 1 / (r^2 + core^2) less its value at the rim: the light round a lamp of the radius `core`.
+# Halo: there too, 1 / (r^2 + core^2) times ((1 - r^2) / (1 + core^2))^3: the light round a lamp of the radius `core`.
 # Haze: everywhere. With a height, as thick at the node's place and below it, and thinning above along its local +Z, to
 # 1 / e at that height.
 # Cone and Shaft are light alone, which goes along the node's local +Z from 0 to 1 and ends there softly. Cone: round that axis,

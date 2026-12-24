@@ -191,13 +191,13 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
   if (!scene.lamp_goes) b.environment({.05f, .06f, .08f});
   if (scene.air) {
     using enum scene::Density::Kind;
-    constexpr auto kShown = schema::RadiometricDomain::DisplayReferred, kLight = schema::RadiometricDomain::SceneReferred;
+    constexpr auto kLight = schema::RadiometricDomain::SceneReferred;  // so a surface's light stays light
     scene::Pose ball;
     ball.turn = {2, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1};
     ball.at = {.5, .3, -.5};
     b.density({Halo, false, kLight, {2, 1.6f, .8f}, 1, {.1f, 0}, {ball}, {}});
     ball.at = {-1.5, 0, 1};
-    b.density({Ball, true, kShown, {.8f, .8f, .8f}, 1.2f, {}, {ball}, {}});
+    b.density({Ball, true, kLight, {.8f, .8f, .8f}, 1.2f, {}, {ball}, {}});
     b.density({Haze, true, kLight, {.4f, .5f, .7f}, .04f, {}, {{}}, {}});
   }
   const auto put = [&](const ir::Hash& mesh, float x, float y, float z, float size, float turn, bool lit, scene::Vec4 colour,
