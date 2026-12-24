@@ -61,7 +61,7 @@ EXTRAS = ("palladion.runner.measure", "palladion.runner.first", "palladion.timel
           "palladion.animation.follows", "palladion.animation.remove", "palladion.layout.moving_in", "ctypes.util",
           "palladion.mobject.copying", "palladion.graph", "palladion.chart",
           "palladion_materializer.formats", "palladion_materializer.blobstore",
-          "palladion.copies", "palladion.film.ahead", "palladion.film.run")
+          "palladion.copies", "palladion.film.ahead", "palladion.film.run", "palladion.results.store")
 
 
 def _ours(name):
@@ -212,6 +212,7 @@ class _Kept:
         self._give(self.group_of[name])
         if name == "palladion" and self.loading is None:
             module._install_exit_hook()  # in front of the hook the script has by now
+            module._watch_the_script()
 
 
 def _stamps(modules, data, since):

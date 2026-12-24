@@ -1,0 +1,331 @@
+"""`ShaderEffect` and `ShaderTexture` (C12 N6): objects without a place, as a `ValueTracker` is, whose values are the fields
+of a Slang type's `Params`. A field that holds numbers is a tracker over a node of its own (`core/shaders.py`), one for each
+row of a matrix, so whatever moves a tracker moves it. Pictures, textures and samplers hold for the whole film."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import numpy as np
+
+from palladion.core import Shader, ShaderValue
+from palladion.core.shaders import REACH_UNITS, WRAPS, Sampler
+from palladion.expr import Expr, call_site, where
+from palladion.mobject import at_line
+from palladion.mobject.handle import Mobject, is_view
+from palladion.mobject.tracker import ValueTracker
+from palladion.mobject.values import fold
+from palladion.theme.colors import Color, LiveColor, color
+
+from . import source
+
+
+class ShaderSampler:
+    """How a shader reads a texture: `smooth`, or the nearest texel; past its edge "edge" (the edge's own colour), "repeat"
+    or "mirror", a pair of them for its two directions. A Sampler field nobody gives is smooth and "edge"."""
+
+    def __init__(self, smooth: bool = True, wrap="edge"):
+        u, v = (wrap, wrap) if isinstance(wrap, str) else wrap
+        for w in (u, v):
+            if w not in WRAPS:
+                raise ValueError(f"ShaderSampler(wrap={wrap!r}): {', '.join(map(repr, WRAPS))}, or a pair of them")
+        self._core = Sampler(bool(smooth), WRAPS[u], WRAPS[v])
+
+
+class _Row(ValueTracker):
+    """One field, or one row of it."""
+
+    def __init__(self, field: str, element: int, numbers: tuple):
+        Mobject.__init__(self, ShaderValue(field, element, len(numbers)))
+        self._set_tracked(self._components(numbers))
+
+    def __repr__(self) -> str:
+        return f"the field {self.node.field!r} of {self.node.parent.type_of}"
+
+    @staticmethod
+    def _components(value) -> tuple:
+        numbers = [fold(v) for v in (value if isinstance(value, tuple) else (value,))]
+        return (*numbers, *[0.0] * (4 - len(numbers)))
+
+    def _of(self, components: tuple):
+        size = self.node.size
+        return components[0] if size == 1 else tuple(components[:size])
+
+
+def _number(v) -> bool:
+    return isinstance(v, (bool, int, float, np.integer, np.floating, np.bool_, Expr))
+
+
+def _rows(value, what: str) -> tuple[str, list[tuple]]:
+    """What an author gives a field of numbers, as its kind and its rows: a number or a vector one, a matrix or an array
+    one for each row or entry, a colour its red, green, blue and alpha."""
+    if isinstance(value, (str, Color, LiveColor)):
+        c = color(value)
+        return "colour", [(*c, 1.0 if isinstance(c, LiveColor) else float(c.to_rgba()[3]))]
+    if _number(value):
+        return "number", [(value,)]
+    try:
+        items = list(value)
+    except TypeError:
+        raise TypeError(f"{what}: a number, a colour, a vector, a matrix's rows, a picture's path, a ShaderTexture or a "
+                        f"ShaderSampler, not {type(value).__name__}") from None
+    if items and all(map(_number, items)):
+        return ("vector", [tuple(items)]) if len(items) <= 4 else ("rows", [(v,) for v in items])
+    rows = [tuple(r) if isinstance(r, (tuple, list, np.ndarray)) else (r,) for r in items]
+    if not rows or not all(1 <= len(r) <= 4 and len(r) == len(rows[0]) and all(map(_number, r)) for r in rows):
+        raise ValueError(f"{what}: a vector is 1 to 4 numbers, and a matrix or an array rows of as many each")
+    return "rows", rows
+
+
+class _Shader(Mobject):
+    """What an effect and a texture share."""
+
+    def __init__(self, file, type_name: str, values, fields: dict, *, key, **core):
+        cls = type(self).__name__
+        if not isinstance(type_name, str) or not type_name.isidentifier():
+            raise TypeError(f"{cls}: the second argument is the name of a type of the Slang file, not {type_name!r}")
+        for name in fields:
+            if hasattr(type(self), name) or name.startswith("_") or name in ("fields", "node"):
+                raise ValueError(f"{cls}: {name!r} is a name every object has, so give that field in "
+                                 f"values={{{name!r}: ...}}, and read it as value({name!r})")
+        fields = {**(values or {}), **fields}
+        site = call_site()[0]
+        directory = Path(site).absolute().parent if os.path.exists(site) else Path.cwd()
+        made = source.closure(source.found(file, f"{cls}'s first argument", directory))
+        kinds, rows, reads, textures, samplers = {}, {}, {}, {}, {}
+        for name, value in fields.items():
+            what = f"{cls}({name}=...)"
+            if isinstance(value, ShaderTexture):
+                reads[name], textures[name] = value, value.node
+            elif isinstance(value, os.PathLike) or isinstance(value, str) and Path(value).suffix.lower() in source.PICTURES:
+                textures[name] = source.pixels(source.found(value, what, directory), what)
+            elif isinstance(value, np.ndarray) and value.ndim == 3:
+                textures[name] = source.checked(value, what)
+            elif isinstance(value, ShaderSampler):
+                samplers[name] = value._core
+            elif isinstance(value, ShaderEffect):
+                raise TypeError(f"{what}: an effect is done to a picture; what a shader reads is a ShaderTexture")
+            else:
+                kinds[name], given = _rows(value, what)
+                rows[name] = tuple(_Row(name, k, r) for k, r in enumerate(given))
+        super().__init__(Shader(made, type_name, *(r.node for of in rows.values() for r in of), textures=textures,
+                                samplers=samplers, key=key, type_name=cls, label=type_name, **core))
+        self.__dict__.update(_kinds=kinds, _reads=reads, fields=rows)
+
+    # The reach of an effect: the node's own value (`tracker.py`).
+    _get_tracked, _set_tracked = ValueTracker._get_tracked, ValueTracker._set_tracked
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}({self.node.source[0][0]!r}, {self.node.type_of!r})"
+
+    def _taken_with(self) -> list:
+        return [*(r for of in self.fields.values() for r in of), *self._reads.values()]
+
+    def _with_textures(self) -> list:
+        return [self, *(h for t in self._reads.values() for h in t._with_textures())]
+
+    def value(self, name: str):
+        """The field `name` as it is at each instant, an expression: a number, a colour, a vector's tuple, or a list of
+        rows."""
+        if name not in self.fields:
+            held = name in self.node.textures or name in self.node.samplers
+            raise AttributeError(f"{self!r} has no field {name!r} of numbers" + (
+                ": it is a texture or a sampler, which the shader alone reads" if held else
+                f"; it was given {', '.join(self.fields) or 'none'}"), name=name, obj=self)
+        got = [r.get_value() for r in self.fields[name]]
+        kind = self._kinds[name]
+        return LiveColor(got[0][:3]) if kind == "colour" else got if kind == "rows" else got[0]
+
+    def __getattr__(self, name: str):
+        if name in self.__dict__.get("fields", ()):
+            return self.value(name)
+        return super().__getattr__(name)
+
+    def __setattr__(self, name: str, value) -> None:
+        if "fields" not in self.__dict__ or name.startswith("_") or name in self.__dict__ or hasattr(type(self), name):
+            super().__setattr__(name, value)
+        elif not at_line.plays(self, lambda: self.animate(run_time=0).set(**{name: value})):  # a field, or a name `set` refuses
+            self.set(**{name: value})
+
+    def copy(self):
+        """One with fields of its own; the textures it reads are the same ones."""
+        new = super().copy()
+        new.__dict__["_reads"] = self._reads
+        return new
+
+    def set(self, values=None, **fields):
+        """Gives fields other values: `grade.set(amount=.5)`, or over a time `grade.animate.set(amount=.5)`."""
+        for name, value in {**(values or {}), **fields}.items():
+            self._set_field(name, value)
+        return self
+
+    def _set_field(self, name: str, value) -> None:
+        what = f"set({name}=...)"
+        if name not in self.fields:
+            if name in self.node.textures or name in self.node.samplers:
+                raise ValueError(f"{what}: a texture and a sampler hold for the whole film; give them where the "
+                                 f"{type(self).__name__} is made, and mix two textures in the shader by a number")
+            raise AttributeError(f"{self!r} has no field {name!r}; it was given {', '.join(self.fields) or 'none'}",
+                                 name=name, obj=self)
+        held, kind = self.fields[name], self._kinds[name]
+        (got, rows), size = _rows(value, what), held[0].node.size
+        if got == "colour" and kind == "vector" and size == 3:
+            rows = [rows[0][:3]]
+        elif kind == "colour" and got == "vector" and len(rows[0]) == 3:
+            rows = [(*rows[0], 1.0)]
+        if len(rows) != len(held) or len(rows[0]) != size:
+            def shape(n, k):
+                return f"{n} rows of {k}" if n > 1 else "a number" if k == 1 else f"{k} numbers"
+
+            raise ValueError(f"{what}: {shape(len(rows), len(rows[0]))}, and it was made with {shape(len(held), size)}")
+        for row, numbers in zip(held, rows, strict=True):
+            row._set_tracked(row._components(numbers))
+
+
+class ShaderTexture(_Shader):
+    """A picture a shader makes, for other shaders to read: `type_name`, an IDataTexel of the Slang file `file`, at each of
+    `size=(width, height)` texels.
+
+        paper = P.ShaderTexture("look.slang", "Paper", size=(1024, 1024), cell=.02)
+        grade = P.ShaderEffect("look.slang", "Grade", amount=0, ink=P.RED, paper=paper)
+
+    `file` is found from the script's directory. Each field of the type's `Params` is given by its name (`ShaderEffect`)."""
+
+    def __init__(self, file, type_name: str, *, size, values=None, key: str | None = None, **fields):
+        try:
+            w, h = (int(n) if n == int(n) else 0 for n in size)
+        except (TypeError, ValueError):
+            w = h = 0
+        if not (1 <= w <= source.LARGEST and 1 <= h <= source.LARGEST):
+            raise ValueError(f"ShaderTexture(size={size!r}): (width, height) in texels, whole numbers from 1 to "
+                             f"{source.LARGEST}")
+        super().__init__(file, type_name, values, fields, key=key, size=(w, h))
+
+
+class ShaderEffect(_Shader):
+    """What a shader of your own does to a finished picture: `type_name`, an IFrameEffect or an IFrameFilter of the Slang
+    file `file`, which is found from the script's directory.
+
+        grade = P.ShaderEffect("look.slang", "Grade", amount=0, ink=P.RED, photo="wall.png")
+        scene.camera.add_effects(grade)
+        scene.play(grade.animate.set(amount=.8))
+
+    Each field of the type's `Params` is given by its name: a number, a colour, a vector (up to 4 numbers), a matrix or an
+    array (its rows), a picture (its path, or a height x width x 4 array of uint8), a `ShaderTexture` or a `ShaderSampler`.
+    One whose name every object has goes in `values={"width": 2}`. `grade.amount` reads one as it changes, for another
+    object's expression; one that holds numbers can move, a picture can't.
+
+    An IFrameFilter reads the pixels round its own, as far as its `reach`: in the frame's units, or with
+    `reach_unit="pixels"` in pixels of whatever size is drawn. Leave an effect that does nothing for a while out of the
+    picture (`scene.camera.remove_effects`): each one costs time on every frame it is on."""
+
+    def __init__(self, file, type_name: str, *, reach=None, reach_unit: str = "frame", values=None, key: str | None = None,
+                 **fields):
+        if reach_unit not in REACH_UNITS:
+            raise ValueError(f"ShaderEffect(reach_unit={reach_unit!r}): {' or '.join(map(repr, REACH_UNITS))}")
+        super().__init__(file, type_name, values, fields, key=key, reach_unit=REACH_UNITS[reach_unit])
+        self.__dict__["_reaches"] = reach is not None
+        if reach is not None:
+            self._set_reach(reach)
+
+    def _set_reach(self, value) -> None:
+        if not _number(value) or not isinstance(value, Expr) and not value >= 0:
+            raise ValueError(f"an effect's reach is a distance, 0 or more, not {value!r}")
+        self._set_tracked((fold(value),))
+
+    def _set_field(self, name: str, value) -> None:
+        if name != "reach" or name in self.fields:
+            super()._set_field(name, value)
+        elif not self._reaches:
+            raise ValueError(f"set(reach=...): {self!r} was made without a reach; an IFrameFilter is made with one")
+        else:
+            self._set_reach(value)
+
+    @property
+    def reach(self):
+        """How far from a pixel it reads, as it is at each instant; None for one made without a reach."""
+        return self._get_tracked()[0] if self._reaches else None
+
+    @reach.setter
+    def reach(self, value) -> None:
+        self.set(reach=value)
+
+    def copy(self):
+        """An effect with fields of its own, on no camera; the textures it reads are the same ones."""
+        new = super().copy()
+        new.visible = self.visible  # its own, without this one's comings and goings
+        return new
+
+
+class _On:
+    """An effect of a scene's picture: whether it is on at the script's line, and once it has come or gone at a moment,
+    the tracker that says so."""
+
+    def __init__(self, effect):
+        self.effect, self.on, self.switch = effect, True, None
+
+
+def turn(scene, effects, on: bool) -> None:
+    """`scene.camera.add_effects` and `remove_effects`."""
+    what = "camera.add_effects" if on else "camera.remove_effects"
+    held = scene.__dict__.setdefault("_effects", {})
+    root = scene.core.root
+    for e in effects:
+        if not isinstance(e, ShaderEffect) or is_view(e):
+            raise TypeError(f"{what} takes ShaderEffects, not {type(e).__name__}" + (
+                ": give it to the effect that reads it, as the field that is a Tex2D" if isinstance(e, ShaderTexture) else ""))
+        if not on and not (id(e) in held and held[id(e)].on):
+            raise ValueError(f"{what}: {e!r} is not on this scene's camera here")
+        for n in _makers(e.node):
+            if n.parent not in (None, root):
+                raise ValueError(f"{what}: {n.type_of!r} belongs to another scene: " + (
+                    "give this one a copy of its own, `effect.copy()`" if n is e.node else
+                    "make the texture again for this one, and the effect that reads it"))
+    if len({id(e) for e in effects}) != len(effects):
+        raise ValueError(f"{what}: an effect is given twice; to do it twice to the picture, add a copy (`effect.copy()`)")
+    later, items = bool(scene._plays), []
+    for e in effects:
+        at = held.get(id(e))
+        if at is None:
+            for n in _makers(e.node):
+                if n.parent is None:
+                    root.add(n)
+            scene.core.effects.append(e.node)
+            at = held[id(e)] = _On(e)
+            at.on = not later
+        if at.on == on:
+            continue
+        at.on = on
+        if not later:  # gone before the film starts
+            scene.core.effects.remove(e.node)
+            del held[id(e)]
+            continue
+        if at.switch is None:
+            at.switch = ValueTracker(0.0 if on else 1.0)
+            at.switch.node.label = f"whether {e.node.type_of} is on"
+            e.node.visible = where(at.switch.node.read("value") > 0.5, e.node.base("visible"), 0.0)
+        items.append(at.switch.animate(run_time=0).set_value(1.0 if on else 0.0))
+    if items:
+        scene.play(*items)
+
+
+def refuse_as_object(what: str, mobjects) -> None:
+    """Refuses a shader where a scene takes what it draws."""
+    for m in mobjects:
+        if isinstance(m, ShaderEffect):
+            raise TypeError(f"{what}({m!r}): an effect is done to the picture: `scene.camera.add_effects(effect)`, "
+                            "`scene.camera.remove_effects(effect)`")
+        if isinstance(m, ShaderTexture):
+            raise TypeError(f"{what}({m!r}): a texture draws nothing: give it to the ShaderEffect that reads it")
+
+
+def _makers(node) -> list:
+    """`node` and every shader whose texture it reads, itself or through others."""
+    out, stack = [], [node]
+    while stack:
+        n = stack.pop()
+        if not any(n is x for x in out):
+            out.append(n)
+            stack.extend(n.makers())
+    return out

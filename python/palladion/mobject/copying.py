@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import contextlib
 import weakref
+from dataclasses import replace
 
 import numpy as np
 
-from palladion.core import Node
+from palladion.core import Node, PaintUse
 
 from . import stepping as _stepping
 from .stepping import CALL
@@ -42,6 +43,7 @@ def copy_node(node: Node, memo: dict) -> Node:
         if got is not None:  # copied before (a member first, in one deep copy): that copy goes here
             b.parent.children[b.parent.children.index(b)] = got
             got.parent = b.parent
+            memo[id(b)], memo["dropped", id(b)] = got, b  # what the copy names is that one too (`_name`)
             continue
         memo[id(a)] = b
         b.__dict__.pop("_palladion_owner", None)
@@ -86,7 +88,22 @@ def shadowing():
 
 def copy_handle(handle, memo: dict):
     _prepare(handle, memo)
-    return _copy_handle(handle, memo)
+    new = _copy_handle(handle, memo)
+    _name(memo)
+    return new
+
+
+def _name(memo: dict) -> None:
+    """The copied nodes that name others (a shadow its object, a path its paint) name the copies of those."""
+    for n in list(memo.values()):
+        if isinstance(n, Node):
+            for name in n.NAMES:
+                use = getattr(n, name)
+                at = use.node if isinstance(use, PaintUse) else use
+                if at is not None and (new := memo.get(id(at))) is not None and new is not at:
+                    setattr(n, name, replace(use, node=new) if isinstance(use, PaintUse) else new)
+            if n.order_by:
+                n.order_by = tuple((memo.get(id(o), o), behind) for o, behind in n.order_by)
 
 
 def _prepare(handle, memo: dict, family=None):
@@ -181,8 +198,10 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
     from .frame import affine_vector
     from .membership import held, owner_of, scene_affine, scene_edits, undone
     from .owner import LayoutOwner
+    from .layer import line_scale, widen
     from .slots import copy_slot, shifted
     from .typeset import Typeset
+    from .values import fold, is_expr
 
     memo = {} if memo is None else memo
     family = _handles(handle) if family is None else family
@@ -207,7 +226,10 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
                 item, back = isinstance(o, LayoutOwner), memo[id(orig)]
                 if item and isinstance(orig, Typeset) and "_correction" not in orig.__dict__:
                     back.__dict__.pop("_correction", None)
-                _bake(orig, memo, undone(baked), held)
+                back_by = undone(baked)
+                _bake(orig, memo, back_by, held)
+                if is_expr(wider := line_scale(o)) or wider != 1:
+                    widen(back, fold(1 / wider), [L for L, _ in back_by])
                 if item:  # an item again, in the copy of its container
                     copy_slot(back, orig, shifted(orig))
             continue
@@ -218,9 +240,12 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
         if item and isinstance(orig, Typeset):
             new_item._leave_container(orig)
         _bake(orig, memo, edits, held)
+        if is_expr(wider := line_scale(o)) or wider != 1:
+            widen(new_item, wider, [L for L, _ in edits])
         if item:  # a container the copy joins places it anew
             copy_slot(new_item, None, affine_vector(scene_affine(orig)[0], shifted(orig), np.zeros(3)))
         memo[("placed", id(orig))] = edits
+    _name(memo)
     return new
 
 

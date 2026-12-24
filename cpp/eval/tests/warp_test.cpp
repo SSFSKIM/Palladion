@@ -72,8 +72,6 @@ const EvaluatedPath& geometry(const EvaluatedScene& s, std::uint32_t node) {
   return g.path ? *g.path : none;
 }
 
-curve::PathD path_d(const EvaluatedPath& p) { return {p.verbs, p.points}; }
-
 std::vector<std::uint8_t> path_data(const curve::PathD& p) {
   std::vector<V> verbs;
   for (std::uint8_t v : p.verbs) verbs.push_back(V(v));
@@ -259,7 +257,7 @@ TEST(Warp, TheMapSeesEmbeddingCoordinates) {
 
 /// The two-tracker fixture (V2's acceptance): a curve whose points read tracker `a`, which
 /// keeps moving, and is higher by the number `u`; warped over `clip` by a map whose amplitude reads
-/// tracker `b`. `twin` is the same curve with no warp.
+/// tracker `b`. `twin` is the same curve, warped only from `end` on.
 struct TwoTrackers {
   Package s;
   std::uint32_t a = 0, b = 0, shape = 0, twin = 0;
@@ -278,6 +276,7 @@ struct TwoTrackers {
     twin = s.curve(0, t, height * t * t, 0, 1);
     const E amp = read(s, b, C::Property, 0, P::Value);
     warp(s, shape, clip, s.b.param(1), s.b.param(2) + amp * s.b.param(0) * s.b.param(1));
+    warp(s, twin, post, s.b.param(1), s.b.param(2));  // so that it is drawn in chords, as `shape` is
     start = 10 * s.frame;
     end = 30 * s.frame;
   }
@@ -826,10 +825,10 @@ TEST(Warp, ACurveCapturedOutsideTheClipBoxAndWarpedInIsDrawn) {
   for (std::size_t k = 2; k < 6; k += 2) EXPECT_NEAR(g.points[k] - 2 * g.points[k + 1], 0.0, 1e-9) << k;
 }
 
-TEST(Warp, AWarpedCurveIsNotClipped) {
-  // C3 V7 (curve_clip.h): a warp writes cubics, which the curve clip passes as they are,
-  // so a curve warped far out of the box reaches the renderer whole: the drawn path
-  // (drawn_path, what the snapshot's writer narrows) is the whole cubic.
+TEST(Warp, AWarpedCurveIsClipped) {
+  // C3 V7 (curve_clip.h): the cubics a warp writes are cut to the box as a curve's own are, so a
+  // curve warped far out of it reaches the renderer (drawn_path, what the snapshot's writer narrows) as
+  // the part near the frame, and what reads the node still finds it whole.
   Package s;
   const auto clip = s.frames(10);
   s.t().root = s.seq({clip});
@@ -840,14 +839,17 @@ TEST(Warp, AWarpedCurveIsNotClipped) {
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
   const EvaluatedScene sc = e->evaluate(e->grid().frame_start(9));
-  // what the writer draws
+  const auto& whole = geometry(sc, line);
+  EXPECT_EQ(whole.verbs, (std::vector<std::uint8_t>{std::uint8_t(V::MoveTo), std::uint8_t(V::CubicTo)}));
+  EXPECT_EQ(whole.points[6], 0.9e9 + 1.0);
   const auto held = drawn_path(impl_of(*e), sc.nodes[line], line, draw_scene_map(sc.nodes[line].world, nullptr));
   ASSERT_TRUE(held);
-  const auto& g = *held;
-  EXPECT_EQ(g.verbs, (std::vector<std::uint8_t>{std::uint8_t(V::MoveTo), std::uint8_t(V::CubicTo)}));
+  const EvaluatedPath g = in_chords(*held);
+  EXPECT_EQ(std::count(g.verbs.begin(), g.verbs.end(), std::uint8_t(V::MoveTo)), 1);
+  EXPECT_EQ(g.points[0], 0);
   double reach = 0;
-  for (std::size_t k = 0; k < g.points.size(); k += 2) reach = std::max(reach, std::abs(g.points[k]));
-  EXPECT_EQ(reach, 0.9e9 + 1.0);
+  for (std::size_t k = 0; k < g.points.size(); k += 2) reach = std::max(reach, g.points[k]);
+  EXPECT_NEAR(reach, curve_clip_half_extents(impl_of(*e).frame_size)[0], 1e-9);
 }
 
 // ---- The rule for a start transform near rank 1 (path_ops.h apply_warp) ----------------------

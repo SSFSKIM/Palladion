@@ -287,12 +287,17 @@ void read_targets(const schema::Composition& comp, const schema::Read& read,
 /// transform, paint and geometry (`property` counts for Kind::Property only).
 /// What a node's Gradient step reads of the gradient it uses, and of each stop of that one's list.
 inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::GradientFrom, schema::PropertyId::GradientTo};
+/// An ImagePaint's, which move it before a use's place.
+inline constexpr schema::PropertyId kImageProps[] = {schema::PropertyId::Translation, schema::PropertyId::Angle, schema::PropertyId::Scale};
 inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffset, schema::PropertyId::FillColor,
                                                     schema::PropertyId::Opacity};
+/// A shader of the package, or a value of one (package.fbs Shader).
+inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue; }
 /// A node that only what uses it sees (package.fbs LinearGradient).
 inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
-         k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint;
+         k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint ||
+         k == schema::NodeKind::Table || is_shader(k);
 }
 /// Whether a node counts in its parent's box and layout (package.fbs Part).
 inline bool takes_room(schema::Part part) { return part == schema::Part::Content || part == schema::Part::Source; }
@@ -313,8 +318,20 @@ inline std::pair<double, double> paint_key(schema::Part part, double z, double r
 }
 /// Whether a node paints with a definition (package.fbs PaintUse).
 inline bool uses_paint(const schema::Node& n) {
+  if (const schema::Surface* s = n.kind_as_Surface()) return s->maps() && s->maps()->size();
   const schema::Path2D* path = n.kind_as_Path2D();
   return path && (path->fill_paint() || path->stroke_paint());
+}
+/// Those uses.
+inline std::vector<const schema::PaintUse*> paint_uses(const schema::Node& n) {
+  std::vector<const schema::PaintUse*> out;
+  if (const schema::Path2D* path = n.kind_as_Path2D())
+    for (const schema::PaintUse* use : {path->fill_paint(), path->stroke_paint()})
+      if (use) out.push_back(use);
+  if (const schema::Surface* s = n.kind_as_Surface(); s && s->maps())
+    for (const schema::SurfaceMap* m : *s->maps())
+      if (m->paint()) out.push_back(m->paint());
+  return out;
 }
 /// The StopList of a gradient node; 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t stops_of(const schema::Node& n) {
@@ -399,10 +416,13 @@ struct LocalPath {
   std::span<const std::uint8_t> verbs;
   std::span<const double> points;
   std::span<const double> solid = {};  // a surface's points instead: x, y and z of each
+  /// A curve sampled in cubics (plot.h CurveForm): neither its handles nor where one cubic ends and the
+  /// next begins are its author's, so its box, of either kind, is of the line itself.
+  bool traced = false;
 };
 
 /// The box of node `node`'s subtree in `scene` (the header): over every control
-/// point, or only the anchors (the on-curve points), each carried through its node's
+/// point, or only the anchors (the on-curve points), or of a `traced` path its line, each carried through its node's
 /// world transform, or through `in_frame(m)` when it is given (R(m) of a read in a
 /// frame); min x, y, z then max x, y, z, and zeros when the subtree has no point.
 /// `children` lists each node's children; `path(i)` gives node i's path, or nothing

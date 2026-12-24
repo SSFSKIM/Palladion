@@ -36,11 +36,14 @@ target_link_libraries(pld_closedform_s3 PUBLIC pld_closedform)
 add_library(pld_closedform_c9 OBJECT closedform/fixtures/c9.cpp)
 target_compile_options(pld_closedform_c9 PRIVATE -Wall -Wextra)
 target_link_libraries(pld_closedform_c9 PUBLIC pld_closedform)
+add_library(pld_closedform_c4 OBJECT closedform/fixtures/c4.cpp)
+target_compile_options(pld_closedform_c4 PRIVATE -Wall -Wextra)
+target_link_libraries(pld_closedform_c4 PUBLIC pld_closedform)
 add_executable(pld-closedform tools/pld_closedform.cpp)
 target_compile_options(pld-closedform PRIVATE -Wall -Wextra)
-target_link_libraries(pld-closedform PRIVATE pld_closedform_s3 pld_closedform_c9)
+target_link_libraries(pld-closedform PRIVATE pld_closedform_s3 pld_closedform_c9 pld_closedform_c4)
 set_target_properties(pld-closedform PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_pld_ref_bin}")
-pld_test(pld_closedform_test SOURCES closedform/tests/closedform_test.cpp DEPS pld_closedform_s3 pld_closedform_c9 LABELS reference)
+pld_test(pld_closedform_test SOURCES closedform/tests/closedform_test.cpp DEPS pld_closedform_s3 pld_closedform_c9 pld_closedform_c4 LABELS reference)
 
 find_program(PLD_PYTHON3 python3 REQUIRED)
 set(_pld_ref_fixtures "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
@@ -61,3 +64,6 @@ add_test(NAME pld_reference_fixtures
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 set_tests_properties(pld_reference_fixtures PROPERTIES LABELS reference
   ENVIRONMENT "PLD_BIN=${_pld_ref_bin}")
+
+# The exact renderer's 2D part (docs/doperpowers/plans/2026-12-24-p1-c9-exact-renderer.md).
+add_subdirectory(paint)

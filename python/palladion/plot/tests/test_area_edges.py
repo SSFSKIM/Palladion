@@ -59,7 +59,7 @@ def test_the_shares_an_edge_needs_come_once_each_in_order(monkeypatch) -> None:
 
     monkeypatch.setattr(_area_edge, "MOST", 64)
     us = np.array([0., .25, .5, .5, -0., 1.])
-    got = _area_edge.needed([(Near(), lambda u: np.stack([u, u], axis=-1)[None])], us, moving=True)
+    got = _area_edge.needed([(Near(), lambda u: np.stack([u, u], axis=-1)[None])], us, _area_edge.Loose(), moving=True)
     assert len(got) > 20 and got.tolist() == sorted(set(got.tolist())) and set(us.tolist()) <= set(got.tolist())
 
 

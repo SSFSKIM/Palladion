@@ -37,6 +37,8 @@ struct TileCounts {
 };
 static_assert(sizeof(TileCounts) == 16);
 
+struct StepLayers;  // layer_view.h
+
 class CpuStep {
  public:
   Coverage view() const & { return {width_, height_, index_, {words_.get(), word_count_}}; }
@@ -143,15 +145,16 @@ struct CpuProfile {
   std::vector<uint64_t> tile_ns;  // row-major, zero for empty tiles
 };
 
-class SoftStore;  // soft.h
+class SoftStore;    // soft.h
 
 // Workers can outlive a render, so the render's stores come with its frames. Without a store of blurred pictures a frame
-// that has them makes its own.
+// that has them makes its own. `layers`: by step, where kept ones are read (FrameLayers::read).
 class CpuFrame {
  public:
   CpuFrame(std::shared_ptr<const scene::FrameDescription>, int width, int height, CpuResources resources = {},
            float tolerance = .05f, Keys keys = Keys::Write, std::shared_ptr<CpuReuse> reuse = nullptr,
-           std::shared_ptr<OutlineStore> outlines = nullptr, SoftStore* soft = nullptr);
+           std::shared_ptr<OutlineStore> outlines = nullptr, SoftStore* soft = nullptr,
+           std::shared_ptr<const std::vector<StepLayers>> layers = nullptr);
   ~CpuFrame();
   // Index into the description's overlay steps, not the expanded shutter.
   const CpuStep& sizes(size_t step, CpuExecutor& worker, CpuProfile* profile = nullptr) const &;

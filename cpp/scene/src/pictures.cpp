@@ -71,13 +71,15 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
       same = false;
     }
   }
-  return same ? c : make_picture_content(std::move(draws), c->groups);
+  return same ? c : make_picture_content(std::move(draws), c->groups, c->loose);
 }
 
 }  // namespace
 
-std::shared_ptr<const PictureContent> make_picture_content(std::vector<Draw2> draws, std::vector<DrawGroup> groups) {
+std::shared_ptr<const PictureContent> make_picture_content(std::vector<Draw2> draws, std::vector<DrawGroup> groups,
+                                                           std::vector<eval::IncompleteDraw> loose) {
   auto c = std::make_shared<PictureContent>();
+  c->loose = std::move(loose);
   c->draws = std::move(draws);
   c->groups = std::move(groups);
   c->hash = picture_content_hash(*c);
@@ -101,7 +103,7 @@ SoftPaint make_soft_picture(std::shared_ptr<const PictureContent> content, std::
 }
 
 void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const std::optional<Vec4>& tint, float alpha,
-                bool inverse) {
+                bool inverse, float kept) {
   if (paint.picture->alpha ? !tint && !paint.colour : tint.has_value())
     throw std::invalid_argument("a blurred picture made to be tinted, or not, and painted the other way");
   if (inverse && !tint) throw std::invalid_argument("the inverse of a blurred picture without a tint");
@@ -110,6 +112,7 @@ void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const s
   u->place = place;
   u->tinted = paint.picture->alpha;
   u->inverse = inverse;
+  u->kept = kept;
   d.paint = PaintKind::Picture;
   if (tint) {
     d.color = {(*tint)[0], (*tint)[1], (*tint)[2], (*tint)[3] * alpha};
@@ -119,6 +122,14 @@ void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const s
   }
   d.gradient = nullptr;
   d.picture = std::move(u);
+}
+
+bool reads_kept(const Affine2d& m) {
+  constexpr double kEven = 1e-3;
+  const double scale = std::hypot(m[0], m[1]), other = std::hypot(m[2], m[3]);
+  if (!(scale > 0 && other > 0) || !std::isfinite(scale) || !std::isfinite(other)) return false;
+  if (std::fabs(m[0] * m[2] + m[1] * m[3]) > kEven * scale * other) return false;
+  return std::fabs(scale - other) <= kEven * scale || std::min(std::fabs(m[0]), std::fabs(m[1])) <= kEven * scale;
 }
 
 }  // namespace palladion::scene

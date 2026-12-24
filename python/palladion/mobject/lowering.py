@@ -222,6 +222,12 @@ def _placement_changes(v, node, r_of) -> list[Change]:
         if _arc_of(v) is not None:
             _refuse_arc(v, "a line's ends set (`put_start_and_end_on`, `set_angle`)")
         return _ends_changes(v, node, r_of)
+    if v._ops and v._ops[0][0] == "pose":  # `set(placement=...)`: in the node's own coordinates, alone in its chain
+        from .pose import changes
+
+        if _arc_of(v) is not None:
+            _refuse_arc(v, "`set(placement=...)`")
+        return changes(v, node, r_of)
     if (spun := _spun(v, node, r_of)) is not None:
         return spun
     if node.parent is not None and not _is_root(node.parent):  # an owner's, attached or still to be introduced

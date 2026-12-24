@@ -56,13 +56,18 @@ fix = "Use the supported form the message names (a Screen or PlanarInWorld 2D no
 
 [PLOT_UNRESOLVED]
 severity = "error"
-summary = "A plotted curve was not resolved within the evaluator's sampling limits: more discontinuities than the break search's budget, or a stretch whose chords no bound certifies within the frame's tolerance before the bisections stop at their budget of segment visits, at their depth, or with no parameter value left to split (an oscillation finer than the budget reaches, or a function the interval evaluator encloses too loosely)."
-fix = "Narrow the curve's parameter range, or plot a smoother function (an oscillation's envelope, a staircase as a few explicit pieces)."
+summary = "A plotted curve was not resolved within the evaluator's sampling limits (PLOT_APPROXIMATE), or has no finite point (PLOT_EMPTY), where only a resolved curve serves: a morph's end, a layout. Or a path has more dashes than the 2^20 one may have."
+fix = "Narrow the curve's parameter range to where it has a graph to draw, leave its poles out with discontinuities=, or take its points yourself with samples=."
 
-[EXPR_SAMPLED_IN_KERNEL]
-severity = "error"
-summary = "A parametric surface's position reaches a sampled function, which only the CPU evaluates, while the surface's position is evaluated on the GPU."
-fix = "Express the surface's position without the sampled function (trace the function itself), or sample the surface into a mesh at build."
+[PLOT_APPROXIMATE]
+severity = "warning"
+summary = "A plotted curve is drawn from as many points as the evaluator's sampling limits allow, and part of it could not be shown to be within a tenth of a pixel of them: an oscillation or jumps finer than the points, or a function the interval evaluator encloses too loosely to tell."
+fix = "Look at the frames named. Where the line is wrong, end the curve's range before the parameters named (t_range=, x_range=), or plot what can be seen of it (an oscillation's envelope); where it looks right, say so on the curve's line: `# lint: ok PLOT_APPROXIMATE why`."
+
+[PLOT_EMPTY]
+severity = "warning"
+summary = "A plotted curve is shown at an instant at which it has no finite point, so nothing of it is drawn there: its expression has no value anywhere in its range (a secant's slope whose step reaches 0, a logarithm of what is never positive)."
+fix = "Where it should have a graph, keep its expression defined (end the step just above 0) or move its range to where it is; where it should have none, hide it there, or say so on the curve's line: `# lint: ok PLOT_EMPTY why`."
 
 [BUILD_INTERNAL]
 severity = "error"

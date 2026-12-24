@@ -344,6 +344,29 @@ TEST(LastMapOfADraw, HoldsItsPlaceFarIntoAZoom) {
 
 // Manim's test is relative to where the ends lie, so a move can close a
 // subpath: the frame decides, and the key says so.
+TEST(StrokeOutline, ALineWhoseWidthVariesIsTheStrokersOwn) {
+  const auto even = wave();
+  std::vector<float> widths;
+  for (std::size_t i = 0; i < even->points.size(); ++i) widths.push_back(float(i % 4) * .5f);
+  auto d = in_view(.2, .1);
+  const auto before = plan(d, camera(1));
+  d.geometry = GeometryRef::generated(make_path32({even->verbs.begin(), even->verbs.end()}, {even->points.begin(), even->points.end()}, widths));
+  const auto p = plan(d, camera(1));
+  EXPECT_FALSE(p.key == before.key);  // by the path's name alone
+  const auto made = build_outline(p.key, *d.geometry.path);
+  const auto& s = p.key.shape;
+  std::vector<curve::Point> turned;
+  for (const auto& q : even->points)
+    turned.push_back({s.linear[0] * q[0] + s.linear[2] * q[1], s.linear[1] * q[0] + s.linear[3] * q[1]});
+  const auto want = curve::stroke_outline(curve::Path::from(testing::curve_path(*even).verbs(), turned), p.key.closed, s.closing,
+                                          {s.width, curve::Cap(s.cap), curve::Join(s.join), s.miter_limit, widths}, s.tolerance);
+  ASSERT_EQ(made.points.size(), want.points().size());
+  for (std::size_t i = 0; i < made.points.size(); ++i) EXPECT_EQ((curve::Point{made.points[i][0], made.points[i][1]}), want.points()[i]);
+  auto broken = *d.geometry.path;
+  broken.widths.pop_back();
+  EXPECT_THROW(build_outline(p.key, broken), std::invalid_argument);
+}
+
 TEST(StrokeOutline, ClosedSubpathsFollowThePosition) {
   auto d = in_view();
   d.placement = {1, 0, 0, 1, 0, 0};

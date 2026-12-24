@@ -132,7 +132,7 @@ from palladion.theme.colors import WHITE
 
 from .parts import TexGlyph, TexSelection
 from .resolution import resolve, ship_parts
-from .source import Source, prepare_tex_strings, spell_logos
+from .source import Source, prepare_tex_strings
 from .structure import Structure
 
 EM_PER_FONT_SIZE = 72 / (96 * 72.27)
@@ -184,7 +184,8 @@ class SingleStringMathTex(GlyphTypeset):
                color=WHITE, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None, opacity=None,
                engine="typst", key=None, z_index=0, name=None, sheen_factor=0.0, sheen_direction=None,
                background_stroke_color=None, background_stroke_width=0, background_stroke_opacity=None,
-               svg_default=None, path_string_config=None, use_svg_cache=True, glyph_trim_mode="proportion", font=None):
+               svg_default=None, path_string_config=None, use_svg_cache=True, glyph_trim_mode="proportion",
+               shadow=None, glow=None, blend="normal", font=None):
         if font is not None:
             raise TypeError(f"{type(self).__name__}(font={font!r}): an equation has the faces of LaTeX. Words in a typeface "
                             "are P.Text(\"...\", font=...), a number P.DecimalNumber(3.5, font=...)")
@@ -193,8 +194,7 @@ class SingleStringMathTex(GlyphTypeset):
         if tex_template is not None and engine != "tex":
             raise ValueError("tex_template: a LaTeX preamble is honoured as written only by engine='tex'; the "
                              "in-process engine takes its font and macro choices from the theme")
-        spelled = strings if engine == "tex" else [spell_logos(s, self._PARAGRAPH) for s in strings]
-        self._source = Source(spelled, separator, paragraph=self._PARAGRAPH, external=engine == "tex")
+        self._source = Source(strings, separator, paragraph=self._PARAGRAPH, external=engine == "tex")
         # The one resolution of Manim's groups (`resolution.py`): the markers, the
         # constructor's painting and the parts all come from it.
         self._resolution = resolve(self._source, list(isolate or ()))
@@ -206,7 +206,7 @@ class SingleStringMathTex(GlyphTypeset):
         self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
                        for i, s in enumerate(strings)] if self._PARTS else []
         self.tex_strings = strings
-        self.tex_string = separator.join(strings)
+        self.tex_string = self._source.author
         self.tex_environment = tex_environment
         self.tex_template = tex_template
         if engine == "tex":
@@ -223,6 +223,7 @@ class SingleStringMathTex(GlyphTypeset):
                        sheen_direction=sheen_direction)
         if z_index:
             self.z_index = z_index
+        self._first_effects(shadow, glow, blend)
         if not should_center:
             self._waive_centring()
         if engine == "tex":

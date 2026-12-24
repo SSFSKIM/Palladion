@@ -15,8 +15,16 @@ Two things decide whether that is true for an author. **The rules they must know
 - [x] (2026-12-23) `shaders/package/palladion/shader.slang` with the data texel, frame effect, frame filter and surface material, compiled for both targets in compute, the material in a fragment stage too; tests in `tools/shaders/tests/test_shader_module.py`. The engine's wrappers stay in `shaders/graph/palladion/graph/package.slang`, which exports the module on, so `N3`'s kernels are unchanged.
 - [x] (2026-12-23) This plan read by `C12`'s writer: accepted with four additions, which are in the text; it writes the changes to the composite.
 - [x] (2026-12-23) Read once for buildability: twelve findings, all taken. They moved the frame points to a record, closed five gaps in the key and widened the scan.
-- [ ] M1 rest: schema 45.
-- [ ] M2 to M6.
+- [x] (2026-12-23) The interface landed in the 48th (#846).
+- [x] (2026-12-23) M1 rest: schema 45, on `c12/n6-schema`: the tables, their validation, the frame's description and its hashes. It goes into the 49th with M2.
+- [x] (2026-12-23) M2, the engine's side, on the same branch: the compiler's process, the scan, the run and the build stage.
+- [x] (2026-12-23) M2, the author's side: the Python names (below). Reviewed in two halves; all eighteen findings but one taken (the report when a check runs out of steps is left out: an author can do nothing with it). Its example is `python/palladion/shader/tests/look`, which moves to `examples/` and into `docs/authoring.md` with M3, since nothing draws an effect before that.
+- [x] (2026-12-23) No shader that may not end is built (rule 1), the most a pixel can take is counted, and the textures of a shader with many values are pushed. Reviewed; the findings were in the bound of an `A or B`, in arrays read past their end or unset, and in floats that are none or infinite, and are closed.
+- [x] (2026-12-23) M3 on `c12/n6-draw`: drawn by the frame loop on an L4, on lavapipe and on an M2 Pro. Each picture equals what the checker reads in the same code, within one step of a half (2/256 where a texture is filtered), and is the same drawn whole and in parts. C5's textures and samplers pass on all three. Example `examples/print`, and "A look of your own" in `docs/authoring.md`. Reviewed: a film whose shots share a shader but not a frame height drew the second shot with the first one's code; that, a remembered plan that held its whole scene, and the resident store's count for sets of meshes and textures are closed, the first and the last with tests.
+- [ ] Left of M3: whether a neighbour's frames stall while a package's pipelines are made (below), on a quiet L4. Values read from memory cost next to nothing more than pushed ones, so that way stays.
+- [x] (2026-12-24) M4's measurements on `c12/n6-forms`, and the specialised form put off by them (Milestones, M4). What a shader costs is measured (`shader-cost`, `cpp/render/package/tests/shader_cost.cpp`) and stands in the node's cost and the checker's limits. A shader too much for a Mac's GPU at the frame's size is refused by its name. The wrapper calls the rounding by its own name, which takes about 8 ms off a compile.
+- [x] (2026-12-24) By the advisor's order and not of this child, on `c12/n6-table`: a surface's formula reads a table along itself (`EXPR_SAMPLED_IN_KERNEL`, which is gone). Below, "A table along a surface". cinematic-rendering did the case where the place in the table is the same for the whole surface (#901).
+- [ ] M5 and M6.
 
 ## Measured so far
 
@@ -26,7 +34,26 @@ Two things decide whether that is true for an author. **The rules they must know
 | The same by running `slangc` once for each target | 0.43 s and 0.41 s | same |
 | A global session, once in a process | 163 ms | same |
 
-So one target takes about 0.1 s warm on that machine and both by `slangc` 0.84 s. This is a heavy example (a normal map, three generated blocks); a plain effect and the author's Mac are not timed yet.
+| A light effect (a vignette with grain) through `pld-shaderc`, edited each time: SPIR-V / with Metal beside it | 102 / 124 ms, medians of 15 | palladion-eng1, load 17 |
+| The same, tried at 424 pixels of the scene's values and its ranges | 11 ms, 135,000 steps | same |
+| The heavy example's two targets: a fork of a warm session / a fresh session in a warm process | 159 / 295 ms | same |
+
+| The driver's pipeline from new SPIR-V: the vignette / a blur / 18 octaves of noise with a grade | 18 / 19 / 130 ms, medians of 14 | palladion-l4, driver 615.71.10, its disk cache off |
+| Metal's front end from new text, as the layer had it / as Metal 3.0 | 600 to 770 / 60 to 80 ms | mini, M2 Pro, busy |
+| Metal's pipeline from that library | 18 / 25 / 38 ms | same |
+
+| The 8 s film of `examples/print` at 1080p and 30 a second, encoded, whole job: without / with its shaders | 0.19 / 0.47 s, so about 1.2 ms a frame | an L4 beside palladion-l4, load 30, not quiet |
+| The film without shaders, 12 times, while another request draws with shaders the daemon knows / with six it has never seen, one after another | at most 0.22 / 0.33 s; alone at most 0.19 | same |
+
+| A picture's operations, 17 shaders: each operation as the builder counts it, L4 / M2 Pro | 45 to 90 / 240 to 580 fs | an L4 beside palladion-l4 (load 27, the GPU to itself, at its power limit) and the mini |
+| A texel read beside the last one / far from it | 2 to 5 / 60 to 70 ps, on both | same |
+| Values read from memory against pushed ones, two light effects | 2 us at 1080p on the L4, nothing on the M2 Pro | same |
+
+A video beside new shaders took up to 0.1 s longer, which is about what the driver takes for their pipelines. The compile runs on the request's own thread, so what is shared is the driver or the processor; the machine was busy, so which one is still open.
+
+One target takes about 0.1 s warm on that machine and both by `slangc` 0.84 s. For a light effect, from an edited file to a pipeline, that makes 0.12 s where Vulkan draws and 0.2 s on a Mac; what is left is mostly Slang's front end.
+
+**Metal's texture classes were most of a Mac's loop.** `texture2d` and its kin in Metal's headers cost 170 ms for each access a module names, at the newest language version, and 13 at 3.0. The layer now names 3.0 for every module (#871), which takes the engine's own 175 from 57.6 s to 12.5 s; the code is the same operation for operation.
 
 ## The author's side
 
@@ -39,7 +66,24 @@ So one target takes about 0.1 s warm on that machine and both by `slangc` 0.84 s
 - **Two marks on a field say what its type cannot.** `[Color]`, on a value or a texture: the author gives an sRGB-encoded colour as everywhere in the SDK, clips mix it so, and the engine converts it once to what the point works in; without the mark a material would get a washed-out colour and nobody would be told. `[Range(low, high)]`: the scene's values are held to it, and the checker's CPU run samples it; a field without one is tried at the values the scene gives it.
 - **A mistake is a message with a place**: in the Slang file for what the compiler or checker finds, in the Python script for a field that is missing, unknown or of the wrong type.
 
-The names Python authors write (`P.Shader(...)` and where it is accepted) are settled with C3-Manim-Advisor before M2 lands.
+**In Python**, settled with C3-Manim-Advisor (2026-12-23):
+
+```python
+paper = P.ShaderTexture("look.slang", "Paper", size=(1024, 1024), cell=.02)
+grade = P.ShaderEffect("look.slang", "Grade", amount=0, ink=P.RED, paper=paper, photo="wall.png")
+smear = P.ShaderEffect("look.slang", "Smear", reach=.3, radius=.1)
+scene.camera.add_effects(grade, smear)          # the whole picture, in this order
+night = P.Layer(hills, trees, effects=[smear])  # one layer's picture, when layer filters are there
+scene.play(grade.animate.set(amount=.8))
+scene.camera.remove_effects(smear)
+```
+
+- Names begin with `Shader`; later `ShaderPaint` (a colour, wherever a colour goes) and `ShaderMaterial`. One class for effects: the type says whether it is a filter, and one that is has a reach, or is refused at its line.
+- An effect is an object without a place, as `ValueTracker` is: `.animate.set(name=value)`, updaters, and `grade.amount` to read a value. A field named as something an object has goes through `values={...}` and `grade.value("size")`, refused by name otherwise.
+- They are done to a picture, the camera's or a layer's, and not added to the scene. A call after a `play` acts at that moment, and is built so that a play can record it.
+- **What only the type knows is the build's to decide**, so Python never reads Slang: whether an effect is a filter, how many components a texture's texels have, a sampler that is not given (smooth, held at the edge). A colour comes with its alpha, which a `[Color] float3` leaves.
+- **Where they stand** (settled with C4-frame-output, 2026-12-23): the composed picture, the camera's bloom and halation, its grade, the author's effects in their order, its grain, what is fixed to the frame (captions), the conversion for the output. So an effect is written once for every output, in linear light over sRGB's primaries with white at 1, clamped neither before nor after it. Until the picture is split for what is fixed to the frame, effects cover that too. Paper and ink multiply the encoded colour, so the module has the pair (`encoded`, `linear`).
+- **As built** (`python/palladion/shader`, `core/shaders.py`): a field of numbers is a tracker over its ShaderValue node, one for each row, so whatever moves or reads a tracker does so here; coming and going after a play is a play of no length. An effect used as an object that draws (added, faded, moved, grouped) is refused by name. `ShaderSampler` says how a texture is read. A picture's file is decoded by the toolchain's ffmpeg with fixed flags.
 
 ### The points
 
@@ -74,22 +118,26 @@ With light-transport, render-research and C2-shapes-svg:
 
 ## The resource kind (schema 45)
 
-The number and this form are agreed with palladion-architecture-design, whose the first and third points are.
+The number and the form are agreed with palladion-architecture-design, whose the first and third points are. `cpp/ir/schema/package.fbs` states each table; here is why they are so.
 
-- **A shader is a node that defines and paints nothing, as a gradient is**: `Shader { point; source; type_name; textures; identity; reach; repeat }`. Its uses name it: the composition's ordered frame effects and filters (`Composition`, id 14) now, a paint, a material or a look as each point is added. `point` is an enum that grows, and a reader refuses one it does not know by name.
-- **Each value is a child node, `ShaderValue { field; element }`, with one property of four components**, as a gradient's stop is. Clips reach a (node, property) pair and nothing inside a kind's table, so tweens, springs, `from_current()` and rates work on a shader's values with nothing added. `element` is a matrix's column or an array's entry; a long table is a data texel's job. A tween on an integer field rounds to nearest, and on a `bool` acts as on `Visible`. `identity`, `reach` and `repeat` read a field by the `Read` that exists.
+- **A shader is a node that defines and paints nothing, as a gradient is** (`Shader`). Its uses name it: the scene's ordered frame effects and filters (`Composition.effects`) now, a paint, a material or a look as each point is added. `point` is an enum that grows, and a reader refuses one it does not know by name.
+- **Each value is a child node, `ShaderValue { field; element; size }`, with one property of four components**, as a gradient's stop is. Clips reach a (node, property) pair and nothing inside a kind's table, so tweens, springs, `from_current()` and rates work on a shader's values with nothing added. `element` is what Slang writes `m[element]`: a matrix's row or an array's entry; a long table is a data texel's job. `size` is how many numbers the scene gave, so that three given to a `float4` is an error and no guess.
+- **Reach and identity are properties of the `Shader` too, and no expressions of their own kind.** `ShaderReach` holds the reach, in the frame's units or in pixels (`reach_unit`), and the node's own `Visible` is the identity: at 0 the effect is left out of the frame. An expression that reads the values reads them as any other does. So both are evaluated, enclosed and checked for cycles by what exists, and the frame key takes the reach's value and no expression.
 - **Textures and samplers are lists on the `Shader`**, since no clip moves them: a texture field with an image resource, or with another `Shader` node that is a data texel; a sampler field with its filter and its wrap for u and v. Whether an image holds colours or numbers is the field's `[Color]`, so it is in the source: an image resource is sRGB-encoded, and a normal map decoded as colour bends every normal.
 - **A data texel's format and extent are on its own node**: one node, one product, one key.
-- **`source` is a resource holding every file the shader is made of**: the author's, what those import, the published module as it was, and the compiler's version. The published module has to be in it: its functions decide pixels, so a package built against another version of it must not share a key. The same goes for one file that holds two types.
-- **`Baked.generator`** is the identity of what turned the source into code: the builder's text of the wrappers and the unpacking, `package.slang`, `forms.slang`, the compiler's options and the rewrite that pins contraction. See rule 2.
-- **`Baked.shaders`** holds what the build adds for each distinct (source, type): the reflected fields with their names, types, marks and places, what a material or paint reads, and the code: one resource for each (target, form, output rounding), and with a specialised one the engine build it was compiled against. Code never enters a frame key.
+- **`source` holds what the author wrote alone**: the file with the type and every file it imports. What compiled it is one for the package (`Baked.shader_build`): the published module's text, the compiler's version, and `generator`, the identity of the builder's text round each shader, `package.slang`, `forms.slang`, the options and the rewrite that pins contraction. The frame key takes the source with the module and the compiler (`shader_program_hash`), the seed the source alone, and the render key the generator. See rule 2.
+- **`Baked.shaders`** holds what the build adds for each distinct (source, type): the reflected fields with their names, types and marks, what a material or paint reads, and the code: one resource for each (kernel, target), and with a specialised one the engine build it was compiled against. Code never enters a frame key.
+- **A frame's description lists what is done to the whole frame** (`FrameDescription::effects`, `ShaderCall`): each with the words of its fields in the order of `Params`, integers rounded and ranges applied, so that two frames whose values land on the same bits are one picture. Its values are those at the frame's first instant, whatever the shutter.
 - The builder writes the text of a kernel; the daemon never composes one.
+- **A repeated kernel's fields come with M5**, which adds its count and its previous-pass binding to `Shader`. Nothing before it could be tested against them.
 
 ## Binding rules of this child
 
-1. **No frame waits for a package's shaders and none is disturbed by them.** Loading goes by the one route `N3` left (a registry over the base snapshot, `add_implementation`, `freeze`, then warming), on an Owner thread. A shader that hangs or fails ends its own job with a message.
+1. **No frame waits for a package's shaders and none is disturbed by them.** Loading goes by the one route `N3` left (a registry over the base snapshot, `add_implementation`, `freeze`, then warming), on an Owner thread. A shader that fails ends its own job with a message.
+   **None can hang, by its form.** Every loop has a counter that moves one way by a step of a known least size, tested each round against a limit with a greatest value whatever the shader is given and reads; what a value of `Params` limits says that value too, by a `clamp` or a `[Range]`, to which the engine holds the scene's values in each frame. Anything else is refused at its line, with how to write it (`for (int i = 0; i < 200 && more; ++i)`). A lost device ends the daemon, so a watchdog in it would not keep a hang from other jobs, and a probe in a process of its own would hold a second device and make each preview wait for it. The engine's own kernels keep the same rule (4.6).
+   **And how much a pixel can take is known before any runs**: the build multiplies the limits. A loop of 2^20 rounds is refused, a pixel of over 1e9 operations too (a texel read counts 50), and above 1.3e6 the author is told at the heaviest line, which is up to a second a frame at 1080p on an M2 Pro and a fifth of one on an L4 (`Work`, `cpp/shaderc/include/palladion/shaderc/spirv.h`). A frame's dispatches are cut by the same number, as every node's are by its cost.
 2. **No key is silently wrong.** What can change a package kernel's output, and where it enters:
-   - *The frame key, through the node's hash:* `point`; the source closure and the type's name; every value; every bound texture and sampler; a data texel's format and extent; and the canonical expressions of identity, reach and repeat with their stated maxima. The reach is in it because a filter's loads are clamped to it. An expression that reads the output's extent enters as the expression and not as its value, or the preset would enter the frame key.
+   - *The frame key, through the node's hash:* `point`; the source closure and the type's name; every value; every bound texture and sampler; a data texel's format and extent; and a filter's reach with its unit, since its loads are clamped to it. A repeat count that reads the output's extent (M5) enters as its expression and not as its value, or the preset would enter the frame key.
    - *The render key:* `Baked.generator`, for a frame whose graph holds a package kernel. The render epoch covers the daemon's build, and this code was made by whatever build made the package; without it, a rebuilt package would be answered with the frames of a wrapper since repaired. It is not in the frame key, which names the picture and not the tool.
    - *The seed* is taken from the author's own files and the type's name alone. With the published module and the compiler in it, each point added to that module would change the grain of every existing film.
    - *Nothing else can be read.* The scan refuses, in the SPIR-V: any pointer, binding, group memory or input the shader was not given; a texture or sampler whose handle does not come from `Params` or, for a filter, from the frame it was handed; any other use of a handle's bits, which are a table's index on one backend and a resource id on the other; and an undefined value. In the author's source it refuses what makes code differ by target or bypasses the compiler (`__target_switch`, `__intrinsic_asm`, `spirv_asm` and their kin), since only the SPIR-V is scanned.
@@ -105,17 +153,66 @@ The number and this form are agreed with palladion-architecture-design, whose th
 
 **M1. The interface.** The module, this plan, schema 45. *Done when* the waiting sessions can write against it and a package can hold a shader.
 
-**M2. The compiler and the checker's parts without a GPU.** A compiler process (libslang, the pinned version): a tool the build job owns and no fourth process of the architecture, one for each daemon, started when first asked, given up when idle, waited for by nothing on a frame's path. A source that ends it twice is named. It reflects `Params`, writes the unpacking and the wrapper, emits both targets through the shader tool's own rules, and runs parts 1, 2, 3's CPU run and 5's declared reach. *Done when* the acceptance's package builds, each of those faults is refused at the author's line, and a killed or hung compiler costs one failed build and never the daemon.
-- For a preview, the SPIR-V is made and scanned, then the Metal text where the host needs it, and the picture is drawn; what is left of the other target and the CPU run follow, and a package is written only after them.
-- The CPU run uses Slang's CPU target, which the module's tests already use. Where a machine lacks what that needs, the check fails by name and is not skipped.
+**M2. The compiler and the checker's parts without a GPU.** A compiler process (libslang, the pinned version): a tool the build job owns and no fourth process of the architecture, one for each daemon, started when first asked, given up when idle, waited for by nothing on a frame's path. A source that ends it twice is named. It reflects `Params`, writes the unpacking and the wrapper, emits both targets by the shader tool's rules, and runs parts 1, 2, 3's CPU run and 5's declared reach. *Done when* the acceptance's package builds, each of those faults is refused at the author's line, and a killed or hung compiler costs one failed build and never the daemon.
+- For a preview (M6), the SPIR-V is made and scanned, then the Metal text where the host needs it, and the picture is drawn; what is left of the other target and the CPU run follow, and a package is written only after them. Today a build waits for all of it.
 
-**M3. Loading and drawing.** The three published points on both backends from a package opened by the daemon; parts 3 (against the GPU) and 4 (the probe on a small target) before its first full frame, remembered by code, driver and device. *Done when* the acceptance's "same pictures" holds and other jobs' frame times do not move while a package opens.
+*How it is built*, `cpp/shaderc` (its CMakeLists names the parts) and `cpp/daemon/jobs/src/shader_stage.h`:
+- **The process forks itself for each request.** It loads the compiler and the engine's modules once; the child begins with all of that, so a request costs half of what a fresh session does. What a shader does to the compiler ends the child: a limit on its processor time, not on the clock, tells an endless loop from a busy machine. Metal's text is made in a second fork beside the SPIR-V.
+- **The CPU run interprets the SPIR-V that ships** (`spirv.h`, `Runner`), in place of Slang's CPU target. That target needs a C++ compiler on every Linux machine that builds, and a 107 MB library on a Mac; it compiles other code than the GPU runs; and it can only say that a result is no number. The interpreter knows the line, what made the number, a read past an array, a value never set, and steps without end, and needs no sandbox. The code is compiled with its lines, which changes nothing else of it, and they are taken out of what ships; so what was scanned and run is what is drawn.
+- **A result the standard leaves open is a fault**, since two devices may answer it differently (ask `isnan` first): a NaN compared or clamped, a negative number made a `uint`, a whole number divided by 0. It is refused where the scene's values or a field's range reach it.
+- **The stage compiles beside the others**, writes the rows after the bakes, and tries each shader on the calls the finished scene makes at up to eight frames (`scene::shader_calls`). Each moment is tried with its own textures, whose steps count with the shader's; a shader that takes all the steps a check has is tried at fewer places and on less of its ranges. Answers are kept by the hash of all that went in, so an edit of the Python script compiles nothing.
+- **One kernel for each shader**: a frame effect and a filter write binary16 (the frame's product), a data texel its own format, so the rounding follows from the node. The scene's frame height is a constant in the kernel's text: the pushed block has no room for it, and the frame's view is in the key with it.
+- **The generated block is flat**: plain words, then the handles. Past 80 bytes the words and the samplers' handles are in memory, and their address and the textures' handles are pushed: a frame knows the handle of a texture it makes only as it is recorded. The code that is read is the pushed one (rule 3). Beside an address there is room for nine textures, and a shader with more is refused.
+- **Loops are read in code compiled without optimisation** (`cpp/shaderc/src/loops.cpp`), a third output beside the two: the optimiser drops a loop that never ends and all that follows it, while in Metal's text it stands. Three things are let pass on purpose: the least int's negation, the last digit of a float's range, and what `min`, `max` and `clamp` make of a number and none, for which devices give the number.
 
-**M4. Specialised forms.** The frame effect inside the encode, the choice of rule 4, and its record. *Done when* both forms give the same bytes on every device class, and the chosen one is the faster of the two on the L4 and the mini for a light effect and for one that needs many registers.
+**M3. Loading and drawing.** The three published points on both backends from a package opened by the daemon. *Done when* the acceptance's "same pictures" holds, against the checker's own run too, and other jobs' frame times do not move while a package opens.
+
+*How it is built* (`cpp/render/package`, named beside `exprnodes`, which used the route first):
+- **A node for each call, whose one parameter is the call's hash** (`ShaderCall::hash`: program, values, textures, reach). What it holds comes from the frame's data. Its inputs are the picture and, in the order of its fields, the textures that other shaders make; a data texel's product is shared between frames, so one that holds still is made once.
+- **The kinds are the engine's, and hold in every registry**: `package.effect`, `package.filter`, and a data texel for each of its nine formats, since a form belongs to an implementation. A scene's registry adds one implementation to each, with a pipeline for each of its shaders. So the preset's key is the same for every package.
+- **The picture they write is binary16** (`package.picture.v1`), rounded by the form's own function; the output kinds read it beside the composite's own.
+- **Pictures of files are resident textures** in the loop's one store, asked for with the frame's meshes since a frame reads one set. The smaller copies are made by one library (`cpp/render/pictures`) for surfaces and shaders alike. The samplers are the layer's fixed eighteen; `squares` is nearest where enlarged.
+- **`Baked.generator` enters the render epoch of a package's jobs** where it has shaders, all of them: finer than that saves nothing, since another generator comes with another engine build, which changes the epoch anyway.
+- **A lost GPU names the author's shaders**: the daemon writes into its log what it draws with, and a client whose daemon went away reads there whether the GPU was lost and with which shaders.
+- **The checker's comparison with the GPU, and the cost on that machine, wait for M4**, whose probe needs the same small target. No picture waits for them. That a backend draws what the checker's run gives is a test of the engine's, on every host.
+
+**M4. What a shader costs, and where it runs.** *Done:* the node's cost and the checker's limits are measured. *Put off by measurement:* the specialised form. In us a frame, for the 2D composite of one step, the effect and the encode:
+
+| | own pass, as built | inside the encode | inside the composite |
+|---|---|---|---|
+| a vignette with grain, L4, 1080p / 4K | 239 / 1268 | 155 / 957 | 129 / 589 |
+| the same, M2 Pro | 785 / 3043 | 628 / 2435 | 607 / 2390 |
+| 24 fields held at once (many registers), L4 | 706 / 3401 | 781 / 3791 | 668 / 2917 |
+| the same, M2 Pro | 3082 / 12301 | 3279 / 11625 | 3155 / 11216 |
+
+- The composite is the place for it, and not the encode: about as fast or faster in every row, and one kernel for a shader where the encode needs one for each output kind.
+- It is worth 0.11 ms a frame at 1080p on the L4 at most, and 0.18 on the M2 Pro. The composite is one of several passes (one step, several, several views, formula surfaces), each to be compiled again over the author's type. It enters no key and no schema and changes nothing an author writes, so it can come at any time. Rule 4 holds for it then.
+- **First, when this is taken up:** a composite that stores its picture in binary16 where an effect reads it. That alone brings 1268 to 835 us at 4K on the L4 and 239 to 175 at 1080p, and changes little on the M2 Pro (4% less to 7% more). It takes a second kind beside `engine.composite`, since a kind's form is one for a preset.
 
 **M5. The repeated kernel**, as the composite states it.
 
-**M6. The loop.** From saving the Slang file to the picture, timed whole on the MacBook and on a Linux host, with what it is made of. *Target:* 0.1 s for a frame effect at the preview's size. The heavy material above already takes 0.14 s of compiling where Metal is needed, so the target asks for a light shader or a quicker front end. **The driver's pipeline creation is timed first, as soon as M3 can make one** (palladion-e4): nobody has a number for it, and if it is most of the loop the preview wants the smallest wrapper (the separate form, one output form) and the driver's cache instead.
+**M6. The loop.** From saving the Slang file to the picture, timed whole on the MacBook and on a Linux host, with what it is made of. *Target:* 0.1 s for a frame effect at the preview's size. The heavy material above already takes 0.14 s of compiling where Metal is needed, so the target asks for a light shader or a quicker front end. **The driver's share is timed** ("Measured so far"): 18 ms for a light effect, so the compiler's front end is what is left to shorten, and the rounding functions that a kernel does not call are the first thing to leave out of its module.
+
+## A table along a surface
+
+`expr.sampled(table, x)` in a `ParametricSurface`'s position, with `x` depending on `u` or `v`, is worked out on the GPU by both evaluators (`cpp/render/expr`, `columns.h`). What was decided:
+
+- **The kernel's resource names its tables by hash** (`ExprGraph.tables`, schema 46). A frame's key has the kernel's hash and so what the tables hold, and no number that counts within one package.
+- **A table is data, as a constant is.** What it holds, how long it is, its domain and the component read are words of the auxiliary block, so surfaces that differ only in these share one compiled kernel. The samples of a node's tables lie once in its stream, behind the tapes or constants, whoever reads them.
+- **The place is the operation table's rule in f32, the lighting is not.** That rule's derivative has a step at every sample, and a vase turned from 14 samples would be lit as 14 bands. The GPU's tangent mixes the slopes at the two samples, each the mean of the segments beside it. A table that means its corners says so (`SampledTable(..., corners=True)`), and each segment then has its own slope. At a table's two ends the slope is the end segment's from inside, so a surface that ends with its table is lit there as beside it.
+- **The f32 bound of the operation table now covers it**, so S5's comparison judges a table as it does every other operation.
+
+What it costs, as GPU time of the evaluate pass for 2^20 points, one step (`pld-expr-bench --only table`; the L4 is palladion-l4-spot2, quiet, its clocks asked for but not held; the M2 Pro is the mini, load 7):
+
+| The sheet's height | L4, compiled / interpreted | M2 Pro, compiled / interpreted |
+|---|---|---|
+| A sine | 0.073 / 0.147 ms | 0.17 / 1.17 ms |
+| The sine from a table of 400 samples | 0.072 / 0.130 ms | 0.18 / 0.93 ms |
+| From one of 100,000 | 0.088 / 0.152 ms | 0.19 / 0.95 ms |
+| Three sines | 0.072 / 0.300 ms | 0.19 / 2.09 ms |
+| Three reads of the 400 / of the 100,000, compiled | 0.071 / 0.122 ms | 0.23 / 0.70 ms |
+
+Beside that the samples are copied into the frame's stream whenever the node is worked out again: 4 bytes a sample.
 
 Each milestone is a landing. `C2`, `C4` and `C5` add their points from M1 on; what they need drawn waits for M3.
 
@@ -123,8 +220,11 @@ Each milestone is a landing. `C2`, `C4` and `C5` add their points from M1 on; wh
 
 | Question | Decision | Why |
 |---|---|---|
-| A set of values over 80 bytes, or an animated one (left open in `N6`) | Authors have no limit. The builder pushes what fits, and otherwise the wrapper reads the values from the frame's own memory. M3 times that against a pushed block before it is the only way; a texture packed by the builder is what replaces it if it loses | Both keep the author's type the same, so the author's rule can be fixed now and the mechanism later |
+| A set of values over 80 bytes, or an animated one (left open in `N6`) | Authors have no limit. The builder pushes what fits, and otherwise the wrapper reads the values from the frame's own memory. Timed: at most 2 us a 1080p frame dearer | Both keep the author's type the same, so the author's rule can be fixed now and the mechanism later |
 | Compile by running `slangc` | A process that stays, on the same pinned library | 0.1 s against 0.43 s for each run |
+| Identity, reach and repeat as expressions carried on the shader (4.11) | Reach is a property, identity is `Visible`; the repeat's count alone needs an expression of its own | They read the shader's values, which are properties already: evaluation, intervals, cycles and keys are then the ones that exist |
+| The CPU run by Slang's CPU target (4.11, part 3) | The engine interprets the SPIR-V that ships | M2, "How it is built" |
+| The probe on a small target under a watchdog before a package's first full frame (4.11, part 4) | No shader that could hang is built; the probe measures, after the first picture | Rule 1 |
 | `Texel` conforms to the engine's rounding interface | The wrapper requires it, the published interface does not | Rounding is the engine's; an author should not meet it |
 
 ## Changes asked of the composite
@@ -147,7 +247,14 @@ Asked after the buildability read, and accepted the same day:
 11. The render key takes `Baked.generator` (rule 2).
 12. `B14` and 4.11, "renders the same pixels, slower": for a material, true from its second form on (rule 5).
 
+Told to `C12`'s writer on 2026-12-23, with M3:
+
+13. 4.11, the checker's part 4: a loop that may not end is an error at the build and no warning; the probe is for cost and comparison and no picture waits for it (rule 1).
+
 ## Open
 
+- `examples/print` is not in `examples/SUPPORTED`: that list is also what today's 2D function (`engine.overlay2d`) is compared over, and it draws no gradient. It goes in when that function goes.
+- **A texture's staging refused three times ends the job** (`cpp/render/loop/src/residents.cpp`, load), though the device might have room later. Before textures no device we draw on came there. It takes memory pressure from another job at the very moment, and the job says why, so it is left.
+- A paint's place in its shape's undeformed space, beside the place on the shape: cinematic-2d asks for it for every paint. Additive to `PaintPoint`, once a deformed shape keeps it.
 - One store of kept pictures for a paint's picture, a layer that only moves and a layer filter's input: with render-research and light-transport when they come to it.
 - How a texture is named, stored and reached: C5-3d-content's proposal. `Tex2D` and `Sampler` stay the author's words.

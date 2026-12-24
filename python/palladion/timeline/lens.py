@@ -98,6 +98,9 @@ class Lens:
         self._pending: dict[int, list] = {}
         self._published: set[int] = set()
         self._live_sources = {}
+        # What a `set(placement=...)` puts back, and what goes beside a layout of those once its items are drawn apart.
+        self._put_back = {id(h) for item in compiler.items for targets in vars(item).get("_placements", ()) for h, _ in targets}
+        self._besides: dict[int, Mobject] = {}
         for item in compiler.items:
             source = getattr(item, "_result_source", None)
             if source is not None:
@@ -275,6 +278,12 @@ class Lens:
             elif base.node is None or stands_apart(base, item):
                 view = _group(base, now)
                 self._origins[id(view)] = (view, origin)
+                if base.node is not None and id(origin) in self._put_back:
+                    from palladion.mobject.pose import Beside
+
+                    if id(origin) not in self._besides:
+                        self._besides[id(origin)] = Beside(origin, self.compiler)
+                    self._besides[id(origin)].stand_beside(view, item)
             elif getattr(item, "_layout_calls", None):
                 raise NotImplementedError(
                     f"TRANSFORM_OWNER: {_site(item)} sets the slots of {origin!r} after a Transform of one of its "
@@ -627,6 +636,8 @@ class Lens:
         for node in nodes:
             if node.parent is not None and node.parent.type_name == "MorphPoints":
                 continue  # an invisible point or a copy the bake samples
+            if node.casts is not None or node.parent is not None and node.parent.casts is not None:
+                continue  # an object's shadow, which leaves with the drawing it reads
             check(node, _stated_exprs(node), drawn_by.get(id(node)))
             for clip in node.clips():
                 fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)

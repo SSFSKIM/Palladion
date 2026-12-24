@@ -7,12 +7,14 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "palladion/eval/scene.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
@@ -26,12 +28,13 @@ std::vector<std::uint8_t> finish(flatbuffers::FlatBufferBuilder& fbb, flatbuffer
   return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
 }
 
-inline std::vector<std::uint8_t> path_data(const std::vector<S::PathVerb>& verbs, const std::vector<double>& points) {
+inline std::vector<std::uint8_t> path_data(const std::vector<S::PathVerb>& verbs, const std::vector<double>& points,
+                                           const std::vector<float>& widths = {}) {
   flatbuffers::FlatBufferBuilder fbb;
   fbb.ForceDefaults(true);
   std::vector<std::uint8_t> v;
   for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
-  return finish(fbb, S::CreatePathDataDirect(fbb, &v, &points));
+  return finish(fbb, S::CreatePathDataDirect(fbb, &v, &points, widths.empty() ? nullptr : &widths));
 }
 
 /// A PathVerbs resource (an ExprPath's verbs).
@@ -46,6 +49,26 @@ inline std::vector<std::uint8_t> path_verbs(const std::vector<S::PathVerb>& verb
   return path_verbs(v);
 }
 
+/// A path of moves, lines and cubics with each cubic as `n` chords: one point to a verb, and with n = 1
+/// the points its verbs end at.
+inline EvaluatedPath in_chords(const EvaluatedPath& p, int n = 1) {
+  EvaluatedPath out;
+  out.complete = p.complete, out.refusal = p.refusal, out.loose = p.loose;
+  const double* q = p.points.data();
+  for (std::uint8_t v : p.verbs) {
+    const bool cubic = v == std::uint8_t(S::PathVerb::CubicTo);
+    for (int i = 1; cubic && i < n; ++i) {
+      const double t = double(i) / n, u = 1 - t;
+      out.verbs.push_back(std::uint8_t(S::PathVerb::LineTo));
+      for (int k = 0; k < 2; ++k)
+        out.points.push_back(u * u * u * q[k - 2] + 3 * u * u * t * q[k] + 3 * u * t * t * q[k + 2] + t * t * t * q[k + 4]);
+    }
+    q += cubic ? 6 : 2;
+    out.verbs.push_back(cubic ? std::uint8_t(S::PathVerb::LineTo) : v);
+    out.points.insert(out.points.end(), q - 2, q);
+  }
+  return out;
+}
 /// The same, its curves cut into `pieces`.
 inline std::vector<std::uint8_t> path_verbs(const std::vector<S::PathVerb>& verbs, const std::vector<std::uint32_t>& pieces) {
   flatbuffers::FlatBufferBuilder fbb;
@@ -76,6 +99,18 @@ inline std::vector<std::uint8_t> image_data(std::uint32_t width, std::uint32_t h
   return finish(fbb, S::CreateImageDataDirect(fbb, width, height, &pixels));
 }
 
+/// A ShaderSource resource: a path and a text for each file.
+inline std::vector<std::uint8_t> shader_source(const std::vector<std::pair<std::string, std::string>>& files) {
+  S::ShaderSourceT s;
+  for (const auto& [path, text] : files) {
+    s.files.push_back(std::make_unique<S::ShaderFileT>());
+    s.files.back()->path = path, s.files.back()->text = text;
+  }
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  return finish(fbb, S::ShaderSource::Pack(fbb, &s));
+}
+
 inline std::vector<std::uint8_t> sampled_function(double lo, double hi, std::uint32_t dims,
                                                   const std::vector<double>& v) {
   flatbuffers::FlatBufferBuilder fbb;
@@ -99,6 +134,9 @@ inline E manim_smooth(Builder& b, E t) {
   const E inside = b.op(ExprOp::And, b.op(ExprOp::Le, b.constant(0.0), t), b.op(ExprOp::Le, t, b.constant(1.0)));
   return select(inside, clipped, select(lt(t, b.constant(0.0)), b.constant(0.0), b.constant(1.0)));
 }
+
+/// The y of a curve with no point to draw (it overflows): it is drawn as nothing (PLOT_EMPTY).
+inline E no_finite_point(E t) { return exp(t + 1000.0); }
 
 /// A package under construction: node 0 is the root group.
 struct Package : Scene {
@@ -208,6 +246,39 @@ struct Package : Scene {
     S::Path2DT& p = *pkg->composition->nodes[node]->kind.AsPath2D();
     (fill ? p.fill_paint : p.stroke_paint) = std::move(use);
   }
+  // -- shaders (package.fbs Shader)
+  /// The type `type` of a source of one file.
+  std::uint32_t shader(S::ShaderPoint point, const std::string& type, const std::string& text = "", std::uint32_t parent = 0) {
+    S::ShaderT s;
+    s.point = point;
+    s.type_name = type;
+    s.source = std::make_unique<S::ResourceRef>(ref(shader_source({{"look.slang", text}})));
+    if (point == S::ShaderPoint::DataTexel) s.width = 64, s.height = 32;
+    S::NodeKindUnion k;
+    k.Set(std::move(s));
+    return add(std::move(k), parent, "Shader");
+  }
+  S::ShaderT& shader_of(std::uint32_t node) { return *pkg->composition->nodes[node]->kind.AsShader(); }
+  std::uint32_t shader_value(std::uint32_t shader, const std::string& field, std::vector<double> value, std::uint32_t element = 0) {
+    S::ShaderValueT v;
+    v.field = field;
+    v.element = element;
+    v.size = std::uint8_t(value.size());
+    S::NodeKindUnion k;
+    k.Set(std::move(v));
+    const std::uint32_t i = add(std::move(k), shader, "ShaderValue");
+    value.resize(4, 0);
+    base(i, S::PropertyId::ShaderElement, constant(value));
+    return i;
+  }
+  /// The texture `field` of `shader`, from an image, or from what node `made` makes.
+  void shader_texture(std::uint32_t shader, const std::string& field, std::vector<std::uint8_t> image, std::uint32_t made = 0xFFFFFFFFu) {
+    auto t = std::make_unique<S::ShaderTextureT>();
+    t->field = field;
+    t->node = made;
+    if (!image.empty()) t->image = std::make_unique<S::ResourceRef>(ref(std::move(image)));
+    shader_of(shader).textures.push_back(std::move(t));
+  }
   std::uint32_t path(std::uint32_t parent, std::vector<std::uint8_t> data, S::FillRule rule = S::FillRule::NonZero,
                      S::Embedding embedding = S::Embedding::Inherit) {
     S::PathResourceT r;
@@ -232,6 +303,13 @@ struct Package : Scene {
     S::NodeKindUnion k;
     k.Set(std::move(p));
     return add(std::move(k), parent, "ParametricCurve");
+  }
+  /// `node`'s path under a pattern of more dashes than a path may have, if it is a unit long: a frame that draws it is
+  /// refused (PLOT_UNRESOLVED).
+  void overdash(std::uint32_t node) {
+    auto dash = std::make_unique<S::DashT>();
+    dash->pattern = {1e-7, 1e-7};
+    pkg->composition->nodes[node]->kind.AsPath2D()->dash = std::move(dash);
   }
   /// A Path2D whose points are expressions, x and y per point interleaved, its
   /// verbs a PathVerbs resource (path_verbs).
@@ -390,7 +468,7 @@ inline std::unique_ptr<Built> build(Package& p, const std::function<void(ir::Pac
   if (!later) {
     built = ir::build_package(wire, d, {.allow_undrawn = undrawn});
   } else if (auto pb = ir::PackageBuild::from_wire(wire, d);
-             pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
+             pb && (pb->allow_undrawn = undrawn, ir::validate_stage(*pb, d)) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
              ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {
     later(*pb);
     built = pb->finish(d);
@@ -430,6 +508,33 @@ inline void add_bakes(ir::PackageBuild& pb, const std::vector<HandBake>& rows) {
   auto& tracks = pb.object().baked->tracks;
   std::sort(tracks.begin(), tracks.end(),
             [](const auto& a, const auto& b) { return std::pair(a->track, a->clip) < std::pair(b->track, b->clip); });
+}
+
+/// What the shader stage finds in a source, written by hand: a field of Params.
+inline S::ShaderFieldT shader_field(std::string name, S::ShaderFieldType type, std::uint8_t size = 1, std::uint32_t elements = 1) {
+  S::ShaderFieldT f;
+  f.name = std::move(name), f.type = type, f.size = size, f.elements = elements;
+  return f;
+}
+/// Baked.shaders by type name, for build()'s `later`: a row for each node's source and type, and what compiled them.
+inline void add_shaders(ir::PackageBuild& pb, const std::map<std::string, std::vector<S::ShaderFieldT>>& types,
+                        const std::string& module_text = "module shader;", const std::string& compiler = "2026.23.1") {
+  auto& pkg = pb.object();
+  for (std::uint32_t i = 0; i < pkg.composition->nodes.size(); ++i) {
+    const S::ShaderT* s = pkg.composition->nodes[i]->kind.AsShader();
+    if (!s || baked_shader(pb.view(), i) >= 0) continue;
+    auto row = std::make_unique<S::BakedShaderT>();
+    row->source = std::make_unique<S::ResourceRef>(*s->source);
+    row->type_name = s->type_name;
+    row->point = s->point;
+    for (const S::ShaderFieldT& f : types.at(s->type_name)) row->fields.push_back(std::make_unique<S::ShaderFieldT>(f));
+    pb.object().baked->shaders.push_back(std::move(row));
+  }
+  auto b = std::make_unique<S::ShaderBuildT>();
+  b->module_ = std::make_unique<S::ResourceRef>(pb.add_resource(shader_source({{"palladion/shader.slang", module_text}})));
+  b->compiler = compiler;
+  b->generator = std::make_unique<S::Hash256>();
+  pb.object().baked->shader_build = std::move(b);
 }
 
 inline std::optional<SceneEvaluator> evaluator(const Built& b) {

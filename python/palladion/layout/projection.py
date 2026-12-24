@@ -26,8 +26,7 @@ def _identify(out, source):
 def _components(source, *, inside=False):
     # An item's translation is added after placement. Below a Group it contributes
     # to the bounds. A property varying in even one component acts as unset.
-    linear = ("rotation", "angle", "scale")
-    for prop in (*linear, "translation") if inside else linear:
+    for prop in (*core.LINEAR, "translation") if inside else core.LINEAR:
         if source.stored(prop) is not None and (value := _base(source, prop, (), refuse=True)):
             yield prop, value
 
@@ -140,7 +139,7 @@ def _beneath(source, out, page, group, skip=frozenset()) -> None:
         for child in original.children:
             if id(child) in skip or not group and not isinstance(child, core.Glyph):
                 continue
-            if isinstance(child, _Paint):  # what paints a shape has no extent
+            if child.casts is not None or isinstance(child, _Paint):  # what paints a shape, or a shape casts, has no extent
                 continue
             if not child.children and child.KIND in (fb.NodeKind.Tracker, fb.NodeKind.AudioStemNode):
                 continue

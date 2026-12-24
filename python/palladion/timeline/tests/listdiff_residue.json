@@ -804,7 +804,11 @@
   "refused": "ModelStopped"
  },
  "gen0483": {
-  "rejected": true
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
  },
  "gen0484": {
   "refused": "NeverOnScreen"
@@ -1062,9 +1066,6 @@
  "own0026": {
   "refused": "OwnerRefused"
  },
- "own0027": {
-  "rejected": true
- },
  "own0030": {
   "causes": [
    "order: held once"
@@ -1242,7 +1243,11 @@
   "refused": "ModelStopped"
  },
  "own0116": {
-  "refused": "DiagnosticError"
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 4
  },
  "own0118": {
   "refused": "NotImplementedError"
@@ -2337,9 +2342,6 @@
   "order": 0,
   "presence": 1
  },
- "own0608": {
-  "rejected": true
- },
  "own0609": {
   "refused": "ModelStopped"
  },
@@ -2366,7 +2368,11 @@
   "presence": 0
  },
  "own0619": {
-  "rejected": true
+  "causes": [
+   "SDK draws"
+  ],
+  "order": 0,
+  "presence": 2
  },
  "own0622": {
   "causes": [

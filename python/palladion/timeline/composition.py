@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import math
+from dataclasses import replace
 from fractions import Fraction
 
 from palladion import expr as X
@@ -26,7 +27,7 @@ from palladion.core.nodes import one_frame
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
-from .animation import Animation, Change, Wait, played
+from .animation import TRANSFORM, Animation, Change, Wait, played, refuse_passage
 
 
 class LiveMemberRefused(DiagnosticError, NotImplementedError):
@@ -80,6 +81,7 @@ class AnimationGroup(Animation):
         anims = _flatten(animations)
         for a in anims:
             if not isinstance(a, Animation):
+                refuse_passage(a)
                 raise TypeError(f"{type(self).__name__} plays animations, not {type(a).__name__}: a Sequential or a "
                                 "Parallel is a group of the timeline, and an animation group holds animations")
         self.animations = anims
@@ -334,6 +336,12 @@ class AnimationGroup(Animation):
         for key in order:
             ws = writers[key]
             node, prop = ws[0][1].node, ws[0][1].prop
+            if prop in TRANSFORM:  # moves that overlap are made one with every other of the node (`moves.py`)
+                for k, c in ws:
+                    self._holds(k, c)
+                    out.append(replace(c, value=self._composed([(k, c)]), finish=_finish_of(c), tween=None, destination=None,
+                                       by=c.by or (members[k],), window=self._window(k, c)))
+                continue
             conflict = ws[0][1].conflict
             if len(ws) > 1:
                 a, b = (self.animations[k] for k, _ in ws[:2])
@@ -349,9 +357,24 @@ class AnimationGroup(Animation):
             out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
                               stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws),
                               deepens=any(c.deepens for _, c in ws), rigid=any(c.rigid for _, c in ws),
-                              level=all(c.level for _, c in ws),
+                              level=all(c.level for _, c in ws), places=ws[-1][1].places, keeps=ws[-1][1].keeps,
                               chain=_one_chain_of(ws), by=by, conflict=conflict))
         return out
+
+    def _window(self, k: int, c: Change) -> tuple:
+        """The part of the group's progress over which member `k` makes the change `c`."""
+        starts, ends, total = self._float_timings()
+        return tuple(self._reaches((starts[k] + w * (ends[k] - starts[k])) / total) if total else w for w in c.window)
+
+    def _reaches(self, share: float) -> float:
+        """The first progress at which `share` of the group's time is over."""
+        if self._linear() or not 0 < share < 1:
+            return share
+        lo, hi = 0.0, 1.0
+        for _ in range(50):
+            mid = (lo + hi) / 2
+            lo, hi = (lo, mid) if float(self.rate_func(mid)) >= share else (mid, hi)
+        return hi
 
     def _turns_after_stretch(self, writers: dict) -> None:
         """Refuses one member stretching a node unevenly and another turning it: inside

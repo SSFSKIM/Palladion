@@ -63,7 +63,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.compat import idioms
-from palladion.core import ExprPath, Path
+from palladion.core import PLACING, ExprPath, Path
 from palladion.expr import Expr, lift
 from palladion.ir import schema_fb as fb
 from palladion.theme import constants as C
@@ -312,8 +312,7 @@ class VMobject(VectorFamily, Mobject):
 
     def __init__(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
                  stroke_width=None, *, color=None, cap_style=None, joint_type=None, z_index=0, blend: str = "normal",
-                 key: str | None = None,
-                 expression_points: bool | None = None):
+                 shadow=None, glow=None, key: str | None = None, expression_points: bool | None = None):
         """Paint not given is the current theme's (Manim's defaults in the default theme:
         white, no fill, strokes of width 4 at full opacity, mitred at a limit of 10 with
         butt caps, as Cairo leaves them; `cap_style="round"` and `joint_type="round"` round
@@ -339,8 +338,7 @@ class VMobject(VectorFamily, Mobject):
                           stroke_opacity)
         if z_index:
             self.z_index = z_index
-        if blend != "normal":
-            self.set_blend(blend)
+        self._first_effects(shadow, glow, blend)
         self._unlowered = True  # its node is given the points once, when they are made
         try:
             self.generate_points()
@@ -1107,6 +1105,14 @@ class VMobject(VectorFamily, Mobject):
         """The points without a new path's lone start (which the next curve repeats)."""
         return self._outline[:-1] if self.has_new_path_started() else self._outline
 
+    def round_corners(self, radius: float = .5) -> VMobject:
+        """Rounds the corners of the shape, whatever its curves are: one too tight for `radius` takes the largest that
+        fits."""
+        from palladion.geometry.shapes import round_corners
+
+        round_corners(self, radius)
+        return self
+
     def set_points_as_corners(self, points) -> VMobject:
         points = self._local_array(points, new=True)
         return self._new_outline(_interleave(*(mm.interpolate(points[:-1], points[1:], t) for t in _THIRDS)))
@@ -1477,7 +1483,7 @@ class VMobject(VectorFamily, Mobject):
             self._T = other._T
         elif other is not self:
             _guard_edit(self)
-            for prop in ("translation", "rotation", "angle", "scale"):
+            for prop in PLACING:
                 setattr(self.node, prop, other.node.base(prop))
 
     def get_subcurve(self, a: float, b: float) -> VMobject:

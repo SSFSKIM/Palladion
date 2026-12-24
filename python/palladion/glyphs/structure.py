@@ -102,6 +102,8 @@ from pathlib import Path
 
 from palladion.mobject.typeset import MeasureProvider, TypesetRequest, measure_provider
 
+from .vector import VectorProvider, VectorRefused
+
 UNKNOWN = 0xFFFFFFFF
 
 
@@ -464,7 +466,7 @@ def typeset_tool() -> str | None:
     return p if os.path.isfile(p) else None
 
 
-class TypesetToolProvider(MeasureProvider):
+class TypesetToolProvider(VectorProvider, MeasureProvider):
     """Ink boxes and structure from `pld-measure`, the daemon's `measure` without the daemon,
     for equations and Tex paragraphs the in-process engine typesets and for texts (set on
     one line, as the daemon's provider sets them); cached by the whole semantic request
@@ -497,14 +499,25 @@ class TypesetToolProvider(MeasureProvider):
             got = self._cache[key] = self._ask(measure_item(request, structure=True))
         return got
 
+    def _vector(self, name, args, options):
+        from palladion.client import tool
+
+        try:
+            return getattr(tool, name)(*args, **options, exe=self.exe)
+        except tool.ToolError as e:
+            raise VectorRefused(str(e)) from None
+
     def _ask(self, item) -> Structure:
         from palladion.client import MeasureStatus, Math, TexParagraph, tool
 
         [(m, faces, _)] = tool.measure([item], self.exe)
         if not m.ok:
-            what = (repr(item.source) if isinstance(item, Math) else
-                    f"the Tex {item.source!r} in {item.environment!r}" if isinstance(item, TexParagraph) else
-                    f"the text {item.source!r}")
+            from palladion.tex.source import as_written
+
+            source = as_written(item.source)
+            what = (repr(source) if isinstance(item, Math) else
+                    f"the Tex {source!r} in {item.environment!r}" if isinstance(item, TexParagraph) else
+                    f"the text {source!r}")
             message = f" ({m.message})" if not isinstance(item, Math) and m.message else ""
             try:
                 status = MeasureStatus(m.status).name.title()

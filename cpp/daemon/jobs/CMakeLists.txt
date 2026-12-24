@@ -9,13 +9,13 @@ find_package(flatbuffers CONFIG REQUIRED)
 
 pld_library(pld_daemon_build SOURCES src/build.cpp src/layout.cpp src/layout_css.cpp src/layout_items.cpp
   src/layout_poses.cpp src/layout_state.cpp src/layout_text.cpp src/layout_avoid.cpp
-  src/opened_packages.cpp src/publish_order.cpp
-  DEPS pld_typeset pld_curve pld_daemon_item_outline pld_daemon_font_files pld_eval PUBLIC_DEPS pld_ir_build pld_ir)
+  src/opened_packages.cpp src/publish_order.cpp src/shader_stage.cpp
+  DEPS pld_shaderc pld_scene pld_typeset pld_curve pld_daemon_item_outline pld_daemon_font_files pld_eval PUBLIC_DEPS pld_ir_build pld_ir)
 
 pld_test(pld_daemon_build_test SOURCES tests/build_test.cpp tests/layout_test.cpp tests/layout_bytes_test.cpp
   tests/layout_avoid_test.cpp tests/layout_items_test.cpp tests/layout_members_test.cpp tests/layout_poses_test.cpp tests/layout_state_test.cpp
-  tests/layout_text_test.cpp tests/layout_travel_test.cpp tests/typeset_call_test.cpp
-  DEPS pld_daemon_build pld_daemon_lint pld_eval pld_curve pld_daemon_item_outline pld_typeset)
+  tests/layout_text_test.cpp tests/layout_travel_test.cpp tests/shader_stage_test.cpp tests/typeset_call_test.cpp
+  DEPS pld_shaderc pld_daemon_build pld_daemon_lint pld_eval pld_curve pld_daemon_item_outline pld_typeset)
 target_include_directories(pld_daemon_build_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # typeset_call.h, the layout stage's headers
 target_compile_definitions(pld_daemon_build_test PRIVATE
@@ -52,12 +52,12 @@ add_dependencies(pld_daemon_jobs_wire pld_daemon_jobs_generated)
 target_include_directories(pld_daemon_jobs_wire INTERFACE "${_gen}")
 target_link_libraries(pld_daemon_jobs_wire INTERFACE flatbuffers::flatbuffers)
 
-pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/chunks.cpp src/chunks_present.cpp src/chunks_loop.cpp src/frame_keys.cpp
+pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/chunks.cpp src/chunks_present.cpp src/chunks_loop.cpp src/frame_keys.cpp src/mixed.cpp
   src/loop_request.cpp src/pictures_present.cpp src/pictures_loop.cpp src/png.cpp src/box_filter.cpp src/caption.cpp
   DEPS pld_scene pld_package_source pld_coverage2d_frame pld_loop_engine pld_loop_sinks
   PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire pld_media pld_media_chunks)
 
-# loop_request.h: the frame loop's hardware encoder is there on Linux only.
+# loop_request.h: the frame loop's hardware encoder, where the platform's SDK is there to build it with.
 target_link_libraries(pld_daemon_jobs PRIVATE $<TARGET_NAME_IF_EXISTS:pld_loop_encoder>)
 target_compile_definitions(pld_daemon_jobs PRIVATE $<$<TARGET_EXISTS:pld_loop_encoder>:PLD_LOOP_ENCODER>)
 
@@ -111,7 +111,7 @@ target_include_directories(pld_daemon_session_build_test PRIVATE "${CMAKE_SOURCE
 # The jobs in process: refusals that come before a device (jobs_test) and the render-side ones
 # (jobs_gpu_test, on this host's device).
 pld_test(pld_daemon_jobs_test SOURCES tests/jobs_test.cpp DEPS pld_daemon_jobs pld_ir_build pld_graph
-  pld_exprnodes_layout)  # as frame_keys.h includes it
+  pld_exprnodes_layout pld_package_source)  # as frame_keys.h includes it
 target_include_directories(pld_daemon_jobs_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # frame_files.h
 pld_test(pld_daemon_jobs_gpu_test SOURCES tests/jobs_gpu_test.cpp tests/cache_jobs_gpu_test.cpp

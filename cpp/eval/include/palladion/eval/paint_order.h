@@ -122,6 +122,23 @@ std::vector<std::uint32_t> layers_over(std::uint32_t i, const Parent& parent, co
   return out;
 }
 
+/// The nodes whose Opacity fades what node i draws, itself first and each once: those above it, and, for a node that stands
+/// elsewhere, those that fade as one the groups its place lies in: each such group (`fades(n)`; package.fbs Opacity) with
+/// all above it. `parent` and `host` as layers_over takes them.
+template <class Parent, class Host, class Fades>
+std::vector<std::uint32_t> opacities_over(std::uint32_t i, const Parent& parent, const Host& host, const Fades& fades) {
+  std::vector<std::uint32_t> out;
+  bool own = true;
+  for (std::int32_t at = std::int32_t(i); at >= 0; own = false) {
+    if (own || fades(std::uint32_t(at)))
+      for (std::int32_t a = at; a >= 0 && std::find(out.begin(), out.end(), std::uint32_t(a)) == out.end(); a = parent(std::uint32_t(a)))
+        out.push_back(std::uint32_t(a));
+    while (const std::optional<std::uint32_t> by = host(std::uint32_t(at))) at = std::int32_t(*by);
+    at = parent(std::uint32_t(at));
+  }
+  return out;
+}
+
 /// Calls `emit` on the nodes under `siblings` that `shows` holds of, in paint order. `at(i)` is node i's EvaluatedNode,
 /// `children(i)` its children in node order, `part(i)` what it is to its parent. No Source is painted. A hidden node's
 /// subtree is hidden with it, and what stands beside the node is not: its own visibility says whether it shows

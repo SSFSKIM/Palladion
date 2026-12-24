@@ -151,6 +151,8 @@ class Expr(_NODES.Node):
             return "time"
         if self.op == Op.Read:
             return f"read({self.owner!r})"
+        if self.op == Op.Column and not self.args:
+            return f"{self.owner!r}"
         if depth is not None and depth <= 0:
             return "…"
         sub = None if depth is None else depth - 1
@@ -162,6 +164,8 @@ class Expr(_NODES.Node):
             args.append(a._render(sub, budget))
         if self.op == Op.Sampled:
             return f"sampled({self.owner!r}, {args[0] if args else '…'}, {self.index})"
+        if self.op == Op.Column:
+            return f"{self.owner!r} at {args[0] if args else '…'}"
         if self.op == Op.Loop:
             m = min(len(self.args) // 2, len(args))
             return f"Loop({self.index}, init=({', '.join(args[:m])}), update=({', '.join(args[m:])}))"
@@ -466,7 +470,7 @@ def read(target) -> Expr:
     return Expr(Op.Read, Type.F64, (), 0.0, 0, target)
 
 
-def sampled_function_bytes(domain_min: float, domain_max: float, values) -> bytes:
+def sampled_function_bytes(domain_min: float, domain_max: float, values, corners: bool = False) -> bytes:
     """A SampledFunction resource's bytes: `values` of shape (count,) or (count, dims),
     float64, sample-major. The one builder of that resource (a SampledCurve's and a
     SampledTable's), so equal samples are one resource whatever wrote them."""
@@ -484,6 +488,8 @@ def sampled_function_bytes(domain_min: float, domain_max: float, values) -> byte
     fb.SampledFunctionAddDomainMax(rb, float(domain_max))
     fb.SampledFunctionAddDims(rb, vals.shape[1])
     fb.SampledFunctionAddValues(rb, vec)
+    if corners:
+        fb.SampledFunctionAddCorners(rb, True)
     rb.Finish(fb.SampledFunctionEnd(rb))
     return bytes(rb.Output())
 
@@ -494,11 +500,16 @@ class SampledTable:
     content: equal and hashed by the digest of `resource_bytes()`, the exact buffer the
     package stores, so equal tables are one node and one resource.
 
+    A surface that reads it along `u` or `v` runs straight from sample to sample, and is lit as
+    smooth across them. `corners=True` says that it is folded there (a strip bent at each sample,
+    steps): each part between two samples is then lit by its own slope. It changes nothing but
+    that light: every value read is the same.
+
     Read with `sampled(table, x, component)`."""
 
-    __slots__ = ("domain_min", "domain_max", "dims", "_values", "_bytes", "_digest")
+    __slots__ = ("domain_min", "domain_max", "dims", "corners", "_values", "_bytes", "_digest")
 
-    def __init__(self, domain_min: float, domain_max: float, values) -> None:
+    def __init__(self, domain_min: float, domain_max: float, values, *, corners: bool = False) -> None:
         lo, hi = float(domain_min), float(domain_max)
         vals = np.array(values, dtype=np.float64)
         if vals.ndim == 1:
@@ -513,10 +524,10 @@ class SampledTable:
         with np.errstate(over="ignore", invalid="ignore"):
             if not np.isfinite(np.diff(vals, axis=0)).all():
                 raise ValueError("a sampled function's neighbouring samples have a finite difference")
-        data = sampled_function_bytes(lo, hi, vals)
+        data = sampled_function_bytes(lo, hi, vals, bool(corners))
         # Read from a copy of the stored samples that no one can make writable.
         vals = np.frombuffer(vals.astype("<f8").tobytes(), dtype="<f8").reshape(vals.shape)
-        for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("_values", vals),
+        for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("corners", bool(corners)), ("_values", vals),
                         ("_bytes", data), ("_digest", hashlib.sha256(data).digest())):
             object.__setattr__(self, name, v)
 
@@ -550,7 +561,9 @@ def sampled(table: SampledTable, x, component: int = 0) -> Expr:
     own argument the rounded position may fall just below it, giving the left segment
     at a fraction just under 1, so a caller that needs the sample itself reads the
     table, not this. Its binding
-    time is `x`'s. Evaluated on the CPU only: a parametric surface may not reach it."""
+    time is `x`'s. A parametric surface may read it anywhere: at one place for the whole
+    surface (a moment, a tracker's value) or along `u` and `v`, where the surface is lit as
+    smooth over the samples unless the table has `corners`."""
     if not isinstance(table, SampledTable):
         raise TypeError(f"sampled() reads a SampledTable, not {type(table).__name__}")
     try:
@@ -1169,7 +1182,8 @@ class Graph(_NODES.Graph):
         if self._meets(b):
             return b.ExprGraph(*self.records(tables))
         index = {id(e): i for i, e in enumerate(self.nodes)}
-        read_index = {r: i for i, r in enumerate(self.reads)}
+        read_index = {Op.Read: {r: i for i, r in enumerate(self.reads)},
+                      Op.Column: {c: i for i, c in enumerate(self.columns)}}
         offs = []
         for e in self.nodes:
             ops = [index[id(x)] for x in e.args]
@@ -1183,7 +1197,7 @@ class Graph(_NODES.Graph):
             fb.ExprNodeAddB(b, slots[1])
             fb.ExprNodeAddC(b, slots[2])
             fb.ExprNodeAddValue(b, e.value)
-            fb.ExprNodeAddIndex(b, read_index[e.owner] if e.op == Op.Read else e.index)
+            fb.ExprNodeAddIndex(b, read_index[e.op][e.owner] if e.op in read_index else e.index)
             if args is not None:
                 fb.ExprNodeAddArgs(b, args)
             if e.op == Op.Sampled:

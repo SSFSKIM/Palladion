@@ -56,7 +56,7 @@ from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import guard_score as _guard_score
 from palladion.rate import linear, smooth
 from palladion.mobject.handle import Mobject, family_nodes, take
-from palladion.core import Node
+from palladion.core import PLACING, Node
 from palladion.mobject import edits
 from palladion.mobject.plain_reads import SEQ
 
@@ -469,9 +469,19 @@ class Change:
     # It says what the property is to be (the turn and the size of a line whose ends are set), not by how much it
     # changes: a value it followed is let go, as a place is by a placement (`timeline.mapped`).
     places: bool = False
+    # What says how a move goes with others of its node that overlap it (`timeline.moves`). The part of its clip's
+    # progress that is its own: another member of its group can start later or end earlier.
+    window: tuple = (0.0, 1.0)
+    # It is a displacement, on top of what the moves before it give, whatever it reads: that stays as its clip found it.
+    adds: bool = False
+    # The writer (an animation) whose moves of this node stand still from this change's start, as far as they have come.
+    stops: object = None
     # A turn written on `rotation` that is about OUT, of a node that lies untilted in untilted owners: it leaves the node
     # untilted, so what a tilt would refuse may come after it.
     level: bool = False
+    # Expressions `places` ends on that go on following what they read, where any other argument of a move holds its end
+    # value: where an object that follows a value is put back (`mobject.pose`).
+    keeps: tuple = ()
 
     def of(self, value: Callable) -> Change:
         """This change with another `value`: `dataclasses.replace`, for one of every member."""
@@ -480,7 +490,7 @@ class Change:
         return new
 
 
-TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
+TRANSFORM = frozenset(PLACING)
 
 
 def moved(changes) -> dict:
@@ -866,6 +876,7 @@ class _Group(Item):
         _guard_score(f"{type(self).__name__}.add")
         for it in items:
             if not isinstance(it, Item):
+                refuse_passage(it)
                 raise TypeError(f"{type(self).__name__} holds animations, Sequential and Parallel, "
                                 f"not {type(it).__name__}")
         self.items.extend(items)
@@ -873,6 +884,12 @@ class _Group(Item):
         for it in items:
             _take_tree(it)
         return self
+
+
+def refuse_passage(given) -> None:
+    """Of a film's passage (`P.Dissolve`, `P.FadeThrough`) given where an animation is taken: what to write there."""
+    if (said := getattr(type(given), "in_a_scene", None)) is not None:
+        raise TypeError(f"{said}.")
 
 
 class GroupArgumentRefused(DiagnosticError, TypeError):

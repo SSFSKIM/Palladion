@@ -407,8 +407,8 @@ def test_derived_graphs_of_a_tracker_follow_it() -> None:
 
 
 def test_derived_graphs_of_a_tracker_are_resolved_by_the_engine(pld_ir_build) -> None:
-    # A package that builds must draw: the engine certifies both traced forms at two
-    # values of the tracker (a 1e-8 quotient it cannot: PLOT_UNRESOLVED).
+    # The engine certifies both traced forms at two values of the tracker (a 1e-8 quotient
+    # it cannot, and says so: PLOT_APPROXIMATE).
     for v in (0.5, 2.0):
         t = Tracker(key="k")
         t.value = (v, 0.0)
@@ -422,7 +422,7 @@ def test_derived_graphs_of_a_tracker_are_resolved_by_the_engine(pld_ir_build) ->
             p = pld_ir_build(s)
         assert p.returncode == 0, p.stderr
         q = pld_ir_build.snapshot(0)
-        assert q.returncode == 0, q.stderr
+        assert q.returncode == 0 and not q.stderr, q.stderr
 
 
 def test_a_descending_range_is_drawn_and_read_in_its_direction() -> None:

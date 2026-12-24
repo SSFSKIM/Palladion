@@ -202,13 +202,23 @@ eval::EvaluatedScene seen_at(const eval::SceneEvaluator& evaluator, const S::Com
   const eval::Beside beside(ordered, [&](std::uint32_t i) -> const eval::EvaluatedNode& { return s.nodes[i]; });
   const auto parent = [&](std::uint32_t i) { return c.nodes()->Get(i)->parent(); };
   const auto own = [&](std::uint32_t i) { return std::clamp(s.nodes[i][S::PropertyId::LayerOpacity][0], 0.0, 1.0); };
-  std::vector<double> layer(s.nodes.size(), 1);
+  std::vector<double> layer(s.nodes.size(), 1), there(s.nodes.size(), 1);
   for (std::uint32_t i = 0; i < s.nodes.size(); ++i) {  // parents precede children
-    if (beside.away(i))  // the fades of what it left and of what it stands in, each once
-      for (std::uint32_t a : eval::layers_over(i, parent, [&](std::uint32_t n) { return beside.host(n); })) layer[i] *= own(a);
-    else
-      layer[i] = own(i) * (parent(i) < 0 ? 1.0 : layer[std::size_t(parent(i))]);
-    s.nodes[i].opacity *= layer[i];
+    if (beside.away(i)) {  // the fades of what it left and of what it stands in, each once
+      const auto host = [&](std::uint32_t n) { return beside.host(n); };
+      for (std::uint32_t a : eval::layers_over(i, parent, host)) layer[i] *= own(a);
+      for (std::uint32_t a : eval::opacities_over(i, parent, host, [&](std::uint32_t n) { return evaluator.fades_as_one(n); })) {
+        std::int32_t up = std::int32_t(i);  // the opacity of those above it is in its own already
+        while (up > std::int32_t(a)) up = parent(std::uint32_t(up));
+        if (up != std::int32_t(a)) there[i] *= s.nodes[a][S::PropertyId::Opacity][0];
+      }
+    } else if (parent(i) < 0) {
+      layer[i] = own(i);
+    } else {
+      layer[i] = own(i) * layer[std::size_t(parent(i))];
+      there[i] = there[std::size_t(parent(i))];
+    }
+    s.nodes[i].opacity *= layer[i] * there[i];
   }
   return s;
 }
@@ -297,6 +307,14 @@ std::vector<Point> ink_points(const Contour& letter, const Outline& text) {
 bool ink_meets(const Contour& a, const Outline& A, const Contour& b, const Outline& B) {
   return a.box.meets(b.box) &&
          (crosses(a.points, b.points, b.box) || inside(B, a.points[0]) || inside(A, b.points[0]));
+}
+
+bool passes(const Outline& shape, const Point& p, double reach) {
+  for (const Contour& c : shape)
+    if (c.box.grown(reach).holds(Box{p[0], p[1], p[0], p[1]}))
+      for (std::size_t i = 0; i + 1 < c.points.size(); ++i)
+        if (distance(p, c.points[i], c.points[i + 1]) <= reach) return true;
+  return false;
 }
 
 bool strikes(const Contour& path, double half, const Contour& letter, const Outline& text) {

@@ -39,6 +39,7 @@
 #include "../src/backends.h"
 #include "../src/cache_file.h"
 #include "../src/pools.h"
+#include "../src/structures.h"
 #include "../src/watchdog.h"
 
 #include <vulkan/vulkan.h>
@@ -172,6 +173,7 @@ const Feature kFeatures[] = {
     // Read into the manifest; which of these join the class is fixed from what every vulkan_core executor has.
     PLD_FE(vertexPipelineStoresAndAtomics),  // the differential generator's vertex-stage writes
     PLD_FE(fullDrawIndexUint32),  // index values up to kMaxDrawIndexValue (DeviceLimits::maxDrawIndexValue)
+    PLD_FE(samplerAnisotropy),  // SamplerDesc
     PLD_F0(independentBlend, false),
     PLD_F0(sampleRateShading, false),
     PLD_F0(multiDrawIndirect, false),
@@ -180,7 +182,6 @@ const Feature kFeatures[] = {
     PLD_F0(shaderFloat64, false),
     PLD_F0(imageCubeArray, false),
     PLD_F0(depthClamp, false),
-    PLD_F0(samplerAnisotropy, false),
     PLD_F(f11, storageBuffer16BitAccess, false),
     PLD_F(f12, storageBuffer8BitAccess, false),
     PLD_F(f12, shaderInt8, false),
@@ -206,6 +207,7 @@ VkFormat toVk(Format f) {
         case Format::R8Unorm: return VK_FORMAT_R8_UNORM;
         case Format::RG8Unorm: return VK_FORMAT_R8G8_UNORM;
         case Format::RGBA8Unorm: return VK_FORMAT_R8G8B8A8_UNORM;
+        case Format::RGBA8UnormSrgb: return VK_FORMAT_R8G8B8A8_SRGB;
         case Format::BGRA8Unorm: return VK_FORMAT_B8G8R8A8_UNORM;
         case Format::R16Unorm: return VK_FORMAT_R16_UNORM;
         case Format::RG16Unorm: return VK_FORMAT_R16G16_UNORM;
@@ -214,6 +216,7 @@ VkFormat toVk(Format f) {
         case Format::RGBA16Float: return VK_FORMAT_R16G16B16A16_SFLOAT;
         case Format::R32Uint: return VK_FORMAT_R32_UINT;
         case Format::RG32Uint: return VK_FORMAT_R32G32_UINT;
+        case Format::RGBA32Uint: return VK_FORMAT_R32G32B32A32_UINT;
         case Format::R32Float: return VK_FORMAT_R32_SFLOAT;
         case Format::RG32Float: return VK_FORMAT_R32G32_SFLOAT;
         case Format::RGBA32Float: return VK_FORMAT_R32G32B32A32_SFLOAT;
@@ -223,7 +226,7 @@ VkFormat toVk(Format f) {
     return VK_FORMAT_UNDEFINED;
 }
 bool isDepth(Format f) { return f == Format::Depth32Float; }
-bool isUint(Format f) { return f == Format::R32Uint || f == Format::RG32Uint; }
+bool isUint(Format f) { return f == Format::R32Uint || f == Format::RG32Uint || f == Format::RGBA32Uint; }
 
 VkImageUsageFlags imageUsage(const TextureDesc& d) {
     VkImageUsageFlags u = 0;
@@ -406,10 +409,7 @@ struct RayCalls {
     }
 };
 
-// A VkAccelerationStructureKHR: a handle over a range of a buffer, with no memory of its own. The backend keeps those it
-// made, by range, until their buffer is freed (whatever slots and products its memory served meanwhile), so that a frame
-// whose structures lie where an earlier one's lay makes none. A list holds the ones it names until its submission has
-// ended.
+// A VkAccelerationStructureKHR: a handle over a range of a buffer, with no memory of its own (src/structures.h).
 struct VkStructure {
     ~VkStructure() {
         countDriver(DriverOp::Released, DriverClass::Structure);
@@ -420,39 +420,6 @@ struct VkStructure {
     VkAccelerationStructureKHR object = VK_NULL_HANDLE;
     VkDeviceAddress address = 0;
 };
-struct StructureKey {
-    uint64_t offset = 0, bytes = 0;
-    bool top = false;
-    auto operator<=>(const StructureKey&) const = default;
-};
-struct BufferStructures {
-    struct Entry {
-        std::shared_ptr<VkStructure> s;
-        uint64_t used = 0;  // larger: named later
-    };
-    std::map<StructureKey, Entry> of;
-    size_t sweepAt = 256;
-    // Lets go of every structure whose memory a later one took, into `gone`: what sizes that keep changing would pile up.
-    // One that may still be asked, or named by a kept top-level structure, has no later one over it.
-    void sweep(std::vector<std::shared_ptr<VkStructure>>& gone) {
-        std::vector<std::pair<uint64_t, StructureKey>> late;
-        for (const auto& [k, e] : of) late.push_back({e.used, k});
-        std::sort(late.rbegin(), late.rend());
-        std::map<uint64_t, uint64_t> taken;  // disjoint ranges, first byte to past the last
-        for (const auto& [used, k] : late) {
-            uint64_t a = k.offset, b = k.offset + k.bytes;
-            auto it = taken.upper_bound(a);
-            if (it != taken.begin() && std::prev(it)->second > a) --it;
-            if (it != taken.end() && it->first < b) {
-                gone.push_back(std::move(of.at(k).s)), of.erase(k);
-                for (; it != taken.end() && it->first < b; it = taken.erase(it)) a = std::min(a, it->first), b = std::max(b, it->second);
-            }
-            taken[a] = b;
-        }
-        sweepAt = std::max<size_t>(256, 2 * of.size());
-    }
-};
-
 class VkBackend;
 
 struct VkBuf {
@@ -515,6 +482,7 @@ public:
     void drawIndexed(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t, uint32_t, uint32_t) override;
     void buildBottom(std::span<const BottomView>) override;
     void buildTop(const TopView&) override;
+    void references(std::span<const StructureView>, std::byte* to) override;
     void compactedSizes(std::span<const StructureView>, const BuildBytes& to) override;
     void compact(const StructureView& from, const StructureView& into) override;
     uint64_t structureHandle(const StructureView&) override;
@@ -535,15 +503,7 @@ public:
     std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, query)
     uint32_t queries = 0;
     uint32_t sizesAsked = 0;                            // of set.sizes
-    // The objects its commands name, by where they are: a scene names the same few thousands of times.
-    struct Range {
-        uint64_t buffer, offset, bytes;
-        bool operator==(const Range&) const = default;
-        struct Hash {
-            size_t operator()(const Range& r) const { return size_t((r.buffer ^ r.offset * 31) * 0x9E3779B97F4A7C15ull >> 16); }
-        };
-    };
-    std::unordered_map<Range, std::shared_ptr<VkStructure>, Range::Hash> structures, topStructures;
+    ListStructures<VkStructure> structures;  // the objects its commands name
 };
 
 class VkBackend final : public BackendImpl {
@@ -704,6 +664,7 @@ public:
     bool tellsBudget = false;  // VK_EXT_memory_budget
     VkDescriptorSetLayout tableLayout = VK_NULL_HANDLE;
     VkDescriptorPool tablePool = VK_NULL_HANDLE;
+    std::array<VkSampler, kSamplers> samplers{};
     VkDescriptorSet tableSet = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkPipelineCache cache = VK_NULL_HANDLE;
@@ -772,7 +733,7 @@ private:
     // recorded on any thread takes no lock a submission, an allocation or the completion thread holds while it works.
     // structuresM (the structures' objects) is another.
     mutable std::mutex m, setsM, tableM, viewsM, structuresM;
-    std::unordered_map<VkBuffer, BufferStructures> structures;  // under structuresM
+    std::unordered_map<VkBuffer, BufferStructures<VkStructure>> structures;  // under structuresM
     uint64_t structureUses = 0;                                 // under structuresM: BufferStructures::Entry::used
     std::atomic<uint64_t> nextId{0};
     std::unordered_map<uint64_t, VkBuf> buffers;  // by allocation id
@@ -1168,6 +1129,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         F.rays.maxGeometries = uint32_t(std::min<uint64_t>(pRay.maxGeometryCount, ~0u));
         F.rays.maxTriangles = pRay.maxPrimitiveCount;
         F.rays.maxInstances = pRay.maxInstanceCount;
+        F.rays.setTransforms = true;
     }
     // Surfaces another API reads (export.h): the buffers makeBuffer makes for them, exportable as opaque descriptors.
     if (hasExt(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) {
@@ -1378,14 +1340,38 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     pli.pPushConstantRanges = &range;
     if (vkCreatePipelineLayout(dev, &pli, nullptr, &layout) != VK_SUCCESS) return fail("no pipeline layout");
 
+    // The samplers there are, for good, each at its index (samplerIndex).
+    if (samplerCap < kSamplers) return fail(std::string(props.deviceName) + " has too few samplers");
+    for (uint32_t i = 0; i < kSamplers; ++i) {
+        const SamplerDesc d = samplerAt(i);
+        const auto wrap = [](Wrap w) {
+            return w == Wrap::Clamp ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+                                    : w == Wrap::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+        };
+        VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        si.magFilter = d.squares ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        si.minFilter = VK_FILTER_LINEAR;
+        si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        si.addressModeU = wrap(d.u), si.addressModeV = wrap(d.v), si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        si.anisotropyEnable = want.f2.features.samplerAnisotropy;
+        si.maxAnisotropy = si.anisotropyEnable ? std::min(16.0f, props.limits.maxSamplerAnisotropy) : 1.0f;
+        si.maxLod = VK_LOD_CLAMP_NONE;
+        if (vkCreateSampler(dev, &si, nullptr, &samplers[i]) != VK_SUCCESS) return fail("no sampler");
+        const VkDescriptorImageInfo ii{samplers[i], VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w.dstSet = tableSet, w.dstBinding = 0, w.dstArrayElement = i;
+        w.descriptorCount = 1, w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER, w.pImageInfo = &ii;
+        vkUpdateDescriptorSets(dev, 1, &w, 0, nullptr);
+    }
+
     // The memory types an optimal image of the layer's formats may take (a frame's texture arena is one of them).
     for (Format f : {Format::R8Unorm, Format::RG8Unorm, Format::RGBA8Unorm, Format::RGBA16Float, Format::R32Uint,
-                     Format::R32Float, Format::RGBA32Float, Format::Depth32Float}) {
+                     Format::R32Float, Format::RGBA32Float, Format::Depth32Float, Format::RGBA8UnormSrgb}) {
         TextureDesc d;
         d.format = f, d.width = d.height = 64;
         d.usage = isDepth(f) ? kTexDepthTarget | kTexSampled | kTexCopySrc
                              : kTexSampled | kTexColorTarget | kTexCopySrc | kTexCopyDst |
-                                   (f == Format::R8Unorm || f == Format::RG8Unorm ? 0 : kTexStorage);
+                                   (f == Format::R8Unorm || f == Format::RG8Unorm || f == Format::RGBA8UnormSrgb ? 0 : kTexStorage);
         const VkImageCreateInfo ci = imageInfo(d);
         VkDeviceImageMemoryRequirements q{VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
         q.pCreateInfo = &ci;
@@ -1461,6 +1447,7 @@ VkBackend::~VkBackend() {
     vkDestroyPipelineLayout(dev, layout, nullptr);
     vkDestroyDescriptorPool(dev, tablePool, nullptr);
     vkDestroyDescriptorSetLayout(dev, tableLayout, nullptr);
+    for (VkSampler s : samplers) vkDestroySampler(dev, s, nullptr);
     vkDestroyDevice(dev, nullptr);
     if (messenger) {
         auto destroy = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
@@ -1617,7 +1604,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
 
 void VkBackend::destroyBuffer(VkBuf& b) {
     if (facts_.rays.enabled && b.buffer) {  // its structures' objects first: nothing in flight names them any more
-        BufferStructures gone;
+        BufferStructures<VkStructure> gone;
         std::lock_guard<std::mutex> l(structuresM);
         if (auto it = structures.find(b.buffer); it != structures.end()) gone = std::move(it->second), structures.erase(it);
     }
@@ -1737,10 +1724,18 @@ void VkBackend::recordCopies(VkCommandBuffer cb, std::span<const Command> cmds, 
             if (u.texture) {
                 VkTex* t = tex(u.target.texture);
                 if (!t) continue;
-                VkBufferImageCopy r{};
-                r.imageSubresource = {aspectOf(u.desc.format), 0, 0, std::max(1u, u.desc.layers)};
-                r.imageExtent = {std::max(1u, u.desc.width), std::max(1u, u.desc.height), 1};
-                vkCmdCopyBufferToImage(cb, src, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+                std::vector<VkBufferImageCopy> levels(std::max(1u, u.desc.levels));
+                TextureDesc one = u.desc;  // a level by itself
+                one.levels = 1;
+                VkDeviceSize at = 0;
+                for (uint32_t l = 0; l < levels.size(); ++l) {
+                    one.width = std::max(1u, u.desc.width >> l), one.height = std::max(1u, u.desc.height >> l);
+                    levels[l].bufferOffset = at;
+                    levels[l].imageSubresource = {aspectOf(one.format), l, 0, std::max(1u, one.layers)};
+                    levels[l].imageExtent = {one.width, one.height, 1};
+                    at += textureBytes(one);
+                }
+                vkCmdCopyBufferToImage(cb, src, t->image, VK_IMAGE_LAYOUT_GENERAL, uint32_t(levels.size()), levels.data());
             } else {
                 const VkBufferCopy r{0, u.offset, u.bytes};
                 vkCmdCopyBuffer(cb, src, reinterpret_cast<VkBuffer>(u.target.buffer), 1, &r);
@@ -2230,7 +2225,7 @@ VkList::~VkList() {
 void VkList::giveBack() {
     if (!ended) return;
     b.giveSet(std::exchange(set, CmdSet{}));
-    structures.clear(), topStructures.clear();
+    structures.clear();
 }
 
 void VkList::barriers(std::span<const Command> cmds) {
@@ -2510,8 +2505,8 @@ std::shared_ptr<VkStructure> VkBackend::structureOver(const StructureView& v) {
     made->address = ray.address(dev, &ai);
     std::vector<std::shared_ptr<VkStructure>> gone;  // let go of after the lock
     std::lock_guard<std::mutex> l(structuresM);
-    BufferStructures& bs = structures[buffer];
-    auto& e = bs.of.emplace(key, BufferStructures::Entry{made, 0}).first->second;
+    BufferStructures<VkStructure>& bs = structures[buffer];
+    auto& e = bs.of.emplace(key, BufferStructures<VkStructure>::Entry{made, 0}).first->second;
     e.used = ++structureUses;
     const std::shared_ptr<VkStructure> s = e.s;
     if (bs.of.size() >= bs.sweepAt) bs.sweep(gone);
@@ -2519,12 +2514,7 @@ std::shared_ptr<VkStructure> VkBackend::structureOver(const StructureView& v) {
 }
 
 VkStructure* VkList::structure(const StructureView& v) {
-    auto& named = v.top ? topStructures : structures;
-    const Range at{v.slot.buffer, v.slot.offset + v.offset, v.bytes};
-    if (auto it = named.find(at); it != named.end()) return it->second.get();
-    auto s = b.structureOver(v);
-    if (!s) return nullptr;
-    return named.emplace(at, std::move(s)).first->second.get();
+    return structures.find(v, [&] { return b.structureOver(v); });
 }
 
 uint64_t VkList::structureHandle(const StructureView& v) {
@@ -2563,35 +2553,44 @@ void VkList::buildBottom(std::span<const BottomView> builds) {
 }
 
 void VkList::buildTop(const TopView& v) {
-    static_assert(sizeof(VkAccelerationStructureInstanceKHR) == 64);
+    static_assert(sizeof(VkAccelerationStructureInstanceKHR) == sizeof(InstanceRecord) &&
+                  offsetof(VkAccelerationStructureInstanceKHR, accelerationStructureReference) ==
+                      offsetof(InstanceRecord, structure) &&
+                  VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR == 1 &&
+                  VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR == 4 && VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR == 8);
     const VkStructure* s = nullptr;
     for (size_t i = 0; i < v.instances.size(); ++i) {
         const Instance& in = v.instances[i];
         // Instances of one mesh mostly follow one another.
-        if (const StructureView &x = v.structures[i], &y = v.structures[i ? i - 1 : 0];
-            !s || x.slot.buffer != y.slot.buffer || x.slot.offset + x.offset != y.slot.offset + y.offset || x.bytes != y.bytes)
-            s = structure(x);
+        if (!s || !samePlace(v.structures[i], v.structures[i - 1])) s = structure(v.structures[i]);
         if (!s) return;  // noted
-        VkAccelerationStructureInstanceKHR r{};
-        std::memcpy(&r.transform, in.transform, sizeof r.transform);  // three rows of four, as the layer's
-        r.instanceCustomIndex = in.index;
-        r.mask = in.mask;
-        VkGeometryInstanceFlagsKHR f = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
-        if (in.opacity == Instance::Opacity::Opaque) f |= VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;
-        if (in.opacity == Instance::Opacity::NonOpaque) f |= VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR;
-        r.flags = f & 0xFF;
-        r.accelerationStructureReference = s->address;
+        InstanceRecord r;
+        std::memcpy(r.transform, in.transform, sizeof r.transform);
+        r.index = in.index | uint32_t(in.mask) << 24;
+        r.flags = instanceFlags(in.opacity) << 24;
+        r.structure = s->address;
         std::memcpy(v.recordsCpu + i * sizeof r, &r, sizeof r);
     }
+    if (!v.recordsCpu)
+        for (const StructureView& x : v.structures)
+            if (!structure(x)) return;  // noted; the list keeps each until its submission has ended
     const VkStructure* into = structure(v.into);
     if (!into) return;
     const VkAccelerationStructureGeometryKHR g = instanceGeometry(v.records.address());
     VkAccelerationStructureBuildGeometryInfoKHR info = buildInfo(*v.desc, &g, 1);
     info.dstAccelerationStructure = into->object;
     info.scratchData.deviceAddress = v.scratch.address();
-    const VkAccelerationStructureBuildRangeInfoKHR range{uint32_t(v.instances.size()), 0, 0, 0};
+    const VkAccelerationStructureBuildRangeInfoKHR range{v.count, 0, 0, 0};
     const VkAccelerationStructureBuildRangeInfoKHR* ranges = &range;
     b.ray.build(set.cb, 1, &info, &ranges);
+}
+
+void VkList::references(std::span<const StructureView> from, std::byte* to) {
+    for (const StructureView& v : from) {
+        const VkStructure* s = structure(v);
+        if (!s) return;
+        std::memcpy(to, &s->address, 8), to += 8;
+    }
 }
 
 void VkList::compactedSizes(std::span<const StructureView> from, const BuildBytes& to) {
