@@ -120,7 +120,7 @@ straight).
 from __future__ import annotations
 
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -207,7 +207,7 @@ def _plane_linear(glyph) -> np.ndarray:
     and its owners', read only where it acts on the plane, the glyph's points having no
     depth (a scale in depth that varies in time is not read). A part of it that varies in
     time is refused: Manim keys the points as they stand."""
-    from palladion.mobject.frame import quaternion_matrix
+    from palladion.core.properties import linear_part
     from palladion.mobject.membership import scene_linear
 
     node = glyph.node
@@ -221,11 +221,11 @@ def _plane_linear(glyph) -> np.ndarray:
                 f"{what} is not a number Python holds ({e}): give it a number before the play, or morph the two "
                 "objects with ReplacementTransform") from e
 
-    R = read("its node's rotation", lambda: quaternion_matrix(node.base("rotation")))
+    q = read("its node's rotation", lambda: [float(v) for v in node.base("rotation")])
     a = read("its node's angle", lambda: float(node.base("angle")))
+    across = read("its node's skew", lambda: float(node.base("skew")[0]))
     sx, sy = read("its node's scale", lambda: [float(k) for k in list(node.base("scale"))[:2]])
-    c, s = np.cos(a), np.sin(a)
-    M = (np.asarray(R, dtype=float) @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]))[:, :2] * [sx, sy]
+    M = np.array(linear_part(q, a, (across, 0.0, 0.0), (sx, sy, 1.0)))[:, :2]
     A = read("the transform of an owner that draws it", lambda: scene_linear(glyph))
     return M if A is None else np.asarray(A, dtype=float) @ M
 
@@ -268,6 +268,8 @@ class _Matched(Morphing):
 class TransformMatchingShapes(ManimAnimation):
     """Transforms the members of `mobject` into the members of `target_mobject` that have
     the same shape, and fades the rest (the module's docstring)."""
+
+    _changes_shape = True
 
     key_map = ScoreValue()
     _member = ScoreValue()
@@ -494,8 +496,8 @@ class TransformMatchingShapes(ManimAnimation):
         on = [] if self._ready()[0] else [self.target_mobject]
         return [*on, *self._morph._carrier(), *(h for a in self._pieces() for h in a.introduces())]
 
-    def _out_of(self) -> dict:
-        return self._morph._out_of()
+    def _out_of(self, end: bool = False) -> dict:
+        return self._morph._out_of(end)
 
     def _takes_place_of(self):  # `FadeTransform._takes_place_of`
         return self.mobject
@@ -516,13 +518,18 @@ class TransformMatchingShapes(ManimAnimation):
         return self._morph._writes_own_clips()
 
     def changes(self):
-        out = [c for a in self._ready()[1] for c in a.changes()]
+        out = []
+        for a in self._ready()[1]:  # what fades in is in Manim a copy: the target itself comes on at the end, or is there
+            its = a.changes()
+            out += its if not isinstance(a, FadeIn) else [
+                replace(c, tween=None, finish=lambda cur: cur) for c in its if not self._shows(c.node)]
         for a in self._pieces():  # the target's own pieces, which its copy stands for until then
             out += [Change(n, "opacity", lambda p, cur: (0.0,), finish=lambda cur: cur)
                     for n in family_nodes_outermost(a.target_mobject)]
         return out
 
     def _plan(self, compiler) -> None:
+        self._shows = lambda node: compiler.lens.stays(self, node)
         if self._ready()[0]:
             self._morph._plan_as(compiler, self)
         else:

@@ -275,14 +275,12 @@ read past the play, so it is refused there, each refusal ending with its one rem
 (`_check_drawn`); a stateless follower is right again once the play ends, and stays a named
 difference:
 
-- A replacement's source (`ReplacementTransform`, `ClockwiseTransform`,
-  `CounterclockwiseTransform`, the matched parts of `TransformMatchingShapes`) reads its
-  own place and style through the play, where Manim's moves and restyles in place towards
-  the target's. (A `Transform`'s source changes in place, and so does a `TransformFromCopy`'s
-  target: a read of one is a read of what is drawn.)
-- After a `ReplacementTransform` (or a subclass's) Manim's source, off the scene, keeps the
-  target's place and style, and here it keeps its own: a read of it there is refused,
-  stateful or not, and the remedy reads the target instead.
+- A read of the box or the paint of a replacement's source (`ReplacementTransform` and its kinds, the matched parts of
+  `TransformMatchingShapes`) goes over to what takes its place (`timeline.followers`). Any other read of it, of a point
+  or of the node's own numbers, is of the source as it was, where Manim's moves and restyles in place towards the target:
+  it is refused after the play, and during it by a stateful write, and the remedy reads the target instead. (A
+  `Transform`'s source changes in place, and so does a `TransformFromCopy`'s target: a read of one is a read of what is
+  drawn.)
 - A read of paint opacity (`get_fill_opacity()`, `get_stroke_opacity()`) does not follow a
   fade of its node or an ancestor: the fade writes the node's opacity, which those reads do
   not include, so it is refused unless that opacity is held at 0 through the fade. A read
@@ -3892,6 +3890,7 @@ def _drawn_elsewhere(compiler) -> list:
 
 
 _PAINT_OPACITY = ("fill_opacity", "stroke_opacity")
+PAINT = (*_PAINT_OPACITY, "fill_color", "stroke_color", "stroke_width")
 
 
 def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, upd: str, drawn: list,
@@ -3925,7 +3924,7 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
             empty = None
             kept = _family_ids(tgt) if after else set()
             mine = _drawn_nodes(src, tgt, kept)
-            if not any(_takes(r, mine) for r in reads):
+            if not any(_takes(r, mine) and not _goes_over(r) for r in reads):
                 empty = next((m for m in _pointless(src, kept) if id(m) in pw.write.reached), None)
                 if empty is None:
                     continue
@@ -3964,6 +3963,12 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
                         f"node's opacity, which a read of {prop} does not include, where Manim's fade changes "
                         f"{prop} itself. {attach(it)}")
             x = x.parent
+
+
+def _goes_over(read) -> bool:
+    """Whether a read of what something takes the place of is of that from there on (`timeline.followers`): of a box, or
+    of the paint."""
+    return read[1].endswith("_box") or read[2] in PAINT
 
 
 def _takes(read, mine: set) -> bool:

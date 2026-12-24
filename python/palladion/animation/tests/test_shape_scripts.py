@@ -348,9 +348,8 @@ class Script:
                     busy("replace") or ("starts", i, start) in self.until):
             return  # refused by name, or (moves) composed by `timeline.moves`
         for j in its:
-            self.until["move" if moves else what, j] = span.end
-            if what != "colour":
-                self.until["move", j] = span.end
+            for kind in {"move" if moves else what, *(() if what == "colour" else ("move",))}:
+                self.until[kind, j] = max(span.end, self.until.get((kind, j), 0))
         self.said.append((what, its, start, span.end, rate))
         if what in ("transform", "replace"):
             self.until["starts", i, start] = 0

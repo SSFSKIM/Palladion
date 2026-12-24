@@ -31,8 +31,6 @@ import itertools
 
 import numpy as np
 
-from palladion.core.nodes import redrawn
-
 from . import running
 from .updaters import UpdaterRefused, _where
 
@@ -59,6 +57,11 @@ class _Record:
 
     _box = _V._box
     _turned_box = _V._turned_box
+    _edited_box = _V._edited_box
+    _where_followed = _V._where_followed
+    _taken_along = _V._taken_along
+    _goes_by = _V._goes_by
+    _paths_drawn = _V._paths_drawn
     _owner_views = _V._owner_views
     _shift_own = _V._shift_own
     _affine_own = _V._affine_own
@@ -484,7 +487,7 @@ class Call:
         if h._pts.dtype == object:
             self.refuse(UpdaterRefused(f"{self.who()} reads the points of {h!r}, whose points are expressions, "
                                        "while it steps; the bake reads points that are numbers."))
-        if any(c.prop.name in ("geometry", "trim_start", "trim_end", "dash_offset") for c in node.clips()) or redrawn(node):
+        if any(c.prop.name in ("geometry", "trim_start", "trim_end", "dash_offset") for c in node.clips()) or running.redrawn(self.reads, node):
             self.refuse(self._unserved(f"the points of {h!r}"))
         r = self.view(h)
         if any(ov._ops for ov in r._owner_views()):
@@ -545,7 +548,7 @@ class Call:
                        for n, v in r._paint.items()]
             targets += list(r._values.items())
             got += _toward_changes(self.builder, 0, 1, node, targets)
-            if got:
+            if got := [c for c in got if not c.silent]:
                 out.append((r._real, got))
         return out
 

@@ -11,6 +11,8 @@ import pytest
 
 import palladion as P
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401
+from palladion.animation.tests.golden import Evaluated
+from palladion.animation.tests.ink import outlines
 from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
 from palladion.layout.areas import Area
 from palladion.mobject import using_measure_provider
@@ -744,23 +746,23 @@ def test_names_in_another_order_come_and_go_each_in_its_place(release, pld_ir, t
 
 
 @pytest.mark.parametrize("counts", [(2, 2), (2, 3)])
-def test_a_change_of_bars_with_something_drawn_between_them_is_refused_whatever_their_number(counts) -> None:
-    def scene(z=(0, 0), between=False):
-        a, b = ({(k + .5) / n: 1. for k in range(n)} for n in counts)
-        ax = axes(a, b)
-        first, second, dot = ax.plot_bars(a), ax.plot_bars(b), P.Dot()
-        for bar, level in zip(first, z):
-            bar.set_z_index(level)
-        s = Scene(fps=30)
-        s.add(*((first[.25], dot, first[.75]) if between else (first, dot)))
-        s.play(P.ReplacementTransform(first, second))
-        return s
-
-    with pytest.raises(NotImplementedError, match=r"in 2 z_index bands .*or give the members one z_index"):
-        scene(z=(0, 4)).to_wire()
-    with pytest.raises(NotImplementedError, match="between them in the paint order"):
-        scene(between=True).to_wire()
-    scene().to_wire()
+@pytest.mark.parametrize("how", ["between", "in front", "over it by z_index"])
+def test_what_lies_between_bars_stays_between_them_as_they_change(counts, how, pld_ir, tmp_path) -> None:  # noqa: F811
+    """What draws the leftmost bar lies where the first old one lay, the rightmost where the last lay."""
+    a, b = ({(k + .5) / n: 1. for k in range(n)} for n in counts)
+    ax = axes(a, b)
+    first, second, dot = ax.plot_bars(a), ax.plot_bars(b), P.Dot(key="dot")
+    s = Scene(fps=30)
+    if how == "over it by z_index":
+        dot.set_z_index(2), first[.75].set_z_index(4)
+    s.add(*((first[.25], dot, first[.75]) if how == "between" else (first, dot)))
+    s.play(P.ReplacementTransform(first, second))
+    ev = Evaluated(pld_ir, s, tmp_path)
+    for f in (0, 15, 30):
+        drawn = outlines(ev, f)
+        x = [points[:, 0].mean() for _, points, _ in drawn]
+        over = [i for i, *_ in drawn].index(ev.index[id(dot.node)])
+        assert x.index(min(x)) < over and (x.index(max(x)) > over) == (how != "in front"), (f, x, over)
 
 
 def test_bars_of_another_number_change_one_after_another_where_asked(release, pld_ir, tmp_path) -> None:

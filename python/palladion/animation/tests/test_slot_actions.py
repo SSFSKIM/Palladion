@@ -41,7 +41,7 @@ def _order(ev, f):
     return sorted(ev.drawn(f), key=lambda key: paint_key(ev.node(key, f)))
 
 
-def test_a_selection_neither_claims_an_owners_slot_nor_places_its_members(pld_ir, tmp_path):
+def test_a_selection_acts_on_what_stands_in_it_and_changes_no_other_group(pld_ir, tmp_path):
     a, b, c, d = (P.Square(key=key) for key in "abcd")
     row, selection = P.VGroup(a, b), P.VGroup(a, d)
     s = P.Scene(fps=10)
@@ -51,11 +51,11 @@ def test_a_selection_neither_claims_an_owners_slot_nor_places_its_members(pld_ir
     ev = Evaluated(pld_ir, s, tmp_path)
     assert row[0] is selection[0] is a
     for f in range(10):
-        assert _order(ev, f) == ["a", "b", "d"]
+        assert ev.drawn(f) == ["a", "b", "d"]
     for f in range(20, 40):
-        assert _order(ev, f) == ["c", "b", "d"]
-        np.testing.assert_allclose(ev.points("c", f), ev.points("c", 20), atol=1e-6)
-        np.testing.assert_allclose(ev.points("d", f), ev.points("d", 20) + P.UP * min(1., (f - 20) / 10), atol=1e-6)
+        assert ev.drawn(f) == ["c", "b", "d"]
+        for key in "cd":
+            np.testing.assert_allclose(ev.points(key, f), ev.points(key, 20) + P.UP * min(1., (f - 20) / 10), atol=1e-6)
     assert ev.drawn(40) == ["d"]
 
 
@@ -71,7 +71,7 @@ def test_a_hidden_member_does_not_dissolve_or_restack_the_owner(hide_before, pld
     ev = Evaluated(pld_ir, s, tmp_path)
     visible = "c" if hide_before else "b"
     for f in range(20, 40):
-        assert _order(ev, f) == [visible, "d"]
+        assert ev.drawn(f) == [visible, "d"]
     assert ev.prop(visible, "scale", 25)[0] == pytest.approx(1.2)
     assert ev.drawn(40) == ["d"]
 
@@ -118,7 +118,7 @@ def test_a_detached_effect_is_not_a_placement_even_without_a_replacement(grouped
     effect = P.Indicate(P.VGroup(a, b))
     s.timeline = P.Sequential(P.FadeOut(a), P.AnimationGroup(effect) if grouped else effect, P.Wait(.2))
     ev = Evaluated(pld_ir, s, tmp_path)
-    assert _order(ev, 15) == ["b", "d"]
+    assert ev.drawn(15) == ["b", "d"]
 
 
 @pytest.mark.parametrize("case", ["hidden", "grouped", "lagged", "introduced"])
@@ -153,13 +153,13 @@ def test_the_end_of_a_parallel_and_next_start_are_one_presence_cut(pld_ir, tmp_p
     target = P.Circle(key="target")
     s = P.Scene(fps=10)
     s.add(a)
-    # A matching target contains a, so it arrives at the end of
-    # the first play and departs again at the start of the second.
+    # A matching target contains a, so it arrives in the first play and departs again at the start
+    # of the second, where the other one takes its place.
     s.timeline = P.Sequential(
         P.Parallel(P.TransformMatchingShapes(a, P.VGroup(a)), P.Wait(1)),
-        P.Parallel(P.ReplacementTransform(a, target, key="next"), P.Wait(1)),
+        P.Parallel(P.ReplacementTransform(a, target), P.Wait(1)),
         P.Wait(.2))
     ev = Evaluated(pld_ir, s, tmp_path)
     for f in range(10, 22):
         assert not ev.visible("a", f)
-        assert ev.visible("target", f) == (f >= 20)
+        assert ev.visible("target", f)

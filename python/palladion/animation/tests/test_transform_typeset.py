@@ -1,9 +1,9 @@
 """A morph of typeset subjects (C3 V5 M3): the morph names both ends (`_members_needed`),
 and the hand-over declares an equation's or a text's glyphs before any play prepares,
 so its pairs are glyphs, as Manim's `Transform` pairs the glyph paths (an undeclared equation would be one member, a node
-drawn by glyph children, which no morph can take as an end). pld-ir evaluates no
-glyph-drawn equation until K9.b, so the pairing is checked on the wire against Manim's
-(`v5_transform_typeset`)."""
+drawn by glyph children, which no morph can take as an end). The pairing is checked against
+Manim's (`v5_transform_typeset`) on structures that need no daemon; `test_transform_typeset_build`
+has the drawn frames."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def _provider(kind: str):
 @pytest.mark.parametrize("cls_name", ["ReplacementTransform", "TransformFromCopy"])
 @pytest.mark.parametrize("kind", ["equation", "text", "number", "group with an equation"])
 def test_a_morph_of_a_typeset_subject_pairs_its_glyphs(cls_name, kind) -> None:
-    """Every morph node's ends are leaves (glyphs, or paths), never the equation's or
+    """Every pair's ends are leaves (glyphs, or paths), never the equation's or
     the text's own node, on both sides."""
     import palladion
     from palladion.core import Equation, Glyph, Text
@@ -53,29 +53,23 @@ def test_a_morph_of_a_typeset_subject_pairs_its_glyphs(cls_name, kind) -> None:
         play = getattr(palladion, cls_name)(a, b, key="m")
         scene.timeline = Sequential(play, Wait(1 / 30))
         scene.to_wire()
-        ends = [n for pr in play._ready() for n in (pr.node.source, pr.node.target)]
+        ends = [h.node for s, _, t, _ in golden.pairs(play) for h in (s, t)]
     assert ends and not any(isinstance(n, (Equation, Text)) for n in ends), [type(n).__name__ for n in ends]
     assert any(isinstance(n, Glyph) for n in ends)
 
 
-def _morphs(m: Model) -> list:
-    """`(source key, target key, opacity at the start, at the end)` of each morph node on
-    the wire, in node order (the pairs' order)."""
-    out = []
-    for i in _morph_nodes(m):
-        source, target = _end(m, i)
-        clips = m.clips(i, fb.PropertyId.Opacity)
-        at = [m.clip_value(clips[0], p, (1.0,))[0] for p in (0.0, 1.0)] if clips else [1.0, 1.0]
-        out.append((m.keys[source], m.keys[target], *at))
-    return out
+def keyed_pairs(play) -> list:
+    """`[source index, source faded, target index, target faded]` of each pair, by the ends' keys (`s3`, `t0`)."""
+    return [[int(s.node.key[1:]), sf, int(t.node.key[1:]), tf] for s, sf, t, tf in golden.pairs(play)]
 
 
+@pytest.mark.parametrize("cls_name", ["ReplacementTransform", "Transform"])
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
-def test_the_glyph_pairs_on_the_wire_are_manims(case, fake) -> None:
+def test_the_glyph_pairs_are_manims(case, cls_name, fake) -> None:
     """Each aligned pair, in Manim's order: which glyph of the source morphs into which
-    of the target, and which end is a faded copy (Manim's repeated member, drawn at
-    opacity 0 at that end)."""
-    from palladion import MathTex, ReplacementTransform
+    of the target, and which end is a faded copy (Manim's repeated member)."""
+    import palladion
+    from palladion import MathTex
 
     a, b = MathTex(*case["source"]), MathTex(*case["target"])
     for side, eq in (("s", a), ("t", b)):
@@ -84,10 +78,10 @@ def test_the_glyph_pairs_on_the_wire_are_manims(case, fake) -> None:
     assert [len(a.declare_glyphs()), len(b.declare_glyphs())] == case["glyphs"]
     scene = Scene(fps=30)
     scene.add(a)
-    scene.timeline = Sequential(ReplacementTransform(a, b, key="m"), Wait(1 / 30))
-    got = _morphs(Model(scene.to_wire()))
-    want = [(f"s{s}", f"t{t}", 0.0 if sf else 1.0, 0.0 if tf else 1.0) for s, sf, t, tf in case["pairs"]]
-    assert [(s, t, round(x, 12), round(y, 12)) for s, t, x, y in got] == want
+    play = getattr(palladion, cls_name)(a, b)
+    scene.timeline = Sequential(play, Wait(1 / 30))
+    scene.to_wire()
+    assert keyed_pairs(play) == case["pairs"]
 
 
 @pytest.mark.parametrize("first", ["FadeToColor", "FadeIn"])
@@ -105,14 +99,15 @@ def test_what_an_earlier_play_did_to_the_equation_reaches_the_glyphs_the_morph_t
     scene = Scene(fps=10)
     scene.add(eq)
     play = FadeToColor(eq, RED) if first == "FadeToColor" else FadeIn(eq)
-    scene.timeline = Sequential(play, ReplacementTransform(eq, MathTex("x", "-", "y")))
-    wire = scene.to_wire()
+    change = ReplacementTransform(eq, MathTex("x", "-", "y"))
+    scene.timeline = Sequential(play, change)
+    wire, index = golden.written(scene)
+    sources = [index[id(s.node)] for s, *_ in golden.pairs(change)]
     assert scene.to_wire() == wire
     m = Model(wire)
     e = m.node("eq")
     glyphs = [i for i, p in enumerate(m.parents) if p == e]
-    sources = [_end(m, i)[0] for i in _morph_nodes(m)]
-    assert len(glyphs) == 3 and sorted(sources) == glyphs
+    assert len(glyphs) == 3 and sources == glyphs
     if first == "FadeToColor":
         red = Square()
         red.node.key = "red"
@@ -149,24 +144,6 @@ def test_a_lagged_fade_in_before_a_morph_staggers_the_glyphs_in_the_one_export(f
     assert len(glyphs) == 3 and all(len(c) == 1 for c in clips), "the equation fades in as one node"
     at = [[round(m.clip_value(c[0], p, (1.0,))[0], 12) for c in clips] for p in (0.25, 0.5, 0.75)]
     assert at == [[0.5, 0.0, 0.0], [1.0, 0.5, 0.0], [1.0, 1.0, 0.5]]
-
-
-def _morph_nodes(m: Model) -> list[int]:
-    return [i for i in range(m.comp.NodesLength()) if _end(m, i) is not None]
-
-
-def _end(m: Model, i: int):
-    """(source, target) node of node `i` when it is a morph, else None."""
-    n = m.comp.Nodes(i)
-    if n.KindType() != fb.NodeKind.Path2D:
-        return None
-    path = fb.Path2D()
-    path.Init(n.Kind().Bytes, n.Kind().Pos)
-    if path.SourceType() != fb.PathSource.Morph:
-        return None
-    morph = fb.Morph()
-    morph.Init(path.Source().Bytes, path.Source().Pos)
-    return morph.Source(), morph.Target()
 
 
 @pytest.fixture

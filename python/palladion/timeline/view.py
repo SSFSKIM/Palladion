@@ -594,9 +594,9 @@ def _choose_frames(root: Node, g: Node) -> None:
     _replace_reads(root, leaf)
 
 
-def _replace_reads(root: Node, leaf) -> None:
-    """Each read in any value the nodes under `root` hold (their properties, geometry,
-    layout members and clips) replaced by `leaf(read)` where that is not None."""
+def _replace_reads(root: Node, leaf, alone: bool = False) -> None:
+    """Each read in any value the nodes under `root` hold (`alone`: `root` itself only), their properties, geometry,
+    layout members and clips, replaced by `leaf(read)` where that is not None."""
     new: dict[int, X.Expr] = {}
 
     def chosen(v):
@@ -606,7 +606,7 @@ def _replace_reads(root: Node, leaf) -> None:
                 new[id(e)] = r
         return _mapped(v, new)
 
-    for n in _subtree(root):
+    for n in (root,) if alone else _subtree(root):
         props = n.stated_properties()
         framed = {name: chosen(v) for name, v in props.items()}
         if any(framed[k] is not props[k] for k in props):

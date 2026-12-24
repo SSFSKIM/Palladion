@@ -13,7 +13,8 @@ its own. Else a group that holds all that went has `b` at the first one's place,
 rest, and no action can say what it means there while `b` is on the screen. A group that has `b` already stays as it is.
 
 **At one moment** each replacement finds what was there before it, so `R(a, b)` beside `R(b, c)` sends each on by one, and
-all else that begins then finds what they brought.
+all else that begins then finds what they brought. Two that take the place of one (`R(a, b)` beside `R(a, c)`) both stand
+for it.
 """
 
 from __future__ import annotations
@@ -76,7 +77,6 @@ class Place:
 
 def swaps(item) -> list[tuple]:
     """`(what goes, what takes its place)` of an animation after which another object stands for its own."""
-    from palladion.mobject.collection import Group
     from palladion.morph.fade import FadeTransform
     from palladion.morph.matching import TransformMatchingShapes
     from palladion.morph.transform import ReplacementTransform
@@ -91,7 +91,7 @@ def swaps(item) -> list[tuple]:
     of: dict[int, tuple] = {}  # id of what goes -> it, and all that this item puts in its place
     for h, source in item.replaces():
         of.setdefault(id(source), (source, []))[1].append(h)
-    return [(source, those[0] if len(those) == 1 else Group(*those)) for source, those in of.values()]
+    return [(source, those[0] if len(those) == 1 else _together(*those)) for source, those in of.values()]
 
 
 def _pairs(item) -> bool:
@@ -142,10 +142,14 @@ class Members:
             change.several = tuple(several)
             went = change.over.keys() | {k for _, those, _ in several for k in those}
             for i in went:
-                if (other := now.over.setdefault(i, change)) is not change:
+                if (other := now.over.setdefault(i, change)) is change:
+                    continue
+                if i not in change.over or i not in other.over:
                     when.refuse(f"puts {which(target)} in the place of what {_said(other.item)} puts {which(other.target)} in "
-                                "the place of, at the same time, and one thing goes over to one. Write "
-                                "`TransformFromCopy(a, b)` beside `ReplacementTransform(a, c)`, or start one of them later")
+                                "the place of, at the same time, one of them with more beside it, so it is not known what "
+                                "goes where. Write `TransformFromCopy(a, b)` beside `ReplacementTransform(a, c)`, or start "
+                                "one of them later")
+                other.over[i] = change.over[i] = _together(other.over[i], change.over[i])
             self._named |= went
             ids = went | change.came
         now.changes.append(change)
@@ -249,8 +253,10 @@ class Members:
                 id(target) in self._family(p.h, when, k) for p in places if all(p is not q for q in but))
 
         for p in places:
-            change = now.over.get(id(p.h))
-            if p.given or change is None or (target := change.over.get(id(p.h))) is None or has(target, [p]):
+            # what a name meant may be gone, and the object itself go over to something else
+            change, went = next(((c, h) for h in ([p.h] if group else p.ever()) if (c := now.over.get(id(h))) is not None),
+                                (None, p.h))
+            if p.given or change is None or (target := change.over.get(id(went))) is None or has(target, [p]):
                 continue
             those = {id(target)} | ({id(m) for m in members_now(target)} if len(p.was) > 1 else set())
             back = p.was and all(id(w.h) in those for w in p.was)  # there and back again
@@ -285,6 +291,17 @@ class Members:
                 when.refuse(f"{reach}, and {_said(change.item)} put {which(now)} in the place of that and of more, all at "
                             "once, so it is not known what is meant. Name what came, or give each its own in the "
                             "replacement: a group of as many as went")
+
+
+def _together(*those):
+    """What stands for one thing in the place of which several come at once."""
+    from palladion.mobject.collection import Group
+    from palladion.mobject.handle import settling
+
+    with settling():
+        out = Group(*(x for h in those for x in (h._submobjects if vars(h).get("_together") else [h])))
+        vars(out)["_together"] = True
+    return out
 
 
 def _back(place: Place, came) -> tuple | None:

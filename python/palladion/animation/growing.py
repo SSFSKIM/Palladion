@@ -22,6 +22,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.mobject.frame import add
 from palladion.mobject.values import fold, is_expr
+from palladion.mobject.form import LEANED, TILTED, UNEVEN, Form, about_out, around
 from palladion.theme import constants as C
 from palladion.timeline.animation import Change
 
@@ -183,10 +184,14 @@ class GrowArrow(GrowFromPoint):
             if _moves(arrow) else {}
 
     def _plan(self, compiler) -> None:
-        """Whether the arrow's updating is suspended while it grows, by this or by a group it is in: then it
-        grows as it stood when the play started."""
-        asked = [vars(x).get("suspend_mobject_updating") for x in (self, *compiler._ancestors(self))]
-        self.__dict__["_held"] = any(asked)
+        """Whether how far each part is from the arrow's start is taken as the play starts: where the arrow's
+        updating is suspended, by this or by a group it is in, so that it grows as it stood then; and in a group
+        where its place alone follows a value, which leaves that as it is, for a lagged group refuses a live read."""
+        from palladion.timeline.composition import AnimationGroup
+
+        groups = compiler._ancestors(self)
+        self.__dict__["_held"] = any(vars(x).get("suspend_mobject_updating") for x in (self, *groups)) \
+            or any(isinstance(x, AnimationGroup) for x in groups) and not _bends(self.mobjects[0])
         super()._plan(compiler)
 
     def changes(self) -> list[Change]:
@@ -216,8 +221,14 @@ class GrowArrow(GrowFromPoint):
 
 def _moves(arrow) -> bool:
     """Whether the points or the place of a part of `arrow` follow a value."""
-    return any(is_expr(fold(c)) for m in arrow.family_members_with_points() if m.node is not None
-               for c in (*m.node.base("translation"), *(np.ravel(m._local_points(False)) if m.expression_points else ())))
+    return _bends(arrow) or any(is_expr(fold(c)) for m in arrow.family_members_with_points() if m.node is not None
+                                for c in m.node.base("translation"))
+
+
+def _bends(arrow) -> bool:
+    """Whether the points of a part of `arrow` follow a value."""
+    return any(is_expr(fold(c)) for m in arrow.family_members_with_points() if m.node is not None and m.expression_points
+               for c in np.ravel(m._local_points(False)))
 
 
 def _first_point(arrow):
@@ -266,7 +277,7 @@ class SpinInFromNothing(GrowFromCenter):
     def _more(self) -> dict:
         h = self.mobjects[0]
         return {"centre": D.captured_point(self.target, h, C.ORIGIN),
-                "nodes": D.placed(h, type(self).__name__, D.drawn(h, self.lag_ratio), turns=bool(self._theta()))}
+                "nodes": D.placed(h, type(self).__name__, D.drawn(h, self.lag_ratio))}
 
     def changes(self) -> list[Change]:
         made = self._ready()
@@ -289,9 +300,16 @@ class SpinInFromNothing(GrowFromCenter):
                 a = a_of(p)
                 return tuple(a * x for x in cur)
 
-            out += [Change(node, "translation", translation), Change(node, "scale", scale)]
-            if theta:  # a turn about the scene's OUT (the compile weighs it against tilts and owners' stretches)
-                out.append(Change(node, "angle", angle, from_scene=True))
+            changes = [Change(node, "translation", translation), Change(node, "scale", scale)]
+            if theta:  # a turn about the scene's OUT
+                def at(p, a_of=a_of):
+                    a = a_of(p)
+                    A = about_out((a - 1.0) * theta, a)
+                    return A, around(A, made["centre"]), (a - 1.0) * theta
+
+                changes = Form(node, at, [*changes, Change(node, "angle", angle, from_scene=True)],
+                               own=(TILTED,), above=(TILTED, UNEVEN, LEANED)).changes()
+            out += changes
         return out
 
 

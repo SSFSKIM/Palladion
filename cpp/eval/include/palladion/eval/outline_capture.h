@@ -2,11 +2,12 @@
 // where the two lie at its start and paired into the matrix its node mixes. Owner: C3's V2.
 //
 // Both ends come into the coordinates of the node that draws the mixture. With W the plane part of that node's transform
-// at the interval's start and V that of an end's node, both in the scene (reads.h embedding_of: in the view group's
-// coordinates under it, on a card in its plane), a point q of the end goes to inverse(W) (V q - move): the mixture's
-// node, wherever it goes from there, carries the outline as it would its own. Where V is W bit for bit and nothing
-// moves, the points are the end's own bits. An end on another card comes through both cards' places in the world, where
-// the two lie in one plane.
+// at the interval's start (of OutlineCapture.place's, where given) and V that of an end's node, both in the scene
+// (reads.h embedding_of: in the view group's coordinates under it, on a card in its plane), a point q of the end goes to
+// inverse(W) (V q - move): the mixture's node, wherever it goes from there, carries the outline as it would its own.
+// Where V is W bit for bit and nothing moves, the points are the end's own bits. An end that is the mixture's node's own
+// has W for its V, without a word of where that node stands: its points as they are, less inverse(W) of the move alone.
+// An end on another card comes through both cards' places in the world, where the two lie in one plane.
 //
 // A pair is made from two computations of the evaluator (captures.h Memo::Kind::Places, Outline): any evaluator without
 // a bake makes the outlines it draws when it first draws them, so an outline may be an end of a later one, before its
@@ -25,8 +26,9 @@ namespace palladion::eval {
 
 /// The validation stage, on a wire package and again on a built one. PACKAGE_INVALID: a captured outline that is not an
 /// alternate, or is without two ends or an interval of the package; an end that names no node, a node without control
-/// points of its own or a drawing the node does not have; a `move` of other than two outputs, or on an end that is the
-/// drawing node's own; a captured read in one; Baked.outlines not sorted, or naming what is no captured outline.
+/// points of its own or a drawing the node does not have; a `move` of other than two outputs; a captured read in
+/// one; a `place` that is no node, or is in other coordinates than the drawing
+/// node; Baked.outlines not sorted, or naming what is no captured outline.
 /// MORPH_ENDPOINT: an end that is a StepTrail. (Its case about the camera is validate.cpp check_view_group's.)
 bool check_outlines(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 

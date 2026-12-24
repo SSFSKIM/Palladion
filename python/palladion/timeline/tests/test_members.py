@@ -193,7 +193,7 @@ def test_two_that_go_on_by_one_each_start_from_what_was_there(turned, pld_ir) ->
     x.s.add(g)
     its = [R(x.a, x.b), R(x.b, x.c)]
     f = film(pld_ir, x.s, TL.Parallel(*(its[::-1] if turned else its)), g.animate.shift(P.UP))
-    assert middle(f, 0) == {"b": -3., "c": -1.} and f.at(10) == {"b": STILL, "c": STILL}
+    assert middle(f, 0) == {"a": -3., "c": -1.} and f.at(10) == {"b": STILL, "c": STILL}
     assert f.at(-1) == {"b": UP, "c": UP}
 
 
@@ -202,7 +202,7 @@ def test_two_change_places(pld_ir) -> None:
     g = P.VGroup(x.a, x.b)
     x.s.add(g)
     f = film(pld_ir, x.s, TL.Parallel(R(x.a, x.b), R(x.b, x.a)), g.animate.shift(P.UP), x.a.animate.shift(P.UP))
-    assert middle(f, 0) == {"b": -3., "a": -1.} and f.at(-1) == {"a": UP2, "b": UP}
+    assert middle(f, 0) == {"a": -3., "b": -1.} and f.at(-1) == {"a": UP2, "b": UP}
 
 
 @pytest.mark.parametrize("first", ["the copy", "the replacement"])
@@ -216,13 +216,21 @@ def test_a_copy_that_begins_with_the_replacement_starts_from_what_was_there(firs
     assert middle(f, 0) == {"b": -3., "c": -3.} and set(f.at(-1)) == {"b", "c"}
 
 
-@pytest.mark.parametrize("other", [lambda x: R(x.a, x.c), lambda x: P.FadeTransform(x.a, x.c),
-                                   lambda x: R(P.VGroup(x.a, x.c), x.d)], ids=["alike", "a fade", "one of several"])
-def test_one_thing_goes_over_to_one(other, pld_ir) -> None:
+@pytest.mark.parametrize("named", ["a", "its group"])
+def test_two_that_take_the_place_of_one_both_stand_for_it(named, pld_ir) -> None:
+    x = shapes()
+    g = P.VGroup(x.a, x.d)
+    x.s.add(g)
+    f = film(pld_ir, x.s, TL.Parallel(R(x.a, x.b), R(x.a, x.c)), (x.a if named == "a" else g).animate.shift(P.UP))
+    assert f.at(10) == {"b": STILL, "c": STILL, "d": STILL} and f.at(-1) == {
+        "b": UP, "c": UP, "d": STILL if named == "a" else UP}
+
+
+def test_one_of_several_that_goes_elsewhere_at_the_same_time_is_refused(pld_ir) -> None:
     x = shapes()
     x.s.add(x.a, x.c)
-    with pytest.raises(DiagnosticError, match="at the same time, and one thing goes over to one"):
-        film(pld_ir, x.s, TL.Parallel(R(x.a, x.b), other(x)))
+    with pytest.raises(DiagnosticError, match="at the same time, one of them with more beside it"):
+        film(pld_ir, x.s, TL.Parallel(R(x.a, x.b), R(P.VGroup(x.a, x.c), x.d)))
 
 
 # -- a name -----------------------------------------------------------------------------------------

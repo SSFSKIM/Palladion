@@ -262,11 +262,33 @@ def _paints_only(item) -> bool:
         not any(v._ops or v._values for v in item._views.views.values())
 
 
+_PAINTS = frozenset({"set_color", "set_fill", "set_stroke", "set_opacity"})
+
+
 def _only_shifts(item) -> bool:
     """Whether a leaf adds a displacement and reads no place, its subject's included."""
     from palladion.mobject.animate import AnimationBuilder
 
     return type(item) is AnimationBuilder and all(name == "shift" for name, _, _ in item._calls)
+
+
+def _goes_along(leaf, subject) -> bool:
+    """Whether an edit does to what a change of `subject`'s shape makes of it what it would do to `subject`: it paints,
+    shifts, or, of `subject` itself, sizes and turns about its middle. What goes to a place or about a point of the
+    scene does not: the way to the target's place is added to that."""
+    from palladion.animation.rotation import Rotate
+    from palladion.mobject.animate import AnimationBuilder
+
+    item = leaf.item
+    if leaf.decision.operands:
+        return False
+    if type(item) is Rotate:
+        return item.about_point is None and item.about_edge is None and item.mobject is subject
+    if _paints_only(item) or _only_shifts(item):
+        return True
+    return type(item) is AnimationBuilder and item.mobject is subject and all(
+        name == "shift" or name in _PAINTS or name in ("scale", "rotate") and not kw.keys() & {"about_point", "about_edge"}
+        for name, _, kw in item._calls)
 
 
 def _touched(item) -> list:
@@ -831,6 +853,9 @@ class ScriptState:
         leaves: list[_Leaf] = []
         self._leaves(item, leaves, end=None)
         self._framed(item, leaves)
+        # What a replacement puts on that is in sight stays as it is, so what acts on the other one is not for it.
+        self._in_sight = {id(h) for leaf in leaves if (h := getattr(leaf.item, "target_mobject", None)) is not None
+                          and self.on_stage(h)}
         for leaf in leaves:
             self._reads(list(vars(leaf.item).values()))
             self._comes_and_goes(leaf.written or leaf.item)
@@ -1153,6 +1178,8 @@ class ScriptState:
         """Edits of one object that start together, taken where each was lowered. Those that say where it stands
         are made one, as the compile makes them; no two may write another channel."""
         cuts, leaves = [], [leaf for leaf in leaves if leaf.decision.kind != _NOOP]
+        if (swap := next((leaf for leaf in leaves if leaf.decision.kind == _REPLACE), None)) is not None:
+            return self._beside_a_shape(swap, [leaf for leaf in leaves if leaf is not swap], writing)
         for leaf in leaves:
             if self._marked(leaf.decision.subject, whole=False):
                 return False
@@ -1160,22 +1187,60 @@ class ScriptState:
         if None in cuts:
             return False
         writes = [(id(h) if style else id(h.node), prop) for cut in cuts for h, prop, _, style in cut.writes]
-        shared = {w for w, n in Counter(writes).items() if n > 1}
-        if any(prop not in TRANSFORM for _, prop in shared):
+        if any(n > 1 and prop not in TRANSFORM for (_, prop), n in Counter(writes).items()):
             return False
-        if shared:
+        if sum(bool(cut.changes) for cut in cuts) > 1:
             from .settled import together
 
-            made = together(self, cuts, [leaf.place.length[1] for leaf in leaves])
+            lengths = self._how_long(leaves)
+            made = None if lengths is None else together(self, cuts, lengths)
             if made is None:
                 return False
+            taken = {(id(h), prop) for h, prop, *_ in made}
             for cut in cuts:
-                cut.writes = [w for w in cut.writes if w[3] or w[1] not in TRANSFORM]
+                cut.writes = [w for w in cut.writes if w[3] or (id(w[0]), w[1]) not in taken]
             cuts[-1].writes += made
         for leaf, cut in zip(leaves, cuts):
             self._slots(leaf, True)
             cut.publish()
         return True
+
+    def _beside_a_shape(self, swap, leaves, writing) -> bool:
+        """`swap`, a change of shape, and the edits of the same object that start with it: they leave what it makes of
+        the object as they would have found it, had they come after it."""
+        from palladion.morph.transform import ReplacementTransform
+
+        from .lens import at_script_cut
+
+        if any(self._marked(leaf.decision.subject, whole=False) for leaf in leaves):
+            return False
+        self._slots(swap, True)
+        if not self._settle(swap):
+            return False
+        cut = self._prepared(swap, writing)
+        if cut is not None:
+            cut.publish()
+        if isinstance(swap.item, ReplacementTransform):
+            stands = _InPlace(swap.item.mobject, swap.item.target_mobject, self._occupants)
+            for leaf in leaves:
+                leaf.item = at_script_cut(leaf.written, stands)
+                leaf.decision = self._decide(leaf.item, leaf.end)
+        if self._from_one_start(leaves, writing):
+            return True
+        for leaf in leaves:
+            self._tangle(leaf, swap, "both change one object", "")
+        return True
+
+    @staticmethod
+    def _how_long(leaves) -> list | None:
+        """How long each lasts, in flicks, or one number for all where they are given alike; None where nothing says which
+        ends first."""
+        from palladion.core import timing as T
+
+        lengths = [leaf.place.length for leaf in leaves]
+        if all(kind == "fixed" for kind, *_ in lengths):
+            return [T.to_flicks(lo) for _, lo, *_ in lengths]
+        return None if len(set(lengths)) > 1 else [1] * len(leaves)
 
     def _common_start(self, play, leaves, uses, order):
         """Direct, unanchored edits of a frame or more capture the same start, and what they read of
@@ -1183,6 +1248,7 @@ class ScriptState:
         An instant or a wrapper can require the solve's ordering. What leaves its object as it found it
         can play at any time."""
         from palladion.animation.movement import MoveAlongPath
+        from palladion.morph.transform import ReplacementTransform, Transform
 
         from .animation import Parallel
 
@@ -1190,7 +1256,13 @@ class ScriptState:
                                              for leaf, u in zip(leaves, uses, strict=True) for v in uses):
             return False
         direct = {id(member) for member in play.items}
-        return all(leaf.decision.kind == _NOOP or leaf.decision.kind == _EDIT and leaf.place._at is None
+        shapes = [leaf.item for leaf in leaves if leaf.decision.kind == _REPLACE]
+        if shapes and (len(shapes) > 1 or type(shapes[0]) not in (Transform, ReplacementTransform)
+                       or type(shapes[0]) is ReplacementTransform and id(shapes[0].target_mobject) in self._in_sight
+                       or not all(leaf.item is shapes[0] or leaf.decision.kind == _NOOP or _goes_along(
+                           leaf, shapes[0].mobject) for leaf in leaves)):
+            return False
+        return all(leaf.decision.kind == _NOOP or leaf.decision.kind in (_EDIT, _REPLACE) and leaf.place._at is None
                    and leaf.place._until is None and leaf.written is leaf.place and id(leaf.place) in direct
                    and order.lasts(leaf.place) for leaf in leaves)
 
@@ -1240,7 +1312,7 @@ class ScriptState:
 
         from .order import Order
 
-        given: dict[int, list] = {}
+        self._given = given = {}  # an object -> what a replacement of this play puts in its place
         for leaf in leaves:
             if isinstance(leaf.item, ReplacementTransform):
                 given.setdefault(id(leaf.item.mobject), []).append(leaf.item.target_mobject)
@@ -1357,11 +1429,14 @@ class ScriptState:
     def _tangle(self, leaf, other, why: str, remedy: str) -> None:
         """A leaf that shares an object with `other` and no order: what it writes is unknown,
         but for the geometry of an object only painted."""
+        from palladion.mobject.membership import reachable
+
         what = _written(other.item)
         d = leaf.decision
         paint = _paints_only(leaf.item) or (d.kind == _PARTIAL and d.reads == _PAINT)
         said = (f"plays beside the {what} at {_where(getattr(other.item, 'site', None))} in one play, where {why}")
-        for h in _touched(leaf.item):
+        touched = _touched(leaf.item)
+        for h in (*touched, *(t for x in reachable(touched) for t in self._given.get(id(x), ()))):
             self.mark_unknown(h, leaf.item, said, reads=_PAINT if paint else None, remedy=_SPLIT + remedy)
 
     def _leaf(self, item, end, place) -> _Leaf:
@@ -1825,19 +1900,14 @@ class ScriptState:
         from palladion.mobject.copying import copy_placed, shadowing
         from palladion.mobject.plain_reads import Off
 
-        from .regroup import above
-
         made: dict = {}
         with Off(), shadowing():
             copy_placed(target, made)
         for h, now in pairs:
-            was, new = self.memo.get(id(h)), made[id(now)]
-            self.memo[id(h)] = new
+            new = made[id(now)]
+            self._stands_as(h, new)
             if h.node is not None:
                 self.memo[id(h.node)] = new.node
-            for shadow in (self.memo.get(id(g)) for g in above(h)[1:]):
-                if shadow is not None:
-                    shadow._submobjects = [new if m is was else m for m in shadow._submobjects]
             mark = self.unknown.get(id(h))
             if type(item).__name__ == "Follows" and mark is not None and (mark.reads is _POINTS or item._unplaced):
                 if mark.fields:
@@ -1845,6 +1915,15 @@ class ScriptState:
             else:
                 self.unknown.pop(id(h), None)
             self.pinned.append(h)
+
+    def _stands_as(self, h, new) -> None:
+        """`new` is `h`'s shadow from here on, in the shadows of the groups it is in too."""
+        from .regroup import above
+
+        was, self.memo[id(h)] = self.memo.get(id(h)), new
+        for shadow in (self.memo.get(id(g)) for g in above(h)[1:]):
+            if shadow is not None:
+                shadow._submobjects = [new if m is was else m for m in shadow._submobjects]
 
     def _worn(self, item):
         """The target of `item` as it stands."""
@@ -1876,7 +1955,7 @@ class ScriptState:
         self.unknown.pop(id(source), None)  # what an earlier play left unknown of it is overwritten
         self._mark(source, _Unknown(item, f"leaves {source!r} wearing {target!r}'s points aligned to its own, which "
                                           "this build does not follow at the script's line", _POINTS))
-        self.memo[id(source)] = worn
+        self._stands_as(source, worn)
         self.worn.add(id(source))
         self.pinned.append(source)
 
@@ -1911,6 +1990,21 @@ class ScriptState:
         _say_as_made(h, name, number, why)
         return None
 
+    def of_node(self, node):
+        """The object of `node` that a play has had to do with, or None."""
+        by_node, n = self._over
+        for h in self.pinned[n:]:
+            if h.node is not None:
+                by_node.setdefault(id(h.node), []).append(h)
+        self._over = by_node, len(self.pinned)
+        return next(iter(by_node.get(id(node), ())), None)
+
+    def goes_by(self, node, prop: str):
+        """What `node`'s `prop` goes by after the plays so far (`_ValueUnknown` where that is not known): as it was made
+        where none has had to do with it."""
+        seen = id(node) in self.memo or self.of_node(node) is not None
+        return self._left_at(node, prop) if seen else node.current(prop)
+
     def _left_at(self, node, prop: str):
         """What the plays left `node`'s property at."""
         from palladion.animation.updaters import UPDATED
@@ -1919,11 +2013,8 @@ class ScriptState:
         if node is self._scene().__dict__.get("_view"):
             return self._view_at(node, prop)
 
-        by_node, n = self._over
-        for h in self.pinned[n:]:
-            if h.node is not None:
-                by_node.setdefault(id(h.node), []).append(h)
-        self._over = by_node, len(self.pinned)
+        self.of_node(node)
+        by_node = self._over[0]
         for h in (*by_node.get(id(node), ()), self.controls.get(id(node)), self.shows.get(id(node))):
             if h is None:
                 continue
@@ -2206,6 +2297,16 @@ def _member_by_member(item, target) -> list | None:
             out.append((a, b))
             stack += zip(a.submobjects, b.submobjects, strict=True)
     return out
+
+
+class _InPlace:
+    """Who stands for whom while a replacement of `source` by `target` runs, over what `slots` say."""
+
+    def __init__(self, source, target, slots):
+        self.source, self.target, self.slots = source, target, slots
+
+    def view(self, h):
+        return self.target if h is self.source else h if self.slots is None else self.slots.view(h)
 
 
 class _Moved:

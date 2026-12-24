@@ -51,8 +51,9 @@ import weakref
 from dataclasses import dataclass, fields, replace
 from typing import NamedTuple
 
-from palladion.core import Equation, Flex, Grid, GridTrack, Node, Path, Text
+from palladion.core import LINEAR, UNPLACED, Equation, Flex, Grid, GridTrack, Node, Path, Text
 from palladion.core.nodes import ITEM_ALIGN, _Paint
+from palladion.core.properties import linear_part
 from palladion.expr import Expr
 from palladion.ir import schema_fb as fb
 from palladion.mobject.membership import is_item_group, owner_of, reachable
@@ -400,24 +401,10 @@ def _base(node: Node, prop: str, unset: tuple, *, refuse: bool = False) -> tuple
 
 
 def measured_linear(node: Node, *, refuse: bool = False) -> tuple[tuple[float, float, float], ...]:
-    """`node`'s base linear part as the build's layout stage measures it, R · Rz(angle) · S
-    (cpp/daemon/jobs/src/layout_items.cpp, `Items::transform` without the translation),
-    as the rows of a 3x3 matrix. A rotation is normalized as the evaluator's is; one of
-    no finite length is the identity."""
-    x, y, z, w = _base(node, "rotation", (0.0, 0.0, 0.0, 1.0), refuse=refuse)
-    norm = math.sqrt(x * x + y * y + z * z + w * w)
-    if math.isfinite(norm) and norm > 0:
-        x, y, z, w = x / norm, y / norm, z / norm, w / norm
-    else:
-        x, y, z, w = 0.0, 0.0, 0.0, 1.0
-    (a,) = _base(node, "angle", (0.0,), refuse=refuse)
-    s = _base(node, "scale", (1.0, 1.0, 1.0), refuse=refuse)
-    r = ((1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)),
-         (2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)),
-         (2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
-    rz = ((math.cos(a), -math.sin(a), 0.0), (math.sin(a), math.cos(a), 0.0), (0.0, 0.0, 1.0))
-    return tuple(tuple((r[i][0] * rz[0][j] + r[i][1] * rz[1][j] + r[i][2] * rz[2][j]) * s[j] for j in range(3))
-                 for i in range(3))
+    """`node`'s base linear part as the build's layout stage measures it (cpp/daemon/jobs/src/layout_items.cpp,
+    `Items::transform` without the translation), as the rows of a 3x3 matrix."""
+    q, a, skew, size = (_base(node, prop, UNPLACED[prop], refuse=refuse) for prop in LINEAR)
+    return tuple(map(tuple, linear_part(q, a[0], skew, size)))
 
 
 def uniform_scale(m) -> float | None:
@@ -434,7 +421,7 @@ def uniform_scale(m) -> float | None:
 
 
 def _affine(node: Node) -> tuple:
-    """`node`'s base T · R · Rz(angle) · S as the stage measures it (`Items::transform` with
+    """`node`'s base T · R · Rz(angle) · K · S as the stage measures it (`Items::transform` with
     the translation), a 3x4 affine; a translation that varies acts as unset."""
     m = measured_linear(node, refuse=True)
     t = _base(node, "translation", (0.0, 0.0, 0.0), refuse=True)

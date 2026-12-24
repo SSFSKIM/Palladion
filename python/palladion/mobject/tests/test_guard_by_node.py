@@ -12,7 +12,7 @@ import weakref
 import numpy as np
 import pytest
 
-from palladion import RED, RIGHT, UP, Circle, Do, FadeIn, FadeOut, Group, ReplacementTransform, Square
+from palladion import RED, RIGHT, UP, Circle, Do, Group, ReplacementTransform, Square, Transform
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import Mobject, RecordedBoxes, handle, using_measure_provider
 from palladion.timeline import Scene, Sequential, Wait
@@ -22,65 +22,37 @@ def played(a, rt) -> Scene:
     s = Scene(fps=10)
     s.add(a)
     s.timeline = Sequential(rt)
-    s.to_wire()  # played: the hand-over made the morph's nodes
+    s.to_wire()
     return s
 
 
-def test_a_second_handle_on_a_read_only_node_is_refused_naming_the_owner() -> None:
-    a = Square()
-    rt = ReplacementTransform(a, Circle(), key="m")
-    morph = rt.morph
-    s = played(a, rt)
-    node = morph.node
-    before = tuple(node.translation)
-    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
-        Mobject(node).shift(RIGHT)
-    assert "ReplacementTransform 'm'" in str(e.value) and "draws a morph" in str(e.value)
-    assert e.value.file == __file__
-    assert tuple(node.translation) == before
-    writer = Mobject(node).animate.shift(UP)  # recorded: its clip is the compile's to refuse
-    s.timeline = Sequential(rt, writer)
-    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
-        s.to_wire()
-    assert (e.value.file, e.value.line) == writer.site
-    morph.live.get_center()  # the remedy the message names: others read it
+@pytest.mark.parametrize("change", [Transform, ReplacementTransform])
+def test_what_a_change_of_shape_leaves_is_edited_and_animated_as_any_object(change, pld_ir, tmp_path) -> None:
+    """The object that is on the screen after it, by whatever handle on its node: a base edit is refused at the author's
+    line, and an animation of a collection that holds one plays."""
+    from palladion.animation.tests import golden
+
+    a, b = Square(key="a"), Circle(key="b")
+    seen = a if change is Transform else b
+    made = change(a, b)
+    s = played(a, made)
+    before = tuple(seen.node.translation)
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
+        Mobject(seen.node).shift(RIGHT)
+    assert e.value.file == __file__ and tuple(seen.node.translation) == before
+    s.timeline = Sequential(made, Group(Mobject(seen.node)).animate.set_fill(RED, opacity=1), Wait(.1))
+    ev = golden.Evaluated(pld_ir.exe, s, tmp_path)
+    np.testing.assert_allclose(ev.style(seen.node, -1)[:4], [*RED, 1], atol=1e-9)
 
 
-@pytest.mark.parametrize(("mark", "code"), [
-    (lambda a, by: handle.read_only(a, owner=by, why="it is drawn"), "READ_ONLY_HANDLE"),
-    (lambda a, by: handle.take([a], by), "BASE_EDIT_AFTER_TIMELINE"),
-])
-def test_one_mark_on_a_node_is_enough(monkeypatch, mark, code) -> None:
+def test_one_mark_on_a_node_is_enough(monkeypatch) -> None:
     """The guard looks no further where that node never was marked."""
     a = Square()
     monkeypatch.setattr(handle, "_TAKEN_NODES", weakref.WeakKeyDictionary())
-    monkeypatch.setattr(handle, "_READ_ONLY_NODES", weakref.WeakKeyDictionary())
     Mobject(a.node).shift(UP)
-    mark(a, Wait(1))
-    with pytest.raises(DiagnosticError, match=code):
+    handle.take([a], Wait(1))
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
         Mobject(a.node).shift(RIGHT)
-
-
-def test_a_handle_on_a_morphs_pair_node_is_refused() -> None:
-    """The pair nodes the transform puts under its morph's group node at the hand-over
-    (`m.morph.0`), each marked read-only with the transform as owner: a base edit through
-    a handle on one is refused at the author's line, a clip at the compile."""
-    a = Square()
-    rt = ReplacementTransform(a, Circle(), key="m")
-    morph = rt.morph
-    s = played(a, rt)
-    (pair,) = morph.node.children
-    assert pair.key == "m.morph.0"
-    before = tuple(pair.translation)
-    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
-        Mobject(pair).shift(RIGHT)
-    assert "ReplacementTransform 'm'" in str(e.value) and e.value.file == __file__
-    assert tuple(pair.translation) == before
-    writer = Mobject(pair).animate.set_fill(RED)
-    s.timeline = Sequential(rt, writer)
-    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
-        s.to_wire()
-    assert (e.value.file, e.value.line) == writer.site
 
 
 def test_a_second_handle_on_a_taken_node_is_refused_after_the_timeline_names_it() -> None:
@@ -112,14 +84,11 @@ def test_animate_on_the_handle_and_on_a_second_handle_records_and_builds() -> No
 
 
 def test_a_copy_has_its_own_node_and_no_mark() -> None:
-    h = Square()
-    a = Square()
-    rt = ReplacementTransform(a, Circle(), key="m")
-    morph = rt.morph
+    h, a, b = Square(), Square(), Circle()
     s = Scene(fps=10)
     s.add(h, a)
-    s.timeline = Sequential(h.animate.shift(UP), rt)
-    for marked in (h, morph):
+    s.timeline = Sequential(h.animate.shift(UP), ReplacementTransform(a, b))
+    for marked in (h, a, b):
         c = marked.copy()
         assert c.node is not marked.node
         c.shift(RIGHT)
@@ -179,34 +148,6 @@ def test_the_mark_lives_while_any_taken_handle_on_the_node_does() -> None:
     assert gone() is None
     with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
         Mobject(square.node).shift(RIGHT)
-
-
-@pytest.mark.parametrize("how", ["a collection's animate", "a fade of a collection"])
-def test_a_write_reaching_a_pair_node_through_a_collection_is_refused_at_the_compile(how) -> None:
-    """A collection holding a handle on the morph's pair node writes the pair's clips:
-    the compile refuses them at the writer's line (the transform's own clips pass)."""
-    a = Square()
-    rt = ReplacementTransform(a, Circle(), key="m")
-    morph = rt.morph
-    s = played(a, rt)
-    (pair,) = morph.node.children
-    writer = Group(Mobject(pair)).animate.set_fill(RED) if how == "a collection's animate" else FadeOut(
-        Group(Mobject(pair)))
-    s.timeline = Sequential(rt, writer)
-    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
-        s.to_wire()
-    assert "ReplacementTransform 'm'" in str(e.value) and (e.value.file, e.value.line) == writer.site
-
-
-def test_a_one_pair_morph_nobody_read_is_read_only() -> None:
-    """A one-pair morph whose `morph` nobody read draws by a standalone node, made at the
-    hand-over (`rt.replaces()` reaches it): marked read-only where it is made."""
-    a = Square()
-    rt = ReplacementTransform(a, Circle(), key="m")
-    played(a, rt)
-    ((drawn, _),) = rt.replaces()
-    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE"):
-        Mobject(drawn.node).shift(RIGHT)
 
 
 def _clean(s) -> None:
@@ -331,83 +272,3 @@ def test_a_dead_taker_leaves_no_record() -> None:
     s.add(square)
     s.timeline = Sequential(square.animate.shift(UP))
     assert [r() for r in H._TAKEN_NODES[square.node]] == [square]
-
-
-@pytest.mark.parametrize("pairs", ["one pair", "two pairs"])
-def test_a_matching_transform_writes_its_morph_as_its_own(pairs, pld_ir, tmp_path) -> None:
-    """A matching transform writes its inner morph's clips (`morph_progress`) itself, and
-    its morph's nodes are marked with it as their owner: read-only to everyone else but
-    not to it, whether one pair draws by a standalone node or several by a group's."""
-    from palladion import TransformMatchingShapes, VGroup
-    from palladion.animation.tests import golden
-
-    if pairs == "one pair":
-        source, target, drawn = Square(), Square(side_length=2.0), "m.morph"
-    else:
-        source, target, drawn = (VGroup(Square(), Circle()), VGroup(Square(side_length=2.0), Circle(radius=2.0)),
-                                 "m.morph.0")
-    s = Scene(fps=30)
-    s.add(source)
-    s.timeline = Sequential(TransformMatchingShapes(source, target, key="m"), Wait(1 / 30))
-    ev = golden.Evaluated(pld_ir.exe, s, tmp_path)
-    assert ev.visible(drawn, 15)
-
-
-def test_a_foreign_clip_on_a_pair_node_is_refused_whatever_the_owner_holds() -> None:
-    """A pair node is its transform's to write: another item's clip on it is refused at
-    the writer's line, though the transform holds a stale `_held_at` naming that writer
-    (no state an owner keeps grants a write)."""
-    from palladion.timeline.animation import Animation, Change
-
-    class Nudge(Animation):
-        def changes(self):
-            return [Change(self.mobjects[0].node, "translation", lambda p, cur: (cur[0], cur[1] + p, cur[2]))]
-
-    a = Square()
-    rt = ReplacementTransform(a, Circle(), key="m")
-    played(a, rt)
-    ((drawn, _),) = rt.replaces()
-    writer = Nudge(Mobject(drawn.node), key="nudge")
-    rt._held_at = writer  # stale: rt is not played here, so nothing plans it again
-    s = Scene(fps=10)
-    s.add(Square())
-    s.timeline = Sequential(writer)
-    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
-        s.to_wire()
-    assert "ReplacementTransform 'm'" in str(e.value) and (e.value.file, e.value.line) == writer.site
-
-
-def test_a_member_added_to_a_one_pair_morphs_drawn_handle_is_refused() -> None:
-    """The handle a one-pair transform draws by (`rt.replaces()`) is its own, read only:
-    adding a member to it is refused, as adding one to `rt.morph` is."""
-    a = Square()
-    rt = ReplacementTransform(a, Circle(), key="m")
-    played(a, rt)
-    ((drawn, _),) = rt.replaces()
-    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE"):
-        drawn.add(Square())
-
-
-def test_a_one_pair_morphs_drawn_handle_kept_alone_stays_read_only() -> None:
-    """The mark lives on the handle that draws the pair: kept alone, with nothing else of
-    its scene held, a base edit of it is still refused (a mark on a wrapper the transform
-    held would go when the transform is collected)."""
-    def kept():
-        a = Square()
-        rt = ReplacementTransform(a, Circle(), key="m")
-        played(a, rt)
-        return rt.replaces()[0][0]  # the source, which its timeline took, goes with the scene
-
-    drawn = kept()
-    gc.collect()
-    before = tuple(drawn.node.translation)
-    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE"):
-        drawn.shift(RIGHT)
-    assert tuple(drawn.node.translation) == before
-
-
-def test_the_owner_of_a_read_only_node_is_found_once_it_is_marked() -> None:
-    a, b = Square(), Square()
-    assert handle.read_only_node(a.node) is None
-    handle.read_only(a, owner=Wait(1), why="it is drawn")
-    assert handle.read_only_node(a.node) is a and handle.read_only_node(b.node) is None

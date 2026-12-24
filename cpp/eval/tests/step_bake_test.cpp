@@ -827,7 +827,7 @@ TEST(StepBake, AStepMayReadWhatChangesItsShapeUnlessThatChangeFollowsAStepItself
       if (late && how >= How::ItsBox) {
         EXPECT_FALSE(built);
         const std::string m = messages(d);
-        EXPECT_NE(m.find("BAKE_INPUT_UNAVAILABLE: the StepClip on "), std::string::npos) << m;
+        EXPECT_NE(m.find("BAKE_INPUT_UNAVAILABLE: a StepClip takes at frame "), std::string::npos) << m;
         EXPECT_NE(m.find("draws while it changes its shape (its captured outline 1, frames 2 to 6)"), std::string::npos) << m;
         EXPECT_NE(m.find("follows a step clip or a trail itself"), std::string::npos) << m;
         continue;

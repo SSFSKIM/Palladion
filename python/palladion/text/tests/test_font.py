@@ -15,8 +15,9 @@ from palladion.mobject.typeset import TypesetRequest
 from palladion.tex import MathTex, Tex
 from palladion.text import Text
 from palladion.text.text import FontWeightWarning
-from palladion.theme import BOLD, DEFAULT_THEME, Theme, current_theme, set_theme
-from palladion.theme.text import FAMILIES, GENERIC, ITALICS, WEIGHTS
+from palladion.theme import BOLD, DEFAULT_THEME, ITALIC, Theme, current_theme, set_theme
+from palladion.theme.fonts import FAMILIES, GENERIC
+from palladion.theme.text import WEIGHTS
 
 from .conftest import ROOT
 
@@ -44,8 +45,12 @@ def test_a_text_that_names_no_face_is_set_in_noto_serif() -> None:
 
 def test_a_texts_own_font_wins() -> None:
     assert family(Text("Area", font="Palladion Text")) == "Palladion Text"
-    with pytest.raises(TypeError, match="family's name"):
-        Text("Area", font=None)
+    assert family(Text("Area", font="noto serif")) == "Noto Serif", "whatever its capitals"
+    for generic, name in GENERIC.items():
+        assert family(Text("Area", font=generic)) == name
+    for wrong in (None, 3, []):
+        with pytest.raises(TypeError, match="font is a family's name, a font file or a folder"):
+            Text("Area", font=wrong)
 
 
 def test_a_project_sets_the_default_once_and_texts_built_before_keep_theirs(theme) -> None:
@@ -54,8 +59,13 @@ def test_a_project_sets_the_default_once_and_texts_built_before_keep_theirs(them
     assert family(Text("Area")) == "Palladion Text"
     assert family(Text("Area", font="Noto Serif")) == "Noto Serif"
     assert family(before) == "Noto Serif"
-    with pytest.raises(ValueError, match="family's name"):
+    with pytest.raises(TypeError, match="family's name"):
         Theme(font="")
+    # the line an author writes: what is named changes, and the rest of the theme stays
+    set_theme(font="sans-serif", frame_height=9)
+    assert family(Text("Area")) == "Noto Sans" and current_theme().frame_height == 9
+    set_theme(font="serif")
+    assert family(Text("Area")) == "Noto Serif" and current_theme().frame_height == 9
 
 
 def test_manims_set_default_reaches_the_face_too() -> None:
@@ -72,36 +82,36 @@ def test_equations_keep_the_latex_faces(theme) -> None:
     for eq in (MathTex(r"\text{area} = x^2"), Tex(r"area under $f$")):
         assert eq.node.style.font_family == ""
         assert eq._request().font_family == ""
+    with pytest.raises(TypeError, match=r"MathTex\(font='serif'\): an equation has the faces of LaTeX.*P.Text"):
+        MathTex("x", font="serif")
 
 
-def test_a_family_that_is_not_bundled_is_refused_where_it_is_written_with_those_there_are() -> None:
-    said = r'no bundled font family "Arial": there are "Noto Serif", .*"Noto Sans", "Noto Sans Mono" .*"Palladion Text"'
-    for write in (lambda: Text("Area", font="Arial"), lambda: Theme(font="Arial")):
+def test_a_family_of_the_machine_is_refused_where_it_is_written_with_what_to_write() -> None:
+    said = r'no font family "Arial" here: .*"sans-serif".*Copy the file beside the script and write font="Arial.ttf"'
+    for write in (lambda: Text("Area", font="Arial"), lambda: Theme(font="Arial"), lambda: set_theme(font="Arial")):
         with pytest.raises(ValueError, match=said):
             write()
-    assert family(Text("Area", font="noto serif")) == "noto serif", "the typesetting library reads it so"
 
 
 def test_the_families_named_are_those_the_typesetting_library_has() -> None:
     faces = re.findall(r'postscript: "(\w+)-(\w+)"', (ROOT / "rust/palladion_typeset/src/world.rs").read_text())
     there = {}
     for name, style in faces:
-        there.setdefault(re.sub(r"(?<=[a-z])(?=[A-Z0-9])", " ", name), set()).add(style)
-    assert there == {name: {"Regular"} | ({"Bold"} if BOLD in weights else set()) | (
-        {"Italic", "BoldItalic"} if name in ITALICS else set()) for name, weights in FAMILIES.items()}
+        there.setdefault(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name), set()).add(style)
+    lends = {"Noto Sans Symbols2", "Noto Sans Math"}  # characters, to the others
+    assert lends < there.keys()
+    styles = {(400, "NORMAL"): "Regular", (700, "NORMAL"): "Bold", (400, "ITALIC"): "Italic", (700, "ITALIC"): "BoldItalic"}
+    assert {k: v for k, v in there.items() if k not in lends} == {
+        name: {styles[f.weights[0], s] for f in faces for s in f.slants} for name, faces in FAMILIES.items()}
 
 
-@pytest.mark.parametrize(("name", "means"), GENERIC.items())
-def test_csss_names_mean_the_families_the_library_reads_them_as(tool, name, means) -> None:
-    assert f'("{name}", ' in (ROOT / "rust/palladion_typeset/src/world.rs").read_text()
-    assert Text("Waving", font=name).width == Text("Waving", font=means).width
-    assert replace(current_theme(), font=name).font == name
-
-
-def test_a_slant_the_face_lacks_says_that_it_is_drawn_upright(tool) -> None:
-    with pytest.warns(FontWeightWarning, match="^ITALIC is drawn upright: monospace has no italic"):
-        t = Text("fig", font="monospace", slant="ITALIC")
-    assert t.width == Text("fig", font="Noto Sans Mono").width
+def test_a_slant_the_face_lacks_says_so() -> None:
+    with pytest.warns(FontWeightWarning, match="^ITALIC is drawn upright: Noto Sans Mono has no slanted face") as given:
+        t = Text("Area", font="monospace", slant=ITALIC)
+    assert given[0].filename == __file__ and t.node.style.italic is False
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert Text("Area", font="sans-serif", slant=ITALIC).node.style.italic is True
 
 
 @pytest.mark.parametrize("weight", [w for w in WEIGHTS if w not in ("NORMAL", "BOLD")])

@@ -194,13 +194,13 @@ def test_explicit_link_and_tip_edits_stay_the_authors(run):
     np.testing.assert_allclose(ev.points(tip.node.key, 10), tip.points + P.UP, atol=1e-6)
 
 
-def test_morph_samples_live_shaft_at_start(run):
+def test_a_change_of_shape_takes_the_live_shaft_as_it_stands_at_its_start(run):
     f = diagram("chord")
     link = f.edges[AB]
     other = link.copy().shift(P.DOWN)
     other.node.key = "new"
-    ev = run(f, f.vertices["B"].animate.shift(P.UP), P.ReplacementTransform(link, other, key="move"))
-    attached(ev, f, 10, {link: "move.morph"})
+    ev = run(f, f.vertices["B"].animate.shift(P.UP), P.ReplacementTransform(link, other))
+    attached(ev, f, 10, {link: "new"})
 
 
 def test_coincident_centres_do_not_break_the_drawing(run):

@@ -80,7 +80,7 @@ struct Elements {
         if (r->node() != c.view_group())
           help(r->node(), r->channel() == S::ReadChannel::AnchorBox || r->channel() == S::ReadChannel::PointsBox ? 2 : 1);
     eval::each_captured(c, [&](std::uint32_t i, std::uint32_t k, const S::OutlineCapture& o) {
-      help(i), help(o.source()->node()), help(o.target()->node());
+      help(i), help(o.source()->node()), help(o.target()->node()), help(o.place(), 1);
       const std::int32_t drawing = std::int32_t(eval::drawings_of(*nodes[i]) - eval::alternates_of(*nodes[i])->size() + k);
       changes_[{i, drawing}] = {o.target(), times.frame_start(pkg.baked()->solved()->Get(o.interval())->end())};
     });

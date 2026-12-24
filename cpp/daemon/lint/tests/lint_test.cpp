@@ -249,6 +249,35 @@ TEST(Lint, ACrossingThatComesBackCountsAllItsPasses) {
 
 // ---------------------------------------------------------------- lines and shapes on text
 
+TEST(Lint, WhatBecomesATextIsThatTextOnceItIsThere) {
+  // Four squares away from a text become the letters of another, which is hidden and lies over it: on their way letters of
+  // nothing, and then a text printed over it. Letters that become squares over it are shapes that cover it.
+  for (const bool letters : {false, true}) {
+    SCOPED_TRACE(letters);
+    et::Package p;
+    text(p, 0, 0);
+    const std::uint32_t over = text(p, 0.1, 0.1);
+    const std::uint32_t go = p.frames(30), rest = p.frames(3 * kSecond);
+    std::vector<std::uint32_t> now;
+    if (!letters) p.base(over, P::Visible, constant({0}));
+    for (std::uint32_t k = 1; k <= 4; ++k) {
+      const std::uint32_t square = shape(p, 0.5 * k - 1.25, letters ? 0 : 4, 0.5, 0.5);
+      if (letters) p.base(square, P::Visible, constant({0}));
+      now.push_back(p.become(letters ? over + k : square, {letters ? square : over + k}, go));
+    }
+    p.t().root = p.seq({p.par(now), go, rest});
+    const ir::Diagnostics d = lint_of(p);
+    const std::string found = codes(d);
+    EXPECT_NE(found.find(letters ? "TEXT_STRUCK" : "TEXT_OVERLAP"), std::string::npos) << et::messages(d);
+    EXPECT_EQ(found.find(letters ? "TEXT_OVERLAP" : "TEXT_STRUCK"), std::string::npos) << et::messages(d);
+    for (const ir::Diagnostic& x : d.items())
+      if (std::string(x.code->code) == "TEXT_OVERLAP") {
+        EXPECT_NE(x.message.find("text" + std::to_string(over)), std::string::npos) << x.message;
+        EXPECT_NE(x.message.find("frames 30 to "), std::string::npos) << x.message;
+      }
+  }
+}
+
 TEST(Lint, ALineThroughAText) {
   et::Package p;
   line(p, -3, -1, 3, 1);
@@ -1022,6 +1051,78 @@ TEST(Moments, LongMotionIsLookedAtOnTheWay) {
   ASSERT_GE(f.size(), 3u);
   EXPECT_LE(f.size(), 5u);
   EXPECT_EQ(f.back(), 20 * kSecond - 1);
+}
+
+// ---------------------------------------------------------------- curves no sampling resolves
+
+palladion::eval::E waves(et::Package& p) { return sin(p.b.param(0) * 0x1p21); }
+
+TEST(Lint, ACurveNotResolvedIsOneFindingWithItsRunsOfFrames) {
+  // Drawn, hidden, and drawn again: as the film says it when it is rendered, before it is.
+  et::Package p;
+  const std::uint32_t a = p.frames(30), b = p.frames(12), c = p.frames(30);
+  p.t().root = p.seq({a, b, c});
+  const std::uint32_t plot = p.curve(0, p.b.param(0), waves(p), 0, 1);
+  paint(p, plot, 0, 1);
+  line_of(p, plot, 41);
+  p.tween(plot, P::Opacity, b, constant({0}), constant({0}));
+  p.tween(plot, P::Opacity, c, constant({1}), constant({1}));
+  const ir::Diagnostics d = lint_of(p);
+  ASSERT_EQ(codes(d), "PLOT_APPROXIMATE") << et::messages(d);
+  EXPECT_NE(d.items()[0].message.find("frames 0 to 29, 42 to 71"), std::string::npos) << et::messages(d);
+  EXPECT_EQ(d.items()[0].line, 41u);
+  EXPECT_FALSE(d.has_errors());
+}
+
+TEST(Lint, ACurveThatOnlyLendsItsBoxIsNamedToo) {
+  // The curve is never drawn; a square stands at the right side of its box.
+  for (const bool reads : {true, false}) {
+    et::Package p;
+    const std::uint32_t plot = p.curve(0, p.b.param(0), waves(p), 0, 1);
+    paint(p, plot, 0, 1);
+    p.base(plot, P::Opacity, constant({0}));
+    const std::uint32_t beside = shape(p, 0, 0, 1, 1);
+    if (reads) {
+      const auto side = p.b.read(read(p, plot, S::ReadChannel::PointsBox));
+      p.tween(beside, P::Translation, p.frames(1), et::expr({side.id, side.id, p.b.constant(0).id}),
+              et::expr({side.id, side.id, p.b.constant(0).id}));
+    }
+    const ir::Diagnostics d = held(p);
+    EXPECT_EQ(codes(d).find("PLOT_APPROXIMATE") != std::string::npos, reads) << et::messages(d);
+    if (reads) EXPECT_NE(et::messages(d).find("its box is read"), std::string::npos) << et::messages(d);
+  }
+}
+
+TEST(Lint, ACurveWithNoPointIsNamedWhereItIsShown) {
+  et::Package p;
+  const std::uint32_t before = p.frames(20), after = p.frames(20);
+  p.t().root = p.seq({before, after});
+  const std::uint32_t plot = p.curve(0, p.b.param(0), et::no_finite_point(p.b.param(0)), 0, 1);
+  paint(p, plot, 0, 1);
+  line_of(p, plot, 41);
+  p.base(plot, P::Opacity, constant({0}));
+  p.tween(plot, P::Opacity, after, constant({1}), constant({1}));
+  const ir::Diagnostics d = lint_of(p);
+  ASSERT_EQ(codes(d), "PLOT_EMPTY") << et::messages(d);
+  EXPECT_NE(d.items()[0].message.find("frames 20 to 39"), std::string::npos) << et::messages(d);
+  EXPECT_EQ(d.items()[0].line, 41u);
+  EXPECT_FALSE(d.has_errors());
+}
+
+TEST(Lint, ACurveThatCannotBeDrawnIsAnErrorAtItsFirstFrame) {
+  et::Package p;
+  const std::uint32_t before = p.frames(20), after = p.frames(20);
+  p.t().root = p.seq({before, after});
+  const std::uint32_t plot = p.curve(0, p.b.param(0), p.b.param(0), 0, 1);
+  p.overdash(plot);
+  paint(p, plot, 0, 1);
+  p.base(plot, P::Opacity, constant({0}));
+  p.tween(plot, P::Opacity, after, constant({1}), constant({1}));
+  const ir::Diagnostics d = lint_of(p);
+  ASSERT_NE(codes(d).find("PLOT_UNRESOLVED"), std::string::npos) << et::messages(d);
+  EXPECT_EQ(codes(d).find("PLOT_UNRESOLVED"), codes(d).rfind("PLOT_UNRESOLVED")) << et::messages(d);
+  EXPECT_NE(et::messages(d).find("frame 20, node " + std::to_string(plot)), std::string::npos) << et::messages(d);
+  EXPECT_TRUE(d.has_errors());
 }
 
 TEST(Lint, LayoutDumpNamesEntitiesAndBounds) {

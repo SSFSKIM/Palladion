@@ -15,6 +15,7 @@ import weakref
 from dataclasses import replace
 
 from palladion.core.nodes import outline_exprs
+from palladion.core.properties import PLACING
 from palladion.expr.containers import mapped
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -176,7 +177,8 @@ def _follow_anew(state, group) -> None:
                 if prop in ("visible", "z_index"):
                     says.append((prop, h, value[0] > .5 if prop == "visible" else value[0]))
                 else:
-                    sets.append((h, n, prop, value, had))
+                    held = {p: v if isinstance(v := by.base(p), tuple) else (v,) for p in PLACING}
+                    sets.append((h, n, prop, value, held))
         if sets:
             now = state.copy_for(h, "add", placing=True)
             for real, copy in zip(_subtree(h.node), _subtree(now.node)):

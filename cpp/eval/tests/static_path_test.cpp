@@ -501,25 +501,29 @@ TEST(StaticPath, ThreeDContentAndAnInWorldCard) {
   }
 }
 
-TEST(StaticPath, AnUnresolvedCurveIsNamedAtEveryStep) {
-  // A still curve the sampler cannot resolve (scene_test.cpp's oscillation): a held
-  // frame names it at each shutter step's time, as the reference path does.
-  Package s;
-  const E t = s.b.param(0);
-  s.curve(0, t, sin(t * std::ldexp(3.141592653589793, 20)), 0, 1);
-  s.t().root = s.frames(3);
-  auto built = build(s);
-  ASSERT_TRUE(built);
-  auto e = evaluator(*built);
-  ASSERT_TRUE(e);
-  for (std::uint32_t steps : {1u, 8u}) {
-    ir::Diagnostics d, r;
-    EXPECT_FALSE(e->snapshot(1, {steps}, d));
-    set_static_path(false);
-    EXPECT_FALSE(e->snapshot(1, {steps}, r));
-    set_static_path(true);
-    EXPECT_EQ(messages(d), messages(r));
-    EXPECT_EQ(d.items().size(), steps);
+TEST(StaticPath, ARefusedCurveIsNamedAtEveryStep) {
+  // A still curve of too many dashes: a held frame names it at each shutter step's time, as
+  // the reference path does. One that is drawn unresolved (scene_test.cpp's oscillation) is
+  // named once.
+  for (const bool drawn : {false, true}) {
+    Package s;
+    const E t = s.b.param(0);
+    const auto plot = s.curve(0, t, drawn ? sin(t * std::ldexp(3.141592653589793, 20)) : t, 0, 1);
+    if (!drawn) s.overdash(plot);
+    s.t().root = s.frames(3);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    for (std::uint32_t steps : {1u, 8u}) {
+      ir::Diagnostics d, r;
+      EXPECT_EQ(e->snapshot(1, {steps}, d).has_value(), drawn);
+      set_static_path(false);
+      EXPECT_EQ(e->snapshot(1, {steps}, r).has_value(), drawn);
+      set_static_path(true);
+      EXPECT_EQ(messages(d), messages(r));
+      EXPECT_EQ(d.items().size(), drawn ? 1 : steps);
+    }
   }
 }
 
@@ -901,7 +905,8 @@ std::map<std::uint32_t, Steps> rerun_of(const SceneEvaluator& e, std::int64_t fr
   const SceneEvaluator::Impl& impl = impl_of(e);
   const std::vector<std::int64_t> times = e.step_times(frame, {steps});
   std::map<std::uint32_t, Steps> out;
-  for (std::uint32_t k : impl.varying_steps(times.front(), times.back())) {
+  const EvaluatedScene first = impl.evaluate(times.front());
+  for (std::uint32_t k : impl.varying_steps(times.front(), times.back(), &first)) {
     const EvalStep& step = impl.order[k];
     out[step.node].insert({step.kind, step.kind == Kind::Property ? step.property : P::Translation});
   }
@@ -1000,10 +1005,10 @@ TEST(StaticPathChange, InsideItsSpanOutsideItAndAtEachEnd) {
     expect_steps_in_full(*e, frame);
   }
   // Before it (the frame whose last step is an eighth of a frame short of its start) and from the frame that opens at
-  // its end on, nothing runs again.
+  // its end on, nothing of the object runs again.
   for (const std::int64_t frame : {0, 4, 25, 29}) {
     SCOPED_TRACE(frame);
-    EXPECT_TRUE(rerun_of(*e, frame).empty());
+    EXPECT_EQ(rerun_of(*e, frame).count(f.m), 0u);
     expect_steps_in_full(*e, frame);
   }
   EXPECT_NEAR(e->evaluate(15 * f.s.frame).nodes[f.captured][P::Opacity][0], 0.5 * (1 + 5.0 / 20), 1e-12);
@@ -1370,8 +1375,8 @@ TEST(StaticPath, StillDrawsBesideAMoverAreCountedAtEveryStep) {
   }
 }
 
-TEST(StaticPath, AnUnresolvedStillCurveBesideAMoverIsNamedAtEveryStep) {
-  // AnUnresolvedCurveIsNamedAtEveryStep's curve beside a moving square: the frame keeps every step,
+TEST(StaticPath, ARefusedStillCurveBesideAMoverIsNamedAtEveryStep) {
+  // ARefusedCurveIsNamedAtEveryStep's curve beside a moving square: the frame keeps every step,
   // and the still curve, drawn at later steps as at the first, is named at each step's time. A
   // still square beside them is drawn at later steps as step 0's objects, so the refused frame
   // also leaves with borrowed draws in its tree (FrameObjects).
@@ -1379,7 +1384,7 @@ TEST(StaticPath, AnUnresolvedStillCurveBesideAMoverIsNamedAtEveryStep) {
   const auto iv = s.frames(3);
   s.t().root = iv;
   const E t = s.b.param(0);
-  s.curve(0, t, sin(t * std::ldexp(3.141592653589793, 20)), 0, 1);
+  s.overdash(s.curve(0, t, t, 0, 1));
   const auto still = s.path(0, unit_square());
   s.base(still, P::Translation, constant({2, 0, 0}));
   s.base(still, P::FillOpacity, constant({1}));

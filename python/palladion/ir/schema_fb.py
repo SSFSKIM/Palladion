@@ -1875,7 +1875,7 @@ def ExprPathEnd(builder):
 #
 # `move`: two outputs in the scene's coordinates (the view group's under it, the card's plane on a card), read at the
 # interval's start as its steps leave it, which the end's points come less, since the way of the node that draws them
-# adds it back. Absent: none, and refused on an end that is that node's own.
+# adds it back. Absent: none.
 class OutlineEnd(object):
     __slots__ = ['_tab']
 
@@ -1961,9 +1961,15 @@ def OutlineEndEnd(builder):
 
 # Two outlines paired by the build (C3's change of shape), which a LinearPath mixes: `source` and `target`, aligned by
 # `rule` by the curves their authors drew (PathVerbs.pieces), in the coordinates of the node that draws the LinearPath.
-# An end that is that node's own keeps its points to the last bit. Another's go through inverse(W) (V q - move), W and V
-# the plane parts of the two nodes' transforms at the interval's start, both in the scene (in the view group, under it;
-# on a card, in its plane), so that they lie where they lay; where V is W, bit for bit, and nothing moves, as they are.
+# An end's points go through inverse(W) (V q - move), W and V the plane parts of the transforms of that node and of the
+# end's at the interval's start, both in the scene (in the view group, under it; on a card, in its plane), so that they
+# lie where they lay; where V is W, bit for bit, and nothing moves, as they are. For an end that is that node's own V is
+# W, whatever W is: without a `move` it keeps its points to the last bit.
+#
+# `place`: the node whose transform is W, where given, in place of the one that draws the LinearPath: one that stands
+# where that one stood when the change was called for, before what the same instant's later steps make of it. It is in
+# the same coordinates (in the view group, under it, or on the same card). A Glyph's outlines, and a Glyph as `place`,
+# stand in the place of the Glyph's own item.
 #
 # The matrix has 4 columns: x and y of the source, x and y of the target. With `turned`, 4 more: the same after a quarter
 # turn, counterclockwise in the scene, inverse(W) J W. So the values (1 - a, 0), (0, 1 - a), (a, 0), (0, a) are the
@@ -2031,8 +2037,15 @@ class OutlineCapture(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # OutlineCapture
+    def Place(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def OutlineCaptureStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def OutlineCaptureAddSource(builder, source):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(source), 0)
@@ -2048,6 +2061,9 @@ def OutlineCaptureAddRule(builder, rule):
 
 def OutlineCaptureAddTurned(builder, turned):
     builder.PrependBoolSlot(4, turned, 0)
+
+def OutlineCaptureAddPlace(builder, place):
+    builder.PrependUint32Slot(5, place, 4294967295)
 
 def OutlineCaptureEnd(builder):
     return builder.EndObject()

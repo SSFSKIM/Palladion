@@ -92,7 +92,7 @@ class _Moved:
     def __init__(self, moves, base, clocks, seed):
         self.moves, self.base, self.clocks = moves, base, clocks
         self.some = _Some(seed)
-        self.props, self.worlds, self.shapes = {}, {}, {}
+        self.props, self.worlds, self.shapes, self.boxes = {}, {}, {}, {}
 
     def both(self, exprs, but=None) -> tuple:
         """`exprs` before and after. A read of the node `but` itself stays as it was."""
@@ -114,7 +114,10 @@ class _Moved:
         elif r.channel == "world":
             pair, i = [m.T.ravel() for m in self.world(r.node, r.frame)], r.component
         else:
-            pair, i = self.box(r), r.component
+            key, i = replace(r, component=0)._key(), r.component
+            if key not in self.boxes:
+                self.boxes[key] = self.box(r)
+            pair = self.boxes[key]
         return pair[0][i], pair[1][i]
 
     def prop(self, node, name) -> tuple:
@@ -155,30 +158,34 @@ class _Moved:
             self.worlds[key] = tuple(out)
         return self.worlds[key]
 
-    def shape(self, node):
-        """Two corners of what `node` itself draws, in its own coordinates; None where it draws nothing."""
+    def shape(self, node, anchors=False):
+        """The points that bound what `node` itself draws, in its own coordinates: a path's own where they are numbers
+        (`anchors`: those its verbs end on). None where it draws nothing."""
         if isinstance(node, (N.Group, N._Container, Tracker)) or (isinstance(node, N.Path) and not len(node.points)):
             return None
-        if id(node) not in self.shapes:
+        key = id(node), anchors
+        if key not in self.shapes:
             def corners(what):
-                return np.array([[self.some((id(node), what, k, i)) for i in range(3)] for k in range(2)])
+                two = [[self.some((id(node), what, k, i)) for i in range(3)] for k in range(2)]
+                return np.array([[two[i >> j & 1][j] for j in range(3)] for i in range(8)])
 
-            a = b = corners("drawn")
+            bounds = None if getattr(node, "drawings", ()) else _bounds(node, anchors)
+            a = b = corners("drawn") if bounds is None else bounds
+            self.shapes[key] = a, b  # a cycle tells nothing
             exprs = list(N.outline_exprs(node))
             if exprs and _apart(*self.both(exprs)).any():
                 b = corners("redrawn")
-            self.shapes[id(node)] = a, b
-        return self.shapes[id(node)]
+            self.shapes[key] = a, b
+        return self.shapes[key]
 
     def box(self, r) -> tuple:
         out = [], []
         for node in _subtree(r.node):
-            shape = self.shape(node)
+            shape = self.shape(node, r.channel == "anchor_box")
             if shape is None:
                 continue
             for k, world in enumerate(self.world(node, r.frame)):
-                pts = np.array([[shape[k][i >> j & 1][j] for j in range(3)] for i in range(8)])
-                out[k].append(pts @ world[:3, :3].T + world[:3, 3])
+                out[k].append(shape[k] @ world[:3, :3].T + world[:3, 3])
         if not out[0]:
             return np.zeros(6), np.zeros(6)
         return tuple(np.concatenate([np.concatenate(v).min(0), np.concatenate(v).max(0)]) for v in out)
@@ -193,7 +200,8 @@ class Move:
         from palladion.mobject.animate import AnimationBuilder
 
         self.writer, self.base, self.clocks = writer, base, clocks
-        self.moves = (writer if isinstance(writer, AnimationBuilder) or chain is None else chain)._moved
+        moves = (writer if isinstance(writer, AnimationBuilder) or chain is None else chain)._moved
+        self.moves = {k: (n, {p: c for p, c in of.items() if not c.silent}) for k, (n, of) in moves.items()}
         self.tries = None
 
     def expression(self, c, fn, progress) -> tuple:
@@ -207,6 +215,8 @@ class Move:
         if let_go := self._let_go(c):
             return tuple(map(X.lift, fn(progress, *(node.read(prop, i, captured=True) if i in let_go else v
                                                     for i, v in enumerate(live))))), inputs
+        if c.form is not None and c.form.general and prop != "translation":  # its turn, its lean and its size say each other
+            out = X.replace_leaves(out, lambda e: self._live_input(node, e, inputs))
         already = self._already(node, prop)
         if already.any():
             self._check_apart(c, out, already)
@@ -216,6 +226,18 @@ class Move:
         if prop == "translation" and already.any() and len(self.moves[id(node)][1]) > 1:
             held = self._in_place(node, fn, progress, live, inputs)
         return tuple(x if a else v for x, v, a in zip(held, out, already, strict=True)), inputs
+
+    @staticmethod
+    def _live_input(node, e, inputs):
+        """What a captured read of `node`'s own turn, lean or size is as the move finds it at each instant."""
+        if e.op != X.Op.Read or not e.owner.captured or e.owner.node is not node or e.owner.channel != "property":
+            return None
+        key = node, node.property_names()[e.owner.property], e.owner.component
+        if key[1] not in LINEAR:
+            return None
+        if key not in inputs:
+            inputs.append(key)
+        return X.param(inputs.index(key) + 1)
 
     def _in_place(self, node, fn, progress, live, inputs) -> tuple:
         """Where `node` goes when the move turns or sizes it and something it follows places it: its
@@ -297,7 +319,7 @@ class Move:
     def _linear_now(self, node, inputs, found=()) -> np.ndarray:
         """The linear part of `node` as the move finds it at each instant, of parameters added to `inputs`; its sizes in
         `found` as they were captured."""
-        from palladion.mobject.frame import matmul3, matrix
+        from palladion.mobject.frame import lean_matrix, leans, matmul3, matrix
         from palladion.mobject.values import fold
 
         def now(prop, i):
@@ -313,8 +335,10 @@ class Move:
         a = now("angle", 0)
         c, s = X.cos(a), X.sin(a)
         turn = np.array([[c, -s, 0.], [s, c, 0.], [0., 0., 1.]], dtype=object)
-        return matmul3(matmul3(matrix([now("rotation", i) for i in range(4)]), turn),
-                       np.diag(np.array([now("scale", i) for i in range(3)], dtype=object)))
+        turned = matmul3(matrix([now("rotation", i) for i in range(4)]), turn)
+        if leans(skew := [now("skew", i) for i in range(3)]):
+            turned = matmul3(turned, lean_matrix(skew))
+        return matmul3(turned, np.diag(np.array([now("scale", i) for i in range(3)], dtype=object)))
 
     def _middle(self, main) -> list | None:
         """The middle of the object whose node is `main`, as a point `main` carries; None where that is its origin. Of
@@ -449,19 +473,40 @@ def _middle_read(node) -> list:
              + node.read_box("anchor", i + 3, captured=True, frame=node)) * .5 for i in range(3)]
 
 
+def _numbers_drawn(node) -> np.ndarray | None:
+    """The points of a path of numbers."""
+    if not isinstance(node, N.Path) or not len(node.points) or not all(
+            isinstance(v, (int, float)) or getattr(v, "ndim", None) == 0 for v in node.points):
+        return None
+    return np.asarray(node.points, dtype=float).reshape(-1, 2)
+
+
+def _bounds(node, anchors) -> np.ndarray | None:
+    """The points of a path of numbers that lie furthest out, each way."""
+    if (pts := _numbers_drawn(node)) is None:
+        return None
+    pts = _anchors(node, pts) if anchors else pts
+    ways = np.arange(16) * np.pi / 8
+    out = pts[np.unique((pts @ np.array([np.cos(ways), np.sin(ways)])).argmax(0))]
+    return np.column_stack([out, np.zeros(len(out))])
+
+
 def _drawn_about_origin(node) -> bool:
     """Whether `node` is a path of numbers that lies about its own origin."""
-    if not isinstance(node, N.Path) or node.children or not len(node.points) or not all(
-            isinstance(v, (int, float)) or getattr(v, "ndim", None) == 0 for v in node.points):
+    if node.children or (pts := _numbers_drawn(node)) is None:
         return False
-    pts = np.asarray(node.points, dtype=float).reshape(-1, 2)
     return bool(np.abs(pts.min(0) + pts.max(0)).max() < 1e-9 or np.abs(_anchor_middle(node, pts)).max() < 1e-9)
 
 
-def _anchor_middle(node, pts) -> np.ndarray:
-    """The middle of the box of a path's anchors: the point each verb ends on."""
+def _anchors(node, pts) -> np.ndarray:
+    """A path's anchors: the point each verb ends on."""
     takes = np.array([N.POINTS_TAKEN[int(v)] for v in node.verbs])
-    anchors = pts[np.cumsum(takes)[takes > 0] - 1]
+    return pts[np.cumsum(takes)[takes > 0] - 1]
+
+
+def _anchor_middle(node, pts) -> np.ndarray:
+    """The middle of the box of a path's anchors."""
+    anchors = _anchors(node, pts)
     return (anchors.min(0) + anchors.max(0)) / 2
 
 
@@ -492,24 +537,6 @@ def swings(node) -> bool:
     from palladion.mobject.frame import numbers
 
     return not numbers(node) and not _drawn_about_origin(node)
-
-
-def _carries(c) -> bool:
-    """Whether the edit `c` moves its node by the same however far the node, and what it draws, was moved before."""
-    if c.prop not in ("translation", "angle"):
-        return False
-    n = getattr(type(c.node), c.prop).components
-    away = [X.param(n + 1 + i) for i in range(3)]
-    out = [X.lift(v) for v in c.value(X.param(), tuple(X.param(i + 1) for i in range(n)))]
-    if c.prop == "translation":
-        out = X.replace_leaves(out, _travels(c.node, {id(m) for m in _subtree(c.node)}, away))
-
-    def by(some, p, k):
-        cur = [some(i) + k * some(("away", i)) for i in range(n)]
-        return _numbers(out, lambda e: some.leaf(e) if e.op != X.Op.Param else p if e.index == 0 else cur[
-            e.index - 1] if e.index <= n else k * some(("away", e.index - n - 1))) - cur
-
-    return not any(_apart(*(by(_Some(seed), p, k) for k in (0., 1.))).any() for seed, p in enumerate(_CLOCK))
 
 
 def _held_clips(node) -> list:
@@ -647,6 +674,20 @@ class _Before:
         """`exprs`, what `but` (a clip, or None) is computed from."""
         return self._read_before(exprs, lambda r: r.captured, but)
 
+    def capture(self, node, d) -> None:
+        """The same of `d`, an outline `node` takes at this instant: where `node` stands, and what its ends draw."""
+        def found(n, channel):
+            r = N.ReadTarget(n, channel, Node.translation.pid, 0, False)
+            return self._copy(r) if self._reached(r, None, set()) else n
+
+        if (at := found(node, "world")) is not node:
+            d.place = at
+        for role in ("source", "target"):
+            end = getattr(d, role)
+            move = tuple(X.lift(x) for x in end.move)
+            setattr(d, role, replace(end, node=end.node and found(end.node, "anchor_box"),
+                                     move=self._read_before(move, lambda r: True) if move else ()))
+
     def _read_before(self, exprs, which, but=None) -> tuple:
         def leaf(e):
             if e.op == X.Op.Read and which(e.owner) and self._reached(e.owner, but, set()):
@@ -660,7 +701,9 @@ class _Before:
     def _late(self, iv) -> bool:
         """Whether the instant does not find what `iv` does: its own steps, those of a later instant
         at the same frame, and those of one that moves the same object in no order with it."""
-        return iv is self.interval or id(iv) in self.compiler.moves.instants.get(id(self.interval), ()) or \
+        mine = self.compiler.item_of.get(id(self.interval))
+        return iv is self.interval or mine is not None and self.compiler.item_of.get(id(iv)) is mine or \
+            id(iv) in self.compiler.moves.instants.get(id(self.interval), ()) or \
             self.cuts.follows(iv, self.interval)
 
     def _after(self, iv) -> bool:
@@ -736,6 +779,9 @@ class _Before:
         core = self.compiler.core
         copy = top.copy(keep_clip=lambda c: c.prop is not Node.visible and not self._after(c.interval))
         copy.visible = False
+        for n in _subtree(copy):  # the outlines it is yet to take, the last of them, are not drawn here
+            while getattr(n, "drawings", ()) and self._after(n.drawings[-1].during):
+                N.undraw(n)
         pairs = list(zip(_subtree(top), _subtree(copy), strict=True))
         within = {id(old): new for old, new in pairs}
         self.copies.update(within)
@@ -927,7 +973,6 @@ def _by(item) -> str:
 class Maps:
     def __init__(self):
         self.offsets = []
-        self.accents = []  # (item, change) of each of these
         self.edits = {}  # id(interval) -> (interval, [(item, change, writer, fn)])
 
     def record(self, compiler, c, interval, fn, mode="MAP"):
@@ -951,7 +996,10 @@ class Maps:
                                      for iv in core._intervals):
             compiler._frames(need=False)  # what starts at a cue can leave a step of about a frame none
         cuts = _Cuts(compiler)
-        for iv, edits, clips in self._in_order(compiler, cuts):
+        outlines, around = {}, ()  # and the changes of shape whose ends go by what they change
+        if (shapes := compiler.__dict__.get("shapes")) is not None:
+            outlines, around = shapes.captured(), shapes.round
+        for iv, edits, clips in self._in_order(compiler, cuts, around):
             moves, made = {}, []
             for _, c, writer, fn, mode in edits:
                 n = getattr(type(c.node), c.prop).components
@@ -960,17 +1008,20 @@ class Maps:
                         moves[id(writer)] = Move(writer, c.chain, base, clocks)
                     expr, inputs = moves[id(writer)].expression(c, fn, X.param())
                 else:
-                    expr = fn(X.param(), *(X.param(i + 1) for i in range(n)))
                     inputs = [(c.node, c.prop, i) for i in range(n)]
+                    expr = X.replace_leaves(tuple(map(X.lift, fn(X.param(), *(X.param(i + 1) for i in range(n))))),
+                                            lambda e, node=c.node, its=inputs: Move._live_input(node, e, its))
                 given = [X.lift(_components(base(n, p))[i]) for n, p, i in inputs]
                 made.append((c.node, c.prop, tuple(map(X.lift, expr)), given, mode == "SET"))
-            if cuts.instant(iv):
+            if cuts.instant(iv) or id(iv) in around:
                 live = {(id(c.node), c.prop) for x, es in self.edits.values()
                         if x is iv or cuts.follows(x, iv) for _, c, *_ in es}
                 before = _Before(compiler, cuts, now, iv, live)
                 made = [(node, prop, before.expr(expr), *rest) for node, prop, expr, *rest in made]
                 for _, clip in clips:
                     before.take(clip)
+                for node, d in outlines.get(id(iv), ()):
+                    before.capture(node, d)
                 for node, clip in clips:
                     _compose(node, clip, cuts)
             if sets := {(id(node), prop) for node, prop, _, _, live in made if live}:
@@ -1001,13 +1052,13 @@ class Maps:
                 if by is not None and id(by) in c.places and c.before(by, here):
                     before.take(clip)
 
-    def _in_order(self, compiler, cuts) -> list:
+    def _in_order(self, compiler, cuts, around=()) -> list:
         """`(interval, edits, clips)` in time: the live places edited over each interval, and the
         clips of an instant, each with its node. Of two at one frame an instant is first, else as
         listed; those that overlap move different bindings (`_check_order`)."""
         out = {k: (iv, edits, []) for k, (iv, edits) in self.edits.items()}
         solved = compiler.__dict__.get("_solved")  # None where the tree alone puts them in order
-        if compiler.brief or (solved and any(a == b for a, b in solved.intervals)):
+        if compiler.brief or around or (solved and any(a == b for a, b in solved.intervals)):
             tops = {id(n): n for n in (compiler.core.root, *compiler.moves.trackers)}
             # and what presence has yet to place (a new shape)
             for node, _ in compiler.touched.values():
@@ -1016,7 +1067,8 @@ class Maps:
                 tops.setdefault(id(node), node)
             for node in (n for top in tops.values() for n in _subtree(top)):
                 for c in node.clips():
-                    if c.prop is not Node.visible and c.interval is not None and cuts.instant(c.interval):
+                    if c.prop is not Node.visible and c.interval is not None \
+                            and (id(c.interval) in around or cuts.instant(c.interval)):
                         out.setdefault(id(c.interval), (c.interval, [], []))[2].append((node, c))
         if len(out) < 2:
             return list(out.values())
@@ -1050,13 +1102,10 @@ class Maps:
                         "(`x.animate.shift(...)`), alone at its time, which keeps what the value does", *item.site[:2])
 
     def _check_order(self, compiler) -> None:
-        """Refuses two edits of one binding that no time puts apart and that don't leave one another as they are
-        (`_add_up`). They are writers of the same property even though the engine sees clips of different trackers."""
+        """Refuses two edits of one binding that no time puts apart, but for those of a place, a turn or a size, which the
+        moves have judged (`Moves._check_alone`). They are writers of the same property even though the engine sees clips
+        of different trackers."""
         edits = [e for _, es in self.edits.values() for e in es]
-        changes = {(id(c.node), c.prop): [] for _, c, *_ in edits}  # what is known to move what it finds
-        for item, c in (*((item, c) for item, c, _, _, mode in edits if mode == "MAP"), *self.accents):
-            if (id(c.node), c.prop) in changes:
-                changes[id(c.node), c.prop].append((item, c))
         for node, prop in {(id(c.node), c.prop): (c.node, c.prop) for _, c, *_ in edits}.values():
             key, apart = (id(node), prop), True
 
@@ -1068,18 +1117,14 @@ class Maps:
             writers = sorted(compiler.absolute_writers[key], key=cmp_to_key(order))
             for i, b in enumerate(() if apart else writers):
                 for a in writers[:i]:
-                    if a is not b and not compiler.before(a, b) and not compiler.before(b, a) and not self._add_up(
-                            compiler, node, *([c for x, c in changes[key] if x is w or w in c.by] for w in (a, b)), a, b):
+                    if a is not b and not compiler.before(a, b) and not compiler.before(b, a) and not self._asked(
+                            compiler, node, prop, a, b):
                         raise DiagnosticError(
                             "PROPERTY_CONFLICT", f"Two clips move {node.key or node.type_name}'s {prop} at once, which "
                             f"follows a value. {compiler.put_in_order(a, b)}", *b.site[:2])
 
-    def _add_up(self, compiler, node, first, second, a, b) -> bool:
-        """Whether two moves of a place that follows a value give the same together as one after the other: each only
-        carries the place it finds further, and where both turn or size the object, it is drawn about that place."""
-        def shapes(item) -> bool:
-            return any(r[0] is item or item in r[1] for p in _LINEAR for r in compiler.written.get((id(node), p), ()))
-
-        return bool(first and second) and all(map(_carries, (*first, *second))) and (
-            not (shapes(a) and shapes(b)) or _drawn_about_origin(node)) and (_drawn_about_origin(node) or not any(
-                isinstance(v, X.Expr) for p in _LINEAR for v in _components(node.base(p))))
+    @staticmethod
+    def _asked(compiler, node, prop, a, b) -> bool:
+        """Whether the moves have both `a`'s edit of `prop` and `b`'s, and so have asked what the one does to the other."""
+        written = [w for w in compiler.moves.of.get(id(node), ()) if w.change.prop == prop]
+        return all(any(w.item is x or x in w.change.by for w in written) for x in (a, b))

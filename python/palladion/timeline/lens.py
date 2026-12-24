@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from functools import cached_property, cmp_to_key
+from functools import cached_property
 
 from palladion.mobject.collection import projection as _group
 from palladion.mobject.handle import Mobject
@@ -55,10 +55,12 @@ class _When:
         return self.after(change.item)
 
     def after(self, play) -> bool:
-        """Whether `play`, which changes who stands for whom, has begun: at one time that nothing puts in order it comes
-        before all but its like, and what starts as a copy."""
+        """Whether `play`, which changes who stands for whom, has done it: it does as it begins, or at its end
+        (`Lens.late`). At one time that nothing puts in order it comes before all but its like, and what starts as a copy."""
         got = self._after.get(id(play))
         if got is None:
+            if self.lens.late(play):
+                return play is not self.item and self.lens.over(play, self.item, need=True)
             got = None if play is self.item else self.lens.begun(play, self.item)
             got = self._after[id(play)] = not _takes_as_it_was(self.lens, self.item) if got is None else got
         return got
@@ -90,6 +92,8 @@ class Lens:
         self._swaps: dict[int, list] = {}
         self._shows: dict[tuple, set] = {}  # what an item brings on or takes off, by the ids of the nodes
         self._absent: dict[tuple, set] = {}
+        self._late: set[int] = set()  # the ids of the replacements that put something in its place where they end
+        self._ending: dict[int, list] = {}  # id of one of these -> those that end with it
 
     def moved(self) -> None:
         """Some objects have another node above them now (`Seats.take`)."""
@@ -115,14 +119,20 @@ class Lens:
         a, b = self.interval(play), self.interval(item)
         if a is b or c._instant_of(c.item_of[id(a)], "start") == c._instant_of(c.item_of[id(b)], "start"):
             return None
-        if c._frames(need=False) is None or (got := c._solved_pair(a, b)) is None:
+        (first, _), (second, _) = self._spans(play, item, "begins")
+        return None if first == second else first < second
+
+    def _spans(self, play, item, what: str) -> tuple:
+        """The frames over which each of the two plays."""
+        c = self.compiler
+        if c._frames(need=False) is None or (got := c._solved_pair(self.interval(play), self.interval(item))) is None:
             from .shapes import ShapeOrder
 
             raise ShapeOrder(
                 "MANIM_FORM_UNSUPPORTED",
-                f"{_said(item)} reaches what {_said(play)} changes, and the timeline does not say which begins first. "
+                f"{_said(item)} reaches what {_said(play)} changes, and the timeline does not say which {what} first. "
                 "Put the two in a Sequential, or start one `.at(other.start + seconds)`", *item.site[:2])
-        return None if got[0][0] == got[1][0] else got[0][0] < got[1][0]
+        return got
 
     def interval(self, item):
         return self.compiler._timed(self.played(item))
@@ -146,71 +156,170 @@ class Lens:
             got = self._swaps[id(item)] = swaps(item)
         return got
 
-    @cached_property
-    def changers(self) -> list[list]:
-        """The items that change who stands for whom, those that begin at one time together, in time."""
-        items = self.compiler.items
-        gone = {id(m) for item in items for source, _ in self.swaps(item) for m in _family(source)}
-        written = {id(item): k for k, item in enumerate(items)}
-        items = [item for item in items if self.swaps(item) or gone and any(
-            id(m) in gone for h in _comes(item) for m in _family(h))]
+    @property
+    def changers(self) -> bool:
+        """Whether anything changes who stands for whom."""
+        return bool(self.members.moments)
 
-        def compare(x, y) -> int:
-            begun = self.begun(x, y)
-            return written[id(x)] - written[id(y)] if begun is None or x is y else -1 if begun else 1
+    def late(self, play) -> bool:
+        """Whether what `play` puts in the place of another is in sight as it begins, or comes at that time by one written
+        before. It stays where it is, and the other one goes there, and gives way to it at the end."""
+        self.members  # worked out with them
+        return id(play) in self._late
 
-        out = []
-        for item in sorted(items, key=cmp_to_key(compare)):
-            if out and all(self.begun(x, item) is None for x in out[-1]):
-                out[-1].append(item)
-            else:
-                out.append([item])
-        return out
+    def puts(self, item) -> list:
+        """What stays where `item` ends: what it puts in the place of another, and what those do that end with it, where
+        they do so then."""
+        return [t for x in self._ending.get(id(item), (item,)) for _, t in self.swaps(x)]
 
     @cached_property
     def members(self) -> Members:
-        out = Members()
-        self.__dict__["members"] = out  # each change is worked out from those before it
-        for items in self.changers:
-            out.begin()
-            whens = [_When(self, item) for item in items]
-            for item, when in zip(items, whens):
+        """The changes in time, each worked out from those before it."""
+        out = self.__dict__["members"] = Members()
+        items = self.compiler.items
+        gone = {id(m) for item in items for source, _ in self.swaps(item) for m in _family(source)}
+        waits: list[tuple] = []  # (what changes who stands for whom, whether it does so at its end), in time
+        for item in items if gone else ():
+            if self.swaps(item) or any(id(m) in gone for h in _comes(item) for m in _family(h)):
+                self._put(waits, (item, False))
+        while waits:
+            now = [waits.pop(0)]
+            while waits and all(self._order(x, waits[0]) is None for x in now):
+                now.append(waits.pop(0))
+            whens = {id(item): _When(self, item) for item, _ in now}
+            for k, (item, ends) in enumerate(now):
+                if not ends and getattr(item, "_changes_shape", False) and any(
+                        self.shows(self._draws(item, t), whens[id(item)]) or _put_by(self, now[:k], t)
+                        for _, t in self.swaps(item)):
+                    self._late.add(id(item))
+            takes = [x for x in now if x[1] or not self.late(x[0])]
+            if len(ends_now := [item for item, ends in now if ends]) > 1:
+                self._ending.update((id(item), ends_now) for item in ends_now)
+            if takes:
+                out.begin()
+            for item, _ in takes:
                 for source, target in self.swaps(item):
-                    out.take(item, source, target, when)
-            for item, when in zip(items, whens):
-                for h in _comes(item):
-                    out.take(item, None, h, when)
+                    out.take(item, source, target, whens[id(item)])
+            for item, ends in takes:
+                for h in () if ends else _comes(item):
+                    out.take(item, None, h, whens[id(item)])
+            for item, ends in now:
+                if not ends and self.late(item):
+                    self._put(waits, (item, True))
         return out
 
+    def _in_group(self, play, item) -> tuple | None:
+        """When each of the two plays within the lagged group that both begin with, `(start, end)` in parts of its time."""
+        from .composition import AnimationGroup
+
+        group = self.played(item)
+        if self.interval(play) is not self.interval(item) or not isinstance(group, AnimationGroup):
+            return None
+        its = _within(group, play), _within(group, item)
+        return None if None in its else its
+
+    def _draws(self, item, h) -> set:
+        """The ids of the nodes that draw `h` as `item` begins."""
+        from palladion.core.nodes import DRAWS
+
+        from .presence import _subtree
+
+        return {id(n) for top in self.at(item, h, itself=True).nodes for n in _subtree(top) if isinstance(n, DRAWS)}
+
+    def _put(self, waits: list, x: tuple) -> None:
+        """`x` among `waits`, by its time."""
+        k = len(waits)
+        while k and self._order(x, waits[k - 1]):
+            k -= 1
+        waits.insert(k, x)
+
+    def _order(self, x: tuple, y: tuple) -> bool | None:
+        """Whether the change `x`, `(its item, whether at its end)`, comes before `y`; None where they come at one time."""
+        (a, ends), (b, end) = x, y
+        if ends != end:
+            return self.over(a, b, need=True) if ends else not self.over(b, a, need=True)
+        if not ends:
+            return self.begun(a, b)
+        if (a is b) or self.interval(a) is self.interval(b):
+            return None
+        c = self.compiler
+        if c._before(a, b) or c._before(b, a):
+            return c._before(a, b)
+        (_, first), (_, second) = self._spans(a, b, "ends")
+        return None if first == second else first < second
+
     # -- who is on the screen, for the few questions that go by it ------------------------------------
+    @cached_property
+    def _reach(self) -> dict[int, list]:
+        """By the id of a node: what may bring it on or take it off, `(its place in the script, the item)`."""
+        from .presence import _subtree
+
+        to, out = {}, {}
+        for item in self.compiler.items:
+            for source, target in self.swaps(item):
+                for m in _family(source):
+                    to.setdefault(id(m), []).append(target)
+        for k, item in enumerate(self.compiler.items):
+            stack, seen, nodes = [*_comes(item), *_goes(item), *(h for pair in self.swaps(item) for h in pair)], set(), set()
+            while stack:
+                for m in _family(stack.pop()):
+                    if id(m) not in seen:
+                        seen.add(id(m))
+                        stack += to.get(id(m), ())
+                        if m.node is not None and id(m.node) not in nodes:
+                            nodes.update(id(n) for n in _subtree(m.node))
+            for i in nodes:
+                out.setdefault(i, []).append((k, item))
+        return out
+
     def there(self, h, when: _When) -> bool:
         """Whether `h`, or something in it, is on the screen as `when.item` begins, by what has begun and what is over."""
-        from .presence import _Event
+        return self.shows({id(n) for n in h.family_nodes()}, when)
 
-        c, item = self.compiler, when.item
-        mine, events = {id(n) for n in h.family_nodes()}, []
-        for k, play in enumerate(c.items):
-            begun = play is not item and (self.begun(play, item) is True or bool(self.swaps(play)) and when.after(play))
-            for edge, kinds in (("start", ("out", "in") if begun else ()), ("end", ("out",) if self.over(play, item) else ())):
-                events += [(_Event(0.0, self.interval(play), edge, play, 2 * k + (edge == "end")), kind)
-                           for kind in kinds if not self._moves(play, kind, edge).isdisjoint(mine)]
-        on = not mine.isdisjoint(c.present)
+    def shows(self, mine: set, when: _When) -> bool:
+        """`there`, of the nodes with the ids `mine`."""
+        from .presence import _Event, first_what_gives_way
+
+        c, item, events = self.compiler, when.item, []
+        plays = {k: play for i in mine for k, play in self._reach.get(i, ()) if play is not item}
+        for k in sorted(plays):
+            play = plays[k]
+            begun = self.begun(play, item) is True or bool(self.swaps(play)) and not self.late(play) and when.after(play)
+            window = self._in_group(play, item)
+            for edge in ("start", "end") if begun or window and window[0][0] < window[1][0] else ():
+                kinds = [kind for kind in ("out", "in") if not self._moves(play, kind, edge).isdisjoint(mine)]
+                if kinds and (edge == "start" or (window[0][1] <= window[1][0] if window else self.over(play, item, need=True))):
+                    events += [(_Event(0.0, self.interval(play), edge, play, 2 * k + (edge == "end")), kind) for kind in kinds]
+        on = not mine.isdisjoint(vars(c).get("present") or c._present_now())
         for group in c._in_time(events):
-            for _, kind in group:
+            for _, kind in first_what_gives_way(group):
                 on = kind == "in"
         return on
 
+    def stays(self, item, node) -> bool:
+        """Whether `node` is in sight as `item` begins, and nothing takes its place then."""
+        from .presence import _subtree
+
+        return self.shows({id(n) for n in _subtree(node)}, self.moment(item)) and not any(
+            self.begun(play, item) is None and id(node) in self._moves(play, "out", "start")
+            for _, play in self._reach.get(id(node), ()) if play is not item and self.swaps(play))
+
     def leaves(self, h, when: _When) -> bool:
+        """Whether something that takes `h` off has begun."""
         mine = {id(n) for n in h.family_nodes()}
         return any(play is not when.item and self.begun(play, when.item) is not False and
-                   not self._moves(play, "out", "end").isdisjoint(mine) for play in self.compiler.items)
+                   not self._moves(play, "out", "end").isdisjoint(mine)
+                   for play in {k: play for i in mine for k, play in self._reach.get(i, ())}.values())
 
-    def over(self, play, item) -> bool:
-        """Whether `play` is over when `item` begins."""
+    def over(self, play, item, need: bool = False) -> bool:
+        """Whether `play` is over when `item` begins. `need`: refuses where the timeline does not say."""
         c = self.compiler
         if c.before(play, item):
             return True
-        got = c._solved_pair(self.interval(play), self.interval(item))
+        if play is item or c._before(item, play) or c._holds(play, item) or c._holds(item, play) \
+                or self.interval(play) is self.interval(item):
+            return False
+        got = self._spans(play, item, "comes") if need else c._solved_pair(self.interval(play), self.interval(item))
         return got is not None and got[0][1] <= got[1][0]
 
     def _moves(self, play, kind: str, edge: str) -> set:
@@ -219,8 +328,12 @@ class Lens:
 
         got = self._shows.get((id(play), kind, edge))
         if got is None:
-            its = [t for _, t in self.swaps(play)] + _comes(play) if kind == "in" else [
-                s for s, _ in self.swaps(play)] if edge == "start" else _goes(play)
+            goes, comes = zip(*self.swaps(play)) if self.swaps(play) else ((), ())
+            late, start = self.late(play), edge == "start"
+            if kind == "in":
+                its = [*(goes if late else comes), *_comes(play)] if start else comes if late else ()
+            else:
+                its = () if start and late else goes if start else [*_goes(play), *(goes if late else ())]
             got = {id(n) for h in its for top in self.at(play, h, itself=kind == "in").nodes for n in _subtree(top)}
             self._shows[id(play), kind, edge] = got
         return got
@@ -256,6 +369,11 @@ class Lens:
     def at(self, item, handle, *, itself: bool | None = None) -> Stands:
         """What `handle` stands for as `item` begins: itself, or a stand-in with what is in it then."""
         root, members, shapes = self._origin(handle), self.members, self.compiler.shapes
+        if getattr(item, "_layout_calls", None) and any(shapes.last_of(h, item) is not None for h in _family(root)):
+            raise NotImplementedError(
+                f"TRANSFORM_OWNER: {_site(item)} sets the slots of {root!r} after a Transform of one of its items, and a "
+                "layout gives each item the room of the shape it was made with. Play the pose before the Transform, or "
+                "move the items themselves (`item.animate.shift(...)`).")
         if not members.touches(root) and not shapes.carries:
             return Stands(root, tuple(root.family_nodes()))
         when = self.moment(item)
@@ -379,35 +497,23 @@ class Lens:
                 item._prepare()
 
     def check_live(self):
-        """A live read of a member a replacement took out of its list, or of the list's box, keeps reading the member,
-        and one of a point that Python worked out from the shape an object was made with keeps to that shape after a
-        `Transform` of it: refused where what reads it is seen after that began."""
-        from palladion.ir.schema_fb import PropertyId
-
-        from .owners import _desc
+        """A live read of a point that Python worked out from the shape an object was made with keeps to that shape after a
+        `Transform` of it, and one of a point of what another took the place of stays with that one: the first is refused
+        and the second warned of, where what reads it is seen after that began."""
+        from .followers import warn_left
         from .presence import _read_targets, _stated_exprs, _subtree
+        from .shapes import _above
         from .view import _exprs
 
         compiler = self.compiler
-        affected = {}
-        for edge in compiler.owners.edges:
-            # A plain group's live box has already reduced to reads of its
-            # members, and another group reading a member that changes would
-            # see it move too.
-            if edge.index is not None:
-                for h in _family(edge.source):
-                    if h.node is not None:
-                        affected.setdefault(id(h.node), []).append(edge)
-            if edge.owner.node is not None:  # e.g. the equation draws its parts
-                affected.setdefault(id(edge.owner.node), []).append(edge)
         redrawn = compiler.shapes.redraws() if "shapes" in compiler.__dict__ else {}
-        if not affected and not redrawn:
+        left = {id(m.node): c for moment in self.members.moments for c in moment.changes for s, _ in c.went
+                for m in _family(s) if m.node is not None}
+        if not redrawn and not left:
             return
 
-        candidates, consumers, points = {}, {}, {}
+        consumers, points, stays = {}, {}, {}
         frames = compiler.model_frames() or {}
-        paints = (PropertyId.FillOpacity, PropertyId.StrokeOpacity, PropertyId.StrokeWidth,
-                  PropertyId.FillColor, PropertyId.StrokeColor)
 
         def before(item, play):
             if item is None:
@@ -423,25 +529,24 @@ class Lens:
                 if read.drawing is not None:
                     continue  # a change of shape's, taken once as it begins
                 consumers.setdefault(id(read.node), []).append((node, item))
-                if read.channel == "world" and node is not read.node and (
-                        play := redrawn.get(id(read.node))) is not None and item is not play and not before(item, play):
+                if read.channel != "world" or read.captured or any(n is read.node for n in _above(node)):
+                    continue
+                if (play := redrawn.get(id(read.node))) is not None and item is not play and not before(item, play):
                     points[id(node), id(play)] = node, read.node, play
-                paint = read.channel == "property" and read.property in paints
-                if not read.captured and (paint or read.channel in ("anchor_box", "points_box")):
-                    for edge in affected.get(id(read.node), ()):
-                        if paint and read.node is edge.owner.node or item is edge.item:
-                            continue  # list edits do not change the owner's own paint
-                        if not before(item, edge.item):
-                            candidates[id(node), id(edge)] = (node, edge, paint)
+                if (change := left.get(id(read.node))) is not None and item is not change.item \
+                        and id(node) not in left and not before(item, change.item):
+                    stays[id(node), id(change)] = node, change
 
         nodes = _subtree(compiler.core.root)
         if (view := compiler.s.__dict__.get("_view")) is not None:
             nodes += _subtree(view)
         # What a replacement draws itself shows while it plays, and reads its two ends for that.
         drawn_by = {id(n): it for it in compiler.items if getattr(it, "_own_changes", None) is not None
-                    for n in _subtree(it._between.node)} | compiler.__dict__.get("_kept_for", {})
+                    for m in it._between.submobjects for n in _subtree(m.node)} | compiler.__dict__.get("_kept_for", {})
         for node in nodes:
-            check(node, _stated_exprs(node), drawn_by.get(id(node)))
+            # Where a change of shape finds its two ends is read once, as it begins.
+            taken = {id(x) for d in getattr(node, "drawings", ()) for x in (*d.source.move, *d.target.move)}
+            check(node, [x for x in _stated_exprs(node) if id(x) not in taken], drawn_by.get(id(node)))
             for clip in node.clips():
                 fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)
                 check(node, _exprs(fields, []), compiler.item_of.get(id(clip.interval)))
@@ -470,20 +575,9 @@ class Lens:
                     f"was made with, and {_site(play)} gives it another. Follow its box, which is that of the shape it "
                     f"has at each moment (`x.always.next_to({name}, UP)`, `{name}.live.get_right()`), or write "
                     "`ReplacementTransform(a, b)` there and follow b.")
-        for node, edge, paint in candidates.values():
-            if gone(node, edge.item):
-                continue
-            if paint:
-                raise NotImplementedError(
-                    f"LIVE_OWNER: {_site(edge.item)} changes a member of {_desc(edge.owner)}. "
-                    "Manim morphs the member's paint during the play. This live read keeps the original paint. "
-                    "To use the final paint from the start, read the replacement target directly, "
-                    "giving up the in-flight colour change.")
-            raise NotImplementedError(
-                f"LIVE_OWNER: {_site(edge.item)} changes the members of {_desc(edge.owner)}. "
-                "In Manim a live follower tracks the moving member through the hand-over, "
-                "then the changed list. This build keeps reading the original list. "
-                "To follow the final members from the start instead, read a fresh Group of those members.")
+        for node, change in stays.values():
+            if not gone(node, change.item):
+                warn_left(node, change)
 
     @contextmanager
     def authored_operands(self):
@@ -537,6 +631,25 @@ def _takes_as_it_was(lens, item) -> bool:
     from palladion.morph.morphing import Morphing
 
     return bool(lens.swaps(item)) or isinstance(item, Morphing) and item._reshapes is None
+
+
+def _within(group, item) -> tuple | None:
+    """When `item` plays in the lagged `group`, `(start, end)` in parts of the group's own time."""
+    from .composition import AnimationGroup
+
+    whole = group.max_end_time
+    for (start, end), a in zip(group.timings, group._played(), strict=True) if whole else ():
+        got = (0, 1) if a is item else _within(a, item) if isinstance(a, AnimationGroup) else None
+        if got is not None:
+            return tuple((start + (end - start) * x) / whole for x in got)
+    return None
+
+
+def _put_by(lens, plays: list, h) -> bool:
+    """Whether one of `plays`, `(item, whether it is at its end)`, puts `h`, or something in it, on as it begins."""
+    mine = {id(m) for m in _family(h)}
+    return any(id(m) in mine for item, ends in plays if not ends
+               for x in ([t for _, t in lens.swaps(item)] or getattr(item, "_comes_on", tuple)()) for m in _family(x))
 
 
 def _comes(item) -> list:

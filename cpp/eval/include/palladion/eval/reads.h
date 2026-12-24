@@ -322,8 +322,15 @@ void read_targets(const schema::Composition& comp, const schema::Read& read,
                   std::span<const std::vector<std::uint32_t>> children, std::span<const std::uint32_t> frames,
                   std::vector<ReadTarget>& out);
 
-/// Appends what an outline the build captures is made from, but for what its ends' moves read: its ends, in the frame
-/// they are taken in, and the place there of `node`, which draws it.
+/// The node whose place at its start an outline captured for `node` is made in (OutlineCapture.place).
+inline std::uint32_t outline_place(std::uint32_t node, const schema::OutlineCapture& capture) {
+  return capture.place() == kNone ? node : capture.place();
+}
+/// Whether `end`, one that is the drawing node `n`'s own, may draw an item of a Glyph that does not stand where the
+/// Glyph's outlines do, in the place of its item 0. Every other end of a node's own is in its coordinates as it is.
+bool own_end_apart(const schema::Node& n, const schema::OutlineEnd& end);
+/// Appends what an outline the build captures for `node` is made from, but for what its ends' moves read: its ends, in
+/// the frame they are taken in, and there the place it is made in (outline_place).
 void outline_targets(const schema::Composition& comp, std::uint32_t node, const schema::OutlineCapture& capture,
                      std::span<const std::vector<std::uint32_t>> children, std::span<const std::uint32_t> frames,
                      std::vector<ReadTarget>& out);
@@ -447,10 +454,13 @@ struct LocalPath {
   std::span<const std::uint8_t> verbs;
   std::span<const double> points;
   std::span<const double> solid = {};  // a surface's points instead: x, y and z of each
+  /// A curve sampled in cubics (plot.h CurveForm): neither its handles nor where one cubic ends and the
+  /// next begins are its author's, so its box, of either kind, is of the line itself.
+  bool traced = false;
 };
 
 /// The box of node `node`'s subtree in `scene` (the header): over every control
-/// point, or only the anchors (the on-curve points), each carried through its node's
+/// point, or only the anchors (the on-curve points), or of a `traced` path its line, each carried through its node's
 /// world transform, or through `in_frame(m)` when it is given (R(m) of a read in a
 /// frame); min x, y, z then max x, y, z, and zeros when the subtree has no point.
 /// `children` lists each node's children; `path(i)` gives node i's path, or nothing

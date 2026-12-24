@@ -32,13 +32,14 @@ def _run(scene, tmp: Path, pld_ir: str, *, script=None, frames=None):
 
     out = tmp / "out"
     script = script or tmp / "cell.py"
-    status = runner.run(scene, ["--build", "--out", str(out)], script=script)
+    with golden.indexing() as index:
+        status = runner.run(scene, ["--build", "--out", str(out)], script=script)
     assert status == runner.EXIT_OK, json.loads((out / "report.json").read_text())
     ev = golden.Evaluated.__new__(golden.Evaluated)
     ev.package = out / script.with_suffix(".pldn").name
     dump = json.loads(subprocess.run([pld_ir, "dump", str(ev.package)], capture_output=True, text=True,
                                      check=True).stdout)
-    ev.nodes = dump["composition"]["nodes"]
+    ev.nodes, ev.index = dump["composition"]["nodes"], index
     ev.ids = {n["key"]: str(n["id"]) for n in ev.nodes if "key" in n}
     labels = [iv.get("label", "") for iv in dump["composition"]["timing"]["intervals"]]
     ev.spans = {lab: (s["start"], s["end"]) for lab, s in zip(labels, dump["baked"]["solved"], strict=True)}
@@ -126,16 +127,18 @@ def _laid_out_play(cls_name: str):
 def test_a_laid_out_item_off_screen_comes_on_alone_where_the_build_places_it(cls_name, daemon, pld_ir,
                                                                            tmp_path) -> None:
     """The row off screen until the clean-up, its layout measured: the build places the
-    circle at the solve's origin (the measurement's premise), the copy the play faded in
-    ends on it, and from the play's last frame the draw is the circle alone, in the square's
-    place under the triangle, the source and the copy gone."""
+    circle at the solve's origin (the measurement's premise), what the play faded in (a copy of the
+    circle, or the circle itself) ends there, and from the play's last frame the draw is the circle alone, in the
+    square's place under the triangle, the source and a copy gone."""
     scene, provider = _laid_out_play(cls_name)
     with using_measure_provider(provider):
         ev = _run(scene, tmp_path, pld_ir)
     end = len(ev.frames) - 1
     np.testing.assert_allclose(_world(ev, "y", end)[:2, 3], BOXES[2][4:6], rtol=0, atol=1e-6)
-    copy = next(k for k in ev.ids if k.startswith("f.") and k.endswith("target.0"))
-    np.testing.assert_allclose(ev.points(copy, end - 1), ev.points("y", end), rtol=0, atol=1e-6)
+    comes = next((k for k in ev.ids if k.startswith("f.") and k.endswith("target.0")), "y")
+    assert (comes == "y") == (cls_name == "TransformMatchingShapes")
+    np.testing.assert_allclose(ev.points(comes, end - 1), ev.points("y", end), rtol=0, atol=1e-6)
+    assert ev.style(comes, 1)[7] == 0.0 < ev.style(comes, 16)[7] < 1.0 == ev.style("y", end)[7]
     assert _painted(ev, 0) == ["a", "o"]
     for k in (end - 1, end):
         assert _painted(ev, k) == ["y", "o"], k

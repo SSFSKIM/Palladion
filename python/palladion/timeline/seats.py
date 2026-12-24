@@ -227,7 +227,7 @@ class Seats:
 
 
 def prop_stated(n: Node, prop: str) -> bool:
-    return getattr(type(n), prop).pid in n._props
+    return prop in n.stated_properties()
 
 
 def _components(v) -> tuple:

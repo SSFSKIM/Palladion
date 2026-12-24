@@ -270,3 +270,19 @@ def test_a_unit_keeps_the_space_it_begins_with(unit, ems):
     for make in (lambda u: P.DecimalNumber(3., unit=u, font_size=36), lambda u: P.DecimalNumber(v.value, unit=u, font_size=36),
                  lambda u: P.Readout(number(v.value, 0, 9, unit=u))):
         assert make(unit).width - make(bare).width == pytest.approx(ems * 36 / 96, abs=2e-3)
+
+
+def test_a_colour_that_follows_a_value_is_a_colour_the_number_was_given():
+    """The line stopped with TIME_VARYING_READ, comparing it with white."""
+    v = P.ValueTracker(3.)
+    warm = (1., 1. - v.value / 9, 1. - v.value / 9)
+    own, part = number(v.value, 0, 9, color=warm), P.MathTex("x", "=")
+    part[0].set_color(warm)
+    held = [repr(m.get_color()) for m in (own, part[0])]
+    line = P.Readout("a ", own, part, number(v.value, 0, 9), color=P.BLUE)
+    assert [repr(m.get_color()) for m in (own, part[0])] == held
+    assert part[1].get_color() == line[0].get_color() == line[3].get_color() == P.BLUE
+    s = P.Scene(fps=10)
+    s.add(v, line)
+    s.play(v.animate.set_value(9.))
+    s.to_wire()

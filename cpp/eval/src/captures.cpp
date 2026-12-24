@@ -210,7 +210,7 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
     const auto wait = [&](Wants& w, const std::vector<std::size_t>& deps) {
       for (std::size_t dep : deps) w.steps.push_back(steps_.position[dep]);
     };
-    wait(o.at_start, drawing_place(comp, node, frame));
+    wait(o.at_start, drawing_place(comp, outline_place(node, c), frame));
     for (const S::OutlineEnd* end : {c.source(), c.target()}) {
       if (end->move()) {
         std::vector<std::uint32_t> roots;
@@ -220,12 +220,15 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
       if (end->node() == kNone) continue;  // the scene's origin
       Wants& w = end->at_end() ? o.at_end : o.at_start;
       const std::uint32_t its = embedding_of(comp, end->node());
+      const S::Node& n = *comp.nodes()->Get(end->node());
+      if (!end->point())
+        w.drawings.push_back({end->node(), end->choice() == kNone ? kShown : drawing_of(n, end->choice()), end->node() != node});
       if (end->point()) {
         wait(w, read_dependencies(comp, {end->node(), S::ReadChannel::AnchorBox, S::PropertyId::Translation, its}, children,
                                   steps_.unplaced));
+      } else if (end->node() == node) {
+        if (own_end_apart(n, *end)) wait(o.at_start, drawing_place(comp, node, n.parent() < 0 ? kWorldFrame : std::uint32_t(n.parent())));
       } else {
-        const S::Node& n = *comp.nodes()->Get(end->node());
-        w.drawings.push_back({end->node(), end->choice() == kNone ? kShown : drawing_of(n, end->choice()), end->node() != node});
         // Without a choice, a Glyph's place is the chosen item's at the start.
         wait(o.at_start, end->choice() == kNone
                              ? read_dependencies(comp, {end->node(), S::ReadChannel::World, S::PropertyId::Translation, its}, {}, {})

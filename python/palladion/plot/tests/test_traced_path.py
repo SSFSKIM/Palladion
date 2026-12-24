@@ -10,6 +10,8 @@ import pytest
 
 import palladion as P
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401
+from palladion.animation.tests.golden import Evaluated
+from palladion.animation.tests.ink import middle
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
 from palladion.core import nodes as N
@@ -445,7 +447,6 @@ def test_until_takes_a_point_in_time() -> None:
     (lambda d, t: P.ShowPassingFlash(t), "drawn whole"),
     (lambda d, t: P.ApplyWave(t), "drawn whole"),
     (lambda d, t: P.Transform(t, P.Square()), "FadeOut"),
-    (lambda d, t: P.Transform(d, P.Square()), "sampled before morphs"),
 ])
 def test_what_a_trail_cannot_do_names_what_to_write(change, match) -> None:
     s, dot, trail = start()
@@ -464,19 +465,28 @@ def test_a_line_that_would_keep_no_segment_is_refused() -> None:
         s.to_wire()
 
 
-def test_a_group_with_a_morphed_shape_names_the_changes_it_can_make(film) -> None:
-    def scene(change):
-        s, dot, trail = start()
-        sq = P.Square()
-        g = P.VGroup(sq, dot, trail)
-        s.add(g)
-        s.play(P.Transform(sq, P.Circle()), dot.animate.shift(P.UP))
-        s.play(change(g))
-        return s
+def test_a_trail_follows_the_middle_of_what_changes_shape(film, pld_ir, tmp_path) -> None:  # noqa: F811
+    s, dot, trail = start()
+    s.add(trail, dot)
+    s.play(dot.animate.shift(P.UP))
+    s.play(P.Transform(dot, P.Square()))
+    s.play(dot.animate.shift(P.RIGHT))
+    f, drawn = film(s), Evaluated(pld_ir, s, tmp_path, name="drawn")
+    for i in range(2, len(f.frames)):
+        np.testing.assert_allclose(f.end(i), middle(drawn, i, dot)[:2], atol=1e-6, err_msg=f"frame {i}")
 
-    with pytest.raises(trails.TraceRefused, match="about_point=ORIGIN"):
-        scene(lambda g: g.animate.scale(0.5)).to_wire()
-    under(film(scene(lambda g: g.animate.scale(0.5, about_point=P.ORIGIN))))
+
+def test_a_group_with_a_shape_that_changed_scales_about_its_middle(film) -> None:
+    s, dot, trail = start()
+    sq = P.Square()
+    g = P.VGroup(sq, dot, trail)
+    s.add(g)
+    s.play(P.Transform(sq, P.Circle()), dot.animate.shift(P.UP))
+    s.play(g.animate.scale(0.5))
+    f = film(s)
+    under(f)
+    c = np.array([(P.DEFAULT_DOT_RADIUS + 2 - 1) / 2, P.DEFAULT_DOT_RADIUS / 2])  # the circle, the dot and its trail
+    np.testing.assert_allclose(f.place(len(f.frames) - 1, "dot"), (c + (2, 1)) / 2, atol=1e-6)
 
 
 def test_where_a_trail_cannot_be_drawn() -> None:

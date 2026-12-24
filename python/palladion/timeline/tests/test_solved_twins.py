@@ -145,23 +145,15 @@ def test_the_solve_orders_a_fade_of_the_source_after_its_matching_and_the_scene_
     assert comp.owners.stopped is None
 
 
-def test_the_solve_orders_the_raise_pair_and_the_morphs_opacity_refusal_follows(needs_solver) -> None:
+def test_the_solve_orders_the_raise_pair_and_the_fade_beside_the_replacement_plays(needs_solver) -> None:
     """test_a_raise_in_some_orders_…: the solve gives both branches frame 0 to 30 (elastic
-    holds of none), the fade of `p` playing while its replacement morphs it: the morph's
-    refusal of an opacity that changes during it is the next refusal."""
+    holds of none), the fade of `p` playing while `t` takes its place. The later use of their
+    group is what is refused; without it the two play."""
     missing, h = _refusal("raise_in_some_orders", O.OwnerRefused)
     assert missing.kind == "unresolved" and missing.owner is h["g"]
-    # Remove the unresolved later group use to expose the independent conflict.
     scene, h = SCENES["raise_in_some_orders"]()
     scene.timeline = scene.timeline.items[0]
-    with pytest.raises(NotImplementedError) as error:
-        scene.to_wire()
-    e = error.value
-    assert str(e) == (f"ReplacementTransform at {_at(h['rt'])}: FadeOut changes its source's opacity while it plays; "
-                      "a morph's opacity changing during it is not supported yet. Fade before the morph, or fade the "
-                      "result after it: ReplacementTransform(...) plays from 0.00 to 1.00 s; FadeOut(...) plays from "
-                      "0.00 to 1.00 s. Put the two in a Sequential, in the order they should play, or write "
-                      "`FadeOut(...).at(first.end)`, `first` being the ReplacementTransform(...)")
+    scene.to_wire()
 
 
 def test_the_solve_orders_the_neighbour_and_the_alignment_stop_follows(needs_solver) -> None:

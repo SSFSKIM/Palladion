@@ -154,8 +154,8 @@ def replacement_transform(s):
 
 @case
 def transform_into_more_members(s):
-    """A shape into a shape with a member of its own: the extra member morphs out of a
-    point at the source's centre (`morphing.py`'s point of a leaf, a box read of it)."""
+    """A shape into a shape with a member of its own: the extra member grows out of a
+    point at the source's centre."""
     a = _moving_square()
     dst = P.Square(side_length=0.8).move_to([-1.0, 0.5, 0.0])
     dst.add(P.Circle(radius=0.2).move_to([-1.0, 0.5, 0.0]))
@@ -217,16 +217,15 @@ def member_scaled_in_a_turned_owner(s):
 # Which read sites each case reaches (function names, file relative to `palladion/`): the
 # audit's file:line table rests on these.
 SITES = {
-    "mobject/animate.py:_box": "follower_next_to",
+    "mobject/animate.py:_edited_box": "follower_next_to",
     "mobject/animate.py:_turned_box": "animate_turned_then_placed",
     "mobject/animate.py:_scene_groups": "animate_put_start_and_end_on",
-    "morph/morphing.py:_end_node": "transform_into_more_members",
     "animation/creation.py:_center_of_mass": "spiral_in",
     "animation/growing.py:_start_of": "grow_arrow",
     "animation/movement.py:_path_point": "move_along_path",
     "animation/_warp.py:depth": "warp_reading_depth",
     "mobject/lowering.py:_world_linear": "member_scaled_in_a_turned_owner",
-    "mobject/lowering.py:frame_t": "member_scaled_in_a_turned_owner",
+    "mobject/lowering.py:_frame_place": "member_scaled_in_a_turned_owner",
 }
 
 

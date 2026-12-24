@@ -34,7 +34,7 @@ struct Spans {
   Package& s;
   std::vector<std::uint32_t> roots;
   std::uint32_t operator()(std::int64_t from, std::int64_t length) {
-    const std::uint32_t iv = length == 0 ? s.elastic(0) : s.frames(length);
+    const std::uint32_t iv = s.frames(length);
     roots.push_back(from == 0 ? iv : s.seq({s.frames(from), iv}));
     return iv;
   }

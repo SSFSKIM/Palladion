@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "../src/scene_impl.h"
+#include "palladion/eval/outline_capture.h"
 #include "palladion/eval/step_bake.h"
 #include "scene_build.h"
 
@@ -119,14 +120,30 @@ std::unique_ptr<Built> before_steps(Ext& f) {
   auto pb = ir::PackageBuild::from_wire(wire, d);
   EXPECT_TRUE(pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d)) << messages(d);
   if (!pb) return nullptr;
-  auto so_far = pb->closed_so_far(d);
-  EXPECT_TRUE(so_far) << messages(d);
-  if (!so_far) return nullptr;
-  auto out = std::make_unique<Built>();
-  out->file = std::move(so_far->file);
-  out->container = ir::parse_container(out->file, ir::Verify::Full, d);
-  EXPECT_TRUE(out->container) << messages(d);
-  return out->container ? std::move(out) : nullptr;
+  const auto closed = [&]() -> std::unique_ptr<Built> {
+    auto so_far = pb->closed_so_far(d);
+    EXPECT_TRUE(so_far) << messages(d);
+    if (!so_far) return nullptr;
+    auto out = std::make_unique<Built>();
+    out->file = std::move(so_far->file);
+    out->container = ir::parse_container(out->file, ir::Verify::Full, d);
+    EXPECT_TRUE(out->container) << messages(d);
+    return out->container ? std::move(out) : nullptr;
+  };
+  auto out = closed();
+  // The captured outlines that are made before the step clips (build.h bake_stage).
+  auto made = out ? bake_outlines(*out->container, false, d) : std::nullopt;
+  EXPECT_TRUE(made) << messages(d);
+  if (!made || made->empty()) return out;
+  for (OutlineBaked& b : *made) {
+    auto row = std::make_unique<S::OutlineBakeT>();
+    row->node = b.node;
+    row->alternate = b.alternate;
+    row->verbs = std::make_unique<S::ResourceRef>(pb->add_resource(std::move(b.verbs)));
+    row->data = std::make_unique<S::ResourceRef>(pb->add_resource(std::move(b.data)));
+    pb->object().baked->outlines.push_back(std::move(row));
+  }
+  return closed();
 }
 
 std::optional<SceneEvaluator> stage_evaluator(const Built& b) {
@@ -796,7 +813,7 @@ TEST(ExternalStep, AnExternalTrackMixesItsSamplesAsATweenAndHoldsADiscreteOne) {
 }
 
 TEST(ExternalStep, AReadOfABakeMadeAfterTheStageIsRefusedBeforeItsValue) {
-  // What changes its shape, its source moved by a traced step clip, so that the outline is made after this stage: a
+  // What changes its shape, its source placed by X, which the stage writes, so that the outline is made after it: a
   // declared read of its box (how 0), and a query of the box of a group holding it (1), are refused where they take
   // it; a World read of it is not (2). With a source nothing steps the box is there (3). A query of a StepTrail's box
   // over X's track (4), and a piece whose start reads that (5), are refused whatever the frame.
@@ -807,7 +824,7 @@ TEST(ExternalStep, AReadOfABakeMadeAfterTheStageIsRefusedBeforeItsValue) {
     const auto holder = p.group();
     const auto from = p.path(0, unit_square()), to = p.path(0, unit_square());
     if (how < 3)
-      p.step(from, P::Translation, s.f.span(0, 11), {(p.b.param(1) + p.b.param(5)).id, p.b.param(2).id, p.b.param(3).id});
+      p.base(from, P::Translation, expr({s.f.read(s.rx).id, p.b.constant(0).id, p.b.constant(0).id}));
     const auto change = s.f.span(1, 8);
     const auto node = p.mixture(holder, from, to, change);
     p.tween(node, P::Value, change, constant({0, 0}), constant({1, 0}));
@@ -845,7 +862,7 @@ TEST(ExternalStep, AReadOfABakeMadeAfterTheStageIsRefusedBeforeItsValue) {
     }
     const std::string during = "draws while it changes its shape (its captured outline 1, frames 1 to 9)";
     const std::vector<std::vector<std::string>> facts = {
-        {"the StepClip on Y", during}, {during}, {}, {}, {"the StepTrail"}, {"the start of Y.value", "the StepTrail"}};
+        {"a StepClip takes at frame 2", during}, {"a StepClip takes at frame 3", during}, {}, {}, {"the StepTrail"}, {"the start of Y.value", "the StepTrail"}};
     EXPECT_TRUE(r.refused_with("BAKE_INPUT_UNAVAILABLE", facts[std::size_t(how)])) << messages(r.d);
     if (how == 5) EXPECT_TRUE(fake.requests.empty());
   }

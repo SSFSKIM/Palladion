@@ -46,6 +46,26 @@ inline std::vector<std::uint8_t> path_verbs(const std::vector<S::PathVerb>& verb
   return path_verbs(v);
 }
 
+/// A path of moves, lines and cubics with each cubic as `n` chords: one point to a verb, and with n = 1
+/// the points its verbs end at.
+inline EvaluatedPath in_chords(const EvaluatedPath& p, int n = 1) {
+  EvaluatedPath out;
+  out.complete = p.complete, out.refusal = p.refusal, out.loose = p.loose;
+  const double* q = p.points.data();
+  for (std::uint8_t v : p.verbs) {
+    const bool cubic = v == std::uint8_t(S::PathVerb::CubicTo);
+    for (int i = 1; cubic && i < n; ++i) {
+      const double t = double(i) / n, u = 1 - t;
+      out.verbs.push_back(std::uint8_t(S::PathVerb::LineTo));
+      for (int k = 0; k < 2; ++k)
+        out.points.push_back(u * u * u * q[k - 2] + 3 * u * u * t * q[k] + 3 * u * t * t * q[k + 2] + t * t * t * q[k + 4]);
+    }
+    q += cubic ? 6 : 2;
+    out.verbs.push_back(cubic ? std::uint8_t(S::PathVerb::LineTo) : v);
+    out.points.insert(out.points.end(), q - 2, q);
+  }
+  return out;
+}
 /// The same, its curves cut into `pieces`.
 inline std::vector<std::uint8_t> path_verbs(const std::vector<S::PathVerb>& verbs, const std::vector<std::uint32_t>& pieces) {
   flatbuffers::FlatBufferBuilder fbb;
@@ -99,6 +119,9 @@ inline E manim_smooth(Builder& b, E t) {
   const E inside = b.op(ExprOp::And, b.op(ExprOp::Le, b.constant(0.0), t), b.op(ExprOp::Le, t, b.constant(1.0)));
   return select(inside, clipped, select(lt(t, b.constant(0.0)), b.constant(0.0), b.constant(1.0)));
 }
+
+/// The y of a curve with no point to draw (it overflows): it is drawn as nothing (PLOT_EMPTY).
+inline E no_finite_point(E t) { return exp(t + 1000.0); }
 
 /// A package under construction: node 0 is the root group.
 struct Package : Scene {
@@ -233,6 +256,13 @@ struct Package : Scene {
     k.Set(std::move(p));
     return add(std::move(k), parent, "ParametricCurve");
   }
+  /// `node`'s path under a pattern of more dashes than a path may have, if it is a unit long: a frame that draws it is
+  /// refused (PLOT_UNRESOLVED).
+  void overdash(std::uint32_t node) {
+    auto dash = std::make_unique<S::DashT>();
+    dash->pattern = {1e-7, 1e-7};
+    pkg->composition->nodes[node]->kind.AsPath2D()->dash = std::move(dash);
+  }
   /// A Path2D whose points are expressions, x and y per point interleaved, its
   /// verbs a PathVerbs resource (path_verbs).
   std::uint32_t expr_path(std::uint32_t parent, std::vector<std::uint8_t> verbs, const std::vector<E>& xy) {
@@ -269,9 +299,10 @@ struct Package : Scene {
     bool at_end = false, point = false;
     std::vector<E> move = {};
   };
-  /// An outline the build captures and pairs: x, y of the value of each of its matrix's 4 columns, or 8 with turned ones.
+  /// An outline the build captures and pairs: x, y of the value of each of its matrix's 4 columns, or 8 with turned ones;
+  /// in the place of node `place` where given.
   S::PathSourceUnion captured(const End& from, const End& to, std::uint32_t interval, const std::vector<E>& values,
-                              S::MorphRule rule = S::MorphRule::Manim) {
+                              S::MorphRule rule = S::MorphRule::Manim, std::uint32_t place = kNone) {
     const auto side = [](const End& end) {
       auto out = std::make_unique<S::OutlineEndT>();
       out->node = end.node, out->choice = end.choice, out->at_end = end.at_end, out->point = end.point;
@@ -285,12 +316,42 @@ struct Package : Scene {
     l.captured = std::make_unique<S::OutlineCaptureT>();
     l.captured->source = side(from), l.captured->target = side(to);
     l.captured->interval = interval, l.captured->rule = rule, l.captured->turned = values.size() == 16;
+    l.captured->place = place;
     l.terms.push_back(std::make_unique<S::LinearTermT>());
     l.terms.back()->values = std::make_unique<S::ExprRefT>();
     for (const E& v : values) l.terms.back()->values->outputs.push_back(v.id);
     S::PathSourceUnion u;
     u.Set(std::move(l));
     return u;
+  }
+  /// `node`, a path or a letter of one drawing, becomes what `target` draws over `during`, at an even pace by its own
+  /// Value, and is that from then on. Returns the interval of no length at which its Choice turns: `during` follows that.
+  std::uint32_t become(std::uint32_t node, const End& target, std::uint32_t during) {
+    using P = S::PropertyId;
+    auto progress = std::make_unique<S::ReadT>();
+    progress->node = node, progress->channel = S::ReadChannel::Property, progress->property = P::Value;
+    pkg->composition->reads.push_back(std::move(progress));
+    const E a = b.read(std::uint32_t(pkg->composition->reads.size() - 1)), rest = 1.0 - a, zero = b.constant(0);
+    S::NodeT& n = *pkg->composition->nodes[node];
+    const bool letter = n.kind.AsGlyph();
+    auto next = std::make_unique<S::PathAlternateT>();
+    next->source = captured({node, letter ? 0u : 1u}, target, during, {rest, zero, zero, rest, a, zero, zero, a});
+    if (letter) {
+      n.kind.AsGlyph()->outlines.push_back(std::move(next));
+    } else {
+      S::Path2DT& path = *n.kind.AsPath2D();
+      S::PathSwitchT drawings;
+      drawings.alternates.push_back(std::make_unique<S::PathAlternateT>());
+      drawings.alternates[0]->source = std::move(path.source);
+      drawings.alternates.push_back(std::move(next));
+      path.source.Set(std::move(drawings));
+      base(node, P::Choice, constant({1}));
+    }
+    const std::uint32_t now = frames(0);
+    const auto choice = constant({letter ? 1.0 : 2.0});
+    tween(node, P::Choice, now, choice, choice);
+    tween(node, P::Value, during, constant({0, 0}), constant({1, 0}));
+    return now;
   }
   /// A node whose one drawing is the outline between two nodes', the second as it is at the end of `interval`: at 0 of
   /// its Value's x the first, at 1 the second.

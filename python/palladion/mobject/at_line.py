@@ -14,7 +14,7 @@ import sys
 import types
 import weakref
 
-from palladion.core import PLACING
+from palladion.core import LINEAR, PLACING
 from palladion.expr import _internal
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -215,8 +215,7 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
             chain = chain.set(**{name: args[0]}) if setter else getattr(chain, name)(*args, **kwargs)
             if _paints_what_follows(chain):
                 return _followed(handle, name, args, kwargs, setter)
-            if not _leans(chain):
-                return chain
+            return chain
         except (NotImplementedError, TypeError, DiagnosticError) as e:
             refused = e
     if name in _MEMBERS and handle._owns_members():
@@ -241,42 +240,6 @@ _IDENTITY = frozenset(("parent", "children", "key", "site", "_props", "_clips"))
 
 class _Unheld(Exception):
     """No play holds the change."""
-
-
-def _turned(real) -> bool:
-    """Whether a play has turned `real`."""
-    node = script().state(real).node
-    return any(node.base(p) != real.node.base(p) for p in ("angle", "rotation"))
-
-
-def _leans(chain) -> bool:
-    """Whether the chain stretches along the scene's axes what stands turned, which no turn and size hold."""
-    import numpy as np
-
-    from palladion.expr import Expr
-
-    from .frame import quaternion_matrix
-    from .lowering import _composed
-
-    state = script()
-    for v in chain._views.views.values() if state is not None else ():
-        if v._real.node is None or not any(op[0] == "affine" for op in v._ops):
-            continue
-        node = state.state(v._real).node
-        A, angle = _composed(v)[0], node.base("angle")
-        held = np.array([angle, *node.base("rotation"), *node.base("scale")], dtype=object)
-        if A.dtype == object or any(isinstance(x, Expr) for x in held):
-            continue
-        angle, held = float(angle), held.astype(float)
-        c, s = np.cos(angle), np.sin(angle)
-        turned = quaternion_matrix(held[1:5]) @ [[c, -s, 0.], [s, c, 0.], [0., 0., 1.]]
-        square, held_so = A.T @ A, (A @ turned @ np.diag(held[5:]))
-        if np.abs(square - square[0, 0] * np.eye(3)).max() < 1e-9:
-            continue  # it turns and sizes evenly
-        square = held_so.T @ held_so
-        if _turned(v._real) or np.abs(square - np.diag(np.diag(square))).max() > 1e-9 * max(1., np.abs(square).max()):
-            return True
-    return False
 
 
 def _worked_out(h, name: str, args, kwargs, setter: bool):
@@ -402,6 +365,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     from palladion import expr as X
     from palladion.animation.follows import Follows, From
     from palladion.core.nodes import ReadTarget
+    from palladion.core.properties import PLACING
     from palladion.tex.changing import ChangeDecimalToValue
     from palladion.tex.numbers import DecimalNumber
     from palladion.timeline.mapped import _apart, _numbers, _Some
@@ -416,6 +380,10 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     if unknown:
         moved.node.translation = tuple(v + float(i in unknown) for i, v in enumerate(was.node.base("translation")))
     families = [x.get_family() for x in (h, was, now)]
+    if len({len(f) for f in families}) > 1:  # it took a shape of other parts than its own
+        raise NotImplementedError(
+            f"{name}(...) gives {h!r} a value to go by from this line on, and an earlier play left it drawn as a shape "
+            "of other parts: write ReplacementTransform(x, y) for that play, and give y the value")
     for x in (now, moved)[:1 + bool(unknown)]:
         if setter:
             setattr(x, name, args[0])
@@ -452,14 +420,16 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
         if type(a) is not type(b) or any(not _same(vars(a).get(k), vars(b).get(k))
                                          for k in (vars(a).keys() | vars(b).keys()) - _IDENTITY if not k.startswith("_palladion")):
             raise _no_binding(h, name)
-        sets += [(owner, real, prop, other) for prop in a.stated_properties().keys() | b.stated_properties().keys()
-                 if not _same(goes_by(a, prop), other := goes_by(b, prop))]
+        its = [(owner, real, prop, other) for prop in a.stated_properties().keys() | b.stated_properties().keys()
+               if not _same(goes_by(a, prop), other := goes_by(b, prop))]
+        had = {prop: goes_by(a, prop) for prop in PLACING} if its and hasattr(type(a), "translation") else {}
+        sets += [(*x, had) for x in its]
     if unknown:
         some, place = _Some(0), was.node.base("translation")
         at, other = (_numbers(goes_by(x.node, "translation"), some.leaf) for x in (now, moved))
         kept = [i for i in unknown if _apart(at, other)[i]]
         sets = [(owner, real, prop, tuple(From(v - place[i]) if real is h.node and prop == "translation" and i in kept
-                                          else v for i, v in enumerate(value))) for owner, real, prop, value in sets]
+                                          else v for i, v in enumerate(value)), had) for owner, real, prop, value, had in sets]
     item = Follows(h, sets, now, list(zip(families[0], families[2])), f"{'always.' if always else ''}{name}")
     item._read_at_line, item._unplaced = name, kept
     return item
@@ -473,7 +443,7 @@ def _hold_points(a, b, h, name: str) -> None:
 
     from palladion.timeline.mapped import _numbers, _Some
 
-    from .frame import add, affine_vector, even, linear_of, matrix_quaternion, mul, multiplied, numbers
+    from .frame import add, affine_vector, carried, even, leans, linear_of, matmul3, matrix_quaternion, mul, multiplied, numbers
 
     P, Q = a.__dict__.get("_pts"), b.__dict__.get("_pts")
     if P is None or Q is None or P.shape != Q.shape or not len(P) or _same(P, Q) or not numbers(a.node):
@@ -491,12 +461,14 @@ def _hold_points(a, b, h, name: str) -> None:
     (*q, w), own = node.base("rotation"), node.base("angle")
     flat = not np.any(first) and abs(turn[2, 2] - 1.0) < 1e-12
     spin = float(np.arctan2(turn[1, 0], turn[0, 0])) + angle if flat else 0.0
-    if not (flat and spin == 0) and not even(node):
-        raise NotImplementedError(
-            f"{name}(...) stretches {h!r} by a value from this line on, and a play has turned it: the two are a lean, which "
-            f"no turn and size hold. Turn it before the first play, or write {name}(...) before the turn")
-    place = tuple(add(x, y) for x, y in zip(node.base("translation"), affine_vector(linear_of(node), by, (0.0, 0.0, 0.0))))
+    L = linear_of(node)
+    place = tuple(add(x, y) for x, y in zip(node.base("translation"), affine_vector(L, by, (0.0, 0.0, 0.0))))
     b._pts, node.verbs, node.points = P, was.verbs, was.points
+    if leans(was.base("skew")) or not (flat and spin == 0) and not even(node):
+        node.translation = place
+        node.rotation, node.angle, node.skew, node.scale = carried(
+            *(was.base(prop) for prop in LINEAR), matmul3(L, k * turn), turn=add(own, spin - angle))
+        return
     node.translation, node.scale = place, tuple(mul(k * x, y) for x, y in zip(was.base("scale"), node.base("scale")))
     if flat:
         node.angle = add(own, spin)

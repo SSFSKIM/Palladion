@@ -31,4 +31,4 @@
 #     box of one drawing alone (Read.drawing), and a warp that belongs to the drawing it began on. Morph, MorphData,
 #     MorphBake and the property MorphProgress are gone.
 version = 49
-fingerprint = "a14201b5a0c5b5f1e55ec46c6ce028c13f5ec6e6f48f6043bf2f2d243966c50b"
+fingerprint = "fd24f822cc4239d23cef59e61ad51cbfac837d1789564ea326c1718a7f828d83"

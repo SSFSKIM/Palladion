@@ -16,62 +16,49 @@ def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_pat
     morph_golden.compare(case, pld_ir, tmp_path, gone=["a"])
 
 
-def _slots(pld_ir, tmp_path):
-    """Paint order of `under`, a family morphing into three, `over`: a function of the frame."""
-    import json
-    import subprocess
+def _scene(*adds, fps: int = 30):
+    from palladion.timeline import Scene
 
-    from palladion import Circle, ReplacementTransform, Square, Triangle, VGroup
-    from palladion.timeline import Scene, Sequential, Wait
+    scene = Scene(fps=fps)
+    scene.add(*adds)
+    return scene
 
-    under, over = Square(), Triangle()
-    a0, a1, b0, b1, b2 = Square(1.0), Circle(), Triangle(), Circle(0.3), Square(0.4)
-    for h, k in ((under, "under"), (over, "over"), (a0, "a0"), (a1, "a1"), (b0, "b0"), (b1, "b1"), (b2, "b2")):
-        h.node.key = k
-    scene = Scene(fps=30)
-    scene.add(under, VGroup(a0, a1), over)
-    scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(VGroup(a0, a1), VGroup(b0, b1, b2), key="m"),
-                                Wait(1 / 30))
-    ev = golden.Evaluated(pld_ir, scene, tmp_path)
-    nodes = json.loads(subprocess.run([pld_ir, "dump", str(ev.package)], capture_output=True, text=True,
-                                      check=True).stdout)["composition"]["nodes"]
 
-    def drawn(frame: int) -> list:
-        fr = ev.frames[frame]
-        top = [n for n in nodes if n["parent"] == 0 and fr[str(n["id"])]["visible"]]
-        top.sort(key=lambda n: golden.paint_key(fr[str(n["id"])]))
-        return [n.get("key") for n in top]
-
-    return drawn
+def _keyed(**handles) -> None:
+    for key, h in handles.items():
+        h.node.key = key
 
 
 def test_a_new_selection_for_a_morph_does_not_move_its_paint_slot(pld_ir, tmp_path) -> None:
-    drawn = _slots(pld_ir, tmp_path)
-    assert drawn(0) == ["under", "a0", "a1", "over"]
-    for k in (1, 15, 30):
-        assert drawn(k) == ["under", "m.morph", "over"], k
-    assert drawn(31) == ["under", "b0", "b1", "b2", "over"]
+    from palladion import Circle, ReplacementTransform, Square, Triangle, VGroup
+    from palladion.timeline import Sequential, Wait
 
-
-def test_a_faded_copy_whose_fill_and_stroke_keep_no_one_ratio_is_refused(pld_ir, tmp_path) -> None:
-    """Manim's repeat starts at opacity 0 in fill and stroke alike; the morph node's one
-    opacity can take both there only where they keep one ratio between the two ends."""
-    from palladion import Circle, ReplacementTransform, Square, VGroup
-    from palladion.timeline import Scene, Sequential
-
-    a = VGroup(Square(fill_opacity=0.5))
-    scene = Scene(fps=30)
-    scene.add(a)
-    scene.timeline = Sequential(ReplacementTransform(a, VGroup(Circle(fill_opacity=1.0), Circle(fill_opacity=1.0))))
-    with pytest.raises(NotImplementedError, match=r"keep no one ratio \(fill 0\.5 to 1\.0, stroke 1\.0 to 1\.0\)"):
-        scene.to_wire()
-    a = VGroup(Square(fill_opacity=0.5).set_stroke(opacity=0.5))  # in one ratio with the circles' 1 and 1: builds
-    scene = Scene(fps=30)
-    scene.add(a)
-    scene.timeline = Sequential(ReplacementTransform(a, VGroup(Circle(fill_opacity=1.0), Circle(fill_opacity=1.0)),
-                                                     key="m"))
+    under, over = Square(), Triangle()
+    a0, a1, b0, b1, b2 = Square(1.0), Circle(), Triangle(), Circle(0.3), Square(0.4)
+    _keyed(under=under, over=over, a0=a0, a1=a1, b0=b0, b1=b1, b2=b2)
+    scene = _scene(under, VGroup(a0, a1), over)
+    scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(VGroup(a0, a1), VGroup(b0, b1, b2)), Wait(1 / 30))
     ev = golden.Evaluated(pld_ir, scene, tmp_path)
-    assert ev.visible("m.morph.1", 15)
+    assert ev.drawn(0) == ["under", "a0", "a1", "over"]
+    for k in (1, 15, 30, 31):
+        assert ev.drawn(k) == ["under", "b0", "b1", "b2", "over"], k
+
+
+def test_a_repeated_member_comes_in_from_nothing_in_fill_and_stroke_alike(pld_ir, tmp_path) -> None:
+    """Manim's repeat starts at opacity 0 in fill and stroke alike, whatever the member itself is drawn at."""
+    from palladion import Circle, ReplacementTransform, Square, VGroup
+    from palladion.rate import smooth
+    from palladion.timeline import Sequential
+
+    a, b = VGroup(Square(fill_opacity=0.5)), VGroup(Circle(fill_opacity=1.0), Circle(fill_opacity=1.0))
+    _keyed(b0=b[0], b1=b[1])
+    scene = _scene(a)
+    scene.timeline = Sequential(ReplacementTransform(a, b))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    for k in range(30):
+        r = float(smooth(k / 30))
+        assert ev.style("b0", k)[[3, 7]] == pytest.approx([0.5 + 0.5 * r, 1.0], abs=golden.TOL), k
+        assert ev.style("b1", k)[[3, 7]] == pytest.approx([r, r], abs=golden.TOL), k
 
 
 def test_a_faded_copys_paint_changed_before_the_morph_draws_the_morph_of_that_paint(pld_ir, tmp_path) -> None:
@@ -80,25 +67,24 @@ def test_a_faded_copys_paint_changed_before_the_morph_draws_the_morph_of_that_pa
     import numpy as np
 
     from palladion import Circle, ReplacementTransform, Square, VGroup
-    from palladion.timeline import Scene, Sequential, Wait
+    from palladion.timeline import Sequential, Wait
 
     def evaluated(animated: bool):
         s = Square() if animated else Square().set_stroke(opacity=0.5)
         a, b = VGroup(s), VGroup(Circle(), Circle())
-        scene = Scene(fps=30)
-        scene.add(a)
+        _keyed(b0=b[0], b1=b[1])
+        scene = _scene(a)
         first = s.animate.set_stroke(opacity=0.5) if animated else Wait(1)
-        scene.timeline = Sequential(first, ReplacementTransform(a, b, key="m"), Wait(1 / 30))
+        scene.timeline = Sequential(first, ReplacementTransform(a, b), Wait(1 / 30))
         return golden.Evaluated(pld_ir, scene, tmp_path, name=f"animated{animated}")
 
     got, want = evaluated(True), evaluated(False)
-    keys = ["m.morph.0", "m.morph.1"]
     for f in range(30, 60):  # the morph's frames
-        for k in keys:
-            assert got.visible(k, f) and want.visible(k, f), (k, f)
+        assert got.drawn(f) == want.drawn(f) == ["b0", "b1"], f
+        for k in ("b0", "b1"):
             np.testing.assert_allclose(got.points(k, f), want.points(k, f), rtol=0, atol=golden.TOL, err_msg=f"{k} {f}")
             np.testing.assert_allclose(got.style(k, f), want.style(k, f), rtol=0, atol=golden.TOL, err_msg=f"{k} {f}")
-    assert got.style("m.morph.1", 45)[7] > 0  # the faded copy comes in: its stroke is drawn
+    assert got.style("b1", 45)[7] > 0  # the faded copy comes in: its stroke is drawn
 
 
 @pytest.mark.parametrize("how", ["a Rotate before the morph", "a turn in its base state"])
@@ -121,9 +107,9 @@ def test_a_point_of_a_turned_owner_equals_manim(how, pld_ir, tmp_path) -> None:
                                                                 Wait(1 / 30)))
 
 
-def test_nothing_of_a_morph_with_points_is_left_in_a_package_that_does_not_play_it() -> None:
-    """A morph whose ends include Manim's points makes hidden nodes of its own for them;
-    once taken off the timeline, the package is the one built without it."""
+def test_nothing_of_a_morph_is_left_in_a_package_that_does_not_play_it() -> None:
+    """A morph that a compile played gives its nodes drawings; once taken off the timeline, the
+    package is the one built without it."""
     from palladion import Arrow, Line, ReplacementTransform
     from palladion.timeline import Scene, Sequential, Wait
 
@@ -148,96 +134,60 @@ def test_an_owner_that_carries_its_members_is_refused_as_an_end_and_a_group_of_t
     refused at the hand-over, naming the forms that play. The same members as a VGroup
     morph member by member."""
     from palladion import Circle, ReplacementTransform, Square, Triangle, VGroup
-    from palladion.timeline import Scene, Sequential, Wait
+    from palladion.timeline import Sequential, Wait
 
     from .golden import Owned
 
-    def scene(owned: bool) -> Scene:
-        a = (Owned if owned else VGroup)(Square(), Circle())
-        sc = Scene(fps=30)
-        sc.add(a)
-        sc.timeline = Sequential(ReplacementTransform(a, VGroup(Triangle(), Square(0.5)), key="m"), Wait(1 / 30))
+    def scene(owned: bool):
+        a, b = (Owned if owned else VGroup)(Square(), Circle()), VGroup(Triangle(), Square(0.5))
+        _keyed(b0=b[0], b1=b[1])
+        sc = _scene(a)
+        sc.timeline = Sequential(ReplacementTransform(a, b), Wait(1 / 30))
         return sc
 
-    with pytest.raises(NotImplementedError, match=r"through its own node .*fade it into the target \(FadeTransform\)"):
+    with pytest.raises(NotImplementedError, match=r"through its own node.*fade it into the target \(FadeTransform\)"):
         scene(owned=True).to_wire()
-    ev = golden.Evaluated(pld_ir, scene(owned=False), tmp_path)
-    assert ev.visible("m.morph.0", 15) and ev.visible("m.morph.1", 15)
+    assert golden.Evaluated(pld_ir, scene(owned=False), tmp_path).drawn(15) == ["b0", "b1"]
 
 
-def _straddled(z0: float, z1: float):
-    """A family of two scene objects at `z0` and `z1` beside an object at 1, morphing."""
+@pytest.mark.parametrize("z0, z1, order", [(0, 0, "xyo"), (2, 0, "yox")])
+def test_each_member_of_a_family_keeps_the_z_index_band_of_the_one_it_comes_from(z0, z1, order, pld_ir, tmp_path) -> None:
+    """Members at `z0` and `z1` beside an object at 1, morphing into two that say no band of their own."""
     from palladion import Circle, ReplacementTransform, Square, Triangle, VGroup
-    from palladion.timeline import Scene, Sequential, Wait
+    from palladion.timeline import Sequential, Wait
 
-    a0, a1, over = Square(), Circle(), Triangle()
-    a0.set_z_index(z0)
-    a1.set_z_index(z1)
-    over.set_z_index(1)
-    over.node.key = "over"
-    scene = Scene(fps=30)
-    scene.add(VGroup(a0, a1), over)
-    scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(VGroup(a0, a1), VGroup(Triangle(), Square(0.5)),
-                                                                   key="m"), Wait(1 / 30))
-    return scene
+    a0, a1, over = Square().set_z_index(z0), Circle().set_z_index(z1), Triangle().set_z_index(1)
+    b = VGroup(Triangle(), Square(0.5))
+    _keyed(x=b[0], y=b[1], o=over)
+    scene = _scene(VGroup(a0, a1), over)
+    scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(VGroup(a0, a1), b), Wait(1 / 30))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    for k in (1, 15, 30, 31):
+        assert ev.drawn(k) == list(order), k
 
 
-def test_a_family_of_scene_objects_in_two_bands_is_refused_and_one_band_beside_another_object_builds(
-        pld_ir, tmp_path) -> None:
-    """The morph's drawn node paints in one band among the scene's objects: members of the
-    scene at 2 and 0 on either side of an object at 1 would both move to one side of it.
-    A family in one band beside that object keeps its side."""
-    with pytest.raises(NotImplementedError, match=r"in 2 z_index bands .*morph each band separately"):
-        _straddled(2, 0).to_wire()
-    ev = golden.Evaluated(pld_ir, _straddled(0, 0), tmp_path)
-    for k in (1, 15, 30):
-        assert (ev.prop("m.morph", "z_index", k)[0], ev.prop("m.morph", "paint_rank", k)[0]) \
-            < (ev.prop("over", "z_index", k)[0], ev.prop("over", "paint_rank", k)[0]), k
+@pytest.mark.parametrize("between, order", [(True, "xcy"), (False, "xyc")])
+def test_what_lies_between_two_members_stays_between_what_they_turn_into(between, order, pld_ir, tmp_path) -> None:
+    """Two objects of the scene with a circle added between them, or after them, morphing as one family."""
+    from palladion import Circle, ReplacementTransform, Square, Triangle, VGroup
+    from palladion.timeline import Sequential, Wait
+
+    a, b, c, into = Square(), Triangle(), Circle(radius=1.5), VGroup(Circle(), Square(0.5))
+    _keyed(a=a, b=b, c=c, x=into[0], y=into[1])
+    scene = _scene(*((a, c, b) if between else (a, b, c)))
+    scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(VGroup(a, b), into), Wait(1 / 30))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    for k in (1, 15, 30, 31):
+        assert ev.drawn(k) == list(order), k
 
 
-def _interleaved(between: bool, faded: bool = False):
-    """A family of two scene objects `a` and `b`, with a circle `c` that overlaps them
-    added between them (`between`) or after them, morphing into two others (after `c`
-    fades out, where `faded`)."""
-    from palladion import Circle, FadeOut, ReplacementTransform, Square, Triangle, VGroup
-    from palladion.timeline import Scene, Sequential, Wait
-
-    a, b, c = Square(), Triangle(), Circle(radius=1.5)
-    c.node.key = "c"
-    scene = Scene(fps=30)
-    scene.add(*((a, c, b) if between else (a, b, c)))
-    first = FadeOut(c, run_time=1 / 30) if faded else Wait(1 / 30)
-    scene.timeline = Sequential(first, ReplacementTransform(VGroup(a, b), VGroup(Circle(), Square(0.5)), key="m"),
-                                Wait(1 / 30))
-    return scene
-
-
-def test_a_family_with_another_object_between_its_members_is_refused_and_adjacent_members_build(
-        pld_ir, tmp_path) -> None:
-    """The morph's drawn node paints in one slot: members with another object of their
-    band between them in the paint order would both move below it. Members added next to
-    each other build, the circle drawn above the morph."""
-    with pytest.raises(NotImplementedError, match=r"with c between them in the paint order.*morph each run of "
-                                                  r"adjacent members separately"):
-        _interleaved(between=True).to_wire()
-    ev = golden.Evaluated(pld_ir, _interleaved(between=False), tmp_path)
-    assert ev.visible("m.morph.0", 15) and ev.visible("m.morph.1", 15) and ev.visible("c", 15)
-
-
-def test_what_is_between_the_members_but_not_drawn_there_is_not_refused(pld_ir, tmp_path) -> None:
-    """The refusal above counts only what is drawn between the members when the morph
-    starts: not a part the same animation fades (a matching's unmatched triangle, which
-    Manim fades separately), nor an object faded out before it."""
+def test_an_unmatched_part_fades_between_the_parts_that_morph(pld_ir, tmp_path) -> None:
     from palladion import Circle, Square, TransformMatchingShapes, Triangle, VGroup
-    from palladion.timeline import Scene, Sequential, Wait
+    from palladion.timeline import Sequential, Wait
 
-    s, t, c = Square(), Triangle(), Circle()
-    t.node.key = "t"
-    scene = Scene(fps=30)
-    scene.add(VGroup(s, t, c))
-    scene.timeline = Sequential(TransformMatchingShapes(VGroup(s, t, c), VGroup(Square(2.0), Circle(radius=2.0)),
-                                                        key="m"), Wait(1 / 30))
-    ev = golden.Evaluated(pld_ir, scene, tmp_path, name="matching")
-    assert ev.visible("m.morph.0", 15) and not ev.visible("t", 31)
-    ev = golden.Evaluated(pld_ir, _interleaved(between=True, faded=True), tmp_path, name="faded")
-    assert ev.visible("m.morph.0", 15) and not ev.visible("c", 15)
+    a, b = VGroup(Square(), Triangle(), Circle()), VGroup(Square(2.0), Circle(radius=2.0))
+    _keyed(s=a[0], t=a[1], c=a[2], x=b[0], y=b[1])
+    scene = _scene(a)
+    scene.timeline = Sequential(TransformMatchingShapes(a, b), Wait(1 / 30))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    assert sorted(ev.drawn(15)) == ["t", "x", "y"] and ev.drawn(30) == ["x", "y"]

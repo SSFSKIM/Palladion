@@ -330,6 +330,7 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
     EvaluatorOptions options;
     options.defer_missing_bakes = true;
     options.step_stage = true;
+    options.curves_in_lines = true;
     auto evaluator = SceneEvaluator::create(package, d, options);
     if (!evaluator) return std::nullopt;
     ExternalOutcome o = run_external_steps(*evaluator, xplan, *callout, d, stats);
@@ -345,6 +346,7 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
   EvaluatorOptions options;
   options.defer_missing_bakes = true;
   options.step_stage = true;
+  options.curves_in_lines = true;
   auto evaluator = SceneEvaluator::create(package, d, options);
   if (!evaluator) return std::nullopt;
   const SceneEvaluator::Impl& e = impl_of(*evaluator);

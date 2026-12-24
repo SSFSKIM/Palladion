@@ -983,13 +983,25 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   return cyclic(*comp, std::move(cycle_nodes), d);
 }
 
+bool own_end_apart(const S::Node& n, const S::OutlineEnd& end) {
+  const auto* glyph = n.kind_as_Glyph();
+  if (glyph == nullptr || glyph->alternates() == nullptr || glyph->alternates()->size() == 0) return false;
+  if (end.choice() == kNone) return true;
+  const std::int32_t drawing = drawing_of(n, end.choice());
+  return drawing > 0 && std::uint32_t(drawing) <= glyph->alternates()->size();
+}
+
 void outline_targets(const S::Composition& comp, std::uint32_t node, const S::OutlineCapture& capture,
                      std::span<const std::vector<std::uint32_t>> children, std::span<const std::uint32_t> frames,
                      std::vector<ReadTarget>& out) {
   const std::uint32_t frame = embedding_of(comp, node);
-  out.push_back({node, frame});
+  out.push_back({outline_place(node, capture), frame});
   for (const S::OutlineEnd* end : {capture.source(), capture.target()}) {
     if (end->node() == kNone) continue;
+    if (end->node() == node && !end->point() && !own_end_apart(*comp.nodes()->Get(node), *end)) {
+      if (frames[node] != kOwnPoints) out.push_back({node, frames[node]});  // its points as they are, wherever it is
+      continue;
+    }
     std::vector<std::uint32_t> sub{end->node()};
     if (end->point()) sub.clear(), subtree(end->node(), children, sub);
     const bool together = embedding_of(comp, end->node()) == frame;  // else through both cards' places in the world
@@ -1179,6 +1191,24 @@ std::vector<std::uint32_t> NodeReach::Chains::to(std::uint32_t target) const {
 
 namespace {
 
+/// Gives `put` the points of the cubic with the four points x, y at `p` where, carried through `w`, it turns
+/// back along x, y or z.
+template <class Put>
+void turns(const double* p, const Mat4& w, Put&& put) {
+  for (int row = 0; row < 3; ++row) {
+    double v[4];
+    for (int k = 0; k < 4; ++k) v[k] = w[row] * p[2 * k] + w[4 + row] * p[2 * k + 1];
+    // The derivative over 3: a t^2 + 2 b t + c.
+    const double a = (v[3] - v[0]) - 3 * (v[2] - v[1]), b = (v[0] - v[1]) + (v[2] - v[1]), c = v[1] - v[0];
+    const double root = std::sqrt(b * b - a * c), q = -(b + std::copysign(root, b));
+    for (const double t : {q / a, c / q}) {
+      if (!(t > 0 && t < 1)) continue;  // none, a NaN
+      const double u = 1 - t, k[4] = {u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t};
+      put(k[0] * p[0] + k[1] * p[2] + k[2] * p[4] + k[3] * p[6], k[0] * p[1] + k[1] * p[3] + k[2] * p[5] + k[3] * p[7]);
+    }
+  }
+}
+
 /// The box of the finite points added to it.
 struct Extent {
   static constexpr double inf = std::numeric_limits<double>::infinity();
@@ -1191,18 +1221,20 @@ struct Extent {
   void add(const Mat4& w, double x, double y) {
     add(w[0] * x + w[4] * y + w[12], w[1] * x + w[5] * y + w[13], w[2] * x + w[6] * y + w[14]);
   }
-  /// A path's control points through `w`, or its anchors alone.
+  /// A path's control points through `w`, or its anchors alone; of a traced one its anchors and where it turns back.
   void add(const LocalPath& p, bool anchors, const Mat4& w) {
     const auto put = [&](std::size_t k) {
       if (2 * k + 1 < p.points.size()) add(w, p.points[2 * k], p.points[2 * k + 1]);
     };
-    if (!anchors) {
+    if (!anchors && !p.traced) {
       for (std::size_t k = 0; 2 * k + 1 < p.points.size(); ++k) put(k);
       return;
     }
     std::size_t at = 0;
     for (std::uint8_t v : p.verbs) {
       const auto verb = S::PathVerb(v);
+      if (p.traced && verb == S::PathVerb::CubicTo && at > 0 && 2 * at + 5 < p.points.size())
+        turns(&p.points[2 * at - 2], w, [&](double x, double y) { add(w, x, y); });
       const std::size_t count = verb == S::PathVerb::Close     ? 0
                                 : verb == S::PathVerb::QuadTo  ? 2
                                 : verb == S::PathVerb::CubicTo ? 3
