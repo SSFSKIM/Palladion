@@ -235,7 +235,7 @@ def dots(layer: Mobject, art: Mobject | None) -> dict[str, tuple[float, float]]:
 _OUTLINE = ("verbs", "terms", "pieces")
 
 
-class Due(LinearPath):
+class _Due(LinearPath):
     """The node of an outline that bends and is not worked out yet: whoever reads it first has that done (`Posed._outlined`)."""
 
     def __getattr__(self, name: str):
@@ -265,7 +265,7 @@ def due(path: VMobject, by: Bent) -> None:
         if node.__dict__.get("bent") is not None:  # what stands for it may have become another thing since
             for name in ("points", *_OUTLINE):
                 node.__dict__.pop(name, None)
-            node.__class__ = Due
+            node.__class__ = _Due
 
 
 def bend(path: VMobject, by: Bent, shape: Bendable, columns: np.ndarray, values: Sequence[tuple], put: Callable = setattr) -> None:
@@ -287,7 +287,7 @@ def bend(path: VMobject, by: Bent, shape: Bendable, columns: np.ndarray, values:
     for name in _OUTLINE:
         put(node, name, getattr(made, name))
     for n in both(node):
-        if type(n) is Due:
+        if type(n) is _Due:
             n.__class__ = LinearPath
     for m, _ in node.terms:
         m.flags.writeable = False  # copies share them
