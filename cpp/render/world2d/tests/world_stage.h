@@ -3,6 +3,7 @@
 // their pixels and their times.
 #pragma once
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -92,7 +93,8 @@ class Stage {
   coverage2d::CpuResources resources = [](const ir::Hash&) -> std::span<const std::uint8_t> { throw std::runtime_error("no resource of that name"); };
   bool keep_copies = true;              // for the next frames, as a render does
   std::uint64_t made = 0;               // cells of the lens's copies that the last frame made
-  std::map<std::string, double> times;  // of the last frame, by pass, us
+  std::map<std::string, double> times;  // of the last frame, by pass, us; those of a frame's first passes alone where it has many
+  double whole = 0;                     // us from its submission until it was done, its picture's copy for the host included
 
   explicit Stage(std::uint32_t instants = 128) {
     std::string why;
@@ -241,12 +243,14 @@ class Stage {
       }
     });
     gpu::Serial last = 0;
+    const auto begin = std::chrono::steady_clock::now();
     for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) {
       const gpu::SegmentRef seg{recording, s};
       last = device->submit({&seg, 1});
       if (!last) throw std::runtime_error("submit refused: " + recording->refusal());
     }
     const gpu::Completion done = device->wait(last);
+    whole = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - begin).count();
     if (done.outcome != gpu::Outcome::Completed) throw std::runtime_error("not completed: " + done.what);
     if (apart) {
       times.clear();

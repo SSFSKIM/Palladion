@@ -90,6 +90,47 @@ TEST(Copies, AreMadeFromFinerCellsWhereTheLayerIsLarger) {
   }
 }
 
+// A small disc of a layer that comes nearer is mixed from two copies that hold for some frames, which together spread light
+// as far as the one copy for its own width does; a layer that slides has that one.
+TEST(Copies, OfALayerThatComesNearerLastForSomeFrames) {
+  const auto cells = std::make_shared<LayerCells>();
+  const auto c = two_boxes();
+  const float px = 8.f / 1080;
+  const auto at = [&](double k, double nears, float disc) {
+    std::vector<test::Affine2d> m;
+    for (const double t : {-.5, 0., .5}) m.push_back({k * (1 + nears * t), 0, 0, k * (1 + nears * t), .01 * t, 0});
+    return at_1080(test::world({test::standing(c, m, 20, disc * px)}), cells);
+  };
+  const auto names = [](const FrameWorld& w) {
+    std::vector<std::pair<std::array<float, 2>, std::array<float, 2>>> all;
+    for (const Copy& one : w.copies)
+      if (const std::pair is{one.name.cell, one.name.disc}; std::ranges::find(all, is) == all.end()) all.push_back(is);
+    return all;
+  };
+  EXPECT_EQ(names(*at(1, 0, 3)).size(), 1u);
+  EXPECT_EQ(names(*at(1, .001, 9)).size(), 1u) << "a wide disc's edge would show two";
+  std::size_t kept = 0, frames = 0;
+  std::vector<std::pair<std::array<float, 2>, std::array<float, 2>>> before;
+  for (float disc = 1.5f; disc < 5; disc *= 1.004f, ++frames) {
+    const auto w = at(1, .001, disc);
+    const auto now = names(*w);
+    ASSERT_TRUE(now.size() == 1 || now.size() == 2) << disc;
+    kept += now == before, before = now;
+    double spread = 0, all = 0;
+    for (std::uint32_t k = 0; k < 2; ++k) {
+      if (!(w->table[WORLD_FLAGS] & std::uint32_t(WORLD_IS_COPY) << k)) continue;
+      const std::uint32_t at = WORLD_COPY + COPY_WORDS * k;
+      const double share = double(std::bit_cast<float>(w->table[at + COPY_SHARE])), cell = 1 / std::hypot(double(std::bit_cast<float>(w->table[at])), double(std::bit_cast<float>(w->table[at + 1])));
+      const auto name = std::ranges::find_if(now, [&](const auto& n) { return std::fabs(double(n.first[0]) * 135 - cell) < 1e-3 && n.second[0] == now[now.size() == 2 ? k : 0].second[0]; });
+      ASSERT_NE(name, now.end());
+      const double d = double(name->second[0]) * 135;
+      spread += share * (d * d + 20. / 3 * cell * cell), all += share;
+    }
+    EXPECT_NEAR(spread / all, double(disc) * double(disc) + 4. / 3, .02 * spread) << disc;
+  }
+  EXPECT_GT(kept, frames * 9 / 10);
+}
+
 // A layer that changes and holds kept pictures reads the parts of them that a frame reads which shows them alone.
 TEST(Drawn, ReadsKeptPicturesOnTheCellsOfTheFrame) {
   const auto cells = std::make_shared<LayerCells>();

@@ -109,9 +109,8 @@ float4 ownAt(uint4* L, float2 q, bool adding) {
     return v;
 }
 
-// The copy at q: the quadratic spline through its cells.
-float4 copyAt(uint4* L, float2 q) {
-    uint4* C = L + WORLD_COPY / 4;
+// A copy at q: the quadratic spline through its cells.
+float4 copyAt(uint4* C, float2 q) {
     const float4 turn = asfloat(C[COPY_TURN / 4]);
     const uint4 where_ = C[COPY_FROM / 4], more = C[COPY_PARTS / 4];
     const float2 p = (turn.xy * q.x + turn.zw * q.y) + asfloat(where_.xy);
@@ -146,7 +145,8 @@ float4 throughLens<let TURNS : bool, let BLURS : bool, let ROUGH : bool>(uint4* 
         else v = lightOf(keptAt<TURNS, ROUGH>(L, q), adding, asfloat(L[WORLD_MOST / 4].w));
         if (BLURS) v *= asfloat(L[WORLD_SHARE / 4].x);
     }
-    if (BLURS && (flags & WORLD_IS_COPY) != 0u) v += copyAt(L, q);
+    if (BLURS && (flags & WORLD_IS_COPY) != 0u) v += copyAt(L + WORLD_COPY / 4, q);
+    if (BLURS && (flags & (2u * WORLD_IS_COPY)) != 0u) v += copyAt(L + (WORLD_COPY + COPY_WORDS) / 4, q);
     return v;
 }
 // What a pixel gains to where the middle of the shutter shows what it sees at its opening (0) and its closing (1).

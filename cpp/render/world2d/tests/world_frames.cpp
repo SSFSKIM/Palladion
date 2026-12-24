@@ -4,8 +4,8 @@
 //                                                  sharp frames: over the disc, over the shutter, or both
 //   pld-world2d show SCENE HEIGHT FRAMES DIR       a scene's frames as PPM files (sRGB); SCENE: a name in world_scenes.h, or
 //                                                  a package (*.pldn)
-//   pld-world2d drive SCENE HEIGHT FIRST FRAMES    the GPU's time of each of so many frames in a row, by pass, with what the
-//                                                  frames before it left: the passes' names, then a line a frame
+//   pld-world2d drive SCENE HEIGHT FIRST FRAMES    how long the GPU is busy with each of so many frames in a row, with what the
+//                                                  frames before it left; and the memory of the copies that it reads
 //   pld-world2d edge HEIGHT TILT [DIR]             a hard edge in a slow pan, against the reference, and its frames
 //   pld-world2d times LAPS HEIGHT SCENE [FRAME]    the GPU's time by pass, the least of LAPS; meant for a machine of its own
 //                                                  with its clocks held and without validation
@@ -234,29 +234,29 @@ int drive(const std::string& name, int H, int first, int frames) {
   Stage s;
   const int W = (H * 16 / 9 + 1) / 2 * 2;
   const auto scene = scene_named(name, s, 8.f / float(H));
-  std::vector<std::map<std::string, double>> all;
-  std::map<std::string, double> sum;
-  std::vector<std::uint64_t> made;
+  // What a frame takes with one small still layer, most of it the picture's copy.
+  const Frame none = world({standing(scene::make_picture_content({box(0, 0, .1f, .1f, {1, 1, 1, 1}), box(0, 0, .05f, .05f, {1, 0, 0, 1})}), {{1, 0, 0, 1, 0, 0}})});
+  double least = 1e30;
+  for (int k = 0; k < 12; ++k) s.draw(none, W, H), least = std::min(least, s.whole);
+  s.forget();
+  double sum = 0, most = 0;
+  std::string rows;
   for (int f = first - 1; f < first + frames; ++f) {  // one before, which makes what holds
-    std::map<std::string, double> now;
-    s.draw(scene(f), W, H, false, true);
-    for (const auto& [pass, us] : s.times) {
-      const std::string kind = pass.substr(pass.rfind('.', pass.rfind('.') - 1) + 1);
-      now[kind] += us;
-      if (f >= first) sum[kind] += us;
+    const Frame frame = scene(f);
+    s.draw(frame, W, H);
+    std::uint64_t bytes = 0;
+    if (const auto w = frame_world(*frame, W, H, s.resources, s.store->cells()))
+      for (const auto& c : w->copies) bytes += 4 * c.words();
+    const double us = std::max(s.whole - least, 0.);
+    if (f >= first) {
+      sum += us, most = std::max(most, us);
+      char row[160];
+      std::snprintf(row, sizeof row, "%d: %.0f us, copies made %.1f M cells, read %.0f MB\n", f, us, double(s.made) / 1e6, double(bytes) / 1e6);
+      rows += row;
     }
-    if (f >= first) all.push_back(std::move(now)), made.push_back(s.made);
     s.forget_old();
   }
-  std::printf("%s at %d:", name.c_str(), H);
-  double whole = 0;
-  for (const auto& [kind, us] : sum) std::printf(" %s %.0f", kind.c_str(), us / frames), whole += us / frames;
-  std::printf("; in all %.0f us a frame\n", whole);
-  for (std::size_t i = 0; i < all.size(); ++i) {
-    double one = 0;
-    for (const auto& [kind, us] : all[i]) one += us;
-    std::printf("%d: %.0f us, copies made %.1f M cells\n", first + int(i), one, double(made[i]) / 1e6);
-  }
+  std::printf("%s at %d: %.0f us a frame, at most %.0f, beside %.0f for a frame of nothing\n%s", name.c_str(), H, sum / frames, most, least, rows.c_str());
   return 0;
 }
 

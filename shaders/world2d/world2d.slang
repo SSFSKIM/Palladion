@@ -103,8 +103,9 @@ uint found(uint k, uint2 tile) {
             lookAt(look, head.y, L[LAYER_ACROSS / 4].xy, 0u, uint(LAYER_PART), min(x0, x1) + min(y0, y1) + from, max(x0, x1) + max(y0, y1) + from);
         }
     }
-    if ((flags & WORLD_IS_COPY) != 0u) {
-        uint4* C = L + WORLD_COPY / 4;
+    for (uint c = 0u; c < 2u; ++c) {
+        if ((flags & (uint(WORLD_IS_COPY) << c)) == 0u) continue;
+        uint4* C = L + (WORLD_COPY + COPY_WORDS * c) / 4;
         const float4 turn = asfloat(C[0]);
         const float2 from = asfloat(C[1].xy), x0 = turn.xy * low.x, x1 = turn.xy * high.x, y0 = turn.zw * low.y, y1 = turn.zw * high.y;
         lookAt(look, C[2].x, C[1].zw, g.reads, uint(COPY_PART), min(x0, x1) + min(y0, y1) + from, max(x0, x1) + max(y0, y1) + from);
