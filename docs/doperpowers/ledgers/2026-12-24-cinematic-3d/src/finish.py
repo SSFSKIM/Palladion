@@ -15,7 +15,34 @@ def _fast(a, sigma):
     s_ = math.sqrt(max((sigma / k) ** 2 - (1 / 12 + 1 / 6 if k > 1 else 0), .01)); b = cv2.GaussianBlur(b, (0, 0), s_, borderType=cv2.BORDER_CONSTANT)
     if k > 1: b = cv2.resize(b, (b.shape[1] * k, b.shape[0] * k), interpolation=cv2.INTER_LINEAR)
     b = b[m * k:m * k + h, m * k:m * k + w]; return (b if b.ndim == 3 else b[..., None]), np.outer(*ins)[..., None]
-if not os.environ.get("EXACT"): film_._gauss = _fast
+try:
+    import numba as nb
+    @nb.njit(fastmath=True)
+    def _loop(a, A, T, C, peak, lo, st):
+        out = np.empty(a.shape, np.float32); n = len(T) - 2
+        for y in range(a.shape[0]):
+            for x in range(a.shape[1]):
+                r, g, b = a[y, x, 0], a[y, x, 1], a[y, x, 2]; c0 = c1 = c2 = 0.
+                p = max(A[0, 0] * r + A[0, 1] * g + A[0, 2] * b, 0.); q = max(A[1, 0] * r + A[1, 1] * g + A[1, 2] * b, 0.); s = max(A[2, 0] * r + A[2, 1] * g + A[2, 2] * b, 0.)
+                v = [0., 0., 0.]
+                for k in range(3):
+                    t = (math.log2(max(A[3 + k, 0] * p + A[3 + k, 1] * q + A[3 + k, 2] * s, 1e-10)) - lo) * st; i = min(max(int(t), 0), n); f = t - i; v[k] = T[i] + (T[i + 1] - T[i]) * f
+                for k in range(3): u = max(C[k, 0] * v[0] + C[k, 1] * v[1] + C[k, 2] * v[2], 0.) ** 2.2; c0 += C[3, k] * u; c1 += C[4, k] * u; c2 += C[5, k] * u
+                out[y, x, 0] = min(max(c0, 0.), peak); out[y, x, 1] = min(max(c1, 0.), peak); out[y, x, 2] = min(max(c2, 0.), peak)
+        return out
+    _slow, _tab = film_.shown, {}
+    def _shown(light, look="film", peak=1.0):
+        "film.py's look for film and soft, its curve read from a table of 2^17 steps"
+        if look == "vivid": return _slow(light, look, peak)
+        lo, hi = -34., 24.
+        if (look, peak) not in _tab:
+            x = 2. ** np.linspace(lo, hi, 2 ** 17 + 1); up = np.maximum(x, .18); L_, K = film_._long, film_._curve
+            _tab[look, peak] = np.where(x > .18, L_(look, up, peak) * (K(look, up) / L_(look, up, 1.)) ** (1 / peak ** 2), K(look, x)) ** (1 / 2.2)
+        F_ = film_.FILM if look == "film" else np.eye(3); return _loop(np.ascontiguousarray(light, np.float32), np.concatenate([film_.TO_2020, film_.INSET]), _tab[look, peak], np.concatenate([film_.OUTSET @ F_, np.linalg.inv(film_.TO_2020)]), peak, lo, 2 ** 17 / (hi - lo))
+except ImportError: _shown = None
+if not os.environ.get("EXACT"):
+    film_._gauss = _fast
+    if _shown: film_.shown = _shown
 def load(src, names=("RGB", "RGBA", "Combined.RGB", "Combined.RGBA")):
     with OpenEXR.File(src) as e: c = e.channels(); k = next((n for n in names if n in c), None) or next(iter(c)); return np.array(c[k].pixels)[..., :3].astype(np.float32)
 def one(src, dst, kw):

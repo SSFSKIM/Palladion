@@ -11,7 +11,7 @@ import kit
 N, FPS = 168, 24
 RENDER = dict(samples=256, bounces=10)
 VARIANTS = {
-    "target": {}, "planned": {"light": "planned", "off": ["sss", "refraction", "aniso", "hdri"]}, "today": {"light": "today", "off": ["mblur", "dof", "soft", "shadow", "mirror", "bounce", "refraction", "aniso", "hdri", "dust", "texture", "coat"]},
+    "target": {}, "planned": {"light": "planned", "mirrors": 2, "end": .25, "off": ["sss", "refraction", "aniso", "hdri"]}, "today": {"light": "today", "off": ["mblur", "dof", "soft", "shadow", "mirror", "bounce", "refraction", "aniso", "hdri", "dust", "texture", "coat"]},
     "no-mirror": {"off": ["mirror"]}, "no-bounce": {"off": ["bounce"]}, "no-dof": {"off": ["dof"]}, "no-bevel": {"off": ["bevel"]}, "no-texture": {"off": ["texture", "dust"]}, "no-dust": {"off": ["dust"]}, "plain": {"off": ["texture", "dust", "aniso", "hdri"]},
     "no-aniso": {"off": ["aniso"]}, "no-refraction": {"off": ["refraction"]}, "no-timing": {"off": ["timing"]}, "no-mblur": {"off": ["mblur"]}, "no-soft": {"off": ["soft"]}, "no-camera": {"off": ["camera"]}, "no-detail": {"off": ["detail"]}, "mirror-1": {"mirrors": 1}, "mirror-2": {"mirrors": 2}, "mirror-3": {"mirrors": 3}, "mirror-1f": {"mirrors": 1, "end": 1}, "mirror-2f": {"mirrors": 2, "end": 1}, "mirror-3f": {"mirrors": 3, "end": 1}, "mirror-1w": {"mirrors": 1, "end": .25}, "mirror-2w": {"mirrors": 2, "end": .25},
 }
@@ -286,7 +286,8 @@ def cam(v, fr):
     camera(c, fr)
 
 def after(v):
-    if "mirrors" in v.spec: bpy.context.scene.cycles.glossy_bounces = v.spec["mirrors"]
-    if "end" in v.spec: lum = .2126 * FILL[0] + .7152 * FILL[1] + .0722 * FILL[2]; kit.end_fill(v.spec["mirrors"], tuple(lum + (c_ - lum) * v.spec["end"] for c_ in FILL), 14.)
+    c = bpy.context.scene.cycles
     if v.light == "planned" or not v.on("bounce"): kit.planned(.55, 14.)
-    if v.light != "planned" and not v.on("bounce"): c = bpy.context.scene.cycles; c.glossy_bounces, c.max_bounces, c.transmission_bounces = 8, 10, 8
+    if v.light != "planned" and not v.on("bounce"): c.glossy_bounces, c.max_bounces, c.transmission_bounces = 8, 10, 8
+    if "mirrors" in v.spec: c.glossy_bounces = v.spec["mirrors"]
+    if "end" in v.spec: lum = .2126 * FILL[0] + .7152 * FILL[1] + .0722 * FILL[2]; kit.end_fill(v.spec["mirrors"], tuple(lum + (c_ - lum) * v.spec["end"] for c_ in FILL), 14.)
