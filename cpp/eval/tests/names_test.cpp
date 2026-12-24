@@ -196,7 +196,7 @@ TEST(Names, APlaceByFormula) {
 TEST(Names, ACutIsNeverDrawnHalfway) {
   Turning s(120, {{0, 0, 2}, {1, 1, 2}}, 0);
   // The camera steps aside between two frames.
-  s.expr_clip(s.eye, P::Translation, s.whole, {(s.b.op(ExprOp::Select, s.b.op(ExprOp::Ge, s.b.time(), s.b.constant(2)), s.b.constant(6), s.b.constant(0))).id, s.b.constant(0).id, s.b.constant(20).id});
+  s.expr_clip(s.eye, P::Translation, s.whole, {(s.b.op(ExprOp::Select, s.b.op(ExprOp::Le, s.b.constant(2), s.b.time()), s.b.constant(6), s.b.constant(0))).id, s.b.constant(0).id, s.b.constant(20).id});
   const auto b = build(s);
   ASSERT_TRUE(b && b->container);
   const auto e = evaluator(*b);

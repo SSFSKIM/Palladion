@@ -19,7 +19,7 @@ Shot turning(std::size_t n, double seconds, double turns, double radius = 2.4) {
   s.area = {-6.85, -3.75, 6.85, 3.75};
   for (std::size_t k = 0; k < n; ++k) {
     const double z = 1 - 2 * (double(k) + .5) / double(n), a = 2.399963 * double(k), r = std::sqrt(1 - z * z);
-    Word w{.9 + .13 * double(k * 7 % 10), .34, {{}}};
+    Word w{.9 + .13 * double(k * 7 % 10), .34, {{}}, {}};
     for (std::size_t t = 0; t < s.instants; ++t) {
       const double b = a + 2 * kPi * turns * double(t) / double(s.instants);
       w.places[0].at.push_back({radius * r * std::cos(b), radius * z + .3 * std::sin(b)});
@@ -145,7 +145,7 @@ TEST(Plan, OnItsPlaceTheFirstNameStaysWhereTwoDoNotFit) {
   Shot s;
   s.instants = 90, s.area = {-6.85, -3.75, 6.85, 3.75}, s.stand = Stand::On;
   for (const double x : {0., .3, 4.}) {
-    Word w{1.2, .34, {{}}};
+    Word w{1.2, .34, {{}}, {}};
     w.places[0].at.assign(90, {x, 0}), w.places[0].sight.assign(90, Sight::Seen);
     s.words.push_back(w);
   }
@@ -161,7 +161,7 @@ TEST(Plan, OnItsPlaceTheFirstNameStaysWhereTwoDoNotFit) {
 TEST(Plan, ShortGapsAndGlimpsesAreLeftOut) {
   Shot s;
   s.instants = 300, s.area = {-6.85, -3.75, 6.85, 3.75};
-  Word w{1, .34, {{}}};
+  Word w{1, .34, {{}}, {}};
   w.places[0].at.assign(300, {1, 1}), w.places[0].sight.assign(300, Sight::Seen);
   for (std::size_t t = 50; t < 58; ++t) w.places[0].sight[t] = Sight::Hidden;    // a spoke
   for (std::size_t t = 150; t < 300; ++t) w.places[0].sight[t] = Sight::Hidden;
