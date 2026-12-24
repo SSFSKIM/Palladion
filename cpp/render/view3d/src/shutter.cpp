@@ -773,9 +773,9 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   const Address own_lists = Address(view) * 2 * tiles(width) * tiles(height) * kList;
   if (pass == MotionOf) {
     const auto o = glass.own(view);
-    MotionPush p{address(SlotRef::own(slot(view, Motions))), width, height, part(view, steps).scale, tolerance(c.height), address(SlotRef::own(Own)) + own_lists,
-                 0, 0, 0, 0, 0, 0, 0, handle(Color), handle(Depth), handle(slot(view, Ow)), one ? 0 : handle(slot(view, S)), handle(slot(view, Motion)), handle(slot(view, Near))};
-    p.range = range;
+    MotionPush p{.draws = address(SlotRef::own(slot(view, Motions))), .width = width, .height = height, .scale = part(view, steps).scale,
+                 .tolerance = tolerance(c.height), .own = address(SlotRef::own(Own)) + own_lists, .range = range, .color = handle(Color), .depth = handle(Depth),
+                 .ow = handle(slot(view, Ow)), .s = one ? 0 : handle(slot(view, S)), .motion = handle(slot(view, Motion)), .near = handle(slot(view, Near))};
     p.air = address(SlotRef::own(slot(view, Uniforms))) + sizeof(StepUniforms);
     if (member.glass) p.shapes = handle(glass.shared(Shapes));
     if (glassy) {
@@ -819,9 +819,9 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     return;
   }
   if (pass == MotionUnder) {
-    MotionPush p{address(SlotRef::own(slot(0, Motions))), width, height, part(0, steps).scale, tolerance(c.height), address(SlotRef::own(Opened)) + 32,
-                       0, 0, 0, 0, 0, 0, 0, handle(Color), handle(Depth), handle(UnderOw), one ? 0 : handle(UnderS), handle(UnderMotion), handle(UnderNear)};
-    p.range = range;
+    MotionPush p{.draws = address(SlotRef::own(slot(0, Motions))), .width = width, .height = height, .scale = part(0, steps).scale,
+                 .tolerance = tolerance(c.height), .own = address(SlotRef::own(Opened)) + 32, .range = range, .color = handle(Color), .depth = handle(Depth),
+                 .ow = handle(UnderOw), .s = one ? 0 : handle(UnderS), .motion = handle(UnderMotion), .near = handle(UnderNear)};
     p.air = address(SlotRef::own(slot(0, Uniforms))) + sizeof(StepUniforms);
     if (member.glass) p.shapes = handle(glass.shared(Shapes));
     e->dispatchIndirect(c.pipelines[one ? CsUnderOne : CsUnder], &p, sizeof p, use(SlotRef::own(Opened)), 16);

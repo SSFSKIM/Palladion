@@ -631,6 +631,15 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (step->base) stand = with_base(std::move(stand), *step->base);
       step = with_groups(std::move(stand), step->groups);
     }
+    if (!d.scene3->densities.empty()) {  // nor has it densities: an empty card in the place of each
+      auto scene = std::make_shared<Scene3>(*d.scene3);
+      for (const Density& a : d.scene3->densities) {
+        Card& c = scene->cards.emplace_back();
+        for (const Pose& p : a.pose) c.plane.push_back(seen_from(p, d.scene3->origin));
+        c.domain = a.domain, c.content = std::make_shared<const CardContent>(), c.entity = a.entity;
+      }
+      bare.scene3 = std::move(scene);
+    }
     ir::Diagnostics snap = ir::validate_snapshot(to_snapshot(bare), shutter_steps, ir::SnapshotChecks::Full);
     std::swap(out, snap);
   }

@@ -544,7 +544,8 @@ constexpr Bytes listed_bytes(std::size_t tiles) { return tiles ? (tiles + abi::k
 
 // Frames whose air holds something have members of their own, the others' with the kernels that ask it beside the plain ones.
 bool has_air(const FitContext& c) {
-  const auto& d = regions::FrameContext::from(c.frame).description;  // bad input is diagnosed later
+  const auto* f = dynamic_cast<const regions::FrameContext*>(static_cast<const regions::CompositeFrame*>(c.frame));
+  const auto* d = f ? f->description.get() : nullptr;  // bad input is diagnosed later
   return d && d->scene3 && !d->scene3->densities.empty();
 }
 bool opaque_fits(const FitContext& c) {
