@@ -1,6 +1,6 @@
 # Maps and globes from real borders and real places
 
-Written 2026-12-25 by `C3-maps`. For `C3-Manim-Advisor` (the words), `palladion-architecture-design` (one record), and whoever builds on it. Status: draft; the picture below is a trial outside the engine, not yet built.
+Written 2026-12-25 by `C3-maps`. For `C3-Manim-Advisor` (the words), `palladion-architecture-design` (one record), and whoever builds on it. Status: the words are agreed with C3, the record with the schema's owner, and the engine's part (`MappedPath`) is built on `c3/maps`; the drawing itself is next.
 
 ## What it is for
 
@@ -13,45 +13,46 @@ A film that needs a border, a route or a value by country should begin with the 
 
 ## What a script says
 
+The words are agreed with `C3-Manim-Advisor` (2026-12-25): what an author animates is one word in the constructor, as attribute, in `.set` and in `.animate`, with no verb beside it.
+
 ```python
 # 1. A globe turns to a country
 earth = P.Globe(radius=3, look_at="Korea")
 scene.add(earth)
-scene.play(earth.animate.look_at("Brazil"), run_time=3)
+scene.play(earth.animate.set(look_at="Brazil"), run_time=3)
 scene.play(earth["Brazil"].animate.set_fill(P.YELLOW), P.FadeIn(earth.label("Brazil")))
 
-# 2. It unrolls into a map, in one play; then the map becomes another
-scene.play(earth.animate.unroll("equal earth", within=page.area("map")), run_time=4)
-scene.play(earth.animate.unroll("mercator"))
-scene.play(earth.animate.roll_up(radius=3))
+# 2. It unrolls into a map, in one play; then the map becomes another, and a globe again
+scene.play(earth.animate.set(projection="equal earth").place_in(page.area("map")), run_time=4)
+scene.play(earth.animate.set(projection="mercator"))
+scene.play(earth.animate.set(projection="globe", radius=3))
 
 # 3. From the whole earth down to one country, and a flight
-earth = P.Globe(look_at="Korea")
 seoul, la = P.Place("Seoul"), P.Place(lat=34.05, lon=-118.24)
 way = earth.route(seoul, la, height=.12)                      # along the great circle, lifted off the ground
-plane = P.Dot().move_to(earth.point_at(way.along(share.value)))
-scene.play(P.Create(way), share.animate.set_value(1))
-scene.play(earth.animate.look_at("Korea", tilt=35 * P.DEGREES), run_time=5)     # fills the frame; more detail comes by itself
+scene.play(P.Create(way), P.MoveAlongPath(plane, way))
+scene.play(earth.animate.set(look_at="Korea", tilt=35 * P.DEGREES, zoom=1.2), run_time=5)   # more detail comes by itself
 
 # 4. Countries coloured by a number, with measured numbers under the borders
-world = P.WorldMap("equal earth", within=page.area("map"))
-world.color_by(emissions, palette="viridis", color_range=(0, 20))              # a dict by country; the rest stay as they are
-world.set_ground(P.Field(t2m, y=(90, -90), x=(-180, 180), wrap="x"), palette="inferno")
+world = P.WorldMap("equal earth", within=page.area("map"), color_by=emissions, palette="viridis", color_range=(0, 20))
+scene.play(world.animate.set(color_by=emissions_2020))
+world.set(ground=P.Field(t2m, y=(90, -90), x=(-180, 180), wrap="x"))       # later P.FieldPaint(field, palette=, color_range=)
 
 # 5. News in Korean: a region, one country out of it, its shape becoming something else
 east = P.WorldMap(region=("Korea", "Japan", "China"), language="ko", relief=True, within=page.area("map"))
 korea = east["대한민국"]                                       # or "Korea", "South Korea", "KR", "KOR"
 scene.play(korea.animate.set_fill(P.RED, .6), east.others(korea).animate.set_opacity(.4))
-piece = korea.copy()                                         # off the map: an ordinary drawing now
-scene.play(piece.animate.scale(1.5).move_to(3 * P.RIGHT), P.FadeIn(P.Text("5,175만").next_to(piece.target, P.UP)))
+piece = korea.copy()                                         # off the map: an ordinary drawing, still
+scene.play(piece.animate.scale(1.5).move_to(3 * P.RIGHT))
 scene.play(P.Transform(piece, bar))
 ```
 
-- `P.Globe(...)` and `P.WorldMap(...)` make one kind of thing. What differs is its projection, and that is animated.
+- `P.Globe(...)` is `P.WorldMap(projection="globe", ...)`: one class, and its projection is animated.
 - `earth["Korea"]` is a country, `earth["Asia"]` a group of them, `earth.coast`, `earth.borders`, `earth.sea`, `earth.graticule` are its other parts. An unknown name lists near ones.
 - `P.Place(name)` is a town by its name in any of 26 languages, or `lat=`, `lon=` by name, since half of all people write them the other way round. `earth.point_at(place)` is where that is in the frame, followed.
-- `look_at(what, zoom=, tilt=, turn=)` takes a country, a group, a place or several, and fits them. Its way goes up and comes down as far as the distance asks (van Wijk and Nuij's path), so a long flight doesn't race over the ground.
-- `viewpoint="kor"` is whose borders are drawn, the default being Natural Earth's own (who holds the land). `P.WorldMap(borders="my.geojson")` takes another file: other centuries.
+- `look_at` takes a country, a group, a place or several; `zoom` 1 fits them, `tilt` leans and `roll` turns the view. The way goes up and comes down as far as the distance asks (van Wijk and Nuij's path), so a long flight doesn't race over the ground.
+- `ground=` takes any paint, in longitude and latitude: a colour, an `ImagePaint`, a field.
+- `borders_by="Korea"` is whose borders are drawn. `borders="my.geojson"` takes another file: other centuries.
 
 ## How it works
 
@@ -64,9 +65,13 @@ scene.play(P.Transform(piece, bar))
 
 The trial, in 8 steps of one play, is in `~/.local/share/palladion-maps/look/unroll1.png` on the MacBook. The one case the rule leaves open is an outline round the point opposite the viewer, which would fill the whole disc. No country is large enough to reach from there to the horizon, so one that lies wholly behind is left out.
 
+*The camera may also be the scene's own* (the schema owner's condition): perspective, place and lens of `scene.camera`, the ball a `P.Sphere`'s place and radius. Then borders, routes and names lie on a globe lit in 3D, with its clouds and air.
+
+**The ground goes through the same formula the other way:** a shader finds for each pixel the place on the Earth that it shows, so the sea, the relief or a field lies exactly under the borders at any zoom, on the ball, half unrolled and flat.
+
 **Why in the plane and not as solids.** Borders stay sharp at any size, one screen width at any zoom, and every word that a drawing has works on a country. The light on the ball is a picture of its own: the sea and the relief below the countries, and the light above them multiplied, which is what a lit surface of that colour gives. It stands in a page beside words like any drawing. What this can't do is stand among solids and go behind one; a ball with a picture on it (`P.Sphere`) does that.
 
-**Detail comes with the zoom.** Each country has a few outlines, each simplified to a known error, and a frame draws the coarsest whose error is under a third of a pixel at 4K, so that no change can be seen. One that is behind the horizon or outside the frame is not worked out at all. Which one it is, is known at the build. Islands too small to be seen are left out of the coarse ones.
+**Detail comes with the zoom,** without a step. Each country has a few outlines, each simplified to a known error a third of the one before, and a frame draws the coarsest that is good enough. The points of each bring a second place, the one they have on the next coarser outline, and go from that to their own as the zoom rises through the outline's range. So where one outline takes over from another the two are the same line. An island grows from a point. An outline that is behind the horizon or outside the frame is not worked out at all. Which one it is, is known at the build. Islands too small to be seen are left out of the coarse ones.
 
 ## The record
 
@@ -85,6 +90,10 @@ It stands between an `ExprPath`, which has a formula for every point (10,000 poi
 
 ## Data
 
-Natural Earth 5.1.2, public domain, at 1:50 million and 1:10 million: countries, borders with their kinds, lakes, large rivers, 7,000 towns, names in 26 languages with Korean. It is kept in the repository as one file of shared border lines, so that neighbours can't part and a border is drawn once, with its source and version named. A build needs no network.
+Natural Earth 5.1.2 at 1:10 million, public domain, made into one file of 2.7 MB by `tools/maps/build_world.py`: every border and coast to 240 m (320,000 points), lakes, large rivers, 7,342 towns, and names in 26 languages with Korean. A build needs no network.
+
+- **Lines are kept, not outlines**: each line between two areas is there once. Neighbours can't part when they are simplified, and a border is drawn once.
+- **Land is kept in pieces**, cut wherever anybody's border runs (Crimea, the Golan Heights, Dokdo, 80 more), with a table that says to which country each belongs in the eyes of each of 31 countries. That is what `borders_by=` reads.
+- The source's cuts at 180 degrees and at the south pole are taken out, so a map may be cut anywhere.
 
 Borders of other centuries: see the section that `C3-maps` adds here when it has looked at what exists.
