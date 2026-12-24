@@ -425,10 +425,10 @@ float3 weightAt(Reach r, int a) {
 }
 
 // A surface asks for itself where the filter's window is less open than the first: its rays are the same points for each
-// such surface, and the eight about it have other ones, so that where their window is a quarter open they already tell more
-// than sixteen of its own, and light that falls through a slit is even along its beam. And where fewer of those that the
-// window has room for are on its surface than the second.
-static const float kOpen = .25, kFull = .6;
+// such surface, and the eight about it have other ones, so that where their window is half open they tell more than
+// sixteen of its own, and light that falls through a slit is even along its beam. (At a quarter an edge seen flat flickers as
+// the camera goes.) And where fewer of those that the window has room for are on its surface than the second.
+static const float kOpen = .5, kFull = .6;
 static const uint kCalm = 16u;     // rays that all agree are enough to ask no more
 static const uint kFirstOwn = 4u;  // of a surface's own
 
