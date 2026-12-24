@@ -134,6 +134,18 @@ def table(record):
               for r in record["rows"])]
 
 
+def after_heavy(record):
+    """The page's second table: a shot after a heavier one, in a daemon of its own and in one film. Rows beside a whole processor of others' work are left out."""
+    def rows(runs, *names):
+        """The videos of the last of the names wherever they come in this order."""
+        return [run[i+len(names)-1][1] for run in runs for i in range(len(run)-len(names)+1)
+                if [r[0] for r in run[i:i+len(names)]] == list(names) and run[i+len(names)-1][2] < 1]
+    cells = lambda found: "; ".join(" ".join(f"{s:.1f}" for s in took) for took in found)
+    return [f"  | {label} | {' | '.join(cells(rows(record['own_sizes'][k]['runs'], *names)) for k in ('before', 'after'))} |"
+            for label, names in (("`kirchhoff` after `cats`, four videos in turn", ("cats", "kirchhoff")), ("a film of 60 frames of each of `cats`' shots and then `kirchhoff`", ("heavy_first",)),
+                                 ("the same film with `kirchhoff` first", ("heavy_last",)))]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("directory", type=Path, nargs="?", help="where the measurement goes; without it, the table from the record")

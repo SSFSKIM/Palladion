@@ -40,13 +40,16 @@ def test_the_page_says_what_the_record_holds():
 
 
 def test_the_page_says_what_a_heavy_scene_leaves_behind():
-    later, page = json.loads(study.RECORD.read_text())["later"], " ".join(study.RECORD.with_suffix(".md").read_text().split())
-    names = [n for n, *_ in later["after_cats"]]
-    took = later["after_cats"][names.index("cats")+1][1]
-    assert "{:.1f}, {:.1f} and {:.1f} s, then {:.1f} and {:.1f}".format(*took) in page
-    films = {n: v[-1] for n, v, *_ in later["films"]}  # of two rounds the later, which had the host to itself
-    assert "then `kirchhoff` took {:.1f} s, `kirchhoff` first {:.1f}".format(films["heavy_first"], films["heavy_last"]) in page
-    assert abs(films["heavy"]+films["kirchhoff"] - films["heavy_last"]) < .1
-    new = {n: v for n, v, *_ in later["new"]}
+    record, raw = json.loads(study.RECORD.read_text()), study.RECORD.with_suffix(".md").read_text()
+    assert "\n".join(study.after_heavy(record)) in raw
+    alone = [s for run in record["own_sizes"]["after"]["runs"] for i, (n, took, others) in enumerate(run) if n == "kirchhoff" and run[i-1][0] in ("heavy", "rotation") for s in took[1:]]
+    assert f"`kirchhoff` takes {min(alone):.1f} to {max(alone):.1f} s there" in raw
+    new = {n: v for n, v, *_ in record["later"]["rows"]}
     first = {n: new[f"{n}-changed"][0]-min(new[f"{n}-changed"][1:]) for n in ("kirchhoff", "orbits", "fourier")}
     assert [round(v, 1) for v in first.values()] == [.3, 2.3, 2.5]
+
+
+def test_a_row_beside_others_work_is_left_out():
+    runs = lambda busy: [[["cats", [50.], 0], ["kirchhoff", [5., 4.], busy], ["heavy_first", [8.], .1], ["heavy_last", [6.], .1]]]
+    record = dict(own_sizes=dict(before=dict(runs=runs(.2)), after=dict(runs=runs(9.))))
+    assert study.after_heavy(record)[0].endswith("| 5.0 4.0 |  |")
