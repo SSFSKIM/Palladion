@@ -95,12 +95,12 @@ def check_growth(report):
 
 def cpu_by_thread(row):
     """CPU ms per delivered frame, by what the thread does; the copy into the program's memory apart, since it is
-    neither renderer's work. `busiest` is the most any one thread spent on anything else: that thread alone caps the
-    rate at its inverse. Threads the program did not name are today's renderer's, or the driver's."""
+    no renderer's work. `busiest` is the most any one thread spent on anything else: that thread alone caps the
+    rate at its inverse. Threads the program did not name are the driver's, or the old renderer's."""
     if not row.get("threads"):
         return None  # not Linux
     n, copy = row["count"] * 1e6, row["copy_cpu_ns"]
-    # The copy runs on the loop's stream thread, and in today's renderer on the job's own.
+    # The copy runs on the loop's stream thread, and in the old renderer on the job's own.
     own = [(t["name"], t["ran_ns"] - (copy if t["id"] == row["copy_thread"] else 0)) for t in row["threads"]]
     named = any(name == "scheduler" for name, _ in own)
     if named and all(t["id"] != row["copy_thread"] for t in row["threads"]):
@@ -384,7 +384,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="fresh directory for the complete result set")
     parser.add_argument("--build", type=Path, default=ROOT / "build/release")
-    parser.add_argument("--regions", action="store_true", help="add #636 on builds that support it")
+    parser.add_argument("--old", action="store_true",
+                        help="also the time of the renderer the loop replaces: only where a default moves to the loop")
+    parser.add_argument("--regions", action="store_true", help="the loop's arms fold active tiles over recycled views")
     parser.add_argument("--blocks", type=int, default=6, help="at least this many, rounded up to balance the arms")
     parser.add_argument("--verify-only", action="store_true", help="no rate or profile runs")
     parser.add_argument("--sizes", type=int, nargs="+", choices=list(SIZES), default=list(SIZES), help="frame heights")
@@ -436,7 +438,7 @@ def main():
 
     for (height, steps), loops in cases.items():
         width = SIZES[height][0]
-        arms = ["legacy", *loops]
+        arms = [*(["legacy"] if args.old else []), *loops]
         schedule = orders(arms, args.blocks)
         # With --regions, plain is drawn once for its pixels and never timed. Not at 4K and eight steps: its eight kept
         # views want one allocation larger than a card may give.
@@ -466,9 +468,10 @@ def main():
             return result
 
         data["blocks"] = [{arm: sample(arm, "rate", i) for arm in order} for i, order in enumerate(schedule)]
-        data["paired"] = paired(data["blocks"], "legacy")
-        between = paired(data["blocks"], arms[1])  # and the loop's own arms against the first of them
-        data["paired"].update({k: v for k, v in between.items() if not k.startswith("legacy")})
+        data["paired"] = paired(data["blocks"], arms[0])
+        if args.old:  # and the loop's own arms against the first of them
+            between = paired(data["blocks"], arms[1])
+            data["paired"].update({k: v for k, v in between.items() if not k.startswith("legacy")})
         print(json.dumps(data["paired"]), flush=True)
         data["profiles"] = {arm: sample(arm, "profile", 0) for arm in arms}
         data["pressure"] = {arm: pressure([b[arm] for b in data["blocks"]], data["profiles"][arm]) for arm in arms}
@@ -477,13 +480,13 @@ def main():
                             for arm in arms]
         save()
         # Once more with the graph's timestamps around each node: in program order, which a recycled view refuses.
-        # Today's renderer names its own passes; `step3d` there contains the ones after it.
+        # The old renderer names its own passes; `step3d` there contains the ones after it.
         data["nodes"], data["node_estimates"], data["node_clocks"] = {}, {}, {}
-        for arm in ["legacy", *(["plain"] if plain or not args.regions else [])]:
+        for arm in [*(["legacy"] if args.old else []), *(["plain"] if plain or not args.regions else [])]:
             with Clocks() as clocks:
                 row = launch(arm, "passes", width, height, steps)
             # Plain is drawn here with the first run's settings, which need not be a timed arm's; the pixels are.
-            match(dict(refs.get(arm, refs[arms[1]]), slots=row["slots"], workers=row["workers"]), row)
+            match(dict(refs.get(arm) or refs[next(iter(loops))], slots=row["slots"], workers=row["workers"]), row)
             by_node = data["nodes"][arm] = nodes(row)
             rules = data["node_estimates"][arm] = nodes(row, "node_estimate_ns")
             data["node_clocks"][arm] = clock = clocks.over(row)

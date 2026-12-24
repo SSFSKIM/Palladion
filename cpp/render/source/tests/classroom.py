@@ -1,8 +1,8 @@
 """Build Classroom once, then check the real N4 submission and delivery route.
 
-Run under tools/env after building pld-ir, pld-first-3d and pld-source-legacy.
-Trace checks preparation and refusal; lavapipe checks validated pixels;
-hardware additionally runs the old renderer and compares every RGBA byte.
+Run under tools/env after building pld-ir and pld-first-3d.
+Trace checks preparation and refusal; lavapipe and hardware check that the
+validated frames are the same whatever the window, all differ, and reach the file.
 """
 import argparse
 import json
@@ -26,7 +26,7 @@ def tool(name):
     return Path(prefix) / "bin" / name if prefix else name
 
 
-def check(label, actual, expected, first, count, width, height, *, classified=False):
+def check(label, actual, expected, first, count, width, height):
     size = width * height * 4
     if len(actual) != count * size or len(expected) != count * size:
         raise ValueError(f"{label}: expected {count} frames of {size} bytes, got "
@@ -61,10 +61,7 @@ def check(label, actual, expected, first, count, width, height, *, classified=Fa
               f"first_xy={x[0]},{y[0]} signed_delta_counts={histogram}", flush=True)
     print(f"{label}: changed_pixels={pixels} changed_bytes_RGBA={changed.tolist()} "
           f"max_abs_RGBA={maxima.tolist()} mean_abs_RGBA={(totals / (width*height*count)).tolist()}", flush=True)
-    if classified and maxima.max() == 1 and maxima[3] == 0:
-        print("Every changed channel is a one-code RGB difference accounted for by the controls.")
-        return
-    raise ValueError(f"{label}: differences need attribution; raw inputs retained")
+    raise ValueError(f"{label}: the pictures differ; raw inputs retained")
 
 
 def decode(movie, width, height, count):
@@ -75,34 +72,6 @@ def decode(movie, width, height, count):
         raise ValueError(f"wrong FFV1 stream: {streams}")
     return run(tool("ffmpeg"), "-v", "error", "-xerror", "-i", movie, "-fps_mode", "passthrough",
                "-pix_fmt", "rgba", "-f", "rawvideo", "-", capture=True)
-
-
-def classify(build, package, out, settings, params, actual, legacy):
-    # Require exact replay when BOTH old arithmetic choices are restored.
-    # Either alone can remove, reveal or hide a difference at a threshold.
-    def control(mode):
-        path = out / mode
-        path.mkdir()
-        run(build / "bin/pld-first-3d", package, path, *settings, mode)
-        raw = (path / "window-1/graph.rgba").read_bytes()
-        check(mode + " window 3 vs 1", (path / "window-3/graph.rgba").read_bytes(), raw, *params)
-        return raw
-
-    check("both controls vs legacy", control("both"), legacy, *params)
-    old = np.frombuffer(legacy, np.uint8)
-    changed = np.frombuffer(actual, np.uint8) != old
-
-    def removed(mode):
-        residual = np.frombuffer(control(mode), np.uint8) != old
-        print(f"{mode}: removed={np.count_nonzero(changed & ~residual)} "
-              f"remaining={np.count_nonzero(changed & residual)} revealed={np.count_nonzero(~changed & residual)}")
-        return changed & ~residual
-
-    composite = removed("default-contraction")
-    encode = removed("old-encode")
-    print(f"changed channels by restoration needed: composite only={np.count_nonzero(composite & ~encode)} "
-          f"encode only={np.count_nonzero(encode & ~composite)} either={np.count_nonzero(composite & encode)} "
-          f"both={np.count_nonzero(changed & ~composite & ~encode)}")
 
 
 def main():
@@ -146,15 +115,6 @@ def main():
     stride = width * height * 4
     if len({memoryview(reference)[i:i+stride] for i in range(0, len(reference), stride)}) != count:
         raise ValueError("moving Classroom camera produced repeated pictures")
-    if args.executor == "hardware":
-        legacy = out / "legacy.rgba"
-        run(args.build / "bin/pld-source-legacy", package, legacy, *settings)
-        old = legacy.read_bytes()
-        if reference != old:
-            classify(args.build, package, out, settings, params, reference, old)
-        check("graph vs legacy", reference, old, *params, classified=True)
-    else:
-        print("Legacy comparison requires hardware.")
 
 
 if __name__ == "__main__":

@@ -92,7 +92,7 @@ TEST(LoopSinks, FfmpegArgumentsArePinned) {
 // ---- The colour tags ------------------------------------------------------------------------------------------------
 
 // A player decodes a file by its tags: they have to name the matrix, the range and the chroma's place that the output
-// kinds coded it with. The rows, from the tags' weights by H.273 (equations 39 to 44 and, for the range, 24 to 26).
+// kinds coded it with. The rows, from the tags' weights as H.273 defines its matrices and its limited range.
 TEST(LoopSinks, AFileIsTaggedAsItsKindCodesIt) {
   using ir::OutputTransform;
   for (const auto& [output, bits] : {std::pair{OutputTransform::Srgb, 8u}, {OutputTransform::Srgb, 10u}, {OutputTransform::Rec709, 10u},
