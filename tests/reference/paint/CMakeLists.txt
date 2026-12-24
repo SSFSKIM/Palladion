@@ -7,6 +7,7 @@ pld_library(pld_reference_paint_points SOURCES src/point_picture.cpp PUBLIC_DEPS
 pld_test(pld_reference_paint_test
   SOURCES tests/random_picture.cpp tests/agree_test.cpp
   DEPS pld_reference_paint_points LABELS reference)
+target_include_directories(pld_reference_paint_test PRIVATE src)  # soft.h: a blurred picture by itself
 
 # From a package. The evaluator's headers alone: nothing of cpp/curve, whose strokes the engine draws.
 pld_library(pld_reference_paint_scene SOURCES src/scene_picture.cpp src/flat_frame.cpp

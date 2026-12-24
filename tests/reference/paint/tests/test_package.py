@@ -3,6 +3,7 @@ the definition page, so that the reader of packages is judged by something that 
 the unit: scene (x, y) is pixel (80 + 10 x, 45 - 10 y)."""
 
 import json
+import math
 import os
 import subprocess
 from pathlib import Path
@@ -55,9 +56,11 @@ def refused(tmp_path, *nodes):
     return drawn(tmp_path, *nodes, status=3)
 
 
-def made(tmp_path, *nodes):
+def made(tmp_path, *nodes, view=None):
     s = Scene(fps=10, background=GROUND, frame_height=H / U)
     s.add(*nodes)
+    if view is not None:
+        s.view_group = view
     s.timeline = s.seq(s.beat(1))
     (tmp_path / "s.wire").write_bytes(s.to_wire())
     built = subprocess.run([PLD_IR, "build", tmp_path / "s.wire", "-o", tmp_path / "s.pldn"], capture_output=True, text=True)
@@ -71,8 +74,8 @@ def ran(*command, status=0):
     return p.stderr if status else p.stdout
 
 
-def drawn(tmp_path, *nodes, status=0):
-    frame = made(tmp_path, *nodes)
+def drawn(tmp_path, *nodes, status=0, view=None):
+    frame = made(tmp_path, *nodes, view=view)
     said = ran(EXACT, *frame, "--threads", "2", "--out", tmp_path / "out", status=status)
     if status:
         return said
@@ -190,13 +193,107 @@ def test_a_line_that_has_just_begun_to_grow_is_nothing(tmp_path):
     close(at(image, 4, .5), (1, 0, 0))
 
 
+def test_a_segment_with_a_point_that_is_not_finite_is_left_out(tmp_path):
+    # 1e39 is no number of 32 bits. The last segment, which would come back to the start, is left out; its line is drawn.
+    p = N.Path([0, 1, 1, 3, 4], [(-2, -2), (2, -2), (2, 2), (1e39, 0), (0, 0), (-2, -2)])
+    p.fill_color, p.fill_opacity, p.stroke_opacity = (0, 0, 0), 1., 0.
+    # A segment in the middle: two runs, each closed by itself, and the close joins the first on behind the last.
+    q = N.Path([0, 1, 1, 1, 1, 4], [(3, -2), (4, -2), (4, 1e39), (5, 2), (3, 2)])
+    q.fill_color, q.fill_opacity, q.stroke_opacity = (0, 0, 0), 1., 0.
+    image = drawn(tmp_path, p, q)
+    close(at(image, 1, -1), (0, 0, 0))
+    close(at(image, -1, 1), GROUND)
+    close(at(image, 3.2, 1), (0, 0, 0))
+    close(at(image, 4.8, -1), GROUND)
+
+
+def test_what_stands_under_a_camera_or_a_tracker_is_drawn(tmp_path):
+    label = box(0, 0, 1, 1, (0, 1, 0))
+    image = drawn(tmp_path, N.Tracker(label))
+    close(at(image, .5, .5), (0, 1, 0))
+
+
 def test_what_is_not_drawn_is_named(tmp_path):
-    lamp = box(-1, -1, 1, 1)
-    soft = N.SoftPicture(lamp)
+    image = N.ImagePaint(np.zeros((2, 2, 4), dtype=np.uint8))
     p = box(2, 2, 3, 3)
-    p.add(soft)
-    p.fill_paint = N.PaintUse(soft)
-    assert "blurred picture" in refused(tmp_path, p, lamp)
+    p.add(image)
+    p.fill_paint = N.PaintUse(image)
+    assert "an image" in refused(tmp_path, p)
+
+
+def erfs(x, sigma):
+    """The share of a Gaussian about each of `x` that lies below 0."""
+    return np.array([.5 * math.erfc(v / sigma / math.sqrt(2)) for v in x])
+
+
+def spread(x, y, sigma, half=1.):
+    """A square of twice `half` about (0, 0), blurred: its mean over the pixel whose lower left corner is (x, y)."""
+    at = (np.arange(200) + .5) / 200 / U
+    along = lambda p: np.mean(erfs(p + at - half, sigma) - erfs(p + at + half, sigma))
+    return along(x) * along(y)
+
+
+def test_a_blurred_picture_is_its_source_spread_where_it_lies(tmp_path):
+    lamp = box(-1, -1, 1, 1, (1, 0, 0))
+    lamp.translation, lamp.opacity = (-5., 1., 0.), .5
+    soft = N.SoftPicture(lamp, mix="srgb")
+    soft.blur_sigma = (.3, .3)
+    glow = N.WholePicture(soft, soft)
+    glow.translation, glow.fill_opacity = (1., 0., 0.), 1.  # where the user stands is no matter: a picture lies where its source lies
+    hidden = N.Group(box(-1, -1, 1, 1, (1, 1, 0)))
+    hidden.group_part = fb.Part.Source
+    hidden.translation, hidden.scale = (4., 1., 0.), (2., 2., 1.)
+    shade = N.SoftPicture(hidden, tinted=True, inverse=True)
+    shade.blur_sigma = (.2, .2)
+    inner = box(2, -1, 6, 3, (0, 0, 1))
+    inner.add(shade)
+    inner.fill_paint = N.PaintUse(shade)
+    image = drawn(tmp_path, glow, lamp, hidden, inner)
+    a = .5 * spread(1.1, 0, .3)
+    close(at(image, -3.9, 1), over((1, 0, 0), a))
+    a = .5 * spread(1., -1.2, .3)
+    close(at(image, -4, -.2), over((1, 0, 0), a))
+    close(at(image, 4, 1), GROUND)
+    a = 1 - spread(1.7, .5, .4, half=2.)  # twice as large, and so is its blur
+    close(at(image, 5.7, 1.5), over((0, 0, 1), a))
+    close(at(image, 6.2, 1.5), GROUND)
+
+
+def test_a_picture_that_is_not_blurred_is_sharp(tmp_path):
+    lamp = N.Group(box(-1, -1, 1, 1, (1, 0, 0)), box(0, -1, 2, 1, (0, 1, 0)), line([(-1, 0), (0, 0)], (1, 1, 1), .4))
+    lamp.group_part, lamp.opacity = fb.Part.Source, .5
+    soft = N.SoftPicture(lamp)
+    seen = box(-1, -1, 1, 0, (0, 0, 0))
+    seen.add(soft)
+    seen.fill_paint, seen.fill_opacity = N.PaintUse(soft), .5
+    image = drawn(tmp_path, lamp, seen)
+    close(at(image, -.5, -.5), over((1, 0, 0), .25))
+    close(at(image, .5, -.5), over((0, 1, 0), .25))  # as one: the red doesn't show through
+    close(at(image, -.5, -.2), over((1, 1, 1), .25))
+    close(at(image, -.5, .1), GROUND)
+
+
+def test_the_lines_of_a_lattice_under_a_camera(tmp_path):
+    ink = (1, 1, 1)
+    plane = N.LatticeLines(step=(1., 1.), first=(-2, -9), last=(2, 9), domain_min=(-2., -9.), domain_max=(2., 9.), ratios=(2,))
+    plane.stroke_color, plane.stroke_opacity, plane.stroke_width = ink, 1., .4
+    camera = N.Group(plane)
+    camera.scale, camera.stroke_scale = (2.5, 2.5, 1.), 7.  # the camera's own scale of strokes is no matter to a lattice
+    image = drawn(tmp_path, camera, view=camera)
+    # A unit is 25 pixels, so lines half a unit apart (12.5 pixels) stand a frame unit apart and are the main level; those
+    # between them have the weight log2(2.5 / 2). Row 41 lies between two horizontal lines.
+    w = np.log2(1.25)
+    row = image[41]
+    close(row[80], ink)
+    close(row[81], ink)
+    close(row[82], GROUND)
+    close(row[92], ink)  # the line at 92.5 is 4 wide
+    half = .5 * 4 * w
+    close(row[86], over(ink, w * (min(87, 86.25 + half) - 86)))
+    close(row[85], over(ink, w * (86 - (86.25 - half))))
+    close(row[130], ink)
+    close(row[136], GROUND)  # past the range there are none
+    close(row[142], GROUND)
 
 
 def on_cards(frame, x, y, per_unit=37):

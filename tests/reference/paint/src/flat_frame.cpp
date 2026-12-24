@@ -20,10 +20,18 @@ FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& ev
                     const eval::Shutter& shutter, int width, int height, double tolerance_codes, const std::uint8_t* only,
                     int threads) {
   if (const std::string fault = shutter.fault(); !fault.empty()) throw Refused(fault);
+  return draw_flat(package, evaluator, evaluator.step_times(frame, shutter), width, height, tolerance_codes, only, threads);
+}
+
+FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> instants,
+                    int width, int height, double tolerance_codes, const std::uint8_t* only, int threads) {
+  if (instants.empty()) throw Refused("a frame of no instant");
   std::vector<Picture> pictures;
+  int traced = 0;
   std::vector<int> times;
-  for (std::int64_t t : evaluator.step_times(frame, shutter)) {
+  for (std::int64_t t : instants) {
     Picture p = picture_of(package, evaluator, evaluator.evaluate(t), width, height);
+    traced = std::max(traced, int(p.traced.size()));
     const auto same = std::find(pictures.begin(), pictures.end(), p);
     if (same != pictures.end()) {
       ++times[std::size_t(same - pictures.begin())];
@@ -37,6 +45,8 @@ FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& ev
   out.width = width;
   out.height = height;
   out.instants = int(pictures.size());
+  out.traced = traced;
+  out.traced_departure = traced > 0 ? height * 0x1p-16 : 0;
   std::vector<double> light(pixels * 3, 0), off(pixels * 3, 0);
   OverlayOptions options;
   options.tolerance_codes = tolerance_codes;
@@ -47,7 +57,7 @@ FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& ev
       out.rgb.resize(pixels * 3);
       out.error.resize(pixels * 3);
     }
-    const double part = double(times[k]) / shutter.steps;
+    const double part = double(times[k]) / double(instants.size());
     for (std::size_t p = 0; p < pixels; ++p)
       for (std::size_t q = 0; q < 3; ++q) {
         const double v = image.rgba[p * 4 + q], e = double(image.error[p * 4 + q]);
