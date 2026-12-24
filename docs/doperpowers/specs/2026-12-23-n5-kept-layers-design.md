@@ -64,14 +64,15 @@ What the graph asks of a layer in every frame (whether it folds, its counts, pla
 | | mean | off by more than 4 | by more than 12 | the most | changing from frame to frame | cells held | time |
 |---|---|---|---|---|---|---|---|
 | pan, 1080p, a slope in every cell | 0.065 | 0.33% | 0.01% | 28 | 0.093 | 99 MB | 0.51 ms |
-| **pan, 1080p, edges at the sides** | **0.049** | **0.25%** | **0.012%** | **41** | **0.069** | **99 MB** | **0.54 ms** |
+| **pan, 1080p, edges at the sides** | **0.048** | **0.23%** | **0.009%** | **24** | **0.069** | **99 MB** | **0.54 ms** |
 | zoom, 1080p, a slope in every cell | 0.057 | 0.21% | 0.002% | 20 | 0.093 | 168 MB | 0.71 to 0.82 ms |
-| **zoom, 1080p, edges at the sides** | **0.042** | **0.19%** | **0.003%** | **32** | **0.070** | **168 MB** | **0.57 to 0.64 ms** |
+| **zoom, 1080p, edges at the sides** | **0.041** | **0.18%** | **0.001%** | **24** | **0.068** | **168 MB** | **0.57 to 0.64 ms** |
 | pan, 4K, 2 cells a pixel, a slope in every cell | not measured | | | | | 303 MB | 1.68 ms |
-| **pan, 4K, 1.41 cells, edges at the sides** | **0.052** | **0.35%** | **0.042%** | **67** | **0.079** | **168 MB** | **1.81 ms** |
+| **pan, 4K, 1.41 cells, edges at the sides** | **0.050** | **0.33%** | **0.035%** | **40** | **0.076** | **168 MB** | **1.81 ms** |
 | zoom, 4K, from 2 cells with slopes to 1.41 with edges | | | | | | | 2.38 to 1.88 ms |
+| turn, 4K, 1.41 cells, a slope in every cell | 0.083 | 0.77% | 0.075% | 44 | 0.15 | 168 MB | not measured (2 cells: 2.77 ms) |
 
-Lone pixels at a corner or a thin line are farther off than before; the mean, and what flickers, is less. Deciding for every cell by itself instead (separable, each channel alone) comes nearer still (0.042, at most 23) and takes 2.5 times as long. At 1080p fewer cells cost too much: 1.41 a pixel has 0.69% of the pixels off by more than 4.
+The times were taken before the read's last mend, which only does less: a side's correction is a share of the two colours beside its cell and of nothing else, so it is none at both ends of the cell. Before that a line one cell wide jumped by 31 of 255 as it crossed from cell to cell. Deciding for every cell by itself instead (separable, each channel alone) comes nearer still (0.042, at most 23) and takes 2.5 times as long. At 1080p fewer cells cost too much: 1.41 a pixel has 0.69% of the pixels off by more than 4.
 
 ## The design
 
