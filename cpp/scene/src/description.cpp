@@ -15,11 +15,13 @@
 
 namespace palladion::scene {
 
-std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points) {
+std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points,
+                                          const std::vector<float>& widths) {
   auto p = std::make_shared<Path32>();
   p->verbs.assign(verbs.begin(), verbs.end());
   p->points.assign(points.begin(), points.end());
-  p->hash = path32_hash(p->verbs, p->points);
+  p->widths.assign(widths.begin(), widths.end());
+  p->hash = path32_hash(p->verbs, p->points, nullptr, p->widths);
   return p;
 }
 
@@ -28,7 +30,8 @@ Path32* place_path32(FrameBlock& block, const schema::InlinePathT& path) {
   // Never destroyed: its arrays are the block's, and it owns nothing else.
   Path32* p = new (block.array<Path32>(1))
       Path32{BlockArray<std::uint8_t>(path.verbs.begin(), path.verbs.end(), BlockAllocator<std::uint8_t>(&block)),
-             BlockArray<Vec2>(path.points.size(), BlockAllocator<Vec2>(&block)), {}};
+             BlockArray<Vec2>(path.points.size(), BlockAllocator<Vec2>(&block)), {},
+             BlockArray<float>(path.widths.begin(), path.widths.end(), BlockAllocator<float>(&block))};
   if (!path.points.empty()) std::memcpy(p->points.data(), path.points.data(), path.points.size() * sizeof(Vec2));
   return p;
 }
@@ -60,7 +63,7 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     r.opaque += !d.translucent;
     r.steps = std::max(r.steps, std::uint32_t(d.model.size()));
     const bool scene = d.domain == schema::RadiometricDomain::SceneReferred;
-    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value();
+    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.images |= !d.maps.empty();
     if (d.kind == Draw3::Kind::Kernel) {
       r.formula = true;
       if (d.kernel.leaf_count) r.steps = std::max(r.steps, std::uint32_t(d.kernel.params.size() / d.kernel.leaf_count));
@@ -238,7 +241,7 @@ void DescriptionBuilder::run3(std::shared_ptr<const Run3> run) {
 void DescriptionBuilder::origin(const Vec3d& at) { origin_ = at; }
 
 void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
-                              std::uint32_t entity) {
+                              std::uint32_t entity, bool still) {
   auto c = std::make_shared<CardContent>();
   c->draws = std::move(content);
   c->hash = card_content_hash(c->draws);
@@ -246,6 +249,7 @@ void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain
   card.plane = std::move(plane);
   card.domain = domain;
   card.content = std::move(c);
+  card.still = still;
   card.entity = entity;
   card.leaf = card_leaf(card);
   scene3_->cards.push_back(std::move(card));
@@ -347,11 +351,14 @@ class Integrity {
     if (u.inverse && !u.tinted) fail(at + ".inverse", "of a picture that is not tinted");
     if (!std::all_of(u.place.begin(), u.place.end(), [](double x) { return std::isfinite(x); }))
       fail(at + ".place", "holds a number that is not finite");
+    if (u.kept != 0 && !(u.kept > 0 && std::isfinite(u.kept) && u.soft && u.soft->sigma == std::array<double, 2>{} && !u.inverse))
+      fail(at + ".kept", "of what is not a picture without a blur, or not a size");
     if (!u.soft) {
       if (u.image.is_zero()) fail(at, "neither a blurred picture nor an image");
+      if (u.wrap_u > schema::Spread::MAX || u.wrap_v > schema::Spread::MAX) fail(at, "goes on past its edges in no way there is");
       return;
     }
-    if (!u.image.is_zero() || u.pixelated) fail(at, "a blurred picture with what an image alone has");
+    if (!u.image.is_zero() || u.pixelated || u.wrap_u != schema::Spread::Pad || u.wrap_v != schema::Spread::Pad) fail(at, "a blurred picture with what an image alone has");
     const SoftPicture& p = *u.soft;
     if (p.alpha != u.tinted) fail(at + ".tinted", "is not what the blurred picture was made for");
     for (const double s : p.sigma)
@@ -422,7 +429,8 @@ class Integrity {
       if (!g.path) {
         fail(path + ".geometry", "generated with no Path32");
       } else {
-        check(path + ".geometry", g.path->hash, path32_hash(g.path->verbs, g.path->points), "Path32 hash");
+        check(path + ".geometry", g.path->hash, path32_hash(g.path->verbs, g.path->points, nullptr, g.path->widths), "Path32 hash");
+        if (!g.path->widths.empty() && g.path->widths.size() != g.path->points.size()) fail(path + ".geometry", "has another number of widths than points");
         if (g.hash != g.path->hash) fail(path + ".geometry", "names a hash other than its Path32's");
       }
     } else if (g.kind == GeometryRef::Kind::Resource) {
@@ -503,7 +511,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (r.leaves != made->leaves) in.fail(rj + ".leaves", "are not its draws' hashes, or its pieces not theirs");
       if (r.opaque != made->opaque || r.steps != made->steps || r.meshes != made->meshes || r.casts != made->casts ||
           r.lit != made->lit || r.display != made->display || r.formula != made->formula ||
-          r.coloured != made->coloured || r.reach != made->reach)
+          r.coloured != made->coloured || r.images != made->images || r.reach != made->reach)
         in.fail(rj, "what it says of its draws is not theirs");
     }
     if (t.draw_count != number) in.fail("tier1.draw_count", "is not the draws of its runs");

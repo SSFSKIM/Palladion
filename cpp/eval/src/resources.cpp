@@ -1,6 +1,7 @@
 #include "palladion/eval/resources.h"
 
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <map>
 #include <string>
@@ -10,6 +11,7 @@
 
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/shaders.h"
+#include "palladion/eval/tables.h"
 
 namespace palladion::eval {
 
@@ -44,6 +46,11 @@ std::string path_data_problem(std::span<const std::uint8_t> bytes) {
   if (points % 2 || used * 2 != points) return "has verbs and points that disagree";
   if (data->verbs() && data->verbs()->size() && S::PathVerb(data->verbs()->Get(0)) != S::PathVerb::MoveTo)
     return "does not begin with a MoveTo";  // C3 V2: every path is drawn from its first point
+  if (const auto* widths = data->widths()) {
+    if (widths->size() != used) return "has widths that are not one for each of its points";
+    for (const float w : *widths)
+      if (!(w >= 0 && w <= std::numeric_limits<float>::max())) return "has a width that is no number of 0 or more";
+  }
   return {};
 }
 
@@ -99,7 +106,9 @@ std::string mesh_data_problem(std::span<const std::uint8_t> bytes) {
   const std::size_t uvs = mesh->uvs() ? mesh->uvs()->size() : 0;
   bool ok = positions % 3 == 0 && (normals == 0 || normals == positions) && (uvs == 0 || uvs == 2 * vertices);
   const std::size_t values = mesh->values() ? mesh->values()->size() : 0, colors = mesh->colors() ? mesh->colors()->size() : 0;
-  ok = ok && (values == 0 || values == vertices) && (colors == 0 || colors == positions);
+  const std::size_t uvs2 = mesh->uvs2() ? mesh->uvs2()->size() : 0, tangents = mesh->tangents() ? mesh->tangents()->size() : 0;
+  ok = ok && (values == 0 || values == vertices) && (colors == 0 || colors == positions) && (uvs2 == 0 || uvs2 == 2 * vertices) &&
+       (tangents == 0 || tangents == 4 * vertices);
   if (const auto* idx = mesh->indices()) {
     ok = ok && idx->size() % 3 == 0;
     for (std::uint32_t k : *idx) ok = ok && k < vertices;
@@ -197,6 +206,17 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
     } else if (const S::ImagePaint* image = n.kind_as_ImagePaint()) {
       check(image->data(), "image", image_data_problem);
+    } else if (const S::Table* table = n.kind_as_Table()) {
+      if (const std::string why = table_data_problem(*table, {resource, count}); !why.empty()) {
+        ir::Diagnostic& d = diagnostics.add(ir::code("TABLE_INVALID"), (n.type_name() ? n.type_name()->str() : "Table") +
+                                                (n.key() ? "[" + n.key()->str() + "]" : "") + " (node " + std::to_string(i) + "): " + why);
+        d.node_id = n.id();
+        if (const auto* pv = n.provenance()) {
+          if (pv->file()) d.file = pv->file()->str();
+          d.line = pv->line();
+        }
+        ok = false;
+      }
     } else if (const S::Shader* shader = n.kind_as_Shader()) {
       check(shader->source(), "shader source", shader_source_problem);
       if (shader->textures())

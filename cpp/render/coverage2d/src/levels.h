@@ -198,8 +198,9 @@ class PixelWalk {
   const std::array<float, 4>& keep() const { return levels_[0].keep; }
   uint32_t entity() const { return levels_[0].entity; }
 
+  static constexpr uint32_t kNobody = UINT32_MAX;  // the entity of what is not picked
+
  private:
-  static constexpr uint32_t kNobody = UINT32_MAX;
   struct Level {
     C4 simple;
     Frags fr;
@@ -214,7 +215,7 @@ class PixelWalk {
   }
   void points(const WalkPaint& p, unsigned bits) {
     Level& at = levels_.back();
-    if (bits & 1) at.entity = p.entity;
+    if (bits & 1 && p.entity != kNobody) at.entity = p.entity;
     for (size_t j = 0; j < 4; ++j) {
       if ((bits >> j) & 1) at.keep[j] *= p.keep[j];
     }

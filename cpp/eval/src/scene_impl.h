@@ -222,6 +222,7 @@ struct NodePrep {
   NodeGeometry geometry;
   Bounds local_bounds;
   const S::PathData* path_data = nullptr;  // a PathResource's points, for box reads
+  double widest = 1;                       // how much wider than its StrokeWidth its stroke gets (path_ops.h widest)
   const S::MeshData* mesh = nullptr;       // a mesh Surface's, for box reads
   // A ParametricCurve: sampled at evaluation, at the tolerance its world transform
   // gives (scene.cpp). One that does not vary with time keeps its samplings, one
@@ -273,6 +274,7 @@ struct NodePrep {
   bool expr_path_time = false;  // its points read time, themselves or through a read (K1.e)
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
+  std::vector<std::uint32_t> surface_reads;  // the Read leaves its expressions reach
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
@@ -381,9 +383,26 @@ struct NodePrep {
     S::Spread spread = S::Spread::Pad;
     S::Interpolation interpolation = S::Interpolation::Encoded;
     std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+    S::Spread wrap_u = S::Spread::Pad, wrap_v = S::Spread::Pad;  // an ImagePaint's
   };
   std::shared_ptr<const PaintPrep> fill_paint, stroke_paint;
-  bool uses_paint() const { return fill_paint || stroke_paint; }
+  /// A Surface's images (package.fbs SurfaceMap), by kind.
+  struct MapPrep {
+    S::SurfaceMapKind kind = S::SurfaceMapKind::Color;
+    std::shared_ptr<const PaintPrep> paint;
+    std::uint8_t uv_set = 0;
+    bool alpha = false;
+    float strength = 1;
+  };
+  std::vector<MapPrep> maps;
+  float cut = 0;
+  bool uses_paint() const { return fill_paint || stroke_paint || !maps.empty(); }
+  template <class F>
+  void each_paint(F&& f) const {
+    if (fill_paint) f(*fill_paint);
+    if (stroke_paint) f(*stroke_paint);
+    for (const MapPrep& m : maps) f(*m.paint);
+  }
   /// A SoftPicture names it; it is a Source or lies under one, so no frame paints it; it is a path without a source,
   /// filled with a whole SoftPicture.
   bool pictured = false, sourced = false, whole = false;
@@ -396,6 +415,10 @@ struct NodePrep {
   S::Part part = S::Part::Content;
   S::MaskKind mask_kind = S::MaskKind::Alpha;
   bool picture = false, isolate = false;
+  /// A Group that isolates: its Opacity, and what reaches it from above, fades its picture and not each draw of it.
+  /// `mixes`: something under it, in no other group that isolates, blends in a mode that isolating it changes: any but
+  /// Normal, and Plus, which covers nothing, so its light adds to what lies below the group as well.
+  bool fades = false, mixes = false;
   std::int32_t clip = -1, mask = -1;
   S::BlendMode draw_blend() const { return picture ? S::BlendMode::Normal : blend; }
 
@@ -426,14 +449,13 @@ struct NodePrep {
 /// properties of what it uses. `any(node, ids)`: whether one of these properties of that node does.
 template <class Any>
 bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
-  for (const auto& use : {p.fill_paint, p.stroke_paint}) {
-    if (!use) continue;
-    if (use->box && geometry) return true;
-    if (any(use->node, std::span<const S::PropertyId>(kGradientProps))) return true;
-    for (std::uint32_t s : use->stops)
-      if (any(s, std::span<const S::PropertyId>(kStopProps))) return true;
-  }
-  return false;
+  bool follows = false;
+  p.each_paint([&](const NodePrep::PaintPrep& use) {
+    follows = follows || (use.box && geometry) ||
+              any(use.node, use.image ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps));
+    for (std::uint32_t s : use.stops) follows = follows || any(s, std::span<const S::PropertyId>(kStopProps));
+  });
+  return follows;
 }
 
 /// What a Content step, or a Gradient step whose node paints with a SoftPicture, waits for: the steps (places in
@@ -592,7 +614,7 @@ class PlacedMemo {
   void set_cap(std::size_t cap) { cap_ = cap; }
   /// A path's bytes as the cap counts them.
   static std::size_t bytes_of(const EvaluatedPath& p) {
-    return sizeof(EvaluatedPath) + p.verbs.size() + p.points.size() * sizeof(double);
+    return sizeof(EvaluatedPath) + p.verbs.size() + (p.points.size() + p.widths.size()) * sizeof(double);
   }
 
  private:

@@ -51,3 +51,15 @@ class Maker:
             data = bytes(self.data) + b"\0" * (-len(self.data) % 4)
             chunks += struct.pack("<I4s", len(data), b"BIN\0") + data
         return struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks
+
+
+def png(pixels) -> bytes:
+    """Height by width by 4 bytes as a PNG file."""
+    import zlib
+
+    a = np.asarray(pixels, np.uint8)
+    h, w, _ = a.shape
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))  # noqa: E731
+    rows = b"".join(b"\0" + row.tobytes() for row in a)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows))
+            + chunk(b"IEND", b""))

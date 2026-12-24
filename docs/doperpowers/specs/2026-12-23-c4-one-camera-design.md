@@ -40,7 +40,7 @@ The names are `C3`'s (2026-12-23). `distance` and not `depth`, which in Manim is
 
 **7. The shutter, then the lens, layer by layer.** A layer is added up over the instants of the shutter as it and the camera move, in as many instants as it moves pixels; that picture is blurred by the lens as it stands in the middle of the shutter; then the layers are combined. Two shapes that must stay joined while they move belong in one layer. The shutter is a choice per layer: a drawing held on twos does not move inside it, and *Spider-Verse* and *Wish* used little or no blur on drawn figures. In place of blur a layer may split its colours apart, by its speed or its softness; built after the shutter and lens themselves.
 
-**8. A layer the camera comes close to grows, softens and fades out** over the last stretch before the lens, by default from 1 unit to half a unit away. It never vanishes from one frame to the next.
+**8. A layer the camera comes close to grows, softens and fades out** over the last stretch before the lens, from a twentieth to a fortieth of the camera's `frame_distance` (1 unit to half a unit by default). It never vanishes from one frame to the next.
 
 **9. 3D is in the same space, and what covers what is exact.** A layer stands on the plane that faces the camera it was laid out for. When the camera turns, it keeps facing the camera, as a painted tree does, or stays and is seen at an angle; the first is the default.
 
