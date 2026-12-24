@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -417,7 +416,8 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   }
   if (n.params[kThrough].hash != ir::Hash{}) {
     f.through = U(after.size());
-    for (const float x : lets_through(*d.scene3)) after.push_back(std::bit_cast<U>(x));
+    const auto taken = taken_by(*d.scene3);
+    after.insert(after.end(), taken.begin(), taken.end());
   }
   std::memcpy(to, &f, sizeof f);
   std::memcpy(to + sizeof f, after.data(), after.size() * 4);
@@ -426,7 +426,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
 namespace {
 
 ir::Hash through_hash(const scene::Scene3& s) {
-  const auto through = lets_through(s);
+  const auto through = taken_by(s);
   return through.empty() ? ir::Hash{} : hash_of(through.data(), through.size() * 4);
 }
 

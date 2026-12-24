@@ -106,8 +106,8 @@ void record(RecordContext& c, Of of) {
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[0]);
     case Numbers:
-      if (of == Of::Under) return id_step::record_under(c, c.pipelines[1], c.pipelines[3]);
-      return id_step::record(c, c.pipelines[1], of == Of::Front ? front_of(c) : std::span<const U>{});
+      if (of == Of::Under) return id_step::record_under(c, {c.pipelines[1], c.pipelines[3]}, c.pipelines[4]);
+      return id_step::record(c, {c.pipelines[1], c.pipelines[3]}, of == Of::Front ? front_of(c) : std::span<const U>{});
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
     default: break;
@@ -219,8 +219,10 @@ void implement(Registry& r, std::string kind, Of of = Of::View) {
   if (of == Of::Under) {
     i.forms.inputs.push_back({kOpenForm});
     x.modules[1] = shaders::view_ids_under(), x.modules.push_back(shaders::view_open());
-    x.pipelines[1] = id_step::under_pipeline("surfaces.under"), x.pipelines.push_back(id_step::open_pipeline("surfaces.open"));
+    x.pipelines[1] = id_step::under_pipeline("surfaces.under");
   }
+  x.pipelines.push_back(raster_step::cut(std::get<gpu::RenderPipelineDesc>(x.pipelines[1])));
+  if (of == Of::Under) x.pipelines.push_back(id_step::open_pipeline("surfaces.open"));
   x.plan = [of](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, of); };
   x.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{0, 0, 0, rest_records(c) * 16}}; };
   x.sizes = [of](const SizeContext& c) { return sizes(c, of); };

@@ -159,11 +159,15 @@ void put_points(Frame& f) {
   }
 }
 
-std::vector<float> lets_through(const scene::Scene3& s) {
+std::vector<std::uint32_t> taken_by(const scene::Scene3& s) {
   const auto glass = [](const scene::Draw3& d) { return d.translucent && rays::Casters::blocks(d, true); };
   if (std::ranges::none_of(s.draws, glass)) return {};
-  std::vector<float> out;
-  for (const scene::Draw3& d : s.draws) out.push_back(glass(d) ? 1 - std::clamp(d.material.base_color[3], 0.f, 1.f) : 1);
+  constexpr double kHalf = 1 << 20, kAll = 1 << 30;
+  std::vector<std::uint32_t> out;
+  for (const scene::Draw3& d : s.draws) {
+    const double by = 1 - std::clamp(double(d.material.base_color[3]), 0., 1.);
+    out.push_back(!glass(d) ? 0 : by > 0 ? std::uint32_t(std::min(std::round(-std::log2(by) * kHalf), kAll)) : std::uint32_t(kAll));
+  }
   return out;
 }
 

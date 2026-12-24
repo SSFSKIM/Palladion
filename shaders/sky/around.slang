@@ -39,11 +39,12 @@ struct MoverBox {
     float felt;       // how many times over what it can cover counts: more, as it nears the frame from which it is still
 };
 static const uint kPoints = 256u, kBoxes = 64u;
+static const uint kTakes = 1u << 20, kTakesAll = 1u << 30;  // half the light; all of it
 static const uint kMoved = 1u;  // csNear and what follows it have run
 static const uint kOpen = 2u;   // nothing that stands still is in anything's way: there are no key views, and none is needed
 
 // A node's values, in stream memory; sky.h's Frame. After it, by `draws` and `through`, two tables: view3d::chunk_draws,
-// with the upper bit of a draw that moves; and what each draw lets through, where some caster is translucent.
+// with the upper bit of a draw that moves; and what each draw takes (kTakes), where some caster is translucent.
 struct SkyFrame {
     SurfaceCamera camera;
     uint rays;        // of a surface, shared with neighbours: 4
@@ -218,9 +219,12 @@ bool moves(Surface s) {
     return (t[1u + ((s.triangle - 1u) >> t[0])] >> 31) != 0u;
 }
 
+// A ray begins as far off its surface as the greater of eight of the last bits that its place is told in and a tenth of a
+// pixel, as the lamps' do (shadows/trace.slang), or it would meet the triangle it leaves.
+static const float kBits = 8.0 / 8388608.0, kAside = .1;
 struct Spot {
     float3 at, flat, normal;
-    float depth;
+    float off;            // that
     float3 across, down;  // the pixel's two sides on the surface's plane
 };
 float3 sight(SurfaceCamera c, float2 px) { return c.perspective != 0.0 ? c.ahead + c.across * px.x + c.down * px.y : c.ahead; }
@@ -239,8 +243,10 @@ Spot spotOf(uint2 p, Surface s) {
     Spot o;
     o.at = c.origin + way * s.depth;
     if (c.perspective == 0.0) o.at += c.across * px.x + c.down * px.y;
-    o.flat = s.flat, o.normal = s.normal, o.depth = s.depth;
+    o.flat = s.flat, o.normal = s.normal;
     sides(c, way, s.depth, s.flat, o.across, o.down);
+    const float3 large = max(abs(o.at), abs(c.origin));
+    o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
     return o;
 }
 
@@ -386,7 +392,7 @@ void csTake(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
                     FromKey a = {}, b = {};
                     if (f->keys != 0u) {
                         const float larger = max(float(f->camera.width) / float(f->key[0].camera.width), 1.0);
-                        const float tolerance = 1.0 / (length(spot.across) * 1.5 * larger + 1e-4);
+                        const float tolerance = 1.0 / (length(spot.across) * 1.5 * larger + spot.off);
                         a = fromKey(0u, spot, tolerance);
                         if (f->keys > 1u) b = fromKey(1u, spot, tolerance);
                     }
@@ -430,32 +436,51 @@ uint shareOf(uint2 p) {
 }
 
 #ifndef KEEP
-// The nearest thing in a way, and what the translucent ones before it let through. Nothing: `far` stays.
+// The nearest thing that blocks a way, up to `end`, and what the translucent ones before it let through. Nothing: `far` stays.
 struct Met {
     float through, far;
     float near;  // the first thing of either sort: how sharp an edge it can cast
     bool blocked;
 };
-Met meet(CastScene scene, float3 from, float3 way) {
+RayDesc rayOf(float3 from, float3 way, float end) {
     RayDesc r;
     r.Origin = from;
     r.Direction = way;
     r.TMin = 0.0;
-    r.TMax = 1e6;
+    r.TMax = end;
+    return r;
+}
+#ifdef GLASS
+uint takes(uint draw) { return after(g.frame)[g.frame->through + draw]; }
+float letBy(uint took) { return took == 0u ? 1.0 : exp2(-float(took) / float(kTakes)); }
+// What is taken before `end`: in whole numbers, whose sum is the same in whichever order the structure gives the layers.
+uint tookBefore(CastScene scene, float3 from, float3 way, float end) {
+    uint took = 0u;
+    RayQuery<RAY_FLAG_CULL_OPAQUE> q;
+    q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, end));
+    while (q.Proceed())
+        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && q.CandidateTriangleRayT() < end) took = min(took + takes(q.CandidateInstanceID()), kTakesAll);
+    return took;
+}
+#endif
+Met meet(CastScene scene, float3 from, float3 way, float end = 1e6) {
+    const RayDesc r = rayOf(from, way, end);
     Met o;
     o.through = 1.0, o.far = 1e9, o.near = 1e9;
 #ifdef GLASS
-    float* lets = (float*)(after(g.frame) + g.frame->through);
-    float at[4], part[4];  // of the nearest layers, which count only before what blocks
-    uint layers = 0u;
+    // Layers count only before what blocks, which is known last: a few wait for it, and past those the way is asked again.
+    float at[4];
+    uint part[4], layers = 0u;
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, r);
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            const float t = q.CandidateTriangleRayT(), v = lets[q.CandidateInstanceID()];
-            if (layers < 4u) at[layers] = t, part[layers] = v, ++layers;
-            else o.through *= v;
-            if (v < 1.0) o.near = min(o.near, t);
+            const uint take = takes(q.CandidateInstanceID());
+            if (take == 0u) continue;
+            const float t = q.CandidateTriangleRayT();
+            if (layers < 4u) at[layers] = t, part[layers] = take;
+            ++layers;
+            o.near = min(o.near, t);
         }
 #else
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
@@ -465,8 +490,12 @@ Met meet(CastScene scene, float3 from, float3 way) {
     o.blocked = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
     if (o.blocked) o.far = q.CommittedRayT(), o.near = min(o.near, o.far);
 #ifdef GLASS
-    for (uint k = 0; k < layers; ++k)
-        if (at[k] < o.far) o.through *= part[k];
+    uint took = 0u;
+    if (layers > 4u) took = tookBefore(scene, from, way, min(o.far, end));
+    else
+        for (uint k = 0; k < layers; ++k)
+            if (at[k] < o.far) took = min(took + part[k], kTakesAll);
+    o.through = letBy(took);
 #endif
     return o;
 }
@@ -488,20 +517,25 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, SkyPoint a, inout Rays o
     const float3 way = mul(a.way, axes);
     // Under the triangle's own plane there is only the surface itself. Where a smooth normal leans out, that is no shade.
     if (dot(way, s.flat) <= 0.0) return;
-    const float3 from = s.at + s.across * a.x + s.down * a.y + s.flat * (5e-4 + s.depth * 1e-4);
+    const float3 from = s.at + s.across * a.x + s.down * a.y + s.flat * s.off;
     const float3 band = bands(way.z);
     const float reach = g.frame->reach;
     o.sum.asked += band, o.sum.whole += 1.0;
     if (whose == Ask::Moved && !moving) {
-        const Met m = meet(g.moving, from, way);
+        Met m = meet(g.moving, from, way);
         if (!m.blocked && m.through >= 1.0) return;
         Met still;
         still.through = 1.0, still.far = still.near = 1e9, still.blocked = false;
         if ((g.frame->flags & kOpen) == 0u) still = meet(g.still, from, way);
         if (m.blocked && still.far <= m.far) return;
+        float before = still.through;  // what stands still, as far as the moving thing that blocks
+#ifdef GLASS
+        if (m.blocked && still.through < 1.0) before = letBy(tookBefore(g.still, from, way, m.far));
+        if (still.blocked && m.through < 1.0) m.through = letBy(tookBefore(g.moving, from, way, still.far));
+#endif
         const float open = still.blocked ? 0.0 : still.through, free = freeTo(still, reach);
         o.sum.out += band * (m.blocked ? open : open * (1.0 - m.through));
-        o.sum.free += max(m.blocked ? free - m.through * still.through * (m.far < reach ? .5 * m.far / reach : 1.0) : free * (1.0 - m.through), 0.0);
+        o.sum.free += max(m.blocked ? free - m.through * before * (m.far < reach ? .5 * m.far / reach : 1.0) : free * (1.0 - m.through), 0.0);
         o.wide += float2(nearness(m.near), nearness(min(m.near, reach))), o.met += 1.0;
         return;
     }
@@ -643,7 +677,7 @@ Plane planeOf(uint2 p, uint2 key, out float2 side) {
     float3 across, down;
     sides(c, sight(c, px), asfloat(key.x), m.flat, across, down);
     side = float2(length(across), length(down));
-    m.tolerance = 1.0 / (side.x * 1.5 + 1e-4);
+    m.tolerance = 1.0 / (side.x * 1.5 + kBits * asfloat(key.x));
     return m;
 }
 // Which of a neighbour's surfaces is this one, and how well: its point within a pixel and a half of the plane, its normal

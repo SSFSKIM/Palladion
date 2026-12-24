@@ -264,6 +264,7 @@ TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
 // surfaces ask for themselves.
 TEST(ShadowsGpu, ASecondViewTakesTheFirstOnesLight) {
   PLD_SHADOWS_OPEN(dev);
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "a frame has one view here";
   World w(*dev);
   w.ask->width = 960, w.ask->height = 540, w.ask->exact = 256, w.ask->whole = true, w.ask->step = 3;
   ASSERT_NO_FATAL_FAILURE(w.open(4));

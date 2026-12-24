@@ -220,10 +220,12 @@ struct EvaluatedPaint {
   bool tinted = false, inverse = false, pixelated = false;
   ir::Hash image;
   std::array<std::uint32_t, 2> size{};  // the image's, in pixels
+  schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // past the image's edges
 };
-/// What a node's fill and stroke use, each absent where its own colour paints it.
+/// What a node's fill and stroke use, each absent where its own colour paints it, and what a surface's maps do, by kind.
 struct NodePaints {
   std::optional<EvaluatedPaint> fill, stroke;
+  std::vector<EvaluatedPaint> maps;
 };
 
 struct EvaluatedNode {

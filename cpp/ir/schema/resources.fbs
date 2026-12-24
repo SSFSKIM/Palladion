@@ -29,10 +29,14 @@ table MeshData {
   indices:[uint] (id: 3);       // three per triangle
   values:[double] (id: 4);      // a number per vertex, or empty (SurfaceValue.Vertex)
   colors:[float] (id: 5);       // linear r, g, b per vertex, or empty: the surface's colour in place of BaseColor
+  uvs2:[double] (id: 6);        // a second u, v per vertex, or empty (SurfaceMap.uv_set)
+  /// Per vertex the direction on the surface in which a SurfaceMap.Normal's first number leans, x, y, z, and 1 or -1: the
+  /// second leans along the normal crossed with it, times that. Or empty.
+  tangents:[double] (id: 7);
 }
 
 /// An image, decoded where it was imported: 8 bits of sRGB-encoded red, green and blue and of straight alpha per pixel,
-/// rows from the top, without padding.
+/// rows from the top, without padding. Where a SurfaceMap that is no colour uses it, its bytes are numbers from 0 to 1.
 table ImageData {
   width:uint (id: 0);
   height:uint (id: 1);

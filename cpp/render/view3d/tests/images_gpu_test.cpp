@@ -1,0 +1,408 @@
+// What images on a surface make of it (images.slang), on a GPU: each against the picture that the same material or the same
+// normals give without one, and a colour against the image itself; by every path that shades a triangle.
+#include <deque>
+#include <functional>
+
+#include "palladion/gpu/testkit.h"
+#include "raster_frames.h"
+
+namespace palladion::render::view3d::raster_test {
+namespace {
+namespace tk = gpu::testkit;
+using Kind = schema::SurfaceMapKind;
+using Bytes = std::vector<std::uint8_t>;
+constexpr U kWidth = 96, kHeight = 64;
+
+struct Sheets : Meshes {
+  /// A square from (-1, -1) to (1, 1) that faces the camera, u to the right and v upwards; `skin` with what images lie by.
+  /// `normal`: of all its corners, else each has its own.
+  ir::Hash square(std::array<double, 3> normal, bool skin, bool flat = false) {
+    std::vector<double> p, n, uv, uv2, t;
+    for (const auto& [x, y] : {std::pair{-1., -1.}, {1., -1.}, {1., 1.}, {-1., 1.}}) {
+      p.insert(p.end(), {x, y, 0});
+      n.insert(n.end(), normal.begin(), normal.end());
+      uv.insert(uv.end(), {(x + 1) / 2, (y + 1) / 2});
+      uv2.insert(uv2.end(), {x, -y});
+      t.insert(t.end(), {1, 0, 0, 1});
+    }
+    const std::vector<U> at{0, 1, 2, 0, 2, 3};
+    flatbuffers::FlatBufferBuilder fb;
+    fb.Finish(schema::CreateMeshDataDirect(fb, &p, flat ? nullptr : &n, skin ? &uv : nullptr, &at, nullptr, nullptr, skin ? &uv2 : nullptr, skin ? &t : nullptr));
+    return keep(fb);
+  }
+  ir::Hash image(U w, U h, const std::function<std::array<U, 4>(U, U)>& texel) {
+    Bytes px;
+    for (U y = 0; y < h; ++y)
+      for (U x = 0; x < w; ++x)
+        for (U c : texel(x, y)) px.push_back(std::uint8_t(c));
+    flatbuffers::FlatBufferBuilder fb;
+    fb.Finish(schema::CreateImageDataDirect(fb, w, h, &px));
+    return keep(fb);
+  }
+  ir::Hash plain(U r, U g, U b, U a = 255) {
+    return image(4, 4, [=](U, U) { return std::array<U, 4>{r, g, b, a}; });
+  }
+
+ private:
+  ir::Hash keep(const flatbuffers::FlatBufferBuilder& fb) {
+    const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
+    const auto h = ir::blake3(b);
+    bytes[h].assign(b.begin(), b.end());
+    return h;
+  }
+};
+
+scene::SurfaceMap on(Kind kind, ir::Hash image) {
+  scene::SurfaceMap m;
+  m.kind = kind, m.image = image;
+  m.to_image = {1, 0, 0, -1, 0, 1};  // upright over the unit square: its first row at v = 1
+  return m;
+}
+
+scene::Draw3 sheet(ir::Hash mesh, bool lit = true) {
+  scene::Draw3 d;
+  d.mesh = mesh;
+  d.model = {{1.5f, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 1}};
+  d.domain = lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
+  d.material = {{1, 1, 1, 1}, lit ? 1.f : 0.f, lit ? 1.f : 0.f, {}};
+  d.double_sided = true;
+  d.entity = 5;
+  return d;
+}
+
+std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Draw3> draws, U steps = 1, float sky = 1) {
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.background = {.13f, .27f, .41f};
+  v.frame_size = {12, 8};
+  // 4 units high at the squares' depth, so a pixel is 1 / 16.
+  for (U k = 0; k < steps; ++k) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1e-4f * float(k), 0, -4, 1}, schema::Projection::Orthographic, 1, 4, .1f, 100.f});
+  b.view(v);
+  b.light({{.3f, .5f, 1}, {1, .9f, .8f}, 3});  // from in front
+  b.environment({.35f * sky, .3f * sky, .4f * sky});
+  for (auto& d : draws) scene::seal(d), b.draw3(d);
+  return b.finish();
+}
+
+class Films {
+ public:
+  explicit Films(gpu::Device& d) : dev_(d), store_(d), reg_(registry(false)) {
+    std::string why;
+    pl_ = Pipelines::warm(*reg_, d, nullptr, &why);
+    EXPECT_TRUE(pl_) << why;
+  }
+  struct How {
+    bool fused = false, two_views = false;
+    U steps = 1;
+    float sky = 1;
+  };
+  Bytes picture(const Meshes& meshes, std::vector<scene::Draw3> draws, How how) {
+    Frame f;
+    Bytes out;
+    Ask ask;
+    ask.width = kWidth, ask.height = kHeight, ask.steps = how.steps, ask.fused = how.fused, ask.two_views = how.two_views;
+    ask.transform = "Khronos PBR Neutral";
+    // More than a first view of so few pixels is given, so that a surface in the lists is whole at once.
+    ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"lists", A(kWidth) * kHeight}};
+    [&] {
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(dev_, reg_, pl_, show(std::move(draws), how.steps, how.sky), meshes, store_, ask, f));
+      ASSERT_NO_FATAL_FAILURE(run(dev_, nullptr, f, out));
+    }();
+    EXPECT_EQ(out.size(), kWidth * kHeight * 4u);
+    return out;
+  }
+
+ private:
+  gpu::Device& dev_;
+  TestStore store_;
+  std::shared_ptr<const RegistrySnapshot> reg_;
+  std::shared_ptr<const Pipelines> pl_;
+};
+
+/// The paths that shade: a view's own resolve, the form that shades where it writes, the lists of what is transparent, and
+/// a moving shutter's two views.
+struct Path {
+  const char* name;
+  Films::How how;
+  bool lists = false;
+};
+constexpr Path kEveryPath[] = {{"resolve", {}}, {"fused", {.fused = true}}, {"lists", {}, true}, {"shutter", {.two_views = true, .steps = 4}}};
+/// Two views are registered for VulkanCore alone.
+std::span<const Path> paths(const gpu::Device& d) { return std::span(kEveryPath).first(d.deviceClass() == gpu::DeviceClass::VulkanCore ? 4 : 3); }
+
+int most(const Bytes& a, const Bytes& b) {
+  if (a.size() != b.size() || a.empty()) return 999;
+  int m = 0;
+  for (std::size_t i = 0; i < a.size(); ++i) m = std::max(m, std::abs(int(a[i]) - int(b[i])));
+  return m;
+}
+
+double linear_of(double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); }
+double encoded(double v) { return v <= .0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - .055; }
+
+TEST(ImagesGpu, AColourIsTheImageAtEachPlace) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto texel = [](int x, int y, int c) { return c == 3 ? 255u : U((x * 53 + y * 97 + c * 71) % 256); };
+  const auto image = s.image(8, 8, [&](U x, U y) { return std::array<U, 4>{texel(int(x), int(y), 0), texel(int(x), int(y), 1), texel(int(x), int(y), 2), 255}; });
+  const auto mesh = s.square({0, 0, 1}, true);
+  const auto wrapped = [](schema::Spread w, int i) {
+    const int m = ((i % 8) + 8) % 8, r = ((i % 16) + 16) % 16;
+    return w == schema::Spread::Repeat ? m : w == schema::Spread::Reflect ? (r < 8 ? r : 15 - r) : std::clamp(i, 0, 7);
+  };
+  for (const Path& path : paths(*dev))
+    for (const auto wrap : {schema::Spread::Pad, schema::Spread::Repeat, schema::Spread::Reflect})
+      for (const bool squares : {false, true}) {
+        SCOPED_TRACE(std::string(path.name) + (squares ? " squares " : " ") + schema::EnumNameSpread(wrap));
+        scene::Draw3 d = sheet(mesh, false);
+        auto m = on(Kind::Color, image);
+        // Turned a quarter, half the size and moved, so that past its edges shows.
+        m.to_image = {0, -.75f, .75f, 0, -.2f, 1.1f};
+        m.wrap_u = m.wrap_v = wrap, m.pixelated = squares;
+        d.maps.push_back(m);
+        d.translucent = path.lists;
+        const Bytes got = films.picture(s, {d}, path.how);
+        ASSERT_FALSE(got.empty());
+        // The square is 48 px a side round the middle of the frame.
+        int worst = 0;  // how many are off
+        for (int y = 9; y < 55; ++y)
+          for (int x = 25; x < 71; ++x) {
+            const double u = (x + .5 - 24) / 48, v = 1 - (y + .5 - 8) / 48;
+            const double at[2] = {(.75 * v - .2) * 8 - .5, (-.75 * u + 1.1) * 8 - .5};
+            for (int c = 0; c < 3; ++c) {
+              double want = 0;
+              const int i = int(std::floor(at[0])), j = int(std::floor(at[1]));
+              const double fx = at[0] - i, fy = at[1] - j;
+              if (squares) {
+                if (std::abs(fx - .5) < .02 || std::abs(fy - .5) < .02) continue;
+                want = texel(wrapped(wrap, i + (fx > .5)), wrapped(wrap, j + (fy > .5)), c) / 255.;
+              } else {
+                for (int k = 0; k < 4; ++k)
+                  want += (k & 1 ? fx : 1 - fx) * (k & 2 ? fy : 1 - fy) * linear_of(texel(wrapped(wrap, i + (k & 1)), wrapped(wrap, j + (k >> 1)), c) / 255.);
+                want = encoded(want);
+              }
+              const double have = got[(std::size_t(y) * kWidth + std::size_t(x)) * 4 + std::size_t(c)] / 255., code = .75 / 255;
+              // Half a code, and in linear light the filter's weights, of 8 bits each way.
+              const double room = squares ? 0 : 1 / 256.;
+              worst += have > encoded(linear_of(want) + room) + code || have < encoded(std::max(linear_of(want) - room, 0.)) - code;
+            }
+          }
+        EXPECT_EQ(worst, 0);
+      }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto bare = s.square({0, 0, 1}, false), mesh = s.square({0, 0, 1}, true), flat = s.square({0, 0, 1}, true, true);
+  const auto code = [](double c) { return linear_of(c / 255); };
+  scene::Draw3 base = sheet(bare);
+  base.material = {{.45f, .35f, .25f, 1}, .8f, .9f, {.1f, .08f, .04f}};
+  struct Look {
+    const char* name;
+    std::vector<scene::SurfaceMap> maps;
+    std::function<void(scene::Draw3&)> plain;
+  };
+  auto weak = on(Kind::Occlusion, s.plain(102, 0, 0));
+  weak.strength = .5f;
+  auto second = on(Kind::Color, s.plain(188, 100, 220));
+  second.uv_set = 1;
+  auto alpha = on(Kind::Color, s.plain(255, 255, 255, 102));
+  alpha.alpha = true;
+  const std::vector<Look> looks = {
+      {"colour", {second}, [&](auto& d) { d.material.base_color = {float(.45 * code(188)), float(.35 * code(100)), float(.25 * code(220)), 1}; }},
+      {"metal and roughness", {on(Kind::MetalRoughness, s.plain(9, 128, 64))}, [](auto& d) { d.material.roughness *= 128 / 255.f, d.material.metalness *= 64 / 255.f; }},
+      {"emission", {on(Kind::Emission, s.plain(50, 200, 255))}, [&](auto& d) { d.material.emission = {float(.1 * code(50)), float(.08 * code(200)), .04f}; }},
+      {"a level normal", {on(Kind::Normal, s.plain(128, 128, 255))}, [](auto&) {}},
+      {"no alpha", {[&] { auto m = alpha; m.alpha = false; return m; }()}, [](auto&) {}},
+      {"alpha", {alpha}, [](auto& d) { d.material.base_color[3] = .4f, d.translucent = true; }},
+  };
+  for (const Path& path : paths(*dev))
+    for (const Look& look : looks)
+      for (const auto on_mesh : {mesh, flat}) {
+        SCOPED_TRACE(std::string(path.name) + " " + look.name + (on_mesh == flat ? ", flat" : ""));
+        scene::Draw3 a = base, b = base;
+        a.mesh = on_mesh, a.maps = look.maps;
+        look.plain(b);
+        a.translucent = b.translucent = b.translucent || path.lists;
+        const Bytes with = films.picture(s, {a}, path.how), without = films.picture(s, {b}, path.how);
+        EXPECT_LE(most(with, without), 1);
+        if (std::string(look.name) != "a level normal" && std::string(look.name) != "no alpha") {
+          scene::Draw3 c = base;
+          c.translucent = a.translucent;
+          EXPECT_GT(most(with, films.picture(s, {c}, path.how)), 8) << "the image does not show";
+        }
+      }
+  // Occlusion takes from the light of all sides and leaves the lamp's: as a sky so much darker.
+  for (const Path& path : paths(*dev)) {
+    SCOPED_TRACE(path.name);
+    scene::Draw3 a = base, b = base;
+    a.mesh = mesh, a.maps = {weak};
+    a.translucent = b.translucent = path.lists;
+    Films::How dim = path.how;
+    dim.sky = .7f;  // 1 + strength * (102 / 255 - 1)
+    const Bytes with = films.picture(s, {a}, path.how);
+    EXPECT_LE(most(with, films.picture(s, {b}, dim)), 1);
+    EXPECT_GT(most(with, films.picture(s, {b}, path.how)), 4) << "the image does not show";
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// An image that leans the normal, against corners that lean as much: seen from the front and from behind, mirrored, and at
+// half its strength.
+TEST(ImagesGpu, ANormalLeansTheSurface) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const double x = 191 / 127.5 - 1, y = 77 / 127.5 - 1, z = std::sqrt(1 - x * x - y * y);
+  const auto image = s.plain(191, 77, U(std::lround((z + 1) * 127.5)));
+  const auto mesh = s.square({0, 0, 1}, true);
+  for (const Path& path : paths(*dev))
+    for (const float strength : {1.f, .5f})
+      for (const int turned : {0, 1, 2}) {
+        SCOPED_TRACE(std::string(path.name) + " " + std::to_string(strength) + " turned " + std::to_string(turned));
+        scene::Draw3 a = sheet(mesh);
+        a.material = {{.9f, .5f, .3f, 1}, .3f, .4f, {}};
+        if (turned == 1) a.model[0][0] = -1.5f, a.model[0][10] = -1.5f;  // about y: seen from behind
+        if (turned == 2) a.model[0][0] = -1.5f;                          // mirrored
+        a.translucent = path.lists;
+        scene::Draw3 b = a;
+        b.mesh = s.square({x * strength, y * strength, z}, false);
+        auto m = on(Kind::Normal, image);
+        m.strength = strength;
+        a.maps.push_back(m);
+        EXPECT_LE(most(films.picture(s, {a}, path.how), films.picture(s, {b}, path.how)), 2);
+      }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// An image's slopes are those of the surface in the scene: on one that is stretched unevenly it leans as far, and one that is
+// turned or mirrored on the surface leans it the way it then lies.
+TEST(ImagesGpu, ANormalLeansAStretchedSurfaceAsFarAndTurnsWithItsImage) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const double x = 191 / 127.5 - 1, y = 77 / 127.5 - 1, z = std::sqrt(1 - x * x - y * y);
+  const auto image = s.plain(191, 77, U(std::lround((z + 1) * 127.5)));
+  const auto mesh = s.square({0, 0, 1}, true);
+  struct Lie {
+    const char* name;
+    scene::Affine2 to_image;
+    double x, y;  // where the image's lean then points
+  };
+  // The image's place from u and v: its own right and its rows downwards.
+  const Lie lies[] = {{"as it is", {1, 0, 0, -1, 0, 1}, x, y},
+                      {"a quarter turn", {0, 1, 1, 0, 0, 0}, -y, x},
+                      {"half a turn, three times", {-3, 0, 0, 3, 0, 0}, -x, -y},
+                      {"mirrored", {-1, 0, 0, -1, 1, 1}, -x, y}};
+  for (const Path& path : paths(*dev))
+    for (const Lie& lie : lies) {
+      SCOPED_TRACE(std::string(path.name) + " " + lie.name);
+      scene::Draw3 a = sheet(mesh);
+      a.material = {{.9f, .5f, .3f, 1}, .3f, .4f, {}};
+      a.translucent = path.lists;
+      scene::Draw3 b = a;
+      a.model[0][0] = 2, a.model[0][5] = 1.1f, a.model[0][10] = .1f;
+      b.model[0][0] = 2, b.model[0][5] = 1.1f, b.model[0][10] = 1;
+      // The corners' normals are taken through the inverse of the stretch.
+      b.mesh = s.square({lie.x * 2, lie.y * 1.1, z}, false);
+      auto m = on(Kind::Normal, image);
+      m.to_image = lie.to_image, m.wrap_u = m.wrap_v = schema::Spread::Repeat;
+      a.maps.push_back(m);
+      EXPECT_LE(most(films.picture(s, {a}, path.how), films.picture(s, {b}, path.how)), 2);
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Holes: from near, what is left is what a mesh of that shape shows, and from far as many samples see it as its share.
+TEST(ImagesGpu, AnImageCutsHoles) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto image = s.image(8, 4, [](U x, U) { return std::array<U, 4>{255, 255, 255, x < 4 ? 0u : 255u}; });
+  // One texel of four, and the sheet has eight texels a pixel.
+  const auto fine = s.image(64, 64, [](U x, U y) { return std::array<U, 4>{255, 255, 255, x % 2 == 0 && y % 2 == 0 ? 255u : 0u}; });
+  const auto mesh = s.square({0, 0, 1}, true);
+  for (const Path& path : paths(*dev)) {
+    SCOPED_TRACE(path.name);
+    scene::Draw3 a = sheet(mesh);
+    a.material = {{.9f, .5f, .3f, 1}, .3f, .4f, {}};
+    a.translucent = path.lists;
+    scene::Draw3 behind = sheet(mesh);
+    behind.model[0][14] = -1, behind.material.base_color = {.1f, .6f, .2f, 1};
+    scene::Draw3 half = a;
+    half.model[0][0] = .75f, half.model[0][12] = .75f;
+    a.cut = .5f;
+    a.maps.push_back(on(Kind::Cut, image));
+    EXPECT_LE(most(films.picture(s, {a, behind}, path.how), films.picture(s, {half, behind}, path.how)), 1);
+
+    scene::Draw3 far = sheet(mesh, false);
+    far.translucent = path.lists;
+    far.cut = .5f;
+    auto m = on(Kind::Cut, fine);
+    m.to_image = {6, 0, 0, -6, 0, 0}, m.wrap_u = m.wrap_v = schema::Spread::Repeat;
+    far.maps.push_back(m);
+    scene::Draw3 black = sheet(mesh, false);
+    black.model[0][14] = -1, black.material.base_color = {0, 0, 0, 1};
+    const auto light = [&](std::vector<scene::Draw3> draws) {
+      const Bytes got = films.picture(s, std::move(draws), path.how);
+      double sum = 0;
+      for (std::size_t y = 12; y < 52 && !got.empty(); ++y)
+        for (std::size_t x = 28; x < 68; ++x) sum += linear_of(got[(y * kWidth + x) * 4] / 255.) / (40 * 40);
+      return sum;
+    };
+    EXPECT_NEAR(light({far, black}), .25, .02);
+    scene::Draw3 farther = far, third = far;  // each layer lets as much through of what is behind it
+    farther.model[0][14] = -.3f, third.model[0][14] = -.6f;
+    EXPECT_NEAR(light({far, farther, black}), 1 - .75 * .75, .03);
+    EXPECT_NEAR(light({far, farther, third, black}), 1 - .75 * .75 * .75, .03);
+    // Of two surfaces at one depth the later one is in front, whichever has holes.
+    scene::Draw3 over = behind;
+    over.model = a.model;
+    EXPECT_LE(most(films.picture(s, {a, over}, path.how), films.picture(s, {over}, path.how)), 1);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A surface given as a formula has u and v from 0 to 1 over its domain: the ring's image has the colour of its place.
+TEST(ImagesGpu, AFormulasSurfaceHasItsOwnPlaces) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  // Left half of one colour, right half of another, so the ring's half with sin(2 pi u) > 0 is the first.
+  const auto image = s.image(64, 4, [](U x, U) { return x < 32 ? std::array<U, 4>{230, 30, 40, 255} : std::array<U, 4>{20, 60, 220, 255}; });
+  scene::Draw3 d;
+  d.kind = scene::Draw3::Kind::Kernel;
+  d.kernel = {s.ring, s.ring_outputs, 1, {.4f}, 65, 17, {0, 1, 0, 1}};
+  d.model = {{1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1}};
+  d.domain = schema::RadiometricDomain::DisplayReferred;
+  d.material = {{1, 1, 1, 1}, 0, 0, {}};
+  d.double_sided = true;
+  auto m = on(Kind::Color, image);
+  m.pixelated = true;
+  d.maps.push_back(m);
+  for (const Path& path : paths(*dev)) {
+    SCOPED_TRACE(path.name);
+    d.translucent = path.lists;
+    const Bytes got = films.picture(s, {d}, path.how);
+    ASSERT_FALSE(got.empty());
+    U upper = 0, lower = 0;
+    for (U y = 0; y < kHeight; ++y)
+      for (U px = 0; px < kWidth; ++px) {
+        const auto* p = got.data() + (std::size_t(y) * kWidth + px) * 4;
+        const bool first = std::abs(p[0] - 230) < 3 && std::abs(p[2] - 40) < 3, last = std::abs(p[0] - 20) < 3 && std::abs(p[2] - 220) < 3;
+        upper += first, lower += last;
+        EXPECT_FALSE(first && y > kHeight / 2);
+        EXPECT_FALSE(last && y + 1 < kHeight / 2);
+      }
+    EXPECT_GT(upper, 300u);
+    EXPECT_GT(lower, 300u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+}  // namespace
+}  // namespace palladion::render::view3d::raster_test

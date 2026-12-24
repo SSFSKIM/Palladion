@@ -10,6 +10,11 @@ float3 openSky(float up) {
     return float3(height, max(0.5 + 0.5 * up - height, 0.0), 0.5 - 0.5 * up);
 }
 
+// What of `part` arrives where an image leans the surface: as much of the way it faces then is open as of its even one's.
+float4 leantSky(float4 part, float even, float up) {
+    return float4(max(part.xyz + (openSky(up) - openSky(even)) * (part.x + part.y + part.z), 0.0), part.w);
+}
+
 struct AroundShare {  // the product: x overhead, y the horizon, z the ground, w a fill
     uint2* rest;      // of pixels' other surfaces, by Surface::index, four halves
     DescriptorHandle<Texture2D<float4>> first;
