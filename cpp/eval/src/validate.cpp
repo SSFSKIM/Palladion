@@ -2736,6 +2736,14 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   // one the set names, and every obstacle avoidance names exists.
   if (!check_layout(pkg, diagnostics)) return false;
   if (!check_view_group(pkg, diagnostics)) return false;
+  if (const std::uint32_t b = comp->background_of(); b != kWorldFrame) {
+    const std::uint32_t count = comp->nodes() ? comp->nodes()->size() : 0;
+    if (b >= count || comp->nodes()->Get(b)->kind_type() != schema::NodeKind::Path2D) {
+      diagnostics.add(ir::code("PACKAGE_INVALID"),
+                      "Composition.background_of: node " + std::to_string(b) + " is no Path2D, whose fill colour the background is");
+      return false;
+    }
+  }
   CheckedExpressions here;
   CheckedExpressions& to = made ? *made : here;
   to.graph = from_schema(comp->expr());

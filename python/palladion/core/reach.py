@@ -97,6 +97,8 @@ def of_frame(core, at) -> Reached | None:
         return None
     if core._view_group is not None:  # the camera's group: whether it moves is read from its clips
         reached.need(core._view_group, ALL)
+    if core.background_of is not None:
+        reached.need(core.background_of, ALL)
     reached.run()
     return reached
 

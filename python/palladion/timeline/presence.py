@@ -1896,9 +1896,14 @@ class PresenceMixin:
         else:
             reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
             stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
+        from palladion.theme.tokens import Writing
+
+        tokens = Writing(self.s._tokens)
         seen, others, trackers = set(), [], []
         while stack:
             n = stack.pop()
+            if hasattr(n, "swatch") and (n := tokens.own(n)) is None:  # a number all along, written as that
+                continue
             if id(n) in seen:
                 continue
             seen.add(id(n))

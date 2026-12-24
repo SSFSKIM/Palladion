@@ -773,6 +773,7 @@ struct SceneEvaluator::Impl {
   std::int32_t camera = -1;  // the first Camera node
   std::uint32_t view_group = kWorldFrame;  // Composition.view_group: the 2D camera's, or none
   std::array<double, 3> background{};
+  std::uint32_t background_of = kWorldFrame;  // Composition.background_of: the node whose FillColor it is, or none
   S::Look look = S::Look::Film;
   std::array<double, 2> frame_size{};
   double curve_tolerance = 0;                             // frame units (scene.cpp)

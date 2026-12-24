@@ -33,7 +33,8 @@ from typing import NamedTuple
 from palladion import expr as X
 from palladion.core import ExprPath, Group, PaintUse, SoftPicture, Tracker, WholePicture
 from palladion.ir import schema_fb as fb
-from palladion.theme.colors import ManimColor
+from palladion.theme.colors import ManimColor, _live, is_color
+from palladion.theme.tokens import has, named, token
 
 from . import stepping as _stepping
 from .stepping import CALL
@@ -52,7 +53,7 @@ _FAR = 1000.0  # how far the sheet of an inner shadow reaches
 
 
 def _number(what: str, v, least: float | None = 0.0):
-    v = fold(v)
+    v = fold(named(v, what, "number"))
     if is_expr(v):
         return v
     if isinstance(v, bool) or not isinstance(v, (int, float)) and not hasattr(v, "__float__"):
@@ -63,9 +64,15 @@ def _number(what: str, v, least: float | None = 0.0):
     return v
 
 
-def _one_color(what: str, c):
+def _paint_color(c):
     from .style import _paint_color
 
+    return _paint_color(c)
+
+
+def _one_color(what: str, c):
+    if isinstance(c, str) and not is_color(c) and not has(c):
+        return c  # a token of a theme that is still being written, `P.Theme(ink=..., shadow=P.Shadow(color="ink"))`
     c = _paint_color(c)
     if not isinstance(c, (ManimColor, tuple)):
         raise NotImplementedError(f"{what} has one colour, not {c!r}")
@@ -537,6 +544,13 @@ def _specs(kind: str, given, changes: dict, now: tuple, like: tuple) -> tuple:
     """What an object has once an author says `given` and `changes` of it, which has `now`, and what its shadows are in
     proportion to: `like`, as they were first given."""
     one = Shadow if kind == "shadow" else Glow
+    if given is True and has(kind) or isinstance(given, str) and has(given):  # the theme's own, or one it names
+        name = kind if given is True else given
+        if not isinstance(got := token(name), one) and not _live(got):
+            raise TypeError(f"the token {name!r} is no {one.__name__.lower()} and no colour, and a {kind} is one or has one")
+        given = got
+    if isinstance(given, (Shadow, Glow, list, tuple)):  # a colour it has by a name nobody knew where it was made
+        given = _with_colors(given)
     if given is None and changes and now:
         first, rest = now[0], []
         new = replace(first, **changes)
@@ -562,6 +576,12 @@ def _specs(kind: str, given, changes: dict, now: tuple, like: tuple) -> tuple:
         color = _one_color(f"a {kind}", given)
         given = tuple(replace(s, color=color) for s in (SHADOWS if kind == "shadow" else (Glow(),)))
     return _specs(kind, None, changes, given, given) if changes and given else (given, given)
+
+
+def _with_colors(given):
+    if isinstance(given, (list, tuple)):
+        return type(given)(map(_with_colors, given)) if type(given) in (list, tuple) else given
+    return replace(given, color=_paint_color(given.color)) if isinstance(getattr(given, "color", None), str) else given
 
 
 def _in_proportion(a, b, c):

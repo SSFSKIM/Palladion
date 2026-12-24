@@ -67,9 +67,11 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
+
 from palladion import expr as X
 from palladion import rate as _rate
-from palladion.core import UNPLACED, Group, Node
+from palladion.core import UNPLACED, ExprPath, Group, Node
 from palladion.expr.containers import expressions as _exprs, mapped as _mapped
 from palladion.ir.schema_fb import ExprOp, PropertyId
 from palladion.mobject import in_frame as _in_frame
@@ -593,9 +595,12 @@ def _choose_frames(root: Node, g: Node) -> None:
     _replace_reads(root, leaf)
 
 
-def _replace_reads(root: Node, leaf) -> None:
+def _replace_reads(root: Node, leaf, *, numbers: bool = False) -> None:
     """Each read in any value the nodes under `root` hold (their properties, geometry,
-    layout members and clips) replaced by `leaf(read)` where that is not None."""
+    layout members and clips) replaced by `leaf(read)` where that is not None. `numbers`:
+    a property left with nothing that varies is written as the numbers it comes to."""
+    from palladion.mobject.values import fold
+
     new: dict[int, X.Expr] = {}
 
     def chosen(v):
@@ -609,6 +614,8 @@ def _replace_reads(root: Node, leaf) -> None:
         props = n.stated_properties()
         framed = {name: chosen(v) for name, v in props.items()}
         if any(framed[k] is not props[k] for k in props):
+            if numbers:
+                framed = {k: tuple(map(fold, v)) if v is not props[k] and type(v) is tuple else v for k, v in framed.items()}
             n.replace_stated_properties(framed)
         for attr, v in list(vars(n).items()):  # its geometry and layout members (`points`, `layout_item`, ...)
             if attr.startswith("_") or attr in ("parent", "children"):
@@ -616,10 +623,14 @@ def _replace_reads(root: Node, leaf) -> None:
             nv = chosen(v)
             if nv is not v:
                 setattr(n, attr, nv)
+                if numbers and attr == "points" and type(n) is ExprPath and not any(isinstance(fold(e), X.Expr) for e in nv):
+                    n.settled = np.array([fold(e) for e in nv])
         for c in n.clips():
             fields = (c.start, c.end, c.rate, c.expr, c.spring)
             nv = chosen(fields)
             if nv is not fields:
+                if numbers and c.kind == "tween":
+                    nv = (*(v if v is was or type(v) is not tuple else tuple(map(fold, v)) for v, was in zip(nv[:2], fields)), *nv[2:])
                 c.start, c.end, c.rate, c.expr, c.spring = nv
     # A layout pose's values are not reached: the core has no public read of a scene's poses,
     # and nothing the SDK writes into one reads a place (a rate, lengths).

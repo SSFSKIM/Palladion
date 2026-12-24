@@ -54,10 +54,10 @@ from palladion.expr import call_site
 from palladion.glyphs.parts import GlyphSelection, Ref, TypesetGlyph, copy_ran
 from palladion.glyphs.typeset import GlyphTypeset
 from palladion.mobject.style import apply_style
-from palladion.theme.colors import WHITE
 from palladion.theme.default import current_theme
 from palladion.theme.fonts import font_of, weight_number
 from palladion.theme.text import NORMAL, SLANTS
+from palladion.theme.tokens import has, named, number_now
 
 EM_PER_FONT_SIZE = 1 / 72
 # Manim counts `line_spacing` in a size of `font_size / 4.8` points where an em is `font_size / 3.6`
@@ -79,7 +79,7 @@ def text_style(font_size: float, font="", weight=NORMAL, slant: str = NORMAL, li
         raise ValueError(f"slant is one of {', '.join(SLANTS)}, not {slant!r}")
     if not font_size > 0:
         raise ValueError("font_size must be greater than 0")
-    face = font_of(font if font != "" else current_theme().font)
+    face = font_of(named(font, "a text's font") if font != "" and has(font) else font if font != "" else current_theme().font)
     if features and not face.is_linked:
         face = face.with_features(features)
     family, weight, italic, lacks = face.setting(
@@ -134,7 +134,7 @@ class Text(GlyphTypeset):
     _KEEP_ALL = ("and a text draws all of its letters or none (C3 AD9): to hide one, set_opacity(0) on it; to leave it "
                  "out of what a later animation acts on, use a VGroup of the letters wanted")
 
-    def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font="", weight=NORMAL,
+    def __init__(self, text: str, *, font_size: float = 48, color=None, font="", weight=NORMAL,
                  slant=NORMAL, line_spacing: float = -1, z_index: float = 0, key: str | None = None,
                  glyph_trim_mode: str = "proportion", shadow=None, glow=None, blend: str = "normal", **manim):
         style = {name: manim.pop(name) for name in _STYLE & manim.keys()}
@@ -144,8 +144,9 @@ class Text(GlyphTypeset):
         if not isinstance(line_spacing, (int, float)) or line_spacing != -1 and not line_spacing > -1:
             raise ValueError("line_spacing is how much further than the type's size the next line stands, of that size: "
                              f".3 is as Manim sets it, 1 two sizes from line to line, not {line_spacing!r}")
+        font_size = number_now(font_size, "a text's size")
         node = CoreText(text, style=text_style(font_size, font, weight, slant, line_spacing), key=key, type_name="Text")
-        self._init_glyph_typeset(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0),
+        self._init_glyph_typeset(apply_style(node, color=current_theme().color if color is None else color, fill_opacity=1.0, stroke_width=0.0),
                                  glyph_trim_mode=glyph_trim_mode)
         self.text, self._font_size = text, font_size
         self._parts = []

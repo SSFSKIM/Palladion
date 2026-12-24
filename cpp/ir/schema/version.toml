@@ -39,6 +39,6 @@
 #     FormPaint and its FormLights (FormMelt, LampReach, LightGain, LightAt, LightSoftness).
 #     Paints that lie on a drawing at rest: RestMesh with its RestPlaces, PaintUnit.Rest, Path2D.rest, and an alternate's
 #     own rest and paints.
-# 51: a SoftPicture's own Translation, Angle and Scale; BlendMode.Atop.
+# 51: a SoftPicture's own Translation, Angle and Scale; BlendMode.Atop. A background that changes (Composition.background_of).
 version = 51
 fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"

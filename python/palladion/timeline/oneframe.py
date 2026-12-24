@@ -45,6 +45,8 @@ class OneFrame:
         view = self.compiler.s.__dict__.get("_view")  # the camera's group: whether it moves is read from its clips
         if view is not None:
             self.reached.need(view, ALL)
+        if core.background_of is not None:
+            self.reached.need(core.background_of, ALL)
         self.reached.run()
         return self.reached.targets
 

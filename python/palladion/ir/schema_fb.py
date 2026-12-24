@@ -3863,8 +3863,8 @@ def FormLampEnd(builder):
 # pixel, times
 #   clamp(gain / (1 + (|lamp - P| / reach)^2) - cut, 0, 1)     and, unless both are 0,
 #   clamp((1 - n.z - rim_from) / (rim_to - rim_from), 0, 1).
-# PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite paints
-# the colour alone. It is a definition as a gradient is.
+# PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
+# paints the colour alone. It is a definition as a gradient is.
 class FormPaint(object):
     __slots__ = ['_tab']
 
@@ -4709,8 +4709,7 @@ class Path2D(object):
             return obj
         return None
 
-    # A RestMesh, for the paints whose unit is Rest. Several paths may name one. None on a path with a warp, or without a
-    # source.
+    # A RestMesh, for the paints whose unit is Rest: a WarpClip on such a path is refused. Several paths may name one.
     # Path2D
     def Rest(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
@@ -10063,8 +10062,17 @@ class Composition(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
         return o == 0
 
+    # The Path2D whose FillColor is the background at each instant, in place of `background`, where that changes (a scene that goes
+    # over from one theme into another). 0xFFFFFFFF (the default) is none. Refused at validation (PACKAGE_INVALID) where it is no Path2D.
+    # Composition
+    def BackgroundOf(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def CompositionStart(builder):
-    builder.StartObject(16)
+    builder.StartObject(17)
 
 def CompositionAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -10143,6 +10151,9 @@ def CompositionAddColumnReads(builder, columnReads):
 
 def CompositionStartColumnReadsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def CompositionAddBackgroundOf(builder, backgroundOf):
+    builder.PrependUint32Slot(16, backgroundOf, 4294967295)
 
 def CompositionEnd(builder):
     return builder.EndObject()

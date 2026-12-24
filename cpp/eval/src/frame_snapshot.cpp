@@ -1038,6 +1038,10 @@ class Realizer {
   std::unique_ptr<S::ViewSectionT> view(bool tier1_empty) const {
     auto v = std::make_unique<S::ViewSectionT>();
     v->background = std::make_unique<S::Vec3f>(f32(e_.background[0]), f32(e_.background[1]), f32(e_.background[2]));
+    if (e_.background_of != kWorldFrame) {
+      const auto& c = steps_.scenes[0].nodes[e_.background_of][S::PropertyId::FillColor];
+      v->background = std::make_unique<S::Vec3f>(f32(c[0]), f32(c[1]), f32(c[2]));
+    }
     v->frame_size = std::make_unique<S::Vec2f>(f32(e_.frame_size[0]), f32(e_.frame_size[1]));
     if (tier1_empty) {
       // Nothing shows the camera or the exposure: the sentinel (snapshot.fbs header).

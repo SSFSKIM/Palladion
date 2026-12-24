@@ -497,6 +497,7 @@ bool Preparer::run() {
   if (checked.through.size() == facts_.size()) through_ = std::move(checked.through);  // else every value is taken as timed
 
   if (const S::Vec3* bg = comp_->background()) e_.background = {bg->x(), bg->y(), bg->z()};
+  e_.background_of = comp_->background_of();
   e_.look = comp_->look();
   e_.effects = comp_->effects() && comp_->effects()->size() > 0;
   if (const S::Vec2* fs = comp_->frame_size()) e_.frame_size = {fs->x(), fs->y()};

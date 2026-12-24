@@ -3,6 +3,7 @@
 import numpy as np
 
 from palladion import expr as X
+from palladion.theme.colors import LiveColor, _computed
 
 
 def expressions(v, out: list) -> list:
@@ -40,6 +41,8 @@ def _mapped(v, new, memo):
         xs = [mapped(x, new, memo) for x in v]
         if all(a is b for a, b in zip(xs, v, strict=True)):
             return v
+        if isinstance(v, LiveColor):
+            return _computed(xs)
         return type(v)(xs) if type(v) in (tuple, list) else type(v)(*xs)
     if isinstance(v, frozenset):
         out = frozenset(mapped(x, new, memo) for x in v)

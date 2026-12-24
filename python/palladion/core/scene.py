@@ -115,6 +115,7 @@ class Scene:
         if not all(isinstance(c, float) for c in bg):
             raise TypeError("Scene.background: the background is one constant colour for the scene (FD9)")
         self.background = bg
+        self.background_of = None  # the node whose fill colour is the background at each instant, where that changes
         self.frame_size = (float(frame_height) * float(aspect), float(frame_height))
         self.look = lighting.look(look)  # None: the film's, else "film"
         if fill_light not in (None, 0):
@@ -457,7 +458,7 @@ class Scene:
     # -- transactions ------------------------------------------------------------
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
-    _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
+    _RESTORED = ("timeline", "background", "background_of", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
                  "_blobs", "_narrations", "_generated", "_sounds", "_layout_poses", "_view_group", "effects",
                  "_default_lamps", "_fills")
     _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
@@ -975,9 +976,10 @@ class _Emitter:
         b = self.b
         # A timeline can settle a Path to ExprPath's tuple of coordinates
         # once clips are known. Keep the node (its key, reads and tracks).
-        if isinstance(n, N.Path) and not isinstance(n.points, tuple):
-            fields = [(fb.PathDataAddVerbs, n.verbs), (fb.PathDataAddPoints, n.points)]
-            if n.widths is not None:
+        settled = getattr(n, "settled", None)  # the points of an ExprPath that all came to numbers
+        if settled is not None or isinstance(n, N.Path) and not isinstance(n.points, tuple):
+            fields = [(fb.PathDataAddVerbs, n.verbs), (fb.PathDataAddPoints, n.points if settled is None else settled)]
+            if getattr(n, "widths", None) is not None:
                 if 2 * len(n.widths) != len(n.points):
                     raise SceneInvalid(f"{_named(n)} has {len(n.widths)} widths for {len(n.points) // 2} points", n.site)
                 fields.append((fb.PathDataAddWidths, n.widths))
@@ -1910,6 +1912,8 @@ class _Emitter:
         fb.CompositionAddTiming(b, timing)
         fb.CompositionAddCues(b, cues_vec)
         fb.CompositionAddBackground(b, fb.CreateVec3(b, *s.background))
+        if s.background_of is not None:
+            fb.CompositionAddBackgroundOf(b, self.node_index[id(s.background_of)])
         fb.CompositionAddFrameSize(b, fb.CreateVec2(b, *s.frame_size))
         if clips_vec is not None:
             fb.CompositionAddNarrations(b, clips_vec)
