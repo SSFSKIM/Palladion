@@ -144,7 +144,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
     if (all(id.xy < size())) {
         const int2 p = int2(id.xy);
         const Pixel x = pixelAt(p);
-        if (x.count != 0u) InterlockedMax(groupRest, restNeeded(x.count, g.s.Load(int3(p, 0)), g.more, p));
+        if (x.count > 1u) InterlockedMax(groupRest, x.more + x.count - 1u);
         const uint share = shareOf(id.xy), k0 = share * f->rays + firstOf(share, f->rays);
         if (x.count == 0u) write(g.light, p, packLight(1.0)), write(g.width, p, 0u);
         for (uint k = 0; k < x.count; ++k) {
