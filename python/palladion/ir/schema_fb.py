@@ -6681,9 +6681,10 @@ def CameraEnd(builder):
 # states no other. It draws nothing. A composition has one at most, which Composition.finish names, a root or directly
 # under the root of all; it holds nothing (FINISH_INVALID).
 #
-# Its values are those at the frame's own instant, whatever the shutter. In this order: Exposure, on the light of 3D before
-# its look and on what is drawn, the background with it, as light; bloom and halation; contrast, saturation and the tints;
-# Composition.effects; the grain. All but what is fixed to the frame, which is laid over the finished picture (`over`).
+# Its values are those at the frame's own instant, whatever the shutter, and those at the middle of the shutter in a frame
+# with a layer in the world, as all else there. In this order: Exposure, on the light of 3D before its look and on what is
+# drawn, the background with it, as light; bloom and halation; contrast, saturation and the tints; Composition.effects; the
+# grain. All but what is fixed to the frame, which is laid over the finished picture (`over`).
 class FrameFinish(object):
     __slots__ = ['_tab']
 
@@ -6708,7 +6709,8 @@ class FrameFinish(object):
 
     # The nodes whose flat drawings, with those under them, are fixed to the frame, in order, each once: outside the view
     # group and no other's child. Those that are painted after all that isn't lie over the finished picture, and the rest
-    # under it. Each blends by Normal or Plus (FINISH_UNSUPPORTED).
+    # under it. Each blends by Normal or Plus (FINISH_UNSUPPORTED). So does a layer while the entry of its that holds is
+    # Stands.Fixed, and it is not named here.
     # FrameFinish
     def Over(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
@@ -16954,8 +16956,8 @@ class FinishSection(object):
         return None
 
     # The picture may hold light above white before its finish, which the conversion for a screen then bends to what that
-    # shows. One for every frame of a scene, so that no frame of it begins to. Such is that of a scene with a FrameFinish and
-    # shaders of its own (Composition.effects).
+    # shows. One for every frame of a scene, so that no frame of it begins to. Such is that of a scene with a layer
+    # that may stand in the world, and that of one with a FrameFinish and shaders of its own (Composition.effects).
     # FinishSection
     def AboveWhite(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
