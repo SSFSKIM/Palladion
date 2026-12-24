@@ -6082,6 +6082,7 @@ PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, R
             if (!rec->dev->facts_.tile.depthResolve)
                 return "an attachment has a resolve, which the device does not do (DeviceFacts::tile.depthResolve)";
             if (x.resolve >= pd.useCount) return what + ", which it has not";
+            if (resumes || suspends) return what + ", in a pass that is continued";
             const UseDecl &from = g.uses[pd.firstUse + x.use], &to = g.uses[pd.firstUse + x.resolve];
             if (seen[x.resolve]++) return what + ", which another attachment or resolve names";
             if (to.access != Access::Write || to.stages != kStageDepthTarget || from.stages != kStageDepthTarget)
@@ -9209,11 +9210,12 @@ bool asksRays(const ShaderModule& m) {
     }
     return false;
 }
-// An entry a Vulkan device has no code of, whatever else its module holds (ShaderEntry::metalOnly).
-bool lacksCode(const DeviceFacts& f, const ShaderModule& m, const std::string& entry) {
-    return f.backend == Backend::Vulkan && std::any_of(m.entries.begin(), m.entries.end(), [&](const ShaderEntry& e) {
+// Why an entry has no code for the device, whatever else its module holds (ShaderEntry::metalOnly), or "".
+std::string lacksCode(const DeviceFacts& f, const ShaderModule& m, const std::string& entry) {
+    const bool lacks = f.backend == Backend::Vulkan && std::any_of(m.entries.begin(), m.entries.end(), [&](const ShaderEntry& e) {
         return e.metalOnly && e.name == entry;
     });
+    return lacks ? "module '" + m.id + "' has its entry " + entry + " in Metal's language alone (ShaderEntry::metalOnly)" : "";
 }
 }  // namespace
 
@@ -9222,6 +9224,8 @@ std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc&
     std::shared_ptr<Pipeline> p;
     if (!desc.module) {
         error = "compute pipeline '" + desc.label + "': no module";
+    } else if (std::string no = lacksCode(facts_, *desc.module, desc.entry); !no.empty()) {
+        error = "compute pipeline '" + desc.label + "': " + no;
     } else if (!facts_.rays.enabled && asksRays(*desc.module)) {
         error = "compute pipeline '" + desc.label + "': module '" + desc.module->id + "' asks rays, and " + rayRefusal(facts_);
     } else if (opts_.mutation != Mutation::None && facts_.appleGpu && !desc.module->mutationSafe) {
@@ -9242,9 +9246,8 @@ std::shared_ptr<Pipeline> DeviceImpl::renderPipeline(const RenderPipelineDesc& d
     std::shared_ptr<Pipeline> p;
     if (!desc.module) {
         error = "render pipeline '" + desc.label + "': no module";
-    } else if (lacksCode(facts_, *desc.module, desc.fragment)) {
-        error = "render pipeline '" + desc.label + "': module '" + desc.module->id + "' has its entry " + desc.fragment +
-                " in Metal's language alone (ShaderEntry::metalOnly)";
+    } else if (std::string no = lacksCode(facts_, *desc.module, desc.vertex) + lacksCode(facts_, *desc.module, desc.fragment); !no.empty()) {
+        error = "render pipeline '" + desc.label + "': " + no;
     } else if (!facts_.rays.enabled && asksRays(*desc.module)) {
         error = "render pipeline '" + desc.label + "': module '" + desc.module->id + "' asks rays, and " + rayRefusal(facts_);
     } else if (opts_.mutation != Mutation::None && facts_.appleGpu && !desc.module->mutationSafe) {

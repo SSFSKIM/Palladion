@@ -1,6 +1,6 @@
 // Tile kernels in a Render pass (gpu.h, PassEncoder::tile) on a device that has them: two RGBA32Uint targets and a depth
 // target of 4 samples that live in tile memory alone, a fragment that reads the sample it draws into, a kernel that
-// reads every sample at the pass's end, and sample 0 of the depth written to a texture (Attachment::resolve), at each
+// reads every sample at the pass's end and what the fragments wrote to device memory, and sample 0 of the depth written to a texture (Attachment::resolve), at each
 // tile size DeviceFacts::tile states. On a device without them the cases skip, naming why.
 #include "battery.h"
 
@@ -14,12 +14,13 @@ namespace {
 namespace shaders = palladion::gpu::battery;  // the generated modules' namespace
 
 struct TilePush {
-    uint64_t dst = 0;
+    uint64_t dst = 0, notes = 0;
     uint32_t width = 0, height = 0, value = 0;
     float z = 0;
     uint64_t depth = 0;
 };
-static_assert(sizeof(TilePush) == push::tile::gTile::size && offsetof(TilePush, z) == push::tile::gTile::offset::z &&
+static_assert(sizeof(TilePush) == push::tile::gTile::size && offsetof(TilePush, notes) == push::tile::gTile::offset::notes &&
+              offsetof(TilePush, z) == push::tile::gTile::offset::z &&
               offsetof(TilePush, depth) == push::tile::gTile::offset::depth);
 
 const std::vector<Format> kTargets = {Format::RGBA32Uint, Format::RGBA32Uint};
@@ -59,7 +60,7 @@ struct Folded {
 };
 
 Folded fold(Device& d, const Kit& k, uint32_t w, uint32_t h, uint32_t tileWidth, const std::vector<Draw>& draws,
-            bool mayBeLost = false) {
+            bool probe = false) {
     Builder b;
     const auto tex = [&](uint32_t key, uint32_t usage, Format f, uint32_t samples) {
         SlotDecl s;
@@ -73,15 +74,17 @@ Folded fold(Device& d, const Kit& k, uint32_t w, uint32_t h, uint32_t tileWidth,
     const uint32_t D = tex(4, kTexDepthTarget | kTexSampled, Format::Depth32Float, 1);
     const uint64_t n = uint64_t(w) * h;
     const uint32_t sums = b.readback(n * 16, 5), depths = b.readback(n * 4, 6);
+    const uint32_t notes = b.scratch(probe ? 4 : n * 4 * 16);
     const uint32_t p = b.render({{A, W, kStageColorTarget}, {B, W, kStageColorTarget}, {Z, W, kStageDepthTarget},
-                                 {D, W, kStageDepthTarget}, {sums, W, kStageTile}});
+                                 {D, W, kStageDepthTarget}, {sums, W, kStageTile},
+                                 {notes, W, kStageFragment | kStageTile}});
     b.g.passes[p].tileWidth = tileWidth, b.g.passes[p].tileHeight = 16;
     b.compute({{D, R, kStageCompute}, {depths, W, kStageCompute}});
     Folded out;
     Completion c;
     c.outcome = Outcome::Failed;
     RunOptions o;
-    o.last = &c, o.mayBeLost = mayBeLost;
+    o.last = &c, o.mayBeLost = probe;
     auto got = runGraph(d, b.build(),
                         [&](List& l, uint32_t pass, Frame&) {
                             TilePush push;
@@ -97,6 +100,7 @@ Folded fold(Device& d, const Kit& k, uint32_t w, uint32_t h, uint32_t tileWidth,
                             const Attachment atts[] = {{.use = 0}, {.use = 1}, {.use = 2, .store = false, .resolve = 3}};
                             PassEncoder* e = l.render(pass, atts);
                             if (!e) return false;
+                            if (!probe) push.notes = e->address(5);
                             for (const Draw& x : draws) {
                                 push.value = x.value, push.z = x.z;
                                 e->draw((x.many ? k.many : k.cover).get(), &push, sizeof push, x.triangles * 3);
@@ -127,7 +131,7 @@ TEST(Tile, AKernelReadsEverySampleOfItsPassInTheOrderDrawn) {
     for (uint32_t tile : {16u, 32u}) {
         // Four samples at 0.25 (value 5); then behind it, so it changes nothing; then three samples nearer, twice.
         const Folded f = fold(*d, *k, w, h, tile,
-                              {{false, 1, 5, 0.25f}, {false, 1, 9, 0.125f}, {true, 2 * w * h, 7, 0.5f}});
+                              {{false, 1, 5, 0.25f}, {false, 1, 10, 0.125f}, {true, 2 * w * h, 7, 0.5f}});
         ASSERT_EQ(f.pixels.size(), size_t(w) * h * 4) << tile;
         if (!testkit::runsKernels(*d)) continue;
         const uint32_t one = 5, three = (5 * 31 + 7) * 31 + 7;

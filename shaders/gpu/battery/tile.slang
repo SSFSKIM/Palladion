@@ -9,6 +9,8 @@
 struct TilePush {
     uint* dst;            // tkTileFold: a pixel's words {fragments, mixes, values, samples}, row after row;
                           // csTileDepth: a word a pixel
+    uint* notes;          // where fsTileAdd also writes its value, to device memory: for each value's last two bits,
+                          // a word a sample; tkTileFold compares; null: neither
     uint width, height;   // the target's extent
     uint value;           // what fsTileAdd mixes in
     float z;              // the vertices' depth

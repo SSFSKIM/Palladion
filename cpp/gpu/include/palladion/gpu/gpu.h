@@ -1440,9 +1440,9 @@ struct Attachment {
     bool store = true;
     // A multisampled depth attachment's: another use of the pass, a Write at kStageDepthTarget of a one-sample
     // Depth32Float texture of the same extent, level 0 of layer 0 of which takes sample 0 of every pixel as the pass ends
-    // (whatever the render area, and once, at the end of the last part, where a pass is continued over lists). It is no
-    // attachment of its own, and with it `store` false or a transient target loses nothing. DeviceFacts::tile
-    // .depthResolve says which devices have it; the others refuse the pass by name.
+    // (whatever the render area). It is no attachment of its own, and with it `store` false or a transient target loses
+    // nothing. DeviceFacts::tile.depthResolve says which devices have it; the others refuse the pass by name, and so is
+    // one that is continued over lists.
     uint32_t resolve = kNoResolve;
 };
 struct RenderArea {
@@ -1570,7 +1570,7 @@ public:
     }
     // A tile kernel, in a Render pass that gives a tile size (PassDecl::tileWidth): one thread for each pixel of every
     // tile of the target, after all draws of the pass recorded before it, reading and writing the colour attachments in
-    // tile memory. What earlier draws wrote to device memory in the same tile it reads too. The render area does not
+    // tile memory. What earlier draws wrote to device memory in the same tile it reads too (Tile's battery case). The render area does not
     // bound it. Refused by name: a pass with no tile size, a pipeline that is no tile kernel's, one made for other
     // colour formats or samples than the pass's attachments, and one that takes fewer threads than the tile has pixels.
     virtual void tile(Pipeline*, const void* push, uint32_t pushBytes) = 0;

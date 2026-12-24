@@ -184,11 +184,12 @@ TEST(Tile, AVulkanDeviceRefusesTheEntriesInMetalsLanguageByName) {
     Device& d = t->device();
     EXPECT_FALSE(d.tilePipeline({tiles(), "tk", kTwo, 4, "fold"}));
     EXPECT_FALSE(d.renderPipeline({.module = tiles(), .vertex = "vs", .fragment = "fs", .label = "draws"}));
+    EXPECT_FALSE(d.computePipeline({tiles(), "tk", "sums"}));
     EXPECT_TRUE(d.renderPipeline({.module = tiles(), .vertex = "vs", .label = "depth"}));
     const IncidentRead errors = d.errors(0);
-    ASSERT_EQ(errors.incidents.size(), 2u);
+    ASSERT_EQ(errors.incidents.size(), 3u);
     EXPECT_TRUE(has(errors.incidents[0].text, "the device has no tile kernels")) << errors.incidents[0].text;
-    EXPECT_TRUE(has(errors.incidents[1].text, "in Metal's language alone")) << errors.incidents[1].text;
+    for (int k : {1, 2}) EXPECT_TRUE(has(errors.incidents[k].text, "in Metal's language alone")) << errors.incidents[k].text;
 }
 
 }  // namespace
