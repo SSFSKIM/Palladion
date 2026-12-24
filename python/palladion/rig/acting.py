@@ -46,6 +46,8 @@ class Act(Animation):
 
     What is made of several drawings has poses too: `P.Act(head, {.3: "rising", .8: {"turn": .9}})`.
 
+    A pose at 0 seconds is how the act begins: it stands so from its first frame.
+
     A hand that the poses have at places, `{.3: {"right hand": {"at": cup}}, .9: {"right hand": {"at": "mouth"}}}`, goes from one to the
     next in an arc round its shoulder; `arc=0`: straight, along a table.
 
@@ -151,9 +153,10 @@ class Act(Animation):
         something played before the act may yet have moved."""
         ways = {c: w for c, w in act(self._poses, start, **self._how).items() if self._rig._has(c)}
         self.__dict__["_start"] = start
-        # Of where a hand is, what shows nothing as the act begins is at once where it is needed next (`places.through`).
-        going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or is_place(c[1]) and w.values[0] != start.get(c, 0.0)}
-        seconds = max([float(w.times[-1]) for w in going.values()] or [max(self._poses) or 1.0])
+        # What a pose at 0 says holds from the first frame, and of where a hand is, what shows nothing as the act begins is at once where it is
+        # needed next (`places.through`): neither goes anywhere, and both are other than they were.
+        going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or w.values[0] != start.get(c, self._rig._controls.value_at_rest(c))}
+        seconds = max([float(w.times[-1]) for w in going.values()], default=0.0) or float(max(self._poses)) or 1.0
         kept = {} if "_ways" not in self.__dict__ else {c for c in self._ways if c not in self._going}
         self.__dict__.update(_going=going, _stay={c: w for c, w in ways.items() if c not in going}, seconds=seconds)
         self._take(kept)
@@ -161,6 +164,11 @@ class Act(Animation):
     def _new(self, c) -> bool:
         """Whether a control is of where a hand is that was at no place as the act was made: it has nowhere to come from."""
         return is_place(c[1]) and c[1] != "reach" and not self._start.get((c[0], "reach"), 0.0)
+
+    def _at_once(self, c) -> bool:
+        """Whether a control is where the act has it from its first frame, wherever something else has left it."""
+        first = self._poses.get(0, {})
+        return self._new(c) or c in first or is_place(c[1]) and (c[0], "reach") in first
 
     def _handles(self) -> list:
         rig = self.mobjects[0]
@@ -179,10 +187,11 @@ class Act(Animation):
             self.__dict__["_table"] = X.SampledTable(0.0, self.seconds, np.stack([w(t) for w in self._ways.values()], axis=1))
         lands = _ends_at(self) * self.seconds
         for i, (c, w) in enumerate(self._ways.items()):
-            began, first = self._start.get(c, rig._controls.value_at_rest(c)), float(min(max(w.times[1], 1e-3), self.seconds))
-            left = self._off.get(c, 0.0) * float(1 - _smooth(lands / first))
+            began, first = self._start.get(c, rig._controls.value_at_rest(c)), float(min(max([1e-3, *w.times[1:2]]), self.seconds))
+            new = self._at_once(c)
+            left = 0.0 if new else self._off.get(c, 0.0) * float(1 - _smooth(lands / first))
 
-            def value(p, cur, i=i, began=began, first=first, new=self._new(c)):
+            def value(p, cur, i=i, began=began, first=first, new=new):
                 t = self.alpha(p) * self.seconds
                 v = X.sampled(self._table, t, i)
                 off = 0.0 if new else cur[0] - began  # what something else has made of it by then, gone by the first pose
