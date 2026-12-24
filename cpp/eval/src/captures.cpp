@@ -1201,23 +1201,16 @@ std::array<double, 7> SceneEvaluator::Impl::seen(std::uint32_t node, const StepS
   return is(at.map.affine, at.z);
 }
 
-std::array<double, 3> SceneEvaluator::Impl::place_in(std::uint32_t lamp, std::uint32_t part, const StepScene& scene,
-                                                     const Activation& activation) const {
-  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+std::optional<std::array<SceneEvaluator::Impl::Lying, 2>> SceneEvaluator::Impl::lying(std::uint32_t lamp, std::uint32_t part, const StepScene& scene,
+                                                                                      const Activation& activation) const {
   const S::Composition& comp = *pkg->composition();
-  struct Side {
-    S::Stands stands = S::Stands::Flat;
-    LaidPlane plane;  // of its layout, in the world, or of the layout or the frame itself
-    std::array<double, 6> own{};  // its own space in the layout's
-    std::int32_t layer = -1;      // the node
-  };
-  const auto side = [&](std::uint32_t n) -> std::optional<Side> {
-    Side s;
-    const std::uint32_t space = layout_space(comp, n);
-    s.own = affine2(relative(scene, n, space, activation));
+  const auto side = [&](std::uint32_t n) -> std::optional<Lying> {
+    Lying s;
+    s.space = layout_space(comp, n);
+    s.own = affine2(relative(scene, n, s.space, activation));
     s.layer = layer_holding(comp, n);
     if (!masked.empty() && (masked[n] || (s.layer >= 0 && masked[std::size_t(s.layer)]))) return std::nullopt;
-    if (space == kWorldFrame && view_group != kWorldFrame) s.stands = S::Stands::Fixed;
+    if (s.space == kWorldFrame && view_group != kWorldFrame) s.stands = S::Stands::Fixed;
     if (s.layer < 0) return s;
     const EvaluatedNode& l = scene.node(std::uint32_t(s.layer));
     const std::uint32_t k = std::uint32_t(clip_graph->layer_of(std::uint32_t(s.layer)));
@@ -1229,22 +1222,52 @@ std::array<double, 3> SceneEvaluator::Impl::place_in(std::uint32_t lamp, std::ui
     s.plane = laid_plane(memo.laid, l[S::PropertyId::Distance][0]);
     return s;
   };
-  std::optional<Side> from = side(lamp), to = side(part);
-  if (!from || !to) return {nan, nan, nan};
+  std::optional<Lying> from = side(lamp), to = side(part);
+  if (!from || !to) return std::nullopt;
   if (from->stands != to->stands) from->plane = to->plane = {};  // each as its layout has it, on one plane
+  return std::array{*from, *to};
+}
+
+SceneEvaluator::Impl::LampIn SceneEvaluator::Impl::lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::int32_t> common,
+                                                           const StepScene& scene) const {
+  std::optional<std::array<Lying, 2>> two;
+  if (common) {  // on one plane, whatever moves it
+    two.emplace();
+    const std::array<std::uint32_t, 2> of{lamp, part};
+    for (std::size_t k = 0; k < 2; ++k) (*two)[k].space = std::uint32_t(*common), (*two)[k].own = affine2(relative(scene, of[k], std::uint32_t(*common), {}));
+  } else if (!(two = lying(lamp, part, scene, {}))) {
+    return {{std::nan(""), std::nan(""), std::nan("")}};
+  }
+  const auto& [from, to] = *two;
+  if (!far) return {place_by(*two, lamp, scene, {}), size_between(from.plane, from.own, to.plane, to.own)};
+  // The direction is in the coordinates of whom the lamp lies under.
+  const std::uint32_t up = std::uint32_t(nodes[lamp].parent);
+  const std::array<double, 6> above = up == from.space ? std::array<double, 6>{1, 0, 0, 1, 0, 0} : affine2(relative(scene, up, from.space, {}));
+  const auto& d = scene.node(lamp)[S::PropertyId::Translation];
+  return {direction_between(from.plane, above, {d[0], d[1], d[2]}, to.plane, to.own)};
+}
+
+std::array<double, 3> SceneEvaluator::Impl::place_in(std::uint32_t lamp, std::uint32_t part, const StepScene& scene,
+                                                     const Activation& activation) const {
+  const auto two = lying(lamp, part, scene, activation);
+  return two ? place_by(*two, lamp, scene, activation) : std::array<double, 3>{std::nan(""), std::nan(""), std::nan("")};
+}
+
+std::array<double, 3> SceneEvaluator::Impl::place_by(const std::array<Lying, 2>& two, std::uint32_t lamp, const StepScene& scene,
+                                                     const Activation& activation) const {
+  const auto& [from, to] = two;
   // The lamp's own height over its layout: what each node adds, in the units of the one above it.
   double height = 0;
-  const std::uint32_t space = layout_space(comp, lamp);
   bool below = true;  // its layer
-  for (std::int32_t m = std::int32_t(lamp); m >= 0 && std::uint32_t(m) != space; m = nodes[std::size_t(m)].parent) {
+  for (std::int32_t m = std::int32_t(lamp); m >= 0 && std::uint32_t(m) != from.space; m = nodes[std::size_t(m)].parent) {
     const Mat4 local = local_of(scene.node(std::uint32_t(m)), std::uint32_t(m), scene.time, activation);
-    const bool layer = m == from->layer;
+    const bool layer = m == from.layer;
     // The layer's own z counts of a lamp that is the layer itself; nothing above it does.
     height = height * std::sqrt(std::fabs(local[0] * local[5] - local[1] * local[4])) +
              (below && (!layer || std::uint32_t(m) == lamp) ? local[14] : 0);
     below = below && !layer;
   }
-  return place_between(from->plane, {from->own[4], from->own[5]}, height, to->plane, to->own);
+  return place_between(from.plane, {from.own[4], from.own[5]}, height, to.plane, to.own);
 }
 
 bool SceneEvaluator::Impl::check_layouts(ir::Diagnostics& d) const {
