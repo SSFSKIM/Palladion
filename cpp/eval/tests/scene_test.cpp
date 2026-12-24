@@ -1700,7 +1700,7 @@ TEST(FrameSnapshot, AFrameWithNoTier1ContentHoldsTheEmptySection) {
   // Rotated a quarter turn about +X, the sun's +Z (towards it) points along -Y.
   EXPECT_NEAR(snap2.tier1()->lamps()->Get(0)->values()->Get(0)->direction()->y(), -1.0f, 1e-6);
   const S::SkyValue& sky = *snap2.tier1()->sky()->values()->Get(0);
-  const S::Vec3f& sent = snap2.tier1()->fill()->values()->Get(0);  // what things send on of it
+  const S::Vec3f& sent = *snap2.tier1()->fill()->values()->Get(0);  // what things send on of it
   for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) {
     EXPECT_FLOAT_EQ(side.x() + sent.x(), 1);
     EXPECT_FLOAT_EQ(side.y() + sent.y(), 2);
