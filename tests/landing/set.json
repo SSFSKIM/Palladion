@@ -378,6 +378,17 @@
      "size": "1920x1080"
     }
    ]
+  },
+  "paints": {
+   "script": "tests/landing/scenes/paints.py",
+   "frames": [
+    0
+   ],
+   "draws": [
+    {
+     "size": "1920x1080"
+    }
+   ]
   }
  }
 }
