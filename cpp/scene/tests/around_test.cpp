@@ -128,6 +128,38 @@ TEST(SceneAround, AThingIsStillWhileItRests) {
   EXPECT_NE(d[0]->around->keys[0].seen->digest, d[179]->around->keys[0].seen->digest) << "it stands elsewhere";
 }
 
+// A thing is still where what lets light through it is: holes that wander over it move it, another picture does not.
+TEST(SceneAround, HolesThatWanderMoveAThing) {
+  for (const auto kind : {S::SurfaceMapKind::Cut, S::SurfaceMapKind::Color}) {
+    Room s;
+    const auto n = s.thing(-3, 0, 1);
+    flatbuffers::FlatBufferBuilder fb;
+    const std::vector<double> p{-1, -1, 0, 1, -1, 0, 0, 1, 0}, uv{0, 0, 1, 0, 0, 1};
+    const std::vector<std::uint32_t> at{0, 1, 2};
+    fb.Finish(S::CreateMeshDataDirect(fb, &p, nullptr, &uv, &at));
+    S::MeshResourceT m;
+    m.data = std::make_unique<S::ResourceRef>(s.ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
+    auto& surface = *s.pkg->composition->nodes[n]->kind.AsSurface();
+    surface.source.Set(std::move(m));
+    S::ImagePaintT i;
+    i.data = std::make_unique<S::ResourceRef>(s.ref(image_data(2, 1, std::vector<std::uint8_t>(8, 200))));
+    S::NodeKindUnion q;
+    q.Set(std::move(i));
+    auto map = std::make_unique<S::SurfaceMapT>();
+    map->kind = kind;
+    map->paint = std::make_unique<S::PaintUseT>();
+    map->paint->node = s.add(std::move(q), 0, "ImagePaint");
+    const auto image = map->paint->node;
+    auto& to = *s.pkg->composition->nodes[n]->kind.AsSurface();
+    to.maps.push_back(std::move(map));
+    if (kind == S::SurfaceMapKind::Cut) to.cut = .5;
+    s.slide(image, 60, 60, {0, 0, 0}, {1, 0, 0});
+    const auto d = all(s.open(180));
+    EXPECT_EQ(d[0]->around->still, (std::vector<std::uint8_t>{1, 1}));
+    EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, kind == S::SurfaceMapKind::Color}));
+  }
+}
+
 // A cut costs key views, so what moves in many short parts, one after another, does not cut the scene at each.
 TEST(SceneAround, ShortRestsAreNotStretchesOfTheirOwn) {
   Room s;

@@ -21,6 +21,7 @@
 // is kNoLight, and no neighbour takes from it.
 #include "../view3d/surfaces.slang"
 #include "parts.slang"
+#include "../rays/let_by.slang"
 
 typedef DescriptorHandle<RaytracingAccelerationStructure> CastScene;
 
@@ -42,7 +43,6 @@ struct MoverBox {
     float felt;       // how many times over what it can cover counts: more, as it nears the frame from which it is still
 };
 static const uint kPoints = 256u, kBoxes = 64u;
-static const uint kTakes = 1u << 20, kTakesAll = 1u << 30;  // half the light; all of it
 static const uint kMoved = 1u;  // something moves, and `now` holds what it takes and what arrives at it
 static const uint kOpen = 2u;   // nothing that stands still is in anything's way: there are no key views, and none is needed
 static const uint kParts = 4u;  // the product is what an open surface's light is to be multiplied by, not that light
@@ -51,7 +51,7 @@ static const float4 kWaits = float4(-1, 0, 0, 0), kWaitsMoving = float4(-2, 0, 0
 static const float kOfMoving = 2.0;  // engine.sky_now adds it to the fill's part where it is a moving surface's own light
 
 // A node's values, in stream memory; sky.h's Frame. After it, by `draws` and `through`, two tables: view3d::chunk_draws,
-// with the upper bit of a draw that moves; and what each draw takes (kTakes), where some caster is translucent.
+// with the upper bit of a draw that moves; and view3d::Takes (rays/let_by.slang), where some caster is translucent or has holes.
 struct SkyFrame {
     SurfaceCamera camera;
     uint rays;        // of a surface, shared with neighbours: 4
@@ -554,14 +554,17 @@ RayDesc rayOf(float3 from, float3 way, float end) {
     return r;
 }
 #ifdef GLASS
-uint takes(uint draw) { return after(g.frame)[g.frame->through + draw]; }
-float letBy(uint took) { return took == 0u ? 1.0 : exp2(-float(took) / float(kTakes)); }
+// What a candidate takes. Rays that share an answer are about a ninth of a radian apart: 256 over the half sphere.
+uint takes(uint draw, uint triangle, float2 corner, float3x4 placed, float t) {
+    const uint word = after(g.frame)[g.frame->through + draw];
+    return imaged(word) ? takenAt(uint64_t(g.frame), word, triangle, corner, placed, .11 * t) : word;
+}
 // What a layer that takes `take` of the sky's light takes of a fill's where it stands `t` off: its opacity's part of what
 // one that lets nothing through would (freeTo), so that a thing that fades in ends as it is when it no longer is
 // see-through.
 uint takesOfFill(uint take, float t, float reach) {
     if (take == 0u || t >= reach) return 0u;
-    const float free = 1.0 - (1.0 - letBy(take)) * (1.0 - .5 * t / reach);
+    const float free = 1.0 - (1.0 - lets(take)) * (1.0 - .5 * t / reach);
     return free <= 0.0 ? kTakesAll : min(uint(round(-log2(free) * float(kTakes))), kTakesAll);
 }
 // What is taken of the sky's light and of a fill's before `end`: in whole numbers, whose sum is the same in whichever order
@@ -572,8 +575,9 @@ uint2 tookBefore(CastScene scene, float3 from, float3 way, float end, float reac
     q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, end));
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && q.CandidateTriangleRayT() < end) {
-            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex());
-            took = min(took + uint2(take, takesOfFill(take, q.CandidateTriangleRayT(), reach)), kTakesAll);
+            const float t = q.CandidateTriangleRayT();
+            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), t);
+            took = min(took + uint2(take, takesOfFill(take, t, reach)), kTakesAll);
         }
     return took;
 }
@@ -590,9 +594,13 @@ Met meet(CastScene scene, float3 from, float3 way) {
     q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, r);
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex());
-            if (take == 0u) continue;
             const float t = q.CandidateTriangleRayT();
+            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), t);
+            if (take == 0u) continue;
+            if (take >= kTakesAll) {  // it blocks, as a wall does
+                q.CommitNonOpaqueTriangleHit();
+                continue;
+            }
             if (layers < 4u) at[layers] = t, part[layers] = take;
             ++layers;
             o.near = min(o.near, t);
@@ -611,7 +619,7 @@ Met meet(CastScene scene, float3 from, float3 way) {
     else
         for (uint k = 0; k < layers; ++k)
             if (at[k] < o.far) took = min(took + uint2(part[k], takesOfFill(part[k], at[k], reach)), kTakesAll);
-    o.through = letBy(took.x), o.nearby = letBy(took.y);
+    o.through = lets(took.x), o.nearby = lets(took.y);
 #endif
     return o;
 }
@@ -647,8 +655,8 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, SkyPoint a, inout Rays o
         if (!m.blocked && m.through >= 1.0) return;
         float before = still.nearby;  // of what stands still, as far as the moving thing that blocks
 #ifdef GLASS
-        if (m.far < reach && before < 1.0) before = letBy(tookBefore(g.still, from, way, m.far, reach).y);
-        if (still.far < reach && m.nearby < 1.0) m.nearby = letBy(tookBefore(g.moving, from, way, still.far, reach).y);
+        if (m.far < reach && before < 1.0) before = lets(tookBefore(g.still, from, way, m.far, reach).y);
+        if (still.far < reach && m.nearby < 1.0) m.nearby = lets(tookBefore(g.moving, from, way, still.far, reach).y);
 #endif
         const float open = still.blocked ? 0.0 : still.through, free = freeTo(still, reach);
         o.sum.out += band * (m.blocked ? open : open * (1.0 - m.through));

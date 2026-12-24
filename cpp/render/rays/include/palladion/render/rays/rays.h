@@ -11,7 +11,9 @@
 // Which. Every scene-referred draw that casts (scene::Draw3::casts_shadows), a translucent one too. Ink never does. A
 // translucent hit's instance and its geometry added up (Slang: InstanceID, GeometryIndex) are the draw's index in
 // scene::Scene3::draws, so whatever the kernel needs of the draw, its alpha first (material.base_color[3]), it reads from
-// its own stream by that index: no value of a draw's look is in a structure or in a key here. A translucent draw's triangles are not opaque, and are each offered once a ray.
+// its own stream by that index: no value of a draw's look is in a structure or in a key here. A translucent draw's triangles
+// are not opaque, and are each offered once a ray. So are those of an opaque one with holes (scene::has_holes), which here
+// counts as translucent: what it takes, all or nothing, hangs on where the ray meets it (view3d/takes.h).
 //
 // Opaque meshes that lie under one transform through the whole shutter (what stands in the world as it was made, the parts
 // of one moving thing) are one structure, or a ray would go down into each whose box it crosses: such an instance is the

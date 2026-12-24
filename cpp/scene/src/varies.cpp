@@ -332,6 +332,11 @@ bool Varies::own_changes(std::uint32_t slot, std::vector<Change>& out, std::vect
   return false;
 }
 
+// Whether light goes through a surface by what this image says, so that another place of it is as good as another shape.
+static bool thins(const eval::NodePrep::MapPrep& m) {
+  return m.kind == schema::SurfaceMapKind::Cut || (m.kind == schema::SurfaceMapKind::Color && m.alpha);
+}
+
 std::vector<std::vector<std::uint32_t>> Varies::waits() const {
   // As step_varies has it, a step at a time.
   std::vector<std::vector<std::uint32_t>> own(e_.nodes.size()), out(e_.order.size());
@@ -371,6 +376,12 @@ std::vector<std::vector<std::uint32_t>> Varies::waits() const {
         properties(kGeometryProps);
         if (p.curve) step_of(step.node, Kind::Transform);
         break;
+      case Kind::Gradient:
+        for (const auto& m : p.maps)
+          if (thins(m))
+            for (std::uint32_t d : own[m.paint->node])
+              if (e_.order[d].kind == Kind::Property && std::ranges::find(eval::kImageProps, e_.order[d].property) != std::end(eval::kImageProps)) to.push_back(d);
+        break;
       default: break;
     }
   }
@@ -384,7 +395,9 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
   for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) slot_of[ever_[slot]] = std::int32_t(slot);
   std::vector<std::vector<std::uint32_t>> own(e_.nodes.size());
   for (std::uint32_t s : ever_)
-    if (const Kind k = e_.order[s].kind; k == Kind::Transform || k == Kind::Paint || k == Kind::Geometry) own[e_.order[s].node].push_back(s);
+    if (const Kind k = e_.order[s].kind; k == Kind::Transform || k == Kind::Paint || k == Kind::Geometry ||
+        (k == Kind::Gradient && std::ranges::any_of(e_.nodes[e_.order[s].node].maps, thins)))
+      own[e_.order[s].node].push_back(s);
   std::vector<std::uint32_t> seen(e_.order.size(), 0), stack, placed;
   for (std::uint32_t n = 0; n < nodes.size(); ++n) {
     stack = own[nodes[n]];

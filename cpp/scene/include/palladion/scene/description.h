@@ -245,6 +245,8 @@ struct Draw3 {
   std::uint32_t entity = 0;
   Hash leaf;
 };
+/// Whether an image cuts holes into it: whether a ray passes is then asked where it meets the surface.
+inline bool has_holes(const Draw3& d) { return !d.maps.empty() && d.maps.back().kind == schema::SurfaceMapKind::Cut; }
 
 /// An in-world card's content section: its 2D draws in paint order and their hash.
 struct CardContent {

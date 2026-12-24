@@ -26,19 +26,29 @@ float2 gets(float3 from, float3 way) {
     solid.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, 1e6));
     solid.Proceed();
     if (solid.CommittedStatus() == COMMITTED_TRIANGLE_HIT) far = solid.CommittedRayT();
-    float2 light = float2(far < 1e9 ? 0.0 : 1.0, far < reach ? far / (2.0 * reach) : 1.0);
 #ifdef GLASS
-    RayQuery<RAY_FLAG_CULL_OPAQUE> thin;
-    thin.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, min(far, 1e6)));
-    while (thin.Proceed()) {
-        if (thin.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
-        const float t = thin.CandidateTriangleRayT(), opacity = 1.0 - letBy(takes(thin.CandidateInstanceID() + thin.CandidateGeometryIndex()));
-        if (t >= far) continue;
-        light.x *= 1.0 - opacity;
-        if (t < reach) light.y *= 1.0 - opacity * (1.0 - t / (2.0 * reach));
+    // Where an image lets nothing through it blocks as well.
+    for (int turn = 0; turn < 2; ++turn) {
+        RayQuery<RAY_FLAG_CULL_OPAQUE> thin;
+        thin.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, min(far, 1e6)));
+        float2 light = float2(far < 1e9 ? 0.0 : 1.0, far < reach ? far / (2.0 * reach) : 1.0);
+        while (thin.Proceed()) {
+            if (thin.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
+            const float t = thin.CandidateTriangleRayT();
+            const uint take = takes(thin.CandidateInstanceID() + thin.CandidateGeometryIndex(), thin.CandidatePrimitiveIndex(), thin.CandidateTriangleBarycentrics(), thin.CandidateObjectToWorld3x4(), t);
+            if (t >= far || take == 0u) continue;
+            if (turn == 0) {
+                if (take >= kTakesAll) far = t;
+                continue;
+            }
+            const float opacity = 1.0 - exp2(-float(take) / 1048576.0);
+            light.x *= 1.0 - opacity;
+            if (t < reach) light.y *= 1.0 - opacity * (1.0 - t / (2.0 * reach));
+        }
+        if (turn == 1) return light;
     }
 #endif
-    return light;
+    return float2(far < 1e9 ? 0.0 : 1.0, far < reach ? far / (2.0 * reach) : 1.0);
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]

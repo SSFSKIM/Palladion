@@ -242,9 +242,8 @@ bool carries(const Node& n, const scene::Scene3& s) {
 
 std::size_t frame_bytes(const Node& n, const view3d::FrameData& view) {
   const auto& s = *view.source->scene3;
-  const std::size_t chunks = form_of(n) == Form::Key ? 0 : view3d::chunk_draws(view).size();
-  const std::size_t words = chunks + (n.params[kThrough].hash != ir::Hash{} ? s.draws.size() : 0);
-  return sizeof(Frame) + (carries(n, s) ? 4 * even(words) + 48 * s.draws.size() : 4 * words);
+  const std::size_t chunks = form_of(n) == Form::Key ? 0 : even(view3d::chunk_draws(view).size());
+  return sizeof(Frame) + 4 * chunks + (carries(n, s) ? 48 * s.draws.size() : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
 }
 
 namespace {
@@ -438,21 +437,22 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   put_points(f);
   std::byte* to = c.stream[0].data();
   std::vector<U> after;
+  bool glass = false;
   if (form != Form::Key) {
     after = view3d::chunk_draws(view);
     for (std::size_t k = 1; k < after.size(); ++k)
       if (d.scene3->draws[after[k]].domain == schema::RadiometricDomain::SceneReferred && !d.around->still[after[k]]) after[k] |= 1u << 31;
   }
   if (n.params[kThrough].hash != ir::Hash{}) {
-    f.through = U(after.size());
-    const auto taken = taken_by(*d.scene3);
-    after.insert(after.end(), taken.begin(), taken.end());
+    after.resize(even(after.size()));
+    glass = true;
   }
   if (carries(n, *d.scene3)) {
     f.carry = U(even(after.size()));
     after.resize(f.carry + 12 * d.scene3->draws.size());
     shadows::put_carries(*d.scene3, step, n.params[kFrom].u, reinterpret_cast<std::byte*>(after.data() + f.carry));
   }
+  if (glass) f.through = U(after.size()), taken_by(*d.scene3).put(&view, to, sizeof f + after.size() * 4);
   std::memcpy(to, &f, sizeof f);
   std::memcpy(to + sizeof f, after.data(), after.size() * 4);
 }
@@ -460,8 +460,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
 namespace {
 
 ir::Hash through_hash(const scene::Scene3& s) {
-  const auto through = taken_by(s);
-  return through.empty() ? ir::Hash{} : hash_of(through.data(), through.size() * 4);
+  return taken_by(s).hash;
 }
 
 }  // namespace

@@ -17,7 +17,10 @@
 namespace palladion::render::view3d {
 
 inline constexpr std::uint32_t kMaxLights = 8;
-inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 4;
+// DrawRecord::meta[0]: two flags, a bit for each kind of image on the draw (1 << kImageKindsFrom + its kind), a third flag,
+// and from kFirstImageFrom on the first image's entry.
+inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kImageKindsFrom = 2, kFlagGlass = 256, kFirstImageFrom = 9;
+static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::MAX) < 8);
 
 // Shader records. The band and pool fields not known until recording are zero.
 struct StepUniforms {
@@ -62,7 +65,7 @@ struct DrawRecord {
   float base[4];
   float emission[4];
   float params[4];
-  std::uint32_t meta[4];  // flags, the kinds of images from bit 2 on and from bit 8 on their first entry; mirrored, first entity slot, depth plane record (cards)
+  std::uint32_t meta[4];  // as kFlagTranslucent says; mirrored, first entity slot, depth plane record (cards)
 };
 static_assert(sizeof(DrawRecord) == 240);
 inline constexpr std::uint32_t kImagesARecord = 5;
@@ -105,7 +108,7 @@ struct PreparedView {
   std::vector<std::uint32_t> opaque, translucent;  // original 3D draw indices, those with triangles
   // Whether an image cuts holes into it, which takes another pipeline. In its place among the others: of two surfaces at
   // one depth the later one is in front.
-  bool cut(std::uint32_t draw) const { return (records[draw].meta[0] >> 2 >> std::uint32_t(schema::SurfaceMapKind::Cut) & 1u) != 0; }
+  bool cut(std::uint32_t draw) const { return (records[draw].meta[0] >> kImageKindsFrom >> std::uint32_t(schema::SurfaceMapKind::Cut) & 1u) != 0; }
   // The draws of surfaces given as a formula, but not those with an empty grid: element `group` of the view's list of
   // engine.expr_surface products holds its streams, from `offset` on, as this layout describes. Ascending by draw.
   struct Surface {
