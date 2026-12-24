@@ -1,0 +1,16 @@
+classroom 90
+classroom 400
+container_port 90
+container_port 400
+container_port 1200
+container_port 1500
+kirchhoff 180
+kirchhoff 1200
+kirchhoff 1800
+saddle 270
+saddle 900
+saddle 1800
+disc_method 90
+disc_method 400
+forces 180
+forces 900

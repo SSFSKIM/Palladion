@@ -285,8 +285,12 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
       std::map<std::pair<std::uint64_t, std::uint64_t>, U> of;
       std::vector<std::array<std::uint64_t, 4>> meshes;  // vertices, indices, and their counts
       std::vector<std::array<U, 4>> draws;
-      for (const auto& d : got.draws) {
-        if (!d.indices) continue;
+      // A view that had to be drawn again, its lists having outgrown their room, has told of its draws twice.
+      std::map<U, U> last;
+      for (U k = 0; k < got.draws.size(); ++k) last[got.draws[k].draw] = k;
+      for (U k = 0; k < got.draws.size(); ++k) {
+        const auto& d = got.draws[k];
+        if (!d.indices || last.at(d.draw) != k) continue;
         const auto [at, fresh] = of.try_emplace({d.vertices, d.triangles}, U(meshes.size()));
         if (fresh) {
           const U* index = reinterpret_cast<const U*>(d.triangles);

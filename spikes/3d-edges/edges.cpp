@@ -38,9 +38,9 @@ void parallel(U n, F&& f) {
 }
 
 // ---- where a pixel is looked at ------------------------------------------------------------------------------------
-enum Set : U { S4, S8, S16, S2x2, Truth, Sets };
-constexpr U kFirst[Sets + 1] = {0, 4, 12, 28, 44, 300};
-constexpr U kPlaces = 300, kPadded = 304;
+enum Set : U { S4, S8, S16, S2x2, S16m, S8n, S16n, Truth, Sets };
+constexpr U kFirst[Sets + 1] = {0, 4, 12, 28, 44, 60, 68, 84, 340};
+constexpr U kPlaces = 340, kPadded = 352;
 struct Places {
   alignas(64) float x[kPadded]{}, y[kPadded]{};
   U nearest4[kPlaces];  // of the four
@@ -56,6 +56,14 @@ struct Places {
     for (int j = 0; j < 2; ++j)
       for (int i = 0; i < 2; ++i)
         for (auto& p : four) put((p[0] + float(i)) / 2, (p[1] + float(j)) / 2);  // the picture drawn twice as large
+    for (auto& p : sixteen) put((p[0] + .5f) / 16, (p[1] + .5f) / 16);  // the standard sixteen are 1/32 px off the middle
+    for (const U n8 : {8u, 16u})
+      for (U i = 0; i < n8; ++i) {
+        U a = 0, b = 0;
+        for (U k = 0, v = 128; k < 8; ++k, v ^= v >> 1)
+          if (i >> k & 1) a |= 128u >> k, b ^= v;
+        put((float(a) + 128.f / float(n8)) / 256, (float(b) + 128.f / float(n8)) / 256);
+      }
     // A (0,2)-sequence (van der Corput and Sobol'): 256 different columns and rows, sixteen in each sixteenth of the pixel.
     for (U i = 0; i < 256; ++i) {
       U a = 0, b = 0;
@@ -308,7 +316,7 @@ enum Form : U {
   kMissOwn,      // true areas, of the surfaces that one of the pixel's four samples sees
   kMissNear,     // true areas, of the surfaces that a sample of the pixel or of its eight neighbours sees
   // samples
-  kArea8, kArea16, kArea2x2, kArea64,
+  kArea8, kArea16, kArea2x2, kArea16m, kArea8n, kArea16n, kArea64,
   // areas from the triangles that samples name
   kClipOwn,      // the pixel's own four samples' triangles
   kClipNear,     // and its neighbours'
@@ -321,7 +329,7 @@ enum Form : U {
   kMeanOfShown,
   Forms
 };
-const char* kNames[Forms] = {"truth", "today", "shade_once", "lit4", "area4", "miss_own", "miss_near", "area8", "area16", "area2x2", "area64",
+const char* kNames[Forms] = {"truth", "today", "shade_once", "lit4", "area4", "miss_own", "miss_near", "area8", "area16", "area2x2", "area16m", "area8n", "area16n", "area64",
                              "clip_own", "clip_near", "clip_grow", "clip_own_grow", "clip8_grow", "tiles16", "pixels16", "mean_of_shown"};
 
 struct Surface {
@@ -461,7 +469,8 @@ class Study {
   }
 
   // Which triangle each of the true places sees where only `named` ones are known. The background is known where `none`.
-  // A place that none of them covers takes what the nearest of the pixel's four samples sees.
+  // A place that none of them covers shows the background where `none` (it is among what was named), else what the nearest of
+  // the pixel's own samples sees.
   void seen_among(Pixel& w, int px, int py, const std::vector<U>& named, bool none, const U* own, U own_n, U* id) const {
     alignas(64) float best[kPadded];
     std::fill_n(best, kPadded, -1.f);
@@ -483,8 +492,7 @@ class Study {
         const float e = std::hypot(kAt.x[i] - kAt.x[base + s], kAt.y[i] - kAt.y[base + s]);
         if (e < d) d = e, near = s;
       }
-      (void)none;
-      id[i - from] = own[near];
+      id[i - from] = none ? kNone : own[near];
     }
   }
   // All that hang on them across a side that runs through the pixel, one after another.
@@ -604,9 +612,10 @@ class Study {
       return v;
     };
     const auto w4 = share(0, 4), w8 = share(kFirst[S8], kFirst[S16]), w16 = share(kFirst[S16], kFirst[S2x2]);
+    o[kArea16m] = mixed(share(kFirst[S16m], kFirst[S8n]), mean), o[kArea8n] = mixed(share(kFirst[S8n], kFirst[S16n]), mean), o[kArea16n] = mixed(share(kFirst[S16n], T), mean);
     o[kTruth] = mixed(area, mean), o[kShadeOnce] = mixed(area, middle);
     o[kArea4] = mixed(w4, mean), o[kArea8] = mixed(w8, mean), o[kArea16] = mixed(w16, mean);
-    o[kArea2x2] = mixed(share(kFirst[S2x2], T), mean), o[kArea64] = mixed(share(T, T + 64), mean);
+    o[kArea2x2] = mixed(share(kFirst[S2x2], kFirst[S16m]), mean), o[kArea64] = mixed(share(T, T + 64), mean);
     {
       Lit today;
       for (U s = 0; s < 4; ++s) add(today, light(w.id[s], px + .5, py + .5), .25f);
@@ -666,11 +675,12 @@ class Study {
 
     // Areas from named triangles.
     const auto clipped = [&](std::vector<U> named, bool growing, const U* mine, U n, double* tris) {
+      const bool open_sky = growing && std::erase(named, kNone) != 0;
       std::erase(named, kNone);
       if (growing) grow(px, py, named, 512);
       if (tris) *tris += double(named.size());
       U id[256];
-      seen_among(w, px, py, named, true, mine, n, id);
+      seen_among(w, px, py, named, open_sky, mine, n, id);
       std::vector<float> v(all.size());
       for (U i = 0; i < 256; ++i) {
         const U k = of(id[i], px + kAt.x[T + i], py + kAt.y[T + i]);
@@ -753,7 +763,8 @@ class Study {
     };
     o.fill(sum(kFirst[Truth], kPlaces, false));
     o[kToday] = sum(0, 4, true), o[kLit4] = o[kArea4] = sum(0, 4, false);
-    o[kArea8] = sum(kFirst[S8], kFirst[S16], false), o[kArea16] = sum(kFirst[S16], kFirst[S2x2], false), o[kArea2x2] = sum(kFirst[S2x2], kFirst[Truth], false);
+    o[kArea8] = sum(kFirst[S8], kFirst[S16], false), o[kArea16] = sum(kFirst[S16], kFirst[S2x2], false), o[kArea2x2] = sum(kFirst[S2x2], kFirst[S16m], false);
+    o[kArea16m] = sum(kFirst[S16m], kFirst[S8n], false), o[kArea8n] = sum(kFirst[S8n], kFirst[S16n], false), o[kArea16n] = sum(kFirst[S16n], kFirst[Truth], false);
     o[kArea64] = sum(kFirst[Truth], kFirst[Truth] + 64, false);
   }
 };
