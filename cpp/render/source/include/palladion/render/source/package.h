@@ -26,6 +26,7 @@ namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
 namespace palladion::render::exprnodes { class Package; }
 namespace palladion::render::package { class Package; }
+namespace palladion::render::rows { class Package; }
 
 namespace palladion::render::source {
 
@@ -39,6 +40,7 @@ enum class Positions { Runs, Frames };
 struct Brought {
   std::shared_ptr<const exprnodes::Package> formulas;  // its surfaces given as a formula, lowered; never null once made
   std::shared_ptr<const package::Package> shaders;     // its shaders; null for none
+  std::shared_ptr<const rows::Package> rows;           // the formulas of the tables that its copies read; null without copies
 };
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);
 // Of all of them, each once: for the one registry of a job over several scenes.

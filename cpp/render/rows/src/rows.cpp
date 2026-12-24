@@ -30,6 +30,17 @@ Layout layout_of(const eval::RowWork& w) {
   return l;
 }
 
+std::vector<std::shared_ptr<const eval::RowWork>> works_of(const scene::Scene3& s) {
+  std::vector<std::shared_ptr<const eval::RowWork>> out;
+  for (const auto& placed : s.runs) {
+    if (!placed.run->copied) continue;
+    for (const scene::Draw3& d : placed.run->draws)
+      for (const auto& w : {d.copied ? d.copied->places : nullptr, d.copied ? d.copied->looks : nullptr})
+        if (w && std::ranges::none_of(out, [&](const auto& x) { return x->hash == w->hash; })) out.push_back(w);
+  }
+  return out;
+}
+
 ir::Hash Package::name(const eval::RowPlan::Value& f) {
   std::vector<std::uint8_t> bytes = eval::serialize(*f.graph);
   for (const std::uint32_t o : f.outputs)

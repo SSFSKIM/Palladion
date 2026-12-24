@@ -15,8 +15,10 @@
 # Source, which neither walk paints. A snapshot holds no picture: the description's oracle alone holds the writer to one.
 # N1 D2 read (c12/n1-path-lanes): narrowed_path writes into a path it is given, whose vectors it empties first; what it
 # writes is the same.
-frame_snapshot.cpp	c4af4fba27e24fb390d2bbd20858a311
-static_path.cpp	04254b3ec1acfe640c2d376bcb9b1cfe
+# C5 read (schema 49): a snapshot holds no copies: the description's oracle alone holds the writer to one. A Copies' geometry
+# step follows its rows (varies.cpp geometry_time_, by the tables' samples; static_path.cpp has it change at every instant).
+frame_snapshot.cpp	3be99075ee1825aebdcff9f882a05a7f
+static_path.cpp	8ce662e1784c76072cc3ac46d3d21f44
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.

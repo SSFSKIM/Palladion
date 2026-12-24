@@ -44,6 +44,8 @@
 #include "palladion/ir/diagnostics.h"
 #include "palladion/scene/description.h"
 
+namespace palladion::eval { struct RowAsk; }
+
 namespace palladion::scene {
 
 class SceneCache;
@@ -182,6 +184,8 @@ class OpenedScene {
     auto operator<=>(const Formula&) const = default;
   };
   std::vector<Formula> formulas() const;
+  /// What the scene's copies need worked out for every row of their tables (eval/tables.h), in node order.
+  std::vector<std::shared_ptr<const eval::RowAsk>> row_asks() const;
 
   /// Whether something of the scene may lie in the 3D pass, at whatever frame: a surface, or content on a plane in the world.
   bool draws_3d() const;

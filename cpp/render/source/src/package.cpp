@@ -19,6 +19,7 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/package/node.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 
@@ -40,15 +41,21 @@ Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
   if (!scene) throw std::invalid_argument("scene workers require an opened scene");
   std::vector<exprnodes::SurfaceKey> keys;
   for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs)});
-  return {exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container())};
+  const auto asks = scene->row_asks();
+  return {exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container()),
+          asks.empty() ? nullptr : rows::Package::open(asks)};
 }
 
 Brought join(std::span<const Brought> all) {
   if (all.size() == 1) return all[0];
   std::vector<std::shared_ptr<const exprnodes::Package>> formulas;
   std::vector<std::shared_ptr<const package::Package>> shaders;
-  for (const Brought& b : all) formulas.push_back(b.formulas), shaders.push_back(b.shaders);
-  return {exprnodes::Package::join(formulas), package::Package::join(shaders)};
+  std::vector<std::shared_ptr<const rows::Package>> tables;
+  for (const Brought& b : all) {
+    formulas.push_back(b.formulas), shaders.push_back(b.shaders);
+    if (b.rows) tables.push_back(b.rows);
+  }
+  return {exprnodes::Package::join(formulas), package::Package::join(shaders), tables.empty() ? nullptr : rows::Package::join(tables)};
 }
 
 SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made)
@@ -258,6 +265,15 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     const auto& shaders = brought.shaders;
     std::vector<loop::ResidentRequest> also;
     if (!description->effects.empty() && shaders) also = package::pictures(*description, *shaders, resources);
+    // And after them what the tables of its copies hold.
+    std::shared_ptr<rows::Residents> tables;
+    std::size_t before_tables = 0;
+    for (const auto& r : also) before_tables += r.contents.size();
+    const auto works = in_3d ? rows::works_of(*description->scene3) : std::vector<std::shared_ptr<const eval::RowWork>>{};
+    if (!works.empty()) {
+      tables = std::make_shared<rows::Residents>(works, description);
+      also.insert(also.end(), tables->requests().begin(), tables->requests().end());
+    }
     std::size_t asked = 0;
     for (const auto& r : also) asked += r.contents.size();
     // A frame's 3D and its shaders read one set, its overlay another, and the loop the two as one.
@@ -267,6 +283,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       first = data.view->residents();
     } else if (asked) {
       first = store_->request(also);
+    }
+    if (tables) {
+      tables->found(first, (data.view ? data.view->first_also() : 0) + before_tables);
+      data.rows = std::make_shared<const rows::FrameData>(rows::FrameData{brought.rows, works, tables});
     }
     for (const auto& node : nodes) {
       // Empty until the node's own preparation: a section already published is never built

@@ -17,6 +17,7 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/package/node.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/shutter.h"
@@ -50,6 +51,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   exprnodes::register_kind(r);
   exprnodes::register_tape(r);
   package::register_kinds(r);
+  rows::register_kind(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
@@ -89,6 +91,12 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
                                                            std::shared_ptr<const package::Package> shaders) {
   graph::Registry r(base);
   package::add_shaders(r, std::move(shaders));
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_rows(const graph::RegistrySnapshot& base, std::shared_ptr<const rows::Package> tables) {
+  graph::Registry r(base);
+  rows::add_rows(r, std::move(tables));
   return r.freeze();
 }
 

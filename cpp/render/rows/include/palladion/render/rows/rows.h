@@ -31,6 +31,7 @@
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/expr/lowering.h"
 #include "palladion/render/loop/residency.h"
+#include "palladion/scene/description.h"
 
 namespace palladion::render::rows {
 
@@ -102,6 +103,9 @@ struct FrameData {
   std::shared_ptr<const Residents> residents;
   const eval::RowWork* find(const ir::Hash& rows) const;
 };
+
+/// What a frame's copies need worked out, each once, in the order of their draws.
+std::vector<std::shared_ptr<const eval::RowWork>> works_of(const scene::Scene3& s);
 
 /// Declares the kind and its form. Throws std::logic_error when the registry refuses.
 void register_kind(graph::Registry& r);

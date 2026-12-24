@@ -474,6 +474,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   if (!width || !height) throw std::invalid_argument("view3d: empty output extent");
   if (!s.cards.empty() && (width > 65536 || height > 65536)) throw std::invalid_argument("view3d: card anchor exceeds 16 bits");
   PreparedView p;
+  if (std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->copied; })) throw std::invalid_argument("tier1: copies are not drawn yet");
   p.steps3d = uint32_t(scene::scene3_steps(desc));
   if (p.steps3d != 1 && p.steps3d != settings.shutter_steps) throw std::invalid_argument("view3d: shutter step count mismatch");
   p.lights = uint32_t(s.lamps.size());

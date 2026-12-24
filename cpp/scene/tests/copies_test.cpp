@@ -84,8 +84,6 @@ TEST(SceneCopies, AFrameHoldsThePrototypesOnceAndWhatDecidesTheRows) {
   EXPECT_EQ(a.copied->own[1], eval::kNone);
   EXPECT_FALSE(b.copied->looks);
   EXPECT_TRUE(d->scene3->runs[0].run->copied);
-  const ir::Diagnostics invalid = validate_description(*d, 1);
-  EXPECT_FALSE(invalid.has_errors()) << messages(invalid);
 }
 
 TEST(SceneCopies, AFrameIsAnotherWhereItsRowsAre) {

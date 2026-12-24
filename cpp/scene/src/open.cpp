@@ -70,6 +70,15 @@ std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
   return out;
 }
 
+std::vector<std::shared_ptr<const eval::RowAsk>> OpenedScene::row_asks() const {
+  std::vector<std::shared_ptr<const eval::RowAsk>> out;
+  for (const auto& n : impl_->e->nodes)
+    if (n.copies)
+      for (const auto& ask : {n.copies->places, n.copies->looks})
+        if (ask) out.push_back(ask);
+  return out;
+}
+
 OpenedScene::FormulaCounts OpenedScene::formula_counts() const {
   FormulaCounts out;
   auto t = Clock::now();

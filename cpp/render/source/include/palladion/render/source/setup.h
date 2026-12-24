@@ -17,6 +17,8 @@
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/regions/composite.h"
 
+namespace palladion::render::rows { class Package; }
+
 namespace palladion::render::source {
 
 // A program's controls. Everything that ships takes them as they are.
@@ -49,6 +51,9 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
 // another render epoch (package::render_epoch).
 std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::RegistrySnapshot&,
                                                            std::shared_ptr<const package::Package> shaders);
+
+// The registry with what works out the rows of a scene's tables for its copies (SceneWorkers::brought).
+std::shared_ptr<const graph::RegistrySnapshot> add_rows(const graph::RegistrySnapshot&, std::shared_ptr<const rows::Package> tables);
 
 // The registry with the node that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.
