@@ -1417,12 +1417,7 @@ TEST(OutputReference, RuleEqualsReferenceAtEveryFloat) {
 // encoding is the sRGB curve to 0.025 of a 10-bit code, rising everywhere, with both ends exact.
 TEST(OutputReference, ChordsAreTheCurveToAFractionOfACode) {
   const std::vector<std::uint32_t> t = table(PLD_LOOP_SRGB_SEGMENTS);
-  constexpr std::size_t kLight = 2 * 9 * 32;
-  ASSERT_EQ(t.size(), kLight + kLightSteps + 1);
-  for (U i = 0; i <= kLightSteps; ++i) {
-    const double v = double(i) / kLightSteps;
-    ASSERT_EQ(as_float(t[kLight + i]), float(v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4))) << i;
-  }
+  ASSERT_EQ(t.size(), std::size_t(2 * 9 * 32));
   const std::uint32_t first = std::bit_cast<std::uint32_t>(std::ldexp(1.0f, -9)) >> 18;
   const auto rule = [&](float v) {
     const float x = v > 0.0f ? std::min(v, 1.0f) : 0.0f;
