@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <limits>
 #include <map>
+#include <unordered_map>
 
 namespace palladion::scene::detail {
 namespace {
@@ -20,6 +21,9 @@ constexpr P kOfTheLayer[] = {P::Visible, P::Opacity, P::Brightness, P::ZIndex, P
 /// (run_geometry), and its other places do not reach it.
 constexpr P kLinearProps[] = {P::Rotation, P::Angle, P::Skew, P::Scale, P::Choice};
 
+/// 64 MB of them.
+constexpr std::size_t kMostChanges = std::size_t(1) << 22;
+
 bool among(P p, std::span<const P> ids) { return std::find(ids.begin(), ids.end(), p) != ids.end(); }
 
 }  // namespace
@@ -32,6 +36,7 @@ StillFinder::StillFinder(const EvalImpl& e, const Varies& varies) : e_(e), v_(va
   std::vector<std::uint32_t> next(at_node_.begin(), at_node_.end() - 1);
   for (std::uint32_t slot = 0; slot < v_.ever_.size(); ++slot) of_node_[next[e.order[v_.ever_[slot]].node]++] = slot;
   seen_.assign(v_.ever_.size(), 0);
+  visits_ = 64 * seen_.size() + (std::size_t(1) << 20);
 }
 
 void StillFinder::take(std::uint32_t slot) {
@@ -61,7 +66,7 @@ void StillFinder::take_properties(std::uint32_t node, std::span<const P> ids) {
 void StillFinder::take_place(std::uint32_t node, bool scene) {
   for (std::int32_t m = std::int32_t(node); m >= 0 && (scene || std::uint32_t(m) != space_); m = e_.nodes[std::size_t(m)].parent)
     take_of(std::uint32_t(m), [](const EvalStep& s) {
-      return s.kind == Kind::Transform || (s.kind == Kind::Property && among(s.property, kTransformProps));
+      return s.kind == Kind::Transform || (s.kind == Kind::Property && (among(s.property, kTransformProps) || s.property == P::Choice));
     });
 }
 
@@ -75,11 +80,21 @@ void StillFinder::take_paint(std::uint32_t node) {
   }
 }
 
+// Of one that may stand beside others (Node.order_by): where that is, whether it shows there, and what stands before it.
+void StillFinder::take_beside(std::uint32_t node) {
+  constexpr P kThere[] = {P::Order, P::Visible, P::ZIndex, P::PaintRank};
+  const eval::Ordered* by = e_.nodes[node].ordered;
+  if (!by) return;
+  take_properties(node, kThere);
+  for (const std::uint32_t n : by->reach)
+    for (std::int32_t m = std::int32_t(n); m >= 0; m = e_.nodes[std::size_t(m)].parent) take_properties(std::uint32_t(m), kThere);
+}
+
 void StillFinder::take_size(std::uint32_t node) {
   const eval::NodePrep& p = e_.nodes[node];
   const bool laid = !p.layout.empty() || !p.travels.empty();
   take_of(node, [&](const EvalStep& s) {
-    return (s.kind == Kind::Transform && laid) || (s.kind == Kind::Property && (s.property == P::Scale || s.property == P::Choice));
+    return (s.kind == Kind::Transform && laid) || (s.kind == Kind::Property && (s.property == P::Scale || s.property == P::Skew || s.property == P::Choice));
   });
 }
 
@@ -100,14 +115,14 @@ void StillFinder::follow(std::uint32_t slot) {
     case Kind::Paint: break;      // likewise
     case Kind::Geometry:
       take_properties(n, kGeometryProps);
-      if (p.curve)
+      if (p.samples_curve())
         for (std::int32_t m = std::int32_t(n); m >= 0; m = e_.nodes[std::size_t(m)].parent)
           take_properties(std::uint32_t(m), kLinearProps);
       break;
     case Kind::Gradient:
       if (p.in_paint_box() || p.repaints()) take_of(n, [](const EvalStep& s) { return s.kind == Kind::Geometry; });
       p.each_paint([&](const eval::PaintPrep& use) {
-        take_properties(use.node, use.image ? std::span<const P>(eval::kImageProps) : std::span<const P>(eval::kGradientProps));
+        take_properties(use.node, use.image || use.soft ? std::span<const P>(eval::kImageProps) : std::span<const P>(eval::kGradientProps));
         if (use.field) take_properties(use.node, eval::kFieldProps);
         for (std::uint32_t set : use.sets) take_properties(set, eval::kSetProps);
         for (std::uint32_t stop : use.stops) take_properties(stop, eval::kStopProps);
@@ -122,7 +137,8 @@ void StillFinder::walk() {
   while (!stack_.empty() && !always_) {
     const std::uint32_t slot = stack_.back();
     stack_.pop_back();
-    always_ = v_.own_changes(slot, found_, placed_);
+    always_ = v_.own_changes(slot, found_, placed_) || visits_ == 0 || kept_ + found_.size() > kMostChanges;
+    visits_ -= visits_ > 0;
     if (!always_) follow(slot);
   }
   stack_.clear();
@@ -142,7 +158,7 @@ void StillFinder::changes_of(std::span<const std::uint32_t> nodes, const Varies:
     take_place(n, p.clipped_curve || p.lattice);  // one cut to the view and a lattice are made for where they stand in the scene
     take_paint(n);
     for (std::int32_t m = std::int32_t(n); m >= 0 && (alone_ || std::uint32_t(m) != space_); m = e_.nodes[std::size_t(m)].parent) {
-      if (std::uint32_t(m) != space_) take_properties(std::uint32_t(m), kOrderProps);
+      if (std::uint32_t(m) != space_) take_properties(std::uint32_t(m), kOrderProps), take_beside(std::uint32_t(m));
       if (const std::int32_t mask = e_.nodes[std::size_t(m)].mask; mask >= 0) take_paint(std::uint32_t(mask));
       if (std::uint32_t(m) == space_) break;
     }
@@ -219,7 +235,21 @@ StillTimes StillFinder::joined() {
     else
       made.changes_.push_back(c);
   made.changes_.shrink_to_fit();
+  kept_ += made.changes_.size();
   return made;
+}
+
+std::vector<StillTimes> card_times(const OpenedScene::Impl& o) {
+  std::vector<StillTimes> out;
+  if (o.card_roots.empty()) return out;
+  const EvalImpl& e = *o.e;
+  std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> shows;
+  for (std::uint32_t n = 0; n < e.nodes.size(); ++n)
+    if (e.nodes[n].card >= 0 && e.nodes[n].draws_2d()) shows[std::uint32_t(e.nodes[n].card)].push_back(n);
+  StillFinder finder(e, *o.varies);
+  out.reserve(o.card_roots.size());
+  for (const std::uint32_t root : o.card_roots) out.push_back(finder.find(shows[root], root));
+  return out;
 }
 
 Stretch StillTimes::about(std::int64_t frame, const eval::Shutter& shutter, std::int64_t reach) const {

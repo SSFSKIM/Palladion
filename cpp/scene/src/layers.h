@@ -37,7 +37,6 @@ namespace palladion::scene::detail {
 struct LayerTimes {
   explicit LayerTimes(const OpenedScene::Impl& o);
   std::vector<StillTimes> links, sizes;
-  std::vector<StillTimes> cards;  // when what each of Impl::card_roots shows changes, in its own space
   /// Of a layer in the world, by Impl::layers: what it shows in its own space, and the size of that space (StillFinder).
   struct World {
     StillTimes content, size;

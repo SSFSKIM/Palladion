@@ -1,7 +1,9 @@
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <span>
 #include <stdexcept>
 #include <unordered_map>
@@ -153,6 +155,9 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
   return out;
 }
 
+// One that a flat grid's structure is worth keeping for.
+bool large(std::span<const Sheet> s) { return s.size() == 1 && std::uint64_t(s[0].u - 1) * (s[0].v - 1) >= kSheetFrom; }
+
 ParamDecl param(const char* name, ParamType type, bool shape = false) {
   ParamDecl p;
   p.name = name;
@@ -171,6 +176,7 @@ std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t momen
 }
 
 bool Casters::blocks(const scene::Draw3& d, bool blockers) {
+  if (d.translucent && d.material.base_color[3] < kFaint) return false;
   return d.domain == schema::RadiometricDomain::SceneReferred && (d.casts_shadows || (blockers && !d.translucent));
 }
 
@@ -273,6 +279,23 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   }
   if (out->placed.empty()) return nullptr;
   if (out->structures.size() > (1u << 24)) throw std::length_error("rays: more structures than an instance's 24 bits name");
+  std::map<std::array<std::uint32_t, 3>, std::uint32_t> together;  // small ones, by who evaluates them, their steps and whether they are opaque
+  for (std::uint32_t i = 0; i < out->parts.size(); ++i) {
+    Part& p = out->parts[i];
+    std::uint32_t node = std::uint32_t(out->nodes.size());
+    if (!p.mesh && !large(p.sheets)) node = together.emplace(std::array{p.evaluated, std::max(1u, leaf_steps(draws[p.draw]->kernel)), std::uint32_t(p.opaque)}, node).first->second;
+    if (node == out->nodes.size()) out->nodes.emplace_back();
+    Node& n = out->nodes[node];
+    p.node = node, p.before = n.structures;
+    n.parts.push_back(i), n.structures += p.structures;
+  }
+  for (Node& n : out->nodes) {
+    n.hash = out->parts[n.parts[0]].meshes;
+    if (n.parts.size() == 1) continue;
+    scene::Encoder e("palladion.rays.sets.v1");
+    for (const std::uint32_t p : n.parts) e.hash(out->parts[p].meshes);
+    n.hash = e.done();
+  }
   // Which structure of which part each place in `structures` is, and then every instance.
   scene::Encoder e("palladion.rays.placed.v1");
   e.u64(out->structures.size());
@@ -301,10 +324,15 @@ void register_kinds(Registry& r) {
   NodeKind surface;
   surface.id = kSurfaceRays;
   data.name = "surface";
-  surface.inputs = {data};
+  surface.inputs = {data, data};
+  surface.inputs[1].name = "sheet", surface.inputs[1].list = true;  // or none
   surface.params = {param("sheets", ParamType::Hash), param("leaf_steps", ParamType::U32, true), param("moments", ParamType::U32, true),
                     param("opaque", ParamType::Bool), param("count", ParamType::U32, true)};
   add(std::move(surface));
+  NodeKind sheet;
+  sheet.id = kSheetRays;
+  sheet.params = {param("u", ParamType::U32), param("v", ParamType::U32), param("opaque", ParamType::Bool)};
+  add(std::move(sheet));
   NodeKind scene;
   scene.id = kSceneRays;
   data.name = "parts";
@@ -318,15 +346,20 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
   std::vector<Input> evaluated;
   if (std::ranges::any_of(c.parts, [](const Casters::Part& p) { return !p.mesh; })) evaluated = formula_surfaces(b, *c.description->scene3);
   std::vector<Input> parts;
-  parts.reserve(c.parts.size());
-  for (const Casters::Part& p : c.parts) {
+  parts.reserve(c.nodes.size());
+  for (const Casters::Node& n : c.nodes) {
+    const Casters::Part& p = c.parts[n.parts[0]];
     if (p.mesh) {
-      parts.push_back(Input::of(b.add(kMeshRays, {Value::of(p.meshes), Value::boolean(p.opaque), Value::u32(std::uint32_t(p.more.size()) + 1)})));
+      parts.push_back(Input::of(b.add(kMeshRays, {Value::of(n.hash), Value::boolean(p.opaque), Value::u32(std::uint32_t(p.more.size()) + 1)})));
     } else {
+      std::uint32_t count = 0;
+      for (const std::uint32_t k : n.parts) count += std::uint32_t(c.parts[k].sheets.size());
+      std::vector<Input> sheet;
+      if (large(p.sheets)) sheet.push_back(Input::of(b.add(kSheetRays, {Value::u32(p.sheets[0].u), Value::u32(p.sheets[0].v), Value::boolean(p.opaque)})));
       parts.push_back(Input::of(b.add(kSurfaceRays,
-                                      {Value::of(p.meshes), Value::u32(std::max(1u, leaf_steps(c.description->scene3->draw(p.draw).kernel))), Value::u32(c.moments), Value::boolean(p.opaque),
-                                       Value::u32(std::uint32_t(p.sheets.size()))},
-                                      {{evaluated.at(p.evaluated)}})));
+                                      {Value::of(n.hash), Value::u32(std::max(1u, leaf_steps(c.description->scene3->draw(p.draw).kernel))), Value::u32(c.moments), Value::boolean(p.opaque),
+                                       Value::u32(count)},
+                                      {{evaluated.at(p.evaluated)}, std::move(sheet)})));
     }
   }
   return b.add(kSceneRays, {Value::of(c.key), Value::u32(std::uint32_t(c.placed.size()))}, {std::move(parts)});
@@ -351,8 +384,11 @@ FrameData::FrameData(std::vector<std::shared_ptr<const Casters>> s, std::shared_
     : scenes(std::move(s)), residents(std::move(set)) {
   for (const auto& c : scenes) {
     if (!c) throw std::invalid_argument("rays: a frame's data without its casters");
+    for (const Casters::Node& n : c->nodes)
+      if (!c->parts[n.parts[0]].mesh)
+        if (const auto [it, fresh] = sheets_.try_emplace(n.hash); fresh)
+          for (const std::uint32_t p : n.parts) it->second.push_back(c->parts[p].sheets);
     for (const Casters::Part& p : c->parts) {
-      if (!p.mesh) sheets_.try_emplace(p.meshes, p.sheets);
       if (!p.mesh) continue;
       auto& of = meshes_[p.meshes];
       for (std::uint32_t k = std::uint32_t(of.size()); k <= p.more.size(); ++k) of.push_back(mesh(p.draw_of(k)));
@@ -365,8 +401,14 @@ FrameData::FrameData(std::vector<std::shared_ptr<const Casters>> s, std::shared_
       const Casters::Part& p = c->parts[c->structures[at.what & 0xffffff].part];
       if (p.opaque) continue;
       regions::Box local;
-      if (p.mesh) local = meshes_.at(p.meshes)[0].bounds;
-      else local.lo.fill(-kFar), local.hi.fill(kFar);
+      if (p.mesh) {
+        const std::vector<Mesh>& of = meshes_.at(p.meshes);
+        local = of[0].bounds;
+        for (const Mesh& m : of)
+          for (int r = 0; r < 3; ++r) local.lo[r] = std::min(local.lo[r], m.bounds.lo[r]), local.hi[r] = std::max(local.hi[r], m.bounds.hi[r]);
+      } else {
+        local.lo.fill(-kFar), local.hi.fill(kFar);
+      }
       for (int r = 0; r < 3; ++r) {
         const float* m = at.transform + 4 * r;
         double lo = m[3], hi = m[3];
@@ -393,7 +435,7 @@ std::span<const FrameData::Mesh> FrameData::meshes(const ir::Hash& h) const {
   if (it == meshes_.end()) throw std::invalid_argument("rays: mesh " + h.hex() + " is none of the frame's casters");
   return it->second;
 }
-std::span<const Sheet> FrameData::sheets(const ir::Hash& h) const {
+std::span<const std::vector<Sheet>> FrameData::sheets(const ir::Hash& h) const {
   const auto it = sheets_.find(h);
   if (it == sheets_.end()) throw std::invalid_argument("rays: the frame's formula surfaces are not the node's");
   return it->second;
