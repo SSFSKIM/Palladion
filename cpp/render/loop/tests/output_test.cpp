@@ -180,7 +180,7 @@ TEST(OutputKinds, ModuleIsPinned) {
   const auto m = shaders::outputs();
   ASSERT_TRUE(m);
   EXPECT_TRUE(m->noContract) << "shaders/loop/outputs.slang must be built with NO_CONTRACT";
-  for (const char* entry : {"csRgba8", "csRgba32", "csNv12", "csPack32", "csPack10", "csPlanes", "csPlanes10"}) {
+  for (const char* entry : {"csRgba8", "csRgba32", "csNv12", "csPack32", "csPack10", "csPackWide", "csPlanes", "csPlanes10", "csPlanesWide"}) {
     EXPECT_TRUE(std::ranges::any_of(m->entries, [&](const gpu::ShaderEntry& e) { return e.name == entry; })) << entry;
     EXPECT_NE(gpu::pushBytesOf(*m, entry), gpu::kPushBytesUnknown) << entry;
   }
@@ -226,7 +226,8 @@ TEST(OutputKinds, GroupSizesAreTheKernels) {
   const struct { const gpu::ShaderModule* module; const char* name; const U* group; } kernels[] = {
       {outputs.get(), "csRgba8", abi::kRgba8Group},           {outputs.get(), "csRgba32", abi::kWideGroup},
       {outputs.get(), "csNv12", abi::kNv12Group},             {outputs.get(), "csPack32", abi::kWideGroup},
-      {outputs.get(), "csPack10", abi::kWideGroup},          {bytes.get(), "csFusedBlocks10", abi::kFusedWideGroup},
+      {outputs.get(), "csPack10", abi::kWideGroup10},         {bytes.get(), "csFusedBlocks10", abi::kFusedWideGroup10},
+      {outputs.get(), "csPackWide", abi::kWideGroup10},       {bytes.get(), "csFusedBlocksWide", abi::kFusedWideGroup10},
       {outputs.get(), "csPlanes", abi::kPlanesGroup},         {bytes.get(), "csFusedRgba8", abi::kFusedRgba8Group},
       {bytes.get(), "csFusedRgba32", abi::kFusedWideGroup},   {bytes.get(), "csFusedBlocks", abi::kFusedBlocksGroup},
       {bytes.get(), "csFusedBlocks32", abi::kFusedWideGroup}, {bytes.get(), "csFusedWords", abi::kFusedWordsGroup},
@@ -418,7 +419,7 @@ void drift(gpu::DeviceClass cls, const Case& c) {
   EXPECT_EQ(*tmpl.cost, declared);
   ASSERT_TRUE(tmpl.cut);
   EXPECT_EQ(tmpl.cut->extent, output_axis(c.kind));
-  const U finest = linear ? kWideCells.pairs() : 1;  // a cell has one writer
+  const U finest = ten ? kLumaSquare / 2 : linear ? kWideCells.pairs() : 1;  // a square has one chunk, and a cell one writer
   EXPECT_EQ(tmpl.cut->finest, finest);
   ASSERT_EQ(work->cuts.size(), 1u);
   const graph::PassCut& cut = work->cuts[0];
@@ -501,10 +502,10 @@ void drift(gpu::DeviceClass cls, const Case& c) {
       EXPECT_EQ(q.height, even.height);
       EXPECT_EQ(q.src_width, c.width);
       EXPECT_EQ(q.src_height, c.height);
-      // A packed group covers 128 columns of two pairs. Otherwise each lane owns one word.
+      // A packed group covers 128 columns of two pairs, or of eight for 10 bits. Otherwise each lane owns one word.
       const U words = even.width / 2 + (even.width + 3) / 4;
       EXPECT_EQ(d.x, packed || linear ? (even.width + 127) / 128 : (words + 63) / 64);
-      EXPECT_EQ(d.y, packed || linear ? (count + 1) / 2 : count);
+      EXPECT_EQ(d.y, linear && ten ? (count + 7) / 8 : packed || linear ? (count + 1) / 2 : count);
     } else {
       const abi::Planes q = push_of<abi::Planes>(d);
       EXPECT_EQ(q.pair0, s.chunk.begin);
@@ -1415,7 +1416,12 @@ TEST(OutputReference, RuleEqualsReferenceAtEveryFloat) {
 // encoding is the sRGB curve to 0.025 of a 10-bit code, rising everywhere, with both ends exact.
 TEST(OutputReference, ChordsAreTheCurveToAFractionOfACode) {
   const std::vector<std::uint32_t> t = table(PLD_LOOP_SRGB_SEGMENTS);
-  ASSERT_EQ(t.size(), 2u * 9 * 32);
+  constexpr std::size_t kLight = 2 * 9 * 32;
+  ASSERT_EQ(t.size(), kLight + kLightSteps + 1);
+  for (U i = 0; i <= kLightSteps; ++i) {
+    const double v = double(i) / kLightSteps;
+    ASSERT_EQ(as_float(t[kLight + i]), float(v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4))) << i;
+  }
   const std::uint32_t first = std::bit_cast<std::uint32_t>(std::ldexp(1.0f, -9)) >> 18;
   const auto rule = [&](float v) {
     const float x = v > 0.0f ? std::min(v, 1.0f) : 0.0f;
@@ -1445,7 +1451,6 @@ TEST(OutputReference, ChordsAreTheCurveToAFractionOfACode) {
   }
   reference::Picture white{2, 2, std::vector<float>(16, 1.0f)}, black{2, 2, std::vector<float>(16, 0.0f)};
   EXPECT_EQ(reference::p010(white), (std::vector<std::uint16_t>{940 << 6, 940 << 6, 940 << 6, 940 << 6, 512 << 6, 512 << 6}));
-  EXPECT_EQ(reference::p010(white, reference::SumOrder::Rows), reference::p010(white));
   EXPECT_EQ(reference::p010(black), (std::vector<std::uint16_t>{64 << 6, 64 << 6, 64 << 6, 64 << 6, 512 << 6, 512 << 6}));
 }
 
@@ -1460,7 +1465,7 @@ TEST(OutputReference, TheOtherOutputsTablesAreTheirCurves) {
     SCOPED_TRACE(std::string(ir::name(t)));
     const std::span<const float> block = output_block(t);
     const int first = int(std::bit_cast<U>(block[10])), count = int(std::bit_cast<U>(block[11]));
-    ASSERT_EQ(block.size(), std::size_t(kOutputBlockHead) + 2 * std::size_t(count));
+    ASSERT_EQ(block.size(), std::size_t(kOutputBlockHead) + 2 * std::size_t(count) + kLightSteps + 1);
     const auto rule = [&](float r, float g, float b, int i) {
       const float light = (r * block[3 * i] + g * block[3 * i + 1]) + b * block[3 * i + 2];
       const float x = light > 0.0f ? std::min(light, block[9]) : 0.0f;
@@ -1507,16 +1512,16 @@ TEST(OutputReference, TheBlocksArePinned) {
     const auto b = output_block(t);
     return ir::blake3({reinterpret_cast<const std::uint8_t*>(b.data()), b.size_bytes()}).hex().substr(0, 16);
   };
-  EXPECT_EQ(hash(ir::OutputTransform::Rec709), "e587c90f401eb629");
-  EXPECT_EQ(hash(ir::OutputTransform::DisplayP3), "4c2aa0ca5d744c4c");
-  EXPECT_EQ(hash(ir::OutputTransform::Pq), "e4f59d736f49a5a8");
+  EXPECT_EQ(hash(ir::OutputTransform::Rec709), "3e48392cc6986856");
+  EXPECT_EQ(hash(ir::OutputTransform::DisplayP3), "7797100cedb90c3b");
+  EXPECT_EQ(hash(ir::OutputTransform::Pq), "6843ae5a0bbe8eb0");
 }
 
 // White is where each output has it: Rec.709's and Display P3's at the top of the range, PQ's at 203 cd/m2 with its peak
 // at 1,000.
 TEST(OutputReference, WhiteAndPeakOfEveryOutput) {
   const auto grey = [](float v, ir::OutputTransform t) {
-    const auto samples = reference::p010({2, 2, std::vector<float>(16, v)}, reference::SumOrder::Columns, t);
+    const auto samples = reference::p010({2, 2, std::vector<float>(16, v)}, t);
     EXPECT_EQ(samples[4], 512 << 6) << v;
     EXPECT_EQ(samples[5], 512 << 6) << v;
     return samples[0] >> 6;
@@ -1531,6 +1536,88 @@ TEST(OutputReference, WhiteAndPeakOfEveryOutput) {
   EXPECT_EQ(grey(1000.f / 203, ir::OutputTransform::Pq), int(std::lround(64 + 876 * 0.75183)));
   EXPECT_EQ(grey(100, ir::OutputTransform::Pq), int(std::lround(64 + 876 * 0.75183)));
   EXPECT_EQ(grey(0, ir::OutputTransform::Pq), 64);
+}
+
+// ---- Luma that allows for 4:2:0's chroma --------------------------------------------------------------------------
+
+// A finished picture as a player shows it, chroma spread bilinearly: the brightness of each pixel, in codes.
+std::vector<float> shown(const std::vector<std::uint16_t>& samples, U w, U h, ir::OutputTransform t) {
+  const VideoRows m = video_rows(10, t);
+  const double kr = m.y[0] / 876., kg = m.y[1] / 876., kb = m.y[2] / 876.;
+  const bool top_left = chroma_top_left(t);
+  const auto chroma = [&](int x, int y, int c) {
+    x = std::clamp(x, 0, int(w / 2) - 1), y = std::clamp(y, 0, int(h / 2) - 1);
+    return ((samples[std::size_t(h + y) * w + 2 * x + c] >> 6) - 512) / 896.;
+  };
+  std::vector<float> out;
+  for (int y = 0; y < int(h); ++y)
+    for (int x = 0; x < int(w); ++x) {
+      const int nx = x / 2 + (x % 2 || top_left ? 1 : -1), ny = y / 2 + (y % 2 || top_left ? 1 : -1);
+      const double wx = !top_left ? .25 : x % 2 ? .5 : 0, wy = !top_left ? .25 : y % 2 ? .5 : 0;
+      double c[2];
+      for (int k = 0; k < 2; ++k)
+        c[k] = (1 - wy) * ((1 - wx) * chroma(x / 2, y / 2, k) + wx * chroma(nx, y / 2, k)) +
+               wy * ((1 - wx) * chroma(x / 2, ny, k) + wx * chroma(nx, ny, k));
+      const double luma = ((samples[std::size_t(y) * w + x] >> 6) - 64) / 876., b = luma + 2 * (1 - kb) * c[0], r = luma + 2 * (1 - kr) * c[1];
+      out.push_back(876 * reference::brightness(t, {float(r), float((luma - kr * r - kb * b) / kg), float(b)}));
+    }
+  return out;
+}
+
+// Of edges between two colours, a soft one, a line, and noise: a pixel is shown nearer to its own brightness than with the
+// frame's own luma, and where the frame has no hue its luma is the matrix's.
+TEST(OutputReference, LumaAllowsForTheChromaAboutIt) {
+  constexpr U w = 64, h = 48;
+  for (const auto t : {ir::OutputTransform::Srgb, ir::OutputTransform::Rec709, ir::OutputTransform::DisplayP3, ir::OutputTransform::Pq}) {
+    double most = 0, plain_sum = 0, sum = 0;
+    std::uint64_t s = 11;
+    const auto draw = [&] {
+      s = s * 6364136223846793005ull + 1442695040888963407ull;
+      return double(s >> 40) / double(1ull << 24);
+    };
+    for (U k = 0; k < 96; ++k) {
+      const bool grey = k % 4 == 3, noise = k % 8 == 6, line = k % 2;
+      reference::Picture p{w, h, std::vector<float>(std::size_t(w) * h * 4, 1.f)};
+      double c[2][3];
+      for (auto& colour : c)
+        for (double& v : colour) v = k % 3 ? draw() : std::round(draw());
+      const double way = draw() * 6.2832, off = draw() * 8 - 4;
+      for (U y = 0; y < h; ++y)
+        for (U x = 0; x < w; ++x) {
+          const double d = (x - w / 2.) * std::cos(way) + (y - h / 2.) * std::sin(way) + off, much = std::clamp(line ? 1.5 - std::abs(d) : d + .5, 0., 1.);
+          for (int i = 0; i < 3; ++i) {
+            const int from = grey ? 0 : i;
+            const double v = noise ? draw() : c[0][from] * (1 - much) + c[1][from] * much;
+            p.rgba[(std::size_t(y) * w + x) * 4 + i] = float(v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4));
+          }
+        }
+      const auto samples = reference::p010(p, t);
+      auto plain = samples;
+      std::vector<float> want;
+      const VideoRows m = video_rows(10, t);
+      for (std::size_t i = 0; i < std::size_t(w) * h; ++i) {
+        const float* lin = &p.rgba[4 * i];
+        const std::array<float, 3> v = t == ir::OutputTransform::Srgb
+                                           ? std::array{reference::srgb_value(lin[0]), reference::srgb_value(lin[1]), reference::srgb_value(lin[2])}
+                                           : reference::output_value(t, lin);
+        plain[i] = std::uint16_t(std::uint16_t(std::floor(((v[0] * m.y[0] + v[1] * m.y[1]) + v[2] * m.y[2]) + m.y[3] + .5f)) << 6);
+        want.push_back(876 * reference::brightness(t, v));
+      }
+      if (grey) {
+        ASSERT_EQ(samples, plain) << ir::name(t) << " " << k;
+        continue;
+      }
+      const auto before = shown(plain, w, h, t), after = shown(samples, w, h, t);
+      for (std::size_t i = 0; i < want.size(); ++i) {
+        const double was = std::abs(before[i] - want[i]), is = std::abs(after[i] - want[i]);
+        plain_sum += was * was, sum += is * is;
+        most = std::max(most, is - was);
+      }
+    }
+    std::printf("[outputs] %s: brightness off by %.2f codes (rms) with the frame's own luma, by %.2f with ours; a pixel worse by %.1f at most\n",
+                std::string(ir::name(t)).c_str(), std::sqrt(plain_sum / (w * h * 72)), std::sqrt(sum / (w * h * 72)), most);
+    EXPECT_LT(sum * 4, plain_sum) << ir::name(t);
+  }
 }
 
 // A preset asks for its output by name, and its lines then name the kinds that draw it. sRGB's stay what they were.

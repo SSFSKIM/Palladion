@@ -104,7 +104,7 @@ struct OverlayPush {
     uint height;
     uint4* tiles;  // csOverlayTiled
     uint shift;    // px that the lower half of it has gone to the left
-    uint pad;
+    uint grey;     // not 0: its colours have no hue
 };
 [[vk::push_constant]] ConstantBuffer<OverlayPush> gOverlay;
 
@@ -120,7 +120,8 @@ uint4 inkAt(uint2 xy) {
     const float4 b = kind == 2u ? float4(draw(i, 41u), draw(i, 42u), draw(i, 43u), i % 5u == 0u ? 1.0 : 0.0) : float4(a);
     // Some have added light: more colour than alpha, or a colour and no alpha at all.
     const float light = pcg(i ^ 0x2545f491u) % 4u == 0u ? 1.0 : 0.0;
-    const float3 rgb = a * float3(draw(i, 44u), draw(i, 45u), draw(i, 46u)) + light * float3(draw(i, 47u), draw(i, 48u), draw(i, 49u));
+    float3 rgb = a * float3(draw(i, 44u), draw(i, 45u), draw(i, 46u)) + light * float3(draw(i, 47u), draw(i, 48u), draw(i, 49u));
+    if (gOverlay.grey != 0u) rgb = rgb.xxx;
     return uint4(halves(float4(min(rgb, 1.0), a)), halves(b));
 }
 struct Ink : IInk {

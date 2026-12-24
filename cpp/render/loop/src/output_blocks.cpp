@@ -64,13 +64,27 @@ double pq(double v) {
   return std::pow((3424.0 / 4096.0 + 2413.0 / 128.0 * p) / (1.0 + 2392.0 / 128.0 * p), 2523.0 / 32.0);
 }
 
+double srgb_light(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); }
+double gamma24_light(double v) { return std::pow(v, 2.4); }
+double pq_light(double v) {
+  const double p = std::pow(v, 32.0 / 2523.0);
+  return std::pow(std::max(p - 3424.0 / 4096.0, 0.0) / (2413.0 / 128.0 - 2392.0 / 128.0 * p), 16384.0 / 2610.0) * 10000.0 / kPqWhiteNits;
+}
+
 struct Curve {
   double (*encode)(double);
+  double (*light)(double);  // its inverse
   double most;  // the largest value it takes
   int first;    // the power of two at which its segments begin
 };
 
-std::vector<float> block_of(const Primaries& to, const Curve& curve, bool top_left) {
+// The weights by which a matrix makes luma of R'G'B': BT.709's, and BT.2020's.
+struct Luma {
+  double r, g, b;
+};
+constexpr Luma k709{0.2126, 0.7152, 0.0722}, k2020{0.2627, 0.6780, 0.0593};
+
+std::vector<float> block_of(const Primaries& to, const Curve& curve, bool top_left, const Luma& by) {
   // The same primaries need no rounding.
   constexpr Matrix same{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
   const Matrix m = &to == &kSrgbPrimaries ? same : inverse(xyz_of(to)) * xyz_of(kSrgbPrimaries);
@@ -94,6 +108,9 @@ std::vector<float> block_of(const Primaries& to, const Curve& curve, bool top_le
   out[10] = std::bit_cast<float>(std::bit_cast<std::uint32_t>(std::ldexp(1.0f, curve.first)) >> 18);
   out[11] = std::bit_cast<float>(count);
   out[12] = std::bit_cast<float>(std::uint32_t(top_left));
+  for (int i = 0; i < 3; ++i) out[13 + i] = float(xyz_of(to)[1][i]);  // the brightness of each primary
+  out[16] = float(by.r / by.g), out[17] = float(by.b / by.g);
+  for (std::uint32_t i = 0; i <= kLightSteps; ++i) out.push_back(float(curve.light(double(i) / kLightSteps)));
   return out;
 }
 
@@ -103,9 +120,9 @@ bool chroma_top_left(OutputTransform t) { return t == OutputTransform::Pq; }
 
 std::span<const float> output_block(OutputTransform t) {
   static const std::array<std::vector<float>, 3> blocks{
-      block_of(kSrgbPrimaries, {gamma24, 1.0, -35}, chroma_top_left(OutputTransform::Rec709)),
-      block_of(kP3Primaries, {srgb, 1.0, -9}, chroma_top_left(OutputTransform::DisplayP3)),
-      block_of(k2020Primaries, {pq, kPqPeakNits / kPqWhiteNits, -30}, chroma_top_left(OutputTransform::Pq))};
+      block_of(kSrgbPrimaries, {gamma24, gamma24_light, 1.0, -35}, chroma_top_left(OutputTransform::Rec709), k709),
+      block_of(kP3Primaries, {srgb, srgb_light, 1.0, -9}, chroma_top_left(OutputTransform::DisplayP3), k709),
+      block_of(k2020Primaries, {pq, pq_light, kPqPeakNits / kPqWhiteNits, -30}, chroma_top_left(OutputTransform::Pq), k2020)};
   if (t == OutputTransform::Srgb) throw std::logic_error("sRGB's own kernels take no block");
   return blocks.at(std::size_t(t) - 1);
 }

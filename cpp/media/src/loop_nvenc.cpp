@@ -59,9 +59,13 @@ struct Quantizer {
 // PQ has the range of a graphic's colours in about a third of the codes that sRGB gives it, so an error of one code is seen
 // sooner. At these, patches of 4,160 colours come out as near as its codes can hold them, and a drawn scene's file is as
 // large as sRGB's or up to twice that. Any larger, or with chroma's equal to luma's, some are past a CIEDE2000 of 1.
+// In the other outputs with 10 bits, most of what is left of an error in colour is chroma's: with a little less for luma and
+// more for chroma CIEDE2000 falls by 30% in as many bytes (docs/doperpowers/plans/2026-12-24-c12-n4-encoder-quality.md).
+// With 8 bits the samples' own steps are most of the error, and chroma's bytes buy little.
 Quantizer quantizer(const LoopEncoderOptions& o) {
-    if (o.format.output != ir::OutputTransform::Pq) return {o.qp, 0};
-    return {o.qp - std::min(o.qp, 6u), -3};
+    if (o.format.output == ir::OutputTransform::Pq) return {o.qp - std::min(o.qp, 6u), -3};
+    if (o.format.bits == 10) return {std::min(o.qp + 1, 51u), -6};
+    return {o.qp, 0};
 }
 // Frames between key frames.
 uint32_t keyInterval(const LoopEncoderOptions& o) {
