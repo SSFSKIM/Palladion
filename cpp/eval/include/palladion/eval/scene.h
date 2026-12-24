@@ -149,7 +149,8 @@ struct EvaluatedPath {
   };
   Refusal refusal = Refusal::Unresolved;  // read only where `complete` is false
   /// Where its curves were cut into shorter ones, how many each became (package.fbs PathVerbs.pieces); null where none
-  /// was. Only the path operations read it (path_ops.h), and what they make has none.
+  /// was. The path operations (path_ops.h) cut and warp by it, and a captured outline pairs by it (outline_capture.h).
+  /// What a dash makes has none.
   std::shared_ptr<const std::vector<std::uint32_t>> pieces = nullptr;
 };
 

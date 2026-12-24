@@ -68,11 +68,12 @@ class Lens:
 
     def _runs(self, play, item) -> bool:
         """Whether `item` begins while `play`, another one, runs, and what `play` puts in the other's place has it by
-        then. Two replacements that begin at once each find the one they replace."""
+        then. What puts one thing in another's place finds both as they are, though another such play begins with it."""
         shapes = self.compiler.shapes
         return not (play is item or self.compiler._holds(play, item) or self.compiler._holds(item, play)
                     or shapes.began(item, play) or shapes.over(play, item) or shapes.beside(play)
-                    or _replaces(item) and not shapes.began(play, item))
+                    or (_replaces(item) or getattr(item, "_changes_shape", False) or hasattr(item, "_takes_place_of"))
+                    and not shapes.began(play, item))
 
     def at(self, item, handle, *, kind="start"):
         """Resolve lists and members separately: another collection still holds its original identity."""
@@ -227,7 +228,7 @@ class Lens:
             nodes += _subtree(view)
         # What a replacement draws itself shows while it plays, and reads its two ends for that.
         drawn_by = {id(n): it for it in compiler.items if getattr(it, "_own_changes", None) is not None
-                    for n in _subtree(it._between.node)} | compiler.__dict__.get("_kept_for", {})
+                    for m in it._between.submobjects for n in _subtree(m.node)} | compiler.__dict__.get("_kept_for", {})
         for node in nodes:
             check(node, _stated_exprs(node), drawn_by.get(id(node)))
             for clip in node.clips():
