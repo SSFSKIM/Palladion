@@ -62,9 +62,9 @@ Brought join(std::span<const Brought> all) {
   return {exprnodes::Package::join(formulas), package::Package::join(shaders)};
 }
 
-SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named)
+SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named, Ahead ahead)
     : scene(std::move(opened)), name(!named.empty() || !scene ? std::move(named) : scene->container().package_hash.hex()),
-      brought(made.formulas ? std::move(made) : brought_by(scene)) {}
+      brought(made.formulas ? std::move(made) : brought_by(scene)), ahead_(std::move(ahead)) {}
 
 bool keeps_layers(const graph::ResolvedPreset& preset) {
   return preset.group("engine.overlay2d") == coverage2d::kGroup && preset.group(coverage2d::kLayerKind) == coverage2d::kGroup;
@@ -149,6 +149,8 @@ std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t 
 
 std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, const Blur& blur,
                                                                      ir::Diagnostics& diagnostics) {
+  if (ahead_)
+    if (auto made = ahead_(frame)) return made;
   std::optional<Describer> worker;
   {
     std::lock_guard lock(mutex_);

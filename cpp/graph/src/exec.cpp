@@ -87,7 +87,7 @@ gpu::PassEncoder* RecordContext::open() const {
 }
 
 TableRow RecordContext::table(const gpu::PassEncoder& encoder) const {
-  if (!tmpl.table) return {};
+  if (!tmpl.table || sizes.lacks(*tmpl.table)) return {};
   if (recording.pretends_) {  // memory of the context's own: an empty row would say that there is nothing to record
     const std::uint64_t bytes = sizes.slots[*tmpl.table];
     recording.row_.resize(bytes + kTableAlign);
