@@ -9,6 +9,7 @@
 
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/scene/encoder.h"
 
@@ -92,7 +93,6 @@ struct Alike {
 };
 template <class F>
 Alike alike(std::span<const scene::Draw3* const> draws, const std::function<std::size_t(const ir::Hash&)>& bytes, F&& takes) {
-  static const double kTogether = std::getenv("TOGETHER") ? std::atof(std::getenv("TOGETHER")) * 1048576 : double(rays::kTogether);
   // Whether a group ends with this mesh: a chance as large as its part of a whole group, thrown by its own hash.
   const auto ends = [&](const ir::Hash& mesh, std::size_t size) {
     std::uint32_t thrown;
@@ -110,7 +110,7 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::function<std:
     const scene::Draw3& draw = *draws[i];
     if (draw.kind != scene::Draw3::Kind::Mesh || draw.translucent || draw.model.empty() || !takes(i)) continue;
     const std::size_t size = bytes ? bytes(draw.mesh) : 0;
-    if (double(size) > kTogether / 4) continue;
+    if (size > kTogether / 4) continue;
     std::uint64_t words[sizeof(scene::Pose) / 8], hash = draw.model.size();
     std::memcpy(words, draw.model.data(), sizeof words);
     for (const std::uint64_t w : words) hash = std::rotl((hash ^ w) * 0x9E3779B97F4A7C15ull, 29);
@@ -266,7 +266,7 @@ void register_kinds(Registry& r) {
   data.name = "surface";
   surface.inputs = {data};
   surface.params = {param("u_samples", ParamType::U32), param("v_samples", ParamType::U32), param("leaf_steps", ParamType::U32, true),
-                    param("moments", ParamType::U32, true), param("opaque", ParamType::Bool)};
+                    param("moments", ParamType::U32, true), param("opaque", ParamType::Bool), param("offset", ParamType::U32)};
   add(std::move(surface));
   NodeKind scene;
   scene.id = kSceneRays;
@@ -278,6 +278,21 @@ void register_kinds(Registry& r) {
 }
 
 NodeRef add_scene(GraphBuilder& b, const Casters& c) {
+  // Which of the nodes that evaluate the frame's formula surfaces each one's streams are in, and where.
+  struct Streams {
+    std::uint32_t node = 0;
+    std::uint64_t offset = 0;
+  };
+  std::unordered_map<std::uint32_t, Streams> streams;
+  std::vector<Input> evaluated;
+  if (std::ranges::any_of(c.parts, [](const Casters::Part& p) { return !p.mesh; })) {
+    evaluated = formula_surfaces(b, *c.description->scene3);
+    std::uint32_t node = 0;
+    for (const exprnodes::Group& g : exprnodes::groups_of(*c.description->scene3)) {
+      for (const exprnodes::Member& m : g.members) streams.emplace(m.draw, Streams{node, m.offset});
+      ++node;
+    }
+  }
   std::vector<Input> parts;
   parts.reserve(c.parts.size());
   for (const Casters::Part& p : c.parts) {
@@ -286,11 +301,11 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
       parts.push_back(Input::of(b.add(kMeshRays, {Value::of(p.meshes), Value::boolean(p.opaque), Value::u32(std::uint32_t(p.more.size()) + 1)})));
     } else {
       const scene::Kernel& k = draw.kernel;
-      const NodeRef streams = b.add(kExprSurface, expr_surface_params(k));
+      const Streams& at = streams.at(p.draw);
       parts.push_back(Input::of(b.add(kSurfaceRays,
                                       {Value::u32(k.u_samples), Value::u32(k.v_samples), Value::u32(std::max(1u, leaf_steps(k))),
-                                       Value::u32(c.moments), Value::boolean(p.opaque)},
-                                      {{Input::of(streams)}})));
+                                       Value::u32(c.moments), Value::boolean(p.opaque), Value::u32(std::uint32_t(at.offset))},
+                                      {{evaluated.at(at.node)}})));
     }
   }
   return b.add(kSceneRays, {Value::of(c.key), Value::u32(std::uint32_t(c.placed.size()))}, {std::move(parts)});

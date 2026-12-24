@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-#include "frame_light.h"
+#include "../src/frame_light.h"
 #include "palladion/ir/light.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"

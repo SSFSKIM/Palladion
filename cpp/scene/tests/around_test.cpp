@@ -2,10 +2,12 @@
 // says the same of them whoever describes it.
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <random>
 
 #include "around.h"
 #include "corpus.h"
+#include "palladion/scene/bridge.h"
 
 namespace palladion::scene::test {
 namespace {
@@ -157,6 +159,36 @@ TEST(SceneAround, AFrameSaysTheSameWhoeverDescribesIt) {
     EXPECT_EQ(again->digest, d[std::size_t(f)]->digest) << f;
     EXPECT_EQ(keys_of(*again->around), keys_of(*d[std::size_t(f)]->around)) << f;
     if (f % 10 == 0) EXPECT_EQ(w.describe_oracle(f, {1})->digest, again->digest) << f;
+  }
+}
+
+// Glass is what is never opaque, however it comes and goes; a thing that only fades is not, and nothing opaque is.
+TEST(SceneAround, GlassIsWhatIsNeverOpaque) {
+  Room s;
+  const auto fades = [&](std::uint32_t n, double to) { s.tween(n, P::Opacity, s.span(20, 40), constant({0}), constant({to})); };
+  std::map<std::uint32_t, bool> want;  // by entity, one more than the node
+  const auto pane = s.thing(0, 0, 1), late = s.thing(0, 0, 2), solid = s.thing(0, 0, 3), inside = s.thing(0, 0, 4), covered = s.thing(0, 0, 5);
+  s.base(pane, P::Opacity, constant({.3})), want[pane + 1] = true;
+  fades(late, .4), s.base(late, P::Opacity, constant({.4})), want[late + 1] = true;
+  fades(solid, 1), want[solid + 1] = false;
+  // Below one that fades, by its own.
+  s.pkg->composition->nodes[inside]->parent = std::int32_t(solid), s.base(inside, P::Opacity, constant({.5})), want[inside + 1] = true;
+  s.pkg->composition->nodes[covered]->parent = std::int32_t(solid), want[covered + 1] = false;
+  const auto o = s.open(80);
+  Worker w(o);
+  for (const std::int64_t f : {40, 70}) {
+    ir::Diagnostics x;
+    const auto d = w.describe(f, {1}, x);
+    ASSERT_TRUE(d) << messages(x);
+    std::size_t clear = 0;
+    for (const Draw3& draw : d->scene3->draws) {
+      clear += draw.translucent;
+      EXPECT_EQ(draw.glass, draw.translucent && want.at(draw.entity)) << f << ": " << draw.entity;
+    }
+    EXPECT_EQ(clear, f == 40 ? 5u : 3u);
+    const auto back = describe_snapshot(to_snapshot(*d), x);
+    ASSERT_TRUE(back) << messages(x);
+    EXPECT_EQ(back->scene3->hash, d->scene3->hash);
   }
 }
 

@@ -56,7 +56,10 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
     report.json        each job's result, diagnostics, timings, and the client's report lines;
                        `builder`: whether the script ran in a fresh Python or in the spare one
                        `palladion preview` keeps (spare.py), and the seconds it took from the SDK's
-                       import, or from the spare taking it, to `palladion.run`
+                       import, or from the spare taking it, to `palladion.run`; and `where` they went,
+                       function by function, when the scene took more than 5 s to reach the build,
+                       which the run prints too (palladion/core/watch.py). `cached`: what each function
+                       marked `P.cached` saved or why it can't be kept (palladion/results)
 
 The frame cache (FD6, FD14) is the present renderer's; the frame loop, which draws the frame, the sheet
 and the video on Linux ($PALLADION_FRAME_PATH, `.doperpowers/repo-facts.md`), keeps no frames. Every job of
@@ -67,6 +70,10 @@ with `--cache-write` (a cold write still costs too much beside an encode). `--no
 reads nor writes it. It holds at most 10 GB ($PALLADION_FRAME_CACHE_GB), the frames served longest ago
 going first. The cache root is $PALLADION_CACHE_DIR, else .palladion-cache/ at the project root.
     requests.json      the request manifest, when the scene has something a project scopes
+
+Kept results: a function of the script marked `@P.cached` is computed once, and its result kept
+under the cache root's results/ by all it was computed from (palladion/results). They hold at most 4 GB
+($PALLADION_RESULTS_GB). `--no-cache` neither reads nor writes them.
 
 The chunk store (C7): --encode makes the picture in chunks cut where beats start or end, and keeps
 each under the cache root's chunks/ by its frames' keys, with the finished sound beside them. After an
@@ -143,9 +150,10 @@ from typing import NoReturn
 
 import flatbuffers
 
+from palladion import results
 from palladion.client import Client, DaemonError, JobFailed, Roots
 from palladion.client.client import BuildMismatch, renderer_asked
-from palladion.core import invocation
+from palladion.core import invocation, watch
 from palladion.core.invocation import scene_script
 from palladion.client.verify import VerifyError, parse_schema, verify
 from palladion.expr._nodes import report as expression_nodes
@@ -282,7 +290,8 @@ def _parser(strict: bool) -> _Parser:
     p.add_argument("--shutter-steps", type=_up_to(8), default=0, metavar="N",
                    help="plain steps, 1 to 8, for a certain number of them: over --shutter-angle, or 180 degrees; 1 is no blur")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
-    p.add_argument("--no-cache", action="store_true", help="read and write neither the frame cache nor the chunk store")
+    p.add_argument("--no-cache", action="store_true",
+                   help="read and write neither the frame cache, the chunk store nor the results P.cached keeps")
     p.add_argument("--cache-write", action="store_true",
                    help="--encode also writes the frame cache (it reads it whenever the cache is on)")
     p.add_argument("--sink", choices=("hardware", "readback"), default="hardware",
@@ -1467,6 +1476,15 @@ def _constructed(runner: Runner, scene, script: Path, out: Path, flags: argparse
         raise
 
 
+def _tell_the_time(report: dict | None = None) -> None:
+    """Says where a slow script's time went, and what its marked functions (`P.cached`) saved; once."""
+    hint = "" if results.marked() else "    A function that only computes numbers is computed once if it is marked @P.cached."
+    where, kept = watch.end(hint), results.end()
+    if report is not None:
+        report["builder"] |= where
+        report |= kept
+
+
 def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | None = None) -> int:
     """Builds `scene` through the daemon and makes the artifacts the command line asks for;
     exits the process with the run's status (returns it when `argv` is given, for tests).
@@ -1481,7 +1499,11 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
 
         flags = main_flags(argv)
         if flags.scene is None:
+            _tell_the_time()
             return run_film(scene, argv, script)
+        if os.environ.get(FILM_SHOT):  # what came before is every shot's, and the film's own run says it
+            watch.begin()
+            results.begin()
         if argv is not None:  # this process goes on after it
             try:
                 return run(pick(scene, flags, argv, script), argv, script=script)
@@ -1571,6 +1593,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 runner.first_frame(alone, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
             wire = to_wire()
+        _tell_the_time(runner.report)
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
         if _measured is not None:
             _measured.save()
@@ -1631,6 +1654,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         print(f"palladion: the daemon's reply does not verify: {e}", file=sys.stderr)
         status = EXIT_DAEMON
     finally:
+        _tell_the_time(runner.report)  # where the scene was refused after a long wait
         runner.first_over()  # its picture stands beside an error elsewhere in the scene
         if provide:
             set_measure_provider(None)

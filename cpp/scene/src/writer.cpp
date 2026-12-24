@@ -223,6 +223,8 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
           origin_ = {cam[12], cam[13], cam[14]};
         }
         tier1_first();
+        effects_finite_ = true;
+        if (o_.shaders) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc->node(i)[id][x]; }, effects_finite_);
       }
       sections_at(*sc);
       ctx_.counts->sections_ns +=
@@ -259,7 +261,8 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   std::vector<Hash> steps;
   steps.reserve(d->overlay.size());
   for (const auto& s : d->overlay) steps.push_back(s->hash);
-  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look);
+  d->effects = std::move(effects_);
+  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look, d->effects);
   if (pin) d->pins.push_back(std::move(pin));
   if (ctx_.block) d->pins.push_back(ctx_.block);
   return d;
@@ -2902,6 +2905,7 @@ std::optional<Draw3> Writer::draw3d(std::uint32_t i) {
   }
   d.double_sided = p.double_sided;
   d.casts_shadows = p.casts_shadows && d.domain == S::RadiometricDomain::SceneReferred;
+  d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && e_.never_opaque(i);
   return d;
 }
 

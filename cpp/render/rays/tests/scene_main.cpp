@@ -37,11 +37,11 @@ Asked asked;
 
 struct Opened {
   std::shared_ptr<source::SceneWorkers> workers;
-  eval::Shutter shutter;
+  source::Blur blur;
   regions::ResourceFn resources;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame) const {
     ir::Diagnostics diagnostics;
-    auto d = workers->describe(frame, {shutter}, diagnostics);
+    auto d = workers->describe(frame, blur, diagnostics);
     EXPECT_FALSE(diagnostics.has_errors());
     return d;
   }
@@ -55,7 +55,7 @@ void opened(const World& w, Opened& o) {
   o.workers = std::make_shared<source::SceneWorkers>(scene);
   auto settings = *w.settings;
   settings.shutter_angle = asked.steps > 1 ? 180 : settings.shutter_angle;
-  o.shutter = eval::Shutter::of(settings);
+  o.blur.shutter = eval::Shutter::of(settings);
   o.resources = [scene](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); };
 }
 
@@ -84,7 +84,7 @@ void check(World& w, const Opened& o) {
     Rays rays(U(frame) + 1);
     const auto first = rays.from_camera(*d->view, 1500);
     w.ask->rays = first;
-    ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->formulas, 0, true));
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->brought.formulas, 0, true));
     const Oracle oracle(d, o.resources, w.ask->streams, asked.steps);
     const auto met = oracle.ask(first);
     const auto take = [&](const std::vector<Ray>& r, const std::vector<Answer3>& a) {
@@ -95,7 +95,7 @@ void check(World& w, const Opened& o) {
     take(first, met);
     w.ask->rays = rays.onward(first, met, light_of(*d->scene3));
     if (!w.ask->rays.empty()) {
-      ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->formulas, 1, true));
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->brought.formulas, 1, true));
       take(w.ask->rays, oracle.ask(w.ask->rays));
     }
     triangles = std::max(triangles, oracle.triangles()), placed = std::max(placed, casters->placed.size());
@@ -143,7 +143,7 @@ void time(World& w, const Opened& o) {
         w.ask->light[i] = float(light[i] / n);
       }
     }
-    ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->formulas, k, false, asked.moments));
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->brought.formulas, k, false, asked.moments));
     if (k < 2) continue;  // the first builds the meshes, the second meets memory still cold
     cast.push_back(ms(t1 - t0)), key.push_back(ms(t2 - t1)), prepared.push_back(w.prepared), recorded.push_back(w.recorded);
 std::map<std::string, double> frame;
@@ -172,10 +172,10 @@ TEST(Package, Rays) {
     source::SceneWorkers workers(scene);
     schema::PresetSettingsT settings;
     settings.shutter_steps = asked.steps, settings.shutter_angle = 180;
-    const eval::Shutter shutter = eval::Shutter::of(settings);
+    const source::Blur blur{eval::Shutter::of(settings)};
     std::vector<double> first, again;
     for (U k = 0; k < asked.frames; ++k) {
-      const auto d = workers.describe(scene->duration() / 2 + k, {shutter}, diagnostics);
+      const auto d = workers.describe(scene->duration() / 2 + k, blur, diagnostics);
       for (auto* to : {&first, &again}) {
         const auto t0 = Clock::now();
         const auto c = Casters::of(d, asked.steps, asked.moments);

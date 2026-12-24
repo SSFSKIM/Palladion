@@ -51,7 +51,7 @@ static_assert(sizeof(Ray) == 48 && sizeof(Hit) == 16);
 struct Ask {
   std::vector<Ray> rays;
   std::vector<Hit> hits;
-  std::map<U, std::vector<float>> streams;  // by draw: a formula surface's product (expr.streams.v1)
+  std::map<U, std::vector<float>> streams;  // by draw: a formula surface's own, of its node's product (expr.streams.v1)
   // In place of `rays`, a picture of a ray to the scene and one to the light, not read back.
   U width = 0, height = 0;
   float corner[4]{}, across[4]{}, down[4]{}, eye[4]{}, light[4]{};
@@ -135,10 +135,8 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
     const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
     s.slots = {std::max<A>(ask->rays.size() * sizeof(Ray), 48), std::max<A>(A(scene.draw_count) * 4, 4),
                std::max<A>(ask->rays.size() * sizeof(Hit), 4)};
-    scene.each_draw([&](U, const scene::Draw3& d) {
-      if (d.kind == scene::Draw3::Kind::Kernel && s.slots.size() < c.fragment.slots.size())
-        s.slots.push_back(exprnodes::streams_layout(d.kernel.u_samples, d.kernel.v_samples, U(d.kernel.params.size() / d.kernel.leaf_count)).bytes());
-    });
+    for (const exprnodes::Group& g : exprnodes::groups_of(*regions::FrameContext::from(c.frame).description->scene3))
+      if (s.slots.size() < c.fragment.slots.size()) s.slots.push_back(g.bytes);
     return s;
   };
   i.exec.cpu = [ask](const CpuContext& c) {
@@ -260,22 +258,21 @@ struct World {
     std::shared_ptr<const Plan> plan;
     std::shared_ptr<const loop::ResidentSet> residents;
     std::shared_ptr<const regions::FrameContext> context;
-    std::vector<U> streamed;  // the draws whose streams are read back
+    std::vector<exprnodes::Group> streamed;  // the surfaces whose streams are read back
     std::shared_ptr<const Casters> casters;
   };
   void make(Made& m, loop::ResidentStore& meshes, const std::shared_ptr<const scene::FrameDescription>& desc,
             const regions::ResourceFn& resources, std::shared_ptr<const exprnodes::Package> formulas, U camera, bool streams, U moments,
             bool output = false) const {
-    const auto casters = Casters::of(desc, steps, moments);
+    Casters::Choice choice;
+    choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
+    const auto casters = Casters::of(desc, steps, moments, choice);
     ASSERT_TRUE(casters);
     m.casters = casters;
     GraphBuilder b(*registry);
     const NodeRef scene = add_scene(b, *casters);
     std::vector<Input> products;
-    if (streams)
-      for (U k = 0; k < desc->scene3->draw_count; ++k)
-        if (const auto& draw = desc->scene3->draw(k); draw.kind == scene::Draw3::Kind::Kernel)
-          products.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel)))), m.streamed.push_back(k);
+    if (streams) products = formula_surfaces(b, *desc->scene3), m.streamed = exprnodes::groups_of(*desc->scene3);
     const NodeRef cast = b.add(asker, {Value::u32(camera)}, {{Input::of(scene)}, products});
     b.picture(cast);
     if (ids) b.root(RootKind::Ids, cast);
@@ -348,7 +345,7 @@ struct World {
     return out;
   }
 
-  void run(const Instance& inst, InstanceContext& ctx, const std::vector<U>& streamed, std::vector<UnitOutcome>& outcomes) {
+  void run(const Instance& inst, InstanceContext& ctx, const std::vector<exprnodes::Group>& streamed, std::vector<UnitOutcome>& outcomes) {
     std::string why;
     std::vector<std::shared_ptr<gpu::Recording>> recordings;
     std::vector<std::uint8_t> bad(inst.units.size());
@@ -388,9 +385,11 @@ struct World {
             ask->hits.resize(ask->rays.size());
             if (!ask->hits.empty()) std::memcpy(ask->hits.data(), bytes.data(), ask->hits.size() * sizeof(Hit));
           } else {
-            auto& to = ask->streams[streamed.at(site.component - 3)];
-            to.resize(bytes.size() / 4);
-            std::memcpy(to.data(), bytes.data(), bytes.size());
+            for (const exprnodes::Member& m : streamed.at(site.component - 3).members) {
+              auto& to = ask->streams[m.draw];
+              to.resize(m.layout.bytes() / 4);
+              std::memcpy(to.data(), bytes.data() + m.offset, m.layout.bytes());
+            }
           }
         }
       });

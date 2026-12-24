@@ -429,7 +429,7 @@ std::shared_ptr<Recording> one_pass(Fixture& f) {
     return r;
 }
 
-TEST(Group, IsOfByteRangesOfItsDeviceWithMemory) {
+TEST(Group, IsOfRangesOfItsDeviceWithMemory) {
     Fixture f, other;
     Ranges r(f.d(), 2), theirs(other.d(), 1);
     std::string why;
@@ -441,16 +441,18 @@ TEST(Group, IsOfByteRangesOfItsDeviceWithMemory) {
     EXPECT_NE(refused({r.all[0], nullptr}).find("null"), std::string::npos) << why;
     EXPECT_NE(refused({r.all[0], theirs.all[0]}).find("another device's"), std::string::npos) << why;
     auto texture = f.d().allocateTexture(f.d().residentBudget(), {Format::R8Unorm, 16, 16, 1, 1, 1, kTexSampled}, "t");
-    EXPECT_NE(refused({texture}).find("'t' is a texture"), std::string::npos) << why;
-    auto g = f.d().group(std::vector{r.all[1], r.all[0], r.all[1]}, &why);
+    EXPECT_TRUE(texture->publish());
+    auto g = f.d().group(std::vector{r.all[1], r.all[0], r.all[1], texture}, &why);
     ASSERT_TRUE(g) << why;
-    EXPECT_EQ(g->size(), 3u);
+    EXPECT_EQ(g->size(), 4u);
     auto rec = one_pass(f);
     const auto at = rec->pin(g);
-    ASSERT_EQ(at.size(), 3u);
+    ASSERT_EQ(at.size(), 4u);
     EXPECT_EQ(at[0], rec->pin(r.all[1]).address);
     EXPECT_EQ(at[1], rec->pin(r.all[0]).address);
     EXPECT_EQ(at[2], at[0]);
+    EXPECT_NE(at[3], 0u);
+    EXPECT_EQ(at[3], rec->pin(texture).handle);
     auto elsewhere = one_pass(other);
     EXPECT_TRUE(elsewhere->pin(g).empty());
     EXPECT_NE(elsewhere->refusal().find("another device's"), std::string::npos) << elsewhere->refusal();
@@ -12841,6 +12843,52 @@ TEST(FramePool, LittleLeftIsASixteenthOfTheHeapAndNoLessThanWhatTheSystemSays) {
     const std::string said = ::testing::internal::GetCapturedStderr();
     EXPECT_EQ(saidOfHeadroom(said), 1u) << "in the log: " << said;
     EXPECT_EQ(saidAt(said, "critical"), 2u) << "in the log: " << said;
+}
+
+// What an owner reckons new frames with (Budget::bound): the frame budget's limit, or less while the system leaves the
+// process little. The reclaim step that reads the budget says what it left, and a frame that waits is called with the
+// room there to see. The other budgets, and the frame budget's children, go by their limits.
+TEST(FramePool, AnOwnerReadsWhatNewFramesAreHeldTo) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    uint64_t seen = 0;  // before the device, whose end may call a waiter still registered
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& frames = f.d().frameBudget();
+    Budget* child = frames.child("edits", 32 * MiB);
+    EXPECT_EQ(frames.bound(), 64 * MiB);
+    EXPECT_EQ(f.d().reclaim().frameBound, 64 * MiB);
+    auto open = f.admit(8 * MiB);
+    ASSERT_TRUE(open);
+    f.t->memoryBudget(f.t->budgetedBytes() - 1 * MiB);
+    EXPECT_EQ(frames.bound(), 64 * MiB) << "changed between two readings";
+    const Reclaimed fell = f.d().reclaim();
+    EXPECT_EQ(fell.frameBound, 7 * MiB);
+    EXPECT_EQ(frames.bound(), 7 * MiB);
+    EXPECT_EQ(frames.bound(), f.t->framePool().bound);
+    EXPECT_EQ(frames.limit(), 64 * MiB);
+    EXPECT_EQ(child->bound(), 32 * MiB);
+    EXPECT_EQ(f.d().residentBudget().bound(), f.d().residentBudget().limit());
+    // The room an owner reckons with the limit is not there: the frame waits, and is called as the bound rises.
+    Reservation r;
+    r.scratch = 8 * MiB;
+    const Admission waiting = f.d().admit(frames, r);
+    ASSERT_FALSE(waiting.frame);
+    ASSERT_TRUE(waiting.refused.waits()) << waiting.what;
+    ASSERT_TRUE(frames.whenRoom(waiting.refused.ticket(), [&] { seen = frames.bound(); }));
+    ASSERT_EQ(seen, 0u);
+    f.t->memoryBudget(f.t->budgetedBytes() + 16 * MiB);
+    const Reclaimed rose = f.d().reclaim();
+    EXPECT_EQ(rose.frameBound, 24 * MiB);
+    EXPECT_EQ(seen, 24 * MiB) << "called before the new bound could be read, or not at all";
+    EXPECT_TRUE(f.admit(8 * MiB));
+    // An owner's lower limit is the smaller then.
+    frames.setLimit(16 * MiB);
+    EXPECT_EQ(frames.bound(), 16 * MiB);
+    frames.setLimit(64 * MiB);
+    EXPECT_EQ(frames.bound(), 24 * MiB);
+    f.t->memoryBudget(1024 * MiB);
+    EXPECT_EQ(f.d().reclaim().frameBound, 64 * MiB);
+    EXPECT_EQ(frames.bound(), 64 * MiB);
 }
 
 // The system's budget (VK_EXT_memory_budget) as each reclaim step reads it. Once it is less than the process holds,

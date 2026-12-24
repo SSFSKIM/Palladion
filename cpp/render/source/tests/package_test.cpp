@@ -21,9 +21,11 @@
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/scene/bridge.h"
 #include "scene_build.h"
 
 namespace palladion::render::source::test {
@@ -95,6 +97,30 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
   EXPECT_EQ(ctx.steps(), 2u);
   EXPECT_TRUE(ctx.single_run());  // no moving overlay, so not the general fold's larger record
   EXPECT_EQ(ctx.run_bytes(), 32u * ctx.width() * ctx.height());
+}
+
+// What the closed-form fixtures rest on (closedform.cpp): a frame given as a snapshot, with no package, is made as the
+// package's own frame is.
+TEST_F(PackageTest, AFrameGivenAsASnapshotIsMadeAsThePackagesIs) {
+  auto device = gpu::trace::TraceDevice::running(cls);
+  loop::Engine engine(*device, {});
+  PackageSource source(workers, {4}, registry, preset, engine.residents());
+  const auto own = source.describe(0, 0);
+  ASSERT_TRUE(own->refusal.empty()) << own->refusal;
+  const auto snapshot = scene::to_snapshot(*own->context->description);
+  const FrameMaker maker(registry, preset, engine.residents(), {{graph::OutputKind::Rgba8}, false, false});
+  const auto given = maker.make("a snapshot", [&](ir::Diagnostics& d) { return scene::describe_snapshot(snapshot, d); },
+                                own->context->resources, workers->brought);
+  ASSERT_TRUE(given->refusal.empty()) << given->refusal;
+  EXPECT_EQ(given->name, "a snapshot");
+  EXPECT_EQ(given->frameKey, own->frameKey);
+  EXPECT_EQ(graph::frame_key(*given->graph), graph::frame_key(*own->graph));
+  EXPECT_EQ(given->residents, own->residents);
+  const auto broken = maker.make("half of one", [&](ir::Diagnostics& d) {
+    return scene::describe_snapshot(std::span(snapshot).first(snapshot.size() / 2), d);
+  }, {}, workers->brought);
+  EXPECT_TRUE(broken->refusal.starts_with("half of one: frame description failed") && broken->refusal.contains("SNAPSHOT_INVALID"))
+      << broken->refusal;
 }
 
 TEST_F(PackageTest, NeighboursTheSceneProvesEqualAreOnePosition) {
@@ -305,9 +331,10 @@ TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) 
 
 TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
   struct Torn final : loop::ResidentStore {
-    std::shared_ptr<const loop::ResidentSet> request(const loop::ResidentRequest& r) override {
-      throw std::runtime_error("view3d.mesh " + r.contents.at(0).hex() + " is torn");
+    std::shared_ptr<const loop::ResidentSet> request(std::span<const loop::ResidentRequest> r) override {
+      throw std::runtime_error("view3d.mesh " + r[0].contents.at(0).hex() + " is torn");
     }
+    std::uint64_t sampler(const gpu::SamplerDesc&) const override { return 0; }
   };
   PackageSource source(workers, {2, -1, opened->duration()}, registry, preset, std::make_shared<Torn>());
   for (auto pos : {1u, 2u}) EXPECT_TRUE(source.describe(0, pos)->refusal.contains("duration"));
@@ -317,8 +344,9 @@ TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
   EXPECT_TRUE(refusal.contains("is torn") && refusal.contains("entity")) << refusal;
 }
 
-// Surfaces given as a formula: one node per distinct evaluation, however many draws and shutter steps read it, and the
-// scene's formulas lowered once. The trace device runs no shader, but the loop records every pass of the job.
+// Surfaces given as a formula: one node for those that hold still and one for those that change, however many draws and
+// shutter steps read them, and the scene's formulas lowered once. The trace device runs no shader, but the loop records
+// every pass of the job.
 TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   using eval::test::constant;
   eval::test::Package p;
@@ -327,7 +355,7 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   p.camera();
   const auto u = p.b.param(0), v = p.b.param(1), t = p.b.time();
   const auto moving = p.surface(0, u, v, u * v);
-  p.surface(0, u, v, u * v);       // the same evaluation at another place
+  p.surface(0, u, v, u * v);      // the same surface at another place
   p.surface(0, u, v, u * v * t);  // changes inside the shutter
   p.tween(moving, schema::PropertyId::Translation, span, constant({0, 0, 0}), constant({3, 0, 0}));
   auto package = eval::test::build(p);
@@ -341,8 +369,8 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   loop::Engine engine(*device, {});
   auto store = engine.residents();
   const auto shared = std::make_shared<SceneWorkers>(scene);
-  ASSERT_EQ(shared->formulas->surfaces().size(), 2u);
-  for (const auto& s : shared->formulas->surfaces()) EXPECT_EQ(s.error + s.tape_error, "");
+  ASSERT_EQ(shared->brought.formulas->surfaces().size(), 2u);
+  for (const auto& s : shared->brought.formulas->surfaces()) EXPECT_EQ(s.error + s.tape_error, "");
   // Eight steps, one view a fold: the views still take turns with one view's storage, as without surfaces.
   Parts parts;
   parts.reads = regions::ViewReads::ActiveTiles;
@@ -361,15 +389,15 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
     evaluated += node.kind->id == exprnodes::kKind;
     if (node.kind->id != "engine.view3d") continue;
     ++views;
-    ASSERT_EQ(node.inputs.at(0).size(), 3u);
-    EXPECT_EQ(node.inputs[0][0].node, node.inputs[0][1].node);
-    EXPECT_NE(node.inputs[0][0].node, node.inputs[0][2].node);
+    ASSERT_EQ(node.inputs.at(0).size(), 2u);
+    EXPECT_NE(node.inputs[0][0].node, node.inputs[0][1].node);
   }
   EXPECT_EQ(evaluated, 2u);
   EXPECT_EQ(views, 8u);
   ASSERT_TRUE(frame->context->producers.expressions);
-  EXPECT_EQ(frame->context->producers.expressions->nodes().size(), 2u);
+  EXPECT_EQ(frame->context->producers.expressions->groups().size(), 2u);
   EXPECT_EQ(frame->context->producers.view->view3d.list->surfaces.size(), 3u);
+  EXPECT_EQ(frame->context->producers.view->view3d.list->surface_groups, 2u);
 
   graph::InstanceContext ctx;
   ctx.device = device.get();
@@ -394,43 +422,83 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   EXPECT_EQ(recycled, 8u) << declined;
 }
 
+// Frame 0's refusal, and the kinds of its graph's nodes, by a source on a device with rays or without.
+std::pair<std::string, std::set<std::string>> graph_of(eval::test::Package& p, gpu::DeviceClass c, bool rays) {
+  p.t().root = p.frames(1);
+  auto package = eval::test::build(p);
+  if (!package) return {"no package", {}};
+  ir::Diagnostics diag;
+  const auto shared = std::make_shared<SceneWorkers>(scene::OpenedScene::open(std::move(package->file), diag));
+  auto device = gpu::trace::TraceDevice::running(c);
+  loop::Engine engine(*device, {});
+  Parts parts;
+  parts.rays = rays;
+  const auto registry = make_registry(c, parts);
+  auto facts = gpu::trace::factsFor(c);
+  facts.rays.enabled = rays;
+  std::string why;
+  auto resolved = graph::resolve_preset(graph::builtin_preset("preview", *registry).value(), *registry, c, facts, &why);
+  EXPECT_TRUE(resolved) << why;
+  PackageSource source(shared, {0}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), engine.residents());
+  const auto frame = source.describe(0, 0);
+  std::set<std::string> kinds;
+  if (frame->graph)
+    for (const auto& node : frame->graph->nodes()) kinds.insert(node.kind->id);
+  return {frame->refusal, kinds};
+}
+
 // A lamp that casts puts its shadows into the graph where the device has rays. A Vulkan device without refuses the frame by
 // name; a Mac's registry has no such nodes, and draws the lamp as it did before.
 TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
   eval::test::Package p;
-  p.t().root = p.frames(1);
   p.camera();
   p.mesh(0);
   p.light(0, schema::LightKind::Directional);
-  auto package = eval::test::build(p);
-  ASSERT_TRUE(package);
-  ir::Diagnostics diag;
-  const auto shared = std::make_shared<SceneWorkers>(scene::OpenedScene::open(std::move(package->file), diag));
-  const auto described = [&](gpu::DeviceClass c, bool rays) {
-    auto device = gpu::trace::TraceDevice::running(c);
-    loop::Engine engine(*device, {});
-    Parts parts;
-    parts.rays = rays;
-    const auto registry = make_registry(c, parts);
-    auto facts = gpu::trace::factsFor(c);
-    facts.rays.enabled = rays;
-    std::string why;
-    auto resolved = graph::resolve_preset(graph::builtin_preset("preview", *registry).value(), *registry, c, facts, &why);
-    EXPECT_TRUE(resolved) << why;
-    PackageSource source(shared, {0}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), engine.residents());
-    const auto frame = source.describe(0, 0);
-    std::set<std::string> kinds;
-    if (frame->graph)
-      for (const auto& node : frame->graph->nodes()) kinds.insert(node.kind->id);
-    return std::pair{frame->refusal, kinds};
-  };
-  const auto [with, nodes] = described(gpu::DeviceClass::VulkanCore, true);
+  const auto [with, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
   EXPECT_EQ(with, "");
   for (const char* kind : {"engine.surfaces", "engine.scene_rays", "engine.lamp_shares", "engine.lit3d"}) EXPECT_TRUE(nodes.contains(kind)) << kind;
-  EXPECT_NE(described(gpu::DeviceClass::VulkanCore, false).first.find(kNoShadows), std::string::npos);
-  const auto [mac, there] = described(gpu::DeviceClass::AppleTile, false);
+  // A large picture's surfaces share fewer rays.
+  Parts parts;
+  parts.rays = true;
+  const auto registry = make_registry(cls, parts);
+  gpu::DeviceOptions options;
+  options.rays = true;
+  auto device = gpu::trace::TraceDevice::running(cls, options);
+  for (const auto& [height, group] : {std::pair{1080u, "shared_rays.4.16"}, std::pair{2160u, "shared_rays.2.16"}}) {
+    const auto at = make_preset("preview", *registry, *device, [height = height](schema::PresetT& p) {
+      p.settings->output_height = height, p.settings->output_width = height * 16 / 9;
+    });
+    EXPECT_EQ(at->group(shadows::kLampSharesKind), group);
+  }
+  EXPECT_FALSE(nodes.contains("engine.sky_light") || nodes.contains("engine.key_light") || nodes.contains("engine.surfaces.front"));
+  const auto [without, unasked] = graph_of(p, gpu::DeviceClass::VulkanCore, false);
+  EXPECT_EQ(without, "");
+  EXPECT_FALSE(unasked.contains("engine.scene_rays") || unasked.contains("engine.lamp_shares"));
+  const auto [mac, there] = graph_of(p, gpu::DeviceClass::AppleTile, false);
   EXPECT_EQ(mac, "");
   EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
+}
+
+// So does the light from all round, which no device refuses, and what is seen through is asked for apart.
+TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
+  for (const auto kind : {schema::LightKind::Sky, schema::LightKind::Environment, schema::LightKind::Fill}) {
+    eval::test::Package p;
+    p.camera();
+    p.mesh(0);
+    const auto pane = p.mesh(0);
+    for (const auto n : {pane - 1, pane}) p.pkg->composition->nodes[n]->domain = schema::RadiometricDomain::SceneReferred;
+    p.base(pane, schema::PropertyId::Opacity, eval::test::constant({.5}));
+    p.base(p.light(0, kind), schema::PropertyId::Illuminance, eval::test::constant({1}));
+    const auto [with, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
+    EXPECT_EQ(with, "");
+    for (const char* one : {"engine.sky_light", "engine.key_light", "engine.surfaces.front", "engine.lit3d"}) EXPECT_TRUE(nodes.contains(one)) << one;
+    EXPECT_FALSE(nodes.contains("engine.lamp_shares"));
+    for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+      const auto [without, there] = graph_of(p, c, false);
+      EXPECT_EQ(without, "");
+      EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
+    }
+  }
 }
 
 // A `master` preset draws a scene's surfaces with kernels of their own: it is the same preset for every scene, and all
@@ -445,7 +513,7 @@ TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
   ASSERT_TRUE(package);
   ir::Diagnostics diag;
   const SceneWorkers curved(scene::OpenedScene::open(std::move(package->file), diag));
-  const auto plain = add_kernels(*registry, workers->formulas), own = add_kernels(*registry, curved.formulas);
+  const auto plain = add_kernels(*registry, workers->brought.formulas), own = add_kernels(*registry, curved.brought.formulas);
   EXPECT_THROW(make_preset("master-1080p", *registry, *device), std::runtime_error);
   const auto one = make_preset("master-1080p", *plain, *device), other = make_preset("master-1080p", *own, *device);
   EXPECT_EQ(one->key, other->key);
@@ -541,7 +609,7 @@ TEST_F(PackageTest, TheOverlayIsTodaysUnlessN5sIsAskedForByName) {
     };
     const auto today = make_registry(c);
     EXPECT_TRUE(today->members(overlay2d::kKind, coverage2d::kGroup).empty());
-    const auto kernels = add_kernels(*today, workers->formulas);  // the masters name a scene's own formula kernels
+    const auto kernels = add_kernels(*today, workers->brought.formulas);  // the masters name a scene's own formula kernels
     for (const char* preset : {"preview", "master-1080p", "master-4k"}) EXPECT_EQ(drawn_by(*kernels, preset), overlay2d::kGroup) << preset;
     std::set<ir::Hash> contents{today->content_hash()};
     for (const char* name : {coverage2d::kGroup, coverage2d::kFront, coverage2d::kRecords}) {

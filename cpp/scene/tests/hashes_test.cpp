@@ -727,12 +727,10 @@ TEST(SceneHashes, NoHashTellsHowDrawsStandInRuns) {
   EXPECT_NE(hash_in(32, 0), one);
 }
 
-/// What is never opaque is another draw than what fades at this frame; for an opaque one it says nothing.
+/// What is never opaque is another draw than what fades at this frame. No opaque one says it (ir::validate_snapshot).
 TEST(SceneHashes, GlassIsAnotherDrawThanWhatFades) {
   Draw3 d = World().m, glass = d;
-  d.translucent = false, glass.translucent = false, glass.glass = true;
-  EXPECT_EQ(draw3_hash(d), draw3_hash(glass));
-  d.translucent = glass.translucent = true;
+  d.translucent = glass.translucent = glass.glass = true;
   EXPECT_NE(draw3_hash(d), draw3_hash(glass));
 }
 

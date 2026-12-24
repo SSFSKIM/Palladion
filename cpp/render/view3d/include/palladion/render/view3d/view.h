@@ -36,7 +36,9 @@ struct ChunkRange {
 struct DrawSet {
   // From the store's set, or one that has all of its meshes; throws std::invalid_argument, by the mesh's name, for one
   // that is not in it.
-  static std::shared_ptr<const DrawSet> of(const scene::Scene3&, std::uint32_t steps3d, const ResourceFn&, loop::ResidentStore&);
+  // `also`: what else the frame reads, in the same set after the meshes.
+  static std::shared_ptr<const DrawSet> of(const scene::Scene3&, std::uint32_t steps3d, const ResourceFn&, loop::ResidentStore&,
+                                           std::vector<loop::ResidentRequest> also = {});
   static std::shared_ptr<const DrawSet> of(const scene::Scene3&, std::uint32_t steps3d, std::shared_ptr<const loop::ResidentSet>);
 
   struct Mesh : PackedMesh {
@@ -44,7 +46,7 @@ struct DrawSet {
   };
   std::shared_ptr<const DrawList> list;
   // The meshes the frame reads, each once and in the order of their names, so that frames which draw the same ones in
-  // another order or number read the same set. Null: it reads none.
+  // another order or number read the same set, and then what else it reads. Null: it reads nothing.
   std::shared_ptr<const loop::ResidentSet> residents;
   std::vector<Mesh> meshes;  // per draw; nothing for a surface given as a formula
   TriangleIds ids;
@@ -65,11 +67,13 @@ struct DrawSet {
 // The sets of the last frames of one scene, whose meshes come from one store. Thread-safe: its frames are made on many.
 class DrawSets {
  public:
-  std::shared_ptr<const DrawSet> of(const scene::Scene3&, std::uint32_t steps3d, const ResourceFn&, loop::ResidentStore&);
+  std::shared_ptr<const DrawSet> of(const scene::Scene3&, std::uint32_t steps3d, const ResourceFn&, loop::ResidentStore&,
+                                    std::vector<loop::ResidentRequest> also = {});
 
  private:
   static constexpr std::size_t kKept = 4;
   struct Kept {
+    std::vector<loop::ResidentRequest> also;  // with no loaders
     std::shared_ptr<const DrawSet> set;
     std::vector<std::pair<std::uint32_t, std::uint64_t>> shared;  // where a run begins that it is known to hold: scene::Run3::serial
   };
@@ -81,9 +85,10 @@ class DrawSets {
 // supplies the same description and settings to the shared FrameContext.
 // The recording borrows no worker scratch or device address.
 struct FrameData final {
-  // `kept`: the scene's, for frames that follow one another.
+  // `also`: what else the frame reads, asked for with its meshes, since a frame reads one set. `kept`: the scene's, for
+  // frames that follow one another.
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, loop::ResidentStore&,
-            DrawSets* kept = nullptr);
+            std::vector<loop::ResidentRequest> also = {}, DrawSets* kept = nullptr);
   /// Of another view that reads no mesh `of` does not read, from the set that `of` has, so that a frame which draws both
   /// reads one. Throws std::invalid_argument, by the mesh's name, for one that is not in it.
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, const FrameData& of);

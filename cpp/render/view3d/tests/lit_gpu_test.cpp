@@ -179,17 +179,15 @@ struct Reader {
     std::shared_ptr<const schema::PresetSettingsT> settings;
     ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, {.width = ask.width, .height = ask.height, .steps = U(scene::scene3_steps(*desc)), .dispatch_ns = ask.dispatch_ns}, {}, f.preset, &settings));
     GraphBuilder b(*reg);
-    std::vector<Input> formulas, shares;
-    desc->scene3->each_draw([&](U, const scene::Draw3& draw) {
-      if (draw.kind == scene::Draw3::Kind::Kernel) formulas.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
-    });
+    const std::vector<Input> formulas = formula_surfaces(b, *desc->scene3);
+    std::vector<Input> shares;
     Params view{Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(ask.step)};
     const U across = ask.width + 2 * ask.margin, down = ask.height + 2 * ask.margin;
     Params wide = view;
     if (ask.margin) wide.push_back(Value::u32(across)), wide.push_back(Value::u32(down)), view.push_back(Value::u32(ask.light));
     const auto found = b.add(ask.margin ? kWideSurfaces : kSurfaces, wide, {formulas});
     if (ask.shares) shares.push_back(Input::of(b.add(kShares, {Value::u32(*ask.shares)}, {{Input::of(found)}})));
-    const auto drawn = ask.lit ? b.add(ask.margin ? kWideLit : kLit, view, {formulas, {Input::of(found)}, shares, {}}) : b.add("engine.view3d", view, {formulas});
+    const auto drawn = ask.lit ? ask.margin ? b.add(kWideLit, view, {formulas, {Input::of(found)}, shares, {}}) : b.add(kLit, view, {formulas, {Input::of(found)}, shares, {}, {}, {}, {}}) : b.add("engine.view3d", view, {formulas});
     b.picture(b.add(ask.margin ? kReadWide : kRead, {}, {{Input::of(drawn)}, {Input::of(found)}}));
     f.built = b.build();
     ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;

@@ -16,6 +16,7 @@
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/package/node.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/sky/sky.h"
@@ -44,6 +45,11 @@ void register_overlay(graph::Registry& r, const std::string& name) {
     if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
 
+void register_two_views(graph::Registry& r, bool under = true) {
+  view3d::register_shutter(r, 64, under);
+  if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r);
+}
+
 }  // namespace
 
 std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cls, const Parts& parts) {
@@ -51,6 +57,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   graph::register_today_kinds(r);
   exprnodes::register_kind(r);
   exprnodes::register_tape(r);
+  package::register_kinds(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
@@ -68,7 +75,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     regions::register_composite(r, parts.reads);
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
-  if (parts.two_views) view3d::register_shutter(r, 64, parts.under);
+  if (parts.two_views) register_two_views(r, parts.under);
   register_overlay(r, parts.overlay);
   if (parts.outputs) {
     parts.outputs(r);
@@ -87,9 +94,16 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
   return r.freeze();
 }
 
+std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::RegistrySnapshot& base,
+                                                           std::shared_ptr<const package::Package> shaders) {
+  graph::Registry r(base);
+  package::add_shaders(r, std::move(shaders));
+  return r.freeze();
+}
+
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
-  view3d::register_shutter(r);
+  register_two_views(r);
   return r.freeze();
 }
 
@@ -103,6 +117,12 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
     throw std::runtime_error("no built-in preset \"" + std::string(name) + "\" (built-in:" + known + ")");
   }
   if (change) change(*preset);
+  // Where a pixel is that small two shared rays are as near the truth as four (shadows.h's kRays), whatever a preset's name.
+  if (std::uint64_t(preset->settings->output_width) * preset->settings->output_height > 2560 * 1440)
+    for (auto& line : preset->class_preferences)
+      if ((line->node == shadows::kLampSharesKind || line->node == shadows::kLampSharesFromFirst) &&
+          line->implementations == std::vector{shadows::group_of(shadows::kRays[0])})
+        line->implementations = {shadows::group_of({2, 16})};
   std::string why;
   auto resolved = graph::resolve_preset(*preset, registry, device.deviceClass(), device.facts(), &why);
   if (!resolved) throw std::runtime_error(why);

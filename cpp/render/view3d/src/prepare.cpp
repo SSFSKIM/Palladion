@@ -578,14 +578,23 @@ std::vector<DrawMotion> prepare_motion(const scene::FrameDescription& d, uint32_
   return out;
 }
 
-DrawList::Grid DrawList::grid(uint32_t draw, const scene::Kernel& k, uint32_t steps3d) {
-  if (!k.u_samples || !k.v_samples) return {draw, 0, 0, 0};  // no triangles, and no node evaluates it
-  const size_t steps = k.leaf_count ? k.params.size() / k.leaf_count : 1;
-  if ((steps != 1 && steps != steps3d) || (k.leaf_count && k.params.size() != steps * k.leaf_count))
-    throw std::invalid_argument("tier1.draws[" + std::to_string(draw) + "]: the surface's leaves disagree with the shutter's steps");
-  return {draw, k.u_samples, k.v_samples, uint32_t(steps)};
+std::vector<DrawList::Surface> DrawList::surfaces_of(const scene::Scene3& s, uint32_t steps3d) {
+  std::vector<Surface> out;
+  if (std::ranges::none_of(s.runs, [](const scene::Scene3::Placed& p) { return p.run->formula; })) return out;
+  uint32_t group = 0;
+  for (const exprnodes::Group& g : exprnodes::groups_of(s)) {
+    for (const exprnodes::Member& m : g.members) {
+      const scene::Kernel& k = s.draw(m.draw).kernel;
+      const uint32_t steps = exprnodes::leaf_steps(k);
+      if ((steps != 1 && steps != steps3d) || (k.leaf_count && k.params.size() != size_t(steps) * k.leaf_count))
+        throw std::invalid_argument("tier1.draws[" + std::to_string(m.draw) + "]: the surface's leaves disagree with the shutter's steps");
+      out.push_back({m.draw, m.layout, group, m.offset});
+    }
+    ++group;
+  }
+  std::ranges::sort(out, {}, &Surface::draw);
+  return out;
 }
-
 DrawList::Part DrawList::part(const scene::Draw3& d) {
   if (!d.translucent) return Part::Opaque;
   if (d.domain != schema::RadiometricDomain::SceneReferred || !(d.material.base_color[3] > 0)) return Part::Others;
@@ -595,37 +604,30 @@ DrawList::Part DrawList::part(const scene::Draw3& d) {
 DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
   DrawList l;
   l.meshes.reserve(s.draw_count), l.entities.reserve(s.draw_count), l.parts_.reserve(s.draw_count);
+  l.surfaces = surfaces_of(s, steps3d);
+  for (const Surface& surface : l.surfaces) l.surface_groups = std::max(l.surface_groups, surface.group + 1);
   std::array<std::vector<uint32_t>, 4> parts;
   s.each_draw([&](uint32_t i, const scene::Draw3& d) {
     const bool formula = d.kind == scene::Draw3::Kind::Kernel;
     l.meshes.push_back(formula ? ir::Hash{} : d.mesh);
     l.entities.push_back(d.entity);
     l.parts_.push_back(part(d));
-    if (formula) {
-      const Grid& g = l.grids_.emplace_back(grid(i, d.kernel, steps3d));
-      if (!g.steps) return;
-      l.surfaces.push_back({i, exprnodes::streams_layout(g.u, g.v, g.steps)});
-    }
-    parts[size_t(l.parts_.back())].push_back(i);
+    if (!formula || l.surface(i)) parts[size_t(l.parts_.back())].push_back(i);
   });
   for (const auto& p : parts) l.order.insert(l.order.end(), p.begin(), p.end());
   l.fading = uint32_t(parts[0].size()), l.glass = l.fading + uint32_t(parts[1].size()), l.others = l.glass + uint32_t(parts[2].size());
   return l;
 }
-
-bool DrawList::holds(uint32_t first, std::span<const scene::Draw3> draws, uint32_t steps3d) const {
+bool DrawList::holds(uint32_t first, std::span<const scene::Draw3> draws) const {
   if (first + draws.size() > meshes.size()) return false;
-  auto g = std::ranges::lower_bound(grids_, first, {}, &Grid::draw);
   for (size_t i = 0; i < draws.size(); ++i) {
     const scene::Draw3& d = draws[i];
     const uint32_t draw = first + uint32_t(i);
-    const bool formula = g != grids_.end() && g->draw == draw;
-    if (part(d) != parts_[draw] || d.entity != entities[draw] || (d.kind == scene::Draw3::Kind::Kernel) != formula) return false;
-    if (formula ? !(*g++ == grid(draw, d.kernel, steps3d)) : d.mesh != meshes[draw]) return false;
+    if (part(d) != parts_[draw] || d.entity != entities[draw]) return false;
+    if (d.kind == scene::Draw3::Kind::Kernel ? meshes[draw] != ir::Hash{} : d.mesh != meshes[draw]) return false;
   }
   return true;
 }
-
 const DrawList::Surface* DrawList::surface(std::uint32_t draw) const {
   const auto it = std::ranges::lower_bound(surfaces, draw, {}, &Surface::draw);
   return it != surfaces.end() && it->draw == draw ? &*it : nullptr;

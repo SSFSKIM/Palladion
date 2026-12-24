@@ -13,6 +13,7 @@
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/exprnodes/package.h"
+#include "palladion/render/source/package.h"
 #include "palladion/scene/frame_program.h"
 #include "render_job.h"
 
@@ -41,7 +42,7 @@ struct Shown {
   ir::Hash key;
   bool has_3d = false;  // it draws in the 3D pass
 };
-Shown shown_by(const scene::FrameDescription&);
+Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&);
 
 // Each of `frames`, on as many threads as help. Nothing, with the reason, when one has no description.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>&,
@@ -65,7 +66,8 @@ std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the la
 // one and refuses nothing: it asks no frame, and the present renderer still draws the frames that show no such thing. What the
 // loop refuses of such a package is handed on to the present renderer.
 std::string loop_only(const schema::ScenePackage&);
-// The first light of a package with a surface to light that shows less without rays: a lamp that casts, as "node 3 ('sun') is
+// The first light of a package with a surface to light, which ink is not, that shows less without rays: a lamp that casts
+// while a surface does too, as "node 3 ('sun') is
 // a lamp that casts shadows", or a sun of a stated width, whose highlight is as wide where shadows are drawn, and a point's
 // elsewhere; or a sky, an environment or a fill, which arrives whole everywhere where nothing can be asked what it blocks.
 std::string lamp_that_casts(const schema::ScenePackage&);
@@ -77,7 +79,7 @@ std::string the_loops_alone(const PackageFacts&, const std::function<bool()>& tr
 
 struct PlannedFrames {
   std::vector<ir::Hash> keys;  // of every frame (Shown::key)
-  std::shared_ptr<const render::exprnodes::Package> formulas;  // render/source's formulas_of
+  render::source::Brought brought;  // render/source's brought_by
 };
 using PackagePlan = std::shared_ptr<const PlannedFrames>;
 // Remembered for some five hours of frames: they follow from the package and the shutter as it is drawn, so a master run

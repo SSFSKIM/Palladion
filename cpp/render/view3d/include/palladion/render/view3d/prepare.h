@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-#include "palladion/render/exprnodes/layout.h"
+#include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/view3d/resources.h"
 #include "palladion/scene/description.h"
 
@@ -88,30 +88,32 @@ struct DrawList {
   std::uint32_t fading = 0, glass = 0, others = 0;  // where in it each part after the opaque ones begins
   std::span<const std::uint32_t> opaque() const { return std::span(order).first(fading); }
   std::span<const std::uint32_t> translucent() const { return std::span(order).subspan(fading); }
-  // The draws of surfaces given as a formula, but not those with an empty grid: element i of the view's list of
-  // engine.expr_surface products is surfaces[i]'s, in the form this layout describes. Ascending by draw.
+  // The draws of surfaces given as a formula, but not those with an empty grid: element `group` of the view's list of
+  // engine.expr_surface products holds its streams, from `offset` on, as this layout describes. Ascending by draw.
   struct Surface {
     std::uint32_t draw;
     exprnodes::StreamsLayout layout;
+    std::uint32_t group = 0;
+    std::uint64_t offset = 0;
+    std::uint64_t vertices(std::uint32_t step) const { return offset + layout.draw_offset(step); }
+    std::uint64_t triangles(std::uint32_t step) const { return offset + layout.index_offset(step); }
     std::uint32_t indices() const { return layout.cells * expr::abi::kCellIndices; }  // of one step
+    bool operator==(const Surface&) const = default;
   };
   std::vector<Surface> surfaces;
+  std::uint32_t surface_groups = 0;  // the elements of that list
   const Surface* surface(std::uint32_t draw) const;  // null for a mesh or an empty grid
 
   // Throws std::invalid_argument on a surface whose leaves disagree with the shutter.
   static DrawList of(const scene::Scene3&, std::uint32_t steps3d);
-  // Whether of() gives this for a frame, as far as these of its draws tell, which are its draws from `first` on.
-  bool holds(std::uint32_t first, std::span<const scene::Draw3>, std::uint32_t steps3d) const;
+  // Whether of() gives this for a frame, as far as these of its draws tell, which are its draws from `first` on: but for
+  // `surfaces`, whose places in the products follow from the values of all of them.
+  bool holds(std::uint32_t first, std::span<const scene::Draw3>) const;
+  static std::vector<Surface> surfaces_of(const scene::Scene3&, std::uint32_t steps3d);  // as of()
 
  private:
   enum class Part : std::uint8_t { Opaque, Fading, Glass, Others };
   static Part part(const scene::Draw3&);
-  struct Grid {  // of a surface, also of an empty one, which has no step
-    std::uint32_t draw, u, v, steps;
-    bool operator==(const Grid&) const = default;
-  };
-  static Grid grid(std::uint32_t draw, const scene::Kernel&, std::uint32_t steps3d);
-  std::vector<Grid> grids_;
   std::vector<Part> parts_;  // per draw
 };
 

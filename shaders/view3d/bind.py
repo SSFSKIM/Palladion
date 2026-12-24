@@ -97,7 +97,9 @@ import palladion.gpu.bump;
     emit("draw_code", (here / "draw_code.slang").read_text())
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
+    emit("moves", (here / "moves.slang").read_text())
     emit("view_motion", (here / "motion.slang").read_text())
+    emit("view_moved", (here / "moved.slang").read_text())
     emit("view_shape", (here / "shape.slang").read_text())
     emit("overlay_record", (here / "../regions/overlay_record.slang").read_text())
     emit("glass_pixel", (here / "glass_pixel.slang").read_text())
@@ -121,7 +123,8 @@ import palladion.gpu.bump;
         raise ValueError("sample-rate entry in a VulkanCore module")
     variants("build", build, ids)
     variants("card_build", cards, ids)
-    emit("view_lit_build", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_COUNT_LINKS\n" + build)
+    emit("view_lit_build", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_COUNT_LINKS\n" +
+         replace(build, "    buildWrite(p, i.draw << 16,", "    shadingAt(p, i.draw, m);\n    buildWrite(p, i.draw << 16,"))
     emit("view_lit_card_build", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_COUNT_LINKS\n" + cards)
     emit("view_glass_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + build)
     emit("view_glass_card_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + cards)
@@ -203,12 +206,14 @@ import palladion.gpu.bump;
     emit("view_shaded_tail_parallel128", ids + middle)
     emit("view_tail_parallel32", fours)
     emit("view_shaded_tail_parallel32", ids + fours)
-    # The same lists of a view of engine.shutter: only what a pixel keeps differs.
-    for limit in (512, 4096):
-        emit(f"view_glass_tail_{limit}", f"#define VIEW_GLASS\n#define TAIL_LIMIT {limit}u\n" + tail)
-    emit("view_glass_tail_32", "#define VIEW_GLASS\n" + fours)
-    emit("view_glass_tail_128", "#define VIEW_GLASS\n" + middle)
-    emit("view_glass_lists", "#define VIEW_GLASS\n#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
+    # The same lists of a view of engine.shutter, and of one that engine.shutter.glass is given: only what a pixel keeps
+    # differs.
+    for name, glass in (("glass", "#define VIEW_GLASS\n"), ("given", "#define VIEW_GLASS\n#define VIEW_GIVEN\n")):
+        for limit in (512, 4096):
+            emit(f"view_{name}_tail_{limit}", glass + f"#define TAIL_LIMIT {limit}u\n" + tail)
+        emit(f"view_{name}_tail_32", glass + fours)
+        emit(f"view_{name}_tail_128", glass + middle)
+        emit(f"view_{name}_lists", glass + "#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
 
 
 if __name__ == "__main__":

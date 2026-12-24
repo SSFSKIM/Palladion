@@ -1,5 +1,6 @@
 #include "palladion/eval/lights.h"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <string>

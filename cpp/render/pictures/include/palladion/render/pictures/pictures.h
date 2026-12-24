@@ -1,0 +1,38 @@
+// A package's pictures on the GPU: an ImageData as a texture with its smaller copies, each half the last, kept in the
+// loop's one store (residency.h). One rule for them, whoever samples them.
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <vector>
+
+#include "palladion/gpu/gpu.h"
+#include "palladion/ir/hash.h"
+#include "palladion/render/loop/residency.h"
+
+namespace palladion::render::pictures {
+
+/// What a picture's numbers are, which decides what the mean of some of them is, and how a kernel reads one.
+enum class Kind : std::uint8_t {
+  Color,    // sRGB-encoded, with straight alpha: read as linear light. A mean is of the light, each texel counted by its alpha
+  Numbers,  // as stored, 0 to 1: a mean number by number. A normal map's copies are left as short as their normals differ
+};
+
+/// The texture an ImageData of this size is: all its copies down to one texel.
+gpu::TextureDesc texture(Kind kind, std::uint32_t width, std::uint32_t height);
+
+/// The bytes of that texture, as gpu::Device::stage has them: `pixels` as they are, then each copy, floor(half) of the last
+/// on each side and never under 1. A texel of a copy is the mean of the area it covers, a texel that lies across its edge
+/// counted by its share. Where a colour's weights are all 0 it is the plain mean of the colours, so that what is wholly
+/// transparent keeps the colour beside it.
+void write(Kind kind, std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> pixels, std::span<std::byte> to);
+
+/// By a resource's hash its bytes, which stay as long as the function does; empty for none.
+using ResourceFn = std::function<std::span<const std::uint8_t>(const ir::Hash&)>;
+
+/// The store's request for these pictures. Measuring one that is no ImageData, or larger than a device's textures, throws
+/// with its name.
+loop::ResidentRequest request(Kind kind, std::vector<ir::Hash> pictures, ResourceFn resources);
+
+}  // namespace palladion::render::pictures

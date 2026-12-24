@@ -1129,6 +1129,8 @@ public:
     virtual void releaseTableEntry(TableIndex) {}
     // Where a shader reads a TableIndex's handle (Device::tableAddress).
     virtual uint64_t tableAddress() const { return 0; }
+    // Device::samplerHandle: by default the sampler's place in the global table's first binding, as on Vulkan.
+    virtual uint64_t samplerHandle(const SamplerDesc& s) const { return samplerIndex(s); }
     virtual ValidationState validationState() const { return {}; }
     // A list's native recording; null records nothing (the trace device).
     virtual std::unique_ptr<NativeList> list(const ListContext&) { return nullptr; }

@@ -197,10 +197,7 @@ struct Reader {
     std::shared_ptr<const schema::PresetSettingsT> settings;
     ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, {.width = width, .height = height, .dispatch_ns = dispatch_ns}, {}, f.preset, &settings));
     GraphBuilder b(*reg);
-    std::vector<Input> formulas;
-    desc->scene3->each_draw([&](U, const scene::Draw3& draw) {
-      if (draw.kind == scene::Draw3::Kind::Kernel) formulas.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
-    });
+    const std::vector<Input> formulas = formula_surfaces(b, *desc->scene3);
     Params view{Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(0)};
     const U across = width + 2 * margin, down = height + 2 * margin;
     if (margin) view.push_back(Value::u32(across)), view.push_back(Value::u32(down));

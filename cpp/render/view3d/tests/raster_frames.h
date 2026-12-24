@@ -23,7 +23,9 @@
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
+#include "palladion/render/view3d/surfaces.h"
 #include "palladion/render/view3d/shutter.h"
 #include "scratch.h"
 #include "store.h"
@@ -103,6 +105,9 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   regions::register_composite(r);
   regions::register_composite_views(r);
   register_shutter(r, shutter_fits, under);
+  register_surfaces_kind(r), register_surfaces(r);
+  register_lit_kind(r), register_lit(r);
+  register_shutter_lookup(r, shutter_fits);
   loop::register_output_forms(r);
   loop::test::register_readback_forms(r);
   register_overlay(r, tiled);
@@ -246,6 +251,8 @@ struct Ask {
   bool fused = true;  // off: every link by itself
   bool ids = false;
   bool two_views = false;  // a moving shutter by engine.shutter (shutter.h)
+  bool wide = false;       // or by engine.shutter.lookup
+  bool lit = false;        // the views are engine.lit3d's, all of the light arriving
   const char* transform = "AgX";
   std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
   std::string view;  // the member of engine.view3d to draw with, or the device's
@@ -311,9 +318,22 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
   const std::string view = ask.view.empty() ? view_implementation(d.deviceClass(), CountLinks::Granted) : ask.view;
   for (const std::string& member : {view, view + ".opaque"})
     capacities.learn({"engine.view3d", member, "edges", preset.key}, A(ask.width) * ask.height);
+  if (ask.lit) {
+    const A pixels = A(ask.width) * ask.height;
+    for (const char* member : {"lit.surfaces", "lit.surfaces.opaque"}) capacities.learn({kLit, member, "edges", preset.key}, pixels);
+    capacities.learn({kSurfaces, "surfaces.ids", "rest", preset.key}, 3 * pixels);
+  }
+  if (ask.wide) {
+    const A pixels = A(ask.width + 256) * (ask.height + 256);
+    capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, pixels);
+    for (const char* kind : {kWideSurfaces, kWideUnderSurfaces}) capacities.learn({kind, "surfaces.ids", "rest", preset.key}, 3 * pixels);
+    capacities.learn({kShutterGlass, "shutter.glass", "edges", preset.key}, pixels);
+  }
   for (const auto& [name, records] : ask.pools) {
     capacities.learn({"engine.view3d", view, name, preset.key}, records);
     capacities.learn({kShutter, ask.shutter, name, preset.key}, records);
+    capacities.learn({kShutterGlass, "shutter.glass", name, preset.key}, records);
+    capacities.learn({kLit, "lit.surfaces", name, preset.key}, records);
   }
 }
 
@@ -323,12 +343,15 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
                         const Ask& ask, Frame& f) {
   std::shared_ptr<const schema::PresetSettingsT> settings;
   ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, ask, {}, f.preset, &settings));
-  f.built = build_today(*desc, *reg, {{kind_of(ask.form)}, false, ask.ids, ask.two_views});
-  ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
   regions::Producers producers;
   producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store);
-  if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view);
+  if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view, ask.wide);
+  TodayRoots roots{{kind_of(ask.form)}, false, ask.ids, ask.two_views};
+  roots.lit = ask.lit;
+  if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
+  f.built = build_today(*desc, *reg, roots);
+  ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
   f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
   learn_edges(d, ask, *f.preset, f.capacities);

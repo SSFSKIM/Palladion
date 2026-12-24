@@ -26,23 +26,27 @@ class TestStore final : public loop::ResidentStore {
     std::shared_ptr<gpu::ResidentGroup> group;
     std::span<const std::uint64_t> pin(const graph::RecordContext& c) const override { return group ? c.pin(group) : std::span<const std::uint64_t>{}; }
     gpu::Pin pin(const graph::RecordContext& c, std::uint32_t p) const override { return c.pin(entries.at(p)->range); }
+    std::uint64_t handle(std::uint32_t p) const override { return entries.at(p)->range->handle(); }
   };
 
  public:
   explicit TestStore(gpu::Device& d) : device_(d) {}
-  std::shared_ptr<const loop::ResidentSet> request(const loop::ResidentRequest& req) override {
+  using loop::ResidentStore::request;
+  std::shared_ptr<const loop::ResidentSet> request(std::span<const loop::ResidentRequest> all) override {
     auto set = std::make_shared<Set>();
-    for (const ir::Hash& id : req.contents) {
-      const auto e = entry({id, req.layout, req.version, req.usage}, *req.loader);
-      const auto at = std::ranges::find(set->entries, e);
-      set->places.push_back(std::uint32_t(at - set->entries.begin()));
-      if (at == set->entries.end()) set->entries.push_back(e);
-    }
+    for (const loop::ResidentRequest& req : all)
+      for (const ir::Hash& id : req.contents) {
+        const auto e = entry({id, req.layout, req.version, req.usage}, *req.loader);
+        const auto at = std::ranges::find(set->entries, e);
+        set->places.push_back(std::uint32_t(at - set->entries.begin()));
+        if (at == set->entries.end()) set->entries.push_back(e);
+      }
     std::vector<std::shared_ptr<gpu::ResidentRange>> ranges;
     for (const auto& e : set->entries) ranges.push_back(e->range);
     if (std::string why; !ranges.empty() && !(set->group = device_.group(ranges, &why))) throw std::runtime_error(why);
     return set;
   }
+  std::uint64_t sampler(const gpu::SamplerDesc& s) const override { return device_.samplerHandle(s); }
   static const auto& range(const loop::ResidentSet& set, std::uint32_t place = 0) {
     return dynamic_cast<const Set&>(set).entries.at(place)->range;
   }
@@ -56,7 +60,8 @@ class TestStore final : public loop::ResidentStore {
     const std::string label = loader.name(key.content);
     const auto fail = [&](const std::string& why) { throw std::runtime_error(label + ": " + why); };
     auto made = std::make_shared<Entry>(Entry{key, loader.measure(key.content), nullptr});
-    made->range = device_.allocate(device_.residentBudget(), made->layout.bytes, label);
+    made->range = made->layout.texture.format == gpu::Format::Undefined ? device_.allocate(device_.residentBudget(), made->layout.bytes, label)
+                                                                        : device_.allocateTexture(device_.residentBudget(), made->layout.texture, label);
     if (made->range->state() == gpu::RangeState::Refused) fail(made->range->refusal());
     if (auto* dst = made->range->cpu()) {
       loader.write(key.content, made->layout, {dst, made->layout.bytes});

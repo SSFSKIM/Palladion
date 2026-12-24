@@ -500,6 +500,7 @@ namespace palladion::scene {
 
 namespace detail {
 class AroundCache;
+struct ShaderPlan;
 }
 
 struct OpenedScene::Impl {
@@ -525,6 +526,8 @@ struct OpenedScene::Impl {
   detail::Parts3 parts3;
   std::vector<std::uint32_t> card_roots;
   std::vector<std::uint32_t> lights;
+  /// The scene's shaders (shaders.h); null in one without effects.
+  std::shared_ptr<const detail::ShaderPlan> shaders;
 
   // Paint order (D6). A mover is a node whose ZIndex or PaintRank step can vary; every other node
   // keeps the resident scene's rank at every instant. `paint_list` is the skeleton: every node in

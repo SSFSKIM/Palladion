@@ -5,11 +5,15 @@
 //
 //   inputs   the scene's surfaces given as a formula, as engine.view3d has them; engine.surfaces' product for the same view
 //            and step; the products that hold lamps' shares, in order, or none; and how much of the light from all round
-//            arrives (cpp/render/sky), or nothing, where nothing is in its way
+//            arrives (cpp/render/sky), or nothing, where nothing is in its way. Then the same of the nearest transparent
+//            surfaces, or nothing: engine.surfaces.front's products, those that fade before those of glass, where the frame
+//            has them (FrameData::front); the products of lamps' shares made from the first, then from the second; and of
+//            the light from all round, one each
 //   params   engine.view3d's
 //   product  engine.view3d's, in the same forms, so whatever reads a stored view reads this one
 //
-// Transparent surfaces and cards lie over it as over engine.view3d's view, lit by the same functions, without shadow.
+// Transparent surfaces and cards lie over it as over engine.view3d's view, lit by the same functions. All the light arrives
+// at a card, and at a transparent surface that the last three ports say nothing of: one behind another of its class.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -26,10 +30,8 @@ inline constexpr char kLit[] = "engine.lit3d";
 /// How a node that makes shadows says how much of its lamps arrives (shaders/shadows/arrives.slang).
 ///   light  R32Uint  a pixel's first surface: 10 bits a lamp; all light where it shows nothing
 ///   rest   words    the other surfaces', by Surface::index
-///   asked  words    what rays to the node's lamps are asked with, for a kernel that asks more; its maker says when it is
-///                   written, and nothing here reads it
 inline constexpr char kLampSharesForm[] = "lamp_shares.v1";
-enum LampSharesComponent : std::uint32_t { LampSharesLight, LampSharesRest, LampSharesAsked };
+enum LampSharesComponent : std::uint32_t { LampSharesLight, LampSharesRest };
 /// How much of the light from all round arrives (cpp/render/sky; shaders/sky/parts.slang): four halves a surface, of the
 /// light from overhead, from the horizon and from the ground, and of a fill's.
 ///   light  RGBA16Float  a pixel's first surface; where it shows nothing, nothing

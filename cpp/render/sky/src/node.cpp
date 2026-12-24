@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -8,6 +9,7 @@
 #include "frame.h"
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -22,7 +24,7 @@ using A = std::uint64_t;
 using enum gpu::Access;
 
 // Parameters: of a key view's node the first two; of a frame's all.
-enum : U { kThrough, kReach, kValues, kStep, kWhole, kDivide };
+enum : U { kThrough, kReach, kValues, kStep, kWhole, kDivide, kOpacity };
 enum Port : U { Seen, Scenes, Keys };  // a key view has no third
 
 // around.slang's, by what a module is built for.
@@ -369,7 +371,10 @@ void put_frame(const CpuContext& c, const Quality& quality) {
     put_values(d, step, n.params[kWhole].u != 0, w, h, open, form == Form::Moving, f);
   }
   f.camera = view3d::surface_camera(views[std::min<std::size_t>(step, views.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
-  f.rays = quality.shared, f.own = quality.own;
+  // A veil's light counts by its opacity, and so does what is wrong with it.
+  const float opacity = form == Form::Key ? 1 : n.params[kOpacity].f[0];
+  f.rays = opacity < .5f ? std::min(quality.shared, 2u) : quality.shared;
+  f.own = std::clamp(U(std::ceil(float(quality.own) * opacity)), std::min(4u, quality.own), quality.own);
   f.room = form == Form::Key ? U((c.sizes.output_bytes[0][KeyRest] / 4 - (A(view.width) * view.height + 3) / 4 * 4) / 4) : U(c.sizes.output_bytes[0][view3d::AroundRest] / 8);
   f.list = U((c.sizes.slots[U(Of::Own)] - kOwnHead) / 8);
   put_points(f);
@@ -433,11 +438,11 @@ Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPres
   if (some) l.moving_ = of(moving);
   l.moved_ = some;
   if (l.still_)
-    for (const scene::KeyView& k : a.keys) l.keys_.push_back({k.seen, rays::Casters::of(k.seen, 1, kMoments, {.blockers = true}), {}, {}, {}});
+    for (const scene::KeyView& k : a.keys) l.keys_.push_back({k.seen, rays::Casters::of(k.seen, 1, kMoments, {.blockers = true}), {}, {}, {}, {}});
   return l;
 }
 
-std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool whole) {
+std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool whole, float opacity) {
   if (!all_) return std::nullopt;
   if (!all_at_) all_at_ = rays::add_scene(b, *all_);
   const NodeRef all = *all_at_;
@@ -453,14 +458,10 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
     if (!k.light) {
       const auto twin = std::ranges::find_if(keys_, [&](const Key& o) { return o.light && o.seen->digest == k.seen->digest; });
       if (twin != keys_.end()) {
-        k.surfaces = twin->surfaces, k.scene = twin->scene, k.light = twin->light;
+        k.formulas = twin->formulas, k.surfaces = twin->surfaces, k.scene = twin->scene, k.light = twin->light;
       } else {
-        std::vector<Input> formulas;
-        k.seen->scene3->each_draw([&](std::uint32_t, const scene::Draw3& w) {
-          if (w.kind == scene::Draw3::Kind::Kernel && w.kernel.u_samples && w.kernel.v_samples)
-            formulas.push_back(Input::of(b.add(kExprSurface, expr_surface_params(w.kernel))));
-        });
-        k.surfaces = b.add(view3d::key_surfaces(divide_), {Value::of(k.seen->view->hash), Value::of(k.seen->scene3->hash), Value::u32(0)}, {formulas});
+        k.formulas = formula_surfaces(b, *k.seen->scene3);
+        k.surfaces = b.add(view3d::key_surfaces(divide_), {Value::of(k.seen->view->hash), Value::of(k.seen->scene3->hash), Value::u32(0)}, {k.formulas});
         k.scene = rays::add_scene(b, *k.casters);
         k.light = b.add(kKeyLight, {Value::of(through_hash(*k.seen->scene3)), Value::f32(d_->around->reach)},
                         {{Input::of(*k.surfaces)}, {Input::of(*k.scene)}});
@@ -477,11 +478,12 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
   std::ranges::copy(d_->around->still, values.begin() + sizeof f);
   return b.add(kSkyLight,
                {Value::of(through), Value::f32(d_->around->reach), Value::of(hash_of(values.data(), values.size())),
-                Value::u32(step), Value::boolean(whole), Value::u32(divide_)},
+                Value::u32(step), Value::boolean(whole), Value::u32(divide_), Value::f32(opacity)},
                {{Input::of(surfaces)}, scenes, keys});
 }
 
-Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources, KeptViews& kept) const {
+Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources,
+                            const std::shared_ptr<const exprnodes::Package>& formulas, KeptViews& kept) const {
   Contexts out;
   const auto hash_of_node = [&](NodeRef n) { return g.nodes()[g.resolved(n)].hash; };
   // The meshes' and the formulas' own structures too: no lamp of the frame need cast anything, or the same things.
@@ -511,9 +513,9 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
     // Of the frame's set of meshes too, whose places it holds.
     struct {
       ir::Hash seen;
-      const void* residents;
+      const void *residents, *formulas;
       U width, height, divide, pad;
-    } what{k.seen->digest, view->residents().get(), settings_.output_width, settings_.output_height, divide_, 0};
+    } what{k.seen->digest, view->residents().get(), formulas.get(), settings_.output_width, settings_.output_height, divide_, 0};
     const auto data = kept.get(hash_of(&what, sizeof what), [&] {
       schema::PresetSettingsT small = settings_;
       small.output_width = (small.output_width + divide_ - 1) / divide_, small.output_height = (small.output_height + divide_ - 1) / divide_;
@@ -521,9 +523,11 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
       regions::Producers data;
       data.view = std::make_shared<const view3d::FrameData>(k.seen, small, resources, *view);
       data.rays = rays_of(k.casters, data.view);
+      if (!k.formulas.empty()) data.expressions = exprnodes::FrameData::make(*k.seen, formulas);
       return std::make_shared<const regions::FrameContext>(k.seen, small, resources, std::move(data));
     });
     for (const NodeRef n : {*k.surfaces, *k.light}) out.emplace(hash_of_node(n), data);
+    for (const Input& n : k.formulas) out.emplace(hash_of_node(n.node), data);
     give(*k.scene, data);
   }
   return out;
@@ -574,7 +578,7 @@ void register_sky(Registry& r) {
       k.params.push_back(p);
     };
     param("through", ParamType::Hash), param("reach", ParamType::F32);
-    if (!key) param("values", ParamType::Hash), param("step", ParamType::U32), param("whole", ParamType::Bool), param("divide", ParamType::U32);
+    if (!key) param("values", ParamType::Hash), param("step", ParamType::U32), param("whole", ParamType::Bool), param("divide", ParamType::U32), param("opacity", ParamType::F32);
     k.output = as_port(0);  // as large as the surfaces
     // A frame's has records beside its surfaces' own, which another making of them may order in another way: the two are
     // read together. A key view's has its surfaces in it.
