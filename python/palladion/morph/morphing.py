@@ -164,10 +164,12 @@ class Morphing(ManimAnimation):
                 if node is None:
                     continue
                 if not end.point and isinstance(node, CoreGroup):
-                    raise NotImplementedError(
-                        f"{type(item).__name__} at {item.site[0]}:{item.site[1]}: {end.handle!r} draws its members' "
-                        "geometry through its own node, which holds no control points to move: fade it into the target "
-                        "(FadeTransform), or make its members a VGroup, which goes member by member")
+                    from palladion.animation._warp import NO_GEOMETRY
+
+                    raise DiagnosticError(
+                        NO_GEOMETRY, f"{type(item).__name__}: {end.handle!r} draws its members' geometry through its own "
+                        "node, which holds no control points to move: fade it into the target (FadeTransform), or make "
+                        "its members a VGroup, which goes member by member", *item.site[:2])
                 if (top := _top(node)) is not root and _is_root(top):
                     self._refuse_elsewhere(item, role, end)
 

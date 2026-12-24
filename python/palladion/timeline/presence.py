@@ -16,9 +16,8 @@ ranks (`placement_ranks`); two events the tree does not order are asked of the s
 
 An object changes its shape where it stands, so a `Transform` moves nothing here. What takes the
 place of another (`ReplacementTransform`) comes on in its slot when the change begins; for a part
-inside an owner this is the outermost owner's slot and band, directly above it, and where the
-owner's opacity or plane would not reach what comes on the action refuses. A group that defers a
-member's introduction until cleanup cannot replace it earlier.
+inside an owner this is the outermost owner's slot and band, directly above it. A group that defers
+a member's introduction until cleanup cannot replace it earlier.
 """
 
 from __future__ import annotations

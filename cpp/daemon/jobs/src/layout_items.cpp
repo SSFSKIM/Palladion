@@ -330,6 +330,9 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
       break;
     case S::NodeKind::Path2D:
       if (n.kind_as_Path2D()->source_type() == S::PathSource::NONE) break;  // a whole SoftPicture: no box
+      if (n.kind_as_Path2D()->source_type() == S::PathSource::PathSwitch &&
+          !eval::alternate_of(n, eval::drawing_of(n, base(node, S::PropertyId::Choice, d)[0])))
+        break;  // at rest it draws nothing: a change of shape draws there while it plays
       if (const S::PathData* data = path_data(node, d)) {
         if (data->points())
           for (std::uint32_t k = 0; k + 1 < data->points()->size(); k += 2)

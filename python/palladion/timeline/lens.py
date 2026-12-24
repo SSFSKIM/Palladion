@@ -80,6 +80,12 @@ class Lens:
         from .owners import held_selection
 
         root = self._origin(handle)
+        if getattr(item, "_layout_calls", None) and any(
+                self.compiler.shapes.last_of(h, item) is not None for h in _family(root)):
+            raise NotImplementedError(
+                f"TRANSFORM_OWNER: {_site(item)} sets the slots of {root!r} after a Transform of one of its items, and a "
+                "layout gives each item the room of the shape it was made with. Play the pose before the Transform, or "
+                "move the items themselves (`item.animate.shift(...)`).")
         via, answers, seen = {}, {}, set()
 
         def resolve(h, inside=()):
@@ -230,7 +236,9 @@ class Lens:
         drawn_by = {id(n): it for it in compiler.items if getattr(it, "_own_changes", None) is not None
                     for m in it._between.submobjects for n in _subtree(m.node)} | compiler.__dict__.get("_kept_for", {})
         for node in nodes:
-            check(node, _stated_exprs(node), drawn_by.get(id(node)))
+            # Where a change of shape finds its two ends is read once, as it begins.
+            taken = {id(x) for d in getattr(node, "drawings", ()) for x in (*d.source.move, *d.target.move)}
+            check(node, [x for x in _stated_exprs(node) if id(x) not in taken], drawn_by.get(id(node)))
             for clip in node.clips():
                 fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)
                 check(node, _exprs(fields, []), compiler.item_of.get(id(clip.interval)))
