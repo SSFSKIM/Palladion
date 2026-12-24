@@ -9,6 +9,7 @@ of them is a drawing too: the first one's paths are drawn, each at its own point
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import Iterable, Mapping, Sequence
 
 import numpy as np
@@ -23,13 +24,14 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold
 from palladion.timeline.stepped import Stepped
 
-from .bend import TOLERANCE, Bendable, _piece, cubics
+from .bend import TOLERANCE, Bendable, Marks, _piece, cubics
 from .drawings import DrawnKeys, along, largest
 from .parts import Bent, bend, dots, map_of, outline_of, outlines, part_called
 from .points import Mark
 from .pose import Controls, Pose
 from .posed import Posed
 from .reads import Pair, now, write
+from .sheet import Sheet, Ways, on_node, spread
 from .skeleton import _list
 from .spring import Spring
 
@@ -85,6 +87,7 @@ class Drawings(Posed):
             raise ValueError("loose, unseen: they are of the drawings' marks; give `marks=`")
         self._paths: list = []  # what bends: the path, its drawing, its outline as drawn, and the map from its coordinates
         self._mixed: list = []  # of drawings that blend: how far each path's points go to each of the others
+        self._nets: list = []  # under its outlines, where a paint lies on them (`sheet`): the way it is bent, the net, its map, its node
         self._free: tuple = ()  # the marks that something moves besides, as the outlines are made for them
         self._besides: dict[str, Pair] = {}  # how far they are moved
         super().__init__(key=key, **layer)
@@ -246,6 +249,9 @@ class Drawings(Posed):
                 values.append(tuple(self._besides[m].node.read("value", i) for i in (0, 1)))
             put = setattr if h._bent is None else write
             bend(h, Bent(self, d, M, t), o.shape, np.concatenate(columns, axis=1) if columns else np.zeros((len(o.shape.points), 0)), values, put=put)
+        for d, n, M, t, node in self._nets:
+            made = self._sheet(d)
+            write(node, "terms", on_node(replace(n, weights=made.way.weights(n.places)), made.values, M, t).terms)
 
     def _loose_sets(self, loose: Mapping) -> list:
         out = []
@@ -278,6 +284,48 @@ class Drawings(Posed):
 
     def _rest(self, name: str) -> tuple[float, float]:
         return tuple(map(float, self._place(name)[0]))
+
+    def _lies(self, how) -> tuple:
+        return (ALONE, ALONE) if self._keys is None else (how, how)
+
+    def _sheet(self, how) -> Sheet:
+        """As its outlines are bent (`_bend`); drawings that blend, by places along the first's outlines."""
+        columns, values, poses = [], [], []
+
+        def way(goes, w):
+            """Marks that go so far for the weight `w`: a column for how far they go along x, one for y."""
+            columns.append(goes)
+            values.extend([(w, 0.0), (0.0, w)])
+            return 2 * len(columns) - 2
+
+        if self._keys is None:
+            points = np.concatenate([h._pts[:, :2] @ M.T + t for h, _, _, _, M, t in self._paths])
+            some = spread(points)
+            marks = Marks({str(i): points[i] for i in some}, loose=.01)
+            others = [(way(goes[some], self._weights[n].node.read("value", 0)),) for n in self.names[1:]
+                  if np.any(goes := np.concatenate([m[n] for m in self._mixed]))]
+        else:
+            keys, sets, marks = self._keys, [self._weights, *(late for *_, late in self._late)], self._keys.bend(how)
+            own = keys.shown(how)
+            when = np.array([next((g + 1 for g, (names, *_) in enumerate(self._late) if m in names), 0) for m in own])
+            others = [[way(goes, late[n].node.read("value", 0)) for g, late in enumerate(sets)
+                   if np.any(goes := np.where(when[:, None] == g, keys.moves(how, n), 0))] for n in self.names if n != how]
+        hands = [own.index(m) for m in self._free if m in own] if self._keys is not None else []
+        n = 2 * len(columns)
+        for at in others:  # each of the other drawings, whole
+            poses.append(np.zeros((n + len(hands), 2)))
+            for k in at:
+                poses[-1][k, 0] = poses[-1][k + 1, 1] = 1
+        for i, k in enumerate(hands):
+            columns.append(np.eye(len(own))[:, k:k + 1])
+            values.append(tuple(self._besides[own[k]].node.read("value", c) for c in (0, 1)))
+            for c in (0, 1):
+                poses.append(np.zeros((n + len(hands), 2)))
+                poses[-1][n + i, c] = marks.spread / 4
+        return Sheet(Ways(marks, np.concatenate(columns, axis=1) if columns else np.zeros((len(marks), 0))), values, poses)
+
+    def _netted(self, name, n, M, t, node) -> None:
+        self._nets.append((name, n, M, t, node))
 
     def _posed(self, how, points: np.ndarray, path) -> np.ndarray:
         """Points of a path of it at this line of the script."""

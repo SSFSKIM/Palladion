@@ -1020,14 +1020,15 @@ class Dash:
 
 SPREADS = {"pad": fb.Spread.Pad, "reflect": fb.Spread.Reflect, "repeat": fb.Spread.Repeat}
 MIXES = {"oklab": fb.Interpolation.OkLab, "srgb": fb.Interpolation.Encoded, "linear": fb.Interpolation.Linear}
-UNITS = {"user": fb.PaintUnit.User, "box": fb.PaintUnit.Box}
+UNITS = {"user": fb.PaintUnit.User, "box": fb.PaintUnit.Box, "rest": fb.PaintUnit.Rest}
 
 
 @dataclass(frozen=True)
 class PaintUse:
     """A use of a gradient, a SoftPicture or an ImagePaint as a path's fill or stroke (package.fbs PaintUse): `node`
-    lies in the user's box (`unit="box"`: (0, 0) to (1, 1), from its lowest x and y) or in its own coordinates, after
-    `place`, six numbers as `Affine2d` has them, or a function of the user that gives them as the package is written."""
+    lies in the user's box (`unit="box"`: (0, 0) to (1, 1), from its lowest x and y), in its own coordinates, or in those of its
+    drawing at rest, bent with it (`unit="rest"`, by its `rest`), after `place`, six numbers as `Affine2d` has them, or a function
+    of the user that gives them as the package is written."""
 
     node: Node
     place: tuple[float, ...] | Callable | None = None
@@ -1037,7 +1038,7 @@ class PaintUse:
         if not isinstance(self.node, _Paint):
             raise TypeError(f"a paint is a gradient, a SoftPicture, an ImagePaint or a FormPaint, not {type(self.node).__name__}")
         if self.unit not in UNITS:
-            raise ValueError(f'unit is "user" or "box", not {self.unit!r}')
+            raise ValueError(f'unit is "user", "box" or "rest", not {self.unit!r}')
         if not (self.place is None or callable(self.place)):
             object.__setattr__(self, "place", self._six(self.place))
 
@@ -1229,6 +1230,43 @@ class FormLight(Node):
         self.lamp, self.ends, self.cut, self.rim, self.grain, self.add_, self.mix = lamp, ends, cut, rim, grain, add, MIXES[mix]
 
 
+def _term(k: int, rows: int, matrix, values, whose: str = "path", what: str = "points") -> tuple[np.ndarray, tuple[Expr, ...]]:
+    """One term of a sum (package.fbs LinearTerm): its matrix, a row for each of the `rows` points, and its values."""
+    m = np.asarray(matrix)
+    m = _array(m, np.float32 if m.dtype == np.float32 else np.float64, f"term {k}'s matrix")
+    if m.ndim != 2 or m.shape[0] != rows:
+        raise ValueError(f"term {k}'s matrix has shape {m.shape}; it has one row for each of the {whose}'s {rows} {what}")
+    if not np.all(np.isfinite(m)):
+        raise ValueError(f"term {k}'s matrix holds a number that is not finite")
+    pairs = [tuple(v) for v in values]
+    if len(pairs) != m.shape[1] or any(len(v) != 2 for v in pairs):
+        raise ValueError(f"term {k} has {m.shape[1]} columns: give it one (x, y) for each, not {len(pairs)}")
+    return m, tuple(lift(c) for v in pairs for c in v)
+
+
+class RestMesh(_Paint):
+    """Where a drawing's points lie at rest (package.fbs RestMesh), for paints whose unit is "rest": `places` the corners at rest
+    (n x 2) and `triangles`, three corners each, of which the later counts where two lie over one another; `terms` give the corners
+    now, in the coordinates of the paths that name it (`_Path2D.rest`), as a LinearPath's give its points."""
+
+    KIND = fb.NodeKind.RestMesh
+
+    def __init__(self, places, triangles, terms, *children: Node, **kw):
+        super().__init__(*children, **kw)
+        self.places = _array(places, np.float32, "places").reshape(-1, 2)
+        self.triangles = _array(triangles, np.uint32, "triangles").reshape(-1, 3)
+        if not len(self.triangles) or not np.all(np.isfinite(self.places)) or self.triangles.max() >= len(self.places):
+            raise ValueError("a net at rest is finite places and triangles between them, one at least")
+        self.terms = tuple(_term(k, len(self.places), *t, "net", "corners") for k, t in enumerate(terms))
+        if not self.terms:
+            raise ValueError("a net's corners are somewhere now: give the terms that say where")
+
+    @property
+    def points(self) -> tuple[Expr, ...]:
+        """The expressions its corners are computed from."""
+        return tuple(v for _, values in self.terms for v in values)
+
+
 class _Path2D(_Shape):
     """What every Path2D source shares: the stroke's join, cap and miter limit, the
     visible range (TrimStart, TrimEnd, measured by `trim_mode`), a dash pattern,
@@ -1238,10 +1276,12 @@ class _Path2D(_Shape):
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
     dash_offset = Prop(P.DashOffset, 1)
-    NAMES = ("fill_paint", "stroke_paint")
+    NAMES = ("fill_paint", "stroke_paint", "rest")
     # What paints it in place of its fill_color and its stroke_color.
     fill_paint: PaintUse | None = None
     stroke_paint: PaintUse | None = None
+    # Where its points lay before they were bent, for paints whose unit is "rest".
+    rest: RestMesh | None = None
 
     def __init__(self, *children: Node, fill_rule: str = "nonzero", join: str = "miter", cap: str = "butt",
                  miter_limit: float = 4.0, trim_mode: str = "proportion", dash: Dash | None = None, **kw):
@@ -1342,23 +1382,10 @@ class LinearPath(_Path2D):
         super().__init__(*children, **kw)
         self.verbs = _path_verbs(verbs)
         rows = _points_used(self.verbs)
-        self.terms = tuple(self._term(k, rows, *t) for k, t in enumerate(terms))
+        self.terms = tuple(_term(k, rows, *t) for k, t in enumerate(terms))
         if rows and not self.terms:
             raise ValueError(f"the verbs consume {rows} points, and no term gives them")
         self.pieces = None if pieces is None else self._cuts(pieces)
-
-    @staticmethod
-    def _term(k: int, rows: int, matrix, values) -> tuple[np.ndarray, tuple[Expr, ...]]:
-        m = np.asarray(matrix)
-        m = _array(m, np.float32 if m.dtype == np.float32 else np.float64, f"term {k}'s matrix")
-        if m.ndim != 2 or m.shape[0] != rows:
-            raise ValueError(f"term {k}'s matrix has shape {m.shape}; it has one row for each of the path's {rows} points")
-        if not np.all(np.isfinite(m)):
-            raise ValueError(f"term {k}'s matrix holds a number that is not finite")
-        pairs = [tuple(v) for v in values]
-        if len(pairs) != m.shape[1] or any(len(v) != 2 for v in pairs):
-            raise ValueError(f"term {k} has {m.shape[1]} columns: give it one (x, y) for each, not {len(pairs)}")
-        return m, tuple(lift(c) for v in pairs for c in v)
 
     def _cuts(self, pieces) -> np.ndarray:
         out = _array(pieces, np.uint32, "pieces").reshape(-1)

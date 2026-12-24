@@ -6,7 +6,7 @@ and C3's, built on these.
 from .nodes import (FROM_CURRENT, Avoid, Camera, ColorBy, Dash, Equation, ExprPath, Flex, Form, FormLamp, FormLight,
                     FormPaint, FormPiece, Glyph, GradientStop, Grid,
                     GridTrack, Group, ImagePaint, LatticeLines, LayoutPose, Light, LinearGradient, LinearPath, Morph, Node,
-                    PaintUse, ParametricCurve, Path, PathSwitch, RadialGradient, SampledCurve, SoftPicture, StepTrail, StopList,
+                    PaintUse, ParametricCurve, Path, PathSwitch, RadialGradient, RestMesh, SampledCurve, SoftPicture, StepTrail, StopList,
                     Surface, SurfaceKeywordWarning, SurfaceLines, Text, TextStyle, Tracker, Updater, WholePicture)
 from .properties import LINEAR, PLACING, UNPLACED
 from .scene import Blob, Scene
@@ -20,4 +20,4 @@ __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "Sampled
            "ExprPath", "LinearPath", "PathSwitch", "LatticeLines", "Morph", "Dash", "Glyph", "Tracker", "GridTrack", "LayoutPose", "Avoid", "Updater",
            "StepTrail", "ColorBy", "PaintUse", "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture",
            "WholePicture", "ImagePaint", "LINEAR", "PLACING", "UNPLACED", "Form", "FormPiece", "FormLamp", "FormPaint", "FormLight",
-           "Shader", "ShaderValue", "Table"]
+           "RestMesh", "Shader", "ShaderValue", "Table"]

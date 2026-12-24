@@ -33,6 +33,7 @@ from .points import Joint, Mark
 from .pose import Controls, Pose
 from .posed import Posed
 from .reads import Pair, by_itself, now, write
+from .sheet import Sheet, in_reach
 from .skeleton import SIDES, Moves, Placed, Reach, Skeleton, _cos, _list, _sin, hanging
 from .spring import Spring, following
 from .stance import answer
@@ -346,6 +347,16 @@ class Rig(Posed):
         how = on, sum(h[0] == on for h in self._columns)
         self._columns[how] = way, [self._own(Pair(x, y)) for x, y in moves]
         return how
+
+    def _lies(self, how) -> tuple:
+        return how[0], how
+
+    def _sheet(self, how) -> Sheet:
+        way, values = self._columns[how]
+        values = [(v.node.read("value", 0), v.node.read("value", 1)) for v in values]
+        if isinstance(way, Chain):  # a forearm over its own upper arm
+            return Sheet(way, values, way.poses(), lambda p: way.place(p)[0])
+        return Sheet(way, values, in_reach(way))
 
     def _posed(self, how, points: np.ndarray, path) -> np.ndarray:
         """Points of a part that bends, at this line of the script."""

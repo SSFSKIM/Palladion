@@ -80,7 +80,9 @@ def test_a_lit_drawing_in_the_package() -> None:
     assert [len(got[k]) for k in (K.FormLamp, K.Form, K.FormPaint, K.FormLight)] == [2, 2, 2, 8]
     assert man[0].node.fill_paint is None and lamp.node.parent is None  # what is written is not the script's
     assert scene.to_wire() == scene.to_wire()
-    man.set_light(None)
+    dark = P.VGroup(P.Circle(1, color=P.RED, fill_opacity=1)).set_light(lamp).set_light(None)
+    scene = P.Scene()
+    scene.add(dark)
     assert K.FormPaint not in written(scene)
 
 

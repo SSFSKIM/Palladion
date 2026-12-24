@@ -1022,18 +1022,7 @@ class _Emitter:
             if n.pieces is not None:
                 verbs.append((fb.PathVerbsAddPieces, n.pieces))
             r = self.resource(self._flat_resource(fb.PathVerbsStart, verbs, fb.PathVerbsEnd))
-            terms = []
-            for matrix, values in n.terms:
-                entries = fb.LinearDataAddNarrow if matrix.dtype == np.float32 else fb.LinearDataAddWide
-                data = self.resource(self._flat_resource(
-                    fb.LinearDataStart, [(fb.LinearDataAddRows, matrix.shape[0]), (fb.LinearDataAddColumns, matrix.shape[1]),
-                                         (entries, matrix.T.reshape(-1))], fb.LinearDataEnd))
-                ref = self.expr_ref(values)
-                fb.LinearTermStart(b)
-                fb.LinearTermAddData(b, fb.CreateResourceRef(b, data))
-                fb.LinearTermAddValues(b, ref)
-                terms.append(fb.LinearTermEnd(b))
-            terms = self.vector(fb.LinearPathStartTermsVector, terms)
+            terms = self.linear_terms(n.terms, fb.LinearPathStartTermsVector)
             fb.LinearPathStart(b)
             fb.LinearPathAddVerbs(b, fb.CreateResourceRef(b, r))
             fb.LinearPathAddTerms(b, terms)
@@ -1051,6 +1040,21 @@ class _Emitter:
             fb.PathSwitchAddAlternates(b, alternates)
             return fb.PathSource.PathSwitch, fb.PathSwitchEnd(b)
         return None
+
+    def linear_terms(self, terms, start) -> int:
+        """The terms of a sum, as the vector that `start` begins."""
+        b, out = self.b, []
+        for matrix, values in terms:
+            entries = fb.LinearDataAddNarrow if matrix.dtype == np.float32 else fb.LinearDataAddWide
+            data = self.resource(self._flat_resource(
+                fb.LinearDataStart, [(fb.LinearDataAddRows, matrix.shape[0]), (fb.LinearDataAddColumns, matrix.shape[1]),
+                                     (entries, matrix.T.reshape(-1))], fb.LinearDataEnd))
+            ref = self.expr_ref(values)
+            fb.LinearTermStart(b)
+            fb.LinearTermAddData(b, fb.CreateResourceRef(b, data))
+            fb.LinearTermAddValues(b, ref)
+            out.append(fb.LinearTermEnd(b))
+        return self.vector(start, out)
 
     def kind(self, n: N.Node) -> tuple[int, int]:
         b = self.b
@@ -1258,6 +1262,14 @@ class _Emitter:
             return fb.NodeKind.Light, fb.LightEnd(b)
         if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight)):
             return forms.write(self, n)
+        if isinstance(n, N.RestMesh):
+            r = self.resource(self._flat_resource(fb.RestPlacesStart, [
+                (fb.RestPlacesAddPlaces, n.places.reshape(-1)), (fb.RestPlacesAddTriangles, n.triangles.reshape(-1))], fb.RestPlacesEnd))
+            terms = self.linear_terms(n.terms, fb.RestMeshStartTermsVector)
+            fb.RestMeshStart(b)
+            fb.RestMeshAddMesh(b, fb.CreateResourceRef(b, r))
+            fb.RestMeshAddTerms(b, terms)
+            return n.KIND, fb.RestMeshEnd(b)
         if isinstance(n, N._Paint):
             return self.paint(n)
         if isinstance(n, N.WholePicture):
@@ -1338,6 +1350,7 @@ class _Emitter:
                 fb.DashAddDashLength(b, float(n.dash.dash_length))
             dash = fb.DashEnd(b)
         paints = [self.paint_use(n, use) for use in (n.fill_paint, n.stroke_paint)]
+        rest = None if n.rest is None else self.named(n, n.rest, "lies at rest on")
         fb.Path2DStart(b)
         fb.Path2DAddSourceType(b, source_type)
         if source:
@@ -1352,6 +1365,8 @@ class _Emitter:
         for add, use in zip((fb.Path2DAddFillPaint, fb.Path2DAddStrokePaint), paints, strict=True):
             if use is not None:
                 add(b, use)
+        if rest is not None:
+            fb.Path2DAddRest(b, rest)
         return fb.NodeKind.Path2D, fb.Path2DEnd(b)
 
     def paint_use(self, n: N.Node, use: N.PaintUse | None) -> int | None:

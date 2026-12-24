@@ -38,6 +38,7 @@ from .points import Place
 from .pose import Controls
 from .posed import Posed
 from .reads import Pair, by_itself, now, place_of, write
+from .sheet import Sheet
 from .skeleton import SIDES, Placed
 from .skin import Added, Between, Later, OnJoint, Pull
 from .spring import Spring, following
@@ -187,6 +188,7 @@ class Face(Posed):
                     "at": tuple(self._own(ValueTracker(0.0)) for _ in range(2)), "along": (self._own(ValueTracker(1.0)), self._own(ValueTracker(0.0)))}
         way = Added(way, Pull(self._chin, .42 * self.form.radii[0]))
         self._ways[how] = way, [self._own(Pair()) for _ in range(len(way))], late
+        self._unsettled = True
         return how
 
     def _poses(self, how) -> list:
@@ -419,6 +421,18 @@ class Face(Posed):
                 v = how.but(limit=None).after(late[name].node, 1.25 * v)
             out.append(v)
         return Turn(out[0], out[1], turn.roll + roll, turn.x + dx * k, turn.y + dy * k)
+
+    def _lies(self, how) -> tuple:
+        """A face is one body, hair and all, and its features lie on the head's own way of bending."""
+        whose, k = how
+        if whose != "art":
+            k = self._way(1.0, None, None)
+            self._settle()
+        return "face", k
+
+    def _sheet(self, how) -> Sheet:
+        way, pairs, _ = self._ways[how]
+        return Sheet(way, [(v.node.read("value", 0), v.node.read("value", 1)) for v in pairs], [way.moved(*p) for p in self._poses(how)])
 
     def _posed(self, how, points: np.ndarray, path) -> np.ndarray:
         """Points of a drawing of it, at this line of the script."""

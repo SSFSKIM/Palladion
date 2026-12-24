@@ -140,10 +140,11 @@ def _hairs(cx: np.ndarray, cy: np.ndarray, rng, fine: float, doublings: int) -> 
     return np.clip(f / f.std() / 2.2, -1, 1)
 
 
-def strokes(grid: Grid, height: np.ndarray, pixels: int = 1024, seed: int = 1) -> tuple[np.ndarray, float]:
+def strokes(grid: Grid, height: np.ndarray, pixels: int = 1024, seed: int = 1, across: float | None = None) -> tuple[np.ndarray, float]:
     """An image of brush marks round a form (package.fbs FormPaint.strokes) over all of `grid`, and how far its numbers lead:
-    red and green are the way from a place to the middle of its mark, blue is the hairs."""
-    k = pixels / max(grid.cols, grid.rows)
+    red and green are the way from a place to the middle of its mark, blue is the hairs. The marks are as large as `pixels` pixels
+    of the image are `across`, the grid's longer side unless given."""
+    k = pixels / (max(grid.cols, grid.rows) if across is None else max(across / grid.cell, max(grid.cols, grid.rows)))
     h, w = round(grid.rows * k), round(grid.cols * k)
     fine = Grid.__new__(Grid)
     fine.cell, fine.cols, fine.rows, fine.x0, fine.y0 = grid.size[0] / w, w, h, grid.x0, grid.y0

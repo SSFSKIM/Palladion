@@ -25,6 +25,7 @@ from palladion.mobject.values import as_point, fold
 from .points import Place
 from .pose import Controls, Pose
 from .reads import Pair, all_captured, current_value, now, place_of, taken
+from .sheet import Sheet
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -63,6 +64,19 @@ class Posed(Layer):
     def _own(self, value: ValueTracker) -> ValueTracker:
         self.trackers = (*self.trackers, value)
         return value
+
+    _relief = None  # how much higher it is, in light, at places of its drawing than its outline swelled: points x 2 to a number each
+
+    # What bends the paths of it, for light and for paints on them (`sheet`).
+    def _lies(self, how) -> tuple:
+        """Of what is bent by `how` (`parts.Bent`): the body it belongs to, and the name of the way it is bent."""
+        return how, how
+
+    def _sheet(self, name) -> Sheet:
+        raise NotImplementedError
+
+    def _netted(self, name, n, M, t, node) -> None:
+        """A net was made for the way `name`, for paths whose coordinates `M`, `t` take to its own."""
 
     def _bind(self) -> None:
         for j in self._places.values():
