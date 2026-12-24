@@ -254,6 +254,15 @@ struct PaintPrep {
     EvaluatedPaint::FormLight light;
     double strength = 1, power = 1;
   };
+  /// What shades a FormPaint, but for its user.
+  struct CasterPrep {
+    std::uint32_t node = 0, form = 0xFFFFFFFFu;  // 0xFFFFFFFF: that of its fill as it is drawn
+    std::shared_ptr<const std::vector<EvaluatedPaint::FormPiece>> pieces;  // of `form`
+    double raise = 0;
+    std::int32_t common = -1;  // the nearest node that is it or the user or above, and holds the other; -1 for none
+    bool apart = false, placed = false;  // as a LightPrep's, and as below
+  };
+  std::vector<CasterPrep> casters;
   std::uint32_t form = 0xFFFFFFFFu;  // a FormPaint's Form
   std::vector<LightPrep> lights;
   EvaluatedPaint::Form lit;          // its pieces and its strokes
@@ -1061,6 +1070,15 @@ struct SceneEvaluator::Impl {
     std::array<double, 3> at;
     double unit = 1;
   };
+  /// How `caster`'s space lies in that of `part`, under `common` as a lamp_in's: its map, and how high its origin stands over it.
+  /// NaN as there.
+  struct CasterIn {
+    std::array<double, 6> place{};
+    double height = 0;
+  };
+  CasterIn caster_in(std::uint32_t caster, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
+  /// The two under `common`, or, without one, each as `lying` has it.
+  std::optional<std::array<Lying, 2>> two_of(std::uint32_t n, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
   LampIn lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
   /// A Seen read: `node`'s map from the layout to the frame, and how far ahead of the eye it stands. NaN where the frame
   /// could not show it.

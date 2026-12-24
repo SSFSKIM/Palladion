@@ -55,6 +55,11 @@ def colours(g) -> list:
     return [s.color.hex for s in g.stops]
 
 
+def test_a_colours_own_opacity_counts() -> None:
+    g = LinearGradient("#ffffff80", ("#ffffff80", .25), "#102030", P.RED.opacity(.5))
+    assert [round(s.opacity, 3) for s in g.stops] == [.502, .25, 1.0, .5]
+
+
 def test_a_shape_holds_its_gradient_in_its_own_box() -> None:
     box = P.Rectangle(width=4, height=2, fill_color=LinearGradient("#ff0000", "#0000ff", direction=P.UR), fill_opacity=1)
     use = box.node.fill_paint

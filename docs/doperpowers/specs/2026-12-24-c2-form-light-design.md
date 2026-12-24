@@ -86,14 +86,14 @@ and a capsule the most of three: the balls at its two marks, and the one at the 
 
 - **[binding] It has no jumps**, as the place, the lamp or the marks move, or a radius grows from nothing. That is why the balls at the marks count too: where a limb turns through the way to the lamp, the nearest point of its axis leaps from one end to the other. And why the share goes to 0 with `|A - P|`: where two parts meet, a place lies in the other's body, and the shadow there has to begin at nothing.
 - **[binding] The line is taken into the caster's own coordinates**, its heights divided by the capsule's flattening, since its bodies are round there: exact for a caster or a part that is squashed or turned by its scale. `w` goes across by sqrt |A|; `way` is measured in the part's drawing.
-- **[binding]** Lengths are the drawing's, not pixels, so 1080p and 4K show the same shadow, each edge smoothed at its own size.
+- **[binding]** Lengths are the form's, as its marks' radii are, not pixels, so 1080p and 4K show the same shadow, each edge smoothed at its own size.
 - A light keeps `1 - shadowed x shadow` of its share. `shadowed` is a property of the light, base 0: the lamp's three lights are taken, the moon's is not, and an arm that reaches for the lamp is let off as it reaches.
 - With strokes the shadow is read half the way to the stroke's middle, at the mean of the two heights that are known, so its edge is painted as the light's are.
 - Pictures of height and swells cast nothing.
 
 ```
 FormPaint   + casters:[FormCaster];
-            + shadow_reach:double; shadow_softness:double; shadow_lift:double;     // lengths of the figure, so not the lamp's; a reach of 0 has no end
+            + shadow_reach:double; shadow_softness:double; shadow_lift:double;     // lengths of the form's space, so not the lamp's; a reach of 0 has no end
 FormCaster    node:uint;                    // a node of 2D: where the caster lies, and how much of it there is
               form:uint = none;             // the Form that casts, in that node's coordinates; without one, that of the node's paint as it is now drawn
               raise:double;                 // how far it stands over this part's plane, added to its marks, in the part's units
@@ -102,14 +102,23 @@ FormLight   + property LightShadowed: 0 to 1, base 0
 
 - `raise` is there because parts whose forms are swelled from their outlines all stand on height 0: a forearm over the chest would lie inside it and cast nothing. A rig that gives its marks real heights leaves it at 0.
 - A `form` of its own lets a hand that is lit by a picture cast with three capsules, a detailed head with four, a staff without light of its own at all, and an arm that shares one melted form with the chest throw its shadow on it.
-- A caster counts as far as it is there: the opacities and layer fades of its ancestors that the part doesn't share, as a SoftPicture's source has it. One that is hidden, masked away, without area or not finite casts nothing, and leaves the light alone. A drawing switched by a Choice casts with the paint that it has now.
+- A caster counts as far as it is there: the opacities and layer fades of its ancestors that the part doesn't share, as a SoftPicture's source has it. One that is hidden, without area or not finite casts nothing, and leaves the light alone. A mask or a clip on it cuts nothing from its shadow. A drawing switched by a Choice casts with the paint that it has now.
 - Nothing shades itself: for each user of the paint, a caster is passed over that is the user, or that casts with the Form that the user is lit by.
 - A caster may lie in another layer, by the lamp's rules.
 - A lamp at the place itself, or a far one without a direction, gives no shadow.
 
-Cells of 16 pixels list the capsules that can reach them: the line from the cell towards the lamp, as long as the reach, against the axis across the plane. Expected: some 60 operations a capsule, two or three in a cell that has any.
+Cells of 16 pixels list the capsules that can reach them: the line from the cell towards the lamp, as long as the reach, against the axis across the plane. Each lamp has cells of its own, and its lights share what was worked out for the first of them.
 
-Must be true at the end, beside what section 3's build had to show: the scholar's frames 20, 90 and 140 with `C2-rigs`' forms beside the target's; an elbow of two parts, a limb turning through the way to the lamp, a tapered one too, a piece growing from nothing and a caster fading out, each followed over frames without a step; a figure of 40 pixels without flicker; frames without casters cost what they do now.
+Built (2026-12-25), measured on the L4, clocks held, the whole 2D node's colouring in ms, 1080p / 4K; "shaded": before each lit part a limb of three capsules, a third of its size over it, that shades every light, far more than a shot has:
+
+| | before | no casters | shaded |
+|---|---|---|---|
+| a figure of one-coloured forms | .713 / .565 | .745 / .587 | .940 / .793 |
+| a head on a net under light | .656 / 1.770 | .673 / 1.825 | .904 / 2.427 |
+
+A form without casters pays 3 to 4 % for the code beside it; half of that is there with an empty function in its place. A kernel of its own for shaded forms would save it, and cost two pipelines more: not worth it at .02 to .06 ms. Asked to be a call and not laid into the light's loop, the function makes every form 70 % dearer.
+
+Must be true at the end, beside what section 3's build had to show: the scholar's frames 20, 90 and 140 with `C2-rigs`' forms beside the target's; an elbow of two parts, a limb turning through the way to the lamp, a tapered one too, a piece growing from nothing and a caster fading out, each followed over frames without a step; a figure of 40 pixels without flicker; frames without casters cost at most 5 % more.
 
 ## 5. The package
 

@@ -79,7 +79,7 @@ struct KeptPicture {
   struct Blurred {
     std::array<double, 2> sigma{};
     S::Interpolation light = S::Interpolation::Encoded;
-    bool tinted = false;
+    bool tinted = false, inverse = false;
     SoftPaint paint;
   };
   std::vector<Blurred> blurred;  // of `content`, the oldest dropped past kBlurred

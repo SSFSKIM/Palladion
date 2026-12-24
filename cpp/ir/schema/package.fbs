@@ -127,6 +127,7 @@ enum PropertyId : ushort {
   EdgeSoftness = 59,  // 1: of an Edge, how wide it is, in its user's units; of an EdgePlace, a share of that. Below 0 counts as 0
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
   Shade = 61,         // 3: of a FormPaint, sRGB-encoded: what the place that no light reaches keeps of its colour. Base 1, 1, 1
+  LightShadowed = 62, // 1: of a FormLight, how much of it its FormPaint's casters take, from 0 to 1. Base 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -615,7 +616,12 @@ table SoftPicture {
   source:uint = 4294967295 (id: 0);
   tinted:bool (id: 1);   // the user's own FillColor or StrokeColor, times the picture's alpha, in place of its colours; its
                          // light is then the user's Brightness alone, where else the source's multiplies it
-  inverse:bool (id: 2);  // of a tinted one: one less that alpha (an inner shadow)
+  /// Of a tinted one: one less that alpha (an inner shadow). In it a paint counts as opaque however faint it is, for the
+  /// shadow inside a pane of glass is a card's: a colour, a FormPaint by its surface, and a gradient that is clear nowhere; one
+  /// that is clear somewhere, as a halo, counts by its strongest stop, and an image by its own alpha. What comes or goes
+  /// (Opacity, LayerOpacity), a SoftPicture, a FieldPaint and light on nothing count as they show; an Edge is as soft, and
+  /// its colours don't count.
+  inverse:bool (id: 2);
   /// The values whose weighted mean a blur takes: the sRGB-encoded ones, or the linear light they stand for.
   interpolation:Interpolation (id: 3);
 }
@@ -734,7 +740,17 @@ table FormLamp {
 /// and the colour of a light that is `on_base`, E its lamp's FillColor in linear light, each channel by itself,
 ///   strength E^power (b + sheen s),
 /// both held to 1. Such a light takes its stops' alpha alone, lies on what is there as far as that covers, and leaves its
-/// alpha.
+/// alpha. After the last light, and not before, each channel is held to the alpha.
+///
+/// The casters' capsules take the lamp from it. Lengths, heights and P are the form's, P `shadow_lift` higher than the form
+/// is there; w is `shadow_softness`, and a pixel at least. A ball about C with the radius r, A the point nearest to C on the
+/// way from P to the lamp, d = |A - C|, takes
+///   clamp((r - d) / w + 1/2, 0, 1) clamp(2 r / w, 0, 1) clamp(|A - P| / w, 0, 1) clamp((shadow_reach - way) / (0.6 shadow_reach), 0, 1),
+/// way the part of |A - P| across the picture's plane less that of sqrt(max(r^2 - d^2, 0)); a `shadow_reach` of 0 has no end,
+/// and the last factor is 1. Lengths to C are taken in the caster's own space at the scale of the form's, heights over its
+/// `flat`, where it is round. A capsule takes the most that the balls at its two marks and the one about the point of its
+/// axis nearest to the lamp's line take, times how much of the caster is there, and all of them together the most of any. A
+/// light keeps 1 - LightShadowed times that.
 /// PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
 /// paints the surface that no light reaches. It is a definition as a gradient is.
 table FormPaint {
@@ -749,6 +765,21 @@ table FormPaint {
   /// rest only where this one is too.
   base:PaintUse (id: 4);
   shade_sheen:double (id: 5);
+  casters:[FormCaster] (id: 6);
+  shadow_reach:double (id: 7);
+  shadow_softness:double (id: 8);
+  shadow_lift:double (id: 9);
+}
+
+/// What takes the lamp from the FormPaint that names it: the capsules of a Form, as far as they are there. The node says
+/// where they lie, and how much there is of them: its own Opacity and LayerOpacity, and those above it that aren't above the
+/// user too. A mask or a clip takes nothing from it. One that isn't Visible, has no area, or has a number that is not finite
+/// casts nothing; so does the user itself, and what casts with the Form that the user is lit by. It may lie in another layer,
+/// as a lamp may.
+table FormCaster {
+  node:uint = 4294967295 (id: 0);  // a node of 2D
+  form:uint = 4294967295 (id: 1);  // a Form in that node's coordinates; none: that of the fill that the node now draws
+  raise:double (id: 2);            // added to its marks' heights, in the units of the form that it casts on
 }
 
 /// A light of the FormPaint it lies under.
@@ -864,10 +895,12 @@ table RestMesh {
 /// outside, the outline in the middle, and 0 as any path's. Its EdgePlace children make it wider here and narrower there: at a
 /// point it is EdgeSoftness times the mean of their own, each counting by 1 / its distance squared. Across it the fill counts
 /// as much as the share of a round kernel as wide, (1 - r^2)^2, that lies inside the outline, whatever it is painted with.
+/// The kernel is round on the frame, where those distances are too: a length of the path's coordinates is there as long as
+/// the root of its map's area makes it, so that a stretched shape is as soft across as along.
 ///
 /// With stops, the fill is multiplied by their colour at the depth instead, which has a share of its own where they say so:
 /// their offset 0 stands for depth `from` and 1 for `to`, where the edge begins at depth -1/2, the outline is at 0 and 1/2 is
-/// its end, all of them as over a straight outline.
+/// its end, all of them as over a straight outline. Past the end nothing of it shows, whatever the last colour is.
 ///
 /// `grain`, an ImagePaint of which only the image and its sides count, breaks the edge up as strongly as Grain, 1 leaving
 /// nothing of it but grains: they lie as thick as the share was. Its unit is User; where the fill is one colour or lies at
