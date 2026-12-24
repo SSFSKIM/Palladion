@@ -461,7 +461,7 @@ TEST(PlaceInRead, ACaptureThroughAHiddenTrackerHasItsValueInWhatIsShown) {
   S::NodeKindUnion k;
   k.Set(S::TrackerT{});
   const auto tracker = w.s.add(std::move(k), 0, "ValueTracker");
-  w.s.base(tracker, P::Value, expr({read(w.s, lamp, C::PlaceIn, 0, w.b).id}));
+  w.s.base(tracker, P::Value, expr({read(w.s, lamp, C::PlaceIn, 0, w.b).id, w.s.b.constant(0).id}));
   const E of = s_read(w.s, tracker, P::Value);
   w.s.pkg->composition->reads.back()->captured = true;
   progress(w, n, P::Opacity, w.after(4, 8), of);
