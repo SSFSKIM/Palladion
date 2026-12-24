@@ -33,7 +33,7 @@ scene = Scene(fps=60, background="#f3b79a")
 view = Orbit(eye=(10.6, -13.6, 8.6), look=(0.46, -0.02, 0.22), fov_degrees=34.5, azimuth=0.022 * t)
 
 # ---------------------------------------------------------------- lamps: all of them, in one place
-sun = Light(kind="directional", key="sun")  # becomes a low warm sun, (-0.80, 0.22, 0.52), three degrees wide, with its long shadow
+sun = Light(kind="directional", key="sun", casts_shadows=True)  # becomes a low warm sun, (-0.80, 0.22, 0.52), three degrees wide, with its long shadow
 sun.rotation = facing((-0.45, -0.45, 0.77))
 sun.color, sun.illuminance = (1.0, 0.95, 0.86), 3.0
 ambient = Light(kind="environment", key="ambient")  # becomes a sky, warm low and blue high, and the scene's fill
