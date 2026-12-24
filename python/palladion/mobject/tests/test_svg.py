@@ -180,3 +180,19 @@ def test_a_picture_takes_a_layers_words() -> None:
     clip, mask = P.Circle(), P.Square()
     fox = P.SVGMobject(WALKER, clip=clip, mask=mask, blend="screen", opacity=.5)
     assert fox.clip is clip and fox.mask is mask and fox.get_opacity() == .5 and fox.node.blend == fb.BlendMode.Screen
+
+
+def test_a_line_keeps_its_widths_with_its_points(tmp_path) -> None:
+    art = svg(tmp_path, '<path id="line" fill="none" stroke="#000" stroke-width="4" data-widths="0 .5 1 1.5 .25" '
+                        'd="M10 10C20 10 30 20 40 20L60 20"/><path id="even" stroke="#000" d="M10 50L60 50"/>')
+    drawing = P.SVGMobject(art, height=4)
+    line = drawing["line"]
+    assert np.allclose(line.node.widths, [0, .5, 1, 1.5, .25]) and drawing["even"].node.widths is None
+    copy = line.copy()
+    line.rotate(.5).scale(2)  # its points are written now, all of them cubics
+    assert len(line.node.points) == 2 * len(line.node.widths)
+    assert np.allclose(line.node.widths, [0, .5, 1, 1.5, 1.5 - 1.25 / 3, .25 + 1.25 / 3, .25])
+    assert np.allclose(copy.node.widths, [0, .5, 1, 1.5, .25])
+    with pytest.warns(SvgWarning, match="is even"):
+        copy.append_points(np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]], float))
+    assert copy.node.widths is None

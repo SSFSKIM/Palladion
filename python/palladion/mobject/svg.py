@@ -88,12 +88,32 @@ def _affine(old: np.ndarray, new: np.ndarray) -> tuple:
 class SVGShape(PaintedShape):
     """A shape of an SVG file: a path like any other. Its node keeps the file's own curves until an edit writes its points."""
 
+    _widths = None  # its stroke's at each of its points, as shares of the stroke's width; None where that is even
+
+    def _lower_to_node(self) -> None:
+        super()._lower_to_node()
+        if self._widths is None:
+            return
+        if len(self._widths) != len(self._pts):
+            warnings.warn(f"{self!r}: its points are others now, and its stroke, which changed its width along them, is even",
+                          SvgWarning, stacklevel=2)
+            self._widths = None
+        spans = self._structure(self._pts) if self._widths is not None else ()
+        # A move to each part's start and three points a curve, as the node has them.
+        kept = [k for a, b in spans for k in (a, *(j for i in range(a, b, 4) for j in (i + 1, i + 2, i + 3)))]
+        self.node.widths = self._widths[kept].astype(np.float32) if kept else None
+
     def __init__(self, node, points, breaks):
         Mobject.__init__(self, node)
         self.expression_points = False
         self._pts, self._breaks = points, breaks
         self._alias = self._alias_closed = frozenset()
         self._drawn_points = points
+
+
+def _raised(verbs, points, widths) -> np.ndarray:
+    """An outline's widths as `cubics` has its points."""
+    return cubics(verbs, np.column_stack([points, widths]))[0][:, 2]
 
 
 def cubics(verbs, points) -> tuple[np.ndarray, tuple]:
@@ -117,14 +137,16 @@ def cubics(verbs, points) -> tuple[np.ndarray, tuple]:
         elif v == 3:
             a, b, c = points[k:k + 3]
             k += 3
-        elif np.array_equal(at, first):
+        elif np.array_equal(at[:2], first[:2]):
             continue
         else:
             a, b, c = at + (first - at) / 3, at + 2 * (first - at) / 3, first
         out.append((at, a, b, c))
         at = c
-    flat = np.array(out, float).reshape(-1, 2)
-    return np.column_stack([flat, np.zeros(len(flat))]), tuple(dict.fromkeys(b for b in breaks if b < len(flat)))
+    flat = np.array(out, float).reshape(-1, points.shape[1])
+    if points.shape[1] == 2:
+        flat = np.column_stack([flat, np.zeros(len(flat))])
+    return flat, tuple(dict.fromkeys(b for b in breaks if b < len(flat)))
 
 
 class _Build:
@@ -166,6 +188,8 @@ class _Build:
         if n.kind == "Path2D":
             outline = self.p.outlines[n.outline]
             h = SVGShape(self.path(i, n), *cubics(outline.verbs, outline.points))
+            if outline.widths is not None:
+                h._widths = _raised(outline.verbs, outline.points, outline.widths)
         else:
             h = Layer._of(self.group(i, n))
             self.members(i, h)
@@ -188,7 +212,7 @@ class _Build:
             node.fill_paint = PaintUse(node.fill_paint.node, n.fill_paint.place, "user")
         else:
             o = self.p.outlines[n.outline]
-            node = PathNode(o.verbs, o.points, key=n.key, fill_rule="evenodd" if n.even_odd else "nonzero", label=n.label or "", **style)
+            node = PathNode(o.verbs, o.points, widths=o.widths, key=n.key, fill_rule="evenodd" if n.even_odd else "nonzero", label=n.label or "", **style)
             if n.fill_paint is not None:
                 node.fill_paint = PaintUse(self.paint(n.fill_paint.node), n.fill_paint.place, "user")
         if n.stroke_paint is not None:
