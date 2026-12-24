@@ -831,7 +831,10 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       waits_for(geometry(i), prop(i, S::PropertyId::Choice));
     if (uses_paint(*comp->nodes()->Get(i))) {
       waits_for(gradient(i), geometry(i));
-      for (const S::PaintUse* use : paint_uses(*comp->nodes()->Get(i))) {
+      auto uses = paint_uses(*comp->nodes()->Get(i));
+      for (std::size_t k = 0, own = uses.size(); k < own; ++k)  // and what lies under a form's lights
+        if (const S::FormPaint* lit = uses[k]->node() < count ? comp->nodes()->Get(uses[k]->node())->kind_as_FormPaint() : nullptr; lit && lit->base()) uses.push_back(lit->base());
+      for (const S::PaintUse* use : uses) {
         if (use->node() >= count) continue;  // validation refuses it
         if (comp->nodes()->Get(use->node())->kind_as_ImagePaint())
           for (S::PropertyId p : kImageProps) waits_for(gradient(i), prop(use->node(), p));

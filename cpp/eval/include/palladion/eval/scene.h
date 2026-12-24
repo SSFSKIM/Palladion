@@ -275,6 +275,10 @@ struct EvaluatedPaint {
     double from = -.5, to = .5, cut = 0, rim_from = 0, rim_to = 0, grain = 0;
     std::array<double, 3> lamp{};
     double at = 0, softness = 0, gain = 1, reach = 0;
+    /// Its colour comes from that of `Form::base`, by `factor` in linear light, and its stops give their alpha alone.
+    bool on_base = false;
+    std::array<double, 3> factor{1, 1, 1};
+    double sheen = 0;
   };
   struct Form {
     std::shared_ptr<const std::vector<FormPiece>> pieces;
@@ -286,6 +290,11 @@ struct EvaluatedPaint {
     std::array<std::uint32_t, 2> strokes_size{};
     schema::Spread strokes_u = schema::Spread::Pad, strokes_v = schema::Spread::Pad;
     double stroke_reach = 0, stroke_share = 0;
+    /// What the lights lie on, where it is no single colour that covers, with its alpha times `color`'s; null: `color`.
+    std::shared_ptr<const EvaluatedPaint> base;
+    bool base_at_rest = false;  // on the net that the paint has
+    std::array<double, 3> shade{1, 1, 1};  // with a base: linear
+    double shade_sheen = 0;
   };
   Kind kind = Kind::None;
   std::array<double, 4> color{};

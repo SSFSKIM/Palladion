@@ -879,7 +879,7 @@ bool Preparer::paints(std::uint32_t i) {
   if (!path && !(surface && surface->maps())) return true;
   bool ok = true;
   // `rest`: the net of the drawing that paints with it.
-  const auto of = [&](const S::PaintUse* use, std::uint32_t rest = kNone) -> std::shared_ptr<const NodePrep::PaintPrep> {
+  const auto of = [&](this const auto& self, const S::PaintUse* use, std::uint32_t rest = kNone) -> std::shared_ptr<const NodePrep::PaintPrep> {
     if (!use) return nullptr;
     const S::Node& def = *comp_->nodes()->Get(use->node());
     auto out = std::make_shared<NodePrep::PaintPrep>();
@@ -964,7 +964,10 @@ bool Preparer::paints(std::uint32_t i) {
         one.light.far = comp_->nodes()->Get(l->lamp())->kind_as_FormLamp()->kind() == S::FormLampKind::Far;
         one.light.from = l->from(), one.light.to = l->to(), one.light.cut = l->cut();
         one.light.rim_from = l->rim_from(), one.light.rim_to = l->rim_to(), one.light.grain = l->grain();
+        one.light.on_base = l->on_base(), one.light.sheen = l->sheen(), one.strength = l->strength(), one.power = l->power();
       }
+      out->lit.shade_sheen = g->shade_sheen();
+      if (g->base() && !(out->base = self(g->base(), rest))) return nullptr;
       if (const auto* strokes = g->strokes()) {
         const auto* image = comp_->nodes()->Get(strokes->node())->kind_as_ImagePaint();
         const auto* data = held(image->data(), strokes->node(), &out->lit.strokes, strokes_problem);
@@ -2544,6 +2547,10 @@ EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPr
   return g;
 }
 
+// Linear light of an sRGB-encoded value and back.
+double light_of(double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); }
+double code_of(double v) { return v <= .0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - .055; }
+
 double unit_value(double v) { return v >= 0 ? std::min(v, 1.0) : v < 0 ? 0.0 : v; }  // a NaN stays one, and is refused
 
 /// A StopList's stops as they stand, places in [0, 1] and never falling, colours held in their range.
@@ -2562,6 +2569,8 @@ std::vector<EvaluatedPaint::Stop> stops_now(std::span<const std::uint32_t> nodes
   return out;
 }
 
+EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& user, const StepScene& scene);
+
 /// The light of a form as `user` paints with it (package.fbs FormPaint).
 EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep& use, std::uint32_t user, const StepScene& scene) {
   using P = S::PropertyId;
@@ -2574,6 +2583,9 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
   const double own = use.place[0] * use.place[3] - use.place[1] * use.place[2];
   if (own == 0) return g;
   EvaluatedPaint::Form f = use.lit;
+  if (use.base) f.base = std::make_shared<const EvaluatedPaint>(gradient_of(*use.base, scene.node(user), scene)), f.base_at_rest = use.base->rest != 0xFFFFFFFFu;
+  const auto lights = [](const auto& v) { return std::array{light_of(unit_value(v[0])), light_of(unit_value(v[1])), light_of(unit_value(v[2]))}; };
+  f.shade = lights(def[P::Shade]);
   const EvaluatedNode& form = scene.node(use.form);
   f.marks = form.geometry.path;
   f.melt = std::max(form[P::FormMelt][0], 0.0);
@@ -2628,7 +2640,27 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
       if (falls && l.reach == 0) l.gain = 0;  // a lamp grown from nothing: its light reaches nowhere, not everywhere
     }
     for (const double v : {l.lamp[0], l.lamp[1], l.lamp[2], l.at, l.softness, l.gain, l.reach}) finite = finite && std::isfinite(v);
+    if (l.on_base) {
+      const auto own = lights(lamp[P::FillColor]);
+      for (std::size_t k = 0; k < 3; ++k) l.factor[k] = prep.strength * std::pow(own[k], prep.power);
+    }
     f.lights.push_back(std::move(l));
+  }
+  const bool any = std::any_of(f.lights.begin(), f.lights.end(), [](const auto& l) { return l.on_base; });
+  if (!f.base && any && g.color[3] != 1) {  // such a light keeps to what the colour covers
+    f.base = std::make_shared<const EvaluatedPaint>(EvaluatedPaint{.kind = EvaluatedPaint::Kind::Solid, .color = {g.color[0], g.color[1], g.color[2], 1}});
+  } else if (!f.base && (any || f.shade != std::array<double, 3>{1, 1, 1} || f.shade_sheen != 0)) {  // one colour: all of them now
+    const auto b = lights(g.color);
+    const double y = std::min(20 * (.2126 * b[0] + .7152 * b[1] + .0722 * b[2]), 1.0), s = y * y;
+    const auto of = [&](double* to, const std::array<double, 3>& factor, double sheen) {
+      for (std::size_t k = 0; k < 3; ++k) to[k] = code_of(std::min(factor[k] * (b[k] + sheen * s), 1.0));
+    };
+    of(g.color.data(), f.shade, f.shade_sheen);
+    for (EvaluatedPaint::FormLight& l : f.lights) {
+      if (!l.on_base) continue;
+      for (EvaluatedPaint::Stop& stop : l.stops) of(stop.color.data(), l.factor, l.sheen);
+      l.on_base = false;
+    }
   }
   if (!finite) return g;
   g.kind = EvaluatedPaint::Kind::Form;

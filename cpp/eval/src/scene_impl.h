@@ -218,10 +218,12 @@ struct PaintPrep {
     std::int32_t common = -1;  // the nearest node above the lamp and the user, or the one that holds the other; -1 for none
     std::vector<std::uint32_t> stops;
     EvaluatedPaint::FormLight light;
+    double strength = 1, power = 1;
   };
   std::uint32_t form = 0xFFFFFFFFu;  // a FormPaint's Form
   std::vector<LightPrep> lights;
   EvaluatedPaint::Form lit;          // its pieces and its strokes
+  std::shared_ptr<const PaintPrep> base;  // what lies under its lights, where that is a paint
   bool radial = false, box = false, premultiplied = false;
   S::Spread spread = S::Spread::Pad;
   S::Interpolation interpolation = S::Interpolation::Encoded;

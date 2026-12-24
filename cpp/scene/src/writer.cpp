@@ -197,7 +197,9 @@ bool finite_draws(std::span<const Draw2> draws) {
       if (!std::all_of(f.place.begin(), f.place.end(), within) || !std::all_of(f.strokes_place.begin(), f.strokes_place.end(), within)) return false;
       if (f.surface) {
         const Draw2 under = surface_draw(*f.surface, {});
-        if (!finite_draws({&under, 1})) return false;
+        if (!std::all_of(under.color.begin(), under.color.end(), share) || !finite_draws({&under, 1})) return false;
+        if (!std::all_of(f.shade.begin(), f.shade.end(), within) || !std::all_of(f.lights.begin(), f.lights.end(), [&](const FormLight& l) { return std::all_of(l.factor.begin(), l.factor.end(), within); }))
+          return false;
       }
     }
     if (d.rest && !std::all_of(d.rest->place.begin(), d.rest->place.end(), within)) return false;
@@ -901,8 +903,13 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
     d.color = held(n[color], alpha);
     return true;
   }
+  return painted_by(d, **use, n[color], i, alpha, q0);
+}
+
+/// The same by the paint `g`, `own` being the colour that a tinted one takes.
+bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::array<double, 4>& own, std::uint32_t i, float alpha,
+                        const std::array<double, 2>* q0) {
   using K = eval::EvaluatedPaint::Kind;
-  const eval::EvaluatedPaint& g = **use;
   if (g.kind == K::None) return false;
   if (g.kind == K::Solid) {  // its own alpha and the node's, multiplied as the snapshot's writer does
     d.color = {f32(g.color[0]), f32(g.color[1]), f32(g.color[2]), f32(g.color[3] * alpha)};
@@ -920,7 +927,7 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
     Affine2d place = g.place;
     if (q0) place[4] -= (*q0)[0], place[5] -= (*q0)[1];
     if (g.kind == K::Soft) {
-      blurred(d, i, g, place, n[color], alpha, *picture_scene_);
+      blurred(d, i, g, place, own, alpha, *picture_scene_);
       return true;
     }
     auto use = std::make_shared<PictureUse>();
@@ -930,7 +937,7 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
     use->pixelated = g.pixelated;
     use->wrap_u = g.wrap_u, use->wrap_v = g.wrap_v;
     d.paint = PaintKind::Picture;
-    d.color = g.tinted ? held(n[color], alpha) : Vec4{0, 0, 0, alpha};
+    d.color = g.tinted ? held(own, alpha) : Vec4{0, 0, 0, alpha};
     d.picture = std::move(use);
     return true;
   }
@@ -965,7 +972,14 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
     f.base = {f32(g.color[0]), f32(g.color[1]), f32(g.color[2]), f32(g.color[3])};
     for (const auto& l : from.lights)
       if (!l.stops.empty() && l.gain > l.cut)  // the rest are nowhere
-        f.lights.push_back({listed(l.stops, l.interpolation, l.premultiplied), l.from, l.to, l.far, l.add, l.lamp, l.at, l.softness, l.gain, l.cut, l.far ? 0 : l.reach, l.rim_from, l.rim_to, l.grain});
+        f.lights.push_back({listed(l.stops, l.interpolation, l.premultiplied), l.from, l.to, l.far, l.add, l.lamp, l.at, l.softness, l.gain, l.cut, l.far ? 0 : l.reach, l.rim_from, l.rim_to, l.grain,
+                            l.on_base, l.factor, l.sheen});
+    if (from.base) {
+      Draw2 under;
+      if (!painted_by(under, *from.base, g.color, i, f.base[3], from.base_at_rest ? nullptr : posed)) under.color = {};
+      f.surface = std::make_shared<const FormSurface>(FormSurface{under.paint, under.color, under.gradient, under.picture, under.field, from.base_at_rest && under.paint != PaintKind::Solid});
+      f.base = {}, f.shade = from.shade, f.shade_sheen = from.shade_sheen;
+    }
     if (!from.strokes.is_zero()) {
       f.strokes = from.strokes, f.strokes_place = of_pixels(from.strokes_place, from.strokes_size);
       f.strokes_u = from.strokes_u, f.strokes_v = from.strokes_v, f.stroke_reach = from.stroke_reach, f.stroke_share = from.stroke_share;
