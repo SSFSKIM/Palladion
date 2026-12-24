@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <set>
 
@@ -259,6 +260,29 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
   if (scene.overlay)
     for (U k = 0; k < scene.steps; ++k) b.overlay_step({scene::Draw2{}});
   return b.finish();
+}
+
+/// The frame with a panel far off for each sun, as large to see and as bright.
+inline std::shared_ptr<const scene::FrameDescription> panels_for(const scene::FrameDescription& suns) {
+  auto panels = std::make_shared<scene::FrameDescription>(suns);
+  auto lamps = std::make_shared<scene::Scene3>(*suns.scene3);
+  for (scene::Lamp& l : lamps->lamps) {
+    constexpr double kFar = 3000;
+    const double side = 2 * kFar * std::tan(double(l.angular_size) / 2) * std::sqrt(std::numbers::pi) / 2;  // as large to see
+    l.kind = schema::LightKind::Rectangle, l.width = l.height = float(side), l.angular_size = 0;
+    for (scene::LampValue& v : l.value.values) {
+      const auto& to = v.direction;
+      const double flat = std::hypot(to[0], to[1]);
+      const std::array<double, 3> x = flat > 1e-6 ? std::array{-to[1] / flat, to[0] / flat, 0.} : std::array{1., 0., 0.};
+      const std::array<double, 3> y{to[1] * x[2] - to[2] * x[1], to[2] * x[0] - to[0] * x[2], to[0] * x[1] - to[1] * x[0]};
+      for (U a = 0; a < 3; ++a) v.place[a] = float(x[a]), v.place[4 + a] = float(y[a]), v.place[8 + a] = to[a], v.place[12 + a] = float(to[a] * kFar);
+      v.place[15] = 1;
+      v.strength = float(v.strength * std::numbers::pi * kFar * kFar);
+      v.direction = {};
+    }
+  }
+  panels->scene3 = lamps;
+  return panels;
 }
 
 /// What a frame is asked for beside its description.
