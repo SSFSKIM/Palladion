@@ -54,6 +54,7 @@ struct Pass {
 
 struct Opened {
     std::unique_ptr<TraceDevice> t;
+    std::vector<std::shared_ptr<Pipeline>> made;  // for as long as the recording that uses them
     std::shared_ptr<Recording> r;
     PassEncoder* e = nullptr;
     explicit Opened(const Pass& p, DeviceClass c = DeviceClass::AppleTile, const DeviceFacts* facts = nullptr) {
@@ -71,7 +72,7 @@ struct Opened {
     }
     ~Opened() { t->completeAll(); }
     std::shared_ptr<Pipeline> tile(std::vector<Format> colors, uint32_t samples) {
-        return t->device().tilePipeline({tiles(), "tk", std::move(colors), samples, "fold"});
+        return made.emplace_back(t->device().tilePipeline({tiles(), "tk", std::move(colors), samples, "fold"}));
     }
 };
 const std::vector<Format> kTwo = {Format::RGBA32Uint, Format::RGBA32Uint};
