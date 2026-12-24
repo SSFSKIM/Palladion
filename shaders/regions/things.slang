@@ -6,7 +6,8 @@
 #include "../view3d/poses.slang"
 
 struct Things {
-    uint n;         // how many; bit 8 + m: entry m doesn't go straight; bit 31: some pixel of the transparent layer itself
+    uint n;         // how many; bit 8 + m: entry m doesn't go straight; bit 30: there are others, which go about as one that
+                    // is listed does (kMore); bit 31: some pixel of the transparent layer itself
     float longest;  // the longest way, px over the whole shutter
     uint v[kMost];      // its motion from the opening to the close, packed
     uint set[kMost];
@@ -14,12 +15,40 @@ struct Things {
     float near[kMost];  // in a tile's own list the nearest that it has there; in a shutter's the nearest it comes in the tile
     float way[kMost];   // how far it goes
 };
-static const uint kCurved = 1u << 8u;
+static const uint kCurved = 1u << 8u, kMore = 1u << 30u;
 
-// The moments at which two depths of a thing are held against each other: the ends, and of what turns two more, for after a
-// whole turn the ends are one.
-uint momentsOf(uint set) { return goesStraight(set) ? 2u : 4u; }
-float momentOf(uint set, uint e) { return goesStraight(set) ? float(e) : e < 2u ? 0.25 * float(e) : 0.25 * float(e + 1u); }
+// Which places of the view are at `at` at four moments, a thing in the depth z: the ends, and two between, for after a whole turn
+// the ends are one. `from` and `over`: of what bends its way from the opening to here, and from there to the close.
+struct Leads { float2 at[4]; };
+Leads leadsOf(PoseRows* rows, uint set, float z, float2 from, float2 over, float2 at) {
+    Leads to;
+    to.at[0] = at;
+    to.at[1] = at;
+    const bool turns = !bends(set) && !goesStraight(set);
+    if (bends(set)) {
+        to.at[0] = at - from;
+        to.at[1] = at - (from + over);
+    } else if (posesIn(set) > 1u) {
+        to.at[0] = comes(poseAt(rows, set, 0.0), at, z);
+        to.at[1] = comes(poseAt(rows, set, 1.0), at, z);
+        if (turns) {
+            to.at[2] = comes(poseAt(rows, set, 0.25), at, z);
+            to.at[3] = comes(poseAt(rows, set, 0.75), at, z);
+        }
+    }
+    if (!turns) {
+        to.at[2] = 0.5 * (to.at[0] + at);
+        to.at[3] = 0.5 * (to.at[1] + at);
+    }
+    return to;
+}
+// How unlike two are, px: how far apart they lead. Two things are never alike, but where there are too many for a list it leaves
+// out those that go as another does (`alike`: px that count as none), and never the empty background.
+float unlike(uint a, Leads la, uint b, Leads lb, float alike) {
+    float d = 0.0;
+    for (uint e = 0; e < 4u; ++e) { const float2 off = abs(la.at[e] - lb.at[e]); d = max(d, max(off.x, off.y)); }
+    return a == b ? d : (a == kNothing) != (b == kNothing) ? 1e6 : min(d, 1e5) + 1.01 * alike;
+}
 // How far a thing goes over the shutter from a place of the view.
 float wayOf(PoseRows* rows, uint set, float2 at, float z) {
     float sum = 0.0;
@@ -39,7 +68,7 @@ float wayOf(PoseRows* rows, uint set, float2 at, float z) {
 // on timing. `middle`: the tile's.
 groupshared uint sharedSet[256];
 groupshared float sharedDepth[256];
-groupshared float2 sharedLead[4];
+groupshared Leads sharedLeads;
 groupshared uint sharedNear[kMost], sharedCurved, sharedLongest;
 void pickThread(uint i, bool ours, float value) {
     GroupMemoryBarrierWithGroupSync();
@@ -56,22 +85,17 @@ void listThings(uint i, bool ours, bool curved, float2 middle, Posed* posed, Thi
     const float z = sharedDepth[i];
     const float2 v = unpacked(sharedMotion[i]);
     // Where this pixel's depth leads from the tile's middle, at the moments asked.
-    const uint asked = ours && posesIn(set) > 1u && !bends(set) ? momentsOf(set) : 0u;
-    float2 lead[4];
-    for (uint e = 0; e < 4u; ++e) {
-        lead[e] = float2(0.0);
-        if (e < asked) lead[e] = comes(poseAt(rows, set, momentOf(set, e)), middle, z);
-    }
+    Leads leads = leadsOf(rows, ours ? set : kNothing, z, unpacked(asuint(z)), v, middle);
     if (i == 0u) { sharedCurved = 0u; sharedLongest = 0u; }
     if (i < kMost) sharedNear[i] = 0u;
     pickThread(i, ours, length(v));
     float apart = 1e30;
-    uint n = 0u, mine = 0u;
+    uint n = 0u, mine = 0u, more = 0u;
     while (n < kMost && sharedTie != 0u) {
         const uint taken = sharedTie - 1u;
         if (i == taken) {
-            for (uint e = 0; e < 4u; ++e) sharedLead[e] = lead[e];
-            const float way = asked != 0u ? wayOf(rows, set, middle, z) : length(v);
+            sharedLeads = leads;
+            const float way = posesIn(set) > 1u && !bends(set) ? wayOf(rows, set, middle, z) : length(v);
             to->v[n] = sharedMotion[i];
             to->set[n] = set;
             to->z[n] = z;
@@ -79,22 +103,18 @@ void listThings(uint i, bool ours, bool curved, float2 middle, Posed* posed, Thi
             InterlockedMax(sharedLongest, asuint(way));
         }
         GroupMemoryBarrierWithGroupSync();
-        float d = 1e6;
-        if (sharedSet[taken] == set) {
-            d = 0.0;
-            if (bends(set)) d = between(v, unpacked(sharedMotion[taken]));
-            else for (uint e = 0; e < asked; ++e) { const float2 off = abs(lead[e] - sharedLead[e]); d = max(d, max(off.x, off.y)); }
-        }
+        const float d = unlike(set, leads, sharedSet[taken], sharedLeads, posed->tolerance);
         if (d < apart) { apart = d; mine = n; }
         ++n;
         pickThread(i, ours, apart);
         if (asfloat(sharedBest) <= posed->tolerance) break;
+        if (n == kMost) more = kMore;
     }
     if (ours && !bends(set)) InterlockedMax(sharedNear[mine], asuint(max(z, 0.0)));
     if (ours && bends(set)) InterlockedMax(sharedNear[mine], asuint(1.0));  // what bends may come nearer than here
     if (ours && curved) InterlockedOr(sharedCurved, kCurved << mine);
     GroupMemoryBarrierWithGroupSync();
     if (i < n) to->near[i] = asfloat(sharedNear[i]);
-    if (i == 0u) { to->longest = asfloat(sharedLongest); to->n = n | sharedCurved | sharedGlass << 31u; }
+    if (i == 0u) { to->longest = asfloat(sharedLongest); to->n = n | sharedCurved | more | sharedGlass << 31u; }
 }
 #endif

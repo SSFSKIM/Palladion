@@ -890,6 +890,20 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, out float
 void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     const uint2 out = xy - g.p->margin, extent = g.p->size - 2u * g.p->margin;
     if (any(xy < g.p->margin) || any(out >= extent)) return;
+    if ((g.flags & 128u) != 0u) {  // trial: the tile's kind, as a colour
+        if ((g.flags & 32u) == 0u) leave(out, kind == STILL ? float3(0) : kind == PLAIN || kind == ALONG || kind == ALONG_GLASS ? float3(0, 1, 0) : kind == GENERAL ? float3(1, 0, 0) : kind == GLASS ? float3(1, 0, 1) : float3(0, 1, 1));
+#ifdef POSED
+        else {
+            bool hides;
+            Last last = none();
+            const uint slot = slotOf(0, 0, 0, tile);
+            const Found f = search<0>(0, slot, float2(xy) + 0.5, 0.03, last, hides);
+            Things* list = (Things*)g.lists + slot;
+            leave(out, srgbDecode(float3(f.any ? 20.0 + float(last.m) * 20.0 : hides ? 0.0 : 10.0, float(posesIn(f.set)), 10.0 * float(list->n & 0xffu) + ((list->n & kMore) != 0u ? 5.0 : 0.0)) / 255.0));
+        }
+#endif
+        return;
+    }
     uint4 raw = uint4(0u);
 #ifndef BARE
     if (overlays() > 1u) {

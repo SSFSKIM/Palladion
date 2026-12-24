@@ -245,37 +245,25 @@ void csClear(uint3 id : SV_DispatchThreadID) {
 }
 
 #ifdef POSED
-// One thread a list. Of what it was given: the one that goes the longest way, then each time the one farthest from those taken;
+// One thread a list. Of what it was given: the one that goes the longest way, then each time the one most unlike those taken;
 // of equal ones the one from the last tile, so the order in which they arrived does not matter. Then the nearest first.
-struct One { uint v, set; float z, near, way; bool curved; };
+struct One { uint v, set; float z, near, way; bool curved, more; };
 bool takeOne(uint slot, uint i, out One one, out uint key) {
     key = forLists.given[slot * kGiven + i];
-    one = { 0u, 0u, 0.0, 0.0, 0.0, false };
+    one = { 0u, 0u, 0.0, 0.0, 0.0, false, false };
     if (key == 0u) return false;
     const uint from = (key - 1u) & 0xfffffu, m = from % kMost;
     Things* own = forLists.own + forLists.which * countOf(forLists.p) + from / kMost;
-    one = { own->v[m], own->set[m], own->z[m], own->near[m], own->way[m], (own->n & kCurved << m) != 0u };
+    one = { own->v[m], own->set[m], own->z[m], own->near[m], own->way[m], (own->n & kCurved << m) != 0u, (own->n & kMore) != 0u };
     return true;
 }
-// How far apart two of them lead from a place, px.
-float apartAt(PoseRows* rows, One a, One b, float2 at) {
-    if (a.set != b.set) return 1e6;
-    if (bends(a.set)) return between(unpacked(a.v), unpacked(b.v));
-    float d = 0.0;
-    if (posesIn(a.set) > 1u && a.z != b.z)
-        for (uint e = 0; e < momentsOf(a.set); ++e) {
-            const PoseRows r = poseAt(rows, a.set, momentOf(a.set, e));
-            const float2 off = abs(comes(r, at, a.z) - comes(r, at, b.z));
-            d = max(d, max(off.x, off.y));
-        }
-    return d;
-}
+Leads leadsOf(PoseRows* rows, One a, float2 at) { return leadsOf(rows, a.set, a.z, unpacked(asuint(a.z)), unpacked(a.v), at); }
 // The nearest that it comes at a place, the raster's depth; a hundredth more, for its other pixels.
 float nearestAt(PoseRows* rows, One a, float2 at) {
     float near = a.near;
     if (posesIn(a.set) > 1u && !bends(a.set))
-        for (uint e = 0; e < momentsOf(a.set); ++e) {
-            const PoseRows r = poseAt(rows, a.set, momentOf(a.set, e));
+        for (uint e = 0; e < (goesStraight(a.set) ? 3u : 5u); e += goesStraight(a.set) ? 2u : 1u) {
+            const PoseRows r = poseAt(rows, a.set, goesStraight(a.set) ? 0.5 * float(e) : 0.25 * float(e));
             const float2 from = comes(r, at, a.near);
             if (from.x != kNowhere) near = max(near, goes(r, from, a.near).z);
         }
@@ -290,33 +278,40 @@ void csLists(uint3 id : SV_DispatchThreadID) {
     const float2 middle = (float2(tile % forLists.p->tiles.x, tile / forLists.p->tiles.x) + 0.5) * float(kTile);
     PoseRows* rows = rowsOf(forLists.posed);
     One taken[kMost];
-    float near[kMost], longest = 0.0;
-    uint have = 0u;
-    for (; have < (n == 1u ? 1u : forLists.p->most); ++have) {
+    float near[kMost], apart[kGiven], longest = 0.0;
+    uint of[kGiven];
+    uint have = 0u, more = 0u;
+    const float alike = forLists.p->tolerance;
+    while (true) {
         float best = -1.0;
         uint bestKey = 0u;
-        One chosen = { 0u, 0u, 0.0, 0.0, 0.0, false };
+        One chosen = { 0u, 0u, 0.0, 0.0, 0.0, false, false };
+        Leads last;
+        if (have != 0u) last = leadsOf(rows, taken[have - 1u], middle);
         for (uint i = 0; i < count; ++i) {
             One one;
             uint key;
             if (!takeOne(slot, i, one, key)) continue;
-            float value = have == 0u ? one.way : 1e30;
-            for (uint k = 0; k < have; ++k) value = min(value, apartAt(rows, one, taken[k], middle));
+            if (have == 0u) { apart[i] = 1e30; of[i] = 0u; if (one.more) more = kMore; }
+            else if (n != 1u) {
+                const float d = unlike(one.set, leadsOf(rows, one, middle), taken[have - 1u].set, last, alike);
+                if (d < apart[i]) { apart[i] = d; of[i] = have - 1u; }
+            } else apart[i] = 0.0;
+            const float value = have == 0u ? one.way : apart[i];
             if (value > best || (value == best && (key & 0xfffffu) > (bestKey & 0xfffffu))) { best = value; bestKey = key; chosen = one; }
         }
-        if (best < 0.0 || (have != 0u && best <= forLists.p->tolerance)) break;
+        if (best < 0.0 || (have != 0u && best <= alike)) break;
+        if (have == forLists.p->most) { more = kMore; break; }
         if (have == 0u) longest = best;
         taken[have] = chosen;
         near[have] = -2.0;
+        ++have;
     }
     // How near each comes, of all that count as it.
     for (uint i = 0; i < count && have != 0u; ++i) {
         One one;
-        uint key, of = 0u;
-        if (!takeOne(slot, i, one, key)) continue;
-        float best = 1e30;
-        for (uint k = 0; k < have; ++k) { const float d = have == 1u ? 0.0 : apartAt(rows, one, taken[k], middle); if (d < best) { best = d; of = k; } }
-        near[of] = max(near[of], nearestAt(rows, one, middle));
+        uint key;
+        if (takeOne(slot, i, one, key)) near[of[i]] = max(near[of[i]], nearestAt(rows, one, middle));
     }
     uint curved = 0u, placed = 0u;
     for (uint k = 0; k < have; ++k) {
@@ -334,7 +329,7 @@ void csLists(uint3 id : SV_DispatchThreadID) {
     }
     if (have == 0u) forLists.lists[slot].v[0] = 0u;
     forLists.lists[slot].longest = longest;
-    forLists.lists[slot].n = have | curved;
+    forLists.lists[slot].n = have | curved | more;
 }
 #else
 // One thread a list: most lists are given one motion or none, and few have many, so a group of threads for each would mostly

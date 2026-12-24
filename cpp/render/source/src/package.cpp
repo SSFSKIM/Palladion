@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstdlib>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "palladion/eval/scene.h"
@@ -72,6 +74,22 @@ bool keeps_layers(const graph::ResolvedPreset& preset) {
 
 bool has_3d(const scene::FrameDescription& d) { return d.scene3 && (!d.scene3->runs.empty() || !d.scene3->cards.empty()); }
 
+// Trial: PLD_SOLIDS=1 leaves a frame its opaque solids, its camera and its light, which nothing keeps out: no labels, cards,
+// glass; PLD_SOLIDS=glass keeps the glass.
+static std::shared_ptr<const scene::FrameDescription> solids_alone(std::shared_ptr<const scene::FrameDescription> d) {
+  static const char* const asked = std::getenv("PLD_SOLIDS");
+  static const bool glass = asked && std::string_view(asked) == "glass";
+  if (!asked || !d || !d->scene3 || !d->view) return d;
+  scene::DescriptionBuilder b;
+  b.view(*d->view), b.origin(d->scene3->origin);
+  for (auto l : d->scene3->lamps) l.casts_shadows = false, b.lamp(std::move(l));
+  b.sky(d->scene3->sky), b.fill(d->scene3->fill);
+  d->scene3->each_draw([&](std::uint32_t, const scene::Draw3& x) { if (glass || !x.translucent) b.draw3(x); });
+  b.overlay_step({});
+  b.pin(d);
+  return b.finish();
+}
+
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
     : scene_(std::move(scene)), worker_(scene_, options) {}
 
@@ -98,7 +116,7 @@ static bool light_of_two(const scene::FrameDescription& d) {
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
   if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments) return nullptr;
   ir::Diagnostics later;  // what is wrong is said by the description at every step
-  auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, blur.layers);
+  auto two = solids_alone(worker_.describe(frame, {2, blur.shutter.angle}, later, blur.layers));
   if (!two || later.has_errors()) return nullptr;
   const bool still = scene::scene3_steps(*two) == 1;
   if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
@@ -128,7 +146,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
 
 std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
   if (auto two = at_two(frame, blur)) return two;
-  return worker_.describe(frame, blur.shutter, diagnostics, blur.layers);
+  return solids_alone(worker_.describe(frame, blur.shutter, diagnostics, blur.layers));
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {

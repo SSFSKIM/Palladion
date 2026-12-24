@@ -109,8 +109,8 @@ std::string refusal(const Impl& im, const FrameData& fd, const FrameData::Entry&
   const std::uint32_t steps = leaf_steps(k);
   if (steps == 0 || steps > abi::kMaxSteps)
     return who + "its leaves hold " + std::to_string(steps) + " steps, outside 1 to abi.h's " + std::to_string(abi::kMaxSteps) + " steps a dispatch";
-  if (steps > 2 && steps != shutter)  // two: a blurred frame described at two moments (scene/moments.h)
-    return who + "its leaves hold " + std::to_string(steps) + " steps, neither 1 (collapsed leaves) nor 2 nor the frame's shutter steps (" + std::to_string(shutter) + ")";
+  if (steps > 3 && steps != shutter)  // two or three: a blurred frame described at two moments, and between them (scene/moments.h)
+    return who + "its leaves hold " + std::to_string(steps) + " steps, neither 1 (collapsed leaves) nor 2 or 3 nor the frame's shutter steps (" + std::to_string(shutter) + ")";
   if (std::uint64_t(k.u_samples) * k.v_samples > abi::kMaxSamplesPerStep)
     return who + std::to_string(std::uint64_t(k.u_samples) * k.v_samples) + " samples a step, over abi.h's " + std::to_string(abi::kMaxSamplesPerStep);
   if (!fd.package()) return who + "the frame's expression data holds no opened package";

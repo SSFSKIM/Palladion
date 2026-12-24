@@ -104,20 +104,12 @@ struct GlassPush {
 
 // motion.slang's where the view stands in the middle of the shutter (POSED).
 struct PosedPush {
-  Address posed = 0;
-  U width = 0, height = 0;
-  Address own = 0, heads = 0, queues = 0, seen = 0;
-  U target = 0;
-  float range = 0;
-  Address color = 0, depth = 0, ow = 0, s = 0, motion = 0, near = 0, shapes = 0, shown = 0, deep = 0;
+  Address posed = 0, own = 0, heads = 0, queues = 0, seen = 0;
+  Address color = 0, depth = 0, ow = 0, s = 0, motion = 0, near = 0, shapes = 0, shown = 0, deep = 0, ways = 0, deeps = 0;
 };
 struct PosedGlassPush {
-  Address posed;
-  U width, height;
-  Address own, seen;
-  float range;
-  U pad;
-  Address near, solid, motion, shapes, deep;
+  Address posed, own, seen;
+  Address near, solid, motion, shapes, deep, ways, deeps;
 };
 
 // moved.slang's.

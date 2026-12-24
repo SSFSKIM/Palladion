@@ -13,7 +13,14 @@ struct PoseRows { float4 x, y, w, depth; };
 
 // What the stream of a view in the middle begins with (shutter_step::put_poses): then a word for each draw, its set; at
 // `rows` bytes from here the poses, at `ends` the DrawEnds of those that change their shape.
-struct Posed { uint rows, ends; float tolerance; uint draws; };
+struct Posed {
+    uint rows, ends;
+    float tolerance;  // px between ways that count as one
+    uint draws;
+    uint2 size;       // the view's, margin and all
+    float range;      // draw_code.slang's
+    uint target;      // of its textures the width and, 16 bits up, the height
+};
 uint* setsOf(Posed* p) { return (uint*)(p + 1); }
 PoseRows* rowsOf(Posed* p) { return (PoseRows*)((uint8_t*)p + p->rows); }
 

@@ -9,22 +9,20 @@
 //
 // A moment asks the view nearest to it in time and then the others. One view in the middle is the usual number (VIEWS).
 static const uint VIEWS = 1u;
-// How far a pixel of the thing may be from the place, px along either side: half a one is the pixel that the place lies in.
-#ifndef REACH
-#define REACH 0.5001
-#endif
-static const float kReach = REACH;
-
 // What a view has for this beside its ViewRef; csRefs writes both.
 struct PosedRef {
     uint4 pad;
     Posed* posed;
-    uint2 pad2;
-    uint4 pad3[3];
+    uint2 pad2[2];
+    // Of what bends, by the layer: from here to where it is when the shutter opens and when it closes, px, and its depths there,
+    // each over the one here.
+    DescriptorHandle<Texture2D<float4>> ways0;
+    DescriptorHandle<Texture2D<float2>> deeps0;
+    DescriptorHandle<Texture2D<float4>> ways1;
+    DescriptorHandle<Texture2D<float2>> deeps1;
+    uint2 pad3;
     DescriptorHandle<Texture2D<uint2>> shown;  // each pixel's nearest surface: the raster's depth as a float's bits, and its set
-    DescriptorHandle<Texture2DMS<float4>> places;  // fsShapeWays' two, where something bends
-    DescriptorHandle<Texture2DMS<float4>> depths;
-    DescriptorHandle<Texture2D<uint2>> pad4;
+    uint2 pad4[3];
 };
 PosedRef posedOf(uint k) { return ((PosedRef*)(g.views + 2u))[k]; }
 
@@ -51,8 +49,8 @@ struct Found {
     bool any;
 };
 // What the moment before found, from which the next one starts: which entry of the list, and its depth in the view.
-struct Last { uint m; float z; float2 way; };
-Last none() { return { ~0u, 0.0, float2(0.0) }; }
+struct Last { uint m; float z; float2 way; uint set; };
+Last none() { return { ~0u, 0.0, float2(0.0), 0u }; }
 
 // A thing that bends: each point has a way of its own, straight from the opening to the middle and from there to the close. The
 // place whose way leads here, by the last two that were read (Broyden's step).
@@ -65,9 +63,9 @@ Found bent<let layer : uint>(ViewRef r, PosedRef q, uint set, float2 x, float t,
         if (!inside(at)) return f;
         const Shown s = shownAt<layer>(r, q, int2(floor(at)));
         if (s.set != set) return f;
-        float4 ways;
-        float2 deep;
-        if (!shapeWays(q.places, q.depths, int2(floor(at)), h2f(0x400u + (set & 0xffffffu)), ways, deep)) return f;
+        const int3 on = int3(int2(floor(at)), 0);
+        const float4 ways = layer == 0u ? q.ways0.Load(on) : q.ways1.Load(on);
+        const float2 deep = layer == 0u ? q.deeps0.Load(on) : q.deeps1.Load(on);
         const float2 to = by * (t < 0.5 ? ways.xy : ways.zw), off = to - d;
         f.at = x - to;
         f.z = s.z;
@@ -93,6 +91,7 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
     const PosedRef q = posedOf(k);
     Things* list = (Things*)g.lists + slot;
     const uint n = min(list->n & 0xffu, kMost);
+    const bool more = (list->n & kMore) != 0u;
     PoseRows* rows = rowsOf(q.posed);
     Found best = { x, -1.0, 0.0, kNothing, false };
     uint bestM = ~0u;
@@ -116,37 +115,60 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
             f = bent<layer>(r, q, set, x, t, by * (m == last.m ? last.way : t < 0.5 ? from : from + unpacked(list->v[m])));
             if (!f.any) hides = true;
         } else {
-            const PoseRows pose = poseAt(rows, set, t);
+            PoseRows pose = poseAt(rows, set, t);
             float z = m == last.m ? last.z : list->z[m], lastR = 0.0, lastStep = 0.0;
+            uint its = set;
+            bool beside = false;
+            if (more && m == last.m) { its = last.set; if (posesIn(its) > 1u && !bends(its)) pose = poseAt(rows, its, t); else its = set; }
             float2 at = comes(pose, x, z);
-            for (uint i = 0; i < 5u; ++i) {
-                if (!inside(at)) { hides = true; break; }
-                // Of the four pixels about the place the nearest one that shows the thing.
-                const int2 low = int2(floor(at - 0.5));
-                float off = 1e30, seen = 0.0, front = -1.0;
-                for (uint j = 0; j < 4u; ++j) {
-                    const int2 on = low + int2(j & 1u, j >> 1u);
-                    const Shown s = shownAt<layer>(r, q, on);
-                    const float2 d = abs(float2(on) + 0.5 - at);
-                    const float o = max(d.x, d.y);
-                    if (s.set == set && o < off) { off = o; seen = s.z; }
-                    if (s.set != set && o <= 0.5) front = max(front, s.z);
-                }
+            for (uint i = 0; i < 6u; ++i) {
                 f.any = false;
-                if (off > 1e29) {
-                    if (front > z) hides = true;
+                if (!inside(at)) { hides = true; break; }
+                const Shown s = shownAt<layer>(r, q, int2(floor(at)));
+                if (s.set != its) {
+                    // What isn't listed goes about as something listed does: from here on it is asked what stands there.
+                    if (more && posesIn(s.set) > 1u && !bends(s.set) && s.set != set) {
+                        its = s.set;
+                        pose = poseAt(rows, its, t);
+                        z = s.z;
+                        lastStep = 0.0;
+                        at = comes(pose, x, z);
+                        continue;
+                    }
+                    // Just past its edge it is there still: the light between the pixels has some of it (lightOfThing's cubic).
+                    if (!beside) {
+                        const float2 on = floor(at) + 0.5, side = select(at < on, float2(-1.0), float2(1.0));
+                        float2 by = float2(0.0);
+                        for (uint j = 1u; j < 4u && !beside; ++j) {
+                            by = on + side * float2(j & 1u, j >> 1u);
+                            const Shown n = shownAt<layer>(r, q, int2(by));
+                            if (n.set != its) continue;
+                            z = n.z;
+                            beside = true;
+                        }
+                        if (beside) {
+                            const float2 to = comes(pose, x, z);
+                            if (any(floor(to) != floor(at))) { at = to; lastStep = 0.0; continue; }
+                            f.at = to;
+                            f.z = z;
+                            f.set = its;
+                            f.any = true;
+                            break;
+                        }
+                    }
+                    if (s.z > z) hides = true;
                     break;
                 }
-                const float2 to = comes(pose, x, seen), miss = abs(to - at);
+                const float2 to = comes(pose, x, s.z), miss = abs(to - at);
                 f.at = to;
-                f.z = seen;
-                f.any = off <= kReach && all(miss < 0.75);
-                if (!f.any && off > kReach && front > seen) hides = true;
+                f.z = s.z;
+                f.set = its;
+                f.any = all(miss < 0.75);
                 if (all(miss < 0.1)) break;
                 // On what is seen aslant the depth changes with the place, evenly as the raster has it: the last two tell how fast.
-                const float r = seen - z;
+                const float r = s.z - z;
                 float step = r;
-                if (i != 0u && lastStep != 0.0) {
+                if (lastStep != 0.0) {
                     const float slope = (r - lastR) / lastStep;
                     if (abs(slope) > 0.05) step = -r / slope;
                     if (!(abs(step) < 8.0 * abs(r))) step = r;
@@ -160,9 +182,9 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
         }
         if (f.any && f.depth > best.depth) { best = f; bestM = m; way = (x - f.at) / max(abs(t - 0.5) * 2.0, 1e-3); }
     }
-    if (best.any) { last = { bestM, best.z, way }; hides = false; }
+    if (best.any) { last = { bestM, best.z, way, best.set }; hides = false; }
     // Nothing of the list is there, and all of it could be told: the empty background, where the tile has any.
-    else if (layer == 0u && !hides && n != 0u && list->set[n - 1u] != kNothing) hides = true;
+    else if (layer == 0u && !hides && n != 0u && (more || list->set[n - 1u] != kNothing)) hides = true;
     return best;
 }
 // What a moment uncovers that the view hides, without a ray: against the way of what stands before it in the view, to where that

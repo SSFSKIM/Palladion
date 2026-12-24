@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -73,8 +74,9 @@ enum Slot : U { Tables = kViews * kViewSlots, Values, Refs, Own, Counts, Over, G
                 Opened = kSlots, Hidden, UnderOw, UnderS, UnderMotion, UnderNear, kUnderSlots };
 constexpr U slot(U view, ViewSlot s) { return view * kViewSlots + s; }
 // One view in the middle has no second one, and no layer under the first. Two of the second one's places it has a use for: what
-// each pixel shows, as shutter_pose.slang asks for it, and fsShapeWays' depths. The others are absent.
-constexpr U kShown = slot(1, Near), kShapeDeep = slot(1, Color);
+// each pixel shows, as shutter_pose.slang asks for it, and fsShapeWays' depths; and where something bends, that pixel by
+// pixel (the transparent layer's in the places of a second view's). The others are absent.
+constexpr U kShown = slot(1, Near), kShapeDeep = slot(1, Color), kWays = slot(1, Motion), kDeeps = slot(1, Ow);
 // With transparent surfaces or cards, after all of those: each view's layer of them, twice; the first view's pixels that
 // have them, as a frame of one step has them, and in the tiles listed last the others too; the tiles that have some; the
 // motion of what changes its shape; then glass_step's own slots. What a frame has nothing for is one pixel or tile large.
@@ -345,6 +347,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
   const bool middle = member.middle;
   if (middle) {
     f.slots[kShown] = texture("shown", gpu::Format::RG32Uint);
+    f.slots[kWays] = texture("ways", gpu::Format::RGBA16Float), f.slots[kDeeps] = texture("deeps", gpu::Format::RG16Float);
     f.slots[kShapeDeep] = {"shapes.deep", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4};
   }
   f.slots.insert(f.slots.end(), {{"colour", Bytes, Stream}, {"values", Bytes, Stream}, {"views"}, {"own"}, {"counts"},
@@ -362,6 +365,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
                                    {"shapes", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4},
                                    {"shapes.depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}, {"finished"}});
     std::ranges::copy(glass_step::slots(), std::back_inserter(f.slots));
+    if (middle) f.slots[glass.layer(1, GlassMotion)] = texture("glass.ways", gpu::Format::RGBA16Float), f.slots[glass.layer(1, GlassNear)] = texture("glass.deeps", gpu::Format::RG16Float);
     f.capacities = glass_step::capacities();
     f.judged = {{"glass pools", {glass.own(0)(glass_step::Report)}}};
   }
@@ -390,7 +394,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
     if (glassy) for (GlassSlot s : {Light, Display, GlassNear, GlassMotion}) uses.push_back(own(glass.layer(v, s), Read, cs));
     if (v) return;
     if (middle) uses.push_back(own(slot(v, Motions), Read, cs)), uses.push_back(own(kShown, Read, cs));
-    if (middle && glassy) uses.push_back(own(glass.shared(Shapes), Read, cs)), uses.push_back(own(kShapeDeep, Read, cs));
+    if (middle && glassy) for (U s : {kWays, kDeeps, glass.layer(1, GlassMotion), glass.layer(1, GlassNear)}) uses.push_back(own(s, Read, cs));
     uses.push_back(own(slot(v, Color), Read, cs));
     if (glassy) for (GlassShared s : {SharpOw, SharpS}) uses.push_back(own(glass.shared(s), Read, cs));
     if (glassy && several) uses.push_back(own(glass.shared(Samples), Read, cs));
@@ -458,7 +462,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
           for (U s : {o(glass_step::Heads), o(glass_step::Pools), glass.shared(Seen)}) p.uses.push_back(own(s, ReadWrite, cs));
         if (glassy) p.uses.push_back(own(glass.shared(Shapes), Read, cs));
         if (middle) std::ranges::find(p.uses, SlotRef::own(Own), &UseTemplate::slot)->access = Write, p.uses.push_back(own(kShown, Write, cs));
-        if (middle && glassy) p.uses.push_back(own(kShapeDeep, Read, cs));
+        if (middle && glassy) p.uses.push_back(own(kShapeDeep, Read, cs)), p.uses.push_back(own(kWays, Write, cs)), p.uses.push_back(own(kDeeps, Write, cs));
         return p;
       }
       case GlassArguments: return glass_step::arguments(o);
@@ -476,7 +480,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
       case MotionOfGlass: {
         auto p = compute({own(slot(v, Motions), Read, cs), own(Own, ReadWrite, cs), own(glass.shared(Seen), Read, indirect), own(glass.layer(v, GlassNear), Read, cs),
                           own(slot(v, Motion), Read, cs), own(glass.layer(v, GlassMotion), Write, cs), own(glass.shared(Shapes), Read, cs)}, 1, 100'000);
-        if (middle) p.uses.push_back(own(kShapeDeep, Read, cs));
+        if (middle) p.uses.push_back(own(kShapeDeep, Read, cs)), p.uses.push_back(own(glass.layer(1, GlassMotion), Write, cs)), p.uses.push_back(own(glass.layer(1, GlassNear), Write, cs));
         return p;
       }
       case ShapesOf:
@@ -638,7 +642,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   }
   if (member.middle) {
     for (ViewSlot t : {Uniforms, Records, Motions, Ow, S, Motion, Near, Color, Depth})
-      if (const U other = slot(1, t); other != kShown && (other != kShapeDeep || !member.glass)) s.absent.push_back(other);
+      if (const U other = slot(1, t); other != kShown && (!member.glass || (other != kShapeDeep && other != kWays && other != kDeeps))) s.absent.push_back(other);
     s.absent.push_back(Second);
     s.extents[kShown] = {room.width, room.height};
   }
@@ -663,12 +667,12 @@ Sizes sizes(const SizeContext& c, const Member& member) {
       for (GlassSlot t : {Light, GlassNear, GlassMotion}) s.extents[glass.layer(v, t)] = any ? whole : none;
       s.extents[glass.layer(v, Display)] = any && display ? whole : none;
     }
-    if (member.middle) for (GlassSlot t : {Light, Display, GlassNear, GlassMotion}) s.absent.push_back(glass.layer(1, t));
+    if (member.middle) for (GlassSlot t : {Light, Display}) s.absent.push_back(glass.layer(1, t));
     s.extents[glass.shared(SharpOw)] = any ? whole : none;
     s.extents[glass.shared(SharpS)] = any && !one ? whole : none;
     const auto& changing = f.producers.shutter->changing;
     s.extents[glass.shared(Shapes)] = s.extents[glass.shared(ShapeDepth)] = changing.empty() ? none : whole;
-    if (member.middle) s.extents[kShapeDeep] = s.extents[glass.shared(Shapes)];
+    if (member.middle) for (U t : {kShapeDeep, kWays, kDeeps, glass.layer(1, GlassMotion), glass.layer(1, GlassNear)}) s.extents[t] = s.extents[glass.shared(Shapes)];
     s.slots[glass.shared(Layers)] = kViews * kRef;
     s.slots[glass.shared(Seen)] = 16 + n * 4;
     s.slots[glass.shared(Finished)] = regions::tile_list::bytes(1, U(n));
@@ -774,16 +778,14 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   const Address own_lists = Address(view) * tiles(width) * tiles(height) * kList;
   if (pass == MotionOf && member.middle) {
     const auto o = glass.own(0);
-    PosedPush p{address(SlotRef::own(slot(0, Motions))), width, height, address(SlotRef::own(Own))};
-    p.range = range;
+    PosedPush p{address(SlotRef::own(slot(0, Motions))), address(SlotRef::own(Own))};
     p.color = handle(slot(0, Color)), p.depth = handle(slot(0, Depth)), p.ow = handle(slot(0, Ow)), p.s = one ? 0 : handle(slot(0, S));
     p.motion = handle(slot(0, Motion)), p.near = handle(slot(0, Near)), p.shown = handle(kShown);
-    if (member.glass) p.shapes = handle(glass.shared(Shapes)), p.deep = handle(kShapeDeep);
+    if (member.glass) p.shapes = handle(glass.shared(Shapes)), p.deep = handle(kShapeDeep), p.ways = handle(kWays), p.deeps = handle(kDeeps);
     if (glassy) {
       p.heads = address(SlotRef::own(o(glass_step::Heads)));
       p.queues = address(SlotRef::own(o(glass_step::Pools))) + glass_step::kQueues;
       p.seen = address(SlotRef::own(glass.shared(Seen)));
-      p.target = room.height << 16 | room.width;
       glass_step::declare_queues(*e, use(SlotRef::own(o(glass_step::Pools))), 0, c.sizes);
     }
     e->dispatch(c.pipelines[glassy ? (one ? CsMotionGlassOne : CsMotionGlass) : one ? CsMotionOne : CsMotion], &p, sizeof p, tiles(width), tiles(height));
@@ -835,8 +837,8 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     return;
   }
   if (pass == MotionOfGlass && member.middle) {
-    const PosedGlassPush p{address(SlotRef::own(slot(0, Motions))), width, height, address(SlotRef::own(Own)), address(SlotRef::own(glass.shared(Seen))), range, 0,
-                           handle(glass.layer(0, GlassNear)), handle(slot(0, Motion)), handle(glass.layer(0, GlassMotion)), handle(glass.shared(Shapes)), handle(kShapeDeep)};
+    const PosedGlassPush p{address(SlotRef::own(slot(0, Motions))), address(SlotRef::own(Own)), address(SlotRef::own(glass.shared(Seen))),
+                           handle(glass.layer(0, GlassNear)), handle(slot(0, Motion)), handle(glass.layer(0, GlassMotion)), handle(glass.shared(Shapes)), handle(kShapeDeep), handle(glass.layer(1, GlassMotion)), handle(glass.layer(1, GlassNear))};
     e->dispatchIndirect(c.pipelines[CsGlassMotion], &p, sizeof p, use(SlotRef::own(glass.shared(Seen))), 0);
     e->end();
     return;
@@ -895,7 +897,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
       more.to = address(SlotRef::own(Refs)) + kViews * kRef;
       more.samples = address(SlotRef::own(slot(0, Motions)));
       more.display = handle(kShown);
-      if (member.glass) more.raster = handle(glass.shared(Shapes)), more.sharp_ow = handle(kShapeDeep);
+      if (member.glass) more.motion = handle(kWays), more.glass_motion = handle(kDeeps), more.near = handle(glass.layer(1, GlassMotion)), more.glass_near = handle(glass.layer(1, GlassNear));
       e->dispatch(c.pipelines[CsRefs], &more, sizeof more, 1);
     }
     if (!view) {
@@ -931,7 +933,8 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   }
   // The picture's.
   Push p;
-  p.flags = f.view() << 8 | 1 | (under ? kUnder : 0) | overlays << 16;
+  static const bool show_kinds = std::getenv("PLD_SHOW_KINDS") != nullptr;  // trial: each tile painted by its kind
+  p.flags = (show_kinds ? 128 | (*std::getenv("PLD_SHOW_KINDS") == '2' ? 32 : 0) : 0) | f.view() << 8 | 1 | (under ? kUnder : 0) | overlays << 16;
   if (glassy) p.flags |= (display_glass(c.frame) ? kDisplayGlass : 0) | (one ? kSharpOne : 0);
   for (const auto& [s, to] : {std::pair{Tables, &p.tables}, {Values, &p.params}, {Refs, &p.views}, {Lists, &p.lists}, {Kinds, &p.kinds}, {Queue, &p.queue}}) *to = address(SlotRef::own(s));
   p.overlays = p.views + overlay_refs;
@@ -1055,11 +1058,11 @@ const scene::CameraStep& camera_of(const void* frame, U step) {
   const auto& cameras = regions::FrameContext::from(frame).description->view->steps;
   return cameras[std::min<std::size_t>(step, cameras.size() - 1)];
 }
-float depth_range(const void* frame, U step) {
-  const auto& c = camera_of(frame, step);
+float range_of(const scene::CameraStep& c) {
   if (c.projection == schema::Projection::Perspective) return 0;
   return c.near > 0 ? std::clamp((c.far - c.near) / c.near, 1.f, 1e4f) : 1e4f;
 }
+float depth_range(const void* frame, U step) { return range_of(camera_of(frame, step)); }
 Params params_of(const void* frame, U width, U height, U steps, const ShutterOptions& with) {
   const auto& f = regions::FrameContext::from(frame);
   const float scale = float(f.height()) / 2160;  // the distances are a 4K picture's
@@ -1079,8 +1082,11 @@ Params params_of(const void* frame, U width, U height, U steps, const ShutterOpt
 struct Posed {
   U rows, ends;
   float tolerance;
-  U draws;
+  U draws, width, height;
+  float range;
+  U target;
 };
+static_assert(sizeof(Posed) == 32);
 Address rows_in(const ShutterData& s) { return (sizeof(Posed) + 4 * s.poses.draws.size() + 15) / 16 * 16; }
 constexpr U kAtRest = 1u << 24, kBends = 255u << 24;  // poses.slang's
 constexpr U kMostPoses = 254;
@@ -1096,7 +1102,7 @@ void put_motions(const ShutterData& s, U view, std::array<U, 2> extent, std::spa
   auto ends = s.ends[view];
   for (DrawEnds& m : ends) widen(m.clip, s.view->width, s.view->height, extent, s.margin);
   if (!s.poses.draws.empty()) {
-    const Posed head{U(rows_in(s)), U(ends_in(s, view)), tolerance(s.view->height), U(s.poses.draws.size())};
+    const Posed head{U(rows_in(s)), U(ends_in(s, view)), tolerance(s.view->height), U(s.poses.draws.size()), s.view->width + 2 * s.margin, s.view->height + 2 * s.margin, range_of(s.view->source->view->steps.at(1 % s.view->source->view->steps.size())), extent[1] << 16 | extent[0]};
     std::memcpy(to.data(), &head, sizeof head);
     std::vector<U> sets(s.poses.draws.size());
     for (std::size_t i = 0; i < sets.size(); ++i) {
