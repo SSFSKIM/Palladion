@@ -77,46 +77,79 @@ void each(std::size_t n, int threads, F&& f) {
     });
 }
 
-/// A formula's triangles, close enough that none lies `kDeparture` of a pixel from it, or the package's grid. Returns how
-/// far they do lie, in pixels.
-double take_formula(const schema::ParametricSurface& s, const Place& place, const Camera& camera, const Choices& choices, Shape& body) {
-  constexpr double kDeparture = 0.01;
-  constexpr std::size_t kMost = std::size_t(1) << 22;  // corners
-  std::size_t nu = std::max(2u, s.u_samples()) - 1, nv = std::max(2u, s.v_samples()) - 1;
-  const double u0 = s.u_min(), du = s.u_max() - s.u_min(), v0 = s.v_min(), dv = s.v_max() - s.v_min();
-  const auto point = [&](double i, double j) { return place.point(body.formula->moves(u0 + du * (i / double(nu)), v0 + dv * (j / double(nv)))[0]); };
+/// How finely a formula is cut: cells along u and along v.
+struct Cells {
+  std::size_t u = 0, v = 0;
+};
+
+/// How far, in pixels, the straight sides and the middles of a formula's cells lie from it, by the direction that is to be
+/// cut finer. A cell in which it ends (a point is not finite, another is) lies as far off as it is large.
+std::array<double, 2> departure(const schema::ParametricSurface& s, const Formula& formula, const Place& place, const Camera& camera,
+                                const Choices& choices, const Cells& cells) {
+  const double u0 = s.u_min(), du = (s.u_max() - s.u_min()) / double(cells.u), v0 = s.v_min(), dv = (s.v_max() - s.v_min()) / double(cells.v);
+  const auto point = [&](double i, double j) { return place.point(formula.moves(u0 + du * i, v0 + dv * j)[0]); };
   const auto pixels = [&](const Vec& p) {  // of a metre at p
     const double depth = std::max(camera.near, dot(camera.place.at - p, camera.place.z));
     return choices.height / (camera.height * (camera.perspective ? depth : 1));
   };
+  std::vector<std::array<double, 2>> off(cells.v, {0, 0});
+  each(cells.v, choices.threads, [&](std::size_t j) {
+    for (std::size_t i = 0; i < cells.u; ++i) {
+      const double x = double(i), y = double(j);
+      const Vec a = point(x, y), b = point(x + 1, y), c = point(x + 1, y + 1), d = point(x, y + 1);
+      const int there = finite(a) + finite(b) + finite(c) + finite(d);
+      if (there < 4) {
+        Vec some;
+        double size = 0;
+        for (const Vec* p : {&a, &b, &c, &d})
+          if (finite(*p)) some = *p;
+        for (const Vec* p : {&a, &b, &c, &d})
+          if (finite(*p)) size = std::max(size, length(*p - some));
+        if (there == 1) size = length(place.direction(formula.moves(u0 + du * x, v0 + dv * y)[1])) * std::fabs(du);  // of its one corner, about
+        if (there && std::isfinite(size)) off[j][0] = std::max(off[j][0], size * pixels(some)), off[j][1] = std::max(off[j][1], off[j][0]);
+        continue;
+      }
+      // Not at the middle alone, about which a bend may be even on both sides.
+      const auto departs = [&](const Vec& p, const Vec& q, double pi, double pj, double qi, double qj) {
+        double most = 0;
+        for (const double f : {0.5, 0.21, 0.68}) {
+          const Vec m = point(pi + (qi - pi) * f, pj + (qj - pj) * f), e = m - (p * (1 - f) + q * f);
+          most = std::max(most, finite(e) ? length(e) * pixels(m) : length(p - q) * pixels(p));  // or it has a hole here
+        }
+        return most;
+      };
+      const double middle = departs(a, c, x, y, x + 1, y + 1), along_u = departs(a, b, x, y, x + 1, y), along_v = departs(a, d, x, y, x, y + 1);
+      off[j][0] = std::max({off[j][0], along_u, along_u >= along_v ? middle : 0}), off[j][1] = std::max({off[j][1], along_v, along_v >= along_u ? middle : 0});
+    }
+  });
+  std::array<double, 2> most{0, 0};
+  for (const auto& o : off) most = {std::max(most[0], o[0]), std::max(most[1], o[1])};
+  return most;
+}
+
+/// A formula's triangles, close enough that none lies `kDeparture` of a pixel from it, or the package's grid. Returns how
+/// far they do lie, in pixels. `cells`: how finely it was cut before, or none; then how finely it is.
+constexpr double kDeparture = 0.01;
+double take_formula(const schema::ParametricSurface& s, const Place& place, const Camera& camera, const Choices& choices, Cells& cells, Shape& body) {
+  constexpr std::size_t kMost = std::size_t(1) << 22;  // corners
+  const bool first = !cells.u;
+  // At least twice as fine as the engine's grid, on which a formula may be even.
+  if (first) cells = {std::max(2u, s.u_samples()) - 1, std::max(2u, s.v_samples()) - 1};
+  if (first && !choices.grid) cells = {cells.u * 2, cells.v * 2};
   double worst = 0;
   for (bool last = choices.grid;;) {
-    // How far each cell's edges and middle lie from the straight ones.
-    std::vector<std::array<double, 2>> off(nv, {0, 0});
-    each(nv, choices.threads, [&](std::size_t j) {
-      for (std::size_t i = 0; i < nu; ++i) {
-        const double x = double(i), y = double(j);
-        const Vec a = point(x, y), b = point(x + 1, y), c = point(x + 1, y + 1), d = point(x, y + 1);
-        const auto departs = [&](const Vec& p, const Vec& q, double at, double jt) {
-          const Vec m = point(at, jt), e = m - (p + q) * 0.5;
-          return finite(e) ? length(e) * pixels(m) : 0;
-        };
-        const double middle = departs(a, c, x + 0.5, y + 0.5);
-        const double along_u = departs(a, b, x + 0.5, y), along_v = departs(a, d, x, y + 0.5);
-        off[j][0] = std::max({off[j][0], along_u, along_u >= along_v ? middle : 0}), off[j][1] = std::max({off[j][1], along_v, along_v >= along_u ? middle : 0});
-      }
-    });
-    double u = 0, v = 0;
-    for (const auto& o : off) u = std::max(u, o[0]), v = std::max(v, o[1]);
+    const auto [u, v] = departure(s, *body.formula, place, camera, choices, cells);
     worst = std::max(u, v);
-    if (last || worst <= kDeparture || nu * nv * 2 > kMost) {
+    if (last || worst <= kDeparture || cells.u * cells.v * 2 > kMost) {
       if (last || choices.finer == 1) break;
-      nu *= std::size_t(choices.finer), nv *= std::size_t(choices.finer), last = true;
+      cells = {cells.u * std::size_t(choices.finer), cells.v * std::size_t(choices.finer)}, last = true;
       continue;
     }
-    if (u > kDeparture) nu *= 2;
-    if (v > kDeparture) nv *= 2;
+    if (u > kDeparture) cells.u *= 2;
+    if (v > kDeparture) cells.v *= 2;
   }
+  const std::size_t nu = cells.u, nv = cells.v;
+  const double u0 = s.u_min(), du = s.u_max() - s.u_min(), v0 = s.v_min(), dv = s.v_max() - s.v_min();
   const std::size_t row = nu + 1;
   body.points.resize(row * (nv + 1)), body.places.resize(body.points.size());
   if (choices.grid) body.normals.resize(body.points.size()), body.values.resize(body.points.size());
@@ -200,7 +233,12 @@ struct Reader::Kept {
   struct Traced {
     std::vector<double> inputs;
     std::shared_ptr<const Shape> shape;
+    std::shared_ptr<const Formula> formula;  // also where the shape is the package's grid
+    Cells cells;
+    double departure = 0;
   };
+  eval::EvaluatedScene held;
+  std::optional<std::int64_t> held_at;
   std::map<std::uint32_t, Traced> formulas;  // by node, as it was at the last instant read
 };
 
@@ -208,20 +246,7 @@ Reader::Reader(const ir::Container& package, const eval::SceneEvaluator& evaluat
     : package_(package), evaluator_(evaluator), choices_(choices), kept_(std::make_unique<Kept>()) {}
 Reader::~Reader() = default;
 
-void hold_at_opening(World& world, const World& opening) {
-  world.background = opening.background, world.camera.ev100 = opening.camera.ev100;
-  std::vector<Body> kept;
-  for (Body& b : world.bodies)
-    for (const Body& o : opening.bodies)
-      if (o.node == b.node) {
-        b.color = o.color, b.palette = o.palette, b.opacity = o.opacity, b.metalness = o.metalness, b.roughness = o.roughness, b.emission = o.emission;
-        kept.push_back(std::move(b));
-        break;
-      }
-  world.bodies = std::move(kept);
-}
-
-Reading Reader::at(std::int64_t flicks) {
+Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   const ir::Container& package = package_;
   const eval::SceneEvaluator& evaluator = evaluator_;
   const Choices& choices = choices_;
@@ -230,6 +255,8 @@ Reading Reader::at(std::int64_t flicks) {
   const schema::Composition& scene = *package.package()->composition();
   const auto& nodes = *scene.nodes();
   const eval::EvaluatedScene now = evaluator.evaluate(flicks);
+  if (opening && opening != kept_->held_at) kept_->held = evaluator.evaluate(*opening), kept_->held_at = opening;
+  const std::vector<eval::EvaluatedNode>& then = opening ? kept_->held.nodes : now.nodes;
   world.background = decode(vec(scene.background()));
   switch (scene.look()) {
     case schema::Look::Film: world.look = "film"; break;
@@ -262,9 +289,10 @@ Reading Reader::at(std::int64_t flicks) {
       c.place = place;
       c.perspective = node.kind_as_Camera()->projection() == schema::Projection::Perspective;
       c.height = c.perspective ? 2 * std::tan(e[PropertyId::VerticalFov][0] / 2) : e[PropertyId::OrthoHeight][0];
-      c.near = e[PropertyId::NearClip][0], c.far = e[PropertyId::FarClip][0], c.ev100 = e[PropertyId::ExposureEv100][0];
+      c.near = e[PropertyId::NearClip][0], c.far = e[PropertyId::FarClip][0], c.ev100 = then[i][PropertyId::ExposureEv100][0];
     }
-    if (!e.visible) continue;
+    const bool surface_node = node.kind_type() == schema::NodeKind::Surface;
+    if (!(surface_node ? then[i] : e).visible) continue;
     switch (node.kind_type()) {
       case schema::NodeKind::Group:
       case schema::NodeKind::FlexContainer:
@@ -323,7 +351,8 @@ Reading Reader::at(std::int64_t flicks) {
       }
       case schema::NodeKind::Surface: {
         const schema::Surface& surface = *node.kind_as_Surface();
-        if (!eval::opacity_shows(e.opacity)) break;
+        const eval::EvaluatedNode& m = then[i];  // its material
+        if (!eval::opacity_shows(m.opacity)) break;
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
@@ -333,16 +362,16 @@ Reading Reader::at(std::int64_t flicks) {
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
         if (!drawn) break;
         Body body{.name = name,
-                  .color = held(vec(e[PropertyId::BaseColor]), 1),
-                  .metalness = std::clamp(e[PropertyId::Metalness][0], 0.0, 1.0),
-                  .roughness = std::clamp(e[PropertyId::Roughness][0], 0.0, 1.0),
-                  .emission = held(vec(e[PropertyId::Emission]), 1e300),
+                  .color = held(vec(m[PropertyId::BaseColor]), 1),
+                  .metalness = std::clamp(m[PropertyId::Metalness][0], 0.0, 1.0),
+                  .roughness = std::clamp(m[PropertyId::Roughness][0], 0.0, 1.0),
+                  .emission = held(vec(m[PropertyId::Emission]), 1e300),
                   .double_sided = surface.double_sided(),
                   .casts_shadows = surface.casts_shadows()};
-        body.opacity = std::clamp(e.opacity, 0.0, 1.0);
+        body.opacity = std::clamp(m.opacity, 0.0, 1.0);
         body.display_referred = e.domain == schema::RadiometricDomain::DisplayReferred;
         const schema::ColorBy* by = surface.color_by();
-        if (by) body.palette = palette_of(*by, e[PropertyId::ColorByShare][0], *package.package(), i);
+        if (by) body.palette = palette_of(*by, m[PropertyId::ColorByShare][0], *package.package(), i);
         body.node = i, body.place = place;
         if (formula) formulas.push_back({i, world.bodies.size()});  // once the camera is known
         else {
@@ -381,8 +410,13 @@ Reading Reader::at(std::int64_t flicks) {
     Reader::Kept::Traced& kept = kept_->formulas[node];
     std::vector<double> inputs = evaluator.surface_inputs(node, now);
     if (kept.shape && inputs == kept.inputs && !(numbered && (kept_->facts[by->formula()].has_time || kept_->facts[by->formula()].has_read))) {
-      world.bodies[at].shape = kept.shape;
-      continue;
+      // The same surface, but perhaps larger or nearer than when it was cut.
+      const auto [u, v] = departure(p, *(kept.shape->formula ? kept.shape->formula : kept.formula), world.bodies[at].place, world.camera, choices, kept.cells);
+      if (choices.grid || std::max(u, v) <= std::max(kDeparture, kept.departure)) {
+        out.departure = std::max({out.departure, u, v});
+        world.bodies[at].shape = kept.shape;
+        continue;
+      }
     }
     std::vector<std::uint32_t> outputs{p.x(), p.y(), p.z()};
     if (numbered) outputs.push_back(by->formula());
@@ -392,8 +426,11 @@ Reading Reader::at(std::int64_t flicks) {
     auto shape = std::make_shared<Shape>();
     shape->formula = std::make_shared<Expression>(std::move(*program), eval::FrameGrid::seconds(flicks), now.reads,
                                                   std::array{p.u_min(), p.u_max(), p.v_min(), p.v_max()}, by ? int(by->value()) : -1);
-    out.departure = std::max(out.departure, take_formula(p, world.bodies[at].place, world.camera, choices, *shape));
-    kept = {std::move(inputs), shape};
+    const auto formula = shape->formula;
+    Cells cells;
+    const double off = take_formula(p, world.bodies[at].place, world.camera, choices, cells, *shape);
+    out.departure = std::max(out.departure, off);
+    kept = {std::move(inputs), shape, formula, cells, off};
     world.bodies[at].shape = shape;
   }
   out.formulas = formulas.size();

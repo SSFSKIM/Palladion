@@ -559,7 +559,7 @@ TEST(ExactScene, AnEdgeUnderAnOverlay) {
   w.camera.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}};
   const Stage stage(w, 1);
   const auto under = [&](const Sheet& sheet) {
-    const Picture p = draw(stage, Look("none", ""), {.width = 1, .height = 1, .least = 1024, .threads = 1, .over = &sheet});
+    const Picture p = draw(stage, Look("none", ""), {.width = 1, .height = 1, .least = 1024, .threads = 1, .over = {&sheet}});
     EXPECT_LT(p.error[0], 0.25);
     return p.value[0] * 255;
   };
@@ -573,6 +573,38 @@ TEST(ExactScene, AnEdgeUnderAnOverlay) {
   EXPECT_NEAR(under(Sheet(0, 0.5, 0.6, {0.5, 0.5, 0.5})), 255 * (0.15 + 0.7 * encode(0.2 / 0.7)), 0.5);
 }
 
+TEST(ExactScene, AnOverlayThatChangesWithinTheShutter) {
+  // A glow over two instants of four and dark in the others, seen through a flat veil: one class while the veil keeps
+  // still, whatever the glow does; and where the veil changes between instants, each run tone-mapped by itself.
+  struct Veil : Over {
+    double a;
+    explicit Veil(double alpha) : a(alpha) {}
+    Paint mean(int, int) const override { return {Vec{0.2, 0.5, 0.8} * a, a}; }
+    double error(int, int) const override { return 0; }
+    double alpha(double, double) const override { return a; }
+  };
+  std::vector<World> worlds(4);
+  const Vec glow{6, 3, 1}, dim{0.1, 0.2, 0.05};
+  for (std::size_t k = 0; k < 4; ++k) worlds[k].camera = looking({0, 0, 1}, 1e-6), worlds[k].bodies = {pane(0.01, k < 2 ? glow : dim, 1)};
+  const Trees trees(worlds);
+  std::vector<std::unique_ptr<const Stage>> stages;
+  for (const World& w : worlds) stages.push_back(std::make_unique<const Stage>(w, trees, 1));
+  const Veil thin(0.25), thick(0.75), same(0.25);
+  const auto over = [&](const Vec& b, const Veil& v) {
+    const auto one = [&](double o, double x) { return decode(o * v.a + (1 - v.a) * encode(x)); };
+    return Vec{one(0.2, b.x), one(0.5, b.y), one(0.8, b.z)};
+  };
+  const auto got = [&](std::vector<const Over*> o) {
+    const Picture p = draw(stages, Look("vivid", ""), {.width = 1, .height = 1, .threads = 1, .over = std::move(o)});
+    return Vec{p.value[0], p.value[1], p.value[2]} * 255;
+  };
+  expect_code(got({&thin}), over(pbr_neutral((glow + dim) / 2), thin), "still");
+  expect_code(got({&thin, &same, &thin, &same}), over(pbr_neutral((glow + dim) / 2), thin), "alike");
+  expect_code(got({&thin, &thick, &thick, &thick}), over(pbr_neutral(glow), thin) * 0.25 + over(pbr_neutral((glow + dim * 2) / 3), thick) * 0.75, "two runs", 0.01);
+  expect_code(got({&thin, &thick, &thin, &thick}),
+              (over(pbr_neutral(glow), thin) + over(pbr_neutral(glow), thick) + over(pbr_neutral(dim), thin) + over(pbr_neutral(dim), thick)) * 0.25, "four runs", 0.01);
+}
+
 TEST(ExactScene, WhatMovesIsMetWhereItIs) {
   // One scene twice: its bodies placed by transforms (a turn, a stretch, a mirror) and moved between two instants, and the
   // same corners put there by hand, still. Every point of the picture brings the same light.
@@ -581,17 +613,18 @@ TEST(ExactScene, WhatMovesIsMetWhereItIs) {
   auto blob = std::make_shared<Shape>();
   for (int i = 0; i < 60; ++i) blob->points.push_back({u(r), u(r), u(r)}), blob->normals.push_back({u(r), u(r), 2});
   for (std::uint32_t i = 0; i < 60; i += 3) blob->triangles.push_back({i, i + 1, i + 2});
-  const Place places[] = {{{0.8, 0.6, 0}, {-0.6, 0.8, 0}, {0, 0, 1}, {0.4, 0, 1}}, {{0.5, 0, 0}, {0.1, 0.9, 0}, {0, 0, 0.4}, {-1, 0.3, 0.6}}, {{-1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, -1, 0.7}}};
+  const Place places[] = {{{0.8, 0.6, 0}, {-0.6, 0.8, 0}, {0, 0, 1}, {0.4, 0, 1}}, {{0.5, 0, 0}, {0.1, 0.9, 0}, {0, 0, 0.4}, {-1, 0.3, 0.6}}, {{-1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, -1, 0.7}}, {{1, 0, 0}, {0, 1, 0}, {}, {-0.4, -0.6, 0.2}}, {{}, {}, {}, {0, 0, 1}}};  // the last two pressed flat, and to a point
   World moving, flat;
   for (const Place& p : places) {
     const bool one_sided = &p == &places[2];
-    moving.bodies.push_back({.shape = blob, .place = p, .color = {0.6, 0.5, 0.4}, .double_sided = !one_sided});
+    const double roughness = &p == &places[4] ? 0.123 : 0.5;  // the point's, which no other body has
+    moving.bodies.push_back({.shape = blob, .place = p, .color = {0.6, 0.5, 0.4}, .roughness = roughness, .double_sided = !one_sided});
     auto put = std::make_shared<Shape>(*blob);
     for (Vec& x : put->points) x = p.point(x);
     for (Vec& x : put->normals) x = p.normal(x);
     if (p.determinant() < 0)
       for (auto& t : put->triangles) std::swap(t[1], t[2]);
-    flat.bodies.push_back({.shape = put, .color = {0.6, 0.5, 0.4}, .double_sided = !one_sided});
+    flat.bodies.push_back({.shape = put, .color = {0.6, 0.5, 0.4}, .roughness = roughness, .double_sided = !one_sided});
   }
   for (World* w : {&moving, &flat}) {
     w->bodies.push_back(floor_of(kGloss));
@@ -602,11 +635,11 @@ TEST(ExactScene, WhatMovesIsMetWhereItIs) {
     for (std::uint32_t b = 0; b < w->bodies.size(); ++b) w->bodies[b].node = b;
   }
   World later = moving;
-  for (int b = 0; b < 3; ++b) later.bodies[std::size_t(b)].place.at.x += 0.1;
+  for (int b = 0; b < 5; ++b) later.bodies[std::size_t(b)].place.at.x += 0.1;
   const World two[] = {moving, later};
   const Trees trees(two);
   EXPECT_FALSE(trees.still(moving.bodies[0]));
-  EXPECT_TRUE(trees.still(moving.bodies[3]));
+  EXPECT_TRUE(trees.still(moving.bodies[5]));
   const Stage a(moving, trees, 1), b(flat, 1);
   int differ = 0, lit = 0;
   for (std::uint32_t i = 0; i < 4000; ++i) {

@@ -26,6 +26,11 @@ class Over {
   virtual double error(int x, int y) const = 0;
   /// The alpha at a point of the picture, in pixels.
   virtual double alpha(double x, double y) const = 0;
+  /// Whether `other`, of another instant, shows the same in a pixel.
+  virtual bool same(const Over& other, int x, int y) const {
+    const Paint a = mean(x, y), b = other.mean(x, y);
+    return &other == this || (a.color == b.color && a.alpha == b.alpha);
+  }
 };
 
 struct Ask {
@@ -37,7 +42,7 @@ struct Ask {
   std::uint32_t times = 1;          // as many points as were found to be needed, times this
   std::vector<std::uint8_t> only;   // one for each pixel, or empty: the pixels to draw where not all
   int threads = 1;
-  const Over* over = nullptr;       // what lies over the view, or nothing
+  std::vector<const Over*> over;    // what lies over the view at each instant (one may serve several), or empty
 };
 
 struct Picture {
@@ -51,7 +56,8 @@ struct Picture {
   double seconds = 0;
 };
 
-/// The mean over `instants`, evenly weighted, tone-mapped once: the instants of one class.
+/// The mean over `instants`, evenly weighted. A run of them over which a pixel's overlay stays the same is one class, whose
+/// light is averaged and tone-mapped once (root I4); without an overlay that is all of them.
 Picture draw(std::span<const std::unique_ptr<const Stage>> instants, const Look& look, const Ask& ask);
 Picture draw(const Stage& stage, const Look& look, const Ask& ask);
 

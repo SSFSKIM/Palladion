@@ -127,24 +127,30 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
     const Body& body = world_.bodies[b];
     if (body.node >= body_of_.size()) body_of_.resize(body.node + 1);
     body_of_[body.node] = b;
-    if (!trees.still(body) && !body.shape->triangles.empty()) {
-      Mover m{b, trees.of(body.shape), body.place.inverse(), {1e300, 1e300, 1e300}, {-1e300, -1e300, -1e300}};
-      if (!finite(m.back.at) || !finite(m.back.x)) continue;  // drawn as nothing: flat, or without size
-      const Vec low = m.tree->low(), high = m.tree->high();
-      for (int k = 0; k < 8; ++k) {
-        const Vec p = body.place.point({k & 1 ? high.x : low.x, k & 2 ? high.y : low.y, k & 4 ? high.z : low.z});
-        const double stray = 1e-13 * (1 + largest(p));
-        m.low = {std::min(m.low.x, p.x - stray), std::min(m.low.y, p.y - stray), std::min(m.low.z, p.z - stray)};
-        m.high = {std::max(m.high.x, p.x + stray), std::max(m.high.y, p.y + stray), std::max(m.high.z, p.z + stray)};
-      }
-      movers_.push_back(std::move(m));
-    }
     by_roughness.insert(body.roughness);
     double grain = 0;
     if (const Shape& s = *body.shape; s.formula)
       for (const auto& t : s.triangles)
         for (std::size_t k = 0; k < 3; ++k) grain = std::max(grain, length(body.place.direction(s.points[t[k]] - s.points[t[(k + 1) % 3]])));
     grain_.push_back(4 * grain);
+
+    if (trees.still(body) || body.shape->triangles.empty()) continue;
+    Mover m{b, trees.of(body.shape), body.place.inverse(), {1e300, 1e300, 1e300}, {-1e300, -1e300, -1e300}};
+    Place place = body.place;
+    if (!(finite(m.back.x) && finite(m.back.y) && finite(m.back.z) && finite(m.back.at))) {
+      // Pressed flat, it has no way back into its own space: its corners are put into the world, for this instant.
+      std::vector<Triangle> put;
+      add(put, *body.shape, body.place, body.node);
+      m.tree = std::make_shared<const Tree>(std::move(put)), m.back = place = {};
+    }
+    const Vec low = m.tree->low(), high = m.tree->high();
+    for (int k = 0; k < 8; ++k) {
+      const Vec p = place.point({k & 1 ? high.x : low.x, k & 2 ? high.y : low.y, k & 4 ? high.z : low.z});
+      const double stray = 1e-13 * (1 + largest(p));
+      m.low = {std::min(m.low.x, p.x - stray), std::min(m.low.y, p.y - stray), std::min(m.low.z, p.z - stray)};
+      m.high = {std::max(m.high.x, p.x + stray), std::max(m.high.y, p.y + stray), std::max(m.high.z, p.z + stray)};
+    }
+    movers_.push_back(std::move(m));
   }
   // A lobe's table costs a second or two, and is the same for every scene.
   static std::mutex mutex;
@@ -161,7 +167,7 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
         for (std::size_t k; (k = next++) < todo.size();) *todo[k].second = std::make_shared<const Lobe>(todo[k].first);
       });
   }
-  for (const Body& body : world_.bodies) lobes_.push_back(made[body.roughness]);
+  for (const Body& body : world_.bodies) lobes_.push_back(made.at(body.roughness));
   const Sky& s = world_.sky;
   skylit_ = largest(s.overhead) > 0 || largest(s.horizon) > 0 || largest(s.ground) > 0;
   filled_ = largest(world_.fill.radiance) > 0;
@@ -456,7 +462,7 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v) const {
   s.v = s.frame.in(v);
   s.nv = std::max(s.v.z, kLeastFacing);
   const double flat = std::sqrt(s.v.x * s.v.x + s.v.y * s.v.y);
-  s.from = s.v.z >= kLeastFacing ? s.v : unit(Vec{s.v.x / flat, s.v.y / flat, kLeastFacing});
+  s.from = s.v.z >= kLeastFacing ? s.v : unit(flat > 0 ? Vec{s.v.x / flat, s.v.y / flat, kLeastFacing} : Vec{1, 0, kLeastFacing});
   if (body.display_referred) return s;
   const Vec one{1, 1, 1};
   s.f0 = one * (0.04 * (1 - body.metalness)) + s.color * body.metalness;
@@ -508,7 +514,8 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
     if (body.display_referred) out.display += s.color * share;
     else {
       out.scene += share;
-      out.light += (s.emission + shade(s, point, pair, search)) * (share * cam.exposure());
+      const Vec light = (s.emission + shade(s, point, pair, search)) * share;
+      out.radiance += light, out.light += light * cam.exposure();
       pair += 2 + std::uint32_t(world_.lamps.size());
     }
     left *= 1 - body.opacity;

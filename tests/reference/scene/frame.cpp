@@ -1,6 +1,7 @@
 #include "frame.h"
 
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <limits>
 #include <mutex>
@@ -20,9 +21,10 @@ struct Sums {
 struct Tally {
   Sums all, open;
   double openness = 0;
-  void add(const Stage::Seen& s) { all.add(s); }
-  void add(const Stage::Seen& s, double b) { all.add(s), open.add(s, 1 - b), openness += 1 - b; }
-  void add(const Tally& t) { all.add(t.all), open.add(t.open), openness += t.openness; }
+  Vec radiance;  // before the exposure
+  void add(const Stage::Seen& s) { all.add(s), radiance += s.radiance; }
+  void add(const Stage::Seen& s, double b) { add(s), open.add(s, 1 - b), openness += 1 - b; }
+  void add(const Tally& t) { all.add(t.all), open.add(t.open), openness += t.openness, radiance += t.radiance; }
 };
 
 /// O + W TM(S / W) of the means.
@@ -32,34 +34,62 @@ Vec backdrop(const Sums& s, double points, const Look& look) {
   return c;
 }
 
-/// The code, not rounded, of a pixel under `paint`: laid in encoded values over the light that it leaves open (root I4).
-Vec coded(const Tally& t, double points, const Look& look, const Over::Paint& paint) {
-  const bool none = paint.alpha == 0 && paint.color == Vec{};
-  const Vec under = paint.alpha >= 1 ? Vec{} : !none && t.openness > 0 ? backdrop(t.open, t.openness, look) : backdrop(t.all, points, look);
-  if (none) return code(under);
-  const auto laid = [&](double o, double b) { return 255 * std::clamp(o + (paint.alpha >= 1 ? 0 : (1 - paint.alpha) * encode(b)), 0.0, 1.0); };
-  return {laid(paint.color.x, under.x), laid(paint.color.y, under.y), laid(paint.color.z, under.z)};
+/// A class's light under its overlay: laid in encoded values over the light that it leaves open (root I4).
+Vec laid(const Tally& t, double points, const Look& look, const Over::Paint& paint) {
+  const auto decoded = [&](double o, double b) { return decode(o + (1 - paint.alpha) * encode(b)); };
+  if (paint.alpha == 0 && paint.color == Vec{}) return backdrop(t.all, points, look);
+  if (paint.alpha == 1) return decode(paint.color);
+  const Vec b = t.openness > 0 ? backdrop(t.open, t.openness, look) : backdrop(t.all, points, look);
+  return {decoded(paint.color.x, b.x), decoded(paint.color.y, b.y), decoded(paint.color.z, b.z)};
 }
+
+/// The classes of a pixel's instants.
+struct Classes {
+  std::vector<std::uint32_t> of;     // by instant; empty: all in one
+  std::vector<double> share{1};      // of the shutter
+  std::vector<Over::Paint> paint{{}};
+};
+
+/// A round of a pixel's points: for each batch and class, their sums and how many they are.
+struct Round {
+  explicit Round(std::size_t classes) : tally(classes * std::size_t(kBatches)), points(tally.size()) {}
+  std::vector<Tally> tally;
+  std::vector<double> points;
+};
 
 struct Value {
   Vec code, error;
 };
 /// The code of all batches, and its standard error by leaving each batch out in turn (the jackknife).
-Value judged(const Tally (&batch)[kBatches], double points, const Look& look, const Over::Paint& paint) {
-  Tally all;
-  for (const Tally& b : batch) all.add(b);
+Value judged(const Round& round, const Classes& classes, const Look& look) {
+  const std::size_t many = classes.share.size();
+  // `skip`: the batch that is left out, or none.
+  const auto of = [&](int skip) {
+    Vec light;
+    for (std::size_t c = 0; c < many; ++c) {
+      Tally sum;  // summed, not subtracted: equal batches give equal bits
+      double points = 0;
+      for (int k = 0; k < kBatches; ++k)
+        if (k != skip) sum.add(round.tally[std::size_t(k) * many + c]), points += round.points[std::size_t(k) * many + c];
+      if (points > 0) light += laid(sum, points, look, classes.paint[c]) * classes.share[c];
+    }
+    return code(light);
+  };
   Vec without[kBatches], mean;
-  for (int k = 0; k < kBatches; ++k) {
-    Tally rest;  // summed, not subtracted: equal batches give equal bits
-    for (int j = 0; j < kBatches; ++j)
-      if (j != k) rest.add(batch[j]);
-    without[k] = coded(rest, points * (kBatches - 1), look, paint);
-    mean += without[k] / kBatches;
-  }
+  for (int k = 0; k < kBatches; ++k) without[k] = of(k), mean += without[k] / kBatches;
   Vec squares;
   for (const Vec& w : without) squares += (w - mean) * (w - mean);
   squares = squares * (double(kBatches - 1) / kBatches);
-  return {coded(all, points * kBatches, look, paint), {std::sqrt(squares.x), std::sqrt(squares.y), std::sqrt(squares.z)}};
+  Value v{of(-1), {std::sqrt(squares.x), std::sqrt(squares.y), std::sqrt(squares.z)}};
+  if (many > 1) {
+    // Each class is tone-mapped by itself, on few points, and the look of a mean that is off is not the mean of the looks:
+    // an error alike in all batches. To its first order the jackknife finds and removes it; what it removes is stated too.
+    const Vec bias = (mean - v.code) * double(kBatches - 1);
+    v.code = v.code - bias;
+    v.code = {std::clamp(v.code.x, 0.0, 255.0), std::clamp(v.code.y, 0.0, 255.0), std::clamp(v.code.z, 0.0, 255.0)};
+    v.error = {std::hypot(v.error.x, bias.x), std::hypot(v.error.y, bias.y), std::hypot(v.error.z, bias.z)};
+  }
+  return v;
 }
 
 template <class F>
@@ -81,8 +111,22 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
   const auto start = std::chrono::steady_clock::now();
   const int w = ask.width, h = ask.height;
   const Stage& stage = *instants[0];
-  const auto instant = [&](const Point& p) -> const Stage& {
-    return instants.size() == 1 ? stage : *instants[std::min(instants.size() - 1, std::size_t(p.pair(1).a * double(instants.size())))];
+  const auto instant = [&](const Point& p) {
+    return instants.size() == 1 ? 0 : std::min(instants.size() - 1, std::size_t(p.pair(1).a * double(instants.size())));
+  };
+  const auto over = [&](std::size_t k) { return ask.over.empty() ? nullptr : ask.over[ask.over.size() == 1 ? 0 : k]; };
+  const auto classes_of = [&](int x, int y) {
+    Classes c;
+    if (ask.over.empty()) return c;
+    c.paint = {over(0)->mean(x, y)};
+    if (ask.over.size() == 1) return c;
+    c.of.assign(instants.size(), 0), c.share = {0};
+    for (std::size_t k = 0; k < instants.size(); ++k) {
+      if (k && !over(k)->same(*over(k - 1), x, y)) c.paint.push_back(over(k)->mean(x, y)), c.share.push_back(0);
+      c.of[k] = std::uint32_t(c.share.size() - 1), c.share.back() += 1 / double(instants.size());
+    }
+    if (c.share.size() == 1) c.of.clear(), c.share = {1};
+    return c;
   };
   const auto at = [&](int x, int y) { return std::size_t(y) * std::size_t(w) + std::size_t(x); };
   const double aspect = double(w) / h;
@@ -93,19 +137,19 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
         if (wanted(i, j)) return true;
     return false;
   };
-  const auto add = [&](Tally (&batch)[kBatches], int round, int x, int y, std::uint32_t from, std::uint32_t to, const Stage::Search& search) {
+  const auto add = [&](Round& to_round, const Classes& classes, int round, int x, int y, std::uint32_t from, std::uint32_t to, const Stage::Search& search) {
     const std::uint64_t pixel = mix(mix(ask.seed * 4 + std::uint64_t(round)) ^ at(x, y));
     for (std::uint32_t b = 0; b < std::uint32_t(kBatches); ++b)
       for (std::uint32_t i = from; i < to; ++i) {
         const Point point(mix(pixel + b), i);
         const Pair p = point.pair(0);
-        const Stage::Seen seen = instant(point).see((x + p.a) / w, (y + p.b) / h, aspect, point, search);
-        if (ask.over) batch[b].add(seen, ask.over->alpha(x + p.a, y + p.b));
-        else batch[b].add(seen);
+        const std::size_t k = instant(point), c = b * classes.share.size() + (classes.of.empty() ? 0 : classes.of[k]);
+        const Stage::Seen seen = instants[k]->see((x + p.a) / w, (y + p.b) / h, aspect, point, search);
+        ++to_round.points[c];
+        if (const Over* o = over(k)) to_round.tally[c].add(seen, o->alpha(x + p.a, y + p.b));
+        else to_round.tally[c].add(seen);
       }
   };
-
-  const auto paint_at = [&](int x, int y) { return ask.over ? ask.over->mean(x, y) : Over::Paint{}; };
 
   Picture out{.width = w, .height = h};
   const std::size_t pixels = std::size_t(w) * std::size_t(h);
@@ -114,7 +158,6 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
   out.samples.assign(pixels, 0);
   out.radiance = out.radiance_error = out.value;
   std::atomic<std::uint64_t> rays = 0;
-  const double exposure = stage.world().camera.exposure();
 
   // Before the points that are kept, two rounds that are thrown away. The first finds where the light from all round
   // comes from, which in a room is a window's worth of directions. The second finds how many points each pixel needs: a
@@ -128,8 +171,14 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
   rows(h, ask.threads, rays, [&](int y) {
     for (int x = 0; x < w; ++x) {
       if (!near_wanted(x, y)) continue;
-      Tally batch[kBatches];
-      add(batch, 0, x, y, 0, ask.least, {.learnt = &found[at(x, y)]});
+      const Classes one;
+      Round round(1);
+      if (ask.over.empty()) add(round, one, 0, x, y, 0, ask.least, {.learnt = &found[at(x, y)]});
+      else {
+        const Classes classes = classes_of(x, y);
+        Round many(classes.share.size());
+        add(many, classes, 0, x, y, 0, ask.least, {.learnt = &found[at(x, y)]});
+      }
     }
   });
   const auto bend_of = [&](int x, int y) {
@@ -148,7 +197,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     for (std::uint32_t i = 0; i < ask.least * 4; ++i, ++n) {
       const Point point(pixel, i);
       const Pair p = point.pair(0);
-      const double l = luminance(instant(point).see((x + p.a) / w, (y + p.b) / h, aspect, point, {.ways = 2, .bend = &bend, .parted = &parted}).light);
+      const double l = luminance(instants[instant(point)]->see((x + p.a) / w, (y + p.b) / h, aspect, point, {.ways = 2, .bend = &bend, .parted = &parted}).light);
       all += l * l, mean += l;
     }
     parted /= n, mean /= n, all = std::max(0.0, all / n - mean * mean);  // `parted`: the variance of the two ways' mean
@@ -163,12 +212,14 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
       if (!near_wanted(x, y)) continue;
       const Bend bend = bend_of(x, y);
       const std::uint32_t many = ways[at(x, y)] = ways_of(x, y, bend);
-      Tally batch[kBatches];
+      const Classes classes = classes_of(x, y);
+      Round round(classes.share.size());
       std::uint32_t n = 0;
-      for (std::uint32_t next = ask.least;; next *= 2) {
-        add(batch, 2, x, y, n, next, {.ways = many, .bend = &bend});
+      // Where the overlay changes, every class has points in every batch.
+      for (std::uint32_t next = classes.of.empty() ? ask.least : std::max(ask.least, std::uint32_t(std::bit_ceil(2 * instants.size())));; next *= 2) {
+        add(round, classes, 2, x, y, n, next, {.ways = many, .bend = &bend});
         n = next;
-        if (n >= ask.most || largest(judged(batch, n, look, paint_at(x, y)).error) <= 0.7 * ask.tolerance) break;
+        if (n >= ask.most || largest(judged(round, classes, look).error) <= 0.7 * ask.tolerance) break;
       }
       // The first few to look good enough do so partly by luck, and more of the same cost little where they are few.
       need[at(x, y)] = n <= 16 * ask.least ? std::min(2 * n, ask.most) : n;
@@ -182,21 +233,29 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
       std::uint32_t n = need[at(x, y)];
       around(x, y, [&](std::size_t k) { n = std::max(n, need[k] / 4); });
       n *= ask.times;
-      Tally batch[kBatches];
+      const Classes classes = classes_of(x, y);
+      Round round(classes.share.size());
       const Bend bend = bend_of(x, y);
-      add(batch, 3, x, y, 0, n, {.ways = ways[at(x, y)], .bend = &bend});
-      const Value v = judged(batch, n, look, paint_at(x, y));
+      add(round, classes, 3, x, y, 0, n, {.ways = ways[at(x, y)], .bend = &bend});
+      const Value v = judged(round, classes, look);
       Vec light, spread;
-      for (const Tally& b : batch) light += b.all.light / (double(n) * kBatches * exposure);
-      for (const Tally& b : batch) {
-        const Vec off = b.all.light / (double(n) * exposure) - light;
+      double over_error = 0;
+      for (const Over* o : ask.over) over_error = std::max(over_error, o->error(x, y));
+      const auto batch_light = [&](int k) {
+        Vec sum;
+        for (std::size_t c = 0; c < classes.share.size(); ++c) sum += round.tally[std::size_t(k) * classes.share.size() + c].radiance;
+        return sum / double(n);
+      };
+      for (int k = 0; k < kBatches; ++k) light += batch_light(k) / kBatches;
+      for (int k = 0; k < kBatches; ++k) {
+        const Vec off = batch_light(k) - light;
         spread += off * off / (kBatches * (kBatches - 1));
       }
       for (int k = 0; k < 3; ++k) {
         out.radiance[at(x, y) * 3 + std::size_t(k)] = float(light[k]);
         out.radiance_error[at(x, y) * 3 + std::size_t(k)] = float(std::sqrt(spread[k]));
         out.value[at(x, y) * 3 + std::size_t(k)] = float(v.code[k] / 255);
-        out.error[at(x, y) * 3 + std::size_t(k)] = float(v.error[k] + (ask.over ? ask.over->error(x, y) : 0));
+        out.error[at(x, y) * 3 + std::size_t(k)] = float(v.error[k] + over_error);
       }
       out.samples[at(x, y)] = n * kBatches;
     }

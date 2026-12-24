@@ -18,7 +18,7 @@ using namespace palladion::reference;
 namespace {
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 2";
+constexpr const char* kRenderer = "exact-3d 3";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -43,7 +43,7 @@ const char* kUsage =
     "  --surface KIND        matte: every surface is base / pi alone; mirror: D V alone, F = 1\n"
     "  --linear              also radiance.f32 and radiance_error.f32 (absolute): light before exposure and look\n"
     "  --fill-reach METRES   how far off a thing darkens the fill (1.2)\n"
-    "  --fill-lean G         how far an automatic fill leans against the lamps (0)\n"
+    "  --fill-lean G         how far an automatic fill leans against the lamps (0.5; engines before c5/fill-way: 0)\n"
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
     "  --threads N           (half of the processors)\n"
     "  --leave-out A,B       kinds of content to draw the frame without, named in the record:\n";
@@ -128,45 +128,77 @@ int run(int argc, char** argv) {
 
   choices.width = ask.width, choices.height = ask.height, choices.threads = ask.threads;
   // The instants: the engine's steps, or for the exact shutter the middles of so many equal parts of it.
-  std::vector<std::int64_t> times;
-  if (steps && !exact) times = evaluator->step_times(frame, {.steps = std::uint32_t(steps), .angle = std::uint32_t(angle)});
-  else {
-    const std::int64_t from = evaluator->grid().frame_start(frame), length = (evaluator->grid().frame_start(frame + 1) - from) * angle / 360;
-    if (!exact) times = {from};
-    for (int k = 0; exact && k < instants; ++k) times.push_back(from + length * (2 * k + 1) / (2 * instants));
-  }
-  scene::Reader reader(package->container(), *evaluator, choices);
-  scene::Reading reading = reader.at(times[0]);
-  std::vector<scene::World> worlds;
-  const scene::World opening = exact ? reader.at(evaluator->grid().frame_start(frame)).world : reading.world;
-  for (std::size_t k = 0; k < times.size(); ++k) {
-    scene::Reading one = k ? reader.at(times[k]) : std::move(reading);
-    if (held) scene::hold_at_opening(one.world, opening);
-    if (!surface.empty()) one.world.surfaces = surface == "matte" ? scene::Surfaces::Matte : scene::Surfaces::Mirror;
-    worlds.push_back(std::move(one.world));
-    if (!k) reading = std::move(one);
-    else {
-      reading.departure = std::max(reading.departure, one.departure);
-      for (auto& [kind, nodes] : one.undrawn) reading.undrawn[kind] = nodes;
+  const std::int64_t opens = evaluator->grid().frame_start(frame);
+  const auto times_of = [&](int many) -> std::vector<std::int64_t> {
+    if (steps && !exact) return evaluator->step_times(frame, {.steps = std::uint32_t(steps), .angle = std::uint32_t(angle)});
+    if (!exact) return {opens};
+    const std::int64_t length = (evaluator->grid().frame_start(frame + 1) - opens) * angle / 360;
+    std::vector<std::int64_t> times;
+    for (int k = 0; k < many; ++k) times.push_back(opens + length * (2 * k + 1) / (2 * many));
+    return times;
+  };
+  // Every instant read and made ready; what of it all is told in `told`.
+  scene::Reading told;
+  const auto stages_of = [&](int many, const scene::Choices& with) {
+    scene::Reader reader(package->container(), *evaluator, with);
+    told = {};
+    std::vector<scene::World> worlds;
+    for (const std::int64_t t : times_of(many)) {
+      scene::Reading one = reader.at(t, held ? std::optional(opens) : std::nullopt);
+      if (!surface.empty()) one.world.surfaces = surface == "matte" ? scene::Surfaces::Matte : scene::Surfaces::Mirror;
+      worlds.push_back(std::move(one.world));
+      told.departure = std::max(told.departure, one.departure), told.formulas = one.formulas;
+      for (auto& [kind, nodes] : one.undrawn) told.undrawn[kind] = nodes;
     }
-  }
-  std::string refused;
-  for (const auto& [kind, nodes] : reading.undrawn)
-    if (!leave_out.contains(kind)) refused += "\n  " + kind + ": " + joined(nodes);
-  if (!refused.empty()) throw Refused("this frame holds what is not drawn yet:" + refused);
-
+    std::string refused;
+    for (const auto& [kind, nodes] : told.undrawn)
+      if (!leave_out.contains(kind)) refused += "\n  " + kind + ": " + joined(nodes);
+    if (!refused.empty()) throw Refused("this frame holds what is not drawn yet:" + refused);
+    if (look.empty()) look = worlds[0].look;
+    const scene::Trees trees(worlds);
+    std::vector<std::unique_ptr<const scene::Stage>> stages;
+    for (scene::World& w : worlds) stages.push_back(std::make_unique<const scene::Stage>(std::move(w), trees, ask.threads));
+    return stages;
+  };
+  const auto stages = stages_of(instants, choices);
+  scene::Reading reading = std::move(told);
   if (choices.grid && reading.formulas) reading.undrawn["formula-between-samples"];
   if (surface == "matte") reading.undrawn["gloss"];
   if (surface == "mirror") reading.undrawn["matte"];
   const std::size_t pixels = std::size_t(ask.width) * std::size_t(ask.height);
   if (!only.empty()) ask.only = read_raw_u8(only, ask.width, ask.height, 1).v;
-  const scene::Look view(look.empty() ? opening.look : look, PALLADION_AGX_OCIO);
-  std::vector<std::unique_ptr<const scene::Stage>> stages;
-  {
-    const scene::Trees trees(worlds);
-    for (scene::World& w : worlds) stages.push_back(std::make_unique<const scene::Stage>(std::move(w), trees, ask.threads));
-  }
+  const scene::Look view(look, PALLADION_AGX_OCIO);
   const scene::Picture picture = scene::draw(stages, view, ask);
+
+  // What more points do not better: every sixteenth pixel again with twice the instants, or a formula's triangles twice as
+  // close. The two pictures' own errors are in the change too, so what they alone would make is stated beside it.
+  struct Change {
+    std::string name;
+    double rms = 0, largest = 0, noise = 0;
+  };
+  std::vector<Change> changes;
+  const auto again = [&](const std::string& name, int many, const scene::Choices& with) {
+    scene::Ask some = ask;
+    some.only.assign(pixels, 0);
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < pixels; ++i) some.only[i] = scene::mix(i ^ 0x51) % 16 == 0 && (ask.only.empty() || ask.only[i]);
+    const scene::Picture p = scene::draw(stages_of(many, with), view, some);
+    Change c{name};
+    for (std::size_t i = 0; i < pixels * 3; ++i) {
+      const double off = (double(p.value[i]) - picture.value[i]) * 255;
+      if (!std::isfinite(off)) continue;
+      ++n, c.rms += off * off, c.largest = std::max(c.largest, std::fabs(off));
+      c.noise += double(p.error[i]) * p.error[i] + double(picture.error[i]) * picture.error[i];
+    }
+    if (n) c.rms = std::sqrt(c.rms / double(n)), c.noise = std::sqrt(c.noise / double(n));
+    changes.push_back(c);
+  };
+  if (exact) again("instants", instants * 2, choices);
+  if (reading.formulas && !choices.grid) {
+    scene::Choices finer = choices;
+    finer.finer *= 2;
+    again("formula", instants, finer);
+  }
 
   std::filesystem::create_directories(out);
   write_raw(out + "/picture.f32", picture.value.data(), picture.value.size() * sizeof(float));
@@ -179,14 +211,16 @@ int run(int argc, char** argv) {
   ImageU8 png{ask.width, ask.height, 3, std::vector<std::uint8_t>(pixels * 3)};
   std::uint32_t fewest = 0xFFFFFFFFu, highest = 0;
   double points = 0;
-  std::size_t drawn = 0, above = 0;
+  std::size_t drawn = 0, above = 0, broken = 0;
   for (std::size_t i = 0; i < pixels; ++i) {
     if (!picture.samples[i]) continue;
     ++drawn, points += picture.samples[i];
     fewest = std::min(fewest, picture.samples[i]), highest = std::max(highest, picture.samples[i]);
     float error = 0;
-    for (std::size_t k = 0; k < 3; ++k) png.v[i * 3 + k] = to_code(picture.value[i * 3 + k]), error = std::max(error, picture.error[i * 3 + k]);
-    above += error > ask.tolerance;
+    for (std::size_t k = 0; k < 3; ++k) png.v[i * 3 + k] = std::isfinite(picture.value[i * 3 + k]) ? to_code(picture.value[i * 3 + k]) : 255, error = std::max(error, picture.error[i * 3 + k]);
+    bool whole = true;
+    for (std::size_t k = 0; k < 3; ++k) whole &= std::isfinite(picture.value[i * 3 + k]) && std::isfinite(picture.error[i * 3 + k]);
+    broken += !whole, above += !whole || error > ask.tolerance;
   }
   write_png(out + "/picture.png", png);
 
@@ -197,12 +231,14 @@ int run(int argc, char** argv) {
   if (exact) j.kv("shutter", "exact").kv("angle", angle).kv("instants", instants);
   else if (steps > 1) j.key("shutter").obj().kv("steps", steps).kv("angle", angle).end();
   else j.key("shutter").obj().kv("steps", 1).end();
-  j.kv("look", view.name()).kv("held_at_opening", held || times.size() == 1).kv("renderer", kRenderer);
+  j.kv("look", view.name()).kv("held_at_opening", held || stages.size() == 1).kv("renderer", kRenderer);
   j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole);
   j.kv("seed", (unsigned long long)ask.seed).kv("tolerance", ask.tolerance).kv("samples_times", int(ask.times));
   j.key("samples").obj().kv("min", drawn ? int(fewest) : 0).kv("mean", drawn ? points / double(drawn) : 0).kv("max", int(highest)).end();
-  j.kv("pixels", drawn).kv("pixels_above_tolerance", above);
-  j.key("step_change").obj().end();
+  j.kv("pixels", drawn).kv("pixels_above_tolerance", above).kv("pixels_not_finite", broken);
+  j.key("step_change").obj();  // rms over a sixteenth of the pixels, in codes
+  for (const Change& c : changes) j.kv(c.name, c.rms).kv(c.name + "_largest", c.largest).kv(c.name + "_noise", c.noise);
+  j.end();
   j.kv("formula_surfaces", reading.formulas).kv("formula_departure_pixels", reading.departure).kv("formula_finer", choices.finer);
   j.key("left_out").obj();
   for (const auto& [kind, nodes] : reading.undrawn) j.kv(kind, nodes.size());
@@ -212,6 +248,7 @@ int run(int argc, char** argv) {
   write_raw(out + "/record.json", j.text().data(), j.text().size());
   std::printf("%zu pixels in %.1f s, %.0f points each, %.1f million rays a second; %zu above %g codes\n", drawn, picture.seconds,
               drawn ? points / double(drawn) : 0, double(picture.rays) / picture.seconds / 1e6, above, ask.tolerance);
+  if (broken) throw std::runtime_error(std::to_string(broken) + " pixels are no numbers");
   return 0;
 }
 

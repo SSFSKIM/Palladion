@@ -126,6 +126,38 @@ def test_a_shutter(tmp_path, shutter):
     assert record["held_at_opening"] is False
 
 
+def test_what_is_held_at_the_opening(tmp_path):
+    # A white sheet that fades out in the first half of the frame: half of it while held, else the mean of what is left.
+    from palladion.expr import maximum, time
+
+    def fading():
+        s = sheet()
+        s.opacity = maximum(0.5 - 60 * time(), 0)
+        return s
+
+    lit = 0.5 * 2 / math.pi
+    options = ("--shutter", "exact", "--instants", "64")
+    _, picture, record = draw(tmp_path, fading(), sun(), camera(), options=(*options, "--held"))
+    assert np.allclose(picture, encoded(0.5 * lit), atol=1e-4) and record["held_at_opening"] is True
+    _, picture, _ = draw(tmp_path, fading(), sun(), camera(), options=options)
+    assert np.allclose(picture, encoded(0.125 * lit), atol=2e-3)
+
+
+def test_a_formula_that_grows_or_ends(tmp_path):
+    # A ball from nothing to its size within the frame is as round at the end as one that stands; and a disc that ends where
+    # its formula has no value says how far its rim lies.
+    from palladion.expr import cos, sin, sqrt, time
+
+    ball = Surface(lambda u, v: (sin(u) * cos(v), sin(u) * sin(v), cos(u)), u_range=(0, math.pi), v_range=(0, 2 * math.pi), samples=5, key="ball")
+    grown = 60 * time()
+    ball.scale = (grown, grown, grown)
+    _, _, record = draw(tmp_path, ball, sun(), camera(), options=("--shutter", "4"))
+    assert 0 < record["formula_departure_pixels"] <= 0.01
+    disc = Surface(lambda u, v: (u, v, 0 * sqrt(1 - u * u - v * v)), u_range=(-1.5, 1.5), v_range=(-1.5, 1.5), samples=9, key="disc")
+    _, _, record = draw(tmp_path, disc, sun(), camera())
+    assert 0 < record["formula_departure_pixels"] < 0.02
+
+
 def test_an_unknown_name_is_refused(tmp_path):
     run, _, _ = draw(tmp_path, sheet(), sun(), camera(), options=("--leave-out", "clouds"))
     assert run.returncode == 2 and "clouds" in run.stderr

@@ -3,6 +3,7 @@
 #pragma once
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -24,7 +25,7 @@ struct Reading {
 
 struct Choices {
   double fill_reach = 1.2;  // metres
-  double fill_lean = 0;     // the light definition's g
+  double fill_lean = 0.5;   // the light definition's g; engines before c5/fill-way have 0
   bool fill_whole = false;  // Fill::whole
   bool grid = false;        // a formula as the triangles its u_samples by v_samples make, not as itself
   int finer = 1;            // a formula's triangles this many times closer together than they need be
@@ -39,7 +40,9 @@ class Reader {
   /// All three outlive it.
   Reader(const ir::Container& package, const eval::SceneEvaluator& evaluator, const Choices& choices);
   ~Reader();
-  Reading at(std::int64_t flicks);
+  /// With `opening`, what the engine holds over a frame's shutter is as it was then: the exposure, and the surfaces'
+  /// materials and opacities.
+  Reading at(std::int64_t flicks, std::optional<std::int64_t> opening = {});
 
  private:
   struct Kept;
@@ -48,10 +51,6 @@ class Reader {
   const Choices& choices_;
   std::unique_ptr<Kept> kept_;
 };
-
-/// Gives `world` what the engine holds over a frame's shutter: the background, the exposure and the surfaces' materials and
-/// opacities as they are in `opening`.
-void hold_at_opening(World& world, const World& opening);
 
 /// The names `undrawn` can hold that a frame may be drawn without (pld-exact-frame --leave-out), each with what it is.
 const std::map<std::string, std::string>& may_leave_out();

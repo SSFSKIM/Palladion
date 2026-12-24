@@ -152,7 +152,8 @@ class Stage {
   struct Seen {
     Vec display;       // of what is display-referred, weighted: O
     double scene = 0;  // the weight of what is scene-referred: W
-    Vec light;         // its radiance, weighted: S
+    Vec light;         // its radiance, weighted, times the exposure: S
+    Vec radiance;      // without the exposure
   };
   /// How the light from all round is looked for at a point.
   struct Search {
