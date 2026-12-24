@@ -173,6 +173,10 @@ void defined_arm(const Exec& base);
 /// chunks, each reading its range and the pictures from its own row. The sum is the CPU's with no per-lifetime fill and
 /// with each of two; where the callback leaves a word of its row out, one fill gives other bytes than the other.
 void table_arm(const Exec& base);
+/// An instance of chosen products alone (InstanceContext::only), on real kernels: two stored products of a frame, one
+/// made from the other, are made before the frame in one unit. The frame then reads them and has the bytes it has where
+/// it makes everything itself.
+void only_arm(const Exec& base);
 
 /// The recycle arm (recycle_arm.cpp): the world extended by register_recycle, its views' main products declared
 /// recyclable with `declare`, its folds reading and stating `reads`, warmed on `base`'s device.
