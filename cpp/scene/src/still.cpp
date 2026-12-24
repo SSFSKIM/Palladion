@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <limits>
 #include <map>
+#include <unordered_map>
 
 namespace palladion::scene::detail {
 namespace {
@@ -188,6 +189,19 @@ StillTimes StillFinder::joined() {
       made.changes_.push_back(c);
   made.changes_.shrink_to_fit();
   return made;
+}
+
+std::vector<StillTimes> card_times(const OpenedScene::Impl& o) {
+  std::vector<StillTimes> out;
+  if (o.card_roots.empty()) return out;
+  const EvalImpl& e = *o.e;
+  std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> shows;
+  for (std::uint32_t n = 0; n < e.nodes.size(); ++n)
+    if (e.nodes[n].card >= 0 && e.nodes[n].draws_2d()) shows[std::uint32_t(e.nodes[n].card)].push_back(n);
+  StillFinder finder(e, *o.varies);
+  out.reserve(o.card_roots.size());
+  for (const std::uint32_t root : o.card_roots) out.push_back(finder.find(shows[root], root));
+  return out;
 }
 
 Stretch StillTimes::about(std::int64_t frame, const eval::Shutter& shutter, std::int64_t reach) const {

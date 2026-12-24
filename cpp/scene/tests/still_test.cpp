@@ -1,6 +1,7 @@
-// When what some nodes draw stays as it is (still.h, the plan's D23). The judge is the description itself: a card's
-// content is written in the card's own space at every frame, so over a stretch that is told still its hash is one, and
-// each case also names the stretches, which a rule that called everything moving would miss.
+// When what some nodes draw stays as it is (still.h, the plan's D23). The judge is the description's oracle: it writes a
+// card's content in the card's own space at every frame, so over a stretch that is told still its hash is one, and each
+// case also names the stretches, which a rule that called everything moving would miss. Then what is made of it (D24):
+// over such a stretch every frame holds one object, whoever describes it.
 #include <algorithm>
 #include <map>
 #include <random>
@@ -8,6 +9,7 @@
 
 #include "corpus.h"
 #include "layers.h"
+#include "palladion/scene/hashes.h"
 #include "still.h"
 
 namespace palladion::scene::test {
@@ -59,14 +61,13 @@ std::vector<Stretch> operator+(std::vector<Stretch> a, const std::vector<Stretch
   return a;
 }
 
-/// Per frame the hash of what the scene's one card shows.
+/// Per frame the hash of what the scene's one card shows, written for that frame.
 std::vector<Hash> contents(const Opened& o, std::int64_t frames = kFrames) {
   Worker w(o.scene);
   std::vector<Hash> out;
   for (std::int64_t f = 0; f < frames; ++f) {
-    ir::Diagnostics d;
-    const auto got = w.describe(f, {1}, d);
-    EXPECT_TRUE(got) << messages(d);
+    const auto got = w.describe_oracle(f, {1});
+    EXPECT_TRUE(got) << "frame " << f;
     out.push_back(got && got->scene3 && !got->scene3->cards.empty() ? got->scene3->cards[0].content->hash : Hash{});
   }
   return out;
@@ -145,6 +146,44 @@ TEST(SceneStill, AFrameSaysWhichOfItsCardsStandStill) {
     seen.insert(got->scene3->cards[0].still);
   }
   EXPECT_EQ(seen.size(), 2u);
+}
+
+TEST(SceneStill, WhatACardShowsIsOneObjectWhileItStands) {
+  Card c;  // the camera and the card move all through
+  c.s.tween(c.above, P::Translation, c.span(0, kFrames), constant({0, 0, 0}), constant({4, 0, 1}));
+  const auto a = c.square(c.root);
+  c.square(c.root, 1);
+  c.s.tween(a, P::FillColor, c.span(20, 2), constant({0, 0, 0}), constant({1, 0, 0}));
+  c.s.tween(c.root, P::Visible, c.span(30, 0), constant({1}), constant({0}));
+  c.s.tween(c.root, P::Visible, c.span(33, 0), constant({0}), constant({1}));
+  const Opened o = opened(c.s, c.span);
+  ASSERT_TRUE(o.scene);
+  Worker one(o.scene), other(o.scene);
+  for (const std::uint32_t steps : {1u, 8u}) {
+    std::map<const CardContent*, std::set<std::int64_t>> shown;
+    std::vector<std::shared_ptr<const FrameDescription>> held;
+    for (std::int64_t f = 0; f < kFrames; ++f) {
+      ir::Diagnostics d;
+      held.push_back((f % 3 ? one : other).describe(f, {steps}, d));
+      ASSERT_TRUE(held.back()) << messages(d);
+      EXPECT_EQ(held.back()->digest, one.describe_oracle(f, {steps})->digest) << "frame " << f;
+      const auto& cards = held.back()->scene3->cards;
+      ASSERT_EQ(cards.size(), f >= 30 && f < 33 ? 0u : 1u) << "frame " << f;
+      if (!cards.empty()) shown[cards[0].content.get()].insert(f);
+      if (f == 10) o.scene->empty_slots();  // what frames hold stays, and the next one makes it anew
+    }
+    std::multiset<std::size_t> frames;
+    for (const auto& [at, of] : shown) frames.insert(of.size());
+    // Up to frame 10, from there to 19, the change's two, up to where it hides, and from where it is back.
+    EXPECT_EQ(frames, (std::multiset<std::size_t>{11, 9, 1, 1, 8, 7})) << steps;
+    for (const auto& d : held)
+      for (const auto& card : d->scene3->cards) EXPECT_EQ(card.content->hash, card_content_hash(card.content->draws));
+  }
+  const WorkerCounts x = one.counts(), y = other.counts();
+  EXPECT_EQ(x.cards.written + y.cards.written, 4u);  // the change's two frames, at 1 step and at 8
+  EXPECT_LE(x.cards.made + y.cards.made, 10u);
+  EXPECT_GT(x.cards.found + y.cards.found, 0u);
+  EXPECT_GT(x.cards.kept, 30u);
 }
 
 TEST(SceneStill, WhatADrawTakesFromTheNodesOverItCounts) {
@@ -314,7 +353,7 @@ TEST(SceneStill, AShutterSeesWhatChangesWhileItIsOpen) {
 /// Cards made at random of all of the above, one in another: what is told still is.
 TEST(SceneStill, RandomCardsHoldOverTheirStretches) {
   constexpr std::int64_t kShort = 24;
-  std::uint64_t longest = 0, changes = 0;
+  std::uint64_t longest = 0, changes = 0, kept = 0, written = 0;
   for (std::uint32_t seed = 0; seed < 60; ++seed) {
     SCOPED_TRACE(seed);
     std::mt19937_64 random(seed);
@@ -361,6 +400,17 @@ TEST(SceneStill, RandomCardsHoldOverTheirStretches) {
     const Opened o = opened(c.s, c.span, kShort);
     ASSERT_TRUE(o.scene);
     auto shown = contents(o, kShort);
+    Worker one(o.scene), other(o.scene);
+    for (std::uint32_t k = 0; k < 2 * kShort; ++k) {
+      const std::int64_t f = pick(kShort);
+      const std::uint32_t steps = pick(3) ? 1 : 8;
+      ir::Diagnostics d;
+      const auto got = (pick(2) ? one : other).describe(f, {steps}, d);
+      ASSERT_TRUE(got) << messages(d);
+      ASSERT_EQ(got->digest, one.describe_oracle(f, {steps})->digest) << "frame " << f << " at " << steps;
+      kept += !got->scene3->cards.empty();
+    }
+    for (const Worker* w : {&one, &other}) written += w->counts().cards.written;
     const StillTimes t = o.find(drawn, c.root);
     for (std::int64_t f = 0; f < kShort; ++f) {
       const Stretch s = t.about(f, {1}, kShort);
@@ -372,6 +422,7 @@ TEST(SceneStill, RandomCardsHoldOverTheirStretches) {
     for (std::int64_t f = 1; f < kShort; ++f) changes += shown[std::size_t(f)] != shown[std::size_t(f - 1)];
   }
   EXPECT_GT(changes, 200u);  // the cards do change
+  EXPECT_LT(written, kept) << "some are shared";
   EXPECT_GT(longest, 8u);
 }
 

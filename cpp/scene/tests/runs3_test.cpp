@@ -7,6 +7,7 @@
 #include <set>
 #include <thread>
 
+#include "palladion/eval/resources.h"
 #include "corpus.h"
 #include "program.h"
 
@@ -171,7 +172,7 @@ TEST(SceneRuns3, AFramesHashIsItsOwnWhoeverDescribesItAndInWhateverOrder) {
     Worker w(alone);
     for (std::uint32_t steps : {1u, 8u})
       for (std::int64_t f = 0; f < kFrames; ++f) want[{f, steps}] = described(w, f, steps)->digest;
-    EXPECT_EQ(w.counts().runs3_made + w.counts().runs3_kept + w.counts().runs3_found, 0u);
+    EXPECT_EQ(w.counts().runs3.made + w.counts().runs3.kept + w.counts().runs3.found, 0u);
   }
   std::mutex mutex;
   WorkerCounts all;
@@ -196,11 +197,11 @@ TEST(SceneRuns3, AFramesHashIsItsOwnWhoeverDescribesItAndInWhateverOrder) {
         if (t == 0) y.scene->empty_slots();
       }
       std::lock_guard lock(mutex);
-      all.runs3_kept += w.counts().runs3_kept, all.runs3_found += w.counts().runs3_found, all.runs3_made += w.counts().runs3_made;
+      all.runs3.kept += w.counts().runs3.kept, all.runs3.found += w.counts().runs3.found, all.runs3.made += w.counts().runs3.made;
     });
   for (std::thread& t : threads) t.join();
-  EXPECT_GT(all.runs3_kept, 0u);
-  EXPECT_GT(all.runs3_found, 0u);
+  EXPECT_GT(all.runs3.kept, 0u);
+  EXPECT_GT(all.runs3.found, 0u);
   for (const auto& d : held)
     EXPECT_FALSE(validate_description(*d, 8).has_errors() && validate_description(*d, 1).has_errors());
 }
@@ -250,6 +251,56 @@ TEST(SceneRuns3, TheBordersFollowFromWhatVaries) {
   std::string alternating;
   for (int k = 0; k < 1000; ++k) alternating += k % 2 ? 'm' : 's';
   EXPECT_EQ(cut(alternating).size(), 32u) << "not a run an object";
+}
+
+/// A surface that stands, its image sliding, turned by a table or its holes sliding: the frame's own run meanwhile, one
+/// that frames share before and after, and in each frame what it is with every step run.
+TEST(SceneRuns3, AnImageThatMovesOnASurfaceThatStandsMovesInEachFrame) {
+  Package s;
+  Spans span{s, {}};
+  const auto camera = s.camera();
+  s.tween(camera, P::Translation, span(0, kFrames), constant({0.1, -0.2, 9}), constant({1.3, 0.7, 7.9}));
+  s.light();
+  std::array<std::uint32_t, 4> images;
+  for (std::uint32_t& image : images) image = s.image_paint(eval::test::image_data(2, 1, std::vector<std::uint8_t>(8, 200)));
+  const E u = s.b.param(0), v = s.b.param(1);
+  for (std::uint32_t k = 0; k < 8; ++k) {
+    const auto node = s.surface(0, u + 2.0 * k, v, u * v);
+    auto& surface = *s.pkg->composition->nodes[node]->kind.AsSurface();
+    auto map = std::make_unique<S::SurfaceMapT>();
+    map->kind = k == 3 ? S::SurfaceMapKind::Cut : S::SurfaceMapKind::Color;
+    if (k == 3) surface.cut = 0.5;
+    map->paint = std::make_unique<S::PaintUseT>();
+    map->paint->node = images[k < 4 ? k : 0];
+    surface.maps.push_back(std::move(map));
+  }
+  s.tween(images[1], P::Translation, span(3, 2), constant({0, 0, 0}), constant({1, 0.5, 0}));
+  std::vector<double> turn;
+  for (int f = 0; f <= kFrames; ++f) turn.push_back(std::clamp(f - 7, 0, 2) / 3.0);
+  auto bytes = eval::test::sampled_function(0, kFrames / 60.0, 1, turn);
+  const auto table = std::make_shared<const eval::SampledTable>(*eval::sampled_table(bytes));
+  s.base(images[2], P::Angle, expr({s.b.sampled(table, s.resource(std::move(bytes)), s.b.time()).id}));
+  s.tween(images[3], P::Translation, span(11, 2), constant({0, 0, 0}), constant({0.5, 0, 0}));
+  span.finish(kFrames);
+  const auto built = build(s, {}, true);
+  ASSERT_TRUE(built);
+  OpenOptions every;
+  every.every_step_varies = true;
+  const auto scene = open(*built), alone = open(*built, every);
+  ASSERT_TRUE(scene && alone);
+  Worker a(scene), b(scene), whole(alone);
+  std::set<Hash> looks;
+  for (std::uint32_t steps : {1u, 8u})
+    for (std::int64_t f = 0; f < kFrames; ++f) {
+      const auto got = described(f % 3 ? a : b, f, steps);
+      EXPECT_EQ(got->digest, described(whole, f, steps)->digest) << "frame " << f << " at " << steps;
+      ASSERT_EQ(got->scene3->draw_count, 8u);
+      if (steps > 1) continue;
+      looks.insert(got->scene3->runs[0].run->hash);
+      const bool moves = f == 3 || f == 4 || f == 8 || f == 11 || f == 12;  // a clip takes its first instant too, a table not
+      EXPECT_EQ(got->scene3->runs[0].run->serial == 0, moves) << "frame " << f;
+    }
+  EXPECT_EQ(looks.size(), 7u) << "four that stand, and one of each on its way";
 }
 
 TEST(SceneRuns3, APlaceIsSeenFromTheCameraAsItWasStored) {

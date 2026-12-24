@@ -382,7 +382,8 @@ void PathStore::Table::insert(const PathEntry* e) {
 // A path with a verb takes some 450 bytes, so the bytes run out before half the slots.
 PathStore::PathStore(size_t bytes)
     : half_(bytes/2), slots_(std::bit_ceil(std::max(half_/128,size_t(64)))), now_(std::make_shared<Table>(slots_)),
-      pool_(std::make_shared<ChunkPool>()), seen_(std::make_unique<std::atomic<U>[]>(kSeen)) {}
+      pool_(std::make_shared<ChunkPool>()), seen_(std::make_unique<std::atomic<U>[]>(kSeen)),
+      strokes_(std::make_unique<Strokes>()) {}
 PathStore::~PathStore() = default;
 
 PathStore::Held PathStore::find(std::span<const PathName> names, std::span<const PathEntry*> found,
@@ -430,5 +431,59 @@ void PathStore::keep(const Chunks& made) {
 size_t PathStore::bytes() const {
   std::lock_guard l(m_);
   return now_->bytes+(before_ ? before_->bytes : 0);
+}
+uint64_t PathStore::outlined() const { return strokes_->outlined.load(std::memory_order_relaxed); }
+
+bool Outlining::mine(const PathName& name, U i) {
+  if (!at_) return true;
+  auto one = std::make_shared<PathStore::Strokes::One>();
+  one->name = name.words;
+  std::lock_guard l(at_->m);
+  const auto [first, last] = at_->now.equal_range(name.hash);
+  for (auto it=first; it!=last; ++it) {
+    if (!std::ranges::equal(it->second->name,name.words)) continue;
+    it->second->asked = true;
+    others_.push_back({i,it->second});
+    return false;
+  }
+  at_->now.emplace(name.hash,one);
+  own_.emplace_back(name.hash,std::move(one));
+  return true;
+}
+void Outlining::made(const PathEntry* e, std::shared_ptr<const void> in) {
+  if (!at_) return;
+  auto& one = *own_.back().second;
+  one.entry = e;
+  one.in = std::move(in);
+  one.state.store(PathStore::Strokes::Made,std::memory_order_release);
+  one.state.notify_all();
+}
+bool Outlining::Other::take() const {
+  one->state.wait(PathStore::Strokes::Making,std::memory_order_acquire);
+  return one->state.load(std::memory_order_acquire) == PathStore::Strokes::Made;
+}
+std::vector<const PathEntry*> Outlining::asked(const std::vector<std::shared_ptr<Chunk>>& in) const {
+  std::vector<const PathEntry*> out;
+  if (own_.empty()) return out;
+  std::lock_guard l(at_->m);
+  for (const auto& [hash, one] : own_)
+    if (one->asked && std::ranges::any_of(in,[&](const auto& c) { return c == one->in; })) out.push_back(one->entry);
+  return out;
+}
+void Outlining::end() {
+  if (own_.empty()) return;
+  {
+    std::lock_guard l(at_->m);
+    for (const auto& [hash, one] : own_) {
+      const auto [first, last] = at_->now.equal_range(hash);
+      at_->now.erase(std::find_if(first,last,[&](const auto& x) { return x.second == one; }));
+    }
+  }
+  for (const auto& [hash, one] : own_) {
+    if (one->state.load(std::memory_order_relaxed) != PathStore::Strokes::Making) continue;
+    one->state.store(PathStore::Strokes::Left,std::memory_order_release);
+    one->state.notify_all();
+  }
+  own_.clear();
 }
 }  // namespace palladion::render::coverage2d::bin

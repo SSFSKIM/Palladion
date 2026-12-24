@@ -718,14 +718,7 @@ void Parts3::part(std::span<const char> varies) {
 
 bool Parts3::holds(std::uint32_t x, std::int64_t t0, std::int64_t t1, std::int64_t& from, std::int64_t& to) const {
   const Part& p = parts[x];
-  if (p.always) return false;
-  // The first change that is not over at t0.
-  const auto begin = changes.begin() + p.first, end = changes.begin() + p.last;
-  const auto next = std::partition_point(begin, end, [&](const Change& c) { return c.last <= t0; });
-  if (next != end && next->first <= t1) return false;
-  from = next == begin ? kMin : std::prev(next)->last;
-  to = next == end ? kMax : next->first;
-  return true;
+  return !p.always && holds_over(std::span(changes).subspan(p.first, p.last - p.first), t0, t1, from, to);
 }
 
 std::vector<std::uint64_t> Varies::labels() const {

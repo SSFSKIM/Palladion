@@ -2218,8 +2218,10 @@ int describe_cmd(const Args& a) {
       c.records_kept += x.records_kept, c.records_moved += x.records_moved;
       c.blocks.held += x.blocks.held, c.blocks.held_bytes += x.blocks.held_bytes, c.blocks.made += x.blocks.made;
       c.blocks.spare += x.blocks.spare, c.blocks.spare_bytes += x.blocks.spare_bytes;
-      c.runs3_kept += x.runs3_kept, c.runs3_found += x.runs3_found, c.runs3_made += x.runs3_made;
-      c.runs3_written += x.runs3_written, c.draws3_written += x.draws3_written;
+      for (const auto shared : {&scene::WorkerCounts::runs3, &scene::WorkerCounts::cards})
+        (c.*shared).kept += (x.*shared).kept, (c.*shared).found += (x.*shared).found, (c.*shared).made += (x.*shared).made,
+            (c.*shared).written += (x.*shared).written;
+      c.draws3_written += x.draws3_written;
       c.memo_gated += x.memo_gated;
       c.geometry.hits += x.geometry.hits, c.geometry.misses += x.geometry.misses;
       c.narrow.hits += x.narrow.hits, c.narrow.misses += x.narrow.misses;
@@ -2233,7 +2235,8 @@ int describe_cmd(const Args& a) {
                 "\"overlay_ms\": %.4f, \"overlay_hash_ms\": %.4f, \"steps_run\": %.1f, \"records_made\": %.1f, "
                 "\"records_kept\": %.1f, \"records_moved\": %.1f, \"blocks\": {\"made\": %llu, \"held\": [%zu, %zu], "
                 "\"spare\": [%zu, %zu]}, \"runs3\": {\"objects\": %u, \"parts\": %u, \"kept\": %llu, \"found\": %llu, "
-                "\"made\": %llu, \"written\": %llu, \"draws_written\": %llu}, \"memo\": {\"geometry\": [%llu, %llu], \"gated\": %llu, \"narrow\": [%llu, %llu]}, "
+                "\"made\": %llu, \"written\": %llu, \"draws_written\": %llu}, "
+                "\"cards\": {\"kept\": %llu, \"found\": %llu, \"made\": %llu, \"written\": %llu}, \"memo\": {\"geometry\": [%llu, %llu], \"gated\": %llu, \"narrow\": [%llu, %llu]}, "
                 "\"refused\": %llu}\n",
                 lanes, (long long)block, steps, (long long)n, wall, double(n) * 1e3 / wall, total / double(n),
                 std::accumulate(cpu.begin(), cpu.end(), 0.0) / double(n),
@@ -2245,9 +2248,11 @@ int describe_cmd(const Args& a) {
                 double(c.steps_run) / double(n), double(c.records_made) / double(n), double(c.records_kept) / double(n),
                 double(c.records_moved) / double(n), static_cast<unsigned long long>(c.blocks.made), c.blocks.held,
                 c.blocks.held_bytes, c.blocks.spare, c.blocks.spare_bytes, opened->counts().objects3, opened->counts().parts3,
-                static_cast<unsigned long long>(c.runs3_kept), static_cast<unsigned long long>(c.runs3_found),
-                static_cast<unsigned long long>(c.runs3_made), static_cast<unsigned long long>(c.runs3_written),
-                static_cast<unsigned long long>(c.draws3_written), static_cast<unsigned long long>(c.geometry.hits), static_cast<unsigned long long>(c.geometry.misses),
+                static_cast<unsigned long long>(c.runs3.kept), static_cast<unsigned long long>(c.runs3.found),
+                static_cast<unsigned long long>(c.runs3.made), static_cast<unsigned long long>(c.runs3.written),
+                static_cast<unsigned long long>(c.draws3_written), static_cast<unsigned long long>(c.cards.kept),
+                static_cast<unsigned long long>(c.cards.found), static_cast<unsigned long long>(c.cards.made),
+                static_cast<unsigned long long>(c.cards.written), static_cast<unsigned long long>(c.geometry.hits), static_cast<unsigned long long>(c.geometry.misses),
                 static_cast<unsigned long long>(c.memo_gated), static_cast<unsigned long long>(c.narrow.hits),
                 static_cast<unsigned long long>(c.narrow.misses), static_cast<unsigned long long>(refused.load()));
     std::fflush(stdout);

@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 #include "palladion/curve/stroke.h"
@@ -94,5 +95,51 @@ struct PathStore::Table {
   size_t mask;
   size_t count = 0, bytes = 0;                 // under the store's lock
   std::vector<std::shared_ptr<Chunk>> chunks;  // likewise
+};
+
+// A stroke's outline takes up to a thousand times what a lookup does, and the
+// frames that a video starts with are made at once and draw the same strokes.
+// So the worker that is first to ask for one that is not kept outlines it. The
+// others go on to the next that nobody has, and take what they left from
+// whoever made it: together they outline each once, side by side.
+struct PathStore::Strokes {
+  enum State : uint32_t { Making, Made, Left };
+  struct One {
+    std::span<const uint32_t> name;  // the maker's own, for as long as it is in `now`
+    const PathEntry* entry = nullptr;
+    std::shared_ptr<const void> in;  // what the entry lies in
+    std::atomic<uint32_t> state{Making};
+    bool asked = false;              // by others too, so it is to be kept
+  };
+  std::mutex m;
+  std::unordered_multimap<uint64_t, std::shared_ptr<One>> now;  // by the name's hash
+  std::atomic<uint64_t> outlined{0};
+};
+// One build's part in that. It ends once the build has kept what it made, so
+// that a stroke is found here or there; what it has not made by then, since it
+// threw, the others make themselves.
+class Outlining {
+ public:
+  explicit Outlining(PathStore* store) : at_(store ? &store->strokes() : nullptr) {}
+  Outlining(const Outlining&) = delete;
+  ~Outlining() { end(); }
+  // Whether path i is this build's to outline; `made` is then to follow. If
+  // not, another has it, and it is one of others().
+  bool mine(const PathName&, uint32_t i);
+  void made(const PathEntry*, std::shared_ptr<const void> in);
+  struct Other {
+    uint32_t path;
+    std::shared_ptr<PathStore::Strokes::One> one;
+    bool take() const;  // waits for it; false: its maker left it
+  };
+  const std::vector<Other>& others() const { return others_; }
+  // Of those that lie in `in`, the ones that others have asked for.
+  std::vector<const PathEntry*> asked(const std::vector<std::shared_ptr<Chunk>>& in) const;
+  void end();
+
+ private:
+  PathStore::Strokes* at_;
+  std::vector<std::pair<uint64_t, std::shared_ptr<PathStore::Strokes::One>>> own_;
+  std::vector<Other> others_;
 };
 }  // namespace palladion::render::coverage2d::bin

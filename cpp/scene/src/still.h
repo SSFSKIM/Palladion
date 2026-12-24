@@ -17,6 +17,9 @@ struct Stretch {
   bool operator==(const Stretch&) const = default;
 };
 
+/// When what each of a scene's cards (Impl::card_roots) shows changes, in the card's own space.
+std::vector<class StillTimes> card_times(const OpenedScene::Impl& o);
+
 /// When one content changes: its own times, whoever asks.
 class StillTimes {
  public:
