@@ -28,5 +28,6 @@
 #     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
 # 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
 #     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
-version = 48
+# 49: copies of what a node's children draw, one for each row of a table: Copies.
+version = 49
 fingerprint = "5c582d010dd92892c2f79fedeba89c78a0d40ad5609ec7c1faa0e3aa59e3509a"

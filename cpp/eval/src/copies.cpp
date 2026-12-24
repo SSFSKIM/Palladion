@@ -1,0 +1,203 @@
+#include "palladion/eval/copies.h"
+
+#include <array>
+#include <set>
+#include <string>
+#include <utility>
+
+#include "palladion/eval/reads.h"
+#include "palladion/eval/tables.h"
+
+namespace palladion::eval {
+
+namespace S = palladion::schema;
+
+namespace {
+
+template <class V>
+std::uint32_t size_of(const V* v) { return v ? v->size() : 0; }
+
+std::string named(const S::Composition& comp, std::uint32_t node) {
+  const S::Node& n = *comp.nodes()->Get(node);
+  const std::string type = n.type_name() ? n.type_name()->str() : S::EnumNameNodeKind(n.kind_type());
+  return type + (n.key() ? "[" + n.key()->str() + "]" : "") + " (node " + std::to_string(node) + ")";
+}
+
+/// f(node) of every node that `outputs` reach, each once.
+template <class F>
+void each_reached(const Graph& graph, std::span<const std::uint32_t> outputs, F&& f) {
+  std::vector<char> met(graph.nodes.size(), 0);
+  std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (x >= graph.nodes.size() || met[x]) continue;
+    met[x] = 1;
+    f(graph.nodes[x]);
+    for (std::uint32_t o : graph.nodes[x].operands()) stack.push_back(o);
+  }
+}
+
+}  // namespace
+
+bool own_of_each_copy(S::PropertyId id) {
+  return id == S::PropertyId::BaseColor || id == S::PropertyId::Metalness || id == S::PropertyId::Roughness || id == S::PropertyId::Emission;
+}
+
+bool of_the_row(const Graph& graph, std::span<const std::uint32_t> outputs) {
+  bool found = false;
+  each_reached(graph, outputs, [&](const ExprNode& n) { found = found || (n.op == ExprOp::Column && n.a == kNone); });
+  return found;
+}
+
+bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics& d, std::vector<std::int32_t>& over) {
+  const S::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  const std::uint32_t count = size_of(nodes);
+  over.assign(count, -1);
+  bool ok = true, any = false;
+  const auto refuse = [&](const ir::DiagnosticCode& code, std::uint32_t node, const std::string& what) {
+    ir::Diagnostic& x = d.add(code, named(*comp, node) + " " + what);
+    x.node_id = nodes->Get(node)->id();
+    if (const auto* p = nodes->Get(node)->provenance()) {
+      if (p->file()) x.file = p->file()->str();
+      x.line = p->line();
+    }
+    ok = false;
+  };
+  std::vector<std::uint32_t> children(count, 0);  // of a Copies: those that are content
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const S::Node& n = *nodes->Get(i);
+    const std::int32_t up = n.parent();
+    if (up >= 0 && up < std::int32_t(i)) {
+      const bool copies = nodes->Get(std::uint32_t(up))->kind_as_Copies() != nullptr;
+      over[i] = copies ? up : over[std::size_t(up)];
+      if (copies && n.part() == S::Part::Content && !is_definition(n.kind_type()) && n.kind_type() != S::NodeKind::Tracker) ++children[std::size_t(up)];
+    }
+    any = any || n.kind_as_Copies();
+    if (over[i] >= 0) {
+      const S::NodeKind k = n.kind_type();
+      if (k != S::NodeKind::Group && k != S::NodeKind::Surface && k != S::NodeKind::Tracker && !is_definition(k))
+        refuse(ir::code("NOT_DRAWN_YET"), i, "is a " + std::string(S::EnumNameNodeKind(k)) + " below " + named(*comp, std::uint32_t(over[i])) +
+                                                 ", and only 3D surfaces and groups of them can be copied yet");
+    }
+    const S::Copies* c = n.kind_as_Copies();
+    if (!c) continue;
+    const S::Table* t = c->table() < count ? nodes->Get(c->table())->kind_as_Table() : nullptr;
+    if (!t) {
+      refuse(ir::code("COPIES_INVALID"), i, "names node " + std::to_string(c->table()) + " as its table, which is no Table");
+      continue;
+    }
+    using K = S::ColumnKind;
+    struct Wanted {
+      const char* what;
+      std::uint32_t column;
+      std::array<K, 2> kinds;
+      std::array<std::uint32_t, 2> widths;
+      const char* is;
+    };
+    const Wanted wanted[] = {{"place", c->place(), {K::Place, K::Place}, {3, 3}, "a Place 3 wide"},
+                             {"turn", c->turn(), {K::Turn, K::Turn}, {4, 4}, "a Turn"},
+                             {"size", c->size(), {K::Number, K::Number}, {1, 3}, "a Number 1 or 3 wide"},
+                             {"shown", c->shown(), {K::Number, K::Whole}, {1, 1}, "a Number or a Whole 1 wide"},
+                             {"which", c->which(), {K::Number, K::Whole}, {1, 1}, "a Number or a Whole 1 wide"}};
+    for (const Wanted& w : wanted) {
+      if (w.column == kNone) continue;
+      if (w.column >= size_of(t->columns())) {
+        refuse(ir::code("COPIES_INVALID"), i, std::string("takes its ") + w.what + " from column " + std::to_string(w.column) + " of " +
+                                                  named(*comp, c->table()) + ", which has " + std::to_string(size_of(t->columns())));
+        continue;
+      }
+      const S::Column& x = *t->columns()->Get(w.column);
+      if ((x.kind() != w.kinds[0] && x.kind() != w.kinds[1]) || (x.width() != w.widths[0] && x.width() != w.widths[1]))
+        refuse(ir::code("COPIES_INVALID"), i, std::string("takes its ") + w.what + " from the column \"" + (x.name() ? x.name()->str() : "") +
+                                                  "\", a " + S::EnumNameColumnKind(x.kind()) + " " + std::to_string(x.width()) + " wide, and it is " + w.is);
+    }
+  }
+  if (!any) return ok;
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (const S::Copies* c = nodes->Get(i)->kind_as_Copies()) {
+      if (children[i] == 0) refuse(ir::code("COPIES_INVALID"), i, "has nothing below it to copy");
+      if (children[i] > 1 && c->which() == kNone)
+        refuse(ir::code("COPIES_INVALID"), i, "has " + std::to_string(children[i]) + " children and no column that says which of them a row is");
+    }
+
+  // What is each copy's own: of the row of the table that its Copies names, and of a value that no clip changes.
+  std::vector<std::pair<std::uint32_t, S::PropertyId>> own;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (over[i] < 0) continue;
+    for (std::uint32_t k = 0; k < size_of(nodes->Get(i)->properties()); ++k) {
+      const S::Property& p = *nodes->Get(i)->properties()->Get(k);
+      const S::ExprRef* e = p.value_as_ExprRef();
+      if (!e || !e->outputs()) continue;
+      const std::span<const std::uint32_t> outputs(e->outputs()->data(), e->outputs()->size());
+      if (!of_the_row(graph, outputs)) continue;
+      const std::uint32_t table = nodes->Get(std::uint32_t(over[i]))->kind_as_Copies()->table();
+      const std::string property = S::EnumNamePropertyId(p.id());
+      each_reached(graph, outputs, [&](const ExprNode& n) {
+        if (n.op != ExprOp::Column || n.a != kNone || n.index >= size_of(comp->column_reads())) return;
+        const std::uint32_t of = comp->column_reads()->Get(n.index)->table();
+        if (of != table)
+          refuse(ir::code("COPIES_INVALID"), i, "has a " + property + " of the row of " + (of < count ? named(*comp, of) : "node " + std::to_string(of)) +
+                                                    ", and what it stands in is copied for the rows of " + named(*comp, table));
+      });
+      if (nodes->Get(i)->kind_type() != S::NodeKind::Surface || !own_of_each_copy(p.id()))
+        refuse(ir::code("NOT_DRAWN_YET"), i, "has a " + property + " that each copy has its own of; only a surface's BaseColor, Metalness, "
+                                                 "Roughness and Emission can be so yet, and place, turn and size by the table's columns");
+      own.push_back({i, p.id()});
+    }
+  }
+  if (!ok) return false;
+  // What the GPU works out for every row has no form for a sampled function yet, however far back it is read.
+  for (std::uint32_t i = 0; i < count; ++i) {
+    std::uint32_t table = kNone;
+    std::vector<std::vector<std::uint32_t>> roots;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> columns;
+    if (const S::Copies* c = nodes->Get(i)->kind_as_Copies()) {
+      table = c->table();
+      if (nodes->Get(table)->kind_as_Table()->rows() > kMostCopies)
+        refuse(ir::code("NOT_DRAWN_YET"), i, "copies something for " + std::to_string(nodes->Get(table)->kind_as_Table()->rows()) +
+                                                 " rows, and at most " + std::to_string(kMostCopies) + " are drawn yet");
+      for (std::uint32_t x : {c->place(), c->turn(), c->size(), c->shown(), c->which()})
+        if (x != kNone) columns.push_back({table, x});
+    }
+    for (const auto& [node, property] : own)
+      if (node == i)
+        for (const S::Property* p : *nodes->Get(i)->properties())
+          if (p->id() == property) roots.emplace_back(p->value_as_ExprRef()->outputs()->begin(), p->value_as_ExprRef()->outputs()->end());
+    std::set<std::pair<std::uint32_t, std::uint32_t>> met;
+    bool sampled = false;
+    while (!roots.empty() || !columns.empty()) {
+      if (!columns.empty()) {
+        const auto at = columns.back();
+        columns.pop_back();
+        if (!met.insert(at).second) continue;
+        const S::Table* t = nodes->Get(at.first)->kind_as_Table();
+        const S::ExprRef* f = at.second < size_of(t->columns()) ? t->columns()->Get(at.second)->formula() : nullptr;
+        if (f && f->outputs()) roots.emplace_back(f->outputs()->begin(), f->outputs()->end());
+        continue;
+      }
+      const std::vector<std::uint32_t> from = std::move(roots.back());
+      roots.pop_back();
+      each_reached(graph, from, [&](const ExprNode& n) {
+        sampled = sampled || n.op == ExprOp::Sampled;
+        if (n.op != ExprOp::Column) return;
+        const S::ColumnRead& r = *comp->column_reads()->Get(n.index);
+        if (r.component() != kRowItself && r.component() != kRowNumber) columns.push_back({r.table(), r.column()});
+      });
+    }
+    if (sampled)
+      refuse(ir::code("NOT_DRAWN_YET"), i, "is of copies that a formula with a sampled function places or colours; work its values out in "
+                                               "the script, as a column of constants or samples");
+  }
+  for (std::uint32_t k = 0; !own.empty() && k < size_of(comp->tracks()); ++k) {
+    const S::Track& t = *comp->tracks()->Get(k);
+    for (const auto& [node, property] : own)
+      if (t.node() == node && t.property() == property)
+        refuse(ir::code("NOT_DRAWN_YET"), node, "has a " + std::string(S::EnumNamePropertyId(property)) + " that each copy has its own of and an "
+                                                    "animation of it; put the change into the column, which can be a formula of time and trackers");
+  }
+  return ok;
+}
+
+}  // namespace palladion::eval

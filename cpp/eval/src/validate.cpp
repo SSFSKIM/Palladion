@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "palladion/eval/copies.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lights.h"
@@ -81,6 +82,7 @@ struct Context {
   std::uint32_t params = 0;  // the domain parameters an ExprRef here may read
   std::uint32_t components = 0;  // inside a Track: its property's component count
   bool of_row = false;    // a Column's formula: a Column leaf may stand here
+  bool of_property = false;  // the value a node states of a property
   bool captures = false;  // a ProgressClip's value, a WarpClip's map or a StepClip's step: a captured read may stand here
 
   /// "field.field[item].field<Member>"
@@ -117,7 +119,7 @@ class WalkPlan {
     std::vector<const Table*> members;           // Union: by type; null for one that leads to no expression
     std::optional<std::uint32_t> params;         // the parameters this field defines
     bool with_components = false;                // and the property's components
-    bool of_row = false, captures = false;
+    bool of_row = false, of_property = false, captures = false;
     std::string sink;
   };
   struct Table {
@@ -223,6 +225,7 @@ class WalkPlan {
       if (t.name == "ProgressClip" && field == "value") out.params = 2, out.with_components = out.captures = true;
       if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
       if (t.name == "Column" && field == "formula") out.params = 2, out.of_row = true;  // the row, its author's number
+      if (t.name == "Property" && field == "value") out.of_property = true;
       // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
       if (t.name == "StepClip" && field == "step") out.params = 3, out.with_components = out.captures = true;
       t.fields.push_back(std::move(out));
@@ -270,7 +273,7 @@ void walk(const WalkPlan::Table& o, const flatbuffers::Table& t, Context ctx, co
     if (!c.sink && !f.sink.empty()) c.sink = &f.sink;
     if (f.params) c.params = *f.params + (f.with_components ? ctx.components : 0);
     c.captures = c.captures || f.captures;
-    c.of_row = f.of_row;
+    c.of_row = f.of_row, c.of_property = f.of_property;
     switch (f.kind) {
       case WalkPlan::Field::Kind::Table: walk(*f.table, *held, c, visit); break;
       case WalkPlan::Field::Kind::Tables: {
@@ -2260,6 +2263,8 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     return false;
   }
   if (!check_column_reads(pkg, graph, diagnostics)) return false;
+  std::vector<std::int32_t> copied;  // by node: the Copies above it
+  if (!check_copies(pkg, graph, diagnostics, copied)) return false;
   // Binding times through reads (reads.h), and the order they need: a cycle of
   // reads is EXPR_READ_CYCLE.
   auto through = facts_through_reads(pkg, graph, to.facts, diagnostics);
@@ -2313,7 +2318,10 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
                            "], a captured read, which is taken at a clip's start: valid only in a ProgressClip's "
                            "value, a WarpClip's map or a StepClip's step");
       }
-    if (!holds_column.empty() && !ctx.of_row)
+    // A value of what is copied may be of the copy's row, and of others beside it (check_copies).
+    const bool of_a_copy = !holds_column.empty() && ctx.of_property && ctx.node >= 0 && copied[std::size_t(ctx.node)] >= 0 &&
+                           std::ranges::any_of(outputs, [&](std::uint32_t o) { return holds_column[o] & 2; });
+    if (!holds_column.empty() && !ctx.of_row && !of_a_copy)
       for (std::uint32_t o : outputs) {
         if (!holds_column[o]) continue;
         const bool none = holds_column[o] & 2;

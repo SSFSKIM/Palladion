@@ -30,6 +30,11 @@ severity = "error"
 summary = "The scene states something of its light or its surfaces that no renderer draws yet, so the video would not show it."
 fix = "Leave it out. Directional and environment lights are drawn, and surfaces of one colour or coloured by their own height, x or y."
 
+[COPIES_INVALID]
+severity = "error"
+summary = "Copies of an object cannot be made as stated: the table is none, a column for the place, the turn, the size, which is shown or which child is copied is of another kind or width than that needs, there is nothing to copy, or several things and no column that says which. The message names the node and the column."
+fix = "Give a table with a place (3 numbers a row), and where they are wanted a turn (a quaternion, 4), a size (1 or 3), shown (0 or 1) and which (the number of the thing copied, from 0)."
+
 [SOLID_INVALID]
 severity = "error"
 summary = "A ready-made solid, or the 3D camera, was given a size, a direction or a value it cannot have: a length of 0 or less, a direction without a length, a line whose ends are one point, or a value that changes where only a number can stand. The message names it as it was written."

@@ -952,6 +952,21 @@ table ColumnRead {
   component:uint (id: 2);
 }
 
+/// Copies of what its children draw, one for each row of a Table that is there. A copy is the child its row says, sized,
+/// then turned, then put at its place, in this node's space. What moves a child moves it in every copy alike. A Surface
+/// below it may say its BaseColor, Metalness, Roughness and Emission by expressions of the row (a Column leaf without a
+/// row): those are each copy's own. The columns are those of its table, 0xFFFFFFFF for none.
+table Copies {
+  table:uint (id: 0);             // the node
+  place:uint = 4294967295 (id: 1);  // a Place 3 wide; none: this node's origin
+  turn:uint = 4294967295 (id: 2);   // a Turn; none: as the child is
+  size:uint = 4294967295 (id: 3);   // a Number, 1 wide or 3 for one along each axis; none: 1
+  shown:uint = 4294967295 (id: 4);  // a Number or Whole 1 wide: at 0 the row has no copy; none: all have
+  /// A Whole or a Number 1 wide: which child that is content, from 0, a Number to the nearest; one that is none of them,
+  /// no copy. None: the first, which is then the only one.
+  which:uint = 4294967295 (id: 5);
+}
+
 // Reserved for Phases 2-5 (root I2): tagged slots, empty until their phase.
 table SubdivMesh {}
 table VolumeField {}
@@ -965,7 +980,7 @@ union NodeKind {
   Group, Path2D, Text, Equation, FlexContainer, GridContainer, Surface, Camera, Light,
   SubdivMesh, VolumeField, PointSplatCloud, ImplicitExpr, Sliced4D, SpaceDescriptor, AudioStemNode,
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
-  Shader, ShaderValue, Table,
+  Shader, ShaderValue, Table, Copies,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that

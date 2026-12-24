@@ -34,6 +34,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/tables.h"
 #include "palladion/eval/trail.h"
 
 namespace palladion::eval {
@@ -192,6 +193,13 @@ struct NodePrep {
   S::Embedding embedding = S::Embedding::Screen;                // resolved
   S::RadiometricDomain domain = S::RadiometricDomain::Inherit;  // resolved, or Inherit
   std::int32_t card = -1;  // the in-world card this 2D content lies on (its root node)
+  std::int32_t copied = -1;  // the Copies above it, whose rows it is drawn for
+  std::uint32_t child = 0;   // and which of that one's children it is or lies below
+  /// Of a Copies (package.fbs): the columns by which its rows are placed; its table is `table`'s of Impl::rows.
+  struct CopiesPrep {
+    std::uint32_t table = kNone, place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone;
+  };
+  std::shared_ptr<const CopiesPrep> copies;
   /// Below the composition's view group (package.fbs Composition.view_group): its overlay
   /// draws carry Draw2D.scene_map, the product of the locals below the group (relative).
   bool in_view = false;
@@ -629,6 +637,7 @@ struct SceneEvaluator::Impl {
   FrameGrid grid{1, 1};
   std::int64_t duration = 0;
   Graph graph;
+  std::optional<RowTables> rows;  // of a package with copies
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   /// The nodes with an `ops_source` that can switch between the resource and its cut, ascending.

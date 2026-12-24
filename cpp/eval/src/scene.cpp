@@ -429,6 +429,7 @@ class Preparer {
   std::unordered_map<ProgramKey, std::shared_ptr<const Program>, ProgramKeyHash> programs_;
   std::optional<std::vector<NodeFacts>> through_;  // facts_ with reads' binding times (facts_through_reads)
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
+  std::map<std::uint32_t, std::uint32_t> copied_children_;  // of a Copies: how many of its children that are content were met
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
   std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track holding a clip
   std::set<std::uint32_t> warped_;            // nodes with a Geometry track (WarpClips)
@@ -553,6 +554,11 @@ bool Preparer::run() {
   typeset_.emplace(pkg);
   for (std::uint32_t i = 0; i < count; ++i)
     if (comp_->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents_.insert(comp_->nodes()->Get(i)->parent());
+  if (const auto* nodes = comp_->nodes(); nodes && std::any_of(nodes->begin(), nodes->end(), [](const S::Node* n) { return n->kind_as_Copies(); })) {
+    std::string error;
+    e_.rows = RowTables::open(pkg, e_.graph, resources, error);
+    if (!e_.rows) return invalid(error);
+  }
   e_.nodes.resize(count);
   if (const auto* entities = pkg.entities())
     for (std::uint32_t k = entities->size(); k-- > 1;) {  // entry 0 is the null entity
@@ -744,6 +750,11 @@ bool Preparer::node(std::uint32_t i) {
   else
     e_.roots.push_back(i);
   p.kind = n.kind_type();
+  if (p.parent >= 0) {
+    const NodePrep& up = e_.nodes[std::size_t(p.parent)];
+    p.copied = up.copies ? p.parent : up.copied;
+    p.child = !up.copies ? up.child : is_definition(p.kind) || p.kind == S::NodeKind::Tracker || n.part() != S::Part::Content ? kNone : copied_children_[std::uint32_t(p.parent)]++;
+  }
   p.blend = n.blend();
   e_.blends = e_.blends || p.blend != S::BlendMode::Normal;
   p.part = n.part();
@@ -759,6 +770,8 @@ bool Preparer::node(std::uint32_t i) {
     for (const S::Property* prop : *props) {
       const PropertyInfo* info = property_info(prop->id());
       if (info == nullptr) return invalid(node_name(i) + ": an unknown property", std::int32_t(i));
+      // What each copy has its own of (copies.h) is no value of the node: it keeps the unset one, which nothing draws.
+      if (p.copied >= 0 && e_.rows && e_.rows->own(i, prop->id()) != kNone) continue;
       if (!value(prop->value_type(), prop->value(), info->components, p.base.set(std::size_t(prop->id())),
                  [&] { return node_name(i) + "." + std::string(info->name); }, std::int32_t(i)))
         return false;
@@ -794,6 +807,11 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::ShaderValue:
     case S::NodeKind::Table:
       return true;
+    case S::NodeKind::Copies: {
+      const S::Copies& c = *n.kind_as_Copies();
+      p.copies = std::make_shared<const NodePrep::CopiesPrep>(NodePrep::CopiesPrep{c.table(), c.place(), c.turn(), c.size(), c.shown(), c.which()});
+      return true;
+    }
     case S::NodeKind::Camera:
       p.projection = n.kind_as_Camera()->projection();
       return true;

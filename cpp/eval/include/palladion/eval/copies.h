@@ -1,0 +1,27 @@
+// Copies of nodes, one for each row of a table (package.fbs Copies): what a package may state of them.
+#pragma once
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "palladion/eval/expr_graph.h"
+#include "palladion/ir/diagnostics.h"
+#include "palladion/ir/schema.h"
+
+namespace palladion::eval {
+
+/// The most rows that copies are drawn of: as many as one step of a stored result holds (render/expr/abi.h).
+inline constexpr std::uint32_t kMostCopies = 1u << 22;
+
+/// The properties of a Surface that each copy may have its own of.
+bool own_of_each_copy(schema::PropertyId id);
+
+/// Every Copies node: its columns, what is below it, and the values below it that are each copy's own (COPIES_INVALID,
+/// NOT_DRAWN_YET). `graph` is a valid one's whose column reads passed check_column_reads. `over`: of each node the Copies
+/// above it, -1 for none.
+bool check_copies(const schema::ScenePackage& package, const Graph& graph, ir::Diagnostics& diagnostics, std::vector<std::int32_t>& over);
+
+/// Whether what `outputs` reach has a Column leaf without a row, which is of the row that is worked out.
+bool of_the_row(const Graph& graph, std::span<const std::uint32_t> outputs);
+
+}  // namespace palladion::eval

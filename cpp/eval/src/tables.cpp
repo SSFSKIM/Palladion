@@ -9,6 +9,7 @@
 #include <set>
 #include <string_view>
 
+#include "palladion/eval/copies.h"
 #include "palladion/eval/time.h"
 
 namespace palladion::eval {
@@ -350,7 +351,7 @@ RowTable::RowTable(const S::Table& t, const PackageResources& resources) : rows_
   std::uint32_t sampled = 0;
   for (std::uint32_t c = 0; c < size_of(t.columns()); ++c) {
     const S::Column& x = *t.columns()->Get(c);
-    Column out{x.kind(), x.width(), x.rate(), kNone, {}, {}};
+    Column out{x.kind(), x.width(), x.rate(), kNone, {}, {}, {}};
     if (x.source() == S::ColumnSource::Sampled) out.sampled = sampled++;
     if (x.source() == S::ColumnSource::Constant) {
       out.constant = numbers(x.data());
@@ -371,6 +372,50 @@ RowTable::RowTable(const S::Table& t, const PackageResources& resources) : rows_
     samples_ += s.count();
     entries_.push_back(std::move(out));
   }
+  for (Column& c : columns_) {
+    if (c.kind != S::ColumnKind::Place) continue;
+    std::array<double, 3> lo, hi;
+    lo.fill(INFINITY), hi.fill(-INFINITY);
+    const auto hold = [&](const Numbers& v, std::size_t rows) {
+      for (std::size_t r = 0; r < rows; ++r)
+        for (std::uint32_t j = 0; j < c.width; ++j) lo[j] = std::min(lo[j], v[r * c.width + j]), hi[j] = std::max(hi[j], v[r * c.width + j]);
+    };
+    if (c.constant.f || c.constant.d) hold(c.constant, rows_);
+    for (std::uint32_t e = 0; c.sampled != kNone && e < entries_.size(); ++e)
+      hold(entries_[e].values[c.sampled], std::size_t((e + 1 < entries_.size() ? entries_[e + 1].first : samples_) - entries_[e].first) * present(entries_[e]));
+    for (std::uint32_t j = 0; j < c.width; ++j)
+      if (lo[j] <= hi[j]) c.origin[j] = 64 * std::nearbyint((lo[j] / 2 + hi[j] / 2) / 64);
+  }
+}
+
+bool RowTable::ever_absent() const {
+  return std::any_of(entries_.begin(), entries_.end(), [](const Entry& e) { return !e.all; });
+}
+
+std::size_t RowTable::part_size(std::uint32_t column, std::uint32_t k) const {
+  const Column& c = columns_[column];
+  return std::size_t(c.sampled == kNone ? rows_ : present(entry(k))) * c.width;
+}
+
+void RowTable::part(std::uint32_t column, std::uint32_t k, std::span<float> out) const {
+  const Column& c = columns_[column];
+  const Numbers& v = c.sampled == kNone ? c.constant : entry(k).values[c.sampled];
+  const std::size_t from = c.sampled == kNone ? 0 : (k - entry(k).first) * out.size();
+  for (std::size_t j = 0; j < out.size(); ++j) out[j] = float(v[from + j] - (c.kind == S::ColumnKind::Place ? c.origin[j % c.width] : 0.0));
+}
+
+ir::Hash RowTable::part_key(std::uint32_t column, std::uint32_t k) const {
+  const Column& c = columns_[column];
+  Preimage p("palladion.table.part");
+  p.u32(c.width).hash(c.sampled == kNone ? c.constant_key : slice(c, k).hash);
+  for (double o : c.origin) p.f64(o);
+  return p.done();
+}
+
+void RowTable::places(std::uint32_t k, std::span<std::uint32_t> out) const {
+  std::fill(out.begin(), out.end(), 0u);
+  for (const std::uint32_t row : entry(k).list) out[2 * (row / 32)] |= 1u << (row % 32);
+  for (std::size_t w = 2, n = 0; w < out.size(); w += 2) out[w + 1] = std::uint32_t(n += std::size_t(std::popcount(out[w - 2])));
 }
 
 RowTable::Moment RowTable::at(std::int64_t flicks) const {
@@ -397,7 +442,7 @@ void RowTable::value(std::uint32_t column, std::uint32_t row, Moment m, std::spa
   const Column& c = columns_[column];
   const auto of = [&](const Column& x, std::uint32_t k, std::uint32_t at, double* to) {
     const Entry& e = entry(k);
-    const std::size_t each = e.all ? rows_ : e.list.size();
+    const std::size_t each = present(e);
     for (std::uint32_t j = 0; j < x.width; ++j) to[j] = e.values[x.sampled][((k - e.first) * each + at) * x.width + j];
   };
   Turn4 x{}, y{};
@@ -457,7 +502,7 @@ RowTable::Slice RowTable::slice(const Column& c, std::uint32_t k) const {
     if (const auto found = kept_->slices.find(at); found != kept_->slices.end()) return found->second;
   }
   const Entry& e = entry(k);
-  const std::size_t each = (e.all ? rows_ : e.list.size()) * c.width, from = (k - e.first) * each;
+  const std::size_t each = std::size_t(present(e)) * c.width, from = (k - e.first) * each;
   const Numbers& v = e.values[c.sampled];
   Slice out;
   out.hash = Preimage(v.f ? "singles" : "doubles")
@@ -550,6 +595,28 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
     auto program = Program::compile(graph, {f.outputs()->data(), f.outputs()->size()}, params, error);
     return program ? std::make_shared<const Program>(std::move(*program)) : nullptr;
   };
+  const auto work_out = [&](std::optional<Formula>& formula, const S::ExprRef& f, std::uint32_t params) {
+    formula.emplace();
+    if (!(formula->program = compile(f, params))) return false;
+    Graph part = part_of(graph, {f.outputs()->data(), f.outputs()->size()}, formula->outputs, [&](ExprNode& n) {
+      Leaf leaf{Leaf::Kind::Time, 0, {}};
+      switch (n.op) {
+        case ExprOp::Param: formula->numbers |= n.index == 1; return;
+        case ExprOp::Time: break;
+        case ExprOp::Read: leaf = {Leaf::Kind::Read, n.index, {}}; break;
+        case ExprOp::Column: leaf = {Leaf::Kind::Column, n.index, {}}; break;
+        case ExprOp::Sampled: leaf = {Leaf::Kind::Table, 0, ir::blake3(resources.bytes(n.resource))}; break;
+        default: return;
+      }
+      (n.op == ExprOp::Sampled ? n.resource : n.index) = std::uint32_t(formula->leaves.size());
+      formula->leaves.push_back(leaf);
+    });
+    Preimage whole("palladion.table.formula");
+    for (std::uint32_t o : formula->outputs) whole.u32(o);
+    formula->graph = whole.hash(ir::blake3(serialize(part))).done();
+    formula->part = std::make_shared<const Graph>(std::move(part));
+    return true;
+  };
   for (std::uint32_t i = 0; i < size_of(nodes); ++i) {
     const S::Table* t = nodes->Get(i)->kind_as_Table();
     if (!t) continue;
@@ -564,26 +631,24 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
       const S::Column& x = *t->columns()->Get(c);
       held.kinds.push_back(x.kind()), held.widths.push_back(x.width());
       auto& formula = held.formulas.emplace_back();
-      if (x.source() != S::ColumnSource::Formula) continue;
-      formula.emplace();
-      if (!(formula->program = compile(*x.formula(), 2))) return std::nullopt;
-      std::vector<std::uint32_t> renumbered;
-      const Graph part = part_of(graph, {x.formula()->outputs()->data(), x.formula()->outputs()->size()}, renumbered, [&](ExprNode& n) {
-        Leaf leaf{Leaf::Kind::Time, 0, {}};
-        switch (n.op) {
-          case ExprOp::Param: formula->numbers |= n.index == 1; return;
-          case ExprOp::Time: break;
-          case ExprOp::Read: leaf = {Leaf::Kind::Read, n.index, {}}; break;
-          case ExprOp::Column: leaf = {Leaf::Kind::Column, n.index, {}}; break;
-          case ExprOp::Sampled: leaf = {Leaf::Kind::Table, 0, ir::blake3(resources.bytes(n.resource))}; break;
-          default: return;
-        }
-        (n.op == ExprOp::Sampled ? n.resource : n.index) = std::uint32_t(formula->leaves.size());
-        formula->leaves.push_back(leaf);
-      });
-      Preimage whole("palladion.table.formula");
-      for (std::uint32_t o : renumbered) whole.u32(o);
-      formula->graph = whole.hash(ir::blake3(serialize(part))).done();
+      if (x.source() == S::ColumnSource::Formula && !work_out(formula, *x.formula(), 2)) return std::nullopt;
+    }
+  }
+  // What a copied surface has by the row: one more column each, after the table's own.
+  std::vector<std::int32_t> over(size_of(nodes), -1);
+  for (std::uint32_t i = 0; i < size_of(nodes); ++i) {
+    const std::int32_t up = nodes->Get(i)->parent();
+    if (up >= 0 && up < std::int32_t(i)) over[i] = nodes->Get(std::uint32_t(up))->kind_as_Copies() ? up : over[std::size_t(up)];
+    if (over[i] < 0 || !nodes->Get(i)->kind_as_Surface()) continue;
+    const std::uint32_t table = nodes->Get(std::uint32_t(over[i]))->kind_as_Copies()->table();
+    for (std::uint32_t k = 0; k < size_of(nodes->Get(i)->properties()); ++k) {
+      const S::Property& p = *nodes->Get(i)->properties()->Get(k);
+      const S::ExprRef* e = p.value_as_ExprRef();
+      if (!own_of_each_copy(p.id()) || !e || !e->outputs() || !of_the_row(graph, {e->outputs()->data(), e->outputs()->size()})) continue;
+      Held& held = out.tables_.at(table);
+      out.own_[{i, p.id()}] = std::uint32_t(held.formulas.size());
+      held.kinds.push_back(S::ColumnKind::Number), held.widths.push_back(e->outputs()->size());
+      if (!work_out(held.formulas.emplace_back(), *e, 0)) return std::nullopt;
     }
   }
   return out;
@@ -661,5 +726,60 @@ ir::Hash RowTables::key(std::uint32_t node, std::uint32_t column, Working& w) co
 }
 
 ir::Hash RowTables::rows_key(std::uint32_t node, const Instant& at) const { return tables_.at(node).rows->rows_key(moment(node, at)); }
+
+std::uint32_t RowTables::own(std::uint32_t node, S::PropertyId property) const {
+  const auto found = own_.find({node, property});
+  return found == own_.end() ? kNone : found->second;
+}
+
+RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>> wanted) const {
+  using Of = RowPlan::Value::Of;
+  RowPlan out;
+  std::map<std::array<std::uint32_t, 3>, std::uint32_t> made;  // by what it is of, table and column
+  const std::function<std::uint32_t(Of, std::uint32_t, std::uint32_t)> value = [&](Of of, std::uint32_t table, std::uint32_t column) {
+    const Held& t = tables_.at(table);
+    if (of == Of::Number && t.rows->numbers().empty()) of = Of::Row;
+    if (of == Of::Row || of == Of::Number) column = 0;
+    const std::array key{std::uint32_t(of), table, column};
+    if (const auto known = made.find(key); known != made.end()) return known->second;
+    RowPlan::Value v;
+    v.of = of, v.table = table, v.column = column, v.rows = t.rows->rows();
+    if (of == Of::Stored) v.width = t.widths[column], v.kind = t.kinds[column];
+    if (of == Of::Formula) {
+      const Formula& f = *t.formulas[column];
+      v.width = t.widths[column], v.kind = t.kinds[column], v.outputs = f.outputs;
+      auto graph = std::make_shared<Graph>(*f.part);
+      const auto use = [&](std::uint32_t made, std::uint32_t component) {
+        const RowPlan::Value::Use u{made, component};
+        const auto at = std::find(v.uses.begin(), v.uses.end(), u);
+        if (at != v.uses.end()) return std::uint32_t(at - v.uses.begin());
+        v.uses.push_back(u);
+        const RowPlan::Value& read = out.values[made];
+        if (read.of == Of::Formula) v.after = std::max(v.after, read.after + 1);
+        return std::uint32_t(v.uses.size() - 1);
+      };
+      for (ExprNode& n : graph->nodes) {
+        if (n.op == ExprOp::Param && n.index == 1) {  // the author's number: the row, where it has none
+          n.index = 0;
+          if (!t.rows->numbers().empty()) n.op = ExprOp::Column, n.index = use(value(Of::Number, table, 0), 0);
+        } else if (n.op == ExprOp::Time || n.op == ExprOp::Read) {
+          v.leaves.push_back(n.op == ExprOp::Time ? kNone : f.leaves[n.index].index);
+        } else if (n.op == ExprOp::Column) {
+          const S::ColumnReadT& r = reads_[f.leaves[n.index].index];
+          const bool itself = r.component == kRowItself, number = r.component == kRowNumber;
+          const Of kind = itself ? Of::Row : number ? Of::Number : tables_.at(r.table).formulas[r.column] ? Of::Formula : Of::Stored;
+          n.index = use(value(kind, r.table, r.column), itself || number ? 0 : r.component);
+        }
+      }
+      v.graph = std::move(graph);
+      if (t.rows->ever_absent()) v.itself = value(Of::Row, table, 0);
+    }
+    out.values.push_back(std::move(v));
+    return made[key] = std::uint32_t(out.values.size() - 1);
+  };
+  for (const auto& [table, column] : wanted)
+    out.wanted.push_back(value(tables_.at(table).formulas[column] ? Of::Formula : Of::Stored, table, column));
+  return out;
+}
 
 }  // namespace palladion::eval

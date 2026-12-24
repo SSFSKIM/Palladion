@@ -1177,7 +1177,7 @@ class _Emitter:
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
         if isinstance(n, (shaders.Shader, shaders.ShaderValue)):
             return shaders.write(self, n)
-        if isinstance(n, tables.Table):
+        if isinstance(n, (tables.Table, tables.Copies)):
             return tables.write(self, n)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)

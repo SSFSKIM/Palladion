@@ -13,7 +13,7 @@ import pytest
 
 from palladion import expr as E
 from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light,
-                            Morph, ParametricCurve, Path, SampledCurve, Scene, Surface, Table, Text, Tracker)
+                            Morph, ParametricCurve, Path, SampledCurve, Scene, Surface, Table, Copies, Text, Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
 from palladion.ir import container
@@ -162,6 +162,7 @@ def one_of(cls: type) -> N.Node:
         N.WholePicture: lambda: N.WholePicture(N.SoftPicture(Path(*SQUARE))),
         N.ImagePaint: lambda: N.ImagePaint(np.zeros((2, 3, 4), np.uint8)),
         Table: lambda: a_table(),
+        Copies: lambda: Copies(Table(1)),
     }
     assert cls in makers, f"{cls.__name__}: add it here, and check compiling() restores what it holds"
     return makers[cls]()

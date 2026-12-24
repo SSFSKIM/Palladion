@@ -473,6 +473,7 @@ class NodeKind(object):
     Shader = 25
     ShaderValue = 26
     Table = 27
+    Copies = 28
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -5929,6 +5930,102 @@ def ColumnReadAddComponent(builder, component):
     builder.PrependUint32Slot(2, component, 0)
 
 def ColumnReadEnd(builder):
+    return builder.EndObject()
+
+
+
+# Copies of what its children draw, one for each row of a Table that is there. A copy is the child its row says, sized,
+# then turned, then put at its place, in this node's space. What moves a child moves it in every copy alike. A Surface
+# below it may say its BaseColor, Metalness, Roughness and Emission by expressions of the row (a Column leaf without a
+# row): those are each copy's own. The columns are those of its table, 0xFFFFFFFF for none.
+class Copies(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Copies()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsCopies(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def CopiesBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Copies
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Copies
+    def Table(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Copies
+    def Place(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Copies
+    def Turn(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Copies
+    def Size(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Copies
+    def Shown(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # A Whole or a Number 1 wide: which child that is content, from 0, a Number to the nearest; one that is none of them,
+    # no copy. None: the first, which is then the only one.
+    # Copies
+    def Which(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def CopiesStart(builder):
+    builder.StartObject(6)
+
+def CopiesAddTable(builder, table):
+    builder.PrependUint32Slot(0, table, 0)
+
+def CopiesAddPlace(builder, place):
+    builder.PrependUint32Slot(1, place, 4294967295)
+
+def CopiesAddTurn(builder, turn):
+    builder.PrependUint32Slot(2, turn, 4294967295)
+
+def CopiesAddSize(builder, size):
+    builder.PrependUint32Slot(3, size, 4294967295)
+
+def CopiesAddShown(builder, shown):
+    builder.PrependUint32Slot(4, shown, 4294967295)
+
+def CopiesAddWhich(builder, which):
+    builder.PrependUint32Slot(5, which, 4294967295)
+
+def CopiesEnd(builder):
     return builder.EndObject()
 
 

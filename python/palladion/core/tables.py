@@ -201,8 +201,40 @@ class Table(Node):
         self.columns = tuple(moved(c) for c in self.columns)
 
 
-def write(emitter, n: Table) -> tuple[int, int]:
-    """The kind of a Table, by the scene's emitter."""
+class Copies(Node):
+    """What its children draw, once for each row of `table` that is there (package.fbs Copies). `place`, `turn`, `size`,
+    `shown` and `which`: the names of the table's columns that say where a copy stands, how it is turned, how large it is,
+    whether it is there and which child it is; None, no column does. A surface below it may have a base_color, metalness,
+    roughness and emission of the copy's row (`table.read(name)`)."""
+
+    KIND = fb.NodeKind.Copies
+    NAMES = ("table",)
+    COLUMNS = ("place", "turn", "size", "shown", "which")
+
+    def __init__(self, table: Table, *children: Node, place: str | None = None, turn: str | None = None, size: str | None = None,
+                 shown: str | None = None, which: str | None = None, **kw):
+        super().__init__(*children, **kw)
+        self.table = table
+        self.by = dict(zip(self.COLUMNS, (place, turn, size, shown, which), strict=True))
+
+
+def _write_copies(emitter, n: Copies) -> tuple[int, int]:
+    names = [c.name for c in n.table.columns]
+    if missing := [name for name in n.by.values() if name is not None and name not in names]:
+        raise ValueError(f"the table has no column {missing[0]!r}: it has {', '.join(names) or 'none'}")
+    b = emitter.b
+    fb.CopiesStart(b)
+    fb.CopiesAddTable(b, emitter.node_index[id(n.table)])
+    for add, name in zip((fb.CopiesAddPlace, fb.CopiesAddTurn, fb.CopiesAddSize, fb.CopiesAddShown, fb.CopiesAddWhich), n.by.values(), strict=True):
+        if name is not None:
+            add(b, names.index(name))
+    return n.KIND, fb.CopiesEnd(b)
+
+
+def write(emitter, n: Table | Copies) -> tuple[int, int]:
+    """The kind of a Table or of a Copies, by the scene's emitter."""
+    if isinstance(n, Copies):
+        return _write_copies(emitter, n)
     b = emitter.b
     names = [c.name for c in n.columns]
 
