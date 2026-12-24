@@ -192,10 +192,15 @@ TEST(WholeLampsGpu, APanelFarOffIsASunAndADarkOneIsNothing) {
     bool fused;
     TailSort sort = TailSort::Serial;
   };
-  const Case cases[] = {{"a sheet's back", {.back = true}, true},       {"a sheet's back", {.back = true}, false},
-                        {"hills", {.hills = true}, true},               {"hills", {.hills = true}, false},
-                        {"see-through", {.translucent = true, .hills = true}, false}, {"glass", {.hills = true, .glass = true}, false, TailSort::Parallel},
-                        {"a pile", {.pile = 30}, false},                {"at another step", {.hills = true, .steps = 4}, false}};
+  const Case cases[] = {{"a sheet's back", {.back = true, .matte = true}, true},
+                        {"a sheet's back", {.back = true, .matte = true}, false},
+                        {"hills", {.hills = true, .matte = true}, true},
+                        {"hills", {.hills = true, .matte = true}, false},
+                        {"glossy hills", {.hills = true}, true},
+                        {"see-through", {.translucent = true, .hills = true, .matte = true}, false},
+                        {"glass", {.hills = true, .glass = true, .matte = true}, false, TailSort::Parallel},
+                        {"a pile", {.matte = true, .pile = 30}, false},
+                        {"at another step", {.hills = true, .steps = 4, .matte = true}, false}};
   const auto reg = registry(false, true, false, 64, true, true);
   std::string why;
   const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
@@ -234,19 +239,21 @@ TEST(WholeLampsGpu, APanelFarOffIsASunAndADarkOneIsNothing) {
       }
       for (const int k : {1, 2}) {
         SCOPED_TRACE(::testing::Message() << x.name << " " << loop::name(form) << (x.fused ? " in one pass" : "") << (k == 1 ? ", panels for its suns" : ", a dark panel beside them"));
-        const int few = k == 1 ? 4 : 1;
-        const double size = double(seen[0].size());
+        const double few = k == 1 ? 4 : 1;
+        const std::size_t each = bits_of(form) > 8 ? 2 : 1;  // bytes; of ten bits, the upper ones of a word
+        const auto at = [&](const std::vector<std::uint8_t>& v, std::size_t i) { return each == 1 ? double(v[i]) : (v[2 * i + 1] * 256. + v[2 * i]) / 256; };
+        const double size = double(seen[0].size() / each);
         std::size_t far = 0;
-        double off = 0;
-        int most = 0;
-        for (std::size_t i = 0; i < seen[0].size(); ++i) {
-          const int by = std::abs(int(seen[0][i]) - int(seen[k][i]));
+        double off = 0, most = 0;
+        for (std::size_t i = 0; i < seen[0].size() / each; ++i) {
+          const double by = std::abs(at(seen[0], i) - at(seen[k], i));
           off += by, far += by > few, most = std::max(most, by);
         }
-        std::printf("[lamps] %s, %s%s, %s: %.3f of 255 apart on average, %d at most, %.2f %% of the bytes by more than %d\n", x.name, std::string(loop::name(form)).c_str(), x.fused ? " in one pass" : "",
+        std::printf("[lamps] %s, %s%s, %s: %.3f of 255 apart on average, %.1f at most, %.2f %% of the numbers by more than %.0f\n", x.name, std::string(loop::name(form)).c_str(), x.fused ? " in one pass" : "",
                     k == 1 ? "panels" : "a dark one", off / size, most, 100 * double(far) / size, few);
-        EXPECT_LT(off, (k == 1 ? .5 : .02) * size);
-        EXPECT_LT(double(far), size / (k == 1 ? 50 : 1000));
+        // A sun without a width and a panel end their highlights apart: a glossy surface has wider limits.
+        EXPECT_LT(off, (k == 2 ? .02 : x.scene.matte ? .3 : 1.2) * size);
+        EXPECT_LT(double(far), (k == 2 ? .001 : x.scene.matte ? .01 : .1) * size);
         EXPECT_GT(std::set<std::uint8_t>(seen[k].begin(), seen[k].end()).size(), 32u);
       }
     }

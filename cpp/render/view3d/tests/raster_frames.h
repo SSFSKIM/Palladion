@@ -158,6 +158,7 @@ struct Scene {
   bool lamp_goes = false;           // the first lamp turns, and it and the sky brighten from step to step
   U camera_step = 0, lamp_step = 0;  // what the first step shows
   bool images = false;  // on the rings, one for each thing that an image says of a surface
+  bool matte = false;  // no surface mirrors much
   U pile = 0;  // that many transparent cubes about one place, some of which let nothing through
 };
 
@@ -196,7 +197,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     d.mesh = mesh;
     d.model = {scene::Mat4{mirror * c, mirror * s, 0, 0, -s * .8f, c * .8f, .6f * size, 0, s * .6f, -c * .6f, .8f * size, 0, x, y, z, 1}};
     d.domain = lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
-    d.material = {colour, lit ? .3f : 0.f, .45f, {}};
+    d.material = {colour, lit && !scene.matte ? .3f : 0.f, scene.matte ? 1.f : .45f, {}};
     d.double_sided = mesh == meshes.fan;
     d.translucent = translucent, d.glass = glass;
     d.entity = U(1 + x * 7 + 50);
@@ -214,7 +215,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     d.mesh = meshes.fan;
     d.model = {scene::Mat4{-1.5f, 0, .4f, 0, 0, 1.6f, 0, 0, -.4f, 0, -1.5f, 0, -2.6f, -1.4f, -2, 1}};  // turned about, not mirrored
     d.domain = schema::RadiometricDomain::SceneReferred;
-    d.material = {{.6f, .6f, .3f, 1}, 0, .5f, {}};
+    d.material = {{.6f, .6f, .3f, 1}, 0, scene.matte ? 1.f : .5f, {}};
     d.double_sided = true;
     d.entity = 77;
     b.draw3(d);
