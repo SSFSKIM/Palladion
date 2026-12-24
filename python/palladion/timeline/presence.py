@@ -453,7 +453,7 @@ class PresenceMixin:
 
         def introduce(h, item: Item, iv, which: str, order: int, source=None, *, stays: bool = False) -> None:
             """`h` comes on, in `source`'s place where one is given; `stays`: which stays on under it."""
-            src = self._nodes_at(item, source) if source is not None else []
+            src = [n for n in self._nodes_at(item, source) if n.casts is None] if source is not None else []
             slot = its = src[-1 if stays else 0] if src else None
             while slot is not None and slot.parent is not None and slot.parent is not self.core.root:
                 slot = slot.parent
@@ -532,6 +532,14 @@ class PresenceMixin:
             # replacements: the compile's one answer per item, which the proof of points reads too
             return list(self.replacements.of(item)) if name == "replaces" else getattr(item, name)()
 
+        def shown_by_itself(n: Node, above: list, item: Item) -> None:
+            """`item` brings `n` on, which lies in the nodes `above`: noted where `n` waits, or lies in one that does."""
+            last = max((k for k, x in enumerate(above) if x.waits), default=-1)
+            if n.waits or last >= 0:
+                shown_by.setdefault(id(n), []).append(item)
+            for x in above[:last + 1]:
+                framed_by.setdefault(id(x), []).append(item)
+
         # Each top node's own introductions and removals (an owner brought on as a frame only
         # is not introduced), in authored order, to tell whether an introduction finds it on
         # screen (`_on_screen`): (kind, the item whose interval it is at, its edge, order).
@@ -557,11 +565,7 @@ class PresenceMixin:
                             above = []
                             while (up := (above[-1] if above else n).parent) is not None and up is not self.core.root:
                                 above.append(up)
-                            last = max((k for k, x in enumerate(above) if x.waits), default=-1)
-                            if n.waits or last >= 0:
-                                shown_by.setdefault(id(n), []).append(item)
-                            for x in above[:last + 1]:
-                                framed_by.setdefault(id(x), []).append(item)
+                            shown_by_itself(n, above, item)
                         if n.parent is None or n.parent is self.core.root:
                             changes_of.setdefault(id(n), []).append((kind, self.item_of[id(iv)], edge, order))
                         elif kind == "in":  # a member brought on brings its top owner on as a frame
@@ -569,6 +573,9 @@ class PresenceMixin:
                             while top.parent is not None and top.parent is not self.core.root:
                                 top = top.parent
                             frames_of.setdefault(id(top), []).append((kind, self.item_of[id(iv)], edge, order))
+            for what, h, value in item._said():  # `hat.visible = True` brings on a part that waits
+                if what == "visible" and value is not False and h.node is not None and h.node.waits:
+                    shown_by_itself(h.node, [], item)
         verdicts: dict[int, dict] = {}
 
         def on_screen(top: Node, key: tuple) -> bool:
@@ -613,6 +620,11 @@ class PresenceMixin:
         def say(what: str, h, value, ev: _Event) -> None:
             if what in ("z_index", "visible"):
                 if h.node is not None:
+                    if what == "visible" and value is not False and h.node.waits and waiting(h.node, ev.item):
+                        off = {id(x) for n in _subtree(h.node) if n is not h.node and waiting(n, ev.item) for x in _subtree(n)}
+                        for n in _subtree(h.node):
+                            if id(n) not in off:
+                                add(n, _Event(1.0, ev.interval, "start", ev.item, ev.order, span=True))
                     (z if what == "z_index" else shows).append(
                         (ev, h.node, value if what == "z_index" else shown_base(value)))
                 return
@@ -1104,7 +1116,7 @@ class PresenceMixin:
         """The ids of what `shell`, the group a morph's shapes are drawn in, shows when `item` starts."""
         play = next(v.result.transform for v in self.lens.versions()
                     if v.result is not None and v.result.node.parent is shell)
-        return {id(n) for n in self.lens.at(item, play.mobject).nodes} & {id(n) for n in shell.children}
+        return {id(n) for n in self.lens.at(item, play.mobject).nodes if n.casts is None} & {id(n) for n in shell.children}
 
     def _shows_of_morphs(self, shows: list) -> list:
         """`shows`, where what a Transform draws anew is hidden as what it draws was, before it and since."""
@@ -1196,6 +1208,7 @@ class PresenceMixin:
         last: dict[_Placement, _Placement] = {}  # a placement -> the latest that took its place
 
         def z_of(n):
+            n = object_of(n)  # a shadow has its object's
             return zs[id(n)] if id(n) in zs else n.base("z_index")
 
         def level(p) -> tuple:
@@ -1242,6 +1255,8 @@ class PresenceMixin:
 
         def takes_z(n: Node, source: _Placement, edge: _Event) -> None:
             """`n`, in `source`'s place, has its `z_index`, unless it has said one of its own."""
+            if n.casts is not None:
+                return
             stand_in = isinstance(n, Morph) or n.type_name == "Morphs"  # which has its source's of before the film
             said = getattr(n, "_z_said", False) or id(n) in z_said or isinstance(
                 n.base("z_index"), Expr) or n.base("z_index") != 0
@@ -1387,7 +1402,7 @@ class PresenceMixin:
                 continue
             k, its, front = at[id(top)]
             passed = None if its is None else next(
-                (o for j, (o, w, f) in enumerate(stack) if w is not None and f == front and o is not top and (
+                (o for j, (o, w, f) in enumerate(stack) if w is not None and f == front and object_of(o) is not top and (
                     v > w and (w, j) > (its, k) or v < w and (w, j) < (its, k))), None)
             if passed is not None and deep < found.get((site, id(top)), (deep + 1,))[0]:
                 found[site, id(top)] = deep, n, top, float(v), passed
@@ -1451,7 +1466,7 @@ class PresenceMixin:
             return
         t = Tracker(label=f"{prop} of {_name(n)}")
         t.site = n.site
-        value = X.lift(n.base(prop))
+        value = X.lift(_authored_visible(n) if prop == "visible" else n.base(prop))
         for k, (_, _, v) in enumerate(steps, 1):
             value = X.where(t.read("value", 0) > k - .5, v, value)
         self.write_ranks(t, 0.0, [(e, float(k)) for k, (e, _, _) in enumerate(steps, 1)], prop="value")
@@ -2079,12 +2094,13 @@ def _order_said(node) -> tuple | None:
 
 
 def _authored_visible(node: Node):
-    """The `visible` an author gave the node (a number or an expression), unset as 1."""
-    if node.waits:
-        return 1.0
+    """The `visible` an author gave the node (a number or an expression), unset as 1. The 0 of one that waits is
+    presence's."""
     v = node.base("visible")
     from palladion import expr as X
 
+    if node.waits and not isinstance(v, X.Expr):
+        return 1.0
     if isinstance(v, X.Expr):
         return v.value if v.op == X.Op.Const else v
     return float(v)
