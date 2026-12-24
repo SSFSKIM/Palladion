@@ -96,4 +96,15 @@ A read of a thing on a plane is that of its picture in the frame, and `square.po
 
 **Shaders an author writes** (agreed with C12-package-shaders on 2026-12-23, for the 49th). `P.ShaderTexture(...)` is a paint and goes wherever a colour goes; `P.ShaderEffect(..., reach=, reach_unit="frame" | "pixels", values={...})` changes a picture, on an object, a layer or the camera (`scene.camera.add_effects(...)`, `remove_effects`; one put back takes its old place). `effect.value("name")` is animated like a tracker. `P.ShaderSampler(smooth=, wrap=)` says how it reads an image.
 
+**The finish of the picture** (words agreed with C4 on 2026-12-24; being built by C4). They are the camera's, plain or animated, and the same words serve a whole film where `look` is given:
+
+```python
+scene.camera.set(bloom=1, halation=.5, grain=1)                    # 0 is none, 1 the natural amount
+scene.camera.set(exposure=-.5, contrast=1.1, saturation=.9)        # exposure in stops, over the whole picture
+scene.camera.set(tint_darks=P.BLUE_E, tint_lights=P.YELLOW_A, tint=.3)
+scene.play(scene.camera.animate.set(bloom=2.5, exposure=1))        # animated like any number
+```
+
+`bloom` goes a little over 3.5, and `bloom_from=1` is the brightness it starts from; `contrast_around=` is the grey that a contrast leaves alone; a tint colours and brings no brightness of its own. A `P.View` has none of them and refuses them: the finish is one for the frame.
+
 **Outputs** (P3, PQ) are chosen on the command line and not in the script: the same film can be made both ways. What a script says about it is a colour outside sRGB.
