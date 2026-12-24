@@ -24,9 +24,9 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd -P); name=$(basename "$here"); host=$(cat "$here/.host"); there="c1/c11-unseen/shots/$name"
 rsync -a --delete --exclude out --exclude .host --exclude run --exclude '*.txt' "$here/" "$host:$there/"
 printf -v args ' %q' "$@"
-ssh "$host" "cd c1/c11-unseen-tree && tools/env bash ../c11-unseen/in-shot.sh $name$args" || status=$?
-mkdir -p "$here/out"; rsync -a --exclude '*.pldn' "$host:$there/scene.out/" "$here/out/" 2>/dev/null || true
-rsync -a --exclude '*.pldn' "$host:$there/out/" "$here/out/" 2>/dev/null || true
+ssh "$host" "cd c1/c11-unseen-tree && tools/env bash ../c11-unseen/in-shot.sh $name$args; status=\$?; cd ~/$there; mkdir -p out
+for made in *.out/; do [ ! -d \$made ] || rsync -a --exclude '*.pldn' \$made out/; done; exit \$status" || status=$?
+mkdir -p "$here/out"; rsync -a --exclude '*.pldn' "$host:$there/out/" "$here/out/"
 exit ${status:-0}
 '''
 IN_SHOT = r'''# From the frozen tree's checkout, inside tools/env: NAME, then `preview ...` or `python3 ...`, run in that shot's directory.
