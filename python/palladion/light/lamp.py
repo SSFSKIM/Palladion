@@ -46,11 +46,14 @@ _PLACING = ("translation", "rotation", "angle", "scale", "skew")
 
 _PANEL = "`P.Lamp((-3, -4, 5), size=(2, 1), aim=clock)`"
 _FAR = "`P.Lamp(direction=(-.8, -.5, .6))`"
+_NO_UNITS = f"a lamp without a size= lights drawings, which know no units: strength= says how strong it is. For solids, {_PANEL}"
 # Why a word is not of a lamp, by what the lamp is: at a place ("near"), far away ("far"), a panel.
 _NOT_OF = {
     "far": {
-        "aim": f"a lamp far away shines from its `direction` everywhere. One that shines at a thing stands at a place and has a size=: {_PANEL}",
-        "size": f"a lamp far away has no size: angular_size= says how wide it looks, in radians. A panel stands at a place: {_PANEL}",
+        "aim": "a lamp far away shines from its `direction` everywhere. One that shines at a thing stands at a place and has a "
+               f"size=: {_PANEL}",
+        "size": "a lamp far away has no size: angular_size= says how wide it looks, in radians. A panel stands at a place: "
+                f"{_PANEL}",
         "front": "front= is of a lamp at a place, how far that is before the picture; the third number of a direction says it of one far away",
         "reach": "reach= is of a lamp at a place: one far away is as strong everywhere",
         "power": "a lamp far away has no power of its own: illuminance= says what it gives a surface that faces it, in lux"},
@@ -64,8 +67,7 @@ _NOT_OF = {
         "aim": f"a lamp that shines at a thing has a size=: {_PANEL}",
         "size": f"a lamp is what it was made as: say size= where it is made, {_PANEL}",
         "angular_size": f"angular_size= is of a lamp far away, {_FAR[:-2]}, angular_size=.05)`",
-        "power": f"a lamp without a size= lights drawings, which know no units: strength= says how strong it is. For solids, {_PANEL}",
-        "illuminance": f"a lamp without a size= lights drawings, which know no units: strength= says how strong it is. For solids, {_PANEL}",
+        "power": _NO_UNITS, "illuminance": _NO_UNITS,
         "casts_shadows": f"a lamp without a size= lights drawings, which cast none. For solids, {_PANEL}"},
 }
 _UNITS = ("strength", "power", "illuminance")
@@ -119,8 +121,9 @@ class Lamp(Dot):
         self._check_units(said)
         follows, flat = isinstance(at, Mobject), kind == "near"
         # A dot nobody sees, whose stroke of no width has an opacity all the same: `set_opacity` and `fade` say it.
-        super().__init__(at.get_center() if follows and flat else (*tuple(at)[:2], 0) if flat else (0, 0, 0), radius=1e-4, fill_opacity=0,
-                         stroke_opacity=1, stroke_width=0, color=color if color is not None else WHITE if kind == "panel" else F.LAMP, key=key)
+        super().__init__((0, 0, 0) if not flat else at.get_center() if follows else (*tuple(at)[:2], 0), radius=1e-4, fill_opacity=0,
+                         stroke_opacity=1, stroke_width=0, key=key,
+                         color=color if color is not None else WHITE if kind == "panel" else F.LAMP)
         self._kind, self.far = kind, kind == "far"
         self._plain = color is None  # whether nobody said its colour
         if follows:
@@ -132,7 +135,7 @@ class Lamp(Dot):
             self._constant("angular_size", angular_size)
         self._unit = next((u for u in _UNITS if u in said), "strength")
         self._much = ValueTracker(_number(f"a lamp's {self._unit}", said.get(self._unit, 1.0)))
-        self._stands_at, self._shines_at = _Thing(at if follows else None), _Thing(None)
+        self._stands_at, self._shines_at = _Things(*([at] if follows else [])), _Things()
         lamp = self._lamp = FormLamp(far=self.far)
         values = [self._much]
         if kind == "near":
@@ -165,12 +168,14 @@ class Lamp(Dot):
     # -- its words ---------------------------------------------------------------------------------------------------------
     strength = _word("strength", "How strong it is, 1 a well exposed picture: a tracker. None where its light was said in units.")
     power = _word("power", "A panel's light in lumens, a tracker, where it was said so; else None.")
-    illuminance = _word("illuminance", "In lux what it gives a surface that faces it where it is aimed at, a tracker, where it was said so; else None.")
+    illuminance = _word("illuminance", "In lux what it gives a surface that faces it, a panel at what it is aimed at: a tracker, where it was "
+                                       "said so; else None.")
     front = _word("front", "How far a lamp for drawings is before the picture, a tracker.")
     reach = _word("reach", "How far from a lamp for drawings its light is half as strong, a tracker; 0: as strong everywhere.")
     direction = _word("direction", "Where the light of a lamp far away comes from.")
     size = _word("size", "A panel's (width, height).")
-    aim = _word("aim", "The point a panel shines at, or None where nobody said one. Set to a point, a value, or an object, which it follows.")
+    aim = _word("aim", "The point a panel shines at, or None where nobody said one. Set to a point, a value, or an object, which it "
+                       "follows.")
     angular_size = _word("angular_size", "How wide a lamp far away looks, in radians, over the whole film.")
     casts_shadows = _word("casts_shadows", "Whether what it lights casts shadows, over the whole film; None: as the engine does by itself.")
 
@@ -206,8 +211,8 @@ class Lamp(Dot):
             self._unit = name
         if name == "aim" and value is None:
             if whole:
-                raise FilmHolds("a panel without an aim shines at the middle of what the camera first sees, from the first frame on: aim it at a "
-                                "point, `lamp.animate.aim_at((0, 0, 0))`")
+                raise FilmHolds("a panel without an aim shines at the middle of what the camera first sees, from the first frame on: aim "
+                                "it at a point, `lamp.animate.aim_at((0, 0, 0))`")
             _guard_edit(self)
             self._aimed = False
             return
@@ -230,7 +235,8 @@ class Lamp(Dot):
             value = value.value
         if name == "aim":
             if isinstance(value, Mobject):
-                vars(self).get("_real", self).__dict__["_shines_at"] = _Thing(vars(value).get("_real", value))
+                held, one = vars(self).get("_real", self).__dict__, vars(value).get("_real", value)
+                held["_shines_at"] = _Things(*(held["_shines_at"].them if is_view(self) else ()), one)
                 value = value.get_center() if is_view(value) else value.live.get_center()
             return tuple(as_point(value, "a lamp's aim"))
         if name == "direction":
@@ -246,7 +252,9 @@ class Lamp(Dot):
             return sides
         if name == "reach" and value is None:
             return (0.0,)
-        return (_number("how far a lamp is before the picture" if name == "front" else f"a lamp's {name}", value, None if name == "front" else 0.0),)
+        if name == "front":
+            return (_number("how far a lamp is before the picture", value, None),)
+        return (_number(f"a lamp's {name}", value),)
 
     def _constant(self, name: str, value) -> None:
         if is_view(self) or _IN_CALL and CALL.get() is not None:
@@ -326,11 +334,11 @@ class Lamp(Dot):
         return super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
 
 
-class _Thing:
-    """An object a lamp was given and does not hold: a copy of the lamp does not copy it."""
+class _Things:
+    """Objects a lamp was given and does not hold: a copy of the lamp does not copy them."""
 
-    def __init__(self, of):
-        self.of = of
+    def __init__(self, *them):
+        self.them = them
 
 
 def _unit(v) -> tuple:
@@ -410,8 +418,9 @@ def stand(compiler) -> None:
             continue
         if lamp._kind == "near":
             if id(lamp) not in used and lamp._front.base == 1.5 and lamp._reach.base == 0:
-                raise SceneInvalid(f"a lamp for solids has a size=, {_PANEL}, or is far away, {_FAR}: this one lights drawings alone, those "
-                                   "it is given to, `fox.set_light(lamp)`. A small ball of light, radius=, comes with the local lamps", lamp.node.site)
+                raise SceneInvalid(f"a lamp for solids has a size=, {_PANEL}, or is far away, {_FAR}: this one lights drawings alone, "
+                                   "those it is given to, `fox.set_light(lamp)`. A small ball of light, radius=, comes with the local lamps",
+                                   lamp.node.site)
             continue
         _refuse_flat(lamp)
         at = _Place(compiler, lamp)
@@ -451,8 +460,8 @@ _GROUPS = frozenset(p.pid for name in dir(N.Group) if isinstance(p := getattr(N.
 def _refuse_flat(lamp: Lamp) -> None:
     from palladion.three_d.camera import _drawn
 
-    for thing in (lamp._stands_at.of, lamp._shines_at.of):
-        if thing is not None and _drawn(thing):
+    for thing in (*lamp._stands_at.them, *lamp._shines_at.them):
+        if _drawn(thing):
             raise SceneInvalid(f"a lamp shines among solids by a place in the world, and {thing!r} is a flat drawing, which lies over the "
                                "picture and has none: give it the point, or a solid", lamp.node.site)
 

@@ -237,6 +237,18 @@ def test_every_number_is_said_in_each_way(film) -> None:
     close(last.size, (2, 2)), close(last.way, (0, 0, -1)), close(last.power, panel.power / 3)
 
 
+def test_its_strength_is_a_tracker_as_well(film) -> None:
+    lamp = P.Lamp((0, 0, 4), size=(1, 1), aim=(0, 0, 0))
+    lamp.strength += 1
+    s = scene_of(P.Box(), lamp)
+    s.play(lamp.strength.animate(rate_func=linear).set_value(4))
+    lamp.strength += 2
+    lamp.strength *= 2
+    s.wait(.5)
+    f = film(s)
+    close([f.light(k).lux((0, 0, 0)) for k in (0, 2, 5)], (8, 12, 48), .3)
+
+
 def test_what_a_lamp_says_is_read_back() -> None:
     lamp = P.Lamp((-3, -4, 5), size=(2, 1), aim=(1, 2, 3), casts_shadows=False)
     close(lamp.get_center(), (-3, -4, 5))
@@ -509,6 +521,32 @@ def test_any_scene_of_moves_lights_as_worked_out(film, seed) -> None:
         close(panel_.at, have["panel"]), close(panel_.way, -z / np.linalg.norm(z)), close(panel_.across[2], 0)
         close(panel_.size, sides * larger), close(panel_.power, a.power), close(sun_.illuminance, 4)
         close(sun_.way, -have["sun"] / np.linalg.norm(have["sun"]))
+
+
+def test_a_lamp_in_a_layer_goes_as_it_does(film) -> None:
+    room = P.Layer(P.Box(.1, .1, .1), P.Lamp((0, 0, 4), size=(2, 1), aim=(0, 0, 0)))
+    s = scene_of(room)
+    s.play(room.animate(rate_func=linear).rotate(np.pi / 2, axis=P.RIGHT, about_point=P.ORIGIN))
+    s.play(P.FadeOut(room, rate_func=linear))
+    f = film(s)
+    close(f.light(2).at, (0, -4 / math.sqrt(2), 4 / math.sqrt(2))), close(f.light(4).at, (0, -4, 0)), close(f.light(4).way, (0, 1, 0))
+    close([f.light(k).lux((0, 0, 0)) for k in (0, 4, 6)], (4, 4, 2), 2e-2)
+
+
+def test_a_lamp_does_not_turn_into_another() -> None:
+    for turn in (P.Transform, P.ReplacementTransform):
+        a, b = (P.Lamp((x, 0, 4), size=(1, 1), aim=(0, 0, 0)) for x in (0, 3))
+        s = scene_of(P.Box(), a)
+        line = here() + 1
+        s.play(turn(a, b))
+        with pytest.raises(SceneInvalid, match="FadeTransform") as e:
+            s.to_wire()
+        assert e.value.line == line
+
+
+def test_a_panel_has_a_place_in_the_world_and_no_distance() -> None:
+    with pytest.raises(NotImplementedError, match="3D world"):
+        P.Lamp((0, 0, 4), size=(1, 1)).at_distance(40)
 
 
 # -- the scene's light -----------------------------------------------------------------------------------------------------
