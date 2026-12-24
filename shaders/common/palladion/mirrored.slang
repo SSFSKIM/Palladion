@@ -1,7 +1,7 @@
 // How much of a light that is equal on all sides a surface mirrors, and what the bounces after the first add: for every
 // path that shades one (tier1_geometry.slang, light/lamps.slang), so that they give the same bits: every product that goes
 // into a sum is a `mad`, and the rest is `precise`, since a compiler that may fuse or reorder does so by what else a kernel
-// computes. No texture, no binding.
+// computes. A `dot` is such a sum too, `precise` or not. No texture, no binding.
 //
 // Include as "palladion/mirrored.slang". A guard and not #pragma once: view3d's kernels meet it under two paths.
 #ifndef PALLADION_MIRRORED
@@ -10,8 +10,8 @@
 // The cosine of the view with the normal, both unit, kept off zero.
 [ForceInline]
 float viewCosine(float3 n, float3 v) {
-    precise float c = dot(n, v);
-    return max(c, 1e-4);
+    precise float x = n.x * v.x;
+    return max(mad(n.z, v.z, mad(n.y, v.y, x)), 1e-4);
 }
 // The share mirrored straight on: 0.04 of every colour where there is no metal, the metal's colour where there is.
 [ForceInline]
@@ -26,6 +26,9 @@ struct MirrorShares {
     float edge;   // the same by Schlick's weight (1 - v.h)^5
 };
 
+[ForceInline]
+float cubic(float4 c, float x) { return mad(mad(mad(c.w, x, c.z), x, c.y), x, c.x); }
+
 // shaders/light/fit_shares.py's fit: `whole` within 0.5% of itself, `edge` within 0.004 where nv is over 0.002 and
 // within 0.013 nearer to the edge. A polished surface has 1 and (1 - nv)^5. `width` is GGX's alpha, over 0.
 [ForceInline]
@@ -38,10 +41,8 @@ MirrorShares mirrorShares(float nv, float width) {
         float4(-0.1918888, 0.08707099, 28.45853, -130.5663),  float4(3.170665, -5.965793, 21.36423, 367.1284),
         float4(-6.348626, 23.62482, -144.5402, -245.0585),    float4(3.361904, -16.37827, 101.8299, 22.0932) };
     precise float u = width / (width + nv), down = 1.0 - u, z = sqrt(down), r = sqrt(width);
-    precise float4 byWidth = float4(1.0, width, width * width, width * width * width), byRoughness = float4(1.0, r, width, width * r);
-    precise float p4 = dot(P[4], byWidth), p3 = dot(P[3], byWidth), p2 = dot(P[2], byWidth), p1 = dot(P[1], byWidth), p0 = dot(P[0], byWidth);
-    precise float q3 = dot(Q[3], byRoughness), q2 = dot(Q[2], byRoughness), q1 = dot(Q[1], byRoughness), q0 = dot(Q[0], byRoughness);
-    const float p = mad(z, mad(z, mad(z, mad(z, p4, p3), p2), p1), p0), q = mad(u, mad(u, mad(u, q3, q2), q1), q0);
+    const float p = mad(z, mad(z, mad(z, mad(z, cubic(P[4], width), cubic(P[3], width)), cubic(P[2], width)), cubic(P[1], width)), cubic(P[0], width));
+    const float q = mad(u, mad(u, mad(u, cubic(Q[3], r), cubic(Q[2], r)), cubic(Q[1], r)), cubic(Q[0], r));
     precise float g = 1.0 - nv, g2 = g * g, scaled = -u * down, polished = g2 * g2 * g, edge = polished / mad(u, q, 1.0);
     MirrorShares o;
     o.whole = mad(scaled, p, 1.0);
