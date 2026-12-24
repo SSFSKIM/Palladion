@@ -34,6 +34,7 @@ from palladion.expr import _internal, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
 from palladion.mobject import stepping as _stepping
+from palladion.mobject.named_order import HELD
 from palladion.mobject.style import drawn, refuse_solids
 from palladion.theme.colors import color
 from palladion.theme.default import current_theme
@@ -435,7 +436,7 @@ class Scene:
         if self._line_plays("bring_to_front", mobjects):
             return self
         self.add(*mobjects)
-        _unsaid(mobjects)
+        _unsaid(mobjects, HELD)
         return self
 
     def bring_to_back(self, *mobjects) -> Scene:
@@ -455,6 +456,7 @@ class Scene:
         manim.bring_to_back(*mobjects)
         self._edit(list(mobjects) + _restructured(self._handles, gone), "Scene.bring_to_back",
                    foreground=_restructured(self._foreground, gone), moved=mobjects)
+        _unsaid(mobjects, HELD)
         manim.settle()
         self._manim = manim
         return self
@@ -1218,9 +1220,10 @@ idioms.install(Scene, "Scene")
 __all__ = ["Scene"]
 
 
-def _unsaid(mobjects) -> None:
+def _unsaid(mobjects, *more) -> None:
     for x in (x for m in mobjects for x in drawn(m)):
-        x.node.__dict__.pop("_order_said", None)
+        for name in ("_order_said", *more):
+            x.node.__dict__.pop(name, None)
 
 
 def _families(mobjects) -> set[int]:

@@ -642,6 +642,7 @@ class Compiler(PresenceMixin):
             constant_points.check(self)  # the live reads of points served as constant geometry (V3)
             self._settle_forms()
             self._check_conditioning()
+            self.still_order()
             self.trackers()
             if self.s._sounds:
                 raise ValueError("%s:%d: add_sound: the scene plays nothing, so it has no time for a sound: wait or play"

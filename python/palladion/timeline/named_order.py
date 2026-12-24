@@ -1,0 +1,552 @@
+"""The place beside a named object, `x.set_order(in_front_of=y)` (rule 5 of the core's design page, 2026-12-23): which node
+lies directly before or behind which, from one moment of the film to the next. Presence walks the film once for the order
+(`presence.placement_ranks`) and tells this what comes, goes, takes another's place or is said; `write` puts the outcome
+into the package, as the nodes each may lie beside (`Node.beside`) and steps of the one it does (`paint_order`).
+
+- It holds from the moment it is said, or from where both are on the stage, if that is later, until something else is said.
+- Of a group it is the member that lies highest (`in_front_of`) or lowest (`behind`) when it begins; an object drawn in
+  several pieces (an arrow with its tip, a text with its backing) is one, whatever pieces it has later.
+- What takes the place of `y` is what `x` lies beside from then on, and what takes the place of `x` lies there too, unless
+  it was told a place of its own. What is taken off keeps its place, until it comes on again.
+- Several on one side of one object lie among themselves by their `z_index`, and else as they do at their own places.
+
+A place beside another is in the pictures that one is in, so a group round `y` that fades has to fade as one (`_fade`)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from functools import cmp_to_key
+
+from palladion.core import Group, Node, Tracker, object_of
+from palladion.expr import Expr
+from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import named_order as words
+
+_GROUPS = {fb.NodeKind.Group, fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer}
+_DRAWN = {fb.NodeKind.Path2D, fb.NodeKind.Text, fb.NodeKind.Equation, fb.NodeKind.Glyph}  # in the picture's 2D layer
+
+
+class _Varies(Exception):
+    """Which of two lies higher goes by a `z_index` that follows a value."""
+
+
+@dataclass(eq=False)
+class _Ordered:
+    """An object's node, and what it lies beside."""
+
+    node: Node
+    said: words.Beside | None = None  # in force now, None where it lies at its own place
+    things: list = field(default_factory=list)  # each object that `said` names, as the nodes that draw it
+    its: list | None = None  # the nodes of the one of them it is by, once it has begun
+    fresh: bool = True  # whether that has changed since the last moment
+    host: tuple | None = None  # `(the node it lies beside, whether behind it)`
+    steps: list = field(default_factory=list)  # `(moment, edge, host)` for each change of it; the edge None before the film
+    told: dict = field(default_factory=dict)  # a host's id -> what was said by which `node` lies beside it
+    ranks: list = field(default_factory=list)  # `(edge, its place among those beside one node that are of several groups)`
+
+
+def things_of(h) -> list[list[Node]]:
+    """What `h` stands for, object by object: the nodes each is drawn with."""
+    from palladion.mobject.membership import members_now
+    from palladion.mobject.style import drawn
+
+    if h.node is None:
+        return [x for m in members_now(h) for x in things_of(m)]
+    return [[m.node for m in drawn(h)]]
+
+
+class NamedOrder:
+    def __init__(self, compiler, before: list):
+        self.c, self.root = compiler, compiler.core.root
+        self.of: dict[int, _Ordered] = {}  # by the node's id
+        self.now: dict[int, list] = {}  # node id -> the nodes that took its place
+        self.rows: dict[int, list] = {}  # an owner's id -> its parts, from the back to the front
+        self.sent: tuple = (None, 0)  # the last that sent parts to the back, and how many it has sent
+        self.events: list = []  # what presence finds as it goes through the items: `(edge, what, its arguments)`
+        self.here, self.lies, self.moment = set(), None, 0
+        for n, said in before:  # the members the named group had when the film began
+            first = vars(said.by).get("_stood", [said.by])[0]
+            self.say([n], said, things_of(first))
+
+    @classmethod
+    def of_film(cls, compiler) -> NamedOrder | None:
+        """None where the script says no such order."""
+        if not words.SAID[0]:
+            return None
+        nodes = {id(h.node): h.node for h in compiler._declaring_handles() if h.node is not None}
+        before = [(n, said) for n in nodes.values() if (said := words.said(n)) is not None]
+        items = compiler.__dict__.get("presence_items", ())
+        if not before and not any(what == "beside" and v is not None for item, *_ in items for what, _, v in item._said()):
+            return None
+        return cls(compiler, before)
+
+    # -- what happens ------------------------------------------------------------------------------
+    def happens(self, edge, what: str, arg: tuple) -> None:
+        if what == "part":
+            self._sent(edge, *arg)
+        else:
+            (self.say if what == "beside" else self._takes)(*arg)
+
+    def say(self, nodes, said, things) -> None:
+        for n in nodes:
+            if n.casts is None:  # what an object casts goes with it (`effects.gather`)
+                o = self.of.setdefault(id(n), _Ordered(n))
+                o.said, o.things, o.its, o.fresh = said, things, None, True
+
+    def _takes(self, item, which: str, source: list, tops: list, stays: bool) -> None:
+        """`tops` come on, in the place of the nodes `source`, if any; `stays`: over those, which are there till `item` ends."""
+        for n in tops:
+            self.now.pop(id(n), None)
+        if not source:
+            return
+        tops = [n for n in tops if n.casts is None]
+        pairs = _pairs(item, which)
+        whole = {id(n) for n in [*source, *(a for a, _ in pairs)]}
+        gone = {id(x): x for n in [*source, *(a for a, _ in pairs)] for x in _subtree(n)}
+
+        def out_of(n: Node) -> list:
+            its = {id(x) for x in _subtree(n)}
+            found = [b for a, b in pairs if id(a) in its]
+            return found if 0 < len(found) < len(pairs) else tops
+
+        stays = stays and which == "start"
+        for o in self.of.values():
+            if o.its is not None and any(id(n) in gone for n in o.its):
+                new = [b for n in o.its if id(n) in gone for b in out_of(n)]
+                kept = [n for n in o.its if stays or id(n) not in gone]
+                o.its, o.fresh = list({id(n): n for n in [*kept, *new]}.values()), True
+        for o in [o for o in self.of.values() if id(o.node) in whole and o.said is not None]:
+            for n in out_of(o.node):
+                new = self.of.setdefault(id(n), _Ordered(n))
+                if new.said is None:
+                    new.said, new.things, new.its, new.fresh = o.said, o.things, o.its and list(o.its), True
+        if not stays:
+            self.now.update((k, out_of(n)) for k, n in gone.items())
+
+    def _sent(self, edge, node: Node, how: str) -> None:
+        """A part goes to the front or the back of the object it is drawn with (`presence._order_parts`)."""
+        row = self._row(node.parent)
+        row.remove(node)
+        if how == "back":
+            self.sent = (edge.order, self.sent[1] + 1 if self.sent[0] == edge.order else 0)
+        row.insert(self.sent[1] if how == "back" else len(row), node)
+
+    def _row(self, owner: Node) -> list:
+        if id(owner) not in self.rows:
+            self.rows[id(owner)] = list(self.c._as_said(sorted(owner.children, key=lambda n: n.base("paint_rank"))))
+        return self.rows[id(owner)]
+
+    # -- who lies where, once all of a moment has happened -----------------------------------------
+    def settle(self, edge, here: set, lies) -> None:
+        """`here`: the ids of the scene's own nodes on the stage; `lies(n)`: the `z_index` of a node, and of one of the
+        scene's own its place among them."""
+        self.here, self.lies = here, lies
+        for o in self.of.values():
+            if o.fresh:
+                o.host = None  # so that two that change places at one moment make no circle on the way
+        changed, rounds = True, 0
+        while changed and rounds <= len(self.of):  # what the pieces of one object lie beside may order those of another
+            changed, rounds = False, rounds + 1
+            for o in self.of.values():
+                if o.said is None:
+                    continue
+                o.its = o.its or self._begins(o)
+                if o.its is None:
+                    continue
+                if not o.fresh and len(o.its) < 2:
+                    continue
+                o.fresh, host = False, (self._host(o), o.said.behind)
+                if not _same(o.host, host):
+                    self._refuse(o, host[0])
+                    o.host, changed = host, True
+        for o in self.of.values() if edge is None else ():  # what comes on later is what the group holds by then
+            if o.its is None and o.said is not None:
+                o.things = things_of(o.said.by)
+        for o in self.of.values():
+            if not _same(o.host, o.steps[-1][2] if o.steps else None):
+                o.steps.append((self.moment, edge, o.host))
+        self.moment += 1
+        self._rank_groups(edge)
+
+    def _begins(self, o: _Ordered) -> list | None:
+        """The nodes `o` lies beside from now on; None while it or what it names is not on the stage."""
+        if not self._there(o.node):
+            return None
+        found = [_once(x for n in thing for x in self._followed(n)) for thing in o.things]
+        found = [(self._end(there, o), nodes) for nodes in found if (there := [n for n in nodes if self._there(n)])]
+        if not found:
+            return None
+        end = self._end([n for n, _ in found], o)
+        return next(nodes for n, nodes in found if n is end)
+
+    def _there(self, n: Node) -> bool:
+        while n.parent is not None and n.parent is not self.root:
+            n = n.parent
+        return id(n) in self.here
+
+    def _followed(self, n: Node, seen=()) -> list:
+        if id(n) not in self.now or any(n is x for x in seen):
+            return [n]
+        return [x for m in self.now[id(n)] for x in self._followed(m, (*seen, n))]
+
+    def _host(self, o: _Ordered) -> Node:
+        n = self._end([x for x in o.its if self._there(x)] or o.its, o)
+        shell = n.parent
+        if shell is None or shell.type_name != "Morphs":
+            return n
+        # Of what a Transform draws in a group of its own, the group, where that is the same place: it is no picture of
+        # the author's, and `o` stays when it goes.
+        others = [x for x in shell.children if x is not n and x.casts is None and id(x) not in self.of]
+        if id(shell) not in self.here or all((self._over(x, n) < 0) is not o.said.behind for x in others):
+            return shell
+        return n
+
+    def _end(self, nodes: list, o: _Ordered) -> Node:
+        """Of `nodes`, the one drawn last, or first for one that lies behind them."""
+        ids = {id(n) for n in nodes}
+        nodes = [n for n in nodes if not any(id(a) in ids for a in _above(n))]
+        best = nodes[0]
+        try:
+            for n in nodes[1:]:
+                if (self._over(n, best) < 0) is o.said.behind:
+                    best = n
+        except _Varies:
+            raise DiagnosticError(
+                "MANIM_FORM_UNSUPPORTED",
+                f"{o.said.written()}: which of the parts of {_spoken(o.said.by)} lies "
+                f"{'lowest' if o.said.behind else 'highest'} goes by a z_index that follows a value. Name the part it is to "
+                "lie beside", *o.said.site[:2]) from None
+        return best
+
+    # -- which of two is drawn over the other ------------------------------------------------------
+    def _over(self, a: Node, b: Node) -> int:
+        """1 where `a` is drawn over `b`, -1 where under it; neither holds the other."""
+        return self._along(self._way(a), self._way(b))
+
+    def _way(self, n: Node) -> list:
+        """From the scene down to `n`, `(side, node)` for each place on the way: 0 a place in a group, 1 one in front of the
+        node before it, -1 one behind that."""
+        o = self.of.get(id(n))
+        if o is not None and o.host is not None:
+            return [*self._way(o.host[0]), (-1 if o.host[1] else 1, n)]
+        return self._own(n)
+
+    def _own(self, n: Node) -> list:
+        up = n.parent
+        return [*(() if up is None or up is self.root else self._way(up)), (0, n)]
+
+    def _along(self, a: list, b: list) -> int:
+        for (side, m), (other, n) in zip(a, b):
+            if m is n:
+                continue
+            if side != other:
+                return 1 if side > other else -1
+            (z, at), (w, by) = self._key(m), self._key(n)
+            if z is not w and (isinstance(z, Expr) or isinstance(w, Expr)):
+                raise _Varies
+            if z is not w and z != w:
+                return 1 if z > w else -1
+            if side and m.parent is not n.parent:  # of several groups: as at their own places
+                return self._along(self._own(m), self._own(n))
+            return 1 if at > by else -1
+        if len(a) > len(b):  # `a` lies beside `b`
+            return -1 if a[len(b)][0] < 0 else 1
+        return 1 if b[len(a)][0] < 0 else -1
+
+    def _key(self, n: Node) -> tuple:
+        z, at = self.lies(n)
+        return z, at if at is not None else next(k for k, x in enumerate(self._row(n.parent)) if x is n)
+
+    def top(self, nid: int) -> int:
+        """The id of the one of the scene's own objects in whose place the node of that id, one of them too, is drawn."""
+        o = self.of.get(nid)
+        while o is not None and o.host is not None:
+            at = o.host[0]
+            o = next((x for n in (at, *_above(at)) if (x := self.of.get(id(n))) is not None and x.host is not None), None)
+            nid = id([at, *_above(at)][-1])
+        return nid
+
+    def _rank_groups(self, edge) -> None:
+        """Those beside one node on one side have a place among themselves, by their `paint_rank`; where they are of
+        several groups, whose ranks have nothing to do with one another, one that is told them apart."""
+        beside: dict[tuple, list] = {}
+        for o in self.of.values():
+            if o.host is not None:
+                beside.setdefault((id(o.host[0]), o.host[1]), []).append(o)
+        rank = {}
+        for its in beside.values():
+            if len({id(o.node.parent) for o in its}) > 1:
+                def compare(a, b) -> int:
+                    try:
+                        return self._along(self._own(a.node), self._own(b.node))
+                    except _Varies:
+                        return 0
+
+                rank.update({id(o.node): k for k, o in enumerate(sorted(its, key=cmp_to_key(compare)), 1)})
+        for k, o in self.of.items():
+            if rank.get(k, 0) != (o.ranks[-1][1] if o.ranks else 0):
+                o.ranks.append((edge, rank.get(k, 0)))
+
+    # -- what cannot be ----------------------------------------------------------------------------
+    def _refuse(self, o: _Ordered, host: Node) -> None:
+        """Refuses the order of `o` beside `host` where the picture has no place for it, at the author's line."""
+        n, y = o.node, _spoken(o.said.by)
+        o.told[id(host)] = o.said
+
+        def refuse(why: str, fix: str):
+            raise _refusal(o.said, n, why, fix)
+
+        if host is n:
+            refuse(f"y is x itself, or {y} holds it.", "Name another object.")
+        if any(a is n for a in _above(host)):
+            refuse(f"y, {_name(host)}, is a part of x, which is drawn as one.",
+                   "Say it of the parts of x, or name an object outside x.")
+        if any(a is host for a in _above(n)):
+            refuse(f"x is a part of y, {_name(host)}, which is drawn as one.",
+                   '`x.set_order("front")` puts it before the other parts and `x.set_order("back")` behind them; or name one of '
+                   "those parts.")
+        for m, name in (n, "x"), (host, "y"):
+            if found := self._not_flat(m):
+                refuse(f"{name}, {_name(m)}, {found[0]}.", f"{found[1]}.")
+        for a in _above(n):
+            if a is self.root or any(a is b for b in _above(host)):
+                break
+            if what := _acts(a):
+                refuse(f"x lies in {_name(a)}, {what}: it acts on the picture of all that the layer holds, and beside "
+                       f"{_name(host)} x would be out of that picture.",
+                       f"Put the two in one layer, or give the {what.split()[-1]} to a layer that x is not in.")
+        if (circle := self._circle(n, host)) is not None:
+            told = [f"{_name(m)} lies {'behind' if self.of[id(m)].said.behind else 'in front of'} {_name(self.of[id(m)].host[0])} "
+                    f"since {_line(self.of[id(m)].said.site)}" for m in circle]
+            refuse(f"y is {_name(host)}, and {', and '.join(told)}: a circle, in which none has a place.",
+                   "End the other order first, `y.set_order()`, or say both of x: `x.set_order(in_front_of=y)`, and later "
+                   "`x.set_order(behind=y)`.")
+
+    def _not_flat(self, n: Node) -> tuple | None:
+        """Why a node has no place in the drawing order of the picture, and what to do; None where it has one."""
+        world, flat = "where what is nearer the camera hides the rest", (Node.EMBEDDINGS["inherit"], Node.EMBEDDINGS["screen"])
+        if next((m.embedding for m in (n, *_above(n)) if m.embedding != flat[0]), flat[1]) != flat[1]:
+            return f"lies on a plane in the 3D world, {world}", "Move it nearer the camera or away from it"
+        held = _subtree(n)
+        if any(m.KIND == fb.NodeKind.Surface or m.embedding not in flat for m in held):
+            return f"holds what is drawn in the 3D world, {world}", "Name what is drawn on the screen alone"
+        if n.group_part in (fb.Part.Clip, fb.Part.Mask):
+            return f"is the {'clip' if n.group_part == fb.Part.Clip else 'mask'} of a layer, which is not drawn", "Name the layer"
+        if n.KIND not in _GROUPS | _DRAWN or not any(m.KIND in _DRAWN for m in held):
+            return "draws nothing", "Name what is drawn there"
+        return None
+
+    def _circle(self, n: Node, host: Node) -> list | None:
+        """The nodes whose orders lead from `host` back to `n`."""
+        ways, seen = [(host, [])], set()
+        while ways:
+            m, by = ways.pop()
+            if m is n:
+                return by
+            if id(m) in seen:
+                continue
+            seen.add(id(m))
+            if (o := self.of.get(id(m))) is not None and o.host is not None:
+                ways.append((o.host[0], [*by, m]))
+            if m.parent is not None:
+                ways.append((m.parent, by))
+        return None
+
+    # -- the package -------------------------------------------------------------------------------
+    def write(self) -> None:
+        its = [o for o in self.of.values() if any(h is not None for *_, h in o.steps) and _above(o.node)[-1:] == [self.root]]
+        self._open_circles(its)
+        for o in its:
+            n, base, steps = o.node, 0.0, []
+            for _, edge, host in o.steps:
+                k = 0.0 if host is None else float(n.beside(host[0], behind=host[1]))
+                if edge is None:
+                    base = k
+                else:
+                    steps.append((edge, k))
+            self.c.write_ranks(n, base, steps, skip_equal=True, prop="paint_order")
+            if o.ranks:
+                self._write_ranks(o)
+        for o in its:
+            for host, _ in o.node.order_by:
+                for a in _above(host):
+                    if a is self.root or any(a is b for b in _above(o.node)):
+                        break
+                    self._fade(a, o)
+        if self.c.only is None:
+            self._warn()
+
+    def _open_circles(self, its: list) -> None:
+        """No circle may be among all that nodes lie beside through the film, though none is there at any one time (a lies
+        over b, and later b over a: `core.nodes.Node.beside`). Where there is one, a node that lies beside another which is
+        ordered itself lies beside a mark in its stead, a group that draws nothing, next to that and wherever that is while
+        the order holds."""
+        while (circle := _circle(its)) is not None:
+            of = {id(o.node): o for o in its}
+            for (n, host), (h, beyond) in zip(circle, [*circle[1:], circle[0]]):
+                up = h.parent
+                if host is not None and beyond is not None and h.type_name != "Mark" and up.KIND in _GROUPS:
+                    break
+            else:
+                n, host = next((n, host) for n, host in circle if host is not None)
+                o = of[id(n)]
+                raise _refusal(
+                    o.told[id(host[0])], n, f"{_name(host[0])} is ordered by a part of {_name(n)}, or by what is ordered by one, "
+                    f"at another time of the film ({', '.join(_name(m) for m, _ in circle)}), and no package holds an order that "
+                    "goes both ways through two groups.", "Say both of one of them, `x.set_order(in_front_of=y)` and later "
+                    "`x.set_order(behind=y)`.")
+            o, by, behind = of[id(n)], of[id(h)], host[1]
+            mark = Group(type_name="Mark")
+            mark.site = o.node.site
+            for name in ("z_index", "paint_rank"):
+                fixed = not isinstance(h.base(name), Expr) and not h.clips(name)
+                setattr(mark, name, h.base(name) if fixed else h.read(name))
+            if up.KIND != fb.NodeKind.Group:
+                mark.set_layout_item(in_flow=False)
+            up.add(mark)
+            up.children.insert(next(k for k, c in enumerate(up.children) if c is h) + (not behind), up.children.pop())
+            its.append(m := _Ordered(mark))
+            edges = {k: edge for x in (o, by) for k, edge, _ in x.steps}
+            for k in sorted(edges):  # it lies where `h` does, while `o` lies beside it
+                at = _host_at(by, k) if _same(_host_at(o, k), host) else None
+                if not _same(at, m.steps[-1][2] if m.steps else None):
+                    m.steps.append((k, edges[k], at))
+            o.steps = [(k, edge, (mark, behind) if _same(x, host) else x) for k, edge, x in o.steps]
+            m.told, o.told[id(mark)] = by.told, o.told[id(h)]
+
+    def _write_ranks(self, o: _Ordered) -> None:
+        from palladion import expr as X
+
+        n = o.node
+        t = Tracker(label=f"place of {_name(n)} beside another")
+        t.site = n.site
+        base = next((float(k) for edge, k in o.ranks if edge is None), 0.0)
+        n.give(t, ("paint_rank",))
+        self.c.write_ranks(t, base, [(edge, float(k)) for edge, k in o.ranks if edge is not None], prop="value")
+        n.paint_rank = X.where(t.read("value", 0) > .5, t.read("value", 0), t.read("paint_rank"))
+        self.c.presence_trackers.append(t)
+
+    def _fade(self, a: Node, o: _Ordered) -> None:
+        """What lies in the picture of `a` by its order fades with it, so `a` fades as one."""
+        opacity = a.base("opacity")
+        if a.isolate or a.blend != fb.BlendMode.Normal or opacity == 1. and not isinstance(opacity, Expr) and not a.clips("opacity"):
+            return
+        mixes = next((m for m in _subtree(a)[1:] if m.blend != fb.BlendMode.Normal and m.casts is None), None)
+        if mixes is not None:
+            raise _refusal(o.said, o.node, f"y lies in {_name(a)}, which fades, and {_name(mixes)} in it is blended with what lies "
+                           "below it, so the two can't fade as one picture.", f"Put what {_name(a)} holds in a `P.Layer(...)`.")
+        if a.KIND == fb.NodeKind.Group:
+            a.isolate = True
+        else:
+            a.fades_as_one = True
+
+    def _warn(self) -> None:
+        import warnings
+
+        from .presence import OffScreenWarning
+
+        told = set()
+        for o in self.of.values():
+            if o.said is None or o.its is not None or id(o.said) in told or not self._there(o.node):
+                continue
+            told.add(id(o.said))
+            warnings.warn_explicit(OffScreenWarning(
+                f"{o.said.written()} names {_spoken(o.said.by)}, which is not on screen then or later, so nothing changes. "
+                "Show it (`FadeIn(y)`, `scene.add(y)`), or name what is there"), OffScreenWarning, *o.said.site[:2])
+
+
+def _same(a: tuple | None, b: tuple | None) -> bool:
+    return a is b or None not in (a, b) and a[0] is b[0] and a[1] == b[1]
+
+
+def _host_at(o: _Ordered, moment: int) -> tuple | None:
+    return next((host for k, _, host in reversed(o.steps) if k <= moment), None)
+
+
+def _circle(its: list) -> list | None:
+    """A circle among the nodes, each followed to its parent and to all it lies beside in the film: `(node, the host it is
+    followed to, None for its parent)`, each leading to the next and the last to the first."""
+    hosts = {id(o.node): [host for *_, host in o.steps if host is not None] for o in its}
+    done: set = set()
+    for o in its:
+        way, open_ = [[o.node, None, iter([*hosts[id(o.node)], None])]], {id(o.node)}
+        while way and id(o.node) not in done:
+            n, _, left = way[-1]
+            if (host := next(left, way)) is way:
+                done.add(id(n))
+                open_.discard(id(n))
+                way.pop()
+                continue
+            way[-1][1], to = host, n.parent if host is None else host[0]
+            if to is None or id(to) in done:
+                continue
+            if id(to) in open_:
+                first = next(k for k, (m, *_) in enumerate(way) if m is to)
+                return [(m, by) for m, by, _ in way[first:]]
+            open_.add(id(to))
+            way.append([to, None, iter([*hosts.get(id(to), ()), None])])
+    return None
+
+
+def _refusal(said, n: Node, why: str, fix: str) -> DiagnosticError:
+    return DiagnosticError("ORDER_INVALID", f"{said.written()}, x being {_name(n)}: {why}", *said.site[:2], fix=fix)
+
+
+def _pairs(item, which: str) -> list[tuple]:
+    """Of a morph, `(node, the node that is drawn in its place)` for each pair of shapes, at its start or its end."""
+    from palladion.morph.matching import TransformMatchingShapes
+    from palladion.morph.morphing import Morphing
+
+    if isinstance(item, TransformMatchingShapes):
+        item = item._morph if item._ready()[0] else None
+    if not isinstance(item, Morphing):
+        return []
+    kept = item._replaced() is item.target_mobject  # a copy of the source is drawn
+    ends = [((p.target if kept else p.source) if which == "start" else p.target, p.node) for p in item._ready()]
+    ends = [(e.handle.node, n) for e, n in ends if e.handle is not None and e.handle.node is not None and not e.point
+            and not (e.faded and which == "end")]
+    return ends if which == "start" else [(n, e) for e, n in ends]
+
+
+def _acts(a: Node) -> str | None:
+    """What a group does to the picture of all it holds as one, which a part of it that lies elsewhere can't take along."""
+    if any(c.casts == "blur" and object_of(c) is a for c in (a.parent.children if a.parent is not None else ())):
+        return "which is blurred"
+    if a.group_part == fb.Part.Mask:
+        return "which is a mask"
+    for c in a.children:
+        if c.group_part in (fb.Part.Clip, fb.Part.Mask):
+            return f"which has a {'clip' if c.group_part == fb.Part.Clip else 'mask'}"
+    return "which has a blend mode" if a.blend != fb.BlendMode.Normal else None
+
+
+def _above(n: Node) -> list[Node]:
+    out = []
+    while (n := n.parent) is not None:
+        out.append(n)
+    return out
+
+
+def _subtree(n: Node) -> list[Node]:
+    from .presence import _subtree as subtree
+
+    return subtree(n)
+
+
+def _once(nodes) -> list[Node]:
+    return list({id(n): n for n in nodes}.values())
+
+
+def _name(n: Node) -> str:
+    return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
+
+
+def _spoken(h) -> str:
+    from .presence import _spoken as spoken
+
+    return spoken(h)
+
+
+def _line(site) -> str:
+    return f"{str(site[0]).rsplit('/', 1)[-1]}:{site[1]}"
