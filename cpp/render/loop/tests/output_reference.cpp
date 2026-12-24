@@ -162,6 +162,27 @@ const Wide& wide(OutputTransform t) {
   return t == OutputTransform::Pq ? pq : t == OutputTransform::DisplayP3 ? p3 : rec709;
 }
 
+float curve_value(OutputTransform t, float light) {
+  const Wide& w = wide(t);
+  const float x = light > 0.0f ? std::min(light, float(definition(t).most)) : 0.0f;
+  int exponent = 0;
+  const double mantissa = 2.0 * std::frexp(double(x), &exponent);
+  const int at = x > 0.0f ? (exponent - 1 - definition(t).first) * kChords + int((mantissa - 1.0) * kChords) : 0;
+  const Chord& c = w.chords[std::size_t(std::clamp(at, 0, int(w.chords.size()) - 1))];
+  return x * c.slope + c.at0;
+}
+
+// The light of an encoded value in [0, 1], past the largest value an output takes too.
+double light_of(OutputTransform t, double v) {
+  if (t == OutputTransform::Rec709) return std::pow(v, 2.4);
+  if (t == OutputTransform::Pq) {
+    constexpr double m1 = 0.1593017578125, m2 = 78.84375, c1 = 0.8359375, c2 = 18.8515625, c3 = 18.6875;
+    const double y = std::pow(v, 1 / m2);
+    return std::pow(std::max(y - c1, 0.0) / (c2 - c3 * y), 1 / m1) * 10000 / 203;
+  }
+  return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+}
+
 float limited(float x) { return std::isnan(x) ? 0.0f : std::clamp(x, -65504.0f, 65504.0f); }
 
 Rgb value10(const Picture& p, std::uint32_t x, std::uint32_t y, OutputTransform t = OutputTransform::Srgb) {
@@ -199,15 +220,7 @@ std::array<float, 3> output_value(OutputTransform t, const float* linear) {
   const Wide& w = wide(t);
   const float r = limited(linear[0]), g = limited(linear[1]), b = limited(linear[2]);
   std::array<float, 3> out{};
-  for (int i = 0; i < 3; ++i) {
-    const float light = (r * w.matrix[i][0] + g * w.matrix[i][1]) + b * w.matrix[i][2];
-    const float x = light > 0.0f ? std::min(light, float(definition(t).most)) : 0.0f;
-    int exponent = 0;
-    const double mantissa = 2.0 * std::frexp(double(x), &exponent);
-    const int at = x > 0.0f ? (exponent - 1 - definition(t).first) * kChords + int((mantissa - 1.0) * kChords) : 0;
-    const Chord& c = w.chords[std::size_t(std::clamp(at, 0, int(w.chords.size()) - 1))];
-    out[std::size_t(i)] = x * c.slope + c.at0;
-  }
+  for (int i = 0; i < 3; ++i) out[std::size_t(i)] = curve_value(t, (r * w.matrix[i][0] + g * w.matrix[i][1]) + b * w.matrix[i][2]);
   return out;
 }
 
@@ -256,25 +269,86 @@ std::vector<std::uint8_t> nv12(const Picture& p) {
   return out;
 }
 
-std::vector<std::uint16_t> p010(const Picture& p, SumOrder order, OutputTransform output) {
-  const Weights by = output == OutputTransform::Pq ? kBt2020 : Weights{};
+float brightness(OutputTransform t, const std::array<float, 3>& rgb) {
+  constexpr int kSteps = 256;
+  using Lights = std::array<float, kSteps + 1>;
+  static const auto make = [](OutputTransform t) {
+    Lights out{};
+    for (int i = 0; i <= kSteps; ++i) out[std::size_t(i)] = float(light_of(t, double(i) / kSteps));
+    return out;
+  };
+  static const std::array<Lights, 4> all{make(OutputTransform::Srgb), make(OutputTransform::Rec709), make(OutputTransform::DisplayP3),
+                                         make(OutputTransform::Pq)};
+  const Lights& lights_of = all[t == OutputTransform::Srgb ? 0 : t == OutputTransform::Rec709 ? 1 : t == OutputTransform::DisplayP3 ? 2 : 3];
+  const auto light = [&](float v) {
+    const float at = std::clamp(v, 0.0f, 1.0f) * float(kSteps);
+    const int i = std::min(int(at), kSteps - 1);
+    const float a = lights_of[std::size_t(i)], b = lights_of[std::size_t(i) + 1];
+    return a + (b - a) * (at - float(i));
+  };
+  if (t == OutputTransform::Srgb)
+    return srgb_value((light(rgb[0]) * 0.2126f + light(rgb[1]) * 0.7152f) + light(rgb[2]) * 0.0722f);
+  const auto weight = lights(definition(t).primaries)[1];
+  return curve_value(t, (light(rgb[0]) * float(weight[0]) + light(rgb[1]) * float(weight[1])) + light(rgb[2]) * float(weight[2]));
+}
+
+std::vector<std::uint16_t> p010(const Picture& p, OutputTransform output) {
+  const bool top_left = output == OutputTransform::Pq;
+  const Weights by = top_left ? kBt2020 : Weights{};
   const std::uint32_t w = p.width + (p.width & 1), h = p.height + (p.height & 1);
   std::vector<std::uint16_t> out(std::size_t(w) * h * 3 / 2);
+  struct Colour {
+    float r = 0, b = 0;
+  };
+  Row y_row = luma_row(by);
+  for (float* v : {&y_row.r, &y_row.g, &y_row.b, &y_row.offset}) *v *= 4.0f;
+  const auto colour = [&](Rgb v) {
+    const float y = ((v.r * y_row.r + v.g * y_row.g) + v.b * y_row.b) * float(1.0 / 876.0);
+    return Colour{v.r - y, v.b - y};
+  };
+  std::vector<Colour> blocks(std::size_t(w / 2) * (h / 2));
+  for (std::uint32_t y = 0; y < h; y += 2)
+    for (std::uint32_t x = 0; x < w; x += 2) {
+      const auto at = [&](std::uint32_t i, std::uint32_t j) { return value10(p, x + i, y + j, output); };
+      const Rgb s = top_left ? sited(p, x, y, output) : add(add(at(0, 0), at(0, 1)), add(at(1, 0), at(1, 1)));
+      const Rgb mean{s.r * 0.25f, s.g * 0.25f, s.b * 0.25f};
+      blocks[std::size_t(y / 2) * (w / 2) + x / 2] = colour(mean);
+      const std::size_t to = std::size_t(h + y / 2) * w + x;
+      out[to] = sample_of(cb_row(by), mean.r, mean.g, mean.b);
+      out[to + 1] = sample_of(cr_row(by), mean.r, mean.g, mean.b);
+    }
+  const float red = float(by.kr / by.kg()), blue = float(by.kb / by.kg());
+  const auto inside = [&](int i, int j) { return i >= 0 && j >= 0 && i < int(w / 2) && j < int(h / 2); };
+  const auto block = [&](int i, int j) { return blocks[std::size_t(j) * (w / 2) + std::size_t(i)]; };
+  const auto minus = [](Colour a, Colour b) { return Colour{a.r - b.r, a.b - b.b}; };
+  const auto lesser = [](float a, float b) { return a > 0 ? std::max(std::min(a, b), 0.0f) : std::min(std::max(a, b), 0.0f); };
   for (std::uint32_t y = 0; y < h; ++y)
     for (std::uint32_t x = 0; x < w; ++x) {
       const Rgb v = value10(p, x, y, output);
-      out[std::size_t(y) * w + x] = sample_of(luma_row(by), v.r, v.g, v.b);
-    }
-  for (std::uint32_t y = 0; y < h; y += 2)
-    for (std::uint32_t x = 0; x < w; x += 2) {
-      const Rgb a0 = value10(p, x, y, output), a1 = value10(p, x + 1, y, output), b0 = value10(p, x, y + 1, output),
-                b1 = value10(p, x + 1, y + 1, output);
-      const Rgb s = output == OutputTransform::Pq ? sited(p, x, y, output)
-                    : order == SumOrder::Columns  ? add(add(a0, b0), add(a1, b1))
-                                                  : add(add(add(a0, a1), b0), b1);
-      const std::size_t at = std::size_t(h + y / 2) * w + x;
-      out[at] = sample_of(cb_row(by), s.r * 0.25f, s.g * 0.25f, s.b * 0.25f);
-      out[at + 1] = sample_of(cr_row(by), s.r * 0.25f, s.g * 0.25f, s.b * 0.25f);
+      const int bx = int(x / 2), by_ = int(y / 2), dx = x % 2 || top_left ? 1 : -1, dy = y % 2 || top_left ? 1 : -1;
+      const float wx = !top_left ? 0.25f : x % 2 ? 0.5f : 0.0f, wy = !top_left ? 0.25f : y % 2 ? 0.5f : 0.0f;
+      const Colour own = block(bx, by_), is = colour(v);
+      const auto known = [&](int i, int j) { return inside(i, j) && i / 8 == bx / 8 && j / 8 == by_ / 8; };
+      const auto change = [&](int i, int j, std::uint32_t other_x, std::uint32_t other_y) {
+        if (!inside(bx + i, by_ + j)) return Colour{};
+        if (known(bx + i, by_ + j)) return minus(block(bx + i, by_ + j), own);
+        if (!inside(bx - i, by_ - j)) return Colour{};
+        const Colour rise = minus(is, colour(value10(p, other_x, other_y, output))), before = minus(own, block(bx - i, by_ - j));
+        return Colour{lesser(2 * rise.r, before.r), lesser(2 * rise.b, before.b)};
+      };
+      const Colour side = change(dx, 0, x ^ 1, y), above = change(0, dy, x, y ^ 1);
+      const Colour both = known(bx + dx, by_ + dy) ? minus(block(bx + dx, by_ + dy), own) : Colour{side.r + above.r, side.b + above.b};
+      const float a = wx * (1 - wy), b = (1 - wx) * wy, c = wx * wy;
+      const float off_r = (own.r + ((side.r * a + above.r * b) + both.r * c)) - is.r;
+      const float off_b = (own.b + ((side.b * a + above.b * b) + both.b * c)) - is.b;
+      float more = 0;
+      if (off_r != 0 || off_b != 0) {
+        const Rgb seen{v.r + off_r, v.g - (off_r * red + off_b * blue), v.b + off_b};
+        const float want = brightness(output, {v.r, v.g, v.b});
+        for (int k = 0; k < 2; ++k) more += want - brightness(output, {seen.r + more, seen.g + more, seen.b + more});
+      }
+      const float code = ((v.r * y_row.r + v.g * y_row.g) + v.b * y_row.b) + y_row.offset + more * 876.0f;
+      out[std::size_t(y) * w + x] = std::uint16_t(std::uint16_t(std::clamp(std::floor(code + 0.5f), 64.0f, 940.0f)) << 6);
     }
   return out;
 }

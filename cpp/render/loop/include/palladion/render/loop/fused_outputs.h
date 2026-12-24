@@ -70,10 +70,12 @@ struct alignas(16) FusedPlanes {
   std::uint32_t extent, chunk, flags, records;
   std::uint64_t ow, s, edge, luma, chroma;
 };
-/// csFusedRgba32, csFusedBlocks32, csFusedBlocks10 and csFusedBlocksWide, for Vulkan. On L4 (n4-view3d-fusedtime-time at ef120270e, natural clocks, 4K, a 3D
+/// csFusedRgba32 and csFusedBlocks32, for Vulkan. On L4 (n4-view3d-fusedtime-time at ef120270e, natural clocks, 4K, a 3D
 /// scene) 32x2 against the narrow groups below took 2.52 ms against 6.55 for RGBA8 into host memory, 0.97 against 2.47
 /// for NV12 there, and 0.43 against 0.40 for the linear plane in device memory.
 inline constexpr std::uint32_t kFusedWideGroup[2] = {32, 2};
+/// csFusedBlocks10 and csFusedBlocksWide: eight squares of kLumaSquare.
+inline constexpr std::uint32_t kFusedWideGroup10[2] = {32, 8};
 inline constexpr std::uint32_t kFusedRgba8Group[2] = {8, 8};
 inline constexpr std::uint32_t kFusedBlocksGroup[2] = {8, 4};
 inline constexpr std::uint32_t kFusedWordsGroup[2] = {64, 1};

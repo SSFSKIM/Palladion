@@ -168,7 +168,7 @@ PassTemplate pass(FusedOutput o, gpu::DeviceClass cls, std::vector<UseTemplate> 
   if (planar(o)) write(0), write(1);
   else write(SlotRef::kAll);
   p.cost = fused_output_cost(o, cls);
-  p.cut = CutAxis{output_axis(kind_of(o)), linear(o) ? cells(backdrop).pairs() : 1, std::nullopt};
+  p.cut = CutAxis{output_axis(kind_of(o)), finest_pairs(bits_of(o), linear(o) ? &cells(backdrop) : nullptr), std::nullopt};
   return p;
 }
 
@@ -245,7 +245,7 @@ void record(FusedOutput o, RecordContext& c, std::size_t first,
     const bool words = o == FusedOutput::Nv12 && !whole_words(x.width);
     const bool square = shaded && linear(o);
     const bool wide = !square && (linear(o) || (!words && c.device.deviceClass() == gpu::DeviceClass::VulkanCore));
-    const auto& group = wide                      ? abi::kFusedWideGroup
+    const auto& group = wide                      ? (bits_of(o) == 10 ? abi::kFusedWideGroup10 : abi::kFusedWideGroup)
                         : o == FusedOutput::Rgba8 ? abi::kFusedRgba8Group
                         : words                   ? abi::kFusedWordsGroup
                         : square                  ? abi::kShadedBlocksGroup

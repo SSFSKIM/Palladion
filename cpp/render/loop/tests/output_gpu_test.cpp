@@ -310,7 +310,7 @@ TEST(OutputKindsGpu, EveryKindEqualsTheReference) {
       EXPECT_EQ(first_difference(g.luma, planes.luma), "") << "luma";
       EXPECT_EQ(first_difference(g.chroma, planes.chroma), "") << "chroma";
       const auto ten = samples_of(got.bytes["engine.out.surface10"]);
-      EXPECT_EQ(first_difference(ten, reference::p010(pic, reference::SumOrder::Rows)), "") << "10 bits";
+      EXPECT_EQ(first_difference(ten, reference::p010(pic)), "") << "10 bits";
       EXPECT_TRUE(std::ranges::all_of(ten, [](std::uint16_t v) { return v % 64 == 0; }));
       if (x.width >= 64) {  // the 8-bit codes moved up are another picture
         std::vector<std::uint16_t> eight;
@@ -394,10 +394,10 @@ TEST(OutputKindsGpu, TheOutputsBesideSrgbEqualTheReference) {
           Captured got;
           ASSERT_NO_FATAL_FAILURE(run(*dev, reg, pl, pic, ns, got, name.c_str()));
           const auto& ten = got.bytes["engine.out.surface10"];
-          const auto want = reference::p010(pic, one ? reference::SumOrder::Columns : reference::SumOrder::Rows, t);
+          const auto want = reference::p010(pic, t);
           if (!one) {
             EXPECT_EQ(first_difference(samples_of(ten), want), "");
-            if (x.width >= 64) EXPECT_NE(first_difference(samples_of(ten), reference::p010(pic, reference::SumOrder::Rows)), "");
+            if (x.width >= 64) EXPECT_NE(first_difference(samples_of(ten), reference::p010(pic)), "");
             continue;
           }
           const Extent e = even_extent(x.width, x.height);

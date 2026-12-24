@@ -7,7 +7,9 @@ its two knots (writeFinal's function, in binary64), held as its slope and its va
 0.0031308 the encoding is linear, so the first segments, and what lies below them, have its law exactly.
 
 The chord lies below the curve by at most 2.4e-5, 0.02 of a code of 10 bits. cpp/render/loop/tests/output_test.cpp makes
-the table again from this definition and measures the error. python3 shaders/loop/srgb_segments.py > srgb_segments.slang
+the table again from this definition and measures the error.
+
+After them the encoding's inverse, in binary64, at 257 equal steps of the encoded value from 0 to 1 (samples10.slang). python3 shaders/loop/srgb_segments.py > srgb_segments.slang
 """
 import struct
 
@@ -18,8 +20,18 @@ def encode(x):
     return 12.92 * x if x <= 0.0031308 else 1.055 * x ** (1.0 / 2.4) - 0.055
 
 
+def decode(v):
+    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+
 def bits(x):
     return struct.unpack("<I", struct.pack("<f", x))[0]
+
+
+def table(words):
+    for i in range(0, len(words), 8):
+        print("    " + ", ".join(f"0x{w:08x}u" for w in words[i:i + 8]) + ",")
+    print("};")
 
 
 def main():
@@ -34,9 +46,10 @@ def main():
     print("// kSrgbSegmentFirst + i: the bit patterns of its slope and of its value at 0.")
     print(f"static const int kSrgbSegmentFirst = {first}, kSrgbSegments = {len(words) // 2};")
     print(f"static const uint kSrgbSegment[{len(words)}] = {{")
-    for i in range(0, len(words), 8):
-        print("    " + ", ".join(f"0x{w:08x}u" for w in words[i:i + 8]) + ",")
-    print("};")
+    table(words)
+    print("// The bit pattern of the light of the encoded value i / 256.")
+    print("static const uint kSrgbLight[257] = {")
+    table([bits(decode(i / 256)) for i in range(257)])
 
 
 if __name__ == "__main__":

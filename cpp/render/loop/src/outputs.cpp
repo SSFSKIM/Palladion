@@ -88,7 +88,7 @@ Fragment plan(Out k, const PlanContext& pc) {
     p.uses.push_back({SlotRef::output(), Write, gpu::kStageCompute});
   }
   p.cost = cost_of(k, pc.device_class);
-  p.cut = CutAxis{output_axis(kind_of(k)), linear(k) ? kWideCells.pairs() : 1, std::nullopt};
+  p.cut = CutAxis{output_axis(kind_of(k)), finest_pairs(bits_of(k), linear(k) ? &kWideCells : nullptr), std::nullopt};
   Fragment f;
   if (linear(k)) {
     p.uses.push_back({SlotRef::own(0), Write, gpu::kStageCompute});
@@ -192,7 +192,7 @@ void record(Out k, RecordContext& c) {
       p.output = block;
       p.pitch = linear(k) ? surface_pitch(c.width, bits_of(k)) : x.width;
       const bool packed = linear(k) || (vk && packable(x.width));
-      const auto& group = packed ? abi::kWideGroup : abi::kNv12Group;
+      const auto& group = !packed ? abi::kNv12Group : bits_of(k) == 10 ? abi::kWideGroup10 : abi::kWideGroup;
       const auto threads = packed ? (x.width + 3) / 4 : nv12_threads(x.width);
       e->dispatch(c.pipelines[packed && k == Out::Nv12 ? 1 : 0], &p, sizeof p, groups(threads, group[0]), groups(units, group[1]));
     } else {

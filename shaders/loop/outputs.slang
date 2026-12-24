@@ -125,38 +125,41 @@ void csPack32(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thre
     closeCell<64>(gNv12.cells, part, thread, cellOf(group.xy));
 }
 
-// csPack32 for 10-bit samples.
-[shader("compute")]
-[numthreads(32, 2, 1)]
-void csPack10(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
+// csPack32 for 10-bit samples (samples10.slang), in groups of eight squares; a chunk starts at a square's first row.
+void pack10<P : IPicture, S : IShown>(P picture, S shown, uint2 t, uint2 group, uint2 place, uint thread) {
+    const uint stride = gNv12.pitch / 4u, pair = gNv12.pair0 + t.y;
+    const bool mine = blockInside(t, 7u);
+    Block42 b;
+    if (mine) {
+        b = block42(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), shown.topLeft(), t.x * 4u, pair * 2u);
+        keep42<64>(gNv12.rows, b, place);
+    }
+    GroupMemoryBarrierWithGroupSync();
     uint2 part = uint2(0u);
-    if (blockInside(t.xy, 7u)) {
-        const uint stride = gNv12.pitch / 4u, pair = gNv12.pair0 + t.y;
-        const Stored picture = { gNv12.picture };
+    if (mine) {
+        const uint2 first = uint2(t.x * 2u, pair) - place * uint2(2u, 1u), whole = uint2(gNv12.width, gNv12.height) / 2u;
         uint2 words[3];
-        p010Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows, gNv12.bytes, stride,
-                  gNv12.height * stride, pair, t.x, words);
+        write42<64>(shown, gNv12.rows, b, place, int2(first), int2(whole), gNv12.bytes, stride, gNv12.height * stride, pair, t.x, words);
         part = cellPart10(uint2(t.x, pair), words);
     }
-    closeCell<64>(gNv12.cells, part, thread, cellOf(group.xy));
+    const uint across = (gNv12.width + 127u) / 128u, row = gNv12.pair0 / 2u + 4u * group.y;
+    closeCells<64, 4>(gNv12.cells, part, thread, row * across + group.x, across, (gNv12.height + 3u) / 4u - row);
+}
+[shader("compute")]
+[numthreads(32, 8, 1)]
+void csPack10(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 place : SV_GroupThreadID, uint thread : SV_GroupIndex) {
+    const Stored picture = { gNv12.picture };
+    const ShownSrgb shown = {};
+    pack10(picture, shown, t.xy, group.xy, place.xy, thread);
 }
 
 // csPack10 for the outputs beside sRGB.
 [shader("compute")]
-[numthreads(32, 2, 1)]
-void csPackWide(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
-    uint2 part = uint2(0u);
-    if (blockInside(t.xy, 7u)) {
-        const uint stride = gNv12.pitch / 4u, pair = gNv12.pair0 + t.y;
-        const uint2 source = uint2(gNv12.srcWidth, gNv12.srcHeight);
-        const OutputBlock output = { gNv12.output, 0u };
-        const StoredWide picture = { gNv12.picture, output };
-        uint2 words[3];
-        if (sitedTopLeft(output)) p010Sited(picture, source, gNv12.rows, gNv12.bytes, stride, gNv12.height * stride, pair, t.x, words);
-        else p010Block(picture, source, gNv12.rows, gNv12.bytes, stride, gNv12.height * stride, pair, t.x, words);
-        part = cellPart10(uint2(t.x, pair), words);
-    }
-    closeCell<64>(gNv12.cells, part, thread, cellOf(group.xy));
+[numthreads(32, 8, 1)]
+void csPackWide(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 place : SV_GroupThreadID, uint thread : SV_GroupIndex) {
+    const ShownOutput shown = { { gNv12.output, 0u } };
+    const StoredWide picture = { gNv12.picture, shown.o };
+    pack10(picture, shown, t.xy, group.xy, place.xy, thread);
 }
 
 // ---- NV12 into an encoder surface's planes ------------------------------------------------------------------------
@@ -189,24 +192,32 @@ void csPlanes(uint3 t : SV_DispatchThreadID) {
                 uint2(t.x, gPlanes.pair0 + t.y));
 }
 
-// csPlanes for 10-bit samples.
+// csPlanes for 10-bit samples (samples10.slang): a group is a square, and a chunk starts at one's first row.
+void planes10<P : IPicture, S : IShown>(P picture, S shown, uint2 t, uint2 place) {
+    const bool mine = t.y < gPlanes.pairs && t.x * 2u < gPlanes.width;
+    const uint2 block = uint2(t.x, gPlanes.pair0 + t.y);
+    Block22 b;
+    if (mine) {
+        b = block22(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), shown.topLeft(), block);
+        keepColour<8>(place, colourOf(gPlanes.rows, b.sum * 0.25));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const Place at = { place, int2(block - place), int2(uint2(gPlanes.width, gPlanes.height) / 2u) };
+    if (mine) write22(shown, gPlanes.rows, b, at, gPlanes.luma, gPlanes.chroma, block);
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csPlanes10(uint3 t : SV_DispatchThreadID) {
-    if (t.y >= gPlanes.pairs || t.x * 2u >= gPlanes.width) return;
+void csPlanes10(uint3 t : SV_DispatchThreadID, uint3 place : SV_GroupThreadID) {
     const Stored picture = { gPlanes.picture };
-    planes10Block(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), gPlanes.rows, gPlanes.luma, gPlanes.chroma,
-                  uint2(t.x, gPlanes.pair0 + t.y));
+    const ShownSrgb shown = {};
+    planes10(picture, shown, t.xy, place.xy);
 }
 
 // csPlanes10 for the outputs beside sRGB.
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csPlanesWide(uint3 t : SV_DispatchThreadID) {
-    if (t.y >= gPlanes.pairs || t.x * 2u >= gPlanes.width) return;
-    const uint2 source = uint2(gPlanes.srcWidth, gPlanes.srcHeight), block = uint2(t.x, gPlanes.pair0 + t.y);
-    const OutputBlock output = { gPlanes.output, 0u };
-    const StoredWide picture = { gPlanes.picture, output };
-    if (sitedTopLeft(output)) planes10Sited(picture, source, gPlanes.rows, gPlanes.luma, gPlanes.chroma, block);
-    else planes10Block(picture, source, gPlanes.rows, gPlanes.luma, gPlanes.chroma, block);
+void csPlanesWide(uint3 t : SV_DispatchThreadID, uint3 place : SV_GroupThreadID) {
+    const ShownOutput shown = { { gPlanes.output, 0u } };
+    const StoredWide picture = { gPlanes.picture, shown.o };
+    planes10(picture, shown, t.xy, place.xy);
 }
