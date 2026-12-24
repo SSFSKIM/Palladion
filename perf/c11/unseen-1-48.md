@@ -39,6 +39,8 @@ in it, which had no video before. Without it, it takes 14.0 s, as it did.
 - **Blur costs these shots 2.3 to 4.8 times their time,** most in `kirchhoff` and `forces`, which have labels over the 3D.
   It is half a frame of shutter, on in finished videos since #885, for frames with 3D in them only. `--shutter-steps 1`
   leaves it out. At 4K only the default was timed: `forces` and the four of 3D take 2.2 to 2.9 times what they took before.
+  In all seven shots each frame's 3D is drawn from two views and every pixel's motion looked up between them; none falls back to eight
+  pictures. Labels that move over it are described at all eight moments, which costs the processors: four of five frames of `kirchhoff`, two of three of `forces`.
 - **What the landing gained shows without it:** `kirchhoff` 29.4 → 3.5 s, `container_port` 53.8 → 9.4
   ([formula surfaces share their nodes](https://github.com/SSFSKIM/Palladion/pull/869)), and `cats` 111.6 → 50.7
   ([long lists of see-through surfaces](https://github.com/SSFSKIM/Palladion/pull/880)). A part of `container_port`'s 53.8 was the
