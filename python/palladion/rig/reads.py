@@ -9,7 +9,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Tracker
-from palladion.mobject.membership import _PROBE, _affine
+from palladion.mobject.membership import _PROBE, _affine, _is_root
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, point
 
@@ -44,6 +44,19 @@ def now(values, what: str) -> np.ndarray:
     return np.array(out, dtype=float).reshape(a.shape)
 
 
+def is_scene(node) -> bool:
+    """Whether what lies in a node has the scene's coordinates: its root's, and the 2D camera's view of it."""
+    from palladion.timeline.view import VIEW_TYPE
+
+    return _is_root(node) or node.type_name == VIEW_TYPE and node.parent is not None and _is_root(node.parent)
+
+
+def as_it_begins(value) -> float:
+    """What an expression is as the film begins."""
+    with np.errstate(all="ignore"):
+        return float(_reader()("a place", None).value(value, None))
+
+
 @functools.cache
 def _reader():
     from palladion.plot.regions import _AtBase  # which imports half the library
@@ -65,7 +78,7 @@ def _reader():
             from palladion.timeline.settled import _world
 
             h = getattr(target, "group", None) or getattr(target.node, "_palladion_owner", None)
-            if h is None or target.frame is not None or target.channel not in ("world", "anchor_box", "points_box"):
+            if h is None or not (target.frame is None or is_scene(target.frame)) or target.channel not in ("world", "anchor_box", "points_box"):
                 return super()._read(target, frame)
             if self.state is not None:
                 h = self.state.answer(h, "get_center") or h
