@@ -54,6 +54,19 @@ SAMPLES.update({  # M4's warps
     "MatrixTransform": lambda cls: cls([[1, 1], [0, 1]], _path()),
     "ApplyWave": _one,
 })
+
+
+def _typed(cls):
+    from palladion.mobject import using_measure_provider
+    from palladion.text import Text
+    from palladion.text.tests.conftest import Letters
+
+    with using_measure_provider(Letters()):
+        return cls(Text("ab"))
+
+
+SAMPLES.update({name: _typed for name in ("AddTextLetterByLetter", "RemoveTextLetterByLetter", "AddTextWordByWord",
+                                          "TypeWithCursor", "UntypeWithCursor")})
 SAMPLES["PhaseFlow"] = lambda cls: cls(lambda p: p * 0.5, _path())
 SAMPLES.update({  # V5 M3's morphs
     "TransformFromCopy": lambda cls: cls(_path(), _path()),
