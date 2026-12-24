@@ -1,0 +1,49 @@
+// Triangles in a tree of boxes, asked whether a segment meets them, and points strewn over them.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <vector>
+
+namespace palladion::names {
+
+using Vec2 = std::array<double, 2>;
+using Vec3 = std::array<double, 3>;
+
+class Solid {
+ public:
+  Solid() = default;
+  /// Positions, three numbers each, and triangles, three positions each. Triangles without area, or with a number that
+  /// isn't finite, are left out.
+  Solid(std::span<const float> positions, std::span<const std::uint32_t> triangles);
+
+  bool empty() const { return triangles_.empty(); }
+  /// The corners of its box; meaningless for an empty one.
+  const Vec3& low() const { return low_; }
+  const Vec3& high() const { return high_; }
+
+  /// Whether the segment meets a triangle, of either side, strictly between its ends. Where `counts` is given, only a
+  /// meeting it accepts is one (it is told the point): what a cutter took away meets nothing.
+  bool meets(const Vec3& from, const Vec3& to, const std::function<bool(const Vec3&)>* counts = nullptr) const;
+
+  /// `count` points spread evenly over its area, the same ones every time. The first few of them are spread too.
+  std::vector<Vec3> strewn(std::size_t count) const;
+  /// Its farthest points along 26 ways, so that what is found of its reach from points is right for its corners too.
+  std::vector<Vec3> farthest() const;
+
+ private:
+  struct Box {
+    std::array<float, 3> low, high;
+    std::uint32_t first;  // of a leaf its first triangle, else the second of its two boxes (the first comes next)
+    std::uint32_t count;  // of a leaf's triangles; 0 for no leaf
+  };
+  struct Triangle {
+    std::array<float, 3> corner, u, v;
+  };
+  std::vector<Box> boxes_;
+  std::vector<Triangle> triangles_;
+  Vec3 low_{}, high_{};
+};
+
+}  // namespace palladion::names
