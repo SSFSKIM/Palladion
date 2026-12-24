@@ -156,6 +156,14 @@ struct Maker {
   std::map<std::uint32_t, standing::Seen> apart{};         // the nodes laid down otherwise than by the view group: their maps
   std::vector<std::uint32_t> in_world{};                   // the nodes in the world, left out of this picture, in paint order
 
+  // Who is painted beside another node and not in its own place (package.fbs Node.order_by): by that node, those directly
+  // before and directly after it, in order; and by themselves.
+  std::map<std::uint32_t, std::array<std::vector<std::uint32_t>, 2>> beside{};
+  std::map<std::uint32_t, std::uint32_t> away{};
+  std::vector<std::uint32_t> inside{};                     // the nodes whose subtrees are being drawn, from the outermost
+  // The nodes whose Opacity, and whose LayerOpacity, the groups that are being drawn have already.
+  std::vector<std::uint32_t> faded{}, layered{};
+
   const S::Node& node(std::uint32_t i) const { return *c.nodes()->Get(i); }
   std::string name(std::uint32_t i) const {
     const S::Node& n = node(i);
@@ -563,14 +571,22 @@ struct Maker {
   // source's own Opacity left out. A mask takes no opacity from above it.
   // It ends at a group whose draws blend among themselves alone, whose picture has what is above.
   double opacity_of(std::uint32_t i) const {
-    if (of != Of::Soft && of != Of::Layer) return scene.nodes[i].within;
+    if (of != Of::Soft && of != Of::Layer && away.empty()) return scene.nodes[i].within;
     double v = 1;
-    for (std::uint32_t k = i; k != card; k = std::uint32_t(node(k).parent())) {
-      if (k != i && fades(k)) break;
-      v *= property(k, S::PropertyId::Opacity);
-      if (node(k).part() == S::Part::Mask) break;
-    }
+    for (std::uint32_t k : fading(i))
+      if (std::find(faded.begin(), faded.end(), k) == faded.end()) v *= property(k, S::PropertyId::Opacity);
     return v;
+  }
+  // The nodes whose Opacity each draw of node i has, or the picture of i if it is such a group.
+  std::vector<std::uint32_t> fading(std::uint32_t i) const {
+    std::vector<std::uint32_t> all;
+    const bool part = of == Of::Soft || of == Of::Layer;
+    for (std::int32_t k = std::int32_t(i); k >= 0 && !(part && std::uint32_t(k) == card); k = node(std::uint32_t(k)).parent()) {
+      if (k != std::int32_t(i) && fades(std::uint32_t(k))) break;
+      all.push_back(std::uint32_t(k));
+      if (node(std::uint32_t(k)).part() == S::Part::Mask) break;
+    }
+    return all;
   }
   bool fades(std::uint32_t i) const {
     const bool masked = std::any_of(children[i].begin(), children[i].end(), [&](std::uint32_t k) { return node(k).part() == S::Part::Mask; });
@@ -822,13 +838,78 @@ struct Maker {
     throw Refused("a blend mode without a name");
   }
 
+  // Siblings in order, each with those that are painted beside it.
+  void in_order(std::vector<std::uint32_t> nodes, std::uint32_t group, const std::vector<std::uint32_t>& clips) {
+    sort(nodes);
+    for (std::uint32_t i : nodes)
+      if (!away.contains(i)) with_beside(i, group, clips);
+  }
+  void with_beside(std::uint32_t i, std::uint32_t group, const std::vector<std::uint32_t>& clips) {
+    const auto it = beside.find(i);
+    if (it != beside.end())
+      for (std::uint32_t k : it->second[0]) with_beside(k, group, clips);
+    if (away.contains(i))
+      visitor(i, group, clips);
+    else
+      subtree(i, group, clips);
+    if (it != beside.end())
+      for (std::uint32_t k : it->second[1]) with_beside(k, group, clips);
+  }
+  // A node that is painted beside another is in the pictures that hold that one's place. Of the nodes above itself that
+  // don't, it keeps what fades their pictures, for what it draws as one, but nothing twice.
+  void visitor(std::uint32_t i, std::uint32_t group, const std::vector<std::uint32_t>& clips) {
+    if (!scene.nodes[i].visible) return;
+    const auto in = [](const std::vector<std::uint32_t>& all, std::uint32_t k) { return std::find(all.begin(), all.end(), k) != all.end(); };
+    std::vector<std::uint32_t> opacities, layers_over;
+    double left = 1;
+    bool own = false, past = false, under = of != Of::Soft && of != Of::Layer;
+    for (std::int32_t a = node(i).parent(); a >= 0; a = node(std::uint32_t(a)).parent()) {
+      const std::uint32_t k = std::uint32_t(a);
+      if ((of == Of::Soft || of == Of::Layer) && k == card) {
+        under = true;
+        break;
+      }
+      const bool holds = in(inside, k);
+      if (!holds && node(k).world() && node(k).world()->size() > 0 && property(k, S::PropertyId::WorldChoice) != 0)
+        refuse(i, "painted beside a node outside the layer that it is in");
+      past = past || fades(k);
+      if (past && !in(faded, k)) left *= property(k, S::PropertyId::Opacity), opacities.push_back(k);
+      if (holds) continue;
+      own = own || fades(k) || node(k).isolate();
+      if (!solid_layer(k) && !in(layered, k)) left *= std::clamp(property(k, S::PropertyId::LayerOpacity), 0.0, 1.0), layers_over.push_back(k), own = true;
+    }
+    if (!under) refuse(i, "painted beside a node in a picture of its own, from outside that");
+    finite_or_refuse(i, {left}, "a group's opacity");
+    const std::size_t f = faded.size(), l = layered.size();
+    if (own || left != 1) {
+      left = std::clamp(left, 0.0, 1.0);
+      if (!(left > 0)) return;
+      Group g;
+      g.parent = group;
+      g.node = i;
+      g.opacity = left;
+      group = std::uint32_t(out.groups.size());
+      out.groups.push_back(g);
+      faded.insert(faded.end(), opacities.begin(), opacities.end());
+      layered.insert(layered.end(), layers_over.begin(), layers_over.end());
+    }
+    subtree(i, group, clips);
+    faded.resize(f);
+    layered.resize(l);
+  }
+
   void subtree(std::uint32_t i, std::uint32_t group, std::vector<std::uint32_t> clips) {
+    const std::size_t f = faded.size(), l = layered.size(), depth = inside.size();
+    inside.push_back(i);
+    shown(i, group, std::move(clips));
+    faded.resize(f);
+    layered.resize(l);
+    inside.resize(depth);
+  }
+  void shown(std::uint32_t i, std::uint32_t group, std::vector<std::uint32_t> clips) {
     const eval::EvaluatedNode& n = scene.nodes[i];
     const S::Node& s = node(i);
     if (!n.visible) return;
-    if (s.order_by())
-      if (const double k = property(i, S::PropertyId::Order); k >= 1 && k <= double(s.order_by()->size()) && k == std::floor(k))
-        refuse(i, "painted beside another node and not in its own place");
     if (of != Of::Soft && !(of == Of::Layer && i == card) && s.world() && s.world()->size() > 0 && property(i, S::PropertyId::WorldChoice) != 0) {
       if (layers == nullptr) refuse(i, "stands before the camera in a way of its own, in a frame with 3D or on a card");
       const auto way = layers->way(i);
@@ -908,13 +989,15 @@ struct Maker {
       if (fades(i)) g.opacity = std::clamp(g.opacity, 0.0, 1.0) * std::clamp(opacity_of(i), 0.0, 1.0);
       finite_or_refuse(i, {g.opacity}, "a group's opacity");
       if (!(g.opacity > 0)) return;
+      if (fades(i))
+        for (std::uint32_t k : fading(i)) faded.push_back(k);
+      layered.push_back(i);
       g.masked = mask.has_value();
       group = std::uint32_t(out.groups.size());
       out.groups.push_back(g);
     }
     if (s.kind_type() != S::NodeKind::Surface) leaf(i, group, clips);
-    sort(content);
-    for (std::uint32_t k : content) subtree(k, group, clips);
+    in_order(content, group, clips);
     if (of == Of::Screen && outer == 0 && group != 0 && out.draws.size() > before && s.blend() != S::BlendMode::Normal &&
         s.blend() != S::BlendMode::Plus && s.blend() != S::BlendMode::Atop)
       refuse(i, std::string("blends as ") + S::EnumNameBlendMode(s.blend()) + " with the 3D below it");
@@ -942,8 +1025,15 @@ struct Maker {
         children[std::size_t(p)].push_back(i);
       else if (node(i).part() == S::Part::Content)
         roots.push_back(i);
+      if (const auto* by = node(i).order_by())
+        if (const double k = property(i, S::PropertyId::Order); k >= 1 && k <= double(by->size()) && k == std::floor(k)) {
+          const S::OrderBy& one = *by->Get(flatbuffers::uoffset_t(k) - 1);
+          beside[one.node()][one.side() == S::OrderSide::InFront ? 1 : 0].push_back(i);
+          away.emplace(i, one.node());
+        }
     }
-    sort(roots);
+    for (auto& [host, sides] : beside)
+      for (auto& side : sides) sort(side);
   }
 
   void size(int width, int height) {
@@ -961,7 +1051,7 @@ struct Maker {
     if (c.effects())
       for (std::uint32_t k : *c.effects())
         if (property(k, S::PropertyId::Visible) != 0) refuse(k, "an effect on the whole frame, by a shader of the package's own");
-    for (std::uint32_t i : roots) subtree(i, 0, {});
+    in_order(roots, 0, {});
   }
 
   // The box of what region r can cover.
