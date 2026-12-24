@@ -56,6 +56,8 @@ void report_loose(const dl::PackageFrames&, const eval::LooseCurves&, ir::Diagno
                   std::int64_t end = std::numeric_limits<std::int64_t>::max());
 void report_loose(const scene::OpenedScene&, const eval::LooseCurves&, ir::Diagnostics&, std::int64_t first = 0,
                   std::int64_t end = std::numeric_limits<std::int64_t>::max());
+// Of a package that may not be open: only one with something to say is opened for it.
+void report_loose(const PackageFile&, const eval::LooseCurves&, ir::Diagnostics&, std::int64_t first, std::int64_t end);
 
 // What a video asks of its packages before one of their frames is drawn. A plan leaves it here for the chunks that follow
 // it and for the next plan.

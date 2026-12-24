@@ -1881,8 +1881,8 @@ TEST(SceneCorpus, LayersAndPicturesHoldWhatStandsInThem) {
         ASSERT_EQ(use != nullptr, o.shown(source, std::size_t(f))) << where << " source " << source;
         if (!use) continue;
         double fade = 1;
-        for (std::int32_t a = std::int32_t(source); a > 0; a = o.nodes[std::size_t(a)].parent)
-          fade *= value(std::uint32_t(a), P::Opacity);
+        for (std::uint32_t a : o.over(source, std::size_t(f)))
+          if (a) fade *= value(a, P::Opacity);  // but the root's, which is its user's too
         std::set<std::uint32_t> over;  // each layer above its place, or above one that holds its place
         for (std::uint32_t p : o.place(source, std::size_t(f)))
           for (std::int32_t a = std::int32_t(p); a > 0; a = o.nodes[std::size_t(a)].parent) over.insert(std::uint32_t(a));
