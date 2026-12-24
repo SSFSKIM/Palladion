@@ -7,8 +7,9 @@
 #include "palladion/render/coverage2d/cpu.h"
 
 #include <array>
+#include <atomic>
 #include <memory>
-#include <shared_mutex>
+#include <mutex>
 #include <span>
 #include <string>
 #include <vector>
@@ -46,9 +47,12 @@ struct PathWords {
 // Named by content alone, so keeping one cannot change a picture. Bounded as
 // OutlineStore is: once a table holds half of `bytes`, another starts and
 // the one before last goes; what is still found is copied along. A step
-// that was built holds the tables it read (Upload::held).
+// that was built holds the tables it read (Upload::held). A path that a scene
+// generates is kept from the second time on that it is asked for: many are
+// drawn in one picture only, and those would push the others out.
 struct PathName;
 struct PathEntry;
+struct ChunkPool;
 class Chunks;
 class PathStore {
  public:
@@ -62,12 +66,17 @@ class PathStore {
   using Held = std::array<std::shared_ptr<const Table>, 2>;
   Held find(std::span<const PathName>, std::span<const PathEntry*> found, std::vector<uint32_t>& older) const;
   void keep(const Chunks& made);
+  bool again(const PathName&) const;  // whether it was asked before, as far as is remembered
+  const std::shared_ptr<ChunkPool>& pool() const { return pool_; }  // for those not to be kept
 
  private:
-  const size_t half_;
-  mutable std::shared_mutex m_;
+  static constexpr size_t kSeen = size_t(1) << 16;
+  const size_t half_, slots_;
+  mutable std::mutex m_;  // of the two pointers and what a table holds; never held for a lookup
   std::shared_ptr<Table> now_;
   std::shared_ptr<const Table> before_;
+  std::shared_ptr<ChunkPool> pool_;
+  std::unique_ptr<std::atomic<uint32_t>[]> seen_;  // a mark of the last name that fell on each place
 };
 
 struct Path {
@@ -78,7 +87,7 @@ struct Draw {
   uint32_t original, path;  // its path's first word
   LastMap map;
   uint32_t flags;
-  // A solid's colour, premultiplied; or the bits of a gradient's words.
+  // Paint::color, which is read of a solid.
   struct {
     std::array<float, 4> color;
     uint32_t entity;
@@ -101,19 +110,24 @@ struct Bounds {
   uint32_t row_visits{}, max_row_visits{}, max_incidences{}, scan_blocks[2]{};
   uint32_t chords{}, max_chords{};
   std::array<uint32_t,7> groups{};
-  // Of a step with groups: what its folded lists take, and by path tile the
+  // For a kept layer (layer.h): the tiles that a segment or a picture can lie in, or beside; and of the others those that a
+  // gradient can. All the rest are one value, their neighbours' cells next to them too.
+  uint32_t edge_tiles{}, shaded_tiles{};
+  // Of a step that folds: what its folded lists take, and by path tile the
   // edges whose coverage is taken by itself, their pixels, and the records
   // made of them (bin_layout.h).
   uint32_t step_words{}, held{}, covers{}, pixels{}, heads{}, chunk_words{}, cover_words{};
 };
 struct Upload {
   std::vector<Draw> draws;
-  // After them: with groups the rows of further paints, of all paints again as record.h's readers take them, and the
-  // base's; what the gradients' rows name; with groups their ends, and what folding reads (bin_layout.h).
+  // Of a step that folds, after them: the rows of further paints, of all paints again as record.h's readers take them,
+  // and the base's; what the painted ones' rows name; the groups' ends, and what folding reads (bin_layout.h).
   std::vector<uint32_t> tables;
-  bool plain = true;     // Paints::plain, and the step has no groups
-  bool grouped = false;  // some that clip or set draws apart
-  uint32_t rows = 0;     // paints, the further ones included
+  PaintTable paints;  // whose words are in `tables`, and whose pictures follow them
+  size_t table_words() const { return tables.size() + paints.picture_words(); }
+  size_t places_at() const { return draws.size() * sizeof(Draw) + 4 * tables.size(); }  // the byte of the pictures' places
+  bool folds = false;  // groups that clip or set draws apart, a draw that isn't solid and normal, or a base
+  uint32_t rows = 0;   // paints, the further ones included
   std::vector<Path> paths;  // those a draw names, by offset
   std::vector<std::shared_ptr<const void>> held;  // what the paths lie in
   uint32_t path_words = 0;
@@ -122,9 +136,10 @@ struct Upload {
   std::string refusal;  // nonempty: no dispatch, including fused forms
   explicit operator bool() const { return refusal.empty(); }
 };
-// `lanes`: off, every curve is bounded by itself, so more closely.
+// `lanes`: off, every curve is bounded by itself, so more closely. `layers`: the step's, where kept ones are read.
 Upload build(const scene::FrameDescription&, size_t step, int width, int height, const CpuResources& = {},
-             float tolerance = .05f, PathStore* kept = nullptr, bool lanes = true);
+             float tolerance = .05f, PathStore* kept = nullptr, bool lanes = true, SoftStore* soft = nullptr,
+             const ResidentPlaces* resident = nullptr, const StepLayers* layers = nullptr);
 // The points of the step's drawn paths, a path once a draw: what drawing it
 // costs the CPU grows with them. Read from the description alone, so that a
 // frame gives one figure whatever was drawn before it. An unreadable path has none.

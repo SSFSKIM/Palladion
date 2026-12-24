@@ -84,6 +84,8 @@ struct OpenCounts {
   bool paint_order_static = false;   // no ZIndex or PaintRank can vary
   bool overlay_resident = false;     // nothing of the overlay can vary: it is realized once, at first use
   std::uint32_t memo_nodes = 0;      // nodes whose geometry step goes through the worker's memo
+  std::uint32_t objects3 = 0;        // the 3D objects,
+  std::uint32_t parts3 = 0;          // and the parts they make: the most runs a frame has (D21)
   std::size_t resident_scene_bytes = 0;
   /// D19: whether a camera move leaves the nodes under the view group resident, and when the package
   /// has a view group and it is off, why (the first reason found, named in `carry_why`).
@@ -164,6 +166,8 @@ class OpenedScene {
   /// The scene's length in frames (SceneEvaluator::duration).
   std::int64_t duration() const;
   const ir::Hash& package_hash() const;
+  /// The package's, for what is in it and no part of a frame's description (its shaders' code).
+  const ir::Container& container() const;
   const OpenStages& stages() const;
   const OpenCounts& counts() const;
   /// About what this holds in memory, its package among it whoever else shares that. For a bound, not a measure: the heap
@@ -178,6 +182,9 @@ class OpenedScene {
     auto operator<=>(const Formula&) const = default;
   };
   std::vector<Formula> formulas() const;
+
+  /// Whether something of the scene may lie in the 3D pass, at whatever frame: a surface, or content on a plane in the world.
+  bool draws_3d() const;
 
   /// Whether frames `a` and `b` under `shutter` have the same description because nothing
   /// the frame program evaluates can vary from the first shutter step of the earlier to the last
@@ -250,9 +257,14 @@ struct WorkerCounts {
   /// Draw2 records a shutter step took from the step before it, where its own kept ones did not hold
   /// (M3d: one scene across the frame's steps, so a step writes only what moved since the one before).
   std::uint64_t records_adopted = 0;
+  /// Draw2 records moved out of the last frame's block by the first frame that kept them (D20).
+  std::uint64_t records_moved = 0;
   /// Frames written again from their first step: a resource under path operations drawn inline at a
   /// later shutter step only, which the first writing did not know (Writer::run).
   std::uint64_t frames_written_again = 0;
+  /// D21, of the 3D runs its frames held: those it had from its last frame, those another worker had made, those it made
+  /// for all, and those a frame wrote for itself, with their draws.
+  std::uint64_t runs3_kept = 0, runs3_found = 0, runs3_made = 0, runs3_written = 0, draws3_written = 0;
   std::uint64_t scene_maps_kept = 0;  // scene maps taken from the previous instant, not made again
   /// Geometry steps run past the memo by its gate (worker.cpp's State::Gate): their node missed it eight times running.
   std::uint64_t memo_gated = 0;
@@ -315,6 +327,7 @@ struct WorkerCounts {
   MemoCounts narrow;    // the narrowing to float32, with the cut to the view
   MemoCounts cut;       // a clipped curve's cut to the view and its bounds (D11), across frames
   MemoCounts lattice;   // a lattice's lines for a view
+  FrameBlocks::Counts blocks;  // the memory of its frames' descriptions (D20), now
 };
 
 class Worker {
@@ -327,9 +340,10 @@ class Worker {
   /// The description of `frame` under the preset's `shutter`, or nothing with the
   /// diagnostics SceneEvaluator::snapshot gives for the frame (D15): SNAPSHOT_INVALID for a frame
   /// out of range or a shutter at fault, PLOT_UNRESOLVED, SNAPSHOT_INVALID for a transform that is not
-  /// finite.
+  /// finite. `layers`: what stands still while its space moves is a kept picture (description.h PictureUse::kept), which a
+  /// renderer that keeps them reads and one that doesn't draws; it looks the same to about a tenth of a colour step.
   std::shared_ptr<const FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
-                                                   ir::Diagnostics& diagnostics);
+                                                   ir::Diagnostics& diagnostics, bool layers = false);
 
   /// The frames describe() will be asked next, in that order and under `shutter`: a hint, which lets the
   /// worker evaluate the scene's formulas for several of them at once. It changes no byte; a frame not
@@ -348,7 +362,8 @@ class Worker {
   void empty_memos();
   /// The bytes of the worker's state: the state itself, its scenes (nodes, reads, framed products,
   /// and the paths it holds that the resident scene does not), the resident view's own reads and
-  /// framed products, its kept records and the narrowed geometry they hold, and its scratch; each
+  /// framed products, its kept records and the narrowed geometry they hold (in its last frame's block,
+  /// or their own), its spare blocks, and its scratch; each
   /// allocation once, and none a memo holds, since counts() gives the memos'.
   std::size_t state_bytes() const;
 
@@ -366,6 +381,7 @@ class Worker {
     std::size_t records = 0;         // the kept records' blocks (Draw2)
     std::size_t record_paths = 0;    // the narrowed paths those records hold
     std::size_t lists = 0;           // the list's leaves, groups and pieces
+    std::size_t blocks = 0;          // what its last frame took of its block (D20), and its blocks kept for reuse
     std::size_t owned_nodes = 0, draw_slots = 0;  // of the scene
     std::size_t kept_records = 0;  // over every kept step
   };

@@ -69,7 +69,7 @@ fix = "Drop --cache-write, or unset PALLADION_FRAME_PATH to render with the fram
 
 [FRAME_LOOP_REFUSED]
 severity = "warning"
-summary = "The frame loop, which draws a finished video by default, does not draw this one: its device, its preset, its encoder or something in the scene. The present renderer drew it instead, whole. The video is right; making it took longer than the frame loop would have."
+summary = "The frame loop, which draws a finished video, a frame or a sheet by default, does not draw this one: its device, its preset, its encoder or something in the scene. The present renderer drew it instead, whole. The result is right; making it took longer than the frame loop would have. Of a frame or a sheet only the daemon's log says so."
 fix = "Nothing has to change. The message says what the loop refused; PALLADION_FRAME_PATH=present asks for the present renderer without the attempt."
 
 [TEN_BITS_REFUSED]

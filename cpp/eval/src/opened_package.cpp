@@ -27,6 +27,8 @@ const SceneEvaluator* OpenedPackage::evaluator(ir::Diagnostics& diagnostics) con
     if (evaluator_) {
       const SceneEvaluator::Impl& e = impl_of(*evaluator_);
       std::size_t bytes = e.nodes.capacity() * sizeof(NodePrep) + e.order.capacity() * sizeof(EvalStep);
+      bytes += e.facts.capacity() * sizeof(e.facts[0]);
+      for (const NodePrep& n : e.nodes) bytes += n.base.bytes();
       for (const TrackEval& t : e.tracks) bytes += t.clips.capacity() * sizeof(ClipEval);
       evaluator_bytes_ = bytes;
     }

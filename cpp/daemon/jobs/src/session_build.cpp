@@ -311,7 +311,7 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
     try {
       const bool published = publish_in_order(q.arrival, out, [&] {
         session.check_open();
-        if (::rename(staged.c_str(), out.c_str()) != 0)
+        if (!ir::move_over(staged, out))
           throw JobError("writing " + out.string() + ": cannot rename " + staged.string() + " to it: " + std::strerror(errno));
       });
       if (!published) {

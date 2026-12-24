@@ -1110,7 +1110,7 @@ def test_a_views_refusal_names_the_updaters_call(emitting):
     sq = Square(0.5)
 
     def tilt(m, dt):
-        m.rotate(dt, axis=C.UP)
+        m.rotate(.5).stretch(1 + dt, 0)
 
     sq.add_updater(tilt)
     with pytest.raises(NotImplementedError) as e:

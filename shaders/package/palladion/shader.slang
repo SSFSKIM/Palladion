@@ -1,0 +1,340 @@
+// What an author's shader is written against: `import palladion.shader;`. C12 N6
+// (docs/doperpowers/plans/2026-12-11-p1-c12-n6-package-shaders.md); the engine's side is palladion.graph.package.
+//
+// An author writes a type that implements one of the interfaces below; the engine calls it. For all of them:
+//  - `Params` is a struct of numbers, vectors, matrices, arrays of them, and Tex2D and Sampler handles, in any order. The
+//    scene gives each field its value, by its name; one that moves is animated there, so a shader never sees the time.
+//    [Color] marks a colour: an author gives it as any other colour, and it arrives as the point's own colours are. On a
+//    Tex2D it says that the picture holds colours, which arrive likewise, and not numbers, which arrive as stored.
+//    [Range(low, high)] says what a number may be: the scene's values are held to it, and the shader is tried over it.
+//  - A function returns the same for the same arguments. It has no pointer, no global and no binding, and no derivative
+//    either (ddx, Sample): what a pixel covers is passed in.
+//  - A loop counts to a limit with a greatest value, or the shader is refused: a pixel that never ends stops the GPU for all
+//    programs. for (int i = 0; i < 200 && more; ++i), with clamp(p.count, 0, 64) or a [Range] on the field where it is given.
+//  - `seed` is a random number's only source. One shader has one seed, in every frame and at every size, whatever its values
+//    are: so a pattern made from it holds still while a colour fades. What should flicker takes a value that moves, and two
+//    uses that should differ take a number each from the scene: see random().
+//  - A pattern finer than a pixel has to fade to its mean, or it shimmers when it moves:
+//        lerp(mean, pattern, resolved(period, max(length(at.positionX), length(at.positionY))))
+//  - Colours are linear light in the sRGB primaries, but for a paint's, which are sRGB-encoded.
+module shader;
+
+[__AttributeUsage(_AttributeTargets.Var)]
+public struct ColorAttribute {}
+[__AttributeUsage(_AttributeTargets.Var)]
+public struct RangeAttribute {
+    public float low;
+    public float high;
+}
+
+public typealias Tex2D = DescriptorHandle<Texture2D<float4>>;
+public typealias Tex2DUint = DescriptorHandle<Texture2D<uint>>;
+public typealias Sampler = DescriptorHandle<SamplerState>;
+
+// 1 where a pattern that repeats every `period` can be drawn by pixels `step` apart, 0 where it is as fine as they are.
+public float resolved(float period, float step) { return saturate(0.5 * period / max(step, 1e-30) - 1.0); }
+
+// A random number in [0, 1) for each cell of a grid, the same bits on every machine. `number` tells apart what draws from
+// one seed: let it be a value of Params, or two shapes with one paint have the same grain. A grain that looks alike at
+// every size has cells of the frame's units: int3(int2(floor(at.position / size)), 0).
+public float random(uint seed, uint number, int3 cell) {
+    uint3 v = uint3(cell) ^ uint3(seed, number * 0x9e3779b9u, seed * 0x85ebca6bu + number);
+    // PCG's three-dimensional hash (Jarzynski and Olano, "Hash Functions for GPU Rendering", 2020).
+    v = v * 1664525u + 1013904223u;
+    v += v.yzx * v.zxy;
+    v ^= v >> 16u;
+    v += v.yzx * v.zxy;
+    return float(v.x >> 8) * 0x1p-24;
+}
+
+// sRGB's curve and its inverse, for each part of a colour: carried on above 1, and below 0 the same curve turned over. What
+// should look like ink or paper on a picture multiplies the encoded colour: linear(encoded(colour) * paper).
+public float3 encoded(float3 linear) {
+    const float3 v = abs(linear);
+    return sign(linear) * select(v <= 0.0031308, 12.92 * v, 1.055 * pow(max(v, 0.0031308), 1.0 / 2.4) - 0.055);
+}
+public float3 linear(float3 encoded) {
+    const float3 v = abs(encoded);
+    return sign(encoded) * select(v <= 0.04045, v / 12.92, pow((max(v, 0.04045) + 0.055) / 1.055, 2.4));
+}
+
+// ---- Data: one texel of a field, a generated texture, or a table of instances --------------------------------------
+
+// `Texel` is float, float2, float4, uint, uint2 or uint4; the engine rounds it to the texture it is stored in. A table of instances is `count` records of `k` texels each.
+public interface IDataTexel {
+    associatedtype Params;
+    associatedtype Texel : ITexelElement;
+    static Texel eval(Params p, uint2 xy, uint2 extent, uint seed);
+}
+
+// ---- The whole frame ------------------------------------------------------------------------------------------------
+
+// The frame's colours are linear light with white at 1. A lamp or a glint is some tens of times brighter, and a colour
+// outside sRGB has a part a little below 0: an effect keeps what it does not mean to change, and guards a power or a root
+// of its own. The camera's bloom and grade come before an author's effects, and the grain after them.
+
+// A pixel of the frame. The same film is drawn at many sizes, a preview's and a master's: what should look the same in
+// all of them is measured in the frame's units, as everything in the scene is, and not in pixels.
+public struct FramePoint {
+    public float2 position;  // the pixel's centre in the frame's units, from the middle of the frame, y up
+    public float step;       // a pixel's side in those units
+    public int2 pixel;       // from the upper left
+    public int2 extent;      // the frame, in pixels
+
+    // For the engine: `height` is the frame's, in its units.
+    public __init(int2 pixel, int2 extent, float height) {
+        this.pixel = pixel;
+        this.extent = extent;
+        this.step = height / float(extent.y);
+        this.position = (float2(pixel) + 0.5 - 0.5 * float2(extent)) * float2(step, -step);
+    }
+}
+
+// From a pixel's own colour.
+public interface IFrameEffect {
+    associatedtype Params;
+    static float4 eval(Params p, FramePoint at, float4 colour, uint seed);
+}
+
+// From the pixels round it too, as far as the reach the scene declares, which may be measured in either.
+public struct FrameIn {
+    internal Tex2D frame;
+    internal int2 centre;
+    internal int2 last;  // extent - 1
+    internal int reach;
+
+    // For the engine.
+    public __init(Tex2D frame, int2 centre, int2 extent, int reach) {
+        this.frame = frame;
+        this.centre = centre;
+        this.last = extent - 1;
+        this.reach = reach;
+    }
+    // The colour `offset` pixels away; beyond the reach or the frame's edge, that of the nearest pixel within.
+    public float4 load(int2 offset) {
+        const int2 d = clamp(offset, int2(-reach), int2(reach));
+        return frame.Load(int3(clamp(centre + d, int2(0), last), 0));
+    }
+}
+public interface IFrameFilter {
+    associatedtype Params;
+    static float4 eval(Params p, FramePoint at, FrameIn frame, uint seed);
+}
+
+// ---- A 2D paint --------------------------------------------------------------------------------------------------------
+
+// A point of a shape. ...X and ...Y are the change to the next pixel to the right and below. The engine also asks for
+// points outside the shape, and may keep what it gets and move or scale it with the shape.
+public struct PaintPoint {
+    public float2 position, positionX, positionY;  // in the shape's own coordinates, y up
+    public float2 box, boxX, boxY;                 // (0, 0) to (1, 1) is its box, from its lowest x and y
+    // kReadsStroke: on a stroke, how far along the path the point lies, the path's length and the stroke's width there, in
+    // the shape's units, and how far from the stroke's middle: -1 at its right edge, 1 at its left. The steps are per
+    // pixel to the right and below. All 0 on a fill.
+    public float along, length, width, across;
+    public float2 alongStep, acrossStep;
+
+    // A picture that fills the box upright, filtered to what the pixel covers.
+    public float4 sample(Tex2D texture, Sampler sampler) {
+        return texture.SampleGrad(sampler, float2(box.x, 1.0 - box.y), float2(boxX.x, -boxX.y), float2(boxY.x, -boxY.y));
+    }
+}
+public static const uint kReadsStroke = 16u;
+
+// The colour is sRGB-encoded and premultiplied, 0 to 1; the shape's opacity is the engine's to apply. `reads` is
+// kReadsStroke or 0.
+public interface IPaint {
+    associatedtype Params;
+    static const uint reads;
+    static float4 eval(Params p, PaintPoint at, uint seed);
+}
+
+// ---- A surface's material -----------------------------------------------------------------------------------------
+
+// What a material reads of the mesh beyond its shape. A mesh that lacks one is refused by name when the film is built.
+public static const uint kReadsUv = 1u;
+public static const uint kReadsUv2 = 2u;
+public static const uint kReadsColor = 4u;
+public static const uint kReadsValue = 8u;
+
+// A normal, and how much the ones it stands for differ inside the pixel: the mean square of their angle to it, over all
+// directions. A polished surface whose spread is left out sparkles.
+public struct SpreadNormal {
+    public float3 direction;  // in the scene; its length does not matter
+    public float spread;
+}
+
+// A point of a surface. ...X and ...Y are the change to the next pixel to the right and below.
+public struct MaterialPoint {
+    public float3 position, positionX, positionY;  // in the scene, metres
+    public float3 own, ownX, ownY;                 // in the surface's own space: a pattern of it moves with the surface
+    public float3 normal, normalX, normalY;        // unit, towards the viewer
+    public float3 flatNormal;                      // the triangle's, likewise
+    public float3 toEye;                           // unit
+    public bool front;                             // the side the triangle faces
+    public float2 uv, uvX, uvY;                    // kReadsUv
+    public float2 uv2, uv2X, uv2Y;                 // kReadsUv2
+    public float4 color;                           // kReadsColor
+    public float value;                            // kReadsValue
+    // For the engine: the mesh's tangent in the scene, and its (u, v)'s hand, 1 or -1, turned over by a transform that
+    // mirrors; a hand of 0 where the mesh has none.
+    public float4 tangent;
+
+    // A texture over (u, v), filtered to what the pixel covers. (`nonuniform`: one dispatch shades surfaces whose textures
+    // differ.)
+    public float4 sample(Tex2D texture, Sampler sampler) {
+        return nonuniform(texture).SampleGrad(nonuniform(sampler), uv, uvX, uvY);
+    }
+    public float4 sample2(Tex2D texture, Sampler sampler) {
+        return nonuniform(texture).SampleGrad(nonuniform(sampler), uv2, uv2X, uv2Y);
+    }
+
+    // The normal a normal map gives: `n` is its texel times 2 minus 1, x along u and y along falling v (glTF's), `scale`
+    // its strength. The map belongs to the front: from behind, what rises there sinks.
+    public SpreadNormal tangentNormal(float3 n, float scale = 1.0) {
+        const float side = front ? 1.0 : -1.0;
+        float3 t = tangent.xyz, b;
+        if (tangent.w != 0.0) b = cross(normal * side, t) * tangent.w;
+        else {
+            // As a mesh's tangents are made (MikkTSpace): t where u alone rises, b square to it on falling v's side.
+            const float turn = uvX.x * uvY.y - uvX.y * uvY.x < 0.0 ? -1.0 : 1.0;
+            t = (positionX * uvY.y - positionY * uvX.y) * turn;
+            t -= normal * dot(normal, t);
+            const float size = dot(t, t);
+            t *= size > 0.0 ? rsqrt(size) : 0.0;
+            b = cross(normal, t);
+            if (dot(b, positionY * uvX.x - positionX * uvY.x) * turn > 0.0) b = -b;
+        }
+        SpreadNormal o;
+        const float3 turned = (t * n.x + b * n.y) * (scale * side) + normal * n.z;
+        o.direction = dot(turned, turned) > 1e-12 ? turned : normal;
+        // Normals that were averaged are shorter. Less than kRoundingOfMap is only the rounding of 8 bits.
+        o.spread = saturate(2.0 * (1.0 - length(n)) - kRoundingOfMap) * scale * scale;
+        return o;
+    }
+}
+static const float kRoundingOfMap = 0.014;
+
+// How a surface scatters light and what it emits. Made by metalRough and changed by the functions of its own, whose
+// arguments are held to what each can mean; what it holds is the engine's.
+public struct Material {
+    internal float3 base;
+    internal float metal, roughness;
+    internal float3 radiance;
+    internal SpreadNormal bent;
+    internal bool bends;
+    internal float open;
+
+    // Light of its own, in cd/m2.
+    [mutating] internal void emit(float3 light) { radiance = max(light, 0.0); }
+    public Material emitting(float3 light) {
+        Material m = this;
+        m.emit(light);
+        return m;
+    }
+    // Another normal than the point's; one without a direction leaves the point's.
+    public Material withNormal(SpreadNormal n) {
+        const float size = dot(n.direction, n.direction);
+        Material m = this;
+        m.bent = n;
+        m.bends = size > 1e-30 && size < 1e30;  // and so not for what is no number
+        return m;
+    }
+    public Material withNormal(float3 direction, float spread = 0.0) {
+        SpreadNormal n;
+        n.direction = direction;
+        n.spread = spread;
+        return withNormal(n);
+    }
+    // The share of the light from all sides (the sky, the fill) that arrives, where the mesh does not show what holds it
+    // back: a texture's occlusion. No lamp is darkened by it.
+    public Material occluded(float share) {
+        Material m = this;
+        m.open = saturate(share);
+        return m;
+    }
+
+    // For the engine: the 16 bytes a surface's material is handed on in, `exposure` times its radiance.
+    public uint4 packed(float exposure) {
+        const uint3 b = uint3(sqrt(base) * 1023.0 + 0.5);
+        const uint4 u = uint4(float4(metal, roughness, bends ? sqrt(saturate(bent.spread)) : 0.0, open) * 255.0 + 0.5);
+        const uint flags = bends ? kBends : 0u;
+        return uint4(b.x | b.y << 10 | b.z << 20 | (flags & 3u) << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24,
+                     sharedExponent(radiance * exposure), (bends ? octahedral(bent.direction) : 0u) | (flags >> 2) << 28);
+    }
+}
+
+// A metal (1) or not (0), rough (1) or polished (0). `base` is the colour of what it sends back.
+public Material metalRough(float3 base, float metal, float roughness) {
+    Material m;
+    m.base = saturate(base);
+    m.metal = saturate(metal);
+    m.roughness = saturate(roughness);
+    m.radiance = 0.0;
+    m.bent.direction = float3(0.0, 0.0, 1.0);
+    m.bent.spread = 0.0;
+    m.bends = false;
+    m.open = 1.0;
+    return m;
+}
+
+// `reads` is of kReads*.
+public interface ISurfaceMaterial {
+    associatedtype Params;
+    static const uint reads;
+    static Material eval(Params p, MaterialPoint at);
+}
+
+// ---- For the engine: a packed material read again ------------------------------------------------------------------
+
+// Bits a later kind of material sets are 0 in every record of this one.
+static const uint kBends = 1u;
+public struct MaterialRecord {
+    public float3 base;
+    public float metal, roughness;
+    public float3 emitted;  // radiance, pre-exposed
+    public float3 normal;   // unit, in the scene, on whichever side the author left it; the point's own where it is kept
+    public float spread;
+    public float open;
+}
+public MaterialRecord unpackMaterial(uint4 w, float3 normal) {
+    MaterialRecord o;
+    const float3 b = float3(uint3(w.x, w.x >> 10, w.x >> 20) & 1023u) / 1023.0;
+    const float4 u = float4(uint4(w.y, w.y >> 8, w.y >> 16, w.y >> 24) & 255u) / 255.0;
+    o.base = b * b;
+    o.metal = u.x;
+    o.roughness = u.y;
+    o.spread = u.z * u.z;
+    o.open = u.w;
+    o.emitted = fromSharedExponent(w.z);
+    o.normal = (w.x >> 30 & kBends) != 0u ? fromOctahedral(w.w & 0xfffffffu) : normal;
+    return o;
+}
+
+// Exact, as no backend's exp2 has to be.
+float powerOfTwo(int e) { return asfloat(uint(e + 127) << 23); }
+// Nine bits for each colour and five for their exponent, as the shared-exponent texture format has them.
+uint sharedExponent(float3 c) {
+    c = min(c, 65408.0);
+    const float top = max(max(c.r, c.g), c.b);
+    int e = top > 0.0 ? max(int(asuint(top) >> 23) - 127, -16) + 1 : -15;
+    if (uint(top * powerOfTwo(9 - e) + 0.5) == 512u) ++e;
+    const uint3 m = uint3(c * powerOfTwo(9 - e) + 0.5);
+    return m.x | m.y << 9 | m.z << 18 | uint(e + 15) << 27;
+}
+float3 fromSharedExponent(uint w) {
+    return float3(uint3(w, w >> 9, w >> 18) & 511u) * powerOfTwo(int(w >> 27) - 24);
+}
+uint octahedral(float3 n) {
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    const float2 side = select(n.xy >= 0.0, float2(1.0), float2(-1.0));
+    const float2 p = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * side;
+    const uint2 q = uint2(saturate(p * 0.5 + 0.5) * 16382.0 + 0.5);  // an even count of steps, so that an axis is exact
+    return q.x | q.y << 14;
+}
+float3 fromOctahedral(uint w) {
+    const float2 p = float2(uint2(w, w >> 14) & 16383u) / 8191.0 - 1.0;
+    float3 n = float3(p, 1.0 - abs(p.x) - abs(p.y));
+    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * select(n.xy >= 0.0, float2(1.0), float2(-1.0));
+    return normalize(n);
+}

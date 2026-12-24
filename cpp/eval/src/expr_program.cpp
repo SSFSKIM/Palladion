@@ -17,7 +17,11 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
   // The live subgraph: what the outputs reach, in source order. Its cost is its own size, not the
   // graph's: creating an evaluator compiles every expression of the package from the one graph.
   NodeMarks live(src.size());
-  std::vector<std::uint32_t> stack, from_live;
+  // Kept across calls: an evaluator compiles tens of thousands of expressions.
+  thread_local std::vector<std::uint32_t> stack, from_live;
+  stack.clear();
+  from_live.clear();
+  std::size_t operands = 0;
   for (std::uint32_t o : outputs) {
     if (o >= src.size()) {
       error = "output " + std::to_string(o) + " is not a node of the graph";
@@ -37,7 +41,7 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
         error = e;
         return std::nullopt;
       }
-    for (std::uint32_t o : src[x].operands()) stack.push_back(o);
+    for (std::uint32_t o : src[x].operands()) stack.push_back(o), ++operands;
   }
   std::sort(from_live.begin(), from_live.end());
   for (std::uint32_t k = 0; k < from_live.size(); ++k) live.value(from_live[k]) = k;
@@ -71,6 +75,9 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
   Program p;
   p.param_count_ = param_count;
   p.nodes_.reserve(from_live.size());
+  p.top_.reserve(from_live.size());
+  p.operands_.reserve(operands);
+  p.outputs_.reserve(outputs.size());
   for (std::uint32_t i = 0; i < from_live.size(); ++i) {
     const ExprNode& n = src[from_live[i]];
     const NodeFacts& fact = checked ? facts[from_live[i]] : own[i];
@@ -95,6 +102,7 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
     for (std::uint32_t o : n.operands()) p.operands_.push_back(live.value(o));
     c.count = static_cast<std::uint32_t>(p.operands_.size()) - c.first;
     if (n.op == ExprOp::Loop) c.body = p.loops_++;
+    p.columns_ = p.columns_ || n.op == ExprOp::Column;
     p.nodes_.push_back(c);
     if (!c.free) p.top_.push_back(i);
   }
@@ -220,6 +228,10 @@ struct Run {
       default: break;
     }
     OpContext ctx{n.value, n.index, -1, n.table};
+    if (n.op == ExprOp::Column) {
+      out = column(n, row, ctx, f);
+      return;
+    }
     if (row.flags & kLeaf) {
       out = leaf(n, row, ctx, f);
       return;
@@ -228,6 +240,22 @@ struct Run {
     for (std::uint32_t k = 0; k < n.count; ++k) x[k] = slot(p.operands_[n.first + k], f);
     if ((row.flags & kDecision) && decisions != nullptr) ctx.side = decide(n, row, x);
     out = apply(row, x, ctx);
+  }
+
+  /// A value of a table: no parameter moves it, since a row is chosen and never mixed with another.
+  T column(const Node& n, const OpRow& row, const OpContext& ctx, const Frame& f) {
+    if constexpr (std::is_same_v<D, IntervalD> || std::is_same_v<D, IntervalDualD>) {
+      const Interval any{-INFINITY, INFINITY, true, true};
+      if constexpr (std::is_same_v<D, IntervalD>) return any;
+      else return T{any, any};
+    } else {
+      const double at = n.count ? value_of(slot(p.operands_[n.first], f)) : 0;
+      Dual v;
+      v.v = point->columns ? point->columns->value(n.index, n.count ? &at : nullptr) : NAN;
+      if constexpr (std::is_same_v<D, ValueD>) return v.v;
+      else if constexpr (std::is_same_v<D, DualD>) return v;
+      else return T{v, finish(row.f32_bound(&v, nullptr, v, ctx), v, computes(row))};
+    }
   }
 
   int decide(const Node& n, const OpRow& row, const T* x) {
@@ -288,6 +316,7 @@ struct Run {
   static double value_of(const T& x) {
     if constexpr (std::is_same_v<D, DualD>) return x.v;
     else if constexpr (std::is_same_v<D, BoundD>) return x.v.v;
+    else if constexpr (std::is_same_v<D, ValueD>) return x;
     else return 0;
   }
 
@@ -375,7 +404,7 @@ struct Run {
 };
 
 void Program::evaluate(const Point& pt, std::span<double> out) const {
-  if (loops_ == 0) {
+  if (loops_ == 0 && !columns_) {
     // The values of a program with no loop, which is nearly every one, evaluated once a frame for a clip
     // in force and wherever an instant is asked alone: the same rules in the same order as Run, the
     // arithmetic written here (each is one IEEE operation, the table's own) and no allocation a call.

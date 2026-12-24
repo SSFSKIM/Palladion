@@ -124,7 +124,9 @@ TEST(Composite, UnknownViewOnlyRejectedForSceneReferredContent) {
   EXPECT_EQ(CompositeFrame(d, p).view(), 0u);
   auto s = std::make_shared<scene::Scene3>();
   d.scene3 = s;
-  auto& draw = s->draws.emplace_back();
+  scene::Draw3 draw;
+  draw.domain = schema::RadiometricDomain::DisplayReferred;
+  s->add(scene::make_run3({draw}));
   auto& card = s->cards.emplace_back();
   auto content = std::make_shared<scene::CardContent>();
   card.content = content;
@@ -135,6 +137,7 @@ TEST(Composite, UnknownViewOnlyRejectedForSceneReferredContent) {
   card.domain = schema::RadiometricDomain::DisplayReferred;
   EXPECT_EQ(CompositeFrame(d, p).view(), 0u);
   draw.domain = schema::RadiometricDomain::SceneReferred;
+  s->add(scene::make_run3({draw}));
   EXPECT_THROW(CompositeFrame(d, p), std::invalid_argument);
 }
 
@@ -179,8 +182,9 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   auto v = std::make_shared<scene::View>();
   v->steps.resize(1);
   auto s = std::make_shared<scene::Scene3>();
-  s->draws.resize(1);
-  s->draws[0].model.resize(8);
+  scene::BlockArray<scene::Draw3> draws(1);
+  draws[0].model.resize(8);
+  s->add(scene::make_run3(std::move(draws)));
   d.scene3 = s;
   d.view = v;
   schema::PresetSettingsT p;
@@ -240,7 +244,7 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   EXPECT_EQ(orbit.active(), 2u);
   EXPECT_FALSE(CompositeFrame(d, p, {}, true).local());
   // Skipping a sliver of the frame is not worth bounding every draw: stop at the first that shows it.
-  s->draws.resize(3, s->draws[0]);
+  s->add(scene::make_run3({2, s->draw(0)}));
   U calls = 0;
   const CompositeFrame room(d, p, [&](std::size_t, Region& out) {
     ++calls;

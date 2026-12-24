@@ -67,15 +67,17 @@ requirements and never relaxes a plan.
     whatever starts it. So a command run outside `tools/env`, which never reads this file,
     gets the default.
   - `PALLADION_FRAME_PATH` says who draws a video (`palladion master`, `palladion chunks`,
-    `scene.py --encode`). Unset: on Linux the frame loop (C12), and the present renderer for
-    what the loop refuses, which `--json`'s `renderer` and `loop_refused`, standard error and
-    a line with `FRAME_LOOP_REFUSED` in the daemon's log all say; on a Mac the present
-    renderer. `present`: the present renderer. `loop`: the loop alone, whose refusal is an
-    error, and `render`, `sheet`, `frame` and `keys` draw through it too, while `pick`, `encode`
-    and `render --entity` are refused there so far. Every other command draws with the present
-    renderer where the variable isn't `loop`, but for a preview, a frame or a sheet asked for
-    while the loop makes a video: the loop draws it beside that, and its render key is the
-    loop's. One daemon serves unset and
+    `scene.py --encode`) and a picture (`palladion frame`, `sheet`, `storyboard` and `preview`,
+    a script's own frame and sheets). Unset: the frame loop (C12), and the present
+    renderer for what the loop refuses, which a line with `FRAME_LOOP_REFUSED` in the daemon's
+    log says, and of a video standard error and `--json`'s `loop_refused` too. A package that
+    only the loop can draw (a gradient, a group that shows as one, a blend mode) has its
+    `render` and `keys` by the loop as well. `present`: the
+    present renderer. `loop`: the loop alone, whose refusal is an error, and `render` and `keys`
+    are the loop's too, while `pick`, `encode` and `render --entity` are refused there so far:
+    these five are the present renderer's where the variable isn't `loop`. So the
+    render key that `frame` prints isn't the one `keys` gives; its `renderer` says who drew.
+    The loop keeps no frame cache. One daemon serves unset and
     `present`; `loop` has its own, by its socket's name, and `palladion daemon status` and
     `stop` reach it only with the variable set. `PALLADION_2D` picks the loop's 2D function:
     `coverage2d` (N5's, also when unset) or `tier0` (today's). `PALLADION_LOOP_FRAMES_MB`
@@ -175,19 +177,24 @@ requirements and never relaxes a plan.
     is in the environment. A hold stops only work that starts after it. A hold file that cannot be
     read refuses too: `--ignore-unreadable-hold` goes on, `--hold-release --force` clears it, both
     logged there.
-  - The engineering machines `palladion-eng1`, `palladion-eng2` and `palladion-eng3` (16 vCPUs and
-    64 GB each, no GPU, lavapipe installed) each belong to a named group of
-    sessions, listed in `~/OWNERS` on the machine (`ssh palladion-eng1 cat OWNERS`), so that two
-    lanes' cold builds do not meet on one machine. A session assigned one sends its Linux hand
-    builds and test runs there instead of to `palladion-cpu`; gate runs stay on `palladion-cpu`.
-    `tools/on palladion-eng1 '<cmd>'` reaches one. A stopped one (Spot, powered off after 30 idle
+  - The build machines `palladion-eng1` to `palladion-eng6` (16 vCPUs and 64 GB up to eng3, 48 vCPUs
+    and about 185 GB from eng4; no GPU, lavapipe installed) are for every session's Linux hand
+    builds and CPU tests; gate runs stay on `palladion-cpu`. None is assigned to anybody:
+    `~/.local/share/palladion-eng/room` on this Mac lists them with their load, the emptiest first,
+    and `room -1` prints only its alias: `tools/on $(~/.local/share/palladion-eng/room -1) '<cmd>'`.
+    A checkout already built on one is usually faster there. At most `-j 24` a build, `-j 12` up to
+    eng3. A stopped one (Spot, powered off after 30 idle
     minutes) starts on the first ssh in about two minutes, and a preemption ends a running build.
     The files it was writing can then hold only zeros at their full size, which ninja keeps as up to
     date: remove that `build/<preset>` before you build again (a gate node does this itself, below).
     Each one's `machine.env` sets ninja's load limit and pytest's workers, and
     `palladion-cpu`'s rules above hold there too: one build or test run per checkout at a time, and
-    your own landed or dropped checkouts removed by name. The managing session named in `OWNERS`
-    assigns the machines, makes room on them, and stops one whose idle power-off fails: ask it.
+    your own landed or dropped checkouts removed by name.
+  - On `palladion-cpu` a build or suite started by hand stands still while a gate run has a slot
+    there, and goes on by itself afterwards. On the L4s, builds outside a gate run have 4 cores.
+  - What each machine is for at the moment, the L4s and their lines included, stands in
+    `~/.local/share/palladion-eng/MACHINES.md` on this Mac. The session compute-manager (sminos)
+    looks after the machines: ask it for room, a booked block or a change.
 - `tools/gate sweep <machine|host|all>... [--remove [--fresh]]` lists, per machine, the checkouts
   in `~/c1` that `tools/on` made (they hold `.pld-sync-manifest`) whose worktree is gone, with
   sizes. It is a dry run by default. With `--remove` it deletes them, except:
@@ -260,7 +267,7 @@ requirements and never relaxes a plan.
   - Nobody reserves time on the mini (the owner's ruling of 2026-12-22): a job is started when it is
     ready and waits in the machine's queue (`tools/lib/machine_queue.py`). A landing's jobs go
     first (`premerge --post`, and `--landing` on a landing's own trial), then arrival order;
-    an untimed job with a limit of 2 minutes or less takes the next gap, one to a gap.
+    untimed jobs with a limit of 2 minutes or less take the next gap, up to 10 minutes of them.
     `tools/gate queue mac` shows what runs, what waits and how long the jobs ahead may take by
     their declared limits, so give `hold` an honest `--timeout`. A landing keeps the machine for 60 s
     between two of its jobs. Only a landing starts while another project's quiet line is in force,
@@ -275,7 +282,9 @@ requirements and never relaxes a plan.
     run id.
   - Another project's session queues with `~/.local/bin/mini-run` on the mini, a copy of
     `machine_queue.py` and `gate_announce.py` installed from `main`: whoever changes the format of
-    the queue's files installs it again.
+    the queue's files installs it again. A `mini-run` job that states `--cores` and `--gb` (and
+    `--gpu`) runs beside others within the machine's budget (10 cores, 9 GB, one GPU job); one that
+    states nothing, or `--alone`, has the machine to itself, and so has every gate node.
   - Never write `~/.local/state/ci-quiet`. Leave the other project's processes and app on the
     mini alone.
   - The measurement lock and the mini's one gate slot are unchanged.
@@ -376,6 +385,11 @@ requirements and never relaxes a plan.
   directly. A benchmark that submits single GPU passes and waits between them adds `--hold-clocks`
   on an NVIDIA host: the driver lowers an idle GPU's clocks, and such passes then time up to ten
   times too slow.
+- A GPU job that is not timed goes to the L4 kept for those (`MACHINES.md`, above), through
+  `~/bin/l4-run` there. It runs jobs side by side by the cores and memory they state, tells
+  afterwards what a job used, and exits 75 when the card failed meanwhile, whosever program did
+  it. A program that can hold the card for about a second in one dispatch runs alone: the driver
+  then cannot switch to the others and ends them all (Xid 109).
 
 ## Landing
 
@@ -400,7 +414,7 @@ landing is admitted on.
 3. Land: `tools/land <branch> --message "<body, ending with your session line>"`. It refuses:
    - a main checkout with changes, or a local `main` ahead of `origin/main`;
    - a head missing any green premerge context;
-   - a head that lacks a commit of `origin/main` touching anything outside `docs/`.
+   - a head that lacks a commit of `origin/main` touching anything outside `docs/` and the root's `CLAUDE.md`.
    It merges with a merge commit pinned to the tested head.
    If `tools/land` stops at `ci/hosts.toml: bad host … or keys ['announce_file']`,
    the checkout predates the gate's announcement on the mini. Merge `main`, which landing needs
@@ -475,5 +489,5 @@ landing is admitted on.
 - No session approves a fork's workflow run. A fork controls its own copy of the
   workflow, and an approval gives it the hosted runners' compute.
 - Nothing the gate posts, and nothing a workflow prints or uploads, carries a machine's
-  hostname or address (beyond the aliases `mini`, `palladion-l4`, `l40s` and `palladion-cpu`), a token, an account
+  hostname or address (beyond the aliases `CLAUDE.md` lists), a token, an account
   identifier or the environment.

@@ -297,9 +297,10 @@ EXTRA = [
 
 # Texts the generated table exports beside its rows, by name, for a raiser outside the table
 # (V7's `CameraFrame` raises SAVE_STATE_FRAME for `save_state` and `Restore`: the general
-# `Restore` row's text speaks of a mobject on screen and a copy, which the frame has neither).
+# `Restore` row's text speaks of a mobject on screen).
 TEXTS = {
     "SAVE_STATE_FRAME": "`save_state` and `Restore` on the camera frame raise MANIM_IDIOM. Keep the centre and height "
                         "to come back to (`c, h = frame.get_center(), frame.height`) and play "
-                        "`frame.animate.move_to(c).set(height=h)`.",
+                        "`frame.animate.move_to(c).set(height=h)`, or keep `saved = frame.copy()` and play "
+                        "`Transform(frame, saved)`: both come back to the frame as the plays so far left it.",
 }

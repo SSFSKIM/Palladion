@@ -46,9 +46,9 @@ std::vector<std::string> JobRegistry::replayable_names() const {
 
 bool any_payload(std::span<const std::uint8_t>) noexcept { return true; }
 
-static std::atomic<bool> at_once{false};
-void end_at_once() noexcept { at_once = true; }
-bool ends_at_once() noexcept { return at_once; }
+static std::atomic<int> at_once{0};
+void end_at_once(bool so) noexcept { at_once += so ? 1 : -1; }
+bool ends_at_once() noexcept { return at_once > 0; }
 
 int add_registrar(JobRegistrar registrar) noexcept {
   registrars().push_back(registrar);

@@ -20,7 +20,7 @@ from palladion.core import scene as _core_scene
 from palladion.glyphs.structure import ask_structure
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.frame import authored
-from palladion.mobject.membership import owner_of
+from palladion.mobject.membership import is_item_group, owner_of
 from palladion.mobject.typeset import MeasureProviderUnset, measure_provider
 
 from . import breaking, measure
@@ -116,7 +116,7 @@ def _found(scene) -> list:
         if container.KIND not in measure._CONTAINERS or not any(map(lettered, container.children)):
             continue
         owner = container.__dict__.get("_palladion_owner")
-        handles = {} if owner is None else {id(n): h for h, n in owner._held_items()}
+        handles = {} if owner is None or is_item_group(owner) else {id(n): h for h, n in owner._held_items()}
         for i, node in enumerate(container.children):
             text = handles.get(id(node)) if lettered(node) else None
             giver = None if text is None else width_reaches(text)

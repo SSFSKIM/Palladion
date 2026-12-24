@@ -92,6 +92,14 @@ def builder(size: int = 1024):
     return (_make or _choose())(size)
 
 
+def compiled(name: str):
+    """The compiled module's function `name`, for work the SDK can also do itself; None where the wires of this process are
+    written in Python, or where the module's build is older than the function."""
+    if _make is None:
+        _choose()
+    return getattr(_modules.get(DIRECTORY), name, None) if _report["writer"] == "compiled" else None
+
+
 def report() -> dict | None:
     """Which writer this process writes wires with, and why when it is not the compiled one; None before the first wire."""
     return dict(_report) if _report is not None else None

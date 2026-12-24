@@ -114,6 +114,7 @@ class PackageBuild {
   std::unique_ptr<schema::ScenePackageT> package_;
   std::vector<std::span<const std::uint8_t>> resources_;  // the wire's, then added ones
   std::deque<std::vector<std::uint8_t>> owned_;            // the added resources' bytes
+  std::vector<std::optional<Hash>> hashes_;                // by index, those closed_so_far has made: a resource never changes
   std::vector<std::uint8_t> packed_;
   bool stale_ = true;
 };

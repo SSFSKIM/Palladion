@@ -47,18 +47,23 @@ struct Frame {
 class FrameReader {
  public:
   enum class Status { NeedMore, Frame, Malformed };
-  // Judges a well-formed header before any of its body is taken: returns an empty
+  // Judges a well-formed header before any of its body is taken, once: returns an empty
   // string to accept it, or why it is refused (the stream is then malformed).
   using HeaderCheck = std::function<std::string(FrameType type, std::uint32_t length)>;
 
   void feed(std::span<const std::uint8_t> bytes);
   Status next(Frame& out, std::string& error, const HeaderCheck& check = {});
   // Bytes received but not yet returned as a frame.
-  std::size_t buffered() const noexcept { return buf_.size() - pos_; }
+  std::size_t buffered() const noexcept { return buf_.size() - pos_ + (filling_ ? kHeaderSize + partial_.body.size() : 0); }
 
  private:
   std::vector<std::uint8_t> buf_;
   std::size_t pos_ = 0;
+  // A frame whose header was accepted and whose body is still coming: what feed() is given goes straight into it, at its
+  // announced length, so that a resource of hundreds of megabytes is written once. `buf_` is empty meanwhile.
+  bool filling_ = false;
+  Frame partial_;
+  std::size_t length_ = 0;
   bool broken_ = false;
 };
 

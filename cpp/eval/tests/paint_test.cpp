@@ -252,8 +252,25 @@ TEST(Paints, StopsOutOfOrderOrOutsideAreClamped) {
   EXPECT_EQ(g->stops()->colors()->Get(3)->w(), 1.0f);
 }
 
-// SVG 2, 14.2: one stop, a vector of no length or a circle of no radius paints the last stop's colour; no stop, or a
-// box without an area, or two circles that are one, paints nothing. One colour at every point is written as the plain colour is, byte for byte.
+// SVG 2, 14.2: one stop, a vector of no length or a circle of no radius paints the last stop's colour; no stop, or
+// two circles that are one, paints nothing. One colour at every point is written as the plain colour is, byte for byte.
+// A rate that overshoots takes a colour past its range: it is painted as far as the range goes.
+TEST(Paints, AColourPastItsRangeIsHeld) {
+  Package s;
+  const auto a = square(s, 0, 1, 0.1);
+  const auto in = s.frames(4);
+  s.t().root = in;
+  s.tween(a, P::FillColor, in, constant({0.5, 0.5, 0.5}), constant({3, -2, 0.5}));
+  s.tween(a, P::StrokeColor, in, constant({0.5, 0.5, 0.5}), constant({-2, 0.5, 3}));
+  const auto f = snapshots(s, 4);
+  const auto d = draws(f[3]);
+  ASSERT_EQ(d.size(), 2u);
+  const auto& fill = *d[0]->paint_as_SolidPaint()->color();
+  const auto& stroke = *d[1]->paint_as_SolidPaint()->color();
+  EXPECT_EQ((Three{fill.x(), fill.y(), fill.z()}), (Three{1, 0, 0.5}));
+  EXPECT_EQ((Three{stroke.x(), stroke.y(), stroke.z()}), (Three{0, 0.5, 1}));
+}
+
 TEST(Paints, ADegenerateGradientIsAPlainColourOrNothing) {
   using Make = std::function<std::uint32_t(Package&)>;
   const auto frame = [](const Make& gradient, S::PaintUnit unit, bool flat, std::optional<Six> place = std::nullopt) {
@@ -290,7 +307,7 @@ TEST(Paints, ADegenerateGradientIsAPlainColourOrNothing) {
   ASSERT_EQ(draws(cone).size(), 1u);
   EXPECT_EQ(draws(cone)[0]->paint_type(), S::Paint2D::RadialPaint);
   EXPECT_TRUE(draws(frame(linear({}, {1, 0, 0}), user, false)).empty()) << "no stops";
-  EXPECT_TRUE(draws(frame(linear({{0, kBlue}}, {1, 0, 0}), box, true)).empty()) << "a box without height";
+  EXPECT_FALSE(draws(frame(linear({{0, kBlue}}, {1, 0, 0}), box, true)).empty()) << "a box without height is as high as wide";
   EXPECT_TRUE(draws(frame(linear(red_to_blue(), {1, 0, 0}), user, false, Six{1, 0, 0, 0, 0, 0})).empty())
       << "a place without an inverse";
 }

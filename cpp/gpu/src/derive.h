@@ -58,12 +58,17 @@ enum AccessBits : uint32_t {
     kAccIndirectRead = 1u << 8,
     kAccHostRead = 1u << 9,
     kAccIndexRead = 1u << 10,  // an index fetch, at kStageIndex (not among kAccDevice: see lowerUploadBatch)
+    // Of an acceleration structure: a build's, a refit's or a copy's, at kStageStructure, and a ray query's. A build's
+    // other inputs are kAccShaderRead there; its scratch is read and written as a structure is.
+    kAccStructureRead = 1u << 11,
+    kAccStructureWrite = 1u << 12,
 };
-constexpr uint32_t kAccWrites = kAccShaderWrite | kAccColorWrite | kAccDepthWrite | kAccCopyWrite;
+constexpr uint32_t kAccWrites =
+    kAccShaderWrite | kAccColorWrite | kAccDepthWrite | kAccCopyWrite | kAccStructureWrite;
 constexpr uint32_t kAccDevice = (kAccIndirectRead << 1) - 1;  // every device access
 
-// The access types of a use made at `stages` that reads, writes, or both.
-uint32_t accessOf(uint32_t stages, bool read, bool write);
+// The access types of a use made at `stages` that reads, writes, or both. `structure`: of a Structure slot.
+uint32_t accessOf(uint32_t stages, bool read, bool write, bool structure = false);
 
 // A dependency: the work at srcStages, whose srcAccess writes are made visible, before the work at dstStages for its
 // dstAccess. srcStages 0: none.
@@ -99,6 +104,8 @@ enum class Encoder : uint8_t { None, Compute, Render };
 struct PassSync {
     Dep dep[kOrigins];
     uint32_t firstSeed = 0, seedCount = 0;  // into Derivation::seeds
+    // What a pass flagged kPassBuildPinned needs of the uploads of its pinned ranges: any earlier copy of the queue.
+    Dep upload;
     bool beginsEncoder = false;             // Metal: the pass opens an encoder of kind `encoder`
     Encoder encoder = Encoder::None;
     friend bool operator==(const PassSync&, const PassSync&) = default;
@@ -222,7 +229,9 @@ void lowerSegmentEnd(std::vector<Command>& out, const Derivation&, uint32_t segm
 // (kStageIndex, kAccIndexRead); without it the dependency is exactly what it was before that usage existed.
 void lowerUploadBatch(std::vector<Command>& out, Api, SyncMode, Mutation, bool index = false);
 // The stages a main-queue submission's wait on the transfer queue names (SubmissionRec::Wait): every stage, and the
-// index fetch when a copy it waits for went into an Index range.
-constexpr uint32_t transferWaitStages(bool index) { return kStagesAll | (index ? uint32_t(kStageIndex) : 0u); }
+// index fetch when a copy it waits for went into an Index range, and builds on a device with rays.
+constexpr uint32_t transferWaitStages(bool index, bool rays = false) {
+    return kStagesAll | (index ? uint32_t(kStageIndex) : 0u) | (rays ? uint32_t(kStageStructure) : 0u);
+}
 
 }  // namespace palladion::gpu::detail

@@ -86,16 +86,7 @@ def _glyph_nodes(package: Path) -> int:
     return sum(nodes.Nodes(i).KindType() == fb.NodeKind.Glyph for i in range(nodes.NodesLength()))
 
 
-# A lagged fade of an equation nothing else names fades it as one node (no glyph node),
-# where Manim staggers its glyphs: the fades that stagger will name their subject (#190's
-# recorded finding); the glyph assertion alone is expected to fail until then.
-LAGGED = "lagged FadeIn of an equation"
-
-
-@pytest.mark.parametrize("name", [
-    pytest.param(n, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
-                                            reason="a lagged fade names no subject yet (#190's recorded finding)"))
-    if n == LAGGED else n for n in CASES])
+@pytest.mark.parametrize("name", CASES)
 def test_a_typeset_reveal_or_morph_builds_through_run_with_the_default_provider(name, tmp_path, runtime) -> None:
     """The scene builds, its one job is ok, and the package draws the typeset subject by its
     glyphs, which only a provider answering the structure declares (the module's daemon,

@@ -8,7 +8,7 @@ environment with no Python on the path and no Python variables; and require
 - the replay's raw frames bit-identical to the first run's, every frame rendered in the
   replay (no reuse, no frame cache) so the path under test ran;
 - the first run's frames are the package's, every one in order (the build job's frame count);
-- G6's cache rows: the first run (its sheet and render together) writes the frame cache (a
+- G6's cache rows: the first run (its render, and its sheet where the present renderer draws it) writes the frame cache (a
   private cache root in the scratch directory), and a third pass, the native binary again
   with the cache on, renders nothing,
   serves every frame it does not reuse from the cache, and leaves frames bit-identical to the
@@ -334,7 +334,7 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
     report = json.loads((first / "report.json").read_text())
     jobs = {j["job"]: j for j in report["jobs"]}
     # The entries the first run as a whole wrote: its sheet and its render share the private
-    # cache, and the sheet may store every key before the render runs (and its reply has no
+    # cache, and a sheet of the present renderer's may store every key before the render runs (and its reply has no
     # stored count), so the entries on disk are counted, not the render's reply.
     first_entries = sum(1 for _ in (scratch / "cache").rglob("*.frame"))
     result["client"] = report["client"]

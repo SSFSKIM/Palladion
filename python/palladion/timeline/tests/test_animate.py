@@ -202,10 +202,9 @@ def test_animation_arguments_come_once_before_the_methods() -> None:
 @pytest.mark.parametrize("write, match", [
     (lambda sq: sq.animate.get_start(), "reads the points"),
     (lambda sq: sq.animate.apply_function(lambda p: p), "a map of the points.*ApplyPointwiseFunction"),
-    (lambda sq: sq.animate.rotate(1.0, C.UP), "about an axis other than OUT"),
     (lambda sq: sq.animate.set_z_index(2), "z_index"),
     (lambda sq: sq.animate.rotate(0.5).stretch(2, 0, about_point=C.ORIGIN), "shear"),
-], ids=["a point read", "a function of the points", "a turn out of the plane",
+], ids=["a point read", "a function of the points",
         "z_index", "a stretch after a turn"])
 def test_what_is_not_a_value_of_progress_is_refused_at_the_authors_line(write, match) -> None:
     sq = square()
@@ -969,7 +968,7 @@ def test_a_compile_that_succeeds_keeps_its_adoption() -> None:
 
 
 def test_a_later_call_of_the_chain_reaches_what_an_earlier_call_adopted() -> None:
-    x, y = square(), square(at=(2.0, 0.0))
+    x, y = (m.set_fill(opacity=1) for m in (square(), square(at=(2.0, 0.0))))
     x.node.key, y.node.key = "x", "y"
     row = PosedContainer(y)
     s = TL.Scene(fps=30)

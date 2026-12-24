@@ -132,7 +132,8 @@ std::string print_graph(const Graph& g) {
   for (std::size_t i = 0; i < g.nodes().size(); ++i) {
     const Node& n = g.nodes()[i];
     o += "node " + std::to_string(i) + " " + n.kind->id + " " + n.hash.hex().substr(0, 16) +
-         (n.frame ? " frame " + std::to_string(n.frame) : std::string());
+         (n.frame ? " frame " + std::to_string(n.frame) : std::string()) +
+         (n.context ? " context " + std::to_string(n.context) : std::string());
     for (std::size_t p = 0; p < n.inputs.size(); ++p) {
       o += " [";
       for (std::size_t e = 0; e < n.inputs[p].size(); ++e) {

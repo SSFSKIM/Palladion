@@ -111,6 +111,7 @@ from palladion.core import LatticeLines
 from palladion.geometry.line import Arrow, Line
 from palladion.mobject import Mobject, VGroup
 from palladion.mobject.frame import frame_of
+from palladion.mobject.in_frame import keeping, keeps_with_it
 from palladion.theme.colors import BLUE_D
 from palladion.theme.constants import DR, SMALL_BUFF
 from palladion.theme.default import current_theme
@@ -231,6 +232,7 @@ _GridLine.__name__ = _GridLine.__qualname__ = "Line"
 _PlaneAxis.__name__ = _PlaneAxis.__qualname__ = "NumberLine"
 
 
+@keeps_with_it
 class NumberPlane(Axes):
     """Manim's `NumberPlane`: axes with lines behind them at every step of each range
     (the module's docstring: the two forms, and when the fixed one is chosen).
@@ -451,11 +453,15 @@ class NumberPlane(Axes):
         super()._hand_over()
         for lat in (self.__dict__.get("_lattices") or {}).values():
             src = lat._twins[0].node
+            if src.stroke_paint is not None:
+                raise NotImplementedError(f"{self!r}: a gradient on the lines of a plane, which are drawn as one lattice of "
+                                          'one colour: make it `P.NumberPlane(lines="manim")`, whose lines each take one')
             for name in _COPIED:
                 v = src.stored(name)
                 if v is not None:
                     setattr(lat.node, name, v)
 
+    @keeping
     def get_vector(self, coords, **kwargs) -> Arrow:
         kwargs["buff"] = 0
         return Arrow(self.coords_to_point(0, 0), self.coords_to_point(*coords), **kwargs)
@@ -632,6 +638,7 @@ def _spans(clips: tuple) -> list:
     return [(c.kind, id(c.interval)) for c in clips]
 
 
+@keeps_with_it
 class ComplexPlane(NumberPlane):
     """Manim's `ComplexPlane`: a `NumberPlane` whose points are complex numbers."""
 

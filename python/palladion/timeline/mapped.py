@@ -28,6 +28,7 @@ from palladion.core.nodes import Node, Tracker
 from palladion.ir.diagnostics import DiagnosticError
 
 from .presence import _read_targets, _subtree
+from .view import carry_marks
 
 _CLOCK = (.08, .3, .5, .7, .92, 1.)  # where a move is tried: the members of a lagged one start apart
 
@@ -464,7 +465,9 @@ class _Before:
         for name in ("start", "end", "expr"):
             v = getattr(clip, name)
             if isinstance(v, tuple) and any(isinstance(e, X.Expr) for e in v):
-                setattr(clip, name, self.expr(v, clip))
+                now = self.expr(v, clip)
+                carry_marks(self.compiler.s, v, now)
+                setattr(clip, name, now)
 
     def expr(self, exprs, but=None) -> tuple:
         """`exprs`, what `but` (a clip, or None) is computed from."""

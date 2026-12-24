@@ -178,23 +178,20 @@ def test_a_region_beyond_the_clip_box_is_clipped_as_a_polygon() -> None:
     assert rects[0].get_top()[1] == pytest.approx(ax.c2p(0, 0.5)[1])
 
 
-def test_an_area_under_a_pole_is_the_unclipped_region_in_the_frame() -> None:
+def test_an_area_under_a_pole_is_the_region_under_the_curve_in_the_frame() -> None:
     # 1/x on [1e-5, 2] reaches 75,000 units; clipped to the box (1,024), the part in the
-    # frame is the unclipped region's part in the frame.
+    # frame is the part of the region under the curve in the frame.
     ax = Axes()
     g = ax.plot(lambda x: 1 / x, x_range=(1e-5, 7))
     area = ax.get_area(g, x_range=(1e-5, 2), color=BLUE)
     box = 2**7 * current_theme().frame_height
     assert np.abs(area.get_anchors()[:, 1]).max() == pytest.approx(box)
-    unclipped = ([ax.c2p(1e-5), g.function(1e-5)] + [p for p in g.points if 1e-5 <= ax.p2c(p)[0] <= 2]
-                 + [g.function(2), ax.c2p(2)])
-    seen, want = _frame_clip(area.get_anchors()), _frame_clip(unclipped)
-
-    def shoelace(q):
-        return 0.5 * abs(np.dot(q[:, 0], np.roll(q[:, 1], -1)) - np.dot(q[:, 1], np.roll(q[:, 0], -1)))
-
-    assert shoelace(seen) == pytest.approx(shoelace(want), rel=1e-12)
-    np.testing.assert_allclose([seen.min(0), seen.max(0)], [want.min(0), want.max(0)], atol=1e-12)
+    q = _frame_clip(area.get_anchors())
+    seen = 0.5 * abs(np.dot(q[:, 0], np.roll(q[:, 1], -1)) - np.dot(q[:, 1], np.roll(q[:, 0], -1)))
+    (left, _), (right, unit) = ax.c2p(0, 0)[:2], ax.c2p(1, 1)[:2]
+    top = 4 / unit  # where the frame ends, in y
+    assert seen == pytest.approx((1 + math.log(2 * top) - 1e-5 * top) * (right - left) * unit, rel=1e-3)
+    np.testing.assert_allclose([q.min(0), q.max(0)], [[ax.c2p(1e-5)[0], 0, 0], [ax.c2p(2)[0], 4, 0]], atol=1e-9)
 
 
 def test_an_area_given_colours_is_the_middle_of_their_gradient() -> None:

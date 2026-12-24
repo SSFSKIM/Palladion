@@ -30,7 +30,11 @@ def decode(v) -> np.ndarray:
 
 
 def run(steps):
+    """On Palladion's handles. Manim's `set_opacity` fills what has no fill, ours does not (`style.py`):
+    what a program gives an opacity is filled first, and the rest is compared as it is."""
     results = []
+    steps = [s for step in steps for s in ([["do", step[1], "set_fill", [], {"opacity": 1.0}], step]
+                                           if step[2] == "set_opacity" else [step])]
     objs = PROGRAMS.run(steps, M, Color, lambda step, v: results.append((step, v)))
     return objs, results
 

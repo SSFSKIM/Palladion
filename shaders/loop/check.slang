@@ -19,6 +19,24 @@ void csPicture(uint3 t : SV_DispatchThreadID) {
     gPicture.picture[t.xy] = gPicture.pixels[t.y * gPicture.width + t.x];
 }
 
+// The picture read back as it is, every float of it.
+struct KeepPush {
+    float4* texels;  // width * height, row-major
+    uint width;
+    uint height;
+    uint pad0;
+    uint pad1;
+    DescriptorHandle<Texture2D<float4>> picture;
+};
+[[vk::push_constant]] ConstantBuffer<KeepPush> gKeep;
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csKeepPicture(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= gKeep.width || t.y >= gKeep.height) return;
+    gKeep.texels[t.y * gKeep.width + t.x] = gKeep.picture.Load(int3(int2(t.xy), 0));
+}
+
 // The surface kind's planes, written into frame-local textures in place of a surface's, read back one word a byte: the
 // luma plane's codes, row-major, then the CbCr plane's, Cb before Cr. A load of an 8-bit code k gives k / 255, so the
 // code is the nearest integer to 255 times it; of a 16-bit plane, to 65535 times it.
@@ -103,11 +121,14 @@ struct OverlayPush {
     uint width;
     uint height;
     uint4* tiles;  // csOverlayTiled
+    uint shift;    // px that the lower half of it has gone to the left
+    uint pad;
 };
 [[vk::push_constant]] ConstantBuffer<OverlayPush> gOverlay;
 
 // In a quarter of the 16x16 tiles nothing, and in another one value.
 uint4 inkAt(uint2 xy) {
+    if (xy.y >= gOverlay.height / 2u) xy.x += gOverlay.shift;
     const uint tile = pcg(xy.y / 16u * 977u + xy.x / 16u);
     if (tile % 4u == 1u) return uint4(0u);
     const uint i = tile % 4u == 2u ? tile : xy.y * gOverlay.width + xy.x;

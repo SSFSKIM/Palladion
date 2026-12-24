@@ -501,7 +501,20 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
     if (graph.nodes[i].op == ExprOp::Read && graph.nodes[i].index >= count)
       return invalid("expression node " + std::to_string(i) + " reads Composition.reads[" +
                      std::to_string(graph.nodes[i].index) + "], which does not exist");
-  if (count == 0) return facts;
+  // The values of tables: a sampled column's vary with time, and whether a row is there where the table has samples.
+  const auto* columns = comp ? comp->column_reads() : nullptr;
+  std::vector<char> of_time(columns ? columns->size() : 0, 0);
+  std::vector<std::pair<std::uint32_t, const S::ExprRef*>> worked_out;  // those that are a formula's
+  for (std::uint32_t k = 0; k < of_time.size(); ++k) {
+    const S::ColumnRead& x = *columns->Get(k);
+    const S::Table* t = x.table() < nodes ? comp->nodes()->Get(x.table())->kind_as_Table() : nullptr;
+    if (!t) continue;
+    of_time[k] = t->samples() && t->samples()->size() > 0;
+    if (const S::ExprRef* f = t->columns() && x.column() < t->columns()->size() ? t->columns()->Get(x.column())->formula() : nullptr;
+        f && f->outputs())
+      worked_out.push_back({k, f});
+  }
+  if (count == 0 && of_time.empty()) return facts;
 
   const Roots roots(*comp);
   const auto children = content_of(*comp);
@@ -544,10 +557,14 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
     for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
       const ExprNode& n = graph.nodes[i];
       NodeFacts& f = facts[i];
-      f.has_time = base[i].has_time || (n.op == ExprOp::Read && timed[n.index]);
+      f.has_time = base[i].has_time || (n.op == ExprOp::Read && timed[n.index]) ||
+                   (n.op == ExprOp::Column && n.index < of_time.size() && of_time[n.index]);
       for (std::uint32_t o : n.operands()) f.has_time |= facts[o].has_time;
     }
     changed = false;
+    for (const auto& [k, f] : worked_out)
+      for (std::uint32_t o : *f->outputs())
+        if (!of_time[k] && o < facts.size() && facts[o].has_time) of_time[k] = 1, changed = true;
     for (std::uint32_t r = 0; r < count; ++r) {
       char t = 0;
       each_source(
@@ -764,10 +781,12 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       waits_for(geometry(i), prop(i, S::PropertyId::Choice));
     if (uses_paint(*comp->nodes()->Get(i))) {
       waits_for(gradient(i), geometry(i));
-      const S::Path2D& path = *comp->nodes()->Get(i)->kind_as_Path2D();
-      for (const S::PaintUse* use : {path.fill_paint(), path.stroke_paint()}) {
-        if (!use || use->node() >= count) continue;  // validation refuses it
-        for (S::PropertyId p : kGradientProps) waits_for(gradient(i), prop(use->node(), p));
+      for (const S::PaintUse* use : paint_uses(*comp->nodes()->Get(i))) {
+        if (use->node() >= count) continue;  // validation refuses it
+        if (comp->nodes()->Get(use->node())->kind_as_ImagePaint())
+          for (S::PropertyId p : kImageProps) waits_for(gradient(i), prop(use->node(), p));
+        else
+          for (S::PropertyId p : kGradientProps) waits_for(gradient(i), prop(use->node(), p));
         if (const S::SoftPicture* soft = comp->nodes()->Get(use->node())->kind_as_SoftPicture(); soft && soft->source() < count) {
           const std::size_t s = gradient(i);
           const std::uint32_t source = soft->source();
@@ -1088,6 +1107,24 @@ std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
           add(wb.min[0], wb.min[1], wb.min[2]);
           add(wb.max[0], wb.max[1], wb.max[2]);
         }
+      }
+      continue;
+    }
+    if (n.geometry.kind == NodeGeometry::Kind::Mesh || n.geometry.kind == NodeGeometry::Kind::Kernel) {
+      const Mat4& w = in_frame ? in_frame(m) : n.world;
+      // As a trail's: a mesh's own box serves where each output coordinate takes one input coordinate,
+      // and a formula's points always do, whose own box is an enclosure and may be larger.
+      auto one = [&](int j) { return int(w[j] != 0) + int(w[4 + j] != 0) + int(w[8 + j] != 0) <= 1; };
+      const bool own = n.geometry.kind == NodeGeometry::Kind::Mesh && one(0) && one(1) && one(2);
+      if (const auto p = own ? std::nullopt : path(m); p && !p->solid.empty()) {
+        for (std::size_t k = 0; k + 2 < p->solid.size(); k += 3) {
+          const double x = p->solid[k], y = p->solid[k + 1], z = p->solid[k + 2];
+          add(w[0] * x + w[4] * y + w[8] * z + w[12], w[1] * x + w[5] * y + w[9] * z + w[13],
+              w[2] * x + w[6] * y + w[10] * z + w[14]);
+        }
+      } else if (const Bounds b = world_bounds(n.local_bounds, w); !b.empty()) {
+        add(b.min[0], b.min[1], b.min[2]);
+        add(b.max[0], b.max[1], b.max[2]);
       }
       continue;
     }

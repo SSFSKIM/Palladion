@@ -66,7 +66,8 @@ struct LoopEncoderOptions {
     // Frames between key frames (0: two seconds), counted as shown. A run is one encoded picture, so a key frame waits for
     // the first one that starts at least this far from the last.
     uint32_t keyframeInterval = 0;
-    // sink.h's HardwareSinkOptions (B18), each encoder's own scale:
+    // sink.h's HardwareSinkOptions (B18), each encoder's own scale, for 8 bits. What a stream of 10 bits is encoded at is
+    // derived from them, and streamSettings says it:
     double quality = 0.9;           // VideoToolbox's kVTCompressionPropertyKey_Quality, in speed-priority mode
     uint32_t qp = 20;               // NVENC's constant QP, at preset P1
     uint32_t ring = 16;             // surfaces
@@ -75,7 +76,7 @@ struct LoopEncoderOptions {
     // Off: every frame of a run is encoded, one after another from the run's one surface, which is slow for a long run.
     bool repeats = true;
     // Encode only the strips of a picture whose rows changed, in the parts of a stream where that is worth it
-    // (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md): for a picture of 2,112 lines or more, from commits that say
+    // (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md): for a picture of 1,080 lines or more, from commits that say
     // what is in their rows (Output::rows). A stream without them is the whole pictures' with one more picture parameter
     // set. It wants a ring of 32 or more: the choice looks at a quarter of it, up to eight pictures.
     // NVENC only: VideoToolbox encodes whole pictures and says so in stripsRefused.
@@ -134,7 +135,7 @@ public:
     virtual LoopEncoderStats stats() const = 0;
 };
 
-// One MP4 file (HEVC Main, 8-bit, or Main 10, 4:2:0, kVideoTags) from segments of its time, which several sinks write side by side,
+// One MP4 file (HEVC Main, 8-bit, or Main 10, 4:2:0, videoTags) from segments of its time, which several sinks write side by side,
 // each through an encoder of its own: at 1080p one session is one engine's speed and a card can have two, while one 4K
 // session already uses both. The caller cuts wherever it likes, since every sink's stream starts with a key frame and
 // refers to nothing before it: the segments' bitstreams joined in order are one stream. The muxer takes them in that
@@ -144,7 +145,7 @@ public:
 // writes and ends it here.
 class LoopFile {
 public:
-    // Null, with the reason in *error, when ffmpeg (the pinned binary, run as the muxer) cannot be started.
+    // Null, with the reason in *error, when ffmpeg (the pinned binary, run as the muxer) cannot be started, or for PQ.
     static std::shared_ptr<LoopFile> create(const std::string& ffmpeg, const VideoFormat&, const std::string& output,
                                             uint32_t segments, std::string* error = nullptr);
     ~LoopFile();

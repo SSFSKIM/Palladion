@@ -1203,7 +1203,9 @@ def test_the_camera_frames_save_state_text_and_its_instruction_built(pld_ir) -> 
 
     assert SAVE_STATE_FRAME == (
         "`save_state` and `Restore` on the camera frame raise MANIM_IDIOM. Keep the centre and height to come back "
-        "to (`c, h = frame.get_center(), frame.height`) and play `frame.animate.move_to(c).set(height=h)`.")
+        "to (`c, h = frame.get_center(), frame.height`) and play `frame.animate.move_to(c).set(height=h)`, or keep "
+        "`saved = frame.copy()` and play `Transform(frame, saved)`: both come back to the frame as the plays so far "
+        "left it.")
     s = TL.Scene(fps=FPS)
     carrier = square(0.1, at=(-3.0, -2.0), key="carrier")
     s.add(square(0.2, at=(1.9, -0.1), key="dot"), carrier)

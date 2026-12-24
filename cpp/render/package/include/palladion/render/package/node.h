@@ -1,0 +1,58 @@
+// The nodes a package's shaders are (C12 N6, M3): their kinds, which every registry has, and their code, which one made for
+// a package adds. A node is one call: its parameter is the call's hash, and what the hash stands for is in the frame's data.
+//
+//   package.effect        the picture and the textures other shaders make for it; the picture
+//   package.filter        likewise, reading the pixels within its reach
+//   package.texel.<form>  a texture of its own extent, shared by every frame whose call is the same
+//
+// The picture they write has 16 bits a number. The kernels are as cpp/shaderc/src/wrapper.h writes them: one pushed block,
+// of which the values are in memory where there are many.
+#pragma once
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <vector>
+
+#include "palladion/graph/registry.h"
+#include "palladion/render/loop/residency.h"
+#include "palladion/render/package/package.h"
+#include "palladion/scene/description.h"
+
+namespace palladion::render::package {
+
+/// The kinds and the forms they store, in the registry every package's is made from.
+void register_kinds(graph::Registry& r);
+/// One implementation for each kind the package's shaders are of, with a pipeline for each of them, and the preset's line
+/// for it.
+void add_shaders(graph::Registry& r, std::shared_ptr<const Package> package);
+
+/// The pictures a frame's shaders read, for the store: with whatever else the frame reads, in one request.
+std::vector<loop::ResidentRequest> pictures(const scene::FrameDescription& d, const Package& package, const ResourceFn& resources);
+
+/// The prepared state of one frame (regions::Producers::shaders).
+class FrameData {
+ public:
+  struct Call {
+    std::shared_ptr<const scene::ShaderCall> of;
+    std::uint32_t shader = 0;              // its place in the package
+    std::vector<std::uint32_t> words;      // its numbers as the kernel takes them (scene::params_words), one unused at the end where their count is odd
+    std::vector<std::int64_t> images;      // by its textures: the place in the resident set, or -1 for one a shader makes
+    std::vector<std::uint64_t> samplers;   // handles
+  };
+  /// `residents` holds what pictures(d) asked for from its `first`-th content on; null where that is nothing.
+  FrameData(const scene::FrameDescription& d, std::shared_ptr<const Package> package, std::shared_ptr<const loop::ResidentSet> residents, std::size_t first,
+            const loop::ResidentStore& store);
+
+  const Call* find(const ir::Hash& call) const;
+  const Package& package() const { return *package_; }
+  const loop::ResidentSet* residents() const { return residents_.get(); }
+  double frame_height() const { return frame_height_; }
+
+ private:
+  std::shared_ptr<const Package> package_;
+  std::shared_ptr<const loop::ResidentSet> residents_;
+  std::map<ir::Hash, Call> calls_;
+  double frame_height_ = 8;
+};
+
+}  // namespace palladion::render::package

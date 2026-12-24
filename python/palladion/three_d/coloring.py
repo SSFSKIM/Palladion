@@ -1,21 +1,166 @@
-"""What an author says of a surface's colour: one `color=`, or `color_by=` with a `palette=` and a `color_range=`."""
+"""What every 3D surface is as an object: its place and size, and what an author says of its colour, one `color=`, or
+`color_by=` with a `palette=` and a `color_range=`."""
 
 from __future__ import annotations
 
 import math
 
+import numpy as np
+
+from palladion import expr as X
 from palladion.core import ColorBy
 from palladion.expr import call_site
+from palladion.mobject import stepping
 from palladion.mobject.handle import Mobject
 from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
+from . import placing
+from .images import ImagePaint, lay, lean, shine, shone, uncover, worn
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+stepping.register(globals())
+
 _AXES = {"height": "z", "x": "x", "y": "y", "z": "z"}
 
 
 class SurfaceHandle(Mobject):
-    """A lit surface."""
+    """A lit surface. `get_center`, `width`, `depth` and the rest answer from the points it is drawn by; one that
+    changes shape answers through `.live`."""
+
+    _expression_path = True  # a factor that follows a value may scale it: its node's transform takes one
+    _HULL = None  # its outline in closed form (`placing.Hull`), for one whose size or direction follows a value
+
+    def _points(self) -> np.ndarray:
+        """Its own points, n x 3, before its node's transform."""
+        node = self.node
+        if node.mesh is not None:
+            return node.mesh[0].reshape(-1, 3)
+        components = self.__dict__.get("_whole", node.components)
+        if any(c.has_time for c in components):  # a tracker's value, another object's place, the time
+            raise TypeError(f"{self!r} changes shape as the scene plays, so it has no one place or size: read it at each "
+                            "moment, `surface.live.get_center()`, or place things by numbers")
+        kept = self.__dict__.get("_grid_points")
+        if kept is None or kept[0] is not components or kept[1] != node.samples:
+            kept = self._grid_points = components, node.samples, grid_points(node, components)
+        return kept[2]
+
+    def _point_groups(self, anchors: bool) -> list:
+        return placing.map_points(self.node, self._points(), self._HULL)
+
+    def get_critical_point(self, direction):
+        from palladion.mobject.handle import is_view
+        from palladion.mobject.membership import owner_of
+        from palladion.mobject.placement import _direction
+        from palladion.mobject.values import point
+
+        if (is_view(self) or _IN_CALL and stepping.CALL.get() is not None or self._submobjects or owner_of(self) is not None
+                or placing.numbers(self.node)):
+            return super().get_critical_point(direction)
+        toward = np.sign(_direction(direction))  # said outright, so that what follows it stays a short expression
+        low, high = placing.live_box(self.node, self._points(), self._HULL)
+        return point([hi if s > 0 else lo if s < 0 else placing.mul(0.5, placing.add(lo, hi))
+                      for lo, hi, s in zip(low, high, toward)])
+
+    def _has_own_points(self) -> bool:
+        return True
+
+    def _part(self, start, end):
+        """`f(u, v)` of the surface from share `start` of its u range to `end`."""
+        node = self.node
+        if node.mesh is not None:
+            raise NotImplementedError(f"{self!r} is a solid thing, which is not drawn on bit by bit: GrowFromCenter(it) or "
+                                      "FadeIn(it) brings it in, and Create draws lines, curves and a formula's surface")
+        low, high = node.u_range
+        whole = node.components
+
+        def part(u, v):
+            along = placing.mul(high - low, start) + low + (end - start) * (u - low)
+            return X.substitute(whole, {0: along, 1: v})
+
+        return part
+
+    def _reveal(self, start, end) -> list:
+        """`Create` and its kin: the shares it is drawn between are two values the formula reads."""
+        from palladion.mobject.tracker import ValueTracker
+        from palladion.timeline.animation import Change
+
+        shares = self.__dict__.get("_shares")
+        if shares is None:
+            shares = ValueTracker(0), ValueTracker(1)
+            uncover(self.node, repr(self), *(s.value for s in shares))
+            part = X.trace(self._part(shares[0].value, shares[1].value), 2)
+            self._whole, self._shares, self.node.components = self.node.components, shares, part
+        return [Change(t.node, "value", lambda p, cur, f=f: (f(p), 0.0))
+                for t, f in zip(shares, (start, end), strict=True) if f is not None]
+
+    def _frame_edit(self, L, about, v) -> None:
+        from palladion.mobject.handle import _guard_edit
+
+        if _IN_CALL and (call := stepping.CALL.get()) is not None:
+            call.refuse_edit(self, "the frame")
+        _guard_edit(self)
+        placing.edit(self.node, L, about, v)
+
+    def _shine(self, name: str):
+        image = shone(self.node, name)
+        if image is not None:
+            return image if isinstance(image, ImagePaint) else None
+        return self.node.base(name)
+
+    def _free(self, name: str) -> None:
+        """Refuses a new `name` where nothing may be set any more, or only an animation says what is."""
+        from palladion.mobject.handle import _guard_edit, is_view
+
+        if is_view(self):
+            raise NotImplementedError(f"`.animate` sets the {name} of {self._real!r}, an image, which does not change yet: give "
+                                      "it before the timeline")
+        if _IN_CALL and (call := stepping.CALL.get()) is not None:
+            call.refuse_edit(self, f"the {name}")
+        _guard_edit(self)
+
+    def _set_shine(self, name: str, value) -> None:
+        self._free(name)
+        shine(self.node, type(self).__name__, getattr(self, "_closes", (False, False)), **{name: value})
+
+    @property
+    def roughness(self):
+        """How rough it is, from 0, polished, to 1: a number, or an `ImagePaint` that says it at each place."""
+        return self._shine("roughness")
+
+    @roughness.setter
+    def roughness(self, value) -> None:
+        self._set_shine("roughness", value)
+
+    @property
+    def metalness(self):
+        """How much of it is metal, from 0 to 1: a number, or an `ImagePaint`."""
+        return self._shine("metalness")
+
+    @metalness.setter
+    def metalness(self, value) -> None:
+        self._set_shine("metalness", value)
+
+    @property
+    def normal(self):
+        """The `ImagePaint` that says which way it faces at each place, or None."""
+        return worn(self.node, "normal")
+
+    @normal.setter
+    def normal(self, value) -> None:
+        self._free("normal")
+        lean(self.node, type(self).__name__, "normal", value, getattr(self, "_closes", (False, False)))
+
+    @property
+    def occlusion(self):
+        """The `ImagePaint` that says how much of the light from all sides reaches each place, or None."""
+        return worn(self.node, "occlusion")
+
+    @occlusion.setter
+    def occlusion(self, value) -> None:
+        self._free("occlusion")
+        lean(self.node, type(self).__name__, "occlusion", value, getattr(self, "_closes", (False, False)))
 
     @property
     def casts_shadows(self) -> bool:
@@ -25,6 +170,20 @@ class SurfaceHandle(Mobject):
     @casts_shadows.setter
     def casts_shadows(self, value) -> None:
         self.node.casts_shadows = bool(value)
+
+
+def grid_points(node, components=None) -> np.ndarray:
+    """The points of a formula's surface that does not change, those the engine draws it by."""
+    from palladion.layout.ink import _Over
+
+    nu, nv = node.samples
+    u = np.repeat(np.linspace(*node.u_range, nu), nv)
+    v = np.tile(np.linspace(*node.v_range, nv), nu)
+    over = _Over([u, v], {})
+    with np.errstate(all="ignore"):
+        points = np.stack([np.broadcast_to(np.asarray(over.value(c, None), float), u.shape)
+                           for c in components or node.components], 1)
+    return points[np.isfinite(points).all(1)]
 
 
 def _refuse(message: str):
@@ -44,7 +203,7 @@ def _value(color_by, what: str) -> str:
     _refuse(f'{what}(color_by={color_by!r}): write "height", "x" or "y"')
 
 
-def surface_color(node, what: str, *, color, default, color_by, palette, color_range) -> None:
+def surface_color(node, what: str, *, color, default, color_by, palette, color_range, closes=(False, False)) -> None:
     """Colours `node`. With nothing stated `default` colours it: a colour, or "height" by the default palette."""
     if color is not None and (color_by is not None or palette is not None or color_range is not None):
         _refuse(f"{what}(color=..., color_by=...): color= gives the surface one colour, and color_by=, palette= and "
@@ -54,6 +213,10 @@ def surface_color(node, what: str, *, color, default, color_by, palette, color_r
             color_by = "height"
         else:
             color = default
+    if isinstance(color, ImagePaint):
+        node.base_color = (1.0, 1.0, 1.0)
+        lay(node, what, color, "color", closes=closes)
+        return
     if color is not None:
         node.base_color = srgb_to_linear(_color(color))
         return

@@ -90,6 +90,13 @@ if(APPLE)
   target_link_libraries(graph-check PRIVATE "-framework Metal" "-framework Foundation")
 endif()
 
+# graph-entries-cost: the host time of a batch call and of making a page, for "Kept entries" (N3's plan). By hand, in no
+# job: its GPU cases need a device, its batch cases none (--gtest_filter='EntriesCostBatch.*').
+add_executable(graph-entries-cost entries_cost.cpp)
+target_compile_options(graph-entries-cost PRIVATE -Wall -Wextra ${_pld_graph_prefix_map})
+target_link_libraries(graph-entries-cost PRIVATE pld_graph pld_gpu_testkit GTest::gtest_main pld_gpu_test_guard)
+set_target_properties(graph-entries-cost PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
 # graph-cost-coldcache (macOS): graph-cost's cases linked once more, with an Info.plist section whose bundle identifier
 # gives Apple's shader cache a folder of the binary's own, which run_graph_check.sh empties (a checked delete) before
 # each process of the archive arm (GraphCostColdCache, compiled into this binary alone). In no job but graph-cost.

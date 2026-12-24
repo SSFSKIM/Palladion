@@ -93,6 +93,7 @@ def build():
     events.extend([
         P.Indicate(rows, color=INK, scale_factor=1.03, run_time=seconds(42)).at(seconds(994)),
         P.Parallel(rows.animate(run_time=seconds(78)).set_opacity(.45),
+                   P.VGroup(*(row[0][0] for row in rows)).animate(run_time=seconds(78)).set_fill(opacity=.45),
                    P.Write(ahead, run_time=seconds(78))).at(seconds(1036)),
     ])
     scene.timeline = P.Parallel(*events)

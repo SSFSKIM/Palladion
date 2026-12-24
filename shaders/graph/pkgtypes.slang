@@ -37,7 +37,7 @@ public struct TintParams {
 }
 public struct Tint : IFrameEffect {
     public typealias Params = TintParams;
-    public static float4 eval(TintParams p, float2 pos, float4 colour, uint seed) { return colour * p.gain + p.bias; }
+    public static float4 eval(TintParams p, FramePoint at, float4 colour, uint seed) { return colour * p.gain + p.bias; }
 }
 
 // Stage 6, pointwise and stochastic: grain, a hash of the pixel and the seed (its only variation) scaled by `amount`
@@ -47,8 +47,8 @@ public struct GrainParams {
 }
 public struct Grain : IFrameEffect {
     public typealias Params = GrainParams;
-    public static float4 eval(GrainParams p, float2 pos, float4 colour, uint seed) {
-        const uint2 xy = uint2(pos);  // the pixel centre's integer part: the pixel
+    public static float4 eval(GrainParams p, FramePoint at, float4 colour, uint seed) {
+        const uint2 xy = uint2(at.pixel);
         const float4 n = float4(gUnit(gMix(xy.x, xy.y, seed, 0u)), gUnit(gMix(xy.x, xy.y, seed, 1u)),
                                 gUnit(gMix(xy.x, xy.y, seed, 2u)), gUnit(gMix(xy.x, xy.y, seed, 3u)));
         return colour + (n - 0.5) * p.amount;
@@ -63,7 +63,7 @@ public struct MaxFilterParams {
 }
 public struct MaxFilter : IFrameFilter {
     public typealias Params = MaxFilterParams;
-    public static float4 eval(MaxFilterParams p, float2 pos, FrameIn frame, uint seed) {
+    public static float4 eval(MaxFilterParams p, FramePoint at, FrameIn frame, uint seed) {
         float4 m = frame.load(int2(0));
         for (int dy = -p.radius; dy <= p.radius; ++dy)
             for (int dx = -p.radius; dx <= p.radius; ++dx) m = max(m, frame.load(int2(dx, dy)));

@@ -361,6 +361,7 @@ const char* driverClassName(DriverClass c) {
         case DriverClass::QueryPool: return "query pool";
         case DriverClass::ResidencySet: return "residency set";
         case DriverClass::ValidationCommandBuffer: return "validation command buffer";
+        case DriverClass::Structure: return "acceleration structure";
     }
     return "?";
 }

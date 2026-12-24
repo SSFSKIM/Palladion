@@ -472,9 +472,14 @@ class Regroup(Transform):
     """A group's marks to their new places, in the paint they have when it starts."""
 
     def _set_up(self):
+        from palladion.paint.node import PARTS, carry, join
+
         out = super()._set_up()
         for pair in out:
             s, t = pair.source_node, pair.target_node
+            carry(s, t)
+            for part in PARTS:
+                join(pair.node, s, t, part, type(self).__name__, self._made_seq)
             for prop, size in (("fill_color", 3), ("fill_opacity", 1), ("stroke_color", 3), ("stroke_opacity", 1),
                                ("stroke_width", 1)):
                 value = tuple(s.read(prop, i) for i in range(size))

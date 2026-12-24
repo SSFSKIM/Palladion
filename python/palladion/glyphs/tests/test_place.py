@@ -17,8 +17,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from palladion import DecimalNumber, FadeIn, Flex, Indicate, MathTex, Rectangle, Text, Write
+from palladion import DecimalNumber, FadeIn, Flex, Indicate, MathTex, Rectangle, Text, ValueTracker, Write
 from palladion.core.properties import P
+from palladion.expr import Expr
 from palladion.mobject.embed import InWorld
 from palladion.mobject.typeset import using_measure_provider
 from palladion.tex.tests.conftest import FakeStructures
@@ -326,3 +327,38 @@ def test_the_same_scene_built_twice_gives_the_same_build(case) -> None:
         s.timeline = Sequential(FadeIn(part), Wait(0.5))
         first, second = _build(s), _build(s)
     assert second == first, (case, first[0], second[0])
+
+
+@pytest.mark.parametrize("make", [eq, lambda: Text("one two"), lambda: DecimalNumber(3.14), lambda: MathTex("a^2").add(Rectangle())],
+                         ids=["equation", "text", "number", "with a shape"])
+@pytest.mark.parametrize("put", [
+    lambda e: None, lambda e: e.scale(2).shift((1.0, -0.0, 0.5)), lambda e: e.shift((ValueTracker(1.0).get_value(), 2.0, 0.0)),
+    lambda e: e.submobjects[0].shift((ValueTracker(1.0).get_value(), 2.0, 0.0)), lambda e: e.rotate(np.pi / 2), Flex, InWorld,
+], ids=["made", "scaled", "follows", "a part follows", "turned", "laid out", "in an owner"])
+def test_a_wholes_glyphs_are_read_as_each_alone(provider, make, put) -> None:
+    """A read of the whole maps them by one transform, what `_member_groups` maps any one by."""
+    whole = make()
+    whole.declare_glyphs()
+    held = put(whole)  # an owner lives while it is held  # noqa: F841
+    glyphs = whole._in_order()
+    got = whole._point_groups(True)[:sum(bool(g._ink_groups(True)) for g in glyphs)]
+    want = [m for g in glyphs for m in whole._member_groups(g, g._ink_groups(True))]
+    assert len(got) == len(want) > 1
+    for (a, at), (b, there) in zip(got, want, strict=True):
+        assert [v if isinstance(v, Expr) else float(v).hex() for v in a.reshape(-1).tolist()] == \
+            [v if isinstance(v, Expr) else float(v).hex() for v in b.reshape(-1).tolist()]
+        assert all(x is y for x, y in zip(at, there, strict=True))
+
+
+def test_a_class_that_draws_its_glyphs_elsewhere_is_asked(provider) -> None:
+    class Moved(MathTex):
+        def _members_frame(self):
+            frame = super()._members_frame()
+            frame.t = [t + 1.0 for t in frame.t]
+            return frame
+
+    assert np.allclose(Moved("a^2").get_center(), MathTex("a^2").get_center())  # undeclared: one box
+    moved, plain = Moved("a^2"), MathTex("a^2")
+    moved.declare_glyphs(), plain.declare_glyphs()
+    assert np.allclose(moved.get_center(), plain.get_center() + 1.0)
+    assert np.allclose(moved.submobjects[0].get_center(), plain.submobjects[0].get_center() + 1.0)

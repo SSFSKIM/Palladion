@@ -60,6 +60,13 @@ GroupTable group_table(std::span<const Group> groups, uint32_t draws) {
     open = g;
   }
   close(draws);
+  // A group that neither clips nor sets its draws apart does nothing.
+  const auto idle = [](const Group& g) { return !g.clipped && !g.isolated(); };
+  if (std::ranges::any_of(groups, idle)) {
+    std::vector<Group> rest = t.groups;
+    std::erase_if(rest, idle);
+    return group_table(rest, draws);
+  }
   uint64_t paints = draws;
   for (uint32_t d = 0; d < draws; ++d) {
     t.paint.push_back(uint32_t(paints));

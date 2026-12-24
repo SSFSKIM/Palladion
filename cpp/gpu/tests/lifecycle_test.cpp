@@ -762,11 +762,22 @@ public:
             if (b[i]->used() != used0_[i])
                 return disagree("after the wind-down, budget " + b[i]->name() + " uses " + std::to_string(b[i]->used()) +
                                 " bytes, " + std::to_string(used0_[i]) + " before");
-        const uint64_t live = t.liveAllocations() - t.framePool().idleChunks;
+        // What a product let go with a frame in flight is kept for the next (gpu.h, "Release").
+        const uint64_t live = t.liveAllocations() - t.framePool().idleChunks - d.outstanding().spareRanges;
         if (live != live0_)
             return disagree("after the wind-down, " + std::to_string(live) +
-                            " allocations alive beside the frame pool's idle chunks, " + std::to_string(live0_) +
-                            " when the device opened");
+                            " allocations alive beside the frame pool's idle chunks and what is kept, " +
+                            std::to_string(live0_) + " when the device opened");
+        // And the device gives that back: under a limit nothing fits, one step frees it.
+        const uint64_t limit = d.derivedBudget().limit();
+        d.derivedBudget().setLimit(1);
+        d.reclaim();
+        d.derivedBudget().setLimit(limit);
+        const uint64_t left = t.liveAllocations() - t.framePool().idleChunks;
+        if (left != live0_ || d.outstanding().spareRanges || d.outstanding().pendingFrees)
+            return disagree("after the wind-down, " + std::to_string(left) +
+                            " allocations alive beside the frame pool's idle chunks once what was kept was freed, " +
+                            std::to_string(live0_) + " when the device opened");
     }
 
 private:

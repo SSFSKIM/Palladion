@@ -85,6 +85,7 @@ TRUNK = {
         # arms match the previous wires (20a1e6614).
         "midpoint": "4f3eef401af32468f4fab1446cb47124b7c1c89822b082f239a32ffbfa024437",
         "odd_sum": "584d3fc8f5ddcf27822b0b60f00a72406573cbc125a6eed32283c9645c9b56d6",
+        "disc_method": None,  # its solids' points are NumPy's sines, whose last bits follow the host's CPU
     },
 }
 
@@ -116,6 +117,7 @@ MODEL = {
         "shear": "0d798d70af169a9f7654c7f6b625febbc857068067242a2e06bffd45d2629e8a",
         "midpoint": "5587ef0bbfd24ae9581c725613c0efc654921ba205cac6c27ba65f0b582286a4",
         "odd_sum": "584d3fc8f5ddcf27822b0b60f00a72406573cbc125a6eed32283c9645c9b56d6",
+        "disc_method": None,  # its solids' points are NumPy's sines, whose last bits follow the host's CPU
     },
 }
 

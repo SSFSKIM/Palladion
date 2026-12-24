@@ -1,5 +1,5 @@
-// pld-n5-package SIDE FILE...: the first frame of each package, not built yet, as the function's CPU executor draws it,
-// SIDE pixels on its longer side, over its background, as a .pam file beside it.
+// pld-n5-package SIDE[@FRAME] FILE...: the first frame of each package, not built yet, or its frame FRAME, as the
+// function's CPU executor draws it, SIDE pixels on its longer side, over its background, as a .pam file beside it.
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -24,7 +24,7 @@ std::string said(const ir::Diagnostics& d) {
   return all;
 }
 
-void draw(const std::filesystem::path& file, int side, const std::filesystem::path& to) {
+void draw(const std::filesystem::path& file, int side, long frame_index, const std::filesystem::path& to) {
   std::ifstream in(file, std::ios::binary);
   std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), {}};
   ir::Diagnostics d;
@@ -33,7 +33,7 @@ void draw(const std::filesystem::path& file, int side, const std::filesystem::pa
   const auto scene = scene::OpenedScene::open(built->file, d);
   if (!scene) throw std::runtime_error(said(d));
   scene::Worker worker(scene);
-  const auto description = worker.describe(0, {1}, d);
+  const auto description = worker.describe(frame_index, {1}, d);
   if (!description) throw std::runtime_error(said(d));
   const auto& size = description->view->frame_size;
   const double unit = side / std::max(size[0], size[1]);
@@ -55,11 +55,14 @@ void draw(const std::filesystem::path& file, int side, const std::filesystem::pa
 }  // namespace
 
 int main(int argc, char** argv) try {
-  if (argc < 2) throw std::runtime_error("usage: pld-n5-package SIDE FILE...");
+  if (argc < 2) throw std::runtime_error("usage: pld-n5-package SIDE[@FRAME] FILE...");
+  const std::string size = argv[1];
+  const auto at = size.find('@');
+  const long frame = at == std::string::npos ? 0 : std::stol(size.substr(at + 1));
   int failed = 0;
   for (int i = 2; i < argc; ++i) try {
       const std::filesystem::path file = argv[i];
-      draw(file, std::stoi(argv[1]), std::filesystem::path(file).replace_extension(".pam"));
+      draw(file, std::stoi(size), frame, std::filesystem::path(file).replace_extension(".pam"));
     } catch (const std::exception& e) {
       std::fprintf(stderr, "%s: %s\n", argv[i], e.what()), ++failed;
     }

@@ -43,18 +43,13 @@ std::vector<ExecPipeline> pipelines();
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules();
 
 void record_clear(graph::RecordContext&), record_initialize(graph::RecordContext&), record_report(graph::RecordContext&);
-void record_build(graph::RecordContext&, std::span<gpu::Pipeline* const>, U view, U step, const raster_step::Target&);
+/// `meshes`: of pipelines()' first, `cards` the second.
+void record_build(graph::RecordContext&, const raster_step::Pipelines& meshes, gpu::Pipeline* cards, U view, U step, const raster_step::Target&);
 void record_arguments(graph::RecordContext&, std::span<gpu::Pipeline* const>, U view);
 /// Says to an encoder that its kernel, which routes the pixels, takes tickets of the view's queues.
 void declare_queues(gpu::PassEncoder&, U use, U view, const graph::Sizes&);
-/// What the node's own part of glass_pixel.slang's push block is.
-struct Layer {
-  std::uint64_t overlay = 0, overlay_tiles = 0;
-  U extent = 0, flags = 0;
-  float range = 0;  // draw_code.slang's
-  std::uint64_t raster = 0, light = 0, display = 0, near = 0, sharp_ow = 0, sharp_s = 0;
-};
-inline constexpr U kDisplay = 1u << 16, kSharp = 1u << 17, kOne = 1u << 18;
-void record_resolve(graph::RecordContext&, gpu::PassEncoder&, std::span<gpu::Pipeline* const>, U view, std::uint64_t pixels, const Layer&);
+/// Layer flags (glass_pixel.slang).
+inline constexpr U kDisplay = 1u << 16, kSharp = 1u << 17, kOne = 1u << 18, kEach = 1u << 19;
+void record_resolve(graph::RecordContext&, gpu::PassEncoder&, std::span<gpu::Pipeline* const>, U view, std::uint64_t pixels, std::uint64_t layer);
 
 }  // namespace palladion::render::view3d::glass_step

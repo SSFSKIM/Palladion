@@ -16,6 +16,7 @@
 #include <bit>
 #include <cmath>
 #include <initializer_list>
+#include <optional>
 #include <utility>
 
 namespace palladion::eval {
@@ -1088,12 +1089,17 @@ double segment_slope(const SampledTable& t, std::uint32_t i, std::uint32_t c) {
   const double r = rise * n1 / w;
   return std::isfinite(r) ? r : rise / w * n1;  // the product overflowed: the other order, which overflows only with the slope
 }
-/// Whether x's rounded position lies within a few ulps above (`up`) or below its nearest
-/// knot, where the segment the evaluator takes may be the one past it.
-bool near_knot(const SampledTable& t, double x, bool up) {
+/// The knot that x's rounded position lies on, or within a few ulps above (`up`) or below: there the
+/// segment the evaluator takes may be the one past the knot. None where x is outside the domain's
+/// interior or no knot is so near. The knot's own index, not one worked out from segment_of's,
+/// which on a knot gives the segment after it, a few ulps below one the segment before it, and at
+/// the last knot always the segment before it.
+std::optional<std::uint32_t> knot_near(const SampledTable& t, double x, bool up) {
+  if (!(x > t.domain_min && x < t.domain_max)) return std::nullopt;
   const double s = (x - t.domain_min) / (t.domain_max - t.domain_min) * double(t.count() - 1);
   const double k = up ? std::floor(s) : std::ceil(s);
-  return std::fabs(s - k) <= 8 * std::numeric_limits<double>::epsilon() * std::max(1.0, s);
+  if (std::fabs(s - k) > 8 * std::numeric_limits<double>::epsilon() * std::max(1.0, s)) return std::nullopt;
+  return static_cast<std::uint32_t>(k);
 }
 /// The derivative rule's slope at x: its segment's inside [min, max), 0 outside.
 double slope_at(const SampledTable& t, std::uint32_t c, double x) {
@@ -1127,11 +1133,47 @@ Interval i_sampled(const Interval* x, const OpContext& n) {
   const std::uint32_t k0 = segment_of(t, a.lo), k1 = segment_of(t, a.hi);
   auto add = [&](std::uint32_t k) { r.lo = std::min(r.lo, sample_at(t, k, n.index)), r.hi = std::max(r.hi, sample_at(t, k, n.index)); };
   for (std::uint32_t k = k0 + 1; k <= k1; ++k) add(k);
-  if (a.lo > t.domain_min && a.lo < t.domain_max && near_knot(t, a.lo, true)) add(k0);
-  if (a.hi > t.domain_min && a.hi < t.domain_max && near_knot(t, a.hi, false)) add(k1 + 1);
+  if (const auto k = knot_near(t, a.lo, true)) add(*k);
+  if (const auto k = knot_near(t, a.hi, false)) add(*k);
   return inherit(r, {a});
 }
-Err b_sampled(const Dual*, const Err*, const Dual&, const OpContext&) { return unbounded(); }
+/// K8's f32 form at an argument off by ea: the place among the samples is off by ea, the rounding of the domain's minimum
+/// and of the difference, and three roundings of the quotient, which the steepest segment within that reach turns into
+/// value; the samples are rounded to f32 and the line's three operations at their size. Its tangent is the slopes at the
+/// two samples beside the place, each the mean of the segments beside it, mixed (lowering.cpp's row): off by at most what
+/// the slopes of the segments within reach, and one more on each side, differ from this one's, and the roundings.
+Err b_sampled(const Dual* x, const Err* e, const Dual& r, const OpContext& n) {
+  const Dual& A = x[0];
+  if (!bound_table(n) || !std::isfinite(A.v) || !std::isfinite(e[0].v)) return unbounded();
+  const SampledTable& t = *n.table;
+  const double off = std::fabs(A.v - t.domain_min), reach = e[0].v + kU * (std::fabs(t.domain_min) + 4 * off);
+  const std::uint32_t last = t.count() - 2;
+  std::uint32_t k0 = segment_of(t, A.v - reach), k1 = segment_of(t, A.v + reach);
+  double steep = 0, size = 0;
+  for (std::uint32_t k = k0; k <= k1; ++k) {
+    steep = std::max(steep, std::fabs(segment_slope(t, k, n.index)));
+    size = std::max({size, std::fabs(sample_at(t, k, n.index)), std::fabs(sample_at(t, k + 1, n.index))});
+  }
+  const double scale = double(t.count() - 1) / (t.domain_max - t.domain_min);
+  constexpr double kF32Max = 0x1.fffffep127;
+  if (2 * size > kF32Max || scale > kF32Max || off * scale > kF32Max || std::fabs(t.domain_min) > kF32Max) return unbounded();
+  const double here = slope_at(t, n.index, A.v);
+  // Past an end the slope is 0 or, within a few roundings of the end, that end's segment's.
+  const double margin = 8 * reach + 0x1p-19 * (t.domain_max - t.domain_min + std::fabs(A.v));
+  const bool outside = A.v < t.domain_min - margin || A.v > t.domain_max + margin;
+  const bool ends = A.v <= t.domain_min + margin || A.v >= t.domain_max - margin;
+  double lo = ends ? std::min(here, 0.0) : here, hi = ends ? std::max(here, 0.0) : here;
+  k0 -= k0 > 0, k1 += k1 < last;
+  for (std::uint32_t k = k0; k <= k1; ++k) lo = std::min(lo, segment_slope(t, k, n.index)), hi = std::max(hi, segment_slope(t, k, n.index));
+  const double slope = outside ? 0 : std::max(hi - here, here - lo) + 4 * kU * (2 * size * scale + std::max(std::fabs(lo), std::fabs(hi)));
+  Err o;
+  o.v = steep * reach + 6 * kU * size;
+  for (int i = 0; i < kTangents; ++i) {
+    const double err = tmul(std::fabs(here) + slope, e[0].d[i]) + tmul(slope, std::fabs(A.d[i]));
+    o.d[i] = err + kU * (std::fabs(r.d[i]) + err);
+  }
+  return o;
+}
 
 // NumPy's minimum and maximum: NaN propagates; at equal values -0 is the smaller
 // (fixed here; NumPy's own choice for zeros differs by host).
@@ -1461,11 +1503,9 @@ Interval di_sampled(const IntervalDual* x, const Interval&, const OpContext& n) 
     const std::uint32_t k0 = segment_of(t, a.v.lo), k1 = segment_of(t, a.v.hi);
     for (std::uint32_t k = k0; k <= k1; ++k) add(segment_slope(t, k, n.index));
     // A knot at an end of the box is a corner whether or not the rounded position
-    // there crossed it: the segment past it too.
-    if (k0 > 0 && a.v.lo > t.domain_min && a.v.lo < t.domain_max && near_knot(t, a.v.lo, true))
-      add(segment_slope(t, k0 - 1, n.index));
-    if (k1 + 2 < t.count() && a.v.hi > t.domain_min && a.v.hi < t.domain_max && near_knot(t, a.v.hi, false))
-      add(segment_slope(t, k1 + 1, n.index));
+    // there crossed it: the segment on its far side too.
+    if (const auto k = knot_near(t, a.v.lo, true); k && *k > 0) add(segment_slope(t, *k - 1, n.index));
+    if (const auto k = knot_near(t, a.v.hi, false); k && *k + 1 < t.count()) add(segment_slope(t, *k, n.index));
   }
   return ichain(s, a.d);
 }
@@ -1555,6 +1595,8 @@ constexpr std::array kTable = {
     // rounded t may fall just below it, giving the left segment at f just under 1.
     OpRow{ExprOp::Sampled, "Sampled", 1, kF1, O::F64, kResource, v_sampled, d_sampled, i_sampled, b_sampled, nullptr,
           di_sampled},
+    // A value of a table of rows, which the caller works out (Point::columns). Over a box it is any number.
+    OpRow{ExprOp::Column, "Column", 0, kNone3, O::F64, kLeaf | kOfRow, v_leaf, d_leaf, i_leaf, b_sampled, nullptr, di_pass},
 };
 
 #undef LEAF

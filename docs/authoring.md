@@ -64,15 +64,15 @@ The axes take new ranges and steps, and a third point gets its mark, its colour,
 | `MathTex("7.5")`, worked out on paper | `P.MathTex(f"{sum(payouts)/len(payouts):g}")` | every number that depends on the data |
 | `wait(2.3)`, or a list of clock times | `.at(voice.cue("the area"))`, `.at(walk.end)`, `.until(...)` | the times |
 | `always_redraw`, most updaters | `x.value` where the number would stand; `label.always.next_to(dot, P.UP)` | all that depends on `x` |
-| `label.next_to(curve)`, nudged until clear | `P.CurveLabels`, `P.LabelColumn` | labels apart and off the curves |
+| `label.next_to(dot)` or `next_to(curve)`, nudged until clear | `P.CurveLabels`, `P.LabelColumn` | labels apart and off the curves |
 
 `next_to` is right for a short label on the thing it names. For anything with a sentence in it, or that must miss something else, it is not: it goes wherever its neighbour is, over the edge too.
 
 Start with a `ValueTracker` even where `Rotating` or `MoveAlongPath` would do. The next request is usually an arc, a number or a label that depends on the same motion. What else there is, by what you want to do, is [listed at the end](#what-there-is).
 
-**Run it.** From a checkout with the release tools built, `tools/env python3 scene.py --encode --lint --out preview` writes `preview/scene.mp4`, and with a narration its captions, `scene.vtt`. For the finished video add `--preset master-1080p` or `--preset master-4k`: its samples have 10 bits, so slow gradients show no bands. `--bits 8` makes one for a player that can't show HEVC Main 10. While you are changing a scene, `tools/env build/release/bin/palladion preview scene.py --at 1.5` writes the full-size frame at 1.5 s, `scene.out/scene.frame.png`, before it builds the rest of the scene, then a contact sheet (`--no-sheet` leaves it out). An error elsewhere in the scene comes after the picture.
+**Run it.** From a checkout with the release tools built, `tools/env python3 scene.py --encode --lint --out preview` writes `preview/scene.mp4`, and with a narration its captions, `scene.vtt`. For the finished video add `--preset master-1080p` or `--preset master-4k`: its samples have 10 bits, so slow gradients show no bands. `--bits 8` makes one for a player that can't show HEVC Main 10. `--output-transform` with `Rec.709`, `"Display P3"` or `PQ` (HDR10) makes the video, but no still, for a place that asks for that instead of sRGB: the same colours, in other samples. While you are changing a scene, `tools/env build/release/bin/palladion preview scene.py --at 1.5` writes the full-size frame at 1.5 s, `scene.out/scene.frame.png`, before it builds the rest of the scene, then a contact sheet (`--no-sheet` leaves it out). An error elsewhere in the scene comes after the picture.
 
-`--shutter-angle 180` gives any of these commands motion blur of that shutter length, in degrees: 180 is a film camera's, 360 the whole frame. Without it there is none. `--shutter-steps N` is for a certain number of plain steps instead.
+On Linux the finished video (a `master` preset) has motion blur in every frame with 3D in it, by a film camera's shutter, 180 degrees; frames of 2D alone are sharp, and so is all that the other commands and presets write. `--shutter-angle 180` gives any of these commands motion blur of that shutter length, in degrees: 360 is the whole frame. `--shutter-steps 1` is no blur anywhere, and `--shutter-steps N` a certain number of plain steps.
 
 `P.Scene(look="vivid")` says how the light on 3D surfaces becomes colour: `film`, the default, has contrast; `vivid` keeps a surface close to the colour you gave it; `soft` is low in contrast, as 3D was drawn before there were looks. Flat 2D colours are the same in all three. `P.Film(..., look=)` is for every scene of a film that states none, and `--look` on any of these commands shows them all in one look, whatever they state.
 
@@ -108,9 +108,9 @@ Add `"glass": (1.5, "#74e0b8")` to `INDEX`: the page has three rows, and a third
 - **`area.place(mob)`** fits and returns the object, which is then yours to animate. A text breaks into lines, an equation at its relations (`breaks=["= c"]` says where, `breaks=False` not at all), then the type gets smaller, down to 85%; if that is not enough the build stops and says by how much. `align=P.ORIGIN` puts it in the middle. A drawing or a group is made smaller whole.
 - **Place every form that will stand in one area**: `short, long = (area.place(P.MathTex(t)) for t in ...)`, then `P.TransformMatchingTex(short, long)`. They share one type size, and the build says so if the long one does not fit.
 - **Several texts are a `Flex`**: `area.place(P.Flex(first, second, direction="column", gap=.3))`. It breaks each in the width there is. Every item is still shown and animated by itself.
-- **A second picture gets a second `P.Grid`.** A page is only rectangles, so two may cover each other; what is on screen together must not. To move a picture into an area of the next page, `race.animate.scale_to_fit_width(small.width).move_to(((small.x0 + small.x1)/2, (small.y0 + small.y1)/2, 0))`.
+- **A second picture gets a second `P.Grid`.** A page is only rectangles, so two may cover each other; what is on screen together must not. To move a picture into an area of the next page, `race.animate.place_in(small)`: what `small.place(race)` does, with its `align=`, in motion; `race.animate.place_in(first)` brings it back to its size. One with type in it says how small that may get, `page.area("small", type_scale=.4)`.
 - **A free part of a plot is an area too**, `P.Area(*ax.c2p(4, 0)[:2], *ax.c2p(9, 5)[:2])`, in the data's units and not a gap you measured. On axes with a `LiveRange` it stays where it was made.
-- **Axes** made `within=` an area leave room for their own numbers and `names=("year", "dollars")`. Draw on them only through `ax.plot`, `ax.c2p` and the like. `cross_at=("low", "low")` puts the lines at the left and bottom, off the curve.
+- **Axes** made `within=` an area leave room for their own numbers and `names=("year", "dollars")`. Draw on them only through `ax.plot`, `ax.c2p` and the like. `cross_at=("low", "low")` puts the lines at the left and bottom, off the curve. `P.data_range(..., headroom=.15)` leaves room for labels over the data, `margin=.15` over and under them.
 
 ## Tie the times
 
@@ -149,7 +149,7 @@ scene.wait(1)
 P.run(scene)
 ```
 
-Rewrite either sentence and every action moves with its word. Watch the scene with `--rehearse --encode` before buying the speech, and again after rewriting a sentence: words get estimated times, to about an eighth of the narration's length, and the video is silent. A sentence already recorded keeps its real times. Without the flag, a scene whose speech is not bound stops before building.
+Rewrite either sentence and every action moves with its word. Watch the scene with `--rehearse --encode` before buying the speech, and again after rewriting a sentence: words get estimated times, to about an eighth of the narration's length, and the video is silent. A sentence already recorded keeps its real times. Without the flag, a scene whose speech is not bound stops before building. Then `palladion-materializer run scene.py` buys the sentences that have no recording yet (of a film's script, those of all its scenes, or with `--scene NAME` of one) and keeps them in `scene.lock/` beside the script; a sentence you leave as it is is never bought twice.
 
 - **Late.** If an earlier action still plays, `.at(cue)` waits for it, up to half a second, and warns at the line that slipped. `late=0` asks for the word exactly, `late=1` allows a second. Nothing goes early.
 - **Between two words.** `x.animate(run_time=(2, 12)).set_value(1).at(cue).until(later_cue)` lasts as long as the voice takes. In a `Sequential`, `.at` waits by itself; an action with only `.until(cue)` needs a `P.Hold()` before it.
@@ -190,7 +190,7 @@ P.run(scene)
 Add the rates 3 and 4, and draw the curves only to `set_value(.6)`: three names now stand past the ends of their curves, and the last, whose end is too close to its neighbour's, further back.
 
 - A label stands near the end of its curve, or at the top of one that rises and comes down. `at="start"`, `"end"`, `"crest"` or a share of the length, and `side=P.UP`, say it yourself, for all or by curve: `at={curves[5]: .3}`. `clear_of=[arrow, note]` names what else to keep off.
-- `names[curve]` is one label. Move the plot as one: `P.VGroup(ax, *curves.values(), names)`. A curve that bends under its label stops the build. Where the view changes (`LiveRange`), make the labels after the play that sets it, and fade them out before the next change.
+- `names[curve]` is one label. Move the plot as one: `P.VGroup(ax, *curves.values(), names)`. A curve that bends under its label stops the build. A dot that slides keeps its label at its side, and off everything wherever it stops; on a `LiveRange` the label leaves with it. Make such labels before the first play. The name of a curve on a `LiveRange` is made after the play that sets the view, and faded out before the next.
 - **Marks, not curves:** `P.LabelColumn({dot: label}, within=page.area("ends"))` puts labels in a column beside their marks, apart from each other, with a line back where one had to move, also while the marks move. `side=P.DOWN` names blocks from below. `labels[dot]` is one label with its line. The column keeps room for all its labels, so labels of another moment go in another column.
 
 ## Show a distribution
@@ -231,7 +231,7 @@ For the edit, ask about something rare and ask more people: `TRUTH, NEAR, SIZES 
 - `P.bar_range(values)` is the axis for them; `trim=.002` leaves off the tails. Where names come and go, give every set, `P.bar_range([before, after])`.
 - `bars[3]` is one bar, `bars.select(test)` a group, `bars.top(3)` the point for an arrow. `bars.get_bar_labels()` writes the values over the bars; leave them room with `P.data_range(values, zero=True, headroom=.15)`.
 - `P.ReplacementTransform(bars, ax.plot_bars(others))` changes the data. Where the number of bars changes, fade the old numbers out and the new ones in.
-- `P.aligned_axes(areas, ...)` lines up plots, one above another or side by side. A list gives each plot its own value of a keyword; `one_scale=True` gives them one unit.
+- `P.aligned_axes(areas, ...)` lines up plots, one above another or side by side. A list gives each plot its own value of a keyword; `one_scale=True` gives them one unit; `P.aligned_axes(page.area("plots"), y_range=[r1, r2], one_scale="y")` shares one area out by the ranges, a unit of y as long in every plot.
 
 **Counting people:** `P.Crowd` draws "9 of 1,000" as marks, by group. Change the counts and nothing else.
 
@@ -260,13 +260,13 @@ ruler = P.NumberLine(view, within=P.Area(-6, -1, 6, 1), include_numbers=True)
 dots = [P.Dot(ruler.n2p(v), color="#ffbe68") for v in (0, .25, .316, .352, .364)]
 scene.add(ruler, *dots)
 scene.wait(.5)
-scene.play(view.to((.24, .38), run_time=1.5))
+scene.play(view.to((.24, .38)))
 scene.wait(1)
 scene.play(view.to(0))  # back to the first stop
 P.run(scene)
 ```
 
-`view.to` takes a declared pair or its index, and is timed like any animation. `P.Axes(x_range=view, ...)` keeps its curves (`ax.plot`, written with NumPy or `P.expr`, not `math`), fills and marks on it, and chooses its own numbers. A `LiveRange` is for linear axes and number lines, not for planes, log scales, bars, Riemann strips or plots with `samples=`. To enlarge everything, type too, move the camera: `scene.camera.frame.animate.set(width=6).move_to(dot)`.
+`view.to` takes a declared pair or its index, and is timed like any animation. `P.Axes(x_range=view, ...)` keeps its curves (`ax.plot`, written with NumPy or `P.expr`, not `math`), fills and marks on it, and chooses its own numbers, unless every stop gives its step, `P.LiveRange((0, 8, 2), (3, 6, 1))`. A `LiveRange` is for linear axes and number lines, not for planes, log scales, bars, Riemann strips or plots with `samples=`. To enlarge everything, type too, move the camera: `scene.camera.frame.animate.set(width=6).move_to(dot)`.
 
 ## Leave the path of a moving point
 
@@ -312,7 +312,8 @@ rule = P.Underline(words)                       # under the text as it broke
 
 - An item is shown, morphed and animated by itself (`P.FadeIn(words)`, `P.Add(words)` in a play). It cannot be given to `scene.add` alone.
 - **The others stay where they are** when an item grows. Leave room in `gap`, or open it in the same play: `scene.play(words.animate.scale(1.5), card.animate.layout(gap=.8))`. After an item is morphed, `card` still moves, sizes and fades whole, but takes no new `layout`, so play that first.
-- A `VGroup` given to a `Flex` is a list of items. To keep some things together, put them in a `Flex` of their own.
+- Each thing given to it is one item, a `VGroup` too: what you arranged stays arranged, and the texts in it keep their lines. `P.Flex(*group)` gives the members one by one, each breaking in the width there is.
+- A `P.Readout`, and a changing number with a `value_range`, are items like any other, alone or in a group: each keeps the room of its widest value, so nothing moves as it counts. The room goes with the number when a play moves it. A layout's `padding` belongs to its box (`get_center()`, `P.SurroundingRectangle(card)`, `area.place(card)`), not to what `.live`, `.always` and `.animate` go by. Anything else that follows a value goes beside the finished layout, placed by what is in it: `P.Dot(line.get_start() + x.value*P.RIGHT)`.
 - Two forms of one thing may share a cell of a `Grid` (`grid.layout(a, area="x")`, and the same for `b`), so that the cell has room for both.
 
 ## Values that change
@@ -332,9 +333,268 @@ rule = P.Underline(words)                       # under the text as it broke
 - A function in two pieces is one plot: `ax.plot(f, x_range=(0, 2), discontinuities=[1], dt=.25)` leaves out .75 to 1.25. Fill each piece by itself.
 - With `samples=n`, reads follow the straight pieces that are drawn, not the formula.
 
+## A scene in 3D
+
+Give a scene a solid, a surface or axes in space and it is seen in 3D, lit, from a camera that stands above and to one side. Heights are z (`P.OUT`), x runs to the right and y away. Here discs fill the solid that a curve sweeps about an axis:
+
+```python
+import palladion as P
+from palladion import expr as X
+
+REACH, COUNT = 4, 16
+
+def radius(x):
+    return X.sqrt(x)
+
+scene = P.Scene(fps=60)
+ax = P.ThreeDAxes(x_range=(0, REACH), y_range=(-2, 2), z_range=(-2, 2), equal_units=True, names=("$x$", "$y$", "$z$"))
+unit, step = ax.x_axis.get_unit_size(), REACH / COUNT
+curve = ax.plot_parametric_curve(lambda x: (x, 0, radius(x)), t_range=(0, REACH), color=P.YELLOW)
+discs = [P.Cylinder(radius=unit * float(radius(x)), height=.9 * unit * step, direction=P.RIGHT, color=P.BLUE).move_to(ax.c2p(x, 0, 0))
+         for x in (step * (k + .5) for k in range(COUNT))]
+view = scene.camera
+view.set(look_at=ax.c2p(REACH / 2, 0, 0), distance=25, azimuth=-45 * P.DEGREES, elevation=22 * P.DEGREES)
+name = view.label(P.MathTex(r"r=\sqrt{x}"), at=ax.c2p(3, 0, float(radius(3))), side=P.UP)
+
+scene.add(ax)
+scene.play(P.Create(curve), P.FadeIn(name))
+scene.play(P.LaggedStart(*(P.GrowFromCenter(d) for d in discs), lag_ratio=.2, run_time=3))
+scene.play(view.animate.orbit(-50 * P.DEGREES), run_time=4)
+P.run(scene)
+```
+
+- **The camera** looks at `look_at` (a point, or an object to follow) from `distance`, `azimuth` round and `elevation` up. Set them, animate them (`view.animate.set(look_at=ball, distance=12)`, `.orbit(azimuth, elevation)`), or give them a value: `view.azimuth = X.time() * .1` goes slowly round. A smaller distance with a wider `fov` makes near things larger beside far ones.
+- **2D things lie in the frame, in front.** Titles, formulas and layouts need nothing said. `view.label(words, at=ball)` keeps words beside a thing of the scene, upright and sharp; `view.project(point)` is the place in the frame for an arrow or a brace. `P.InWorld(mob)` puts a flat thing into the scene itself, as a sign on a wall.
+- **Solids:** `Sphere`, `Box(width, depth, height, bevel=.1)`, `Cylinder`, `Cone`, `Torus`, `Dot3D`, `Line3D(a, b)`, `Arrow3D(a, b)`. `P.Extrusion(shape, depth)` draws a flat shape up, its holes too; `P.SolidOfRevolution(profile, axis=P.RIGHT, angle=turned.value)` sweeps one about an axis. They move, turn about any axis (`P.Rotate(gear, P.PI, axis=P.RIGHT)`) and are placed as 2D things are. A radius, a height or an end follows a value: `P.Line3D(a.live.get_center(), b.live.get_center())`.
+- **Curves and surfaces:** `P.Curve3D(lambda t: (X.cos(t), X.sin(t), t/4), t_range=(0, 12))`, or `P.Curve3D(points)` through the points of a simulation; `P.ParametricSurface(f, u_range=, v_range=)`; `P.Mesh(vertices, faces)`; on axes `ax.plot_surface(lambda x, y: x*y)`. `Create` draws curves, lines, axes and formula surfaces on; a closed solid comes with `GrowFromCenter` or `FadeIn`.
+- **An image on a surface:** `P.Sphere(color=P.ImagePaint("earth.jpg"))` wears a picture beside the script, or an array of pixels, once round and upright; so do a `Box` on each face, a `Cylinder`, a `Cone`, a `Torus`, a `ParametricSurface` over its domain and a `Mesh` by its `uvs=`. `repeat=(14, 20)` lays it so many times across and up, `angle=` turns it and `offset=` slides it, 1 a whole picture on, and each may follow a value (on a flat shape it does [more](#paper-cloth-a-photograph-on-a-shape)): `P.ImagePaint("stripes.png", repeat=8, offset=(X.time() / 4, 0))`. Where the picture is not opaque the surface lets light through; with `alpha_cutoff=.5` it has holes there instead, as leaves, a fence or lace need: `P.ImagePaint("leaf.png", alpha_cutoff=.5)`. `roughness=` and `metalness=` take one too, white for 1 and black for 0; `normal=P.ImagePaint("bricks_normal.png")` gives a flat wall its joints in the light, and `occlusion=` darkens what lies deep. Afterwards they are said by the same words, `ball.set(roughness=.2)`, `ball.set_color(P.ImagePaint(...))`, and a roughness or metalness that is a number is animated, `ball.animate.set(roughness=.9)`.
+- **A model from a file:** `robot = P.Model("robot.glb", height=2)` reads a glTF file beside the script, 2 high along z, its front towards you. `print(robot.parts())` lists its parts, and `robot["left arm/hand"]` is one of them, an object like any other: `robot["head"].animate.shift(P.OUT)`, `P.Rotate(robot["lid"], P.PI/2, axis=P.RIGHT)`, which turns about its middle, or about `about_point=`. `robot.made_of("paint").set_color(P.RED)` takes all parts in one material of the file. The images on it come with it. A file that has what is not drawn yet, a coat of lacquer or thick glass, stops the build and says what to write to go without. Its own cameras and lamps are not brought. `scene.play(robot.motion("walk", times=3), robot.animate.shift(4*P.RIGHT))` plays an animation of the file, three times over, while the whole of it moves; `print(robot.motions())` lists them. One that bends a body on a skeleton is refused by name: only parts that move as they are can be animated yet.
+- **Numbers and names of axes** (`numbers=True`, `names=`) face the camera and are never hidden, so leave the numbers off where a surface covers the axes.
+- **Light** is there without a word. `casts_shadows=False` takes the shadow of one thing away, `metalness=` and `roughness=` say how it shines, `P.Scene(look=)` how the picture is developed.
+
 ## Graphs and flowcharts
 
 In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`), links follow a moved vertex; take its label along: `P.VGroup(f.vertices["B"], f.labels["B"]).animate.shift(2*P.RIGHT)`. They look for no new way around others, so check the crossings. Move a vertex, do not morph it: a morphed one leaves its links behind. In a `Flex` or a `Grid` the links stay as they were laid out.
+
+## Paint with light
+
+A gradient goes wherever a colour goes, and `.animate` turns one into another:
+
+```python
+import palladion as P
+
+DAY, DUSK = ("#3d8bd4", "#bfe3f5"), ("#1b1546", "#d8467e", "#ffb45e")
+
+scene = P.Scene()
+sky = P.FullScreenRectangle(fill_color=P.LinearGradient(*DAY), fill_opacity=1, stroke_width=0)
+halo = P.Circle(3, fill_color=P.RadialGradient(("#ffd070", .8), ("#ffd070", 0)), fill_opacity=1, stroke_width=0,
+                blend="screen")
+sun = P.Circle(1, fill_color=P.RadialGradient("#fffbe0", "#ffd070"), fill_opacity=1, stroke_width=0)
+hills = P.VGroup(*(P.Ellipse(7, 3, fill_opacity=1, stroke_width=0).move_to((x, -3.4, 0)) for x in (-5, 0, 5)))
+hills.set_fill(P.LinearGradient("#12351f", "#4f9a5c", direction=P.RIGHT, across=hills))
+
+scene.add(sky, halo, sun, hills)
+scene.play(sky.animate(run_time=4).set_fill(P.LinearGradient(*DUSK)),
+           P.VGroup(halo, sun).animate(run_time=4).shift(2.5*P.DOWN))
+P.run(scene)
+```
+
+- **`P.LinearGradient(a, b, ...)`** runs from the top of the shape to its bottom. `direction=P.RIGHT` or `P.UR` turns it. `P.LinearGradient({0: a, .7: b, 1: c})` says where each colour lies, and `(a, .4)` gives a colour an opacity.
+- **`P.RadialGradient(a, b)`** runs from the middle to the sides. `focus=.4*P.UL` moves the brightest place up and left, as on a ball. One that ends in `(a, 0)` is a soft light.
+- **It lies in the shape's own box**, and goes with the shape. For one light over several shapes give each the same gradient `across=` their group. `start=` and `end=`, two points of the scene, or `at=` and `radius=`, place it by hand. Both count where things stand before the first play.
+- **A tracker may stand for any of its numbers**: a colour, its place, its opacity, an end.
+- A linear gradient does not turn into a radial one: lay a second shape over the first and fade it in. Letters take one colour each: `text.set_color_by_gradient(a, b)`.
+- **`blend=`**, or `.set_blend(...)`, says how a thing meets what lies below: `"plus"` and `"screen"` add light, `"multiply"` darkens as a shadow does, `"overlay"` and `"soft-light"` tint. It holds for the whole scene.
+
+### Paper, cloth, a photograph on a shape
+
+`P.ImagePaint` is a picture where a colour goes, on a fill or a stroke:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+wall = P.FullScreenRectangle(fill_color="#e9b98a", fill_opacity=1, stroke_width=0)
+coat = P.Square(3, fill_color=P.ImagePaint("art/tweed.png", width=.8), fill_opacity=1, stroke_width=0).shift(3*P.LEFT)
+face = P.Circle(1.2, fill_color=P.ImagePaint("art/face.jpg"), fill_opacity=1).shift(3*P.RIGHT)
+swash = P.Arc(1, stroke_width=40, stroke_color=P.ImagePaint("art/brush.png", width=4, color="#22304a"))
+paper = P.FullScreenRectangle(fill_color=P.ImagePaint("art/paper.jpg", width=5, spread="reflect"), fill_opacity=1,
+                              stroke_width=0, blend="multiply")
+scene.add(wall, coat, face, swash, paper)
+scene.play(coat.animate(run_time=2).set_fill(P.ImagePaint("art/tweed.png", width=.8, angle=45*P.DEGREES)))
+P.run(scene)
+```
+
+- **It covers the shape** from its middle, in the picture's own proportions. **`width=.8`**, or `height=`, makes one picture that large and repeats it: paper, cloth, a wall. With `spread="reflect"` every other one is mirrored, so that a photograph of paper shows no seam.
+- **`color=`** paints in one colour where the picture is dark, or where it is opaque if it has transparency: a brush, a pencil, a stamp.
+- **Paper over a whole picture** is a rectangle above all else that multiplies, as here. Over one figure, put it in the figure's layer: `P.Layer(fox, sheet, clip=body)`.
+- It lies where the shape stands before the first play, and goes with it from there. One picture over several shapes is the same paint `across=` their group; `at=` a point says where its middle is.
+- `offset=(1, 0)` slides it by a whole picture, along its own width, and `angle=` turns it. `.animate.set_fill(...)` with the same picture moves it there; `offset=(.1*X.time(), 0)` (`from palladion import expr as X`) lets it drift.
+- For another picture, or from a colour to one, fade in a copy over it: `P.FadeIn(shape.copy().set_fill(P.ImagePaint(...)))`. Through letters it is seen by `P.Layer(panel, mask=words)`.
+
+## Build a picture from layers
+
+A `P.Layer` is a group drawn as one picture. It has a place, a turn, a size and an opacity of its own, and what moves it carries its parts:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+sky = P.Rectangle(width=6, height=4, fill_color=P.LinearGradient("#3d8bd4", "#ffb45e"), fill_opacity=1, stroke_width=0)
+hill = P.Ellipse(7, 3, fill_color="#205040", fill_opacity=1, stroke_width=0).shift(2*P.DOWN)
+window = P.Layer(sky, hill, clip=P.RoundedRectangle(corner_radius=.4, width=4, height=3))
+
+scene.play(P.FadeIn(window))
+scene.play(hill.animate.shift(.6*P.UP), window.clip.animate.scale(1.3))
+scene.play(window.animate.set_opacity(.4).rotate(10*P.DEGREES))
+P.run(scene)
+```
+
+- **It fades whole.** `layer.set_opacity(.4)` and `P.FadeIn(layer)` fade the picture, and what lies behind a part in it does not show through. A `P.VGroup` fades each member by itself, and the lower ones show.
+- **`clip=shape`** shows it inside a shape only, and **`mask=anything`** as far as the mask covers (`mask_by="luminance"`: as far as it is light). A gradient seen through letters is `P.Layer(panel, mask=words)`. `layer.clip` and `layer.mask` are those objects, to animate like any other; both move with the layer and count in no width.
+- **Layers in layers** are how a figure is built: a hand in an arm in a body. Turn the arm about its shoulder while the body walks. What you say of a part is in the scene's coordinates, whatever layer holds it; what joins or leaves a layer stays where it was drawn.
+- An object is in one layer. Use a `P.VGroup` for a handful of things to change together.
+
+### Artwork from an SVG file
+
+```python
+import palladion as P
+
+scene = P.Scene()
+fox = P.SVGMobject("art/fox.svg", height=5)
+print(fox.parts())  # its tree: each part's tag, id, classes and name, and where it is
+
+arm, shoulder = fox["arm"], fox["shoulder"].get_center()
+scene.play(P.FadeIn(fox))
+scene.play(P.Rotate(arm, 40*P.DEGREES, about_point=shoulder), fox.animate.shift(2*P.RIGHT))
+scene.play(fox.select(".fur").animate.set_fill("#7a8ba8"), P.FadeOut(fox["mouth"]), P.FadeIn(fox["smile"]))
+P.run(scene)
+```
+
+- **Every part is an object.** `fox["arm"]` is the element with that id, else the layer or group with that name in the drawing program. `fox.select(".fur")`, `"#arm path"` and `"g.leg > circle"` give a group of all that fit; `fox.select(inside=shape)` what lies in a place. `fox[0]` is its first shape, as in Manim. A `<g>` is a `P.Layer`, a shape a path: move, turn, recolour, fade, copy them.
+- **What the file hides is there and not shown**, so other mouths and hands can wait in it: fade one out and another in.
+- Its middle is at the origin. `height=` or `width=` sizes it. `fill_color=` and the other colours paint the whole file.
+- Gradients, clips, masks, shadows, blurs and images are the file's. SVG has no stroke whose width changes along it; a path may say one itself, `data-widths="0 .5 1 .2"`, a share of `stroke-width` for each point of its `d`, control points included. What could not be carried is said once, by element and line; `strict=True` stops there.
+- `P.Transform` of one part into another is not there yet. Fade between two parts.
+
+### A picture from a file
+
+```python
+import palladion as P
+
+scene = P.Scene()
+lake = P.ImageMobject("art/lake.jpg", width=16)
+photo = P.Layer(P.ImageMobject("art/boat.png", height=3), clip=P.RoundedRectangle(corner_radius=.2, width=3.6, height=2.6), shadow=True)
+scene.add(lake)
+scene.play(P.FadeIn(photo), lake.animate(run_time=6).scale(1.2))
+P.run(scene)
+```
+
+- PNG, JPEG, WebP and GIF, or an array of numbers from 0 to 255, height by width, grey or with 3 or 4 colours. Transparent stays transparent. `height=` or `width=` sizes it; `pixelated=True` keeps its pixels square. A picture has its own colours: no `set_color` changes them. It turns into another with `P.FadeTransform`.
+- Give a picture you push in on more pixels than the frame has: at twice the size it needs twice as many.
+
+### A drawn picture as shapes
+
+```python
+import palladion as P
+
+scene = P.Scene()
+fox = P.trace("art/fox-painted.png", height=5, ground="white")
+print(fox.parts())  # areas from the back, named by their colours, then the lines over them
+
+tail = fox.select(inside=P.Ellipse(width=2, height=3).move_to((2.2, .4, 0)))
+scene.play(P.FadeIn(fox["areas"]), P.Create(fox["lines"].select("path")))
+scene.play(P.Rotate(tail, 15*P.DEGREES, about_point=(1.3, -.6, 0)), fox.select(".orange").animate.set_fill("#8fa3b8"))
+P.run(scene)
+```
+
+- `P.trace` turns a picture somebody drew, painted or had an image model make into an artwork of parts, as `P.SVGMobject` gives one. It suits flat and inked art; a photograph stays a `P.ImageMobject`. It lies where `P.ImageMobject` of the picture would.
+- **Areas are closed shapes, drawn lines are strokes** along their middle, as wide in each place as the pen drew them: `set_stroke(width=...)` makes a line wider or thinner and leaves its swelling. (Such a line can be drawn on, moved, bent and dashed; a `P.Transform` of it is refused for now.) An area has its colour's name as its class (`".tan"`) and a number within it (`"tan-3"`). `fox.select(".beside-tan-3")` are the lines along that area. An area goes on beneath what lies in it and a little beneath what lies beside it, so a part that moves some way leaves no hole.
+- **`select(inside=shape)`** takes the parts that lie in a place, on any artwork: an ear, a hand.
+- `fox.at_pixel(x, y)` is where a pixel of the picture is in the scene, wherever the fox has gone: a place read off the picture is a point to turn about.
+- **The drawing is a file beside the picture**, `fox-painted.png.trace.svg`. Open it in a drawing program to put a point right or name a part: an edited file is used as it is and never written over. Remove it to trace anew. `svg=False` writes none; two tracings of one picture need a file each, `svg="fox-coarse.svg"`.
+- `colors=8`, or a list of colours, where there come out too many or too few. `lines=False` for flat art whose thin shapes came out as strokes, `lines=True` for the other way. `tolerance=1.5` (pixels a curve may be off) for fewer points. `ground="white"` takes the paper away, or use a picture with a transparent ground.
+- `parts={"arm": (x, y, width, height)}` puts what lies in a box of pixels into a layer `fox["arm"]`. With `labels="fox-parts.png"`, a flat colour for each part over the same picture, `parts={"arm": "#ff0000"}` follows its shape.
+- One drawing of a sheet of several: `P.trace("heads.png", crop=(x, y, width, height))`. With crops of one size the drawings stay in register; SVG files drawn on pages of one size do with `P.SVGMobject(file, height=5, page=True)`.
+
+## Shapes from shapes
+
+```python
+import palladion as P
+
+scene = P.Scene()
+shield = P.Union(P.Circle(1.2), P.Square(2.4).shift(1.2*P.UP)).round_corners(.2)
+face = P.Difference(shield, P.Star(5, outer_radius=.7), fill_color=P.GOLD, fill_opacity=1, stroke_width=0)
+rim = P.Outset(shield, .15, color=P.WHITE)
+scene.play(P.Create(rim), P.FadeIn(face))
+P.run(scene)
+```
+
+- `P.Union(a, b, ...)`, `P.Difference(a, b, ...)` (the first without the rest), `P.Intersection(a, b, ...)` and `P.Exclusion(a, b)` make a new shape of what the shapes fill, with exact curves. `P.Union(..., inner_radius=.1)` rounds the corners where they meet and leaves the tips: limbs grow out of a body.
+- `P.Outset(shape, .15)` is the outline that far outside; a negative amount is inside.
+- `shape.round_corners(.2)` rounds any closed shape. A corner too tight for the radius takes what fits.
+- Each is made once, from the shapes as they stand on that line, and does not follow them after. To cut one moving thing by another, use a `P.Layer` with a `clip=`.
+
+## Shadows, glows, focus
+
+```python
+import palladion as P
+
+scene = P.Scene()
+wall = P.FullScreenRectangle(fill_color=P.LinearGradient("#27304a", "#141826"), fill_opacity=1, stroke_width=0)
+card = P.RoundedRectangle(corner_radius=.2, width=5, height=3, fill_color="#f4efe4", fill_opacity=1, stroke_width=0, shadow=True)
+lamp = P.Circle(.3, fill_color="#ffc23c", fill_opacity=1, stroke_width=0, glow=True).shift(2.8*P.UP)
+words = P.Text("lifted off the page", color="#333333", font_size=32)
+note = P.Layer(card, words)
+
+scene.add(wall)
+scene.play(P.FadeIn(note), P.FadeIn(lamp))
+scene.play(note.animate.shift(.15*P.UP), card.animate.set_shadow(blur=.5, offset=(0, -.45), strength=.8))
+scene.play(lamp.animate.set_glow(strength=2, size=.4), note.animate.set_blur(.08))
+P.run(scene)
+```
+
+- **`shadow=True`** and **`glow=True`** go with what the object draws: they move, fade, morph and come on with it, and a curve that `P.Create` draws lights up as it is drawn. They count in no width, so `next_to` and layouts go by the shape.
+- How strong either is, is yours: `shadow=P.Shadow(strength=2)` is twice as dark, `glow=P.Glow(strength=.5)` half as bright. `P.Shadow(color=, opacity=, blur=, offset=)` and `P.Glow(color=, size=)` say more, in units of the scene; `glow=P.RED` is a red one, and `P.Glow(white=.65)` turns the object itself nearly white, as a neon tube is. `.set_shadow(blur=.5)` and `.set_glow(strength=2)` change what they name, and take the place of the keyword on anything made without it. `False` takes one away. Any number may follow a tracker: `strength=1 + .2*X.sin(9*X.time())` flickers.
+- A shadow is two: a wide one, which the numbers are of, and a narrow one that holds the thing to what it lies on and keeps its proportion to the wide one. In a list each is one, as it says: `shadow=[P.Shadow(blur=.1)]`.
+- The offset is the scene's: a card that turns keeps its shadow on the same side. `P.Shadow(inner=True)` falls inside the shape, as if it were cut out of the page.
+- **`.set_blur(.2)`** draws a thing out of focus, `.animate.set_blur(0)` pulls it into focus. `P.Layer(..., blur=.2)` takes its parts together, and a mask with a blur has a soft edge.
+- A `P.VGroup` has no picture of its own, and an arrow is a shaft and a tip: put them in a `P.Layer` for one shadow, glow or blur, `P.Layer(arrow, glow=True)`.
+- A shape painted half transparent (`fill_opacity=.5`) shows its shadow through itself. Faded, it does not.
+
+## A look of your own
+
+Where gradients and blends stop, write the pixel yourself: about twenty lines of [Slang](https://shader-slang.org) in a file beside the script. [`examples/print`](../examples/print/scene.py) turns a landscape into a two-ink print this way.
+
+```slang
+import palladion.shader;
+
+struct Vignette : IFrameEffect {
+    struct Params {
+        [Range(0, 1)] float amount;
+        [Color] float3 ink;
+    };
+    static float4 eval(Params p, FramePoint at, float4 colour, uint seed) {
+        const float edge = smoothstep(3.0, 9.0, length(at.position));
+        const float grain = random(seed, 0, int3(int2(floor(at.position / 0.02)), 0)) - 0.5;
+        return float4(lerp(colour.rgb, p.ink, p.amount * edge) * (1.0 + 0.1 * grain * edge), colour.a);
+    }
+};
+```
+
+```python
+look = P.ShaderEffect("look.slang", "Vignette", amount=0, ink="#1b1546")
+scene.camera.add_effects(look)
+scene.play(look.animate.set(amount=.8))
+```
+
+- **`IFrameEffect`** changes a pixel from its own colour. **`IFrameFilter`** also reads the pixels round it, `frame.load(int2(dx, dy))`, as far as the `reach=` you give in Python. **`IDataTexel`** makes a texture once (paper, noise, a table): `P.ShaderTexture("look.slang", "Paper", size=(1024, 1024), ...)`, given to a `Tex2D` field of another shader.
+- **`Params` is your own list of values**: numbers, vectors, matrices, `Tex2D` and `Sampler`, in any order. Python gives each by its name, and animates it with `.animate.set(...)`. `[Color]` marks a colour, `[Range(low, high)]` holds a value between two numbers. A `Tex2D` takes a picture's file, too.
+- **Measure in the frame's units, not in pixels**: `at.position` runs from the middle, y up, and `at.step` is a pixel's side. Then a preview and a 4K master look alike. A pattern finer than a pixel fades to its mean with `lerp(mean, pattern, resolved(period, at.step))`.
+- **Colours are linear light.** What should look like ink or paint multiplies the encoded colour: `linear(encoded(colour.rgb) * paper)`.
+- **There is no time.** What moves is a value the scene moves, so a frame that shows the same is drawn once. `random(seed, ...)` holds still from frame to frame; give it a value that moves to make it flicker.
+- **Every loop counts to a limit** with a greatest value: `for (int i = 0; i < 64 && more; ++i)`, or `clamp(p.count, 0, 64)`.
+- A mistake is told with the file and line, in the Slang or in the script.
 
 ## What there is
 
@@ -342,7 +602,7 @@ In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`),
 |---|---|
 | **Text and numbers** | |
 | put changing numbers in a line of words that stands still | `P.Readout("angle ", P.DecimalNumber(v.value, num_decimal_places=0, value_range=(0, 180)), "°")` |
-| show one changing number | `P.DecimalNumber(v.value, value_range=(0, 100), edge_to_fix=P.RIGHT)`; placed in an area, it keeps the room of its widest value |
+| show one changing number | `P.DecimalNumber(v.value, value_range=(0, 100), edge_to_fix=P.RIGHT)`; placed in an area or given to a `Flex`, it keeps the room of its widest value, and its digits stand still as it counts |
 | set text on a background | `P.Text(...).add_background_rectangle()`; for a number `include_background_rectangle=True` |
 | make a table or a matrix | `P.Table(rows, col_labels=[...])`, `.get_rows()`, `.get_cell((2, 1))`; `P.Matrix(rows)`, `.get_entries()`, `.get_columns()`; for a list to reveal by rows, `P.Grid(*cells, columns=2)` |
 | **Equations** | |
@@ -355,33 +615,52 @@ In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`),
 | brace something | `P.BraceLabel(box, "w", P.DOWN)`; `color=` is the label's, `brace_config={"color": …}` the brace's; words: `P.BraceText`; along a slope: `P.BraceBetweenPoints(a, b)` |
 | bend an arrow | `P.CurvedArrow(a, b, angle=-P.PI/3)` |
 | dash a line or a plot, a changing one too | `P.DashedVMobject(curve, num_dashes=32)` |
+| name a dot, off every curve | `P.CurveLabels({curve: a, dot: b, other: c}, within=ax)` |
+| draw a tangent or a secant that slides | `ax.get_tangent_line(x.value, curve, length=3)`, its number `.slope`; `ax.get_secant_line(a.value, b.value, curve)` |
 | mark an angle that changes | `P.Arc(radius=.5, start_angle=0, angle=v.value*P.DEGREES, arc_center=corner)` |
 | cut holes, moving ones too | `P.Cutout(plate, hole)` |
 | draw through measured points | `ax.plot_line_graph(xs, ys)` |
 | draw a grid | `P.NumberPlane()` |
 | bend a grid | `plane = P.NumberPlane(...).prepare_for_nonlinear_transform()`, `P.ApplyPointwiseFunction(f, plane)`; back: `P.Transform(plane, flat)` with `flat = plane.copy()` made before |
+| fill or stroke with a gradient, light a scene | `fill_color=P.LinearGradient(a, b)`, `P.RadialGradient(a, (a, 0))`, `blend="screen"`: [above](#paint-with-light) |
+| give a shape paper, cloth, a photograph, a brush's texture | `fill_color=P.ImagePaint("paper.png", width=3)`: [above](#paper-cloth-a-photograph-on-a-shape) |
+| lift a thing off the page, let it glow, blur it | `shadow=True`, `glow=True`, `.set_blur(.2)`: [above](#shadows-glows-focus) |
+| bring in drawn artwork and move its parts | `fox = P.SVGMobject("fox.svg", height=3)`, `fox["arm"]`: [above](#artwork-from-an-svg-file) |
+| take a drawn or painted picture apart and move its parts | `fox = P.trace("fox.png", height=4)`, `fox.select(inside=shape)`: [above](#a-drawn-picture-as-shapes) |
+| show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
+| join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
+| give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
 | **On screen** | |
 | lay one thing over another | `z_index=1` or `.set_z_index(-1)`; else what comes on later lies on top |
 | show something at once in a play | `P.Add(mob)`; `scene.add` is for before the first play |
+| hide a thing, and show it or a part of it again | `eq.set_opacity(0)`, then `eq[0].animate.set_opacity(1)`; a shape made without a fill stays an outline, until `set_fill(opacity=1)` |
+| fade by a value | `dot.set_opacity(v.value)`, then animate `v`; a play that sets the opacity itself holds only while it plays |
 | bring on a copy and move it | `scene.play(P.Add(c), c.animate.shift(P.UP))`: an animation does not show its object |
 | draw a whole group at once | `P.Create(group, lag_ratio=0)` |
 | write at another pace | `P.Write(eq, run_time=1)`: it takes 1 s, and 2 s from 15 letters on |
+| let the letters go one after another | `P.FadeIn(text, lag_ratio=.1)`, `text.animate(lag_ratio=.1).set_color(P.RED)`; in a group, a text is one member |
+| bring something back as it was | `saved = mob.copy()` before it changes, then `P.Transform(mob, saved)`; `scene.camera.frame` too |
 | turn, or run along a path | `P.Rotating(mob, angle, about_point=p)`; `P.MoveAlongPath(dot, ax.plot(f))` |
-| move the view | `scene.camera.frame.animate.set(width=6).move_to(dot)`; following: `frame.move_to(dot.live.get_center())` before the first play |
+| move the view | `scene.camera.frame.animate.set(width=6).move_to(dot)`; following: `frame.move_to(dot.live.get_center())` before the first play; a cut: `frame.animate(run_time=0).set(width=4)` |
+| go round a 3D scene | `scene.camera.animate.orbit(60*P.DEGREES)`; for as long as it lasts: `scene.camera.azimuth = .1*X.time()` |
+| hold a title or a counter still while the view moves | `title.to_corner(P.UL).fix_in_frame()`, where it is made; axes hold what they draw too |
 | know the frame | `P.config.frame_width`, `P.config.frame_height`: 14.2 by 8 |
 | **Values** | |
+| number an axis in π, in degrees, in percent or in a unit | `numbers=(P.multiples_of(P.PI, r"\pi"), True)`, `P.multiples_of(P.DEGREES, "°")`, `P.multiples_of(.01, "%")`, `P.multiples_of(1, "cm")`; on a `LiveRange` too |
 | colour by a value | `P.interpolate_color(a, b, x.value)`, `X.where(x.value > 1, a, b)` |
 | read a list at a moving index | `X.sampled(X.SampledTable(0, len(ys) - 1, ys), i.value)`, straight between entries |
-| add up a changing speed | `gone.add_updater(lambda m, dt: m.increment_value(speed.value*dt))` on a tracker, and `scene.add(gone)`: without it the updater does not run |
-| tell the time | `X.time()`, seconds from the scene's start |
+| a surface over measured data | the same table read along `u` or `v` in the surface's function; it is lit as smooth, or as folded at each entry with `SampledTable(..., corners=True)` |
+| add up a changing speed | `gone.add_updater(lambda m, dt: m.increment_value(speed.value*dt))` on a tracker, and `scene.add(gone)`, which starts it |
+| tell the time | `X.time()`, seconds from the scene's start; `X.maximum(X.time(since=go), 0)`, from the start of the action `go` |
+| let an effect arrive later the farther it goes | `X.ago(x.value, distance / speed)`: what `x` was that long ago |
 
-There is no picture from a file or an array yet, no gradient fill and no magnifier.
+There is no magnifier yet.
 
 Whole films to read: [a narrated proof](../examples/circle_area/scene.py), [a tangent that follows its curve](../examples/live_tangent/scene.py), [ranks of dice totals that cross](../examples/ranked_dice/scene.py).
 
 ## A longer film is a list of scenes
 
-One scene for one idea, up to a minute or two; a film joins its scenes with cuts. Each is a function that returns its scene, so shots come from the data as everything else does:
+One scene for one idea, up to a minute or two; a film joins its scenes with cuts, or lets one pass into the next. Each is a function that returns its scene, so shots come from the data as everything else does:
 
 ```python
 import functools
@@ -418,8 +697,9 @@ Now try `COUNTS = (1, 2, 12, 365)`: another shot, and the others stay as they we
 
 - **Work on one scene:** `python3 interest.py --scene growth4 --storyboard`, or `palladion preview interest.py --scene growth4 --at 1.5`. After an edit only that scene is built and drawn again. Without `--scene` the script makes the whole film: `--encode` its video with its sound, `--sheet` a picture of every shot.
 - **A scene in a file of its own** is `P.Shot("shots/area.py")`. `until=41.5` ends its picture there while its last sentence runs on under the next shot; `picture_from=.8` lets its voice begin under the one before.
+- **A passage in place of a cut** stands between two shots in the list: `P.Film(question, P.Dissolve(.5), growth, P.FadeThrough("#000", 1), ending)`. In a dissolve the end of the one and the start of the other are seen at once, both moving, and the film gets shorter by it. A fade through a colour goes down over the one's end and comes up over the other's start, half its time each, and the length stays; first or last in the list it opens or closes the film. The sound of a generated clip fades with its picture; the voices, the effects and the music don't: leave a pause as long as a dissolve, or the two shots' lines meet there, which is refused. A cut is the rule and a passage says something, a new part or a lapse of time.
 - **Music under the whole film:** `P.Film(..., music=P.Music("theme.mp3", gain_db=-18, fade_out=2))`. It starts and ends where you say, in seconds of the film or at a shot, `P.Music("theme.mp3", start=ask.start + 1)` with `ask = P.Shot(question)`, and goes on under the cuts.
-- **What must be seen across the change belongs in one scene:** a morph, a cross-fade, an object that travels on. Scenes know nothing of each other. What they share, colours, data, a function that draws the same axes, stands above them in the file or in a module, and an object that both put in the same place seems to stay through the cut. Give such axes a typed range, as here, or each scene takes its own.
+- **What must be seen across the change belongs in one scene:** a morph, an object that travels on. Scenes know nothing of each other. What they share, colours, data, a function that draws the same axes, stands above them in the file or in a module, and an object that both put in the same place seems to stay through the cut. Give such axes a typed range, as here, or each scene takes its own.
 
 ## Review the whole film
 

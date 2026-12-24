@@ -22,5 +22,13 @@
 # 43: pictures as paint: SoftPicture (the blurred picture of a node, by BlurSigma), ImagePaint with its ImageData, a node
 #     that only pictures show (Part.Source), and a Path2D without a source.
 # 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
-version = 44
-fingerprint = "ee53a7d8dc68374bd8f2f8b5afc183249cece3136e6cbfdfc713c7ff96f7a3a9"
+# 45: shaders the package brings with it: Shader and ShaderValue with ShaderElement and ShaderReach, their source and code
+#     as resources, Composition.effects, Baked.shaders and Baked.shader_build.
+# 46: ExprGraph.tables: a surface's kernel names the tables that it reads along the surface. SampledFunction.corners.
+# 47: images on surfaces: Surface.maps (SurfaceMap, SurfaceMapKind) and cut, a mesh's second u, v and its tangents, what
+#     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
+# 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
+#     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
+# 49: a stroke's width at each point of a path (PathData.widths, InlinePath.widths).
+version = 49
+fingerprint = "e90d8006050f62c304f2c73f09019adb8db1284d0cd4edc2399cb8317956a6de"

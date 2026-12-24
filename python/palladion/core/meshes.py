@@ -6,7 +6,8 @@ import math
 
 import numpy as np
 
-from palladion.expr import call_site
+from palladion.expr import call_site, packed
+from palladion.ir import builder
 
 SMOOTH = math.radians(30)  # `normals="smooth"`: what a modeller's "shade smooth by angle" starts from
 
@@ -18,22 +19,33 @@ def refuse(message: str):
     raise DiagnosticError("SURFACE_MESH_INVALID", message, file, line)
 
 
+def as_array(values, width: int) -> np.ndarray:
+    """`np.asarray(values)`, quicker for a list of numbers or of rows of `width` of them."""
+    got = packed(values, width) if type(values) is list else None
+    if got is None:
+        return np.asarray(values)
+    data, ints, in_rows = got
+    a = np.frombuffer(data, np.int64 if ints else np.float64)
+    return a.reshape(-1, width) if in_rows else a
+
+
 def numbers(values, what: str, each: int, of: str) -> np.ndarray:
     """`values` as float64 rows of `each`, finite."""
-    a = np.asarray(values)
+    a = as_array(values, each)
     if a.dtype == object or not np.issubdtype(a.dtype, np.number) or np.issubdtype(a.dtype, np.complexfloating):
         raise TypeError(f"{what}: a numeric array (the package stores numbers, never objects)")
     if a.size % each or (a.ndim > 1 and a.shape[-1] != each):
         refuse(f"Surface({what}=...) has the shape {a.shape}: give {of}")
-    a = np.array(a, np.float64, order="C").reshape(-1, each)
-    bad = np.flatnonzero(~np.isfinite(a).all(1))
-    if bad.size:
+    a = a.astype(np.float64, order="C").reshape(-1, each)  # np.array would leave a Mac's longdouble
+    finite = np.isfinite(a)
+    if not finite.all():
+        bad = np.flatnonzero(~finite.all(1))
         refuse(f"Surface({what}=...)[{bad[0]}] is {tuple(a[bad[0]].tolist())}, which is not finite")
     return a
 
 
 def triangles(indices, vertices: int) -> np.ndarray:
-    a = np.asarray(indices)
+    a = as_array(indices, 3)
     if a.dtype == object or not (np.issubdtype(a.dtype, np.integer) or a.size == 0):
         raise TypeError("indices: an array of whole numbers, three vertices a triangle")
     if a.size % 3 or (a.ndim > 1 and a.shape[-1] != 3):
@@ -42,11 +54,10 @@ def triangles(indices, vertices: int) -> np.ndarray:
     if not a.size:
         refuse("Surface(indices=...) is empty, so the mesh has no triangle to draw")
     a = a.reshape(-1, 3)
-    bad = np.argwhere((a < 0) | (a >= vertices))
-    if bad.size:
-        i, k = bad[0].tolist()
+    if a.min() < 0 or a.max() >= vertices:
+        i, k = np.argwhere((a < 0) | (a >= vertices))[0].tolist()
         refuse(f"Surface(indices=...)[{i}] names vertex {a[i, k]}, and there are {vertices} positions (0 to {vertices - 1})")
-    return np.array(a, np.uint32, order="C")
+    return a.astype(np.uint32, order="C")
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
@@ -63,27 +74,93 @@ def _faces(positions: np.ndarray, tri: np.ndarray) -> np.ndarray:
     return np.cross(b - a, c - a)
 
 
+def _against(n: np.ndarray, positions: np.ndarray, tri: np.ndarray) -> tuple[np.ndarray, int, float, float]:
+    """An author's normals `n` at length 1; the first vertex that has none and is a corner of a triangle with an area (one
+    without lights nothing), or -1; and the sum over the triangles of how far each agrees with its corners' normals, and
+    of its size. Compiled, in place and a twentieth of the time, where the SDK's build is; else here, the same bits."""
+    if (unit_normals := builder.compiled("unit_normals")) is not None:
+        return n, *unit_normals(n, positions, tri)
+    n = _unit(n)
+    face = _faces(positions, tri)
+    used = np.unique(tri[face.any(1)])
+    zero = used[~n[used].any(1)]
+    agree = np.einsum("ij,ij->i", face, n[tri].sum(1))
+    return n, int(zero[0]) if zero.size else -1, float(agree.sum()), float(np.abs(agree).sum())
+
+
 def author_normals(normals, positions: np.ndarray, tri: np.ndarray) -> np.ndarray:
     n = numbers(normals, "normals", 3, "x, y, z for each position")
     if len(n) != len(positions):
         refuse(f"Surface(normals=...) has {len(n)} normals for {len(positions)} positions: give one for each. A corner "
                "that needs a normal on each side of a crease is a position written twice, or give "
                'normals="smooth" and have them computed')
-    n = _unit(n)
-    face = _faces(positions, tri)
-    used = np.unique(tri[face.any(1)])  # a vertex of triangles without area alone lights nothing
-    zero = used[~n[used].any(1)]
-    if zero.size:
-        refuse(f"Surface(normals=...)[{zero[0]}] is zero, and a normal has a direction: leave normals= out, or give "
+    n, zero, agree, whole = _against(n, positions, tri)
+    if zero >= 0:
+        refuse(f"Surface(normals=...)[{zero}] is zero, and a normal has a direction: leave normals= out, or give "
                'normals="smooth" to have them computed')
     # A triangle's front is the side it runs counter-clockwise on, and shading turns a normal over on the back.
     # Clearly most: a shell given with both its sides has as many on either.
-    agree = np.einsum("ij,ij->i", face, n[tri].sum(1))
-    if -agree.sum() > 0.01 * np.abs(agree).sum():
+    if -agree > 0.01 * whole:
         refuse("Surface(normals=...) point to the back of most triangles, whose front is the side they run "
                "counter-clockwise on, so the light would fall on the wrong side: reverse each triangle "
                "(np.asarray(indices)[:, ::-1]) or turn the normals (-np.asarray(normals))")
     return n
+
+
+def per_vertex(values, what: str, each: int, vertices: int) -> np.ndarray:
+    a = numbers(values, what, each, "u, v for each position" if each == 2 else "x, y, z and 1 or -1 for each position")
+    if len(a) != vertices:
+        refuse(f"Surface({what}=...) has {len(a)} rows for {vertices} positions: give one for each. A corner that lies in two "
+               "places on an image is a position written twice")
+    return a
+
+
+def with_tangents(mesh, skin, uv_set: int):
+    """`mesh` and its `(uvs, uvs2, tangents)`, flat arrays, with the tangents worked out from the coordinates of `uv_set`:
+    `(positions, indices, normals, uvs, uvs2, tangents)`. The rule is MikkTSpace's, which normal maps are made by
+    (Mikkelsen 2008): at a corner the way in which u grows over its triangle, laid into the plane across the corner's
+    normal; a vertex has the mean over its triangles, by the corners' angles, of those whose image lies the same way
+    round. A vertex between two ways round is written twice, and one of a flat mesh for each triangle."""
+    positions, tri, normals = mesh[0].reshape(-1, 3), mesh[1].reshape(-1, 3).astype(np.int64), mesh[2].reshape(-1, 3)
+    uv = skin[uv_set].reshape(-1, 2)
+    corner = tri.reshape(-1)
+    p, q = positions[tri], uv[tri]
+    e1, e2, d1, d2 = p[:, 1] - p[:, 0], p[:, 2] - p[:, 0], q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
+    area = d1[:, 0] * d2[:, 1] - d2[:, 0] * d1[:, 1]
+    side = np.where(area < 0, -1.0, 1.0)
+    way = _unit((d2[:, 1:] * e1 - d1[:, 1:] * e2) * side[:, None])
+    way[area == 0] = 0
+    across = _unit(np.repeat(_faces(positions, tri), 3, 0)) if not len(normals) else normals[corner]
+
+    def laid(v):
+        return _unit(v - across * np.einsum("ij,ij->i", v, across)[:, None])
+
+    if not len(normals):
+        source, name, turn = corner, np.arange(len(corner)), np.repeat(side, 3)
+        n = across
+    else:
+        # Where the image has no way round at a triangle, the vertex's other triangles say.
+        known = np.repeat(area != 0, 3)
+        minus = np.zeros(len(positions), bool)
+        plus = minus.copy()
+        minus[corner[known & np.repeat(side < 0, 3)]] = True
+        plus[corner[known & np.repeat(side > 0, 3)]] = True
+        other = np.where(known, np.repeat(side < 0, 3), (minus & ~plus)[corner])
+        pairs, name = np.unique(corner * 2 + other, return_inverse=True)
+        source, turn = pairs // 2, np.where(pairs % 2, -1.0, 1.0)
+        n = normals[source]
+    into, out = np.roll(p, 1, 1) - p, np.roll(p, -1, 1) - p
+    into, out = laid(into.reshape(-1, 3)), laid(out.reshape(-1, 3))
+    wide = np.arccos(np.clip(np.einsum("ij,ij->i", into, out), -1, 1))
+    total = np.zeros((len(source), 3))
+    np.add.at(total, name.reshape(-1), laid(np.repeat(way, 3, 0)) * wide[:, None])
+    t = _unit(total)
+    lost = ~t.any(1)  # nothing says a way: any across the normal
+    aside = np.where(np.abs(n[lost, :1]) < 0.9, (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+    t[lost] = _unit(np.cross(np.cross(n[lost], aside), n[lost]))
+    old = [None if a is None else a.reshape(-1, k)[source].reshape(-1) for a, k in ((skin[0], 2), (skin[1], 2))]
+    return (positions[source].reshape(-1), name.astype(np.uint32).reshape(-1), normals[source].reshape(-1) if len(normals) else mesh[2],
+            *old, np.column_stack([t, turn]).reshape(-1))
 
 
 def crease_angle(crease) -> float:

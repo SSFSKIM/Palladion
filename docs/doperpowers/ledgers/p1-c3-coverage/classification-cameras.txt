@@ -5,7 +5,7 @@
 # Every own method of every camera and scene class is in exactly one family; render.py fails otherwise.
 
 ## cameras
-Camera | general | C3 | camera | the 2D camera is a node of the scene with an orthographic frame; what Manim's `Camera` adds to that is its Cairo rasteriser
+Camera | better | C5 | Camera | what a scene is seen by, `scene.camera`: its `frame` is the 2D view, and its place, angles and lens are for 3D content; what Manim's `Camera` holds beside that is its Cairo rasteriser
 Camera: background | same | C3 | Scene(background=) | the scene's one opaque background colour (root I4) | background_color background_opacity
 Camera: background-image | general | C2 | embed | a background image or a background computed per pixel is an image layer behind the scene's content | set_background init_background make_background_from_func set_background_from_func
 Camera: frame | general | C3 | camera | the frame's size is the camera node's; pixel sizes belong to the render preset | resize_frame_shape reset_pixel_shape is_in_frame

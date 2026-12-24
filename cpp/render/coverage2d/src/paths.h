@@ -3,7 +3,10 @@
 // memory, which the store takes as they are and drops as they are, so that a
 // film whose paths all change in every picture pays next to nothing for them.
 #pragma once
+#include <atomic>
+#include <cstdlib>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <vector>
 
@@ -38,9 +41,20 @@ struct PathEntry {
   PathWords path;
 };
 
+struct alignas(64) Line { std::byte bytes[64]; };
+// Memory of paths that are drawn once, which goes from picture to picture and
+// so stays in the caches, where fresh memory for each would not be.
+struct ChunkPool {
+  static constexpr size_t kSize = size_t(1) << 18, kMost = 256;
+  std::mutex m;
+  std::vector<std::unique_ptr<Line[]>> free;
+};
 struct Chunk {
   explicit Chunk(size_t size);
-  struct alignas(64) Line { std::byte bytes[64]; };
+  explicit Chunk(std::shared_ptr<ChunkPool>);
+  ~Chunk();
+  Chunk(const Chunk&) = delete;
+  std::shared_ptr<ChunkPool> pool;  // where the memory goes
   std::unique_ptr<Line[]> memory;
   std::byte *at, *end;
   size_t size;
@@ -48,6 +62,7 @@ struct Chunk {
 };
 class Chunks {
  public:
+  explicit Chunks(std::shared_ptr<ChunkPool> pool = nullptr) : pool_(std::move(pool)) {}
   const PathEntry* pack(const PathName&, const scene::Path32&);  // throws Refused, std::invalid_argument
   const PathEntry* pack(const PathName&, const curve::Contours&);
   const PathEntry* copy(const PathEntry&);
@@ -57,20 +72,27 @@ class Chunks {
   struct Layout;
   // Room for a path of up to `verbs` and `points`; `finish` gives back what it left.
   Layout begin(const PathName&, size_t verbs, size_t points);
-  const PathEntry* finish(Layout&, size_t verbs);
+  const PathEntry* finish(Layout&, size_t verbs, uint32_t lines);  // `lines`: without a break
+  std::shared_ptr<ChunkPool> pool_;
   std::vector<std::shared_ptr<Chunk>> chunks_;
   size_t next_ = size_t(1) << 12;
 };
 
+// Open addressing, insert only, read and written by all workers at once: an
+// entry is whole before its slot shows it. The top 16 bits of a slot, which no
+// address of a program uses, are its hash's, so that a probe reads few entries
+// but the one it is after.
 struct PathStore::Table {
-  struct Slot {
-    uint64_t hash;
-    const PathEntry* entry;  // null: free
-  };
-  std::vector<Slot> slots = std::vector<Slot>(64);
-  size_t count = 0, bytes = 0;
-  std::vector<std::shared_ptr<Chunk>> chunks;
+  explicit Table(size_t slots);
   const PathEntry* find(const PathName&) const;
-  bool insert(const PathEntry*);  // false: there already
+  void insert(const PathEntry*);  // unless its name is there; the caller has seen to the room
+  static const PathEntry* entry(uint64_t slot) { return reinterpret_cast<const PathEntry*>(slot<<16>>16); }
+  const std::atomic<uint64_t>& slot(uint64_t hash) const { return slots[hash&mask]; }
+
+  struct Free { void operator()(void* p) const { std::free(p); } };
+  std::unique_ptr<std::atomic<uint64_t>[],Free> slots;  // 0: free
+  size_t mask;
+  size_t count = 0, bytes = 0;                 // under the store's lock
+  std::vector<std::shared_ptr<Chunk>> chunks;  // likewise
 };
 }  // namespace palladion::render::coverage2d::bin

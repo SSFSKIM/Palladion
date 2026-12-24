@@ -44,17 +44,16 @@ def test_the_page_holds_the_records_tables():
 def test_what_the_page_says_beside_the_table():
     cells = {which: {(c["film"], len(c["editors"]), c["editors"][0]): study.summary(c) for c in RECORD[which]["cells"]} for which in ("before", "now")}
     said = " ".join(PAGE.replace("*", "").split())
-    low = lambda film, which, key: (min(s[key] for k, s in cells[which].items() if k[0] == film), max(s[key] for k, s in cells[which].items() if k[0] == film))
-    one = lambda v: f"{v:.0f}" if v >= 10 else f"{v:.1f}"
-    (a, b), (c, d) = low("film", "now", "during"), low("film", "before", "during")
-    assert f"takes {one(a)} to {one(b)} s. It took {one(c)} to {one(d)}." in said.replace(" an edit's picture now", "")
-    (a, b), (c, d) = low("raindrop", "now", "during"), low("raindrop", "before", "during")
-    assert f"it takes {one(a)} to {one(b)} s in place of {one(c)} to {one(d)}" in said
-    assert max(s["worst"] for s in cells["now"].values()) <= 1.5 and "The slowest of 124 edits took 1.5 s" in said
-    assert sum(s["edits"] for s in cells["now"].values()) == 124
-    lost = [s["lost"] for s in cells["now"].values()]
-    assert "Each costs the video {:.1f} to {:.1f} s on average".format(min(lost), max(lost)) in said
+    span = lambda film, which, key: [f"{v:.0f}" if v >= 10 else f"{v:.1f}" for v in (f(s[key] for k, s in cells[which].items() if k[0] == film) for f in (min, max))]
+    assert "takes {} to {} s. It took {} to {}.".format(*span("film", "now", "during"), *span("film", "before", "during")) in said
+    assert "Beside the heaviest shot of the library it takes {} to {} s in place of {} to {}.".format(*span("raindrop", "now", "during"), *span("raindrop", "before", "during")) in said
+    now = cells["now"].values()
+    assert f"The slowest of {sum(s['edits'] for s in now)} edits took {max(s['worst'] for s in now):.2f} s" in said
+    assert "An edit costs the film {} to {} s, that shot {} to {} and".format(*span("film", "now", "lost"), *span("raindrop", "now", "lost")) in said
+    assert all(abs(s["lost"]) < .05 for k, s in cells["now"].items() if k[0] == "projectile")
+    longer = [s["during"]-s["idle"] for s in now]
+    assert .015 < min(longer) < .025 and max(longer) < .215 and "takes 0.02 to 0.2 s longer than without one" in said
     two = cells["now"]["film", 2, "vertex_form"], cells["before"]["film", 2, "vertex_form"]
     ended = max(m["seconds"] for c in RECORD["before"]["cells"] if c["film"] == "film" and len(c["editors"]) == 2 for m in c["masters"])
-    assert two[1]["starved"] and "Its master takes {:.1f} s, {:.1f} alone. Before, it was still at work when they stopped after {:.0f} s, and took {:.0f} in all".format(
+    assert two[1]["starved"] and "the film's takes {:.1f} s beside two, {:.1f} alone. Before, it was still at work when they stopped after {:.0f} s, and took {:.0f} in all".format(
         two[0]["beside"], two[0]["master"], two[1]["beside"], ended) in said

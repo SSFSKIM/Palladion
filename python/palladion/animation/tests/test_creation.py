@@ -24,8 +24,8 @@ DRAWN = ("Create", "DrawBorderThenFill", "Write")
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_path) -> None:
-    ev, keys = golden.compare(case, pld_ir, tmp_path)
     *_, cls, _subject, kwargs = case["steps"][-1]
+    ev, keys = golden.compare(case, pld_ir, tmp_path, steps=golden.filled(case) if cls.startswith("Show") else None)
     if cls not in DRAWN or kwargs.get("reverse_rate_function"):
         return
     # A finished reveal leaves the whole path: its range is exactly [0, 1] from the play's

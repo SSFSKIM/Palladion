@@ -26,6 +26,7 @@ using namespace graph;
 using Address = std::uint64_t;
 
 constexpr U kGroup = 8;
+constexpr U kWideGroup = 16;  // compose_views.slang's on Vulkan, px
 constexpr U groups(U pixels) { return 1 + (pixels - 1) / kGroup; }
 
 // Tier 0 buckets by four-row strip, including the strip containing the
@@ -493,7 +494,10 @@ void views_record(U views, RecordContext& c) {
   }
   if (bound(next)) p.flags |= HasView;
   if (bound(next + (held ? 1 : end - k) * kViewComponents)) p.flags |= HasOverlay;
-  e->dispatch(c.pipelines[f.single_run()], &p, sizeof p, groups(rect.x1) - rect.x0 / kGroup, groups(rect.y1) - rect.y0 / kGroup);
+  const bool wide = c.device.deviceClass() == gpu::DeviceClass::VulkanCore;
+  const U side = wide ? kWideGroup / kGroup : 1;  // a group's, in tiles; the first begins at the rectangle's first tile
+  const U across = groups(rect.x1) - rect.x0 / kGroup, down = groups(rect.y1) - rect.y0 / kGroup;
+  e->dispatch(c.pipelines[(wide ? 3 : 0) + f.single_run()], &p, sizeof p, (across + side - 1) / side, (down + side - 1) / side);
   e->end();
 }
 
@@ -529,8 +533,8 @@ Sizes sizes(const SizeContext& c) {
 
 Address table_bytes(const CompositeFrame& f) { return 16 + (f.view() >= 2 ? kOcio.table_floats * sizeof(float) : 0); }
 
-void upload(const CpuContext& c, U slot) {
-  const Address bytes = upload_tables(*c.nodes[0], c.stream[slot].first(c.sizes.slots[slot]));
+void upload(const CpuContext& c, U slot, Address spare) {
+  const Address bytes = upload_tables(*c.nodes[0], c.stream[slot].first(c.sizes.slots[slot] - spare));
   if (auto* counts = CounterScope::current()) counts->composite_stream_bytes += bytes;
 }
 
@@ -584,15 +588,18 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   if (shown == "test:reinhard-w4") view_ = 1;
   for (std::size_t i = 0; i < kOcio.count; ++i)
     if (shown == kOcio.views[i].name) view_ = kOcio.views[i].shader_id;
+  if (!s.output_transform.empty()) {
+    const auto output = ir::output_transform_of(s.output_transform);
+    if (!output) throw std::invalid_argument("no output transform \"" + s.output_transform + "\"");
+    output_ = *output;
+  }
   if (view_ > 0xff || steps_ > 0xffff) throw std::invalid_argument("view index or shutter steps exceed the composite push field");
   if (!view_ && d.scene3) {
-    const auto scene_draw = [](const scene::Draw3& draw) {
-      return draw.domain == schema::RadiometricDomain::SceneReferred;
-    };
+    const auto scene_draw = [](const scene::Scene3::Placed& placed) { return placed.run->lit; };
     const auto scene_card = [](const scene::Card& card) {
       return card.domain == schema::RadiometricDomain::SceneReferred && card.content && !card.content->draws.empty();
     };
-    if (std::ranges::any_of(d.scene3->draws, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
+    if (std::ranges::any_of(d.scene3->runs, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
       throw std::invalid_argument("unknown view transform: " + std::string(shown));
   }
   // With a held screen overlay every pixel has exactly one run, even with
@@ -676,6 +683,15 @@ graph::Form overlay_tiled_form() {
   return {kOverlayTiled, {pixels, tiles}, "roundHalf"};
 }
 
+void add_package_picture(graph::Registry& r) {
+  Component c;
+  c.name = "colour";
+  c.format = gpu::Format::RGBA16Float;
+  c.usage = gpu::kTexStorage | gpu::kTexSampled | gpu::kTexCopySrc;
+  std::string error;
+  if (!r.form(kPackagePicture) && !r.add_form({kPackagePicture, {c}, "roundHalf"}, &error)) throw std::logic_error(error);
+}
+
 void register_composite(graph::Registry& r, ViewReads views) {
   using namespace graph;
   std::string error;
@@ -738,7 +754,9 @@ void register_composite_views(graph::Registry& r, ViewReads reads) {
     i.exec.modules = {module};
     i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csCompositeViews", i.id},
                         gpu::ComputePipelineDesc{module, "csSingleRunViews", i.id + ".single"},
-                        gpu::ComputePipelineDesc{module, "csViews", i.id + ".steps"}};
+                        gpu::ComputePipelineDesc{module, "csViews", i.id + ".steps"},
+                        gpu::ComputePipelineDesc{module, "csCompositeViews16", i.id + ".wide"},
+                        gpu::ComputePipelineDesc{module, "csSingleRunViews16", i.id + ".single.wide"}};
     i.exec.plan = [views](std::span<const NodeShape> nodes, const PlanContext& pc) { return views_plan(views, nodes, pc); };
     i.exec.sizes = [views](const SizeContext& c) { return sizes_for(views, c.fragment.passes.size(), c); };
     i.exec.record = [views](RecordContext& c) { views_record(views, c); };

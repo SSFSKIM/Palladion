@@ -8,8 +8,8 @@ hand-over and the compile never see it in the tree: what they compute in the sce
 coordinates is Manim's (pre-camera) coordinates, as a top-level node's base is. `emit`
 puts it in where the compile has finished, inside `compile.wire`'s rolled-back
 transaction, and only when its transform is not the identity (a clip on it, or a stated
-value other than the default), so a scene whose camera never moves emits the bytes it
-emitted before the group existed.
+value other than the default) or something is held in the frame, so a scene whose camera
+never moves emits the bytes it emitted before the group existed.
 
 - **Who makes it, and who writes it.** `view_group(scene)` makes it on first call (inside a
   compile, in its transaction, so it goes with the rollback). Only the camera's calls write
@@ -20,9 +20,11 @@ emitted before the group existed.
   an animation of its own, `follow`, a tween. So its zoom is one positive number for x and
   y by construction, and `frame_of` reads the frame back from the group's values. A scene
   has at most one.
-- **What hangs from it.** Every child of the scene's root, in order. Nothing stays
-  outside it: content Manim adds to the frame is ordinary content that follows the frame
-  (`V7`'s, under the group).
+- **What hangs from it.** Every child of the scene's root, in order, but what is held in the
+  frame (`mob.fix_in_frame()`, `mobject/in_frame.py`): that stays a child of the root, after
+  the group, so the camera changes nothing of it and it is painted over the picture. With
+  something held the group is put in for a still camera too: the held stand over the
+  picture's `z_index` whether the camera moves or not.
 - **Which frame a read answers in.** No read site chooses. Every World or box read the SDK
   writes without a frame means the scene's coordinates, so where the group is put in,
   each such read of a node under it (trackers included: the compile puts them on the
@@ -70,6 +72,7 @@ from palladion import rate as _rate
 from palladion.core import Group, Node
 from palladion.expr.containers import expressions as _exprs, mapped as _mapped
 from palladion.ir.schema_fb import ExprOp, PropertyId
+from palladion.mobject import in_frame as _in_frame
 from palladion.mobject import stepping as _stepping  # a leaf: it imports nothing from palladion
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -117,6 +120,13 @@ def _mark(scene, *values) -> None:
     m = _marks(scene)
     for v in values:
         m[id(v)] = v
+
+
+def carry_marks(scene, old, new) -> None:
+    """`new`, the values `old` rewritten by the compile, are the camera's where `old` were."""
+    marks = scene.__dict__.get("_view_marks")
+    if marks:
+        _mark(scene, *(n for o, n in zip(old, new, strict=True) if _marked(scene, o)))
 
 
 def _marked(scene, v) -> bool:
@@ -266,19 +276,28 @@ def _moved(g: Node | None) -> list[str]:
 
 
 def emit(scene, compiler=None) -> None:
-    """Puts the view group into the scene's tree, every child of the root under it, and
-    has each read of camera content answer in its coordinates (the module's docstring).
+    """Puts the view group into the scene's tree, every child of the root that is not held in
+    the frame under it, and has each read of camera content answer in its coordinates (the module's docstring).
     Runs inside `compile.wire`'s transaction, after the compile; puts nothing in while the
     camera has not moved. Refuses, first, anything on the group the camera's calls did not
     write and any read of it but the zoom."""
+    root = scene.core.root
+    fixed = _in_frame.sides(root)
     g = scene.__dict__.get("_view")
     if g is None:
-        return
-    root = scene.core.root
+        if not fixed:
+            return
+        g = view_group(scene)
     _camera_only(scene, g, compiler)
     _no_reads_of(scene, root, g)
     moved = _moved(g)
-    if not moved:
+    if fixed:
+        _holds(root, fixed)
+        if not moved and _in_world(root) is not None:  # flat things lie over the 3D ones as it is
+            _elide(root, g)
+            _paint_last(root, fixed)
+            return
+    elif not moved:
         _elide(root, g)
         return
     if g.parent is not None or g.children:
@@ -289,14 +308,36 @@ def emit(scene, compiler=None) -> None:
                          "the view group hangs directly from it")
     _screen_only(root, moved)
     g.stroke_scale = stroke_scale_of(g)
-    content = list(root.children)
+    apart = {id(c) for c in fixed}
+    content = [c for c in root.children if id(c) not in apart]
     for c in content:
         c.parent = g
     g.children[:] = content
     g.parent = root
-    root.children[:] = [g]
+    root.children[:] = [g, *fixed]
     _choose_frames(root, g)
     scene.core.view_group = g  # the package's mark (`Composition.view_group`), rolled back with the compile
+
+
+def _paint_last(root: Node, fixed: list[Node]) -> None:
+    apart = {id(c) for c in fixed}
+    root.children[:] = [c for c in root.children if id(c) not in apart] + fixed
+
+
+def _holds(root: Node, fixed: list[Node]) -> None:
+    """Refuses what cannot be held in the frame: 3D and in-world content, and the lines of a
+    plane that fill the view."""
+    from palladion.core import LatticeLines
+
+    for c in fixed:
+        what = _in_world(c, itself=True)
+        if what is not None:
+            raise NotImplementedError(f"{_name(what[0])} is held in the frame (fix_in_frame) and is {what[1]}: only "
+                                      "flat 2D objects are held in the frame")
+        if any(isinstance(n, LatticeLines) for n in _subtree(c)):
+            raise NotImplementedError(
+                f"{_name(c)} is held in the frame (fix_in_frame) and its lines fill the camera's view: give it "
+                "`lines=\"manim\"`, whose lines are its own, or hold `Axes` in its place")
 
 
 def _elide(root: Node, g: Node) -> None:
@@ -309,20 +350,13 @@ def _elide(root: Node, g: Node) -> None:
     _replace_reads(root, leaf)
 
 
-def _screen_only(root: Node, moved: list[str]) -> None:
-    """Refuses what the view group cannot hold: anything but screen 2D content."""
+def _in_world(root: Node, itself: bool = False) -> tuple | None:
+    """The first node under `root` (or `root` too) that is not screen 2D content, and what it is."""
     from palladion.core import Camera, Light, Surface
 
     kinds = {Surface: "a Surface", Camera: "a Camera", Light: "a Light"}
-    own = {Node.EMBEDDINGS["planar_in_world"]: "on an in-world card (PlanarInWorld)",
-           Node.EMBEDDINGS["curve_3d"]: "Curve3D content"}.get(root.embedding)
-    if own is not None:  # the group would inherit it
-        raise NotImplementedError(
-            f"the 2D camera moves ({', '.join(moved)}), and the scene's root is {own}, which the camera's view "
-            "would inherit: the camera's view holds screen 2D content only; keep the 2D camera still in a scene "
-            "with 3D or in-world content")
     for n in _subtree(root):
-        if n is root:
+        if n is root and not itself:
             continue
         what = next((w for k, w in kinds.items() if isinstance(n, k)), None)
         if what is None and n.embedding == Node.EMBEDDINGS["planar_in_world"]:
@@ -330,10 +364,26 @@ def _screen_only(root: Node, moved: list[str]) -> None:
         if what is None and n.embedding == Node.EMBEDDINGS["curve_3d"]:
             what = "Curve3D content"
         if what is not None:
-            raise NotImplementedError(
-                f"the 2D camera moves ({', '.join(moved)}), and the scene holds {what}, {_name(n)}: the camera's "
-                "view holds screen 2D content only, so it cannot carry 3D or in-world content; keep the 2D camera "
-                "still in a scene with 3D or in-world content")
+            return n, what
+    return None
+
+
+def _screen_only(root: Node, moved: list[str]) -> None:
+    """Refuses what the view group cannot hold: anything but screen 2D content."""
+    own = {Node.EMBEDDINGS["planar_in_world"]: "on an in-world card (PlanarInWorld)",
+           Node.EMBEDDINGS["curve_3d"]: "Curve3D content"}.get(root.embedding)
+    if own is not None:  # the group would inherit it
+        raise NotImplementedError(
+            f"the 2D camera moves ({', '.join(moved)}), and the scene's root is {own}, which the camera's view "
+            "would inherit: the camera's view holds screen 2D content only; keep the 2D camera still in a scene "
+            "with 3D or in-world content")
+    found = _in_world(root)
+    if found is not None:
+        n, what = found
+        raise NotImplementedError(
+            f"the 2D camera moves ({', '.join(moved)}), and the scene holds {what}, {_name(n)}: the camera's "
+            "view holds screen 2D content only, so it cannot carry 3D or in-world content; keep the 2D camera "
+            "still in a scene with 3D or in-world content")
 
 
 def stroke_scale_of(g: Node) -> X.Expr:

@@ -28,7 +28,7 @@ import numpy as np
 from palladion.mobject import Mobject
 from palladion.theme.constants import DEFAULT_ARROW_TIP_LENGTH, DL, UR
 
-from ._ranges import BarRange, DataRange, multiple, round_step
+from ._ranges import BarRange, DataRange, multiple, multiples_of, round_step
 from .scale import LinearBase
 
 TOUCH = 0.08            # labels nearer than this read as one
@@ -112,12 +112,14 @@ def words(label, font_size: float, **style) -> Mobject:
 
 
 def of_axes(says: str, ranges, lengths, configs, excluded, area, names, numbers, units=("", ""),
-            equal: bool = False, views=(None, None), cross=(None, None), share=(None, None)) -> AxesFit:
+            equal: bool = False, views=(None, None), cross=(None, None), share=(None, None),
+            least: float = LEAST) -> AxesFit:
     """The fit of `Axes(within=, names=, numbers=)`, each argument the x axis's and the y
     axis's. An axis's `include_numbers` and `numbers_to_include` ask for numbers as
     `numbers=` does, which is read first. `units` is written after each axis's numbers.
     `equal` draws one unit of x as long as one of y. `cross` is the value of each axis that the
-    other crosses it at, and `share` the `Shared` place of each, from `aligned_axes`."""
+    other crosses it at, and `share` the `Shared` place of each, from `aligned_axes`, which may also
+    let a range be shorter than `LEAST`."""
     if equal and area is None:
         raise TypeError(f"{says}: equal_units= shares the room of an area between the axes: give within= too, or lengths "
                         "in the proportion of the ranges")
@@ -149,7 +151,7 @@ def of_axes(says: str, ranges, lengths, configs, excluded, area, names, numbers,
         plans.append(plan(says, f"{'xy'[i]}_range", i, step, config, wanted, exclude=excluded[i], choose=choose,
                           length=length, unit=units[i]))
     for p, at, place in zip(plans, cross, share):
-        p.cross, p.shared = p.crossed(at), place
+        p.cross, p.shared, p.least = p.crossed(at), place, least
         while place is not None and p.step < place.step * (1 - 1e-9) and p.coarser():
             pass
     made = [None if n is None else words(n, config.get("font_size", 36))
@@ -207,6 +209,8 @@ class Plan:
         self.bars = terms if isinstance(terms, BarRange) else None
         self.cross: float | None = None  # the value the other axis crosses at; None: Manim's rule
         self.shared: Shared | None = None
+        self.least = LEAST
+        self.parts: list[_Part] = []  # what the last fit hung along it
         self.smaller = smaller  # the keyword that makes the labels smaller, for messages
         self.unit = unit
         self.scaling = config.get("scaling") or LinearBase()
@@ -256,6 +260,10 @@ class Plan:
         """The numbers at its two ends (a scaled axis's are not those of its range)."""
         return float(self.scaling.function(self.low)), float(self.scaling.function(self.high))
 
+    def room(self, length: float) -> float:
+        """What a range of `length` takes with all that hangs along it."""
+        return _need(self.parts, length)
+
     @property
     def unit_length(self) -> float:
         """How long one is on it, of the numbers it shows."""
@@ -285,7 +293,9 @@ class Plan:
             yield from self.bars.steps()
             return
         size, last = self.high - self.low, None
-        for count in range(10, 0, -1):
+        multiples = isinstance(self.write, multiples_of) and type(self.scaling) is LinearBase
+        yield from self.write.steps(self.low, self.high) if multiples else ()
+        for count in range(10, 0, -1) if not multiples else ():
             step = round_step(size / count)
             if step == last or type(self.scaling) is not LinearBase and step[1] < 0:
                 continue  # (a logarithmic axis steps by whole powers)
@@ -293,6 +303,9 @@ class Plan:
             first, end = math.ceil(self.low / unit - 1e-9), math.floor(self.high / unit + 1e-9)
             if end > first:
                 yield unit, [multiple(i, step) for i in range(first, end + 1)]
+        if self.least < LEAST:  # short, at the unit of longer plots: its two ends, then the one further from 0
+            yield size, [self.low, self.high]
+            yield size, [max(self.high, self.low, key=abs)]
 
     def _stepped(self) -> list[float]:
         """The ticks of the author's step, counted as Manim counts them: outward from zero
@@ -496,6 +509,7 @@ class _Fit:
     def _place(self, p: Plan, parts: list[_Part]) -> str | None:
         """Gives `p` the longest range its area holds; what to say where none fits."""
         d, area = p.dim, self.area
+        p.parts = parts
         if p.shared is not None:
             p.start, p.length = p.shared.start - (area.x0, area.y0)[d], p.shared.end - p.shared.start
             over = max(max(q.before - q.at * p.length - p.start, p.start + q.at * p.length + q.after - self.room[d])
@@ -503,7 +517,7 @@ class _Fit:
             return None if over < 1e-6 else (
                 f"with the edges the plots share, what is drawn on {p.name} runs {over:.2f} out of the area"
                 f"{f' {area.name!r}' if area.name else ''}: make the labels smaller ({p.smaller})")
-        need = _need(parts, LEAST)
+        need = _need(parts, p.least)
         if need <= self.room[d] + 1e-9:
             p.start, p.length = _span(self.room[d], parts)
             return None

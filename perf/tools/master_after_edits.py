@@ -19,7 +19,6 @@ import statistics
 import subprocess
 import tempfile
 import threading
-import time
 
 from perf.c11 import edit_during_master as c11, film
 
@@ -67,7 +66,6 @@ def main():
             authors = [c11.Editor(s, Path(root)/"projects", env) for s in o.authors]
             looks = [random.Random(k) for k in range(len(authors))]
             for _ in range(o.rounds):
-                time.sleep(6)  # a picture asked for within 5 s of a video is the loop's
                 for a in authors:
                     a.edit(), a.edit()
                 master("idle")

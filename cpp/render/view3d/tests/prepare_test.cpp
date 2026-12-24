@@ -3,6 +3,7 @@
 
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <set>
@@ -12,6 +13,7 @@
 
 #include "plane_proxy.h"
 #include "palladion/perf/w3d.h"
+#include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/stop_colours.h"
@@ -48,7 +50,7 @@ TEST(View3dPrepare, W3dKeepsBothCoplanarDrawsAndReusesTheLabelOutlines) {
     ASSERT_EQ(p.draw_count, 22u);
     ASSERT_EQ(p.double_sided.size(), p.draw_count);
     for (uint32_t i = 0; i < p.meshes.size(); ++i) {
-      EXPECT_EQ(p.meshes[i], s.draws[i].mesh);
+      EXPECT_EQ(p.meshes[i], s.draw(i).mesh);
       EXPECT_FALSE(reads.contains(p.meshes[i]));
       EXPECT_EQ(p.entities[i], i + 1);
       EXPECT_EQ(bool(p.double_sided[i]), i >= 5);
@@ -101,6 +103,42 @@ scene::View ortho() {
   return v;
 }
 
+// A point that a kernel finds from a pixel and a depth (surfaces.slang) is one that the raster draws at that pixel.
+TEST(View3dPrepare, APixelsLineOfSightRunsThroughWhatIsDrawnThere) {
+  for (const auto& [perspective, scale, margin] : {std::tuple{false, 1.f, 0u}, {true, 1.f, 0u}, {false, 2.5f, 16u}, {true, 2.5f, 48u}}) {
+    SCOPED_TRACE(::testing::Message() << (perspective ? "perspective" : "orthographic") << ", the camera's scale " << scale << ", margin " << margin);
+    auto view = ortho();
+    auto& c = view.steps[0];
+    // Turned by 30 degrees about its axis and 40 about its own x, and away from the origin.
+    c.view_from_world = {.866025404f, .383022222f, .321393805f, 0, -.5f, .663413948f, .556670399f, 0, 0, -.642787610f, .766044443f, 0, .3f, -.2f, -5, 1};
+    for (float& e : c.view_from_world) e /= scale;
+    c.view_from_world[15] = 1;
+    if (perspective) c.projection = schema::Projection::Perspective, c.vertical_fov = .7f;
+    scene::DescriptionBuilder b;
+    b.view(view);
+    b.draw3(scene::Draw3{.model = {identity}, .material = {{0.5f, 0.25f, 1, 1}}});
+    b.overlay_step({});
+    const auto p = prepare_view(*b.finish(), preset(), {});
+    const auto range = raster_depth(view.steps[0]);
+    const SurfaceCamera s = surface_camera(view.steps[0], 200, 100, margin);
+    EXPECT_EQ(s.width, 200 + 2 * margin);
+    EXPECT_EQ(s.height, 100 + 2 * margin);
+    for (const auto& [x, y, depth] : {std::array{0.f, 0.f, 2.f}, {200.f, 100.f, 7.f}, {31.5f, 77.25f, 3.f}}) {
+      std::array<float, 4> at{0, 0, 0, 1}, clip{};
+      for (int a = 0; a < 3; ++a) at[a] = s.origin[a] + s.ahead[a] * depth + (s.across[a] * x + s.down[a] * y) * (perspective ? depth : 1);
+      for (int r = 0; r < 4; ++r)
+        for (int k = 0; k < 4; ++k) clip[r] += p.records[0].mvp[4 * k + r] * at[k];
+      EXPECT_NEAR((clip[0] / clip[3] + 1) * 100, x - margin, 1e-3);
+      EXPECT_NEAR((1 - clip[1] / clip[3]) * 50, y - margin, 1e-3);
+      // `depth` is in the scene's units, whatever the camera's own are.
+      EXPECT_NEAR(clip[3], perspective ? depth / scale : 1, 1e-5);
+      EXPECT_NEAR(clip[2] / clip[3], perspective ? (9 / (depth / scale) - 1) / 8 : (9 - depth / scale) / 8, 1e-5);
+      EXPECT_NEAR(clip[2] / clip[3], range[0] + (perspective ? range[1] / depth : range[1] * depth), 1e-5);
+    }
+    EXPECT_NEAR(s.pixel, perspective ? 2 * std::tan(.35) / 100 : .03 * scale, 1e-6);
+  }
+}
+
 // The shader reads a surface's colour from its position before the model (tier1_geometry.slang, vsMesh): the same sum
 // here, for a model that flattens the surface within the shutter.
 TEST(View3dPrepare, AColourByValueStaysOnTheSurfaceWhateverItsModel) {
@@ -110,7 +148,7 @@ TEST(View3dPrepare, AColourByValueStaysOnTheSurfaceWhateverItsModel) {
                                            schema::Interpolation::Linear, false);
   scene::Draw3 d;
   d.domain = RadiometricDomain::SceneReferred;
-  d.model = {identity, {0, 2, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 3, -4, 5, 1}};
+  d.model = {identity, scene::Mat4{0, 2, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 3, -4, 5, 1}};
   d.material.base_color = {0, 0, 0, 1};
   d.color_by = scene::ValueColor{schema::SurfaceValue::Z, -2, 6, stops};
   b.draw3(d);
@@ -152,8 +190,8 @@ TEST(View3dPrepare, WindingIncludesTheViewAndTheMovingModel) {
   scene::Draw3 d;
   d.domain = RadiometricDomain::SceneReferred;
   d.model = {identity, identity};
-  d.model[1][0] = -2;
-  d.model[1][4] = 1;  // shear: the normal matrix must be the inverse *transpose*
+  d.model[1].turn[0] = -2;
+  d.model[1].turn[4] = 1;  // shear: the normal matrix must be the inverse *transpose*
   d.material = {{1, 0, 0, 1}, 0.25f, 0.75f, {0, 0, 3}};
   b.draw3(d);
   b.overlay_step({});
@@ -218,7 +256,8 @@ TEST(View3dPrepare, ALampsStepsAreItsOwnAndTheirMeanFollowsWhereItOnlyDims) {
     aside[12] = 1;
     scene::Draw3 d;
     d.domain = RadiometricDomain::SceneReferred;
-    d.model = moves ? std::vector{identity, aside, identity, aside} : std::vector{identity};
+    d.model = {identity};
+    if (moves) d.model = {identity, aside, identity, aside};
     b.draw3(d);
     b.overlay_step({});
     const auto desc = b.finish();
@@ -363,7 +402,7 @@ TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
   EXPECT_FALSE(plane_boxes(p, 64, 64));
 }
 
-// Element i of the view's list is the i-th surface with a grid, whatever is drawn between them.
+// The surfaces with a grid, whatever is drawn between them, one after another in the product of their group.
 TEST(View3dPrepare, SurfacesKeepTheirDrawIndicesAndStepCounts) {
   scene::Draw3 d;
   d.kind = scene::Draw3::Kind::Kernel;
@@ -403,6 +442,55 @@ TEST(View3dPrepare, SurfacesKeepTheirDrawIndicesAndStepCounts) {
   EXPECT_EQ(p.surfaces[0].indices(), 6u * 2 * 3);
   EXPECT_EQ(p.surfaces[1].layout, exprnodes::streams_layout(2, 5, 2));
   EXPECT_EQ(p.surfaces[1].indices(), 6u * 1 * 4);
+  EXPECT_EQ(p.surface_groups, 1u);
+  EXPECT_EQ(p.surfaces[0].vertices(0), 0u);
+  EXPECT_EQ(p.surfaces[1].vertices(1), p.surfaces[0].layout.bytes() + p.surfaces[1].layout.draw_offset(1));
+  EXPECT_EQ(p.surfaces[1].triangles(1), p.surfaces[0].layout.bytes() + p.surfaces[1].layout.index_offset(1));
+}
+
+// The images follow every other record, a head and an entry for each, and a draw without one has a record as before.
+TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
+  using enum schema::SurfaceMapKind;
+  scene::Draw3 d;
+  d.model = {identity};
+  d.mesh.bytes[0] = 7;
+  const auto with = [&](std::vector<schema::SurfaceMapKind> kinds) {
+    scene::Draw3 o = d;
+    for (const auto kind : kinds) {
+      scene::SurfaceMap m;
+      m.kind = kind, m.image.bytes[0] = std::uint8_t(kind) + 1;
+      m.to_image = {1, 2, 3, 4, 5, 6};
+      m.strength = .5f, m.uv_set = kind == Occlusion, m.alpha = kind == Color;
+      o.maps.push_back(m);
+    }
+    return o;
+  };
+  const auto of = [&](std::vector<scene::Draw3> draws) {
+    scene::DescriptionBuilder b;
+    b.view(ortho());
+    for (auto& o : draws) b.draw3(o);
+    return prepare_view(*b.finish(), preset(), {});
+  };
+  const auto none = of({d, d, d}), p = of({with({Color, Normal, Occlusion}), d, with({MetalRoughness})});
+  EXPECT_TRUE(none.images.empty());
+  EXPECT_EQ(none.record_count, 3u);
+  ASSERT_EQ(p.images.size(), 2u);
+  EXPECT_EQ(p.record_count, 5u);  // six entries
+  EXPECT_EQ(p.images[0].draw, 0u);
+  EXPECT_EQ(p.images[0].first, 3 * kImagesARecord);
+  EXPECT_EQ(p.images[1].draw, 2u);
+  EXPECT_EQ(p.images[1].first, 3 * kImagesARecord + 4);
+  EXPECT_EQ(std::memcmp(&p.records[1], &none.records[1], sizeof(DrawRecord)), 0);
+  EXPECT_EQ(p.records[0].meta[0] >> 2, (1u << 0 | 1u << 2 | 1u << 3) | p.images[0].first << 6);
+  EXPECT_EQ(p.records[2].meta[0] >> 2, 1u << 1 | p.images[1].first << 6);
+  abi::SurfaceImage e[4];
+  std::memcpy(e, reinterpret_cast<const std::byte*>(p.records.data()) + p.images[0].first * sizeof e[0], sizeof e);
+  EXPECT_EQ(std::vector(e[1].u, e[1].u + 3), (std::vector<float>{1, 3, 5}));
+  EXPECT_EQ(std::vector(e[1].v, e[1].v + 3), (std::vector<float>{2, 4, 6}));
+  EXPECT_EQ(e[1].bits, 2u);
+  EXPECT_EQ(e[2].bits, 0u);
+  EXPECT_EQ(e[3].bits, 1u);
+  EXPECT_EQ(e[3].strength, .5f);
 }
 
 TEST(View3dPrepare, RefusesLeavesOfAnotherShutterAndMissingCardResources) {

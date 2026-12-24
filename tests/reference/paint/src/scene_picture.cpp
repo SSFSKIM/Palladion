@@ -1,0 +1,911 @@
+#include "palladion/reference/scene_picture.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <optional>
+
+namespace palladion::reference {
+namespace {
+
+namespace S = schema;
+
+using Affine = std::array<double, 6>;  // x' = a x + c y + e, y' = b x + d y + f
+
+Affine times(const Affine& p, const Affine& q) {  // p after q
+  return {p[0] * q[0] + p[2] * q[1], p[1] * q[0] + p[3] * q[1], p[0] * q[2] + p[2] * q[3],
+          p[1] * q[2] + p[3] * q[3], p[0] * q[4] + p[2] * q[5] + p[4], p[1] * q[4] + p[3] * q[5] + p[5]};
+}
+P2 on(const Affine& m, P2 p) { return {m[0] * p.x + m[2] * p.y + m[4], m[1] * p.x + m[3] * p.y + m[5]}; }
+std::optional<Affine> inverse(const Affine& m) {
+  const double det = m[0] * m[3] - m[1] * m[2];
+  if (!(std::fabs(det) > 0) || !std::isfinite(det)) return std::nullopt;
+  const Affine l{m[3] / det, -m[1] / det, -m[2] / det, m[0] / det, 0, 0};
+  const P2 o = on(l, {m[4], m[5]});
+  return Affine{l[0], l[1], l[2], l[3], -o.x, -o.y};
+}
+// The most and the least that a matrix's linear part stretches a length by.
+std::pair<double, double> stretches(const Affine& m) {
+  const double p = std::hypot(m[0] + m[3], m[1] - m[2]), q = std::hypot(m[0] - m[3], m[1] + m[2]);
+  return {0.5 * (p + q), 0.5 * std::fabs(p - q)};
+}
+// What a matrix does to a point of the drawing's plane; z orders nothing.
+Affine flat(const eval::Mat4& m) { return {m[0], m[1], m[4], m[5], m[12], m[13]}; }
+
+eval::Mat4 product(const eval::Mat4& a, const eval::Mat4& b) {
+  eval::Mat4 c{};
+  for (std::size_t j = 0; j < 4; ++j)
+    for (std::size_t i = 0; i < 4; ++i)
+      for (std::size_t k = 0; k < 4; ++k) c[j * 4 + i] += a[k * 4 + i] * b[j * 4 + k];
+  return c;
+}
+
+/// A path's points in the node's own units, with the runs that its unfinite points leave (the definition page).
+struct Run {
+  std::vector<P2> points;     // those of `degrees`, after the first
+  std::vector<int> degrees;
+  bool closed = false;
+};
+bool finite(P2 p) { return std::isfinite(p.x) && std::isfinite(p.y); }
+
+template <class Verbs, class Points>
+std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Points& points, std::size_t point_count) {
+  std::vector<Run> out;
+  Run run;                    // being made; its first point is the pen where it began
+  bool open = false;          // `run` holds its first point
+  std::optional<P2> pen, start;
+  std::size_t first_run = 0;  // of this subpath, in `out`
+  bool gap = false;           // a segment of this subpath is left out
+  std::size_t at = 0;
+  const auto next = [&]() -> P2 {
+    if (at + 2 > point_count) throw Refused("a path with fewer points than its verbs ask");
+    const float x = float(points[at]), y = float(points[at + 1]);  // the definition's points have 32 bits
+    at += 2;
+    return {double(x), double(y)};
+  };
+  const auto finish = [&] {
+    if (open) out.push_back(std::move(run));
+    run = {};
+    open = false;
+  };
+  const auto draw = [&](int degree, const std::vector<P2>& to) {
+    if (!open) {
+      run.points.push_back(*pen);
+      open = true;
+    }
+    run.points.insert(run.points.end(), to.begin(), to.end());
+    run.degrees.push_back(degree);
+    pen = to.back();
+  };
+  for (std::size_t v = 0; v < verb_count; ++v) {
+    const int verb = int(verbs[v]);
+    if (verb == int(S::PathVerb::MoveTo)) {
+      // A move that nothing follows draws nothing, but one that is a whole subpath may be a dot: it stays a run of one point.
+      finish();
+      const P2 p = next();
+      pen = start = finite(p) ? std::optional(p) : std::nullopt;
+      first_run = out.size();
+      gap = false;
+      if (pen) {
+        run.points.push_back(p);
+        open = true;
+      }
+    } else if (verb == int(S::PathVerb::Close)) {
+      if (!gap) {
+        if (open) run.closed = true;
+        finish();
+      } else if (start && pen) {
+        // The line back to the start, and the first run joined on behind it. The start's run is there unless the first
+        // segment was left out.
+        if (!open) {
+          run.points.push_back(*pen);
+          open = true;
+        }
+        if (!(*pen == *start)) draw(1, {*start});
+        if (first_run < out.size() && out[first_run].points.front() == *start && !out[first_run].degrees.empty()) {
+          const Run head = out[first_run];
+          run.points.insert(run.points.end(), head.points.begin() + 1, head.points.end());
+          run.degrees.insert(run.degrees.end(), head.degrees.begin(), head.degrees.end());
+          out.erase(out.begin() + std::ptrdiff_t(first_run));
+        }
+        finish();
+      } else {
+        finish();
+      }
+      pen = start;
+      first_run = out.size();
+      gap = false;
+    } else {
+      const int degree = verb == int(S::PathVerb::LineTo) ? 1 : verb == int(S::PathVerb::QuadTo) ? 2 : 3;
+      std::vector<P2> to;
+      for (int k = 0; k < degree; ++k) to.push_back(next());
+      if (pen && std::all_of(to.begin(), to.end(), finite)) {
+        draw(degree, to);
+      } else {
+        finish();
+        gap = true;
+        pen = finite(to.back()) ? std::optional(to.back()) : std::nullopt;
+      }
+    }
+  }
+  finish();
+  return out;
+}
+
+enum class Of { Flat, Screen, Card, Soft };
+constexpr std::uint32_t kNone = 0xFFFFFFFFu;
+
+struct Maker {
+  const ir::Container& package;
+  const eval::SceneEvaluator& evaluator;
+  const eval::EvaluatedScene& scene;
+  const S::Composition& c;
+  Picture out;
+  Affine frame{};      // frame units to pixels
+  double unit = 1;     // pixels a frame unit
+  std::vector<std::vector<std::uint32_t>> children;
+  std::vector<std::uint32_t> roots;
+  Of of = Of::Flat;
+  std::uint32_t card = kNone;  // of a Card: its node; of a Soft, the source, in whose space it is
+  double near = 1.0 / 256;     // the distance within which two points of a stroke are one: 1/256 pixel
+
+  const S::Node& node(std::uint32_t i) const { return *c.nodes()->Get(i); }
+  std::string name(std::uint32_t i) const {
+    const S::Node& n = node(i);
+    std::string s = "node " + std::to_string(i);
+    if (n.type_name()) s += " (" + n.type_name()->str() + (n.key() ? " \"" + n.key()->str() + "\"" : "") + ")";
+    return s;
+  }
+  [[noreturn]] void refuse(std::uint32_t i, const std::string& what) const { throw Refused(name(i) + ": " + what); }
+
+  // The card that a node lies on: itself or its nearest ancestor that says it is in the world's plane.
+  std::uint32_t card_of(std::uint32_t i) const {
+    for (std::int32_t p = std::int32_t(i); p >= 0; p = node(std::uint32_t(p)).parent())
+      if (node(std::uint32_t(p)).embedding() == S::Embedding::PlanarInWorld) return std::uint32_t(p);
+    return kNone;
+  }
+  // Whether the picture being made holds the node's own drawing.
+  bool mine(std::uint32_t i) const {
+    const S::Embedding e = scene.nodes[i].embedding;
+    if (of == Of::Card) return e == S::Embedding::PlanarInWorld && card_of(i) == card;
+    if (of == Of::Soft && e != S::Embedding::Screen) refuse(i, "in the world, in a blurred picture");
+    if (e == S::Embedding::Screen) return true;
+    if (of == Of::Flat) refuse(i, "a drawing in the world: 3D");
+    return false;
+  }
+  // The product of the transforms from below `above` down to the node; nothing where it isn't under it.
+  std::optional<eval::Mat4> below(std::uint32_t above, std::uint32_t i) const {
+    eval::Mat4 m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    for (std::uint32_t k = i; k != above; k = std::uint32_t(node(k).parent())) {
+      m = product(scene.nodes[k].local, m);
+      if (node(k).parent() < 0) return std::nullopt;
+    }
+    return m;
+  }
+  // The node's transform into the picture's units: the frame's, or the card's own.
+  Affine placed(std::uint32_t i) const {
+    if (of == Of::Soft) return flat(below(card, i).value());
+    if (of != Of::Card) return flat(scene.nodes[i].world);
+    const eval::Mat4 m = below(card, i).value();
+    const double size = std::max({std::fabs(m[0]), std::fabs(m[1]), std::fabs(m[4]), std::fabs(m[5])});
+    if (std::fabs(m[2]) > 1e-9 * size || std::fabs(m[6]) > 1e-9 * size || std::fabs(m[14]) > 1e-9)
+      refuse(i, "a drawing off its card's plane");
+    return flat(m);
+  }
+
+  void finite_or_refuse(std::uint32_t i, std::initializer_list<double> values, const char* what) const {
+    for (double v : values)
+      if (!std::isfinite(v)) refuse(i, std::string(what) + " that is not finite");
+  }
+
+  double property(std::uint32_t i, S::PropertyId id) const { return scene.nodes[i][id][0]; }
+
+  void sort(std::vector<std::uint32_t>& nodes) const {
+    const auto rank = [&](std::uint32_t i, S::PropertyId id) {
+      const double v = property(i, id);
+      return std::isnan(v) ? 0.0 : v;
+    };
+    std::stable_sort(nodes.begin(), nodes.end(), [&](std::uint32_t a, std::uint32_t b) {
+      const double za = rank(a, S::PropertyId::ZIndex), zb = rank(b, S::PropertyId::ZIndex);
+      if (za != zb) return za < zb;
+      return rank(a, S::PropertyId::PaintRank) < rank(b, S::PropertyId::PaintRank);
+    });
+  }
+
+  // Whether the node's LayerOpacity is the constant 1.
+  bool solid_layer(std::uint32_t i) const {
+    if (c.tracks())
+      for (const S::Track* t : *c.tracks())
+        if (t->node() == i && t->property() == S::PropertyId::LayerOpacity) return false;
+    if (node(i).properties())
+      for (const S::Property* p : *node(i).properties())
+        if (p->id() == S::PropertyId::LayerOpacity) {
+          const S::Constant* k = p->value_as_Constant();
+          return k && k->values() && k->values()->size() == 1 && k->values()->Get(0) == 1.0;
+        }
+    return true;
+  }
+
+  std::vector<Run> path(std::uint32_t i) const {
+    const eval::NodeGeometry& g = scene.nodes[i].geometry;
+    using Kind = eval::NodeGeometry::Kind;
+    const auto data = [&](const ir::Hash& hash) -> const S::PathData& {
+      const auto bytes = evaluator.resource(hash);
+      if (!bytes) refuse(i, "its path is not in the package");
+      return *flatbuffers::GetRoot<S::PathData>(bytes->data());
+    };
+    switch (g.kind) {
+      case Kind::None: return {};
+      case Kind::PathResource: {
+        const S::PathData& d = data(g.resource);
+        return runs_of(*d.verbs(), d.verbs()->size(), *d.points(), d.points()->size());
+      }
+      case Kind::Path:
+        if (!g.path->complete) refuse(i, "a path that is not complete (" + eval::path_refusal(g.path->refusal, scene.time).text + ")");
+        return runs_of(g.path->verbs, g.path->verbs.size(), g.path->points, g.path->points.size());
+      case Kind::Trail: {
+        if (g.last == 0) return {};
+        const S::PathData& d = data(g.resource);
+        std::vector<std::uint8_t> verbs{std::uint8_t(S::PathVerb::MoveTo)};
+        std::vector<double> points;
+        for (std::uint64_t k = g.first - 1; k <= g.last; ++k) {
+          points.push_back(d.points()->Get(flatbuffers::uoffset_t(2 * k)));
+          points.push_back(d.points()->Get(flatbuffers::uoffset_t(2 * k + 1)));
+          if (k >= g.first) verbs.push_back(std::uint8_t(S::PathVerb::LineTo));
+        }
+        if (g.head) {
+          verbs.push_back(std::uint8_t(S::PathVerb::LineTo));
+          points.insert(points.end(), g.head_point.begin(), g.head_point.end());
+        }
+        return runs_of(verbs, verbs.size(), points, points.size());
+      }
+      case Kind::Mesh:
+      case Kind::Kernel: refuse(i, "a surface: 3D");
+    }
+    return {};
+  }
+
+  static Contour contour(const Run& r, const Affine& m) {
+    Contour k;
+    k.start = on(m, r.points[0]);
+    std::size_t at = 1;
+    for (int degree : r.degrees) {
+      Segment s{degree, {}};
+      for (int q = 0; q < degree; ++q) s.p[std::size_t(q)] = on(m, r.points[at++]);
+      k.segments.push_back(s);
+    }
+    return k;
+  }
+
+  std::uint32_t fill_region(const std::vector<Run>& runs, const Affine& m, bool even_odd) {
+    Region r;
+    r.even_odd = even_odd;
+    for (const Run& run : runs)
+      if (!run.degrees.empty()) r.contours.push_back(contour(run, m));
+    out.regions.push_back(std::move(r));
+    return std::uint32_t(out.regions.size() - 1);
+  }
+
+  // The node's transform into scene units, in which a path's ends are compared: what lies under the view group, the
+  // world, or a card's own.
+  Affine into_scene(std::uint32_t i) const {
+    if (of != Of::Card && c.view_group() != kNone)
+      if (const auto m = below(c.view_group(), i)) return flat(*m);
+    return of == Of::Soft ? flat(scene.nodes[i].world) : placed(i);
+  }
+
+  std::uint32_t stroke_region(std::uint32_t i, const std::vector<Run>& runs, const Affine& m, double width) {
+    Region r;
+    r.stroke = true;
+    r.half_width = 0.5 * width * unit;
+    r.miter_limit = 4;
+    S::LineJoin join = S::LineJoin::Miter;
+    S::LineCap cap = S::LineCap::Butt;
+    if (const S::Path2D* p = node(i).kind_as_Path2D()) {
+      join = p->join();
+      cap = p->cap();
+      r.miter_limit = p->miter_limit();
+    }
+    r.join = join == S::LineJoin::Round ? Join::Round : join == S::LineJoin::Bevel ? Join::Bevel : Join::Miter;
+    r.cap = cap == S::LineCap::Round ? Cap::Round : cap == S::LineCap::Square ? Cap::Square : Cap::Butt;
+    const Affine to_scene = into_scene(i);
+    for (const Run& run : runs) {
+      Contour k = contour(run, m);
+      const P2 a = on(to_scene, run.points.front()), b = on(to_scene, run.points.back());
+      const auto alike = [](double x0, double x1) { return std::fabs(x0 - x1) <= 1e-6 + 1e-5 * std::fabs(x1); };
+      k.closed = run.closed || (alike(a.x, b.x) && alike(a.y, b.y));
+      if (run.degrees.empty() && !run.closed) continue;  // a move alone is no subpath
+      const auto one = [&](P2 p) { return std::hypot(p.x - k.start.x, p.y - k.start.y) <= near; };
+      const bool no_length = std::all_of(k.segments.begin(), k.segments.end(), [&](const Segment& s) {
+        return std::all_of(s.p.begin(), s.p.begin() + s.degree, one);
+      });
+      if (k.closed && no_length) k.segments.clear();
+      if (k.closed && !k.segments.empty()) {
+        Segment& last = k.segments.back();
+        const P2 end = last.end(), gap = end - k.start;
+        if (std::hypot(gap.x, gap.y) <= near)
+          last.p[std::size_t(last.degree - 1)] = k.start;
+        else
+          k.segments.push_back({1, {k.start}});
+      }
+      r.contours.push_back(std::move(k));
+    }
+    out.regions.push_back(std::move(r));
+    return std::uint32_t(out.regions.size() - 1);
+  }
+
+  // The paint of a fill or a stroke; nothing where it paints nothing.
+  std::optional<Paint> paint(std::uint32_t i, const std::optional<eval::EvaluatedPaint>& used, S::PropertyId own, const Affine& m) {
+    Paint p;
+    if (!used || used->tinted) {
+      const auto& v = scene.nodes[i][own];
+      finite_or_refuse(i, {v[0], v[1], v[2]}, "a colour");
+    }
+    if (!used) {
+      const auto& v = scene.nodes[i][own];
+      p.color = {v[0], v[1], v[2], 1};
+      return p;
+    }
+    using Kind = eval::EvaluatedPaint::Kind;
+    switch (used->kind) {
+      case Kind::None: return std::nullopt;
+      case Kind::Solid: p.color = used->color; return p;
+      case Kind::Soft: return blurred(i, *used, own, m);
+      case Kind::Image: refuse(i, "painted with an image");
+      case Kind::Linear:
+      case Kind::Radial: break;
+    }
+    p.kind = used->kind == Kind::Linear ? Paint::Kind::Linear : Paint::Kind::Radial;
+    p.spread = used->spread == S::Spread::Pad       ? Paint::Spread::Pad
+               : used->spread == S::Spread::Reflect ? Paint::Spread::Reflect
+                                                    : Paint::Spread::Repeat;
+    p.space = used->interpolation == S::Interpolation::Encoded  ? Paint::Space::Encoded
+              : used->interpolation == S::Interpolation::Linear ? Paint::Space::Linear
+                                                                : Paint::Space::OkLab;
+    p.premultiplied = used->premultiplied;
+    for (const auto& s : used->stops) {
+      finite_or_refuse(i, {s.place, s.color[0], s.color[1], s.color[2], s.color[3]}, "a gradient's stop");
+      p.stops.push_back({s.place, s.color});
+    }
+    finite_or_refuse(i, {used->from[0], used->from[1], used->from[2], used->to[0], used->to[1], used->to[2]}, "a gradient's end");
+    p.from = used->from;
+    p.to = used->to;
+    const auto back = inverse(times(m, used->place));
+    if (!back) {  // the gradient's plane is seen edge on
+      if (own == S::PropertyId::StrokeColor) refuse(i, "a stroke with a gradient whose plane is seen edge on");
+      return std::nullopt;  // and so is a fill
+    }
+    p.to_gradient = *back;
+    return p;
+  }
+
+  // ---- the lines of a lattice (package.fbs LatticeLines), from the node's and the view's transforms -----------------
+  // A line's index q = k num / den: a level's lines are num / den apart, one of the two being 1.
+  struct Level {
+    double num = 1, den = 1;
+    double apart() const { return num / den; }
+  };
+  static constexpr double kFinest = 9007199254740992.0;  // 2^53: levels further than this from level 0 don't exist
+
+  // The lines of one family at a level, in the frame grown by an eighth of its height, as open lines of the frame.
+  std::vector<Contour> lattice_lines(std::uint32_t i, const S::LatticeLines& l, const Affine& to_frame, int family, Level level,
+                                     const Level* without, bool zero_alone) const {
+    const auto two = [&](const S::Vec2* v, int k) { return k == 0 ? v->x() : v->y(); };
+    const int other = 1 - family;
+    const double origin = two(l.origin(), family), step = two(l.step(), family);
+    const double fw = c.frame_size()->x(), fh = c.frame_size()->y();
+    const double bx = 0.5 * fw + fh / 8, by = 0.5 * fh + fh / 8;
+    const auto back = inverse(to_frame);
+    if (!back) {
+      if (std::all_of(to_frame.begin(), to_frame.begin() + 4, [](double v) { return v == 0; })) return {};  // it is a point
+      refuse(i, "a lattice pressed flat");
+    }
+    // The box in the lattice's own units q, along the family and across it.
+    double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+    for (int k = 0; k < 4; ++k) {
+      const P2 p = on(*back, {k & 1 ? bx : -bx, k & 2 ? by : -by});
+      const double q[2] = {(p.x - l.origin()->x()) / l.step()->x(), (p.y - l.origin()->y()) / l.step()->y()};
+      for (int a = 0; a < 2; ++a) lo[a] = std::min(lo[a], q[a]), hi[a] = std::max(hi[a], q[a]);
+    }
+    const bool endless = l.follows_view();
+    const double dmin = two(l.domain_min(), family), dmax = two(l.domain_max(), family);
+    const double first = double(family == 0 ? l.x_first() : l.y_first()), last = double(family == 0 ? l.x_last() : l.y_last());
+    // A line between the whole ones stands off the domain's ends by more than their own rounding.
+    const double most = std::max({std::fabs(origin), std::fabs(origin + dmin * step), std::fabs(origin + dmax * step)});
+    const double tolerance = 8 * (std::nextafter(most, INFINITY) - most) / step;
+    double k0 = std::ceil(lo[family] / level.apart()), k1 = std::floor(hi[family] / level.apart());
+    if (!endless) {
+      k0 = std::max(k0, std::floor(std::min(first, dmin) / level.apart()) - 1);
+      k1 = std::min(k1, std::ceil(std::max(last, dmax) / level.apart()) + 1);
+    }
+    if (zero_alone) k0 = k1 = 0;
+    if (!(k1 - k0 < 1e5)) refuse(i, "more lines of a lattice than are drawn");
+    std::vector<Contour> out_lines;
+    for (double k = k0; k <= k1; ++k) {
+      const double q = k * level.num / level.den;
+      if (without != nullptr) {  // the main level's lines are drawn with it, one in so many of these
+        const double every = std::round(without->apart() / level.apart());
+        if (std::fmod(k, every) == 0) continue;
+      }
+      if (!endless) {
+        const bool exists = q == std::floor(q) ? q >= first && q <= last : q > dmin + tolerance && q < dmax - tolerance;
+        if (!exists) continue;
+      }
+      double t0 = lo[other], t1 = hi[other];
+      if (!endless) {
+        t0 = std::max(t0, two(l.domain_min(), other));
+        t1 = std::min(t1, two(l.domain_max(), other));
+      }
+      if (!(t0 < t1)) continue;
+      const double along0 = two(l.origin(), other) + t0 * two(l.step(), other), along1 = two(l.origin(), other) + t1 * two(l.step(), other);
+      const double at = origin + q * step;
+      const P2 a = on(to_frame, family == 0 ? P2{at, along0} : P2{along0, at});
+      const P2 b = on(to_frame, family == 0 ? P2{at, along1} : P2{along1, at});
+      // Cut to the box.
+      double u0 = 0, u1 = 1;
+      const P2 d = b - a;
+      const double sides[4][2] = {{-d.x, a.x + bx}, {d.x, bx - a.x}, {-d.y, a.y + by}, {d.y, by - a.y}};
+      bool out_of_it = false;
+      for (const auto& s : sides) {
+        if (s[0] == 0)
+          out_of_it |= s[1] < 0;
+        else if (s[0] < 0)
+          u0 = std::max(u0, s[1] / s[0]);
+        else
+          u1 = std::min(u1, s[1] / s[0]);
+      }
+      if (out_of_it || !(u0 < u1)) continue;
+      out_lines.push_back({on(frame, a + u0 * d), {{1, {on(frame, a + u1 * d)}}}, false});
+    }
+    return out_lines;
+  }
+
+  void lattice(std::uint32_t i, const S::Path2D& p, double alpha, std::uint32_t group, const std::vector<std::uint32_t>& clips) {
+    const S::LatticeLines& l = *p.source_as_LatticeLines();
+    if (of == Of::Card || of == Of::Soft) refuse(i, "a lattice on a card or in a picture of a drawing");
+    double z = 1;
+    if (c.view_group() != kNone) {
+      const eval::Mat4& v = scene.nodes[c.view_group()].world;
+      z = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    }
+    if (!(z > 0) || !std::isfinite(z)) return;
+    const Affine to_frame = flat(scene.nodes[i].world);
+    // The width takes every StrokeScale but the view's.
+    double scale = 1;
+    for (std::int32_t k = std::int32_t(i); k >= 0; k = node(std::uint32_t(k)).parent())
+      if (std::uint32_t(k) != c.view_group()) scale *= property(std::uint32_t(k), S::PropertyId::StrokeScale);
+    const double width = property(i, S::PropertyId::StrokeWidth) * scale;
+    const auto draw = [&](std::vector<Contour> lines, double weight) {
+      if (lines.empty() || !(weight > 0) || !(width > 0)) return;
+      Region r;
+      r.stroke = true;
+      r.half_width = 0.5 * width * weight * unit;
+      r.cap = p.cap() == S::LineCap::Round ? Cap::Round : p.cap() == S::LineCap::Square ? Cap::Square : Cap::Butt;
+      r.contours = std::move(lines);
+      const auto& paints = scene.nodes[i].paints;
+      const auto made = paint(i, paints ? paints->stroke : std::nullopt, S::PropertyId::StrokeColor, times(frame, to_frame));
+      if (!made) return;
+      out.regions.push_back(std::move(r));
+      out.draws.push_back({i, std::uint32_t(out.regions.size() - 1), group, *made, alpha * weight, clips});
+    };
+    if (l.part() != S::LatticePart::Grid) {
+      draw(lattice_lines(i, l, to_frame, l.part() == S::LatticePart::XAxis ? 1 : 0, {}, nullptr, true), 1);
+      return;
+    }
+    // The main level: the finest whose lines stand a unit of the frame apart or more, or the coarsest there is.
+    const auto* ratios = l.ratios();
+    const std::int64_t n = ratios ? std::int64_t(ratios->size()) : 0;
+    const auto ratio = [&](std::int64_t level) { return double(ratios->Get(flatbuffers::uoffset_t(((level % n) + n) % n))); };
+    std::int64_t m = 0;
+    Level main;
+    if (n > 0) {
+      const auto finer = [&](std::int64_t at, Level v) -> std::optional<Level> {  // the next finer than level `at`
+        if (at >= 0) v.den *= ratio(at);
+        if (at < 0) v.num /= ratio(at);
+        return v.den <= kFinest ? std::optional(v) : std::nullopt;
+      };
+      while (z * main.apart() < 1) {  // coarser
+        const double num = main.num * ratio(m - 1);
+        if (num > kFinest) break;
+        main.num = num;
+        --m;
+      }
+      for (std::optional<Level> next; (next = finer(m, main)) && z * next->apart() >= 1; ++m) main = *next;
+      if (const auto next = finer(m, main); next && z * main.apart() >= 1) {
+        const double weight = std::log(z * main.apart()) / std::log(ratio(m));
+        draw(lattice_lines(i, l, to_frame, 1, *next, &main, false), weight);
+        draw(lattice_lines(i, l, to_frame, 0, *next, &main, false), weight);
+      }
+    }
+    draw(lattice_lines(i, l, to_frame, 1, main, nullptr, false), 1);
+    draw(lattice_lines(i, l, to_frame, 0, main, nullptr, false), 1);
+  }
+
+  bool lit(std::uint32_t i) const { return scene.nodes[i].domain == S::RadiometricDomain::SceneReferred; }
+
+  // Opacity and StrokeScale as a drawing has them: down the whole tree, or in a blurred picture from its source down, the
+  // source's own Opacity left out. A mask takes no opacity from above it.
+  double opacity_of(std::uint32_t i) const {
+    if (of != Of::Soft) return scene.nodes[i].opacity;
+    double v = 1;
+    for (std::uint32_t k = i; k != card; k = std::uint32_t(node(k).parent())) {
+      v *= property(k, S::PropertyId::Opacity);
+      if (node(k).part() == S::Part::Mask) break;
+    }
+    return v;
+  }
+  double stroke_scale_of(std::uint32_t i) const {
+    if (of != Of::Soft) return scene.nodes[i].stroke_scale;
+    double v = property(card, S::PropertyId::StrokeScale);
+    for (std::uint32_t k = i; k != card; k = std::uint32_t(node(k).parent())) v *= property(k, S::PropertyId::StrokeScale);
+    return v;
+  }
+
+  // Node i is chords of a traced curve, as near to it as the scene asks where the node lies.
+  void traced(std::uint32_t i) {
+    const double times = of == Of::Soft ? 1 / stretches(flat(scene.nodes[card].world)).second : 1;
+    if (!std::isfinite(times)) refuse(i, "a traced curve in a picture of a drawing that is pressed flat");
+    out.traced.push_back(i);
+    out.traced_times = std::max(out.traced_times, times);
+  }
+
+  // The picture of `used`'s source in the source's own space; `m` takes the user's coordinates to this picture's.
+  std::shared_ptr<const Picture> source_of(const eval::EvaluatedPaint& used, const Affine& m) {
+    Maker inner{package, evaluator, scene, c, {}, {1, 0, 0, 1, 0, 0}, 1, {}, {}, Of::Soft, used.source, near};
+    const Affine a = times(m, used.place);
+    inner.near = near / std::sqrt(std::fabs(a[0] * a[3] - a[1] * a[2]));
+    inner.begin();
+    inner.subtree(used.source, 0, {});
+    out.traced.insert(out.traced.end(), inner.out.traced.begin(), inner.out.traced.end());
+    out.traced_times = std::max(out.traced_times, stretches(a).first / unit * inner.out.traced_times);
+    return std::make_shared<const Picture>(std::move(inner.out));
+  }
+  std::optional<Paint> blurred(std::uint32_t i, const eval::EvaluatedPaint& used, S::PropertyId own, const Affine& m) {
+    if (of == Of::Card) refuse(i, "a blurred picture on a card");
+    finite_or_refuse(i, {used.sigma[0], used.sigma[1], used.alpha}, "a blur");
+    if (!(used.sigma[0] > 0 && used.sigma[1] > 0)) refuse(i, "painted with a picture that is blurred along one axis or none");
+    if (used.interpolation == S::Interpolation::OkLab) refuse(i, "a blur in OKLab");
+    const auto back = inverse(times(m, used.place));
+    if (!back) return std::nullopt;
+    Paint p;
+    p.kind = Paint::Kind::Soft;
+    const auto& v = scene.nodes[i][own];
+    p.color = {v[0], v[1], v[2], 1};
+    p.space = used.interpolation == S::Interpolation::Linear ? Paint::Space::Linear : Paint::Space::Encoded;
+    p.to_gradient = *back;
+    p.sigma = used.sigma;
+    p.fade = used.alpha;
+    p.tinted = used.tinted;
+    p.inverse = used.inverse;
+    p.source = source_of(used, m);
+    if (p.source->draws.empty() && !p.inverse) return std::nullopt;
+    return p;
+  }
+  // A picture that isn't blurred at all is itself, sharp: a group of the source's drawings inside the user's region.
+  void sharp(std::uint32_t i, const eval::EvaluatedPaint& used, S::PropertyId own, const Affine& m, std::uint32_t region,
+             double alpha, std::uint32_t group, std::vector<std::uint32_t> clips, bool whole) {
+    if (of == Of::Card) refuse(i, "a blurred picture on a card");
+    if (used.inverse) refuse(i, "painted with one less a picture that is not blurred");
+    const Affine a = times(m, used.place);
+    const auto back = inverse(a);
+    if (!back) return;
+    const Picture inner = *source_of(used, m);
+    // A turn, a mirror and one scale leave a stroke a stroke.
+    const double size = std::sqrt(std::fabs(a[0] * a[3] - a[1] * a[2]));
+    const bool alike = std::fabs(a[0] * a[2] + a[1] * a[3]) <= 1e-9 * size * size &&
+                       std::fabs(std::hypot(a[0], a[1]) - std::hypot(a[2], a[3])) <= 1e-9 * size;
+    if (!alike && std::any_of(inner.regions.begin(), inner.regions.end(), [](const Region& r) { return r.stroke; }))
+      refuse(i, "painted with a stretched picture of strokes that is not blurred");
+    if (!whole) clips.push_back(region);
+    const std::uint32_t regions = std::uint32_t(out.regions.size()), groups = std::uint32_t(out.groups.size());
+    Group g;
+    g.parent = group;
+    g.node = i;
+    g.opacity = alpha * std::clamp(used.alpha, 0.0, 1.0);
+    g.tinted = used.tinted;
+    const auto& v = scene.nodes[i][own];
+    g.tint = {v[0], v[1], v[2]};
+    out.groups.push_back(g);
+    for (std::size_t k = 1; k < inner.groups.size(); ++k) {
+      Group q = inner.groups[k];
+      q.parent += groups;  // the source's own, group 0, is the one just made
+      out.groups.push_back(q);
+    }
+    for (Region r : inner.regions) {
+      r.half_width *= size;
+      for (Contour& k : r.contours) {
+        k.start = on(a, k.start);
+        for (Segment& s : k.segments)
+          for (P2& q : s.p) q = on(a, q);
+      }
+      out.regions.push_back(std::move(r));
+    }
+    for (Draw d : inner.draws) {
+      d.region += regions;
+      d.group += groups;
+      for (std::uint32_t& q : d.clips) q += regions;
+      d.clips.insert(d.clips.end(), clips.begin(), clips.end());
+      d.paint.to_gradient = times(d.paint.to_gradient, *back);
+      out.draws.push_back(std::move(d));
+    }
+  }
+
+  void leaf(std::uint32_t i, std::uint32_t group, const std::vector<std::uint32_t>& clips) {
+    const eval::EvaluatedNode& n = scene.nodes[i];
+    const S::Node& s = node(i);
+    const S::Path2D* path_of = s.kind_as_Path2D();
+    // A path without a source is a blurred picture, as far as that reaches.
+    const bool whole = path_of && path_of->source_type() == S::PathSource::NONE && n.paints && n.paints->fill &&
+                       n.paints->fill->kind == eval::EvaluatedPaint::Kind::Soft;
+    if (n.geometry.kind == eval::NodeGeometry::Kind::None && !whole) return;
+    const auto held = [](double v) { return std::clamp(v, 0.0, 1.0); };
+    for (double v : {opacity_of(i), n[S::PropertyId::FillOpacity][0], n[S::PropertyId::StrokeOpacity][0]})
+      if (std::isnan(v)) refuse(i, "an opacity that is not a number");
+    const double opacity = held(opacity_of(i));
+    const double fill = held(n[S::PropertyId::FillOpacity][0]) * opacity;
+    const double stroke = held(n[S::PropertyId::StrokeOpacity][0]) * opacity;
+    const double width = n[S::PropertyId::StrokeWidth][0] * stroke_scale_of(i);
+    const S::Path2D* p = s.kind_as_Path2D();
+    if (stroke > 0) finite_or_refuse(i, {width}, "a stroke's width");
+    const bool lattice_node = p && p->source_type() == S::PathSource::LatticeLines;  // its width is its own affair
+    if (!(fill > 0) && !(stroke > 0 && (width > 0 || lattice_node))) return;
+    if (!mine(i)) return;
+    if (of == Of::Card ? lit(i) != lit(card) : lit(i))
+      refuse(i, of == Of::Card ? "a drawing in another light than its card" : "a drawing on the screen in scene light");
+    const Affine m = times(frame, placed(i));
+    for (double v : m)
+      if (!std::isfinite(v)) refuse(i, "a transform that is not finite");
+    if (lattice_node) {
+      if (stroke > 0 && n[S::PropertyId::StrokeWidth][0] > 0) lattice(i, *p, stroke, group, clips);
+      return;
+    }
+    if (p && p->source_type() == S::PathSource::ParametricCurve) traced(i);
+    const std::vector<Run> runs = whole ? std::vector<Run>{} : path(i);
+    if (runs.empty() && !whole) return;
+    const auto add = [&](std::uint32_t region, const std::optional<eval::EvaluatedPaint>* used, S::PropertyId own, double alpha) {
+      static const std::optional<eval::EvaluatedPaint> none;
+      if (used && *used && (*used)->kind == eval::EvaluatedPaint::Kind::Soft && (*used)->sigma[0] == 0 && (*used)->sigma[1] == 0) {
+        sharp(i, **used, own, m, region, alpha, group, clips, whole);
+        return;
+      }
+      const auto made = paint(i, used ? *used : none, own, m);
+      if (!made) return;
+      out.draws.push_back({i, region, group, *made, alpha, clips});
+    };
+    if (whole) {
+      if (!(fill > 0)) return;
+      if (n.paints->fill->inverse) refuse(i, "a whole picture that is inverse");
+      constexpr double far = 1e7;
+      out.regions.push_back({{{{-far, -far}, {{1, {P2{far, -far}}}, {1, {P2{far, far}}}, {1, {P2{-far, far}}}}, true}}});
+      add(std::uint32_t(out.regions.size() - 1), &n.paints->fill, S::PropertyId::FillColor, fill);
+      return;
+    }
+    if (fill > 0)
+      add(fill_region(runs, m, p && p->fill_rule() == S::FillRule::EvenOdd), n.paints ? &n.paints->fill : nullptr,
+          S::PropertyId::FillColor, fill);
+    if (stroke > 0 && width > 0)
+      add(stroke_region(i, runs, m, width), n.paints ? &n.paints->stroke : nullptr, S::PropertyId::StrokeColor, stroke);
+  }
+
+  static Blend blend(S::BlendMode m) {
+    switch (m) {
+      case S::BlendMode::Normal: return Blend::Normal;
+      case S::BlendMode::Plus: return Blend::Plus;
+      case S::BlendMode::Screen: return Blend::Screen;
+      case S::BlendMode::Multiply: return Blend::Multiply;
+      case S::BlendMode::Darken: return Blend::Darken;
+      case S::BlendMode::Lighten: return Blend::Lighten;
+      case S::BlendMode::Overlay: return Blend::Overlay;
+      case S::BlendMode::SoftLight: return Blend::SoftLight;
+    }
+    throw Refused("a blend mode without a name");
+  }
+
+  void subtree(std::uint32_t i, std::uint32_t group, std::vector<std::uint32_t> clips) {
+    const eval::EvaluatedNode& n = scene.nodes[i];
+    const S::Node& s = node(i);
+    if (!n.visible) return;
+    switch (s.kind_type()) {
+      case S::NodeKind::Group:
+      case S::NodeKind::Path2D:
+      case S::NodeKind::Text:
+      case S::NodeKind::Equation:
+      case S::NodeKind::FlexContainer:
+      case S::NodeKind::GridContainer:
+      case S::NodeKind::Glyph:
+      // These draw nothing here, and what stands under them does.
+      case S::NodeKind::Tracker:
+      case S::NodeKind::Camera:
+      case S::NodeKind::Light: break;
+      case S::NodeKind::GradientStop:
+      case S::NodeKind::StopList:
+      case S::NodeKind::LinearGradient:
+      case S::NodeKind::RadialGradient:
+      case S::NodeKind::SoftPicture:
+      case S::NodeKind::ImagePaint: return;
+      case S::NodeKind::Surface:
+        if (of == Of::Soft || (of == Of::Flat && n.opacity > 0)) refuse(i, "a surface: 3D");
+        break;
+      default:
+        if (n.opacity > 0) refuse(i, std::string("a ") + S::EnumNameNodeKind(s.kind_type()));
+        return;
+    }
+    std::optional<std::uint32_t> clip, mask;
+    std::vector<std::uint32_t> content;
+    for (std::uint32_t k : children[i]) {
+      const S::Part part = node(k).part();
+      if (part == S::Part::Content) content.push_back(k);
+      if (part == S::Part::Clip && scene.nodes[k].visible) clip = k;
+      if (part == S::Part::Mask && scene.nodes[k].visible) mask = k;
+    }
+    const std::vector<std::uint32_t> outside = clips;
+    if (clip) {
+      const S::Path2D* p = node(*clip).kind_as_Path2D();
+      if (!p) refuse(*clip, "a clip that is no path");
+      if (p->source_type() == S::PathSource::LatticeLines) refuse(*clip, "a lattice as a clip");
+      const Affine m = times(frame, placed(*clip));
+      finite_or_refuse(*clip, {m[0], m[1], m[2], m[3], m[4], m[5]}, "a clip's transform");
+      if (p->source_type() == S::PathSource::ParametricCurve) traced(*clip);
+      clips.push_back(fill_region(path(*clip), m, p->fill_rule() == S::FillRule::EvenOdd));
+    }
+    const std::size_t before = out.draws.size();
+    const std::uint32_t outer = group;
+    const bool source = of == Of::Soft && i == card;  // whose own blend mode and LayerOpacity are not in its picture
+    if ((!source && (s.blend() != S::BlendMode::Normal || !solid_layer(i))) || s.isolate() || mask) {
+      Group g;
+      g.parent = group;
+      g.node = i;
+      g.opacity = source ? 1 : property(i, S::PropertyId::LayerOpacity);
+      g.blend = source ? Blend::Normal : blend(s.blend());
+      finite_or_refuse(i, {g.opacity}, "a LayerOpacity");
+      g.masked = mask.has_value();
+      group = std::uint32_t(out.groups.size());
+      out.groups.push_back(g);
+    }
+    if (s.kind_type() != S::NodeKind::Surface) leaf(i, group, clips);
+    sort(content);
+    for (std::uint32_t k : content) subtree(k, group, clips);
+    if (of == Of::Screen && outer == 0 && group != 0 && out.draws.size() > before && s.blend() != S::BlendMode::Normal &&
+        s.blend() != S::BlendMode::Plus)
+      refuse(i, std::string("blends as ") + S::EnumNameBlendMode(s.blend()) + " with the 3D below it");
+    if (mask && out.draws.size() > before) {
+      Group g;
+      g.parent = group;
+      g.node = *mask;
+      g.is_mask = true;
+      g.luminance = s.mask_kind() == S::MaskKind::Luminance;
+      const std::uint32_t at = std::uint32_t(out.groups.size());
+      out.groups.push_back(g);
+      subtree(*mask, at, outside);
+    }
+  }
+
+  void begin() {
+    out.background = {c.background()->x(), c.background()->y(), c.background()->z()};
+    for (double& v : out.background) v = std::clamp(v, 0.0, 1.0);
+    if (c.generated() && c.generated()->size() > 0) throw Refused("a generated clip");
+    const std::uint32_t count = c.nodes()->size();
+    children.resize(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const std::int32_t p = node(i).parent();
+      if (p >= 0)
+        children[std::size_t(p)].push_back(i);
+      else if (node(i).part() == S::Part::Content)
+        roots.push_back(i);
+    }
+    sort(roots);
+  }
+
+  void make(int width, int height) {
+    begin();
+    out.width = width;
+    out.height = height;
+    const double fw = c.frame_size()->x(), fh = c.frame_size()->y();
+    unit = height / fh;
+    if (!(std::fabs(width / fw - unit) <= 1e-6 * unit))
+      throw Refused("a size of another shape than the scene's frame, " + std::to_string(fw) + " by " + std::to_string(fh));
+    frame = {width / fw, 0, 0, -unit, 0.5 * width, 0.5 * height};
+    for (std::uint32_t i : roots) subtree(i, 0, {});
+  }
+
+  // The box of what region r can cover.
+  static std::array<double, 4> box_of(const Region& r) {
+    std::array<double, 4> b{INFINITY, INFINITY, -INFINITY, -INFINITY};
+    const auto take = [&](P2 p) {
+      b = {std::min(b[0], p.x), std::min(b[1], p.y), std::max(b[2], p.x), std::max(b[3], p.y)};
+    };
+    for (const Contour& k : r.contours) {
+      take(k.start);
+      for (const Segment& s : k.segments)
+        for (int q = 0; q < s.degree; ++q) take(s.p[std::size_t(q)]);
+    }
+    // A miter reaches limit / 2 widths from its corner, a square cap's corner 0.71.
+    const double grow = r.stroke ? r.half_width * std::max(1.5, r.join == Join::Miter ? r.miter_limit : 0) : 0;
+    return {b[0] - grow, b[1] - grow, b[2] + grow, b[3] + grow};
+  }
+
+  // The card of node i, or nothing where it shows nothing.
+  std::optional<Card> make_card(std::uint32_t i, double pixels_per_unit) {
+    if (!scene.nodes[i].visible) return std::nullopt;
+    of = Of::Card;
+    card = i;
+    unit = pixels_per_unit;
+    frame = {unit, 0, 0, -unit, 0, 0};
+    begin();
+    subtree(i, 0, {});
+    if (out.draws.empty()) return std::nullopt;
+    if (node(i).blend() != S::BlendMode::Normal) refuse(i, "a card with a blend mode");
+    for (std::int32_t p = node(i).parent(); p >= 0; p = node(std::uint32_t(p)).parent()) {
+      const std::uint32_t k = std::uint32_t(p);
+      const bool acts = std::any_of(children[k].begin(), children[k].end(), [&](std::uint32_t q) {
+        return (node(q).part() == S::Part::Clip || node(q).part() == S::Part::Mask) && scene.nodes[q].visible;
+      });
+      if (acts || node(k).blend() != S::BlendMode::Normal || property(k, S::PropertyId::LayerOpacity) != 1)
+        refuse(i, "a card in a group that shows as one (" + name(k) + ")");
+    }
+    // Each draw reaches as far as its shape; the whole is moved so that it starts at the picture's corner.
+    std::array<double, 4> b{INFINITY, INFINITY, -INFINITY, -INFINITY};
+    for (const Draw& d : out.draws) {
+      const auto r = box_of(out.regions[d.region]);
+      b = {std::min(b[0], r[0]), std::min(b[1], r[1]), std::max(b[2], r[2]), std::max(b[3], r[3])};
+    }
+    if (!(b[0] <= b[2])) return std::nullopt;
+    if (!(b[2] - b[0] < 1e5 && b[3] - b[1] < 1e5)) refuse(i, "a card too large for its scale");
+    const P2 by{std::ceil(-b[0]) + 1, std::ceil(-b[1]) + 1};
+    for (Region& r : out.regions)
+      for (Contour& k : r.contours) {
+        k.start = k.start + by;
+        for (Segment& s : k.segments)
+          for (P2& q : s.p) q = q + by;
+      }
+    for (Draw& d : out.draws) {
+      auto& g = d.paint.to_gradient;
+      g[4] -= g[0] * by.x + g[2] * by.y;
+      g[5] -= g[1] * by.x + g[3] * by.y;
+    }
+    Card made;
+    made.node = i;
+    made.display_referred = !lit(i);
+    made.world = scene.nodes[i].world;
+    made.pixels_per_unit = unit;
+    made.origin = by;
+    made.box = {b[0] + by.x, b[1] + by.y, b[2] + by.x, b[3] + by.y};
+    out.width = int(std::ceil(made.box[2])) + 1;
+    out.height = int(std::ceil(made.box[3])) + 1;
+    made.picture = std::move(out);
+    return made;
+  }
+};
+
+Maker maker(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene) {
+  return {package, evaluator, scene, *package.package()->composition(), {}, {}, 1, {}, {}, Of::Flat, kNone, 1.0 / 256};
+}
+
+}  // namespace
+
+Picture picture_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
+                   int width, int height) {
+  Maker m = maker(package, evaluator, scene);
+  m.make(width, height);
+  return std::move(m.out);
+}
+
+Picture screen_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
+                       int width, int height) {
+  Maker m = maker(package, evaluator, scene);
+  m.of = Of::Screen;
+  m.make(width, height);
+  return std::move(m.out);
+}
+
+std::vector<Card> cards(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
+                        double pixels_per_unit) {
+  std::vector<Card> out;
+  const auto& nodes = *package.package()->composition()->nodes();
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (nodes.Get(i)->embedding() == S::Embedding::PlanarInWorld)
+      if (auto made = maker(package, evaluator, scene).make_card(i, pixels_per_unit)) out.push_back(std::move(*made));
+  return out;
+}
+
+}  // namespace palladion::reference

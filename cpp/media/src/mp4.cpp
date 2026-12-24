@@ -55,6 +55,7 @@ struct Chunk {
     Mapped file;
     size_t opening = 0;               // the bytes up to the end of its first picture
     std::vector<Bytes> sets;          // its opening parameter sets
+    uint32_t buffer = 0;              // the most pictures their SPS has a decoder keep
     std::vector<Bytes> units;         // the pictures', the parameter sets left out: the index has them
     std::vector<Picture> pictures;
 };
@@ -121,6 +122,19 @@ std::string read(const std::string& name, Chunk& c) {
     return c.pictures.empty() ? "chunk " + name + " cannot be read: it has no picture" : std::string();
 }
 
+// The parameter sets apart from how many pictures a decoder keeps, which two Macs' encoders state differently for the same
+// stream (11 on an M1 Max, 5 on an M4) and no slice depends on: the video states the most of any chunk.
+std::vector<std::vector<uint8_t>> meaning(Chunk& c) {
+    std::vector<std::vector<uint8_t>> out;
+    for (const Bytes set : c.sets) {
+        out.emplace_back();
+        const uint32_t kept = hevc::withPictureBuffer(set, 1, out.back());
+        if (!kept) out.back().assign(set.begin(), set.end());
+        if (hevc::nalType(set[0]) == hevc::kSps) c.buffer = std::max(c.buffer, kept);  // the one a decoder goes by
+    }
+    return out;
+}
+
 // Boxes, each one's length written when it ends.
 class Boxes {
 public:
@@ -164,8 +178,8 @@ Bytes boxIn(Bytes b, std::string_view type) {
 // colour tags, in the sets too, whatever the encoder wrote): what ffmpeg writes for the first picture alone.
 bool describe(const Chunk& first, const Mp4Request& q, std::vector<uint8_t>* entry, std::string* error) {
     std::vector<std::string> args = {"-hide_banner", "-nostats", "-loglevel", "error", "-y", "-xerror", "-f", "hevc", "-i",
-                                     "pipe:0", "-c:v", "copy", "-bsf:v", hevcMetadataFilter()};
-    for (const std::string& a : ffmpegTagArgs()) args.push_back(a);
+                                     "pipe:0", "-c:v", "copy", "-bsf:v", hevcMetadataFilter(videoTags(q.output_transform))};
+    for (const std::string& a : ffmpegTagArgs(videoTags(q.output_transform))) args.push_back(a);
     for (const char* a : {"-tag:v:0", "hvc1", "-f", "mp4"}) args.push_back(a);
     args.push_back("file:" + q.head);
     std::string why;
@@ -180,13 +194,20 @@ bool describe(const Chunk& first, const Mp4Request& q, std::vector<uint8_t>* ent
     if (b.size() > 16) b = b.subspan(8);  // the version and the count; one entry
     if (b.size() < 86 || be32(b, 0) != b.size() || std::memcmp(b.data() + 4, "hvc1", 4) != 0)
         return fail(error, "joining the video failed: ffmpeg's description of a picture is not one this writer knows");
-    // Behind 86 bytes, boxes: all but the bit rate, which is the one picture's.
+    // Behind 86 bytes, boxes: all but the bit rate, which is the one picture's, and the display's two, which are written here.
     entry->assign(b.begin(), b.begin() + 86);
     for (Bytes rest = b.subspan(86); rest.size() >= 8;) {
         const size_t n = be32(rest, 0);
         if (n < 8 || n > rest.size()) return fail(error, "joining the video failed: a damaged description of a picture");
-        if (std::memcmp(rest.data() + 4, "btrt", 4) != 0) entry->insert(entry->end(), rest.begin(), rest.begin() + long(n));
+        const std::string_view type(reinterpret_cast<const char*>(rest.data()) + 4, 4);
+        if (type != "btrt" && type != "mdcv" && type != "clli") entry->insert(entry->end(), rest.begin(), rest.begin() + long(n));
         rest = rest.subspan(n);
+    }
+    if (q.output_transform == ir::OutputTransform::Pq) {
+        Boxes o;
+        o.box("mdcv", [&] { o.all(kMasteringDisplay); });
+        o.box("clli", [&] { o.all(kLightLevel); });
+        entry->insert(entry->end(), o.bytes.begin(), o.bytes.end());
     }
     for (int i = 0; i < 4; ++i) (*entry)[size_t(i)] = uint8_t(entry->size() >> (24 - 8 * i));
     return true;
@@ -365,10 +386,15 @@ bool writeMp4(const Mp4Request& q, std::string* error) {
     described.join();
     for (const std::string& why : wrong)
         if (!why.empty()) return fail(error, why);
-    for (size_t i = 1; i < chunks.size(); ++i)
-        if (!std::ranges::equal(chunks[i].sets, chunks[0].sets, [](Bytes a, Bytes b) { return std::ranges::equal(a, b); }))
+    const std::vector<std::vector<uint8_t>> all = meaning(chunks[0]);
+    size_t widest = 0;
+    for (size_t i = 1; i < chunks.size(); ++i) {
+        if (meaning(chunks[i]) != all)
             return fail(error, "chunk " + q.chunks[i] + " was encoded with other parameters than " + q.chunks[0] +
                                    ", so they cannot be joined without encoding again");
+        if (chunks[i].buffer > chunks[widest].buffer) widest = i;
+    }
+    if (widest && !describe(chunks[widest], q, &entry, error)) return false;
 
     Track video, sound;
     struct Place {

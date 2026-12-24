@@ -1,0 +1,452 @@
+// The compiler of a package's shaders, as the build job asks it (C12 N6, the checker's parts 1, 2, 3 and 5).
+#include <gtest/gtest.h>
+
+#include <signal.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <thread>
+
+#include "palladion/shaderc/client.h"
+#include "palladion/shaderc/spirv.h"
+
+namespace {
+
+using namespace palladion::shaderc;
+
+const std::string kLook = R"(import palladion.shader;
+import noise.cells;
+struct Grade : IFrameEffect {
+    struct Params {
+        float amount;
+        [Color] float3 ink;
+        bool wet;
+        [Range(0.5, 2.0)] float gamma;
+        Tex2D paper;
+        Sampler smp;
+        float3x3 turn;
+        int kinds[3];
+    };
+    static float4 eval(Params p, FramePoint at, float4 colour, uint seed) {
+        const float v = saturate(1.0 - p.amount * dot(at.position, at.position) * 0.02);
+        const float4 t = p.paper.SampleLevel(p.smp, at.position, 0.0);
+        float3 c = pow(max(colour.rgb, 0.0) * v + 0.001, p.gamma) * cell(at.position);
+        for (int k = 0; k < min(p.kinds[1], 16); ++k) c = mul(p.turn, c) + p.ink * random(seed, k, int3(at.pixel, 0));
+        return float4(c * t.rgb, colour.a);
+    }
+};
+)";
+const std::string kCells = "module cells;\npublic float cell(float2 p) { const float2 f = frac(p); return 0.5 + 0.5 * f.x * f.y; }\n";
+
+wire::RequestT compile(std::string text, std::string type, bool texel = false, bool metal = false) {
+  wire::RequestT q;
+  q.compile = std::make_unique<wire::CompileT>();
+  const auto file = [&](std::string path, std::string t) {
+    q.compile->files.push_back(std::make_unique<wire::FileT>());
+    q.compile->files.back()->path = std::move(path);
+    q.compile->files.back()->text = std::move(t);
+  };
+  file("look.slang", std::move(text));
+  file("noise/cells.slang", kCells);
+  q.compile->type_name = std::move(type);
+  q.compile->texel = texel;
+  q.compile->metal = metal;
+  q.compile->frame_height = 8;
+  return q;
+}
+std::string said(const std::vector<std::unique_ptr<wire::MessageT>>& all) {
+  std::string s;
+  for (const auto& m : all) s += m->file + ":" + std::to_string(m->line) + ": " + m->text + "\n";
+  return s;
+}
+std::uint32_t bits(float v) { return std::bit_cast<std::uint32_t>(v); }
+
+/// An effect of one line over `Params { fields }`.
+std::string effect(const std::string& body, const std::string& fields = "float x;", const std::string& outside = "") {
+  return "import palladion.shader;\n" + outside + "struct E : IFrameEffect {\n    struct Params { " + fields + " };\n    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {\n" + body +
+         "\n    }\n};\n";
+}
+
+wire::RequestT check(const wire::CompiledT& c, std::vector<std::uint32_t> words, std::uint32_t reach = 0) {
+  wire::RequestT q;
+  q.check = std::make_unique<wire::CheckT>();
+  q.check->examined = c.examined;
+  q.check->point = c.point;
+  q.check->type_file = "look.slang";
+  q.check->type_line = 3;
+  auto given = std::make_unique<wire::CheckValuesT>();
+  given->words = std::move(words);
+  given->reach = reach;
+  for (const auto& f : c.fields) {
+    q.check->fields.push_back(std::make_unique<wire::FieldT>(*f));
+    if (f->type == 4 || f->type == 5) given->textures.push_back(std::make_unique<wire::CheckTextureT>());
+    if (f->type == 6) given->samplers.push_back(std::make_unique<wire::CheckSamplerT>());
+  }
+  q.check->width = 640;
+  q.check->height = 360;
+  q.check->seed = 7;
+  q.check->scene.push_back(std::move(given));
+  return q;
+}
+
+Client& client() { return Client::shared(); }
+
+std::string compiled_says(std::string text, std::string type = "E", bool texel = false) {
+  const auto r = client().ask(compile(std::move(text), std::move(type), texel));
+  EXPECT_EQ(r->ended, wire::Ended::Well);
+  return r->compiled ? said(r->compiled->messages) : "no answer";
+}
+std::string checked_says(const std::string& text, std::vector<std::uint32_t> words = {bits(1)}, std::uint32_t reach = 0) {
+  const auto r = client().ask(compile(text, "E"));
+  if (!r->compiled || r->compiled->codes.empty()) return "does not compile: " + (r->compiled ? said(r->compiled->messages) : "");
+  const auto c = client().ask(check(*r->compiled, std::move(words), reach));
+  EXPECT_EQ(c->ended, wire::Ended::Well);
+  return c->checked ? said(c->checked->messages) : "no answer";
+}
+
+TEST(Shaderc, AnEffectCompilesForBothTargetsAndTellsItsFields) {
+  const auto r = client().ask(compile(kLook, "Grade", false, true));
+  ASSERT_TRUE(r->compiled);
+  const wire::CompiledT& c = *r->compiled;
+  ASSERT_EQ(said(c.messages), "");
+  EXPECT_EQ(c.point, 1);
+  EXPECT_EQ(c.kernel, "frame_effect");
+  ASSERT_EQ(c.codes.size(), 2u);
+  std::string fields;
+  for (const auto& f : c.fields)
+    fields += f->name + " " + std::to_string(f->type) + " " + std::to_string(f->size) + " " + std::to_string(f->elements) + (f->color ? " color" : "") + (f->ranged ? " ranged" : "") + "\n";
+  EXPECT_EQ(fields, "amount 0 1 1\nink 0 3 1 color\nwet 3 1 1\ngamma 0 1 1 ranged\npaper 4 1 1\nsmp 6 1 1\nturn 0 3 3\nkinds 1 1 3\n");
+  EXPECT_EQ(c.fields[3]->low, 0.5);
+  EXPECT_EQ(c.fields[3]->high, 2.0);
+  // 18 words and 2 handles are more than a pushed block has room for: the kernel that runs reads them by their address.
+  std::vector<std::uint32_t> words(c.codes[0]->code.size() / 4);
+  std::memcpy(words.data(), c.codes[0]->code.data(), words.size() * 4);
+  Fault why;
+  const auto far = parse(words, why, true);
+  ASSERT_TRUE(far);
+  EXPECT_TRUE(std::any_of(far->types.begin(), far->types.end(), [](const Type& t) { return t.kind == Type::Pointer && t.storage == 5349; }));  // PhysicalStorageBuffer
+  const std::string metal(c.codes[1]->code.begin(), c.codes[1]->code.end());
+  EXPECT_TRUE(metal.starts_with("#pragma METAL fp contract(off)\n"));
+  EXPECT_NE(metal.find("csPackage"), metal.npos);
+}
+
+TEST(Shaderc, WhatIsShippedIsValid) {
+  // Of each kind, and of values that are pushed and values that are not.
+  const std::string texel = "import palladion.shader;\nstruct T : IDataTexel { struct Params { bool3 b; float2x3 m[2]; }; typealias Texel = float4; static float4 eval(Params p, uint2 xy, uint2 extent, uint seed) { return float4(p.m[1][1], p.b.y ? 1.0 : 0.0); } };\n";
+  const std::string filter = "import palladion.shader;\nstruct F : IFrameFilter { struct Params { float2 d; Tex2DUint n; }; static float4 eval(Params p, FramePoint at, FrameIn f, uint seed) { return f.load(int2(p.d)) * float(p.n.Load(int3(0)).x); } };\n";
+  const std::pair<std::string, std::string> all[] = {{kLook, "Grade"}, {effect("return c * p.x;"), "E"}, {effect("return c;", ""), "E"}, {texel, "T"}, {filter, "F"}};
+  for (const auto& [text, type] : all) {
+    const auto r = client().ask(compile(text, type, type == "T"));
+    ASSERT_EQ(said(r->compiled->messages), "") << type;
+    const std::string path = ::testing::TempDir() + "pld_shipped_" + std::to_string(::getpid()) + ".spv";
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(r->compiled->codes[0]->code.data()), std::streamsize(r->compiled->codes[0]->code.size()));
+    EXPECT_EQ(std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 " + path).c_str()), 0) << type;
+    std::remove(path.c_str());
+  }
+}
+
+TEST(Shaderc, WhatIsShippedIsWhatWasReadWithoutItsLines) {
+  const auto r = client().ask(compile(effect("return c * p.x + at.step;"), "E"));
+  ASSERT_EQ(said(r->compiled->messages), "");
+  const auto module = [](const std::vector<std::uint8_t>& b) {
+    std::vector<std::uint32_t> w(b.size() / 4);
+    std::memcpy(w.data(), b.data(), w.size() * 4);
+    Fault why;
+    auto m = parse(w, why);
+    EXPECT_TRUE(m) << why.what;
+    return *m;
+  };
+  const Module read = module(r->compiled->examined), ship = module(r->compiled->codes[0]->code);
+  const auto operations = [](const Module& m, bool marks) {
+    std::vector<std::uint16_t> v;
+    for (const Instruction& i : m.instructions)
+      if (i.op != 3 && i.op != 5 && i.op != 6 && i.op != 7 && i.op != 8 && i.op != 317 && (marks || i.op != 71)) v.push_back(i.op);
+    return v;
+  };
+  EXPECT_EQ(operations(read, false), operations(ship, false));
+  // No product joins a sum in one rounding.
+  std::size_t marked = 0, rounded = 0;
+  for (const Instruction& i : ship.instructions) {
+    marked += i.op == 71 && ship.operands(i)[1] == 42;
+    rounded += (i.op >= 129 && i.op <= 136 && i.op % 2 == 1) || i.op == 136 || i.op == 142;
+  }
+  EXPECT_GE(marked, rounded);
+  EXPECT_GT(marked, 0u);
+}
+
+TEST(Shaderc, AFaultIsToldAtTheAuthorsLine) {
+  // Part 1: what the front end finds.
+  EXPECT_EQ(compiled_says(effect("return c * q.x;")), "look.slang:5: undefined identifier 'q'\n");
+  EXPECT_EQ(compiled_says("import palladion.shader;\nstruct E : IFrameEffect {\n struct Params {};\n static float4 eval(Params p, float4 c) { return c; }\n};\n"),
+            "look.slang:4: member 'eval' does not match interface requirement\n");
+  EXPECT_EQ(compiled_says(effect("return c;"), "F"), "look.slang:0: has no type F; its types are E\n");
+  EXPECT_EQ(compiled_says("import palladion.shader;\nstruct E { struct Params {}; };\n"), "look.slang:2: E is neither an IFrameEffect nor an IFrameFilter, which an effect is\n");
+  EXPECT_EQ(compiled_says(effect("float4 v; return v;")), "look.slang:5: use of uninitialized variable 'v'\n");
+  EXPECT_NE(compiled_says("import palladion.shader;\nimport nowhere;\n" + effect("return c;")).find("look.slang:2: cannot open file 'nowhere"), std::string::npos);
+  // What Params may hold.
+  EXPECT_NE(compiled_says(effect("return c;", "double x;")).find("look.slang:3: Params' field \"x\" is a double; a field is float"), std::string::npos);
+  EXPECT_NE(compiled_says(effect("return c;", "Tex2D x[3];")).find("textures and samplers are fields of their own"), std::string::npos);
+  EXPECT_NE(compiled_says(effect("return c;", "[Range(2.0, 1.0)] float x;")).find("ends before it begins"), std::string::npos);
+  EXPECT_NE(compiled_says(effect("return c;", "[Range(0.0, 1.0 / 3.0)] float x;")).find("something else than two plain numbers"), std::string::npos);
+  EXPECT_EQ(compiled_says(effect("return c * p.x * __HALF__;", "[Range(-2, 1.5)] float x;", "#define __HALF__ 0.5\n")), "");
+  // Many textures: up to nine beside values that are in memory.
+  std::string nine = "float4x4 m; float4 a[4]; Sampler s; ", reads = "return c + p.m[0] + p.a[3]";
+  for (int k = 0; k < 9; ++k) nine += "Tex2D t" + std::to_string(k) + "; ", reads += " + p.t" + std::to_string(k) + ".SampleLevel(p.s, at.position, 0.0)";
+  EXPECT_EQ(compiled_says(effect(reads + ";", nine)), "");
+  EXPECT_NE(compiled_says(effect(reads + ";", nine + "Tex2D more;")).find("reads 10 textures; one that has more than 80 bytes"), std::string::npos);
+  // A file that marks what is public marks the shader too.
+  EXPECT_NE(compiled_says("module look;\nimport palladion.shader;\nstruct E : IFrameEffect { struct Params { float x; }; static float4 eval(Params p, FramePoint at, float4 c, uint s) { return c; } };\n").find("public"), std::string::npos);
+  EXPECT_NE(compiled_says(effect("return c;", "float x;", "import palladion.graph.package;\n")).find("the engine's own"), std::string::npos);
+}
+
+TEST(Shaderc, AShaderReadsOnlyWhatItWasGiven) {
+  // Part 2.
+  const auto refused = [](const std::string& text, const std::string& what, std::uint32_t line = 0) {
+    const std::string s = compiled_says(text);
+    EXPECT_NE(s.find(what), s.npos) << s << text;
+    if (line) EXPECT_TRUE(s.starts_with("look.slang:" + std::to_string(line) + ": ")) << s;
+  };
+  refused(effect("return c * extra[0];", "float x;", "StructuredBuffer<float> extra;\n"), "\"extra\"");
+  refused(effect("return c + own.Load(int3(0));", "float x;", "Texture2D<float4> own;\n"), "\"own\"");
+  refused(effect("shared = c; return shared;", "float x;", "groupshared float4 shared;\n"), "groupshared");
+  refused(effect("return c + ddx(c);"), "takes a derivative", 5);
+  refused(effect("return c * p.t.Sample(p.s, at.position);", "Tex2D t; Sampler s;"), "takes a derivative", 5);
+  refused(effect("return c * WaveActiveSum(c.x);"), "Wave", 5);
+  refused(effect("return c * float(double(p.x) * 1.5L);"), "64 bits", 5);
+  refused(effect("const Tex2D t = Tex2D(uint2(3u, 0u)); return t.Load(int3(0));"), "makes a texture's or a sampler's handle", 5);
+  refused(effect("return c * float(((uint2)p.t).x);", "Tex2D t;"), "handle", 5);
+  refused(effect("float4 r = c; __target_switch { case spirv: r = 0.0; case metal: r = 1.0; } return r;"), "__target_switch", 5);
+  refused(effect("return c;", "float x;", "float4 f() { return spirv_asm { OpUndef $$float4 result }; }\n"), "spirv_asm", 2);
+  // And what it may: choosing between two textures it was given, a private variable, an array, a local table.
+  EXPECT_EQ(compiled_says(effect("Tex2D t = p.x > 0.5 ? p.a : p.b; float w[3] = { 0.1, p.x, 0.3 }; at_ = w[uint(at.pixel.x) % 3u];\n return t.SampleLevel(p.s, at.position, 0.0) * at_;",
+                                 "Tex2D a; float x; Tex2D b; Sampler s;", "static float at_;\n")),
+            "");
+}
+
+TEST(Shaderc, EveryLoopIsCountedToALimit) {
+  const auto loop = [](const std::string& body, const std::string& fields = "int n; float x;") { return effect("float4 r = c; bool more = true; float t = 0.0;\n" + body + "\n return r;", fields); };
+  // What a filter, a march and a sum are written as.
+  const std::string fine[] = {
+      "for (int k = 0; k < 8; ++k) r += c * k;",
+      "const int n = min(int(p.x / at.step), 20);\n for (int k = -n; k <= n; ++k) r += c * k;",
+      "for (int i = 0; i < 200 && more; ++i) { t += abs(sin(t * p.x)); more = t < 100.0; r *= 0.99; }",
+      "for (int i = 0; i < 200; ++i) { if (t > 100.0) break; if (r.x < 0.5) { t += 1.0; continue; } t += length(r.xy); }",
+      "for (int i = 0; more; ++i) { if (i >= min(p.n, 64)) break; r = r * 0.9 + c; more = r.x < 3.0; }",
+      "int i = 0; while (i < 10) { r *= 0.9; i += 3; }",
+      "int i = 10; do { r *= 0.9; } while (--i > 0);",
+      "for (uint i = 10u; i > 0u; --i) r *= 0.9;",
+      "for (int i = 0; i != 12; i += 3) r *= 0.9;",
+      "for (float s = 0.0; s < 1.0; s += 0.05) r += c * s;",
+      "for (; t < 10.0; t += max(r.x, 0.01)) r = r * 0.9 + c;",
+      "for (int i = 0; i < 8; ++i) for (int j = i; j >= 0; --j) for (int k = 0; k <= i + j; ++k) r += c * k;",
+      "for (int i = 0; i < 6; ++i) { if (r.x > 0.5) return r; r = r * 0.9 + c; }",
+      "for (int y = 0; y < 3; ++y) { for (int i = 0; i < 9; ++i) { if (r.y * i > 4.0) { more = false; break; } r += c; } if (!more) break; }",
+      "for (int i = 0; i < clamp(p.n, 1, 64); ++i) r *= 0.9;",
+      "for (int i = 0; i < int(clamp(r.x, 0.0, 1.0) * 32.0); ++i) r.y *= 0.9;",
+      "for (int i = 0; i < (p.n & 15); ++i) r *= 0.9;",
+      "for (int i = 0; i < at.extent.y / 8; ++i) r = r * 0.9 + c;",
+      "const int n = clamp(p.n, 0, 64);\n for (int i = 0; i < n - 1; ++i) r *= 0.9;\n for (int i = n - 1; i >= 0; --i) r *= 0.8;",
+      "for (int i = 0; i < 4 || (i < 64 && more); ++i) { r = r * 0.9 + c; more = r.x > 0.5; }",
+      "for (int i = 0; i < int(min(max(r.x, 0.0), 32.0)); ++i) r.y *= 0.9;",
+      "for (int i = 0; i < 50; ++i) { t += max(r.x, 0.01); t += 0.01; if (t > 9.0) break; r = r * 0.9 + c; }",
+      "for (; t < 10.0; t += max(r.x, 0.01)) { t += 0.01; r = r * 0.9 + c; }",
+      "const int step[4] = { 1, 1, 2, 2 };\n for (int i = 0; i < 64; i += step[at.pixel.x & 3]) r *= 0.9;",
+  };
+  for (const std::string& s : fine) EXPECT_EQ(compiled_says(loop(s)), "") << s;
+  EXPECT_EQ(compiled_says(loop("for (int i = 0; i < p.n; ++i) r *= 0.9;", "[Range(1, 64)] int n;")), "");
+  EXPECT_EQ(compiled_says(loop("const int n = int(ceil(p.x * 3.0));\n for (int i = -n; i <= n; ++i) r *= 0.9;", "[Range(0.0, 9.5)] float x;")), "");
+  // A limit handed to a function: the greatest of what its callers give.
+  const std::string sum = "float sum(float x, int n) { float s = 0.0; for (int i = 0; i < n; ++i) s = s * x + 1.0; return s; }\n";
+  EXPECT_EQ(compiled_says(effect("return c * sum(p.x, 3) * sum(c.x, 60);", "float x; int n;", sum)), "");
+  EXPECT_TRUE(compiled_says(effect("return c * sum(p.x, 3) * sum(c.x, p.n);", "float x; int n;", sum)).starts_with("look.slang:2: goes round a loop more than"));
+  // What may not end.
+  const auto refused = [&](const std::string& body, const std::string& what, std::uint32_t line = 6) {
+    const std::string s = compiled_says(loop(body));
+    EXPECT_TRUE(s.starts_with("look.slang:" + std::to_string(line) + ": ")) << body << "\n" << s;
+    EXPECT_NE(s.find(what), s.npos) << body << "\n" << s;
+  };
+  const std::string uncounted = "a loop that nothing counts", unlimited = "give what it counts to a greatest value";
+  refused("for (int i = 0; i < 8; ++i) for (int j = 0; j < 8; ++j) if (r.x * j > 2.0) i = 0; else r = r * 0.9 + c;", uncounted);
+  refused("for (int i = 0; i < 8; i += p.n) r = r * 0.9 + c;", uncounted);
+  refused("int m = 4; for (int i = 0; i < m; ++i) { r = r * 0.9 + c; if (r.x > 0.5) ++m; }", unlimited);
+  refused("uint i = uint(p.n); do { r = r * 0.9 + c; } while (i-- > 0u);", unlimited);
+  refused("for (int i = 0; i < 8; ++i) { if (r.x > 0.5) { --i; r.x -= 0.1; } r = r * 0.9 + c; }", uncounted);
+  refused("while (more) { r *= 0.9; more = r.x > 0.1; }", uncounted);
+  refused("while (t < 100.0) t += r.x * p.x;\n r *= t;", uncounted);
+  refused("for (int i = 0; i < 8;) { r = r * 0.9 + c; if (r.x > 0.5) ++i; }", uncounted);
+  refused("for (int i = 0; i < 8 || more; ++i) { r = r * 0.9 + c; more = r.x > 0.5; }", uncounted);
+  refused("for (int i = 0; i < 8; ++i) { r = r * 0.9 + c; if (r.x > 0.5) i = 0; }", uncounted);
+  refused("for (float s = 1.0; s < 100.0; s *= 1.1) r *= 0.9;", uncounted);
+  refused("r *= 0.9;\n for (int i = 0; i < p.n; ++i) r *= 0.9;", unlimited, 7);
+  refused("for (int i = 0; i < int(r.x); ++i) r.y *= 0.9;", unlimited);
+  refused("for (int i = 0; i <= 2147483647; ++i) r = r * 0.9 + c;", unlimited);
+  refused("for (int i = p.n; i < 8; ++i) r = r * 0.9 + c;", unlimited);
+  refused("for (uint i = 9u; i >= 0u; --i) r = r * 0.9 + c;", "a loop");
+  refused("if (p.x > 3.0) { for (uint i = 9u; i >= 0u; --i) r = r * 0.9 + c; }", "a loop");
+  refused("for (int i = 0; i != 10; i += 3) r = r * 0.9 + c;", unlimited);
+  refused("for (float s = 0.0; s < 1000000.0; s += 0.001) r = r * 0.9 + c;", unlimited);
+  // One of two counters may be past its limit and come round to it again before the other is.
+  refused("int i = 0, j = 0; while (i != 10 || j < 100) { ++i; ++j; r = r * 0.9 + c; }", "a loop");
+  refused("uint i = 9u, j = 0u; while (i > 0u || j < 100u) { --i; ++j; r = r * 0.9 + c; }", "a loop");
+  // Numbers that were never set, that are none, or that a float can't hold.
+  refused("const int step[4] = { 1, 1, 2, 2 }; for (int i = 0; i < 64; i += step[p.n]) r = r * 0.9 + c;", "a loop");
+  refused("int s[4]; s[0] = 1; s[1] = 2; for (int i = 0; i < 64; i += s[at.pixel.x & 3]) r = r * 0.9 + c;", "a loop");
+  refused("for (int k = 0; k < 8; ++k) t += frac(p.x); for (int i = 0; i < int(t); ++i) r = r * 0.9 + c;", unlimited);
+  refused("const float v = clamp(p.x, 0.0, 1e20); for (int i = 0; i < int(v * v / (v * v + 1.0) * 9.0); ++i) r = r * 0.9 + c;", unlimited);
+  refused("for (float s = 0.0; s < 10.0; s = (s + 1e9) - 1e9 + 1.0) r = r * 0.9 + c;", "a loop");
+  // Counts that multiply.
+  const std::string many = compiled_says(loop("for (int i = 0; i < 1000; ++i)\n  for (int j = 0; j < 1000; ++j)\n   r = r * 0.9 + c * i;"));
+  EXPECT_TRUE(many.starts_with("look.slang:8: takes up to ")) << many;
+  EXPECT_NE(many.find("a frame may take seconds"), many.npos) << many;
+  refused("for (int i = 0; i < 100000; ++i)\n  for (int j = 0; j < 100000; ++j)\n   r = r * 0.9 + c * i;", "and may take 1e+09", 8);
+}
+
+TEST(Shaderc, WhatAPixelTakesIsCounted) {
+  const auto counted = [](const std::string& body) {
+    const auto r = client().ask(compile("import palladion.shader;\nstruct E : IFrameFilter {\n struct Params { float x; };\n static float4 eval(Params p, FramePoint at, FrameIn f, uint seed) {\n" + body + "\n }\n};\n", "E"));
+    EXPECT_EQ(said(r->compiled->messages), "") << body;
+    return std::array<std::uint64_t, 2>{r->compiled->operations, r->compiled->texture_reads};
+  };
+  const auto none = counted("return float4(p.x);"), one = counted("return f.load(int2(0));");
+  EXPECT_EQ(none[1], 0u);
+  EXPECT_EQ(one[1], 1u);
+  EXPECT_EQ(counted("float4 s = 0.0; for (int k = -7; k <= 7; ++k) s += f.load(int2(k, 0)); return s;")[1], 15u);
+  EXPECT_EQ(counted("float4 s = 0.0; for (int y = 0; y < 5; ++y) for (int x = y; x < 9; ++x) s += f.load(int2(x, y)); return s;")[1], 45u);  // as if each began at the least
+  EXPECT_EQ(counted("float4 s = 0.0; int k = 4; do { s += f.load(int2(k, 0)); } while (--k > 0); return s;")[1], 4u);
+  const std::uint64_t sum = counted("float v = p.x; for (int k = 0; k < 100; ++k) v = v * v + p.x; return float4(v);")[0] - none[0];
+  EXPECT_GE(sum, 200u);
+  EXPECT_LE(sum, 800u);
+}
+
+TEST(Shaderc, AShaderIsRunBeforeAGpuSeesIt) {
+  // Part 3.
+  int which = 0;
+  const auto found = [&](const std::string& s, const std::string& what, std::uint32_t line) {
+    ++which;
+    EXPECT_NE(s.find(what), s.npos) << which << ": " << s;
+    EXPECT_TRUE(s.starts_with("look.slang:" + std::to_string(line) + ": ")) << which << ": " << s;
+  };
+  EXPECT_EQ(checked_says(effect("return c * p.x;")), "");
+  EXPECT_EQ(checked_says(kLook.substr(0, kLook.find("struct Grade")) + "struct E" + kLook.substr(kLook.find("struct Grade") + 12),
+                         {bits(1), bits(0.2f), bits(0.3f), bits(0.4f), 1, bits(1), bits(1), 0, 0, 0, bits(1), 0, 0, 0, bits(1), 2, 3, 4}),
+            "");
+  const std::string dark = checked_says(effect("const float3 d = c.rgb * p.x;\n return float4(pow(d, 0.5), c.a);"));
+  found(dark, "returns what is no number (NaN), from pow of a negative number", 6);
+  EXPECT_NE(dark.find("on the colour (-0.05, 0.8, 0.2, 1)"), dark.npos) << dark;
+  found(checked_says(effect("return float4(c.rgb / p.x, c.a);"), {bits(0)}), "from a division", 5);
+  // Only somewhere in its range.
+  const std::string low = checked_says(effect("return float4(c.rgb * log(p.x), c.a);", "[Range(0.0, 1.0)] float x;"), {bits(0.5f)});
+  found(low, "the logarithm of 0", 5);
+  EXPECT_NE(low.find("with x = 0"), low.npos) << low;
+  found(checked_says(effect("float4 r = c;\n for (int k = 0; k < 1000000; ++k) r = r * 0.5 + c * p.x;\n return r;")), "did not end within", 6);
+  found(checked_says(effect("float w[4] = { 0.0, 1.0, 2.0, 3.0 };\n return c * w[at.pixel.x / 8];")), "of an array of 4", 6);
+  found(checked_says(effect("return c * float(uint(at.position.x) & 1u);")), "into a uint, which cannot hold it", 5);
+  found(checked_says(effect("return float4(c.rgb, c.a * 1.5);")), "returns an alpha of 1.5; it is 0 to 1", 3);
+  found(checked_says(effect("return saturate(c * sqrt(-p.x));")), "is no number (NaN)", 5);
+  found(checked_says(effect("const float v = sqrt(-p.x);\n return v > 0.5 ? c : c * 0.5;")), "compares or clamps what is no number", 6);
+}
+
+TEST(Shaderc, AFileIsToldByItsPath) {
+  // Two files of one name, and one named as the engine's module is.
+  wire::RequestT q = compile("import palladion.shader;\nimport a.shader;\nimport b.shader;\nstruct E : IFrameEffect {\n struct Params { float x; };\n static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return first(c) * second(p.x); }\n};\n", "E");
+  q.compile->files[0]->path = "shader.slang";
+  for (const auto& [path, text] : {std::pair<std::string, std::string>{"a/shader.slang", "float4 first(float4 c) { return c; }\n"}, {"b/shader.slang", "\n\nfloat second(float x) { return sqrt(-x); }\n"}}) {
+    q.compile->files.push_back(std::make_unique<wire::FileT>());
+    q.compile->files.back()->path = path, q.compile->files.back()->text = text;
+  }
+  const auto r = client().ask(q);
+  ASSERT_EQ(said(r->compiled->messages), "");
+  const std::string s = said(client().ask(check(*r->compiled, {bits(1)}))->checked->messages);
+  EXPECT_TRUE(s.starts_with("b/shader.slang:3: returns what is no number")) << s;
+}
+
+TEST(Shaderc, AFilterReadsNoFurtherThanItSays) {
+  // Part 5.
+  const std::string text =
+      "import palladion.shader;\nstruct E : IFrameFilter {\n struct Params { float x; };\n static float4 eval(Params p, FramePoint at, FrameIn f, uint seed) {\n"
+      "  float4 s = 0.0; const int n = min(int(p.x / at.step), 64);\n  for (int k = -n; k <= n; ++k) s += f.load(int2(k, 0));\n  return s / float(2 * n + 1);\n }\n};\n";
+  EXPECT_EQ(checked_says(text, {bits(0.25f)}, 12), "");  // a quarter of a unit of 8 is 11.25 pixels of 360
+  const std::string s = checked_says(text, {bits(0.25f)}, 6);
+  EXPECT_NE(s.find("reads a pixel 11 away, and its reach there is 6"), s.npos) << s;
+}
+
+TEST(Shaderc, ATextureIsMadeInTheFormItsTexelHas) {
+  const auto r = client().ask(compile("import palladion.shader;\nstruct T : IDataTexel {\n struct Params { uint n; };\n typealias Texel = uint2;\n static uint2 eval(Params p, uint2 xy, uint2 extent, uint seed) { return xy * p.n; }\n};\n", "T", true));
+  ASSERT_EQ(said(r->compiled->messages), "");
+  EXPECT_EQ(r->compiled->point, 0);
+  EXPECT_EQ(r->compiled->format, 7);
+  EXPECT_EQ(r->compiled->kernel, "data_texel");
+  EXPECT_NE(compiled_says("import palladion.shader;\nstruct T : IDataTexel {\n struct Params { uint n; };\n typealias Texel = float3;\n static float3 eval(Params p, uint2 xy, uint2 extent, uint seed) { return 0.0; }\n};\n", "T", true).find("Texel is vector<float,3>"), std::string::npos);
+}
+
+TEST(Shaderc, TheRunIsTheArithmeticOfTheShader) {
+  // Against the same sums here: matrices by row, whole numbers, bits, a texture of one's own making.
+  const std::string text = effect(
+      "const float3 v = mul(p.m, float3(1.0, 2.0, 3.0));\n const float3 w = mul(float3(1.0, 2.0, 3.0), p.m);\n const int k = (p.n / 3) * 5 - p.n % 3;\n"
+      " return float4(v.x + 10.0 * v.y, w.x + 10.0 * w.y, float(k) + float(firstbithigh(uint(p.n))), 1.0);",
+      "float3x3 m; int n;");
+  const auto r = client().ask(compile(text, "E"));
+  ASSERT_EQ(said(r->compiled->messages), "");
+  std::vector<std::uint32_t> code(r->compiled->examined.size() / 4);
+  std::memcpy(code.data(), r->compiled->examined.data(), code.size() * 4);
+  Fault why;
+  const auto m = parse(code, why);
+  ASSERT_TRUE(m);
+  const Given given{18, 18, {}, {}};
+  Runner runner(*m, given);
+  std::vector<std::uint32_t> push = {0, 0, 16, 16, 16, 16, 0, 0};
+  for (int k = 1; k <= 9; ++k) push.push_back(bits(float(k)));
+  push.push_back(std::uint32_t(-11));
+  push.insert(push.end(), {0, 0, 0, 0});
+  const std::vector<RunResource> frame = {{RunTexture{16, 16, 1, [](std::uint32_t, std::uint32_t, std::uint32_t) { return std::array<std::uint32_t, 4>{}; }}, {}}};
+  const Outcome o = runner.run(push, {3, 4, 0}, frame, 10000);
+  ASSERT_FALSE(o.fault) << o.fault->what;
+  ASSERT_TRUE(o.stored);
+  EXPECT_EQ(o.at, (std::array<std::uint32_t, 2>{3, 4}));
+  const auto value = [&](int k) { return std::bit_cast<float>(o.bits[std::size_t(k)]); };
+  EXPECT_EQ(value(0), 14.0f + 10 * 32);         // rows (1 2 3), (4 5 6) by (1 2 3)
+  EXPECT_EQ(value(1), 30.0f + 10 * 36);         // columns (1 4 7), (2 5 8)
+  EXPECT_EQ(value(2), float(-3 * 5 + 2 + 31));  // towards zero; the sign's bit
+}
+
+TEST(Shaderc, WhatAShaderDoesToTheCompilerEndsThere) {
+  const auto with = [](const char* fault) {
+    ::setenv("PLD_SHADERC_FAULT", fault, 1);
+    ::setenv("PALLADION_SHADER_LIMIT", "1", 1);
+    Client own;
+    const auto r = own.ask(compile(kLook, "Grade"));
+    const auto again = own.ask(compile(kLook, "Grade"));  // by the process that is still there
+    EXPECT_EQ(r->ended, again->ended);
+    ::unsetenv("PLD_SHADERC_FAULT");
+    ::unsetenv("PALLADION_SHADER_LIMIT");
+    return r->ended;
+  };
+  EXPECT_EQ(with("crash"), wire::Ended::Crashed);
+  EXPECT_EQ(with("hang"), wire::Ended::OutOfTime);
+  // The compiler itself gone: the next request starts another.
+  Client own;
+  ASSERT_EQ(said(own.ask(compile(kLook, "Grade"))->compiled->messages), "");
+  const int was = own.process();
+  ASSERT_GT(was, 0);
+  ASSERT_EQ(::kill(was, SIGKILL), 0);  // this test's own
+  ASSERT_EQ(said(own.ask(compile(kLook, "Grade"))->compiled->messages), "");
+  EXPECT_NE(own.process(), was);
+  Client none("/nowhere/pld-shaderc");
+  EXPECT_THROW(none.ask(compile(kLook, "Grade")), std::runtime_error);
+}
+
+TEST(Shaderc, RequestsAreAnsweredSideBySide) {
+  std::vector<std::thread> all;
+  std::vector<std::string> says(12);
+  for (std::size_t k = 0; k < says.size(); ++k)
+    all.emplace_back([&, k] { says[k] = compiled_says(effect("return c * p.x * " + std::to_string(k) + ".0" + (k % 3 ? "" : " + q") + ";")); });
+  for (auto& t : all) t.join();
+  for (std::size_t k = 0; k < says.size(); ++k) EXPECT_EQ(says[k], k % 3 ? "" : "look.slang:5: undefined identifier 'q'\n") << k;
+}
+
+}  // namespace

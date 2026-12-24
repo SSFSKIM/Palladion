@@ -3,10 +3,12 @@
 // NVENC runs in synchronous mode: a picture is submitted on one thread, and its bitstream collected with a blocking lock
 // on another, in the order they were submitted.
 #include "palladion/gpu/export.h"
+#include "palladion/media/hevc_messages.h"
 #include "palladion/media/hevc_repeats.h"
 #include "palladion/media/hevc_strips.h"
 #include "palladion/media/loop_encoder.h"
 #include "palladion/render/loop/outputs.h"
+#include "quantizer.h"
 #include "strip_rule.h"
 
 #include <ffnvcodec/dynlink_loader.h>
@@ -209,14 +211,25 @@ struct Session {
     std::vector<NV_ENC_OUTPUT_PTR> free;     // of them, those no picture has; under the encoder's buffersM_
 };
 
-// The strips of a picture this high, from the top down: eight of whole rows of 32, the taller ones first and the last one
-// to the picture's end. None below the height at which one session uses two engines.
-constexpr uint32_t kStrips = 8, kStripBlock = 32;
+// How many strips a picture this high has, and under how many tenths of whole pictures' cost they are chosen
+// (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md, "At 1080p"). None below 1080p, where what a strip costs whatever its
+// size is most of a picture's. Where a session has one engine, strips are worth more than their cost says: they keep both
+// engines busy to a video's end, and a part of whole pictures beside one of strips waits for its engine.
+struct StripCut {
+    uint32_t count, under;
+};
+constexpr StripCut stripCut(uint32_t height) {
+    return height >= kSplitFrom ? StripCut{8, 7} : height >= 1080 ? StripCut{8, 9} : StripCut{0, 0};
+}
+
+// Their heights from the top down: whole rows of 32, the taller ones first and the last one to the picture's end.
+constexpr uint32_t kStripBlock = 32;
 std::vector<uint32_t> stripRows(const LoopEncoderOptions& o) {
     std::vector<uint32_t> rows;
-    if (!o.strips || o.format.height < kSplitFrom) return rows;
+    const uint32_t n = stripCut(o.format.height).count;
+    if (!o.strips || !n) return rows;
     const uint32_t blocks = (o.format.height + kStripBlock - 1) / kStripBlock;
-    for (uint32_t i = 0; i < kStrips; ++i) rows.push_back((blocks / kStrips + (i < blocks % kStrips)) * kStripBlock);
+    for (uint32_t i = 0; i < n; ++i) rows.push_back((blocks / n + (i < blocks % n)) * kStripBlock);
     rows.back() -= blocks * kStripBlock - o.format.height;
     return rows;
 }
@@ -338,8 +351,8 @@ public:
         broken_ |= failed;
     }
 
-    // Has the strips' sessions open, on the opening thread. Eight of them delay a daemon's first video, and one whose
-    // pictures all move everywhere never needs them (StripRule::leans).
+    // Has the strips' sessions open, on the opening thread. They delay a daemon's first video, and one whose pictures all
+    // move everywhere never needs them (StripRule::leans).
     void openStripsSoon() {
         std::lock_guard l(openM_);
         if (std::exchange(stripsAsked_, true)) return;
@@ -527,6 +540,11 @@ private:
         if (leaving_) return;
         const auto t = Clock::now();
         std::string why = openFailure_.empty() ? openStripSessions() : openFailure_;
+        if (!why.empty()) {  // none is of use without the others, and a driver that limits them has room for another encoder's
+            Current c(cuda_);
+            for (size_t i = 1; i < sessions_.size(); ++i)
+                if (void* enc = std::exchange(sessions_[i].enc, nullptr)) fl_.nvEncDestroyEncoder(enc);
+        }
         std::lock_guard l(openM_);
         stripsFailure_ = std::move(why);
         stripsOpen_ = true;
@@ -567,7 +585,9 @@ private:
         c.gopLength = gop;
         c.frameIntervalP = 1;  // I and P only: pictures leave in the order they came
         c.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CONSTQP;
-        c.rcParams.constQP = {o_.qp, o_.qp, o_.qp};
+        const Quantizer q = quantizer(o_.qp, o_.format);
+        c.rcParams.constQP = {q.qp, q.qp, q.qp};
+        c.rcParams.cbQPIndexOffset = c.rcParams.crQPIndexOffset = q.chroma;
         c.rcParams.enableLookahead = 0;
         auto& h = c.encodeCodecConfig.hevcConfig;
         h.idrPeriod = gop;
@@ -576,16 +596,17 @@ private:
         h.inputBitDepth = h.outputBitDepth = ten ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
         // No motion and no filter crosses a strip's edge; each picture asks for it too.
         if (e.strip) h.enableConstrainedEncoding = h.disableDeblockAcrossSliceBoundary = 1;
+        const ColourTags& tags = videoTags(f.output);
         auto& v = h.hevcVUIParameters;
         v.videoSignalTypePresentFlag = 1;
         v.videoFormat = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;
-        v.videoFullRangeFlag = kVideoTags.fullRange ? 1 : 0;
+        v.videoFullRangeFlag = tags.fullRange ? 1 : 0;
         v.colourDescriptionPresentFlag = 1;
-        v.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES(kVideoTags.primaries);
-        v.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC(kVideoTags.transfer);
-        v.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS(kVideoTags.matrix);
+        v.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES(tags.primaries);
+        v.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC(tags.transfer);
+        v.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS(tags.matrix);
         v.chromaSampleLocationFlag = 1;
-        v.chromaSampleLocationTop = v.chromaSampleLocationBot = kVideoTags.chromaLocation;
+        v.chromaSampleLocationTop = v.chromaSampleLocationBot = tags.chromaLocation;
         NV_ENC_INITIALIZE_PARAMS& init = e.init;
         init = {NV_ENC_INITIALIZE_PARAMS_VER};
         init.encodeGUID = codec;
@@ -905,7 +926,8 @@ private:
         if (why.empty() && !encoder_->strips.empty()) {
             strips_ = HevcStrips::create(encoder_->wholeSets(), encoder_->strips, &noStrips);
             if (strips_)
-                rule_.emplace(encoder_->format().width, encoder_->format().height, encoder_->strips, ahead(encoder_->ring()));
+                rule_.emplace(encoder_->format().width, encoder_->format().height, encoder_->strips, ahead(encoder_->ring()),
+                              stripCut(encoder_->format().height).under);
         }
         begun_ = why.empty();
         std::lock_guard l(m_);
@@ -932,6 +954,7 @@ private:
     // collects what is queued, so that every surface comes back, and writes nothing more.
     void collect() {
         std::vector<std::vector<uint8_t>> parts(1 + encoder_->strips.size());
+        std::vector<uint8_t> told;
         bool open = false;  // the writer's part
         for (;;) {
             Queued q;
@@ -987,7 +1010,8 @@ private:
             freed_.notify_all();
             if (!write) continue;
             t = Clock::now();
-            const std::span<const uint8_t> whole = strips_ ? joined(q, parts) : std::span<const uint8_t>(parts[0]);
+            std::span<const uint8_t> whole = strips_ ? joined(q, parts) : std::span<const uint8_t>(parts[0]);
+            if (withDisplayMessages(encoder_->format().output, whole, told)) whole = told;
             bool ok = !strips_ || !whole.empty();
             if (!ok) {
             } else if (encoder_->repeats()) {
@@ -1090,9 +1114,13 @@ private:
 }  // namespace
 
 std::string streamSettings(const LoopEncoderOptions& o) {
-    return "loop/2 nvenc hevc p1 hq qp " + std::to_string(o.qp) + " key " + std::to_string(keyInterval(o)) +
-           (o.format.bits == 10 ? " main10" : "") + (o.repeats ? " repeats" : " every") +
-           (stripRows(o).empty() ? "" : " strips/1 " + std::to_string(kStrips) + " ahead " + std::to_string(ahead(std::max(o.ring, 1u))));
+    const StripCut cut = stripCut(o.format.height);
+    const Quantizer q = quantizer(o.qp, o.format);
+    return "loop/2 nvenc hevc p1 hq qp " + std::to_string(q.qp) + (q.chroma ? " chroma " + std::to_string(q.chroma) : "") +
+           " key " + std::to_string(keyInterval(o)) +
+           (o.format.bits == 10 ? " main10" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every") +
+           (stripRows(o).empty() ? "" : " strips/2 " + std::to_string(cut.count) + " under " + std::to_string(cut.under) + " ahead " +
+                                            std::to_string(ahead(std::max(o.ring, 1u))));
 }
 
 std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::string* error) {

@@ -6,7 +6,7 @@
 # differ by more than 2 codes, except in the files compare/known.tsv lists with their reasons. Then each file is
 # put in the renderer's own terms (src/svg/lower.rs) and compared in the same way; compare/refused.txt lists the files
 # that can't be, known-lowered.tsv those that differ. The illustrations are read a second time too, and every element
-# and use must be where that reading puts it. Under two minutes, most of it compiling. In no group: nothing links the import yet, so for a change to
+# and use must be where that reading puts it. Under two minutes, most of it compiling. In no group: for a change to
 # rust/palladion_vector/src/svg or vendor/usvg run `svg-import-identity` by name, which runs this one first.
 name = "svg-import"
 hosts = ["mac", "l4"]

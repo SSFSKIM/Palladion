@@ -19,6 +19,12 @@ public:
     // Slots. Each returns the slot's index.
     uint32_t scratch(uint64_t bytes = 256, uint32_t key = ~0u) { return frame(Memory::Scratch, bytes, key); }
     uint32_t stream(uint64_t bytes = 256, uint32_t key = ~0u) { return frame(Memory::Stream, bytes, key); }
+    // What the layer writes while the pass that reads it is recorded (SlotDecl::recorded).
+    uint32_t recorded(uint64_t bytes) {
+        const uint32_t s = stream(bytes);
+        slot(s).recorded = true;
+        return s;
+    }
     uint32_t readback(uint64_t bytes = 256, uint32_t key = ~0u) { return frame(Memory::Readback, bytes, key); }
     uint32_t frame(Memory m, uint64_t bytes, uint32_t key) {
         SlotDecl s;
@@ -44,6 +50,16 @@ public:
         s.texture.format = f, s.texture.width = w, s.texture.height = h, s.texture.usage = kTexStorage | kTexColorTarget;
         return add(s);
     }
+    uint32_t structure(uint64_t bytes = 256, uint32_t key = ~0u) {
+        SlotDecl s;
+        s.kind = SlotKind::Structure, s.bytes = bytes, s.key = key == ~0u ? nextKey_++ : key;
+        return add(s);
+    }
+    uint32_t structureProduct(bool produced, uint64_t bytes = 256) {
+        const uint32_t s = product(produced, bytes);
+        slot(s).kind = SlotKind::Structure;
+        return s;
+    }
     uint32_t add(const SlotDecl& s) {
         g.slots.push_back(s);
         return uint32_t(g.slots.size() - 1);
@@ -60,6 +76,7 @@ public:
     }
     uint32_t compute(std::initializer_list<U> uses, uint32_t flags = 0) { return pass(PassKind::Compute, uses, flags); }
     uint32_t render(std::initializer_list<U> uses, uint32_t flags = 0) { return pass(PassKind::Render, uses, flags); }
+    uint32_t build(std::initializer_list<U> uses, uint32_t flags = 0) { return pass(PassKind::BuildStructures, uses, flags); }
     uint32_t copy(uint32_t from, uint32_t to) {
         return pass(PassKind::Copy, {{from, Access::Read, kStageCopy}, {to, Access::Write, kStageCopy}});
     }

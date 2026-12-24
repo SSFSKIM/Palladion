@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <map>
 
 #include "ink.h"
 #include "palladion/eval/reads.h"
@@ -33,7 +32,8 @@ std::uint64_t mix(std::uint64_t h, const eval::EvaluatedPaint& g) {
     for (double v : values) h = mix(h, v);
   };
   all(g.color), all(g.place), all(g.from), all(g.to), all(g.sigma);
-  h = mix(mix(h, g.alpha), std::uint64_t(g.tinted) | std::uint64_t(g.inverse) << 1 | std::uint64_t(g.pixelated) << 2);
+  h = mix(mix(h, g.alpha), std::uint64_t(g.tinted) | std::uint64_t(g.inverse) << 1 | std::uint64_t(g.pixelated) << 2 |
+                             std::uint64_t(g.wrap_u) << 3 | std::uint64_t(g.wrap_v) << 5);
   for (const std::uint8_t b : g.image.bytes) h = mix(h, std::uint64_t(b));
   for (const auto& stop : g.stops) h = mix(h, stop.place), all(stop.color);
   return h;
@@ -56,8 +56,10 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
   for (P p : solid ? std::initializer_list<P>{P::BaseColor, P::ColorByShare, P::Emission, P::Metalness, P::Roughness}
                    : std::initializer_list<P>{P::FillColor, P::FillOpacity, P::StrokeColor, P::StrokeOpacity})
     for (double v : n[p]) h = mix(h, v);
-  if (n.paints)
+  if (n.paints) {
     for (const auto* g : {&n.paints->fill, &n.paints->stroke}) h = *g ? mix(h, **g) : mix(h, std::uint64_t(0));
+    for (const eval::EvaluatedPaint& image : n.paints->maps) h = mix(h, image);
+  }
   if (n.geometry.path) {
     for (double v : n.geometry.path->points) h = mix(h, v);
   } else {
@@ -70,29 +72,6 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
   }
   return h | 1;
 }
-
-// What a surface's points are computed from beside its own parameters: the time, and the reads its
-// graph takes. One per thread, each graph walked once.
-class Inputs {
- public:
-  explicit Inputs(const eval::SceneEvaluator& evaluator) : evaluator_(evaluator) {}
-  std::uint64_t mixed(std::uint64_t h, const eval::EvaluatedNode& n, const eval::EvaluatedScene& s) {
-    const auto [it, fresh] = leaves_.try_emplace(n.geometry.resource);
-    if (fresh)
-      if (const auto bytes = evaluator_.resource(n.geometry.resource))
-        for (const S::ExprNode* x : *flatbuffers::GetRoot<S::ExprGraph>(bytes->data())->nodes()) {
-          if (x->op() == S::ExprOp::Time) it->second.push_back(kTime);
-          if (x->op() == S::ExprOp::Read) it->second.push_back(x->index());
-        }
-    for (std::uint32_t leaf : it->second) h = mix(h, leaf == kTime ? eval::FrameGrid::seconds(s.time) : s.reads[leaf]);
-    return h;
-  }
-
- private:
-  static constexpr std::uint32_t kTime = 0xFFFFFFFF;
-  const eval::SceneEvaluator& evaluator_;
-  std::map<ir::Hash, std::vector<std::uint32_t>> leaves_;
-};
 
 // What each node looks like at the k-th of `count` frames, `frame(k)`, 0 when it is not seen, given to
 // `take(k, looks)` on a few threads. `framed`: nor when it is flat and outside the frame.
@@ -123,11 +102,7 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
   }
 
   const eval::FrameGrid& grid = evaluator.grid();
-  struct Own {
-    Ink ink;
-    Inputs inputs;
-  };
-  in_parallel(count, [&] { return Own{Ink(evaluator, c), Inputs(evaluator)}; }, [&](std::size_t k, Own& own) {
+  in_parallel(count, [&] { return Ink(evaluator, c); }, [&](std::size_t k, Ink& ink) {
     const eval::EvaluatedScene s = seen_at(evaluator, c, grid.frame_start(frame(k)));
     std::vector<std::uint64_t> out(n);
     std::uint64_t seen_from = 0;
@@ -177,16 +152,17 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
         continue;
       }
       if (!flat(x)) {
-        if (x.geometry.kind == K::Kernel) h = own.inputs.mixed(h, x, s);
+        if (x.geometry.kind == K::Kernel)
+          for (double v : evaluator.surface_inputs(i, s)) h = mix(h, v);
         out[i] = mix(h, seen_from) | 1;
         continue;
       }
-      if (framed && own.ink.off_frame(s, i)) continue;
+      if (framed && ink.off_frame(s, i)) continue;
       out[i] = h;
-      const Box b = own.ink.box(s, i);
+      const Box b = ink.box(s, i);
       if (b.empty()) continue;
       // An opaque fill over an element: from here it is another picture, or none.
-      for (std::uint32_t u : own.ink.cover(s, i, under)) out[u] = 0;
+      for (std::uint32_t u : ink.cover(s, i, under)) out[u] = 0;
       under.emplace_back(i, b);
     }
     take(k, std::move(out));
@@ -240,9 +216,11 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
   const std::size_t tenths = instants.count();
   auto frame = [&](std::size_t k) { return k < tenths ? instants.frame(k) : instants.frames - 1; };
   const std::size_t samples = tenths + (instants.frame(tenths - 1) != instants.frames - 1);
-  std::vector<std::vector<std::uint64_t>> looks(samples);  // by instant, by node
-  each_look(*c, evaluator, samples, frame, false,
-            [&](std::size_t k, std::vector<std::uint64_t>&& seen) { looks[k] = std::move(seen); });
+  std::vector<std::vector<std::uint64_t>> looks(samples);  // by instant, by node; last, the picture with nothing in it
+  each_look(*c, evaluator, samples, frame, false, [&](std::size_t k, std::vector<std::uint64_t>&& seen) {
+    seen.push_back(std::none_of(seen.begin(), seen.end(), [](std::uint64_t h) { return h; }));
+    looks[k] = std::move(seen);
+  });
 
   // Each rest, as samples [first, last]. The frames between two samples are not looked at, so a rest
   // is known to hold from its first sample to its last, and its last sample is the frame taken.
@@ -252,7 +230,7 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
   const std::size_t least = instants.in(options.rest);
   std::vector<Rest> rests;
   std::vector<char> changed(samples);  // since the sample before
-  for (std::uint32_t i = 0; i < n; ++i)
+  for (std::uint32_t i = 0; i <= n; ++i)
     for (std::size_t k = 0; k < samples;) {
       std::size_t end = k + 1;
       while (end < samples && looks[end][i] == looks[k][i]) ++end;

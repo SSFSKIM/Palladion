@@ -6,6 +6,8 @@
 //   Graph                  the base class of palladion.expr.Graph: nodes numbered, operands first, and handed to the
 //                          compiled wire writer (cpp/pywire) as records
 //   const, lift, f64, boolean, unary, binary, compare    the module's functions of those names
+//   pairwise, folded, reads_in    whole lists of numbers and nodes at once
+//   packed                 a list of numbers, or of rows of them, as bytes
 //   setup(cls, ops, types, slow_lift, slow_operator)    called once, with the class Expr
 //   made_beside            SHA-256 of the _nodes.py this was built beside
 //
@@ -17,6 +19,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -34,6 +37,7 @@ struct Node {
   PyObject* weakrefs;
   std::uint64_t hash;   // of the key, never 0; 0 for a node that is not in the table
   std::uint64_t bits;   // of the value
+  std::uint64_t walked;  // the last walk (`reads_in`) that came by
   long long number;     // the index
   int code, kind;       // the op, the type
   struct State* state;  // the copy of the module it is of
@@ -41,7 +45,7 @@ struct Node {
 Node* node(PyObject* o) { return reinterpret_cast<Node*>(o); }
 
 struct Ops {
-  int Const, Param, Time, Read, Sampled, LoopIndex, LoopState, Loop, Add, Sub, Mul, Div, Pow, Neg, Abs, Lt, Le, Eq, Not;
+  int Const, Param, Time, Read, Sampled, Column, LoopIndex, LoopState, Loop, Add, Sub, Mul, Div, Pow, Neg, Abs, Lt, Le, Eq, Not;
 };
 struct Types {
   int F64, Bool;
@@ -105,8 +109,10 @@ class Table {
 struct State {
   std::size_t held = 1;
   Table table;
+  std::uint64_t walks = 0;
   PyTypeObject* node_type = nullptr;
   PyObject* no_args = nullptr;
+  PyObject* zero = nullptr;  // 0.0
   // What setup() gives.
   PyTypeObject* expr_class = nullptr;
   PyObject *slow_lift = nullptr, *slow_operator = nullptr;
@@ -207,7 +213,7 @@ search:
   e->value = PyFloat_FromDouble(value);
   e->index = PyLong_FromLongLong(index);
   e->owner = Py_NewRef(owner);
-  bool time = code == s.op.Time || code == s.op.Read, param = code == s.op.Param, loop = leaf_of_loop;
+  bool time = code == s.op.Time || code == s.op.Read || code == s.op.Column, param = code == s.op.Param, loop = leaf_of_loop;
   // A Loop binds its updates' leaves; its initial values belong to the enclosing body.
   const Py_ssize_t outside = leaf_of_loop ? 0 : code == s.op.Loop ? n / 2 : n;
   for (Py_ssize_t i = 0; i < n; ++i) {
@@ -364,6 +370,204 @@ PyObject* py_binary(PyObject* m, PyObject* const* a, Py_ssize_t n) {
 PyObject* py_compare(PyObject* m, PyObject* const* a, Py_ssize_t n) {
   int code = 0;
   return counted<3>(n) && code_of(a[0], code) ? binary(state_of(m), code, state_of(m).type_of.Bool, a[1], a[2]) : nullptr;
+}
+
+// ------------------------------------------------------------------ whole lists
+
+bool is_list(PyObject* o) {
+  if (!PyList_CheckExact(o)) PyErr_Format(PyExc_TypeError, "expected a list, not %.200s", Py_TYPE(o)->tp_name);
+  return PyList_CheckExact(o);
+}
+bool timed(const State& s, PyObject* o) { return Py_TYPE(o) == s.expr_class && node(o)->has_time == Py_True; }
+
+/// `x <op> y`, one at least an expression that reads the time and the other that or a float: the operand itself, or 0,
+/// where a 0 or a 1 makes it so.
+PyObject* simplified(State& s, int code, PyObject* x, PyObject* y) {
+  const bool number_x = PyFloat_CheckExact(x), number_y = PyFloat_CheckExact(y);
+  const double a = number_x ? PyFloat_AS_DOUBLE(x) : 2.0, b = number_y ? PyFloat_AS_DOUBLE(y) : 2.0;
+  if (code == s.op.Mul) {
+    if (a == 0 || b == 0) return Py_NewRef(s.zero);
+    if (a == 1) return Py_NewRef(y);
+    if (b == 1) return Py_NewRef(x);
+  } else {
+    if (code == s.op.Add && a == 0) return Py_NewRef(y);
+    if (b == 0) return Py_NewRef(x);
+  }
+  return binary(s, code, s.type_of.F64, x, y);
+}
+
+/// The same of two floats: with `folding`, an operand itself too, and the one 0, where a 0 or a 1 makes it so.
+PyObject* of_numbers(const State& s, int code, PyObject* x, PyObject* y, bool folding) {
+  const double a = PyFloat_AS_DOUBLE(x), b = PyFloat_AS_DOUBLE(y);
+  if (folding && code == s.op.Mul) {
+    if (a == 0 || a == 1) return Py_NewRef(a == 0 ? s.zero : y);  // 1 * -0.0 is -0.0
+    if (b == 0 || b == 1) return Py_NewRef(b == 0 ? s.zero : x);
+  } else if (folding && (a == 0 || b == 0)) {
+    return Py_NewRef(a == 0 ? y : x);  // -0.0 stays
+  }
+  return PyFloat_FromDouble(code == s.op.Mul ? a * b : code == s.op.Add ? a + b : a - b);
+}
+
+/// pairwise(op, xs, ys, other, folding)
+PyObject* py_pairwise(PyObject* m, PyObject* const* a, Py_ssize_t n) {
+  State& s = state_of(m);
+  int code = 0;
+  if (!counted<5>(n) || !code_of(a[0], code) || !is_list(a[1]) || !is_list(a[2])) return nullptr;
+  const int folding = PyObject_IsTrue(a[4]);
+  if (folding < 0) return nullptr;
+  const Py_ssize_t count = PyList_GET_SIZE(a[1]);
+  if (PyList_GET_SIZE(a[2]) != count || (code != s.op.Mul && code != s.op.Add && (code != s.op.Sub || folding))) {
+    PyErr_SetString(PyExc_ValueError, "pairwise: a sum, a product or a difference of two lists of one length");
+    return nullptr;
+  }
+  PyObject* out = PyList_New(count);
+  if (!out) return nullptr;
+  for (Py_ssize_t i = 0; i < count; ++i) {
+    PyObject* r = nullptr;
+    if (i < PyList_GET_SIZE(a[1]) && i < PyList_GET_SIZE(a[2])) {  // `other` is Python's, and may have done anything
+      PyObject *x = Py_NewRef(PyList_GET_ITEM(a[1], i)), *y = Py_NewRef(PyList_GET_ITEM(a[2], i));
+      const bool number_x = PyFloat_CheckExact(x), number_y = PyFloat_CheckExact(y);
+      if (number_x && number_y)
+        r = of_numbers(s, code, x, y, folding);
+      else if ((number_x || timed(s, x)) && (number_y || timed(s, y)))
+        r = simplified(s, code, x, y);
+      else
+        r = PyObject_CallFunctionObjArgs(a[3], x, y, nullptr);
+      Py_DECREF(x);
+      Py_DECREF(y);
+    } else {
+      PyErr_SetString(PyExc_RuntimeError, "pairwise: its lists changed");
+    }
+    if (!r) {
+      Py_DECREF(out);
+      return nullptr;
+    }
+    PyList_SET_ITEM(out, i, r);
+  }
+  return out;
+}
+
+/// folded(values, other) -> (values, whether an expression is among them, whether the rest are finite floats)
+PyObject* py_folded(PyObject* m, PyObject* const* a, Py_ssize_t n) {
+  State& s = state_of(m);
+  if (!counted<2>(n) || !is_list(a[0])) return nullptr;
+  bool varies = false, plain = true;
+  PyObject* out = PyList_New(PyList_GET_SIZE(a[0]));
+  for (Py_ssize_t i = 0; out && i < PyList_GET_SIZE(out); ++i) {
+    PyObject* v = i < PyList_GET_SIZE(a[0]) ? Py_NewRef(PyList_GET_ITEM(a[0], i)) : nullptr;
+    PyObject* r = nullptr;
+    if (!v) {
+      PyErr_SetString(PyExc_RuntimeError, "folded: its list changed");
+    } else if (PyFloat_CheckExact(v)) {
+      r = Py_NewRef(v);
+    } else if (is_node(s, v) && node(v)->code == s.op.Const) {
+      r = Py_NewRef(node(v)->value);
+    } else if (is_node(s, v) && (node(v)->has_time == Py_True || node(v)->has_param == Py_True || node(v)->has_loop == Py_True)) {
+      r = Py_NewRef(v);
+    } else {
+      r = PyObject_CallOneArg(a[1], v);
+    }
+    Py_XDECREF(v);
+    if (!r) {
+      Py_CLEAR(out);
+      break;
+    }
+    if (is_node(s, r)) varies = true;
+    else if (!PyFloat_CheckExact(r) || !std::isfinite(PyFloat_AS_DOUBLE(r))) plain = false;
+    PyList_SET_ITEM(out, i, r);
+  }
+  return out ? Py_BuildValue("(NOO)", out, varies ? Py_True : Py_False, plain ? Py_True : Py_False) : nullptr;
+}
+
+/// reads_in(roots): the owners of the distinct Read leaves under them, as a walk that takes the last put down first
+/// meets them (`_nodes.py`'s)
+PyObject* py_reads_in(PyObject* m, PyObject* roots) {
+  State& s = state_of(m);
+  if (!is_list(roots)) return nullptr;
+  PyObject* out = PyList_New(0);
+  if (!out) return nullptr;
+  try {
+    std::vector<Node*> stack;  // borrowed: nothing here runs Python that could let go of one
+    const std::uint64_t walk = ++s.walks;
+    const auto come = [&](PyObject* o) {
+      Node* e = node(o);
+      if (e->walked != walk && e->has_time == Py_True) stack.push_back(e);
+    };
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(roots); ++i) {
+      PyObject* o = PyList_GET_ITEM(roots, i);
+      if (!is_node(s, o)) {
+        PyErr_Format(PyExc_TypeError, "%.200s is not an expression", Py_TYPE(o)->tp_name);
+        Py_DECREF(out);
+        return nullptr;
+      }
+      come(o);
+    }
+    while (!stack.empty()) {
+      Node* e = stack.back();
+      stack.pop_back();
+      if (e->walked == walk) continue;  // put down more than once
+      e->walked = walk;
+      if (e->code == s.op.Read && PyList_Append(out, e->owner) < 0) {
+        Py_DECREF(out);
+        return nullptr;
+      }
+      for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(e->args); ++i) come(PyTuple_GET_ITEM(e->args, i));
+    }
+  } catch (const std::bad_alloc&) {
+    Py_DECREF(out);
+    return PyErr_NoMemory();
+  }
+  return out;
+}
+
+/// The number `o` as a double and, where it is an int, as one; false for what is neither a float nor an int of 64 bits.
+bool plain_number(PyObject* o, double& v, long long& i, bool& whole) {
+  if (PyFloat_CheckExact(o)) return v = PyFloat_AS_DOUBLE(o), whole = false, true;
+  if (!PyLong_CheckExact(o)) return false;
+  int over = 0;
+  i = PyLong_AsLongLongAndOverflow(o, &over);
+  return v = static_cast<double>(i), over == 0;
+}
+
+/// packed(rows, width) -> (the numbers as bytes, whether they are ints, whether they came in rows), or None
+PyObject* py_packed(PyObject*, PyObject* const* a, Py_ssize_t n) {
+  if (!counted<2>(n)) return nullptr;
+  const Py_ssize_t width = PyLong_AsSsize_t(a[1]);
+  if (width == -1 && PyErr_Occurred()) return nullptr;
+  if (!PyList_CheckExact(a[0]) || PyList_GET_SIZE(a[0]) == 0 || width < 1) Py_RETURN_NONE;
+  // Nothing below runs Python: the lists stay as they are.
+  PyObject* const* rows = PySequence_Fast_ITEMS(a[0]);
+  const Py_ssize_t count = PyList_GET_SIZE(a[0]);
+  const auto is_row = [](PyObject* o) { return PyList_CheckExact(o) || PyTuple_CheckExact(o); };
+  const bool in_rows = is_row(rows[0]);
+  if (count > PY_SSIZE_T_MAX / 8 / width) Py_RETURN_NONE;
+  PyObject* out = PyByteArray_FromStringAndSize(nullptr, (in_rows ? count * width : count) * 8);
+  if (!out) return nullptr;
+  char* to = PyByteArray_AS_STRING(out);
+  const auto pack = [&](bool ints) {  // as ints while all are; as doubles from the start again once one is not
+    char* at = to;
+    for (Py_ssize_t r = 0; r < count; ++r) {
+      if (in_rows && (!is_row(rows[r]) || PySequence_Fast_GET_SIZE(rows[r]) != width)) return -1;
+      PyObject* const* items = in_rows ? PySequence_Fast_ITEMS(rows[r]) : rows + r;
+      for (Py_ssize_t k = 0; k < (in_rows ? width : 1); ++k, at += 8) {
+        double v = 0;
+        long long i = 0;
+        bool whole = true;
+        if (!plain_number(items[k], v, i, whole)) return -1;
+        if (ints && !whole) return 0;
+        ints ? std::memcpy(at, &i, 8) : std::memcpy(at, &v, 8);
+      }
+    }
+    return 1;
+  };
+  int done = pack(true);
+  const bool ints = done == 1;
+  if (done == 0) done = pack(false);
+  if (done < 0) {
+    Py_DECREF(out);
+    Py_RETURN_NONE;
+  }
+  return Py_BuildValue("(NOO)", out, ints ? Py_True : Py_False, in_rows ? Py_True : Py_False);
 }
 
 // ------------------------------------------------------------------ the class
@@ -536,8 +740,8 @@ struct Graph {
   PyObject_HEAD
   Numbered* in;
   State* state;
-  PyObject *reads, *tables;  // lists: the targets of Read leaves and the tables of Sampled nodes, by first use
-  PyObject *read_at, *table_at;  // the place of each in its list
+  PyObject *reads, *tables, *columns;  // lists: what Read leaves, Sampled nodes and Column leaves read, by first use
+  PyObject *read_at, *table_at, *column_at;  // the place of each in its list
   PyObject* unbound;             // the first loop variable numbered that no loop has bound
 };
 Graph* graph(PyObject* o) { return reinterpret_cast<Graph*>(o); }
@@ -559,6 +763,7 @@ bool number(Graph& g, Node* n) {
   g.in->numbers.add(g.in->nodes);
   if (n->code == op.Read) return first_use(g.reads, g.read_at, n->owner);
   if (n->code == op.Sampled) return first_use(g.tables, g.table_at, n->owner);
+  if (n->code == op.Column) return first_use(g.columns, g.column_at, n->owner);
   if ((n->code == op.LoopIndex || n->code == op.LoopState) && n->owner != Py_None && g.unbound == Py_None)
     Py_SETREF(g.unbound, Py_NewRef(reinterpret_cast<PyObject*>(n)));
   return true;
@@ -662,8 +867,8 @@ PyObject* graph_records(PyObject* self, PyObject* resources) {
         for (Py_ssize_t i = 0; i < std::min<Py_ssize_t>(count, 3); ++i) r.operands[i] = operand(i);
       }
       bool good = true;
-      if (n->code == op.Read) {
-        good = u32(PyObject_GetItem(g.read_at, n->owner), r.index);
+      if (n->code == op.Read || n->code == op.Column) {
+        good = u32(PyObject_GetItem(n->code == op.Read ? g.read_at : g.column_at, n->owner), r.index);
       } else if (n->number >= 0 && n->number <= 0xFFFFFFFFll) {
         r.index = std::uint32_t(n->number);
       } else {
@@ -701,8 +906,9 @@ PyObject* graph_new(PyTypeObject* cls, PyObject*, PyObject*) {
   ++g.state->held;
   g.in = new (std::nothrow) Numbered;
   g.reads = PyList_New(0), g.tables = PyList_New(0), g.read_at = PyDict_New(), g.table_at = PyDict_New();
+  g.columns = PyList_New(0), g.column_at = PyDict_New();
   g.unbound = Py_NewRef(Py_None);
-  if (g.in && g.reads && g.tables && g.read_at && g.table_at) return self;
+  if (g.in && g.reads && g.tables && g.columns && g.read_at && g.table_at && g.column_at) return self;
   if (!PyErr_Occurred()) PyErr_NoMemory();
   Py_DECREF(self);
   return nullptr;
@@ -717,6 +923,8 @@ int graph_traverse(PyObject* self, visitproc visit, void* arg) {
   Py_VISIT(g.tables);
   Py_VISIT(g.read_at);
   Py_VISIT(g.table_at);
+  Py_VISIT(g.columns);
+  Py_VISIT(g.column_at);
   Py_VISIT(g.unbound);
   return 0;
 }
@@ -729,7 +937,7 @@ int graph_clear(PyObject* self) {
     g.in->numbers = {};
     for (std::size_t i = nodes.size(); i-- > 0;) Py_DECREF(nodes[i]);  // the last first: none ends its operands with it
   }
-  for (PyObject** p : {&g.reads, &g.tables, &g.read_at, &g.table_at, &g.unbound}) Py_CLEAR(*p);
+  for (PyObject** p : {&g.reads, &g.tables, &g.columns, &g.read_at, &g.table_at, &g.column_at, &g.unbound}) Py_CLEAR(*p);
   return 0;
 }
 
@@ -746,6 +954,7 @@ void graph_dealloc(PyObject* self) {
 
 PyMemberDef graph_members[] = {{"reads", Py_T_OBJECT_EX, offsetof(Graph, reads), Py_READONLY, nullptr},
                                {"tables", Py_T_OBJECT_EX, offsetof(Graph, tables), Py_READONLY, nullptr},
+                               {"columns", Py_T_OBJECT_EX, offsetof(Graph, columns), Py_READONLY, nullptr},
                                {"unbound", Py_T_OBJECT_EX, offsetof(Graph, unbound), Py_READONLY, nullptr},
                                {nullptr, 0, 0, 0, nullptr}};
 PyGetSetDef graph_attributes[] = {{"nodes", graph_nodes, nullptr, "The nodes by number, as a list of its own.", nullptr},
@@ -801,7 +1010,7 @@ PyObject* setup(PyObject* m, PyObject* args) {
     return ok;
   };
 #define PLD_OP(NAME) number(ops, #NAME, s.op.NAME)
-  if (!(PLD_OP(Const) && PLD_OP(Param) && PLD_OP(Time) && PLD_OP(Read) && PLD_OP(Sampled) && PLD_OP(LoopIndex) && PLD_OP(LoopState) && PLD_OP(Loop) &&
+  if (!(PLD_OP(Const) && PLD_OP(Param) && PLD_OP(Time) && PLD_OP(Read) && PLD_OP(Sampled) && PLD_OP(Column) && PLD_OP(LoopIndex) && PLD_OP(LoopState) && PLD_OP(Loop) &&
         PLD_OP(Add) && PLD_OP(Sub) && PLD_OP(Mul) && PLD_OP(Div) && PLD_OP(Pow) && PLD_OP(Neg) && PLD_OP(Abs) && PLD_OP(Lt) &&
         PLD_OP(Le) && PLD_OP(Eq) && PLD_OP(Not) && number(types, "F64", s.type_of.F64) && number(types, "Bool", s.type_of.Bool)))
     return nullptr;
@@ -824,6 +1033,10 @@ PyMethodDef functions[] = {{"setup", setup, METH_VARARGS, nullptr},
                            {"unary", fast(py_unary), METH_FASTCALL, nullptr},
                            {"binary", fast(py_binary), METH_FASTCALL, nullptr},
                            {"compare", fast(py_compare), METH_FASTCALL, nullptr},
+                           {"pairwise", fast(py_pairwise), METH_FASTCALL, nullptr},
+                           {"folded", fast(py_folded), METH_FASTCALL, nullptr},
+                           {"reads_in", py_reads_in, METH_O, nullptr},
+                           {"packed", fast(py_packed), METH_FASTCALL, nullptr},
                            {nullptr, nullptr, 0, nullptr}};
 
 int executed(PyObject* m) {
@@ -836,7 +1049,8 @@ int executed(PyObject* m) {
   PyObject* cls = node_class(m);
   s->node_type = reinterpret_cast<PyTypeObject*>(cls);
   s->no_args = PyTuple_New(0);
-  if (!cls || !s->no_args) return -1;
+  s->zero = PyFloat_FromDouble(0.0);
+  if (!cls || !s->no_args || !s->zero) return -1;
   PyObject* graphs = graph_class(m);  // the module's alone
   const int failed = graphs ? PyModule_AddObjectRef(m, "Graph", graphs) : -1;
   Py_XDECREF(graphs);
@@ -868,7 +1082,10 @@ int clear_module(PyObject* m) {
 }
 void free_module(void* m) {
   clear_module(static_cast<PyObject*>(m));
-  if (State* s = held_by(static_cast<PyObject*>(m))) release(s);
+  if (State* s = held_by(static_cast<PyObject*>(m))) {
+    Py_CLEAR(s->zero);  // no cycle holds a float: it is there to the end
+    release(s);
+  }
 }
 PyModuleDef_Slot module_slots[] = {{Py_mod_exec, reinterpret_cast<void*>(executed)}, {0, nullptr}};
 PyModuleDef module = {PyModuleDef_HEAD_INIT, "_palladion_expr", "Expression nodes in C++ (cpp/pyexpr).", sizeof(State*), functions, module_slots,

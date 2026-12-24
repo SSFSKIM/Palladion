@@ -96,11 +96,11 @@ inline graph::Executable captured(graph::Executable x, const std::string& id, st
   return x;
 }
 
-/// The production implementation of a surface kind's two planes, captured.
-inline graph::Implementation planes_check(graph::OutputKind k = graph::OutputKind::Surface) {
+/// The production implementation of a surface kind's two planes, captured; `wide`: that of the outputs beside sRGB.
+inline graph::Implementation planes_check(graph::OutputKind k = graph::OutputKind::Surface, bool wide = false) {
   const bool ten = k == graph::OutputKind::Surface10;
-  graph::Implementation i = output_implementation_of(k);
-  i.id = ten ? "check.out.surface10" : "check.out.surface";
+  graph::Implementation i = wide ? wide_surface_implementation(false) : output_implementation_of(k);
+  i.id = wide ? "check.out.surface10.wide" : ten ? "check.out.surface10" : "check.out.surface";
   i.forms.main = kPlanesForm;
   i.exec = captured(std::move(i.exec), i.id, ten ? 10 : 8);
   i.exec.outputs = [](const graph::SizeContext& c) -> std::vector<std::vector<std::uint64_t>> {
@@ -113,22 +113,22 @@ inline graph::Implementation planes_check(graph::OutputKind k = graph::OutputKin
 /// A linear implementation of a surface kind (engine.out.surface's, or engine.out.surface10's) writing its padded buffer into Readback memory, on both classes: the
 /// kernel and its record are the production ones, only where the bytes live differs (a sink's surface on a real device
 /// is the encoder sink's test).
-inline graph::Implementation linear_check(graph::OutputKind k = graph::OutputKind::Surface) {
+inline graph::Implementation linear_check(graph::OutputKind k = graph::OutputKind::Surface, bool wide = false) {
   const bool ten = k == graph::OutputKind::Surface10;
-  graph::Implementation i = linear_surface_implementation(ten ? 10 : 8);
-  i.id = ten ? "check.out.surface10.linear" : "check.out.surface.linear";
+  graph::Implementation i = wide ? wide_surface_implementation(true) : linear_surface_implementation(ten ? 10 : 8);
+  i.id = wide ? "check.out.surface10-linear.wide" : ten ? "check.out.surface10.linear" : "check.out.surface.linear";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms.main = kLinearForm;
   return i;
 }
 
-/// The cells of a linear plane (outputs.h, kRowCellsPoint) by the rule of shaders/loop/row_cells.slang, from its bytes.
+/// The cells of a linear plane (outputs.h, RowCells) by the rule of shaders/loop/row_cells.slang, from its bytes.
 inline std::vector<std::uint8_t> cells_of(const std::vector<std::uint8_t>& plane, std::uint32_t width, std::uint32_t height,
-                                          std::uint32_t bits) {
+                                          std::uint32_t bits, const RowCells& of = kWideCells) {
   using U = std::uint32_t;
   const Extent e = even_extent(width, height);
-  const U stride = surface_pitch(width, bits) / 4, across = (e.width + 127) / 128, wide = bits > 8 ? 2 : 1;
-  std::vector<U> words(plane.size() / 4), out(row_cells_bytes(width, height) / 4);
+  const U stride = surface_pitch(width, bits) / 4, across = (e.width + of.width - 1) / of.width, wide = bits > 8 ? 2 : 1;
+  std::vector<U> words(plane.size() / 4), out(row_cells_bytes(of, width, height) / 4);
   std::memcpy(words.data(), plane.data(), plane.size());
   for (U pair = 0; pair < e.height / 2; ++pair)
     for (U block = 0; block < (e.width + 3) / 4; ++block) {
@@ -147,7 +147,7 @@ inline std::vector<std::uint8_t> cells_of(const std::vector<std::uint8_t>& plane
       if (wide == 1) mix(words[top], words[bottom]), mix(words[chroma], 0);
       else for (const std::size_t w : {top, bottom, chroma}) mix(words[w], words[w + 1]);
       mix(0, 0);
-      const std::size_t cell = 2 * (pair / 2 * across + block / 32);
+      const std::size_t cell = 2 * (pair / of.pairs() * across + block / (of.width / 4));
       out[cell] += x, out[cell + 1] += y;
     }
   std::vector<std::uint8_t> bytes(out.size() * 4);

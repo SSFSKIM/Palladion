@@ -238,6 +238,17 @@ const W::SheetReply* sheet_of_parts(Daemon& daemon, const std::vector<Part>& ask
   return daemon.call<W::SheetReply>("sheet", b);
 }
 
+// One shot that only the loop draws makes a film's sheet the loop's, with no renderer named.
+TEST(JobsGpu, ASheetOfPartsIsTheLoopsWhereOneOfThemIs) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  const std::string a = write_package(daemon.dir / "a.pldn", sliding_square(9)),
+                    b = write_package(daemon.dir / "b.pldn", sliding_square(9, {}, true));
+  const auto* r = sheet_of_parts(daemon, {{"a.pldn", a, {0}}, {"b.pldn", b, {8}}}, 2);
+  ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+  EXPECT_EQ(r->renderer()->str(), "loop");
+}
+
 TEST(JobsGpu, ASheetOfPartsHasTheCellsOfEachPackagesOwnSheet) {
   if (!have_device()) GTEST_SKIP();
   Daemon daemon;
@@ -286,8 +297,7 @@ TEST(JobsGpu, ASheetOfPartsHasTheCellsOfEachPackagesOwnSheet) {
                                                   "    {\"cell\": 0, \"frame\": 7, \"seconds\": 0.1167}\n  ]\n}\n");
 
   // Again: the present renderer has every frame in its cache, the loop keeps none.
-  const char* path = std::getenv("PALLADION_FRAME_PATH");
-  const bool loop = path && std::string(path) == "loop";
+  const bool loop = r->renderer()->str() == "loop";
   const auto* again = sheet_of_parts(daemon, parts, 2);
   EXPECT_EQ(again->cached(), loop ? 0u : 5u);
   EXPECT_EQ(again->rendered(), loop ? 5u : 0u);

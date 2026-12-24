@@ -19,7 +19,7 @@ CASES = golden.load("v5_indication")
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_path) -> None:
-    golden.compare(case, pld_ir, tmp_path)
+    golden.compare(case, pld_ir, tmp_path, steps=golden.filled(case) if case["name"].startswith("Blink") else None)
 
 
 # -- beyond the goldens ----------------------------------------------------------------------

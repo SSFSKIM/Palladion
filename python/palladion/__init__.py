@@ -16,7 +16,8 @@ Importing the package also registers the daemon's measure provider as the defaul
 (`palladion.runner.default_measure_provider`): a scene script that measures a typeset handle
 before `run` gets it at that first measurement, and a provider the script sets wins over it.
 
-And it registers what lets the process end without taking the scene apart (`_leave_the_scene`).
+And it registers what lets the process end without taking the scene apart (`_leave_the_scene`), and in a process
+started on a scene script it begins to look where the script's time goes (palladion/core/watch.py).
 """
 
 import atexit as _atexit
@@ -50,7 +51,11 @@ __all__ = [*_vocabulary_all, "run"]  # `import *` gives the vocabulary and the r
 
 
 def run(scene, argv=None, **kw):
-    """Builds and renders `scene` from a script's command line (palladion.runner.run)."""
+    """Builds and renders `scene` from a script's command line (palladion.runner.run).
+
+    A run whose script took more than 5 s before the build says which of its functions the time went to. One
+    that only computes numbers, a simulation or the light of a mesh, is computed once if it is marked
+    `@P.cached`: later runs read what it gave, until something it computes from changes."""
     from palladion.runner import run as _run
 
     return _run(scene, argv, **kw)
@@ -100,6 +105,10 @@ def _install_exit_hook() -> None:
                 from palladion.runner import exit_on_diagnostic
 
                 exit_on_diagnostic(error, scenes)  # does not return
+        if isinstance(error, ValueError) and "read-only" in str(error):
+            from palladion.results import explain
+
+            explain(error)
         previous(kind, error, tb)
 
     _sys.excepthook = excepthook
@@ -119,8 +128,17 @@ def _register_measure_provider() -> None:
     register_default_measure_provider(_daemon_measure_provider)
 
 
+def _watch_the_script() -> None:
+    from palladion.core import watch
+    from palladion.core.invocation import scene_script
+
+    if scene_script() is not None:
+        watch.begin()
+
+
 _install_exit_hook()
 _register_measure_provider()
+_watch_the_script()
 
 
 # ------------------------------------------------------------------------- the process's end

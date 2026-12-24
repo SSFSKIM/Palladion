@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <system_error>
+#include <thread>
 #include <unordered_map>
 
 #include <blake3.h>
@@ -100,6 +102,29 @@ Hash blake3(std::span<const std::uint8_t> bytes) {
   blake3_hasher_update(&h, bytes.data(), bytes.size());
   Hash out;
   blake3_hasher_finalize(&h, out.bytes.data(), out.bytes.size());
+  return out;
+}
+
+std::vector<Hash> blake3_each(std::span<const std::span<const std::uint8_t>> parts) {
+  std::vector<Hash> out(parts.size());
+  std::size_t bytes = 0;
+  for (const auto& p : parts) bytes += p.size();
+  std::atomic<std::size_t> next{0};
+  const auto work = [&] {
+    for (std::size_t i; (i = next.fetch_add(1, std::memory_order_relaxed)) < parts.size();) out[i] = blake3(parts[i]);
+  };
+  constexpr std::size_t kEach = std::size_t(2) << 20;  // about a millisecond of hashing: what a thread is worth
+  const std::size_t lanes = std::min({bytes / kEach, parts.size(), std::size_t(std::thread::hardware_concurrency()), std::size_t(16)});
+  std::vector<std::thread> pool;
+  for (std::size_t w = 1; w < lanes; ++w) {
+    try {
+      pool.emplace_back(work);
+    } catch (const std::system_error&) {  // no thread to be had: those there are do it
+      break;
+    }
+  }
+  work();
+  for (std::thread& t : pool) t.join();
   return out;
 }
 

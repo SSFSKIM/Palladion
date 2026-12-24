@@ -26,15 +26,17 @@ from typing import NamedTuple
 import numpy as np
 
 from palladion.expr import call_site
+from palladion.mobject.collection import Group
 from palladion.mobject.frame import authored, frame_of, mul
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
-from palladion.mobject.membership import members_now, owner_of, reachable, scene_linear, to_scene
-from palladion.mobject.owner import note_place
+from palladion.mobject.membership import item_group, members_now, owner_of, reachable, scene_linear, to_scene
+from palladion.mobject.placement import put
+from palladion.mobject.plain_reads import placing
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import is_expr
 from palladion.theme.constants import DL, UR
 
-from . import breaking, measure
+from . import breaking, measure, members
 
 SMALLEST = 0.85  # type is set no smaller than this, of the size its author gave it
 _SLACK = 1e-4  # units: the measurements' own roundoff
@@ -94,6 +96,8 @@ def label(mob) -> str:
     source = (getattr(mob, "text", None) or getattr(mob, "tex_string", None)) if isinstance(mob, Typeset) else None
     if source is None:
         key = getattr(mob, "key", None)
+        if key is None and is_group(mob):
+            return members.collection(mob)
         return type(mob).__name__ + (f" {key!r}" if key is not None else "")
     source = " ".join(source.split())
     return f"{type(mob).__name__} '{source if len(source) <= 60 else source[:57] + '...'}'"  # TeX as its author wrote it
@@ -333,12 +337,13 @@ def _moved(glyph) -> bool:
 
 # -- what is fitted ------------------------------------------------------------------------
 # Each has `lacks(scale)`, what is too large with its type at that scale (None where it fits),
-# `set(scale)`, for a scale asked about before, `typed`, whether it holds type, and `nudge`,
-# how far it is moved in from where its extent puts it.
+# `set(scale)`, for a scale asked about before, `typed`, whether it holds type, `nudge`,
+# how far it is moved in from where its extent puts it, and `advice`, what to write in place of
+# what `lacks` last named.
 class _One:
     """A text or an equation on its own."""
 
-    typed, nudge = True, 0.0
+    typed, nudge, advice = True, 0.0, ""
 
     def __init__(self, mob, area, undo, breaks):
         self.type, self.area, self.name = _Type(mob, undo, breaks), area, label(mob) + _at_widest(mob)
@@ -357,7 +362,7 @@ class _One:
 class _Drawing:
     """Anything else that holds type: it is scaled whole, as its type is."""
 
-    typed, nudge = True, 0.0
+    typed, nudge, advice = True, 0.0, ""
 
     def __init__(self, mob, area, undo):
         self.mob, self.area, self.name = mob, area, label(mob) + _at_widest(mob)
@@ -365,6 +370,8 @@ class _Drawing:
         _scale_to(mob, 1.0)
         x0, y0, x1, y1 = _kept_room(mob)
         self.size = x1 - x0, y1 - y0
+        if self.size[0] > area.width + _SLACK:
+            self.advice = keeps_its_lines(mob, area.width)
 
     def lacks(self, scale: float) -> str | None:
         return _over(self.size[0] * scale, self.size[1] * scale, self.area.width, self.area.height)
@@ -385,6 +392,7 @@ class _Stack:
             raise ValueError(f"place({self.name}): a turned or stretched container cannot take the area's width: "
                              "place it first, then turn it")
         self.subject = f"the size of {self.name} in its area"
+        mob._refit()
         mob._guard(self.subject)
         measure.solve(mob, self.subject)  # what the layout refuses is refused before anything changes
         if mob.node.width is None or mob.__dict__.get("_area_width"):
@@ -479,6 +487,7 @@ class _Stack:
     def _misses(self) -> tuple[str | None, np.ndarray, float]:
         """What does not fit, by name; the move that brings the ink inside, where one can; and
         how much too high the whole is."""
+        self.advice = ""
         boxes = measure.solve(self.mob, self.subject)
         x0, y0, x1, y1 = (v * _scene_scale(self.mob) for v in boxes[id(self.mob.node)][:4])
         drawn: list = []  # (item, lower left, upper right)
@@ -504,6 +513,7 @@ class _Stack:
         if said is None and past:
             over, item, side, size, room, what = max(past, key=lambda p: p[0])
             whole = float((top - low)[int(what == "high")])
+            self.advice = keeps_its_lines(item, room) if what == "wide" else ""
             said = _small(item, size, room, what) or (
                 f"too small for {label(item)} in it, which ends {over:.2f} past the area's {side}"
                 + (f": what it draws is {whole:.2f} {what} where there is {room:.2f}" if whole > room + _SLACK else ""))
@@ -531,12 +541,13 @@ class _Stack:
                 elif over <= _SLACK and cell is not None and max(size, needs) > cell * k + _SLACK:
                     size, room = max(size, needs), cell * k
                     over = size - room
-                elif ink is not None and over <= _SLACK:
+                elif ink is not None and over <= _SLACK and not _changed_by_plays(item):
                     # Letters reach a little past the line they stand on, and below and above it.
                     size, room = ink[1][axis] - ink[0][axis], size
                     free = 0.0 if not _has_type(item) else breaking.TOUCH * _em(item) if axis == 0 else float("inf")
                     over = size - room - free
                 if over > _SLACK and said is None:
+                    self.advice = keeps_its_lines(item, room) if what == "wide" else ""
                     said = _small(item, size, room, what) or \
                         f"too small for {label(item)} in it, which sticks out of its {type(box).__name__} by {over:.2f}"
                     high = over if axis else 0.0
@@ -545,6 +556,12 @@ class _Stack:
                 if said is None:
                     said, high = inner, more
         return said, high
+
+
+def _changed_by_plays(item) -> bool:
+    """Whether a play has moved or scaled some of `item` since its layout gave it its slot, which then
+    says nothing of the room it has: only the area does."""
+    return any(h.node is not None and measure.changed_by_plays(h.node) for h in item.get_family())
 
 
 def _ink(item):
@@ -571,6 +588,30 @@ def _small(item, size: float, room: float, what: str) -> str | None:
     return said if size > room + _SLACK else None
 
 
+def is_group(mob) -> bool:
+    """Whether `mob` is a group its author made (`VGroup`, `Group`), no object of a class of its own."""
+    return isinstance(mob, Group) and not getattr(type(mob), "ONE_OBJECT", False)
+
+
+def keeps_its_lines(mob, room: float) -> str:
+    """What to write in place of `mob`, a group wider than `room`, where a text in it that is wider
+    could have broken; "" for anything else."""
+    from palladion.tex.numbers import DecimalNumber
+
+    if not is_group(mob):
+        return ""
+    stack = members_now(mob)
+    while stack:
+        h = stack.pop()
+        if isinstance(h, Typeset):
+            if not isinstance(h, DecimalNumber) and float(h.width) > room + _SLACK:
+                return ('. In a group a text keeps its lines: `P.Flex(*group, direction="column")` in its place breaks '
+                        "each in the room there is")
+        elif is_group(h):
+            stack += members_now(h)
+    return ""
+
+
 def _over(w: float, h: float, width: float, height: float) -> str | None:
     said = [f"{size:.2f} {what} where there is {room:.2f} ({size - room:.2f} too much)"
             for size, what, room in ((w, "wide", width), (h, "high", height)) if size > room + _SLACK]
@@ -584,7 +625,8 @@ def _has_type(mob) -> bool:
 
 def _against(area, side, mob) -> np.ndarray:
     """The shift that puts `mob` against `side` of the area."""
-    at = mob.get_critical_point(side)
+    with placing(mob):
+        at = mob.get_critical_point(side)
     return np.array([(area.x0 + area.x1 + side[0] * area.width) / 2 - at[0],
                      (area.y0 + area.y1 + side[1] * area.height) / 2 - at[1], 0.0])
 
@@ -608,20 +650,19 @@ def _at_widest(mob) -> str:
 
 
 def _box(mob) -> np.ndarray:
-    return np.array([*mob.get_corner(DL)[:2], *mob.get_corner(UR)[:2]], dtype=float)
+    with placing(mob):
+        return np.array([*mob.get_corner(DL)[:2], *mob.get_corner(UR)[:2]], dtype=float)
 
 
 def _grown(number) -> np.ndarray:
     """The box of the widest value a number can show: it grows away from the edge it keeps."""
-    from .columns import _growth, _reading
+    from .columns import _growths
 
     box = _box(number)
     for k in (0, 1):
-        more, (own, sign) = _growth(number, k), _reading(number, k)
-        edge = number.edge_to_fix[own] * sign
-        before = 0.0 if edge < 0 else 1.0 if edge > 0 else 0.5
-        box[k] -= before * more
-        box[k + 2] += (1.0 - before) * more
+        before, after = _growths(number, k)
+        box[k] -= before
+        box[k + 2] += after
     return box
 
 
@@ -635,23 +676,28 @@ def _kept_room(mob) -> np.ndarray:
     return np.concatenate([boxes[:, :2].min(axis=0), boxes[:, 2:].max(axis=0)])
 
 
-def _check_numbers(mob, site, who: str | None = None) -> None:
+def check_start(number, who: str) -> None:
+    """Refuses a number whose value at the start only the build knows."""
+    if number._start_value(number.get_value()) is None:  # `.live` of something: no box of it is a number
+        raise ValueError(
+            f"{who}: {label(number)} follows what another object draws (`.live`), so how wide "
+            "it starts is not known here. Write the line as P.Readout(\"words \", P.DecimalNumber(value, "
+            "value_range=(low, high)), \" words\"), which keeps the room of the widest value and stands still")
+
+
+def _check_numbers(mob, site, who: str | None = None, is_live=_is_live) -> None:
     """Refuses a number that would grow over what stands beside it in `mob`, and says of one
     that gives no range that no room is kept for it."""
     from .ink import pieces
 
-    live = [h for h in mob.get_family() if _is_live(h)]
+    live = [h for h in mob.get_family() if is_live(h)]
     if not live:
         return
     for n in live:
-        if n._start_value(n.get_value()) is None:  # `.live` of something: no box of it is a number
-            raise ValueError(
-                f"{who or f'place({label(mob)})'}: {label(n)} follows what another object draws (`.live`), so how wide "
-                "it starts is not known here. Write the line as P.Readout(\"words \", P.DecimalNumber(value, "
-                "value_range=(low, high)), \" words\"), which keeps the room of the widest value and stands still")
+        check_start(n, who or f"place({label(mob)})")
     parts = pieces(mob)
     for n in parts:
-        if not _is_live(n):
+        if not is_live(n):
             continue
         if n.value_range is None:
             _warn(site, f"{label(n)} changes, and room is kept only for the value it starts at: say how far it goes, "
@@ -661,7 +707,7 @@ def _check_numbers(mob, site, who: str | None = None) -> None:
         for other in parts:
             if other is n:
                 continue
-            box = _grown(other) if _is_live(other) and other.value_range is not None else _box(other)
+            box = _grown(other) if is_live(other) and other.value_range is not None else _box(other)
             if _overlap(most, box) and not _overlap(now, _box(other)):
                 raise ValueError(
                     f"{who or f'place({label(mob)})'}: {label(n)} is {now[2] - now[0]:.2f} wide and grows to {most[2] - most[0]:.2f} "
@@ -674,6 +720,62 @@ def _overlap(a, b) -> bool:
     return bool(np.all(np.minimum(a[2:], b[2:]) - np.maximum(a[:2], b[:2]) > _SLACK))
 
 
+# -- what moves -------------------------------------------------------------------------------
+def _moving(mob, error) -> str | None:
+    """Of `mob`, whose size `error` says cannot be read: which part follows what, and what to
+    write; None where no part's edges follow a value."""
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.plot.functions import ParametricFunction
+
+    from .ink import pieces
+
+    if not (isinstance(error, DiagnosticError) and error.code == "TIME_VARYING_READ" or type(error) is TypeError):
+        return None
+    found = [(p, what) for p in pieces(mob) if not _is_live(p) and (what := _followed(p)) is not None]
+    if not found:
+        return None
+    part, what = next(((p, w) for p, w in found if isinstance(p, ParametricFunction)), found[0])
+    others = f", as {'does' if len(found) == 2 else 'do'} {len(found) - 1} more of its parts" if len(found) > 1 else ""
+    said = (f"it follows {what}" if part is mob else f"{_made(part)} in it follows {what}{others}") + \
+        ", so its edges move and there is no size to fit. "
+    if isinstance(part, ParametricFunction):
+        return said + ("Draw the axes in the area, `ax = P.Axes(..., within=area)`, and plot on them: the curve is then "
+                       "in the area at every value")
+    if isinstance(part, Typeset):
+        return said + ("For words with a changing number place `P.Readout(\"speed \", P.DecimalNumber(x.value, "
+                       "value_range=(0, 10)))`, which keeps the room of its widest value and stands still")
+    return said + ("Place what stands still, `base = area.place(...)` (of a bar that grows, its full length), and then "
+                   "make what moves from its edges, as `P.Dot(P.interpolate(base.get_left(), base.get_right(), x.value))`")
+
+
+def _made(mob) -> str:
+    """`mob` (or a node) by its kind, its key and the line that made it."""
+    name, site = label(mob), getattr(getattr(mob, "node", mob), "site", None)
+    return f"the {name.replace('Tracker', 'ValueTracker') if name.startswith('Tracker') else name}" + (
+        f" of {_at(site)}" if site and site[1] > 0 else "")
+
+
+def _followed(part) -> str | None:
+    """What the edges of `part` follow, for its author; None where they stand still."""
+    from palladion import expr as X
+    from palladion.core import Tracker
+    from palladion.expr import Expr
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.mobject.membership import _OWNER
+    from palladion.timeline.presence import _read_targets, _stated_exprs
+
+    try:
+        exprs = [v for v in (*part.get_corner(DL)[:2], *part.get_corner(UR)[:2]) if isinstance(v, Expr)]
+    except (DiagnosticError, NotImplementedError, TypeError, ValueError):  # its points are the engine's at each frame
+        exprs = _stated_exprs(part.node)
+    if not exprs:
+        return None
+    for target in _read_targets(exprs):
+        made = _made(getattr(target.node, _OWNER, None) or target.node)
+        return made if isinstance(target.node, Tracker) else f"what {made} draws (`.live`)"
+    return "the time" if any(leaf.op == X.Op.Time for e in exprs for leaf in X.leaves(e)) else "a value that changes"
+
+
 # -- the placement -------------------------------------------------------------------------
 def place(area, mob, align, breaks):
     """`Area.place`."""
@@ -682,7 +784,7 @@ def place(area, mob, align, breaks):
     if not isinstance(mob, Mobject) or is_view(mob):
         raise TypeError(f"place takes one object, not {mob!r}: a stack the area sets out is "
                         "`P.Flex(..., direction=\"column\")`, a group kept as it stands `P.VGroup(...)`")
-    owner = owner_of(mob)
+    owner = owner_of(mob) or item_group(mob)
     if isinstance(owner, (_Container, _ItemGroup)):
         raise ValueError(f"place({label(mob)}): it is an item of a container, which places it: place the container "
                          "in the area")
@@ -701,9 +803,10 @@ def place(area, mob, align, breaks):
                          "equation itself")
     _guard_edit(mob)
     site = call_site()
-    _check_numbers(mob, site)
     undo: list = []  # what puts back the placement before this one, if this one is refused
     try:
+        undo += [put_back for n in _live_numbers(mob) if (put_back := n._set_evenly()) is not None]
+        _check_numbers(mob, site)
         if isinstance(mob, Typeset):
             misfit, nudge = _fit(area, _One(mob, area, undo, breaks), site)
         elif isinstance(mob, _Container):
@@ -712,9 +815,11 @@ def place(area, mob, align, breaks):
             misfit, nudge = _fit(area, _Drawing(mob, area, undo), site)
         else:
             misfit, nudge = _fit_picture(area, mob, undo, site)
-    except BaseException:
+    except BaseException as e:
         for put_back in reversed(undo):
             put_back()
+        if (said := _moving(mob, e)) is not None:
+            raise ValueError(f"place({label(mob)}): {said}") from None
         raise
     mob.__dict__.pop("_area_misfit", None)
     if misfit is not None:
@@ -725,20 +830,14 @@ def place(area, mob, align, breaks):
             h = stack.pop()
             h._area_whole = whole
             stack += members_now(h)
-    move = _against(area, side, mob) + nudge
-    mob.shift(move)
+    mob.shift(_against(area, side, mob) + nudge)
     if _live_numbers(mob):  # in from the edge its widest value would pass
         box = _kept_room(mob)
         edges = np.array([area.x0, area.y0, area.x1, area.y1])
         room = edges[2:] - edges[:2] - (box[2:] - box[:2])
         inside = np.where(box[:2] < edges[:2], edges[:2] - box[:2], np.minimum(edges[2:] - box[2:], 0.0))
-        inward = np.array([*np.where(room >= -_SLACK, inside, 0.0), 0.0])
-        mob.shift(inward)
-        move = move + inward
-    if owner is None:
-        for h in reachable([mob]):
-            if h.node is not None and owner_of(h) is None:
-                note_place(h, move)
+        mob.shift(np.array([*np.where(room >= -_SLACK, inside, 0.0), 0.0]))
+    put(mob)
     return mob
 
 
@@ -761,6 +860,7 @@ def _fit(area, job, site) -> tuple[Misfit | None, object]:
     fixed = area.type_scale if job.typed else 1.0
     scale = 1.0 if fixed is None else fixed
     lacks = smallest = job.lacks(scale)
+    advice = job.advice
     needs = scale if lacks is None else None
     if needs is None and job.typed:
         for percent in range(math.ceil(round(scale * 100, 6)) - 1, round(SMALLEST * 100) - 1, -1):
@@ -772,7 +872,7 @@ def _fit(area, job, site) -> tuple[Misfit | None, object]:
         if fixed is None:
             if lacks is not None:
                 _warn(site, f"{job.name} is {lacks}, so type in {area._label()} is set at {needs:g} of its size, this "
-                            "object's and every later one's")
+                            f"object's and every later one's{advice}")
             area.type_scale = needs
             area._settled_by = f"{job.name} at {_at(site)}"
         return None, job.nudge
@@ -784,7 +884,7 @@ def _fit(area, job, site) -> tuple[Misfit | None, object]:
     elif job.typed:
         lacks += f" at type scale {scale:g}"
     job.set(scale)
-    return Misfit(next(_PLACED), id(area), area._call(), site, f"{job.name} in {area._label()} is {lacks}",
+    return Misfit(next(_PLACED), id(area), area._call(), site, f"{job.name} in {area._label()} is {lacks}{advice}",
                   needs), job.nudge
 
 
@@ -820,11 +920,14 @@ def refuse_misfits(handles) -> None:
         if (m := h.__dict__.get("_area_misfit")) is not None:
             found[m] = None
         stack += [h.__dict__.get("_equation"), *(r() for r in h._parents.values())]
-    if not found:
-        return
+    if found:
+        raise misfit_error(sorted(found, key=lambda m: m.site))
+
+
+def misfit_error(misfits: list, more=()):
+    """The report of what did not fit, and `more` lines of it."""
     from palladion.ir.diagnostics import DiagnosticError
 
-    misfits = sorted(found, key=lambda m: m.site)
     several = len(misfits) > 1
     alike = Counter((m.site, m.message) for m in misfits)
     lines = [f"{len(misfits)} object{'s do' if several else ' does'} not fit {'their areas' if several else 'its area'}."]
@@ -833,7 +936,7 @@ def refuse_misfits(handles) -> None:
         mine = [m for m in misfits if m.area == area]
         if all(m.needs is not None for m in mine):
             lines.append(f"  Everything placed there fits with `{mine[0].call.format(min(m.needs for m in mine))}`.")
-    raise DiagnosticError("AREA_MISFIT", "\n".join(lines) + "\n ", *misfits[0].site)
+    return DiagnosticError("AREA_MISFIT", "\n".join([*lines, *more]) + "\n ", *misfits[0].site)
 
 
 __all__ = ["AreaFitWarning", "Misfit", "SMALLEST", "place", "refuse_misfits"]

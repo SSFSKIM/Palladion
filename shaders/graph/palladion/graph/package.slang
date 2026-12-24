@@ -1,11 +1,12 @@
-// Package kernels: the signature per extension point (C12 N3, contract NX6, "Package kernels: the signature per
-// extension point"), in Slang, for N6's builder, C2, C4 and C5. Imported as palladion.graph.package.
+// Package kernels, the engine's side (contract NX6, "Package kernels: the signature per extension point"): the pushed
+// block and the wrappers round an author's type. The interfaces are palladion.shader's (shaders/package), all that an
+// author imports. Imported as palladion.graph.package.
 //
 // 1. The author writes a type; the entry point is the engine's. The author's type implements the extension point's
-//    interface below. The engine's wrapper (dataTexelMain, frameEffectMain, frameFilterMain) is generic over it and
+//    interface. The engine's wrapper (dataTexelMain, frameEffectMain, frameFilterMain) is generic over it and
 //    over the output form's rounding (`Round`, one of kRound*, fixed by the product's form when the kernel is built),
 //    stores the result with that rounding, and is what a pipeline is made from; the author never names an output and
-//    never rounds to the form (a data texel's Texel conforms to IFormTexel, through which the wrapper rounds it).
+//    never rounds to the form (a data texel's Texel conforms to IFormTexel, by which the wrapper rounds it).
 //    A package kernel's module declares its pushed block (PackagePush over its Params) and one entry calling the
 //    wrapper; N6's builder generates those two declarations. One kernel per module (on Metal Slang gives every
 //    entry point all of its module's pushed blocks).
@@ -34,13 +35,11 @@ module package;
 // A sibling import: shaders/graph is not on the shader tool's include path, so a module here imports its neighbours
 // by their own names, and a kernel under shaders/graph imports this one as palladion.graph.package.
 __exported import forms;
+__exported import palladion.shader;  // the interfaces, which authors import alone
 
 public static const uint kPushBytes = 128;
 public static const uint kWrapperBytes = 48;
 public static const uint kParamsBytes = 80;
-
-public typealias Tex2D = DescriptorHandle<Texture2D<float4>>;
-public typealias Tex2DUint = DescriptorHandle<Texture2D<uint>>;
 
 // ---- The output form's rounding -----------------------------------------------------------------------------------
 
@@ -81,41 +80,6 @@ public extension uint4 : IFormTexel {
 }
 public float4 roundForm<let Round : int>(float4 v) { return v.rounded(Round); }
 
-// ---- Extension points -----------------------------------------------------------------------------------------
-
-// Stage 1, a data texel: one texel of a Data product in its declared format (`Texel`: float, float2, float4, uint,
-// uint2, uint4), unrounded: the wrapper rounds it to the product's form. Instance data is a data texel product read as
-// a table: `count` records of `k` texels each, `count` a function of the parameters and never decided on the GPU.
-public interface IDataTexel {
-    associatedtype Params;
-    associatedtype Texel : ITexelElement & IFormTexel;
-    static Texel eval(Params p, uint2 xy, uint2 extent, uint seed);
-}
-
-// Stage 6, a frame effect (pointwise): the pixel centre and its display-linear colour.
-public interface IFrameEffect {
-    associatedtype Params;
-    static float4 eval(Params p, float2 pos, float4 colour, uint seed);
-}
-
-// Stage 6, a frame filter: loads the frame within its declared reach.
-public struct FrameIn {
-    Tex2D frame;
-    int2 centre;
-    int2 last;    // extent - 1
-    int reach;
-    // The frame's display-linear colour at `offset` from the pixel, each component clamped to the declared reach and
-    // the coordinate to the frame's edge: a filter reads nothing beyond what it declared.
-    public float4 load(int2 offset) {
-        const int2 d = clamp(offset, int2(-reach), int2(reach));
-        return frame.Load(int3(clamp(centre + d, int2(0), last), 0));
-    }
-}
-public interface IFrameFilter {
-    associatedtype Params;
-    static float4 eval(Params p, float2 pos, FrameIn frame, uint seed);
-}
-
 // ---- The wrapper's pushed block ---------------------------------------------------------------------------------
 
 // The wrapper's 48 bytes around the author's Params: plain fields first, then Params, then the wrapper's handles
@@ -135,26 +99,27 @@ public struct PackagePush<P, Out : ITexelElement> {
 
 // Each stores its author's result rounded to the output form (`Round`, kRound*), and passes every eval the node's seed.
 
-public void dataTexelMain<K : IDataTexel, let Round : int>(uint2 t, PackagePush<K.Params, K.Texel> p) {
+public void dataTexelMain<K : IDataTexel, let Round : int>(uint2 t, PackagePush<K.Params, K.Texel> p)
+    where K.Texel : IFormTexel {
     if (any(t >= p.extent)) return;
     const uint2 xy = p.origin + t;
     p.output[xy] = K.eval(p.params, xy, p.size, p.seed).rounded(Round);
 }
 
+// The frame's height in its units: that of N3's test scenes. N6's builder writes a scene's own into the kernel's block.
+static const float kFrameHeight = 8.0;
+public FramePoint framePoint(uint2 xy, uint2 size) { return FramePoint(int2(xy), int2(size), kFrameHeight); }
+
 public void frameEffectMain<E : IFrameEffect, let Round : int>(uint2 t, PackagePush<E.Params, float4> p) {
     if (any(t >= p.extent)) return;
     const uint2 xy = p.origin + t;
     const float4 c = p.input.Load(int3(int2(xy), 0));
-    p.output[xy] = E.eval(p.params, float2(xy) + 0.5, c, p.seed).rounded(Round);
+    p.output[xy] = E.eval(p.params, framePoint(xy, p.size), c, p.seed).rounded(Round);
 }
 
 public void frameFilterMain<F : IFrameFilter, let Round : int>(uint2 t, PackagePush<F.Params, float4> p) {
     if (any(t >= p.extent)) return;
     const uint2 xy = p.origin + t;
-    FrameIn f;
-    f.frame = p.input;
-    f.centre = int2(xy);
-    f.last = int2(p.size) - 1;
-    f.reach = int(p.reach);
-    p.output[xy] = F.eval(p.params, float2(xy) + 0.5, f, p.seed).rounded(Round);
+    const FrameIn f = FrameIn(p.input, int2(xy), int2(p.size), int(p.reach));
+    p.output[xy] = F.eval(p.params, framePoint(xy, p.size), f, p.seed).rounded(Round);
 }

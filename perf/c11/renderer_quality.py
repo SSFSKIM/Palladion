@@ -47,15 +47,17 @@ def planes(rgb, w, h):
     return np.concatenate([y*219/255+16, *chroma])
 
 
-def decoded(movie, first, fps, w, h, count=2):
-    """The planes of neighbouring frames as the file holds them. ffmpeg takes the frame nearest to the time asked for, so
-    half a frame early is either of two."""
+def decoded(movie, first, fps, w, h, count=2, bits=8):
+    """The planes of neighbouring frames as the file of so many bits holds them, in codes of 8. ffmpeg takes the frame nearest
+    to the time asked for, so half a frame early is either of two."""
     import numpy as np
 
     raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{max(first-.1, 0)/fps:.6f}", "-i", movie, "-frames:v", str(count),
-                          "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"], check=True, stdout=subprocess.PIPE).stdout
-    require(len(raw) == count*w*h*3//2, f"{movie.name}: not {count} pictures from frame {first}")
-    return np.frombuffer(raw, "u1").reshape(count, -1)
+                          "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", {8: "yuv420p", 10: "yuv420p10le"}[bits], "-"],
+                         check=True, stdout=subprocess.PIPE).stdout
+    codes = np.frombuffer(raw, "<u2" if bits > 8 else "u1")
+    require(len(codes) == count*w*h*3//2, f"{movie.name}: not {count} pictures from frame {first}")
+    return codes.reshape(count, -1)/np.float32(1 << bits-8)
 
 
 def exactly(package, frame, w, h, tmp, env):
@@ -70,8 +72,8 @@ def exactly(package, frame, w, h, tmp, env):
 
 
 def error(package, first, h, tmp, env, movies):
-    """Each pass against the exact area of the same frame, and how its error changes from that frame to the next; and each
-    renderer's finished file against it."""
+    """Each pass against the exact area of the same frame, and how its error changes from that frame to the next; and
+    finished files against it, {pass or other name: its two pictures}."""
     import numpy as np
 
     w = h*16//9
@@ -87,9 +89,9 @@ def error(package, first, h, tmp, env, movies):
         out[name] = dict(mse=float((off[0].astype("f8")**2).mean()), worst=float(worst.max()), over=int((worst > OVER).sum()),
                          at=int(worst.argmax()), step_mse=float(((off[1]-off[0]).astype("f8")**2).mean()),
                          step_worst=float(moved.max()), step_over=int((moved > OVER).sum()), delta_e=seen["delta_e2000"]["max"])
-        if movies:
-            off = [picture.astype("f4")-planes(e, w, h) for picture, e in zip(movies[name], exact)]
-            out[name]["file"] = [float((d.astype("f8")**2).mean()) for d in (off[0][:w*h], off[0][w*h:], (off[1]-off[0])[:w*h])]
+    for name, movie in (movies or {}).items():
+        off = [picture-planes(e, w, h) for picture, e in zip(movie, exact)]
+        out.setdefault(name, {})["file"] = [float((d.astype("f8")**2).mean()) for d in (off[0][:w*h], off[0][w*h:], (off[1]-off[0])[:w*h])]
     return out
 
 
@@ -177,16 +179,17 @@ def study(directory, files, jobs):
             for n, held in zip(shots(), holds)]
 
 
-def score(record, height):
-    """{group: each pass's PSNR over all pixels, share of pixels more than 8 codes off, worst pixel, and the same of the
+def score(record, height, groups=None):
+    """`groups` is {shot: group}, by default the speed page's. {group: each pass's PSNR over all pixels, share of pixels more than 8 codes off, worst pixel, and the same of the
     error's change to the next frame; and in how many shots the new pass has the smaller squared error}."""
     def db(mses):
         return 10*log10(255**2/mean(mses))
 
     out = {}
-    for g in renderer_transfer.GROUPS:
+    group = groups.get if groups else renderer_transfer.group
+    for g in dict.fromkeys(groups.values()) if groups else renderer_transfer.GROUPS:
         mine = {s["shot"]: [r["passes"] for r in s["rows"] if r["height"] == height and "passes" in r]
-                for s in record if renderer_transfer.group(s["shot"]) == g}
+                for s in record if group(s["shot"]) == g}
         mine = {n: rows for n, rows in mine.items() if rows}
         if mine:
             pixels = height*height*16//9

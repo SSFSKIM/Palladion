@@ -19,7 +19,8 @@ def speedinfo(pairs) -> dict:  # the generator's `speedinfo`
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_path) -> None:
-    golden.compare(case, pld_ir, tmp_path, extra={"speedinfo": speedinfo})
+    shows = "ShowIncreasingSubsets" in case["name"]  # which fills nothing that was made without a fill
+    golden.compare(case, pld_ir, tmp_path, steps=golden.filled(case) if shows else None, extra={"speedinfo": speedinfo})
 
 
 def test_run_time_and_rate_are_manims_as_executed() -> None:

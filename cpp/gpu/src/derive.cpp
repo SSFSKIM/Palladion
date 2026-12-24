@@ -5,8 +5,11 @@
 
 namespace palladion::gpu::detail {
 
-uint32_t accessOf(uint32_t stages, bool read, bool write) {
+uint32_t accessOf(uint32_t stages, bool read, bool write, bool structure) {
     uint32_t a = 0;
+    if (structure) return (read ? kAccStructureRead : 0) | (write ? kAccStructureWrite : 0);
+    if (stages & kStageStructure)
+        a |= (read ? kAccShaderRead : 0) | (write ? kAccStructureRead | kAccStructureWrite : 0);
     if (stages & (kStageCompute | kStageVertex | kStageFragment | kStageTile))
         a |= (read ? kAccShaderRead : 0) | (write ? kAccShaderWrite : 0);
     if (stages & kStageColorTarget) a |= (read ? kAccColorRead : 0) | (write ? kAccColorWrite : 0);
@@ -126,6 +129,7 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
                 }
             }
             ps.firstSeed = uint32_t(d.seeds.size());
+            if (pd.flags & kPassBuildPinned) ps.upload = {kStageCopy, kAccCopyWrite, kStageStructure, kAccShaderRead};
             for (uint32_t i = pd.firstUse; i < pd.firstUse + pd.useCount; ++i) {
                 const UseDecl& u = g.uses[i];
                 SlotFacts& f = d.slots[u.slot];
@@ -134,7 +138,8 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
                 if (u.access == Access::ReadWrite && u.stages == kStageCompute) f.bumpHeader = true;
                 if (u.stages == 0) continue;  // a hand-off's use: its reader is outside the queue
                 const bool read = u.access != Access::Write, write = u.access != Access::Read;
-                const uint32_t access = accessOf(u.stages, read, write);
+                const bool structure = g.slots[u.slot].kind == SlotKind::Structure;
+                const uint32_t access = accessOf(u.stages, read, write, structure);
                 SlotState& s = st[u.slot];
                 if (write) {
                     for (int o = 0; o < kOrigins; ++o)
@@ -159,7 +164,8 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
                 SlotState& s = st[u.slot];
                 if (write) {
                     s.group[kSameEncoder].writeStages |= u.stages;
-                    s.group[kSameEncoder].writeAccess |= accessOf(u.stages, false, true);
+                    s.group[kSameEncoder].writeAccess |=
+                        accessOf(u.stages, false, true, g.slots[u.slot].kind == SlotKind::Structure) & kAccWrites;
                     s.visible.clear();  // a new write is visible to no one yet
                     d.slots[u.slot].lastWritePass = int32_t(p);
                     d.slots[u.slot].lastWriteSegment = int32_t(seg);
@@ -296,7 +302,8 @@ void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncM
     } else {
         Dep same = ps.dep[kSameEncoder], earlierEncoder = ps.dep[kEarlierEncoder];
         if (mutation == Mutation::InList) same = earlierEncoder = {};
-        const Dep outside = outsideDep(d, p, mutation, seeds);
+        Dep outside = outsideDep(d, p, mutation, seeds);
+        if (mutation != Mutation::Upload) outside.merge(ps.upload);
         if (d.api == Api::Vulkan) {
             // Vulkan: every dependency of the pass, inside its list and outside it, merged into one barrier before it.
             Dep all = same;
