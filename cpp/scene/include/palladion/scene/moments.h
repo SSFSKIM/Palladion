@@ -27,14 +27,20 @@ inline constexpr std::size_t kMostMoments = 8;
 std::vector<std::shared_ptr<const OverlayStep>> overlay_moments(const FrameDescription& two, double pixels_per_unit,
                                                                 const PathExtent& extent);
 
+/// A flat thing's matrix with a thickness, or one that has a volume as it is: of the points of the plane it says the same,
+/// and it has an inverse.
+std::array<double, 16> thickened(const std::array<double, 16>&);
+
 /// Where something is that two of its places tell, `a` a quarter into the shutter and `b` three quarters.
 class Between {
  public:
   using Place = std::array<double, 16>;  // affine, column after column
   /// `step`: what the times asked for are whole multiples of, 1, 2 or 4 sixteenths of the shutter.
   Between(const Place& a, const Place& b, int step = 1);
+  Between(const Pose& a, const Pose& b, int step = 1);
   /// `sixteenths` of the shutter after its start, 0 to 16.
   Place at(int sixteenths) const;
+  Pose pose(int sixteenths) const;
 
  private:
   using Three = std::array<double, 9>;  // three rows of three

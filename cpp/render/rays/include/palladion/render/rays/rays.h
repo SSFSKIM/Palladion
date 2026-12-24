@@ -28,8 +28,10 @@
 // kernel that draws it knows.
 //
 // When. The shutter has kMoments moments, and a ray belongs to one: its mask is 1 << moment. Moment m shows the scene
-// as the frame's step moment_step(m, steps) does. What stands still in the shutter is there once, for every ray; what
-// moves is there once for each place it takes. Without blur a ray may use any mask but 0.
+// as the frame's step moment_step(m, steps) does; or, of a frame described at two steps, where the two tell that things
+// are at the moment's own middle (`Choice::between`, scene/moments.h), but for what changes its shape, whose shapes there
+// are two of. What stands still in the shutter is there once, for every ray; what moves is there once for each place it
+// takes. Without blur a ray may use any mask but 0.
 //
 // Nodes, all of data and all Shared, so that a frame or a worker reads what another built:
 //   kMeshRays     a mesh's structure, by the mesh's hash: compacted where it is published and large enough to be worth
@@ -45,6 +47,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -54,6 +57,7 @@
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/view3d/mesh.h"
 #include "palladion/scene/description.h"
+#include "palladion/scene/moments.h"
 
 namespace palladion::render::rays {
 
@@ -71,6 +75,20 @@ constexpr std::uint32_t moment_step(std::uint32_t m, std::uint32_t steps, std::u
 }
 /// The steps that moments show, ascending, each once.
 std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t moments = kMoments);
+
+/// Where a draw is at every moment, as `Choice::between` has it.
+class Places {
+ public:
+  explicit Places(const scene::Draw3&, std::uint32_t moments = kMoments);
+  /// Moments of one number show the same place.
+  std::uint32_t number(std::uint32_t moment) const;
+  scene::Pose at(std::uint32_t moment) const;
+
+ private:
+  const scene::Draw3& draw_;
+  std::uint32_t moments_;
+  std::optional<scene::Between> way_;
+};
 
 /// One instance as the frame's stream holds it, for scene.slang's csPlace.
 struct Placed {
@@ -114,12 +132,13 @@ struct Casters {
   enum class Kind : std::uint8_t { Both, Opaque, Translucent };
   struct Choice {
     bool blockers = false;
+    bool between = false;
     Kind kind = Kind::Both;
     std::span<const std::uint8_t> only{};
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
   };
   static bool blocks(const scene::Draw3&, bool blockers);
-  /// Null where there are none. `steps`: the preset's shutter steps.
+  /// Null where there are none. `steps`: those that the frame is described at.
   static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription>, std::uint32_t steps,
                                            std::uint32_t moments, const Choice&);
   static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription> d, std::uint32_t steps, std::uint32_t moments = kMoments) {

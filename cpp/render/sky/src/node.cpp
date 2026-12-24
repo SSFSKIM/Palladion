@@ -507,7 +507,7 @@ Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPres
   Lit l;
   const auto& settings = *preset.table.settings;
   l.settings_ = settings, l.divide_ = divide_of(preset);
-  Casting c = Casting::of(d, settings.shutter_steps, bytes);
+  Casting c = Casting::of(d, U(scene::scene3_steps(*d)), bytes);
   l.all_ = std::move(c.all), l.moving_ = std::move(c.moving), l.still_ = std::move(c.still), l.moved_ = c.moves;
   l.d_ = d;
   if (!l.all_) return l;

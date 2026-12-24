@@ -54,18 +54,19 @@ Brought join(std::span<const Brought> all);
 // moves is a kept picture (scene::Worker::describe), as the frames of a preset are that keeps_layers.
 // `size`: the picture's, where engine.shutter may draw it: then a frame that it draws, and one whose 3D stands still, are
 // described at two moments only, a quarter and three quarters into the shutter, and the overlay is placed at as many as it
-// needs (scene/moments.h). Which frames these are follows from the frame alone.
+// needs (scene/moments.h). `lit`: so are those whose light is drawn. Which frames these are follows from the frame alone.
 struct Blur {
   eval::Shutter shutter;
   bool only_3d = false;
   bool layers = false;
   std::array<std::uint32_t, 2> size{};
+  bool lit = false;
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);
 bool keeps_layers(const graph::ResolvedPreset&);
-// Blur::size of a job whose frames may have two views.
-std::array<std::uint32_t, 2> blurred_size(const graph::ResolvedPreset&, bool two_views);
+// How a job describes its frames; `two_views`: they may have two.
+Blur blur_of(const graph::ResolvedPreset&, const graph::RegistrySnapshot&, bool only_3d, bool keeps, bool two_views);
 
 // A worker that describes frames so. Which of the two a frame takes follows from the frame alone.
 class Describer {
@@ -131,9 +132,9 @@ class FrameMaker final {
       regions::ResourceFn resources, const Brought& brought) const;
 
   const graph::TodayRoots& roots() const { return roots_; }
-  const graph::ResolvedPreset& preset() const { return *preset_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
   bool keeps() const { return layers_ != nullptr; }  // whether frames read kept layers (keeps_layers)
+  Blur blur() const { return blur_of(*preset_, *registry_, flat(), keeps(), roots_.two_views && !roots_.ids); }
   bool flat() const { return flat_ != nullptr; }  // whether frames with nothing in the 3D pass have a preset of their own
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
 

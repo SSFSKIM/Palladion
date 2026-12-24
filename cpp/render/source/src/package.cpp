@@ -17,6 +17,7 @@
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/exprnodes/frame_data.h"
+#include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/package/node.h"
@@ -73,9 +74,24 @@ bool has_3d(const scene::FrameDescription& d) { return d.scene3 && (!d.scene3->r
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
     : scene_(std::move(scene)), worker_(scene_, options) {}
 
-std::array<std::uint32_t, 2> blurred_size(const graph::ResolvedPreset& preset, bool two_views) {
-  if (!two_views || preset.group(view3d::kShutter).empty()) return {};
-  return {preset.table.settings->output_width, preset.table.settings->output_height};
+Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, bool only_3d, bool keeps, bool two_views) {
+  const auto& settings = *preset.table.settings;
+  Blur out{eval::Shutter::of(settings), only_3d, keeps};
+  if (!two_views || preset.group(view3d::kShutter).empty()) return out;
+  out.size = {settings.output_width, settings.output_height};
+  out.lit = registry.kind(view3d::kShutterLookup) != nullptr;
+  return out;
+}
+
+// Whether a lit frame's light can be drawn from two moments: rays ask at every eighth of the shutter, and where a thing
+// stands there the two tell; not what shape it has, nor when a lamp that changes does so.
+static bool light_of_two(const scene::FrameDescription& d) {
+  if (scene::light_steps(*d.scene3).value_or(2) > 1) return false;
+  return std::ranges::none_of(d.scene3->runs, [](const auto& placed) {
+    return placed.run->formula && placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& w) {
+      return w.domain == schema::RadiometricDomain::SceneReferred && w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1;
+    });
+  });
 }
 
 static std::optional<std::array<float, 4>> extent_of(std::span<const std::uint8_t> path) {
@@ -97,10 +113,8 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, blur.layers);
   if (!two || later.has_errors()) return nullptr;
   const bool still = scene::scene3_steps(*two) == 1;
-  // The rays that light a moving frame ask for its every step.
-  if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]) || two->around ||
-                 shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)))
-    return nullptr;
+  if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
+  if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two))) return nullptr;
   auto steps = scene::overlay_moments(*two, double(blur.size[1]) / two->view->frame_size[1], [&](const ir::Hash& path) {
     const auto [at, is_new] = extents_.try_emplace(path);
     if (is_new) at->second = extent_of(resources_of(scene_)(path));
@@ -245,9 +259,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   return maker_.make(
       name,
       [&](ir::Diagnostics& diagnostics) {
-        const graph::TodayRoots& roots = maker_.roots();
-        const Blur blur{eval::Shutter::of(maker_.settings()), maker_.flat(), maker_.keeps(), blurred_size(maker_.preset(), roots.two_views && !roots.ids)};
-        return workers_->describe(frame, blur, diagnostics);
+        return workers_->describe(frame, maker_.blur(), diagnostics);
       },
       resources_of(workers_->scene), workers_->brought);
 }
@@ -309,6 +321,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   auto roots = roots_;
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
+  const bool two = looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup) &&
+                   view3d::shutter_draws(*description, settings.output_width, settings.output_height);
   // Of all the scenes for rays, so that they cut what stands together in the same way and share its structures.
   const auto mesh_bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
   rays::Scenes casters;
@@ -331,7 +345,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
       choice.bytes = mesh_bytes;
-      casters = rays::Scenes::of(description, settings.shutter_steps, choice);
+      choice.between = two;  // each view asks at every moment; one of a step's own asks at that
+      casters = rays::Scenes::of(description, std::uint32_t(scene::scene3_steps(*description)), choice);
     }
     if (casters.opaque || casters.translucent)
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
@@ -389,8 +404,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return data.view;
   };
   // How far a moving frame's two views reach past it is known before they are nodes.
-  if (looked_up(*description, roots) && (roots.lit || roots.wide[0]) && registry_->kind(view3d::kShutterLookup) &&
-      view3d::shutter_draws(*description, settings.output_width, settings.output_height)) {
+  if (two && (roots.lit || roots.wide[0])) {
     try {
       data.shutter = std::make_shared<const view3d::ShutterData>(view_of(), true);
       roots.wide = {settings.output_width + 2 * data.shutter->margin, settings.output_height + 2 * data.shutter->margin};

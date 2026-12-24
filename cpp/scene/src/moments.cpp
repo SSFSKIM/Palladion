@@ -163,8 +163,50 @@ bool root(const Three& whole, Three& on, Three& back) {
 
 }  // namespace
 
+std::array<double, 16> thickened(const std::array<double, 16>& m) {
+  using V3 = std::array<double, 3>;
+  const V3 c[3] = {{m[0], m[1], m[2]}, {m[4], m[5], m[6]}, {m[8], m[9], m[10]}};
+  const auto cross = [](const V3& x, const V3& y) { return V3{x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]}; };
+  double most = 0;
+  for (const V3& v : c) most = std::max(most, std::hypot(v[0], v[1], v[2]));
+  const V3 n = cross(c[1], c[2]);
+  if (std::fabs(c[0][0] * n[0] + c[0][1] * n[1] + c[0][2] * n[2]) > 1e-9 * most * most * most) return m;
+  // The directions that the matrix loses, and that no point of the surface has: the longest of the cross products.
+  const auto lost = [&](const V3 (&v)[3]) {
+    V3 best{};
+    double longest = 0;
+    for (int i = 0; i < 3; ++i) {
+      const V3 x = cross(v[i], v[(i + 1) % 3]);
+      if (const double l = std::hypot(x[0], x[1], x[2]); l > longest) longest = l, best = {x[0] / l, x[1] / l, x[2] / l};
+    }
+    return best;
+  };
+  const V3 rows[3] = {{m[0], m[4], m[8]}, {m[1], m[5], m[9]}, {m[2], m[6], m[10]}};
+  const V3 normal = lost(c), given = lost(rows);
+  std::array<double, 16> out = m;
+  for (std::size_t r = 0; r < 3; ++r)
+    for (std::size_t k = 0; k < 3; ++k) out[4 * k + r] += most * normal[r] * given[k];
+  return out;
+}
+
+static Between::Place place_of(const Pose& p) {
+  Between::Place out;
+  std::ranges::copy(p.turn, out.begin());
+  std::ranges::copy(p.at, out.begin() + 12);
+  return out;
+}
+Between::Between(const Pose& a, const Pose& b, int step) : Between(place_of(a), place_of(b), step) {}
+Pose Between::pose(int sixteenths) const {
+  const Place p = at(sixteenths);
+  Pose out;
+  std::ranges::transform(p, out.turn.begin(), [](double x) { return float(x); });
+  out.turn[12] = out.turn[13] = out.turn[14] = 0;
+  std::copy_n(p.begin() + 12, 3, out.at.begin());
+  return out;
+}
+
 Between::Between(const Place& a, const Place& b, int step) : a_(a), b_(b) {
-  on_[3] = mul(about_origin(b), inverse(about_origin(a)));
+  on_[3] = mul(about_origin(thickened(b)), inverse(about_origin(thickened(a))));
   for (int k = 3; k-- > 0 && 1 << k >= step && !straight_;) straight_ = !root(on_[k + 1], on_[k], back_[k]);
 }
 

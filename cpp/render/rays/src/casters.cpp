@@ -170,6 +170,18 @@ std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t momen
   return out;
 }
 
+Places::Places(const scene::Draw3& d, std::uint32_t moments) : draw_(d), moments_(moments) {
+  if (d.model.size() == 2 && (d.kind == scene::Draw3::Kind::Mesh || leaf_steps(d.kernel) < 2)) way_.emplace(d.model[0], d.model[1]);
+}
+std::uint32_t Places::number(std::uint32_t moment) const {
+  if (way_) return moment * moments_ / kMoments;
+  return draw_.model.size() == 1 ? 0 : moment_step(moment, std::uint32_t(draw_.model.size()), moments_);
+}
+scene::Pose Places::at(std::uint32_t moment) const {
+  const std::uint32_t n = number(moment);
+  return way_ ? way_->pose(int((2 * n + 1) * 8 / moments_)) : draw_.model.at(n);
+}
+
 bool Casters::blocks(const scene::Draw3& d, bool blockers) {
   return d.domain == schema::RadiometricDomain::SceneReferred && (d.casts_shadows || (blockers && !d.translucent));
 }
@@ -249,16 +261,20 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       out->parts.push_back(std::move(part));
     };
     if (!mesh) at = moment_steps(of_leaves, moments);
+    std::optional<Places> places;
+    if (choice.between) places.emplace(draw, moments);
     const std::size_t from = out->placed.size();
     for (std::uint32_t m = 0; m < kMoments;) {
       const auto shows = [&](std::uint32_t at_moment) {
-        return std::pair{draw.model.size() == 1 ? 0 : moment_step(at_moment, steps, moments), moment_step(at_moment, of_leaves, moments)};
+        const std::uint32_t place = places ? places->number(at_moment) : draw.model.size() == 1 ? 0 : moment_step(at_moment, steps, moments);
+        return std::pair{place, moment_step(at_moment, of_leaves, moments)};
       };
       const auto now = shows(m);
+      const std::uint32_t moment = m;
       std::uint32_t mask = 0;
       for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
       Placed p;
-      if (!instance_transform(seen_from(draw.model.at(now.first), origin), p.transform)) continue;
+      if (!instance_transform(seen_from(places ? places->at(moment) : draw.model.at(now.first), origin), p.transform)) continue;
       name();
       std::uint32_t ordinal = 0;
       if (of_leaves > 1) ordinal = std::uint32_t(std::ranges::find(at, now.second) - at.begin());

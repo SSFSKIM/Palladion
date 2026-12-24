@@ -401,7 +401,7 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
   render_epoch = source::render_epoch(build_id(q), *drawing.registry, *g.device);
   device = gpu::backendName(g.device->facts().backend) + (" " + g.device->facts().adapter);
-  blur = {eval::Shutter::of(*preset->table.settings), how.only_3d, source::keeps_layers(*preset), source::blurred_size(*preset, how.two_views)};
+  blur = source::blur_of(*preset, *drawing.registry, how.only_3d, source::keeps_layers(*preset), how.two_views);
   lap("preset");
 }
 

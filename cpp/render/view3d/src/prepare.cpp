@@ -537,36 +537,6 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
 }  // namespace
 
 namespace {
-// A flat object's matrix with a thickness, which keeps its plane: what it says of the points of the plane is the same.
-M4 solid(M4 a) {
-  std::array<double, 3> c[3];
-  double size[3], most = 0;
-  for (int k = 0; k < 3; ++k) {
-    c[k] = {a.at(0, k), a.at(1, k), a.at(2, k)};
-    size[k] = std::hypot(c[k][0], c[k][1], c[k][2]);
-    most = std::max(most, size[k]);
-  }
-  if (std::fabs(det3(a)) > 1e-9 * most * most * most) return a;
-  const auto cross = [](const auto& x, const auto& y) {
-    return std::array<double, 3>{x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]};
-  };
-  // The directions that the matrix loses, and that no point of the surface has: the longest of the cross products.
-  const auto lost = [&](const std::array<double, 3> (&v)[3]) {
-    std::array<double, 3> best{};
-    double longest = 0;
-    for (int i = 0; i < 3; ++i) {
-      const auto n = cross(v[i], v[(i + 1) % 3]);
-      if (const double l = std::hypot(n[0], n[1], n[2]); l > longest) longest = l, best = {n[0] / l, n[1] / l, n[2] / l};
-    }
-    return best;
-  };
-  const std::array<double, 3> rows[3] = {{a.at(0, 0), a.at(0, 1), a.at(0, 2)}, {a.at(1, 0), a.at(1, 1), a.at(1, 2)}, {a.at(2, 0), a.at(2, 1), a.at(2, 2)}};
-  const auto normal = lost(c), given = lost(rows);
-  for (int r = 0; r < 3; ++r)
-    for (int k = 0; k < 3; ++k) a.at(r, k) += most * normal[size_t(r)] * given[size_t(k)];
-  return a;
-}
-
 M4 mix(const M4& a, const M4& b, double t) {
   M4 m;
   for (int r = 0; r < 4; ++r)
@@ -610,7 +580,7 @@ struct Way {
   template <class F>
   Places of_model(bool moves, const F& model) const {  // model(step), of the steps that are described
     if (!moves) return {{model(0), model(0)}};
-    if (two) return between(solid(model(0)), solid(model(1)));
+    if (two) return between(model(0), model(1));
     return {{model(ends[0]), model(ends[1])}};
   }
   Places of_draw(const scene::Scene3& s, const scene::Draw3& d) const {
@@ -665,7 +635,7 @@ std::vector<DrawMotion> prepare_motion(const scene::FrameDescription& d, uint32_
     if (!moves && cameras.size() == 1) return;
     Way::Places place;
     M4 now;  // pixels to the draw's own
-    if (moves) place = way.of_model(true, model), now = mul(inverse(solid(model(at))), unview);
+    if (moves) place = way.of_model(true, model), now = mul(inverse(M4{scene::thickened(model(at).m)}), unview);
     for (int e = 0; e < 2; ++e) {
       const M4 m = moves ? mul(way.there[e], mul(place.at[e], now)) : still[e];
       auto* row = out[i].end[e];
