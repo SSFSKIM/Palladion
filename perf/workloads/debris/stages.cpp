@@ -132,6 +132,7 @@ class Jobs {
     if (!base) {
       source::Parts parts;
       parts.overlay = "coverage2d", parts.two_views = g.two_views, parts.layers = parts.cards = cards_read();
+      parts.rays = device_.facts().rays.enabled;
       base = source::make_registry(device_.deviceClass(), parts);
     }
     Made made;
@@ -524,6 +525,7 @@ int main(int argc, char** argv) try {
     if (device) return;
     gpu::DeviceOptions o;
     o.submissionTiming = true, o.timestampsPerList = 4096;
+    o.rays = true;  // where it has them, as the daemon's: without, a scene is drawn without its shadows
     if (const char* kept = std::getenv("PALLADION_STAGES_PIPELINES")) o.pipelineCache = kept;
     if (const char* adapter = std::getenv("PALLADION_GPU_ADAPTER")) o.adapter = adapter;
     std::string why;

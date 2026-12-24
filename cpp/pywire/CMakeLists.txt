@@ -1,8 +1,8 @@
 # The compiled writer of a scene's wire (edit-preview): the Python extension `_palladion_wire`, which
 # python/palladion/ir/builder.py loads from this build when it was built for the schema_fb.py beside it. The SDK
 # runs without it, on flatbuffers' own Python writer, and writes the same bytes.
-pld_library(pld_pywire SOURCES src/builder.cpp src/normals.cpp)
-pld_test(pld_pywire_test SOURCES tests/builder_test.cpp DEPS pld_pywire)
+pld_library(pld_pywire SOURCES src/builder.cpp src/normals.cpp src/smooth.cpp)
+pld_test(pld_pywire_test SOURCES tests/builder_test.cpp tests/smooth_test.cpp DEPS pld_pywire)
 
 # A sanitized extension cannot be loaded by an uninstrumented Python: there the core's own test covers it.
 if(NOT PALLADION_SANITIZE AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
