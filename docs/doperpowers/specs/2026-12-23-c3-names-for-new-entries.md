@@ -155,7 +155,7 @@ scene.play(shot)                                                  # what scene.v
 scene.add(P.VideoMobject(shot, width=4))                          # or stands there
 ```
 
-What the author writes decides, and never what else is in the scene. `duration` is readable; `time=` is the second of the file it shows, by any value.
+What the author writes decides, and never what else is in the scene. `lake.end` is a point of the timeline (`P.FadeOut(lake).at(lake.end - 1)`), `duration` a number. `time=` with a number goes to that second of the file and plays on; with a value it takes over.
 
 **What a film claims** (agreed with C8 on 2026-12-25; being built; [the page](2026-12-25-what-a-film-claims.md)). `source=` (a name, a `P.Source`, a list) and `unit=` where numbers and pictures come in; `scene.claim(sentence, "measured" | "computed" | "interpolated" | "staged" | "not established" | "left out", source=, model=, about=, value=, valid_for=, outside=, changed=, checked=)`; `scene.sources()` for the credits.
 
@@ -171,6 +171,10 @@ world = P.WorldMap("equal earth", color_by=emissions, palette="viridis", color_r
 `zoom`, `tilt`, `roll`; `earth["Korea"]`, `earth["Asia"]`, `earth.point_at(P.Place("Seoul"))`, `P.Place(lat=, lon=)`, `earth.route(a, b, height=)`, `earth.label("Brazil")`, `region=`, `language=`, `borders_by="Korea"`, `borders="my.geojson"`. `P.FieldPaint(field, palette=, color_range=)` is the flat picture of a field and goes wherever a colour goes (C3, after the field).
 
 **Surfaces that answer light with colours of their own** (2026-12-25, for C12-package-shaders). `P.ShaderMaterial("bay.slang", "Wall", lamps=[sun], ...)`, and without Slang `P.PaintedMaterial("#c79db4", lamp=sun, shade="#463e73")`, where one colour is enough and the others follow from it as with `fox.set_light` on a drawing; by hand a list of two to eight colours, deepest shade first, with `edges=`, `softness=`, `fill=`, `grain=`. Shown as written, whatever the look.
+
+**Names on the parts of a thing in space** (2026-12-25, for `C3-names-in-space`, which builds them). `names = scene.camera.labels({heart["aorta"]: "Aorta", skull.point_at((.2, -.9, 1.1)): "Nasal bone"})`, the plural of `camera.label`: they stand in margins left and right, or `beside=True`; a name goes while its part is hidden, or stays at `hidden_opacity=.35`. `names["Aorta"].seen` is a value from 0 to 1. `thing.point_at((x, y, z))` is a spot in the thing's own space that goes along with it.
+
+**What flows along a path** (2026-12-25; C3 builds it on `c3/flow`). `P.Flow(cell, along=vessel, count=260, speed=1.2)`: an ordinary object of many, as `P.Copies`, with `gap=` or `count=`, `evenly=`, `offset=`, `width=`, `turn=`, `full=False` and `stop()`; `speed` is in units a second along the line. Beneath it `curve.at(share=)` and `curve.at(distance=)`, with `.place`, `.turn`, `.beside(offset)`, live.
 
 **The finish of the picture** (words agreed with C4 on 2026-12-24; being built by C4). They are the camera's, plain or animated, and the same words serve a whole film where `look` is given:
 
