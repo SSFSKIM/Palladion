@@ -19,7 +19,7 @@ bool same_bits(double a, double b) {
 }
 
 /// A formula with something of each kind in it: what reads no Param, what does, a branch, a loop, a pole.
-std::vector<E> formula(GraphBuilder& b, bool width) {
+std::vector<E> formula(Builder& b, bool width) {
   using O = ExprOp;
   const E u = b.param(0), v = b.param(1), w = b.param(2), t = b.time();
   const E turn = b.op(O::Mul, b.op(O::Sin, t), b.constant(0.7));
