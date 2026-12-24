@@ -18,6 +18,7 @@ from palladion.timeline.animation import Animation, Change, _Anchor
 
 from . import walk as G
 from .figure import Rig
+from .paces import PACES, Going, Legs, Paces
 from .places import is_place
 from .reads import current_value, now
 from .pose import Pose, act
@@ -202,14 +203,17 @@ class Walk(Animation):
             raise TypeError(f"a walk is a rig's, not a {type(rig).__name__}'s")
         if (to is None) == (by is None):
             raise ValueError("a walk goes `to` a place or `by` a distance: say one of them")
-        if isinstance(mood, str) and mood not in G.GAITS:
+        ways, kind = (PACES, Paces) if isinstance(rig.limbs, Legs) else (G.GAITS, G.Gait)
+        if isinstance(mood, str) and mood not in ways:
             import difflib
 
-            near = difflib.get_close_matches(mood, G.GAITS, 3)
-            raise ValueError(f"no way of walking is called {mood!r}: " + (f"did you mean {_list(near)}?" if near else f"there are {_list(G.GAITS)}"))
-        how = G.GAITS[mood] if isinstance(mood, str) else mood
-        if odd := set(gait) - {f.name for f in dataclasses.fields(G.Gait)}:
-            raise TypeError(f"Walk({sorted(odd)[0]}=...): a walk takes {_list(f.name for f in dataclasses.fields(G.Gait))}")
+            near = difflib.get_close_matches(mood, ways, 3)
+            raise ValueError(f"no way of walking is called {mood!r}: " + (f"did you mean {_list(near)}?" if near else f"there are {_list(ways)}"))
+        how = ways[mood] if isinstance(mood, str) else mood
+        if not isinstance(how, kind):
+            raise TypeError(f"mood: this figure goes on {'four legs, by a `Paces`' if kind is Paces else 'two legs, by a `Gait`'}, not {how!r}")
+        if odd := set(gait) - {f.name for f in dataclasses.fields(kind)}:
+            raise TypeError(f"Walk({sorted(odd)[0]}=...): a walk takes {_list(f.name for f in dataclasses.fields(kind))}")
         how = (how if push == 1 else how.pushed(push)).but(**gait)
         if by is None:
             p = to.get_center() if isinstance(to, Mobject) else as_point(to, "Walk.to")
@@ -251,7 +255,8 @@ class Walk(Animation):
         if before is not None:
             walk = before._walk.then(by, self._how, **self._more)
         else:
-            walk = G.Walk(rig.skeleton, by, self._how, sole=rig._sole, ground=self._ground, begins=None, row=row if off else None, **self._more)
+            walk = Going(rig.limbs, by, self._how, ground=self._ground, row=row if off else None, first=self._more["first"]) if isinstance(rig.limbs, Legs) else \
+                G.Walk(rig.skeleton, by, self._how, sole=rig._sole, ground=self._ground, begins=None, row=row if off else None, **self._more)
         # `far`: how far the figure is then from where it was drawn, along the ground.
         self.__dict__.update(_walk=walk, _from=walk.stops[-2], _was=row, _broke_off=off, far=float(walk.parts[-1].falls[-1]),
                              steps=walk.parts[-1].steps, seconds=walk.seconds(len(walk.parts) - 1))

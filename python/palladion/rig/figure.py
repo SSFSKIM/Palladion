@@ -28,6 +28,7 @@ from .chain import Chain
 from .drawn import Drawings
 from .head import Face
 from .loose import Stage, bone
+from .paces import Legs
 from .parts import Bent, Carried, Limb, bend, bent_by, dots, map_of, outline_of, outlines, part_called
 from .places import is_place
 from .points import Joint, Mark
@@ -505,7 +506,7 @@ class Rig(Posed):
     def limbs(self) -> Limbs:
         """Which of its chains are its legs, its arms and its back."""
         if self._limbs is None:
-            self._limbs = Limbs(self.skeleton)
+            self._limbs = Legs.of_figure(self.skeleton) or Limbs(self.skeleton)
         return self._limbs
 
     def _step(self, name: str) -> ValueTracker:
