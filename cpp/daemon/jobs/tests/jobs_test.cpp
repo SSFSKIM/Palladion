@@ -615,6 +615,11 @@ TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   EXPECT_NE(what([&](et::Package& p, std::uint32_t) {
               node(p, p.mesh(0)).kind.AsSurface()->lines = std::make_unique<S::SurfaceLinesT>();
             }).find("has lines drawn on it"), std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t) {
+              auto by = std::make_unique<S::ColorByT>();
+              by->value = S::SurfaceValue::Vertex;
+              node(p, p.mesh(0)).kind.AsSurface()->color_by = std::move(by);
+            }).find("a number of its own"), std::string::npos);
 }
 
 // Shadows are the loop's where its device traces rays, and nobody's elsewhere: a Mac draws the scene as it did.

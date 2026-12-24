@@ -167,6 +167,49 @@ TEST(ColorBy, ASnapshotOfAValueThatIsNotDrawnIsRefused) {
   EXPECT_NE(says([](S::ValueColorT& c) { c.stops->places[1] = 2; }).find("color_by.stops"), std::string::npos);
 }
 
+TEST(ColorBy, AFormulasOwnNumberIsMeasuredAndIsAnOutputOfItsKernel) {
+  Package s;
+  const std::uint32_t n = sheet(s, [](Builder&, E u, E) { return u; });
+  color(s, n, V::Formula).formula = (s.b.param(1) * 10 + s.b.time()).id;
+  s.camera();
+  s.t().root = s.frames(1);
+  const auto b = build(s);
+  ASSERT_TRUE(b && range(*b->container));
+  EXPECT_NEAR(range(*b->container)->low(), .6, .7);  // v from 0 to 2, and a grid's rows
+  EXPECT_NEAR(range(*b->container)->high(), 19.4, .7);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const KernelInfo& k = impl_of(*e).nodes[n].kernel;
+  EXPECT_NE(k.value, kNone);
+  EXPECT_EQ(k.leaves.size(), 1u);  // the time, which the shape does not read
+  EXPECT_TRUE(impl_of(*e).nodes[n].surface_varies);
+}
+
+TEST(ColorBy, AMeshIsMeasuredByTheNumbersOfItsVertices) {
+  for (const bool numbers : {true, false}) {
+    Package s;
+    const std::uint32_t n = s.mesh(0);
+    flatbuffers::FlatBufferBuilder fb;
+    const std::vector<double> p{0, 0, 0, 1, 0, 0, 0, 1, 0}, values{-3, 5, 1};
+    const std::vector<std::uint32_t> at{0, 1, 2};
+    fb.Finish(S::CreateMeshDataDirect(fb, &p, nullptr, nullptr, &at, numbers ? &values : nullptr));
+    surface_of(s, n).source.AsMeshResource()->data = std::make_unique<S::ResourceRef>(s.ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
+    color(s, n, V::Vertex);
+    s.camera();
+    s.t().root = s.frames(1);
+    if (numbers) {
+      const auto b = build(s);
+      ASSERT_TRUE(b && range(*b->container));
+      EXPECT_EQ(range(*b->container)->low(), -3);
+      EXPECT_EQ(range(*b->container)->high(), 5);
+      continue;
+    }
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d));
+    EXPECT_NE(messages(d).find("its mesh has no numbers"), std::string::npos) << messages(d);
+  }
+}
+
 TEST(ColorBy, AMeshIsMeasuredByItsVerticesAndAStatedRangeIsKept) {
   Package s;
   const std::uint32_t a = s.mesh(0);

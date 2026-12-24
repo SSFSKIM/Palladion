@@ -42,8 +42,6 @@ struct Sheets : Meshes {
   ir::Hash plain(U r, U g, U b, U a = 255) {
     return image(4, 4, [=](U, U) { return std::array<U, 4>{r, g, b, a}; });
   }
-
- private:
   ir::Hash keep(const flatbuffers::FlatBufferBuilder& fb) {
     const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
     const auto h = ir::blake3(b);
@@ -401,6 +399,84 @@ TEST(ImagesGpu, AFormulasSurfaceHasItsOwnPlaces) {
     EXPECT_GT(upper, 300u);
     EXPECT_GT(lower, 300u);
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Colours at a mesh's vertices are mixed between them in linear light, and multiply what else colours it; an opacity there
+// counts where the surface is not wholly opaque. Smooth and flat meshes hold them alike.
+TEST(ImagesGpu, VerticesHaveColoursOfTheirOwn) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const std::vector<double> p{-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, n{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+  const std::vector<U> at{0, 1, 2, 0, 2, 3};
+  const std::vector<float> three{1, 0, .2f, 0, .8f, .2f, 0, .8f, .2f, 1, 0, .2f}, four{1, 0, .2f, .25f, 0, .8f, .2f, .75f, 0, .8f, .2f, .75f, 1, 0, .2f, .25f};
+  for (const Path& path : paths(*dev))
+    for (const bool flat : {false, true})
+      for (const bool faint : {false, true}) {
+        if (faint && !path.lists) continue;
+        SCOPED_TRACE(std::string(path.name) + (flat ? ", flat" : "") + (faint ? ", faint" : ""));
+        flatbuffers::FlatBufferBuilder fb;
+        fb.Finish(schema::CreateMeshDataDirect(fb, &p, flat ? nullptr : &n, nullptr, &at, nullptr, faint ? &four : &three));
+        scene::Draw3 d = sheet(s.keep(fb), false);
+        d.vertex_colors = true, d.translucent = path.lists;
+        d.material.base_color = {1, .5f, 1, 1};
+        const Bytes got = films.picture(s, {d}, path.how);
+        ASSERT_FALSE(got.empty());
+        int worst = 0;
+        for (int y = 9; y < 55; ++y)
+          for (int x = 25; x < 71; ++x) {
+            const double u = (x + .5 - 24) / 48, colour[3] = {1 - u, .5 * .8 * u, .2}, behind[3] = {.13, .27, .41}, a = faint ? .25 + .5 * u : 1;
+            for (int c = 0; c < 3; ++c) {
+              // What is transparent lies over the background in linear light here.
+              const double want = encoded(colour[c] * a + linear_of(behind[c]) * (1 - a)) * 255;
+              worst = std::max(worst, int(std::abs(want - got[(std::size_t(y) * kWidth + std::size_t(x)) * 4 + std::size_t(c)])));
+            }
+          }
+        EXPECT_LE(worst, 1);
+      }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A number at each vertex, and one that a formula gives at each place, colour a surface as its x does where they are its x:
+// under lines, moving or not.
+TEST(ImagesGpu, ANumberOfItsOwnColoursASurface) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto stops = scene::make_stop_list({{0, {.9f, .1f, .1f, 1}}, {.4f, {.1f, .8f, .2f, 1}}, {1, {.2f, .3f, 1, 1}}}, schema::Interpolation::OkLab, false);
+  const std::vector<double> p{-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, n{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}, x{-1, 1, 1, -1};
+  const std::vector<U> at{0, 1, 2, 0, 2, 3};
+  flatbuffers::FlatBufferBuilder fb;
+  fb.Finish(schema::CreateMeshDataDirect(fb, &p, &n, nullptr, &at, &x));
+  scene::Draw3 mesh = sheet(s.keep(fb)), ring;
+  ring.kind = scene::Draw3::Kind::Kernel;
+  ring.kernel = {s.ring, s.ring_outputs, 1, {.4f}, 65, 17, {0, 1, 0, 1}};
+  ring.model = {{1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1}};
+  ring.domain = schema::RadiometricDomain::SceneReferred;
+  ring.material = {{1, 1, 1, 1}, 0, .5f, {}};
+  ring.double_sided = true;
+  for (const Path& path : paths(*dev))
+    for (const bool formula : {false, true})
+      for (const bool lined : {false, true}) {
+        SCOPED_TRACE(std::string(path.name) + (formula ? ", formula" : ", mesh") + (lined ? ", lines" : ""));
+        scene::Draw3 a = formula ? ring : mesh, b;
+        a.translucent = path.lists;
+        a.color_by = scene::ValueColor{schema::SurfaceValue::X, -.8f, .9f, stops};
+        a.material.base_color = {0, 0, 0, 1};
+        if (lined && formula) a.lines = scene::SurfaceLines{12, 6, {1, 1, 1, .6f}, .1f};
+        if (formula && path.how.steps > 1) {
+          a.kernel.params.clear();
+          for (U k = 0; k < path.how.steps; ++k) a.kernel.params.push_back(.4f + .1f * float(k));
+        }
+        b = a;
+        b.color_by->value = formula ? schema::SurfaceValue::Formula : schema::SurfaceValue::Vertex;
+        if (formula) b.color_by->output = s.ring_outputs[0];
+        const Bytes want = films.picture(s, {a}, path.how);
+        EXPECT_LE(most(films.picture(s, {b}, path.how), want), 1);
+        b.color_by->low = 0;
+        EXPECT_GT(most(films.picture(s, {b}, path.how), want), 8) << "the number does not show";
+      }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

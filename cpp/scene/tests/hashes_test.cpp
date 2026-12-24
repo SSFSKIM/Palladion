@@ -658,6 +658,17 @@ TEST(SceneHashes, AnImageOnASurfaceIsHashedWhole) {
   another([](Draw3& x, SurfaceMap& s) { x.maps.push_back(s); });
 }
 
+/// Colours at a mesh's vertices, and the number of its own that a surface's colour follows, make another draw.
+TEST(SceneHashes, ColoursOfVerticesAndOfAFormulaAreHashed) {
+  Draw3 d = World().m, painted = d;
+  painted.vertex_colors = true;
+  EXPECT_NE(draw3_leaf(d), draw3_leaf(painted));
+  d.color_by = ValueColor{S::SurfaceValue::Formula, 0, 1, make_stop_list({{0, {0, 0, 0, 1}}, {1, {1, 1, 1, 1}}}, S::Interpolation::OkLab, false), 1, 3};
+  Draw3 other = d;
+  other.color_by->output = 4;
+  EXPECT_NE(draw3_leaf(d), draw3_leaf(other));
+}
+
 /// So do the lines on one.
 TEST(SceneHashes, TheLinesOnASurfaceAreHashedWhole) {
   World w;
