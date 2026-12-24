@@ -49,6 +49,9 @@ const char* output_kind_id(OutputKind k);
 /// Registers the logical half of today's four kinds (their implementations are N4's and N5's).
 void register_today_kinds(Registry& r);
 
+/// Which of a shutter's `steps`, a multiple of four, each of a pair's two views stands at: the first the one after the middle
+/// of its half, which lies between two of them, and the second the one before its own.
+constexpr std::uint32_t view_step(std::uint32_t view, std::uint32_t steps) { return view ? steps - 1 - steps / 4 : steps / 4; }
 /// The roots asked of today's graph: an output node per kind in `outputs`, each reading the picture under an Output
 /// root; a cache write on the engine.out.rgba8 node (added when `outputs` lacks it, else the same node); the ids root on
 /// the picture. Any set, the empty one included, is a legal ask.

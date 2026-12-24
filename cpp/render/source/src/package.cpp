@@ -206,7 +206,7 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
                        std::shared_ptr<const graph::ResolvedPreset> flat)
     : registry_(std::move(registry)), preset_(std::move(preset)), flat_(std::move(flat)), store_(std::move(store)),
       roots_(std::move(roots)), bounds_(bounds), plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()),
-      key_views_(std::make_shared<sky::KeptViews>()) {
+      key_views_(std::make_shared<sky::KeptViews>()), draw_sets_(std::make_shared<view3d::DrawSets>()) {
   if (!registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("a frame is made with a registry, preset settings and a resident store");
   if (preset_->group("engine.overlay2d") == coverage2d::kGroup) {
@@ -257,6 +257,17 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   auto roots = roots_;
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
+  std::string wrong;  // what a shader asks for and is not made
+  const graph::PassesOf passes = [&](const scene::ShaderCall& call) {
+    if (!brought.shaders || !wrong.empty()) return graph::ShaderPasses{};
+    try {
+      const auto all = brought.shaders->passes(call, settings.output_width, settings.output_height, description->view->frame_size[1]);
+      return all ? graph::ShaderPasses{std::uint32_t(all->each.size()), all->sized} : graph::ShaderPasses{};
+    } catch (const std::runtime_error& e) {
+      wrong = e.what();
+      return graph::ShaderPasses{};
+    }
+  };
   // Of all the scenes for rays, so that they cut what stands together in the same way and share its structures.
   const auto mesh_bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
   rays::Scenes casters;
@@ -309,29 +320,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
                     !dynamic_cast<const std::runtime_error*>(&e);
     return refuse("frame preparation failed: " + why);
   };
-  std::string wrong;  // what a shader asks for and is not made
-  const graph::PassesOf passes = [&](const scene::ShaderCall& call) {
-    if (!brought.shaders || !wrong.empty()) return graph::ShaderPasses{};
-    try {
-      const auto all = brought.shaders->passes(call, settings.output_width, settings.output_height, description->view->frame_size[1]);
-      return all ? graph::ShaderPasses{std::uint32_t(all->each.size()), all->sized} : graph::ShaderPasses{};
-    } catch (const std::runtime_error& e) {
-      wrong = e.what();
-      return graph::ShaderPasses{};
-    }
-  };
   coverage2d::FrameReads kept;  // null: no step reads any
   std::vector<graph::LayeredStep> read;
-  try {
-    if (layers_) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers_, paths_, soft_);
-    if (kept.layers) read = coverage2d::layered_steps(*kept.layers);
-  } catch (const std::exception& e) {
-    return refuse(std::string("frame preparation failed: ") + e.what());
-  }
   std::shared_ptr<const view3d::CardPictures> pictures;
   std::vector<graph::Params> card_parts;
   std::optional<graph::Params> drawn;
   try {
+    if (layers_) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers_, paths_, soft_);
+    if (kept.layers) read = coverage2d::layered_steps(*kept.layers);
     if (roots.cards && layers_ && !roots.lit && !roots.ids && !preset.group(coverage2d::kCardsKind).empty())
       pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_);
     if (pictures) std::ranges::transform(pictures->layers.names, std::back_inserter(card_parts), coverage2d::layer_params);
@@ -350,7 +346,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::size_t asked = 0;
   for (const auto& r : also) asked += r.contents.size();
   const auto view_of = [&] {
-    if (!data.view) data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_, also, pictures);
+    if (!data.view) data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_, also, pictures, draw_sets_.get());
     return data.view;
   };
   // How far a moving frame's two views reach past it is known before they are nodes.

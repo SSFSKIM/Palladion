@@ -244,7 +244,7 @@ std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const 
     const auto& card = s.cards[c];
     const auto& draws = card.content->draws;
     if (draws.size() > 65535) throw std::invalid_argument("tier1.cards[" + std::to_string(c) + "]: more than 65535 draws");
-    slots.push_back(uint32_t(p.entities.size()));
+    slots.push_back(s.draw_count + uint32_t(p.entities.size()));
     if (pictured && pictured(c).pictured) {
       p.entities.push_back(card.entity);
       continue;
@@ -281,7 +281,7 @@ std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const 
       g.loc[0] = it->second.first;
       g.loc[1] = it->second.second;
       g.loc[2] = shape->bands;
-      g.loc[3] = p.draw_count + uint32_t(s.cards.size()) + uint32_t(p.glyphs.size());
+      g.loc[3] = 1 + 2 * uint32_t(s.cards.size()) + uint32_t(p.glyphs.size());
       g.meta[0] = pc.draw;
       g.meta[1] = j;
       g.meta[2] = d.fill_rule == schema::FillRule::EvenOdd ? 1u : 0u;
@@ -321,6 +321,41 @@ void pad_box(float b[4], double need) {
   b[3] = float(b[3] + pad);
 }
 
+// The translation of a place as a float and what it leaves out.
+void split(const scene::Vec3d& at, float (&high)[3], float (&low)[3]) {
+  for (size_t k = 0; k < 3; ++k) high[k] = float(at[k]), low[k] = float(at[k] - double(high[k]));
+}
+
+// The places and the looks of the surfaces, but for those of the runs that are kept.
+void write_surfaces(PreparedView& p, const scene::Scene3& s, std::span<const uint8_t> kept) {
+  if (!kept.empty() && kept.size() != s.runs.size()) throw std::invalid_argument("view3d: what is kept is of other runs");
+  uint32_t steps = 1, looks = 0;
+  p.runs.resize(s.runs.size());
+  for (size_t r = 0; r < s.runs.size(); ++r) {
+    const scene::Run3& run = *s.runs[r].run;
+    const uint8_t have = kept.empty() ? 0 : kept[r];
+    if (!(have & kKeptPlaces)) p.runs[r].places = p.step_places, p.step_places += uint32_t(run.draws.size()), steps = std::max(steps, run.steps);
+    if (!(have & kKeptLooks)) p.runs[r].looks = looks, looks += uint32_t(run.draws.size());
+  }
+  p.places.resize(size_t(steps) * p.step_places), p.looks.resize(looks);
+  for (size_t r = 0; r < s.runs.size(); ++r) {
+    const auto& draws = s.runs[r].run->draws;
+    if (const uint32_t at = p.runs[r].places; at != PreparedView::Run::kKept)
+      for (uint32_t k = 0; k < steps; ++k) {
+        abi::Place* to = p.places.data() + size_t(k) * p.step_places + at;
+        for (const scene::Draw3& d : draws) *to++ = place_of(at_step(d.model, k));
+      }
+    if (const uint32_t at = p.runs[r].looks; at != PreparedView::Run::kKept)
+      for (size_t i = 0; i < draws.size(); ++i) p.looks[at + i] = look_of(draws[i]);
+  }
+}
+
+// The look of a draw with colours by value or with images, which is never kept: what those are is in the step's records.
+abi::Look& look_at(PreparedView& p, const scene::Scene3::Placed& run, size_t r, size_t i) {
+  if (p.runs[r].looks == PreparedView::Run::kKept) throw std::invalid_argument("view3d: the looks of draw " + std::to_string(run.first + i) + " can't be kept");
+  return p.looks[p.runs[r].looks + i];
+}
+
 void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots, const Pictured& pictured,
                    uint32_t width, uint32_t height, bool around) {
   const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100)));
@@ -337,7 +372,8 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     }
     p.around.push_back(a);
   }
-  p.record_count = p.draw_count + uint32_t(s.cards.size()) + uint32_t(p.glyphs.size());
+  const uint32_t cards = uint32_t(s.cards.size());
+  p.record_count = 1 + 2 * cards + uint32_t(p.glyphs.size());
   // Each distinct list of colours after them, once.
   constexpr uint32_t kColours = 256, kColourRecords = kColours / 4;  // tier1_geometry.slang
   std::vector<const scene::Draw3*> lists;
@@ -345,24 +381,26 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     return a.color_by->stops->hash == b.color_by->stops->hash && a.color_by->share == b.color_by->share &&
            (a.color_by->share == 1 || a.material.base_color == b.material.base_color);
   };
-  p.colours.assign(s.draw_count, 0);
-  for (const auto& placed : s.runs) {
+  for (size_t r = 0; r < s.runs.size(); ++r) {
+    const auto& placed = s.runs[r];
     if (!placed.run->coloured) continue;
     for (std::size_t i = 0; i < placed.run->draws.size(); ++i) {
       const scene::Draw3& draw = placed.run->draws[i];
       if (!draw.color_by) continue;
       auto at = std::ranges::find_if(lists, [&](const auto* d) { return alike(*d, draw); });
       if (at == lists.end()) at = lists.insert(at, &draw);
-      p.colours[placed.first + i] = p.record_count + uint32_t(at - lists.begin()) * kColourRecords;
+      look_at(p, placed, r, i).meta[3] = p.record_count + uint32_t(at - lists.begin()) * kColourRecords;
     }
   }
   const uint32_t first_colour = p.record_count;
   p.record_count += uint32_t(lists.size()) * kColourRecords;
   uint32_t entries = 0;
-  for (const auto& placed : s.runs)
-    for (uint32_t i = 0; placed.run->images && i < placed.run->draws.size(); ++i)
-      if (const auto& maps = placed.run->draws[i].maps; !maps.empty()) {
-        p.images.push_back({placed.first + i, p.record_count * kImagesARecord + entries});
+  for (size_t r = 0; r < s.runs.size(); ++r)
+    for (uint32_t i = 0; s.runs[r].run->images && i < s.runs[r].run->draws.size(); ++i)
+      if (const auto& maps = s.runs[r].run->draws[i].maps; !maps.empty()) {
+        const uint32_t first = p.record_count * kImagesARecord + entries;
+        p.images.push_back({s.runs[r].first + i, first});
+        look_at(p, s.runs[r], r, i).meta[0] |= first << kFirstImageFrom;
         entries += uint32_t(maps.size()) + 1;
       }
   p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
@@ -394,48 +432,29 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     for (int a = 0; a < 3; ++a) u.camPos[a] = float(inv.at(a, 3));
     u.camPos[3] = cam.projection == schema::Projection::Perspective ? 1.0f : 0.0f;
     normalized(u.camBack, inv.at(0, 2), inv.at(1, 2), inv.at(2, 2));
+    split(s.origin, u.originHigh, u.originLow);
+    u.exposure = float(exposure), u.surfaces = s.draw_count, u.records = p.record_count;
     if (!p.draw_count) continue;  // an empty scene's sentinel camera has no projection
 
     const M4 pv = mul(projection(cam, aspect), v);
+    put(u.toClip, pv);
+    u.mirrored = det3(v) < 0;
     auto* records = p.records.data() + size_t(k) * p.record_count;
-    s.each_draw([&](uint32_t i, const scene::Draw3& d) {
-      auto& r = records[i];
-      transform(r, v, pv, seen_from(at_step(d.model, k), s.origin));
-      const auto& mat = d.material;
-      std::copy_n(mat.base_color.data(), 4, r.base);
-      if (d.color_by) {
-        const auto place = scene::value_place(*d.color_by);
-        std::copy_n(place.data(), 3, r.base);
-        r.params[1] = place[3];
-        r.meta[3] = p.colours[i];
-      }
-      for (size_t a = 0; a < 3; ++a) r.emission[a] = float(double(mat.emission[a]) * exposure);
-      r.emission[3] = mat.roughness;
-      r.params[0] = mat.metalness;
-      const bool display = d.domain == schema::RadiometricDomain::DisplayReferred;
-      r.meta[0] = (d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) | (display ? kFlagDisplay : 0u) | (d.shader ? kWearsShader : 0u);
-      r.meta[2] = i;
-    });
-    for (const auto& on : p.images) {
-      for (const scene::SurfaceMap& m : s.draw(on.draw).maps) records[on.draw].meta[0] |= 1u << kImageKindsFrom << uint32_t(m.kind);
-      records[on.draw].meta[0] |= on.first << kFirstImageFrom;
-    }
-
     // All glyphs of a card share its depth at a sample, so its layers tie exactly. Compose
     // its double matrix once, also for the padding and all its glyphs' inverse maps.
     size_t next = 0;
-    for (uint32_t c = 0; c < s.cards.size(); ++c) {
+    for (uint32_t c = 0; c < cards; ++c) {
       const auto& card = s.cards[c];
       const auto draw = s.draw_count + c;
-      auto& r = records[draw];
+      auto& r = records[1 + c];
       const M4 clip = transform(r, v, pv, at_step(card.plane, k));
       if (pictured)
         for (size_t col = 0; col < 4; ++col) r.mvp[4 * col + 2] = float(r.mvp[4 * col + 2] * pictured(c).nearer);
       r.base[3] = 1;
       r.emission[3] = 1;  // lit paper: roughness 1, no metal or emission
-      r.meta[0] = kFlagTranslucent | (card.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u);
+      r.meta[0] = kFlagTranslucent | kFlagDoubleSided | (card.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u);
       r.meta[2] = slots[c];
-      r.meta[3] = p.draw_count + c;
+      r.meta[3] = 1 + cards + c;
       const auto depth = detail::card_depth_plane(r.mvp, width, height);
       std::memcpy(records[r.meta[3]].mvp, depth.data(), sizeof r.mvp);
       const auto anchor = detail::card_anchor(r.mvp, width, height);
@@ -453,6 +472,10 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     }
   }
   for (size_t i = 0; i < margins.size(); ++i) pad_box(p.glyphs[i].box, margins[i]);
+  p.display = p.list->display;
+  p.display.resize((p.draw_count + 31) / 32);
+  for (uint32_t c = 0; c < cards; ++c)
+    if (const uint32_t draw = s.draw_count + c; s.cards[c].domain == schema::RadiometricDomain::DisplayReferred) p.display[draw / 32] |= 1u << (draw % 32);
 }
 
 // The steps' mean light, for one picture of a scene in which nothing else changes.
@@ -492,7 +515,8 @@ void add_mean_light(PreparedView& p) {
 }
 
 PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings,
-                     const ResourceFn& resources, SlugCache& shapes, const Pictured& pictured) {
+                     const ResourceFn& resources, SlugCache& shapes, std::shared_ptr<const DrawList> list, const Pictured& pictured,
+                     std::span<const uint8_t> kept) {
   const auto& s = *desc.scene3;
   if (s.lamps.size() > kMaxLights) throw std::invalid_argument("tier1.lamps: more than 8 lamps");
   // The high 16 bits of a fragment key are the draw; 0xFFFFFFFF means no draw.
@@ -505,29 +529,9 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   if (p.steps3d != 1 && p.steps3d != settings.shutter_steps) throw std::invalid_argument("view3d: shutter step count mismatch");
   p.lights = uint32_t(s.lamps.size());
   p.draw_count = s.draw_count + uint32_t(s.cards.size());
-  p.meshes.reserve(s.draw_count);
-  p.entities.reserve(s.draw_count);
-  p.double_sided.resize(p.draw_count, 1);
-  s.each_draw([&](uint32_t i, const scene::Draw3& d) {
-    const bool formula = d.kind == scene::Draw3::Kind::Kernel;
-    p.meshes.push_back(formula ? ir::Hash{} : d.mesh);
-    p.entities.push_back(d.entity);
-    p.double_sided[i] = d.double_sided;
-    if (formula) {
-      const auto& k = d.kernel;
-      if (!k.u_samples || !k.v_samples) return;  // no triangles, and no node evaluates it
-      const size_t steps = k.leaf_count ? k.params.size() / k.leaf_count : 1;
-      if ((steps != 1 && steps != p.steps3d) || (k.leaf_count && k.params.size() != steps * k.leaf_count))
-        throw std::invalid_argument("tier1.draws[" + std::to_string(i) + "]: the surface's leaves disagree with the shutter's steps");
-    }
-    (d.translucent ? p.translucent : p.opaque).push_back(i);
-  });
-  for (const exprnodes::Group& group : exprnodes::groups_of(s)) {
-    for (const exprnodes::Member& m : group.members) p.surfaces.push_back({m.draw, m.layout, p.surface_groups, m.offset});
-    ++p.surface_groups;
-  }
-  std::ranges::sort(p.surfaces, {}, &PreparedView::Surface::draw);
+  p.list = list ? std::move(list) : std::make_shared<const DrawList>(DrawList::of(s, p.steps3d));
   const auto slots = pack_cards(p, s, resources, shapes, pictured);
+  write_surfaces(p, s, kept);
   write_records(p, s, *desc.view, slots, pictured, width, height, desc.around != nullptr);
   if (p.steps3d > 1 && scene::moving_steps(desc) == 1 && scene::only_dims(s)) add_mean_light(p);
   return p;
@@ -581,9 +585,64 @@ std::array<double, 16> card_clip(const scene::FrameDescription& d, size_t card, 
   return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(d.scene3->cards.at(card).plane.front())).m;
 }
 
+void widen(float (&clip)[16], uint32_t width, uint32_t height, const std::array<uint32_t, 2>& to, uint32_t margin) {
+  const float across = float(double(width) / to[0]), down = float(double(height) / to[1]);
+  const float right = float(double(width + 2 * margin) / to[0] - 1), up = float(1 - double(height + 2 * margin) / to[1]);
+  for (int c = 0; c < 4; ++c) {
+    clip[c * 4] = clip[c * 4] * across + clip[c * 4 + 3] * right;
+    clip[c * 4 + 1] = clip[c * 4 + 1] * down + clip[c * 4 + 3] * up;
+  }
+}
+
+abi::Place place_of(const scene::Pose& pose) {
+  abi::Place p{};
+  for (int c = 0; c < 3; ++c)
+    for (int r = 0; r < 3; ++r) p.turn[3 * c + r] = pose.turn[size_t(4 * c + r)];
+  split(pose.at, p.high, p.low);
+  if (det3(of(pose.turn)) < 0) p.word |= abi::kMirrors;
+  return p;
+}
+static uint32_t flags_of(const scene::Draw3& d) {
+  uint32_t flags = (d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) |
+                   (d.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u) | (d.double_sided ? kFlagDoubleSided : 0u);
+  for (const scene::SurfaceMap& m : d.maps) flags |= 1u << kImageKindsFrom << uint32_t(m.kind);
+  return flags;
+}
+// Beside a chunk's run; a look has its first image's entry from kFlagColoured on.
+static uint32_t chunk_flags(const scene::Draw3& d) { return flags_of(d) | (d.color_by ? kFlagColoured : 0u); }
+abi::Look look_of(const scene::Draw3& d) {
+  abi::Look l{};
+  const auto& mat = d.material;
+  std::copy_n(mat.base_color.data(), 4, l.base);
+  if (d.color_by) {
+    const auto place = scene::value_place(*d.color_by);
+    std::copy_n(place.data(), 3, l.base);
+    l.params[1] = place[3];
+  }
+  std::copy_n(mat.emission.data(), 3, l.emission);
+  l.emission[3] = mat.roughness;
+  l.params[0] = mat.metalness;
+  l.meta[0] = flags_of(d) | (d.shader ? kWearsShader : 0u);
+  return l;
+}
+
+ClipOf::ClipOf(const scene::FrameDescription& d, uint32_t width, uint32_t height, uint32_t step) : origin_(d.scene3->origin) {
+  const auto& cam = at_step(d.view->steps, step);
+  const M4 view = of(cam.view_from_world);
+  clip_ = mul(projection(cam, double(width) / height), view).m, mirrored_ = det3(view) < 0;
+}
+std::array<float, 16> ClipOf::operator()(const scene::Pose& pose) const {
+  std::array<float, 16> out;
+  put(out.data(), mul(M4{clip_}, of(seen_from(pose, origin_))));
+  return out;
+}
+bool ClipOf::mirrors(const scene::Pose& pose) const { return (det3(of(pose.turn)) < 0) != mirrored_; }
+
 std::vector<DrawEnds> prepare_ends(const scene::FrameDescription& d, uint32_t width, uint32_t height, std::span<const uint32_t> draws,
-                                   uint32_t from, uint32_t to) {
+                                   uint32_t at, uint32_t from, uint32_t to) {
   std::vector<DrawEnds> out(draws.size());
+  const ClipOf clip(d, width, height, at);
+  for (size_t i = 0; i < draws.size(); ++i) std::ranges::copy(clip(at_step(d.scene3->draw(draws[i]).model, at)), out[i].clip);
   const uint32_t steps[2] = {from, to};
   for (int e = 0; e < 2; ++e) {
     const auto& cam = at_step(d.view->steps, steps[e]);
@@ -639,7 +698,65 @@ std::vector<DrawMotion> prepare_motion(const scene::FrameDescription& d, uint32_
   return out;
 }
 
-const PreparedView::Surface* PreparedView::surface(std::uint32_t draw) const {
+std::vector<DrawList::Surface> DrawList::surfaces_of(const scene::Scene3& s, uint32_t steps3d) {
+  std::vector<Surface> out;
+  if (std::ranges::none_of(s.runs, [](const scene::Scene3::Placed& p) { return p.run->formula; })) return out;
+  uint32_t group = 0;
+  for (const exprnodes::Group& g : exprnodes::groups_of(s)) {
+    for (const exprnodes::Member& m : g.members) {
+      const scene::Kernel& k = s.draw(m.draw).kernel;
+      const uint32_t steps = exprnodes::leaf_steps(k);
+      if ((steps != 1 && steps != steps3d) || (k.leaf_count && k.params.size() != size_t(steps) * k.leaf_count))
+        throw std::invalid_argument("tier1.draws[" + std::to_string(m.draw) + "]: the surface's leaves disagree with the shutter's steps");
+      out.push_back({m.draw, m.layout, group, m.offset});
+    }
+    ++group;
+  }
+  std::ranges::sort(out, {}, &Surface::draw);
+  return out;
+}
+DrawList::Part DrawList::part(const scene::Draw3& d) {
+  if (!d.translucent) return Part::Opaque;
+  if (d.domain != schema::RadiometricDomain::SceneReferred || !(d.material.base_color[3] > 0)) return Part::Others;
+  return d.glass ? Part::Glass : Part::Fading;
+}
+
+DrawList::Images DrawList::images(uint32_t draw) const {
+  constexpr uint32_t kCut = 1u << kImageKindsFrom << uint32_t(schema::SurfaceMapKind::Cut), kAny = (1u << (kImageKindsFrom + 6)) - (1u << kImageKindsFrom);
+  return flags[draw] & kCut ? Images::Holes : flags[draw] & kAny ? Images::Some : Images::None;
+}
+
+DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
+  DrawList l;
+  l.meshes.reserve(s.draw_count), l.entities.reserve(s.draw_count), l.parts_.reserve(s.draw_count), l.flags.reserve(s.draw_count);
+  l.display.resize((s.draw_count + 31) / 32), l.runs.reserve(s.runs.size());
+  for (const auto& placed : s.runs) l.runs.push_back(placed.first);
+  l.surfaces = surfaces_of(s, steps3d);
+  for (const Surface& surface : l.surfaces) l.surface_groups = std::max(l.surface_groups, surface.group + 1);
+  std::array<std::vector<uint32_t>, 4> parts;
+  s.each_draw([&](uint32_t i, const scene::Draw3& d) {
+    const bool formula = d.kind == scene::Draw3::Kind::Kernel;
+    l.meshes.push_back(formula ? ir::Hash{} : d.mesh);
+    l.entities.push_back(d.entity);
+    l.parts_.push_back(part(d)), l.flags.push_back(chunk_flags(d));
+    if (l.flags.back() & kFlagDisplay) l.display[i / 32] |= 1u << (i % 32);
+    if (!formula || l.surface(i)) parts[size_t(l.parts_.back())].push_back(i);
+  });
+  for (const auto& p : parts) l.order.insert(l.order.end(), p.begin(), p.end());
+  l.fading = uint32_t(parts[0].size()), l.glass = l.fading + uint32_t(parts[1].size()), l.others = l.glass + uint32_t(parts[2].size());
+  return l;
+}
+bool DrawList::holds(uint32_t first, std::span<const scene::Draw3> draws) const {
+  if (first + draws.size() > meshes.size()) return false;
+  for (size_t i = 0; i < draws.size(); ++i) {
+    const scene::Draw3& d = draws[i];
+    const uint32_t draw = first + uint32_t(i);
+    if (part(d) != parts_[draw] || chunk_flags(d) != flags[draw] || d.entity != entities[draw]) return false;
+    if (d.kind == scene::Draw3::Kind::Kernel ? meshes[draw] != ir::Hash{} : d.mesh != meshes[draw]) return false;
+  }
+  return true;
+}
+const DrawList::Surface* DrawList::surface(std::uint32_t draw) const {
   const auto it = std::ranges::lower_bound(surfaces, draw, {}, &Surface::draw);
   return it != surfaces.end() && it->draw == draw ? &*it : nullptr;
 }
@@ -653,18 +770,19 @@ ShapeCache::ShapeCache(std::uint64_t keep_frames) : impl_(std::make_unique<Impl>
 ShapeCache::~ShapeCache() = default;
 
 PreparedView prepare_view(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings, const ResourceFn& resources,
-                          const Pictured& pictured) {
+                          std::shared_ptr<const DrawList> list, const Pictured& pictured, std::span<const uint8_t> kept) {
   SlugCache shapes(0);
-  return prepare(desc, settings, resources, shapes, pictured);
+  return prepare(desc, settings, resources, shapes, std::move(list), pictured, kept);
 }
 
 PreparedView prepare_view(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings,
-                          const ResourceFn& resources, ShapeCache& cache, const Pictured& pictured) {
+                          const ResourceFn& resources, ShapeCache& cache, std::shared_ptr<const DrawList> list, const Pictured& pictured,
+                          std::span<const uint8_t> kept) {
   auto& shapes = cache.impl_->shapes;
   // Retire the previous frame's cold entries here, even if that preparation threw.
   shapes.evict();
   shapes.next_frame();
-  return prepare(desc, settings, resources, shapes, pictured);
+  return prepare(desc, settings, resources, shapes, std::move(list), pictured, kept);
 }
 
 // Depth is the camera's own: along its axis, of its units where the view scales.

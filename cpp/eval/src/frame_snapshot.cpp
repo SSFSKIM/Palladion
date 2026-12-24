@@ -9,15 +9,20 @@
 //   canonical encodings do (every field but the entity, scalars by their bits), a
 //   kernel's params per step slice. A node whose evaluation no later step runs again
 //   draws at each later step its step-0 draws, the same objects (Realizer::overlay).
-// - What is not per step (the background, exposure, materials, which Tier-1 draws and
-//   cards exist, a card's draws) is read at the shutter's opening, step 0. A lamp, the sky
-//   and the fill hold the distinct values they take over the steps (frame_light.h).
-// - Tier 1 is view-relative: the world's axes with the origin at the camera's
-//   position at step 0. A frame with no Tier-1 draw and no card holds the empty
+// - With several steps none stands at the shutter's opening, the frame's start (step_time).
+//   What a frame has once is read there, so that it is the same under any shutter: which
+//   Tier-1 draws and cards exist, their materials, a card's draws (read_at_opening). Where
+//   such a value differs from the first step's, the opening is evaluated for itself
+//   (evaluate_opening). The exposure is the first step's, which needs no evaluation, and the
+//   background is a constant. A lamp, the sky and the fill hold the distinct values they take
+//   over the steps (frame_light.h).
+// - Tier 1 is view-relative: the world's axes with the origin at the camera's position at
+//   the first step, as the camera and every place in the frame count from the same origin,
+//   whichever it is. A frame with no Tier-1 draw and no card holds the empty
 //   section, a zero exposure and the sentinel camera.
 // - 2D draws, in paint order (siblings by z_index, then by paint_rank, ties in node order;
-//   a node before its children): a fill when its alpha is above zero, then a stroke when its width
-//   and alpha are. A stroke draw holds NonZero whatever the path's rule; a fill keeps
+//   a node before its children; a node its order places beside another there: paint_order.h):
+//   a fill when its alpha is above zero, then a stroke when its width and alpha are. A stroke draw holds NonZero whatever the path's rule; a fill keeps
 //   the path's. A path resource of the package (a Path2D's, a Glyph's outline, or typeset
 //   outlines) goes out as PathGeometry, by its hash (a re-based draw excepted, below); a path
 //   evaluated for the frame (a curve, or a resource trimmed or dashed) inline, its verbs kept.
@@ -101,6 +106,7 @@
 #include <utility>
 
 #include "palladion/eval/curve_clip.h"
+#include "palladion/eval/loose_curves.h"
 #include "palladion/ir/draw_groups.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/self_check.h"
@@ -351,16 +357,6 @@ bool same_step(const S::OverlayStepT& a, const S::OverlayStepT& b) {
                     [](const S::DrawGroup& x, const S::DrawGroup& y) { return same_bits(x, y); });
 }
 
-/// A draw that read a path that is not complete: the node, the step's time and why
-/// (path_refusal names the diagnostic). Made only with all three: no reason is assumed.
-struct Refused {
-  Refused(std::uint32_t n, std::int64_t t, EvaluatedPath::Refusal w) : node(n), time(t), why(w) {}
-  std::uint32_t node;
-  std::int64_t time;
-  EvaluatedPath::Refusal why;
-  friend bool operator==(const Refused&, const Refused&) = default;
-};
-
 /// A frame's object tree, with the draws its later overlay steps borrow from step 0
 /// (Realizer::overlay: a node whose evaluation no later shutter step ran again draws there what
 /// it drew at step 0, the same objects). One owner, one lifetime: the generated object API owns
@@ -399,30 +395,34 @@ class Realizer {
   /// `reference`: the overlay's steps compared by canonical encoding (set_static_path), each
   /// step's scene evaluated whole into a FrameSteps of the Realizer's own. Otherwise the steps
   /// are evaluated into `steps`, a FrameSteps no other caller holds (Impl::take_steps), which
-  /// outlives the Realizer.
-  Realizer(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference, FrameSteps& steps)
-      : e_(e), reference_(reference), times_(times), steps_(reference ? own_ : steps) {
-    if (reference)
+  /// outlives the Realizer. `opens`: the frame's start.
+  Realizer(const SceneEvaluator::Impl& e, std::int64_t opens, std::span<const std::int64_t> times, bool reference, FrameSteps& steps)
+      : e_(e), reference_(reference), opens_(opens), times_(times), steps_(reference ? own_ : steps) {
+    if (reference) {
       for (std::int64_t t : times) steps_.scenes.push_back(e.evaluate(t));
-    else
+      steps_.opens_apart = opens != times[0];
+      if (steps_.opens_apart) steps_.opening = e.evaluate(opens);
+    } else {
       e.evaluate_steps(times, steps_);
+      e.evaluate_opening(opens, steps_);
+    }
     if (e.camera >= 0) {
       const Mat4& cam = steps_.scenes[0].nodes[std::size_t(e.camera)].world;
       origin_ = {cam[12], cam[13], cam[14]};
     }
     // A resource under path operations goes out by its hash only when every step draws it so;
-    // with one scene, each draw is that scene's own route.
+    // with one scene, each draw is that scene's own route, as on a card, drawn at the opening alone.
     if (steps_.size() > 1)
       for (std::uint32_t i : e.ops_on_resources)
-        for (std::size_t k = 0; k < steps_.size(); ++k)
+        for (std::size_t k = 0; prep(i).card < 0 && k < steps_.size(); ++k)
           if (steps_.node(k, i).geometry.kind == NodeGeometry::Kind::Path) {
             inline_.push_back(i);
             break;
           }
   }
 
-  /// The curves a draw of run() read while they were incomplete: (node, Flicks, why).
-  const std::vector<Refused>& unresolved() const { return unresolved_; }
+  /// The curves a draw of run() read while they were incomplete.
+  const std::vector<IncompleteDraw>& unresolved() const { return unresolved_; }
   /// K5.d's counts for the frame run() wrote: draws re-based, and left out as off the view.
   std::pair<std::uint64_t, std::uint64_t> rebase_counts() const { return {rebased_, culled_}; }
   /// The draws past the switch in the frame run() wrote (the census's count).
@@ -448,6 +448,8 @@ class Realizer {
   }
 
  private:
+  static constexpr std::size_t kOpening = std::size_t(-1);  // node()'s and paint()'s k
+  const EvaluatedNode& node(std::size_t k, std::uint32_t i) const { return k == kOpening ? steps_.opened(i) : steps_.node(k, i); }
   std::size_t steps() const { return steps_.size(); }  // 1 for a held frame, however many shutter steps
   const NodePrep& prep(std::uint32_t i) const { return e_.nodes[i]; }
 
@@ -468,21 +470,13 @@ class Realizer {
 
   // -- 2D ---------------------------------------------------------------------------
 
-  /// Calls `emit` on the nodes under `siblings` in paint order at step `k`, skipping hidden
-  /// subtrees.
+  /// Calls `emit` on the nodes under `siblings` in paint order at step `k` (or kOpening), skipping what is hidden (paint_order.h).
   template <class Emit>
   void paint(std::size_t k, std::span<const std::uint32_t> siblings, Emit&& emit) const {
-    std::vector<std::uint32_t> order(siblings.begin(), siblings.end());
-    const auto key = [&](std::uint32_t i) {
-      const EvaluatedNode& n = steps_.node(k, i);
-      return paint_key(prep(i).part, n[S::PropertyId::ZIndex][0], n[S::PropertyId::PaintRank][0]);
-    };
-    std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return key(a) < key(b); });
-    for (std::uint32_t i : order) {
-      if (prep(i).part == S::Part::Source || !steps_.node(k, i).visible) continue;
-      emit(i);
-      paint(k, prep(i).children, emit);
-    }
+    const auto at = [&](std::uint32_t i) -> const EvaluatedNode& { return node(k, i); };
+    paint_in_order(siblings, Beside(e_.ordered, at), at,
+                   [&](std::uint32_t i) { return std::span<const std::uint32_t>(prep(i).children); },
+                   [&](std::uint32_t i) { return prep(i).part; }, [&](std::uint32_t i) { return at(i).visible; }, emit);
   }
 
   /// Node i's Path as drawn (drawn_path), a clipped curve cut once within the frame while its
@@ -707,7 +701,8 @@ class Realizer {
              std::vector<std::unique_ptr<S::Draw2DT>>& out, const StepScene* scene = nullptr) const {
     const std::size_t drawn = out.size(), refused = unresolved_.size();
     drawn_by(n, i, time, transform, out, scene);
-    if (prep(i).part != S::Part::Clip || out.size() != drawn || unresolved_.size() != refused) return;
+    if (prep(i).part != S::Part::Clip || out.size() != drawn) return;
+    if (unresolved_.size() != refused && !unresolved_.back().drawn) return;
     constexpr float identity[6] = {1, 0, 0, 1, 0, 0};
     const S::Affine2f at(flatbuffers::span<const float, 6>{identity});
     auto d = std::make_unique<S::Draw2DT>();
@@ -733,8 +728,8 @@ class Realizer {
     const float width = f32(stroke_width(n));
     const float stroke = f32(clamp01(n[S::PropertyId::StrokeOpacity][0]));
     if (n.geometry.path && !n.geometry.path->complete) {
-      unresolved_.push_back({i, time, n.geometry.path->refusal});
-      return;
+      unresolved_.push_back(IncompleteDraw::of(i, time, *n.geometry.path));
+      if (!unresolved_.back().drawn) return;
     }
     // Under the view group, by structure: the locals below it composed in double as the world
     // transform composes them (relative), narrowed once; the identity included. The map the
@@ -818,7 +813,7 @@ class Realizer {
       std::uint32_t begin = 0, end = 0;
       std::uint64_t rebased = 0, culled = 0, switched = 0;
       bool drawn = false;
-      std::optional<EvaluatedPath::Refusal> refused;  // why its draw at step 0 was refused (draws() records one)
+      std::optional<IncompleteDraw> incomplete;  // what draws() recorded at step 0
     };
     std::vector<AtFirst> at_first(held_node.size());
     for (std::size_t k = 0; k < steps_.size(); ++k) {
@@ -836,10 +831,13 @@ class Realizer {
           draws(n, i, sc.time, n.world, step.draws, &sc);
           a = {std::uint32_t(begin), std::uint32_t(step.draws.size()), rebased_ - rebased, culled_ - culled,
                switched_ - switched, true,
-               unresolved_.size() != unresolved ? std::optional(unresolved_.back().why) : std::nullopt};
+               unresolved_.size() != unresolved ? std::optional(unresolved_.back()) : std::nullopt};
         } else if (a.drawn) {
           for (std::uint32_t d = a.begin; d < a.end; ++d) frame.borrow(k, d);
-          if (a.refused) unresolved_.push_back({i, sc.time, *a.refused});
+          if (a.incomplete) {
+            a.incomplete->time = sc.time;
+            unresolved_.push_back(*a.incomplete);
+          }
           rebased_ += a.rebased, culled_ += a.culled, switched_ += a.switched;
         } else {  // not reached at step 0 (paint skipped it): drawn as its own
           draws(n, i, sc.time, n.world, step.draws, &sc);
@@ -848,15 +846,15 @@ class Realizer {
       if (e_.grouped.empty()) {
         paint(k, e_.roots, draw);
       } else {
-        GroupRuns runs(e_);
+        const auto at = [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); };
+        GroupRuns runs(e_, Beside(e_.ordered, at));
         paint(k, e_.roots, [&](std::uint32_t i) {
           const std::size_t before = step.draws.size();
           draw(i);
           runs.add(e_.group_of[i], std::uint32_t(step.draws.size() - before));
         });
-        step.groups = runs.made([&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
-                                [&](std::uint32_t i) { return steps_.node(k, i).visible; },
-                                [&](std::uint32_t i) { return steps_.node(k, i).within; });
+        step.groups = runs.made(at, [&](std::uint32_t i) { return at(i).visible; },
+                                [&](std::uint32_t i) { return at(i).within; });
       }
       if (reference_ && steps() > 1) {
         flatbuffers::FlatBufferBuilder fbb;
@@ -879,8 +877,9 @@ class Realizer {
     const std::size_t last = unresolved_.size();
     for (std::size_t k = steps_.size(); k < times_.size(); ++k)
       for (std::size_t u = first; u < last; ++u) {
-        const Refused r = unresolved_[u];
-        unresolved_.push_back({r.node, times_[k], r.why});
+        IncompleteDraw x = unresolved_[u];
+        x.time = times_[k];
+        unresolved_.push_back(x);
       }
   }
 
@@ -894,11 +893,9 @@ class Realizer {
 
   std::unique_ptr<S::Tier1SectionT> tier1() const {
     auto t = std::make_unique<S::Tier1SectionT>();
-    const EvaluatedScene& s0 = steps_.scenes[0];
     for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
       const NodePrep& p = prep(i);
-      const EvaluatedNode& n = s0.nodes[i];
-      if (!n.visible) continue;
+      if (!steps_.opened(i).visible) continue;
       // Independent: a Surface that sets PlanarInWorld is a draw and a card root.
       if (p.kind == S::NodeKind::Surface)
         if (auto d = draw3d(i)) t->draws.push_back(std::move(d));
@@ -952,7 +949,7 @@ class Realizer {
 
   std::unique_ptr<S::Tier1DrawT> draw3d(std::uint32_t i) const {
     const NodePrep& p = prep(i);
-    const EvaluatedNode& n = steps_.scenes[0].nodes[i];
+    const EvaluatedNode& n = steps_.opened(i);
     const float alpha = f32(clamp01(n.opacity));
     if (!(alpha > 0)) return nullptr;
     auto d = std::make_unique<S::Tier1DrawT>();
@@ -1020,25 +1017,24 @@ class Realizer {
     return d;
   }
 
-  /// Node i's transform in the frame of its ancestor `root`: the local transforms
+  /// Node i's transform at the opening in the frame of its ancestor `root`: the local transforms
   /// from just below the root down to i, composed (the identity for the root),
   /// never an inverse, which a flattened card (a zero scale) does not have.
-  Mat4 in_card_frame(const EvaluatedScene& sc, std::uint32_t i, std::uint32_t root) const {
+  Mat4 in_card_frame(std::uint32_t i, std::uint32_t root) const {
     static constexpr Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     Mat4 m = kIdentity;
-    for (std::uint32_t j = i; j != root; j = std::uint32_t(prep(j).parent)) m = multiply(sc.nodes[j].local, m);
+    for (std::uint32_t j = i; j != root; j = std::uint32_t(prep(j).parent)) m = multiply(steps_.opened(j).local, m);
     return m;
   }
 
-  /// An in-world card: its root's plane per step, and the 2D content on it at step 0
-  /// in plane units.
+  /// An in-world card: its root's plane per step, and the 2D content on it at the
+  /// opening in plane units.
   std::unique_ptr<S::InWorldCardT> card(std::uint32_t root) const {
-    const EvaluatedScene& s0 = steps_.scenes[0];
     auto c = std::make_unique<S::InWorldCardT>();
     const std::uint32_t self[1] = {root};
-    paint(0, self, [&](std::uint32_t i) {
+    paint(kOpening, self, [&](std::uint32_t i) {
       if (prep(i).draws_2d() && prep(i).card == std::int32_t(root))
-        draws(s0.nodes[i], i, s0.time, in_card_frame(s0, i, root), c->draws);
+        draws(steps_.opened(i), i, opens_, in_card_frame(i, root), c->draws);
     });
     if (c->draws.empty()) return nullptr;
     c->entity = prep(root).entity;
@@ -1096,6 +1092,7 @@ class Realizer {
 
   const SceneEvaluator::Impl& e_;
   const bool reference_;
+  const std::int64_t opens_;
   const std::span<const std::int64_t> times_;
   FrameSteps own_;  // the reference path's steps
   // The frame's steps (FrameSteps: a later step owns only the nodes it ran again): own_, or
@@ -1103,7 +1100,7 @@ class Realizer {
   // (EvaluatedScene::in_frame), which draws() keeps in the step's own scene: one Realizer per
   // realize() call, on one thread, as cuts_.
   FrameSteps& steps_;
-  mutable std::vector<Refused> unresolved_;  // run()'s, by draws()
+  mutable std::vector<IncompleteDraw> unresolved_;  // run()'s, by draws()
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
   const RebaseForm form_ = e_.rebase.form.load(std::memory_order_relaxed);  // read once a frame
@@ -1138,10 +1135,11 @@ bool reference_checked(std::int64_t frame) { return kReferenceEvery == 1 || fram
 /// paint, the hash and their tables): the builder's first size per draw (realize).
 constexpr std::size_t kPackedDrawBytes = 160;
 
-/// A frame realized and serialized, or the curves it read unresolved.
+/// A frame realized and serialized, but for one with a curve it cannot draw, and the curves it read
+/// unresolved.
 struct Realized {
   std::vector<std::uint8_t> bytes;
-  std::vector<Refused> unresolved;
+  std::vector<IncompleteDraw> unresolved;
   std::pair<std::uint64_t, std::uint64_t> rebase;  // Realizer::rebase_counts
   std::uint64_t switched = 0;                       // Realizer::switched_count
 };
@@ -1180,13 +1178,13 @@ class BuilderLease {
   bool done_ = false;
 };
 
-Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference) {
+Realized realize(const SceneEvaluator::Impl& e, std::int64_t opens, std::span<const std::int64_t> times, bool reference) {
   // Declared before the Realizer, which reads it, so that it outlives it. The reference path
   // takes none: its steps are evaluated whole, as they always were, into the Realizer's own.
   std::optional<StepsLease> lease;
   FrameSteps none;
   if (!reference) lease.emplace(e);
-  const Realizer realizer(e, times, reference, lease ? **lease : none);
+  const Realizer realizer(e, opens, times, reference, lease ? **lease : none);
   FrameObjects frame;  // its borrowed slots are null once it goes: only the packed bytes leave
   realizer.run(frame);
   const S::FrameSnapshotT* const snapshot = &frame.tree();
@@ -1194,7 +1192,7 @@ Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> ti
   out.unresolved = realizer.unresolved();
   out.rebase = realizer.rebase_counts();
   out.switched = realizer.switched_count();
-  if (!out.unresolved.empty()) return out;
+  if (std::any_of(out.unresolved.begin(), out.unresolved.end(), [](const IncompleteDraw& x) { return !x.drawn; })) return out;
   // A new builder is sized for the overlay's draws, which are most of a large frame, so that it
   // seldom grows (each growth copies what it holds); a kept one has its largest frame's size
   // (Impl::builder_scratch). Neither size, nor what the builder held, changes a byte it writes.
@@ -1417,7 +1415,7 @@ RebaseDecision decide_rebase(const RebaseInput& in) {
   RebaseDecision d;
   using Form = RebaseDecision::Form;
   using Part = RebaseDecision::Part;
-  if (in.form == RebaseForm::Plain || (!in.path && !in.data) || (in.path && !in.path->complete)) return d;
+  if (in.form == RebaseForm::Plain || (!in.path && !in.data) || (in.path && !in.path->drawable())) return d;
   const std::array<double, 6>& a = in.world;
   if (in.form == RebaseForm::Switch && !(overlay_magnitude(a, in.bounds) > kRebaseM0)) return d;  // NaN: plain
   // A world with an entry that is not finite (an overflowing product of scales) is the plain
@@ -1521,7 +1519,7 @@ std::array<double, 6> rebased_affine(const std::array<double, 6>& a, const std::
 }
 
 std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t frame, const Shutter& shutter,
-                                                                  ir::Diagnostics& diagnostics) const {
+                                                                  ir::Diagnostics& diagnostics, LooseCurves* loose) const {
   if (const std::string fault = shutter.fault(); !fault.empty()) {
     diagnostics.add(ir::code("SNAPSHOT_INVALID"), fault);
     return std::nullopt;
@@ -1533,7 +1531,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   }
   if (impl_->pictures) {
     diagnostics.add(ir::code("PAINT_UNSUPPORTED"),
-                    "a FrameSnapshot holds no SoftPicture and no ImagePaint; the frame program (cpp/scene) describes this package's frames");
+                    "a FrameSnapshot holds no SoftPicture, ImagePaint, FieldPaint, FormPaint or paint at rest; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
   if (impl_->effects || impl_->materials) {
@@ -1545,7 +1543,8 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   if (!impl_->unbaked.empty() && !impl_->missing_bakes(impl_->snapshot_nodes, diagnostics)) return std::nullopt;
   const std::vector<std::int64_t> times = step_times(frame, shutter);
   const bool fast = g_static_path.load(std::memory_order_relaxed);
-  Realized r = realize(*impl_, times, !fast);
+  const std::int64_t opens = impl_->grid.frame_start(frame);
+  Realized r = realize(*impl_, opens, times, !fast);
   // K5.d's counts, for tests (Impl::rebase): this frame's, once; the self-check's run below is not counted.
   if (r.rebase.first) impl_->rebase.rebased.fetch_add(r.rebase.first, std::memory_order_relaxed);
   if (r.rebase.second) impl_->rebase.culled.fetch_add(r.rebase.second, std::memory_order_relaxed);
@@ -1553,22 +1552,16 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   // The reference path gives the same bytes and the same curves unresolved: checked
   // where a defect would be found (ir/self_check.h).
   if (fast && ir::self_check() && reference_checked(frame)) {
-    const Realized want = realize(*impl_, times, true);
+    const Realized want = realize(*impl_, opens, times, true);
     if (r.bytes != want.bytes || r.unresolved != want.unresolved) {
       std::fprintf(stderr, "palladion: frame %lld at %u shutter steps differs from the reference path's\n",
                    static_cast<long long>(frame), shutter.steps);
       std::abort();
     }
   }
-  // A curve's points stand only where they are complete: a draw that would read an
-  // unresolved curve, or a curve's partial trim under a warp, refuses the frame (geometry
-  // nothing draws does not), one diagnostic per (node, time), named by its reason.
-  for (const Refused& u : r.unresolved) {
-    const PathRefusal why = path_refusal(u.why, u.time);
-    diagnostics.add(why.code, "frame " + std::to_string(frame) + ", node " + std::to_string(u.node) + ": " +
-                                            why.text);
-  }
-  if (!r.unresolved.empty()) return std::nullopt;
+  // A draw of a curve that was not resolved, or has no point, says so, and one that cannot be drawn
+  // (EvaluatedPath::Refusal) refuses the frame (geometry nothing draws does neither).
+  if (!settle_incomplete(r.unresolved, frame, *impl_->pkg->composition(), impl_->grid, diagnostics, loose)) return std::nullopt;
   std::vector<std::uint8_t> bytes = std::move(r.bytes);
   // Every snapshot leaves in its one encoding. A non-finite transform (an overflowing
   // scale, a camera of zero scale) or a package value no snapshot holds is the scene's;

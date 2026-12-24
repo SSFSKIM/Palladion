@@ -25,25 +25,26 @@ struct Arriving : IArriving {
 // Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
 float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     const Chunk chunk = chunkOf(SHADED, f.triangle);
-    DrawRec d = SHADED->draws[chunk.draw];
+    Look d = lookOf(chunk);
     float3 normal = f.normal;
-    if (d.meta.w != 0u || hasImages(d)) {  // what is linear over the triangle; the surface's point may lie past its edge
-        const Corners t = cornersOf(f.triangle, chunk, d);
+    if (d.meta.w != 0u || hasImages(chunk.looks)) {  // what is linear over the triangle; the surface's point may lie past its edge
+        const Placed place = placeOf(chunk);
+        const Corners t = cornersOf(f.triangle, chunk, place);
         if (d.meta.w != 0u) {
             float3 w = max(t.shares(float2(p) + f.place, pictureSize()), 0.0);
             d.base.rgb = surfaceColour(d, dot(d.base.rgb, t.point(w / (w.x + w.y + w.z))) + d.params.y);
         }
         float3 leant;
-        if (hasImages(d) && wearImages(d, SHADED->draws, t, float2(p) + f.place, pictureSize(), leant)) {
+        if (hasImages(chunk.looks) && wearImages(d, place, SHADED->draws, t, float2(p) + f.place, pictureSize(), leant)) {
             normal = normalize(leant);
-            if (t.front == (d.meta.y != 0u)) normal = -normal;
+            if (t.front == place.mirrored) normal = -normal;
         }
     }
     holdMaterial(d);
     if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
     const float3 at = surfacePoint(lit->camera, p, f);
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;
-    bool leans = leansBy(d);
+    bool leans = leansBy(chunk.looks);
     float open = 1.0 - d.params.z, spread = 0.0;
 #ifdef VIEW_MATERIALS
     if (wearsShader(d)) {

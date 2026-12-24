@@ -48,20 +48,20 @@ groupshared uint gFirst;                 // the first word of its points, or kNo
 
 MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     const Chunk chunk = chunkOf(SHADED, s.triangle);
-    const DrawRec d = SHADED->draws[chunk.draw];
-    const Corners t = cornersOf(s.triangle, chunk, d);
+    const Placed place = placeOf(chunk);
+    const Corners t = cornersOf(s.triangle, chunk, place);
     float3 wx, wy, w = max(sharesAt(t, float2(p) + s.place, pictureSize(), wx, wy), 0.0);  // the surface's point may lie past its edge
     w /= max(w.x + w.y + w.z, 1e-30);
     MaterialPoint at = {};
     at.position = surfacePoint(g.camera, p, s);
     at.own = t.point(w);
-    at.front = t.front != (d.meta.y != 0u);
+    at.front = t.front != place.mirrored;
     const float side = at.front ? 1.0 : -1.0;
     at.flatNormal = s.flat;
-    const float3 n = worldNormal(d, t.normal(w)) * side;
+    const float3 n = place.normal(t.normal(w)) * side;
     const float size = max(length(n), 1e-30);
     at.normal = n / size;
-    const float3 nx = worldNormal(d, t.normal(wx)) * side / size, ny = worldNormal(d, t.normal(wy)) * side / size;
+    const float3 nx = place.normal(t.normal(wx)) * side / size, ny = place.normal(t.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
     if ((reads & (kReadsUv | kReadsUv2)) == 0u) return at;
     const ImageHead head = ((ImageHead*)(g.tables + g.tables[2]))[look];
@@ -75,9 +75,8 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     if ((reads & kReadsUv) != 0u && (head.across != 0u || head.tangent != 0u)) {
         const float4 a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y), c = cornerTangent(head, t.vertices, t.at.z);
         const float3 on = a.xyz * w.x + b.xyz * w.y + c.xyz * w.z;
-        const float3 along = (d.model[0] * on.x + d.model[1] * on.y + d.model[2] * on.z).xyz;
-        const bool mirrored = dot(cross(d.model[0].xyz, d.model[1].xyz), d.model[2].xyz) < 0.0;
-        if (dot(along, along) > 0.0) at.tangent = float4(normalize(along), mirrored ? -a.w : a.w);
+        const float3 along = place.way(on);
+        if (dot(along, along) > 0.0) at.tangent = float4(normalize(along), a.w * place.side);
     }
     return at;
 }

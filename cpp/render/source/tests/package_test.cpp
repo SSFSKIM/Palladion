@@ -412,8 +412,8 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   EXPECT_EQ(views, 8u);
   ASSERT_TRUE(frame->contexts[0]->producers.expressions);
   EXPECT_EQ(frame->contexts[0]->producers.expressions->groups().size(), 2u);
-  EXPECT_EQ(frame->contexts[0]->producers.view->view3d.surfaces.size(), 3u);
-  EXPECT_EQ(frame->contexts[0]->producers.view->view3d.surface_groups, 2u);
+  EXPECT_EQ(frame->contexts[0]->producers.view->view3d.list->surfaces.size(), 3u);
+  EXPECT_EQ(frame->contexts[0]->producers.view->view3d.list->surface_groups, 2u);
 
   graph::InstanceContext ctx;
   ctx.device = device.get();

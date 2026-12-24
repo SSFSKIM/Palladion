@@ -37,7 +37,9 @@ constexpr auto kSettles = 60s;
 // preset's are all made, each request that ends saves what there is (~LoopRequest), for a daemon may end any time.
 std::string pipelines_folder([[maybe_unused]] const std::filesystem::path& cache_root) {
 #ifndef __APPLE__  // whose system keeps a program's by itself, and whose layer would save them only at a close
-  constexpr std::uintmax_t kBound = 32u << 20;  // a preset's are 5 MB, and the driver reads all at a daemon's start
+  // One preset's are 21 MB on an L4, a build's whole set about 40, and the driver reads all at a daemon's start. Too low
+  // a bound for one build has every other daemon compile all of them again.
+  constexpr std::uintmax_t kBound = 160u << 20;
   if (cache_root.empty()) return {};
   namespace fs = std::filesystem;
   const fs::path dir = cache_root / "pipelines";

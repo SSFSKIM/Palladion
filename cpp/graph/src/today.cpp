@@ -282,7 +282,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   if (pair && roots.wide[0]) {
     // The views show the shutter's two halves from their middles (view3d's shutter_step.h, part()); both are lit as in the
     // middle of the whole, or a thing that takes from both would stand out where a lamp dims.
-    const std::uint32_t steps = std::uint32_t(steps3), first = steps / 4, second = steps / 2 + steps / 4;
+    const std::uint32_t steps = std::uint32_t(steps3), first = view_step(0, steps), second = view_step(1, steps);
     const auto what = [&](std::uint32_t step) { return Params{Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(roots.wide[0]), Value::u32(roots.wide[1])}; };
     First taken;
     Fronts taken_fronts;
