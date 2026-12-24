@@ -338,8 +338,8 @@ bool check_trails(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (!info || info->components < 2)
       bad(which + " steps " + (info ? std::string(info->name) : std::string("an unknown property")) +
           ", which has fewer than 2 components: a trail draws components 0 and 1");
-    else if (tr.property() == S::PropertyId::Rotation)
-      bad(which + " steps rotation, whose playback between samples is an arc: a trail's head is a point on the "
+    else if (is_turn(tr.property()))
+      bad(which + " steps " + std::string(info->name) + ", whose playback between samples is an arc: a trail's head is a point on the "
                   "line between two samples");
     // Trim, dash and warp: not built on a trail yet.
     const S::Path2D& path = *nodes->Get(i)->kind_as_Path2D();

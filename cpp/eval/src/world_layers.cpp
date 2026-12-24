@@ -47,7 +47,126 @@ Place place_of(const LaidOut& l, double distance) {
   return {{eye[0] + (at[0] - c.shift[0]) * unit, eye[1] + (at[1] - c.shift[1]) * unit}, c.ahead_by() + distance};
 }
 
+/// The world's vector `v` of a camera's axes: right, up and back.
+Vec3d of_axes(const SeeingCamera& c, const Vec3d& v) {
+  Vec3d out;
+  for (std::size_t k = 0; k < 3; ++k) out[k] = c.right[k] * v[0] + c.up[k] * v[1] - c.ahead[k] * v[2];
+  return out;
+}
+Vec3d turned(const std::array<double, 4>& q, const Vec3d& v) {
+  const double x = q[0], y = q[1], z = q[2], w = q[3];
+  return {(1 - 2 * (y * y + z * z)) * v[0] + 2 * (x * y - z * w) * v[1] + 2 * (x * z + y * w) * v[2],
+          2 * (x * y + z * w) * v[0] + (1 - 2 * (x * x + z * z)) * v[1] + 2 * (y * z - x * w) * v[2],
+          2 * (x * z - y * w) * v[0] + 2 * (y * z + x * w) * v[1] + (1 - 2 * (x * x + y * y)) * v[2]};
+}
+/// The place of an anchor that is seen at `at`, across in the axes of its layout's camera.
+Vec2d across_of(const SeeingCamera& c, const Vec2d& at, double distance) {
+  const Vec2d eye = c.across(), s = unturned(c.turn, at);
+  const double unit = distance / c.lens;
+  return {eye[0] + (s[0] - c.shift[0]) * unit, eye[1] + (s[1] - c.shift[1]) * unit};
+}
+Drawn drawn_by(const std::optional<Drawn>& before, const SeeingCamera& camera) { return before ? *before : drawn_flat(camera.frame); }
+
 }  // namespace
+
+Eye eye_of(const SeeingCamera& c) {
+  const Vec2d across = c.across();
+  const Vec3d by = of_axes(c, {across[0], across[1], -c.ahead_by()});
+  const auto axis = [&](const Vec2d& of) { return of_axes(c, {of[0], of[1], 0}); };
+  return {{c.at[0] + by[0], c.at[1] + by[1], c.at[2] + by[2]}, axis(unturned(c.turn, {1, 0})), axis(unturned(c.turn, {0, 1})), c.ahead,
+          c.lens, turned(c.turn, c.shift)};
+}
+
+Homography after(const Homography& a, const Homography& b) {
+  Homography out;
+  for (std::size_t c = 0; c < 3; ++c)
+    for (std::size_t r = 0; r < 3; ++r) out.m[3 * c + r] = a.m[r] * b.m[3 * c] + a.m[3 + r] * b.m[3 * c + 1] + a.m[6 + r] * b.m[3 * c + 2];
+  return out;
+}
+
+bool flattens(const Homography& h) {
+  const Vec3d a{h.m[0], h.m[1], h.m[2]}, b{h.m[3], h.m[4], h.m[5]}, c{h.m[6], h.m[7], h.m[8]};
+  const Vec3d n{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+  // What of a unit of each coordinate is left at right angles to the other, and to the origin's place.
+  const double size = std::sqrt(dot(a, a) * dot(b, b) * dot(c, c));
+  return !(size > 0) || !std::isfinite(size) || !(std::fabs(dot(n, c)) > 1e-12 * size);
+}
+
+Homography see(const WorldPlane& p, const SeeingCamera& c) {
+  const Eye eye = eye_of(c);
+  Homography out;
+  const auto column = [&](std::size_t k, const Vec3d& v) {
+    const double z = dot(v, eye.ahead);
+    out.m[k] = dot(v, eye.right) * eye.lens + eye.shift[0] * z, out.m[k + 1] = dot(v, eye.up) * eye.lens + eye.shift[1] * z, out.m[k + 2] = z;
+  };
+  column(0, p.u), column(3, p.v), column(6, {p.origin[0] - eye.at[0], p.origin[1] - eye.at[1], p.origin[2] - eye.at[2]});
+  return out;
+}
+
+std::optional<Homography> meet(const WorldPlane& p, const SeeingCamera& c, const Homography& frame, double unit) {
+  const Eye eye = eye_of(c);
+  const Vec3d back{eye.at[0] - p.origin[0], eye.at[1] - p.origin[1], eye.at[2] - p.origin[2]};
+  const Vec3d n{p.u[1] * p.v[2] - p.u[2] * p.v[1], p.u[2] * p.v[0] - p.u[0] * p.v[2], p.u[0] * p.v[1] - p.u[1] * p.v[0]};
+  const double off = -dot(n, back);  // the plane's distance from the eye, along its normal
+  if (!(std::fabs(off) > 1e-9 * std::sqrt(dot(back, back)))) return std::nullopt;
+  Homography out;
+  for (std::size_t k = 0; k < 9; k += 3) {
+    // The ray times the frame's third number, a unit ahead for each of it.
+    const double w = frame.m[k + 2], x = (frame.m[k] - eye.shift[0] * w) / eye.lens, y = (frame.m[k + 1] - eye.shift[1] * w) / eye.lens;
+    Vec3d ray;
+    for (std::size_t j = 0; j < 3; ++j) ray[j] = eye.right[j] * x + eye.up[j] * y + eye.ahead[j] * w;
+    const double third = unit * dot(n, ray) / off;
+    out.m[k] = dot(p.u, back) * third + unit * dot(p.u, ray);
+    out.m[k + 1] = dot(p.v, back) * third + unit * dot(p.v, ray);
+    out.m[k + 2] = third;
+  }
+  return out;
+}
+
+WorldPlane LaidOut::stands_on(double at, const std::array<double, 4>& turn) const {
+  const Vec3d by = of_axes(camera, {plane->across[0], plane->across[1], -(camera.ahead_by() + at)});
+  return {{camera.at[0] + by[0], camera.at[1] + by[1], camera.at[2] + by[2]}, of_axes(camera, turned(turn, {1, 0, 0})),
+          of_axes(camera, turned(turn, {0, 1, 0}))};
+}
+
+Drawn drawn_flat(const LayerMap& seen) {
+  const double scale = std::hypot(seen.affine[0], seen.affine[1]);
+  return {Homography::of(seen.affine), scale > 0 ? seen.stroke / scale : 1};
+}
+
+LaidOut lay_on_plane(schema::LayerPlane plane, const std::optional<Drawn>& before, const Vec2d& anchor, const SeeingCamera& camera,
+                     double distance, const std::array<double, 4>& turn) {
+  LaidOut l{schema::Stands::World, before.has_value(), anchor, camera, distance, {}, {}};
+  const Drawn d = drawn_by(before, camera);
+  const Vec2d a = d.seen.at(anchor);
+  l.plane = {d.seen, {}, d.width, across_of(camera, a, distance)};
+  if (plane == schema::LayerPlane::InPlan) {
+    const double unit = distance / camera.lens;
+    const Vec2d x = unturned(camera.turn, {unit, 0}), y = unturned(camera.turn, {0, unit}), o = unturned(camera.turn, {-a[0] * unit, -a[1] * unit});
+    l.plane->place = after(Homography::of({x[0], x[1], y[0], y[1], o[0], o[1]}), d.seen);
+  } else {
+    l.plane->place = meet(l.stands_on(distance, turn), camera, d.seen, distance);
+  }
+  return l;
+}
+
+LaidOut lie_on_plane(schema::LayerPlane plane, const std::optional<Homography>& plan, const std::optional<Drawn>& before, const Vec2d& anchor,
+                     const SeeingCamera& camera, const WorldPlane& ground) {
+  LaidOut l{schema::Stands::World, before.has_value(), anchor, camera, 0, {}, {}};
+  const Drawn d = drawn_by(before, camera);
+  l.plane = {d.seen, {}, d.width, {}};
+  if (plane == schema::LayerPlane::AsSeen) {
+    l.plane->place = meet(ground, camera, d.seen, 1);
+  } else if (before && plan) {  // where it is seen in the frame, as the layout has it
+    const auto& f = camera.frame.affine;
+    const Vec2d x = unturned(camera.turn, {1 / camera.zoom, 0}), y = unturned(camera.turn, {0, 1 / camera.zoom});
+    const Vec2d o = unturned(camera.turn, {-f[4] / camera.zoom, -f[5] / camera.zoom});
+    l.plane->place = after(*plan, after(Homography::of({x[0], x[1], y[0], y[1], o[0], o[1]}), d.seen));
+  } else {
+    l.plane->place = plan;
+  }
+  return l;
+}
 
 std::array<double, 6> after(const std::array<double, 6>& a, const std::array<double, 6>& b) {
   return {a[0] * b[0] + a[2] * b[1],        a[1] * b[0] + a[3] * b[1],
@@ -100,7 +219,7 @@ Vec2d SeeingCamera::across() const {
 
 LaidOut lay_out(schema::Stands stands, const std::optional<LayerMap>& before, const Vec2d& anchor, const SeeingCamera& camera,
                 double distance) {
-  LaidOut l{stands, before.has_value(), anchor, camera, distance, {}};
+  LaidOut l{stands, before.has_value(), anchor, camera, distance, {}, {}};
   if (before)
     l.seen = *before;
   else if (stands != schema::Stands::Fixed)

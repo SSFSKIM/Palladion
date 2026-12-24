@@ -121,7 +121,7 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
         moment = FrameGrid(pkg.frame_rate()->num(), pkg.frame_rate()->den()).nearest_frame(comp.cues()->Get(at.index())->time());
       else if (at.kind() != S::TimeAnchorKind::SceneStart && at.index() < solved.size())
         moment = at.kind() == S::TimeAnchorKind::IntervalStart ? solved[at.index()].start() : solved[at.index()].end();
-      l.entries.push_back({moment, e->as_seen()});
+      l.entries.push_back({moment, e->as_seen(), e->plane() != S::LayerPlane::Upright});
     }
     std::int32_t base = 0;
     if (const auto* props = n.properties())
@@ -129,6 +129,13 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
         if (p->id() == S::PropertyId::WorldChoice) base = constant_choice(graph, p->value_type(), p->value());
     layer_base_.push_back(base);
   }
+  for (Layer& l : layers_)
+    for (std::uint32_t k = 0; k < l.entries.size(); ++k)
+      if (const S::WorldLayer& e = *comp.nodes()->Get(l.node)->world()->Get(k); e.on() < node_count && e.on_as() == S::OnLayer::Lies) {
+        const std::int32_t on = layer_of_[e.on()];
+        l.entries[k].lies_on = on;
+        if (on >= 0) layers_[std::size_t(on)].ground = true;
+      }
   if (!layers_.empty()) {
     read_layers_.assign(reads ? reads->size() : 0, {-1, -1});
     for (std::uint32_t r = 0; r < read_layers_.size(); ++r) {
@@ -292,10 +299,38 @@ std::optional<Memo> ClipGraph::later_layout(std::uint32_t track, std::uint32_t c
   return std::nullopt;
 }
 
+void ClipGraph::on_plane(std::uint32_t layer, std::uint32_t entry, const Leave& leave, const Memo& reader, std::vector<Memo>& needs,
+                         std::vector<std::uint32_t>* steps) const {
+  std::set<std::pair<std::uint32_t, std::uint32_t>> met;
+  const auto visit = [&](auto&& self, std::uint32_t l, std::uint32_t k) -> void {
+    if (!met.insert({l, k}).second) return;
+    needs.push_back({Memo::Kind::Layout, l, k});
+    const auto step = [&](std::uint32_t node, S::PropertyId p) {
+      if (steps) steps->push_back(steps_.position[step_index(node, EvalStep::Kind::Property, p)]);
+    };
+    const std::int32_t on = layers_[l].entries[k].lies_on;
+    if (on < 0) return step(layers_[l].node, S::PropertyId::Distance), step(layers_[l].node, S::PropertyId::PlaneTurn);
+    const std::uint32_t g = std::uint32_t(on);
+    step(layers_[g].node, S::PropertyId::WorldChoice);
+    // Up to the entry in force there: each carries the places over from the one before it.
+    const std::int32_t choice = choice_in(g, leave, &reader);
+    const std::size_t last = choice < 0 ? layers_[g].entries.size() : std::min(std::size_t(choice), layers_[g].entries.size());
+    for (std::uint32_t e = 0; e < last; ++e) self(self, g, e);
+  };
+  visit(visit, layer, entry);
+}
+
 std::vector<std::uint32_t> ClipGraph::layout_steps(const Memo& m) const {
   std::vector<std::uint32_t> out;
   if (m.kind == Memo::Kind::Layout) out = eye_;
-  out.push_back(steps_.position[step_index(layers_[m.track].node, EvalStep::Kind::Property, S::PropertyId::Distance)]);
+  const Layer& l = layers_[m.track];
+  out.push_back(steps_.position[step_index(l.node, EvalStep::Kind::Property, S::PropertyId::Distance)]);
+  const std::uint32_t k = m.kind == Memo::Kind::Before ? m.clip - 1 : m.clip;
+  if (l.entries[k].plane) {
+    std::vector<Memo> needs;
+    on_plane(m.track, k, m.kind == Memo::Kind::Before ? Leave{l.entries[m.clip].moment, true, false, false} : Leave{l.entries[k].moment, false, false, true}, m,
+             needs, &out);
+  }
   std::sort(out.begin(), out.end());
   out.erase(std::unique(out.begin(), out.end()), out.end());
   return out;
@@ -476,8 +511,16 @@ ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
     const Layer::Entry& e = layers_[m.track].entries[m.clip];
     Plan out;
     out.leave = m.kind == Memo::Kind::Before ? Leave{e.moment, true, false, false} : Leave{e.moment, false, false, true};
-    if (m.kind == Memo::Kind::Layout && e.as_seen && m.clip > 0)
+    const Layer& l = layers_[m.track];
+    const bool carries = l.ground && e.plane && m.clip > 0 && l.entries[m.clip - 1].plane;
+    if (m.kind == Memo::Kind::Layout && ((e.as_seen && m.clip > 0) || carries))
       out.needs = {{Memo::Kind::Layout, m.track, m.clip - 1}, {Memo::Kind::Before, m.track, m.clip}};
+    if (m.kind == Memo::Kind::Layout && e.lies_on >= 0) {
+      std::vector<Memo> on;
+      on_plane(m.track, m.clip, out.leave, m, on, nullptr);
+      out.needs.insert(out.needs.end(), on.begin() + 1, on.end());  // but for itself
+    }
+    if (m.kind == Memo::Kind::Before && l.entries[m.clip - 1].plane) on_plane(m.track, m.clip - 1, out.leave, m, out.needs, nullptr);
     out.walk = walk({}, -1, out.leave, m, layout_steps(m));
     return out;
   }
@@ -1125,8 +1168,45 @@ void SceneEvaluator::Impl::at_moment(const Memo& m, const std::function<void(Eva
 
 void SceneEvaluator::Impl::make_before(std::uint32_t layer, std::uint32_t entry) const {
   at_moment({Memo::Kind::Before, layer, entry}, [&](EvaluatedScene& sc) {
-    layouts[entry_at[layer] + entry]->before = sc.nodes[layers[layer].node][S::PropertyId::Distance][0];
+    LayoutMemo& memo = *layouts[entry_at[layer] + entry];
+    memo.before = sc.nodes[layers[layer].node][S::PropertyId::Distance][0];
+    if (layers[layer].entries[entry - 1].plane != S::LayerPlane::Upright) memo.plane_before = on_plane(layer, entry - 1, sc, memo.fault_before);
   });
+}
+
+std::optional<OnPlane> SceneEvaluator::Impl::on_plane(std::uint32_t layer, std::uint32_t entry, const StepScene& scene, std::string& why) const {
+  const LayoutMemo& memo = layout_of(layer, entry);
+  if (!memo.fault.empty()) return why = "its entry " + std::to_string(entry + 1) + " is laid out nowhere: " + memo.fault, std::nullopt;
+  const LayerPrep::Entry& e = layers[layer].entries[entry];
+  if (!e.lies) {
+    const EvaluatedNode& n = scene.node(layers[layer].node);
+    const double distance = n[S::PropertyId::Distance][0];
+    if (!(distance > 0 && std::isfinite(distance))) return why = distance_fault(distance), std::nullopt;
+    return OnPlane{memo.laid.stands_on(distance, n[S::PropertyId::PlaneTurn]), layer, memo.laid.plane->place};
+  }
+  std::uint32_t entry_now = 0;
+  std::optional<OnPlane> now = under(e, scene, entry_now, why);
+  if (!now) return std::nullopt;
+  const std::string ground = "its ground, node " + std::to_string(layers[std::size_t(e.on)].node) + ", ";
+  if (entry_now < memo.ground) return why = ground + "is back at an entry from before the one on which it was laid", std::nullopt;
+  now->place = memo.laid.plane->place;
+  for (std::uint32_t k = memo.ground + 1; k <= entry_now; ++k) {
+    if (layers[std::size_t(e.on)].entries[k].plane == S::LayerPlane::Upright) return why = ground + "was on no plane meanwhile", std::nullopt;
+    const std::optional<Homography>& carried = layout_of(std::uint32_t(e.on), k).carried;
+    now->place = now->place && carried ? std::optional(after(*carried, *now->place)) : std::nullopt;
+  }
+  return now;
+}
+
+std::optional<OnPlane> SceneEvaluator::Impl::under(const LayerPrep::Entry& e, const StepScene& scene, std::uint32_t& entry, std::string& why) const {
+  const LayerPrep& g = layers[std::size_t(e.on)];
+  const std::string ground = "its ground, node " + std::to_string(g.node) + ", ";
+  const std::uint32_t choice = choice_of(std::uint32_t(e.on), scene.node(g.node)).value_or(0);
+  if (choice == 0 || g.entries[choice - 1].plane == S::LayerPlane::Upright) return why = ground + "is on no plane then", std::nullopt;
+  entry = choice - 1;
+  std::optional<OnPlane> now = on_plane(std::uint32_t(e.on), entry, scene, why);
+  if (!now) why = ground + "is not there: " + why;
+  return now;
 }
 
 void SceneEvaluator::Impl::make_layout(std::uint32_t layer, std::uint32_t entry) const {
@@ -1138,11 +1218,12 @@ void SceneEvaluator::Impl::make_layout(std::uint32_t layer, std::uint32_t entry)
     const double distance = sc.nodes[layers[layer].node][S::PropertyId::Distance][0];
     const auto stands = [&](S::Stands as, double at) {
       if (as != S::Stands::World || (at > 0 && std::isfinite(at))) return true;
-      memo.fault = "its distance is " + std::to_string(at) + "; what stands in the world stands above 0 from the camera";
+      memo.fault = distance_fault(at);
       return false;
     };
-    if (!stands(e.stands, distance)) return;
+    if (!e.lies && !stands(e.stands, distance)) return;
     std::optional<LayerMap> before;
+    std::optional<Drawn> drawn;  // the same of one that was on a plane
     if (e.as_seen && entry == 0) before = camera->frame;
     if (e.as_seen && entry > 0) {
       const LayoutMemo& last = *layouts[entry_at[layer] + entry - 1];
@@ -1150,10 +1231,47 @@ void SceneEvaluator::Impl::make_layout(std::uint32_t layer, std::uint32_t entry)
         memo.fault = "the entry before it, as which it begins, is laid out nowhere";
         return;
       }
-      if (!stands(last.laid.stands, memo.before)) return;
-      before = seen_by(last.laid, *camera, memo.before).map;
+      if (last.laid.plane) {
+        if (!memo.plane_before || !memo.plane_before->place) {
+          memo.fault = "the entry before it, as which it begins, " + (memo.plane_before ? std::string("shows nothing: its plane goes through the eye of its layout")
+                                                                                       : "is on no plane then: " + memo.fault_before);
+          return;
+        }
+        drawn = Drawn{after(see(memo.plane_before->plane, *camera), *memo.plane_before->place), last.laid.plane->width};
+      } else if (stands(last.laid.stands, memo.before)) {
+        before = seen_by(last.laid, *camera, memo.before).map;
+      } else {
+        return;
+      }
     }
-    memo.laid = lay_out(e.stands, before, e.anchor, *camera, distance);
+    if (e.plane == S::LayerPlane::Upright) {
+      if (drawn)
+        memo.fault = "it begins as an entry on a plane is seen, and stands on none itself";
+      else
+        memo.laid = lay_out(e.stands, before, e.anchor, *camera, distance);
+      return;
+    }
+    if (before) drawn = drawn_flat(*before);
+    if (drawn && !(drawn->seen(e.anchor)[2] > 0)) {
+      memo.fault = "its anchor lies behind the eye that saw it";
+      return;
+    }
+    WorldPlane plane;
+    if (e.lies) {
+      const std::optional<OnPlane> ground = under(e, sc, memo.ground, memo.fault);
+      if (!ground) return;
+      if (e.plane == S::LayerPlane::InPlan && layers[std::size_t(e.on)].entries[memo.ground].plane != S::LayerPlane::InPlan) {
+        memo.fault = "it lies in plan on node " + std::to_string(layers[std::size_t(e.on)].node) + ", whose drawing is no plan but as seen";
+        return;
+      }
+      plane = ground->plane;
+      memo.laid = lie_on_plane(e.plane, ground->place, drawn, e.anchor, *camera, plane);
+    } else {
+      const auto& turn = sc.nodes[layers[layer].node][S::PropertyId::PlaneTurn];
+      memo.laid = lay_on_plane(e.plane, drawn, e.anchor, *camera, distance, turn);
+      plane = memo.laid.stands_on(distance, turn);
+    }
+    if (layers[layer].ground && memo.plane_before) memo.carried = meet(plane, *camera, see(memo.plane_before->plane, *camera), 1);
   });
 }
 

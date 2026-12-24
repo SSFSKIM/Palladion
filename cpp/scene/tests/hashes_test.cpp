@@ -664,7 +664,7 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
     return list.done("palladion.scene.draw3-list.v2", b);
   });
   put("card-content-v3", leaves_pre("palladion.scene.card-content.v3", q_leaves({w.a, w.b})),
-      [&](Bytes* b) { return card_content_hash(w.card.content->draws, b); });
+      [&](Bytes* b) { return card_content_hash(w.card.content->draws, {}, b); });
   put("card", card_pre(w.card), [&](Bytes* b) { return card_leaf(w.card, b); });
   Card still = w.card;
   still.still = true;

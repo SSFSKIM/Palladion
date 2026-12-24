@@ -282,7 +282,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
       if (k == 0) overlay_first_ = incomplete_.size();
       const std::size_t v = unresolved_.size();
       overlay_at(k);
-      if (k == 0) world_ = world_layers(*sc);
+      if (k == 0) world_ = world_layers(*sc), plane_layers(*sc);
       gather(v, *sc);
       if (ctx_.layers) layer(k);
     }
@@ -1238,13 +1238,16 @@ std::shared_ptr<const PictureContent> Writer::make_content(std::uint32_t source,
   return make_picture_content(std::move(out), std::move(groups), std::move(loose));
 }
 
-std::vector<DrawGroup> Writer::content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out) {
+std::vector<DrawGroup> Writer::content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out,
+                                             const std::optional<Affine2d>& stretch, double width) {
   const bool layer = prep(source).layered;
   const eval::Beside beside(e_.ordered, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); });
   eval::GroupRuns runs(e_, beside, source);
   std::vector<double> within(e_.grouped.size(), 1);  // by the group: what fades its picture here
   if (kept) kept->listed.clear();
-  content_walk(source, {kIdentity, 1, 1, 1, !layer}, sc, beside, kept, out, [&](std::uint32_t i, const Passed& p, std::uint32_t count) {
+  eval::Mat4 place = kIdentity;
+  if (const auto& a = stretch) place[0] = (*a)[0], place[1] = (*a)[1], place[4] = (*a)[2], place[5] = (*a)[3], place[12] = (*a)[4], place[13] = (*a)[5];
+  content_walk(source, {place, 1, 1, width, !layer}, sc, beside, kept, out, [&](std::uint32_t i, const Passed& p, std::uint32_t count) {
     if (!e_.grouped.empty()) runs.add(e_.group_of[i], count);
     if (prep(i).fades) within[std::size_t(e_.group_of[i])] = p.opacity;
     if (kept && count && layer) kept->listed.push_back({i, std::uint32_t(out.size()) - count, count});
@@ -1373,6 +1376,7 @@ std::vector<SeenLayer> Writer::world_layers(const Scene& sc) {
     l.z = p.z, l.blur = p.blur, l.opacity = p.opacity, l.brightness = p.brightness;
     l.blend = prep(p.node).blend;
     l.entity = prep(p.node).entity;
+    l.rank = p.rank, l.ground = p.ground, l.ends = p.ends;
     if (ctx_.layers) {
       const KeptPicture& kept = ctx_.pictures[std::size_t(o_.picture_slot[p.node])];
       world_kept_.push_back(ctx_.layers->kept_content(p.node, p.laid, l, kept.listed, sc, ctx_.frame, ctx_.check));
@@ -1380,6 +1384,61 @@ std::vector<SeenLayer> Writer::world_layers(const Scene& sc) {
     out.push_back(make_seen_layer(std::move(l)));
   }
   return out;
+}
+
+std::shared_ptr<const CardContent> Writer::card_layer(const eval::FrameLayers::Plane& p, const Scene& sc) {
+  picture_scene_ = &sc;
+  KeptPicture* kept = ctx_.oracle || ctx_.pictures.empty() || !ctx_.clock ? nullptr : &ctx_.pictures[std::size_t(o_.picture_slot[p.node])];
+  const bool holds = kept && kept->card && content_ran(p.node) <= kept->card_at && kept->stretch == p.stretch && kept->width == p.width;
+  if (holds && !ctx_.check) return kept->card;
+  const std::size_t refused = unresolved_.size();
+  std::vector<Draw2> out;
+  std::vector<DrawGroup> groups = content_drawn(p.node, sc, holds ? nullptr : kept, out, p.stretch, p.width);
+  std::shared_ptr<const CardContent> made = make_card_content(std::move(out), std::move(groups));
+  if (holds) {
+    if (made->hash != kept->card->hash) memo_defect(ctx_, "layer on a plane", p.node);
+    return kept->card;
+  }
+  if (!kept || unresolved_.size() != refused) return made;
+  kept->card_at = ctx_.clock->advance;
+  kept->stretch = p.stretch, kept->width = p.width;
+  if (!kept->card || kept->card->hash != made->hash || !std::ranges::equal(kept->card->draws, made->draws, {}, &Draw2::entity, &Draw2::entity)) kept->card = made;
+  return kept->card;
+}
+
+void Writer::plane_layers(const Scene& sc) {
+  planes_.clear();
+  if (!ctx_.stand || !ctx_.stand->any_plane()) return;
+  const std::vector<eval::FrameLayers::Plane> planes = ctx_.stand->planes();
+  if (planes.empty()) return;
+  const std::vector<eval::FrameLayers::Seer> eyes = ctx_.stand->eyes();
+  if (eyes.empty()) return;
+  for (std::size_t k = 0; k < 3; ++k) origin_[k] = eyes[0].pose[12 + k];
+  camera_steps_.clear();
+  for (const eval::FrameLayers::Seer& e : eyes) {
+    CameraStep step;
+    step.view_from_world = mat4f(eval::inverse(relative(e.pose)));
+    step.projection = S::Projection::Perspective;
+    step.vertical_fov = f32(e.fov), step.near = f32(e.near), step.far = f32(e.far);
+    step.shift = e.lens.shift, step.aperture = e.lens.aperture, step.focus = e.lens.focus;
+    camera_steps_.push_back(step);
+  }
+  for (const eval::FrameLayers::Plane& p : planes) {
+    Card c;
+    c.content = card_layer(p, sc);
+    if (c.content->draws.empty()) continue;
+    finite_ = finite_ && finite_draws(c.content->draws);
+    for (const eval::Mat4& m : p.map) {
+      eval::Mat4 at = m;  // from the origin, which counts as often as the last number says
+      for (std::size_t j = 0; j < 16; j += 4)
+        for (std::size_t k = 0; k < 3; ++k) at[j + k] = at[j + k] - origin_[k] * at[j + 3];
+      c.plane.push_back(mat4f(at));
+    }
+    collapse(c.plane);
+    c.layer = CardLayer{p.opacity, p.brightness, prep(p.node).blend, f32(eval::nearest(e_.frame_distance)), p.rank, p.ground};
+    c.entity = prep(p.node).entity;
+    planes_.push_back(std::move(c));
+  }
 }
 
 template <class R>
@@ -3294,6 +3353,10 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     collapse(cards3_[c].per_step);
     t.cards[c].plane = std::move(cards3_[c].per_step);
     t.cards[c].leaf = card_leaf(t.cards[c]);
+  }
+  for (Card& c : planes_) {
+    c.leaf = card_leaf(c);
+    t.cards.push_back(std::move(c));
   }
   if (shows_light(t)) {
     eval::FrameLight light = light_->done();

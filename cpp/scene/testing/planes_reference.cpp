@@ -1,0 +1,139 @@
+#include "palladion/scene/testing/planes_reference.h"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <optional>
+
+#include "palladion/scene/planes.h"
+
+namespace palladion::scene {
+
+namespace {
+
+double decoded(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); }
+
+using Place = std::array<double, 2>;
+/// Places spread evenly over the unit disc, in pairs that lie across its middle from one another, so that their mean is it.
+std::vector<Place> disc(std::uint32_t count) {
+  std::vector<Place> out;
+  const std::uint32_t half = std::max(1u, count / 2);
+  for (std::uint32_t k = 0; k < half; ++k) {
+    const double r = std::sqrt((k + 0.5) / half), a = k * std::numbers::pi * (3 - std::sqrt(5.));
+    out.push_back({r * std::cos(a), r * std::sin(a)}), out.push_back({-r * std::cos(a), -r * std::sin(a)});
+  }
+  return out;
+}
+
+/// A value that goes on a parabola through three over the shutter, at `t` of it.
+double through(double first, double middle, double last, double t) {
+  return first * (1 - t) * (1 - 2 * t) + middle * 4 * t * (1 - t) + last * t * (2 * t - 1);
+}
+
+struct Sum {
+  std::array<double, 4> of{};
+  double count = 0;
+  void add(const std::array<double, 4>& v) {
+    for (std::size_t c = 0; c < 4; ++c) of[c] += v[c];
+    ++count;
+  }
+};
+
+}  // namespace
+
+std::vector<std::array<double, 3>> planes_reference(const FrameDescription& frame, const LayerDrawing& drawing, const PlanesReference& settings) {
+  const View& view = *frame.view;
+  const std::size_t steps = moving_steps(frame);
+  const LayerLens lens = layer_lens(view);
+  const std::vector<Place> eyes = disc(settings.lens);
+  std::vector<const Card*> cards;
+  for (const Card& c : frame.scene3->cards)
+    if (c.layer) cards.push_back(&c);
+  std::vector<std::vector<std::optional<PlaneSeen>>> seen;
+  for (const Card* c : cards) {
+    auto& at = seen.emplace_back();
+    for (std::size_t s = 0; s < steps; ++s) at.push_back(plane_seen(*c, view, s));
+  }
+  const std::size_t uprights = frame.world.size();
+  std::vector<std::array<double, 3>> out;
+  for (std::uint32_t row = 0; row < settings.height; ++row)
+    for (std::uint32_t column = 0; column < settings.width; ++column) {
+      const auto place = [&](std::uint32_t i, std::uint32_t j) {
+        const double scale = double(view.frame_size[1]) / settings.height;
+        return Place{(column + (i + 0.5) / settings.across - settings.width / 2.) * scale, (settings.height / 2. - row - (j + 0.5) / settings.across) * scale};
+      };
+      const auto each = [&](auto&& f) {
+        for (std::size_t s = 0; s < steps; ++s)
+          for (std::uint32_t i = 0; i < settings.across; ++i)
+            for (std::uint32_t j = 0; j < settings.across; ++j)
+              for (const Place& e : eyes) f(s, place(i, j), e);
+      };
+      // Each layer's own mean.
+      std::vector<LayerShare> shares(uprights + cards.size());
+      for (std::size_t k = 0; k < shares.size(); ++k) {
+        LayerShare& share = shares[k];
+        Sum light, encoded;
+        const auto take = [&](std::uint32_t entity, double x, double y, double by) {
+          const std::array<double, 4> v = drawing(entity, x, y);
+          const double a = v[3] * by;
+          light.add({decoded(v[0]) * a, decoded(v[1]) * a, decoded(v[2]) * a, a}), encoded.add({v[0] * a, v[1] * a, v[2] * a, a});
+        };
+        double opacity = 0, brightness = 0;
+        bool in_light = true;
+        if (k < uprights) {
+          const SeenLayer& l = frame.world[k];
+          share.blend = l.blend, share.rank = l.rank, share.stands = l.ground;
+          opacity = l.opacity, brightness = l.brightness, in_light = l.blur > 0 || l.seen.size() > 1;
+          each([&](std::size_t s, const Place& at, const Place& e) {
+            Affine2d m = l.seen[0].transform;
+            if (l.seen.size() == 3)
+              for (std::size_t c = 0; c < 6; ++c) m[c] = through(l.seen[0].transform[c], l.seen[1].transform[c], l.seen[2].transform[c], (s + 0.5) / steps);
+            const double x = at[0] - e[0] * l.blur / 2 - m[4], y = at[1] - e[1] * l.blur / 2 - m[5], area = m[0] * m[3] - m[1] * m[2];
+            take(l.entity, (m[3] * x - m[2] * y) / area, (m[0] * y - m[1] * x) / area, 1);
+          });
+        } else {
+          const Card& c = *cards[k - uprights];
+          share.blend = c.layer->blend, share.rank = c.layer->rank, share.plane = c.layer->ground;
+          opacity = c.layer->opacity, brightness = c.layer->brightness;
+          each([&](std::size_t s, const Place& at, const Place& e) {
+            const std::optional<PlaneSeen>& plane = seen[k - uprights][s];
+            if (!plane) return light.add({}), encoded.add({});
+            const Place p = place_behind(*plane, lens, e, at);
+            const Map3& m = plane->from_picture;
+            const double third = m[6] * p[0] + m[7] * p[1] + m[8], near = plane->nearness.at(p[0], p[1]);
+            const double left = third > 0 ? near_share(*c.layer, near) : 0;
+            if (left > 0)
+              take(c.entity, (m[0] * p[0] + m[1] * p[1] + m[2]) / third, (m[3] * p[0] + m[4] * p[1] + m[5]) / third, left);
+            else
+              light.add({}), encoded.add({});
+          });
+        }
+        const std::array<double, 4>& mean = in_light ? light.of : encoded.of;
+        const double alpha = mean[3] / light.count;
+        share.alpha = alpha * opacity;
+        for (std::size_t c = 0; c < 3; ++c)
+          share.light[c] = opacity * brightness * (in_light ? mean[c] / light.count : alpha > 0 ? alpha * decoded(mean[c] / mean[3]) : 0);
+      }
+      // Laid on one another in the order that each ray meets them in.
+      std::array<double, 3> pixel{};
+      double count = 0;
+      each([&](std::size_t s, const Place& at, const Place& e) {
+        for (std::size_t k = 0; k < shares.size(); ++k)
+          if (k < uprights) {
+            const SeenLayer& l = frame.world[k];
+            shares[k].nearness = 1 / (l.rank ? through(l.ends[0], l.z, l.ends[1], (s + 0.5) / steps) : l.z);
+          } else if (const std::optional<PlaneSeen>& plane = seen[k - uprights][s]) {
+            const Place p = place_behind(*plane, lens, e, at);
+            shares[k].nearness = plane->nearness.at(p[0], p[1]);
+          }
+        const Laid laid = lay_down(shares, order_along(shares));
+        for (std::size_t c = 0; c < 3; ++c) pixel[c] += laid.light[c] + laid.left[c] * decoded(view.background[c]);
+        ++count;
+      });
+      for (double& v : pixel) v /= count;
+      out.push_back(pixel);
+    }
+  return out;
+}
+
+}  // namespace palladion::scene

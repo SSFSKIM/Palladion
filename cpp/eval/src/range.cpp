@@ -1800,6 +1800,10 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
            : base.v.program ? unsupported(d, node, "a Rotation that is an expression is not enclosed")
                             : true;
       break;
+    case S::PropertyId::PlaneTurn:
+      known = true;
+      ok = unsupported(d, node, "the turn of a layer's plane is not enclosed");
+      break;
     case S::PropertyId::Geometry:
       known = true;
       ok = unsupported(d, node, "Geometry has no value: only a WarpClip writes it");
@@ -2105,6 +2109,10 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
         out = points(unit_quaternion(base.v.values));
       break;
     }
+    case S::PropertyId::PlaneTurn:
+      known = true;
+      unsupported(d, node, "the turn of a layer's plane is not enclosed");
+      break;
     case S::PropertyId::Geometry:
       known = true;
       unsupported(d, node, "Geometry has no value: only a WarpClip writes it");

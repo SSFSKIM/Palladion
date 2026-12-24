@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "lens.h"
 #include "palladion/eval/world_layers.h"
 #include "scene_impl.h"
 
@@ -52,14 +53,42 @@ class FrameLayers {
     std::vector<LayerMap> seen;
     LayerMap laid;  // its layout's, or that of the first of the layouts that each began as the one before was seen
     float z = 0, blur = 0, opacity = 1, brightness = 1;
+    /// In a frame with a layer on a plane: its place among all the layers in paint order, from 1, and the ground it stands
+    /// on, by a number which that ground and all that lies on it have (Plane::ground); 0 where none of them is shown.
+    std::uint32_t rank = 0, ground = 0;
+    std::array<float, 2> ends{};  // there also `z` as the shutter opens and as it closes
   };
   std::vector<Picture> pictures();
 
-  /// Why the frame cannot be shown, once flat() and pictures() were asked for all: of a node each, by name.
+  /// The layers on planes, in paint order. Such a frame is seen by eyes() at each of moments(), which are the shutter's where
+  /// one of them is smeared, else the middle alone.
+  bool any_plane() const { return planes_; }
+  const std::vector<std::int64_t>& moments() const { return moments_; }
+  struct Plane {
+    std::uint32_t node = 0;
+    /// At each of moments(): what takes a point (x, y, 0, 1) of the drawing into the world, the last number being the third
+    /// of its map onto the plane.
+    std::vector<Mat4> map;
+    /// The drawing under this, where the node is stretched unevenly, else as its node has it; and what multiplies the widths
+    /// of its strokes there.
+    std::optional<std::array<double, 6>> stretch;
+    double width = 1;
+    float opacity = 1, brightness = 1;
+    std::uint32_t rank = 0, ground = 0;
+  };
+  std::vector<Plane> planes();
+  struct Seer {
+    Mat4 pose{};  // x right, y up, z back
+    double fov = 0, near = 0, far = 0;
+    Lens lens;  // its aperture and its focus are the middle's at every moment
+  };
+  std::vector<Seer> eyes();
+
+  /// Why the frame cannot be shown, once flat(), pictures() and planes() were asked for all: of a node each, by name.
   const std::vector<std::pair<std::uint32_t, std::string>>& faults() const { return faults_; }
 
  private:
-  enum class Way : std::uint8_t { Plain, Flat, World };
+  enum class Way : std::uint8_t { Plain, Flat, World, Plane };
   std::uint32_t layer(std::uint32_t node) const { return std::uint32_t(e_.clip_graph->layer_of(node)); }
   const EvaluatedScene& at(std::int64_t t);
   const std::optional<SeeingCamera>& camera(std::int64_t t);
@@ -69,10 +98,25 @@ class FrameLayers {
 
   const SceneEvaluator::Impl& e_;
   const bool whole_;
-  bool any_ = false, world_ = false;
+  /// What stands between the node and the view group, its own transform included, and what multiplies its strokes there but
+  /// for its own StrokeScale.
+  struct Own {
+    std::array<double, 6> map{};
+    double stroke = 1;
+  };
+  Own own(std::uint32_t node, const EvaluatedScene& sc) const;
+  /// The layers in the world that are shown, in paint order.
+  std::vector<std::uint32_t> shown();
+  /// The layer whose plane layer l is on, by the entries in force; and whether that one is smeared.
+  std::optional<std::uint32_t> ground_of(std::uint32_t l) const;
+  bool smeared(std::uint32_t l) const;
+  bool lens_is_finite();
+
+  bool any_ = false, world_ = false, planes_ = false;
   std::vector<Way> stands_;            // by layer
   std::vector<std::uint32_t> choice_;  // by layer: 0, or its entry, counted from 1
-  std::vector<std::int64_t> times_;
+  std::vector<std::int64_t> times_, moments_;
+  std::vector<std::uint32_t> grounds_;  // by layer: the number of the ground whose plane it is, once pictures() or planes() was asked
   std::int64_t opens_ = 0, middle_ = 0, closes_ = 0;
   struct Instant {
     std::int64_t t = 0;

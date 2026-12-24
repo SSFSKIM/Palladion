@@ -296,6 +296,8 @@ class Reached:
             self.need(n, t)
             if t > 0:
                 self.need(n, t - 1)
+            if e.on is not None:  # a ground is one whether it is shown or not
+                self.need(e.on, ALL)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
         if isinstance(n, N.Surface) and n.color_by is not None and n.color_by.range is None:

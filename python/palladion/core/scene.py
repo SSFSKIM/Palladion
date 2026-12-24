@@ -1569,6 +1569,8 @@ class _Emitter:
             table = self.cue_index if e.moment.kind == fb.TimeAnchorKind.Cue else self.interval_index
             if e.moment.kind != fb.TimeAnchorKind.SceneStart and id(e.moment.target) not in table:
                 raise SceneInvalid(f"{_named(n)} is laid out at a moment of another scene", n.site)
+            if e.on is not None and id(e.on) not in self.node_index:
+                raise SceneInvalid(self._absent(f"the ground of {_named(n)}", e.on), n.site)
             at = 0 if e.moment.kind == fb.TimeAnchorKind.SceneStart else table[id(e.moment.target)]
             fb.WorldLayerStart(b)
             fb.WorldLayerAddStands(b, N.STANDS[e.stands])
@@ -1577,6 +1579,10 @@ class _Emitter:
             if tuple(e.anchor) != (0, 0):
                 fb.WorldLayerAddAnchor(b, fb.CreateVec2(b, *map(float, e.anchor)))
             fb.WorldLayerAddShutter(b, fb.LayerShutter.Blurred if e.blurred else fb.LayerShutter.Sharp)
+            fb.WorldLayerAddPlane(b, N.PLANES[e.plane])
+            if e.on is not None:
+                fb.WorldLayerAddOn(b, self.node_index[id(e.on)])
+                fb.WorldLayerAddOnAs(b, fb.OnLayer.Lies if e.lies else fb.OnLayer.Stands)
             out.append(fb.WorldLayerEnd(b))
         return self.vector(fb.NodeStartWorldVector, out)
 

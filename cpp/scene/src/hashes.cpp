@@ -168,9 +168,13 @@ Hash run3_hash(std::span<const Hash> draws, Bytes* preimage) {
   return e.done();
 }
 
-Hash card_content_hash(std::span<const Draw2> draws, Bytes* preimage) {
-  return draw2_list_hash(kCardContentDomain, draws.size(),
-                         [&](std::size_t r, std::uint8_t* out) { return encode_draw2(draws[r], out); }, preimage);
+Hash card_content_hash(std::span<const Draw2> draws, std::span<const DrawGroup> groups, Bytes* preimage) {
+  const Hash list = draw2_list_hash(kCardContentDomain, draws.size(), [&](std::size_t r, std::uint8_t* out) { return encode_draw2(draws[r], out); },
+                                    groups.empty() ? preimage : nullptr);
+  if (groups.empty()) return list;
+  Encoder e(kCardGroupsDomain, preimage);
+  groups_parts(e, groups);
+  return e.hash(list).done();
 }
 
 Hash card_leaf(const Card& c, Bytes* preimage) {
@@ -178,6 +182,7 @@ Hash card_leaf(const Card& c, Bytes* preimage) {
   e.count(c.plane).raw(c.plane.data(), sizeof(Mat4) * c.plane.size());
   e.u8(std::uint8_t(c.domain)).hash(c.content ? c.content->hash : Hash{});
   if (c.still) e.u8(1);  // else the bytes from before it
+  if (const auto& l = c.layer) e.u8(2).f32(l->opacity).f32(l->brightness).u8(std::uint8_t(l->blend)).f32(l->nearest).u32(l->rank).u32(l->ground);
   return e.done();
 }
 
@@ -313,6 +318,7 @@ Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage) {
   e.hash(l.content ? l.content->hash : Hash{}).count(l.seen);
   for (const OverlayHeader& m : l.seen) e.raw(m.transform.data(), sizeof m.transform).raw(&m.stroke_scale, sizeof(double));
   e.f32(l.z).f32(l.blur).f32(l.opacity).f32(l.brightness).u8(std::uint8_t(l.blend));
+  if (l.rank) e.u32(l.rank).u32(l.ground).f32s(l.ends);
   return e.done();
 }
 

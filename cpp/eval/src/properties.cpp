@@ -81,6 +81,7 @@ constexpr PropertyInfo kRows[] = {
     {P::LensShift, "lens_shift", 2, {0, 0}},
     {P::EdgeSoftness, "edge_softness", 1, {0}},
     {P::Grain, "grain", 1, {0}},
+    {P::PlaneTurn, "plane_turn", 4, {0, 0, 0, 1}},
 };
 
 constexpr bool in_order() {
@@ -156,7 +157,7 @@ std::array<double, 4> compose_rotations(const std::array<double, 4>& base, const
 
 void tween_value(schema::PropertyId id, std::span<const double> from, std::span<const double> to, double r,
                  std::span<double> out) {
-  if (id != P::Rotation) {
+  if (!is_turn(id)) {
     for (std::size_t j = 0; j < out.size(); ++j) out[j] = from[j] + ((to[j] - from[j]) * r);
     return;
   }

@@ -482,7 +482,7 @@ bool Preparer::run() {
     for (const S::Node* n : *nodes)
       if (has_layers(*n))
         for (S::PropertyId p : {S::PropertyId::WorldChoice, S::PropertyId::Distance, S::PropertyId::LensShift,
-                                S::PropertyId::Aperture, S::PropertyId::FocusDistance})
+                                S::PropertyId::Aperture, S::PropertyId::FocusDistance, S::PropertyId::PlaneTurn})
           e_.active[std::size_t(p)] = true;
   for (const PropertyInfo& info : properties()) e_.blank.properties[std::size_t(info.id)] = info.unset;
 
@@ -780,14 +780,16 @@ void Preparer::layers() {
   if (const std::int32_t c = first_camera(*comp_); c >= 0) e_.frame_distance = comp_->nodes()->Get(std::uint32_t(c))->kind_as_Camera()->frame_distance();
   for (const ClipGraph::Layer& l : e_.clip_graph->layers()) {
     LayerPrep& p = e_.layers.emplace_back();
-    p.node = l.node;
+    p.node = l.node, p.ground = l.ground;
     e_.entry_at.push_back(std::uint32_t(e_.layouts.size()));
     const auto& entries = *comp_->nodes()->Get(l.node)->world();
     for (std::uint32_t k = 0; k < entries.size(); ++k) {
       const S::WorldLayer& e = *entries.Get(k);
       const S::Vec2* at = e.anchor();
       p.entries.push_back({e.stands(), e.as_seen(), e.shutter() == S::LayerShutter::Blurred,
-                           at ? std::array<double, 2>{at->x(), at->y()} : std::array<double, 2>{}, l.entries[k].moment});
+                           at ? std::array<double, 2>{at->x(), at->y()} : std::array<double, 2>{}, l.entries[k].moment, e.plane(),
+                           e.on() < comp_->nodes()->size() ? e_.clip_graph->layer_of(e.on()) : -1, l.entries[k].lies_on >= 0});
+      e_.planes = e_.planes || l.entries[k].plane;
       e_.layouts.push_back(std::make_shared<LayoutMemo>());
       e_.in_world = e_.in_world || e.stands() == S::Stands::World;
     }
@@ -800,10 +802,10 @@ void Preparer::layers() {
   };
   using P = S::PropertyId;
   using K = EvalStep::Kind;
-  if (e_.camera >= 0) take(std::uint32_t(e_.camera), K::Transform, {P::VerticalFov, P::LensShift, P::Aperture, P::FocusDistance, P::NearClip});
+  if (e_.camera >= 0) take(std::uint32_t(e_.camera), K::Transform, {P::VerticalFov, P::LensShift, P::Aperture, P::FocusDistance, P::NearClip, P::FarClip});
   if (e_.view_group != kWorldFrame) take(e_.view_group, K::Paint), take(e_.view_group, K::Transform);
   for (const LayerPrep& l : e_.layers) {
-    take(l.node, K::Transform, {P::WorldChoice, P::Distance, P::LayerOpacity});
+    take(l.node, K::Transform, {P::WorldChoice, P::Distance, P::LayerOpacity, P::PlaneTurn});
     take(l.node, K::Paint);  // with it the StrokeScale of all above
     for (std::int32_t m = std::int32_t(l.node); m >= 0; m = e_.nodes[std::size_t(m)].parent)
       take(std::uint32_t(m), K::Property, {P::ZIndex, P::PaintRank});
@@ -2185,7 +2187,7 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, std::int64_
     } else {
       add = e.end_of(tr, c);
     }
-    if (tr.property == S::PropertyId::Rotation)
+    if (is_turn(tr.property))
       out = compose_rotations(out, add);
     else
       for (std::uint32_t j = 0; j < dims; ++j) out[j] = out[j] + add[j];
@@ -2911,7 +2913,7 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
         base_value_of(*this, std::uint32_t(i), step.property, t, n, scene.reads, n.properties[k]);
       // A rotation is a unit quaternion whatever its source (an expression, a
       // spring, an additive clip, an authored value off unit length).
-      if (step.property == S::PropertyId::Rotation) n.properties[k] = unit_quaternion(n.properties[k]);
+      if (is_turn(step.property)) n.properties[k] = unit_quaternion(n.properties[k]);
       break;
     }
     case EvalStep::Kind::Transform: {

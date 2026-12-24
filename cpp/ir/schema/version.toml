@@ -47,6 +47,7 @@
 #     world and Draw2D.brightness.
 # 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
 # 56: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge; LinearGradient.grain, RadialGradient.grain.
-# 58: the lens of a frame's camera (CameraStep.shift, aperture, focus).
+# 58: the lens of a frame's camera (CameraStep.shift, aperture, focus); drawings on planes (LayerPlane, OnLayer,
+#     WorldLayer.plane, on, on_as; PlaneTurn).
 version = 58
-fingerprint = "d2cba7cf6a4bc0741c618fbadd5b767c00096dd14104f3b3659572a141278f90"
+fingerprint = "5456997f5a7a7a13bd162ca7d6bb640222125bbe4428ec23758298059b225fb7"

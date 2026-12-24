@@ -325,6 +325,160 @@ TEST(WorldLayers, TheFartherLiesBelowAndOnePlaneKeepsItsOrder) {
   }
 }
 
+// -- planes fixed in the world (WorldLayer.plane)
+
+using Q = std::array<double, 4>;
+Q about(const std::array<double, 3>& axis, double angle) {
+  const double n = std::hypot(axis[0], axis[1], axis[2]), s = std::sin(angle / 2) / n;
+  return {axis[0] * s, axis[1] * s, axis[2] * s, std::cos(angle / 2)};
+}
+/// `v` of the layout's camera's axes, right, up and back, turned by `q` and laid into the world: by v + 2 w (q x v) + 2 q x (q x v).
+V placed(const Setting& s, const Q& q, const V& v) {
+  const auto cross = [](const V& a, const V& b) { return V{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
+  const V axis{q[0], q[1], q[2]}, once = cross(axis, v), twice = cross(axis, once);
+  const auto m = axes(s);
+  V out{};
+  for (std::size_t j = 0; j < 3; ++j)
+    for (std::size_t k = 0; k < 3; ++k) out[k] += m[j][k] * (v[j] + 2 * q[3] * once[j] + 2 * twice[j]);
+  return out;
+}
+V plus(const V& a, const V& b, R by = 1) { return {a[0] + by * b[0], a[1] + by * b[1], a[2] + by * b[2]}; }
+/// A plane through `at`, turned by `q` in the axes of `s`: where the ray of its eye through a place of its picture meets it,
+/// in the plane's own coordinates; and how far along it, below 0 behind the eye.
+struct Met {
+  std::array<R, 2> at{};
+  R along = 0;
+};
+Met met(const Setting& s, const V& at, const Q& q, const Setting& seer, const Vec2d& picture) {
+  const V e = eye(seer), ray = plus(carry(seer, {picture[0], picture[1]}, 1), e, -1), n = placed(s, q, {0, 0, 1});
+  const R t = dot(n, plus(at, e, -1)) / dot(n, ray);
+  const V p = plus(plus(e, ray, t), at, -1);
+  return {{dot(p, placed(s, q, {1, 0, 0})), dot(p, placed(s, q, {0, 1, 0}))}, t};
+}
+void expect_seen(const Homography& got, const Vec2d& x, const Shown& want, int trial) {
+  const Vec3d g = got(x);
+  if (want.depth < 0.5) return;
+  EXPECT_LE(std::hypot(double(want.at[0]) - g[0] / g[2], double(want.at[1]) - g[1] / g[2]), 1e-9 * (100 + std::hypot(double(want.at[0]), double(want.at[1])))) << "trial " << trial;
+}
+
+TEST(WorldPlanes, ADrawingLiesWhereTheRaysOfItsLayoutMeetThePlane) {
+  Dice dice;
+  int seen = 0;
+  for (int trial = 0; trial < 4000; ++trial) {
+    const Setting then = dice.setting(), now = dice.setting();
+    const Q q0 = about({dice.in(-1, 1), dice.in(-1, 1), dice.in(-1, 1)}, dice.in(-1.5, 1.5)), q = about({dice.in(-1, 1), dice.in(-1, 1), 0.1}, dice.in(-3, 3));
+    const double d0 = std::exp(dice.in(0, 5)), d = d0 * dice.in(0.5, 2);
+    const Vec2d anchor = {dice.in(-7, 7), dice.in(-4, 4)}, laid = frame(then)(anchor);
+    const V a0 = carry(then, {laid[0], laid[1]}, d0), a = carry(then, {laid[0], laid[1]}, d0, d - d0);
+    const LaidOut l = lay_on_plane(schema::LayerPlane::AsSeen, std::nullopt, anchor, camera(then), d0, q0);
+    ASSERT_TRUE(l.plane->place);
+    const Homography first = after(see(l.stands_on(d0, q0), camera(then)), *l.plane->place);
+    const Homography later = after(see(l.stands_on(d, q), camera(now)), *l.plane->place);
+    for (const Vec2d& x : kPoints) {
+      const Vec2d p = frame(then)(x);
+      const Met m = met(then, a0, q0, then, p);
+      const Vec3d uv = (*l.plane->place)(x);
+      EXPECT_EQ(uv[2] > 0, m.along > 0) << "what the ray meets behind the eye isn't shown";
+      if (!(m.along > 1e-3 * d0 && m.along < 1e3 * d0)) continue;
+      ++seen;
+      EXPECT_NEAR(uv[2], double(d0 / m.along), 1e-9 * (1 + uv[2])) << "the scale of a card that isn't turned";
+      EXPECT_LE(std::hypot(uv[0] / uv[2] - double(m.at[0]), uv[1] / uv[2] - double(m.at[1])), 1e-8 * (d0 + std::hypot(double(m.at[0]), double(m.at[1]))));
+      const Vec3d f = first(x);
+      EXPECT_LE(std::hypot(f[0] / f[2] - p[0], f[1] / f[2] - p[1]), 1e-8 * (100 + std::hypot(p[0], p[1]))) << "at its own layout it is as drawn";
+      expect_seen(later, x, show(now, plus(a, placed(then, q, {m.at[0], m.at[1], 0}))), trial);
+    }
+  }
+  EXPECT_GT(seen, 5000);
+}
+
+TEST(WorldPlanes, APlanHasItsTrueLengthsAndUnturnedItIsTheUprightCard) {
+  Dice dice;
+  for (int trial = 0; trial < 2000; ++trial) {
+    const Setting then = dice.setting();
+    Setting now = dice.setting();
+    const Q q = about({dice.in(-1, 1), dice.in(-1, 1), dice.in(-1, 1)}, dice.in(-3, 3));
+    const double d0 = std::exp(dice.in(0, 5)), d = d0 * dice.in(0.5, 2);
+    const Vec2d anchor = {dice.in(-7, 7), dice.in(-4, 4)}, laid = frame(then)(anchor);
+    const V a = carry(then, {laid[0], laid[1]}, d0, d - d0);
+    const LaidOut l = lay_on_plane(schema::LayerPlane::InPlan, std::nullopt, anchor, camera(then), d0, {0.6, 0, 0, 0.8});
+    const Homography later = after(see(l.stands_on(d, q), camera(now)), *l.plane->place);
+    const R unit = then.zoom * d0 / lens(then);  // of the layout, on the plane
+    for (const Vec2d& x : kPoints) expect_seen(later, x, show(now, plus(a, placed(then, q, {unit * (x[0] - anchor[0]), unit * (x[1] - anchor[1]), 0}))), trial);
+    // The camera only moves: an upright card.
+    now.yaw = then.yaw, now.pitch = then.pitch, now.roll = then.roll;
+    const SeenAt card = seen_by(lay_out(Stands::World, std::nullopt, anchor, camera(then), d0), camera(now), d);
+    if (card.z < 1) continue;
+    for (const schema::LayerPlane how : {schema::LayerPlane::InPlan, schema::LayerPlane::AsSeen}) {
+      const LaidOut p = lay_on_plane(how, std::nullopt, anchor, camera(then), d0, {0, 0, 0, 1});
+      const Homography h = after(see(p.stands_on(d, {0, 0, 0, 1}), camera(now)), *p.plane->place);
+      for (const Vec2d& x : kPoints) {
+        const Vec3d g = h(x);
+        EXPECT_NEAR(g[2], card.z, 1e-9 * (100 + d));
+        EXPECT_LE(std::hypot(g[0] / g[2] - card.map(x)[0], g[1] / g[2] - card.map(x)[1]), 1e-8 * (100 + std::hypot(card.map(x)[0], card.map(x)[1])));
+      }
+      EXPECT_NEAR(p.plane->width * std::hypot(card.map.affine[0], card.map.affine[1]), card.map.stroke, 1e-9 * card.map.stroke);
+    }
+  }
+}
+
+/// A drawing goes on to another plane, and what lies on it with it: at that moment every place is where it was seen.
+TEST(WorldPlanes, NothingMovesAsAPlaneChangesAndWhatLiesOnItIsCarriedOver) {
+  Dice dice;
+  int seen = 0;
+  for (int trial = 0; trial < 2000; ++trial) {
+    const Setting s0 = dice.setting();
+    Setting s1 = s0, s2 = dice.setting();
+    for (std::size_t k = 0; k < 3; ++k) s1.at[k] += dice.in(-1, 1);
+    s1.yaw += dice.in(-0.2, 0.2);
+    const Q q0 = about({1, 0.1, 0}, dice.in(-1.4, 1.4)), q1 = about({0.2, 1, 0}, dice.in(-1.2, 1.2));
+    const LaidOut ground = lay_on_plane(schema::LayerPlane::InPlan, std::nullopt, {0, 0}, camera(s0), 20, q0);
+    const WorldPlane before = ground.stands_on(22, q0);
+    // On the ground: a plan, which comes to the ground's own places, and one as it was seen from another camera.
+    const LaidOut plan = lie_on_plane(schema::LayerPlane::InPlan, ground.plane->place, std::nullopt, {3, 1}, camera(s1), before);
+    EXPECT_EQ(*plan.plane->place, *ground.plane->place);
+    const LaidOut painted = lie_on_plane(schema::LayerPlane::AsSeen, ground.plane->place, std::nullopt, {3, 1}, camera(s1), before);
+    const Homography was = after(see(before, camera(s1)), *painted.plane->place);
+    for (const Vec2d& x : kPoints)
+      if (const Vec3d g = was(x), p = (*painted.plane->place)(x); g[2] / p[2] > 1)
+        EXPECT_LE(std::hypot(g[0] / g[2] - frame(s1)(x)[0], g[1] / g[2] - frame(s1)(x)[1]), 1e-8 * (100 + std::hypot(frame(s1)(x)[0], frame(s1)(x)[1])));
+    // The next entry of the ground, begun as it is seen, on a plane of its own.
+    const Drawn as_seen{after(see(before, camera(s1)), *ground.plane->place), ground.plane->width};
+    if (!(as_seen.seen({1, 1})[2] > 1)) continue;
+    const LaidOut next = lay_on_plane(schema::LayerPlane::AsSeen, as_seen, {1, 1}, camera(s1), 15, q1);
+    const WorldPlane plane = next.stands_on(15, q1);
+    const std::optional<Homography> carried = meet(plane, camera(s1), see(before, camera(s1)), 1);
+    if (!next.plane->place || !carried) continue;
+    EXPECT_EQ(next.plane->width, ground.plane->width);
+    ++seen;
+    for (const Vec2d& x : kPoints) {
+      // On the new plane the ground's own places and those of what lies on it stay one, from everywhere.
+      const Homography a = after(see(plane, camera(s2)), *next.plane->place), b = after(see(plane, camera(s2)), after(*carried, *plan.plane->place));
+      const Vec3d p = a(x), q = b(x);
+      if (!(std::fabs(p[2]) > 1e-2 * std::hypot(p[0], p[1]))) continue;
+      EXPECT_LE(std::hypot(p[0] / p[2] - q[0] / q[2], p[1] / p[2] - q[1] / q[2]), 1e-6 * (1 + std::hypot(p[0] / p[2], p[1] / p[2]))) << "trial " << trial;
+    }
+    // On its own plane again nothing changes, behind the eye neither.
+    const std::optional<Homography> same = meet(before, camera(s1), see(before, camera(s1)), 1);
+    if (!same) continue;
+    for (std::size_t k = 0; k < 9; ++k) EXPECT_NEAR(same->m[k] / same->m[8], k % 4 == 0 ? 1 : 0, 1e-7);
+  }
+  EXPECT_GT(seen, 500);
+}
+
+TEST(WorldPlanes, APlaneThroughItsLayoutsEyeHasNoDrawingAsSeen) {
+  const SeeingCamera c = camera({});
+  // Turned upright and edge-on: about up by a right angle, at an anchor straight ahead.
+  const Q edge = about({0, 1, 0}, std::numbers::pi / 2);
+  EXPECT_FALSE(lay_on_plane(schema::LayerPlane::AsSeen, std::nullopt, {0, 0}, c, 20, edge).plane->place);
+  EXPECT_TRUE(lay_on_plane(schema::LayerPlane::InPlan, std::nullopt, {0, 0}, c, 20, edge).plane->place);
+  // A positive turn about up takes its right side away from the viewer.
+  const LaidOut l = lay_on_plane(schema::LayerPlane::InPlan, std::nullopt, {0, 0}, c, 20, {0, 0, 0, 1});
+  const Homography h = after(see(l.stands_on(20, about({0, 1, 0}, 0.3)), c), *l.plane->place);
+  EXPECT_NEAR(h({1, 0})[2], 20 + std::sin(0.3), 1e-9);
+  EXPECT_TRUE(flattens(Homography::of({1, 0, 2, 0, 3, 3})));
+  EXPECT_FALSE(flattens(Homography::of({1e-6, 0, 0, 1e6, 3, 3})));
+}
+
 TEST(WorldLayers, TheLensSpreadsAFarPointByItsAperture) {
   const SeeingCamera c = camera({});
   EXPECT_NEAR(lens_disc(c, 0.35, 20, 0.1, 1e12, kHeight), 0.35, 1e-9);  // the frame's plane in focus: as wide as the lens

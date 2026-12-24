@@ -480,8 +480,15 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
       run.hash = named(from.hash);
       placed.run = std::make_shared<const Run3>(std::move(run));
     }
-    for (Card& c : scene->cards)
-      if (c.plane.size() == 2) c.plane.insert(c.plane.begin() + 1, narrow(Between(wide(c.plane[0]), wide(c.plane[1])).at(8))), c.leaf = named(c.leaf);
+    for (Card& c : scene->cards) {
+      if (c.plane.size() != 2) continue;
+      Mat4 between;
+      if (c.layer)  // which may be no body that moves: its numbers in their own scale
+        for (std::size_t k = 0; k < between.size(); ++k) between[k] = float((double(c.plane[0][k]) + double(c.plane[1][k])) / 2);
+      else
+        between = narrow(Between(wide(c.plane[0]), wide(c.plane[1])).at(8));
+      c.plane.insert(c.plane.begin() + 1, between), c.leaf = named(c.leaf);
+    }
     scene->middle = true;
     scene->hash = named(two.scene3->hash);
     out->scene3 = std::move(scene);

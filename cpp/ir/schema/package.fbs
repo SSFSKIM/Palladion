@@ -126,6 +126,9 @@ enum PropertyId : ushort {
   LensShift = 58,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
   EdgeSoftness = 59,  // 1: of an Edge, how wide it is, in its user's units; of an EdgePlace, a share of that. Below 0 counts as 0
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
+  PlaneTurn = 61,     // 4: a quaternion, as Rotation's: how the plane of an entry on one (WorldLayer.plane) is turned about its
+                      // anchor, from the card that faces the layout's camera there, in that camera's axes: x right, y up,
+                      // z back towards the eye. Base 0, 0, 0, 1
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1288,6 +1291,13 @@ enum Stands : ubyte { World = 0, Flat = 1, Fixed = 2 }
 /// camera's. What moves inside it is never smeared.
 enum LayerShutter : ubyte { Sharp = 0, Blurred = 1 }
 
+/// What an entry that stands in the world stands on: a card that faces the camera, or a plane fixed in the world, on which
+/// its drawing lies as it was seen from the layout's camera, as a painter draws a floor, or as a plan of it, in true lengths.
+enum LayerPlane : ubyte { Upright = 0, AsSeen = 1, InPlan = 2 }
+
+/// What a layer is to its ground: upright on it, and whole before it, or on its plane, which it takes over at every moment.
+enum OnLayer : ubyte { Stands = 0, Lies = 1 }
+
 /// One way a node, with all under it, stands before the camera, laid out at a moment. The layout's coordinates are those
 /// below the view group (Composition.view_group), or the frame's in a scene without one. eval/world_layers.h has the
 /// arithmetic.
@@ -1302,6 +1312,14 @@ table WorldLayer {
   /// The point, in the layout's coordinates, by which it stands in the world. A turn of the camera leaves it in its place.
   anchor:Vec2 (id: 3);
   shutter:LayerShutter (id: 4);
+  /// Not Upright: the plane goes through the anchor, which is where an upright layer's is, Distance ahead, and PlaneTurn
+  /// turns it there. From behind it is seen as through glass.
+  plane:LayerPlane (id: 5);
+  /// The node of another layer in the world, its ground; 0xFFFFFFFF: none. Shown or not, it is one.
+  on:uint = 4294967295 (id: 6);
+  /// One that Lies takes its ground's plane, shutter, Distance and PlaneTurn, and paint order decides between the two. In
+  /// plan, it comes to where the ground's plan has its places.
+  on_as:OnLayer (id: 7);
 }
 
 enum OrderSide : ubyte {

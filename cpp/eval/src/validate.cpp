@@ -476,6 +476,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::LightAt:
     case schema::PropertyId::LightSoftness: return kind != schema::NodeKind::FormLight;
     case schema::PropertyId::WorldChoice:
+    case schema::PropertyId::PlaneTurn:
     case schema::PropertyId::Distance: return !n.world() || n.world()->size() == 0;
     case schema::PropertyId::FocusDistance:
     case schema::PropertyId::Aperture:
@@ -570,10 +571,10 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       continue;
     }
     if (id == P::WorldChoice || id == P::Distance || id == P::Brightness || id == P::FocusDistance || id == P::Aperture ||
-        id == P::LensShift) {
+        id == P::LensShift || id == P::PlaneTurn) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
              id == P::Brightness ? " is the light of what a node draws in 2D; this one draws nothing there"
-             : id == P::WorldChoice || id == P::Distance ? " is a layer's, a node with entries in Node.world"
+             : id == P::WorldChoice || id == P::Distance || id == P::PlaneTurn ? " is a layer's, a node with entries in Node.world"
                                                          : " is a Camera's",
              "");
       continue;
@@ -1115,6 +1116,23 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const auto* timing = comp->timing();
   const std::uint32_t intervals = timing && timing->intervals() ? timing->intervals()->size() : 0;
   const std::uint32_t cues = comp->cues() ? comp->cues()->size() : 0;
+  // The planes in the world (WorldLayer.plane): which layers have one, their own or by lying on another; and that no layer
+  // comes back to itself by its grounds.
+  const auto on_plane = [&](std::uint32_t i) {
+    return has(i) && std::any_of(nodes->Get(i)->world()->begin(), nodes->Get(i)->world()->end(), [](const schema::WorldLayer* e) { return e->plane() != schema::LayerPlane::Upright; });
+  };
+  std::vector<char> ground_state(count, 0);  // 1 on the way, 2 done
+  const auto circle = [&](auto&& self, std::uint32_t i) -> bool {
+    if (ground_state[i]) return ground_state[i] == 1;
+    ground_state[i] = 1;
+    bool found = false;
+    if (has(i))
+      for (const schema::WorldLayer* e : *nodes->Get(i)->world()) found = found || (e->on() < count && self(self, e->on()));
+    ground_state[i] = 2;
+    return found;
+  };
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (has(i) && !ground_state[i] && circle(circle, i)) refuse(ir::code("LAYER_INVALID"), i, name(i) + ", a layer, is on a ground that is on it in turn");
 
   for (std::uint32_t i = 0; i < count; ++i) {
     const schema::Node& n = *nodes->Get(i);
@@ -1185,7 +1203,11 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(ir::code("LAYER_UNSUPPORTED"), i, what + " blends by " + schema::EnumNameBlendMode(n.blend()) +
                                                    "; a layer in the world blends by Normal, Plus or Multiply. Isolate a group "
                                                    "inside it around what is to blend by another");
-    if (world[i] && !distance[i]) refuse(ir::code("LAYER_INVALID"), i, what + " stands in the world and states no distance");
+    const auto& ways = *nodes->Get(i)->world();
+    const bool own_place = std::ranges::any_of(ways, [](const schema::WorldLayer* e) {
+      return e->stands() == schema::Stands::World && !(e->on() != kWorldFrame && e->on_as() == schema::OnLayer::Lies);
+    });
+    if (world[i] && own_place && !distance[i]) refuse(ir::code("LAYER_INVALID"), i, what + " stands in the world and states no distance");
     if (world[i]) {
       const schema::Camera* seen = camera ? nodes->Get(*camera)->kind_as_Camera() : nullptr;
       if (!seen)
@@ -1214,6 +1236,33 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                ((at->kind() == schema::TimeAnchorKind::IntervalStart || at->kind() == schema::TimeAnchorKind::IntervalEnd) && at->index() >= intervals) ||
                (at->kind() == schema::TimeAnchorKind::Cue && at->index() >= cues))
         refuse(ir::code("LAYER_INVALID"), i, entry + " is laid out at an interval or a cue the timing does not have");
+      if (e.plane() > schema::LayerPlane::MAX || e.on_as() > schema::OnLayer::MAX) {
+        refuse(ir::code("LAYER_INVALID"), i, entry + " is on a plane, or on another layer, in no way there is");
+        continue;
+      }
+      const bool plane = e.plane() != schema::LayerPlane::Upright, grounded = e.on() != kWorldFrame, lies = e.on_as() == schema::OnLayer::Lies;
+      if ((plane || grounded) && e.stands() != schema::Stands::World)
+        refuse(ir::code("LAYER_INVALID"), i, entry + " is on a plane or on another layer and doesn't stand in the world, where these are");
+      if (lies && !grounded) refuse(ir::code("LAYER_INVALID"), i, entry + " lies on another layer and names none");
+      if (grounded && lies && !plane)
+        refuse(ir::code("LAYER_INVALID"), i, entry + " lies on another layer's plane and is upright; its drawing gets there as seen or in plan");
+      if (grounded && !lies && plane)
+        refuse(ir::code("LAYER_INVALID"), i, entry + " stands on another layer and has a plane of its own; what stands is upright");
+      if (grounded && (e.on() >= count || e.on() == i || !on_plane(e.on())))
+        refuse(ir::code("LAYER_INVALID"), i, entry + " is on " + (e.on() < count ? name(e.on()) : "node " + std::to_string(e.on())) +
+                                                 ", which is no other layer on a plane");
+      if (grounded && !lies && n.blend() != schema::BlendMode::Normal && n.blend() != schema::BlendMode::Plus)
+        refuse(ir::code("LAYER_UNSUPPORTED"), i, entry + " stands on a ground and blends by " + schema::EnumNameBlendMode(n.blend()) +
+                                                     "; what stands on one blends by Normal or Plus");
+      if (!plane && e.as_seen()) {
+        // Back through those that each began as the one before was seen.
+        std::uint32_t from = k;
+        while (from > 0 && ways.Get(from)->as_seen() && ways.Get(from)->plane() == schema::LayerPlane::Upright) --from;
+        if (ways.Get(from)->plane() != schema::LayerPlane::Upright)
+          refuse(ir::code("LAYER_UNSUPPORTED"), i, entry + " begins as " + (from + 1 == k ? "the entry before it" : "entry " + std::to_string(from + 1)) +
+                                                       " is seen, on a plane, and leaves the plane; a drawing in perspective can't be taken "
+                                                       "off its plane yet. Lay it out anew there, or keep it on a plane");
+      }
       if (e.anchor() && !(std::isfinite(e.anchor()->x()) && std::isfinite(e.anchor()->y())))
         refuse(ir::code("LAYER_INVALID"), i, entry + " has an anchor that is not finite");
     }
@@ -1263,6 +1312,14 @@ bool check_places(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   for (std::uint32_t i = 0; i < nodes->size(); ++i)
     if (nodes->Get(i)->parent() >= std::int32_t(i)) return true;  // refused by another check
   bool ok = true;
+  // The nearest layer at or above a node that has an entry on a plane.
+  const auto on_plane = [&](std::uint32_t i) -> std::int64_t {
+    const std::int32_t l = layer_holding(*comp, i);
+    if (l < 0) return -1;
+    for (const schema::WorldLayer* e : *nodes->Get(std::uint32_t(l))->world())
+      if (e->plane() != schema::LayerPlane::Upright) return l;
+    return -1;
+  };
   const auto solid = [&](std::uint32_t i) {
     if (nodes->Get(i)->kind_type() != schema::NodeKind::Group && !shows_in_2d(nodes->Get(i)->kind_type())) return true;
     std::int32_t m = std::int32_t(i);
@@ -1271,7 +1328,25 @@ bool check_places(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   };
   for (std::uint32_t r = 0; r < comp->reads()->size(); ++r) {
     const schema::Read& e = *comp->reads()->Get(r);
+    if (e.channel() == schema::ReadChannel::Seen && e.node() < nodes->size() && on_plane(e.node()) >= 0) {
+      ir::Diagnostic& x = d.add(ir::code("LAYER_UNSUPPORTED"), "Composition.reads[" + std::to_string(r) + "] asks where node " + std::to_string(e.node()) +
+                                                                   " is seen, on the plane of node " + std::to_string(on_plane(e.node())) +
+                                                                   ", which is not read yet");
+      Context ctx;
+      ctx.node = e.node();
+      locate(x, pkg, ctx);
+      ok = false;
+    }
     if (e.channel() != schema::ReadChannel::PlaceIn || e.node() >= nodes->size() || e.frame() >= nodes->size()) continue;  // the shape's (read_entry_invalid)
+    if (const std::int64_t l = std::max(on_plane(e.node()), on_plane(e.frame())); l >= 0) {
+      ir::Diagnostic& x = d.add(ir::code("LAYER_UNSUPPORTED"), "Composition.reads[" + std::to_string(r) + "] asks for the place of node " + std::to_string(e.node()) +
+                                                                   " in node " + std::to_string(e.frame()) + ", one of them on the plane of node " + std::to_string(l) +
+                                                                   ", where places are not read yet");
+      Context ctx;
+      ctx.node = e.node();
+      locate(x, pkg, ctx);
+      ok = false;
+    }
     const auto refuse = [&](const std::string& what) {
       ir::Diagnostic& x = d.add(ir::code("LAYER_INVALID"), "Composition.reads[" + std::to_string(r) + "] asks for the place of node " + std::to_string(e.node()) +
                                                                " in node " + std::to_string(e.frame()) + ", " + what);
@@ -2837,7 +2912,7 @@ class Constants {
         if (ok) v = std::move(*x);
       }
       if (ok) {
-        if (pkg_.composition()->reads()->Get(r)->property() == schema::PropertyId::Rotation) {
+        if (is_turn(pkg_.composition()->reads()->Get(r)->property())) {
           const auto q = unit_quaternion({v[0], v[1], v[2], v[3]});  // as evaluation takes it (scene.cpp)
           v.assign(q.begin(), q.end());
         }

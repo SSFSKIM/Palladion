@@ -81,6 +81,36 @@ def test_a_scene_stands_as_its_record_says(pld_ir, tmp_path) -> None:
         assert numbers(draw["transform"]["m"])[4:] == pytest.approx([2, 10])
 
 
+def test_a_floor_and_what_lies_and_stands_on_it(pld_ir, tmp_path) -> None:
+    s = scene()
+    far, near, cover, boy = s.view_group.children[1], s.view_group.children[0], Group(key="cover"), Group(key="boy")
+    s.view_group.add(cover, boy)
+    far.world = (WorldLayer(START, plane="in_plan", anchor=(0, -3)),)
+    far.plane_turn = (-math.sqrt(0.5), 0, 0, math.sqrt(0.5))
+    cover.world = (WorldLayer(START, plane="in_plan", on=far, lies=True),)
+    boy.world = (WorldLayer(START, on=far),)
+    boy.distance = 12.0
+    for layer in (cover, boy):
+        layer.world_choice = 1
+        layer.add(Path(*SQUARE, key=f"in_{layer.key}"))
+        layer.children[0].fill_opacity = 1
+    s.view_group.children[2].translation = near.translation = (0.0, 0.0, 0.0)  # what the plain scene reads there isn't read on a plane
+    (tmp_path / "s.wire").write_bytes(s.to_wire())
+    built = subprocess.run([pld_ir, "build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
+    assert built.returncode == 0, built.stdout + built.stderr
+    out = subprocess.run([pld_ir, "snapshot", str(tmp_path / "s.pldn"), "--frame", "20"], capture_output=True, text=True)
+    assert "holds no layer on a plane" in out.stdout + out.stderr
+    boy.world = (WorldLayer(START, on=far, lies=True),)
+    (tmp_path / "s.wire").write_bytes(s.to_wire())
+    built = subprocess.run([pld_ir, "build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
+    assert "its drawing gets there as seen or in plan" in built.stdout + built.stderr
+    with pytest.raises(ValueError, match="not 'leaning'"):
+        WorldLayer(START, plane="leaning")
+    boy.world = (WorldLayer(START, on=Group(key="nowhere")),)
+    with pytest.raises(SceneInvalid, match="the ground of"):
+        s.to_wire()
+
+
 def test_what_is_not_on_the_scene_is_named() -> None:
     s = scene()
     s.view_group.children[0].children[0].angle = s.view_group.read_place(0, Group(key="nowhere"))

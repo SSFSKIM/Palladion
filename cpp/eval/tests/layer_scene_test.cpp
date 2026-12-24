@@ -518,5 +518,58 @@ TEST(FrameLayers, ALensThatIsNoNumberIsNamed) {
   }
 }
 
+/// What an entry on a plane, or on another layer, is refused for, by name.
+TEST(LayerPlanes, WhatIsNoPlaneIsRefusedByName) {
+  const auto why = [](auto&& change) {
+    World w;
+    const auto ground = w.layer(10), other = w.layer(12);
+    auto& nodes = w.s.pkg->composition->nodes;
+    nodes[ground]->world[0]->plane = S::LayerPlane::InPlan;
+    for (const auto l : {ground, other}) w.s.path(l, unit_square());
+    change(w, ground, other, *nodes[ground]->world[0], *nodes[other]->world[0]);
+    return w.refused();
+  };
+  const auto expect = [&](const std::string& what, auto&& change) {
+    const std::string got = why(change);
+    EXPECT_NE(got.find(what), std::string::npos) << what << "\nin: " << got;
+  };
+  using W = S::WorldLayerT&;
+  using U = std::uint32_t;
+  const auto on = [](W e, U ground, S::OnLayer as) { e.on = ground, e.on_as = as; };
+  expect("doesn't stand in the world", [&](World&, U, U, W a, W) { a.stands = S::Stands::Fixed; });
+  expect("names none", [&](World&, U, U, W, W b) { b.plane = S::LayerPlane::AsSeen, b.on_as = S::OnLayer::Lies; });
+  expect("as seen or in plan", [&](World&, U g, U, W, W b) { on(b, g, S::OnLayer::Lies); });
+  expect("what stands is upright", [&](World&, U g, U, W, W b) { on(b, g, S::OnLayer::Stands), b.plane = S::LayerPlane::InPlan; });
+  expect("which is no other layer on a plane", [&](World&, U g, U o, W a, W) { on(a, o, S::OnLayer::Lies); (void)g; });
+  expect("which is no other layer on a plane", [&](World&, U, U, W, W b) { on(b, 999, S::OnLayer::Stands); });
+  expect("on a ground that is on it in turn", [&](World&, U g, U o, W a, W b) {
+    b.plane = S::LayerPlane::InPlan;
+    on(a, o, S::OnLayer::Lies), on(b, g, S::OnLayer::Lies);
+  });
+  expect("blends by Normal or Plus", [&](World& w, U g, U o, W, W b) {
+    on(b, g, S::OnLayer::Stands);
+    w.s.pkg->composition->nodes[o]->blend = S::BlendMode::Multiply;
+  });
+  expect("leaves the plane", [&](World& w, U g, U, W, W) { w.entry(g, S::Stands::World, start(w.after(5, 5)), true); });
+  expect("whose drawing is no plan", [&](World&, U g, U, W a, W b) {
+    a.plane = S::LayerPlane::AsSeen;
+    b.plane = S::LayerPlane::InPlan;
+    on(b, g, S::OnLayer::Lies);
+  });
+  expect("is on no plane then", [&](World& w, U g, U, W, W b) {
+    b.plane = S::LayerPlane::AsSeen;
+    on(b, g, S::OnLayer::Lies);
+    std::erase_if(w.s.pkg->composition->nodes[g]->properties, [](const auto& p) { return p->id == P::WorldChoice; });
+  });
+  expect("its plane goes through the eye", [&](World& w, U g, U, W a, W) {
+    a.plane = S::LayerPlane::AsSeen;
+    w.s.base(g, P::PlaneTurn, constant({0, std::sqrt(0.5), 0, std::sqrt(0.5)}));
+    w.entry(g, S::Stands::World, start(w.after(5, 5)), true).plane = S::LayerPlane::AsSeen;
+  });
+  expect("is a layer's", [&](World& w, U, U, W, W) { w.s.base(w.s.group(w.view), P::PlaneTurn, constant({0, 0, 0, 1})); });
+  expect("which is not read yet", [&](World& w, U g, U, W, W) { w.holder(g, C::Seen); });
+  expect("where places are not read yet", [&](World& w, U g, U o, W, W) { w.holder(o, C::PlaceIn, g); });
+}
+
 }  // namespace
 }  // namespace palladion::eval::test

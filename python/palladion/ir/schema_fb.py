@@ -238,6 +238,7 @@ class PropertyId(object):
     LensShift = 58
     EdgeSoftness = 59
     Grain = 60
+    PlaneTurn = 61
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -581,6 +582,20 @@ class Stands(object):
 class LayerShutter(object):
     Sharp = 0
     Blurred = 1
+
+
+# What an entry that stands in the world stands on: a card that faces the camera, or a plane fixed in the world, on which
+# its drawing lies as it was seen from the layout's camera, as a painter draws a floor, or as a plan of it, in true lengths.
+class LayerPlane(object):
+    Upright = 0
+    AsSeen = 1
+    InPlan = 2
+
+
+# What a layer is to its ground: upright on it, and whole before it, or on its plane, which it takes over at every moment.
+class OnLayer(object):
+    Stands = 0
+    Lies = 1
 
 
 class OrderSide(object):
@@ -7684,8 +7699,34 @@ class WorldLayer(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # Not Upright: the plane goes through the anchor, which is where an upright layer's is, Distance ahead, and PlaneTurn
+    # turns it there. From behind it is seen as through glass.
+    # WorldLayer
+    def Plane(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # The node of another layer in the world, its ground; 0xFFFFFFFF: none. Shown or not, it is one.
+    # WorldLayer
+    def On(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # One that Lies takes its ground's plane, shutter, Distance and PlaneTurn, and paint order decides between the two. In
+    # plan, it comes to where the ground's plan has its places.
+    # WorldLayer
+    def OnAs(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def WorldLayerStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(8)
 
 def WorldLayerAddStands(builder, stands):
     builder.PrependUint8Slot(0, stands, 0)
@@ -7701,6 +7742,15 @@ def WorldLayerAddAnchor(builder, anchor):
 
 def WorldLayerAddShutter(builder, shutter):
     builder.PrependUint8Slot(4, shutter, 0)
+
+def WorldLayerAddPlane(builder, plane):
+    builder.PrependUint8Slot(5, plane, 0)
+
+def WorldLayerAddOn(builder, on):
+    builder.PrependUint32Slot(6, on, 4294967295)
+
+def WorldLayerAddOnAs(builder, onAs):
+    builder.PrependUint8Slot(7, onAs, 0)
 
 def WorldLayerEnd(builder):
     return builder.EndObject()

@@ -260,6 +260,7 @@ READ_CHANNELS = {"property": fb.ReadChannel.Property, "world": fb.ReadChannel.Wo
 
 
 STANDS = {"world": fb.Stands.World, "flat": fb.Stands.Flat, "fixed": fb.Stands.Fixed}
+PLANES = {"upright": fb.LayerPlane.Upright, "as_seen": fb.LayerPlane.AsSeen, "in_plan": fb.LayerPlane.InPlan}
 
 
 @dataclass(frozen=True)
@@ -272,10 +273,15 @@ class WorldLayer:
     as_seen: bool = False
     blurred: bool = True
     anchor: tuple[float, float] = (0.0, 0.0)
+    plane: str = "upright"  # a card that faces the camera; or a plane, with the drawing "as_seen" or "in_plan"
+    on: Node | None = None  # the node of its ground, another layer in the world
+    lies: bool = False  # on its ground's plane; else it stands on it
 
     def __post_init__(self):
         if self.stands not in STANDS:
             raise ValueError(f"a layer stands in the {', '.join(STANDS)}: not {self.stands!r}")
+        if self.plane not in PLANES:
+            raise ValueError(f"a layer in the world is {', '.join(PLANES)}: not {self.plane!r}")
 
 
 def _takes_one_more(fn: Callable, n: int) -> bool:
@@ -462,6 +468,8 @@ class Node:
     # How the node stands before the camera with all it holds: one of `world`, by its place there from 1; 0, plain flat.
     world_choice = Prop(P.WorldChoice, 1)
     distance = Prop(P.Distance, 1)  # from the camera, while it stands in the world
+    # How its plane is turned about the anchor, a quaternion in the axes of its layout's camera: right, up, back.
+    plane_turn = Prop(P.PlaneTurn, 4, (0.0, 0.0, 0.0, 1.0))
     brightness = Prop(P.Brightness, 1)  # multiplies the light of the node and its subtree
     world: tuple[WorldLayer, ...] = ()
 
