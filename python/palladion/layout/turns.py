@@ -15,7 +15,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Flex, Grid
+from palladion.core import PLACING, Flex, Grid
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import Expr
 from palladion.mobject.handle import Mobject
@@ -28,7 +28,6 @@ from .moving_points import _route, frame_of
 SWAP, LEAST = .5, .1  # seconds a turn takes, and that it takes at the least where many come at once
 JOINED = 1.           # seconds: the longest that turns which come at once may take as one
 LAYERS = 3            # orders that may have a share of the places at one instant, before turns are joined or shortened
-PLACING = "translation", "rotation", "angle", "scale"
 SHAPE = "geometry", "trim_start", "trim_end", "dash_offset"
 
 
@@ -176,11 +175,12 @@ def _chain(node) -> list:
 
 def _placing(values) -> tuple[np.ndarray, np.ndarray]:
     """The linear part in the plane, `(frames, 2, 2)`, and the place of a node at each frame."""
-    by, rotation, angle, scale = values
+    by, rotation, angle, skew, scale = values
     if np.abs(rotation[:, :2]).max() > 1e-9:
         raise Unread("it turns in space")
     a = angle[:, 0] + 2 * np.arctan2(rotation[:, 2], rotation[:, 3])
     turn = np.stack([np.stack([np.cos(a), -np.sin(a)], axis=-1), np.stack([np.sin(a), np.cos(a)], axis=-1)], axis=-2)
+    turn[..., 1] += skew[:, :1] * turn[..., 0]  # a lean, `x` by `y`, before the turn
     return turn * scale[:, None, :2], by[:, :2]
 
 

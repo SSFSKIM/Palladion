@@ -26,8 +26,7 @@ def _identify(out, source):
 def _components(source, *, inside=False):
     # An item's translation is added after placement. Below a Group it contributes
     # to the bounds. A property varying in even one component acts as unset.
-    linear = ("rotation", "angle", "scale")
-    for prop in (*linear, "translation") if inside else linear:
+    for prop in (*core.LINEAR, "translation") if inside else core.LINEAR:
         if source.stored(prop) is not None and (value := _base(source, prop, (), refuse=True)):
             yield prop, value
 

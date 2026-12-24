@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "palladion/daemon/core/build_id.h"
+#include "palladion/daemon/core/font_files.h"
 #include "palladion/daemon/core/item_outline.h"
 #include "palladion/ir/container.h"
 #include "palladion_typeset.h"
@@ -470,6 +471,12 @@ std::optional<MeasureValue> refused_kind(const MeasureInput& in) {
                       "measure takes Math, Text and TexParagraph items, not wire kind " + kind, 0, 0, 0, {}, {}};
 }
 
+std::optional<MeasureValue> refused_font(const MeasureInput& in, const std::filesystem::path& blobs) {
+  FontFault fault;
+  if (give_font_files(in.font, blobs, fault)) return std::nullopt;
+  return MeasureValue{PLD_TS_ERR_INVALID, std::move(fault.message), 0, 0, 0, {}, {}};
+}
+
 std::vector<std::uint8_t> encode_reply(std::span<const MeasureValue> values, bool structured) {
   flatbuffers::FlatBufferBuilder fbb;
   std::vector<flatbuffers::Offset<wire::MeasureResult>> results;
@@ -546,6 +553,7 @@ void register_measure_job(JobRegistry& registry) {
       } else {
         keys.back() = cache.key(in);
         value = cache.load(keys.back(), in);
+        if (!value) value = refused_font(in, q.roots.blobs);  // not kept: the file may be there next time
       }
       if (!value) misses.push_back(values.size() - 1);
       // A run of answers known without the library goes out at once, and a chunk of

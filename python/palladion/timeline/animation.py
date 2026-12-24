@@ -56,7 +56,7 @@ from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import guard_score as _guard_score
 from palladion.rate import linear, smooth
 from palladion.mobject.handle import Mobject, family_nodes, take
-from palladion.core import Node
+from palladion.core import PLACING, Node
 from palladion.mobject import edits
 from palladion.mobject.plain_reads import SEQ
 
@@ -468,6 +468,13 @@ class Change:
     # It says what the property is to be (the turn and the size of a line whose ends are set), not by how much it
     # changes: a value it followed is let go, as a place is by a placement (`timeline.mapped`).
     places: bool = False
+    # What says how a move goes with others of its node that overlap it (`timeline.moves`). The part of its clip's
+    # progress that is its own: another member of its group can start later or end earlier.
+    window: tuple = (0.0, 1.0)
+    # It is a displacement, on top of what the moves before it give, whatever it reads: that stays as its clip found it.
+    adds: bool = False
+    # The writer (an animation) whose moves of this node stand still from this change's start, as far as they have come.
+    stops: object = None
     # A turn written on `rotation` that is about OUT, of a node that lies untilted in untilted owners: it leaves the node
     # untilted, so what a tilt would refuse may come after it.
     level: bool = False
@@ -482,7 +489,7 @@ class Change:
         return new
 
 
-TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
+TRANSFORM = frozenset(PLACING)
 
 
 def moved(changes) -> dict:

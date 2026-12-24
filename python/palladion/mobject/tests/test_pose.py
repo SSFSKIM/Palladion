@@ -196,6 +196,20 @@ def test_what_a_value_turns_goes_on_turning(film):
     np.testing.assert_allclose(q[:2], [np.cos(1) * p[0] - np.sin(1) * p[1], np.sin(1) * p[0] + np.cos(1) * p[1]], atol=1e-5)
 
 
+@pytest.mark.parametrize("during", [lambda a: a.animate.shift(P.UP), lambda a: P.Rotate(a, 1.),
+                                    lambda a: a.animate.scale(.5)])
+@pytest.mark.parametrize("starts", [1., 1.5])
+def test_it_ends_there_whatever_else_moves_it_meanwhile(film, during, starts):
+    a, scene = square(), P.Scene(fps=10)
+    scene.add(a)
+    home = a.placement
+    scene.play(a.animate.shift(3 * P.RIGHT).scale(2))
+    scene.play(during(a).at(1.), a.animate.set(placement=home).at(starts))
+    scene.wait(.2)
+    ev = film(scene)
+    same_place(ev, "a", 0, len(ev.frames) - 1)
+
+
 def test_the_placement_of_a_copy_and_of_a_shape_alike(film):
     a, scene = square().rotate(.2), P.Scene(fps=10)
     small, other = a.copy().scale(.4).rotate(1.).to_corner(P.UL), square("b").scale(2).shift(3 * P.RIGHT)
@@ -248,6 +262,20 @@ def test_before_the_film():
 def test_what_it_refuses(do, says):
     with pytest.raises((NotImplementedError, TypeError, ValueError), match=says):
         do(square())
+
+
+def test_a_shape_stretched_in_a_turn_since_leans_back(film):
+    a, scene = square(), P.Scene(fps=10)
+    a.rotate(.4).shift(P.RIGHT)
+    home, there = a.placement, np.array(a.get_vertices(), dtype=float)
+    a.rotate(.5).stretch(2, 0).shift(P.UP)
+    b = a.copy()
+    b.set(placement=home)
+    np.testing.assert_allclose(b.get_vertices(), there, atol=1e-9)
+    scene.add(a)
+    scene.play(a.animate.set(placement=home))
+    ev = film(scene)
+    np.testing.assert_allclose(ev.points("a", len(ev.frames) - 1)[::4, :2], there[:, :2], atol=1e-4)
 
 
 def test_a_shape_whose_points_changed_is_refused():

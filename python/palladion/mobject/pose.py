@@ -17,20 +17,19 @@ from typing import NamedTuple
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import LINEAR, PLACING
 from palladion.expr import call_site
 from palladion.timeline.animation import Change
 
 from .frame import _decompose, add, is_live, less, matmul3, matrix, mul, quaternion_matrix
 from .values import fold, is_expr
 
-PARTS = "translation", "rotation", "angle", "skew", "scale"
-LINEAR = PARTS[1:]
 _UNTURNED = (0.0, 0.0, 0.0, 1.0)
 _NEAR = 1e-6
 
 
 class _Part(NamedTuple):
-    """What a placement holds of one node: the values of its transform (`PARTS`), and what is drawn under it."""
+    """What a placement holds of one node: the values of its transform (`PLACING`), and what is drawn under it."""
 
     handle: object
     outline: object
@@ -62,7 +61,7 @@ def taken(h) -> Pose:
         middle = h.get_center()  # refused here where what the plays did to it is not known
     with plain_reads.Off():
         carriers = h._carriers()
-        places = [{p: _numbers(_now(m).node.base(p)) for p in PARTS} for m in carriers]
+        places = [{p: _numbers(_now(m).node.base(p)) for p in PLACING} for m in carriers]
         if middle is None:
             middle = [sum(x) / len(places) if not is_live(*x) else 0.0 for x in zip(*(at["translation"] for at in places))]
         parts = [_Part(m, _outline(m), at, _middle(m, at, middle, alone=len(carriers) == 1))
@@ -124,6 +123,21 @@ def _linear(at) -> np.ndarray:
     return matmul3(M, np.diag(np.array(s, dtype=object)))
 
 
+def _parted(M) -> dict:
+    """The turn, the lean and the size that make the numbers `M`."""
+    try:
+        q, angle, scale = _decompose(M, "set(placement=...)")
+        return {"rotation": q, "angle": (angle,), "skew": (0.0, 0.0, 0.0), "scale": scale}
+    except TypeError:  # it leans
+        Q, U = np.linalg.qr(M)
+        side = np.sign(np.diag(U)) * (1.0, 1.0, np.linalg.det(Q) * np.prod(np.sign(np.diag(U))))  # `Q` is to be a turn
+        Q, U = Q * side, U * side[:, None]
+        size = np.diag(U)
+        q, angle, _ = _decompose(Q, "set(placement=...)")
+        return {"rotation": q, "angle": (angle,), "skew": tuple(float(U[i, j] / size[j]) for i, j in ((0, 1), (0, 2), (1, 2))),
+                "scale": tuple(size.tolist())}
+
+
 def _dot(M, v) -> list:
     out = []
     for row in M:
@@ -163,7 +177,7 @@ def _alike(m, part, real, pose):
         len(mine) == len(other) if isinstance(m, VMobject) else mine == other)
     if not alike:
         raise _unlike(real, pose)
-    if is_live(*(v for p in PARTS for v in part.at[p])):
+    if is_live(*(v for p in PLACING for v in part.at[p])):
         raise ValueError(f"set(placement=...): {part.handle!r} follows a value, and {m!r} would not: to where it is as the "
                          "animation starts, `a.animate.move_to(b)`")
     if isinstance(mine, str) and (k := part.handle.node.style.font_size / m.node.style.font_size) != 1:
@@ -201,9 +215,7 @@ def _since(m, part) -> _Part:
         raise ValueError(f"set(placement=...): {m!r} is turned or sized by a value and has been edited since: take its "
                          "placement after the edit")
     M = np.asarray(_linear(part.at), dtype=float)
-    q, angle, scale = _decompose(M @ L, f"set(placement=...) of {m!r}")
-    at = {"translation": tuple(add(t, v) for t, v in zip(part.at["translation"], (M @ b).tolist())),
-          "rotation": q, "angle": (angle,), "skew": (0.0, 0.0, 0.0), "scale": scale}
+    at = {"translation": tuple(add(t, v) for t, v in zip(part.at["translation"], (M @ b).tolist())), **_parted(M @ L)}
     return _Part(m, now, at, tuple(np.linalg.solve(L, np.array(part.middle) - b).tolist()))
 
 
@@ -246,10 +258,10 @@ def give(h, pose) -> None:
         if target is None:
             edits.append((m, None, None))
             continue
-        now = {p: _numbers(m.node.current(p)) for p in PARTS}
+        now = {p: _numbers(m.node.current(p)) for p in PLACING}
         L = np.identity(3)
         if any(not _same(a, b) for p in LINEAR for a, b in zip(now[p], target.at[p])):
-            if is_live(*(v for at in (now, target.at) for p in PARTS for v in at[p])):
+            if is_live(*(v for at in (now, target.at) for p in PLACING for v in at[p])):
                 raise ValueError(f"set(placement=...): {m!r} follows a value and has been turned or sized since: give it back "
                                  "its turn and size by hand")
             M, T = (np.asarray(_linear(at), dtype=float) for at in (now, target.at))
@@ -302,8 +314,9 @@ def changes(v, node, r_of) -> list[Change]:
         return _along(v, node, first.node, there, r_of)
     way = _Way(node, target, r_of, captured)
     props = ["translation", "angle", "scale", *["rotation"] * way.turned, *["skew"] * way.leans]
-    return [Change(node, p, getattr(way, p), chain=chain, places=True, keeps=tuple(filter(is_expr, target.at[p])))
-            for p in props]
+    there = fold(r_of(1.0)) == 1.0  # it ends there, wherever it comes from: known also where that is not
+    return [Change(node, p, getattr(way, p), chain=chain, places=True, keeps=tuple(filter(is_expr, target.at[p])),
+                   destination=tuple(target.at[p]) if there and not is_live(*target.at[p]) else None) for p in props]
 
 
 class _Way:
@@ -314,7 +327,7 @@ class _Way:
 
         self.node, self.r_of, self.to, self.middle = node, r_of, target.at, target.middle
         self.now = {p: tuple(node.read(p, i, captured=captured) for i in range(getattr(type(node), p).components))
-                    for p in PARTS}
+                    for p in PLACING}
         self.turned = solid(node) or self._may_be_any("rotation")  # in space
         self.leans = self._may_be_any("skew")
         if not self.turned:

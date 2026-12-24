@@ -26,6 +26,7 @@ from functools import cmp_to_key
 import numpy as np
 
 from palladion import expr as X
+from palladion.core.properties import LINEAR, PLACING, linear_part
 from palladion.core import nodes as N
 from palladion.core.nodes import Node, Tracker
 from palladion.ir.diagnostics import DiagnosticError
@@ -142,16 +143,14 @@ class _Moved:
             return np.identity(4), np.identity(4)
         key = id(node), id(frame)
         if key not in self.worlds:
-            from .compile import _linear
-
             slot = 0.
             if isinstance(node.parent, N._Container):
                 slot = [self.some((id(node), "slot", i)) for i in range(3)]
             out = []
             for k, above in enumerate(self.world(node.parent, frame)):
-                t, q, a, sc = (self.prop(node, p)[k] for p in ("translation", "rotation", "angle", "scale"))
+                t, q, a, *rest = (self.prop(node, p)[k] for p in PLACING)
                 m = np.identity(4)
-                m[:3, :3], m[:3, 3] = _linear(q, a, sc), t + slot
+                m[:3, :3], m[:3, 3] = linear_part(q, a[0], *rest), t + slot
                 out.append(above @ m)
             self.worlds[key] = tuple(out)
         return self.worlds[key]
@@ -499,6 +498,24 @@ def swings(node) -> bool:
     return not numbers(node) and not _drawn_about_origin(node)
 
 
+def _carries(c) -> bool:
+    """Whether the edit `c` moves its node by the same however far the node, and what it draws, was moved before."""
+    if c.prop not in ("translation", "angle"):
+        return False
+    n = getattr(type(c.node), c.prop).components
+    away = [X.param(n + 1 + i) for i in range(3)]
+    out = [X.lift(v) for v in c.value(X.param(), tuple(X.param(i + 1) for i in range(n)))]
+    if c.prop == "translation":
+        out = X.replace_leaves(out, _travels(c.node, {id(m) for m in _subtree(c.node)}, away))
+
+    def by(some, p, k):
+        cur = [some(i) + k * some(("away", i)) for i in range(n)]
+        return _numbers(out, lambda e: some.leaf(e) if e.op != X.Op.Param else p if e.index == 0 else cur[
+            e.index - 1] if e.index <= n else k * some(("away", e.index - n - 1))) - cur
+
+    return not any(_apart(*(by(_Some(seed), p, k) for k in (0., 1.))).any() for seed, p in enumerate(_CLOCK))
+
+
 def _held_clips(node) -> list:
     """The clips that leave `node` at a place of numbers, over whatever its binding says."""
     return [clip for clip in node.clips("translation") if not clip.release and not clip.additive]
@@ -550,8 +567,7 @@ def _travels(node, own, since):
 
 
 # -- the edits of a timeline ---------------------------------------------------------------------
-_LINEAR = ("rotation", "angle", "scale")
-_PLACE = ("translation", *_LINEAR)
+_LINEAR, _PLACE = LINEAR, PLACING
 _SHAPE = ("geometry", "trim_start", "trim_end", "morph_progress")
 
 
@@ -658,9 +674,10 @@ class _Before:
 
     # -- what the instant's steps reach
     def _late(self, iv) -> bool:
-        """Whether the instant does not find what `iv` does: its own steps, and those of a later
-        instant at the same frame."""
-        return iv is self.interval or self.cuts.follows(iv, self.interval)
+        """Whether the instant does not find what `iv` does: its own steps, those of a later instant
+        at the same frame, and those of one that moves the same object in no order with it."""
+        return iv is self.interval or id(iv) in self.compiler.moves.instants.get(id(self.interval), ()) or \
+            self.cuts.follows(iv, self.interval)
 
     def _after(self, iv) -> bool:
         """Whether `iv` begins once the instant is over: nothing that reads what it finds sees it."""
@@ -932,6 +949,7 @@ def _by(item) -> str:
 class Maps:
     def __init__(self):
         self.offsets = []
+        self.accents = []  # (item, change) of each of these
         self.edits = {}  # id(interval) -> (interval, [(item, change, writer, fn)])
 
     def record(self, compiler, c, interval, fn, mode="MAP"):
@@ -1014,7 +1032,8 @@ class Maps:
         out = {k: (iv, edits, []) for k, (iv, edits) in self.edits.items()}
         solved = compiler.__dict__.get("_solved")  # None where the tree alone puts them in order
         if compiler.brief or (solved and any(a == b for a, b in solved.intervals)):
-            tops = {id(compiler.core.root): compiler.core.root}  # and what presence has yet to place (a new shape)
+            tops = {id(n): n for n in (compiler.core.root, *compiler.moves.trackers)}
+            # and what presence has yet to place (a new shape)
             for node, _ in compiler.touched.values():
                 while node.parent is not None:
                     node = node.parent
@@ -1026,6 +1045,10 @@ class Maps:
         if len(out) < 2:
             return list(out.values())
         listed = {id(iv): i for i, iv in enumerate(compiler.core._intervals)}
+        for one in {id(s): s for s in compiler.moves.instants.values()}.values():
+            entries = [out.pop(k) for k in sorted(one & out.keys(), key=listed.get)]
+            if entries:
+                out[id(entries[0][0])] = entries[0][0], [e for x in entries for e in x[1]], [c for x in entries for c in x[2]]
 
         def when(entry):
             iv = entry[0]
@@ -1051,16 +1074,36 @@ class Maps:
                         "(`x.animate.shift(...)`), alone at its time, which keeps what the value does", *item.site[:2])
 
     def _check_order(self, compiler) -> None:
-        """Refuses two edits of one binding that no time puts apart. They are writers of the same
-        property even though the engine sees clips of different trackers."""
-        for node, prop in {(id(c.node), c.prop): (c.node, c.prop) for _, es in self.edits.values()
-                           for _, c, *_ in es}.values():
-            def order(a, b, node=node, prop=prop):
-                if compiler.before(a, b):
-                    return -1
-                if compiler.before(b, a):
-                    return 1
-                raise DiagnosticError("PROPERTY_CONFLICT", f"Two clips move {node.key or node.type_name}'s {prop} "
-                                      f"at once. {compiler.put_in_order(a, b)}", *b.site[:2])
+        """Refuses two edits of one binding that no time puts apart and that don't leave one another as they are
+        (`_add_up`). They are writers of the same property even though the engine sees clips of different trackers."""
+        edits = [e for _, es in self.edits.values() for e in es]
+        changes = {(id(c.node), c.prop): [] for _, c, *_ in edits}  # what is known to move what it finds
+        for item, c in (*((item, c) for item, c, _, _, mode in edits if mode == "MAP"), *self.accents):
+            if (id(c.node), c.prop) in changes:
+                changes[id(c.node), c.prop].append((item, c))
+        for node, prop in {(id(c.node), c.prop): (c.node, c.prop) for _, c, *_ in edits}.values():
+            key, apart = (id(node), prop), True
 
-            sorted(compiler.absolute_writers[id(node), prop], key=cmp_to_key(order))
+            def order(a, b):
+                nonlocal apart
+                apart = apart and (compiler.before(a, b) or compiler.before(b, a))
+                return -1 if compiler.before(a, b) else int(compiler.before(b, a))
+
+            writers = sorted(compiler.absolute_writers[key], key=cmp_to_key(order))
+            for i, b in enumerate(() if apart else writers):
+                for a in writers[:i]:
+                    if a is not b and not compiler.before(a, b) and not compiler.before(b, a) and not self._add_up(
+                            compiler, node, *([c for x, c in changes[key] if x is w or w in c.by] for w in (a, b)), a, b):
+                        raise DiagnosticError(
+                            "PROPERTY_CONFLICT", f"Two clips move {node.key or node.type_name}'s {prop} at once, which "
+                            f"follows a value. {compiler.put_in_order(a, b)}", *b.site[:2])
+
+    def _add_up(self, compiler, node, first, second, a, b) -> bool:
+        """Whether two moves of a place that follows a value give the same together as one after the other: each only
+        carries the place it finds further, and where both turn or size the object, it is drawn about that place."""
+        def shapes(item) -> bool:
+            return any(r[0] is item or item in r[1] for p in _LINEAR for r in compiler.written.get((id(node), p), ()))
+
+        return bool(first and second) and all(map(_carries, (*first, *second))) and (
+            not (shapes(a) and shapes(b)) or _drawn_about_origin(node)) and (_drawn_about_origin(node) or not any(
+                isinstance(v, X.Expr) for p in _LINEAR for v in _components(node.base(p))))
