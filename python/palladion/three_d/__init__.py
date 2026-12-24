@@ -2,6 +2,7 @@
 
 from .axes import ThreeDAxes
 from .camera import Camera
+from .copies import Copies
 from .curve import Curve3D
 from .cutting import HalfSpace
 from .mesh import Mesh
@@ -12,4 +13,4 @@ from .surface import ParametricSurface, SurfaceLines
 
 __all__ = ["Camera", "Mesh", "Model", "ParametricSurface", "SurfaceLines", "Sphere", "Dot3D", "Box", "Cube", "Prism", "Cylinder", "Cone", "Torus", "Line3D", "Extrusion",
            "SolidOfRevolution", "Arrow3D", "Curve3D", "HalfSpace", "ThreeDAxes", "Polyhedron", "Tetrahedron", "Octahedron", "Dodecahedron",
-           "Icosahedron", "ConvexHull3D"]
+           "Icosahedron", "ConvexHull3D", "Copies"]

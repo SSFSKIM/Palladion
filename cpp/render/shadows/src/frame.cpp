@@ -164,6 +164,10 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
       const scene::Draw3& w = run->draws[k];
       if (w.domain != schema::RadiometricDomain::SceneReferred) continue;
       const bool by_place = std::ranges::any_of(w.model, [&](const scene::Pose& p) { return !(p == at_step(w, step)); });
+      if (w.copied) {
+        if (scene::rows_move(w) || by_place) out.any = out.copies = true;
+        continue;
+      }
       const bool by_shape = w.kind == scene::Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count;
       if (by_shape) out.shapes.push_back(first + k);
       else if (by_place) out.draws.push_back(first + k);
@@ -173,11 +177,11 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
 }
 
 std::size_t after_bytes(const view3d::Takes& taken, const Movers& m, std::size_t chunks) {
-  return taken.bytes() + (m.any ? 16 + 48 * kMoments * m.draws.size() + aligned(4 * chunks) : 0);
+  return taken.bytes() + (m.any ? 16 + 48 * kMoments * m.draws.size() + aligned(4 * chunks) + (m.copies ? sizeof(view3d::abi::CopiedPlaces) : 0) : 0);
 }
 
 std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData* view, std::uint32_t step, const view3d::Takes& taken, const Movers& m,
-                      std::span<const std::uint32_t> chunks, Frame& f, std::byte* base) {
+                      std::span<const std::uint32_t> chunks, const view3d::Copies* copies, Frame& f, std::byte* base) {
   taken.put(view, step, base, sizeof(Frame));
   f.moves = std::uint32_t(sizeof(Frame) + taken.bytes());
   if (!m.any) return taken.bytes();
@@ -187,9 +191,11 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
   std::uint32_t shown = 0;
   for (std::uint32_t k = 1; k < kMoments; ++k)
     if (std::abs(double(rays::moment_step(k, steps)) - step) < std::abs(double(rays::moment_step(shown, steps)) - step)) shown = k;
-  const std::uint32_t head[4]{std::uint32_t(m.draws.size()), shown};
+  if (m.copies && !copies) throw std::invalid_argument("shadows: the frame context holds no copies");
+  const std::uint32_t head[4]{std::uint32_t(m.draws.size()), shown, m.copies ? std::uint32_t(16 + 48 * kMoments * m.draws.size() + aligned(4 * chunks.size())) : 0};
   std::memcpy(to, head, sizeof head), to += sizeof head;
-  std::vector<std::uint32_t> place(d.scene3->draw_count);
+  std::vector<std::uint32_t> place(d.scene3->draw_count + 1);  // the last: every copy's
+  if (m.copies) place.back() = 1u << 30;
   for (const std::uint32_t i : m.shapes) place[i] = 1u << 31;
   for (std::uint32_t mover = 0; mover < m.draws.size(); ++mover) {
     const scene::Draw3& w = d.scene3->draw(m.draws[mover]);
@@ -203,26 +209,38 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
   }
   std::vector<std::uint32_t> of(chunks.begin(), chunks.end());  // the first is not a chunk's
   for (std::size_t k = 1; k < of.size(); ++k) of[k] = of[k] < place.size() ? place[of[k]] : 0;
-  std::memcpy(to, of.data(), of.size() * 4);
+  std::memcpy(to, of.data(), of.size() * 4), to += aligned(of.size() * 4);
+  if (m.copies) {
+    std::uint32_t then[kMoments];
+    for (std::uint32_t k = 0; k < kMoments; ++k) then[k] = rays::moment_step(k, steps);
+    const auto places = copies->seen_at(step, then);
+    std::memcpy(to, &places, sizeof places);
+  }
   return after_bytes(taken, m, chunks.size());
 }
 
 bool moved(const scene::Scene3& s, std::uint32_t step, std::uint32_t from) {
   return std::ranges::any_of(s.runs, [&](const scene::Scene3::Placed& p) {
-    return p.run->steps > 1 && std::ranges::any_of(p.run->draws, [&](const scene::Draw3& d) { return moves(d, step, from); });
+    return p.run->steps > 1 && std::ranges::any_of(p.run->draws, [&](const scene::Draw3& d) { return moves(d, step, from) || scene::rows_move(d); });
+  });
+}
+
+bool copies_moved(const scene::Scene3& s, std::uint32_t step, std::uint32_t from) {
+  return std::ranges::any_of(s.runs, [&](const scene::Scene3::Placed& p) {
+    return p.run->copied && std::ranges::any_of(p.run->draws, [&](const scene::Draw3& d) { return d.copied && (moves(d, step, from) || scene::rows_move(d)); });
   });
 }
 
 void put_carries(const scene::Scene3& s, std::uint32_t step, std::uint32_t from, std::byte* to) {
   s.each_draw([&](std::uint32_t, const scene::Draw3& d) {
     float rows[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};  // one that has no way back asks for itself
-    if (moves(d, step, from)) carry(seen_from(at_step(d, step), s.origin), seen_from(at_step(d, from), s.origin), rows);
+    if (!d.copied && moves(d, step, from)) carry(seen_from(at_step(d, step), s.origin), seen_from(at_step(d, from), s.origin), rows);
     std::memcpy(to, rows, sizeof rows), to += sizeof rows;
   });
 }
 
 void put_was(const view3d::SurfaceCamera& first, const scene::Scene3& s, std::uint32_t step, std::uint32_t from,
-             std::span<const std::uint32_t> chunks, std::byte* to) {
+             std::span<const std::uint32_t> chunks, const view3d::Copies* copies, std::byte* to) {
   Was w{};
   w.camera = first;
   const auto three = [](const float (&v)[3]) { return D3{v[0], v[1], v[2]}; };
@@ -235,6 +253,7 @@ void put_was(const view3d::SurfaceCamera& first, const scene::Scene3& s, std::ui
     w.place[r][3] = float(-less);
   }
   w.moves = moved(s, step, from), w.draws = w.moves ? s.draw_count : 0;
+  if (copies) w.copies = copies->seen_at(step, {&from, 1});
   std::memcpy(to, &w, sizeof w), to += sizeof w;
   if (!w.moves) return;
   put_carries(s, step, from, to), to += 48 * s.draw_count;

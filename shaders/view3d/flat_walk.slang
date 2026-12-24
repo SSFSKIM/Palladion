@@ -48,8 +48,7 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
     Flat f;
     f.z = float3(0), f.samples = 0u, f.draw = c.draw, f.spot = cardSpot(gRes.shaded, cards, c, uint2(p));
     if ((f.spot.word & 7u) == LAYER_EMPTY) return f;
-    const DrawRec q = gScene.draws[cardOf(c.draw).look.meta.w];
-    f.z = cardPlaneDepth(q.mvp[0], q.mvp[1], q.mvp[2], q.mvp[3], p);
+    f.z = float3(c.depth, 0.0, 0.0);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const float at = f.depth(s);
         if (ground.id[s] == 0u || (ground.id[s] != c.id && (at > ground.depth[s] || (at == ground.depth[s] && c.draw > drawOf(gRes.shaded, ground.id[s]))))) f.samples |= 1u << s;
@@ -186,7 +185,9 @@ uint flatsJoin(int2 p, uint cell, uint links) {
         // Light that was added to it, beyond its alpha, needs some alpha to be a colour of.
         const float4 v = flatLight(f);
         const uint alpha = f2h(max(v.a, max(v.r, max(v.g, v.b)) / 4096.0));
-        *(uint4*)to = uint4(f.draw << 16 | kCard | f.samples, asuint(f.z.x), alpha << 16, packLight(v.rgb / max(h2f(alpha), 1e-7)));
+        uint fine, light;
+        packCardLight(v.rgb / max(h2f(alpha), 1e-7), fine, light);
+        *(uint4*)to = uint4(f.draw << 16 | fine | kCard | f.samples, asuint(f.z.x), alpha << 16, light);
         ++n;
     }
     gRes.heads[cell] = head;

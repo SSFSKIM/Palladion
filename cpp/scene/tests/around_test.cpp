@@ -15,11 +15,11 @@ namespace {
 /// A floor, a camera above it that looks down, and a sky.
 struct Room : Package {
   Spans span{*this, {}};
-  std::uint32_t eye, floor;
+  std::uint32_t eye, floor, sky;
   Room() {
     eye = camera();
     base(eye, P::Translation, constant({0, 0, 10}));
-    base(light(0, S::LightKind::Sky), P::Illuminance, constant({1000}));
+    base(sky = light(0, S::LightKind::Sky), P::Illuminance, constant({1000}));
     floor = thing(0, 0, 0, 20);
   }
   std::uint32_t thing(double x, double y, double z, double size = 1) {
@@ -65,6 +65,20 @@ std::vector<std::shared_ptr<const FrameDescription>> all(const std::shared_ptr<c
     EXPECT_TRUE(out.back() && out.back()->around) << messages(d);
   }
   return out;
+}
+
+TEST(SceneAround, ASkyThatCastsNoShadowsIsDarkenedOnlyBesideAFill) {
+  for (const bool filled : {false, true}) {
+    Room r;
+    r.pkg->composition->nodes[r.sky]->kind.AsLight()->casts_shadows = false;
+    if (filled) r.light(0, S::LightKind::Fill);
+    const auto o = r.open(2);
+    ASSERT_TRUE(o);
+    ir::Diagnostics d;
+    const auto f = Worker(o).describe(0, {}, d);
+    ASSERT_TRUE(f) << messages(d);
+    EXPECT_EQ(f->around != nullptr, filled);
+  }
 }
 
 // Of a scene that rests, one key view, whatever else its frames show.
@@ -196,6 +210,36 @@ TEST(SceneAround, AnotherColourIsNoOtherKeyView) {
     const auto a = with_image(kind, 200, false), b = with_image(kind, 60, false);
     EXPECT_NE(a[0]->digest, b[0]->digest);
     EXPECT_EQ(keys_of(*a[0]->around) == keys_of(*b[0]->around), kind == S::SurfaceMapKind::Color);
+  }
+}
+
+// A key view costs many frames' time, so whatever changes, however often, there is none for each frame of it: things that come
+// one after another, a book whose leaf is another surface in every frame, a camera that goes in jerks, one that leaps about.
+TEST(SceneAround, NothingAsksForAKeyViewInEveryFrame) {
+  for (const int what : {0, 1, 2, 3}) {
+    Room s;
+    for (std::int64_t k = 0; k < 90; ++k) {
+      if (what == 0) s.slide(s.thing(double(k % 10), double(k / 10), 1), 30 + k, 20, {double(k % 10), 0, -5}, {double(k % 10), 0, 1});
+      if (what == 1)
+        for (int i = 0; i < 4; ++i) {
+          const auto n = s.thing(i, 0, 1);
+          s.base(n, P::Visible, constant({0}));
+          s.tween(n, P::Visible, s.span(30 + k, 1), constant({1}), constant({1}));
+          s.tween(n, P::Visible, s.span(31 + k, 1), constant({0}), constant({0}));
+        }
+      if (what == 2 && k % 2 == 0) s.slide(s.eye, 30 + k, 1, {double(k), 0, 10}, {double(k + 2), 0, 10});
+      if (what == 3) s.slide(s.eye, 30 + k, 1, {k % 2 ? 0. : 40., 0, 10}, {k % 2 ? 40. : 0., 0, 10});
+    }
+    const auto d = all(s.open(150));
+    std::size_t made = 0;
+    std::vector<ir::Hash> had;
+    for (const auto& f : d) {
+      const auto now = keys_of(*f->around);
+      for (const ir::Hash& h : now) made += std::ranges::find(had, h) == had.end();
+      had = now;
+    }
+    EXPECT_GE(made, 1u) << what;
+    EXPECT_LE(made, 150u / 12 + (what == 3 ? 150u / 12 : 0) + 3) << what;
   }
 }
 

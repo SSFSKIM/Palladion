@@ -12,7 +12,8 @@
 static const uint kImageKinds = 63u;  // of meta.x >> 2
 static const uint kFlagMore = 2048u;  // of meta.x, and a chunk's: its entries say more than its images
 static const uint kFlagOpened = 4096u;  // likewise: cutters take part of it away
-static const uint kFirstImageFrom = 13u;  // of meta.x, above every flag (prepare.h)
+static const uint kWearsShader = 8192u;   // of meta.x
+static const uint kFirstImageFrom = 14u;  // of meta.x, above every flag (prepare.h)
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
 enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 };
 
@@ -43,6 +44,9 @@ struct SurfaceLines {
 bool isHoled(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
 bool isOpened(uint flags) { return (flags & kFlagOpened) != 0u; }
 
+// Whether a package's shader gives its material, whose record engine.materials holds (prepare.h, kWearsShader): of a look
+// without images.
+bool wearsShader(Look d) { return (d.meta.x & (kImageKinds << 2 | kFlagMore)) == 0u && (d.meta.x & kWearsShader) != 0u; }
 // Every module that shades is made twice (bind.py, with_images; cpp's images_step.h), and the one without VIEW_IMAGES is for
 // what has none: asking each surface made frames without an image 7 to 10 % slower on an L4.
 #ifdef VIEW_IMAGES  // `flags`: a look's meta.x, or a chunk's

@@ -91,7 +91,8 @@ constexpr LowerRow kRows[] = {
      "smooth function's samples is lit as smooth, as a mesh of them is; the first and last segment's own at the ends, 0 outside. "
      "A table with corners has its segment's own slope"},
     {ExprOp::Column, "Column", T::None, F::CpuOnly, 0, "none",
-     "a value of a table of rows: validation refuses it in a parametric surface, and lower() in any graph it is given"},
+     "a value of a table of rows: a load where a column is worked out for every row (lower_rows, rows.h); validation refuses "
+     "it in a parametric surface, and lower() in any graph it is given"},
 };
 
 }  // namespace
@@ -221,13 +222,14 @@ void put32(std::vector<std::uint8_t>& b, std::uint32_t v) {
 
 }  // namespace
 
-std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t params,
-                             std::string& error) {
-  if (outputs.size() != 3) {
+static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t params,
+                                      bool rows, std::string& error) {
+  if (rows ? outputs.empty() || outputs.size() > 4 : outputs.size() != 3) {
+    if (rows) return error = "a column has 1 to 4 outputs, not " + std::to_string(outputs.size()), std::nullopt;
     error = "an expression surface has three outputs (x, y, z), not " + std::to_string(outputs.size());
     return std::nullopt;
   }
-  if (params < 1 || params > kMaxParams) {
+  if (!rows && (params < 1 || params > kMaxParams)) {
     error = "an expression surface has 1 or 2 parameters, not " + std::to_string(params);
     return std::nullopt;
   }
@@ -262,9 +264,9 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
     for (std::uint32_t o : nodes[x].operands()) stack.push_back(o);
   }
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
-    if (a.live[i] && nodes[i].op == ExprOp::Column) {
+    if (a.live[i] && nodes[i].op == (rows ? ExprOp::Sampled : ExprOp::Column)) {
       error = "expression node " + std::to_string(i) + " is a " + std::string(eval::op_row(nodes[i].op).name) +
-              " node, which only the CPU evaluates";
+              " node, which only the CPU evaluates" + (rows ? " for the rows of a table" : "");
       return std::nullopt;
     }
   out.column_of.assign(nodes.size(), kNone);
@@ -286,7 +288,7 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
     out.columns.push_back(std::move(c));
   }
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
-    if (a.live[i] && nodes[i].op == ExprOp::Param && nodes[i].index >= params) {
+    if (a.live[i] && nodes[i].op == ExprOp::Param && nodes[i].index >= (rows ? 1 : params)) {
       error = "expression node " + std::to_string(i) + " reads Param " + std::to_string(nodes[i].index) +
               ", but the surface has " + std::to_string(params) + " parameter(s)";
       return std::nullopt;
@@ -318,7 +320,8 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
   }
 
   out.graph = graph;
-  std::copy(outputs.begin(), outputs.end(), out.outputs.begin());
+  out.outputs.assign(outputs.begin(), outputs.end());
+  out.rows = rows;
   out.params = params;
   Scope top;
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
@@ -345,6 +348,7 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
   const std::string_view tag = "palladion.expr.structure.v3";
   b.insert(b.end(), tag.begin(), tag.end());
   put32(b, params);
+  if (rows) put32(b, std::uint32_t(outputs.size()));
   std::vector<std::uint32_t> dense(nodes.size(), kNone);
   std::uint32_t next = 0;
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
@@ -374,6 +378,15 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
   for (std::uint32_t k = 0; k < outputs.size(); ++k) operand(kNone, k, outputs[k]);
   out.structure = ir::blake3(b);
   return out;
+}
+
+std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t params,
+                             std::string& error) {
+  return lowered(graph, outputs, params, false, error);
+}
+
+std::optional<Lowered> lower_rows(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::string& error) {
+  return lowered(graph, outputs, 0, true, error);
 }
 
 }  // namespace palladion::render::expr

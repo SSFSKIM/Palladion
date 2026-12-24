@@ -22,8 +22,8 @@ from palladion.core.nodes import surface_counts
 from palladion.mobject.style import STROKE_WIDTH_UNIT
 from palladion.theme.colors import color as _color
 
-from .coloring import SurfaceHandle, refuse_checkerboard, refuse_lines, say_closed, surface_color
-from .images import finish
+from .coloring import SurfaceHandle, refuse_checkerboard, refuse_lines, say_closed, surface_look
+from .materials import refuse_beside
 
 
 _CELLS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 16, 18, 20, 24, 30, 36, 40, 45, 48, 60)  # what a turn or a unit is divided by
@@ -80,21 +80,25 @@ class ParametricSurface(SurfaceHandle):
     True into as many as fit its shape, and a `P.SurfaceLines` says their colour and width too. A surface coloured by value has them, one of a stated colour has none, and `lines=False` takes them away.
     `closed=True` says that it bounds a body, as a ball or a tube with both ends shut does, its u to the left of its v seen
     from outside: where it is cut open (`cut_by`) a face in `cut_color` closes it. Else it is a sheet, whose back shows there.
+    `material=` is a `ShaderMaterial`, which gives all of its look.
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it throws no shadow."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
                  color_range=None, lines=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = True,
-                 casts_shadows: bool = True, closed: bool = False, cut_color=None, key: str | None = None, checkerboard_colors=None):
+                 casts_shadows: bool = True, material=None, closed: bool = False, cut_color=None, key: str | None = None, checkerboard_colors=None):
         if checkerboard_colors:
             refuse_checkerboard(f"{type(self).__name__}(checkerboard_colors=...)")
+        if material is not None and lines:
+            refuse_beside(type(self).__name__, "lines", material)
         nu, nv = surface_counts(resolution, 1, "resolution",
                                 written=f"{type(self).__name__}(..., resolution={resolution!r})")
         node = Surface(fn, u_range=u_range, v_range=v_range, samples=(nu + 1, nv + 1), double_sided=double_sided,
                        casts_shadows=casts_shadows, key=key, type_name="ParametricSurface")
-        surface_color(node, type(self).__name__, color=color, default="height", color_by=color_by, palette=palette,
-                      color_range=color_range)
-        node.lines = _lines(node, type(self).__name__, lines, node.color_by is not None)
-        finish(node, type(self).__name__, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion)
+        surface_look(node, type(self).__name__, material=material, color=color, default="height", color_by=color_by,
+                     palette=palette, color_range=color_range, metalness=metalness, roughness=roughness, normal=normal,
+                     occlusion=occlusion)
+        if material is None:
+            node.lines = _lines(node, type(self).__name__, lines, node.color_by is not None)
         say_closed(node, type(self).__name__, closed)
         super().__init__(node)
         if cut_color is not None:

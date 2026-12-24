@@ -4,6 +4,10 @@ pld_library(pld_world2d SOURCES src/node.cpp src/lens.cpp DEPS pld_world2d_shade
 set(_world2d_gpu pld_world2d pld_coverage2d_world_reference pld_motion_composite pld_loop_outputs pld_loop_residency pld_gpu_testkit pld_scene pld_ir_build)
 pld_test(pld_world2d_frame_test SOURCES tests/world_test.cpp DEPS ${_world2d_gpu})
 pld_test(pld_world2d_gpu_test SOURCES tests/world_gpu_test.cpp DEPS ${_world2d_gpu} LABELS gpu)
+if(APPLE)  # Metal reads its validation switches when the process starts
+  set_tests_properties(pld_world2d_gpu_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+endif()
 # Drawings and clips on a GPU, against sums by hand and the reference: their pictures and their times.
 add_executable(pld-world2d tests/world_frames.cpp)
 target_compile_options(pld-world2d PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")

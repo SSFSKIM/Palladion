@@ -1,6 +1,4 @@
-// The description to Tier 0's display list (adapter.h). Each line of arithmetic below is
-// tier0::overlay_lists' (cpp/render/tier0/src/overlay.cpp) for the same field of the snapshot's
-// draw, which scene::composed_draw gives back from the description's record.
+// The description to Tier 0's display list (adapter.h).
 #include "palladion/render/overlay2d/adapter.h"
 
 #include <algorithm>
@@ -125,6 +123,7 @@ void display_list(const scene::OverlayStep& step, std::uint32_t index, const sce
     if (d.picture) fail(at, "is painted by a picture; Tier 0 draws solid paints only");
     if (d.form) fail(at, "is painted by a form; Tier 0 draws solid paints only");
     if (d.field) fail(at, "is painted by a field; Tier 0 draws solid paints only");
+    if (d.edge) fail(at, "has a soft edge; Tier 0 draws hard ones only");
     if (d.gradient) fail(at, "is painted by a gradient; Tier 0 draws solid paints only");
     if (d.blend != schema::BlendMode::Normal)
       fail(at, std::string("blends by ") + schema::EnumNameBlendMode(d.blend) + "; Tier 0 draws Normal alone");

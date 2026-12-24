@@ -37,3 +37,19 @@ def test_the_page_says_what_the_record_holds():
     assert f"grows by {grown(edits, 0, 200):.1f} GB in the first 200, some {grown(edits, 0, 200)*1000/240:.0f} MB for each edit with the 40 of the looks, and by {grown(edits, 200, 300):.1f} in the next 100" in page
     assert f"The first picture after other work takes {median(r['picture'][0] for r in rows[1:]):.2f} s" in page and 1.2 < median(r["picture"][0]/median(r["picture"][1:]) for r in rows[1:]) < 1.3
     assert f"it grows by {grown(videos, 0, 96):.1f} GB in 96" in page
+
+
+def test_the_page_says_what_a_heavy_scene_leaves_behind():
+    record, raw = json.loads(study.RECORD.read_text()), study.RECORD.with_suffix(".md").read_text()
+    assert "\n".join(study.after_heavy(record)) in raw
+    alone = [s for run in record["own_sizes"]["after"]["runs"] for i, (n, took, others) in enumerate(run) if n == "kirchhoff" and run[i-1][0] in ("heavy", "rotation") for s in took[1:]]
+    assert f"`kirchhoff` takes {min(alone):.1f} to {max(alone):.1f} s there" in raw
+    new = {n: v for n, v, *_ in record["later"]["rows"]}
+    first = {n: new[f"{n}-changed"][0]-min(new[f"{n}-changed"][1:]) for n in ("kirchhoff", "orbits", "fourier")}
+    assert [round(v, 1) for v in first.values()] == [.3, 2.3, 2.5]
+
+
+def test_a_row_beside_others_work_is_left_out():
+    runs = lambda busy: [[["cats", [50.], 0], ["kirchhoff", [5., 4.], busy], ["heavy_first", [8.], .1], ["heavy_last", [6.], .1]]]
+    record = dict(own_sizes=dict(before=dict(runs=runs(.2)), after=dict(runs=runs(9.))))
+    assert study.after_heavy(record)[0].endswith("| 5.0 4.0 |  |")

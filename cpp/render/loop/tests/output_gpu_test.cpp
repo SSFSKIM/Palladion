@@ -7,9 +7,6 @@
 // with the hardware sinks), which a fixture kernel reads back. Zero counted errors.
 //
 // engine.out.surface10 the same for the outputs beside sRGB, from both of its forms.
-//
-// Reported, not gated: how many of engine.out.rgba8's codes differ from the present writeFinal's (its pow, unpinned) on
-// the binary32 neighbourhoods of every threshold, where alone the two can differ.
 #include <gtest/gtest.h>
 
 #include <bit>
@@ -30,7 +27,6 @@
 #include "palladion/render/regions/composite.h"
 #include "palladion/scene/description.h"
 #include "palladion/shaders/pld_loop_check_shaders.h"
-#include "palladion/shaders/pld_loop_present_shaders.h"
 
 namespace palladion::render::loop {
 namespace {
@@ -94,26 +90,7 @@ void picture_fixture(Registry& r) {
   for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &error)) << error;
 }
 
-// The present writeFinal (present.slang), as an implementation of engine.out.rgba8 with the production one's cut.
-Implementation present_rgba8() {
-  Implementation i = output_implementation_of(OutputKind::Rgba8);
-  i.id = "check.out.rgba8.present";
-  auto m = present::present();
-  i.exec.modules = {m};
-  i.exec.pipelines = {gpu::ComputePipelineDesc{m, "csWriteFinal", i.id}};
-  // present.slang has only the 8x8 kernel, including on Vulkan.
-  i.exec.record = [](RecordContext& c) {
-    auto* e = c.open();
-    if (!e) return;
-    const abi::Rgba8 p{e->address(c.uses[1][0]), c.width, c.height, U(c.chunk.begin), U(c.chunk.end - c.chunk.begin),
-                       e->handle(c.uses[0][0])};
-    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (p.rows + 7) / 8);
-    e->end();
-  };
-  return i;
-}
-
-enum class World { Production, Present, Linear, Wide, WideLinear };
+enum class World { Production, Linear, Wide, WideLinear };
 
 std::shared_ptr<const RegistrySnapshot> registry(World which) {
   Registry r;
@@ -121,8 +98,7 @@ std::shared_ptr<const RegistrySnapshot> registry(World which) {
     register_output_forms(r);
     register_readback_forms(r);
     std::string error;
-    for (Implementation i : {which == World::Present ? present_rgba8() : output_implementation_of(OutputKind::Rgba8),
-                             output_implementation_of(OutputKind::Nv12),
+    for (Implementation i : {output_implementation_of(OutputKind::Rgba8), output_implementation_of(OutputKind::Nv12),
                              which == World::Linear ? linear_check() : planes_check()}) {
       ASSERT_TRUE(r.add_implementation(i, &error)) << error;
       for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &error)) << error;
@@ -187,7 +163,7 @@ reference::Picture picture(U width, U height, U seed, bool wide = false) {
 struct Captured {
   std::map<std::string, std::vector<std::uint8_t>> bytes;  // per output kind
   std::map<std::string, std::vector<std::uint8_t>> cells;  // of each linear plane
-  U chunks = 0;                                            // the output kinds' sites
+  U chunks = 0, chunks10 = 0;                              // the output kinds' sites, and those of 10 bits
 };
 
 void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, const std::shared_ptr<const Pipelines>& pl,
@@ -234,7 +210,7 @@ void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, c
       if (s.kind == PassSite::Kind::Work &&
           inst.instance->works[s.work].implementation.rfind("check.picture", 0) != 0 &&
           inst.instance->works[s.work].fragment->passes[s.tmpl].cut)
-        ++out.chunks;
+        ++out.chunks, out.chunks10 += inst.instance->works[s.work].implementation.contains("surface10");
     auto a = dev.admit(dev.frameBudget(), unit.reservation);
     ASSERT_TRUE(a.frame) << a.what;
     ASSERT_TRUE(prepare(*inst.instance, u, *a.frame, ctx, &why)) << why;
@@ -276,7 +252,7 @@ std::string first_difference(const std::vector<T>& got, const std::vector<T>& wa
 struct Extents {
   U width, height;
 };
-constexpr Extents kExtents[] = {{64, 48}, {1366, 11}, {1367, 13}, {1368, 11}, {65, 33},
+constexpr Extents kExtents[] = {{64, 48}, {1366, 35}, {1367, 37}, {1368, 11}, {65, 33},
                                 {1, 1}, {2, 2}, {130, 7}, {17, 9}};
 
 // Says in the log whether the device validated, and holds it to what the run asked for (check_outputs.sh reads the line).
@@ -310,7 +286,7 @@ TEST(OutputKindsGpu, EveryKindEqualsTheReference) {
       EXPECT_EQ(first_difference(g.luma, planes.luma), "") << "luma";
       EXPECT_EQ(first_difference(g.chroma, planes.chroma), "") << "chroma";
       const auto ten = samples_of(got.bytes["engine.out.surface10"]);
-      EXPECT_EQ(first_difference(ten, reference::p010(pic, reference::SumOrder::Rows)), "") << "10 bits";
+      EXPECT_EQ(first_difference(ten, reference::p010(pic)), "") << "10 bits";
       EXPECT_TRUE(std::ranges::all_of(ten, [](std::uint16_t v) { return v % 64 == 0; }));
       if (x.width >= 64) {  // the 8-bit codes moved up are another picture
         std::vector<std::uint16_t> eight;
@@ -328,6 +304,7 @@ TEST(OutputKindsGpu, EveryKindEqualsTheReference) {
           EXPECT_EQ(n[std::size_t(x.height) * e.width + c], n[std::size_t(x.height - 1) * e.width + c]) << "column " << c;
       }
       if (ns == 9'000 && x.width >= 1366) EXPECT_GT(got.chunks, 3u);  // the bound cut the kinds into chunks
+      if (ns == 9'000 && x.width >= 1366 && x.height > kChromaSquare) EXPECT_GT(got.chunks10, 1u);
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -339,8 +316,8 @@ std::vector<std::uint8_t> rows(const std::vector<std::uint8_t>& bytes, U width, 
   return out;
 }
 
-// The padded buffer NVENC reads: every row's bytes are the reference's NV12 (the readback kind's order of sums, today's
-// encoder's), `surface_pitch` bytes apart, whole and cut into chunks. What lies past a row's width is unspecified.
+// The padded buffer NVENC reads: every row's bytes are the reference's NV12 (the readback kind's order of sums),
+// `surface_pitch` bytes apart, whole and cut into chunks. What lies past a row's width is unspecified.
 TEST(OutputKindsGpu, TheLinearSurfacesRowsEqualTheReference) {
   PLD_GPU_OPEN(dev, tk::options());
   expectValidated(*dev);
@@ -355,6 +332,7 @@ TEST(OutputKindsGpu, TheLinearSurfacesRowsEqualTheReference) {
       const reference::Picture pic = picture(x.width, x.height, seed++);
       Captured got;
       ASSERT_NO_FATAL_FAILURE(run(*dev, reg, pl, pic, ns, got));
+      if (ns && x.width >= 1366 && x.height > kChromaSquare) EXPECT_GT(got.chunks10, 1u);
       const Extent e = even_extent(x.width, x.height);
       const auto& linear = got.bytes["engine.out.surface"];
       ASSERT_EQ(linear.size(), linear_surface_bytes(x.width, x.height));
@@ -393,11 +371,12 @@ TEST(OutputKindsGpu, TheOutputsBesideSrgbEqualTheReference) {
           const reference::Picture pic = picture(x.width, x.height, seed++, true);
           Captured got;
           ASSERT_NO_FATAL_FAILURE(run(*dev, reg, pl, pic, ns, got, name.c_str()));
+          if (ns && x.width >= 1366 && x.height > kChromaSquare) EXPECT_GT(got.chunks10, 1u);
           const auto& ten = got.bytes["engine.out.surface10"];
-          const auto want = reference::p010(pic, one ? reference::SumOrder::Columns : reference::SumOrder::Rows, t);
+          const auto want = reference::p010(pic, t);
           if (!one) {
             EXPECT_EQ(first_difference(samples_of(ten), want), "");
-            if (x.width >= 64) EXPECT_NE(first_difference(samples_of(ten), reference::p010(pic, reference::SumOrder::Rows)), "");
+            if (x.width >= 64) EXPECT_NE(first_difference(samples_of(ten), reference::p010(pic)), "");
             continue;
           }
           const Extent e = even_extent(x.width, x.height);
@@ -436,54 +415,6 @@ TEST(OutputKindsGpu, RoundingWitnesses) {
     EXPECT_EQ(g.chroma[test::kWitnessPlanesCb], test::kWitnessCbRows);
     EXPECT_EQ(first_difference(nv12, reference::nv12(pic)), "");
   }
-  EXPECT_TRUE(tk::noErrors(*dev));
-}
-
-// Reported: engine.out.rgba8's threshold rule against the present writeFinal's pow, over the binary32 neighbourhood of
-// every threshold (4,096 values each side), where alone the two can differ (pow's error is a few ulps of its result).
-TEST(OutputKindsGpu, ReportedDifferencesFromThePresentWriteFinal) {
-  PLD_GPU_OPEN(dev, tk::options());
-  expectValidated(*dev);
-  const auto reg = registry(World::Present);
-  std::string why;
-  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
-  ASSERT_TRUE(pl) << why;
-  constexpr U kSide = 4096, kWidth = 1024;
-  std::vector<float> values;
-  for (U k = 1; k <= 255; ++k) {
-    U lo = 0, hi = 0x3F800000u;
-    while (lo < hi) {
-      const U mid = lo + (hi - lo) / 2;
-      if (reference::srgb_code(as_float(mid)) >= k) hi = mid;
-      else lo = mid + 1;
-    }
-    for (U b = lo - kSide; b < lo + kSide; ++b) values.push_back(as_float(b));
-  }
-  reference::Picture pic;
-  pic.width = kWidth;
-  pic.height = U((values.size() + 3 * kWidth - 1) / (3 * kWidth));
-  pic.rgba.assign(std::size_t(pic.width) * pic.height * 4, 0.0f);
-  for (std::size_t i = 0; i < values.size(); ++i) pic.rgba[(i / 3) * 4 + i % 3] = values[i];
-  Captured got;
-  ASSERT_NO_FATAL_FAILURE(run(*dev, reg, pl, pic, 0, got));
-  const auto& bytes = got.bytes["engine.out.rgba8"];
-  ASSERT_EQ(bytes.size(), pic.rgba.size());
-  std::map<U, U> by_code;  // the rule's code -> how many differ there
-  U differ = 0, most = 0;
-  for (std::size_t i = 0; i < values.size(); ++i) {
-    const std::size_t at = (i / 3) * 4 + i % 3;
-    const U rule = reference::srgb_code(values[i]), present = bytes[at];
-    if (rule != present) {
-      ++differ;
-      ++by_code[rule];
-      most = std::max<U>(most, rule > present ? rule - present : present - rule);
-    }
-  }
-  std::printf("[outputs] present writeFinal against the threshold rule on %s: %u of %zu values near the 255 thresholds "
-              "differ, by at most %u; codes with differences: %zu\n",
-              gpu::className(dev->deviceClass()), differ, values.size(), most, by_code.size());
-  for (const auto& [code, n] : by_code) std::printf("[outputs]   code %u: %u\n", code, n);
-  EXPECT_LE(most, 1u);  // a tie flipped, never more
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

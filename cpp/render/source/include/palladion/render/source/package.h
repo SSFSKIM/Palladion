@@ -33,6 +33,7 @@ namespace palladion::render::exprnodes { class Package; }
 namespace palladion::render::sky { struct KeptViews; }
 namespace palladion::render::view3d { class DrawSets; }
 namespace palladion::render::package { class Package; }
+namespace palladion::render::rows { class Package; }
 
 namespace palladion::render::source {
 
@@ -46,6 +47,7 @@ enum class Positions { Runs, Frames };
 struct Brought {
   std::shared_ptr<const exprnodes::Package> formulas;  // its surfaces given as a formula, lowered; never null once made
   std::shared_ptr<const package::Package> shaders;     // its shaders; null for none
+  std::shared_ptr<const rows::Package> rows;           // the formulas of the tables that its copies read; null without copies
   bool world = false;                                  // whether a layer of it may stand in the world (add_world)
 };
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);
