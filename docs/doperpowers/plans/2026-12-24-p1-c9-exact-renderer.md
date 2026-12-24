@@ -185,3 +185,13 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
 - [x] (2026-12-24) **What a viewer sees of it** is measured from these pictures by `C11` (`perf/c11/stretch.md`): a model of human judgement of video, 10 for no difference, 9.75 the floor's first value, at the worst place of a frame. Four places at an edge cost 9.66 to 9.75 there, eight 9.80 to 9.89.
 - [ ] **What a surface mirrors:** the light definition's new section, drawn by `exact-3d` behind a switch: `gearbox` and `classroom` 300 and `hub_gear` 1595, each beside the same frame by today's definition. It is the target of the engine's mirrored rays (`3d-light`), and the owner sees the pair with the engine's cost.
 - [x] (2026-12-24) **Layers in the world, 2D** (`c4/world-pass` f18ac8c4f8 on the L4, scenes u1 to u4 at 960 by 540 with a shutter of 180 degrees, thirteen frames; drawn exactly by `exact-2d` from the camera's page, its own arithmetic): no layer stands off, in place, size, blur, order or brightness. RMS over a frame 0.02 to 0.40 code, in flat places at most 0.27, which is rounding; at edges 0.16 to 0.76; the thousandth part farthest off 0.3 to 5.6; the largest 12. What differs is the dark rim of a soft disc and single pixels on sharp moving edges, both known to `C4`, the first halved since.
+- [x] (2026-12-25) **The moving stretch:** 24 neighbouring frames each of `gearbox` and `classroom` (300 to 323, 480 by 270, 180 degrees of blur, 16 instants, 0.5 code, another seed each), `~/.local/share/palladion-exact/stretch/` on the MacBook. `C11` judges a build by it (`perf/c11/stretch.py`, `stretch.md`). The trial head dfcfb2201, in motion, where 10 is no difference and 9.75 the floor's first value at the worst place:
+
+  | Scene | Whole | Worst place | What flickers or crawls alone, worst place |
+  |---|---|---|---|
+  | gearbox | 8.75 | 7.33 | 8.87 |
+  | classroom | 7.54 | 5.18 | 5.23 |
+
+  So `classroom` flickers: thin bright edges in the dark, polished metal, the dotted border of a soft shadow. Eight frames say the same as 24 within 0.3.
+- [x] (2026-12-25) **How far a mirrored chain has to be followed,** against 8 steps, the largest mean error of a block of 12 by 12 pixels in codes: `gearbox` 0.4 after 2 steps, `classroom` 1.3, `hub_gear` 5.5 (1.4 after 4). `3d-light` lets the engine's chain go on to a fourth step where the thing met still carries enough light.
+- [ ] **The light's rule changed with the 50th** ("What a sky sends on"): the pictures of scenes with a sky or an environment are drawn again, records say `sky_sent_on`, and none is compared across it.
