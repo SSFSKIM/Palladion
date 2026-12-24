@@ -52,6 +52,8 @@ inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list
 inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
 inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v3";
 inline constexpr std::string_view kDraw2ListDomain = "palladion.scene.draw2-list.v1";
+inline constexpr std::string_view kAroundDomain = "palladion.scene.around.v1";
+inline constexpr std::string_view kLitAroundDomain = "palladion.scene.sections-around.v1";
 inline constexpr std::string_view kSeenLayerDomain = "palladion.scene.seen-layer.v1";
 inline constexpr std::string_view kSectionsDomain = "palladion.scene.sections.v1";
 inline constexpr std::string_view kShaderProgramDomain = "palladion.scene.shader-program.v1";
@@ -180,7 +182,7 @@ Hash view_hash(const View& v, Bytes* preimage = nullptr);
 Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.light-step.v1", vec(u8 kind, f32 angular_size, f32 width, f32 height, u8 two_sided, u8 casts_shadows, f32x3
-///   direction, f32x16 place, f32x3 color, f32 strength), f32x9 sky, f32x3 fill): the light at one shutter step, by the
+///   direction, f32x16 place, f32x3 color, f32 strength), f32x9 sky, f32x3 fill, and f32x3 its lean where it has one): the light at one shutter step, by the
 ///   values it has there and not by their places among the frame's, so that two steps' are equal exactly when their
 ///   light is.
 Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage = nullptr);
@@ -218,5 +220,11 @@ Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash>
                      Bytes* preimage = nullptr, schema::Look look = schema::Look::Film,
                      std::span<const std::shared_ptr<const ShaderCall>> effects = {},
                      std::span<const SeenLayer> world = {});
+
+/// H("palladion.scene.around.v1", vec(key view's digest, f32x3 origin), f32 weight, vec(u8 still), f32 reach,
+/// vec(u32 draw, f32x3 lo, f32x3 hi)).
+Hash around_hash(const Around& a, Bytes* preimage = nullptr);
+/// Of a frame with an Around: H("palladion.scene.sections-around.v1", sections_digest, around_hash).
+Hash digest_with(const Hash& sections, const Around& a, Bytes* preimage = nullptr);
 
 }  // namespace palladion::scene

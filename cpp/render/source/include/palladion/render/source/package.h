@@ -26,6 +26,8 @@ class SoftStore;
 namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
 namespace palladion::render::exprnodes { class Package; }
+namespace palladion::render::sky { struct KeptViews; }
+namespace palladion::render::view3d { class DrawSets; }
 namespace palladion::render::package { class Package; }
 
 namespace palladion::render::source {
@@ -121,9 +123,10 @@ class FrameMaker final {
 
   // `name`: the frame to a person. `describe` gives its description, or null or an error in the diagnostics.
   // `resources`: the content that the description names by hash. `brought`: the code of its own that it is drawn by.
+  // `alone`: the job draws nothing else, so the frame makes what it reads of kept layers for itself (coverage2d/frame_parts.h).
   std::shared_ptr<loop::Described> make(
       std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
-      regions::ResourceFn resources, const Brought& brought) const;
+      regions::ResourceFn resources, const Brought& brought, bool alone = false) const;
 
   const graph::TodayRoots& roots() const { return roots_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
@@ -143,6 +146,8 @@ class FrameMaker final {
   std::shared_ptr<coverage2d::OutlineStore> outlines_;
   std::shared_ptr<coverage2d::CpuReuse> reuse_;
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
+  std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
+  std::shared_ptr<view3d::DrawSets> draw_sets_;
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class draws no kept layers
   std::shared_ptr<coverage2d::PictureHistory> pictures_;

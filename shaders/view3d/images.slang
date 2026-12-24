@@ -6,7 +6,9 @@
 // corners hold, and one follows for each kind in meta.x, in the order of the kinds.
 #pragma once
 #include "corners.slang"
-static const uint kImageKinds = 63u;  // of meta.x >> 2; meta.x >> 8 is the first entry
+#include "surface_image.slang"
+static const uint kImageKinds = 63u;  // of meta.x >> 2
+static const uint kFirstImageFrom = 10u;  // of meta.x, above every flag (prepare.h)
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
 enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 };
 
@@ -16,23 +18,17 @@ struct ImageHead {
     uint across, down;   // of a surface given as a formula, the samples of its grid instead; 0 for a mesh
     uint pad[7];
 };
-struct SurfaceImage {
-    float3 u;            // times (u, v, 1), the place on the image from its left edge to its right
-    float strength;       // of a Cut the threshold
-    float3 v;            // and from its first row to its last
-    uint bits;           // 1: the second set; 2: its alpha counts; then its width - 1 and its height - 1 in 14 bits each
-    DescriptorHandle<Texture2D<float4>> image;
-    DescriptorHandle<SamplerState> sampler;
-};
 
 // Every module that shades is made twice (bind.py, with_images; cpp's images_step.h), and the one without VIEW_IMAGES is for
 // what has none: asking each surface made frames without an image 7 to 10 % slower on an L4.
-#ifdef VIEW_IMAGES
-bool hasImages(DrawRec d) { return (d.meta.x >> 2 & kImageKinds) != 0u; }
-bool isCut(DrawRec d) { return (d.meta.x >> 2 & kCutKind) != 0u; }
+#ifdef VIEW_IMAGES  // `flags`: a look's meta.x, or a chunk's
+bool hasImages(uint flags) { return (flags >> 2 & kImageKinds) != 0u; }
+bool leansBy(uint flags) { return (flags >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
+bool isCut(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
 #else
-bool hasImages(DrawRec d) { return false; }
-bool isCut(DrawRec d) { return false; }
+bool hasImages(uint flags) { return false; }
+bool leansBy(uint flags) { return false; }
+bool isCut(uint flags) { return false; }
 #endif
 
 float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
@@ -67,19 +63,17 @@ float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 
     wx = (nx - w * (nx.x + nx.y + nx.z)) * s, wy = (ny - w * (ny.x + ny.y + ny.z)) * s;
     return w;
 }
-float2 imageAt(SurfaceImage m, float2 uv) { return float2(dot(m.u.xy, uv) + m.u.z, dot(m.v.xy, uv) + m.v.z); }
 // Past a few images a pixel the smallest copy is read whatever the number.
 float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by), dot(m.v.xy, by)), -8.0, 8.0); }
-float2 texelsOf(SurfaceImage m) { return float2((m.bits >> 2 & 16383u) + 1u, (m.bits >> 16 & 16383u) + 1u); }
 
 // Which of a pixel's four samples see the triangle, where an image cuts holes into its surface. Seen from near, a sample
 // sees it where the image's alpha is over the threshold; where a sample covers many texels, the image also says how much of
 // them is no hole (pictures.h, Kind::Cut), and so large a share of the samples sees it. Of the sixteen
 // samples of a block of four pixels exactly that share, and which ones another draw, triangle and block has at random, so
 // that what lies behind shows through several layers by as much as it should.
-uint cutCover(DrawRec d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
+uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
     static const float2 kSamples[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
-    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> 8);
+    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
     const ImageHead head = *(ImageHead*)entry;
     const SurfaceImage m = entry[countbits(d.meta.x >> 2 & kImageKinds)];  // the last kind
     const uint set = m.bits & 1u;
@@ -106,15 +100,15 @@ uint cutCover(DrawRec d, DrawRec* draws, Corners t, uint2 pixel, float2 size, ui
     return cover;
 }
 
-// `d` gets what its images say at `place`, in pixels of a picture of `size`; params.z the share of the light from all
+// `d` gets what its images say at `p`, in pixels of a picture of `size`; params.z the share of the light from all
 // sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
-bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2 size, out float3 normal) {
-    float3 wx, wy, w = sharesAt(t, place, size, wx, wy);
+bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal) {
+    float3 wx, wy, w = sharesAt(t, p, size, wx, wy);
     w = max(w, 0.0);  // a pixel's centre may lie outside of what it sees
     w /= max(w.x + w.y + w.z, 1e-30);
     normal = 0.0;
 
-    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> 8);
+    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
     const ImageHead head = *(ImageHead*)entry;
     bool leans = false;
     uint have = 2u;
@@ -145,11 +139,11 @@ bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2
                              e = cornerTangent(head, t.vertices, t.at.z);
                 // In the scene, so that a surface that is stretched unevenly leans as far as another.
                 const float3 upright = t.normal(w), on = a.xyz * w.x + b.xyz * w.y + e.xyz * w.z;
-                const float3 up = normalize((d.normal[0] * upright.x + d.normal[1] * upright.y + d.normal[2] * upright.z).xyz);
-                float3 along = (d.model[0] * on.x + d.model[1] * on.y + d.model[2] * on.z).xyz;
+                const float3 up = normalize(place.normal(upright));
+                float3 along = place.way(on);
                 along -= up * dot(up, along);
                 along /= max(length(along), 1e-30);
-                const float side = dot(cross(d.model[0].xyz, d.model[1].xyz), d.model[2].xyz) < 0.0 ? -a.w : a.w;
+                const float side = a.w * place.side;
                 // The image's two ways, by u and v: it leans along them, however it lies.
                 const float2 right = m.u.xy / max(length(m.u.xy), 1e-30), upwards = m.v.xy / -max(length(m.v.xy), 1e-30);
                 const float2 by = (right * lean.x + upwards * lean.y) * m.strength;
@@ -158,7 +152,7 @@ bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2
                 // the surface as much rougher (Toksvig). A little is left out: 8 bits do not hold a length of one.
                 const float2 texels = texelsOf(m);
                 const float covers = max(length(dx * texels), length(dy * texels));
-                const float r = clamp(length(lean) + 0.01, 0.1, 1.0), rough = d.emission.w * d.emission.w;
+                const float r = clamp(length(lean) + 0.01, 0.1, 1.0), held = saturate(d.emission.w), rough = held * held;
                 const float wider = min(2.0 * (1.0 - r) / r * m.strength * m.strength * saturate(covers - 1.0), 0.18);  // as widthInPixel's
                 if (wider > 0.0) d.emission.w = sqrt(sqrt(min(rough * rough + wider, 1.0)));
                 leans = true;

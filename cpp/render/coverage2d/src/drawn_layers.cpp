@@ -50,7 +50,7 @@ std::shared_ptr<const DrawnLayers> DrawnLayers::make(const std::vector<LayerPict
     frame->view = std::move(view), frame->overlay = {p.step};
     Picture& own = out->pictures_.emplace_back();
     own.width = p.width, own.height = p.height, own.tile = out->tiles_;
-    if (cells) own.layers = frame_layers(*frame, int(p.width), int(p.height), resources, cells, false, anew, p.unit);
+    if (cells) own.layers = frame_layers(*frame, int(p.width), int(p.height), resources, cells, false, anew, false, p.unit);
     own.frame = own.layers ? own.layers->drawn : std::move(frame);
     if (const StepLayers* read = own.read()) {
       for (const LayerName& n : read->names) {

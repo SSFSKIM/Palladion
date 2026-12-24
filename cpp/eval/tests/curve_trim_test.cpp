@@ -15,6 +15,7 @@
 #include "palladion/curve/trim.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/plot.h"
+#include "palladion/ir/self_check.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -265,7 +266,8 @@ TEST(CurveTrim, UnderAPanNoSamplingAndUnderAZoomOnePerExponentAsUnrevealed) {
     };
     const std::uint64_t revealed = count(true), unrevealed = count(false);
     EXPECT_EQ(revealed, unrevealed);
-    EXPECT_EQ(revealed, move == 1 ? 1u : 2u);  // a zoom to 4x meets two exponents past its start, where no step stands
+    // A zoom to 4x meets two exponents past its start, where no step stands; the self-check evaluates the start too.
+    EXPECT_EQ(revealed, move == 1 ? 1u : ir::self_check() ? 3u : 2u);
   }
 }
 
