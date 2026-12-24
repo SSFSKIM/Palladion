@@ -1979,6 +1979,122 @@ EngineJob jobAt(Rig& r, JobId id, Class cls, std::uint32_t side, std::uint32_t p
   return j;
 }
 
+// What an edit's frames publish, by whether their own unit writes it (EngineOptions::hostProducts).
+struct HostRig {
+  struct Made {
+    std::size_t producers = 0, hosted = 0;
+    bool retry = false;
+  };
+  std::mutex m;
+  std::map<JobId, std::vector<Made>> made;
+  std::atomic<bool> overflow{false};
+  Rig r;
+  explicit HostRig(bool publishAll = true) {
+    r.reopen([this, publishAll](EngineOptions& o) {
+      o.hostProducts = true;
+      o.publishAll = publishAll;
+      o.onInstance = [this](JobId id, std::uint32_t, bool retry, const graph::Instance& i) {
+        Made n{.retry = retry};
+        for (const graph::Unit& u : i.units)
+          (u.kind == graph::Unit::Kind::Producer ? n.producers : n.hosted) += u.products.size();
+        std::lock_guard l(m);
+        made[id].push_back(n);
+      };
+    });
+    r.gpu->decide = [this](const std::vector<SubmittedSegment>& segs) {
+      Decision d;
+      if (!segs.front().readbacks.empty()) d.overflow = overflow.exchange(false);
+      return d;
+    };
+    r.gpu->start();
+  }
+  // An edit whose products no other has made (`epoch`), or the same frame as an earlier one's.
+  void add(JobId id, std::uint64_t epoch, Class cls = Class::Edit) {
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(r, id, cls, 64, 1, 1, sink);
+    j.renderEpoch = ir::blake3({reinterpret_cast<const std::uint8_t*>(&epoch), sizeof epoch});
+    r.engine->add(std::move(j));
+  }
+  std::vector<Made> run(JobId id, std::uint64_t epoch, Class cls = Class::Edit) {
+    add(id, epoch, cls);
+    return end(id);
+  }
+  std::vector<Made> end(JobId id) {
+    EXPECT_TRUE(r.engine->wait(id, 30s));
+    EXPECT_EQ(r.engine->failure(id), Failure::None) << r.engine->failureText(id);
+    EXPECT_TRUE(r.engine->settle(10s));
+    std::lock_guard l(m);
+    return made[id];
+  }
+};
+TEST(TraceLoop, AnEditsFrameWritesItsProductsItself) {
+  HostRig h;
+  // The first of its kind, whose sizes nobody knows, has units of its own.
+  const auto first = h.run(1, 1);
+  ASSERT_EQ(first.size(), 1u);
+  const std::size_t n = first[0].producers;
+  ASSERT_GE(n, 2u);
+  EXPECT_EQ(first[0].hosted, 0u);
+  const auto second = h.run(2, 2);
+  ASSERT_EQ(second.size(), 1u);
+  EXPECT_EQ(second[0].hosted, n);
+  EXPECT_EQ(second[0].producers, 0u);
+  // The next edit of that frame reads them, and a master's hosts none.
+  const auto again = h.run(3, 2);
+  EXPECT_EQ(again.back().hosted + again.back().producers, 0u);
+  EXPECT_EQ(h.run(4, 4, Class::Master).back().hosted, 0u);
+
+  // One overflow rejects all that the unit wrote. The retry makes it again as it was, and later frames give each product
+  // its own unit until enough of them have fitted.
+  h.overflow = true;
+  const auto over = h.run(5, 5);
+  ASSERT_EQ(over.size(), 2u);
+  EXPECT_FALSE(h.overflow);
+  EXPECT_TRUE(over[1].retry);
+  EXPECT_EQ(over[1].hosted, n);
+  h.r.engine->read([](const Core& c) {
+    EXPECT_EQ(counters(c).retries, 1u);
+    EXPECT_EQ(counters(c).cold, 0u);
+  });
+  EXPECT_EQ(h.run(6, 6).back().hosted, 0u);
+  JobId id = 7;
+  while (id < 100 && !h.run(id, id).back().hosted) ++id;
+  EXPECT_LT(id, 100u);
+  EXPECT_GT(id, 7u);
+}
+
+// A master whose camera moves stores none of its products. They fitted the frame they were made in, so an edit's first
+// frame beside it hosts its own.
+TEST(TraceLoop, AMastersKeptProductsTeachAnEdit) {
+  HostRig h(false);
+  EXPECT_EQ(h.run(1, 1, Class::Master).back().producers, 0u);
+  EXPECT_GE(h.run(2, 2).back().hosted, 2u);
+  h.overflow = true;  // one of the master's frames, made again larger
+  EXPECT_EQ(h.run(3, 3, Class::Master).size(), 2u);
+  EXPECT_GE(h.run(4, 4).back().hosted, 2u);
+}
+
+// A pass of a frame's unit that the device won't open fails every product it writes: each is made anew, and the frame is
+// recorded again as it was.
+TEST(TraceLoop, ARefusedPassRenewsAllItsUnitWrites) {
+  HostRig h;
+  const std::size_t n = h.run(1, 1)[0].producers;
+  h.r.w.td->refusePassOpensAfter(0);
+  h.add(2, 2);
+  std::uint64_t refused = 0;
+  for (int i = 0; i < 10'000 && !refused; ++i) {
+    std::this_thread::sleep_for(1ms);
+    h.r.engine->read([&](const Core& c) { refused = counters(c).bindRefusals; });
+  }
+  EXPECT_GT(refused, 0u);
+  h.r.w.td->refusePassOpensAfter(~0ull);
+  const auto made = h.end(2);
+  ASSERT_EQ(made.size(), 1u);
+  EXPECT_EQ(made[0].hosted, n);
+  const auto again = h.run(3, 2);  // reads both
+  EXPECT_EQ(again.back().hosted + again.back().producers, 0u);
+}
+
 // Two distinct keys with the same layout. Once the first is trusted, keep exactly its charge
 // available: only the loop can unpin that generation to let the second instantiation finish.
 void productWaitEvicts(bool reclaimThread) {
@@ -3738,6 +3854,12 @@ TEST(TraceLoop, WhatWaitsToBeDestroyedMakesRoom) {
     ShotRig w(false, device, [all = all](EngineOptions& o) { o.publishAll = all; });
     const auto first = w.add(1, Class::Edit, kSteps, 1, 1, named("a"), named("a"));
     w.delivered(1, *first, 1);
+    const auto published = [&] {
+      std::size_t n = 0;
+      w.r.engine->read([&](const Core& c) { n = c.readers().size(); });
+      return n;
+    };
+    const std::size_t before = published();
     EngineTestPeer::queueOver(*w.r.engine, [&] {
       going = true;
       within(20s, [&] { return go.load(); });
@@ -3749,7 +3871,7 @@ TEST(TraceLoop, WhatWaitsToBeDestroyedMakesRoom) {
     go = true;
     w.delivered(2, *sink, 1);
     EXPECT_EQ(waits(w), 0u) << "the scheduler was asked for room";
-    EXPECT_GT(w.of(2).back().units, 1u) << "the edit published nothing";
+    EXPECT_GT(published(), before) << "the edit published nothing";
   }
   {
     // The pool's only thread waits in the ask for a destruction outside the pool, and more is queued meanwhile, which no
