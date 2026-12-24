@@ -581,7 +581,7 @@ TEST(View3dRecord, RunsThatHoldStillAreKeptFromTheSecondFrameOn) {
   constexpr scene::Mat4 identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
   // Two objects of one mesh, at x on.
   const auto run = [&](std::uint64_t serial, double x, bool moves = false, bool coloured = false) {
-    std::vector<scene::Draw3> draws(2);
+    scene::BlockArray<scene::Draw3> draws(2);
     for (U i = 0; i < 2; ++i) {
       draws[i].entity = i + 1, draws[i].mesh = mesh, draws[i].model = {identity}, draws[i].model[0].at = {x + i, 1.0 / 3, 0};
       draws[i].material.base_color = {float(x), 0, 0, 1};
