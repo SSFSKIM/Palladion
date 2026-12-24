@@ -32,7 +32,7 @@ from palladion.timeline import Parallel, Scene, Sequential, Wait
 from palladion.timeline.composition import AnimationGroup, Succession
 
 from . import golden
-from .updater_seams import classing, emitting, entering, hooks, pending, suspending  # noqa: F401  (fixtures)
+from .updater_seams import classing, emitting, hooks, pending, suspending  # noqa: F401  (fixtures)
 
 FPS = 10
 

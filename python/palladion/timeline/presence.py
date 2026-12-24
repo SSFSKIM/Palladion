@@ -23,8 +23,9 @@ member's introduction until cleanup cannot replace it earlier.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field
-from functools import cmp_to_key
+from functools import cached_property, cmp_to_key
 
 from palladion.core import Node
 from palladion.core import timing as T
@@ -233,6 +234,26 @@ class _Presence:
     events: list = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class _Coming:
+    """What an item (`by`) brings `"in"` or takes `"out"` at an `edge` of the interval of `item`: `objects`, as the item
+    names them, and `nodes`, what stands for them then. `own`: the edge from which what a replacement brings on is drawn
+    as itself."""
+
+    kind: str
+    item: Item
+    edge: str
+    order: int
+    by: Item
+    objects: list
+    nodes: list
+    own: tuple | None = None
+
+    @property
+    def change(self) -> tuple:
+        return self.kind, self.item, self.edge, self.order
+
+
 class PresenceMixin:
     """The compiler's presence: it reads `items`, `places`, `intervals`, `item_of`,
     `touched`, `extra_exprs`, `order` and `core` from the compiler."""
@@ -345,6 +366,124 @@ class PresenceMixin:
         self.order += 1
         self.presence_items.append((a, start_iv, end_iv, start_order, self.order))
 
+    def comings(self) -> list[_Coming]:
+        """What comes on the screen and what goes, worked out once, when every item is planned, from the objects the
+        author gave."""
+        if (got := self.__dict__.get("_comings")) is None:
+            self.presence_items: list = []
+            self.presence_methods: dict[int, frozenset] = {}  # a group's own presence methods, layered on its members
+            with self.lens.authored_operands() if "lens" in self.__dict__ else nullcontext():
+                self._walk_presence(played(self.root_item), None)
+                got = self.__dict__["_comings"] = [c for entry in self.presence_items for c in self._comings_of(*entry)]
+        return got
+
+    def _comings_of(self, item: Item, start_iv, end_iv, start_order: int, end_order: int) -> list[_Coming]:
+        swaps = self._declared(item, "replaces")  # at the start, the source off and the handle on in its slot
+        start, end = self.item_of[id(start_iv)], self.item_of[id(end_iv)]
+        return [_Coming(kind, at, edge, order, item, hs, [n for h in hs for n in self._nodes_at(item, h)], *own)
+                for kind, at, edge, order, hs, *own in (
+                    ("out", start, "start", start_order, [source for _, source in swaps]),
+                    ("in", start, "start", start_order, [h for h, _ in swaps], (end, "end")),
+                    ("in", start, "start", start_order, [*self._declared(item, "introduces"),
+                                                         *getattr(item, "_comes_on", tuple)()]),
+                    ("in", end, "end", end_order, [h for h, _ in self._declared(item, "introduces_at_end")]),
+                    ("out", end, "end", end_order, self._declared(item, "removes"))) if hs]
+
+    def _declared(self, item, name: str) -> list:
+        """What `item` says of who is there (`name`, one of its presence methods)."""
+        only = self.presence_methods.get(id(item))
+        return [] if only is not None and name not in only else list(getattr(item, name)())
+
+    def on_screen(self, what, itself: bool = False) -> list[tuple]:
+        """When `what`, an object or a node, is on the screen: `(on, off)` for each time, each `(item, edge)`, or None
+        for the film's start or its end. A group is there while one of its members is. What draws nothing is there from
+        the film's start, or from where the script first brings it on, until it is taken off; a value that belongs to
+        an object, while that is. `itself`: what a replacement brings on counts from where that is over."""
+        from palladion.core import Tracker
+        from palladion.mobject.handle import Mobject, family_nodes
+
+        what = (self.__dict__.get("_belongs") or {}).get(id(what), (None, what))[1]
+        nodes = [n for n in ([what] if isinstance(what, Node) else family_nodes([what], "on_screen"))
+                 if not isinstance(n, Tracker)]
+        holds: dict[int, list] = {}  # a node's id -> those of `nodes` it is or holds
+        for n in nodes:
+            x = n
+            while x is not None and x is not self.core.root:
+                holds.setdefault(id(x), []).append(n)
+                x = x.parent
+
+        def its(c: _Coming) -> set:
+            if nodes:
+                return {id(n) for top in c.nodes for n in holds.get(id(top), ()) if c.kind == "out" or self._brings(top, n, c.by)}
+            return {0} if any(m is what for h in c.objects if isinstance(h, Mobject) for m in h.get_family()) else set()
+
+        events = [(_Event(0.0, self.intervals[id(c.item)], c.edge, c.by, c.order), c.kind, ids, c)
+                  for c in self.comings() if (ids := its(c))]
+        if nodes:
+            here = {id(n) for n in nodes if id(n) in self.present}
+        else:
+            first = any(m is what for h in self.s._handles for m in h.get_family()) or all(kind == "out" for _, kind, *_ in events)
+            here = {0} if first else set()
+        out, on = [], None
+        for group in self._in_time(events):
+            was = bool(here)
+            for _, kind, ids, _ in group:
+                here = here | ids if kind == "in" else here - ids
+            if bool(here) == was:
+                continue
+            by = next(c for *_, c in (group if here else reversed(group)) if (c.kind == "in") == bool(here))
+            if here:
+                on = itself and by.own or (by.item, by.edge)
+            else:
+                out.append((on, (by.item, by.edge)))
+        return [*out, (on, None)] if here else out
+
+    @cached_property
+    def _poses(self) -> tuple[dict, dict, dict]:
+        """What layouts take in and let go in the film, by the node's id: the poses that bring it on, those that add it
+        to a container, and those that take it out of one. Until its pose a member is structure, and keeps its own
+        presence: an introduction of what holds it brings it on only where the tree proves that it follows the pose."""
+        from palladion.mobject.handle import family_nodes
+
+        on, joined, released = {}, {}, {}
+        for item, *_ in self.presence_items:
+            for n in family_nodes(getattr(item, "_structural", list)(), type(item).__name__):
+                for x in _subtree(n):
+                    on.setdefault(id(x), []).append(item)
+            if getattr(item, "_layout_calls", None):
+                for hs, into in zip(item._presence(), (joined, released)):
+                    for n in family_nodes(hs, type(item).__name__):  # the membership edge: the top node
+                        into.setdefault(id(n), []).append(item)
+        return on, joined, released
+
+    def _released_before(self, nid: int, item: Item) -> bool:
+        """Whether a pose the tree orders before `item` took the node out of its
+        container, and no pose between them put it back. A release the tree does not
+        order against the introduction is refused: which comes first is the solve's."""
+        _, joined, released = self._poses
+        for r in released.get(nid, ()):
+            if r is not item and not self.before(r, item) and not self.before(item, r):
+                raise NotImplementedError(f"{r!r} takes a member out of its container, and {item!r} brings the "
+                                          "container on at a time the timeline's structure does not order against "
+                                          "it: write the two in a Sequential, so the introduction knows which "
+                                          "members the container has")
+        return any(self.before(r, item) and not any(self.before(r, j) and self.before(j, item) for j in joined.get(nid, ()))
+                   for r in released.get(nid, ()))
+
+    def _waits(self, n: Node, item: Item) -> bool:
+        """Whether a pose that comes after `item` brings `n` on."""
+        poses = self._poses[0].get(id(n), ())
+        return bool(poses) and not any(self._before(pose, item) for pose in poses)
+
+    def _brings(self, top: Node, n: Node, item: Item) -> bool:
+        """Whether `item`'s introduction of `top` brings `n`, a node under it, on: a member a pose not yet played
+        holds, or one released before `item`, stays off with what it holds."""
+        while n is not top:
+            if self._waits(n, item) or self._released_before(id(n), item):
+                return False
+            n = n.parent
+        return True
+
     def _present_now(self) -> set[int]:
         """The nodes on screen from frame 0: under the root now, less what the hand-over
         attached as structure (a member a layout container adopted for a later pose)."""
@@ -379,11 +518,7 @@ class PresenceMixin:
         from palladion.mobject.handle import family_nodes, shown_base
 
         self._canonicals: dict = {}  # `canonical`'s answers from here on
-        if self.__dict__.get("_on_lists_asked") and self.only is None:  # of one frame, the whole compile's to check
-            from . import listpresence
-
-            self._check_on_lists(listpresence.entries(self))
-
+        comings = self.comings()
         events: dict[int, _Presence] = {}
         nodes: dict[int, Node] = {}
         introduced: set[int] = set()
@@ -395,38 +530,8 @@ class PresenceMixin:
             nodes[id(n)] = n
             events.setdefault(id(n), _Presence()).events.append(ev)
 
-        # A member a layout container adopts for a pose is structure until that pose: it keeps
-        # its own presence (below), and an introduction of its owner brings it on only where
-        # the tree proves the introduction follows the pose (time decides, not tree order).
-        posed_by: dict[int, list] = {}  # node id -> the poses that bring it on
-        joined_by: dict[int, list] = {}  # node id -> the poses that add it to a container
-        released_by: dict[int, list] = {}  # node id -> the poses that take it out of one
-        posed_tops: set[int] = set()
-        for item, *_ in self.presence_items:
-            for n in family_nodes(getattr(item, "_structural", list)(), type(item).__name__):
-                posed_tops.add(id(n))
-                for x in _subtree(n):
-                    posed_by.setdefault(id(x), []).append(item)
-            if getattr(item, "_layout_calls", None):
-                joins, leaves = item._presence()
-                for hs, into in ((joins, joined_by), (leaves, released_by)):
-                    for n in family_nodes(hs, type(item).__name__):  # the membership edge: the top node
-                        into.setdefault(id(n), []).append(item)
-
-        def released_before(nid: int, item: Item) -> bool:
-            """Whether a pose the tree orders before `item` took the node out of its
-            container, and no pose between them put it back. A release the tree does not
-            order against the introduction is refused: which comes first is the solve's."""
-            for r in released_by.get(nid, ()):
-                if r is not item and not self.before(r, item) and not self.before(item, r):
-                    raise NotImplementedError(f"{r!r} takes a member out of its container, and {item!r} brings the "
-                                              "container on at a time the timeline's structure does not order against "
-                                              "it: write the two in a Sequential, so the introduction knows which "
-                                              "members the container has")
-            return any(self.before(r, item) and not any(self.before(r, j) and self.before(j, item)
-                                                         for j in joined_by.get(nid, ()))
-                       for r in released_by.get(nid, ()))
-
+        posed_tops = {id(n) for item, *_ in self.presence_items
+                      for n in family_nodes(getattr(item, "_structural", list)(), type(item).__name__)}
         placements = [_Placement(c) for c in self.core.root.children if id(c) in self.present]
 
         def place_again(n: Node, how, item: Item, iv, which: str, order: int) -> None:
@@ -475,10 +580,9 @@ class PresenceMixin:
                 for n in _subtree(top):  # introducing a node introduces what it owns
                     if id(n) in skip:
                         continue
-                    if n is not top and id(n) in posed_by and not any(self._before(pose, item)
-                                                                         for pose in posed_by[id(n)]):
+                    if n is not top and self._waits(n, item):
                         continue
-                    if n is not top and released_before(id(n), item):  # a member no longer, with its family
+                    if n is not top and self._released_before(id(n), item):  # a member no longer, with its family
                         skip.update(id(x) for x in _subtree(n))
                         continue
                     add(n, _Event(1.0, iv, which, item, order, span=which == "start"))
@@ -494,18 +598,6 @@ class PresenceMixin:
                             placements.append(_Placement(top_a, _Event(0.0, iv, which, item, order), slot, inner))
                         introduced.add(id(top_a))
 
-        def brings_on(top: Node, n: Node, item: Item) -> bool:
-            """Whether `item`'s introduction of `top` brings `n`, a node under it, on: as
-            `introduce` walks it, a member a pose not yet played holds, or one released
-            before `item`, stays off with what it holds."""
-            while n is not top:
-                if id(n) in posed_by and not any(self._before(pose, item) for pose in posed_by[id(n)]):
-                    return False
-                if released_before(id(n), item):
-                    return False
-                n = n.parent
-            return True
-
         def remove(h, item: Item, iv, order: int, which: str = "end") -> None:
             for top in self._nodes_at(item, h):
                 for n in _subtree(top):  # what an owner draws leaves with it: a later frame-only
@@ -514,41 +606,24 @@ class PresenceMixin:
                     add(n, _Event(0.0, iv, which, item, order))  # return of the owner brings none of it
                     removed.add(id(n))
 
-        def of(item, name: str) -> list:
-            only = self.presence_methods.get(id(item))
-            if only is not None and name not in only:
-                return []
-            return list(getattr(item, name)())
-
         # Each top node's own introductions and removals (an owner brought on as a frame only
         # is not introduced), in authored order, to tell whether an introduction finds it on
         # screen (`_on_screen`): (kind, the item whose interval it is at, its edge, order).
+        of = self._declared
         ends_at = {id(item): end_iv for item, _, end_iv, *_ in self.presence_items}
         changes_of: dict[int, list] = {}
         frames_of: dict[int, list] = {}  # top node id -> its members' introductions (for `on_screen_at` alone)
-        for item, start_iv, end_iv, start_order, end_order in self.presence_items:
-            swaps = of(item, "replaces")  # at the start, the source off and the handle on in its slot
-            for kind, edge, iv, order, hs in (
-                    ("out", "start", start_iv, start_order, [source for _, source in swaps]),
-                    ("in", "start", start_iv, start_order, [h for h, _ in swaps]),
-                    ("in", "start", start_iv, start_order, [*of(item, "introduces"), *getattr(item, "_comes_on", tuple)()]),
-                    ("in", "end", end_iv, end_order, [h for h, _ in of(item, "introduces_at_end")]),
-                    ("out", "end", end_iv, end_order, of(item, "removes"))):
-                # A family can declare one replacement per member, all taking
-                # the same source. They observe one departure, not each other.
-                seen = set()
-                for h in hs:
-                    for n in self._nodes_at(item, h):
-                        if id(n) in seen:
-                            continue
-                        seen.add(id(n))
-                        if n.parent is None or n.parent is self.core.root:
-                            changes_of.setdefault(id(n), []).append((kind, self.item_of[id(iv)], edge, order))
-                        elif kind == "in":  # a member brought on brings its top owner on as a frame
-                            top = n
-                            while top.parent is not None and top.parent is not self.core.root:
-                                top = top.parent
-                            frames_of.setdefault(id(top), []).append((kind, self.item_of[id(iv)], edge, order))
+        for c in comings:
+            # A family can declare one replacement per member, all taking
+            # the same source. They observe one departure, not each other.
+            for n in {id(n): n for n in c.nodes}.values():
+                if n.parent is None or n.parent is self.core.root:
+                    changes_of.setdefault(id(n), []).append(c.change)
+                elif c.kind == "in":  # a member brought on brings its top owner on as a frame
+                    top = n
+                    while top.parent is not None and top.parent is not self.core.root:
+                        top = top.parent
+                    frames_of.setdefault(id(top), []).append(c.change)
         verdicts: dict[int, dict] = {}
 
         def on_screen(top: Node, key: tuple) -> bool:
@@ -624,7 +699,7 @@ class PresenceMixin:
                     x = n  # brought back with it: by its own introduction, or by an owner's that brings it on
                     while x is not None and x is not self.core.root:
                         for earlier, group in deferred.get(id(x), ()):
-                            if x is not n and not brings_on(x, n, earlier):
+                            if x is not n and not self._brings(x, n, earlier):
                                 continue  # a member no longer when the owner comes back: it stays off
                             if inside(item, group):  # it would come back at the group's end, after this took it off
                                 with_owner = "" if x is n else f" with {_name(x)}"
@@ -720,15 +795,11 @@ class PresenceMixin:
             for c in nodes[oid].children:
                 if id(c) not in own and id(c) not in self.present:
                     c.visible = 0.0
-        # Keep proof of a sole departure for live owner reads (no return).
-        departures = self.__dict__["_tree_departures"] = {}
         edges = self.__dict__["_presence_edges"] = {}  # node id -> its writes of presence (a trail's start)
         for nid in own:
             evs = events[nid].events[with_owner.get(nid, 0):]
             kept = self.write_presence(targets[nid], evs, nid in removed)
             edges[nid] = [ev for ev, _ in kept]
-            if len(kept) == 1 and not kept[0][0].value:
-                departures[nid] = self.item_of.get(id(kept[0][0].interval))
         for nid, seq in frames_of.items():
             changes_of.setdefault(nid, []).extend(seq)
         self.placement_ranks(placements, changes_of, z, fronts)
@@ -902,16 +973,6 @@ class PresenceMixin:
                 self.core.root.add(n)
                 n.visible = 0.0
                 self.__dict__.setdefault("_kept_off", set()).add(id(n))
-
-    def classify_sub_frame_plays(self) -> None:
-        """Once per compile, before every `on_lists` answer: every play whose authored duration
-        is under one frame (`_sub_frame`), a remover or not, where the model stops
-        (`listpresence._verdicts`). Read from the authored run times and the frame rate, never
-        an interval; it calls no author method (SDK properties such as `Write.length` may
-        compute lazily), so no `removes()` is asked before its `_plan`."""
-        fps = float(self.s.frame_rate)
-        self.__dict__["_sub_frame"] = [it for it in self.items if isinstance(it, Animation) and it.length[0] == "fixed"
-                                       and 0 < float(it.length[1]) * fps < 1]
 
     def _instant_order(self, e: tuple, f: tuple, *, as_written: bool = False) -> int:
         """-1 when change `e` is at or before change `f`'s instant and taken before it, 1

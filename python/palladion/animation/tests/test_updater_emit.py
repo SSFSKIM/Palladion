@@ -36,9 +36,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+import palladion as P
 from palladion import (Add, AddUpdater, ClearUpdaters, Dot, FadeIn, FadeOut, Indicate, RemoveUpdater,
                        ReplacementTransform, Square, ValueTracker, VGroup)
-from palladion.animation import schedule, updaters
+from palladion.animation import updaters
+from palladion.animation.remove import Remove
 from palladion.animation.updaters import WAITING, UpdaterRefused
 from palladion.core import nodes as N
 from palladion.theme import constants as C
@@ -46,7 +48,7 @@ from palladion.timeline import Parallel, Scene, Sequential, Wait
 from palladion.timeline.composition import AnimationGroup, LaggedStart, Succession
 
 from . import golden
-from .updater_seams import classing, emitting, entering, hooks, pending, suspending  # noqa: F401  (fixtures)
+from .updater_seams import classing, emitting, hooks, pending, suspending  # noqa: F401  (fixtures)
 
 FPS = 10
 DT = 1 / FPS
@@ -1332,11 +1334,11 @@ def test_a_number_kept_on_the_object_under_a_copying_play_is_refused_first_by_th
     _refused(s, 1 if keep is _number_on_a_bound_self else 3)
 
 
-# -- on Manim's scene lists: where the model puts the object (V3's `on_lists`) ---------------
+# -- while the object is on the screen (`Compiler.on_screen`) --------------------------------
 
 # Off and on again without a suspender: a fade that does not suspend its object's updaters
 # (`suspend_mobject_updating=False`), so the floor (`_refuse_held_state`), which refuses a
-# stateful write wherever anything suspends its carrier, leaves these scenes to the lists.
+# stateful write wherever anything suspends its carrier, leaves these scenes to when the object is there.
 def _on(m):
     return FadeIn(m, suspend_mobject_updating=False)
 
@@ -1359,37 +1361,36 @@ def placed(monkeypatch):
     return got
 
 
-def test_where_objects_are_on_the_lists_in_v3s_facts(emitting, monkeypatch):
-    """The read's facts, which the double gives and V3's read must give alike: listed
-    before the timeline, on at the root's begin in the first root child; off at a remover's
-    end, a lagged group's end for a member, a replacement's end for its source, where its
-    target comes on; a Succession's first member on at the Succession's begin, a later one
-    at its own set-up."""
+def test_when_objects_are_on_the_screen(emitting, monkeypatch):
+    """There before the timeline; off at a remover's end, a lagged group's end for a member, a replacement's start for
+    its source, where its target comes on; a Succession's member on at its own start."""
     got = {}
     real = updaters.plan
 
     def plan(compiler, handles):
-        got.update({k: schedule.on_lists(compiler, h) for k, h in objs.items()})
+        got.update({k: compiler.on_screen(h) for k, h in objs.items()}, itself=compiler.on_screen(sq, itself=True))
         real(compiler, handles)
 
     monkeypatch.setattr(updaters, "plan", plan)
     a, b, c, d, e, f, sq = *(dot(k) for k in "abcdef"), Square(0.5)
-    objs = dict(a=a, b=b, d=d, e=e, f=f, sq=sq)
-    w, fo, fi = Wait(0.5), FadeOut(a), FadeIn(d)
+    t, late, carrier = ValueTracker(0.0), ValueTracker(0.0), P.Group()
+    objs = dict(a=a, b=b, d=d, e=e, f=f, sq=sq, both=P.VGroup(a, d), never=dot("g"), t=t, late=late, carrier=carrier)
+    w, fo, fi, fi2, add, gone = Wait(0.5), FadeOut(a), FadeIn(d), FadeIn(f), Add(late), Remove(late)
     lg = LaggedStart(FadeOut(b), Indicate(c), lag_ratio=0.5)
-    s1, s2 = Succession(Indicate(c), fi), Succession(FadeIn(f), Indicate(c))
     rt = ReplacementTransform(e, sq)
-    root = Sequential(w, fo, lg, s1, s2, rt, Wait(0.5))
-    scene(a, b, c, e, timeline=root).to_wire()
-    E, S = schedule.Edge, schedule.Span
-    start = E(w, root, "begin")
-    assert got["a"].spans == (S(start, E(fo, fo, "end")),)
-    assert got["b"].spans == (S(start, E(lg, lg, "end")),)
-    assert got["d"].spans == (S(E(s1, fi, "setup"), None),)
-    assert got["f"].spans == (S(E(s2, s2, "begin"), None),)
-    assert got["e"].spans == (S(start, E(rt, rt, "end")),)
-    assert got["sq"].spans == (S(E(rt, rt, "end"), None),)
-    assert all(x.stop is None for x in got.values())
+    scene(a, b, c, e, timeline=Sequential(w, fo, lg, Succession(Indicate(c), fi), Succession(fi2, Indicate(c)), rt, add,
+                                          Wait(0.5), gone)).to_wire()
+    assert got["a"] == [(None, (fo, "end"))]
+    assert got["b"] == [(None, (lg, "end"))]
+    assert got["d"] == [((fi, "start"), None)]
+    assert got["f"] == [((fi2, "start"), None)]
+    assert got["e"] == [(None, (rt, "start"))]
+    assert got["sq"] == [((rt, "start"), None)]
+    assert got["itself"] == [((rt, "end"), None)]  # an updater of it waits until it is drawn as itself
+    assert got["both"] == [(None, (fo, "end")), ((fi, "start"), None)]  # while one of its members is
+    assert got["never"] == []
+    assert got["t"] == got["carrier"] == [(None, None)]  # what draws nothing, and is never added
+    assert got["late"] == [((add, "start"), (gone, "end"))]
 
 
 def _driving(d, e):
@@ -1448,127 +1449,43 @@ def test_a_succession_taking_its_object_off_refuses_a_stateful_write(suspending)
     _refused(scene(d, timeline=Sequential(Wait(0.5), Succession(_off(d), Wait(0.5)), Wait(0.5))), 5)
 
 
-RETURN = (r"^the updater move, attached to <Dot key='d'> at test_updater_emit\.py:\d+, covers <Dot key='d'> leaving "
-          r"the scene at the end of FadeOut at test_updater_emit\.py:\d+ and coming back at the start of FadeIn at "
-          r"test_updater_emit\.py:\d+: Manim calls the updater move while <Dot key='d'> is on, not while it is off, "
-          r"and again from the return with the state it had when it left\. This build does not carry an updater "
-          r"across a return\. Put AddUpdater\(<Dot key='d'>, move\) after FadeIn at test_updater_emit\.py:\d+, the "
-          r"child of the scene's root Sequential that brings <Dot key='d'> back on for the last time, in place of "
-          r"<Dot key='d'>\.add_updater\(move\) at test_updater_emit\.py:\d+\.$")
+
+def _there_and_back(d):
+    """`d` off from 1.5 s to 2 s."""
+    return Sequential(Wait(0.5), _off(d), Wait(0.5), _on(d), Wait(0.5))
 
 
-def test_an_updater_across_a_return_is_refused_and_the_remedy_builds(suspending, placed):
-    """Off and on again by fades that hold no updater: the return refusal, and its remedy as
-    worded builds. With fades that suspend the object, the floor's facts come first."""
-    d, f = dot("d"), mover()
-    d.add_updater(f)
-    with pytest.raises(UpdaterRefused, match=RETURN):
-        scene(d, timeline=Sequential(Wait(0.5), _off(d), Wait(0.5), _on(d), Wait(0.5))).to_wire()
+@pytest.mark.parametrize("nested", [False, True])
+def test_an_updater_goes_on_from_where_it_was_when_its_object_comes_back(suspending, placed, pld_ir, tmp_path, nested):
     d = dot("d")
-    scene(d, timeline=Sequential(Wait(0.5), _off(d), Wait(0.5), _on(d), AddUpdater(d, f), Wait(0.5))).to_wire()
-    assert placed == [(3, Fraction(7, 2))]
+    d.add_updater(mover())
+    root = _there_and_back(d)
+    if nested:
+        root = Sequential(*root.items[:3], Sequential(*root.items[3:]))
+    ev = golden.Evaluated(pld_ir, scene(d, timeline=root), tmp_path)
+    assert set(placed) == {(0, Fraction(3, 2)), (2, Fraction(7, 2))}
+    assert [x(ev, "d", k) for k in (15, 18, 20, 25, 35)] == pytest.approx([6.0, 6.0, 6.0, 8.0, 12.0], abs=1e-9)
+
+
+def test_an_updater_of_an_object_that_fades_and_returns_stays_suspended_by_the_fades(suspending):
     d = dot("d")
-    d.add_updater(f)
+    d.add_updater(mover())
     with pytest.raises(UpdaterRefused, match=_floor("<Dot key='d'>", "the updater move", "<Dot key='d'>", "FadeOut")):
         scene(d, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5), FadeIn(d), Wait(0.5))).to_wire()
 
 
-def test_a_return_inside_a_nested_sequential_names_the_root_child_and_the_remedy_builds(suspending, placed):
-    """The returning play stands inside a `Sequential` that is itself a child of the root one:
-    the remedy names that child, where an `AddUpdater` may stand, and builds as worded."""
-    d, f = dot("d"), mover()
-    d.add_updater(f)
-    inner = Sequential(_on(d), Wait(0.5))
-    with pytest.raises(UpdaterRefused, match=r"Put AddUpdater\(<Dot key='d'>, move\) after Sequential at "
-                                             rf"test_updater_emit\.py:{inner.site[1]}, the child of the scene's root "
-                                             r"Sequential that brings <Dot key='d'> back on for the last time"):
-        scene(d, timeline=Sequential(Wait(0.5), _off(d), Wait(0.5), inner, Wait(0.5))).to_wire()
-    d = dot("d")
-    scene(d, timeline=Sequential(Wait(0.5), _off(d), Wait(0.5), Sequential(_on(d), Wait(0.5)), AddUpdater(d, f),
-                                 Wait(0.5))).to_wire()
-    assert placed == [(Fraction(7, 2), 4)]
-
-
-def test_the_return_remedy_names_the_last_return_and_builds(suspending, placed):
-    d, f = dot("d"), mover()
-    d.add_updater(f)
-
-    def plays(d, *after):
-        return Sequential(Wait(0.5), _off(d), Wait(0.5), _on(d), Wait(0.5), _off(d), Wait(0.5), _on(d),
-                          *after, Wait(0.5))
-
-    with pytest.raises(UpdaterRefused, match=RETURN) as e:
-        scene(d, timeline=plays(d)).to_wire()
-    last = plays(d).items[7]
-    assert f"after FadeIn at test_updater_emit.py:{last.site[1]}," in str(e.value)
-    d = dot("d")
-    scene(d, timeline=plays(d, AddUpdater(d, f))).to_wire()
-    assert placed == [(6, Fraction(13, 2))]
-
-
-STOPPED_FIRST = (r"^the updater move, attached to <Dot key='d'> at test_updater_emit\.py:\d+, starts in Manim when "
-                 r"<Dot key='d'> first comes on the scene, and the scene-list model stops before that \(the model "
-                 r"does not port Thing at x\.py:1\), so this build cannot place it\. Write AddUpdater\(<Dot key='d'>, "
-                 r"move\) before the child of the scene's root Sequential that brings <Dot key='d'> on, in place of "
-                 r"<Dot key='d'>\.add_updater\(move\) at test_updater_emit\.py:\d+\.$")
-
-
-def test_a_stop_before_the_object_comes_on_is_refused_and_the_remedy_builds(suspending, entering, placed):
-    stop = schedule.OnLists((), schedule.ModelStops("the model does not port Thing at x.py:1", "stopped"))
-    d, f = dot("d"), mover()
-    d.add_updater(f)
-    entering[d] = stop
-    with pytest.raises(UpdaterRefused, match=STOPPED_FIRST):
-        scene(timeline=Sequential(Wait(0.5), _on(d), Wait(0.5))).to_wire()
-    d = dot("d")
-    entering.clear()
-    entering[d] = stop
-    scene(timeline=Sequential(Wait(0.5), AddUpdater(d, f), _on(d), Wait(0.5))).to_wire()
-    assert placed == [(Fraction(1, 2), 2)]
-
-
-def test_a_span_open_at_the_models_stop_steps_to_the_scenes_end(suspending, entering, placed):
-    """The named difference past a stop: the model sees no exit after it, so the updater
-    steps to its removal or the scene's end, through a `FadeOut` Manim stops it at."""
-    d = dot("d")
+@pytest.mark.parametrize("before", [lambda o: P.Circumscribe(o, run_time=1), lambda o: P.Flash(o, run_time=1),
+                                    lambda o: AnimationGroup(run_time=1),
+                                    lambda o: P.Parallel(Sequential(Wait(0.5), Indicate(o, run_time=0.5)), Wait(1))])
+def test_what_plays_before_an_object_comes_on_does_not_matter_to_its_updater(suspending, placed, before):
+    d, o = dot("d"), dot("o")
     d.add_updater(mover())
-    root = Sequential(Wait(0.5), _off(d), Wait(0.5))
-    entering[d] = schedule.OnLists((schedule.Span(schedule.Edge(root.items[0], root, "begin"), schedule.STOPPED),),
-                                   schedule.ModelStops("the model does not port Thing at x.py:1", "stopped"))
-    scene(d, timeline=root).to_wire()
-    assert set(placed) == {(0, 2)}
+    scene(o, timeline=Sequential(before(o), _on(d), Wait(0.5), _off(d), Wait(1))).to_wire()
+    assert set(placed) == {(1, Fraction(7, 2))}
 
 
-def test_an_off_that_is_neither_none_nor_an_edge_is_stopped(suspending, entering, placed):
-    """V3's read has its own `STOPPED`: any `off` that is not None and not an `Edge` is a
-    span open at the stop, stepped on."""
-    class Elsewhere:
-        pass
-
-    d = dot("d")
-    d.add_updater(mover())
-    root = Sequential(Wait(0.5), _off(d), Wait(0.5))
-    entering[d] = schedule.OnLists((schedule.Span(schedule.Edge(root.items[0], root, "begin"), Elsewhere()),),
-                                   schedule.ModelStops("the model does not port Thing at x.py:1", "stopped"))
-    scene(d, timeline=root).to_wire()
-    assert set(placed) == {(0, 2)}
-
-
-# Membership per write: a stateful write (its step reads its old value or the frame period,
-# or it advances state kept in Python) or a foreign one (outside the carrier's family) is cut
-# to the lists; a stateless write of the carrier's own family is emitted over its whole window.
-STOP = schedule.ModelStops("the model does not port Thing at x.py:1", "stopped")
-
-
-def _out_and_back():
-    """`d` faded out, then in again; the read knows the exit and stops before the return."""
-    d = dot("d")
-    w, fo = Wait(0.5), _off(d)
-    root = Sequential(w, fo, Wait(0.5), _on(d), Wait(0.5))
-    E = schedule.Edge
-    return d, root, schedule.OnLists((schedule.Span(E(w, root, "begin"), E(fo, fo, "end")),), STOP)
-
-
+# A write that keeps state (its step reads its old value or the frame period, or it advances state kept in Python) is made
+# while its object is there; one that only follows is made over its whole window.
 def _clock():
     t = ValueTracker(0.0)
     t.node.key = "t"
@@ -1591,46 +1508,29 @@ def _clip(steps_, node, placed_, prop="translation"):
     return placed_[k[0]]
 
 
-def test_a_follower_out_and_back_past_a_stop_is_emitted_over_its_whole_window(suspending, entering, placed, steps):
+def test_a_follower_out_and_back_is_emitted_over_its_whole_window(suspending, placed, steps, pld_ir, tmp_path):
     t = _level()
-    d, root, lists = _out_and_back()
+    d = dot("d")
     d.add_updater(lambda m: m.set_x(t.get_value()))
-    entering[d] = lists
-    scene(t, d, timeline=root).to_wire()
+    ev = golden.Evaluated(pld_ir, scene(t, d, timeline=_there_and_back(d)), tmp_path)
     assert _clip(steps, d.node, placed) == (0, Fraction(7, 2))
-
-
-def test_a_follower_out_and_back_past_a_stop_is_right_on_its_return(suspending, entering, pld_ir, tmp_path):
-    t = _level()
-    d, root, lists = _out_and_back()
-    d.add_updater(lambda m: m.set_x(t.get_value()))
-    entering[d] = lists
-    ev = golden.Evaluated(pld_ir, scene(t, d, timeline=root), tmp_path)
     for k in (20, 25, 30, 35):
         assert x(ev, "d", k) == pytest.approx(2.0, abs=1e-12)
 
 
-def test_a_follower_of_an_object_entering_after_a_stop_builds_over_its_whole_window(suspending, entering, placed,
-                                                                                     steps):
-    t = _level()
-    d = dot("d")
+def test_what_goes_by_an_object_that_has_left_goes_on(suspending, pld_ir, tmp_path):
+    """A function that only follows holds whether its object is seen or not: something else may go by it."""
+    t, d, y = _level(), dot("d"), dot("y")
     d.add_updater(lambda m: m.set_x(t.get_value()))
-    entering[d] = schedule.OnLists((), STOP)
-    scene(t, timeline=Sequential(Wait(0.5), FadeIn(d), Wait(0.5))).to_wire()
-    assert _clip(steps, d.node, placed) == (0, 2)
-
-
-def test_a_dt_holder_that_left_before_a_stop_does_not_step_after_it(suspending, entering, placed):
-    d, root, lists = _out_and_back()
-    d.add_updater(mover())
-    entering[d] = lists
-    scene(d, timeline=root).to_wire()
-    assert placed == [(0, Fraction(3, 2))]
+    y.always.next_to(d, C.UP)
+    root = Sequential(Wait(0.5), FadeOut(d, run_time=0.5), t.animate(run_time=1).set_value(5))
+    ev = golden.Evaluated(pld_ir, scene(t, d, y, timeline=root), tmp_path)
+    assert [x(ev, "y", k) for k in (5, 20)] == pytest.approx([2.0, 5.0], abs=1e-9)
 
 
 def test_a_follower_and_a_stepper_attached_after_a_return_build(suspending, placed, steps):
     """Each write is its own updater's: `follow` (attached at the start) is a follower,
-    emitted whole and never refused across the return; `stepper`, attached after the return,
+    emitted whole across the return; `stepper`, attached after the return,
     makes the property it shares with `follow` advance, so that write is cut to its window."""
     def follow(m):
         m.set_x(1.0)
@@ -1647,7 +1547,7 @@ def test_a_follower_and_a_stepper_attached_after_a_return_build(suspending, plac
 
 def test_a_dt_updater_writing_a_second_property_of_a_touched_view_is_cut(suspending, placed, steps):
     """`width` reads the frame period on a view `follow` touched first: its write is its own,
-    stateful, and cut to the lists, while `follow`'s stays whole."""
+    stateful, and made while `d` is there, while `follow`'s stays whole."""
     def follow(m):
         m.set_x(1.0)
 
@@ -1660,28 +1560,6 @@ def test_a_dt_updater_writing_a_second_property_of_a_touched_view_is_cut(suspend
     scene(d, timeline=Sequential(Wait(0.5), _off(d), Wait(0.5))).to_wire()
     assert _clip(steps, d.node, placed, "stroke_width") == (0, Fraction(3, 2))
     assert _clip(steps, d.node, placed) == (0, 2)
-
-
-def test_a_real_stop_of_the_model_is_quoted_by_its_fact(hooks, monkeypatch):
-    """An empty animation group stops the model where Manim raises, and the scene builds;
-    an object first faded in after it, with an updater set up at the start, is refused
-    quoting the stop's own fact: a clause with no remedy of its own."""
-    seen = []
-    real = schedule.on_lists
-
-    def spy(compiler, handle):
-        got = real(compiler, handle)
-        seen.append(got)
-        return got
-
-    monkeypatch.setattr(schedule, "on_lists", spy)
-    d = dot("d")
-    d.add_updater(mover())
-    with pytest.raises(UpdaterRefused) as e:
-        scene(timeline=Sequential(AnimationGroup(run_time=1), _on(d), Wait(0.5))).to_wire()
-    fact = next(x.stop.fact for x in seen if x.stop is not None)
-    assert f"({fact})" in str(e.value)
-    assert not fact.endswith(".") and "Write" not in fact and "Put" not in fact
 
 
 # -- under an animation on the object ---------------------------------------------------
@@ -1950,26 +1828,6 @@ def test_a_follower_on_a_replaced_source_after_its_play_emits_nothing(suspending
     scene(t, d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(d, lambda m: m.set_x(t.get_value())),
                                     Wait(0.5))).to_wire()
     assert not any(s_[0] is d.node for s_ in steps)
-
-
-def test_an_updater_on_a_replaced_source_after_its_play_open_at_a_stop_is_refused_and_the_remedy_builds(
-        suspending, entering):
-    """Where the source's span is open at the model's stop, its window runs on past the
-    play, and the refusal stands."""
-    def stopped(entering, d, sq, attach):
-        stop = schedule.ModelStops("the model does not port Thing at x.py:1", "stopped")
-        root = Sequential(Wait(0.5), ReplacementTransform(d, sq), attach, Wait(0.5))
-        entering.clear()
-        entering[d] = schedule.OnLists((schedule.Span(schedule.Edge(root.items[0], root, "begin"), schedule.STOPPED),),
-                                       stop)
-        entering[sq] = schedule.OnLists((), stop)
-        return scene(d, timeline=root)
-
-    d, sq = dot("d"), Square(0.5)
-    with pytest.raises(UpdaterRefused, match=REPLACED):
-        stopped(entering, d, sq, AddUpdater(d, _placing())).to_wire()
-    d, sq = dot("d"), Square(0.5)
-    stopped(entering, d, sq, AddUpdater(sq, _placing())).to_wire()
 
 
 # -- reads of what another node draws: refused where a stateful write keeps them ---------
@@ -3624,29 +3482,13 @@ def test_a_composed_write_from_its_own_value_builds_and_composes(emitting, pld_i
         assert ev.prop("c", "translation", k)[:2] == pytest.approx([DT * k, DT * k], abs=1e-12)
 
 
-def test_a_stateless_write_made_wholly_off_the_lists_is_refused(suspending):
-    """`d` comes on only after its updater is removed: Manim never calls it, and the last
-    write of the window, x = 3, would show."""
+def test_a_function_taken_off_before_its_object_comes_on_leaves_its_last_value(suspending, pld_ir, tmp_path):
+    """`d` comes on after its updater, which only follows, is removed: it stands where that left it."""
     d = dot("d")
     f = lambda m: m.set_x(3)  # noqa: E731
     d.add_updater(f)
-    with pytest.raises(UpdaterRefused, match=r"^the updater at .*, attached to <Dot key='d'> at .*, writes "
-                                             r"Dot\['d'\]'s translation up to the end of Wait at .*, where it is taken "
-                                             r"off, and <Dot key='d'> is off the scene's lists when it is taken off and "
-                                             r"comes on at the start of Add at .* with that write in force"):
-        scene(timeline=Sequential(Wait(1), RemoveUpdater(d, f), Add(d, run_time=1))).to_wire()
-
-
-@pytest.mark.parametrize("form", ["on through its window", "never on"])
-def test_a_stateless_write_whose_last_write_cannot_show_stale_builds(suspending, form):
-    d = dot("d")
-    f = lambda m: m.set_x(3)  # noqa: E731
-    d.add_updater(f)
-    if form == "on through its window":
-        s = scene(d, timeline=Sequential(Wait(1), RemoveUpdater(d, f), Wait(1)))
-    else:
-        s = scene(timeline=Sequential(Wait(1), RemoveUpdater(d, f), Wait(1)))
-    s.to_wire()
+    ev = golden.Evaluated(pld_ir, scene(timeline=Sequential(Wait(1), RemoveUpdater(d, f), Add(d, run_time=1))), tmp_path)
+    assert x(ev, "d", 15) == pytest.approx(3.0, abs=1e-12)
 
 
 def test_an_updater_under_a_parent_suspended_alone_is_refused(suspending):
@@ -3685,16 +3527,15 @@ def _halving(form):
     return d, scene(timeline=Sequential(Wait(1), Add(d, run_time=1)))
 
 
-def test_feedback_across_one_carriers_updaters_is_cut_to_the_lists_as_one_updater_is(emitting, pld_ir, tmp_path):
+def test_feedback_across_one_carriers_updaters_runs_while_it_is_there_as_one_updater_does(emitting, pld_ir, tmp_path):
     """Each of the pair is stateless alone; together they halve the stroke's opacity each
-    frame, a recurrence, so the write is cut to where `d` is on the lists, from `Add`'s start,
-    and draws as one updater halving it alone, which the admission cuts so already. Against
+    frame, a recurrence, so the write is made while `d` is there, from `Add`'s start,
+    and draws as one updater halving it alone. Against
     the release (`feedback.out`, `feedback_build.out` in
     `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`): equal while `d` is off, one
     halving behind from its entry, both alike. That is the named first-write difference, in the
     module's words: "An updater's first write in a window shows one frame
-    after the window starts, whether by its attachment or by its object's entry onto the scene's
-    lists". So frames 0 to 9 equal the release's, frame 10 is the first write (shown at 11), and
+    after the window starts, whether by its attachment or by its object's coming on". So frames 0 to 9 equal the release's, frame 10 is the first write (shown at 11), and
     from frame 11 the build's frame k is the release's frame k - 1."""
     got = {}
     for form in ("the pair", "one updater"):
@@ -3711,23 +3552,6 @@ def test_feedback_across_one_carriers_updaters_is_cut_to_the_lists_as_one_update
     assert got["the pair"][FPS + 1:] == pytest.approx(release[FPS:2 * FPS], abs=1e-12)
 
 
-@pytest.mark.parametrize("form", ["the pair", "one updater"])
-def test_a_halving_recurrence_is_cut_to_the_lists(emitting, form, monkeypatch):
-    """Both writes are stateful, so `_Lists.cut` places them: neither steps before `d` comes on."""
-    cuts = []
-    real = updaters._Lists.cut
-
-    def cut(self, fn, s0, s1):
-        got = real(self, fn, s0, s1)
-        cuts.append((self.h, got))
-        return got
-
-    monkeypatch.setattr(updaters._Lists, "cut", cut)
-    d, s = _halving(form)
-    s.to_wire()
-    assert cuts and all(h is d and got is not None and got[0].item is not None for h, got in cuts)
-
-
 def _halve_fill(m):
     m.set_fill(opacity=m.get_stroke_opacity() / 2)
 
@@ -3736,11 +3560,9 @@ def _copy_fill(m):
     m.set_stroke(opacity=m.get_fill_opacity())
 
 
-def test_an_off_list_write_seeding_a_later_recurrence_is_refused_by_clause_5(emitting):
-    """`_halve_fill` alone is stateless, so over the wait, while `d` is off the lists, it would
-    be emitted and zero the fill; from `Add`'s start the pair halves from that zero, where
-    Manim, which calls no updater of `d` while it is off, starts it from fill 1. The pair is in
-    force together over part of `_halve_fill`'s attachment only: refused."""
+def test_a_recurrence_in_force_over_part_of_an_attachment_is_refused_by_clause_5(emitting):
+    """`_halve_fill` alone is stateless, so over the wait it zeroes the fill, and the pair would halve from that. The
+    pair is in force together over part of `_halve_fill`'s attachment only: refused."""
     d = dot("d").set_stroke(opacity=0)
     d.add_updater(_halve_fill)
     s = scene(timeline=Sequential(Wait(1), AddUpdater(d, _copy_fill, index=0), Add(d, run_time=1)))
@@ -3771,28 +3593,24 @@ def _seeding(on_from_start: bool):
     return d, scene(*([d] if on_from_start else []), timeline=Sequential(Wait(1), grow, Add(d, run_time=1)))
 
 
-def test_a_stateless_write_off_the_lists_seeding_a_stateful_one_is_refused_by_clause_5(emitting):
-    """The fill write, stateless, would be emitted over the wait while `d` is off; the stroke
-    write, cut to the lists, would start from that fill, which Manim never wrote there."""
-    _, s = _seeding(False)
-    _refused(s, 5, r"it is stateful, and its write of Dot\['d'\]'s stroke_opacity \(at .*\) reads Dot\['d'\]'s "
-                   r"fill_opacity, which .* writes \(at .*\) from the scene's start while <Dot key='d'> is not "
-                   r"proved on the scene's lists")
+def test_a_stateful_write_starts_from_what_a_follower_gives(emitting, pld_ir, tmp_path):
+    """The fill write only follows, so it holds over the wait whether `d` is there or not, and the stroke write starts
+    from the same fill."""
+    got = []
+    for there in (False, True):
+        _, s = _seeding(there)
+        ev = golden.Evaluated(pld_ir, s, tmp_path, name=f"there_{there}")
+        assert ev.prop("d", "fill_opacity", FPS)[0] == pytest.approx(0.25, abs=1e-12)
+        got.append([ev.prop("d", "stroke_opacity", k)[0] for k in range(FPS, 2 * FPS + 1)])
+    assert got[0] == got[1] and got[0][1] == pytest.approx(0.5 * 0.25 + 0.1, abs=1e-12)
 
 
-def test_a_stateless_write_on_the_lists_before_a_stateful_one_builds(emitting, pld_ir, tmp_path):
-    """`d` on the lists from the start: Manim calls the fill write over the wait too."""
-    _, s = _seeding(True)
-    ev = golden.Evaluated(pld_ir, s, tmp_path)
-    assert ev.prop("d", "fill_opacity", FPS)[0] == pytest.approx(0.25, abs=1e-12)
-
-
-def test_a_recurrence_cleared_and_attached_again_over_an_off_list_wait_starts_from_the_entry(emitting, pld_ir,
+def test_a_recurrence_cleared_and_attached_again_before_its_object_comes_on_starts_with_it(emitting, pld_ir,
                                                                                                 tmp_path):
     """The halving pair cleared at the wait's end and attached again at `Add`'s start: two
     attachment windows, not one span, so the first, wholly while `d` is off, steps nothing, and
     the stroke halves from `Add`'s start as the pinned single attachment does
-    (`test_feedback_across_one_carriers_updaters_is_cut_to_the_lists_as_one_updater_is`)."""
+    (`test_feedback_across_one_carriers_updaters_runs_while_it_is_there_as_one_updater_does`)."""
     d = dot("d").set_stroke(opacity=1)
     f = lambda m: m.set_fill(opacity=m.get_stroke_opacity() / 2)  # noqa: E731
     g = lambda m: m.set_stroke(opacity=m.get_fill_opacity())  # noqa: E731
@@ -3804,20 +3622,9 @@ def test_a_recurrence_cleared_and_attached_again_over_an_off_list_wait_starts_fr
     assert got == pytest.approx([1.0] * (FPS + 1) + [0.5 ** k for k in range(1, FPS + 1)], abs=1e-12)
 
 
-def test_a_recurrence_across_a_return_is_refused(emitting):
-    """The pair's one window meets two spans of `d` on the lists: cut to the lists it is the
-    return refusal, as one stateful updater's is."""
-    d = dot("d").set_stroke(opacity=1)
-    d.add_updater(_halve_fill)
-    d.add_updater(_copy_fill)
-    with pytest.raises(UpdaterRefused, match=r"covers <Dot key='d'> leaving the scene at the end of FadeOut at .* and "
-                                             r"coming back at the start of FadeIn at "):
-        scene(d, timeline=Sequential(Wait(0.5), _off(d), Wait(0.5), _on(d), Wait(0.5))).to_wire()
-
-
 def test_segments_keep_attachment_windows_apart_across_a_clear(emitting, monkeypatch):
     """`_segments` keeps a clear and a reattachment of the same updaters at one point as two
-    segments, each inside its windows, so `_Lists.cut` meets a window for each."""
+    segments, each inside its windows."""
     seen = []
     real = updaters._segments
 

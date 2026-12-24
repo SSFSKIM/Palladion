@@ -20,6 +20,7 @@ import pytest
 from palladion import Add, AddUpdater, Dot, RemoveUpdater, ResumeUpdating, SuspendUpdating, VGroup, VMobject
 from palladion.animation import bake
 from palladion.animation.do import Do
+from palladion.animation.remove import Remove
 from palladion.animation.updaters import UpdaterRefused
 from palladion.core import UNPLACED
 from palladion.ir.diagnostics import DiagnosticError
@@ -44,11 +45,11 @@ def shift_right(m, dt):
     m.shift(C.RIGHT * dt)
 
 
-# -- the scene's lists: an updater runs only while its object is on them -------------------------
+# -- an updater runs only while its object is on the screen ---------------------------------------
 
 def test_an_updater_of_an_object_not_yet_on_the_scene_is_not_called(pld_ir, tmp_path):
-    """Manim calls no updater of an object off the scene's lists: removed before the object
-    comes on, the updater never runs, and the object enters where it was made."""
+    """What a baked function keeps from frame to frame is Python's, so it counts as one that keeps state: removed
+    before its object comes on, it never runs, and the object enters where it was made."""
     d = dot("d")
 
     def to_three(m):
@@ -98,9 +99,9 @@ def test_an_updater_runs_from_the_frame_its_object_comes_on(pld_ir):
     assert frames[0] == 3 and values[0] == pytest.approx(0.1)
 
 
-def test_a_removal_and_reattachment_at_one_point_stay_two_windows_cut_to_the_lists(pld_ir):
+def test_a_removal_and_reattachment_at_one_point_stay_two_windows(pld_ir):
     """An off-scene object's updater removed and attached again at one point: two attachment
-    windows, each cut to the lists, so the updater first runs where the object comes on, its
+    windows, each less the time it is off, so the updater first runs where the object comes on, its
     stateful count starting there (never over the span before it, as one merged window cut
     to nothing would give)."""
     st = SimpleNamespace(k=0)
@@ -117,6 +118,22 @@ def test_a_removal_and_reattachment_at_one_point_stay_two_windows_cut_to_the_lis
         got = baked(s)
     frames, values = xs(got)
     assert frames == (4, 6) and values == pytest.approx([0.1, 0.2, 0.3])
+
+
+def test_a_baked_updater_goes_on_from_where_it_was_when_its_object_comes_back(pld_ir, tmp_path):
+    st = SimpleNamespace(k=0)
+
+    def count(m):
+        st.k += 1
+        m.set_x(0.1 * st.k)
+
+    d = dot("d")
+    d.add_updater(count)
+    s = scene(d, timeline=Sequential(Wait(0.2), Remove(d), Wait(0.5), Add(d), Wait(0.3)))
+    got = baked(s)
+    assert [t.frames for t in got.tracks] == [(0, 2), (7, 10)]
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert [ev.prop("d", "translation", k)[0] for k in (0, 2, 5, 7, 10)] == pytest.approx([.1, .3, .3, .4, .7])
 
 
 # -- an ancestor whose own updating is suspended -------------------------------------------------

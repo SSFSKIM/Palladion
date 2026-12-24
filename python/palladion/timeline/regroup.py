@@ -288,13 +288,9 @@ def _set_apart(state, groups: list):
         from palladion.animation import updaters as U
 
         out = []
-        shown = [h for h in groups if state.on_stage(h)]
         for x, on, suspended in running.values():
             if id(x) in old:
                 if on or suspended:
-                    if shown:  # an updater runs on what is on the scene's lists, by name
-                        out.append(_listed(shown.pop()))
-                        shown = []
                     out += [U.ClearUpdaters(old[id(x)], recursive=False), *(U.AddUpdater(x, fn) for fn in on)]
                     out += [U.SuspendUpdating(x, recursive=False)] if suspended else []
                 continue
@@ -304,14 +300,6 @@ def _set_apart(state, groups: list):
         return out
 
     return again
-
-
-def _listed(group):
-    from palladion.animation.add import Add
-
-    item = Add(group)
-    item.introducer, item._subjects_given = False, (group,)
-    return item
 
 
 # -- the updaters ------------------------------------------------------------------------------------

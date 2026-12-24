@@ -7,7 +7,7 @@ refuses it, any clause but 2, whose carrier has no node to write) or when it hol
 an updater (the stage page's section 1, item 1: found at the compile, before any probe). A
 bake scene runs *every* updater the schedule calls in the bake, in Manim's update order, so no
 traced updater ever runs beside a baked call or a `Do`. An updater is called only while its
-object is on Manim's scene lists (`_cuts`).
+object is on the screen (`Schedule.while_there`).
 
 **Two compiles, never one.** A bake runs the author's code on the author's objects, so the
 package is built by a compile that reads none of the Python state the bake touched (root
@@ -310,9 +310,6 @@ class _Plan:
     cause: object = None
     nodes: dict = field(default_factory=dict)  # id(node) -> its index (`_node_index`)
     by_index: list = field(default_factory=list)
-    # each run's window cut to Manim's scene lists (`_cuts`): its start and end points, or None
-    # where its object is on no list over it
-    cuts: list = field(default_factory=list)
 
 
 _PLANS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # compiler -> _Plan
@@ -400,7 +397,7 @@ def _begin(compiler, handles, items, dos, cause) -> None:
         _placed(sched.clock, d)
     runs = list(sched.produce(handles))
     _refuse_blocked(compiler, sched, runs, handles, items)
-    cuts = _cuts(sched, runs)
+    runs = sched.while_there()
     scene = compiler.s
     recording = getattr(_RECORDING, "scene", None) is scene
     samples = None if recording else _SAMPLES.pop(scene, None)
@@ -408,7 +405,7 @@ def _begin(compiler, handles, items, dos, cause) -> None:
         raise _diagnostic("BAKE_NEEDS_RUNNER", f"the scene {_stem(scene)} has a Python stepped bake ({_why(cause, dos)}), "
                           "which needs two builder runs, and this compile was given no samples.") from cause
     compiler.require_solve()  # the solver's frames, whatever the order route; never a windows answer
-    p = _Plan(sched, runs, dos, list(handles), samples, recording, cause, cuts=cuts)
+    p = _Plan(sched, runs, dos, list(handles), samples, recording, cause)
     p.nodes, p.by_index = _node_index(compiler, handles)
     _PLANS[compiler] = p
     if samples is not None:
@@ -501,26 +498,6 @@ def _refuse_under_suspended(compiler, sched, runs, handles, items) -> None:
                         f"suspended (the {verb} at {_where(e.site)}): Manim's update of {a!r} returns before it "
                         f"reaches {h!r} while {a!r} stays suspended, so Manim does not call {_updater_name(fn)} "
                         "there, and this build would.")
-
-
-def _cuts(sched, runs) -> list:
-    """Each run's window cut to Manim's scene lists (`schedule._Lists.cut`), as Manim calls an
-    updater only while its object is on them: `(start, end)`, or None where it is on none over
-    the window. A window meeting two spans of the lists (a return), or one the model of the
-    lists stops before, is refused there (`_Lists`), as membership is not known."""
-    out = []
-    clock = sched.clock
-    for r in runs:
-        got = [r.lists.cut(fn, r.start, r.end) for _, fn, _ in r.entries]
-        first = got[0]
-        for g in got[1:]:
-            if (g is None) != (first is None) or g is not None and not (clock.same(g[0], first[0])
-                                                                       and clock.same(g[1], first[1])):
-                raise UpdaterRefused(f"the updaters of {r.handle!r} running together from {_where(r.entries[0][2])} "
-                                     "are cut to the scene's lists over different spans, so the bake cannot say "
-                                     "which of them Manim calls in a frame.")
-        out.append(first)
-    return out
 
 
 def _why(cause, dos) -> str:
@@ -1802,16 +1779,6 @@ class _Working:
         return got
 
 
-def _run_frames(p: _Plan, i: int):
-    """Run `i`'s first and last frame: its window cut to the lists (`_Plan.cuts`; None where it
-    is on none)."""
-    sched, got = p.sched, p.cuts[i]
-    if got is None:
-        return None
-    sched.compiler.require_solve()
-    return sched._frame_of(got[0]), sched._frame_of(got[1])
-
-
 def _run_places(p: _Plan) -> dict:
     """`id(run)` -> the head of its calls' place in the entropy stream's key: `("run", the
     handle, the run's position among the handle's runs)`, the handle by its node's key where
@@ -1886,20 +1853,19 @@ class _Loop:
         p, sched = self.p, self.p.sched
         index = self.index = {id(r): i for i, r in enumerate(p.runs)}
         self.place = {**_run_places(p), **_do_places(p)}
-        self.frames = [_run_frames(p, i) for i in range(len(p.runs))]
-        windows = {id(r): self.frames[i] for i, r in enumerate(p.runs)}
+        self.frames = [sched.frames(r) for r in p.runs]
         self.held = {i: self._held(r) for i, r in enumerate(p.runs)}
         self.plays = self._plays()
         dos = {}
         for d in p.dos:
             dos.setdefault(_frames(self.compiler, d, f"{d._text()} at {_where(d.site)}")[0], []).append(d)
-        last = max([w[1] for w in self.frames if w is not None] + list(dos), default=0)
+        last = max([w[1] for w in self.frames] + list(dos), default=0)
         fam = [x for h in p.handles for x in h.get_family()]
         self.pending = {id(x): list(pending_calls(x)) for x in fam if pending_calls(x)}
         self.made_at_line = {id(x): [fn for _, fn in made_at_the_line(x)] for x in fam if made_at_the_line(x)}
         for k in range(last + 1):
             self.working.frame = k
-            calls = [rc for rc in sched.frame_calls(k, windows) if self._due(rc[1])]
+            calls = [rc for rc in sched.frame_calls(k) if self._due(rc[1])]
             cut = next((j for j, (_, c) in enumerate(calls) if c.phase == "first_frame"), len(calls))
             self._calls(calls[:cut], index, k, BEFORE)
             for d in dos.get(k, ()):  # among the frame's instants, in the timeline's order
@@ -2172,13 +2138,11 @@ def _play(compiler, p: _Plan) -> None:
     updaters_by_place: dict = {}
     own: set = set()  # the clips this playback writes: not a body item's
     for t in p.samples.tracks:
-        a = runs[t.start]
-        wa, wb = _run_frames(p, t.start), _run_frames(p, t.end)
-        if wa is None or wb is None:
+        if max(t.start, t.end) >= len(runs):
             raise UpdaterRefused(f"the samples of {t.prop} of node {t.node} were recorded over frames {t.frames[0]} to "
-                                 f"{t.frames[1]}, where this compile finds the updater's object on none of the scene's "
-                                 "lists: the two runs of the script differ.")
-        f0, f1 = wa[0], wb[1]
+                                 f"{t.frames[1]}, where this compile finds no updater: the two runs of the script differ.")
+        a, b = runs[t.start], runs[t.end]
+        f0, f1 = sched.frames(a)[0], sched.frames(b)[1]
         if (f0, f1) != tuple(t.frames):
             raise UpdaterRefused(f"the samples of {t.prop} of node {t.node} were recorded over frames {t.frames[0]} to "
                                  f"{t.frames[1]}, and this compile solves {f0} to {f1}: the two runs of the script "
@@ -2186,7 +2150,7 @@ def _play(compiler, p: _Plan) -> None:
         node = p.by_index[t.node]
         fn = a.entries[0][1]
         site = t.site
-        pa, pb = p.cuts[t.start][0], p.cuts[t.end][1]
+        pa, pb = a.start, b.end
         iv = _span(compiler, sched.clock, pa, pb, fn)
         if not _refuse_first_conflict(compiler, node, t, f0, a, own):  # an equal write there is the instant
             clip = _instant(compiler, node, t.prop, t.values[0], iv, site)

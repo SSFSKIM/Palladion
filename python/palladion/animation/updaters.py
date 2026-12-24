@@ -86,9 +86,7 @@ written to evade the watch, not an authoring idiom (root I1: residue, below).
    splits a write only around the holds the read places, so it refuses every write on that
    carrier, until V3's read covers the walk. A write the handle's updaters make stateful
    together is traced only where they are in force together over the whole of each one's
-   attachment window (`_refuse_partly_together`), and no stateful write reads or writes a value
-   that a write emitted while its object is not proved on the lists wrote before it starts
-   (`_refuse_seeded`; a constant write whose object is on over part of that span aside).
+   attachment window (`_refuse_partly_together`).
 6. An updater whose family a suspender holds (its writes may be split around holds) runs
    on a timeline with no `.at` or `.until` (`_pinned`).
 
@@ -149,8 +147,8 @@ own refusal.
 Clause 3's stops end the trace before clause 1 is decided, so "the first clause" is the
 first one found. Clause 6 takes any suspender of the family as a gap (wider than the gaps).
 Statefulness is the updater's, not its write's, so a stateless write of a stateful updater
-is cut to the lists as stateful; a write the handle's updaters together make stateful
-(`_Together.stateful`: each stateless alone, one reading what another writes) is cut so too.
+runs only while its object is there, as a stateful one; so does a write the handle's updaters together
+make stateful (`_Together.stateful`: each stateless alone, one reading what another writes).
 
 A follower of a follower would compose within a frame by construction (one `Updater` per
 handle, keyed by update order, so a later handle's step reads the earlier one's value of
@@ -193,20 +191,12 @@ updaters in force together are traced as one call, in attach order, as Manim run
 (`Mobject.update`); handles step in Manim's update order (the scene's objects as added,
 each family top down), one `Updater` per handle (`Updater(key=...)`).
 
-**On the scene lists.** Manim calls no updater of an object off its scene lists, which
-shows only in a stateful write: each one, per property, is cut to where its object is on
-the lists, as V3's scene-list model gives it (`on_lists`, every edge taken from the read,
-`_Lists`): a window that meets no span the model knows emits and declares nothing for it;
-one that meets one steps over the two's intersection; one that covers a return (two spans)
-is refused. A segment never spans two attachment windows (a clear and a reattachment at one
-point stay two). Where the model stops before the object first comes on, a call on the handle is
-refused and an `AddUpdater` item is taken where it stands. A stateless write is the same
-whenever it is made: it is emitted over the whole window, whether its object enters late,
-leaves, returns or the model stops; while the object is off it is not drawn, and a stateful
-write that would start from what it wrote there is refused (`_refuse_seeded`). Its last write
-stays in force after the window, so a window that ends before the scene's end with its object
-not proved on over its last frame, the object then possibly coming on, is refused
-(`_refuse_stranded`).
+**On the screen.** An updater that keeps state runs while it is attached and its object is on
+the screen (`Compiler.on_screen`, `schedule._There`): a write of its goes over the window's
+pieces, one for each time the object is there, and goes on from where it was when that comes
+back. A stateless write is the same whenever it is made, and something else may read it: it is
+emitted over the whole window, on the screen or off. A segment never spans two attachment
+windows (a clear and a reattachment at one point stay two).
 
 **Under an animation on its object** (AD7; Manim suspends an object's updaters for an
 animation that plays on it, and the animation's copies may run them). Only a stateless
@@ -243,10 +233,10 @@ updater reaches here (clause 5), and only through its first parameter (clause 1)
   `admitted_build.out`, cases (step) and (counter), in
   `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`).
 - An updater's first write in a window shows one frame after the window starts, whether by
-  its attachment or by its object's entry onto the scene's lists; Manim shows it on that
+  its attachment or by its object's coming on; Manim shows it on that
   frame. It is seen where the value in force differs from the function's first write (an absolute
   follower attached away from its target; `admitted_build.out`, case (follower), frame 0),
-  and in a write cut to the lists that a recurrence makes, one updater's or a handle's
+  and in one that a recurrence makes, one updater's or a handle's
   updaters' together, which is one step behind from the entry (`feedback.out` and
   `feedback_build.out`, cases (feedback) and (single), frames 10 on, in
   `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`).
@@ -262,15 +252,6 @@ updater reaches here (clause 5), and only through its first parameter (clause 1)
   the frame after the hand-off, where Manim steps it on the hand-off frame itself
   (`holder_ends.out` and `holder_ends_build.out`, cases (handoff) and (handoff-end), in the
   same directory); a stateless write follows again from the frame after it.
-
-**Named differences past a model stop**, in a stateful write only:
-
-- Where the scene-list model stops while the object is on (a span still open at the
-  stop), no exit past it is seen: the write steps to its removal or the scene's end,
-  through a removal Manim would stop it at.
-- An object that left before a stop and comes back after it is taken as off from its exit,
-  so the write does not resume on its return (returns of a `dt` holder are 0 in V10's
-  population of Manim scenes).
 
 **Incremental**, per component of a written property: its traced step reads that
 component's previous value other than by passing it through (`_growing`), whatever
@@ -319,9 +300,7 @@ place of the member the release pairs it with (`shared_swapped.out` in the same 
 raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node and over
 what span (`suspenders`); the spans over which Manim's suspension holds an object,
 clustered as the freeze clusters, which a step clip is split around (`suspension_spans`);
-the nodes a suspending item animates (`suspended`, which this base already answers); where
-an object is on Manim's scene lists (`on_lists`, V3's read of its scene-list model, whose
-result types `Edge`, `Span`, `OnLists` and `STOPPED` are `schedule`'s until V3's land); the
+the nodes a suspending item animates (`suspended`, which this base already answers); the
 live rule that drops an animation's own change of a property an updater writes through its
 argument (`live`). An animation beside an updater on another object that writes what the
 updater writes waits for the compile too (`beside`). A step of a property whose authored
@@ -358,7 +337,7 @@ from palladion.mobject.stepping import TRACING as _STEPPING
 from . import fill_spans
 from ._base import ManimAnimation
 # The plan: the scene's one schedule (`schedule`), read here for every interval, order and split.
-from .schedule import (_PLANS, Schedule, Span, _Clock, _edge_text, _Lists, _Piece, _Planned, _Pt, _gaps, _meets,
+from .schedule import (_PLANS, Run, Schedule, _Clock, _Piece, _Planned, _Pt, _gaps, _meets,
                        _runs, _segments, _span, _suspension_reads, _unproved, check_writers, classify, suspended,
                        suspenders, suspension_spans)
 
@@ -373,7 +352,7 @@ class WaitsForV3(NotImplementedError):
 
 
 WAITING = {name: type(f"WaitsForV3_{name}", (WaitsForV3,), {"seam": name})
-           for name in ("suspenders", "suspension_spans", "suspended", "live", "beside", "on_lists")}
+           for name in ("suspenders", "suspension_spans", "suspended", "live", "beside")}
 
 
 class UpdaterRefused(ValueError):
@@ -2621,7 +2600,7 @@ class _Admission:
 
     def stateful(self, h, fns: list, w: Write) -> bool:
         """Whether an updater among `fns` on `h` that writes `w`'s property alone is stateful:
-        the write is cut to the lists (`_Lists`)."""
+        the write runs only while its object is on the screen (`_There`)."""
         key = (id(w.node), w.prop)
         return any(u.stateful and key in u.trace.writes for u in self.updaters
                    if u.h is h and any(u.fn == f for f in fns))
@@ -3484,16 +3463,12 @@ def _plan(compiler, handles, items: list, admission) -> Schedule:
     turns: dict = {}  # id(handle) -> how many of its runs are planned
     windows = {id(h): w for h, segments, w in segmented if segments}
     blocked: set = set()
-    lists_of: dict = {}
     for run in out.produce(handles):
         if id(run.handle) not in blocked:
             blocked.add(id(run.handle))
             _refuse_blocked(run.handle, handles, windows[id(run.handle)])
-        lists_of[id(run.handle)] = run.lists
         turn = turns[id(run.handle)] = turns.get(id(run.handle), -1) + 1
-        _plan_segment(compiler, out.clock, run.handle, out.place(run), run.start, run.end, run.entries, dt,
-                      run.lists, out.planned, admission, together[(id(run.handle), turn)])
-    _refuse_seeded(out.clock, out.planned, lists_of)
+        _plan_segment(compiler, out.clock, run, dt, out.planned, admission, together[(id(run.handle), turn)])
     return out
 
 
@@ -3506,50 +3481,6 @@ def _refuse_call_updater(items: list) -> None:
                 f"{it._text()[:-1]}, call_updater=True) at {_where(it.site)}: Manim calls "
                 f"{_updater_name(it.update_function)} once when it is attached, a zero step between two plays, which "
                 f"this timeline does not make. Write {it._text()} without call_updater=True.")
-
-
-def _constant(w: Write) -> bool:
-    """Whether stateless write `w` gives the same value whenever it is made: it advances no
-    component and reads nothing, but, for a translation, its own node's box or place, which a
-    placement (`set_x`, `move_to`) reads to set itself outright."""
-    return not w.incremental and all(n is w.node and w.prop == "translation" and ch != "property"
-                                     for n, ch, _ in _reads(w))
-
-
-def _refuse_seeded(clock: _Clock, planned: list, lists_of: dict) -> None:
-    """Clause 5: a stateful write, cut to the lists, starts from the values in force where it
-    starts. One written earlier by a write emitted while its object is not proved on the lists
-    (a stateless write is emitted over its whole window) is not Manim's, which calls no updater
-    of an object off the lists: refused where the stateful write reads it or writes it (a read
-    of a node's box or place counts every write of the node, of one below it or of one above
-    it). A constant write (`_constant`) gives the same value whenever it is made, so one whose
-    object is on over some of that span, where Manim makes it too, seeds nothing."""
-    for pw in planned:
-        if not pw.stateful:
-            continue
-        w = pw.write
-        reads = _reads(w)
-        props = {(id(n), p) for n, ch, p in reads if ch == "property"} | {(id(w.node), w.prop)}
-        near: set = set()
-        for n, ch, _ in reads:
-            if ch != "property":
-                near |= {id(x) for x in _subtree(n)}
-                while n is not None:
-                    near.add(id(n))
-                    n = n.parent
-        for q in planned:
-            x = q.write
-            if q is pw or not ((id(x.node), x.prop) in props or id(x.node) in near) or clock.le(pw.start, q.start):
-                continue
-            end = q.end if clock.le(q.end, pw.start) else pw.start
-            lists = lists_of[id(q.h)]
-            if lists.on_over(q.start, end) or _constant(x) and lists.meets(q.start, end):
-                continue  # covered, or a constant write Manim makes too while its object is on in that span
-            raise _inadmissible(5, f"{_who(w, pw.fns)}, attached to {pw.h!r} at {_where(pw.site)}",
-                                f"it is stateful, and its write of {_node_name(w.node)}'s {w.prop} (at "
-                                f"{_lines(w.lines)}) reads {_node_name(x.node)}'s {x.prop}, which {_who(x, q.fns)} "
-                                f"writes (at {_lines(x.lines)}) from {_point_text(q.start)} while {q.h!r} is not "
-                                f"proved on the scene's lists, where Manim calls none of {q.h!r}'s updaters")
 
 
 @dataclass
@@ -3726,13 +3657,13 @@ def _site_of(fn):
     return (code.co_filename, code.co_firstlineno) if code is not None else None
 
 
-def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entries: list, dt: float,
-                  lists: _Lists, out: list, admission, together: _Together) -> None:
-    """Traces `h`'s updaters in force over [s0, s1), cuts each stateful write to the lists
-    (`_Lists`), classes it by the animations that suspend `h` there (this module's docstring),
+def _plan_segment(compiler, clock: _Clock, run: Run, dt: float, out: list, admission, together: _Together) -> None:
+    """Traces the updaters of `run`'s handle in force over it, has each stateful write run while that is on
+    the screen (`_There`), classes it by the animations that suspend `h` there (this module's docstring),
     declares it to the compile and adds it to `out`. Every updater here is admitted: each
     write goes through the first parameter to `h`'s own family (clause 1), and a stateful one
     is under no suspender of that family (clause 5)."""
+    h, s0, s1, entries = run.handle, run.start, run.end, run.entries
     fns = [fn for _, fn, _ in entries]
     plain = together.plain
     sus = [(it, iv) for it, iv in suspenders(compiler, h.node) if not clock.disjoint(it, iv, s0, s1)]
@@ -3761,16 +3692,10 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
         alone = admission.stateful(h, fns, w)
         stateful = alone or (id(w.node), w.prop) in together.stateful
         if stateful and not alone:
-            _refuse_partly_together(clock, lists, h, w, entries, s0, s1)
-        p0, p1 = s0, s1
-        if stateful or _replaced_before(compiler, clock, h, s1):
-            got = lists.cut(fn, s0, s1)
-            if got is None:
-                continue
-            p0, p1 = got
-        else:
-            _refuse_stranded(lists, w, fn, site, s0, s1)
-        _refuse_after_replacement(compiler, clock, h, p0, fn, site)
+            _refuse_partly_together(clock, run, w)
+        pieces = run.there.pieces(s0, s1) if stateful or _replaced_before(compiler, clock, h, s1) else [(s0, s1)]
+        if not pieces:
+            continue
         through, _, dropped, splits = classify(w, live, frozen, animated)  # the path rule, per live play
         if _follows(w.node, w.prop):
             _refuse_followed(w, _updater_name(fn), site)
@@ -3779,18 +3704,19 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
             for it, _ in through:
                 _refuse_passed(it, w, fn, site)
                 _declare_live(compiler, it, w.node, w.prop)
-        out.append(_Planned(w, h, p0, p1, rank, fns, splits, dropped, live, stateful, site))
+        out += [_Planned(w, h, a, b, run.place, fns, splits, dropped, live, stateful, site) for a, b in pieces]
     for it, _ in live:  # the carrier's updaters run through live copies: no write of theirs stops there
         _declare_live(compiler, it, h.node, None)
 
 
-def _refuse_partly_together(clock: _Clock, lists: _Lists, h, w: Write, entries: list, s0: _Pt, s1: _Pt) -> None:
+def _refuse_partly_together(clock: _Clock, run: Run, w: Write) -> None:
     """Clause 5: a write the handle's updaters make stateful together (each stateless alone) is
     traced only where they are in force together over the whole of each one's attachment window:
-    one that runs alone before or after the segment writes, while its object may be off the
-    lists, the values the recurrence starts from, or carries it across the segment's edge."""
+    one that runs alone before or after the segment writes the values the recurrence starts
+    from, or carries it across the segment's edge."""
+    h, s0, s1, entries = run.handle, run.start, run.end, run.entries
     for _, f, site in entries:
-        win = next((x for x in lists.windows if x[1] is f and clock.le(x[2], s0) and clock.le(s1, x[3])), None)
+        win = next((x for x in run.windows if x[1] is f and clock.le(x[2], s0) and clock.le(s1, x[3])), None)
         if win is not None and clock.same(win[2], s0) and clock.same(win[3], s1):
             continue
         others = _and([_updater_name(e[1]) for e in entries if e[1] is not f])
@@ -3865,23 +3791,6 @@ def _play_moves(item, node, prop):
     return moved
 
 
-def _refuse_stranded(lists, w: Write, fn, site, s0: _Pt, s1: _Pt) -> None:
-    """A stateless write is emitted over its whole window, while its object is off the lists
-    too (`_Lists`); its last write stays in force after the window. Refused where the window
-    ends while its object is off and the object may come on after it: Manim calls no updater
-    of an object off the lists, so its value there is not the window's last write."""
-    got = lists.stranded(fn, s0, s1)
-    if got is None:
-        return
-    end, after = got
-    h = lists.h
-    shows = f"comes on at {_edge_text(after.on)}" if isinstance(after, Span) else \
-        f"may come on after it, past where the scene-list model stops ({after.fact})"
-    raise UpdaterRefused(
-        f"{_updater_name(fn)}, attached to {h!r} at {_where(site)}, writes {_node_name(w.node)}'s {w.prop} up to "
-        f"{_point_text(end)}, where it is taken off, and {h!r} is off the scene's lists when it is taken off and "
-        f"{shows} with that write in force: Manim calls {_updater_name(fn)} only while {h!r} is on, so the value "
-        "there is not that write.")
 def _refuse_transform(it, h, upd: str, site, fn) -> None:
     """An updater on a replacement's source across its play, or after it (AD15): the target stands
     in its place from the play's start."""
@@ -3895,24 +3804,11 @@ def _refuse_transform(it, h, upd: str, site, fn) -> None:
 
 def _replaced_before(compiler, clock: _Clock, h, end: _Pt) -> bool:
     """Whether a `ReplacementTransform` of `h` ends before `end`: a write there, a follower
-    included, is cut to the lists, so one after the source left emits nothing."""
+    included, runs only while `h` is on the screen, so one after it left emits nothing."""
     from palladion.morph import ReplacementTransform
 
     return any(isinstance(it, ReplacementTransform) and it.mobject is h and not clock.le(end, _Pt(it, "end"))
                for it in compiler.items)
-
-
-def _refuse_after_replacement(compiler, clock: _Clock, h, start: _Pt, fn, site) -> None:
-    """A write of an updater attached to a `ReplacementTransform`'s source that runs after
-    its play, from `start`, already cut to the source's spans where the lists can show it
-    (`_Lists`, followers included: `_replaced_before`): where the read knows the source left
-    at the play's end such a write is gone and nothing is refused (Manim never calls it);
-    where its span is open at a stop, it is refused here. Told by the tree: the write starts at or after the play's end (`clock.le`)."""
-    from palladion.morph import ReplacementTransform
-
-    for it in compiler.items:
-        if isinstance(it, ReplacementTransform) and it.mobject is h and clock.le(_Pt(it, "end"), start):
-            _refuse_transform(it, h, _updater_name(fn), site, fn)
 
 
 def _follows(node, prop: str) -> bool:

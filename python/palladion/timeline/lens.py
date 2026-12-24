@@ -243,15 +243,8 @@ class Lens:
                 seen.add(id(node))
                 if node.parent is not compiler.core.root or node.children:
                     return False
-                departure = compiler.__dict__.get("_tree_departures", {}).get(id(node))
-                if not before(departure, play):
-                    handle = next((h for h in compiler._reached if h.node is node), None)
-                    if handle is None:
-                        return False
-                    listed = compiler.on_lists(handle)
-                    if listed.stop is not None or not listed.spans or any(
-                            span.off is None or not before(span.off.item, play) for span in listed.spans):
-                        return False
+                if any(off is None or not before(off[0], play) for _, off in compiler.on_screen(node)):
+                    return False
                 stack.extend(n for n, item in consumers.get(id(node), ()) if not before(item, play))
             return True
 
