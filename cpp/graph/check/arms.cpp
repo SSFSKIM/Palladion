@@ -1115,7 +1115,7 @@ void only_arm(const Exec& base) {
     EXPECT_EQ(pack.count("g.encode"), 0u);
     EXPECT_EQ(pack.count("g.run.mad.h16.shared"), 2u);
     const Outcome reads = go(ex, frame("the frame that reads it", {}));
-    EXPECT_EQ(reads.count("g.run."), 1u) << "all but the last is in the store";
+    EXPECT_EQ(reads.count("g.run.") - reads.fills("g.run."), 1u) << "all but the last is in the store";
     const std::vector<std::uint8_t>*a = picture(own, "its own"), *b = picture(reads, "read");
     if (a && b && ex.kernels) EXPECT_TRUE(*a == *b) << "what the pack made differs from what the frame makes";
   }

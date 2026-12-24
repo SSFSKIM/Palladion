@@ -332,7 +332,7 @@ TEST(Only, StructuresThatNameTheirInputsAskForThoseFirst) {
     ASSERT_TRUE(w.r.add_form(std::move(f), &e)) << e;
     NodeKind k;
     k.id = whole ? "t.rays.whole" : "t.rays.part";
-    k.stage = Stage::Frame;
+    k.stage = Stage::Data;
     k.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
     k.reuse = Reuse::Shared;
     if (whole) {
@@ -341,6 +341,7 @@ TEST(Only, StructuresThatNameTheirInputsAskForThoseFirst) {
       k.inputs = {in};
     } else {
       k.inputs = {port("in", display())};
+      k.conversion = Conversion::RenderToTexture;
       k.params = {u32("seed")};
     }
     ASSERT_TRUE(w.r.add_kind(k, &e)) << e;
