@@ -98,6 +98,21 @@ Drawn drawn(const void* frame, std::span<const Node* const> nodes) {
   return {data, hash, *s};
 }
 
+uint64_t pixel_bytes(const StepData& step) {
+  return std::max<uint64_t>(1, step.lists.stored_tiles()) * regions::kOverlayTile * regions::kOverlayTile * 16;
+}
+// Room for the tiles that are stored and no more: with an overlay for each of the shutter's steps, whole ones would be a
+// fifth of a frame's memory.
+std::vector<std::vector<uint64_t>> outputs_records(const SizeContext& c) {
+  uint64_t pixels = regions::overlay_pixel_bytes(c.width, c.height);
+  try {
+    const regions::FrameContext& ctx = regions::FrameContext::from(c.frame);
+    if (const StepData* step = frame_data(ctx).build(step_of(c.nodes), ctx); step && step->error.empty()) pixels = pixel_bytes(*step);
+  } catch (const std::exception&) {  // `sizes` says why
+  }
+  return {{pixels, regions::overlay_tile_bytes(c.width, c.height)}, {}};
+}
+
 template <class Fill>
 Sizes sizes(const SizeContext& c, Fill&& fill) {
   Sizes s;
@@ -111,7 +126,7 @@ Sizes sizes(const SizeContext& c, Fill&& fill) {
     else fill(*step, s);
     if (!s.error.empty()) return s;
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
-    uint64_t largest = regions::overlay_pixel_bytes(c.width, c.height);
+    uint64_t largest = pixel_bytes(*step);
     for (const uint64_t n : s.slots) largest = std::max(largest, n);
     if (largest > limit)
       s.error = "coverage2d: a buffer of " + std::to_string(largest) + " bytes; the device binds at most " + std::to_string(limit);
@@ -178,6 +193,7 @@ void record_records(RecordContext& c, const Options& o) {
   p.paints = e->address(c.uses[kUsePaints][0]);
   p.pixels = e->address(c.uses[kUseMain][regions::OverlayPixels]);
   p.records = e->address(c.uses[kUseMain][regions::OverlayTiles]);
+  p.stored = p.tiles + 4ull * l.stored.first;
   if (ids) p.ids = e->handle(c.uses[next++][0]);
   if (o.found) p.found = e->address(c.uses[next][0]);
   p.width = c.width, p.height = c.height;
@@ -253,6 +269,7 @@ void register_coverage2d(Registry& r, const Options& o) {
   }
   i.exec.plan = [o](auto shapes, const PlanContext& pc) { return plan_records(shapes, pc, o); };
   i.exec.sizes = [o](const SizeContext& c) { return sizes_records(c, o); };
+  i.exec.outputs = outputs_records;
   i.exec.cpu = cpu_records;
   i.exec.record = [o](RecordContext& c) { record_records(c, o); };
   if (!r.add_implementation(i, &error)) throw std::logic_error(error);

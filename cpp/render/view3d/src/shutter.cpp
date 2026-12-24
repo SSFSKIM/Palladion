@@ -40,11 +40,11 @@ struct ShapePush {
 static_assert(sizeof(ShapePush) == shaders::push::view_shape::g::size);
 
 // regions/shutter.slang's.
-constexpr Address kRef = 128;
+constexpr Address kRef = 112;
 static_assert(sizeof(Push) == regions::shaders::push::shutter::g::size && sizeof(Push) <= gpu::kPushBytes);
 struct RefPush {
   Address to = 0;
-  Address ow = 0, s = 0, motion = 0, glass_motion = 0, near = 0, glass_near = 0, glass = 0, display = 0, raster = 0, sharp_ow = 0, sharp_s = 0, each_ow = 0, each_s = 0;
+  Address ow = 0, s = 0, motion = 0, glass_motion = 0, near = 0, glass_near = 0, glass = 0, display = 0, raster = 0, sharp_ow = 0, sharp_s = 0;
   float at = 0, from = 0, until = 0, none = 0;
 };
 static_assert(sizeof(RefPush) == regions::shaders::push::shutter::ref::size);
@@ -61,7 +61,7 @@ constexpr U slot(U view, ViewSlot s) { return view * kViewSlots + s; }
 // glass_step's own slots. What a frame has nothing for is one pixel or tile large.
 enum GlassSlot : U { Light, Display, GlassNear, GlassMotion, kGlassSlots };
 constexpr U kShared = kViews * kGlassSlots;
-enum GlassShared : U { SharpOw = kShared, SharpS, EachOw, EachS, Layers, Seen, Shapes, ShapeDepth, kGlassFirst };
+enum GlassShared : U { SharpOw = kShared, SharpS, Layers, Seen, Shapes, ShapeDepth, kGlassFirst };
 // With an overlay for each step, after all others: the pixels where they differ.
 struct Glass {
   U base;
@@ -301,7 +301,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
     if (glassy) for (GlassSlot s : {Light, Display, GlassNear, GlassMotion}) uses.push_back(own(glass.layer(v, s), Read, cs));
     if (v) return;
     uses.push_back(own(slot(v, Color), Read, cs));
-    if (glassy) for (GlassShared s : {SharpOw, SharpS, EachOw, EachS}) uses.push_back(own(glass.shared(s), Read, cs));
+    if (glassy) for (GlassShared s : {SharpOw, SharpS}) uses.push_back(own(glass.shared(s), Read, cs));
   };
   const auto with = [&](Uses uses, bool views) {
     uses.push_back(own(Values, Read, cs));
@@ -327,7 +327,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
     for (U s : {glass.layer(v, Light), glass.layer(v, Display), glass.layer(v, GlassNear), slot(v, Ow), slot(v, S)}) p.uses.push_back(own(s, ReadWrite, cs));
     p.uses.push_back(own(slot(v, Near), Read, cs));
     if (v) return;
-    for (GlassShared s : {SharpOw, SharpS, EachOw, EachS}) p.uses.push_back(own(glass.shared(s), sharp, cs));
+    for (GlassShared s : {SharpOw, SharpS}) p.uses.push_back(own(glass.shared(s), sharp, cs));
     if (!several) overlay_uses(p);
   };
   const Uses layer{own(UnderOw, Read, cs), own(UnderS, Read, cs), own(UnderMotion, Read, cs), own(UnderNear, Read, cs)};
@@ -537,11 +537,8 @@ Sizes sizes(const SizeContext& c, const Member& member) {
       for (GlassSlot t : {Light, GlassNear, GlassMotion}) s.extents[glass.layer(v, t)] = any ? whole : none;
       s.extents[glass.layer(v, Display)] = any && display ? whole : none;
     }
-    const Extent each = several ? Extent{2 * room.width, 2 * room.height} : none;
     s.extents[glass.shared(SharpOw)] = any ? whole : none;
     s.extents[glass.shared(SharpS)] = any && !one ? whole : none;
-    s.extents[glass.shared(EachOw)] = any ? each : none;
-    s.extents[glass.shared(EachS)] = any && !one ? each : none;
     const auto& changing = f.producers.shutter->changing;
     s.extents[glass.shared(Shapes)] = s.extents[glass.shared(ShapeDepth)] = changing.empty() ? none : whole;
     s.slots[glass.shared(Layers)] = kViews * kRef;
@@ -666,13 +663,12 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     if (glassy) {
       // glass_pixel.slang's GlassLayer.
       const U flags = margin | (display_glass(c.frame) ? glass_step::kDisplay : 0) | (one ? glass_step::kOne : 0) |
-                      (view ? 0 : glass_step::kSharp | (overlays > 1 ? glass_step::kEach : 0));
+                      (view ? 0 : glass_step::kSharp);
       RefPush p{address(SlotRef::own(glass.shared(Layers))) + view * kRef, 0, 0, handle(slot(view, Color)), handle(slot(view, Near)), handle(slot(view, Ow)), handle(slot(view, S)),
                 handle(glass.layer(view, Light)), handle(glass.layer(view, Display)), handle(glass.layer(view, GlassNear)), 0, 0, 0, 0,
                 std::bit_cast<float>(c.height << 16 | c.width), std::bit_cast<float>(flags), range};
       if (!view) {
         p.sharp_ow = handle(glass.shared(SharpOw)), p.sharp_s = handle(glass.shared(SharpS));
-        p.each_ow = handle(glass.shared(EachOw)), p.each_s = handle(glass.shared(EachS));
         if (overlays < 2) p.ow = address(SlotRef::input(Overlay, 0, regions::OverlayPixels)), p.s = address(SlotRef::input(Overlay, 0, regions::OverlayTiles));
       }
       e->dispatch(c.pipelines[CsRefs], &p, sizeof p, 1);
@@ -723,7 +719,6 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     }
     if (member.glass && !view) {
       p.sharp_ow = handle(glass.shared(SharpOw)), p.sharp_s = handle(glass.shared(SharpS));
-      p.each_ow = handle(glass.shared(EachOw)), p.each_s = handle(glass.shared(EachS));
     }
     p.at = q.at, p.from = q.begin, p.until = q.end;
     e->dispatch(c.pipelines[CsRefs], &p, sizeof p, 1);
@@ -885,8 +880,6 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U
 bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
   if (!d.scene3 || !d.view || !width || !height || d.scene3->draws.size() + d.scene3->cards.size() > kCodedDraws) return false;
   const U margin = most_margin(height);
-  // Each sample of a pixel with glass has a texel of its own under overlays that differ.
-  if (d.overlay.size() > 1 && 2 * (std::max(width, height) + 2 * margin) > 16384) return false;
   // Every pixel may be listed then, 256 to a group of one dispatch.
   if (d.overlay.size() > 1 && Address(width) * height > Address(65535) * 256) return false;
   if (width > 32768 || height > 32768 || Address(tiles(width + 2 * margin)) * tiles(height + 2 * margin) > 65535) return false;

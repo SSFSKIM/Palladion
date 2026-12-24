@@ -52,7 +52,7 @@ void record_arguments(graph::RecordContext&, std::span<gpu::Pipeline* const>, U 
 /// Says to an encoder that its kernel, which routes the pixels, takes tickets of the view's queues.
 void declare_queues(gpu::PassEncoder&, U use, U view, const graph::Sizes&);
 /// Layer flags (glass_pixel.slang).
-inline constexpr U kDisplay = 1u << 16, kSharp = 1u << 17, kOne = 1u << 18, kEach = 1u << 19;
+inline constexpr U kDisplay = 1u << 16, kSharp = 1u << 17, kOne = 1u << 18;
 void record_resolve(graph::RecordContext&, gpu::PassEncoder&, std::span<gpu::Pipeline* const>, U view, std::uint64_t pixels, std::uint64_t layer, U sample_words = 0);
 
 }  // namespace palladion::render::view3d::glass_step

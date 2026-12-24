@@ -74,8 +74,6 @@ struct ViewRef {
     DescriptorHandle<Texture2DMS<float4>> raster;
     DescriptorHandle<Texture2D<float4>> sharpOw;
     DescriptorHandle<Texture2D<float4>> sharpS;
-    DescriptorHandle<Texture2D<float4>> eachOw;  // where the overlays are several, each of its samples
-    DescriptorHandle<Texture2D<float4>> eachS;
 };
 #endif
 struct Params {
@@ -116,7 +114,7 @@ struct LookupPush {
 #ifdef GIVEN
 struct RefPush { uint4* to; uint2 pad; uint4 words[7]; };  // some of a record
 #else
-struct RefPush { uint4* to; uint2 first; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; uint4 f; uint4 time; };
+struct RefPush { uint4* to; uint2 first; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; uint4 time; };
 #endif
 [[vk::push_constant]] ConstantBuffer<RefPush> ref;
 [shader("compute")]
@@ -132,7 +130,6 @@ void csRefs() {
     ref.to[4] = ref.c;
     ref.to[5] = ref.d;
     ref.to[6] = ref.e;
-    ref.to[7] = ref.f;
 #endif
 }
 
@@ -821,20 +818,30 @@ Samples samplesOf<let glass : bool>(uint2 xy) {
     return to;
 }
 #else
-// The first view's own pixel at each of its samples, as a frame of one step has it.
+// The first view's own pixel at each of its samples, as a frame of one step has it; but where the transparent layer is, the
+// mean of them at each, since a texel for each sample would be an eighth of a frame's memory. So where the edge of an
+// overlay that changes in the shutter crosses an edge that is seen through glass in the same pixel, the two do not know of
+// each other.
 struct Samples { float4 ow[4]; float3 s[4]; };
+// What glass_pixel.slang stores of a pixel.
+void storedPixel(ViewRef r, uint2 xy, out float4 ow, out float3 s) {
+    ow = r.sharpOw.Load(int3(xy, 0));
+    if ((g.flags & SHARP_ONE) != 0u) {
+        s = ow.xyz;
+        ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
+    } else s = r.sharpS.Load(int3(xy, 0)).xyz;
+}
 Samples samplesOf<let glass : bool>(uint2 xy) {
     const ViewRef r = g.views[0];
     const bool whole = glass && listed(r, xy);
+    float4 ow = float4(0);
+    float3 s = float3(0);
+    if (whole) storedPixel(r, xy, ow, s);
     Samples to;
     for (uint j = 0; j < 4u; ++j) {
-        if (whole) {  // where the overlays are several, glass_pixel.slang stores each sample
-            const int3 at = int3(2u * xy + uint2(j & 1u, j >> 1u), 0);
-            to.ow[j] = r.eachOw.Load(at);
-            if ((g.flags & SHARP_ONE) != 0u) {
-                to.s[j] = to.ow[j].xyz;
-                to.ow[j].xyz = (1.0 - to.ow[j].w) * float3(g.tables[0], g.tables[1], g.tables[2]);
-            } else to.s[j] = r.eachS.Load(at).xyz;
+        if (whole) {
+            to.ow[j] = ow;
+            to.s[j] = s;
         } else {
             const float4 c = loadMS(r.raster, int2(xy), int(j));
             to.ow[j] = c.w > 0.0 ? float4(0, 0, 0, 1) : float4(c.xyz, 0);
@@ -873,13 +880,8 @@ void sharp<let glass : bool>(uint2 xy, OverlayRec ov, out float4 ow, out float3 
 void sharp<let glass : bool>(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
     const ViewRef r = g.views[0];
     const bool whole = glass && listed(r, xy);
-    if (whole && overlays() < 2u) {
-        ow = r.sharpOw.Load(int3(xy, 0));
-        if ((g.flags & SHARP_ONE) != 0u) {
-            s = ow.xyz;
-            ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
-        } else s = r.sharpS.Load(int3(xy, 0)).xyz;
-    } else if (whole || oneLight() || ov.a > 0.0) under(samplesOf<glass>(xy), ov, ow, s);
+    if (whole && overlays() < 2u) storedPixel(r, xy, ow, s);
+    else if (whole || oneLight() || ov.a > 0.0) under(samplesOf<glass>(xy), ov, ow, s);
     else {
         ow = r.ow.Load(int3(xy, 0));
         s = r.s.Load(int3(xy, 0)).xyz;

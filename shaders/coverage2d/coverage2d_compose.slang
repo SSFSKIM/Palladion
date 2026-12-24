@@ -18,6 +18,8 @@ struct Compose {
     uint* paints;    // the paint table
     uint4* pixels;   // the overlay's: a stored tile's 256 places are together (an opaque one's, by halves)
     uint4* records;  // the overlay's: one a tile
+    uint2* stored;   // of the tiles whose pixels are stored, 32 a pair: their bits, and how many come before them. Null: the
+                     // records are written already, and say where the pixels go
     uint* found;     // the check build: eight words a tile
     uint width;
     uint height;
@@ -74,9 +76,12 @@ void storeId(uint2 at, uint entity) {
 #endif
     g.ids.Store(p, entity);
 }
-// A producer may put a stored tile's pixels anywhere; these are where all
-// tiles in order would put them.
-uint placeOf(uint tile) { return 256u * tile; }
+// Where a stored tile's pixels go: the stored ones lie together, in order.
+uint placeOf(uint tile) {
+    if (g.stored == nullptr) return g.records[tile].y;
+    const uint2 of = g.stored[tile / 32u];
+    return 256u * (of.y + countbits(of.x & ((1u << (tile & 31u)) - 1u)));
+}
 // Whether all of an edged tile is opaque, which its record says: it begins at the last draw that hides all below.
 bool opaqueTile(uint* record) {
     return PAINTS != 0 && (based() || (record[(record[1] & 1u) != 0u ? 10u : 2u] >> 30) == 1u);

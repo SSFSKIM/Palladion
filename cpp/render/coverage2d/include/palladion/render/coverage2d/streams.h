@@ -23,6 +23,9 @@
 //           record's kHasComplex alone does not put a tile here, since two
 //           edged entries set it even where no pixel is complex.
 //
+//   stored  32 of the frame's tiles a pair: bits, set for those of edged, few
+//           and many, and how many are set before them. It begins at an even word
+//
 // Empty, flat, edged, few and many tiles together are all the frame's tiles,
 // once each; the last three lists are one after another.
 // Where the lists begin is not in the stream; the node pushes it.
@@ -60,11 +63,12 @@ struct ListWork {
 
 struct TileLists {
   uint32_t width = 0, height = 0, tiles_x = 0;
-  TileList empty, flat, values, edged, few, many, complex, few_complex, many_complex;
+  TileList empty, flat, values, edged, few, many, complex, few_complex, many_complex, stored;
   ListWork edged_work, complex_work;  // of all three lists
   uint64_t level_entries = 0;         // more in tiles with levels: a tile's entries and batch entries, by its levels
   uint64_t most_level_entries = 0;    // of one tile
   std::vector<uint32_t> tiles;  // the stream
+  uint32_t stored_tiles() const { return edged.count + few.count + many.count; }
   bool plain = true;            // Paints::plain, and the step has no groups
   uint32_t base = 0;            // 1 + the row of the base; 0: none
   FlatValue nothing{};          // of a tile no draw reaches
