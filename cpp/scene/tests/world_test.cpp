@@ -536,8 +536,11 @@ TEST(SceneWorld, WhatStandsBesideAnotherDoesSoInALayer) {
     auto& by = w.node(u).order_by;
     by.emplace_back(a, S::OrderSide::Behind);
     by.emplace_back(x, S::OrderSide::InFront);
-    w.s.tween(u, P::Order, w.span(2, 0), constant({0}), constant({1}));
-    w.s.tween(u, P::Order, w.span(4, 0), constant({1}), constant({2}));
+    for (const std::int64_t f : {2, 4}) {
+      const auto at = w.s.frames(0);
+      w.span.roots.push_back(w.s.seq({w.s.frames(f), at}));
+      w.s.tween(u, P::Order, at, constant({double(f / 2)}), constant({double(f / 2)}));
+    }
     w.span.finish(6);
     const auto built = build(w.s);
     ASSERT_TRUE(built);

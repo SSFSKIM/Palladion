@@ -497,7 +497,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
         const auto* b = reinterpret_cast<const uint32_t*>(got.want[i].data());
         size_t off = 0;
         for (size_t k = 0; k < 4 * have.size(); ++k) off += !rounds_alike(a[k], b[k]);
-        if (off && first.empty()) first = some[i].name + ": " + std::to_string(off) + " words";
+        if (off && first.size() < 600) first += some[i].name + ": " + std::to_string(off) + " words; ";
         wrong += off;
       }
     }
