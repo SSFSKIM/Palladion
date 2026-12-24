@@ -45,6 +45,7 @@
 # 54: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
 #     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
 #     world and Draw2D.brightness.
-# 55: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
-version = 55
+# 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
+# 56: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
+version = 56
 fingerprint = "1a5dd562ad6a4b2d4ffb319de037eff77962c4784f29063ac3c1191c97b09a26"

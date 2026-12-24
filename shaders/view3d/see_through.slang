@@ -7,7 +7,8 @@
 VSOut vsSee(uint vid : SV_VertexID) { return vsMesh(vid); }
 
 // What a fragment shows at the samples m: its straight colour, and its opacity.
-// Black where a mesh whose normals have no length would make it no number, which one blend after another would carry on.
+// Each colour is held by itself: one that is below none, or no number, which a mesh whose normals have no length makes and one
+// blend after another would carry on, is none.
 float4 seeColour(VSOut i, bool front, uint m) {
     Look d = lookAt(i);
     d.base.rgb = surfaceColour(d, i.value);
@@ -18,7 +19,7 @@ float4 seeColour(VSOut i, bool front, uint m) {
     shadingAt(int2(i.pos.xy), i.draw, m);
 #endif
     const float3 c = sceneRadiance<kLightsDynamic>(d, i.world, i.nrm, front);
-    return float4(all(c >= 0.0) ? min(c, 65024.0) : float3(0.0), d.base.a);
+    return float4(select(c >= 0.0, min(c, 65024.0), float3(0.0)), d.base.a);
 }
 #ifdef VIEW_AIR
 #include "air.slang"

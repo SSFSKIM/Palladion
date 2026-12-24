@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/ir/light.h"
 #include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
@@ -19,12 +20,17 @@
 
 namespace palladion::render::view3d {
 
-inline constexpr std::uint32_t kMaxLights = 8;
+inline constexpr std::uint32_t kMaxLights = ir::kMostLamps;
 inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 256, kFlagDoubleSided = 512;
-// Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first entry of its images.
-inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 10;
 // Of a draw's flags beside a chunk's run (abi::kRunFrom), which has no first entry.
 inline constexpr std::uint32_t kFlagColoured = 1u << 10;
+// Whether its entries say more than its images: lines, a colour at each corner, or a number there that its colour follows (ImageHead).
+inline constexpr std::uint32_t kFlagMore = 1u << 11;
+// Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first of its entries.
+inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 12;
+inline bool says_more(const scene::Draw3& d) {
+  return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
+}
 static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::MAX) < 8);
 
 // Shader records. The band and pool fields not known until recording are zero.

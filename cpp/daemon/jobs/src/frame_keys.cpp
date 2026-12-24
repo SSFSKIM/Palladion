@@ -330,10 +330,14 @@ std::string loop_only(const schema::ScenePackage& package) {
     const schema::Node& n = *nodes->Get(i);
     if (n.blend() != schema::BlendMode::Normal) return it(i, std::string(" blends by ") + schema::EnumNameBlendMode(n.blend()));
     if (n.part() != schema::Part::Content || n.isolate()) return it(i, " is of a group that shows as one picture");
+    if (const auto* l = n.kind_as_Light(); l && l->kind() == schema::LightKind::Rectangle) return it(i, " is a rectangle that shines");
     if (n.kind_as_Path2D() && eval::uses_paint(n))
       return it(i, " is painted by a gradient or a picture");
     if (const auto* s = n.kind_as_Surface(); s && s->maps() && s->maps()->size()) return it(i, " has an image on it");
     if (n.kind_as_Density()) return it(i, " is light or mist in the air");
+    if (const auto* s = n.kind_as_Surface(); s && s->color_by() && s->color_by()->value() > schema::SurfaceValue::Z)
+      return it(i, " has a colour by a number of its own");
+    if (const auto* s = n.kind_as_Surface(); s && s->lines()) return it(i, " has lines drawn on it");
     if (n.properties())
       for (const schema::Property* p : *n.properties()) {
         if (p->id() == schema::PropertyId::LayerOpacity && !is_one(*p)) return it(i, fades);
@@ -438,6 +442,8 @@ PackageFacts facts_of(const dl::PackageFrames& package) {
                    light_of(scene),       loop_only(scene),
                    lamp_that_casts(scene), /*sooner_by_present=*/{},
                    package.evaluator().draws_3d()};
+  if (const std::int32_t at = package.evaluator().colored_by_vertices(); out.loop_only.empty() && at >= 0)
+    out.loop_only = "node " + std::to_string(at) + " has a colour at each vertex, which only the frame loop draws";
   out.sooner_by_present = out.loop_only.empty() && sooner_by_present(scene);
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
