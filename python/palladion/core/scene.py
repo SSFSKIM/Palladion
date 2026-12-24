@@ -139,7 +139,7 @@ class Scene:
         self._narrations: list[tuple] = []  # digest, leaf, duration, key, text, words, cue_grade (`narration`)
         self._generated: list[tuple] = []  # key, leaf, duration, file, interpolated, first, last (`generated_clip`)
         self._sounds: list[tuple] = []  # digest, interval, at_end, offset, delay, gain_db, name (`sound`)
-        self._claims: list[tuple] = []  # what the script claims, each with (node, column) of what shows it (`palladion/claims.py`)
+        self._claims: list[tuple] = []  # what the script claims, each with (node, column, name) of what shows it (`palladion/claims.py`)
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
         self.effects: list[shaders.Shader] = []  # done to the whole picture, in this order

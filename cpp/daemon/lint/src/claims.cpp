@@ -10,6 +10,8 @@ namespace palladion::daemon::lint {
 
 namespace {
 
+constexpr const char* kNothing = "Of nothing named on screen";
+
 std::string line(const flatbuffers::String* text) {
   std::string out = text ? text->str() : "";
   std::replace_if(out.begin(), out.end(), [](char c) { return c == '\n' || c == '\r'; }, ' ');
@@ -61,47 +63,165 @@ std::string cells(const std::vector<char>& in) {
   return out;
 }
 
+bool digit(char c) { return c >= '0' && c <= '9'; }
+bool letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || static_cast<unsigned char>(c) >= 0x80; }
+
+// A number that says how much: not an exponent, an index or part of a name ("x^2", "H2O", "T96").
+bool has_figure(std::string_view text) {
+  for (std::size_t k = 0; k < text.size(); ++k) {
+    if (!digit(text[k])) continue;
+    std::size_t before = k;
+    if (before > 0 && text[before - 1] == '{') --before;
+    const char last = before > 0 ? text[before - 1] : ' ';
+    if (last != '^' && last != '_' && !letter(last)) return true;
+    while (k + 1 < text.size() && (digit(text[k + 1]) || text[k + 1] == '.')) ++k;
+  }
+  return false;
+}
+
+// The same of a spoken sentence, whose numbers are often written out.
+bool says_figure(std::string_view text) {
+  if (has_figure(text)) return true;
+  static const std::set<std::string_view> words = {
+      "ten", "eleven", "twelve", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred",
+      "hundreds", "thousand", "thousands", "million", "millions", "billion", "billions", "trillion", "trillions", "percent",
+      "half", "thirds", "quarters", "twice"};
+  std::string word;
+  for (std::size_t k = 0; k <= text.size(); ++k) {
+    if (k < text.size() && letter(text[k])) word += static_cast<char>(text[k] >= 'A' && text[k] <= 'Z' ? text[k] + 32 : text[k]);
+    else if (words.contains(word)) return true;
+    else word.clear();
+  }
+  return false;
+}
+
+// The narration's sentences with a figure in them, each with its time.
+std::vector<std::string> spoken_figures(const Speech& speech) {
+  std::vector<std::string> out;
+  for (const Speech::Clip& c : speech.clips)
+    for (std::size_t from = 0, k = 0; k < c.text.size(); ++k) {
+      const bool ends = k + 1 == c.text.size() ||
+                        ((c.text[k] == '.' || c.text[k] == '!' || c.text[k] == '?') && (c.text[k + 1] == ' ' || c.text[k + 1] == '\n'));
+      if (!ends) continue;
+      std::string_view said = c.text.substr(from, k + 1 - from);
+      const auto word = std::find_if(c.words.begin(), c.words.end(), [&](const Speech::Word& w) { return w.from >= from && w.from <= k; });
+      while (!said.empty() && (said.front() == ' ' || said.front() == '\n')) said.remove_prefix(1);
+      if (says_figure(said)) {
+        std::string text(said);
+        std::replace(text.begin(), text.end(), '\n', ' ');
+        out.push_back("Said at " + clock(eval::FrameGrid::seconds(word == c.words.end() ? c.start : word->t0)) + ": \"" + text + "\"");
+      }
+      from = k + 1;
+    }
+  return out;
+}
+
 }  // namespace
 
 std::vector<char> drawn_nodes(const Elements& e, const eval::EvaluatedScene& s, Ink& ink) {
   using P = S::PropertyId;
   std::vector<char> drawn(e.nodes.size());
-  for (std::uint32_t i = e.nodes.size(); i-- > 0;) {  // parents come first
+  for (std::uint32_t i = 0; i < e.nodes.size(); ++i) {
     const eval::EvaluatedNode& n = s.nodes[i];
-    if (!drawn[i] && !e.unpainted[i] && n.visible && eval::opacity_shows(n.opacity)) {
-      if (e.nodes[i]->kind_type() == S::NodeKind::Surface)
-        drawn[i] = 1;
-      else if (flat(n) && !ink.box(s, i).empty())
-        drawn[i] = n[P::TrimStart][0] < n[P::TrimEnd][0] &&  // begun to be drawn
-                   (eval::fill_shows(n[P::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(n), n[P::StrokeOpacity][0])) &&
-                   !ink.off_frame(s, i);
+    if (e.unpainted[i] || !n.visible || !eval::opacity_shows(n.opacity)) continue;
+    if (e.nodes[i]->kind_type() == S::NodeKind::Surface) {
+      drawn[i] = 1;
+    } else if (flat(n) && n[P::TrimStart][0] < n[P::TrimEnd][0] &&  // begun to be drawn
+               (eval::fill_shows(n[P::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(n), n[P::StrokeOpacity][0])) &&
+               !ink.box(s, i).empty() && !ink.off_frame(s, i)) {
+      drawn[i] = 1;
+      if (const auto* path = e.nodes[i]->kind_as_Path2D())
+        if (const auto* m = path->source_as_Morph())
+          for (const std::uint32_t end : {m->source(), m->target()})
+            if (end < drawn.size()) drawn[end] = 1;
     }
-    if (drawn[i] && e.nodes[i]->parent() >= 0) drawn[std::size_t(e.nodes[i]->parent())] = 1;
   }
+  for (std::uint32_t i = e.nodes.size(); i-- > 0;)  // parents come first
+    if (drawn[i] && e.nodes[i]->parent() >= 0) drawn[std::size_t(e.nodes[i]->parent())] = 1;
   return drawn;
 }
 
-std::string claims_listed(const Elements& e, const S::Composition& c, const std::vector<std::vector<char>>& drawn) {
+namespace {
+
+// The texts and axes with a figure, the pictures and the rows, that no claim is about: of those that show, by name.
+std::vector<std::string> shown_without(const Elements& e, const S::Composition& c, const std::vector<std::vector<char>>& drawn) {
+  const std::uint32_t n = e.nodes.size();
+  std::vector<char> said(n);  // a claim is about it, about what holds it or about something it holds
+  for (const S::Claim* x : *c.claims())
+    if (x->about())
+      for (const S::ClaimSubject* a : *x->about())
+        if (a->node() < n) said[a->node()] = 1;
+  std::vector<char> below = said;
+  for (std::uint32_t i = n; i-- > 0;)
+    if (below[i] && e.nodes[i]->parent() >= 0) below[std::size_t(e.nodes[i]->parent())] = 1;
+  for (std::uint32_t i = 0; i < n; ++i)  // parents come first
+    if (e.nodes[i]->parent() >= 0) said[i] |= said[std::size_t(e.nodes[i]->parent())];
+  std::vector<std::string> out;
+  std::map<std::string, std::size_t> at;
+  std::vector<std::vector<char>> in;
+  auto put = [&](const std::string& what, std::uint32_t named, std::uint32_t shows) {
+    if (said[named] || below[named]) return;
+    std::vector<char> cells(drawn.size());
+    for (std::size_t d = 0; d < drawn.size(); ++d) cells[d] = drawn[d][shows];
+    if (std::find(cells.begin(), cells.end(), 1) == cells.end()) return;
+    const std::string where = e.where(named);
+    const auto [found, fresh] = at.try_emplace(what + (where.empty() ? "" : ", " + where), out.size());
+    if (fresh) out.push_back(found->first), in.push_back(std::move(cells));
+    else for (std::size_t d = 0; d < drawn.size(); ++d) in[found->second][d] |= cells[d];
+  };
+  for (std::uint32_t i = 0; i < n; ++i) {
+    const S::NodeKind kind = e.nodes[i]->kind_type();
+    if (e.text[i] == std::int32_t(i)) {
+      const bool number = one_of(e.type_of(std::int32_t(i)), {"DecimalNumber", "Integer", "Variable"}) || e.live(i);
+      if (!number && !has_figure(e.words(i))) continue;
+      if (e.axes[i] >= 0 && !e.names_axis(i)) {
+        const auto axes = std::uint32_t(e.axes[i]);
+        if (!said[i] && !below[i]) put("The scale of " + e.name(axes), axes, i);
+      } else {
+        put(e.name(i), i, i);
+      }
+    } else if (kind == S::NodeKind::ImagePaint && e.nodes[i]->parent() >= 0) {
+      const auto wearer = std::uint32_t(e.nodes[i]->parent());
+      if (const S::NodeKind by = e.nodes[wearer]->kind_type(); by == S::NodeKind::Path2D || by == S::NodeKind::Surface)
+        put("The picture of " + e.name(wearer), wearer, wearer);
+    } else if (const auto* copies = e.nodes[i]->kind_as_Copies(); copies && copies->table() < n) {
+      if (!said[i] && !below[i]) put("The rows of " + e.name(i), copies->table(), i);
+    }
+  }
+  for (std::size_t k = 0; k < out.size(); ++k) out[k] += ". Cells: " + cells(in[k]);
+  return out;
+}
+
+}  // namespace
+
+std::string claims_listed(const Elements& e, const S::Composition& c, const std::vector<std::vector<char>>& drawn,
+                          const Speech& speech) {
   if (!c.claims() || !c.claims()->size()) return "";
   const auto& claims = *c.claims();
 
   // Things a helper made alike on one line of the script are one subject. A picture is said of what wears it, and rows of
   // what is copied by them.
   struct Subject {
-    std::string name;
+    std::string called, name;  // by the script, and what and where it is
     std::vector<char> cells;  // in which it is drawn
     bool tells = false;       // whether that is known
     std::vector<std::uint32_t> claims;
     bool opens = false;
+    std::size_t first() const { return std::size_t(std::find(cells.begin(), cells.end(), 1) - cells.begin()); }
   };
+  std::map<std::uint32_t, std::string> called;
+  for (const S::Claim* x : claims)
+    if (x->about())
+      for (const S::ClaimSubject* a : *x->about())
+        if (const std::string name = line(a->name()); !name.empty()) called.try_emplace(a->node(), name);
   std::vector<Subject> subjects;
   std::map<std::string, std::size_t> by_name;
   std::vector<std::map<std::size_t, std::vector<std::string>>> parts(claims.size());  // of a claim, by subject: the columns it is of
   for (std::uint32_t k = 0; k < claims.size(); ++k) {
     std::set<std::size_t> of;
-    auto put = [&](const std::string& name) -> std::size_t {
-      const auto [found, fresh] = by_name.try_emplace(name, subjects.size());
-      if (fresh) subjects.push_back({name, std::vector<char>(drawn.size()), false, {}, false});
+    auto put = [&](const std::string& script, const std::string& name) -> std::size_t {
+      const auto [found, fresh] = by_name.try_emplace(script + "\n" + name, subjects.size());
+      if (fresh) subjects.push_back({script, name, std::vector<char>(drawn.size()), false, {}, false});
       if (of.insert(found->second).second) subjects[found->second].claims.push_back(k);
       subjects[found->second].opens |= open(*claims.Get(k));
       return found->second;
@@ -125,16 +245,18 @@ std::string claims_listed(const Elements& e, const S::Composition& c, const std:
           name = e.name(node);
           shows.push_back(node);
         }
-        const std::string where = e.where(node), title = name + (where.empty() ? "" : ", " + where);
-        const std::size_t at = put(title);
+        const std::string where = e.where(node);
+        const auto by = called.find(a->node());
+        const auto of_it = by == called.end() ? called.find(node) : by;  // a picture goes by the name of what wears it
+        const std::size_t at = put(of_it == called.end() ? "" : of_it->second, name + (where.empty() ? "" : ", " + where));
         if (!what.empty())
-          if (auto& of_it = parts[k][at]; std::find(of_it.begin(), of_it.end(), what) == of_it.end()) of_it.push_back(what);
+          if (auto& columns = parts[k][at]; std::find(columns.begin(), columns.end(), what) == columns.end()) columns.push_back(what);
         for (const std::uint32_t i : shows) {
           subjects[at].tells = true;
           for (std::size_t d = 0; d < drawn.size(); ++d) subjects[at].cells[d] |= drawn[d][i];
         }
       }
-    if (of.empty()) put("Of nothing named on screen");
+    if (of.empty()) put("", kNothing);
   }
 
   // Things of which the same is said, the members of a group among them, are listed together.
@@ -148,23 +270,43 @@ std::string claims_listed(const Elements& e, const S::Composition& c, const std:
     together[found->second].push_back(s);
   }
 
-  std::size_t opens = 0;
-  for (const S::Claim* x : claims) opens += open(*x);
+  std::size_t opens = 0, outside = 0, changed = 0, staged = 0;
+  for (const S::Claim* x : claims) {
+    opens += open(*x), outside += !line(x->leaves()).empty();
+    changed += x->changed() && x->changed()->size(), staged += x->grounds() == S::Grounds::Staged;
+  }
+  std::string counts;
+  for (const auto& [n, what] : {std::pair{opens, " open"}, std::pair{outside, " outside the range of its model"},
+                                std::pair{changed, " changed on purpose"}, std::pair{staged, " staged"}})
+    if (n) counts += (counts.empty() ? ": " : ", ") + std::to_string(n) + what;
   std::string md = "\n## Claims\n\nWhat the film presents as true, by what shows it. " + std::to_string(claims.size()) +
-                   (claims.size() == 1 ? " claim" : " claims") + (opens ? ", " + std::to_string(opens) + " open" : ", none open") +
-                   ": an open one is said to be measured or computed, with no source and no model. Whether a claim is true is for "
-                   "whoever reviews the film to judge.\n";
-  std::stable_partition(together.begin(), together.end(), [&](const auto& all) { return subjects[all[0]].opens; });
+                   (claims.size() == 1 ? " claim" : " claims") + counts + ".";
+  if (opens) md += " An open one is said to be measured or computed, with no source and no model.";
+  md += " Whether a claim is true is for whoever reviews the film to judge.\n";
+  std::stable_sort(together.begin(), together.end(), [&](const auto& a, const auto& b) {
+    auto rank = [&](const auto& all) {
+      std::size_t first = drawn.size() + (subjects[all[0]].name == kNothing);
+      for (const std::size_t s : all) first = std::min(first, subjects[s].tells ? subjects[s].first() : first);
+      return std::pair{!subjects[all[0]].opens, first};
+    };
+    return rank(a) < rank(b);
+  });
   std::vector<std::size_t> number(claims.size());
   std::size_t next = 0;
   for (const std::vector<std::size_t>& all : together) {
     const std::size_t s = all[0];
     Subject& x = subjects[s];
-    md += "\n### " + x.name;
+    md += "\n### ";
     constexpr std::size_t kNamed = 3;
-    for (std::size_t n = 1; n < all.size(); ++n) {
+    for (std::size_t n = 0; n < all.size(); ++n) {
       const Subject& more = subjects[all[n]];
-      if (n < kNamed) md += " · " + more.name;
+      if (n < kNamed) {
+        const bool same = n > 0 && more.called == subjects[all[n - 1]].called, last = n + 1 == std::min(kNamed, all.size());
+        if (!same) md += (n ? " · " : "") + (more.called.empty() ? "" : "`" + more.called + "` (");
+        else md += more.called.empty() ? " · " : "; ";
+        md += more.name;
+        if (!more.called.empty() && (last || subjects[all[n + 1]].called != more.called)) md += ")";
+      }
       x.tells |= more.tells;
       for (std::size_t d = 0; d < drawn.size(); ++d) x.cells[d] |= more.cells[d];
     }
@@ -206,6 +348,14 @@ std::string claims_listed(const Elements& e, const S::Composition& c, const std:
       if (claim.changed())
         for (const auto* change : *claim.changed()) row("Changed on purpose", line(change));
     }
+  }
+
+  std::vector<std::string> without = spoken_figures(speech);
+  for (std::string& shown : shown_without(e, c, drawn)) without.push_back(std::move(shown));
+  if (!without.empty()) {
+    md += "\n### Said and shown without a claim\n\nFigures, pictures and rows that no claim is about, and every sentence of the narration "
+          "with a figure, as no claim names one. A list to read, not a fault: much of it needs none.\n\n";
+    for (const std::string& text : without) md += "- " + text + "\n";
   }
   return md;
 }

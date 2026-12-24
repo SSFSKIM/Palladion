@@ -7,10 +7,12 @@ is true is judged by whoever reviews the film, from the storyboard's list."""
 from __future__ import annotations
 
 import difflib
+import numbers
+import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from palladion.expr import Expr, SampledTable, call_site
+from palladion.expr import Expr, SampledTable, _internal, call_site
 from palladion.ir.schema_fb import Grounds
 
 WHOLE = 0xFFFFFFFF  # in place of a column: all of the node
@@ -53,14 +55,14 @@ class Claim:
 
 
 _read: dict[Source, None] = {}  # those of what brought numbers and pictures in, in the order the script made it
-_tables: dict[SampledTable, Claim] = {}  # equal tables are one resource, whichever of them said where its samples are from
+_tables: dict[SampledTable, dict[Claim, None]] = {}  # equal tables are one resource: what any of them stated
 
 
 def _words(v, what: str) -> str:
     if v is None:
         return ""
-    if isinstance(v, (int, float)) and not isinstance(v, bool):
-        return f"{v:g}" if isinstance(v, float) else str(v)
+    if isinstance(v, numbers.Real) and not isinstance(v, bool):  # as it is given, a NumPy number by its own digits
+        return str(v).removesuffix(".0")
     if not isinstance(v, str):
         raise TypeError(f"{what} is words, not {v!r}")
     return v.strip()
@@ -90,14 +92,15 @@ def whole(what: str, source=None, unit=None) -> tuple[tuple[Claim, int], ...]:
     return () if said is None else ((said, WHOLE),)
 
 
-def of_columns(what: str, source, unit, columns: dict[str, int], numbers: list[str]) -> tuple[tuple[Claim, int], ...]:
-    """The same of a table, for its columns by name and place, `numbers` those a unit without a name may be of: a claim for
+def of_columns(what: str, source, unit, columns: dict[str, int], plain: list[str]) -> tuple[tuple[Claim, int], ...]:
+    """The same of a table, for its columns by name and place, `plain` those a unit without a name may be of: a claim for
     each column that has a unit, and one for the rest."""
     if unit is not None and not isinstance(unit, dict):
-        if len(numbers) != 1:
-            raise ValueError(f"{what}: unit={unit!r} is of one column, and these rows have {', '.join(numbers) or 'none'}: "
-                             f"say which, unit=dict({numbers[0] if numbers else 'depth'}={unit!r})")
-        unit = {numbers[0]: unit}
+        plain = plain or list(columns)
+        if len(plain) != 1:
+            raise ValueError(f"{what}: unit={unit!r} is of one column, and these rows have {', '.join(plain)}: say which, "
+                             f"unit=dict({plain[0]}={unit!r})")
+        unit = {plain[0]: unit}
     unit = dict(unit or {})
     if bad := [n for n in unit if n not in columns]:
         near = difflib.get_close_matches(str(bad[0]), list(columns), 1)
@@ -114,7 +117,21 @@ def of_columns(what: str, source, unit, columns: dict[str, int], numbers: list[s
 def keep(table: SampledTable, claim: Claim | None) -> None:
     """Remembers what `table` states, for whatever reads it."""
     if claim is not None:
-        _tables.setdefault(table, claim)
+        _tables.setdefault(table, {})[claim] = None
+
+
+def _called(x) -> str:
+    """What the author's code calls `x` where it says something of it: a name there, or an attribute of an object there."""
+    f = sys._getframe(1)
+    while f is not None and _internal(f.f_code.co_filename):
+        f = f.f_back
+    if f is None:
+        return ""
+    for names in (f.f_locals, f.f_globals):
+        if (name := next((n for n, v in list(names.items()) if v is x and not n.startswith("_")), None)) is not None:
+            return name
+    return next((f"{n}.{a}" for n, v in list(f.f_locals.items()) if hasattr(v, "__dict__") and hasattr(v, "claim")
+                 for a, held in vars(v).items() if held is x and not a.startswith("_")), "")
 
 
 def claim(scene, says: str, kind: str, *, about=None, source=None, model=None, valid_for=None, outside=None, value=None,
@@ -130,16 +147,17 @@ def claim(scene, says: str, kind: str, *, about=None, source=None, model=None, v
         raise ValueError(f"claim(..., {kind!r}): how it is known is one of {', '.join(map(repr, GROUNDS))}"
                          + (f": did you mean {near[0]!r}?" if near else ""))
     subjects = []
-    for x in about if isinstance(about, (list, tuple)) else () if about is None else (about,):
+    for x in () if about is None else about if isinstance(about, (list, tuple)) and not isinstance(about, RowsColumn) else (about,):
         if isinstance(x, RowsColumn):
-            subjects.append((x.rows.table, x.column))
+            subjects.append((x.rows.table, x.column, _called(x.rows)))
             continue
+        name = _called(x)
         if isinstance(x, Rows):
             x = x.table
         elif not hasattr(x, "submobjects") and getattr(x, "node", None) is None:
             raise TypeError(f"claim(..., about={x!r}): what shows it is something of the scene, a list of them, or a column of "
                             'rows, rows["depth"]')
-        subjects.append((x, WHOLE))
+        subjects.append((x, WHOLE, name))
     changes = () if changed is None else (changed,) if isinstance(changed, str) else tuple(changed)
     words = {k: _words(v, f"claim(..., {k}=)") for k, v in dict(model=model, valid_for=valid_for, outside=outside, value=value,
                                                                unit=unit, checked=checked).items()}
@@ -209,10 +227,10 @@ def _readers(nodes, tables: set) -> dict[SampledTable, list[int]]:
     return out
 
 
-def collected(scene, nodes, index: dict[int, int], tables) -> list[tuple[Claim, list[tuple[int, int]]]]:
-    """The claims of a core scene whose wire has `nodes`, each with its subjects as places in it: those the script says, then
+def collected(scene, nodes, index: dict[int, int], tables) -> list[tuple[Claim, list[tuple[int, int, str]]]]:
+    """The claims of a core scene whose wire has `nodes`, each with its subjects, a place in it, a column and a name: those the script says, then
     what the data on it states. Data that states the same things is one claim. `tables`: the sampled ones that are read."""
-    out = [(claim, [(index[id(n)], k) for n, k in about if id(n) in index]) for claim, about in scene._claims]
+    out = [(claim, [(index[id(n)], *of) for n, *of in about if id(n) in index]) for claim, about in scene._claims]
     alike: dict[tuple, tuple[Claim, list]] = {}
 
     def add(claim: Claim, subjects) -> None:
@@ -221,10 +239,11 @@ def collected(scene, nodes, index: dict[int, int], tables) -> list[tuple[Claim, 
 
     for i, n in enumerate(nodes):
         for claim, column in vars(n).get("claims", ()):
-            add(claim, [(i, column)])
+            add(claim, [(i, column, "")])
     if said := {t for t in tables if t in _tables} if _tables else None:
         for t, at in _readers(nodes, said).items():
-            add(_tables[t], [(i, WHOLE) for i in at])
+            for claim in _tables[t]:
+                add(claim, [(i, WHOLE, "") for i in at])
     return [*out, *alike.values()]
 
 
@@ -246,10 +265,13 @@ def write(emitter, scene) -> list[int]:
             strings("ClaimSource", s, {"Name": "name", "Version": "version", "Address": "address", "Licence": "licence"})
             found.append(fb.ClaimSourceEnd(b))
         shown = []
-        for node, column in about:
+        for node, column, name in about:
+            name = emitter.string(name) if name else None
             fb.ClaimSubjectStart(b)
             fb.ClaimSubjectAddNode(b, node)
             fb.ClaimSubjectAddColumn(b, column)
+            if name is not None:
+                fb.ClaimSubjectAddName(b, name)
             shown.append(fb.ClaimSubjectEnd(b))
         vectors = {"Sources": found, "Changed": [emitter.string(c) for c in claim.changed], "About": shown}
         vectors = {f: emitter.vector(getattr(fb, f"ClaimStart{f}Vector"), v) for f, v in vectors.items() if v}

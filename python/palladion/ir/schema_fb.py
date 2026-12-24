@@ -10336,14 +10336,24 @@ class ClaimSubject(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # ClaimSubject
+    def Name(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def ClaimSubjectStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def ClaimSubjectAddNode(builder, node):
     builder.PrependUint32Slot(0, node, 0)
 
 def ClaimSubjectAddColumn(builder, column):
     builder.PrependUint32Slot(1, column, 4294967295)
+
+def ClaimSubjectAddName(builder, name):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
 
 def ClaimSubjectEnd(builder):
     return builder.EndObject()

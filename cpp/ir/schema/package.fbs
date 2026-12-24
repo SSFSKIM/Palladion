@@ -1823,6 +1823,7 @@ table ClaimSource {
 table ClaimSubject {
   node:uint (id: 0);
   column:uint = 4294967295 (id: 1);
+  name:string (id: 2);            // what the script calls it, where it has a name there
 }
 
 /// Something a viewer will take as true, and on what grounds (root H5). For people and agents: nothing drawn depends on

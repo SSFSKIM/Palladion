@@ -30,6 +30,7 @@ def held(s: P.Scene) -> list[dict]:
         d = {k: v.decode() for k in ("Says", "Model", "Holds", "Leaves", "Value", "Unit", "Checked") if (v := getattr(c, k)())}
         d["Sources"] = [c.Sources(k).Name().decode() for k in range(c.SourcesLength())]
         d["Changed"] = [c.Changed(k).decode() for k in range(c.ChangedLength())]
+        d["Names"] = [a.Name().decode() for a in map(c.About, range(c.AboutLength())) if a.Name()]
         d["About"] = [(comp.Nodes(a.Node()).TypeName().decode(), None if a.Column() == 0xFFFFFFFF else a.Column())
                       for a in map(c.About, range(c.AboutLength()))]
         out.append({k: v for k, v in d.items() if v} | {"Grounds": c.Grounds()})
@@ -48,11 +49,30 @@ def test_a_sentence_with_its_grounds_and_what_shows_it() -> None:
     G = fb.Grounds
     assert held(s) == [
         {"Says": "The oval is here tonight.", "Model": "T96", "Holds": ".5 to 10 nPa", "Leaves": "below .5 nPa", "Value": "2.5", "Unit": "km",
-         "Checked": "to 1 %", "Changed": ["height x 2.5"], "About": [("Circle", None)], "Grounds": G.Computed},
+         "Checked": "to 1 %", "Changed": ["height x 2.5"], "About": [("Circle", None)], "Names": ["ball"], "Grounds": G.Computed},
         {"Says": "They lie this deep.", "Sources": ["USGS Earthquake Catalog", "a paper"], "Changed": ["a", "b"],
-         "About": [("Circle", None), ("Table", 1)], "Grounds": G.Measured},
+         "About": [("Circle", None), ("Table", 1)], "Names": ["ball", "rows"], "Grounds": G.Measured},
         {"Says": "Water.", "Grounds": G.LeftOut}]
     assert held(s) == held(s)  # a second wire of the scene has them once too
+
+
+def test_numbers_are_kept_as_given_and_a_thing_has_the_scripts_name_for_it() -> None:
+    s = P.Scene()
+    s.dot = P.Dot()
+    for value in (6371008.8, 5.0, np.int64(5), np.float32(.1), 3):
+        s.claim("It is so large.", "staged", about=[P.Dot(), s.dot], value=value)
+    rows = quakes()
+    s.claim("They lie this deep.", "staged", about=rows["depth"])
+    assert [c.value for c, _ in s._claims] == ["6371008.8", "5", "5", "0.1", "3", ""]
+    assert [[name for *_, name in about] for _, about in s._claims] == [["", "s.dot"]]*5 + [["rows"]]
+
+
+def test_equal_samples_of_two_sources_have_both() -> None:
+    s = P.Scene()
+    for name in ("one flat line", "another"):
+        s.add(P.Dot().shift((X.sampled(X.SampledTable(0, 1, [7, 7], source=name), X.time()), 0, 0)))
+    s.wait(1)
+    assert sorted(k["Sources"] for k in held(s)) == [["another"], ["one flat line"]]
 
 
 def test_a_group_is_what_it_holds() -> None:

@@ -24,12 +24,6 @@ using P = S::PropertyId;
 
 namespace {
 
-std::string clock(double seconds) {
-  const auto tenths = static_cast<long long>(seconds * 10 + 1e-6);
-  char b[48];
-  std::snprintf(b, sizeof b, "%lld:%02lld.%lld", tenths / 600, tenths / 10 % 60, tenths % 10);
-  return b;
-}
 std::string fixed(double v) {
   char b[32];
   std::snprintf(b, sizeof b, "%.1f", v);
@@ -453,7 +447,7 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
           (a.label == kSound ? "" : fixed(seconds(a.end) - seconds(a.start)) + " s") + " | " + cell(a.label, 40) + " | " + a.where + " | " + names + " |" + (spoken ? " " + cell(a.cue, 80) + " |" : "") + " " + cell(a.follows, 80) + " |\n";
   }
 
-  md += claims_listed(e, *pkg.composition(), drawn);
+  md += claims_listed(e, *pkg.composition(), drawn, speech);
 
   ir::Diagnostics found;
   lint(package, evaluator, found);

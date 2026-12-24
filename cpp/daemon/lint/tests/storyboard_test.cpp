@@ -335,6 +335,7 @@ TEST(Storyboard, WhatTheFilmClaimsIsListedByWhatShowsItTheOpenFirst) {
   EXPECT_FALSE(has(without, "## Claims"));
   S::ClaimT& place = claim("Its place\nis tonight's.", S::Grounds::Computed, {oval, 999});
   place.model = "T96", place.holds = ".5 to 10 nPa", place.leaves = "below .5", place.changed = {"height x 2.5", "slowed"};
+  place.about[0]->name = "tonight";
   claim("Its look.", S::Grounds::Staged, {oval, late});
   claim("Water.", S::Grounds::LeftOut, {});
   claim("It weighs so much.", S::Grounds::Measured, {late}).value = "3";
@@ -343,17 +344,36 @@ TEST(Storyboard, WhatTheFilmClaimsIsListedByWhatShowsItTheOpenFirst) {
   data.unit = "K", data.sources.push_back(std::make_unique<S::ClaimSourceT>());
   data.sources[0]->name = "ERA5", data.sources[0]->licence = "CC BY 4.0";
   const std::string md = markdown(p), listed = md.substr(md.find("## Claims"), md.find("## Findings") - md.find("## Claims"));
-  EXPECT_TRUE(has(listed, "5 claims, 1 open")) << listed;
+  EXPECT_TRUE(has(listed, "5 claims: 1 open, 1 outside the range of its model, 1 changed on purpose, 1 staged.")) << listed;
   // The late panel first, for its open claim; what is said of two things is written once.
   EXPECT_TRUE(has(listed, "\"late\", scene.py:")) << listed;
   EXPECT_TRUE(has(listed, "Cells: 2.\n\n1. **Open.** Measured: \"It weighs so much.\", 3 kg\n2. Staged: \"Its look.\"\n")) << listed;
+  EXPECT_TRUE(has(listed, "### `tonight` (Path \"oval\", scene.py:")) << listed;
   EXPECT_TRUE(has(listed, "Cells: 1.\n\n3. Computed: \"Its place is tonight's.\"\n   - Model: T96\n   - Valid for: .5 to 10 nPa\n"
                           "   - Outside that here: below .5\n   - Changed on purpose: height x 2.5\n   - Changed on purpose: slowed\n"
                           "- See 2: \"Its look.\"\n")) << listed;
-  EXPECT_TRUE(has(listed, "### Of nothing named on screen\n\n4. Left out: \"Water.\"\n")) << listed;
-  EXPECT_TRUE(has(listed, "No cell shows it.\n\n5. In K\n   - Source: ERA5; CC BY 4.0\n")) << listed;
+  EXPECT_TRUE(has(listed, "### Of nothing named on screen\n\n5. Left out: \"Water.\"\n")) << listed;
+  EXPECT_TRUE(has(listed, "No cell shows it.\n\n4. In K\n   - Source: ERA5; CC BY 4.0\n")) << listed;
   // Nothing else of the storyboard says otherwise for them.
   EXPECT_EQ(md.substr(0, md.find("\n## Claims")), without.substr(0, without.find("\n## Findings")));
+}
+
+TEST(Storyboard, WhatBecameSomethingElseIsStillSeenAndFiguresSaidWithoutAClaimAreListed) {
+  et::Package p;
+  const std::uint32_t to = panel(p, 0, 0, 1, 1), grow = p.frames(kSecond), voice = p.fixed(3 * palladion::eval::kFlicksPerSecond, "voice");
+  p.base(to, P::Visible, constant({0}));
+  const std::uint32_t drawn = morph(p, to, grow);
+  p.base(drawn, P::FillOpacity, constant({1}));
+  p.t().root = p.seq({grow, voice});
+  auto one = std::make_unique<S::ClaimT>();
+  one->says = "It becomes this.", one->grounds = S::Grounds::Staged;
+  one->about.push_back(std::make_unique<S::ClaimSubjectT>()), one->about.back()->node = to;
+  p.pkg->composition->claims.push_back(std::move(one));
+  lint::test::narrate(p, voice, true);
+  const std::string md = markdown(p);
+  EXPECT_FALSE(has(md, "No cell shows it.")) << md;
+  EXPECT_TRUE(has(md, "### Said and shown without a claim\n")) << md;
+  EXPECT_TRUE(has(md, "\n- Said at 0:01.5: \"Half, then a quarter.\"\n")) << md;
 }
 
 TEST(Storyboard, ThingsOfWhichTheSameIsClaimedAreListedTogether) {
