@@ -942,6 +942,16 @@ void Engine::add(EngineJob job) {
   }
 }
 
+void Engine::extend(JobId job, std::uint32_t stream, StreamMore more) {
+  Event e;
+  e.kind = Event::Kind::Extend;
+  e.job = job;
+  e.stream = stream;
+  e.value = more.positions;
+  e.flag = more.last;
+  post(e);
+}
+
 void Engine::cancel(JobId job) {
   Event e;
   e.kind = Event::Kind::Cancel;
@@ -1092,7 +1102,7 @@ bool Engine::fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) c
   if (spec.cls == Class::Master) room -= c.reserveForm == ReserveForm::Standing ? std::min(room, c.reserveBytes) : 0;
   else if (c.reserveForm != ReserveForm::None && c.reserveBytes) room = std::min(room, c.reserveBytes);
   std::uint64_t most = 0;  // of its frames at once
-  for (const StreamSpec& s : spec.streams) most += std::min(s.positions, spec.window);
+  for (const StreamSpec& s : spec.streams) most += s.open ? spec.window : std::min(s.positions, spec.window);
   // One runs, the others are ready behind it. Until its time is known, one ready frame is taken to be enough.
   const std::uint64_t n = std::min(most, 1 + (gpuNs ? (kAheadNs + gpuNs - 1) / gpuNs : 1));
   return !n || need <= room / n;
@@ -1717,7 +1727,8 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
     keep = false;
   } else if (pick != picks.keep.end()) {
     keep = pick->second;
-  } else if (j.job.spec.cls == Class::Master || j.job.spec.streams[a.stream - j.firstStream].positions > 1) {
+  } else if (const StreamSpec& s = j.job.spec.streams[a.stream - j.firstStream];
+             j.job.spec.cls == Class::Master || s.positions > 1 || s.open) {
     const auto [first, last] = wants_.equal_range(key);
     keep = !again && std::all_of(first, last, [&](const auto& w) { return w.second == at; });
   }

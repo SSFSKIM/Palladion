@@ -118,6 +118,8 @@ const char* name(Mutation m) {
     case Mutation::LayoutEndsJob: return "layout-ends-job";
     case Mutation::SpareEndsJob: return "spare-ends-job";
     case Mutation::WaitSkipsRestart: return "wait-skips-restart";
+    case Mutation::PrepareWhileRunning: return "prepare-while-running";
+    case Mutation::DryStreamEnds: return "dry-stream-ends";
     case Mutation::KeepFinishedClaims: return "keep-finished-claims";
     case Mutation::GenerationStartsOver: return "generation-starts-over";
     case Mutation::LoadRefusedAsBudget: return "load-refused-as-budget";
@@ -375,6 +377,7 @@ const char* name(Event::Kind k) {
     case Event::Kind::HoldReleased: return "hold-released";
     case Event::Kind::Tick: return "tick";
     case Event::Kind::LetGoIdle: return "let-go-idle";
+    case Event::Kind::Extend: return "extend";
   }
   return "?";
 }
@@ -1412,6 +1415,7 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
     case Event::Kind::Fail: onFail(e); break;
     case Event::Kind::HoldReleased: onHoldReleased(e); break;
     case Event::Kind::LetGoIdle: letGoIdle(); break;
+    case Event::Kind::Extend: onExtend(e); break;
   }
   // A frame-less effect can finish a return too. Recheck a parked Device judgement on its answer.
   if ((!bindPending_.empty() || ticketWaiters_) && e.kind != Event::Kind::Reclaimed && e.kind != Event::Kind::Tick &&
@@ -1448,6 +1452,7 @@ void Core::onAddJob(const Event& e) {
     st.index = s;
     st.positions.resize(e.spec.streams[s].positions);
     st.ring = e.spec.streams[s].ring;
+    st.open = e.spec.streams[s].open;
     st.surfaces.assign(st.ring, Stream::Surf::Free);
     st.surfaceOwner.assign(st.ring, 0);
     j.streams.push_back(std::uint32_t(streams_.size()));
@@ -1474,6 +1479,19 @@ void Core::onFail(const Event& e) {
 void Core::onCancel(const Event& e) {
   auto it = jobs_.find(e.job);
   if (it != jobs_.end()) stopJob(it->second, Failure::Cancelled, "cancelled");
+}
+
+// More of an open stream. The job may have ended meanwhile, or be ending: then nobody draws them.
+void Core::onExtend(const Event& e) {
+  const auto it = jobs_.find(e.job);
+  if (it == jobs_.end() || it->second.stopped || e.stream >= it->second.streams.size()) return;
+  Stream& st = streams_[it->second.streams[e.stream]];
+  if (!st.open) return;
+  if (e.value > st.positions.size()) {
+    st.positions.resize(e.value);
+    orderStands_ = false;
+  }
+  st.open = !e.flag;
 }
 
 void Core::onDescribed(const Event& e) {
@@ -3323,6 +3341,15 @@ void Core::onSubmitted(const Event& e) {
     a->outstanding.insert(e.serial);
     a->serials.insert(e.serial);
     jobs.insert(a->job);
+    if (config_.mutation == Mutation::PrepareWhileRunning) {
+      Effect x;
+      x.kind = Effect::Kind::Prepare;
+      x.att = en.att, x.unit = en.unit, x.round = en.round;
+      x.frame = u.frame;
+      x.req = next();
+      ++a->leases;
+      emit(x);
+    }
     if (u.spec.publishes)
       for (const auto& [key, gen] : a->claims)
         if (key == *u.spec.publishes) {
@@ -5381,7 +5408,7 @@ void Core::finishStreams() {
     Stream& st = streams_[si];
     if (st.finishing || st.committing) continue;
     const Job& j = jobs_.at(st.job);
-    const bool complete = st.head >= st.positions.size();
+    const bool complete = st.head >= st.positions.size() && (!st.open || config_.mutation == Mutation::DryStreamEnds);
     if (!complete && !j.stopped) continue;
     st.finishing = true;
     Effect f;
@@ -5681,6 +5708,12 @@ std::uint32_t Core::committed(JobId id, std::uint32_t stream) const {
   return streams_[it->second.streams[stream]].committed;
 }
 
+std::uint32_t Core::positions(JobId id, std::uint32_t stream) const {
+  const auto it = jobs_.find(id);
+  if (it == jobs_.end() || stream >= it->second.streams.size()) return 0;
+  return std::uint32_t(streams_[it->second.streams[stream]].positions.size());
+}
+
 bool Core::attemptDead(AttemptId id) const {
   const Attempt* a = attempt(id);
   return !a || a->death != Death::None;
@@ -5771,8 +5804,9 @@ std::string Core::waitHolds() const {
   return {};
 }
 
-bool Core::quiescent() const {
-  if (!openJobs_.empty()) return false;
+bool Core::quiescent() const { return openJobs_.empty() && atRest(); }
+
+bool Core::atRest() const {
   // Every request answered (trust marks, room waiters, allocations, flushes) and every submission final: nothing the
   // layer or a sink can still call back about.
   if (!pending_.empty() || !holds_.empty()) return false;
@@ -5851,6 +5885,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   }
   for (const Stream& st : streams_) {
     h(st.head);
+    h(std::uint64_t(st.positions.size()) << 1 | st.open);
     h(st.committing | st.draining << 1 | st.finishing << 2 | st.finished << 3);
     h(st.lastRound ^ 0x1a570000ull);
     h(st.drainReq);
