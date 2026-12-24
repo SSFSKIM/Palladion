@@ -60,22 +60,6 @@ class TestStore final : public loop::ResidentStore {
     grouped(*set);
     return set;
   }
-  std::shared_ptr<const loop::ResidentSet> join(std::span<const std::shared_ptr<const loop::ResidentSet>> parts) override {
-    auto all = std::make_shared<Set>();
-    std::shared_ptr<const loop::ResidentSet> only;
-    std::size_t some = 0;
-    for (const auto& part : parts) {
-      if (!part) continue;
-      ++some, only = part;
-      const Set& set = dynamic_cast<const Set&>(*part);
-      for (const std::uint32_t place : set.places) {
-        const auto at = std::ranges::find(all->entries, set.entries[place]);
-        all->places.push_back(std::uint32_t(at - all->entries.begin()));
-        if (at == all->entries.end()) all->entries.push_back(set.entries[place]);
-      }
-    }
-    return some < 2 ? only : all;
-  }
   std::uint64_t sampler(const gpu::SamplerDesc& s) const override { return device_.samplerHandle(s); }
   static const auto& range(const loop::ResidentSet& set, std::uint32_t place = 0) {
     return dynamic_cast<const Set&>(set).entries.at(place)->range;
