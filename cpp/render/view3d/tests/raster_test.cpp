@@ -231,10 +231,11 @@ TEST(TileNodes, MoreLayersThanABufferHoldsAreDrawnInBands) {
   for (std::uint32_t bands = 2; bands < 6; ++bands) EXPECT_GT(of((most + 1) * bands).count, bands);
   EXPECT_EQ(of(most * tile_step::kMostBands).count, tile_step::kMostBands);
   EXPECT_EQ(of(most * tile_step::kMostBands * 2).count, tile_step::kMostBands);  // which may still do
-  // A device whose buffers may be larger than a frame should take: 30 layers of a 2160p picture.
+  // A device whose buffers may be larger than a frame should take: 30 layers of a 2160p picture, four samples a pixel.
   for (const std::uint64_t device : {0ull, 9ull << 30}) {
-    const auto many = tile_step::bands_of(30ull * 3840 * 2160, device);
-    EXPECT_GT(many.count, 4u);
+    const auto many = tile_step::bands_of(30ull * 4 * 3840 * 2160, device);
+    EXPECT_GE(many.nodes * many.count, 40ull * 3840 * 2160 * 3);
+    EXPECT_LT(many.count, tile_step::kMostBands / 2);
     EXPECT_LE(many.nodes * 20, 1ull << 30);
   }
 }

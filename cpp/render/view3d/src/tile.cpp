@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 
 #include "palladion/graph/graph.h"
@@ -170,7 +171,8 @@ void upload(const CpuContext& c) {
     std::memcpy(c.stream[slot].data(), data.data(), data.size_bytes());
     written += data.size_bytes();
   };
-  Report report{};
+  const auto made = std::make_unique<Report>();  // a quarter of a megabyte: more than some threads' stacks spare
+  Report& report = *made;
   const Split split = split_of(c.sizes);
   for (BandCounters& band : std::span(report.bands).first(c.sizes.bands)) {
     for (Stripe& s : band.stripes) s.nodes.capacity = U(split.stripe);
@@ -191,7 +193,8 @@ void upload(const CpuContext& c) {
 
 Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
-  Report r{};
+  const auto read = std::make_unique<Report>();
+  Report& r = *read;
   if (!words.empty() && words[0].size() >= kReport) std::memcpy(&r, words[0].data(), kReport);
   if (r.truncated || !r.samples.capacity) {
     j.overflowed(NodeRecords, kUnmeetableDemand);
