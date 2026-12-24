@@ -88,11 +88,14 @@ def test_the_tracer_emits_what_the_table_states() -> None:
         if "variadic" in row["flags"]:
             assert len(e.args) % 2 == 0 and e.type == E.Type.Tuple
             continue
+        if "of_grid" in row["flags"]:  # a place, of one number or more, and a moment
+            assert len(e.args) >= 2 and e.type == E.Type.F64
+            continue
         assert len(e.args) == row["arity"], row["name"]
         for arg, want in zip(e.args, row["operands"]):
             assert want == "any" and arg.type in (E.Type.F64, E.Type.Bool) or type_name[arg.type] == want, row["name"]
         assert row["result"] == "any" or type_name[e.type] == row["result"], row["name"]
-        assert ("resource" in row["flags"]) == (e.op in (E.Op.Sampled, E.Op.Field)), row["name"]  # reads a package resource
+        assert ("resource" in row["flags"]) == (e.op == E.Op.Sampled), row["name"]  # reads a package resource
 
 
 # ---------------------------------------------------------------- evaluation through pld-ir
