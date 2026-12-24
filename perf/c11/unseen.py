@@ -86,29 +86,30 @@ GPU = dict(gpu="utilization.gpu", encoder="utilization.encoder", watts="power.dr
 
 
 def ticks():
-    """Idle processor seconds of the machine since it started, and the busy ones of each thread of this user's but our own: {(process, thread, name): s}."""
+    """Processor seconds since the machine started: idle ones, and those of each process of this build and each of its threads, {(process,): s, (process, thread): s}."""
     second, busy = os.sysconf("SC_CLK_TCK"), {}
+    spent = lambda stat: sum(map(int, stat.read_text().rsplit(")", 1)[1].split()[11:13]))/second
     for process in Path("/proc").iterdir():
         try:
-            if process.name.isdigit() and process.name != str(os.getpid()) and process.stat().st_uid == os.getuid():
-                for thread in (process/"task").iterdir():
-                    name, rest = (thread/"stat").read_text().split("(", 1)[1].rsplit(")", 1)
-                    busy[process.name, thread.name, name] = sum(map(int, rest.split()[11:13]))/second
-        except OSError:  # it ended
+            if process.name.isdigit() and Path(os.readlink(process/"exe")).parent == suite.BIN:
+                busy[process.name,] = spent(process/"stat")  # with its threads that ended
+                busy.update({(process.name, thread.name): spent(thread/"stat") for thread in (process/"task").iterdir()})
+        except OSError:  # it ended, or is another user's
             continue
     return sum(map(int, Path("/proc/stat").read_text().split("\n", 1)[0].split()[4:6]))/second, busy
 
 
-def busiest(looks):
-    """(seconds, name) of the thread that worked longest from the first of the looks to the last look it was in."""
+def worked(looks):
+    """Seconds that this build's processes worked from the first of the looks on, each to the last look it was in, and that the busiest of their threads did."""
     first, last = looks[0], {k: s for look in looks for k, s in look.items()}
-    return max(((s-first.get(k, 0), k[2]) for k, s in last.items()), default=(0, None))
+    since = {k: s-first.get(k, 0) for k, s in last.items()}
+    return sum(s for k, s in since.items() if len(k) == 1), max((s for k, s in since.items() if len(k) == 2), default=0)
 
 
 @contextmanager
 def load():
-    """What the machine does meanwhile, filled in at the end: means of the GPU's own counters, processors at work, and the busiest
-    thread with its share of the time. One near 1 is what everything else waits for."""
+    """What the machine does meanwhile, filled in at the end: means of the GPU's own counters, how many processors this build keeps
+    at work and how many all others do, and its busiest thread's share of the time. One near 1 is what everything else waits for."""
     found, looks, done = {}, [], Event()
 
     def look():
@@ -129,9 +130,9 @@ def load():
         gpu.terminate()
         rows = [[float(v) for v in line.split(",")] for line in gpu.communicate()[0].splitlines() if line.count(",") == len(GPU)-1]
         wall = looks[-1][0] - looks[0][0]
-        seconds, name = busiest([b for _, _, b in looks])
-        found.update({k: round(mean(v), 1) for k, v in zip(GPU, zip(*rows))}, looks=len(rows), processors=round(os.cpu_count() - (looks[-1][1]-looks[0][1])/wall, 2),
-                     thread=name, thread_share=round(seconds/wall, 2))
+        ours, thread = worked([b for _, _, b in looks])
+        found.update({k: round(mean(v), 1) for k, v in zip(GPU, zip(*rows))}, looks=len(rows), processors=round(ours/wall, 2),
+                     others=round(max(0, os.cpu_count() - (looks[-1][1]-looks[0][1])/wall - ours/wall), 2), thread=round(thread/wall, 2))
 
 
 def shot(source, directory, env, size, watched=False, flags=()):
@@ -150,7 +151,8 @@ def shot(source, directory, env, size, watched=False, flags=()):
         kept = directory/"written"  # the change is built into the same place
         shutil.copytree(directory/"out", kept, ignore=shutil.ignore_patterns("*.mp4"))
         package, = [p for p in (kept/"scene.film.json", kept/"scene.pldn") if p.exists()][:1]
-        if size not in WHOLE:
+        row["package"] = package.name
+        if size not in WHOLE or flags:  # what the command made was made without them
             row["first"] = video(package, directory/"master.mp4", env, size, *flags)
         # The command, or that one, made this very video in this daemon, so each of these is a later one.
         row["masters"] = [video(package, directory/"master.mp4", env, size, *flags) for _ in range(2)]
@@ -190,6 +192,11 @@ def read(which, directory, sizes, names=None, watched=False, sharp=False):
                     rows[name] = shot(SETS/which/name, directory/size/name, dict(env, TMPDIR=str(own)), size, watched, flags)
                     (directory/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
                     print(size, name, json.dumps(rows[name]), flush=True)
+                for name, row in rows.items() if size in WHOLE else ():  # once more, now that this daemon has made all the others
+                    if len(row.get("masters", ())) == 2:
+                        for _ in range(2):  # the first opens its scene anew, as the first of all did
+                            row["used"] = video(directory/size/name/"written"/row["package"], directory/size/name/"master.mp4", env, size, *flags)
+                        print(size, name, "after all the others", row["used"]["seconds"], flush=True)
             finally:
                 executor.stop_private(suite.BIN/"palladion", env)
     record["complete"] = True
@@ -281,21 +288,28 @@ def settle(record, size, passes):
             record.setdefault("passes", {})[name] = found
 
 
-def pack(which, directories):
-    """Readings of the same tree and host, a size each, as the set's record: reading.json and pictures.json."""
+def pack(which, directories, name="reading"):
+    """Readings of the same tree and host, a size or some of its shots each, as the set's record: NAME.json, and pictures.json, named alike."""
+    require(name.startswith("reading"), "a name that starts with reading")
     found = [json.loads((d/"reading.json").read_text()) for d in directories]
-    same = lambda r: {k: r.get(k) for k in ("set", "shots", "gpu", "flags")}
+    same = lambda r: {k: r.get(k) for k in ("set", "gpu", "flags")}
     require(all(r["complete"] and same(r) == same(found[0]) for r in found), "not one set's readings")
-    record = dict(found[0], sizes={size: rows for r in found for size, rows in r["sizes"].items()})
-    record["commits"] = {size: r["commit"] for r in found for size in r["sizes"]}
+    read_ = {n: a for r in found for n, a in r["shots"].items()}
+    record = dict(found[0], shots={n: a for n, a in json.loads((SETS/which/"set.json").read_text())["shots"].items() if n in read_}, sizes={}, commits={})
     del record["commit"]
+    for r in found:
+        for size, rows in r["sizes"].items():
+            require(record["commits"].setdefault(size, r["commit"]) == r["commit"], f"{size}: two trees")
+            packed = record["sizes"].setdefault(size, {})
+            require(not packed.keys() & rows.keys(), f"{size}: read twice: {sorted(packed.keys() & rows.keys())}")
+            packed.update(rows)
     settle(record, WHOLE[0], [json.loads(p.read_text()) for d in directories for p in sorted(d.glob("again-*.json"))])
-    (SETS/which/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
+    (SETS/which/f"{name}.json").write_text(json.dumps(record, indent=1) + "\n")
     seen = [json.loads(p.read_text()) for d in directories for p in sorted(d.glob("pictures-*.json"))]
     if seen:
         rows = [dict(shot=n, rows=[r for part in seen for s in part if s["shot"] == n for r in s["rows"]],
                      package_bytes=max((s["package_bytes"] for part in seen for s in part if s["shot"] == n), default=0)) for n in record["shots"]]
-        (SETS/which/"pictures.json").write_text(json.dumps(rows, sort_keys=True, separators=(",", ":")) + "\n")
+        (SETS/which/name.replace("reading", "pictures")).with_suffix(".json").write_text(json.dumps(rows, sort_keys=True, separators=(",", ":")) + "\n")
 
 
 def five_minutes(row):
@@ -331,18 +345,55 @@ def table(record):
         for name in (n for n, a in record["shots"].items() if a["family"] == family):
             row = small[name]
             first = row["masters"][0] if row.get("masters") else None
-            waits = [f(row.get(k)) for k in ("nothing", "changed") for f in (lambda r: r and r["wall_s"], lambda r: r and r["wall_s"]-r["plan_s"]-r["draw_s"]-r["join_s"])]
+            waits = [f(row.get(k)) for k in ("nothing", "changed") for f in (lambda r: r and r["wall_s"], script)]
             out.append(f"| `{name}` | {cell(first and first['frames']/first['fps'], '.0f')} | {cell(first and first['rendered']/first['frames'], '.0%')} | "
                        f"{cell(five_minutes(row), '.1f')} | {cell(five_minutes(large[name]), '.1f')} | " + " | ".join(cell(w, '.1f') for w in waits) + " |")
     return out
 
 
+def again(judged, later, sharp):
+    """A later landing's page: five minutes of each family, then a video of each shot, as `judged` had them, as a user of the `later`
+    one gets them, and without the blur that it gives 3D. Shots without 3D are the same `sharp`."""
+    small, large = WHOLE[0], "3840x2160"
+    bare = {n: dict(r, masters=r["masters"][-1:]*2) for n, r in sharp["sizes"][small].items()}  # the first of the two made its pipelines too
+    without = dict(later, sizes={small: {**later["sizes"][small], **bare}})
+    out = ["| Seconds for five minutes | Aim | the forty-seventh | **the forty-eighth** | without blur | 4K, the forty-seventh | 4K |", "|---|---:|---:|---:|---:|---:|---:|"]
+    old, new, still, wide, wider = score(judged, small), score(later, small), score(without, small), score(judged, large), score(later, large)
+    blurred = {later["shots"][n]["family"] for n in sharp["shots"] if n != "orbits"}
+    for family, about in AIMS.items():
+        out.append(f"| {family} | {about['aim']} | {old[family]['seconds']:.1f} | **{new[family]['seconds']:.1f}** | {format(still[family]['seconds'], '.1f') if family in blurred else 'has none'} | "
+                   f"{wide[family]['seconds']:.0f} | {wider[family]['seconds']:.0f} |")
+    took = lambda r: mean(m["seconds"] for m in r["masters"]) if len(r.get("masters", ())) == 2 else None
+    cell = lambda v: "–" if v is None else f"{v:.1f}"
+    out += ["", "| Seconds a video | the forty-seventh | **the forty-eighth** | without blur | blur costs | 4K, the forty-seventh | 4K |", "|---|---:|---:|---:|---:|---:|---:|"]
+    for name, row in later["sizes"][small].items():
+        one = took(bare[name]) if name in bare and name != "orbits" else None
+        out.append(f"| `{name}` | {cell(took(judged['sizes'][small][name]))} | **{cell(took(row))}** | {cell(one)} | {f'{took(row)/one:.1f} times' if one else '–'} | "
+                   f"{cell(took(judged['sizes'][large][name]))} | {cell(took(later['sizes'][large][name]))} |")
+    out += ["", "| Whole command, s | from nothing | of it script and package | after the change | of it script and package |", "|---|---:|---:|---:|---:|"]
+    for name, row in later["sizes"][small].items():
+        pairs = [[f(r["sizes"][small][name].get(k)) for r in (judged, later)] for k in ("nothing", "changed") for f in (lambda r: r and r["wall_s"], script)]
+        out.append(f"| `{name}` | " + " | ".join(f"{cell(a)} → {cell(b)}" for a, b in pairs) + " |")
+    return out
+
+
+def script(whole):
+    """Seconds of a whole command before the renderer is asked for a picture."""
+    return whole and whole["wall_s"]-whole["plan_s"]-whole["draw_s"]-whole["join_s"]
+
+
+def slowed(record):
+    """{shot: seconds of its videos, and of the one after all the other shots} where the two are more than a tenth apart: the
+    daemon keeps something of what it made before, and the reading depends on its order."""
+    pairs = {n: (mean(m["seconds"] for m in r["masters"]), r["used"]["seconds"]) for n, r in record["sizes"].get(WHOLE[0], {}).items() if "used" in r}
+    return {n: (round(a, 2), b) for n, (a, b) in pairs.items() if max(a, b) > 1.1*min(a, b)}
+
+
 def loads(record):
     """What each shot leaves idle, where a reading watched it."""
     rows = [(size, n, r["load"]) for size, shots in record["sizes"].items() for n, r in shots.items() if "load" in r]
-    return ["| Shot | A video, s | GPU | Encoder | Power, W | Clock, MHz | Processors at work | Busiest thread, share of the time |", "|---|---:|---:|---:|---:|---:|---:|---|",
-            *(f"| `{n}`, {size.split('x')[1]}p | {r['seconds']:.1f} | {r['gpu']:.0f}% | {r['encoder']:.0f}% | {r['watts']:.0f} | {r['mhz']:.0f} | {r['processors']:.1f} | "
-              f"`{r['thread']}` {r['thread_share']:.0%} |" for size, n, r in rows)] if rows else []
+    return ["| Shot | A video, s | GPU | Encoder | Power, W | Clock, MHz | Processors at work | of others | Busiest thread |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+            *(f"| `{n}`, {size.split('x')[1]}p | {r['seconds']:.1f} | {r['gpu']:.0f}% | {r['encoder']:.0f}% | {r['watts']:.0f} | {r['mhz']:.0f} | {r['processors']:.1f} | {r['others']:.1f} | {r['thread']:.0%} |" for size, n, r in rows)] if rows else []
 
 
 def compared(record, seen):
@@ -378,6 +429,10 @@ if __name__ == "__main__":
     p = sub.add_parser("pack", help="readings of one tree as the set's record")
     p.add_argument("set")
     p.add_argument("directories", type=Path, nargs="+")
+    p.add_argument("--name", default="reading", help="another reading of the set, beside the one it was judged by")
+    p = sub.add_parser("again", help="a later landing's tables beside the reading that a set was judged by")
+    p.add_argument("set")
+    p.add_argument("names", nargs=2, metavar="NAME", help="the records: as delivered, and without blur")
     p = sub.add_parser("score", help="a reading's figures by family")
     p.add_argument("directory", type=Path)
     args = parser.parse_args()
@@ -389,11 +444,15 @@ if __name__ == "__main__":
     elif args.command == "pictures":
         pictures(args.directory.resolve(), args.jobs, args.shots)
     elif args.command == "pack":
-        pack(args.set, args.directories)
+        pack(args.set, args.directories, args.name)
+    elif args.command == "again":
+        judged, later, sharp = (json.loads((SETS/args.set/f"{n}.json").read_text()) for n in ("reading", *args.names))
+        print(*again(judged, later, sharp), "", *loads(later), sep="\n")
     else:
         record, seen = json.loads((args.directory/"reading.json").read_text()), args.directory/"pictures.json"
         if len(record["sizes"]) == 2:
             print(*families(record), "", *table(record), "", *(compared(record, json.loads(seen.read_text())) if seen.exists() else ()), sep="\n")
         print(*loads(record), "", sep="\n")
+        print("After all the other shots a tenth slower or quicker:", slowed(record) or "none", "\n")
         print(json.dumps({size: dict(speed=score(record, size), **(dict(pictures=accuracy(record, json.loads(seen.read_text()), size)) if seen.exists() else {}))
                           for size in record["sizes"]}, indent=1))

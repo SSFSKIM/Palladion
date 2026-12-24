@@ -103,7 +103,7 @@ class Reader {
           points.resize(g->points()->size());
           if (!points.empty()) std::memcpy(points.data(), g->points()->Data(), points.size() * sizeof(Vec2));
         }
-        r.geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(points)));
+        r.geometry = GeometryRef::generated(make_path32(verbs, points, g->widths() ? std::vector<float>(g->widths()->begin(), g->widths()->end()) : std::vector<float>{}));
         break;
       }
       default:
@@ -374,6 +374,7 @@ std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
     g.verbs.assign(r.geometry.path->verbs.begin(), r.geometry.path->verbs.end());
     g.points.resize(r.geometry.path->points.size());
     if (!g.points.empty()) std::memcpy(g.points.data(), r.geometry.path->points.data(), g.points.size() * sizeof(Vec2));
+    g.widths.assign(r.geometry.path->widths.begin(), r.geometry.path->widths.end());
     d->geometry.Set(std::move(g));
   }
   d->transform = affine2f(r.transform);
@@ -556,6 +557,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         g.domain = vec4f(k.domain);
         draw->geometry.Set(std::move(g));
       }
+      if (!r.maps.empty()) throw std::invalid_argument("a snapshot holds no images on surfaces");
       for (const Pose& p : r.model) draw->model.push_back(mat4f(seen_from(p, t->origin)));
       draw->material = std::make_unique<S::MaterialT>();
       draw->material->base_color = vec4f(r.material.base_color);

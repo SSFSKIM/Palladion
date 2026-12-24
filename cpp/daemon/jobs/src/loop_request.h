@@ -14,7 +14,6 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
-#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -40,10 +39,9 @@ struct Drawing {
   bool two_views = false;
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
-  // The plain one's by the groups a preset chose, being made since the first request for one that will draw. The process's
-  // end waits for no thread of it (palladiond.cpp).
-  using Pipelines = std::shared_future<std::shared_ptr<const graph::Pipelines>>;
-  std::map<std::string, Pipelines> pipelines;
+  // The plain one's by the groups a preset chose, being made since the first request for one that will draw, beside the
+  // frames (graph::Pipelines::begin). The process's end waits for no thread of it (palladiond.cpp).
+  std::map<std::string, std::shared_ptr<const graph::Pipelines>> pipelines;
 };
 
 // Who is in the loop: requests, side by side, or one thread alone, which may then empty or replace what they share. Nobody
@@ -163,7 +161,7 @@ class LoopRequest {
 
  private:
   std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot&, bool flat = false) const;
-  Drawing::Pipelines pipelines() const;
+  std::shared_ptr<const graph::Pipelines> pipelines() const;
   Laps* const laps_;
   const bool draws_3d_;
   const std::uint64_t errors_;

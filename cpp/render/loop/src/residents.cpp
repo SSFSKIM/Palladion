@@ -5,6 +5,7 @@
 #include <exception>
 #include <numeric>
 #include <stdexcept>
+#include <unordered_set>
 #include <utility>
 
 namespace palladion::render::loop {
@@ -24,10 +25,11 @@ struct Residents::Content {
 
 struct Residents::Set final : ResidentSet {
   const Residents* store = nullptr;
-  std::vector<std::shared_ptr<Content>> contents;  // by place, as `ranges.needs`
+  std::vector<std::shared_ptr<const Set>> parts;               // of a joined set, none of them joined itself
+  std::vector<std::shared_ptr<Content>> contents;              // by place, as `ranges.needs`
   std::vector<std::shared_ptr<const ResidentLoader>> loaders;  // by place
-  std::vector<std::uint32_t> places;               // by the request's index
-  std::vector<ResidentRequest> asked;              // with no loaders
+  std::vector<std::uint32_t> places;                           // by the request's index
+  std::vector<ResidentRequest> asked;                          // with no loaders, and none in a joined set
   RangeSet ranges;
 
   std::size_t size() const override { return contents.size(); }
@@ -181,7 +183,35 @@ std::vector<std::shared_ptr<const Residents::Set>> Residents::known() const {
   std::vector<std::shared_ptr<const Set>> out;
   for (const auto& [h, s] : sets_)
     if (auto set = s.lock()) out.push_back(std::move(set));
+  for (const auto& [k, s] : joined_)
+    if (auto set = s.lock()) out.push_back(std::move(set));
   return out;
+}
+
+void Residents::seal(Set& set, bool unmapped) const {
+  std::uint64_t bytes = 0, staging = 0;
+  set.ranges.needs.reserve(set.contents.size());
+  for (const auto& c : set.contents) {
+    // What the layer charges: the range and its staged copy are each rounded alike.
+    const std::uint64_t charge = dev_.stagingCharge(c->layout.bytes);
+    const bool stage = unmapped || c->layout.texture.format != gpu::Format::Undefined;
+    set.ranges.needs.push_back({c->id, charge, stage, stage ? copyNs(charge) : 0, c->layout.writeNs});
+    bytes += charge;
+    if (stage) staging = std::max(staging, charge);
+  }
+  if (bytes + staging <= limit_) return;
+  // It will end its job: say of what it is made.
+  std::vector<std::size_t> largest(set.contents.size());
+  std::iota(largest.begin(), largest.end(), std::size_t(0));
+  const std::size_t n = std::min<std::size_t>(3, largest.size());
+  std::partial_sort(largest.begin(), largest.begin() + n, largest.end(), [&](std::size_t a, std::size_t b) {
+    return set.contents[a]->layout.bytes > set.contents[b]->layout.bytes;
+  });
+  for (std::size_t i = 0; i < n; ++i) {
+    const Content& c = *set.contents[largest[i]];
+    set.ranges.what += (i ? ", " : "") + c.key.layout + " " + set.loaders[largest[i]]->name(c.key.content) + " of " +
+                       std::to_string(c.layout.bytes) + " bytes";
+  }
 }
 
 std::shared_ptr<const ResidentSet> Residents::request(std::span<const ResidentRequest> requests) {
@@ -207,34 +237,53 @@ std::shared_ptr<const ResidentSet> Residents::request(std::span<const ResidentRe
   for (const ResidentRequest& r : requests) set->asked.push_back({r.layout, r.version, r.usage, r.contents, nullptr});
   for (const bool wait : {false, true})
     for (std::size_t i = 0; i < set->contents.size(); ++i) measure(*set->loaders[i], *set->contents[i], wait);
-  const bool unmapped = staged();
-  std::uint64_t bytes = 0, staging = 0;
-  set->ranges.needs.reserve(set->contents.size());
-  for (const auto& c : set->contents) {
-    // What the layer charges: the range and its staged copy are each rounded alike.
-    const std::uint64_t charge = dev_.stagingCharge(c->layout.bytes);
-    const bool stage = unmapped || c->layout.texture.format != gpu::Format::Undefined;
-    set->ranges.needs.push_back({c->id, charge, stage, stage ? copyNs(charge) : 0});
-    bytes += charge;
-    if (stage) staging = std::max(staging, charge);
-  }
-  if (bytes + staging > limit_) {  // it will end its job: say of what it is made
-    std::vector<std::size_t> largest(set->contents.size());
-    std::iota(largest.begin(), largest.end(), std::size_t(0));
-    const std::size_t n = std::min<std::size_t>(3, largest.size());
-    std::partial_sort(largest.begin(), largest.begin() + n, largest.end(), [&](std::size_t a, std::size_t b) {
-      return set->contents[a]->layout.bytes > set->contents[b]->layout.bytes;
-    });
-    for (std::size_t i = 0; i < n; ++i) {
-      const Content& c = *set->contents[largest[i]];
-      set->ranges.what += (i ? ", " : "") + c.key.layout + " " + set->loaders[largest[i]]->name(c.key.content) + " of " +
-                          std::to_string(c.layout.bytes) + " bytes";
-    }
-  }
+  seal(*set, staged());
   std::unique_lock l(m_);
   if (auto s = known(requests, h, l)) return s;  // another thread may have made it meanwhile: one set for both
   sets_.emplace(h, set);
   sweep(sets_, sweepSets_);
+  return set;
+}
+
+std::shared_ptr<const ResidentSet> Residents::join(std::span<const std::shared_ptr<const ResidentSet>> given) {
+  std::vector<std::shared_ptr<const Set>> parts;
+  const auto add = [&](const std::shared_ptr<const Set>& s) {
+    if (!std::ranges::count(parts, s)) parts.push_back(s);
+  };
+  std::shared_ptr<const ResidentSet> last;
+  for (const auto& p : given) {
+    if (!p) continue;
+    const auto s = std::dynamic_pointer_cast<const Set>(p);
+    if (!s || s->store != this) throw std::invalid_argument("a resident set of another store");
+    last = p;
+    if (s->parts.empty()) add(s);
+    else std::ranges::for_each(s->parts, add);
+  }
+  if (parts.size() < 2) return last;
+  std::vector<SetId> key;
+  for (const auto& p : parts) key.push_back(p->ranges.id);
+  auto set = std::make_shared<Set>();
+  {
+    std::lock_guard l(m_);
+    if (const auto it = joined_.find(key); it != joined_.end())
+      if (auto s = it->second.lock()) return s;
+    set->ranges.id = ++lastSet_;
+  }
+  set->store = this;
+  std::unordered_set<RangeId> named;
+  for (const auto& p : parts)
+    for (std::size_t i = 0; i < p->contents.size(); ++i)  // a content that two name is loaded by the first one's loader
+      if (named.insert(p->contents[i]->id).second)
+        set->contents.push_back(p->contents[i]), set->loaders.push_back(p->loaders[i]);
+  set->places.resize(set->contents.size());
+  std::iota(set->places.begin(), set->places.end(), 0u);
+  set->parts = std::move(parts);
+  seal(*set, staged());
+  std::lock_guard l(m_);
+  std::weak_ptr<const Set>& known = joined_[std::move(key)];
+  if (auto s = known.lock()) return s;  // another thread made it meanwhile
+  known = set;
+  sweep(joined_, sweepJoined_);
   return set;
 }
 
@@ -387,6 +436,7 @@ Residents::Counts Residents::counts() const {
   std::lock_guard l(m_);
   Counts n{0, 0, there_.size(), measured_};
   for (const auto& [h, s] : sets_) n.sets += !s.expired();
+  for (const auto& [k, s] : joined_) n.sets += !s.expired();
   for (const auto& [k, c] : contents_) n.contents += !c.expired();
   return n;
 }

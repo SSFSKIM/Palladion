@@ -24,6 +24,7 @@ struct Meshes {
   // Beside them, a ring given as a formula of u, v and one leaf: its graph, its x, y and z.
   ir::Hash ring;
   std::vector<U> ring_outputs;
+  ir::Hash pattern;  // an image without two texels alike
   Meshes() {
     std::vector<double> p, n;
     std::vector<U> at;
@@ -65,6 +66,12 @@ struct Meshes {
     const auto graph = eval::serialize(b.graph);
     ring = ir::blake3(graph);
     bytes[ring] = graph;
+    std::vector<std::uint8_t> px;
+    for (U i = 0; i < 16 * 16; ++i)
+      for (U c : {60 + i * 47 % 180, 60 + i * 101 % 180, 128 + i % 128, 255u}) px.push_back(std::uint8_t(c));
+    flatbuffers::FlatBufferBuilder fb;
+    fb.Finish(schema::CreateImageDataDirect(fb, 16, 16, &px));
+    keep(pattern, fb);
   }
   std::span<const std::uint8_t> operator()(const ir::Hash& h) const { return bytes.at(h); }
 
@@ -72,10 +79,13 @@ struct Meshes {
   ir::Hash add(const std::vector<double>& p, const std::vector<double>& n, const std::vector<U>& at) {
     flatbuffers::FlatBufferBuilder fb;
     fb.Finish(schema::CreateMeshDataDirect(fb, &p, n.empty() ? nullptr : &n, nullptr, &at));
-    const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
-    const auto h = ir::blake3(b);
-    bytes[h].assign(b.begin(), b.end());
+    ir::Hash h;
+    keep(h, fb);
     return h;
+  }
+  void keep(ir::Hash& h, const flatbuffers::FlatBufferBuilder& fb) {
+    const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
+    bytes[h = ir::blake3(b)].assign(b.begin(), b.end());
   }
 };
 

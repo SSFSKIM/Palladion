@@ -147,6 +147,8 @@ struct EvaluatedPath {
     TrimUnderWarp,
   };
   Refusal refusal = Refusal::Unresolved;  // read only where `complete` is false
+  /// None, or for each point the stroke's width there as a share of StrokeWidth (resources.fbs PathData).
+  std::vector<double> widths = {};
 };
 
 /// The diagnostic a frame is refused with where it draws a path that is not complete, for `why`
@@ -220,10 +222,12 @@ struct EvaluatedPaint {
   bool tinted = false, inverse = false, pixelated = false;
   ir::Hash image;
   std::array<std::uint32_t, 2> size{};  // the image's, in pixels
+  schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // past the image's edges
 };
-/// What a node's fill and stroke use, each absent where its own colour paints it.
+/// What a node's fill and stroke use, each absent where its own colour paints it, and what a surface's maps do, by kind.
 struct NodePaints {
   std::optional<EvaluatedPaint> fill, stroke;
+  std::vector<EvaluatedPaint> maps;
 };
 
 struct EvaluatedNode {
@@ -236,6 +240,9 @@ struct EvaluatedNode {
   std::array<std::array<double, 4>, kPropertyCount> properties{};
   bool visible = true;
   double opacity = 1;
+  /// The part of `opacity` that its own draws have, or as a group its picture: the product from below the nearest node
+  /// above that is a group of its own (package.fbs Opacity), which has the rest.
+  double within = 1;
   /// The product of StrokeScale over the node and its ancestors, root-down as
   /// opacity's: what its stroke width is multiplied by (stroke_width).
   double stroke_scale = 1;

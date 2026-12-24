@@ -54,7 +54,7 @@ static const float4 kNowhere = float4(2.0, 2.0, 2.0, 1.0);  // outside every vie
 
 // N2 rasterizes both faces. Keep the same front face when the model mirrors.
 // In the A-buffer pass this test runs after depthPlane's derivatives, before allocation.
-static const uint kFlagDoubleSided = 8u;
+static const uint kFlagDoubleSided = 512u;
 bool culled(uint draw, bool front) {
     const uint4 meta = gScene.draws[draw].meta;
     return (meta.x & kFlagDoubleSided) == 0u && front == (meta.y != 0u);

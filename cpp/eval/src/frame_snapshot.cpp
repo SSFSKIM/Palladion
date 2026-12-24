@@ -119,6 +119,11 @@ std::atomic<bool> g_clip_reuse{true};          // set_clip_reuse
 std::atomic<std::uint64_t> g_clip_entries{0};  // clip_entries
 
 double clamp01(double v) { return v > 0 ? (v < 1 ? v : 1) : 0; }
+/// A colour as it is painted: a clip whose rate overshoots leaves 0 to 1, and is held there (a NaN stays one, and is refused).
+std::array<double, 4> held(const std::array<double, 4>& c) {
+  const auto in = [](double v) { return v >= 0 ? std::min(v, 1.0) : v < 0 ? 0.0 : v; };
+  return {in(c[0]), in(c[1]), in(c[2]), c[3]};
+}
 
 S::Mat4f mat4f(const Mat4& m) {
   float f[16];
@@ -270,7 +275,7 @@ bool painted(S::Draw2DT& d, const EvaluatedNode& n, const NodePrep& p, S::Proper
   if (p.part == S::Part::Clip) return solid({}, 1);  // its paint shows nowhere, so it is always the same one
   const std::optional<EvaluatedPaint>* use =
       n.paints ? (color == S::PropertyId::FillColor ? &n.paints->fill : &n.paints->stroke) : nullptr;
-  if (!use || !*use) return solid(n[color], alpha);
+  if (!use || !*use) return solid(held(n[color]), alpha);
   using K = EvaluatedPaint::Kind;
   const EvaluatedPaint& g = **use;
   if (g.kind == K::None) return false;
@@ -317,7 +322,7 @@ bool same_draw(const S::Draw2DT& a, const S::Draw2DT& b) {
   }
   if (const auto* x = a.geometry.AsInlinePath()) {
     const auto* y = b.geometry.AsInlinePath();
-    if (!y || x->verbs != y->verbs || x->points.size() != y->points.size() ||
+    if (!y || x->verbs != y->verbs || x->points.size() != y->points.size() || x->widths != y->widths ||
         (!x->points.empty() && std::memcmp(x->points.data(), y->points.data(), x->points.size() * sizeof(S::Vec2f)) != 0))
       return false;
   }
@@ -578,11 +583,11 @@ class Realizer {
       d->transform = affine2f(rebased(affine2(world), q0));
       if (to_scene) d->scene_map = affine2f(rebased(*to_scene, q0));
       S::SolidPaintT paint;
-      const auto& c = n[S::PropertyId::StrokeColor];
+      const auto c = held(n[S::PropertyId::StrokeColor]);
       paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), f32(clamp01(a)));
       d->paint.Set(std::move(paint));
       set_blend(*d, prep(i));
-      d->opacity = f32(clamp01(n.opacity));
+      d->opacity = f32(clamp01(n.within));
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();
       d->stroke->width = f32(w);
@@ -720,7 +725,7 @@ class Realizer {
     const bool clip = prep(i).part == S::Part::Clip;  // its fill region alone, whatever its paint
     if (!clip && !opacity_shows(n.opacity)) return;
     if (prep(i).lattice) return lattice(n, i, out, scene);
-    const float opacity = clip ? 1.0f : f32(clamp01(n.opacity));
+    const float opacity = clip ? 1.0f : f32(clamp01(n.within));
     const bool fills = clip || fill_shows(n[S::PropertyId::FillOpacity][0]);
     const bool strokes = !clip && stroke_shows(stroke_width(n), n[S::PropertyId::StrokeOpacity][0]);
     if (!fills && !strokes) return;
@@ -850,7 +855,8 @@ class Realizer {
           runs.add(e_.group_of[i], std::uint32_t(step.draws.size() - before));
         });
         step.groups = runs.made([&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
-                                [&](std::uint32_t i) { return steps_.node(k, i).visible; });
+                                [&](std::uint32_t i) { return steps_.node(k, i).visible; },
+                                [&](std::uint32_t i) { return steps_.node(k, i).within; });
       }
       if (reference_ && steps() > 1) {
         flatbuffers::FlatBufferBuilder fbb;
@@ -962,8 +968,7 @@ class Realizer {
       std::vector<std::vector<float>> slices;
       for (const EvaluatedScene& sc : steps_.scenes) {  // each step's own time and reads
         std::vector<float> slice;
-        for (std::uint32_t leaf : k.leaves)
-          slice.push_back(f32(leaf == kTimeLeaf ? FrameGrid::seconds(sc.time) : sc.reads[leaf & ~kReadLeaf]));
+        for (double v : leaf_values(k, sc.time, sc.reads)) slice.push_back(f32(v));
         slices.push_back(std::move(slice));
       }
       const bool held = std::all_of(slices.begin(), slices.end(), [&](const std::vector<float>& s) {
@@ -1225,8 +1230,11 @@ void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
   // first run (from `sub` to the first left-out segment) then follows that line, so
   // the closed subpath stays one run with its one break where the segment was: a fill
   // closes each run, and two would fill a region the path does not bound.
+  // The widths go with their points.
   g.verbs.clear();
   g.points.clear();
+  g.widths.clear();
+  const bool wide = p.widths.size() * 2 == p.points.size() && !p.widths.empty();
   // At most a verb and its points more than the source holds for each break it makes; as many as it holds
   // is what nearly every path writes, so the vectors are made once.
   g.verbs.reserve(p.verbs.size());
@@ -1236,9 +1244,11 @@ void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
   bool dropped = false;     // a segment of the current subpath was left out
   std::size_t at = 0;       // the next point
   std::optional<S::Vec2f> sub, resume;
+  float sub_width = 1, resume_width = 1;
   // Where the subpath's first run starts and ends in `g` (verb, point), when it starts at `sub`.
   std::optional<std::pair<std::size_t, std::size_t>> prefix, prefix_end;
-  auto move = [&](const S::Vec2f& q) {
+  auto move = [&](const S::Vec2f& q, float width) {
+    if (wide) g.widths.push_back(width);
     g.verbs.push_back(std::uint8_t(S::PathVerb::MoveTo));
     g.points.push_back(q);
   };
@@ -1257,10 +1267,11 @@ void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
       if (open && run_is_sub) {
         g.verbs.push_back(std::uint8_t(verb));
       } else if (dropped && sub) {
-        if (!open && resume) move(*resume);
+        if (!open && resume) move(*resume, resume_width);
         if (open || resume) {
           g.verbs.push_back(std::uint8_t(S::PathVerb::LineTo));
           g.points.push_back(*sub);
+          if (wide) g.widths.push_back(sub_width);
           if (prefix && prefix_end) {  // the first run's segments follow, its MoveTo dropped
             const auto [bv, bp] = *prefix;
             const auto [ev, ep] = *prefix_end;
@@ -1272,6 +1283,11 @@ void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
             g.points.erase(g.points.begin() + std::ptrdiff_t(bp), g.points.begin() + std::ptrdiff_t(ep));
             g.verbs.insert(g.verbs.end(), verbs.begin(), verbs.end());
             g.points.insert(g.points.end(), points.begin(), points.end());
+            if (wide) {  // the same points of the widths, from behind what was there to its end
+              const auto from = g.widths.begin() + std::ptrdiff_t(bp);
+              g.widths.erase(from);
+              std::rotate(g.widths.begin() + std::ptrdiff_t(bp), g.widths.begin() + std::ptrdiff_t(ep - 1), g.widths.end());
+            }
           }
         }
       }
@@ -1284,6 +1300,7 @@ void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
       dropped = !sub;
       prefix.reset();
       resume = sub;
+      resume_width = sub_width;
       continue;
     }
     bool finite = true;
@@ -1292,6 +1309,9 @@ void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
       pts[j] = narrowed_point(p.points[2 * (at + j)], p.points[2 * (at + j) + 1]);
       finite = finite && std::isfinite(pts[j].x()) && std::isfinite(pts[j].y());
     }
+    std::array<float, 3> widths{1, 1, 1};
+    if (wide)
+      for (std::size_t j = 0; j < count; ++j) widths[j] = f32(p.widths[at + j]);
     at += count;
     if (!finite) {
       if (prefix && !prefix_end && !dropped) prefix_end.emplace(g.verbs.size(), g.points.size());
@@ -1299,7 +1319,7 @@ void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
       dropped = true;
       const S::Vec2f& end = pts[count - 1];
       if (verb != S::PathVerb::MoveTo && std::isfinite(end.x()) && std::isfinite(end.y()))
-        resume = end;
+        resume = end, resume_width = widths[count - 1];
       else
         resume.reset();
       if (verb == S::PathVerb::MoveTo) {  // where this subpath starts is not known
@@ -1309,26 +1329,29 @@ void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
       continue;
     }
     if (verb == S::PathVerb::MoveTo) {
-      move(pts[0]);
+      move(pts[0], widths[0]);
       sub = pts[0];
+      sub_width = widths[0];
       run_is_sub = true;
       dropped = false;
       first_run();
     } else if (!open && !resume) {  // no pen: the segment only places it
-      move(pts[count - 1]);
+      move(pts[count - 1], widths[count - 1]);
       run_is_sub = !dropped;
       if (!dropped) {
         sub = pts[count - 1];
+        sub_width = widths[count - 1];
         first_run();
       }
     } else {
       if (!open) {  // after a Close, or a left-out segment: the pen is at `resume`
-        move(*resume);
+        move(*resume, resume_width);
         run_is_sub = !dropped;
         if (!dropped) first_run();
       }
       g.verbs.push_back(std::uint8_t(verb));
       g.points.insert(g.points.end(), pts.begin(), pts.begin() + std::ptrdiff_t(count));
+      if (wide) g.widths.insert(g.widths.end(), widths.begin(), widths.begin() + std::ptrdiff_t(count));
     }
     open = true;
     resume.reset();
@@ -1372,7 +1395,7 @@ double stroke_reach(const SceneEvaluator::Impl& e, const StrokeValues& s, std::u
   const double width = written > kFloatMax ? kFloatMax : written;  // NaN stays: it reaches nothing
   double factor = p.join == S::LineJoin::Miter ? std::max(1.0, double(f32(std::min(p.miter_limit, kFloatMax)))) : 1.0;
   if (p.cap == S::LineCap::Square) factor = std::max(factor, std::sqrt(2.0));
-  return width / 2 * factor;
+  return width / 2 * factor * p.widest;
 }
 
 bool opacity_shows(double opacity) { return f32(clamp01(opacity)) > 0; }
@@ -1421,8 +1444,7 @@ RebaseDecision decide_rebase(const RebaseInput& in) {
   EvaluatedPath owned;
   const EvaluatedPath* src = in.path;
   if ((fill_in || stroke_in) && !src) {  // a resource's PathData, its doubles as the package holds them
-    if (const auto* v = in.data->verbs()) owned.verbs.assign(v->begin(), v->end());
-    if (const auto* q = in.data->points()) owned.points.assign(q->begin(), q->end());
+    owned = evaluated_path(*in.data);
     src = &owned;
   }
   // The fill's cut first, before anything of the draw is decided: where it refuses a subpath (a
@@ -1450,7 +1472,9 @@ RebaseDecision decide_rebase(const RebaseInput& in) {
     write(draw, cut, clamped_anchor(w, cb));
   };
   if (fill_in) finish(d.fill, fill_cut);
-  if (stroke_in && in.seams.empty()) finish(d.stroke, view_cut(*src, w, stroke_box, ViewCut::Stroke));
+  // One whose width changes is written whole: the cut knows no widths.
+  if (stroke_in && in.seams.empty())
+    finish(d.stroke, src->widths.empty() ? view_cut(*src, w, stroke_box, ViewCut::Stroke) : *src);
   if (stroke_in && !in.seams.empty()) {
     // A clipped plot's seams, decided again on the values the re-based stroker tests. The anchor
     // counts every seam's closing piece the plain form left out, as the stroke's cut keeps it,

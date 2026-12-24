@@ -13,6 +13,7 @@
 
 #include "plane_proxy.h"
 #include "palladion/perf/w3d.h"
+#include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/stop_colours.h"
@@ -447,6 +448,51 @@ TEST(View3dPrepare, SurfacesKeepTheirDrawIndicesAndStepCounts) {
   EXPECT_EQ(l.surfaces[0].vertices(0), 0u);
   EXPECT_EQ(l.surfaces[1].vertices(1), l.surfaces[0].layout.bytes() + l.surfaces[1].layout.draw_offset(1));
   EXPECT_EQ(l.surfaces[1].triangles(1), l.surfaces[0].layout.bytes() + l.surfaces[1].layout.index_offset(1));
+}
+
+// The images follow every other record, a head and an entry for each, and a draw without one has a record as before.
+TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
+  using enum schema::SurfaceMapKind;
+  scene::Draw3 d;
+  d.model = {identity};
+  d.mesh.bytes[0] = 7;
+  const auto with = [&](std::vector<schema::SurfaceMapKind> kinds) {
+    scene::Draw3 o = d;
+    for (const auto kind : kinds) {
+      scene::SurfaceMap m;
+      m.kind = kind, m.image.bytes[0] = std::uint8_t(kind) + 1;
+      m.to_image = {1, 2, 3, 4, 5, 6};
+      m.strength = .5f, m.uv_set = kind == Occlusion, m.alpha = kind == Color;
+      o.maps.push_back(m);
+    }
+    return o;
+  };
+  const auto of = [&](std::vector<scene::Draw3> draws) {
+    scene::DescriptionBuilder b;
+    b.view(ortho());
+    for (auto& o : draws) b.draw3(o);
+    return prepare_view(*b.finish(), preset(), {});
+  };
+  const auto none = of({d, d, d}), p = of({with({Color, Normal, Occlusion}), d, with({MetalRoughness})});
+  EXPECT_TRUE(none.images.empty());
+  EXPECT_EQ(none.record_count, 3u);
+  ASSERT_EQ(p.images.size(), 2u);
+  EXPECT_EQ(p.record_count, 5u);  // six entries
+  EXPECT_EQ(p.images[0].draw, 0u);
+  EXPECT_EQ(p.images[0].first, 3 * kImagesARecord);
+  EXPECT_EQ(p.images[1].draw, 2u);
+  EXPECT_EQ(p.images[1].first, 3 * kImagesARecord + 4);
+  EXPECT_EQ(std::memcmp(&p.records[1], &none.records[1], sizeof(DrawRecord)), 0);
+  EXPECT_EQ(p.records[0].meta[0] >> 2, (1u << 0 | 1u << 2 | 1u << 3) | p.images[0].first << 6);
+  EXPECT_EQ(p.records[2].meta[0] >> 2, 1u << 1 | p.images[1].first << 6);
+  abi::SurfaceImage e[4];
+  std::memcpy(e, reinterpret_cast<const std::byte*>(p.records.data()) + p.images[0].first * sizeof e[0], sizeof e);
+  EXPECT_EQ(std::vector(e[1].u, e[1].u + 3), (std::vector<float>{1, 3, 5}));
+  EXPECT_EQ(std::vector(e[1].v, e[1].v + 3), (std::vector<float>{2, 4, 6}));
+  EXPECT_EQ(e[1].bits, 2u);
+  EXPECT_EQ(e[2].bits, 0u);
+  EXPECT_EQ(e[3].bits, 1u);
+  EXPECT_EQ(e[3].strength, .5f);
 }
 
 TEST(View3dPrepare, RefusesLeavesOfAnotherShutterAndMissingCardResources) {

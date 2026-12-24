@@ -1068,6 +1068,7 @@ class Build {
     if (p) {
       w.pipelines = *p;
       w.warmed = true;
+      w.unmade = beside_ && !Pipelines::fill(w.pipelines);
       return {};
     }
     if (!w.exec->record) return {};
@@ -4026,6 +4027,9 @@ class Build {
   }
 
   const InstanceContext& ctx_;
+  // Read once, before any of its lists: a set that completes meanwhile may have given stand-ins, and one that was complete
+  // gives none.
+  const bool beside_ = ctx_.pipelines && !ctx_.pipelines->complete();
   const Carry* carry_;
   Instance I_;
   gpu::DeviceClass cls_ = gpu::DeviceClass::VulkanCore;
@@ -4757,6 +4761,91 @@ class CheckedList final : public gpu::List {
 
 }  // namespace detail
 
+namespace {
+
+/// Records nothing, and keeps the stand-ins that a pass uses. Each address and handle is one that no slot has.
+class SeeingEncoder final : public gpu::PassEncoder {
+ public:
+  explicit SeeingEncoder(std::vector<gpu::Pipeline*>& seen) : seen_(seen) {}
+  std::uint64_t address(std::uint32_t) const override { return 1u << 16; }
+  std::uint64_t handle(std::uint32_t) const override { return 1; }
+  gpu::Location location(std::uint32_t) const override { return {}; }
+  std::span<std::byte> stream(std::uint32_t) const override { return {}; }  // a table's row is the context's to give
+  void dispatch(gpu::Pipeline* p, const void*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override { see(p); }
+  void dispatchIndirect(gpu::Pipeline* p, const void*, std::uint32_t, std::uint32_t, std::uint64_t) override { see(p); }
+  void draw(gpu::Pipeline* p, const void*, std::uint32_t, std::uint32_t, std::uint32_t) override { see(p); }
+  void drawIndirect(gpu::Pipeline* p, const void*, std::uint32_t, std::uint32_t, std::uint64_t) override { see(p); }
+  void drawIndexed(gpu::Pipeline* p, const void*, std::uint32_t, const gpu::IndexSource&, std::uint32_t, std::uint32_t) override {
+    see(p);
+  }
+  void bump(const gpu::BumpPool&) override {}
+  void buildBottom(std::span<const gpu::BottomBuild>) override {}
+  void buildTop(const gpu::TopBuild&) override {}
+  void compactedSizes(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
+  void compact(const gpu::StructurePlace&, const gpu::StructurePlace&) override {}
+  void* native() override { return nullptr; }  // as on the trace device
+  void end() override {}
+
+ private:
+  // The layer needs one even for a dispatch of nothing.
+  void see(gpu::Pipeline* p) {
+    if (Pipelines::stands_in(p) && std::ranges::find(seen_, p) == seen_.end()) seen_.push_back(p);
+  }
+  std::vector<gpu::Pipeline*>& seen_;
+};
+
+class SeeingList final : public gpu::List {
+ public:
+  explicit SeeingList(std::vector<gpu::Pipeline*>& seen) : encoder_(seen) {}
+  gpu::PassEncoder* compute(std::uint32_t) override { return &encoder_; }
+  gpu::PassEncoder* render(std::uint32_t, std::span<const gpu::Attachment>, gpu::RenderArea) override { return &encoder_; }
+  gpu::PassEncoder* native(std::uint32_t, gpu::NativeSafety) override { return &encoder_; }
+  gpu::PassEncoder* build(std::uint32_t) override { return &encoder_; }
+  bool copy(std::uint32_t, std::uint64_t, std::uint64_t, std::uint64_t, std::uint32_t, std::uint32_t) override { return true; }
+  bool fill(std::uint32_t, std::uint64_t, std::uint64_t, std::uint32_t) override { return true; }
+  bool handOff(std::uint32_t) override { return true; }
+  bool timestamp(std::uint32_t) override { return true; }
+  bool end() override { return true; }
+
+ private:
+  SeeingEncoder encoder_;
+};
+
+/// What pass `p` of the unit, a work's, hands its record callback; without a recording, to see what it uses.
+RecordContext context_of(const Unit& u, std::uint32_t p, const Work& work, std::span<gpu::Pipeline* const> pipelines,
+                         gpu::List& list, const gpu::Device& device, gpu::Recording* rec) {
+  const PassSite& site = u.passes[p];
+  return {list,           device,         pipelines,       u.graph,     p,
+          work.fragment->passes[site.tmpl], site.tmpl,     site.repetition, site.count, site.uses,
+          work.nodes,     work.sizes,     work.width,      work.height, work.frame,
+          rec ? RecordingReach(*rec) : RecordingReach::none_needed(),
+          site.region,    site.chunk,     site.needed,     site.row};
+}
+
+/// Adds the stand-ins among `pipelines` that the pass uses to `seen`.
+void see_pass(const Unit& u, std::uint32_t p, const Work& work, std::span<gpu::Pipeline* const> pipelines,
+              const gpu::Device& device, std::vector<gpu::Pipeline*>& seen) {
+  SeeingList list(seen);
+  RecordContext rc = context_of(u, p, work, pipelines, list, device, nullptr);
+  try {
+    work.exec->record(rc);
+  } catch (...) {  // and again when it records, where it is told
+  }
+}
+
+}  // namespace
+
+std::vector<gpu::Pipeline*> unmade(const Instance& inst, const gpu::Device& device) {
+  std::vector<gpu::Pipeline*> seen;
+  for (const Unit& u : inst.units)
+    for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+      if (u.passes[p].kind != PassSite::Kind::Work) continue;
+      const Work& work = inst.works[u.passes[p].work];
+      if (work.unmade && work.exec->record) see_pass(u, p, work, work.pipelines, device, seen);
+    }
+  return seen;
+}
+
 bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::Recording& rec, const gpu::Device& device,
                  const InstanceContext& ctx, std::string* error) {
   return record_list(inst, ui, l, rec, device, ctx, error, nullptr);
@@ -4815,14 +4904,21 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
       // counting, so a unit that needs neither check records straight into the layer's list.
       std::optional<CountingList> counting;
       if (ctx.count_dispatches && pt.cost) counting.emplace(handed);
-      RecordContext rc{counting ? static_cast<gpu::List&>(*counting) : handed,
-                       device,          work.pipelines, g,          p,          pt,         site.tmpl,
-                       site.repetition, site.count,     site.uses,  work.nodes, work.sizes, work.width,
-                       work.height,     work.frame,     RecordingReach(rec)};
-      rc.region = site.region;
-      rc.chunk = site.chunk;
-      rc.needed = site.needed;
-      rc.row = site.row;
+      std::span<gpu::Pipeline* const> pipelines = work.pipelines;
+      std::vector<gpu::Pipeline*> now;
+      if (work.unmade) {
+        now = work.pipelines;
+        if (!Pipelines::fill(now)) {
+          std::vector<gpu::Pipeline*> used;
+          see_pass(u, p, work, now, device, used);
+          if (const std::string refused = inst.pipelines->await(used); !refused.empty()) return fail(pass_name(u, p) + ": " + refused);
+          Pipelines::fill(now);
+          for (gpu::Pipeline*& x : now)
+            if (Pipelines::stands_in(x)) x = nullptr;  // none that the pass uses; the layer refuses a null one by name
+        }
+        pipelines = now;
+      }
+      RecordContext rc = context_of(u, p, work, pipelines, counting ? static_cast<gpu::List&>(*counting) : handed, device, &rec);
       if (checked) checked->reach = &rc.recording, checked->context = &rc;
       work.exec->record(rc);
       if (!rc.refusal().empty()) {
@@ -4874,6 +4970,11 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
 
 gpu::Pin RecordContext::pin(const std::shared_ptr<gpu::ResidentRange>& range) const {
   // Only a context `record` made reaches a recording (both of record_list's do); one made without it refuses by name.
+  if (recording.pretends_) {
+    gpu::Pin any;
+    any.address = 1u << 16, any.index = 0;
+    return any;
+  }
   if (!recording.recording_) {
     if (recording.refusal_.empty())
       recording.refusal_ = "pin of resident range '" + (range ? range->label() : std::string("(none)")) +

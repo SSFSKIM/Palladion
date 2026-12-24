@@ -9339,6 +9339,8 @@ StructureSizes DeviceImpl::structureSizes(const StructureDesc& d) const {
             if (!t.vertices || !t.triangles) why = "a set of no triangles, or of no vertices";
             else if (t.stride < 12 || t.stride % 4) why = "a stride of " + std::to_string(t.stride) + ": at least 12, a multiple of 4";
             else if (!t.indexed && uint64_t(t.triangles) * 3 > t.vertices) why = "fewer vertices than its triangles have, and no indices";
+            else if (t.transformed && !rays.setTransforms)
+                why = "a set of triangles with a transform of its own, which this device does not take (RayFacts::setTransforms)";
         }
         if (why.empty() && n > rays.maxTriangles)
             why = std::to_string(n) + " triangles, more than the device's " + std::to_string(rays.maxTriangles);
