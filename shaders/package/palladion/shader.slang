@@ -616,23 +616,19 @@ public struct ArrivingLamp {
 }
 public static const uint kMostLamps = 4u;
 
-// What arrives at a point of a surface. Every light is linear and as the frame has it, exposed.
+// What arrives at a point of a surface. Every light is linear and in cd/m2, whatever the camera's exposure.
 public struct Arriving {
     public ArrivingLamp lamps[kMostLamps];  // those that the scene names (`lamps=[sun]`), in that order
+    public Amount together;   // of all lamps, named or not, their shadows and angles in it: 1 is what the strongest alone gives a
+                              // surface square to it, so where several lamps meet it can be more
     public Amount open;       // 0 to 1: how much of what is all round, sky and fill, is not hidden
     public float3 around;     // what a white matte surface sends of the sky and the fill
     public float3 rest;       // and of all lamps that are not named, their shadows and angles in it
     public float3 highlight;  // what the surface mirrors of all lamps, by its own metal and roughness
-
-    internal uint look;  // the frame's
-
-    // The light that the picture shows as `colour`, whatever the lamps are; of a colour that its look can't show, like the
-    // brightest yellow of the film look, that of the nearest it can.
-    public float3 shown(float3 colour) { return lightShownAs(encoded(colour), look); }
 }
 
 // Five colours by how light a place is, each going over into the next at one of `edges`, within `width` (step()). They are mixed
-// as paint and screens mix, by their sRGB codes: what light.shown() then takes. tones(...) of one Amount that says it all, such as
+// as paint and screens mix, by their sRGB codes. shown(tones(...)) of one Amount that says it all, such as
 // 0.2 + 0.8 * lamp.lit - 0.3 * (1.0 - light.open), is a painting's light and shade.
 public float3 tones(Amount a, float3 deepest, float3 shade, float3 middle, float3 light, float3 brightest, float4 edges, float width) {
     float3 c = encoded(deepest);
@@ -643,94 +639,53 @@ public float3 tones(Amount a, float3 deepest, float3 shade, float3 middle, float
     return linear(c);
 }
 
-// A colour that a surface sends, from how much light arrives there: painted light and shade, a shadow with a colour of its own.
-// It gives back linear light as the frame has it: a part of `light`'s, or light.shown(colour) for a colour as the picture is to
-// show it. Nothing is added to it, and glass, air, bloom and focus lie over it as over any other. `reads` is of kReads*; `lamps`
-// is how many the scene names, 0 to 4. In a blurred frame it is asked once, for the middle of the shutter.
-public interface ISurfaceTone {
+// What a painted surface answers with: shown(colour), or for a thing that is to glow in the scene's light asLight(amount).
+public struct Answer {
+    internal float3 colour;
+    internal bool light;
+
+    // For the engine: the 16 bytes that it is handed on in.
+    public uint4 packed(float exposure) { return light ? packedLight(colour * exposure) : packedShown(colour); }
+}
+// A linear colour as the picture is to show it: no look and no exposure changes it, as they change none of a drawing. Brighter
+// than white it blooms.
+public Answer shown(float3 colour) {
+    Answer a;
+    a.colour = colour;
+    a.light = false;
+    return a;
+}
+// Light of the scene's, in cd/m2, which the exposure and the look make a colour of, as of all light.
+public Answer asLight(float3 amount) {
+    Answer a;
+    a.colour = amount;
+    a.light = true;
+    return a;
+}
+
+// A surface that is painted: what it shows follows from how much light arrives there, by a rule of the author's. A shade with a
+// colour of its own, a shadow with a drawn edge. Nothing is added to the answer, and glass, air, bloom and focus lie over it as
+// over anything else. `reads` is of kReads*; `lamps` is how many the scene names, 0 to 4. In a blurred frame it is asked once, for
+// the middle of the shutter.
+public interface IPaintedSurface {
     associatedtype Params;
     static const uint reads;
     static const uint lamps;
-    static float3 eval(Params p, MaterialPoint at, Arriving light);
+    static Answer eval(Params p, MaterialPoint at, Arriving light);
 }
 
 // ---- For the engine: a packed material read again ------------------------------------------------------------------
 
-// The looks backwards (palladion/ir/look.h): film and soft as cpp/render/frame/colour/agx.ocio has them, vivid as
-// shaders/frame/pbr_neutral.slang. A test holds each to its look. The light may have a part below 0: a colour outside sRGB's
-// primaries, which the look brings inside.
-static const float3x3 kTo2020 = float3x3(0.627403896, 0.329283038, 0.0433130657, 0.0690972894, 0.919540395, 0.0113623156, 0.0163914389, 0.0880133079, 0.895595253);
-static const float3x3 kFrom2020 = float3x3(1.660491, -0.587641139, -0.0728498633, -0.124550475, 1.1328999, -0.0083494226, -0.0181507634, -0.100578898, 1.11872966);
-static const float3x3 kSoftOutset = float3x3(0.899796956, 0.0871996192, 0.0130034249, 0.111420989, 0.875575586, 0.0130034249, 0.111420989, 0.0871996192, 0.801379392);
-static const float3x3 kFilmOutset = float3x3(0.805103649, 0.173210101, 0.0216862504, 0.136988422, 0.841325327, 0.0216862504, 0.136988422, 0.173210101, 0.689801477);  // and the saturation's inverse
-static const float3x3 kInsetBack = float3x3(1.19744108, -0.144261513, -0.0531795642, -0.196474626, 1.35409513, -0.157620505, -0.146557417, -0.108284059, 1.25484148);
-
-// The stops, as a share of AgX's range, whose contrast is y: a fit, then Newton's steps on the curve itself. Below 0.04 the curve
-// is flat.
-float3 agxStops(float3 y) {
-    y = clamp(y, 0.0013475361, 0.982057);
-    const float3 s = sqrt(y);
-    float3 x = (((1.71619 * s - 1.60272) * s - 0.64477) * s + 1.52761) * s - 0.02478;
-    [ForceUnroll] for (uint k = 0u; k < 3u; ++k) {
-        x = clamp(x, 0.04, 1.0);
-        const float3 at = ((((((-17.86 * x + 78.01) * x - 126.7) * x + 92.06) * x - 28.72) * x + 4.361) * x - 0.1718) * x + 0.002857;
-        const float3 by = (((((-125.02 * x + 468.06) * x - 633.5) * x + 368.24) * x - 86.16) * x + 8.722) * x - 0.1718;
-        x -= (at - y) / max(by, 0.001);
-    }
-    return clamp(x, 0.04, 1.0);
-}
-// In Rec. 2020, where the look makes 0 of what is below it: then it shows another colour than this display-linear one.
-float3 agxLight(float3 display, bool film) {
-    const float3 v = pow(max(mul(kTo2020, display), 0.0), 1.0 / 2.2);
-    const float3 y = film ? pow(max(mul(kFilmOutset, v), 0.0), 1.0 / 1.2) : mul(kSoftOutset, v);
-    return mul(kInsetBack, exp2((film ? -12.969008 : -12.47393) + agxStops(y) * 16.499999));
-}
-public float3 lightShownAs(float3 colour, uint look) {
-    const float3 display = linear(saturate(colour));
-    if (look == 1u) {
-        const float kStart = 0.8 - 0.04, d = 1.0 - kStart;
-        float3 c = display;
-        const float top = max(c.r, max(c.g, c.b)), pale = min(c.r, min(c.g, c.b)) / max(top, 1e-6);
-        // Above its shoulder it mixes white in, the more the brighter: a colour is shown no brighter than it stays itself.
-        const float q = pale / max((1.0 - pale) * 0.15, 1e-6) + 2.0 * d;
-        const float shown = min(min(top, 0.9995), max(1.0 - 0.5 * (q - sqrt(max(q * q - 4.0 * d * d, 0.0))), kStart));
-        if (top > shown) c *= shown / top;
-        if (shown > kStart) {
-            const float peak = d * d / (1.0 - shown) - d + kStart, white = 1.0 - 1.0 / (0.15 * (peak - shown) + 1.0);
-            c = max((c - shown * white) / (1.0 - white), 0.0) * (peak / shown);
-        }
-        const float least = min(c.r, min(c.g, c.b));
-        return c + (least < 0.04 ? 0.4 * sqrt(least) - least : 0.04);
-    }
-    const bool film = look == 0u;
-    float3 v = agxLight(display, film);
-    const float bound = -1e-4 * max(v.r, max(v.g, v.b));
-    if (any(v < bound)) {
-        // Towards a grey as light as it, but no lighter than where the look still has colours of any strength.
-        const float grey = min(dot(display, float3(0.2126, 0.7152, 0.0722)), 0.6);
-        float low = 0.0, high = 1.0;
-        [ForceUnroll] for (uint k = 0u; k < 7u; ++k) {
-            const float at = 0.5 * (low + high);
-            const float3 w = agxLight(lerp(float3(grey), display, at), film);
-            if (all(w >= -1e-4 * max(w.r, max(w.g, w.b)))) {
-                low = at;
-                v = w;
-            } else {
-                high = at;
-            }
-        }
-        v = low > 0.0 ? v : agxLight(float3(grey), film);
-    }
-    return mul(kFrom2020, max(v, 0.0));
-}
-
 // Bits a later kind of material sets are 0 in every record of this one.
-static const uint kBends = 1u, kAlone = 2u;
-// A record of light alone: the shared exponent of the others has too few steps for a dark part beside a bright one.
-public uint4 packedLight(float3 light) {
-    const float3 v = clamp(light, -65504.0, 65504.0);  // a colour outside sRGB has a part below 0
-    return uint4(kAlone << 30, asuint(v.r), asuint(v.g), asuint(v.b));
+static const uint kBends = 1u, kAlone = 2u, kShown = 3u;
+// A record of light alone, pre-exposed: the shared exponent of the others has too few steps for a dark part beside a bright one.
+uint4 packedAlone(uint kind, float3 v) {
+    const float3 held = clamp(v, 0.0, 65504.0);
+    return uint4(kind << 30, asuint(held.r), asuint(held.g), asuint(held.b));
 }
+uint4 packedLight(float3 light) { return packedAlone(kAlone, light); }
+// And of a display-linear colour that no look touches.
+uint4 packedShown(float3 colour) { return packedAlone(kShown, colour); }
 public struct MaterialRecord {
     public float3 base;
     public float metal, roughness;
@@ -739,11 +694,13 @@ public struct MaterialRecord {
     public bool bent;       // the author's
     public float spread;
     public float open;
-    public bool alone;      // `emitted` is all the light that the surface sends
+    public bool alone;      // `emitted` is all the light that the surface sends,
+    public bool shown;      // or, display-linear, all that it shows
 }
 public MaterialRecord unpackMaterial(uint4 w, float3 normal) {
     MaterialRecord o;
-    o.alone = (w.x >> 30 & kAlone) != 0u;
+    o.alone = w.x >> 31 != 0u;
+    o.shown = w.x >> 30 == kShown;
     if (o.alone) {
         o.base = 0.0;
         o.metal = 0.0;
@@ -771,7 +728,7 @@ public MaterialRecord unpackMaterial(uint4 w, float3 normal) {
 // Exact, as no backend's exp2 has to be.
 float powerOfTwo(int e) { return asfloat(uint(e + 127) << 23); }
 // Nine bits for each colour and five for their exponent, as the shared-exponent texture format has them.
-uint sharedExponent(float3 c) {
+public uint sharedExponent(float3 c) {
     c = min(c, 65408.0);
     const float top = max(max(c.r, c.g), c.b);
     int e = top > 0.0 ? max(int(asuint(top) >> 23) - 127, -16) + 1 : -15;
@@ -779,7 +736,7 @@ uint sharedExponent(float3 c) {
     const uint3 m = uint3(c * powerOfTwo(9 - e) + 0.5);
     return m.x | m.y << 9 | m.z << 18 | uint(e + 15) << 27;
 }
-float3 fromSharedExponent(uint w) {
+public float3 fromSharedExponent(uint w) {
     return float3(uint3(w, w >> 9, w >> 18) & 511u) * powerOfTwo(int(w >> 27) - 24);
 }
 uint octahedral(float3 n) {

@@ -47,7 +47,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
         // Past the room for the others the frame is drawn again.
         const uint4 words = f.index == kFirstSurface ? lit->materialFirst.Load(int3(p, 0)) : f.index < lit->materialRoom ? lit->materialRest[f.index] : 0u;
         const MaterialRecord r = unpackMaterial(words, normal);
-        if (r.alone) return float4(roundHalf3(r.emitted), 1.0);
+        if (r.alone) return float4(roundHalf3(r.emitted), r.shown ? 0.0 : 1.0);
         d.base.rgb = r.base, d.params.x = r.metal, d.emission = float4(r.emitted, r.roughness);
         open = r.open, spread = r.spread;
         if (r.bent) normal = towardsViewer(r.normal, toEye), leans = true;

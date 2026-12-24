@@ -1,6 +1,7 @@
 // A surface's points as an author's material is handed them (C12 N6, M7): engine.materials' first pass writes each in a pool
 // of words, and the kernel round the author's code reads them. A package's code reads this layout, and is drawn by engines
-// built after it: what changes it is another version, in the kernel's name (cpp/shaderc/src/wrapper.cpp).
+// built after it: what changes it is another version, in the kernel's name (cpp/shaderc/src/wrapper.cpp). A painted surface's
+// point is followed by what arrives there, for a kernel of a name of its own.
 module material_points;
 import palladion.shader;
 
@@ -129,4 +130,42 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
     if ((reads & kReadsUv2) != 0u)
         at.uv2 = asfloat(uint2(from[n], from[n + 1u])), at.uv2X = fromHalves(from[n + 2u]), at.uv2Y = fromHalves(from[n + 3u]);
     return completed(at, *view, look);
+}
+
+// ---- What arrives at a point of a painted surface: 6 words, and 4 for each lamp that its shader names ----------------------
+
+public uint arrivingWords(uint lamps) { return 6u + 4u * lamps; }
+// `at`'s lights as the frame has them, exposed; the lamps' `facing` is not written.
+public void writeArriving(uint* to, uint lamps, Arriving at) {
+    to[0] = halves(at.together.value, at.together.slope.x), to[1] = halves(at.together.slope.y, at.open.value), to[2] = halves(at.open.slope.x, at.open.slope.y);
+    to[3] = sharedExponent(at.around), to[4] = sharedExponent(at.rest), to[5] = sharedExponent(at.highlight);
+    for (uint k = 0u; k < lamps; ++k) {
+        uint* l = to + (6u + 4u * k);
+        const ArrivingLamp lamp = at.lamps[k];
+        l[0] = halves(lamp.arrives.value, lamp.arrives.slope.x), l[1] = halves(lamp.arrives.slope.y, 0.0);
+        l[2] = sharedExponent(lamp.light), l[3] = octahedral(lamp.toLamp);
+    }
+}
+public struct MaterialNormals { public float3 normal, x, y; };
+public MaterialNormals fromMaterialNormals(uint* point) {
+    const float2 a = fromHalves(point[10]), b = fromHalves(point[11]), c = fromHalves(point[12]);
+    const MaterialNormals n = { fromOctahedral(point[9]), float3(a, b.x), float3(b.y, c) };
+    return n;
+}
+public Arriving readArriving(uint* from, uint lamps, MaterialNormals n, float exposure) {
+    Arriving at = {};
+    const float2 a = fromHalves(from[0]), b = fromHalves(from[1]), c = fromHalves(from[2]);
+    const float back = exposure > 0.0 ? 1.0 / exposure : 0.0;
+    at.together = Amount(a.x, float2(a.y, b.x)), at.open = Amount(b.y, c);
+    at.around = fromSharedExponent(from[3]) * back, at.rest = fromSharedExponent(from[4]) * back, at.highlight = fromSharedExponent(from[5]) * back;
+    for (uint k = 0u; k < lamps; ++k) {
+        uint* l = from + (6u + 4u * k);
+        const float2 share = fromHalves(l[0]);
+        const float3 to = fromOctahedral(l[3]);
+        at.lamps[k].arrives = Amount(share.x, float2(share.y, fromHalves(l[1]).x));
+        at.lamps[k].light = fromSharedExponent(l[2]) * back;
+        at.lamps[k].toLamp = to;
+        at.lamps[k].facing = Amount(dot(n.normal, to), float2(dot(n.x, to), dot(n.y, to)));
+    }
+    return at;
 }

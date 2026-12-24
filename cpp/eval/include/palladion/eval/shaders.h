@@ -29,7 +29,12 @@ std::vector<std::uint32_t> shaders_of(const schema::Composition& composition, st
 /// The SampledField nodes that those read, ascending, each once.
 std::vector<std::uint32_t> fields_of(const schema::Composition& composition, std::uint32_t node);
 
-/// What an ISurfaceMaterial's `reads` asks for (shaders/package/palladion/shader.slang, kReads*).
+/// Whether a surface wears a shader of this point (Surface.shader).
+constexpr bool on_surface(schema::ShaderPoint p) { return p == schema::ShaderPoint::SurfaceMaterial || p == schema::ShaderPoint::PaintedSurface; }
+/// The Light nodes that Shader node `node` names (Shader.lamps), in its order.
+std::vector<std::uint32_t> lamps_of(const schema::Composition& composition, std::uint32_t node);
+
+/// What an ISurfaceMaterial's or an IPaintedSurface's `reads` asks for (shaders/package/palladion/shader.slang, kReads*).
 enum MaterialReads : std::uint32_t { kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8 };
 
 /// Whether a field holds numbers, which ShaderValue nodes give.
