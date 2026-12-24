@@ -126,6 +126,15 @@ struct StopList {
 std::shared_ptr<const StopList> make_stop_list(std::vector<GradientStop> stops, schema::Interpolation interpolation,
                                                bool premultiplied);
 
+/// An image whose light breaks up the ways between colours, as strongly as `strength`, 0 to 1 (package.fbs LinearGradient,
+/// Edge). `place` is a PictureUse's; a zero image without a strength is none.
+struct Grain {
+  Hash image;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // past its edges
+  double strength = 0;
+  Hash hash;  // over all of it (rest.h); zero for none
+};
 /// Where a gradient lies: its coordinate is 0 at `from` and 1 at `to`, whose circles have the radii of a radial one
 /// (0 for a linear). `place` takes its own coordinates to the draw's geometry, whose transform follows.
 struct Gradient {
@@ -134,6 +143,7 @@ struct Gradient {
   Affine2d place{1, 0, 0, 1, 0, 0};
   std::array<double, 2> from{}, to{};
   double from_radius = 0, to_radius = 0;
+  Grain grain;
 };
 
 struct PictureContent;
@@ -263,6 +273,26 @@ struct FormUse {
   Hash hash;
 };
 
+/// How soft a fill's edge is about a place of the draw's geometry.
+struct EdgePlace {
+  std::array<double, 2> at{};
+  double softness = 0;  // a share of EdgeUse's
+};
+/// A fill's edge that is soft (package.fbs Edge): the outline seen through a kernel as wide as the softness, a length of the
+/// draw's geometry from where the edge begins inside to where it ends outside, 0 for a hard one. With `places` it is
+/// `softness` times their shares' mean at a point, each weighed by 1 / its distance squared. The draw's colour counts as much
+/// as the share of the kernel that lies inside; with `stops` it is multiplied by their colour at the depth, place 0 being
+/// `from` and 1 `to`, where -1/2 is the edge's beginning inside, 0 the outline and 1/2 its end. `hash` is over all of it
+/// (rest.h).
+struct EdgeUse {
+  double softness = 0;
+  std::vector<EdgePlace> places;
+  std::shared_ptr<const StopList> stops;
+  double from = -.5, to = .5;
+  Grain grain;
+  Hash hash;
+};
+
 /// How a 2D draw places its points (D18), chosen by structure and never by what varies:
 /// `Direct`, its `transform` (a draw outside the view group, a card's); `InView`, its `placement`
 /// in the view group's coordinates in binary64 (the affine of Impl::relative to the group), the
@@ -296,8 +326,9 @@ struct Draw2 {
   std::shared_ptr<const PictureUse> picture;  // the same
   std::shared_ptr<const FieldUse> field;      // the same
   std::shared_ptr<const FormUse> form;        // the same
+  std::shared_ptr<const EdgeUse> edge;        // of a fill of any paint but a clip's, whose geometry is not Whole; null: a hard one
   /// Its paint lies on the drawing at rest: the paint's `place` goes there, and not to the draw's geometry. Never on a
-  /// solid one, or on one whose geometry is Whole.
+  /// solid one without an edge, or on one whose geometry is Whole.
   std::shared_ptr<const Rest> rest;
   schema::BlendMode blend = schema::BlendMode::Normal;
   /// What multiplies the light of its colours, at least 0. Its paint applies it as one factor on the encoded,
@@ -306,6 +337,8 @@ struct Draw2 {
   float brightness = 1;
   std::uint32_t entity = 0;
 };
+/// Whether pictures are made for what paints it, which nobody needs where it shows nothing.
+inline bool needs_pictures(const Draw2& d) { return d.picture || d.field || d.form || d.edge || (d.gradient && d.gradient->grain.strength != 0); }
 
 /// An ExprIR surface evaluated on the GPU (KernelGeometry).
 struct Kernel {
@@ -330,6 +363,7 @@ struct ValueColor {
   float low = 0, high = 0;
   std::shared_ptr<const StopList> stops;
   float share = 1;
+  std::uint32_t output = 0xFFFFFFFFu;  // Formula: the number's place among the outputs of the draw's own kernel; no FrameSnapshot holds it
 };
 
 /// An image on a surface (package.fbs SurfaceMap), and where on it a point of the surface is.
@@ -341,6 +375,14 @@ struct SurfaceMap {
   bool pixelated = false, alpha = false;
   std::uint8_t uv_set = 0;
   float strength = 1;
+};
+
+/// Thin lines on a kernel surface (package.fbs SurfaceLines).
+struct SurfaceLines {
+  std::uint32_t u = 0, v = 0;  // how many of constant u and v
+  Vec4 color{};                // sRGB-encoded, straight alpha
+  float width = 0;             // frame units
+  Vec2 part{0, 1};             // the surface's shares of the u range that the lines are counted over
 };
 
 /// Where an object stands in the world at one shutter step: its matrix without the translation (those
@@ -373,6 +415,8 @@ struct Draw3 {
   std::optional<ValueColor> color_by;
   std::vector<SurfaceMap> maps;  // by kind; no FrameSnapshot holds one
   float cut = 0;                 // of a Cut's
+  std::optional<SurfaceLines> lines;  // Kind::Kernel alone; no FrameSnapshot holds them
+  bool vertex_colors = false;    // its mesh has a colour at each vertex, which multiplies base_color; no FrameSnapshot holds one
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;
@@ -413,7 +457,7 @@ struct Run3 {
   bool display = false;      // is display-referred,
   bool formula = false;      // is a kernel surface,
   bool coloured = false;     // has a colour by value,
-  bool images = false;       // or images on it
+  bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
   /// Of a run that frames share, a number no other run of this process has; 0 of a frame's own. What a
   /// reader keeps of more than the look (the entity ids) goes by it: an address may come again for

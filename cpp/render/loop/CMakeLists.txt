@@ -29,6 +29,13 @@ target_compile_definitions(pld_loop_model_test PRIVATE
 # Under ASan the mutants are skipped (each still runs in its shard, as skipped): a mutant shows that a check catches a
 # planted fault, a property of the checker that the release run shows, and ASan is here for memory errors on the
 # worlds' own paths. Release runs every mutant.
+# What a suite runs of it (2026-12-24; before, every release suite made the whole search, 2,034 s of a processor): each
+# world to its budget, with 1,000 walks that keep one actor waiting, and all the mutants, 340 s. The whole search is
+# PALLADION_LOOP_MODEL_WHOLE=1 in ctest's environment (tests/model.h). The hosted check sets it (ci/hosts.toml), so no
+# head lands without it, and whoever changes the core or its model sets it by hand before handing the change on. What a
+# share would not find, measured on the 208 mutants searched as it searches the worlds: 3 (SupersededLosesTurn,
+# WaitSkipsRestart, ReclaimWakesAlways), and 13 without those walks. They in turn go past the bound of a world that doesn't
+# close, so the whole search takes them there too.
 if(PALLADION_SANITIZE)
   target_compile_definitions(pld_loop_model_test PRIVATE PLD_LOOP_MODEL_SKIP_MUTANTS=1)
 endif()
@@ -51,14 +58,14 @@ set(_pld_loop_model_shards 17)
 # budget (depth first to its state budget, then seeded walks to the end, the seeds printed), reported bounded, asserting
 # coverage in place of closure: every transition kind its release run takes (tests/model_kinds.txt), every named
 # witness, every class of end. ASan is there for memory errors in the code a world executes, not for depth; the
-# exhaustive ASan run stays a hand run (the binary without PLD_LOOP_MODEL_COVERAGE). The coverage run's bar (the
+# whole search under ASan stays a hand run (PALLADION_LOOP_MODEL_WHOLE=1, without PLD_LOOP_MODEL_COVERAGE). The coverage run's bar (the
 # coordinator's, 2026-12-16): the whole model under ASan at or below 850 core-seconds and no world past 200, judged on
 # palladion-eng1 (AMD EPYC 9B45, Zen 5); a figure from palladion-eng3 (Zen 3) is divided by 1.40 first. It is
 # 453 (634 on palladion-eng3), the longest test NamedCase.CrossInstanceReader at 33. It had reached 910 with the kinds
 # that come late in a run bought by raising a world's budget; walks that keep one actor waiting reach nearly all of them
 # (model_test.cpp, coverageBudget).
 # Every model test runs the model itself: no leftover bound or manifest write from a hand run, and in release no
-# coverage switch that would turn the exhaustive run into a budget.
+# coverage switch that would drop the mutants.
 set(_pld_loop_unset "PLD_LOOP_MODEL_STATES=unset:;PLD_LOOP_MODEL_LONG=unset:;PLD_LOOP_MODEL_KINDS_WRITE=unset:;PLD_LOOP_MODEL_COVERAGE_STATES=unset:;PLD_LOOP_MODEL_COVERAGE_WALKS=unset:")
 if(PALLADION_SANITIZE)
   set(_pld_loop_shard_env PLD_LOOP_MODEL_COVERAGE=1)
@@ -96,13 +103,14 @@ endforeach()
 # same shards with PLD_LOOP_MODEL_COVERAGE=1, so a regenerated manifest that some world's coverage budget cannot reach
 # fails in the release unit job of the head that regenerates it, not first under the sanitizers. Its cost, measured on
 # palladion-eng1 with the readback-hold worlds (8 at a time): 75 core-seconds summed, the longest test 12 s. The
-# sanitize build's own shards are this run already. The cover check proves this family as it proves the first (COVERAGE).
+# sanitize build's own shards are this run already, and so are the first family's without the whole search: there this
+# one does nothing (PLD_LOOP_MODEL_BESIDE_WHOLE). The cover check proves this family as it proves the first (COVERAGE).
 if(NOT PALLADION_SANITIZE)
   string(REPLACE ";PLD_LOOP_MODEL_COVERAGE=unset:" "" _pld_loop_cov_unset "${_pld_loop_unset}")
   foreach(i RANGE ${_pld_loop_last_shard})
     add_test(NAME pld_loop_model_coverage_shard_${i} COMMAND pld_loop_model_test --gtest_filter=*)
     set_tests_properties(pld_loop_model_coverage_shard_${i} PROPERTIES
-      ENVIRONMENT "GTEST_TOTAL_SHARDS=${_pld_loop_model_shards};GTEST_SHARD_INDEX=${i};PLD_LOOP_MODEL_COVERAGE=1"
+      ENVIRONMENT "GTEST_TOTAL_SHARDS=${_pld_loop_model_shards};GTEST_SHARD_INDEX=${i};PLD_LOOP_MODEL_COVERAGE=1;PLD_LOOP_MODEL_BESIDE_WHOLE=1"
       ENVIRONMENT_MODIFICATION "${_pld_loop_cov_unset}"
       TIMEOUT 600)
   endforeach()

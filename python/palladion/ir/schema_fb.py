@@ -236,6 +236,8 @@ class PropertyId(object):
     FocusDistance = 56
     Aperture = 57
     LensShift = 58
+    EdgeSoftness = 59
+    Grain = 60
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -535,6 +537,8 @@ class NodeKind(object):
     FormPaint = 32
     FormLight = 33
     RestMesh = 34
+    Edge = 35
+    EdgePlace = 36
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -3068,6 +3072,12 @@ def StopListEnd(builder):
 # properties and tracks, and they paint nothing of their own. Whatever holds them, only what uses them sees them: they
 # have no geometry, box, slot in a layout or place in the paint order, and no transform, opacity or visibility
 # above them reaches them. `stops` is the index of a StopList, the gradient's own or another's; 0xFFFFFFFF for none.
+#
+# `grain` is an ImagePaint of which only the image and its sides count, its place in the coordinates of who paints with
+# the gradient, at rest where the gradient lies so. Between two stops, a share f of the way, it breaks the colours up as
+# strongly as s = Grain: f' = 1/2 + (f - 1/2 + s (g - 1/2)) / (1 - s), g the image's light and f' kept in [0, 1]. So the
+# stops stay as they are; at 1 there are grains of the two colours alone, as many of the second as f is, where the image has
+# as many pixels of each light. It ends as a pixel comes to be as wide as the way, or as two of the image's.
 class LinearGradient(object):
     __slots__ = ['_tab']
 
@@ -3118,8 +3128,18 @@ class LinearGradient(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # LinearGradient
+    def Grain(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = PaintUse()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def LinearGradientStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def LinearGradientAddStops(builder, stops):
     builder.PrependUint32Slot(0, stops, 4294967295)
@@ -3132,6 +3152,9 @@ def LinearGradientAddInterpolation(builder, interpolation):
 
 def LinearGradientAddPremultiplied(builder, premultiplied):
     builder.PrependBoolSlot(3, premultiplied, 0)
+
+def LinearGradientAddGrain(builder, grain):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(grain), 0)
 
 def LinearGradientEnd(builder):
     return builder.EndObject()
@@ -3190,8 +3213,18 @@ class RadialGradient(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # RadialGradient
+    def Grain(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = PaintUse()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def RadialGradientStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def RadialGradientAddStops(builder, stops):
     builder.PrependUint32Slot(0, stops, 4294967295)
@@ -3204,6 +3237,9 @@ def RadialGradientAddInterpolation(builder, interpolation):
 
 def RadialGradientAddPremultiplied(builder, premultiplied):
     builder.PrependBoolSlot(3, premultiplied, 0)
+
+def RadialGradientAddGrain(builder, grain):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(grain), 0)
 
 def RadialGradientEnd(builder):
     return builder.EndObject()
@@ -4575,6 +4611,142 @@ def RestMeshEnd(builder):
 
 
 
+# How a fill ends at its outline: soft, as wide as EdgeSoftness from where it begins inside to where the last of it is
+# outside, the outline in the middle, and 0 as any path's. Its EdgePlace children make it wider here and narrower there: at a
+# point it is EdgeSoftness times the mean of their own, each counting by 1 / its distance squared. Across it the fill counts
+# as much as the share of a round kernel as wide, (1 - r^2)^2, that lies inside the outline, whatever it is painted with.
+#
+# With stops, the fill is multiplied by their colour at the depth instead, which has a share of its own where they say so:
+# their offset 0 stands for depth `from` and 1 for `to`, where the edge begins at depth -1/2, the outline is at 0 and 1/2 is
+# its end, all of them as over a straight outline.
+#
+# `grain`, an ImagePaint of which only the image and its sides count, breaks the edge up as strongly as Grain, 1 leaving
+# nothing of it but grains: they lie as thick as the share was. Its unit is User; where the fill is one colour or lies at
+# rest, and the path has a drawing at rest, the grain lies there. It is a definition as a gradient is.
+class Edge(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Edge()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsEdge(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def EdgeBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Edge
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Edge
+    def Stops(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Edge
+    def From(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return -0.5
+
+    # Edge
+    def To(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.5
+
+    # Edge
+    def Interpolation(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # Edge
+    def Premultiplied(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # Edge
+    def Grain(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = PaintUse()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def EdgeStart(builder):
+    builder.StartObject(6)
+
+def EdgeAddStops(builder, stops):
+    builder.PrependUint32Slot(0, stops, 4294967295)
+
+def EdgeAddFrom(builder, from_):
+    builder.PrependFloat64Slot(1, from_, -0.5)
+
+def EdgeAddTo(builder, to):
+    builder.PrependFloat64Slot(2, to, 0.5)
+
+def EdgeAddInterpolation(builder, interpolation):
+    builder.PrependUint8Slot(3, interpolation, 0)
+
+def EdgeAddPremultiplied(builder, premultiplied):
+    builder.PrependBoolSlot(4, premultiplied, 0)
+
+def EdgeAddGrain(builder, grain):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(grain), 0)
+
+def EdgeEnd(builder):
+    return builder.EndObject()
+
+
+
+# A place of the Edge it lies under: its Translation, x and y in the coordinates of the path that has the edge.
+class EdgePlace(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = EdgePlace()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsEdgePlace(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def EdgePlaceBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # EdgePlace
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+def EdgePlaceStart(builder):
+    builder.StartObject(0)
+
+def EdgePlaceEnd(builder):
+    return builder.EndObject()
+
+
+
 # A use of a definition: `place` takes its coordinates on, before `unit` does (absent: as they are).
 class PaintUse(object):
     __slots__ = ['_tab']
@@ -4759,8 +4931,16 @@ class Path2D(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # An Edge, of the fill and not of the stroke, whatever the fill is painted with, but for a whole SoftPicture.
+    # Path2D
+    def Edge(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def Path2DStart(builder):
-    builder.StartObject(11)
+    builder.StartObject(12)
 
 def Path2DAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -4794,6 +4974,9 @@ def Path2DAddStrokePaint(builder, strokePaint):
 
 def Path2DAddRest(builder, rest):
     builder.PrependUint32Slot(10, rest, 4294967295)
+
+def Path2DAddEdge(builder, edge):
+    builder.PrependUint32Slot(11, edge, 4294967295)
 
 def Path2DEnd(builder):
     return builder.EndObject()
@@ -6732,7 +6915,7 @@ class Light(object):
         return True
 
     # Fill: its light is what the composition's surfaces send on of what its suns and rectangles give at that instant,
-    # from the surfaces' two constants below, times its Illuminance; its LightColor counts for nothing.
+    # from the surfaces' constants below, times its Illuminance; its LightColor counts for nothing.
     # Light
     def Automatic(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
@@ -6740,7 +6923,9 @@ class Light(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
-    # The surfaces as the composition starts: the mean of their BaseColor by area, and their area in square metres.
+    # The surfaces as the composition starts: the mean by area of what they send on evenly of the light on them, and their area
+    # in square metres. A surface sends on its BaseColor, and of what is metal nothing: it throws light back one way, as a
+    # mirror. The mean of the rest is not taken darker than a luminance of 0.35.
     # Light
     def MeanColor(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
@@ -6758,8 +6943,27 @@ class Light(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # The middle of the box about them in the world, and how far from it the farthest of their points is. Of what a rectangle
+    # gives, all lands on them where it stands within that, and from twice as far only what their size there would have.
+    # Light
+    def Middle(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Light
+    def Reach(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
 def LightStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(11)
 
 def LightAddKind(builder, kind):
     builder.PrependUint8Slot(0, kind, 0)
@@ -6787,6 +6991,12 @@ def LightAddMeanColor(builder, meanColor):
 
 def LightAddArea(builder, area):
     builder.PrependFloat64Slot(8, area, 0.0)
+
+def LightAddMiddle(builder, middle):
+    builder.PrependStructSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(middle), 0)
+
+def LightAddReach(builder, reach):
+    builder.PrependFloat64Slot(10, reach, 0.0)
 
 def LightEnd(builder):
     return builder.EndObject()

@@ -46,9 +46,10 @@ void draw2_parts(Encoder& e, const Draw2& d) {
   if (d.brightness != 1) e.f32(d.brightness);
   if (d.gradient) {
     const Gradient& g = *d.gradient;
-    e.hash(g.stops ? g.stops->hash : Hash{}).u8(std::uint8_t(g.spread));
+    e.hash(g.stops ? g.stops->hash : Hash{}).u8(spread_byte(g));
     e.raw(g.place.data(), sizeof g.place).raw(g.from.data(), sizeof g.from).raw(g.to.data(), sizeof g.to);
     e.raw(&g.from_radius, sizeof g.from_radius).raw(&g.to_radius, sizeof g.to_radius);
+    if (g.grain.strength != 0) e.hash(g.grain.hash);
   }
   if (d.picture) {
     const PictureUse& u = *d.picture;
@@ -57,6 +58,7 @@ void draw2_parts(Encoder& e, const Draw2& d) {
   }
   if (d.field) e.hash(d.field->hash);
   if (d.form) e.hash(d.form->hash);
+  if (d.edge) e.hash(d.edge->hash);
   if (d.rest) e.hash(d.rest->hash);
 }
 
@@ -107,7 +109,8 @@ Hash stop_list_hash(const StopList& l, Bytes* preimage) {
 std::size_t draw3_length(const Draw3& d) {
   std::size_t n = 8 + kDraw3Domain.size() + 1 + 32 + 8 + sizeof(Pose) * d.model.size() + 36 + 3;
   if (d.kind != Draw3::Kind::Mesh) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16;
-  if (d.color_by) n += 1 + 8 + 32 + 4;
+  if (d.color_by) n += 1 + 8 + 32 + 4 + (d.color_by->value == schema::SurfaceValue::Formula ? 4 : 0);
+  if (d.lines) n += 8 + 16 + 4 + 8;
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
   return (n + 63) / 64 * 64;
 }
@@ -134,9 +137,12 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   const Material& m = d.material;
   put(m.base_color), put(m.metalness), put(m.roughness), put(m.emission);
   byte(d.translucent), byte(unsigned(d.domain));
-  byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u));
-  if (const auto& c = d.color_by)
+  byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u) |
+       (d.lines ? 32u : 0u) | (d.vertex_colors ? 64u : 0u));
+  if (const auto& c = d.color_by) {
     byte(unsigned(c->value)), put(c->low), put(c->high), put(c->stops ? c->stops->hash : Hash{}), put(c->share);
+    if (c->value == schema::SurfaceValue::Formula) put(c->output);
+  }
   if (!d.maps.empty()) {
     put(std::uint64_t(d.maps.size())), put(d.cut);
     for (const SurfaceMap& i : d.maps) {
@@ -144,6 +150,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
       byte(i.pixelated), byte(i.alpha), put(i.strength), put(i.to_image);
     }
   }
+  if (const auto& l = d.lines) put(l->u), put(l->v), put(l->color), put(l->width), put(l->part);
   std::memset(q, 0, draw3_length(d) - std::size_t(q - out));
 }
 

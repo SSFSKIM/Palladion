@@ -803,6 +803,15 @@ TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::Brightness, et::constant({0.5})); }).find("has a brightness"), std::string::npos);
   EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).world.push_back(std::make_unique<S::WorldLayerT>()); }), "");
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.paint_with(i, false, 0); }).find("is painted by"), std::string::npos);
+  EXPECT_NE(what([](et::Package& p, std::uint32_t) { p.light(0, S::LightKind::Rectangle); }).find("is a rectangle that shines"), std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t) {
+              node(p, p.mesh(0)).kind.AsSurface()->lines = std::make_unique<S::SurfaceLinesT>();
+            }).find("has lines drawn on it"), std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t) {
+              auto by = std::make_unique<S::ColorByT>();
+              by->value = S::SurfaceValue::Vertex;
+              node(p, p.mesh(0)).kind.AsSurface()->color_by = std::move(by);
+            }).find("a number of its own"), std::string::npos);
 }
 
 // Shadows are the loop's where its device traces rays, and nobody's elsewhere: a Mac draws the scene as it did.

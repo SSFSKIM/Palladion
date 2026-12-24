@@ -97,7 +97,7 @@ Yard yard() {
   s.surface(0, u, v, u * v * read(s, t, C::Property, 0, P::Value));
   span.finish(kFrames);
   Yard out;
-  out.built = build(s, {}, true);  // a Rectangle lamp is not drawn yet
+  out.built = build(s);
   if (out.built) out.scene = open(*out.built);
   return out;
 }
@@ -282,7 +282,7 @@ TEST(SceneRuns3, AnImageThatMovesOnASurfaceThatStandsMovesInEachFrame) {
   s.base(images[2], P::Angle, expr({s.b.sampled(table, s.resource(std::move(bytes)), s.b.time()).id}));
   s.tween(images[3], P::Translation, span(11, 2), constant({0, 0, 0}), constant({0.5, 0, 0}));
   span.finish(kFrames);
-  const auto built = build(s, {}, true);
+  const auto built = build(s);
   ASSERT_TRUE(built);
   OpenOptions every;
   every.every_step_varies = true;

@@ -121,6 +121,6 @@ std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size
                                       const CpuResources& resources, SoftStore& store, const StepLayers* layers = nullptr);
 
 // The pixels it can show in, as a path in pixels, y down: the geometry of a draw that is the whole of it.
-scene::Path32 whole_path(const PlacedPicture& picture);
+scene::Path32 whole_path(const std::array<int, 4>& reach);
 
 }  // namespace palladion::render::coverage2d
