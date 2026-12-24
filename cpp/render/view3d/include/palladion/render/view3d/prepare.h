@@ -17,9 +17,9 @@
 namespace palladion::render::view3d {
 
 inline constexpr std::uint32_t kMaxLights = 8;
-// DrawRecord::meta[0]: two flags, a bit for each kind of image on the draw (1 << kImageKindsFrom + its kind), two more
-// flags, and from kFirstImageFrom on the first entry of its images and lines.
-inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kImageKindsFrom = 2, kFlagGlass = 256, kFlagLines = 512, kFirstImageFrom = 10;
+// DrawRecord::meta[0]: two flags, a bit for each kind of image on the draw (1 << kImageKindsFrom + its kind), a third flag,
+// a free bit, a fourth flag, and from kFirstImageFrom on the first entry of its images and lines.
+inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kImageKindsFrom = 2, kFlagGlass = 256, kFlagLines = 1024, kFirstImageFrom = 11;
 static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::MAX) < 8);
 
 // Shader records. The band and pool fields not known until recording are zero.
