@@ -47,7 +47,9 @@ struct StepUniforms {
   std::uint32_t mirrored;  // 1 where the view turns front faces round
   std::uint32_t surfaces;  // how many draws are surfaces: a card's numbers follow them
   std::uint32_t records;   // the DrawRecords, after which there is a bit for each draw: whether it is display-referred
-  std::uint32_t pad[2];
+  // Written with the records (view.cpp): how many chunks the surfaces have, and after how many words of the records those
+  // of the cards read as pictures are.
+  std::uint32_t chunks, more;
 };
 static_assert(sizeof(StepUniforms) == 464);
 // A matrix to the clip space of a frame of this size, to that of a picture of `to` in which the frame begins `margin` px in

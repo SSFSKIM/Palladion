@@ -3186,7 +3186,7 @@ def RadialGradientEnd(builder):
 # has no box and takes no part in a layout.
 #
 # Refused: a source that holds the user, directly or through other pictures; one with 3D content or LatticeLines, or
-# that is a clip; a user on an in-world card; the interpolation OkLab.
+# that is a clip; a user on an in-world card; the interpolation OkLab; a Skew but a constant 0.
 class SoftPicture(object):
     __slots__ = ['_tab']
 
@@ -3260,7 +3260,7 @@ def SoftPictureEnd(builder):
 
 # An image as a paint: it fills (0, 0) to (1, 1) of its own space upright, its first row along y = 1. PaintUse.place and
 # unit act as on a gradient. Before them its own Translation, turn about z (Angle) and Scale act, x and y alone, so that
-# it slides, turns and grows as anything else does; the other transform properties are not read.
+# it slides, turns and grows as anything else does. Its Rotation is not read, and a Skew but a constant 0 is refused.
 class ImagePaint(object):
     __slots__ = ['_tab']
 
