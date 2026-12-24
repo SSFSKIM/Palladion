@@ -1516,6 +1516,11 @@ bool Engine::keptForEdits() const { return poolSize_ > 1 && (edits_ || std::chro
 bool Engine::masterMayRun() const { return masters_ + keptForEdits() < poolSize_; }
 bool Engine::mayLayOut() const { return !ahead_.empty() && pq_[1].empty() && masters_ + keptForEdits() + 1 < poolSize_; }
 
+void Engine::dropAhead(JobId job) {
+  std::lock_guard l(pM_);
+  std::erase_if(ahead_, [&](const Ahead& a) { return a.job == job; });
+}
+
 void Engine::editEnded() {
   {
     std::lock_guard l(pM_);
@@ -2019,14 +2024,17 @@ void Engine::execSched(const Effect& e) {
         if (auto it = jobs_.find(e.job); it != jobs_.end()) j = it->second.get();
       }
       if (!j) return;
-      std::lock_guard l(j->lock);  // the job's lock: the commit check reads these under it (S7)
-      if (e.kind == Effect::Kind::Stop) {
-        j->stopped = true;
-      } else if (e.flag) {
-        j->cancelled.insert(e.att);
-      } else {
-        j->current[pk(e.job, e.stream - j->firstStream, e.pos)] = e.att;
+      {
+        std::lock_guard l(j->lock);  // the job's lock: the commit check reads these under it (S7)
+        if (e.kind == Effect::Kind::Stop) {
+          j->stopped = true;
+        } else if (e.flag) {
+          j->cancelled.insert(e.att);
+        } else {
+          j->current[pk(e.job, e.stream - j->firstStream, e.pos)] = e.att;
+        }
       }
+      if (e.kind == Effect::Kind::Stop) dropAhead(e.job);
       return;
     }
     case Effect::Kind::SetLimit:
@@ -2437,12 +2445,13 @@ void Engine::execPool(const Effect& e) {
           failJob(e.job, Failure::Instantiation, "position " + std::to_string(e.pos) + ": " + refusal, &e);
           return;
         }
-        if (e.flag) {  // before the event, whose answer may be the attempt that takes it out again
+        if (e.flag && poolSize_ > 1) {  // before the event, whose answer may be the attempt that takes it out again
           {
             std::lock_guard l(pM_);
             const auto at = std::ranges::find_if(ahead_, [&](const Ahead& a) { return a.stream == e.stream && a.pos > e.pos; });
             ahead_.insert(at, {e.job, e.stream, e.pos});
           }
+          if (stopped(e.job)) dropAhead(e.job);  // its stop may have come before this one was there to be taken out
           pCv_.notify_one();
         }
       }

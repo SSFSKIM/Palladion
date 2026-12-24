@@ -75,6 +75,10 @@ struct EngineTestPeer {
     std::lock_guard l(e.pM_);
     return {e.pq_[0].size(), e.pq_[1].size()};
   }
+  static std::size_t aheadQueued(Engine& e) {  // positions still to be laid out ahead
+    std::lock_guard l(e.pM_);
+    return e.ahead_.size();
+  }
   static std::size_t overQueued(Engine& e) {  // what is over and waits for a thread to destroy it
     std::lock_guard l(e.pM_);
     std::size_t n = 0;
@@ -3634,6 +3638,39 @@ TEST(TraceLoop, AShotsFramesAreLaidOutBeforeItsFirstIsClean) {
   EXPECT_EQ(one.ahead, 0u);
   EXPECT_EQ(with.keys, untold.keys);
   EXPECT_EQ(with.frames, untold.frames);
+}
+
+// A job that is cancelled while positions wait behind a shot's first leaves none of them to be laid out: at once, though the
+// threads are all at other work, and by a pool of one thread, which lays none out ahead. So the engine settles.
+TEST(TraceLoop, ACancelledJobLeavesNothingToLayOut) {
+  constexpr std::uint32_t kPositions = 24, kCut = 4, kLast = 12;
+  for (const std::uint32_t threads : {1u, 3u}) {
+    SCOPED_TRACE(std::to_string(threads) + " threads");
+    std::atomic<bool> described{false}, go{false};
+    ShotRig w(false, {}, [&](EngineOptions& o) {
+      o.poolThreads = threads;
+      o.onLayout = [&](JobId, std::uint32_t, bool begins) {
+        if (begins) within(20s, [&] { return go.load(); });
+      };
+    });
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+      if (segs.front().pos == kCut) within(20s, [&] { return go.load(); });  // the shot's first is not clean until then
+      return Decision{};
+    };
+    EngineJob j = jobAt(w.r, 1, Class::Master, 64, kPositions, 16, std::make_shared<TestSink>(0, Consumer::Eager));
+    j.source = std::make_shared<HookedSource>(std::make_shared<ShotSource>(w.r, *j.preset, 4, kPositions, kMoving, kMoving), kLast,
+                                              [&] { described = true; });
+    j.spec.streams[0].starts = {kCut};
+    w.r.engine->add(std::move(j));
+    EXPECT_TRUE(within(10s, [&] { return described.load(); }));
+    if (threads == 1) EXPECT_EQ(EngineTestPeer::aheadQueued(*w.r.engine), 0u);
+    else EXPECT_TRUE(within(10s, [&] { return EngineTestPeer::aheadQueued(*w.r.engine) != 0; }));
+    w.r.engine->cancel(1);
+    EXPECT_TRUE(within(10s, [&] { return EngineTestPeer::aheadQueued(*w.r.engine) == 0; }));
+    go = true;
+    EXPECT_TRUE(w.r.engine->settle(10s));
+    EXPECT_EQ(w.r.engine->failure(1), Failure::Cancelled);
+  }
 }
 
 // A frame that fits its limit without room to spare, and not with it, is made without: in the same attempt, still with

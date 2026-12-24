@@ -371,6 +371,7 @@ class Engine {
   // Has the nodes of a described position do the CPU work that they keep in its frame's data, so that its instance is made
   // quickly once it may have an attempt. It claims, pins and asks for nothing, and what it finds wrong is the attempt's to say.
   void layOut(const Ahead& a);
+  void dropAhead(JobId job);  // what a stopped job still has to lay out
   // What an instance of the description is made from, but for what an attempt adds. Under eM_.
   graph::InstanceContext contextOf(const JobRt& job, const Described& d) const;
   void execStream(StreamRt& s, const Effect& e);
