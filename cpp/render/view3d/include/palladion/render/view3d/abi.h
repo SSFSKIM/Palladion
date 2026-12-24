@@ -26,11 +26,12 @@ struct Shaded {
   std::uint64_t step, draws, chunks, bits;  // the chunks' count in the high half of `bits`; then the meshes' addresses
 };
 static_assert(sizeof(Shaded) == 32);
-// copies.slang. A place: what takes a thing's own space to the scene's, by rows, with the rest of its origin in `low`.
+// copies.slang. A place: what takes a thing's own space to the world: where its axes go, one after the other, and its
+// origin as the sum of two.
 struct Place {
-  float at[3][4];
-  float low[3];
-  std::uint32_t row;  // of a copy
+  float turn[9];
+  float high[3], low[3];
+  std::uint32_t word;  // bit 0: it mirrors; then the row of a copy
 };
 static_assert(sizeof(Place) == 64);
 struct CopiedChunk {

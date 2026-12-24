@@ -10,9 +10,9 @@ static const uint kNone = 0xFFFFFFFFu, kBlock = 256;
 struct Chunk { uint draw, mesh, vertices, indices, triangles; };
 struct CopiedChunk { Chunk chunk; uint place; };
 struct Place {
-    float4 at[3];  // rows: where the axes of its space go, and its origin
-    float3 low;    // to add to the origin
-    uint row;
+    float turn[9];  // where the axes of its space go, one after the other
+    float high[3], low[3];  // its origin, as a sum
+    uint word;      // bit 0: it mirrors; then the row
 };
 struct Draw {
     uint* which;      // which child each row shows (rows.h), at the first step
@@ -172,7 +172,7 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     Place* places = (Place*)(gPush.out + head.placesAt);
     for (uint s = 0; s < head.steps; ++s) {
         Place p = {};
-        p.row = row;
+        p.word = row << 1;
         if (d.which[s * d.whichStride + row] == d.child) {
             const Step t = steps()[d.firstStep + s];
             float4 r[3];
@@ -182,10 +182,13 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             for (uint j = 0; j < 4; ++j) {
                 const float3 b = float3(t.below[0][j], t.below[1][j], t.below[2][j]);
                 const float3 q = float3(dot(r[0].xyz, b), dot(r[1].xyz, b), dot(r[2].xyz, b)) + (j == 3 ? float3(r[0].w, r[1].w, r[2].w) : 0);
-                for (uint k = 0; k < 3; ++k) at[j][k] = dot(t.place.at[k].xyz, q);
+                for (uint k = 0; k < 3; ++k) at[j][k] = t.place.turn[k] * q.x + t.place.turn[3 + k] * q.y + t.place.turn[6 + k] * q.z;
             }
-            for (uint k = 0; k < 3; ++k) p.at[k] = float4(at[0][k], at[1][k], at[2][k], t.place.at[k].w);
-            p.low = t.place.low + at[3];
+            for (uint k = 0; k < 3; ++k) {
+                p.turn[k] = at[0][k], p.turn[3 + k] = at[1][k], p.turn[6 + k] = at[2][k];
+                p.high[k] = t.place.high[k], p.low[k] = t.place.low[k] + at[3][k];
+            }
+            if (dot(cross(at[0], at[1]), at[2]) < 0) p.word |= 1;
         }
         places[s * head.places + place] = p;
     }

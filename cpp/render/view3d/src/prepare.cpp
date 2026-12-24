@@ -1,5 +1,6 @@
 #include "palladion/render/view3d/prepare.h"
 
+#include "palladion/eval/tables.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/scene/stop_colours.h"
 
@@ -588,11 +589,14 @@ std::vector<abi::CopyStep> prepare_copies(const scene::FrameDescription& d, uint
       for (int a = 0; a < 3; ++a) half.at(a, a) = (double(box.hi[a]) - box.lo[a]) / 2, half.at(a, 3) = (double(box.hi[a]) + box.lo[a]) / 2;
       half.at(3, 3) = 1;
       const M4 there = mul(below, half);
+      const scene::Pose& own = at_step(draw.model, k);
+      for (int a = 0; a < 3; ++a) to.place.high[a] = float(own.at[a]), to.place.low[a] = float(own.at[a] - to.place.high[a]);
+      for (int a = 0; a < 9; ++a) to.place.turn[a] = own.turn[a / 3 * 4 + a % 3];
       for (int c = 0; c < 4; ++c)
         for (int row = 0; row < 4; ++row) to.clip[c][row] = float(clip.at(row, c));
       for (int row = 0; row < 3; ++row)
         for (int c = 0; c < 4; ++c)
-          to.box[row][c] = float(there.at(row, c)), to.place.at[row][c] = float(model.at(row, c)), to.below[row][c] = float(below.at(row, c));
+          to.box[row][c] = float(there.at(row, c)), to.below[row][c] = float(below.at(row, c));
     }
   }
   return out;

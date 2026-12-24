@@ -65,7 +65,6 @@ void register_reader(graph::Registry& r) {
   ASSERT_TRUE(r.add_implementation(i, &why)) << why;
   for (auto cls : i.classes) {
     ASSERT_TRUE(r.prefer(kRead, cls, {kRead}, &why)) << why;
-    ASSERT_TRUE(r.prefer(kKind, cls, {kGroup}, &why)) << why;
   }
 }
 

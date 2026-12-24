@@ -48,13 +48,13 @@ Fragment plan() {
     f.passes.push_back(std::move(p));
   };
   const UseTemplate rows{SlotRef::input(0, SlotRef::kAll), Read, cs};
-  pass("copies.test", {in(Input), {SlotRef::own(Scratch), Write, cs}, rows}, "units", 48'000'000);
+  pass("copies.test", {in(Input), in(Draws), {SlotRef::own(Scratch), Write, cs}, rows}, "units", 48'000'000);
   pass("copies.blocks", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, "blocks", 24'000'000);
   pass("copies.starts", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, nullptr, 0);
   pass("copies.before", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, "blocks", 24'000'000);
-  pass("copies.write", {in(Input), in(Scratch), {SlotRef::output(Port::Main), Write, cs}, rows}, "units", 48'000'000);
+  pass("copies.write", {in(Input), in(Scratch), in(Draws), {SlotRef::output(Port::Main), Write, cs}, rows}, "units", 48'000'000);
   pass("copies.arguments", {in(Input), in(Scratch), {SlotRef::output(Port::Main), ReadWrite, cs}}, nullptr, 0);
-  f.passes[Test].table = f.passes[Write].table = Draws;
+  f.passes[Pass::Test].table = f.passes[Pass::Write].table = Draws;
   return f;
 }
 
@@ -167,7 +167,8 @@ void register_copies_kind(Registry& r) {
   k.scene_form = SceneForm::None;
   PortDecl rows;
   rows.name = "rows";
-  rows.type = ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}};
+  rows.domain = Domain::Data;
+  rows.structure = Structure::Records;
   rows.list = true;
   k.inputs = {rows};
   const auto param = [](std::string name, ParamType type) {
@@ -177,7 +178,7 @@ void register_copies_kind(Registry& r) {
   };
   k.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("width", ParamType::U32), param("height", ParamType::U32),
               param("margin", ParamType::U32)};
-  k.output = fixed(rows.type);
+  k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   k.ids = false;
   k.reuse = Reuse::Shared;
   k.stochastic = false;
@@ -217,6 +218,8 @@ void register_copies(Registry& r) {
   i.exec.record = record;
   std::string error;
   if (!r.add_implementation(std::move(i), &error)) throw std::logic_error("copies: " + error);
+  for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    if (!r.prefer(kCopies, cls, {"copies"}, &error)) throw std::logic_error("copies: " + error);
 }
 
 }  // namespace palladion::render::view3d

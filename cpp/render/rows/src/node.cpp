@@ -270,24 +270,24 @@ void record(RecordContext& c, const Impl& im) {
   };
   if (pass == 0) {
     const Bytes values = e->address(c.uses[1][0]);
-    std::vector<gpu::Pin> pins;
+    std::span<const std::uint64_t> pins;  // addresses, by place
     const bool reads = std::ranges::any_of(p.mixes, [](const auto& m) { return m.value->of != Of::Row || !m.table->all_there(m.moment.k); });
     if (reads) pins = fd.residents->set()->pin(c);
     const auto row = c.table(*e);
-    if (row.bytes.empty() || std::ranges::any_of(pins, [](const gpu::Pin& x) { return !x.ok(); })) return;  // the recording is refused
+    if (row.bytes.empty() || (reads && pins.empty())) return;  // the recording is refused
     std::size_t to = 0;
     for (const Prepared::Stored& s : p.mixes) {
       Mix m = s.mix;
       const Residents& r = *fd.residents;
       const U k = s.moment.k;
-      if (!s.table->all_there(k)) m.x_places = pins[r.places(*s.table, k)].address;
-      if (s.value->of == Of::Number) m.numbers = pins[r.numbers(*s.table)].address;
-      if (s.value->of == Of::Stored) m.x = pins[r.part(*s.table, s.value->column, k)].address;
+      if (!s.table->all_there(k)) m.x_places = pins[r.places(*s.table, k)];
+      if (s.value->of == Of::Number) m.numbers = pins[r.numbers(*s.table)];
+      if (s.value->of == Of::Stored) m.x = pins[r.part(*s.table, s.value->column, k)];
       if (s.mixed) {
-        m.y = pins[r.part(*s.table, s.value->column, k + 1)].address;
-        if (!s.table->all_there(k + 1)) m.y_places = pins[r.places(*s.table, k + 1)].address;
+        m.y = pins[r.part(*s.table, s.value->column, k + 1)];
+        if (!s.table->all_there(k + 1)) m.y_places = pins[r.places(*s.table, k + 1)];
         if (const U rate = s.table->rate(s.value->column); rate != kNone)
-          m.x_rate = pins[r.part(*s.table, rate, k)].address, m.y_rate = pins[r.part(*s.table, rate, k + 1)].address;
+          m.x_rate = pins[r.part(*s.table, rate, k)], m.y_rate = pins[r.part(*s.table, rate, k + 1)];
       }
       std::memcpy(row.bytes.data() + to, &m, sizeof m);
       to += sizeof m;
@@ -370,6 +370,8 @@ std::size_t add_rows(Registry& r, std::shared_ptr<const Package> package) {
   i.exec.record = [im](RecordContext& c) { record(c, im); };
   std::string error;
   if (!r.add_implementation(std::move(i), &error)) throw std::logic_error("rows: " + error);
+  for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    if (!r.prefer(kKind, cls, {kGroup}, &error)) throw std::logic_error("rows: " + error);
   return package->structures().size();
 }
 
