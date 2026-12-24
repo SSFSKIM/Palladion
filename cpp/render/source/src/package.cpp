@@ -45,10 +45,8 @@ static bool shows_light(const scene::FrameDescription& d) {
                       }));
 }
 
-static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene> scene) {
-  return [scene = std::move(scene)](const ir::Hash& id) {
-    return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{});
-  };
+static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene> scene, std::shared_ptr<const ir::PictureSource> footage = nullptr) {
+  return {[scene = std::move(scene)](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); }, std::move(footage)};
 }
 
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
@@ -74,8 +72,9 @@ Brought join(std::span<const Brought> all) {
   return {exprnodes::Package::join(formulas), package::Package::join(shaders), tables.empty() ? nullptr : rows::Package::join(tables), world};
 }
 
-SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named, Ahead ahead)
-    : scene(std::move(opened)), name(!named.empty() || !scene ? std::move(named) : scene->container().package_hash.hex()),
+SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named, Ahead ahead,
+                           std::shared_ptr<const ir::PictureSource> videos)
+    : scene(std::move(opened)), footage(std::move(videos)), name(!named.empty() || !scene ? std::move(named) : scene->container().package_hash.hex()),
       brought(made.formulas ? std::move(made) : brought_by(scene)), ahead_(std::move(ahead)) {}
 
 bool keeps_layers(const graph::ResolvedPreset& preset) {
@@ -267,7 +266,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       [&](ir::Diagnostics& diagnostics) {
         return workers_->describe(frame, maker_.blur(), diagnostics);
       },
-      resources_of(workers_->scene), workers_->brought, runs_.size() == 1);
+      resources_of(workers_->scene, workers_->footage), workers_->brought, runs_.size() == 1);
   result->sizedAs = workers_->name;
   return result;
 }

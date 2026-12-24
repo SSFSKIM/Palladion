@@ -60,7 +60,7 @@ Hash clip_name(const Hash& blob, const schema::ClipFile& f, const Hash& opening,
   return blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
 }
 
-std::optional<FootageClip> footage_of(const schema::ScenePackage& p, const schema::Footage& f) {
+static std::optional<FootageClip> footage_of(const schema::ScenePackage& p, std::uint32_t clip, const schema::ClipFile* file) {
   constexpr std::uint32_t kNone = 0xFFFFFFFFu;
   const auto digest = [&](std::uint32_t blob) {
     Hash out{};
@@ -68,18 +68,18 @@ std::optional<FootageClip> footage_of(const schema::ScenePackage& p, const schem
     return out;
   };
   FootageClip out;
-  if (f.clip() != kNone) {
+  if (clip != kNone) {
     const auto* clips = p.composition() ? p.composition()->generated() : nullptr;
     const auto* solved = p.baked() ? p.baked()->solved() : nullptr;
-    if (!clips || f.clip() >= clips->size() || !solved || !p.frame_rate()) return std::nullopt;
-    out.clip = clips->Get(f.clip());
+    if (!clips || clip >= clips->size() || !solved || !p.frame_rate()) return std::nullopt;
+    out.clip = clips->Get(clip);
     out.file = out.clip->interpolated() ? out.clip->interpolated() : out.clip->file();
     if (!out.file || out.clip->interval() >= solved->size()) return std::nullopt;
     const schema::SolvedInterval& at = *solved->Get(out.clip->interval());
     out.first = at.start(), out.cadence.slot = std::max<std::int64_t>(at.end() - at.start(), 0);
     out.cadence.pinned = out.clip->first() != kNone && out.clip->last() != kNone;
   } else {
-    out.file = f.file();
+    out.file = file;
   }
   if (!out.file || !out.file->rate()) return std::nullopt;
   if (p.frame_rate()) out.cadence.master_num = std::uint32_t(p.frame_rate()->num()), out.cadence.master_den = std::uint32_t(p.frame_rate()->den());
@@ -88,5 +88,7 @@ std::optional<FootageClip> footage_of(const schema::ScenePackage& p, const schem
   out.name = clip_name(digest(out.file->blob()), *out.file, out.clip ? digest(out.clip->first()) : Hash{}, out.clip ? digest(out.clip->last()) : Hash{});
   return out;
 }
+std::optional<FootageClip> footage_of(const schema::ScenePackage& p, const schema::Footage& f) { return footage_of(p, f.clip(), f.file()); }
+std::optional<FootageClip> footage_of(const schema::ScenePackage& p, std::uint32_t clip) { return footage_of(p, clip, nullptr); }
 
 }  // namespace palladion::ir

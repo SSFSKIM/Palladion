@@ -35,7 +35,7 @@ pld_library(pld_media_assembly SOURCES src/aac.cpp src/assembly.cpp src/captions
 target_compile_options(pld_media_assembly PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 # Media in (C7 D10): which frame of a locked clip is shown when, what its planes mean, and reading them. No device.
-pld_library(pld_media_clip SOURCES src/clip.cpp src/conform.cpp src/placed_clip.cpp PUBLIC_DEPS pld_ir pld_media_io)
+pld_library(pld_media_clip SOURCES src/clip.cpp src/conform.cpp src/placed_clip.cpp src/footage.cpp PUBLIC_DEPS pld_ir pld_media_io)
 target_compile_options(pld_media_clip PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 # Chunks and the store they are kept in (C7): the plan, the keys and the entries on disk, for the daemon that encodes

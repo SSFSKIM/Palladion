@@ -52,6 +52,8 @@ struct FootageClip {
 };
 /// Nothing where it names no bound clip and no file, or its clip has no time yet (an unsolved package).
 std::optional<FootageClip> footage_of(const schema::ScenePackage&, const schema::Footage&);
+/// The same of entry `clip` of Composition.generated.
+std::optional<FootageClip> footage_of(const schema::ScenePackage&, std::uint32_t clip);
 /// The name of the pictures of a file so read. `opening` and `ending`: the pictures a generated clip's ends were
 /// conditioned on, zero for none.
 Hash clip_name(const Hash& blob, const schema::ClipFile&, const Hash& opening, const Hash& ending);
