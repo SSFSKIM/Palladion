@@ -40,7 +40,9 @@ struct ShapePush {
     float code;    // draw_code.slang's
     uint cull;     // 0: both faces are drawn; else one more than whether the front faces are the culled ones
     uint under;    // of the layer under the nearest surfaces: not where the draw is a pixel's nearest, which `nearest` has (1) or `given` (2)
-    float ahead;   // not 0: `from` and `to` are half the shutter apart, and the ends so much of their way before `now` and after it
+    // Not 0: `from` and `to` are half the shutter apart, and the ends so much of their way before `now` and after it. Below 0: `now`
+    // is between the two, and a corner is at the ends where the parabola through all three leads.
+    float ahead;
     uint none;
     DescriptorHandle<Texture2D<float2>> nearest;  // in y, the code of each pixel's nearest draw
     DescriptorHandle<Texture2D<uint2>> given;     // in y, one more than its thingOf (moved.slang)
@@ -103,7 +105,8 @@ bool has(float3 p) { return abs(p.x) + abs(p.y) + abs(p.z) < 1e30; }
 // A corner that the surface doesn't have at that end stays where the view has it.
 float4 there(float* points, uint i, float3 now, float side, float4 rows[4]) {
     float3 p = at(points, i);
-    if (g.ahead != 0.0) p = now + g.ahead * side * (at(g.to, i) - at(g.from, i));
+    if (g.ahead > 0.0) p = now + g.ahead * side * (at(g.to, i) - at(g.from, i));
+    if (g.ahead < 0.0) p = 3.0 * (p - now) + at(side < 0.0 ? g.to : g.from, i);
     if (!has(p)) p = now;
     return ended(p, rows);
 }

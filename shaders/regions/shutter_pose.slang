@@ -63,10 +63,12 @@ struct Found {
 struct Last { uint m; float z; float2 way; uint set; };
 Last none() { return { ~0u, 0.0, float2(0.0), 0u }; }
 
-// How far a moment is from the view's instant towards the shutter's opening or its close, 0 to 1.
-float beforeOrAfter(ViewRef r, float t) { return t < r.time.x ? (r.time.x - t) / r.time.x : (t - r.time.x) / (1.0 - r.time.x); }
-// A thing that bends: each point has a way of its own, straight from the opening to the middle and from there to the close. The
-// place whose way leads here, by the last two that were read (Broyden's step).
+// How far a moment is from the view's instant towards the shutter's opening or its close: -1 to 1.
+float beforeOrAfter(ViewRef r, float t) { return t < r.time.x ? (t - r.time.x) / r.time.x : (t - r.time.x) / (1.0 - r.time.x); }
+// What is `from` at -1, 0 at 0 and `to` at 1, along a parabola.
+float2 onWay(float2 from, float2 to, float by) { return 0.5 * by * (to - from + by * (to + from)); }
+// A thing that bends: each point has a way of its own. The place whose way leads here, by the last two that were read (Broyden's
+// step).
 Found bent<let layer : uint>(ViewRef r, PosedRef q, uint set, float2 x, float t, float2 start) {
     Found f = { x, 0.0, 0.0, set, false };
     const float by = beforeOrAfter(r, t);
@@ -80,10 +82,10 @@ Found bent<let layer : uint>(ViewRef r, PosedRef q, uint set, float2 x, float t,
         const uint3 p = q.ways[(layer * g.p->size.y + uint(xy.y)) * g.p->size.x + uint(xy.x)].packed;
         const float4 ways = float4(unpackHalf2(p.x), unpackHalf2(p.y));
         const float2 deep = unpackHalf2(p.z);
-        const float2 to = by * (t < r.time.x ? ways.xy : ways.zw), off = to - d;
+        const float2 to = onWay(ways.xy, ways.zw, by), off = to - d;
         f.at = x - to;
         f.z = s.z;
-        f.depth = s.z * lerp(1.0, t < r.time.x ? deep.x : deep.y, by);
+        f.depth = s.z * (1.0 + onWay(float2(deep.x - 1.0), float2(deep.y - 1.0), by).x);
         f.any = all(abs(off) < 0.75);
         if (all(abs(off) < 0.1)) return f;
         float2 step = off;
@@ -126,7 +128,8 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
             if (!f.any && s.z > list->z[m]) hider = max(hider, s.z);
         } else if (bends(set)) {
             const float2 from = unpacked(asuint(list->z[m]));
-            f = bent<layer>(r, q, set, x, t, beforeOrAfter(r, t) * (m == last.m ? last.way : t < r.time.x ? from : from + unpacked(list->v[m])));
+            const float by = beforeOrAfter(r, t);
+            f = bent<layer>(r, q, set, x, t, m == last.m ? by * last.way : onWay(from, from + unpacked(list->v[m]), by));
             if (!f.any) hider = max(hider, shownAt<layer>(r, q, int2(floor(x))).z);
         } else {
             PoseRows pose = poseAt(rows, set, t);
@@ -173,7 +176,12 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
             }
             if (f.any) f.depth = goes(pose, f.at, f.z).z;
         }
-        if (f.any && f.depth > best.depth) { best = f; bestM = m; way = (x - f.at) / max(beforeOrAfter(r, t), 1e-3); }
+        if (f.any && f.depth > best.depth) {
+            const float by = beforeOrAfter(r, t);
+            best = f;
+            bestM = m;
+            way = (x - f.at) / (abs(by) > 1e-3 ? by : 1e-3);
+        }
     }
     if (best.any) { last = { bestM, best.z, way, best.set }; hider = 0.0; }
     // Nothing of the list is there, and all of it could be told: the empty background, where the tile has any.
