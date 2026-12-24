@@ -56,7 +56,8 @@ static const uint kTileHead = 16u, kOwnHead = 16u;
 static const uint kTurn = 12u;  // in the lists' head: how many of those that ask for themselves are taken
 static const uint kNeed = 0u, kEdge = 1u, kNear = 2u;  // the lists of tiles, their arguments 4 words each
 static const uint kOwnCount = 3u, kOwnRest = 4u, kOwnGiven = 6u;
-static const uint kOwnSaid = 8u;  // tiles near a shadow's edge, at one, and there the filter's; surfaces' lamps asked, and of those slits
+static const uint kOwnSaid = 8u;  // tiles near a shadow's edge, at one, and there the filter's; surfaces' lamps asked; surfaces: slits, those with an edge wide
+                                  // enough to share, those whose nearest are all theirs
 
 uint2 size() { return uint2(g.frame->camera.width, g.frame->camera.height); }
 uint2 blocks() { return (size() + 3u) / 4u; }
@@ -391,13 +392,14 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     for (uint k = 0; k < x.count; ++k) {
         float2 side;
         const Plane m = planeOf(id, keyIn(x, k), side);
-        float3 low = lightOf(keptLight(p, indexIn(x, k))), high = low, cover = 1.0, part[2];
+        float3 low = lightOf(keptLight(p, indexIn(x, k))), high = low, cover = 1.0, room = 1.0, part[2];
         uint many = 1u;
         [ForceUnroll] for (uint axis = 0; axis < 2; ++axis) {
             const int2 way = axis == 0u ? int2(1, 0) : int2(0, 1);
             Reach r = reachOf(width, side[axis]);
             r.nine = 0.0;
             float3 all = 2.0;
+            room *= (2.0 + 2.0 * (weightAt(r, 1) + weightAt(r, 2))) / 8.0;
             for (int t = -2; t <= 2; ++t) {
                 const int2 q = p + way * t;
                 if (t == 0 || any(q < 0) || any(q >= int2(size()))) continue;
@@ -417,15 +419,32 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         if (!any(asks)) continue;
         // A floor seen flat has its neighbours along its rows, a leg along its columns: it goes on sharing that way.
         const bool row = all(part[0] >= .9 || !asks), column = all(part[1] >= .9 || !asks);
-        // Beside an edge that is a pixel or two wide some neighbour is lit whole and some not at all. Where none is, light falls
-        // through a slit, or by a wire, that hides or leaves only some of the lamp: a few rays then tell a tenth of the light
-        // from a fifth by chance, in dots that crawl along the beam. On an even surface alone, whose neighbours are all it: on
-        // leaves and grass nobody sees them, and they are most of what asks.
-        const bool3 sliver = asks && (high < kWhole || low > 1.0 - kWhole) && many == 9u;
+        // Light that falls through a slit, or by a wire, hides or leaves only some of the lamp: a few rays then tell a tenth of
+        // the light from a fifth by chance, in dots that crawl along the beam. On an even surface alone, whose neighbours are all
+        // it: on leaves and grass nobody sees them, and they are most of what asks. An edge has a surface lit whole on one side
+        // and one not lit at all on the other, no further off than it is wide; a slit has none of the first, a wire none of the other.
+        bool3 sliver = asks && (high < kWhole || low > 1.0 - kWhole) && many == 9u;
+        if (any(sliver)) {
+            bool3 lit = false, dark = false;
+            const float widest = max(max(sliver.x ? width.x : 0.0, sliver.y ? width.y : 0.0), sliver.z ? width.z : 0.0);
+            for (uint far = 0; far < 8u; ++far) {
+                const uint axis = far & 1u;
+                const int out = int(min(ceil(widest / side[axis] * (far < 4u ? 1.0 : 1.5)), 12.0)) + 1;
+                const int2 q = p + (axis == 0u ? int2(1, 0) : int2(0, 1)) * ((far & 2u) != 0u ? out : -out);
+                uint index;
+                float w;
+                if (any(q < 0) || any(q >= int2(size())) || !matching(m, q, index, w)) continue;
+                const float3 v = lightOf(keptLight(q, index));
+                lit = lit || v > .99, dark = dark || v < .01;
+            }
+            sliver = sliver && !(lit && dark);
+        }
         uint o;
         InterlockedAdd(g.own[kOwnCount], 1u, o);
         InterlockedAdd(g.own[kOwnSaid + 3u], (asks.x ? 1u : 0u) + (asks.y ? 1u : 0u) + (asks.z ? 1u : 0u));
         if (any(sliver)) InterlockedAdd(g.own[kOwnSaid + 4u], 1u);
+        if (any(asks && room >= kFull)) InterlockedAdd(g.own[kOwnSaid + 5u], 1u);
+        if (many == 9u) InterlockedAdd(g.own[kOwnSaid + 6u], 1u);
         if (o >= g.frame->list) continue;
         if (opensGroup(o)) InterlockedAdd(g.own[0], 1u);
         g.own[kOwnHead + 2u * o] = id.x | id.y << 16;
