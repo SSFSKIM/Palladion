@@ -1349,6 +1349,7 @@ TEST(Recording, ANullPointerThatTheEntryReadsIsRefusedByItsField) {
     for (const How how : {Direct, Indirect}) {
         const std::string at = how == Direct ? "dispatch: pass 0: " : "dispatchIndirect: pass 0: ";
         EXPECT_EQ(run(*cs, how, {1, 0, 1, 0}), "") << "what it does not read";
+        EXPECT_EQ(run(*cs, how, {1, 0, uint64_t(1) << 32, 0}), "") << "an address whose low word is zero";
         EXPECT_EQ(run(*cs, how, {0, 1, 1, 1}), at + "pipeline 'cs' is pushed a null pointer in to, at byte 0" + ends);
         EXPECT_EQ(run(*cs, how, {1, 1, 0, 1}), at + "pipeline 'cs' is pushed a null pointer in steps[1].from, at byte 16" + ends);
         EXPECT_EQ(run(*none, how, empty), "");
