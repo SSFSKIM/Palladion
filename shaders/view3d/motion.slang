@@ -39,6 +39,7 @@ static bool hereChanges = false;  // the pixel shows a draw that changes its sha
 // A fold may have every pixel of its first view stored with the motions, where the raster is read anyway: `tiles` then has the
 // two textures' numbers.
 static bool keepsAll = false;
+static bool shows = false;  // the pixel is not empty background alone
 float2 resolve<let one : bool, let store : bool>(int2 xy) {
     float4 c[4];
     for (int k = 0; k < 4; ++k) c[k] = loadMS(g.color, xy, k);
@@ -61,6 +62,7 @@ float2 resolve<let one : bool, let store : bool>(int2 xy) {
             }
         }
     float2 motion = float2(0);
+    shows = any(float4(c[0].w, c[1].w, c[2].w, c[3].w) != 0.0);
     if (code != 0.0) {
         const DrawMotion d = g.draws[drawOf(code)];
         hereChanges = changes(d);
@@ -143,10 +145,12 @@ void tile<let one : bool, let glass : bool, let fold : bool>(uint2 group, uint2 
     if (fold && i == 0u) groupChanges = 0u;
     sharedMotion[i] = 0u;
     if (ours) sharedMotion[i] = packed(resolve<one, !fold>(int2(xy)));
+    if (fold) sharedShown[i] = shows ? 1u : 0u;
     GroupMemoryBarrierWithGroupSync();
     if (fold && hereChanges) InterlockedOr(groupChanges, 1u);
     const uint at = group.y * tiles.x + group.x;
     if (!fold || !together(i, g.tolerance, g.own + at, (Fit*)(g.own + 4u * tiles.x * tiles.y) + at)) distinct(i, ours, kMost, g.tolerance, g.own + at);
+    if (fold) judge(i, g.own + at);
     if (glass) {
         // The transparent layer's motions are the solid one's where it has nothing.
         if (i == 0u) g.own[2u * tiles.x * tiles.y + at] = g.own[at];

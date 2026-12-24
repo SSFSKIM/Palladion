@@ -28,7 +28,7 @@
 #include "../common/palladion/msaa.slang"
 #include "distinct.slang"
 
-static const uint kTile = 16u, kGiven = 64u, kKinds = 13u, kQueueHead = 4u * kKinds;
+static const uint kTile = 16u, kGiven = 64u, kKinds = 14u, kQueueHead = 4u * kKinds;
 static const float kStill = 0.02;  // px
 
 #ifdef GIVEN
@@ -310,7 +310,8 @@ struct Meeting : IVisit {
     }
     [mutating] void at(uint2 tile) {
         const List own = g.own[layer * 2u * tileCount() + tile.y * g.p->tiles.x + tile.x];
-        for (uint m = 0; m < min(own.n & 0xffu, kMost); ++m) with(unpacked(own.v[m]));
+        for (uint m = 0; m < min(own.n & 0xffu, kMost); ++m)
+            if (own.v[m] != 0u || (own.n & VOID) == 0u) with(unpacked(own.v[m]));
     }
     [mutating] void beyond() { met.out = true; }
 };
@@ -333,6 +334,7 @@ struct Opening : IVisit {
     [mutating] void beyond() {}
 };
 static const uint kBare = 1u << 27u;  // of a tile of a fold: no overlay has anything there
+static const uint kOff = 1u << 26u;   // its pixels' motions are not distinct.slang's Fit
 #ifndef GIVEN
 // A fold's (shutter_fold.slang): the tiles of the first view whose pixels are stored, since other places or other moments read
 // them: their light, motion and depth, for the kernels here (those with transparent surfaces are there already); or their
@@ -386,8 +388,9 @@ void need<let fold : bool>(uint tile) {
     for (uint layer = 0; layer < layers; ++layer) {
         meet.layer = layer;
         const List all = g.lists[slotOf(0, layer, 1, tile)];
+        if (fold) meet.at(uint2(tile % g.p->tiles.x, tile / g.p->tiles.x));
         for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) {
-            meet.with(unpacked(all.v[m]));
+            if (!fold || all.v[m] != 0u) meet.with(unpacked(all.v[m]));  // what stands still reaches its own tile alone
             along(time, tile, unpacked(all.v[m]), 0.0, meet);
         }
     }
@@ -411,6 +414,15 @@ void need<let fold : bool>(uint tile) {
         else if (held && layers > 1u) store.at(here);
     }
 #endif
+#ifndef GIVEN
+    if (fold && one) {
+        const uint own = g.own[tile].n;
+        if ((own & VOID) != 0u && (own & 0xffu) == 1u) {  // nothing there, but something passes
+            const Fit fit = {packed(0.5 * (meet.met.low + meet.met.high)), 0u, 0u};
+            ((Fit*)(g.own + 4u * tileCount()))[tile] = fit;
+        } else if ((own & UNFIT) != 0u && (g.which & 4u) == 0u) InterlockedOr(g.kinds[tile], kOff);
+    }
+#endif
     if (held) InterlockedOr(g.kinds[tile], kHeld);
     else if (one) InterlockedOr(g.kinds[tile], kOne);
     else {
@@ -431,7 +443,7 @@ void csNeedFold(uint3 id : SV_DispatchThreadID) { need<true>(id.x); }
 #endif
 // The last two are a fold's: what moves alike and takes from both views, and what holds still with a transparent layer over it.
 static const uint STILL = 0u, PLAIN = 1u, GENERAL = 2u, GLASS = 3u, PLAIN_GLASS = 4u, PLAIN_BOTH = 5u, STILL_GLASS = 6u, STILL_OVER = 7u, PLAIN_OVER = 8u, STILL_SEEN = 9u,
-    BARE_GENERAL = 10u, BARE_GLASS = 11u, BARE_BOTH = 12u;  // 2, 3 and 5 where no overlay has anything
+    BARE_GENERAL = 10u, BARE_GLASS = 11u, BARE_BOTH = 12u, PLAIN_OFF = 13u;  // 2, 3 and 5 where no overlay has anything
 // The instants lie `apart` px from each other, and closer where they are few, down to a px of a 1080p picture.
 uint instantsOver(float way, uint least) { return max(uint(ceil(way / g.p->apart)), min(uint(ceil(way / g.p->close)), least)); }
 // A fold's: `which` 1: every tile is general; and in bits 8 to 15 into how many bands of tile rows the first two kinds' tiles
@@ -465,7 +477,7 @@ void kinds<let fold : bool>(uint tile) {
     if ((had & (kOne | kHeld)) != 0u) {
         uint kind = STILL, code = had & (kSees | kOne | kHeld | kSecond);
         if ((had & kOne) != 0u) {
-            kind = fold ? ((had & kBare) == 0u ? PLAIN_OVER : PLAIN) : see ? PLAIN_GLASS : PLAIN;
+            kind = fold ? ((had & kBare) == 0u ? PLAIN_OVER : (had & kOff) != 0u ? PLAIN_OFF : PLAIN) : see ? PLAIN_GLASS : PLAIN;
             float longest = g.lists[slotOf(0, 0, 1, tile)].longest;
             if (see) longest = max(longest, g.lists[slotOf(0, 1, 1, tile)].longest);
             code |= clamp(instantsOver(2.0 * longest, 2u * g.p->least), 1u, 255u) | 3u << 16u;

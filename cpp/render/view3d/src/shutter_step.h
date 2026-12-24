@@ -18,7 +18,7 @@ using U = std::uint32_t;
 using Address = std::uint64_t;
 
 inline constexpr U kViews = 2;
-inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 13, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
+inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 14, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
 // MotionLists: `kLists` lists a tile, then `kOwn` lists of a tile's own.
 inline constexpr Address kOwn = 2 * kViews;
 inline constexpr U kGeneral = 2, kGlass = 3;  // the kinds of tile that search

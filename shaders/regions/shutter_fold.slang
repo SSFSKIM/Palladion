@@ -5,7 +5,8 @@
 //   csFoldOne       all that the tile can read moves as one: its pixels as the first view shows them, whole, with what is transparent
 //                   in front (view3d/motion.slang's csWhole), looked up along that motion, which is one record a tile. ...Texel also
 //                   does what holds still with something transparent
-//   csFoldStillOver, csFoldOneOver   the same under an overlay, one or one a step
+//   csFoldOneOff    the same where the pixels' motions are not that record's: each has its own, from the raster
+//   csFoldStillOver, csFoldOneOver   what holds still or moves as one under an overlay, one or one a step
 //   csFoldCodes     any other tile, whose picture shutter.slang's kernels have stored: its codes
 //
 // The tiles are shutter.slang's (csNeedFold, csKindsFold); the arithmetic is its own and compose_step.slang's, the codes are
@@ -26,8 +27,10 @@
 #include "distinct.slang"
 #include "../loop/output_codes.slang"
 #include "../loop/row_cells.slang"
+#include "../view3d/moves.slang"
+#include "../view3d/draw_code.slang"
 
-static const uint kTile = 16u, kKinds = 13u, kQueueHead = 4u * kKinds;
+static const uint kTile = 16u, kKinds = 14u, kQueueHead = 4u * kKinds;
 struct FoldParams {
     uint2 size, tiles;  // shutter.slang's Params, as far as they are read here
     float apart, tolerance;
@@ -65,6 +68,8 @@ struct FoldPush {
     DescriptorHandle<Texture2DMS<float4>> raster;
     DescriptorHandle<Texture2D<float4>> light;    // csFoldCodes': the picture
     DescriptorHandle<Texture2D<float4>> lightS;
+    DrawMotion* draws;    // for a pixel's own motion, and
+    DescriptorHandle<Texture2DMS<float>> depth;
 #endif
 #if FOLD_STAGE == PICTURE
     DescriptorHandle<RWTexture2D<float4>> picture;
@@ -217,6 +222,20 @@ void foldStill<let two : bool, let over : bool>(uint3 gid, uint2 lid, uint i) {
 // Where a surface is at `t` of the shutter, from where the first view shows it, which stands at a quarter; a motion is over
 // a half.
 float2 gone(float2 motion, float t) { return (2.0 * t - 0.5) * motion; }
+// A pixel's own, from its nearest sample as view3d/motion.slang finds it; where nothing is, `none`.
+float2 motionAt(int2 xy, float2 none) {
+    float code = loadMS(g.raster, xy, 0).w, near = loadMS(g.depth, xy, 0);
+    const float3 others = float3(loadMS(g.raster, xy, 1).w, loadMS(g.raster, xy, 2).w, loadMS(g.raster, xy, 3).w);
+    if (any(others != code))
+        for (int k = 1; k < 4; ++k) {
+            const float z = loadMS(g.depth, xy, k);
+            if (z > near) near = z, code = others[k - 1];
+        }
+    if (code == 0.0) return none;
+    const DrawMotion d = g.draws[drawOf(code)];
+    if (changes(d)) return none;  // its motions were drawn, into a texture that has others by now
+    return motionOf(d, xy, near, 1.0);
+}
 float shownWay(float2 motion) { return (10.0 + min(16.0 * length(motion), 200.0)) / 255.0; }
 void parted<let two : bool>(float4 c, inout float4 ow, inout float3 s) {
     if (two) return;
@@ -326,11 +345,14 @@ void columns<let two : bool>(float2 at, float2 motion, out float4 ow, out float3
 // MOMENTS: 16 texels at each moment; READS: one filtered read a moment; FILTERED: one a column; ONE_TEXEL: a single read, for
 // what all else costs.
 static const uint MOMENTS = 0u, READS = 1u, FILTERED = 2u, ONE_TEXEL = 3u;
-void foldOne<let two : bool, let how : uint, let over : bool>(uint3 gid, uint2 lid, uint i) {
+// `own`: with each pixel's own motion.
+void foldOne<let two : bool, let how : uint, let over : bool, let own : bool>(uint3 gid, uint2 lid, uint i) {
     const uint tile = listed(gid.x);
     const uint2 view = placeOf(tile), origin = view - g.p->margin, out = origin + lid;
     if (all(out < g.p->extent)) {
-        const float2 at = float2(view + lid) + 0.5, motion = fitted(g.fits[tile], lid);
+        const float2 at = float2(view + lid) + 0.5;
+        float2 motion = fitted(g.fits[tile], lid);
+        if (own) motion = motionAt(int2(view + lid), motion);
         const uint n = g.kinds[tile] & 0xffu;
         const Stored stored = {};
         Over o = { uint4(0u), false };
@@ -380,19 +402,22 @@ void csFoldStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : 
 void csFoldStillOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldStill<false, true>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneMoments(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 0, false>(gid, lid.xy, i); }
+void csFoldOneMoments(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 0, false, false>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneReads(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 1, false>(gid, lid.xy, i); }
+void csFoldOneReads(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 1, false, false>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneFiltered(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 2, false>(gid, lid.xy, i); }
+void csFoldOneFiltered(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 2, false, false>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneTexel(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 3, false>(gid, lid.xy, i); }
+void csFoldOneTexel(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 3, false, false>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, MOMENTS, true>(gid, lid.xy, i); }
+void csFoldOneOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, FILTERED, true, true>(gid, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csFoldOneOff(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, FILTERED, false, true>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csFoldStillTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldStill<true, false>(gid, lid.xy, i); }
@@ -401,19 +426,22 @@ void csFoldStillTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i
 void csFoldStillOverTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldStill<true, true>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneMomentsTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 0, false>(gid, lid.xy, i); }
+void csFoldOneMomentsTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 0, false, false>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneReadsTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 1, false>(gid, lid.xy, i); }
+void csFoldOneReadsTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 1, false, false>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneFilteredTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 2, false>(gid, lid.xy, i); }
+void csFoldOneFilteredTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 2, false, false>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneTexelTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 3, false>(gid, lid.xy, i); }
+void csFoldOneTexelTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 3, false, false>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneOverTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, MOMENTS, true>(gid, lid.xy, i); }
+void csFoldOneOverTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, FILTERED, true, true>(gid, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csFoldOneOffTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, FILTERED, false, true>(gid, lid.xy, i); }
 #endif
 
 #if FOLD_STAGE == LOOK
