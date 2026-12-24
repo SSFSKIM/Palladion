@@ -36,10 +36,10 @@ range at all.
 - **Narrated shots by new authors, and a second maker.** All thirteen are silent and written by one model. [The second set](unseen.md#from-the-second-set-on)
   has words and two makers.
 - **3D with real shadows and lamps.** The first set's authors baked their light or went without.
-- **Whether a 3D picture is right.** C9 compares them with an exact renderer now.
+- **Whether a 3D picture is right in motion.** Twelve paused frames of three lit scenes [are scored against exact ones](stretch.md); stretches with blur follow.
 - **Characters that act, and video cuts from generative models.** The library has none.
 - **Other machines.** All of it is one kind of GPU, an NVIDIA L4 with 16 processors. Of a Mac there is [one shot](metal/README.md), on the renderer before this one.
-- **Whether a viewer sees the difference** between two pictures that a measure tells apart.
+- **Whether people see a difference.** For 3D [a model of the eye](stretch.md) says so now; no person has been asked, and the flat shots' figures are distances alone.
 
 ## How much faster does an inner clock look?
 

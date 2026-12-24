@@ -5,7 +5,34 @@ picture* ([the 3D picture's design](../../docs/doperpowers/specs/2026-12-24-c12-
 that of a tree: it draws a stretch of neighbouring frames as a finished video has them, blur and light and all, and holds them against
 the exact renderer's pictures of the same frames.
 
-**No tree has been judged yet:** the exact renderer is still drawing the two stretches, `gearbox` and `classroom`, frames 300 to 323.
+**The light that is being built for 3D is there in one of three scenes, and far off in two.** Twelve paused frames, sharp, 480 by 270, against the exact ones. The floor's first value is 9.75:
+
+| Four frames of each | Whole picture | Worst place | Places under 9.75 | Its edges alone | All but the edges |
+|---|---:|---:|---:|---:|---:|
+| `diorama` | 9.77 to 9.79 | 9.47 to 9.58 | 6 or 7 of 18 | 9.76 to 9.78 | 9.92 to 9.95 |
+| `gearbox` | 8.38 to 8.40 | 6.09 to 6.45 | 12 of 18 | 8.46 to 8.49 | 8.98 to 9.04 |
+| `classroom` | 7.99 to 8.09 | 5.83 to 6.85 | all 18 | 8.46 to 8.53 | 8.62 to 8.81 |
+
+The branch `c5/surface-light` at 70b9ef0e7, not on `main` yet: what `main` draws has no shadow from the sky at all. The moving stretches with blur follow when the exact renderer has drawn them.
+
+## The worst places, and who cures them
+
+![Exact, the engine, and their difference eight times as large: classroom 300 above, gearbox 300 below](stretch/lit-stills.png)
+
+| Score | Where, in frame 300 | What one sees | Cause | Cured by |
+|---:|---|---|---|---|
+| 6.3 | `gearbox`, the spare gear on the desk (357, 225) | brass without its dark sides, 17 to 21 codes too light | metal mirrors a sky that the gear itself hides | 3d-light, its sky branch |
+| 6.7 to 6.8 | `classroom`, the chairs in front (357 and 435, 225) | tubes that shine in a dark room | the same: the room hides that sky | 3d-light, its sky branch |
+| 6.8 to 7.1 | `classroom`, the blackboard and its wall (279 and 357, 135) | a grid of blotches, about 5 codes, on a surface of 5 to 25 | the sky's light is found for coarse blocks | 3d-light |
+| 7.7 | `gearbox`, the wheels behind the glass (201 and 279, 135) | bright and flat, no wheel darkens the next | the same as the spare gear, and polished rings mirror nothing near them | 3d-light: the sky branch, then reflections by ray |
+| 7.8 | `gearbox`, the foot and its shadow (279, 225) | the shadow too light, 9 to 11 codes | part the same; the rest is open | 3d-light |
+| 9.6 | `diorama`, six places | nothing at normal size; edges when enlarged | four places in a pixel | study 4, for the places that need it |
+
+The causes are read from the difference picture and from what 3d-light knows of that commit; the last two of the first five are my reading. Every tile's score: [`lit-stills.json`](stretch/lit-stills.json).
+
+**Edges by themselves are at the limit, not over it.** With exact light and nothing else wrong, four places in a pixel leave the worst place of a paused frame at 9.66 to 9.70 (480 by 270; `classroom`, `diorama`, `gearbox`) and 9.75 (`kirchhoff`,
+1920 by 1080); eight places leave 9.80 to 9.89. The bright slivers that jump on `gearbox`'s rims while it turns are the hardest case known: 9.65 to 9.87, sharp, at 1080p.
+"Its edges alone" in the first table is lower because metal that is too light is brightest at its edges.
 
 ## The two numbers
 
@@ -59,6 +86,7 @@ An exact stretch is good for a tree while the scene is the same, so the command 
 ## Limits
 
 - The viewer is a model. It was fitted to other people's videos, mostly of compression, noise, blur and flicker, and to none with a renderer's sampling errors at edges.
-- One screen and one distance. A larger one, or a pause on a still, shows more.
+- One screen and one distance: 200 cd/m², a contrast of 1000, an office's light. 4K at twice the picture's height is easier, since a pixel is half as large to the eye; at once its height
+  (65 inches from 0.8 m) a pixel is as large as here. The paused frames have a score of their own.
 - Two stretches of 24 frames at 480 by 270. Fine shadows and thin wires are coarser there than in a 1080p video of the same scene.
-- What the video's encoder adds is not in it: at 1080p the finished files are 55 to 60 dB from the drawn pictures ([unseen shots](unseen-1-48.md)).
+- What the video's encoder adds is not in it: at 1080p the finished files of flat shots are 54 to 56 dB from the exact picture ([unseen shots](unseen-1.md)).

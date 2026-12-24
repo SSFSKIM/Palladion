@@ -43,6 +43,7 @@ kind of figure carries](confidence.md) has the rest, and what nothing here cover
 | **Our own scenes** | What is in the library, and what does each shot ask of a renderer? | [library](library/README.md) |
 | | Does the present renderer's lead hold on shots it wasn't tuned on? | [43 shots](renderer-transfer.md) |
 | | Are its pictures as good, before and after encoding? | [22 shots against the exact area](renderer-quality.md) |
+| | Does anybody see how a 3D picture differs from the exact one, in motion? | [the viewer's score, and the worst places](stretch.md) |
 | **Whole productions** | What does a long narrated video take? | [eleven minutes](film.md) |
 | | And after an edit? | [five minutes, edited in place](film-edit.md) |
 | | How long does the script itself take? | [the first reading](../../docs/doperpowers/ledgers/2026-12-23-script-and-build-time.md), by [`script_time.py`](script_time.py) |
