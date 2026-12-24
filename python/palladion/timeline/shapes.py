@@ -1269,16 +1269,18 @@ class Shapes:
         """The other animations that begin with `item` and write one of `node`'s `props`."""
         c = self.compiler
         its = [w for prop in props for w in c.writers(node, prop) if w is not item]
-        if not its or (solved := c.__dict__.get("_solved")) is None:
-            return ()
+        return () if not its or (at := self._first(item)) is None else tuple(
+            {id(w): w for w in its if self._first(w) == at}.values())
 
-        def first(w):
-            if id(w) not in self._firsts:
-                frames = c._interval_frames(self._interval(w), solved)
-                self._firsts[id(w)] = None if frames is None else frames[0]
-            return self._firsts[id(w)]
-
-        return () if (at := first(item)) is None else tuple({id(w): w for w in its if first(w) == at}.values())
+    def _first(self, item) -> int | None:
+        """The frame on which `item` begins, where the solve is read."""
+        if id(item) not in self._firsts:
+            c = self.compiler
+            if (solved := c.__dict__.get("_solved")) is None:
+                return None
+            frames = c._interval_frames(self._interval(item), solved)
+            self._firsts[id(item)] = None if frames is None else frames[0]
+        return self._firsts[id(item)]
 
     def _instant(self, shape: Shape):
         """The instant at which `shape` begins."""
@@ -1470,7 +1472,7 @@ class Shapes:
         whose steps are written after this."""
         c = self.compiler
         stepped = (id(node), prop) in c.__dict__.get("_stepped", ())
-        return None if stepped else c.held(node, prop, at=item, alongside=beside)
+        return None if stepped else c.held(node, prop, at=item, alongside=beside, frame=self._first(item))
 
     def _drawn(self, end, prop: str, k: int, item) -> tuple:
         """`(value, number)`: an end's `prop` as the change begins, a number or a read held from there, and the number

@@ -2595,7 +2595,7 @@ class Compiler(PresenceMixin):
         return ends[0] if ends[0] == ends[1] else None
 
     def held(self, node: Node, prop: str, *, at: Item, base=_current,
-             alongside: tuple = (), beyond: int = 0) -> tuple[float, ...] | None:
+             alongside: tuple = (), beyond: int = 0, frame: int | None = None) -> tuple[float, ...] | None:
         """The components `node.prop` holds when `at` starts, read from the clips written
         (in `Animation._check`): the base, then the end of each clip that ends
         before `at` starts (`before`), in that order. None when that is not a number known at compile:
@@ -2605,7 +2605,9 @@ class Compiler(PresenceMixin):
         `beyond` such clips are known to come after `at`.
         `at`'s own clips (and a group's clip `at` alone writes) are not before it, nor are
         those of the leaves `alongside`, which the tree proves start with `at`, when they
-        last (a warp's capture leaves those out; one of no length it takes).
+        last (a warp's capture leaves those out; one of no length it takes). `frame`: the one on which `at` starts,
+        where that is known: a clip that begins on a later one has no part in it, and clips go by their own frames where
+        the animations that wrote them overlap (one is cut short where the other begins).
         A caller whose starting value is not the node's authoring default passes its `base`."""
         recs = self.written.get((id(node), prop), [])
         p = getattr(type(node), prop)
@@ -2617,12 +2619,19 @@ class Compiler(PresenceMixin):
             return None
         # What the first records come to, as an earlier question found it, where they are all before `at` again.
         kept, done = self.__dict__.setdefault("_held_first", {}), 0
-        if (got := kept.get((id(node), prop))) is not None and got[0] == first and recs[:len(got[1])] == got[1] \
-                and self.before(got[2], at):
+        if (got := kept.get((id(node), prop))) is not None and got[0] == first and recs[:len(got[1])] == got[1] and (
+                self.before(got[2], at) or None not in (frame, got[4]) and got[4][0] < frame >= got[4][1]):
             done, value = len(got[1]), got[3]
         before = []
         own = (at, *alongside)
+        solved, spans = None if frame is None else self.__dict__.get("_solved"), {}
         for k, (leaf, by, end, _) in enumerate(recs[done:], done):
+            spans[k] = span = solved and self._interval_frames(clips[k].interval, solved)
+            if span is not None and span[0] > frame:
+                continue
+            if span is not None and span[0] < frame >= span[1]:
+                before.append((k, leaf, end))
+                continue
             if alongside and clips[k].interval.max == 0 and (any(leaf is x for x in own) or
                                                              all(any(b is x for x in own) for b in by)):
                 return None  # in force at the instant the capture is taken: not proved
@@ -2633,22 +2642,37 @@ class Compiler(PresenceMixin):
                 before.append((k, leaf, end))
             elif not self.before(at, leaf):
                 return None
-        before.sort(key=cmp_to_key(lambda a, b: 0 if a[1] is b[1] else -1 if self.before(a[1], b[1]) else 1))
-        chain = [*([got[2]] if done else ()), *(leaf for _, leaf, _ in before)]
-        if any(a is not b and not self.before(a, b) for a, b in zip(chain, chain[1:])):  # two in no order
+
+        def ordered(a, b) -> bool:
+            (i, x, _), (j, y, _) = a, b
+            s, t = spans[i], spans[j]
+            return x is y or (s[1] <= t[0] and s != t if s and t else self.before(x, y))
+
+        before.sort(key=cmp_to_key(lambda a, b: 0 if a[1] is b[1] else -1 if ordered(a, b) else 1))
+        if done and before:
+            spans[-1] = got[4]
+        chain = [*([(-1, got[2], None)] if done else ()), *before]
+        if any(not ordered(a, b) for a, b in zip(chain, chain[1:])):  # two in no order
             return None
-        whole = sorted(k for k, *_ in before) == [*range(done, done + len(before))]
-        for _, _, end in before:
-            if end is None:
-                return None
+
+        def left(end, stood):
+            """What a clip leaves of `stood`; of None, what is not known, where that has no part in it."""
             try:
-                value = _numbers(end(value), p.components)
+                ends = [_numbers(end(x), p.components) for x in ([stood] if stood is not None else
+                                                                 [(0.,) * p.components, (1.,) * p.components])]
             except (TypeError, ValueError, AttributeError, ArithmeticError):
                 return None  # a value that needs the engine's state, not numbers
-            if value is None:
-                return None
-        if whole and before:
-            kept[id(node), prop] = first, recs[:done + len(before)], chain[-1], value
+            return ends[0] if ends[0] == ends[-1] else None
+
+        whole = sorted(k for k, *_ in before) == [*range(done, done + len(before))]
+        for k, _, end in before:
+            if clips[k].additive or clips[k].release:  # what it adds goes on, or goes when it ends
+                if end is None or (value := value and left(end, value)) is None:
+                    return None
+            else:
+                value = None if end is None else left(end, value)
+        if whole and before and value is not None:
+            kept[id(node), prop] = first, recs[:done + len(before)], before[-1][1], value, spans[before[-1][0]]
         return value
 
     def beside(self, node: Node, prop: str, *, at: Item) -> list[tuple[tuple, tuple | None, tuple | None]]:
