@@ -55,7 +55,7 @@ constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::Prop
                                              S::PropertyId::Angle, S::PropertyId::Scale,
                                              S::PropertyId::Choice};
 constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
-                                         S::PropertyId::StrokeScale};
+                                         S::PropertyId::StrokeScale, S::PropertyId::Brightness};
 // A Glyph's Choice also picks its outline, which its geometry step reads whether or not its
 // transform step has run before it (an unplaced node's, reads.h): it is in both lists.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,

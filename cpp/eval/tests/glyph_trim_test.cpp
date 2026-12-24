@@ -282,7 +282,7 @@ TEST(GlyphTrim, APackageWithNoTrimKeepsItsBytesAndKeys) {
               key_digest.c_str(), ir::blake3(b->file).hex().c_str(),
               b->container->package()->schema_version());
   EXPECT_EQ(digest, "1a8fa03a810f49f6c83f28fa4cbb71913a556b9574e4a6a17086c9a1e5877ad2");
-  EXPECT_EQ(key_digest, "595e8678a7c21d51fbec673ec42f44fb208f68a8db1cbe3d4ee5588ba6d64c8b");
+  EXPECT_EQ(key_digest, "462eeaf1c82732a38954f54225a4df95cdacc86fb623b0d4fdf0ffa861dc1355");
 }
 
 TEST(GlyphTrim, OnlyAResourceWhoseRouteCanSwitchIsACandidate) {

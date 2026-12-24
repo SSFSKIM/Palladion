@@ -15,9 +15,12 @@
 # Source, which neither walk paints. A snapshot holds no picture: the description's oracle alone holds the writer to one.
 # N1 D2 read (c12/n1-path-lanes): narrowed_path writes into a path it is given, whose vectors it empties first; what it
 # writes is the same.
-frame_snapshot.cpp	14a58bc6ad947b37c26e76e5d6e31a9a
-static_path.cpp	04254b3ec1acfe640c2d376bcb9b1cfe
-read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
+# C4 read (schema 46): a draw's brightness beside its opacity (static_path.cpp, writer.cpp painted); the layers of
+# Node.world, whose instants, maps and order both writers take from cpp/eval/src/frame_layers.h, and what they show
+# (writer.cpp content_walk, world_layers, apart_draws). What a Seen or a PlaceIn read waits for: varies.cpp has both.
+frame_snapshot.cpp	c861fd5147832a5fbd7e83df44a30e14
+static_path.cpp	15984c5890b5eb42e6d5679962ca0707
+read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
@@ -25,7 +28,7 @@ progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
 facts_through_reads	96f52c4618a2869465d7f670be122c69
 # N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
 # and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
-read_graph	fce476b7d878f15faca6b0617a2e4dde
+read_graph	2c5913e568b1a3714f4b22df1571a70b
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

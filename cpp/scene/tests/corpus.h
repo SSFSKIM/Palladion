@@ -193,8 +193,8 @@ inline ::testing::AssertionResult clean(const VerifyResult& r) {
 
 /// Every mode of `--all-modes` over frames [0, duration + 2): no differing frame, no frame refused
 /// by one side only, no class split or merged (a split allowed with a view group, D18). Returns the
-/// results, for a fixture's own checks.
-inline std::vector<VerifyResult> expect_same(const std::string& name, const Built& b) {
+/// results, for a fixture's own checks. `split`: a class may be split, of a scene in which one picture has two descriptions.
+inline std::vector<VerifyResult> expect_same(const std::string& name, const Built& b, bool split = false) {
   std::vector<VerifyResult> out;
   ir::Diagnostics d;
   auto e = eval::SceneEvaluator::create(*b.container, d);
@@ -249,7 +249,7 @@ inline std::vector<VerifyResult> expect_same(const std::string& name, const Buil
     if (!r) continue;
     std::string why;
     for (const std::string& ex : r->examples) why += "\n  " + ex;
-    EXPECT_TRUE(r->ok() && r->split == 0) << name << ": " << summary(*r) << why;
+    EXPECT_TRUE(r->ok() && (split || r->split == 0)) << name << ": " << summary(*r) << why;
     if (r->composed_values)  // the report's tolerance row: the largest difference over its bound
       ::testing::Test::RecordProperty("composed_" + name + "_" + m.name,
                                       std::to_string(r->composed_values) + " values, largest " +

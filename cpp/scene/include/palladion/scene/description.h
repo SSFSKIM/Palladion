@@ -14,8 +14,8 @@
 // the camera's once in the section, in runs that frames share (Run3, D21). Every one-encoding rule
 // of the snapshot's header holds of it (validate_description).
 //
-// Sections: the view; the 3D scene; one content section per in-world card; one overlay section
-// per shutter step. A section's boundary is semantic, never a grouping the engine chose; that of a
+// Sections: the view; the 3D scene; one content section per in-world card; the layers in the world, each
+// with its content; one overlay section per shutter step. A section's boundary is semantic, never a grouping the engine chose; that of a
 // run of 3D draws is the engine's, chosen once for a package.
 //
 // Ownership (the pin of the plan's D7): a description is immutable and holds shared ownership
@@ -201,6 +201,10 @@ struct Draw2 {
   std::shared_ptr<const Gradient> gradient;   // exactly where `paint` is one
   std::shared_ptr<const PictureUse> picture;  // the same
   schema::BlendMode blend = schema::BlendMode::Normal;
+  /// What multiplies the light of its colours, at least 0. Its paint applies it as one factor on the encoded,
+  /// premultiplied colour, sRGB's curve taken at it: exact for white, somewhat deeper in the darks. In the encoding only
+  /// where it is not 1.
+  float brightness = 1;
   std::uint32_t entity = 0;
 };
 
@@ -507,9 +511,38 @@ struct ShaderCall {
   Hash hash;
 };
 
+/// A picture that stands in the world, seen by the scene's camera (package.fbs WorldLayer; eval/world_layers.h).
+///
+/// `content` is what lies below the layer's node, in the node's own space: draws that are each Direct, in paint order,
+/// with their groups, and neither header nor base. The picture's own opacity, brightness and blend are not in it, nor
+/// anything of the camera's or of what is above the node, so it is the same object for as long as the drawing holds
+/// still. The groups the node itself makes of its content (its clip, its mask) are in it.
+///
+/// `seen` takes the node's space to the frame: the camera's map times the node's own place, and what multiplies the
+/// width of a stroke. One, or three where the shutter smears the picture: at its opening, its middle, and just before
+/// its closing, with a parabola through them. Everything else of a frame that has a layer in the world is taken at one
+/// instant, the middle of an open shutter: `z` (of the anchor, ahead of the eye), `blur` (the diameter of the lens's
+/// disc, in units of the frame), the order of the layers, every content, and the overlay, which is then one step.
+///
+/// The picture is laid down as light: its colour to linear, times `opacity` and `brightness`, on what is behind it by
+/// `blend`, which is Normal, Plus or Multiply.
+struct SeenLayer {
+  std::shared_ptr<const OverlayStep> content;
+  std::vector<OverlayHeader> seen;
+  float z = 0, blur = 0;
+  float opacity = 1, brightness = 1;  // over 0 and at most 1; at least 0
+  schema::BlendMode blend = schema::BlendMode::Normal;
+  std::uint32_t entity = 0;  // the layer's node; in no hash
+  Hash hash;
+};
+/// A layer with its hash.
+SeenLayer make_seen_layer(SeenLayer l);
+
 struct FrameDescription {
   std::shared_ptr<const View> view;
   std::shared_ptr<const Scene3> scene3;
+  /// The layers in the world, from back to front; the overlay is drawn over them.
+  std::vector<SeenLayer> world;
   /// One, or the preset's shutter steps when their hashes differ.
   std::vector<std::shared_ptr<const OverlayStep>> overlay;
   /// What is done to the whole frame then, in order, at its first instant. One that changes nothing is not here.
@@ -520,7 +553,7 @@ struct FrameDescription {
   std::vector<std::shared_ptr<const void>> pins;
 };
 
-enum class SectionKind : std::uint8_t { View, Scene3, CardContent, Overlay };
+enum class SectionKind : std::uint8_t { View, Scene3, CardContent, World, Overlay };
 
 struct Section {
   SectionKind kind;
@@ -531,7 +564,7 @@ struct Section {
 bool lit(const Scene3& s);
 
 /// Every section's kind and hash: the view, the 3D scene, each card's content in card order,
-/// each overlay step in step order.
+/// each layer in the world from back to front, each overlay step in step order.
 std::vector<Section> sections(const FrameDescription& d);
 
 /// The number of distinct 3D shutter steps: the largest count among the per-step vectors of the
@@ -551,7 +584,7 @@ std::optional<std::size_t> light_steps(const Scene3& s);
 bool only_dims(const Scene3& s);
 
 /// The digest of the section list (NX2), as the description holds it. Injective on the list
-/// of view, 3D and overlay-step hashes (the cards' content is inside the 3D section's hash).
+/// of view, 3D, layer and overlay-step hashes (the cards' content is inside the 3D section's hash).
 inline const Hash& sections_digest(const FrameDescription& d) { return d.digest; }
 
 /// Writes a description by hand: every hash is computed here from the values given, so a
@@ -575,6 +608,10 @@ class DescriptionBuilder {
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
             std::uint32_t entity = 0, bool still = false);
+  /// The next layer in the world, from the back, with a content made before (one may stand in many frames).
+  void world_layer(SeenLayer l);
+  /// The same with its content given: draws that are Direct, in paint order, and their groups.
+  void world_layer(SeenLayer l, std::vector<Draw2> content, std::vector<DrawGroup> groups = {});
   /// The next shutter step's overlay, in resolved paint order, with its header.
   /// `over_scene`: whatever 3D the frame has (OverlayStep::over_scene).
   void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,
@@ -592,6 +629,7 @@ class DescriptionBuilder {
   std::shared_ptr<Scene3> scene3_ = std::make_shared<Scene3>();
   BlockArray<Draw3> run3_;  // the run being written
   Vec3d origin_{};
+  std::vector<SeenLayer> world_;
   std::vector<std::shared_ptr<const OverlayStep>> overlay_;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;
   std::vector<std::shared_ptr<const void>> pins_;
@@ -599,6 +637,11 @@ class DescriptionBuilder {
 
 /// Sets a call's hash from its values.
 void seal(ShaderCall& c);
+
+/// An overlay step that owns `draws`, in resolved paint order, with `groups` over them: a layer's content, or a step
+/// written by hand.
+std::shared_ptr<const OverlayStep> own_overlay_step(std::vector<Draw2> draws, std::vector<DrawGroup> groups = {},
+                                                    std::optional<OverlayHeader> header = std::nullopt);
 
 /// An overlay step over `draws` (pointers into `blocks`) with `header`, and its hashes.
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
@@ -618,6 +661,9 @@ std::shared_ptr<const OverlayStep> with_header(std::shared_ptr<const OverlayStep
 
 /// Whether the frame's steps lie on a base (OverlayStep::base).
 bool needs_base(const FrameDescription& d);
+
+/// Whether a step that lies on light, as over a world, blends with it otherwise than by Normal or Plus.
+bool blends_with_light(const OverlayStep& s);
 
 /// `step` lying on `base` (OverlayStep::base), its order shared and not copied.
 std::shared_ptr<const OverlayStep> with_base(std::shared_ptr<const OverlayStep> step, const Vec3& base);

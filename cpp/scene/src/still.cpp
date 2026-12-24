@@ -14,6 +14,8 @@ using P = S::PropertyId;
 constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min(), kMax = std::numeric_limits<std::int64_t>::max();
 /// What places a draw in its content's order, and fades its group as a whole.
 constexpr P kOrderProps[] = {P::ZIndex, P::PaintRank, P::LayerOpacity};
+// What of a layer's own node is said beside its picture, and not in it.
+constexpr P kOfTheLayer[] = {P::Visible, P::Opacity, P::Brightness, P::ZIndex, P::PaintRank, P::LayerOpacity, P::WorldChoice, P::Distance};
 /// What the linear part of a node's place is made of: a curve is sampled by the scale it stands at in the scene
 /// (run_geometry), and its other places do not reach it.
 constexpr P kLinearProps[] = {P::Rotation, P::Angle, P::Scale, P::Choice};
@@ -64,11 +66,21 @@ void StillFinder::take_place(std::uint32_t node, bool scene) {
 }
 
 void StillFinder::take_paint(std::uint32_t node) {
-  for (std::int32_t m = std::int32_t(node); m >= 0; m = e_.nodes[std::size_t(m)].parent)
+  for (std::int32_t m = std::int32_t(node); m >= 0; m = e_.nodes[std::size_t(m)].parent) {
+    if (alone_ && std::uint32_t(m) == space_) return take_properties(space_, std::span<const P>({P::StrokeScale}));
     take_of(std::uint32_t(m), [&](const EvalStep& s) {
       return s.kind == Kind::Paint ||
              (s.kind == Kind::Property && among(s.property, kPaintProps) && !(s.property == P::StrokeScale && s.node == scaled_));
     });
+  }
+}
+
+void StillFinder::take_size(std::uint32_t node) {
+  const eval::NodePrep& p = e_.nodes[node];
+  const bool laid = !p.layout.empty() || !p.travels.empty();
+  take_of(node, [&](const EvalStep& s) {
+    return (s.kind == Kind::Transform && laid) || (s.kind == Kind::Property && (s.property == P::Scale || s.property == P::Choice));
+  });
 }
 
 void StillFinder::follow(std::uint32_t slot) {
@@ -122,14 +134,16 @@ void StillFinder::changes_of(std::span<const std::uint32_t> nodes, const Varies:
   for (std::uint32_t n : nodes) {
     const eval::NodePrep& p = e_.nodes[n];
     // Everything of its own but its place, and that by itself.
-    take_of(n, [](const EvalStep& s) {
+    take_of(n, [&](const EvalStep& s) {
+      if (alone_ && s.node == space_ && (s.kind == Kind::Paint || (s.kind == Kind::Property && among(s.property, kOfTheLayer)))) return false;
       return s.kind != Kind::Transform && !(s.kind == Kind::Property && among(s.property, kTransformProps));
     });
     take_place(n, p.clipped_curve || p.lattice);  // one cut to the view and a lattice are made for where they stand in the scene
     take_paint(n);
-    for (std::int32_t m = std::int32_t(n); m >= 0 && std::uint32_t(m) != space_; m = e_.nodes[std::size_t(m)].parent) {
-      take_properties(std::uint32_t(m), kOrderProps);
+    for (std::int32_t m = std::int32_t(n); m >= 0 && (alone_ || std::uint32_t(m) != space_); m = e_.nodes[std::size_t(m)].parent) {
+      if (std::uint32_t(m) != space_) take_properties(std::uint32_t(m), kOrderProps);
       if (const std::int32_t mask = e_.nodes[std::size_t(m)].mask; mask >= 0) take_paint(std::uint32_t(mask));
+      if (std::uint32_t(m) == space_) break;
     }
   }
   walk();
@@ -149,8 +163,16 @@ void StillFinder::changes_of(std::span<const std::uint32_t> nodes, const Varies:
 }
 
 StillTimes StillFinder::find(std::span<const std::uint32_t> nodes, std::uint32_t space, std::uint32_t scaled) {
-  space_ = space;
-  scaled_ = scaled;
+  space_ = space, scaled_ = scaled, alone_ = false;
+  return found(nodes);
+}
+
+StillTimes StillFinder::find_layer(std::span<const std::uint32_t> nodes, std::uint32_t layer) {
+  space_ = layer, scaled_ = eval::kWorldFrame, alone_ = true;
+  return found(nodes);
+}
+
+StillTimes StillFinder::found(std::span<const std::uint32_t> nodes) {
   out_.clear();
   if (!v_.presence_) {
     changes_of(nodes, nullptr);
@@ -167,12 +189,21 @@ StillTimes StillFinder::find(std::span<const std::uint32_t> nodes, std::uint32_t
 StillTimes StillFinder::size(std::uint32_t node) {
   ++search_;
   found_.clear();
-  scaled_ = eval::kWorldFrame;
-  const eval::NodePrep& p = e_.nodes[node];
-  const bool laid = !p.layout.empty() || !p.travels.empty();
-  take_of(node, [&](const EvalStep& s) {
-    return (s.kind == Kind::Transform && laid) || (s.kind == Kind::Property && (s.property == P::Scale || s.property == P::Choice));
-  });
+  scaled_ = eval::kWorldFrame, alone_ = false;
+  take_size(node);
+  walk();
+  out_ = found_;
+  return joined();
+}
+
+StillTimes StillFinder::size_of_layer(std::uint32_t layer) {
+  ++search_;
+  found_.clear();
+  scaled_ = eval::kWorldFrame, alone_ = false;
+  for (std::int32_t m = std::int32_t(layer); m >= 0 && std::uint32_t(m) != e_.view_group; m = e_.nodes[std::size_t(m)].parent) {
+    take_size(std::uint32_t(m));
+    if (std::uint32_t(m) != layer) take_properties(std::uint32_t(m), std::span<const P>({P::StrokeScale}));
+  }
   walk();
   out_ = found_;
   return joined();

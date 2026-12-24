@@ -461,6 +461,82 @@ TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
 }
 
 // A scene that reads its clock could change at any frame, so the scene proves none equal; the caller's keys may.
+// Until its passes are here, a frame with a layer in the world is refused by name, and none is drawn without it; those
+// around it are described as ever.
+TEST_F(PackageTest, AFrameWithALayerInTheWorldIsRefusedByName) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  eval::test::Package p;
+  p.t().root = p.frames(10);
+  const auto camera = p.camera();
+  p.base(camera, P::VerticalFov, constant({0.4}));
+  p.base(camera, P::Translation, constant({0, 0, 20}));
+  const auto view = p.group(), layer = p.group(view), square = p.path(layer, eval::test::unit_square());
+  p.pkg->composition->view_group = view;
+  p.base(square, P::FillOpacity, constant({1}));
+  auto entry = std::make_unique<schema::WorldLayerT>();
+  entry->laid_out_at = std::make_unique<schema::TimeAnchor>(schema::TimeAnchorKind::SceneStart, 0);
+  p.pkg->composition->nodes[layer]->world.push_back(std::move(entry));
+  p.base(layer, P::Distance, constant({10}));
+  const auto from = p.elastic(0);
+  p.t().root = p.par({p.t().root, p.seq({p.frames(5), from})});
+  p.tween(layer, P::WorldChoice, from, constant({0}), constant({1}));
+  const auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+  ASSERT_TRUE(scene) << eval::test::messages(diag);
+  EXPECT_TRUE(scene->has_world());
+  EXPECT_FALSE(scene->shows_world(4));
+  EXPECT_TRUE(scene->shows_world(5));
+  Describer describer(scene);
+  const Blur blur{.shutter = {8, 180}, .only_3d = true};
+  EXPECT_TRUE(describer.describe(4, blur, diag)) << eval::test::messages(diag);
+  EXPECT_FALSE(describer.describe(5, blur, diag));
+  EXPECT_NE(eval::test::messages(diag).find("a layer stands in the world, which no pass draws yet"), std::string::npos) << eval::test::messages(diag);
+}
+
+// The same of a drawing's brightness, also where the frame reads the drawing from a picture: one kept because it holds
+// still in a space that moves, or the blurred picture of a node.
+TEST_F(PackageTest, ABrightnessInsideAPictureIsRefusedToo) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  for (const bool soft : {false, true})
+    for (const bool dim : {false, true}) {
+      eval::test::Package p;
+      p.t().root = p.frames(60);
+      const auto space = p.group();
+      std::uint32_t above = space;
+      if (soft) {
+        above = p.group();
+        p.pkg->composition->nodes[above]->part = schema::Part::Source;
+        p.whole_picture(space, p.soft_picture(above, {0.1, 0.1}));
+      }
+      for (int k = 0; k < 12; ++k) {
+        const auto square = p.path(above, eval::test::unit_square());
+        p.base(square, P::Scale, constant({12, 8, 1}));
+        p.base(square, P::FillOpacity, constant({0.5}));
+        if (dim) p.base(square, P::Brightness, constant({0.5}));
+      }
+      p.tween(space, P::Translation, p.t().root, constant({0, 0, 0}), constant({3, 0, 0}));
+      const auto package = eval::test::build(p);
+      ASSERT_TRUE(package);
+      ir::Diagnostics diag;
+      const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+      ASSERT_TRUE(scene) << eval::test::messages(diag);
+      Describer describer(scene);
+      const auto d = describer.describe(30, {.shutter = {1, 180}, .layers = true}, diag);
+      if (dim) {
+        EXPECT_FALSE(d) << soft;
+        EXPECT_NE(eval::test::messages(diag).find("a drawing has a brightness of its own"), std::string::npos);
+        continue;
+      }
+      ASSERT_TRUE(d) << eval::test::messages(diag);
+      ASSERT_EQ(d->overlay[0]->draws.size(), 1u) << "one picture has them all";
+      EXPECT_TRUE(d->overlay[0]->draws[0]->picture && d->overlay[0]->draws[0]->picture->soft);
+    }
+}
+
 TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
   auto device = gpu::trace::TraceDevice::running(cls);
   loop::Engine engine(*device, {});
