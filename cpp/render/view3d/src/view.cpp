@@ -13,10 +13,12 @@
 
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
+#include "palladion/graph/preset.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/pictures/pictures.h"
 #include "palladion/render/regions/worker.h"
+#include "edge_step.h"
 #include "id_step.h"
 #include "images_step.h"
 #include "palladion/render/coverage2d/layer.h"
@@ -155,7 +157,7 @@ std::uint64_t still(const scene::Run3& r) { return r.steps == 1 ? r.serial : 0; 
 
 // Where everything is in `residents`, which was asked for the meshes and then for `also` contents.
 void find_places(Residence& r, std::size_t also) {
-  r.first_also = r.set->meshes.size();
+  r.first_also = r.set->meshes.size(), r.also = also;
   for (std::size_t i = 0; i < r.first_also; ++i) r.meshes.push_back(r.residents->place(i));
   for (std::size_t i = r.first_also; i < r.first_also + also; ++i)
     if (const std::uint32_t p = r.residents->place(i); r.residents->layout(p).texture.format != gpu::Format::Undefined)
@@ -379,6 +381,7 @@ bool reads_view(std::string_view kind) {
   return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
          kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass ||
          kind == kFrontSurfaces || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
+         kind == kClean || kind == kLitClean ||
          kind.starts_with(kKeySurfaces);
 }
 
@@ -568,6 +571,12 @@ constexpr Pass pass_of(U index, bool shaded, bool lists, bool lit, bool pictures
   return lists ? all_passes.at(index) : opaque_passes.at(index + lit);  // whose first is the raster
 }
 
+// Of a view whose edges are cleaned: the first of edge_step's passes, right after its resolve.
+constexpr U edges_from(bool lists, bool lit, bool pictures) { return lists ? pictures ? 9 : 6 : lit ? 3 : 4; }
+// The bytes of a view's report; the counters of the passes that clean its edges begin after it.
+constexpr U report_bytes(bool lists) { return lists ? sizeof(Report) : sizeof(SampleReport); }
+constexpr U edge_counts(bool lists) { return (report_bytes(lists) + 15) / 16 * 16; }
+
 // Provisional envelopes, not measured kernel rates. W-3d at 4K, eight
 // steps (motion findings, full redraw): mini ~152 ms for all Step3D,
 // L4 ~34 ms for the resolve alone, i.e. 2.29 / 0.51 ns per step-pixel.
@@ -611,7 +620,17 @@ std::vector<U> surface_uses(const RecordContext& c, U first, U port = kSurfacePo
 template <typename View>  // a NodeShape or a Node
 bool reads_pictures(const View& view, bool lit) { return !lit && view.inputs.size() > kPicturePort && !view.inputs[kPicturePort].empty(); }
 
-Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool lists, bool lit) {
+// Where such a view keeps what they read. Its own slots of theirs follow all others.
+edge_step::Own edges_own(bool lists, bool lit, bool pictures) {
+  edge_step::Own o{.first = lists ? U(Indirect) + 1 + pictures : lit ? U(DrawId) : U(RasterExtent), .step = Step, .records = Draws, .shaded = Shaded, .counters = Counters,
+                   .counts = edge_counts(lists), .report = lists ? U(offsetof(Report, samples)) : 0};
+  o.lit = lit, o.cards = pictures;
+  if (!lit) o.ids = DrawId;
+  if (pictures) o.depth = Depth, o.heads = Heads;
+  return o;
+}
+
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool lists, bool lit, bool edges) {
   constexpr U color = gpu::kTexColorTarget | gpu::kTexSampled;
   const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
   const U extent = gpu::kTexDepthTarget | (apple ? U(gpu::kTexTransient) : 0u);
@@ -734,6 +753,17 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     if (lit) lit_step::uses(f.passes[0], nodes.front()), lit_step::uses(f.passes[lists ? Resolve + 1 : 2], nodes.front());
     if (lit) lit_step::front_uses(f.passes[0], nodes.front(), cs);
     if (lit && lists) lit_step::front_uses(f.passes[Build + 1], nodes.front(), fr);
+  }
+  if (edges) {
+    const bool pictures = lists && reads_pictures(nodes.front(), lit);
+    const U at = edges_from(lists, lit, pictures);
+    f.passes[at - 1].cut->finest = abi::kPixelsSide;  // each group a tile, whose range it leaves
+    const auto own = edges_own(lists, lit, pictures);
+    if (own.first != f.slots.size() || f.passes[at - 1].name != "resolve") throw std::logic_error("view3d: the passes that clean edges lie elsewhere");
+    for (auto& slot : edge_step::slots()) f.slots.push_back(std::move(slot));
+    auto passes = edge_step::passes(nodes.front(), own);
+    f.passes.insert(f.passes.begin() + at, std::make_move_iterator(passes.begin()), std::make_move_iterator(passes.end()));
+    for (auto& name : edge_step::capacities()) f.capacities.push_back(std::move(name));
   }
   return f;
 }
@@ -909,7 +939,10 @@ Bytes queues(const SizeContext& c, bool apple, Sizes& s, Bytes transparent) {
   return cells * 2;
 }
 
-Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve choice) {
+// abi::EdgeFrame's place among a view's records: after all else.
+Bytes edges_at(const FrameData& f, bool lit) { return (numbered_records(f) + (lit ? lit_step::bytes(f) : 0) + 15) & ~Bytes(15); }
+
+Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve choice, bool edges_clean) {
   Sizes s;
   const FrameData* data;
   try {
@@ -944,6 +977,14 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   if (lit) s.slots[Draws] += lit_step::bytes(f), s.slots[Meshes] += lit_step::head_words(*c.nodes.front()) * sizeof(Bytes);
   if (!apple) s.slots[Shaded] = s.slots[Meshes];
   auto finish = [&](U limit) {
+    if (edges_clean) {
+      const Bytes counts = edge_counts(lists) + edge_step::kCountsBytes;
+      s.slots[Initial] = s.slots[Slot::Readback] = counts;
+      s.slots[Counters] = counts + edge_step::range_bytes(c.width, c.height);
+      s.slots[Draws] = edges_at(f, lit) + edge_step::frame_bytes(f, regions::FrameContext::from(c.frame).view());
+      edge_step::sizes(c, lists ? 7 : 1, s);
+      if (!s.error.empty()) return;
+    }
     s.counts.insert(s.counts.end(), {{"rows", c.height, 1}, {"pixels", pixels, c.width},
         {"opaque", triangles(f, f.opaque()), std::nullopt}, {"group limit", limit, std::nullopt}});
     if (c.slot_bytes_limit && std::max(std::ranges::max(s.slots), edges * 64) > c.slot_bytes_limit)
@@ -965,7 +1006,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   return s;
 }
 
-void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice) {
+void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice, std::optional<float> edges) {
   const auto& f = frame(c.frame);
   const auto& v = f.view3d;
   const U k = c.nodes.front()->params[2].u;
@@ -999,6 +1040,11 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice)
     written += to.size();
   }
   if (lit) lit_step::put(f, k, light, c.width, c.stream[Draws].data() + numbered_records(f)), written += lit_step::bytes(f);
+  if (edges) {
+    const bool pictures = lists && reads_pictures(*c.nodes.front(), lit);
+    if (!c.stream[Initial].empty()) edge_step::put_counts(c.sizes, c.stream[Initial].data() + edge_counts(lists));
+    edge_step::put_frame(c, f, edges_own(lists, lit, pictures), *edges, c.stream[Draws].data() + edges_at(f, lit));
+  }
   put(Glyphs, std::span(v.glyphs));
   put(Curves, std::span(v.curves));
   put(Words, std::span(v.words));
@@ -1180,8 +1226,16 @@ void join_cards(RecordContext& c) {
   e->end();
 }
 
-void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit, TileResolve choice, Threads threads) {
+void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit, TileResolve choice, Threads threads, U edges) {
   const bool pictures = shaded && lists && reads_pictures(*c.nodes.front(), lit);
+  if (const U from = edges_from(lists, lit, pictures); edges && c.template_index >= from) {
+    if (c.template_index < from + edge_step::kPasses) {
+      const auto& f = frame(c.frame);
+      const auto pipelines = images_step::of_frame(c, !f.view3d.images.empty()).subspan(edges, edge_step::kPipelines);
+      return edge_step::record(c, c.template_index - from, edges_own(lists, lit, pictures), edges_at(f, lit), pipelines, !f.view3d.around.empty());
+    }
+    c.template_index -= edge_step::kPasses;
+  }
   const U pass = pass_of(c.template_index, shaded, lists, lit, pictures);
   const auto pipelines = c.pipelines;
   c.pipelines = images_step::of_frame(c, !frame(c.frame).view3d.images.empty());
@@ -1192,7 +1246,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     case JoinCards: return join_cards(c);
     case ClearHeads: c.list.fill(c.pass, 0, c.sizes.slots[Heads], 0); return;
     case InitCounters:
-    case ReportPools: c.list.copy(c.pass, 0, 0, c.sizes.slots[Counters]); return;
+    case ReportPools: c.list.copy(c.pass, 0, 0, c.sizes.slots[Initial]); return;
   }
   const auto& f = frame(c.frame);
   const auto& v = f.view3d;
@@ -1248,7 +1302,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     const U offset = lists ? offsetof(Report, samples) : 0;
     e->bump({counter, offset, U(c.sizes.output_bytes[0][4] / 4), 16, 0, gpu::BumpForm::Guarded});
     const U ticket = deep && page.count ? U(tail::scratch_words(Bytes(c.width) * c.height) + 2 * page.first) : 0;
-    abi::Resolve push{addr(0), addr(1), lists ? addr(2) : 0, lists ? addr(3) : 0, ids ? addr(output + 1) : 0,
+    abi::Resolve push{addr(0), addr(1) + (edges && !deep ? edges_at(f, lit) : 0), lists ? addr(2) : 0, lists ? addr(3) : 0, ids ? addr(output + 1) : 0,
                             addr(counter) + offset, e->address(y[4]), deep ? page.count : U(c.chunk.begin),
                             deep ? ticket : c.width,
                             shaded ? addr(counter + 1) + (lit ? lit_step::head_words(*c.nodes.front()) * sizeof(Bytes) : 0) : tex(counter + 1),
@@ -1263,7 +1317,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
       // dispatches one group: the number of dispatches is part of the pass's cost.
       const auto& need = c.needed;
       U x0 = need.x / 8, x1 = (need.x + need.width + 7) / 8;
-      U y0 = std::max(need.y, U(c.chunk.begin)), y1 = std::min(need.y + need.height, U(c.chunk.end));
+      U y0 = std::max(edges ? need.y / 8 * 8 : need.y, U(c.chunk.begin)), y1 = std::min(need.y + need.height, U(c.chunk.end));
       const bool none = !need.width || y0 >= y1;
       if (none) x0 = 0, x1 = 1, y0 = U(c.chunk.begin), y1 = y0 + 1;
       const U limit = group_limit(c.sizes);
@@ -1869,13 +1923,13 @@ static gpu::ComputePipelineDesc tail128_pipeline(TailSort sort, bool shaded) {
 }
 
 static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts,
-                             TileResolve tiles, bool lit = false, bool cards = false) {
-  const bool metal = cls == gpu::DeviceClass::AppleTile, shaded = shades(cls);
+                             TileResolve tiles, bool lit = false, bool cards = false, std::optional<float> edges = {}) {
+  const bool metal = cls == gpu::DeviceClass::AppleTile, shaded = shades(cls), clean = edges.has_value();
   // Only a recyclable view is granted less than the whole of itself.
-  if (storage != ViewStorage::Recyclable || (metal && tiles == TileResolve::PerFrame)) tiles = TileResolve::Never;
+  if (clean || storage != ViewStorage::Recyclable || (metal && tiles == TileResolve::PerFrame)) tiles = TileResolve::Never;
   graph::Implementation i;
-  i.kind = lit ? kLit : "engine.view3d";
-  i.id = lit ? "lit.surfaces" : view_implementation(cls, counts);
+  i.kind = lit ? clean ? kLitClean : kLit : clean ? kClean : "engine.view3d";
+  i.id = clean ? edge_group(*edges) : lit ? "lit.surfaces" : view_implementation(cls, counts);
   i.classes = {cls};
   // Opaque writes three targets later read per sample; build uses a
   // separate depth-only extent. sampleDepthAt assumes the standard pattern.
@@ -1907,6 +1961,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     x.modules[2] = metal ? shaders::view_requested_card_build_metal() : shaders::view_requested_card_build();
   }
   if (lit) x.modules[1] = shaders::view_lit_build(), x.modules[2] = shaders::view_lit_card_build();
+  const auto resolver = [&](const std::shared_ptr<const gpu::ShaderModule>& plain) { return clean ? edge_step::with_ranges(plain) : plain; };
+  x.modules[3] = resolver(x.modules[3]);
   auto p = shaded ? id_step::pipeline("view3d.opaque") : raster_step::pipeline("view3d.opaque");
   if (!shaded) p.colors.push_back({gpu::Format::R32Uint});
   x.pipelines.push_back(p);
@@ -1934,7 +1990,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   x.pipelines.push_back(raster_step::cut(std::get<gpu::RenderPipelineDesc>(x.pipelines[OpaqueMesh])));
   if (shaded && !lit && cards) {
     const std::size_t first = x.modules.size();
-    x.modules.insert(x.modules.end(), {shaders::sort_cards(), shaders::view_card_ids(), shaders::view_shade_cards()});
+    x.modules.insert(x.modules.end(), {shaders::sort_cards(), shaders::view_card_ids(), resolver(shaders::view_shade_cards())});
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first], "csSortCards", "view3d.sort_cards"});
     auto q = id_step::pipeline("view3d.card.surfaces");
     q.module = x.modules[first + 1], q.vertex = "vsTiles", q.fragment = "fsTileId";
@@ -1947,7 +2003,9 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     to.modules.push_back(module);
     for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"}) to.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, label});
   };
-  if (lit) add_around(x, shaders::view_lit_around(), "view3d.resolve.around");
+  const U cleaning = clean ? U(x.pipelines.size()) : 0;
+  if (clean) edge_step::add_pipelines(x, lit);
+  if (lit) add_around(x, resolver(shaders::view_lit_around()), "view3d.resolve.around");
   if (shaded) {
     x.modules.push_back(shaders::addresses());
     x.pipelines.push_back(id_step::addresses_pipeline());
@@ -1955,8 +2013,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   std::string error;
   auto add = [&](Implementation member, bool lists) {
     auto& exec = member.exec;
-    exec.plan = [storage, lists, lit](std::span<const NodeShape> nodes, const PlanContext& pc) {
-      auto f = plan(nodes, pc, lists, lit);
+    exec.plan = [storage, lists, lit, clean](std::span<const NodeShape> nodes, const PlanContext& pc) {
+      auto f = plan(nodes, pc, lists, lit, clean);
       // The edge bump header is separate; only this view indexes its records.
       f.recyclable = storage == ViewStorage::Recyclable;
       return f;
@@ -1964,10 +2022,11 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     exec.outputs = [lists, lit](const SizeContext& c) {
       return std::vector<std::vector<Bytes>>{{0, 0, 0, 0, edge_records(c, lists, lit) * 64}, {0}};
     };
-    exec.sizes = [metal, lists, lit, tiles](const SizeContext& c) { return sizes(c, metal, lists, lit, tiles); };
-    exec.cpu = [lists, lit, tiles](const CpuContext& c) { prepare_step(c, lists, lit, tiles); };
+    exec.sizes = [metal, lists, lit, tiles, clean](const SizeContext& c) { return sizes(c, metal, lists, lit, tiles, clean); };
+    exec.cpu = [lists, lit, tiles, edges](const CpuContext& c) { prepare_step(c, lists, lit, tiles, edges); };
     const auto threads = threads_of(metal, lists);
-    exec.record = [requested, lists, shaded, lit, tiles, threads](RecordContext& c) { record(c, requested, lists, shaded, lit, tiles, threads); };
+    const U own = lists ? cleaning : clean ? 5 : 0;  // where the pipelines that clean edges begin
+    exec.record = [requested, lists, shaded, lit, tiles, threads, own](RecordContext& c) { record(c, requested, lists, shaded, lit, tiles, threads, own); };
     if (lists) {
       exec.judge = [requested, metal](U, std::span<const std::span<const std::byte>> words) {
         return judge_pools(requested, metal, words);
@@ -1977,21 +2036,35 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       member.id += ".opaque";
       exec.fits = opaque_fits;
       exec.judge = judge_samples;
-      const auto resolve = lit ? shaders::view_opaque_lit() : shaded ? shaders::view_opaque_shade() : shaders::view_opaque_resolve();
+      const auto resolve = resolver(lit ? shaders::view_opaque_lit() : shaded ? shaders::view_opaque_shade() : shaders::view_opaque_resolve());
       exec.modules = {x.modules[0], resolve};  // the raster too where it is not drawn, so that the pipelines keep their places
       exec.pipelines = {x.pipelines[OpaqueMesh],
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixelsLimited" : "csLimited", "view3d.resolve.opaque.limited"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh]};
-      if (lit) add_around(exec, shaders::view_opaque_lit_around(), "view3d.resolve.opaque.around");
+      if (clean) edge_step::add_pipelines(exec, lit);
+      if (lit) add_around(exec, resolver(shaders::view_opaque_lit_around()), "view3d.resolve.opaque.around");
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());
     }
+    if (clean)
+      exec.judge = [pools = std::move(exec.judge), lists](U point, std::span<const std::span<const std::byte>> words) {
+        auto j = pools(point, words);
+        if (!j.broken && !words.empty() && words[0].size() > edge_counts(lists)) edge_step::judge(j, words[0].subspan(edge_counts(lists)), lists ? 7 : 1);
+        return j;
+      };
     images_step::with_images(exec);
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };
   add(i, false);
   add(i, true);
-  if (!r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);
+  if ((!clean || *edges == kEdgeContrasts[0]) && !r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);
+}
+
+std::string edge_group(float contrast) { return contrast > 0 ? "areas." + std::to_string(int(contrast)) : "samples"; }
+float edge_contrast(const graph::ResolvedPreset& p, bool lit) {
+  const auto group = p.group(lit ? kLitClean : kClean);
+  const auto it = std::ranges::find(kEdgeContrasts, group, edge_group);
+  return it == std::end(kEdgeContrasts) ? 0 : *it;
 }
 
 void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts, TileResolve tiles, bool cards) {
@@ -1999,8 +2072,15 @@ void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts,
   register_variant(r, gpu::DeviceClass::AppleTile, storage, counts, tiles);
 }
 
+void register_clean(graph::Registry& r, ViewStorage storage, bool cards) {
+  register_clean_kind(r);
+  for (const float contrast : kEdgeContrasts) register_variant(r, gpu::DeviceClass::VulkanCore, storage, CountLinks::Granted, TileResolve::Never, false, cards, contrast);
+}
+
 void register_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) {
   register_variant(r, gpu::DeviceClass::VulkanCore, storage, CountLinks::Granted, tiles, true);
+  if (r.kind(kLitClean))
+    for (const float contrast : kEdgeContrasts) register_variant(r, gpu::DeviceClass::VulkanCore, storage, CountLinks::Granted, TileResolve::Never, true, false, contrast);
   // What draws a picture without transparent things draws the opaque part of any.
   auto wide = *r.implementation(kLit, "lit.surfaces.opaque");
   wide.kind = kWideLit, wide.id = "lit.surfaces.wide", wide.group.clear();

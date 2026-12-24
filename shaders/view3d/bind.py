@@ -14,6 +14,11 @@ SHADES = ["opaque", "coded", "under", "glass_build", "shade", "shade_cards", "op
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
 
 
+# The resolves of VulkanCore's views, each of which also leaves its tiles' ranges where edges are cleaned.
+RESOLVES = ["shade", "opaque_shade", "shade_cards", "lit", "opaque_lit", "lit_around", "opaque_lit_around"]
+SHADES += [f"{name}_ranges" for name in RESOLVES] + ["cleaned", "cleaned_cards", "cleaned_lit", "cleaned_lit_around"]
+
+
 def replace(text, old, new):
     if text.count(old) != 1:
         raise ValueError(f"expected one Tier 1 binding: {old!r}")
@@ -76,8 +81,13 @@ import palladion.gpu.bump;
 #else
 """ + glyph + '#include "raster.slang"\n#endif\n'
     bindings += """
-DrawRec cardOf(uint draw) { return gScene.draws[draw - gScene.step[0].surfaces + 1u]; }  // of a card's number; 0 is nobody's record
-bool displayReferred(uint draw) { return (((uint*)(gScene.draws + gScene.step[0].records))[draw >> 5] >> (draw & 31u) & 1u) != 0u; }
+#ifdef VIEW_RANGES
+#define SCENE_DRAWS gScene.shaded->draws
+#else
+#define SCENE_DRAWS gScene.draws
+#endif
+DrawRec cardOf(uint draw) { return SCENE_DRAWS[draw - gScene.step[0].surfaces + 1u]; }  // of a card's number; 0 is nobody's record
+bool displayReferred(uint draw) { return (((uint*)(SCENE_DRAWS + gScene.step[0].records))[draw >> 5] >> (draw & 31u) & 1u) != 0u; }
 // The entity-table slot of a fragment key (draw << 16 | sub-element).
 uint entitySlot(uint key) {
     const uint draw = key >> 16;
@@ -168,7 +178,7 @@ uint coverAt(uint triangle, float4 pos) {
     emit("shading", "#pragma once\n#include \"palladion/mirrored.slang\"\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "corners", "images", "surface_image"):
+    for name in ("edge_types", "edges", "edges_plane", "edges_shade", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "corners", "images", "surface_image"):
         emit(name, (here / f"{name}.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     opaque = replace(opaque, *worn)
@@ -312,6 +322,25 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     # And with light from all round, which reads the table of lobes: apart, so that a frame without it pays nothing.
     emit("view_lit_around", ids + "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_RESOLVE\n" + shallow)
     emit("view_opaque_lit_around", ids + "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
+    # Each of the resolves once more, leaving the range of what each tile shows, and the passes that then clean the picture's
+    # edges (view.cpp's kinds with edges): what they read of the push block's draws they read of the Shaded.
+    def with_ranges(name):
+        text = (out / f"view_{name}.slang").read_text()
+        emit(f"view_{name}_ranges", "#define VIEW_RANGES\n" + text)
+    for name in RESOLVES:
+        with_ranges(name)
+    edges = replace(shallow[:shallow.index("// The fused resolve: the lists")], '#include "tier1_list.slang"\n', '#include "tier1_list.slang"\n#include "resolve_pixel.slang"\n#include "edges_shade.slang"\n')
+    for name, defines in (("", ""), ("_cards", "#define VIEW_CARDS\n"), ("_lit", "#define VIEW_LIT\n"), ("_lit_around", "#define VIEW_LIT\n#define VIEW_AROUND\n")):
+        emit(f"view_cleaned{name}", ids + defines + "#define VIEW_RESOLVE\n#define VIEW_EDGES\n" + edges)
+    pattern = (here / "../../cpp/render/coverage2d/include/palladion/render/coverage2d/sample_layout.h").read_text()
+    xs, ys = ([int(v) for v in pattern.split(f"{n}[64] = {{")[1].split("}")[0].split(",")] for n in ("kG2SampleX", "kG2SampleY"))
+    quarters = [sum(1 << k for k in range(64) if (xs[k] >= 64) + 2 * (ys[k] >= 64) == q) for q in range(4)]
+    if any(q.bit_count() != 16 for q in quarters):
+        raise ValueError("a quarter of a pixel has not sixteen places")
+    emit("sample_layout", pattern + "".join(f"static const uint2 kPlaceQuarter{q} = uint2({m & 0xffffffff:#x}u, {m >> 32:#x}u);\n" for q, m in enumerate(quarters)))
+    for name in ("pick", "name", "areas"):
+        emit(f"edges_{name}", (here / f"edges_{name}.slang").read_text())
+        emit(f"edges_{name}_lit", "#define VIEW_LIT\n" + (here / f"edges_{name}.slang").read_text())
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
     emit("view_poison_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)

@@ -125,4 +125,37 @@ struct Resolve {
 };
 static_assert(sizeof(Resolve) == 128);
 
+// edge_types.slang: of the passes that clean the edges of a sharp view (edge_step.h). EdgeFrame follows the step's records;
+// then an EdgeRing for each mesh and each formula's surface, and the tables of the look.
+struct EdgeFrame {
+  std::uint64_t half;
+  float apart;
+  std::uint32_t look, triangles, pixels, shares;
+  std::uint32_t counts;  // bytes from the view's report to its EdgeCounts
+  float depth[2], pixel, perspective;
+  std::uint32_t tables, thin, pad[2];
+};
+static_assert(sizeof(EdgeFrame) == 64);
+struct EdgeRing {
+  std::uint64_t sides;
+  std::uint32_t across, cells;
+};
+static_assert(sizeof(EdgeRing) == 16);
+struct EdgeCounts {
+  std::uint32_t crowd[4], asked[3], cut, room[4];  // of triangles, pixels and shares
+};
+static_assert(sizeof(EdgeCounts) == 48);
+struct Edges {
+  std::uint64_t shaded, frame, counts, tiles, open, picked, triangles, parts;
+  std::uint32_t from[2], to[2];
+  std::uint64_t ow, s, ids;
+};
+static_assert(sizeof(Edges) == 104);
+struct Cleaned {
+  std::uint64_t step, draws, heads, report, store, shaded, counts, picked, parts;
+  std::uint32_t room, pad;
+  std::uint64_t opaque_draw, opaque_depth, ow, s, edge;
+};
+static_assert(sizeof(Cleaned) == 120);
+
 }  // namespace palladion::render::view3d::abi

@@ -82,8 +82,9 @@ void read(PassTemplate& pass, const NodeShape& node, U port, std::span<const U> 
 }
 }  // namespace
 
+void seen_uses(PassTemplate& pass, const NodeShape& node) { read(pass, node, Seen, kSeen, gpu::kStageCompute); }
 void uses(PassTemplate& pass, const NodeShape& node) {
-  read(pass, node, Seen, kSeen, gpu::kStageCompute);
+  seen_uses(pass, node);
   read(pass, node, Shares, kShare, gpu::kStageCompute);
   read(pass, node, AllRound, kRound, gpu::kStageCompute);
 }
@@ -224,8 +225,12 @@ void register_lit_kind(Registry& r) {
   k.inputs = {view->inputs.at(0), seen, shares, around, front, front_shares, front_around};
   k.params = view->params, k.output = view->output;
   k.ids = view->ids, k.reuse = view->reuse;
-  NodeKind wide = k;
+  NodeKind wide = k, clean = k;
   require(r.add_kind(std::move(k), &error));
+  if (const NodeKind* of = r.kind(kClean)) {
+    clean.id = kLitClean, clean.params = of->params;
+    require(r.add_kind(std::move(clean), &error));
+  }
   const NodeKind* surfaces = r.kind(kWideSurfaces);
   wide.id = kWideLit;
   wide.stage = surfaces->stage, wide.conversion = surfaces->conversion;

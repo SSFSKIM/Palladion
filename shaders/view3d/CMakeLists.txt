@@ -14,6 +14,18 @@ foreach(name opaque build card_build build_metal card_build_metal resolve
              lit opaque_lit lit_around opaque_lit_around lit_build lit_card_build shade_cards card_ids)
   list(APPEND _modules "${_gen}/view_${name}.slang")
 endforeach()
+# What cleans the edges of a sharp picture, and the resolves that leave each tile's range for it: these read the looks
+# (finished.slang), as the composite does.
+set(_edges "")
+foreach(name shade opaque_shade shade_cards lit opaque_lit lit_around opaque_lit_around)
+  list(APPEND _edges "${_gen}/view_${name}_ranges.slang" "${_gen}/view_${name}_ranges_images.slang")
+endforeach()
+foreach(name cleaned cleaned_cards cleaned_lit cleaned_lit_around)
+  list(APPEND _edges "${_gen}/view_${name}.slang" "${_gen}/view_${name}_images.slang")
+endforeach()
+foreach(name pick name areas)
+  list(APPEND _edges "${_gen}/edges_${name}.slang" "${_gen}/edges_${name}_lit.slang")
+endforeach()
 # bind.py's SHADES, but for the two that are exact.
 foreach(name opaque coded under glass_build shade_cards shaded_lists
              lit opaque_lit lit_around opaque_lit_around lit_build
@@ -36,13 +48,15 @@ set(_shared "")
 foreach(name palladion/mirrored scene_types shade shading half16 surfaces lit lamps_of lit_through corners images surface_image places)
   list(APPEND _shared "${_gen}/${name}.slang")
 endforeach()
-add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}"
+add_custom_command(OUTPUT ${_modules} ${_edges} ${_exact} "${_poison}" "${_poison_shade}"
   BYPRODUCTS ${_shared}
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py places.slang raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang lists.slang samples.slang resolve_pixel.slang
           tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang corners.slang images.slang surface_image.slang surfaces.slang find_surfaces.slang lit.slang lamps_of.slang lit_through.slang motion.slang moves.slang moved.slang draw_code.slang
           card_picture.slang flat_walk.slang card_tiles.slang sort_cards.slang ../coverage2d/coverage2d_layer.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h
+          edge_types.slang edges.slang edges_plane.slang edges_pick.slang edges_name.slang edges_areas.slang edges_shade.slang finished.slang
+          ../../cpp/render/coverage2d/include/palladion/render/coverage2d/sample_layout.h
           open.slang glass_pixel.slang shape.slang ../regions/distinct.slang ../regions/overlay_record.slang VERBATIM)
 # Match the production compiler's contraction policy; no graph fusion of these modules but the opaque raster, which a
 # form may run as it is (graph::FusedForm).
@@ -54,6 +68,9 @@ get_directory_property(_views_gen DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/regions
 pld_gpu_shader_library(pld_view3d_fused_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT
   SOURCES shaded_bytes.slang shaded_planes.slang shaded_bytes_images.slang shaded_planes_images.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}" "${_gen}")
 add_dependencies(pld_view3d_fused_shaders pld_motion_shaders pld_view3d_shaders)
+pld_gpu_shader_library(pld_view3d_edge_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT
+  SOURCES ${_edges} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${_views_gen}")
+add_dependencies(pld_view3d_edge_shaders pld_motion_shaders)
 
 pld_gpu_shader_library(pld_view3d_control_shaders NAMESPACE palladion::render::view3d::check
   SOURCES control.slang "${_poison}")

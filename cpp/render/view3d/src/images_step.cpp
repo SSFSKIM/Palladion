@@ -4,6 +4,7 @@
 #include <array>
 #include <variant>
 
+#include "palladion/shaders/pld_view3d_edge_shaders.h"
 #include "palladion/shaders/pld_view3d_exact_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 
@@ -22,6 +23,11 @@ Module of(const Module& plain) {
       {view_glass_build(), view_glass_build_images()},
       {view_count_build(), view_count_build_images()}, {view_count_build_metal(), view_count_build_metal_images()},
       {view_requested_build(), view_requested_build_images()}, {view_requested_build_metal(), view_requested_build_metal_images()},
+      {view_shade_ranges(), view_shade_ranges_images()}, {view_shade_cards_ranges(), view_shade_cards_ranges_images()}, {view_opaque_shade_ranges(), view_opaque_shade_ranges_images()},
+      {view_lit_ranges(), view_lit_ranges_images()}, {view_opaque_lit_ranges(), view_opaque_lit_ranges_images()},
+      {view_lit_around_ranges(), view_lit_around_ranges_images()}, {view_opaque_lit_around_ranges(), view_opaque_lit_around_ranges_images()},
+      {view_cleaned(), view_cleaned_images()}, {view_cleaned_cards(), view_cleaned_cards_images()}, {view_cleaned_lit(), view_cleaned_lit_images()},
+      {view_cleaned_lit_around(), view_cleaned_lit_around_images()},
       {view_shade(), view_shade_images()}, {view_shade_cards(), view_shade_cards_images()}, {view_opaque_shade(), view_opaque_shade_images()},
       {view_lit(), view_lit_images()}, {view_opaque_lit(), view_opaque_lit_images()}, {view_shaded_lists(), view_shaded_lists_images()},
       {view_lit_around(), view_lit_around_images()}, {view_opaque_lit_around(), view_opaque_lit_around_images()}, {view_lit_build(), view_lit_build_images()},

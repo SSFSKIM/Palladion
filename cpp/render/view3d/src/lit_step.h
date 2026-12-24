@@ -12,6 +12,7 @@ namespace palladion::render::view3d::lit_step {
 enum Port : std::uint32_t { Formulas, Seen, Shares, AllRound, Front, FrontShares, FrontAround };
 /// What a pass that shades from the opaque surfaces reads of the ports from the second to the fourth.
 void uses(graph::PassTemplate&, const graph::NodeShape&);
+void seen_uses(graph::PassTemplate&, const graph::NodeShape&);  // of the second alone
 /// And what one that shades transparent fragments reads of the rest, at `stage`.
 void front_uses(graph::PassTemplate&, const graph::NodeShape&, std::uint32_t stage);
 

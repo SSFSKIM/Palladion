@@ -106,12 +106,34 @@ void visit(int2 p, bool ours, uint lane) {
 }
 #endif
 
+#ifdef VIEW_RANGES
+// What a tile's pixels show, for the passes that clean the picture's edges (edges_pick.slang): each group is a tile then.
+groupshared uint groupMost[6];
+void leaveRange(uint2 p, bool ours, uint lane) {
+    if (lane < 6u) groupMost[lane] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    uint3 v = 0u;
+    if (ours) v = shownSteps(shownLab(shownHere, gRes.edges->look));
+    const uint3 most = WaveActiveMax(ours ? v : uint3(0u)), least = WaveActiveMax(ours ? kShownMost - v : uint3(0u));
+    if (WaveIsFirstLane()) [ForceUnroll] for (uint c = 0; c < 3; ++c) InterlockedMax(groupMost[c], most[c]), InterlockedMax(groupMost[3u + c], least[c]);
+    GroupMemoryBarrierWithGroupSync();
+    const uint2 tile = p / 8u;
+    if (lane == 0u)
+        rangesOf((EdgeCounts*)((uint8_t*)gRes.report + gRes.edges->counts))[tile.y * ((gScene.step[0].size.x + 7u) / 8u) + tile.x] =
+            uint2(packShown(uint3(groupMost[0], groupMost[1], groupMost[2])), packShown(uint3(groupMost[3], groupMost[4], groupMost[5])));
+}
+#else
+void leaveRange(uint2 p, bool ours, uint lane) {}
+#endif
+
 // From firstRow's origin, its columns in eights, to width's end, its rows in the high half.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csPixels(uint3 t : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     const uint2 p = t.xy + uint2(8u * (gRes.firstRow >> 16), gRes.firstRow & 0xffffu);
-    visit(int2(p), p.x < (gRes.width & 0xffffu) && p.y < gRes.width >> 16, lane);
+    const bool ours = p.x < (gRes.width & 0xffffu) && p.y < gRes.width >> 16;
+    visit(int2(p), ours, lane);
+    leaveRange(p, ours, lane);
 }
 
 // Only the tiles listed after the step's record (view.cpp's listed_tiles), kTilesPerRow to a row of groups. firstRow is
@@ -134,7 +156,9 @@ void csPixelsLimited(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint l
     for (uint y = 8u * gid.y + gRes.firstRow; y < gRes.width; y += stride)
         for (uint x = 8u * gid.x; x < width; x += stride) {
             const uint2 p = uint2(x, y) + at.xy;
-            visit(int2(p), p.x < width && p.y < gRes.width, lane);
+            const bool ours = p.x < width && p.y < gRes.width;
+            visit(int2(p), ours, lane);
+            leaveRange(p, ours, lane);
             GroupMemoryBarrierWithGroupSync();
         }
 }

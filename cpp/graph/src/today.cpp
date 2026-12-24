@@ -213,8 +213,11 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
       const Params what{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
+      const bool clean = roots.edges && steps3 == 1 && registry.kind(roots.lit ? "engine.lit3d.clean" : "engine.view3d.clean");
+      Params drawn_by = what;
+      if (clean) drawn_by.push_back(Value::u32(std::uint32_t(view.look)));
       if (!roots.lit) {
-        v3[k] = b.add("engine.view3d", what, {surfaces, cards});
+        v3[k] = b.add(clean ? "engine.view3d.clean" : "engine.view3d", drawn_by, {surfaces, cards});
         continue;
       }
       const NodeRef seen = b.add("engine.surfaces", what, {surfaces});
@@ -222,7 +225,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       auto [shares, around] = arriving(seen, step, lamps_alone);
       std::array<std::vector<Input>, 3> front;
       if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", what, step, lamps_alone);
-      v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(front[0]), std::move(front[1]), std::move(front[2])});
+      v3[k] = b.add(clean ? "engine.lit3d.clean" : "engine.lit3d", drawn_by, {surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(front[0]), std::move(front[1]), std::move(front[2])});
     }
 
   // The overlay: one node per step with draws (equal hashes become one node).

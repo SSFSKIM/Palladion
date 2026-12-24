@@ -26,6 +26,8 @@
 namespace palladion::render::view3d {
 
 inline constexpr char kLit[] = "engine.lit3d";
+/// And for a frame whose edges are cleaned (view.h, kClean).
+inline constexpr char kLitClean[] = "engine.lit3d.clean";
 
 /// How a node that makes shadows says how much of its lamps arrives (shaders/shadows/arrives.slang).
 ///   light  R32Uint  a pixel's first surface: 10 bits a lamp; all light where it shows nothing

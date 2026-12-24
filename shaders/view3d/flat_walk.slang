@@ -47,7 +47,7 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
     Flat f;
     f.z = float3(0), f.samples = 0u, f.draw = c.draw, f.spot = cardSpot(gRes.shaded, cards, c, uint2(p));
     if ((f.spot.word & 7u) == LAYER_EMPTY) return f;
-    const DrawRec q = gScene.draws[cardOf(c.draw).look.meta.w];
+    const DrawRec q = SCENE_DRAWS[cardOf(c.draw).look.meta.w];
     f.z = cardPlaneDepth(q.mvp[0], q.mvp[1], q.mvp[2], q.mvp[3], p);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const float at = f.depth(s);
@@ -147,6 +147,7 @@ void flatsOver(int2 p, inout uint4 words[4]) {
         words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, left * ow.w), packHalf2(r.r, r.g), packHalf2(r.b, 0.0));
     }
 }
+#ifndef VIEW_EDGES
 // Where the pixel has a list they join it, in any order: how many links they add. The nodes are taken eight at a time
 // (abi.h's kFlatNodes); their counter lies before the report, and a negative step from a pointer reaches other memory on
 // an L4, so its address is worked out in 64 bits.
@@ -183,3 +184,4 @@ uint flatsJoin(int2 p, uint pixel) {
     gRes.heads[pixel] = head;
     return n;
 }
+#endif

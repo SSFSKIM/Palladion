@@ -9,6 +9,12 @@
 #include "lit.slang"
 static float litDepth;  // of the pixel in hand
 #endif
+#ifdef VIEW_RANGES
+float ocioTableAt(uint i) { return ((float*)(gRes.edges + 1))[gRes.edges->tables + i]; }
+#include "finished.slang"
+static Finished shownHere;  // the pixel in hand, for its tile's range
+#endif
+#ifndef VIEW_EDGES
 // The words of a pixel's opaque samples, shaded: what every pixel stores before any list of it is folded.
 void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
     float4 c[4];
@@ -28,6 +34,7 @@ void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
         words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, c[s].a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
     }
 }
+#endif
 #ifdef VIEW_CARDS
 #include "flat_walk.slang"
 #endif
@@ -87,12 +94,17 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
     gRes.outS.Store(p, float4(sm, 0.0));
 #endif
     gRes.outEdge.Store(p, edge);
+#ifdef VIEW_RANGES
+    if (!again) shownHere = finishedOf(ow, sm);
+#endif
+#ifndef VIEW_EDGES  // its pixels keep the entity and the depth they have
     if (gRes.entities != nullptr && !(again && front == kNoDraw))
         gRes.outEntity.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
 #ifdef VIEW_LIT
     if (!again) gRes.outDepth.Store(p, litDepth);
 #else
     if (!again) gRes.outDepth.Store(p, loadMS(gRes.opaqueDepth, p, 0));
+#endif
 #endif
 }
 #endif

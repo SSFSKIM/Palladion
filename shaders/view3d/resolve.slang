@@ -8,6 +8,9 @@ struct ResolveReport {
 #ifdef VIEW_IDS
 #define SHADED gScene.shaded
 #include "shade.slang"
+#ifdef VIEW_RANGES
+#include "edge_types.slang"
+#endif
 // Its tail reads what the pixels' own pass has stored.
 #define Kept RWTexture2D
 #else
@@ -67,10 +70,35 @@ struct Resolve {
     uint width;
     GlassLayer* layer;
 };
-#else
+#elif defined(VIEW_EDGES)
+// Of the pass that shades cleaned pixels (edges_shade.slang), over what the resolve has stored.
+#include "edge_types.slang"
 struct Resolve {
     StepUniforms* step;
     DrawRec* draws;
+    uint* heads;
+    ResolveReport* report;
+    uint* store;
+    Shaded* shaded;
+    EdgeCounts* counts;
+    EdgeList* pixels;
+    EdgeParts* parts;
+    uint room;            // of `pixels`
+    uint pad;
+    DescriptorHandle<Texture2DMS<uint>> opaqueDraw;
+    DescriptorHandle<Texture2DMS<float>> opaqueDepth;
+    DescriptorHandle<Kept<float4>> outOW;
+    DescriptorHandle<Kept<float4>> outS;
+    DescriptorHandle<Kept<uint>> outEdge;
+};
+#else
+struct Resolve {
+    StepUniforms* step;
+#ifdef VIEW_RANGES
+    EdgeFrame* edges;     // the draws are `shaded`'s
+#else
+    DrawRec* draws;
+#endif
     uint* heads;
     uint* nodes;
     uint* entities;

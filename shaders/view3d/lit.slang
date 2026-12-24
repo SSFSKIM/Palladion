@@ -19,8 +19,10 @@ struct Arriving : IArriving {
 #endif
 };
 
-// Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
-float4 surfaceLight(Lit* lit, Surface f, int2 p) {
+// Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them. As much light
+// arrives as at surface `from` of pixel `q`: another one where a surface is a part of a pixel that no sample sees
+// (edges_shade.slang).
+float4 surfaceLight(Lit* lit, Surface f, int2 p, Surface from, int2 q) {
     const Chunk chunk = chunkOf(SHADED, f.triangle);
     Look d = lookOf(chunk);
     float3 normal = f.normal;
@@ -42,9 +44,11 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     const float3 at = surfacePoint(lit->camera, p, f);
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;
     const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye);
-    const Arriving arriving = { lit->shares, f, p, leansBy(chunk.looks) };
+    const Arriving arriving = { lit->shares, from, q, leansBy(chunk.looks) };
     return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, 1.0 - d.params.z, arriving)), 1.0);
 }
+
+float4 surfaceLight(Lit* lit, Surface f, int2 p) { return surfaceLight(lit, f, p, f, p); }
 
 // The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is. And of the
 // surface that the first of them sees, the draw, one more than its number, and the raster's depth: 0 where there is none.
