@@ -87,6 +87,9 @@ export PALLADION_GPU_DELIVERY_LINES=1
 # The scheduler's readings (battery/sched_test.cpp: a sleeping process's run-queue wait): set here, where the battery
 # runs on the gate's hosts, and nowhere by default.
 export PALLADION_GPU_SCHED_TESTS=1
+# The guard mode (gpu.h, DeviceOptions::guard): the validation layer makes 512 fences for a device, each a file on NVIDIA,
+# and it crashes where it cannot. Two devices open at once pass the usual 1,024. A device raises the limit for itself too.
+if [ "${PALLADION_GPU_GUARD:-}" = 1 ]; then ulimit -n "$(ulimit -Hn)"; fi
 # crash_report <executor> <pid> <status> <stamp>: after a Metal process's non-zero exit, copy the newest crash report
 # for that pid written since <stamp> (a file touched before the process started) into the artifacts.
 crash_report() {

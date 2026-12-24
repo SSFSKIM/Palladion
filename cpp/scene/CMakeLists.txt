@@ -14,7 +14,7 @@ pld_library(pld_scene
   SOURCES src/hashes.cpp src/description.cpp src/bridge.cpp src/frame_block.cpp
           src/varies.cpp src/time_changes.cpp src/still.cpp src/layers.cpp src/presence.cpp src/writer.cpp src/open.cpp src/worker.cpp src/verify.cpp src/scene_cache.cpp
           src/math_identity.cpp src/leaf4.cpp src/path_hasher.cpp src/compose.cpp src/compare.cpp src/view_forms.cpp src/readers.cpp src/carry.cpp
-          src/pictures.cpp src/shaders.cpp src/around.cpp
+          src/pictures.cpp src/shaders.cpp src/rest.cpp src/around.cpp src/moments.cpp
   PUBLIC_DEPS pld_ir pld_eval BLAKE3::blake3)  # BLAKE3 public: encoder.h holds its hasher
 pld_scene_private_eval(pld_scene)
 target_link_libraries(pld_scene PRIVATE ${CMAKE_DL_LIBS})  # math_identity.cpp: dlsym, dladdr
@@ -35,7 +35,7 @@ target_include_directories(pld_scene_key_contract PRIVATE "${CMAKE_SOURCE_DIR}/c
 # Records, hashes and their goldens, the bridge over K4's closed-form fixtures (S3's and K6's, by
 # their OBJECT libraries; nothing under tests/reference/ is edited), and validation.
 pld_test(pld_scene_test SOURCES tests/hashes_test.cpp tests/bridge_test.cpp tests/validate_test.cpp tests/leaf4_test.cpp tests/path_hasher_test.cpp tests/compose_test.cpp
-  tests/readers_census_test.cpp tests/mirrors_test.cpp
+  tests/readers_census_test.cpp tests/mirrors_test.cpp tests/moments_test.cpp
   DEPS pld_scene pld_scene_key_contract pld_closedform_s3 pld_closedform_k6)
 pld_scene_private_eval(pld_scene_test)
 # leaf4_test.cpp and path_hasher_test.cpp read the many-input routine's prototype (src/blake3_many.h), N1's own.
@@ -57,7 +57,8 @@ function(pld_scene_kit target)
 endfunction()
 pld_test(pld_scene_corpus_test SOURCES tests/corpus_test.cpp tests/reads_test.cpp tests/generators_test.cpp
   tests/opening_test.cpp tests/carry_test.cpp tests/pin_traffic_test.cpp tests/redraw_slot_scene_test.cpp
-  tests/presence_test.cpp tests/frame_block_test.cpp tests/runs3_test.cpp tests/still_test.cpp tests/layers_test.cpp tests/time_changes_test.cpp tests/shaders_test.cpp tests/around_test.cpp
+  tests/linear_path_scene_test.cpp tests/presence_test.cpp tests/shutter_opening_test.cpp tests/frame_block_test.cpp tests/runs3_test.cpp tests/still_test.cpp tests/layers_test.cpp tests/world_test.cpp tests/time_changes_test.cpp tests/shaders_test.cpp tests/around_test.cpp
+  tests/copies_test.cpp
   DEPS pld_scene pld_scene_key_contract pld_ir_build)
 pld_scene_kit(pld_scene_corpus_test)
 
@@ -90,7 +91,8 @@ endif()
 # route ctest is run by (the release test preset sets the same); a Debug build has it on always.
 # Under the sanitizer a few costly cases run smaller or with the self-check on for one walk
 # (tests/corpus.h, kSanitized).
-set_tests_properties(pld_scene_corpus_test PROPERTIES ENVIRONMENT "PALLADION_SELF_CHECK=1")
+# Its bound is three times what a slow hosted runner took (more than 600 s, 163 on a build host).
+set_tests_properties(pld_scene_corpus_test PROPERTIES ENVIRONMENT "PALLADION_SELF_CHECK=1" TIMEOUT 1800)
 math(EXPR _pld_scene_sparse_last "${_pld_scene_sparse_shards} - 1")
 foreach(i RANGE ${_pld_scene_sparse_last})
   add_test(NAME pld_scene_sparse_test_shard_${i} COMMAND pld_scene_sparse_test --gtest_filter=*)

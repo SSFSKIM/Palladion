@@ -77,7 +77,7 @@ One node makes one part: the front passes of the 2D function draw into scratch o
 
 **6. When a layer is kept follows from the package and the frame, never from the job** (binding; built, `cpp/scene/src/layers.{h,cpp}`). A frame drawn alone, in a shard or in a preview takes the same path to the same bytes, and pays for the making.
 - **Its space** is the lowest node above a draw that moves. The draw, and every node between the two, must hold still in that space for more than 12 frames in a row about this one (`StillFinder`, `C12-cards`' analysis of when a content changes). So a drawing on twos is drawn, and one held for half a second is kept. (Provisional: the making above is paid back after 8 reads at 1080p and 10 at 4K.) What the package holds farther than 12 frames from a frame changes nothing in it.
-- **A layer** is a run of neighbouring draws, in paint order, with one space. A draw that changes, or belongs to another space, parts the run. A group (a clip, a mask, a fade as one) goes in whole or not at all.
+- **A layer** is a run of neighbouring draws, in paint order, with one space. A draw that changes, or belongs to another space, parts the run. A group (a clip, a mask, a fade as one) goes in whole or not at all. It may be the node that moves: an imported drawing's page goes with its cut, its mask and its fading, while these hold still. (Until 2026-12-24 such a page was drawn anew, and so was every group with a blurred picture in it: a pan over 14 imported layers kept none of its 1,001 draws. It keeps 869.)
 - **Drawn as before:** what is fixed to the frame or to a scene at rest; what lies off the plane of a space that leans out of the frame's; a stroke whose width doesn't grow with its space (the 2D camera's strokes do, a scaled group's don't); a curve sampled by its size or cut to the view, a grid that follows the view, and a draw past the deep zoom's switch; a draw that multiplies or screens what is below its layer; a map that shears, or turns and squashes at once; every frame with 3D in it.
 - **Worth it:** the draws' boxes, as shares of the frame, together cover it at least twice, and 1,000 path verbs count as one more cover. Whether the box lies in the frame doesn't count, so a layer isn't dropped as it slides out.
 - **Deep layers** are cut into pictures of at most 48 covers each, because the front passes keep a bounded list a tile.
@@ -166,17 +166,71 @@ At 1080p the memory is cured. At 4K it is not: a frame's unit may write products
 
 Of the 98 ms at 1080p most were the processor's: laying out (that host needs about 2 ms a part) and the driver, which gives memory to an engine that has none yet. The parts are laid out on up to 8 threads since (6fdbef275: 114 parts of a 4K frame in 4.5 ms and not 28, on palladion-cpu).
 
-## One picture alone (2026-12-24)
+## One picture alone: `engine.parts2d` (2026-12-24)
 
-An author's preview, `orbits` where 27 parts are new, the L4 with its host in use, warm:
+An author's preview has 0.1 s. A scene that is being edited finds few of its parts made, and a picture alone reads 32 to 41 parts of `orbits` at 1080p, of whose tiles only 37 to 55% lie in the frame. Making them whole, each by a node of its own, cost more than the rest of the picture.
 
-| | drawn | layers |
+- **What it does:** a picture that is asked for alone makes what it reads of its kept layers itself: of each part only the window of tiles that some pixel reads, a tile more on each side, and many parts in one run of the front passes. The bytes that reach the picture are the shared part's, so **a preview is the film's frame to the last bit**, and nobody chooses between them.
+- **What it leaves:** its products are the frame's own and are not kept, so a second picture of the same frame makes them again. A picture among several (`FrameMaker::make`'s `alone` is false) reads shared parts as before.
+- **Bounds:** a node takes parts of up to 65,536 tiles of pixels (256 MB of scratch), lists of up to 128 MB a buffer, and 16,384 blurred pictures. Where all its products together would pass the layers' 1.5 GB, or a part is one that the front passes refuse, the frame reads shared parts.
+- **Shown** by `CoverageCompose.AFrameAloneIsTheSamePicture` on an L4: 211 frames, 663 parts by 49 nodes, no word differs.
+
+`orbits` where every part is new, an L4 with the machine to itself, engine warm, from the described frame to the finished one:
+
+| | own parts | shared parts | drawn without layers |
+|---|---|---|---|
+| 1080p | 19 to 24 ms | 38 to 42 ms | 7 to 10 ms |
+| 4K | 52 to 80 ms | 68 to 230 ms | 14 to 29 ms |
+| an engine's first picture, 4K | 125 ms | 205 ms | 25 ms |
+
+About 15 ms of the 1080p picture are the GPU's. **Later:** leave out what an opaque draw hides; and scratch that several nodes take in turn (690 to 830 MB a picture at 1080p).
+
+## Which preset keeps layers (2026-12-24)
+
+The preset decides, and nothing of the job.
+
+| preset | layers | why |
 |---|---|---|
-| 1080p | 17 to 20 ms | 64 to 67 ms |
-| 4K | 15 to 21 ms | 108 to 270 ms |
-| an engine's first picture, 1080p and 4K | | 84 to 101, 253 to 262 ms |
+| `master-1080p` | on, once the rows of whole files say that none is slower | a video is as fast or faster, and takes 0.7 GB for its frames; a still of it goes through `engine.parts2d` and has the film's bytes |
+| `master-4k` | off | a video is slower (6.1 s for 5.0) and takes 6 to 8 GB. On when the frame loop makes parts ahead of the frames, or under a bound on what a frame may make with which no shot is slower |
+| `preview` | off | a picture drawn without layers takes 7 to 10 ms for 19 to 24, an engine's first at 4K 25 for 125, and it is the exact drawing. Its difference from the film, 5 codes in 0.08% of the pixels, is none that an author sees |
 
-A preview has 0.1 s, and one of a scene that is being edited finds few of its parts made. **So layers stay off** until a picture alone pays little for them: by making only the cells that it reads, by leaving out what an opaque draw hides, or by many parts in one run of the passes, which `engine.layers2d` and `engine.cards2d` have shown to work.
+**The rows that decide,** as delivered files on an L4 at held clocks, seconds and the most memory taken, with layers and without: `orbits`, a pan over many layers with figures drawn anew, and two scenes of which the rule keeps little or nothing (`illustration`, `raindrop`). None may be slower beyond the scatter of its runs.
+
+## Layers that change: `engine.layers2d` (2026-12-24)
+
+A layer in the world (`2026-12-24-c4-world-layers-engine-design.md`) that changes in this frame can't be kept, yet the lens and the world's pass need it as a picture of its own. One node draws them all:
+
+- **What it is given** (`DrawnLayers`, on the frame's `FrameData`): for each picture a step, a width and height in cells, and how many cells a unit is. `layer_picture` makes one of a content in its own space and a map to cells. `LayerCells::box` says what a content reaches, for the caller to trim by.
+- **What it gives:** for each picture the bytes that `engine.overlay2d` gives that step alone at that size, in half floats. The product has `motion.overlay.v2`'s two components with one picture's tiles behind another's. A reader takes picture `i` by its first tile F alone: `overlayRecord(pixels + 256 F, tiles + F, xy, width of the picture)`.
+- **Why one node:** each front pass dispatches once for every picture, so the waits between the passes, which are most of a small picture's cost, are paid once.
+- **Kept pictures inside a changing layer** are read from their parts, which are the node's inputs, once each however many pictures read them.
+- **Members:** the front passes for solid pictures, the same for pictures with groups or paints (one such sends all through it), and the CPU's records where the front passes refuse a picture or the device has none (Metal). No picture is ever left out: what none can draw refuses the frame by name.
+- **Shown** by `CoverageCompose.TheLayersPicturesAreTheCpus`: 202 pictures of the test scenes, seven to a node, 655 kept parts, on an NVIDIA L4: no word differs from the CPU's, by the front passes and by the records.
+
+**What it costs** on an L4 at held clocks, GPU time, layers of an illustrated scene (gradients, blurs, groups), 2026-12-24:
+
+| | in one node | a node each |
+|---|---|---|
+| 1 of 640 x 1080 | 0.25 ms | 0.24 ms |
+| 8 of 640 x 1080 | 1.12 ms | 2.42 ms |
+| 25 of 640 x 1080 | 1.98 ms | 8.65 ms |
+| 1 of 1920 x 1080 | 0.49 ms | 0.49 ms |
+| 8 of 1920 x 1080 | 1.25 ms | 2.55 ms |
+
+Of the 25, coverage and the levels of groups take 0.7 ms each. The host lists them in 0.1 ms.
+
+### Colours above white
+
+The lens and the world's pass add light, so a small lamp must reach them as bright as it is, and a glow added to a lit wall must not stop at white. A flat overlay still does, to the byte.
+
+- **A second unit, not a second arithmetic.** The kernels hold colours as whole numbers up to 2^24, one being white. Where a colour of a picture may pass white (`scene::may_pass_white`: something is added, or a brightness is above 1), all of the node's pictures hold their colours in units of 64 times white, and their alphas as before. Normal, Plus, Atop, Darken, Lighten, coverage, fades and the means over a pixel are the same sums in any unit, so they are the same code. The colours are multiplied back where a pixel is written.
+- **What it costs in exactness:** 2^-18 of white, which a half float cannot hold above 1/128. **The most it holds** is 64 in encoded values, about 20,000 times white.
+- **What knows the unit:** Screen, Multiply, Overlay and SoftLight, under names of their own (`BLEND_ABOVE`), and a mask by luminance, which lets through all at most. Above white a formula takes what of each colour lies up to white, and the rest is added (the camera page's "Blend modes above white").
+- **A draw's `brightness`** is `encode(b)` on its encoded premultiplied colour, from 0 to 1 in every overlay. It lies in the colour of a solid and in the tint of a picture, an image, a field and a form; a gradient has a word for it behind its place, which only the kernel for rare paints reads.
+- **Not yet:** sums inside a blurred picture stop at white before they are blurred. Its cells are whole numbers of 16 bits, in light, and light 64 times white would leave them too few steps for the darks; they need half floats. The same holds for kept parts, so a content that may pass white isn't kept.
+
+Not there yet: which entity each cell shows (a second product, wanted by picks), its use in a frame (`C4`), and pixel memory by what is stored: it is 16 bytes a cell of the picture's whole size, 33 MB for a full frame at 1080p, so a caller should trim.
 
 ## Open, and what settles it
 

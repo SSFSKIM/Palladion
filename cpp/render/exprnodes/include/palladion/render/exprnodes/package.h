@@ -12,10 +12,12 @@
 // frame's description: a frame's data holds only what changes per frame (its leaves).
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -95,6 +97,10 @@ std::uint64_t tape_operations(const std::vector<std::uint32_t>& words);
 /// Saturating arithmetic for work counts.
 std::uint64_t sat_add(std::uint64_t a, std::uint64_t b);
 std::uint64_t sat_mul(std::uint64_t a, std::uint64_t b);
+
+/// About where a surface lies at one of its shutter steps, in its own space, its least and then its greatest: the box of
+/// some of its points, a quarter larger on every side. None where that would take long, or the package can't say.
+std::optional<std::array<float, 6>> about(const Package& package, const scene::Kernel& surface, std::uint32_t step);
 
 /// Every distinct (kernel, ordered outputs) of the kernel draws of `frames` with a non-empty grid, in first-use order:
 /// the package's surfaces, as its frames name them.

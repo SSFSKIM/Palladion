@@ -55,7 +55,11 @@ A form is in the coordinates of what `set_light` was called on. Typed places sta
 
 ## Not yet
 
-A lamp for a picture (an `ImageMobject`) or for text drawn as one; the shadow of one part on another (the engine page's section 4); light on a shape that turns into another: refused by name.
+Refused by name, or left flat with a warning in a lit group:
+
+- **What has more than one colour**: a shape with a gradient, a picture (an `ImageMobject` or an `ImagePaint`), and so many shapes of an imported SVG. A light's colours are worked out once from the shape's one colour, and the record has no other way to say them. It comes first after the 50th landing: the pixel works the colours out from the paint there, and `set_light(lamp)` stays as it is.
+- **Text**, and a shape that turns into another (after `c3/core-shape`).
+- **The shadow of one part on another** (the engine page's section 4).
 
 ## What must be true at the end
 

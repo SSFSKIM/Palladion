@@ -87,9 +87,11 @@ inline void register_reader(Registry& r) {
 
 /// Runs an instance's units one after another. `out` gets what its outputs wrote for the CPU, one after another; `again`: something was
 /// larger than its room, which `capacities` has learned. `times`, where the context asks for them: each pass's name and
-/// nanoseconds. `why`: what each verdict that asked for the frame again demanded, by kind and capacity.
+/// nanoseconds. `why`: what each verdict that asked for the frame again demanded, by kind and capacity. `said`: the words that
+/// each node's report came back with.
 inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, CapacityTable& capacities, std::vector<std::uint8_t>& out, bool& again,
-                std::vector<std::pair<std::string, A>>* times = nullptr, std::map<std::string, U>* why = nullptr) {
+                std::vector<std::pair<std::string, A>>* times = nullptr, std::map<std::string, U>* why = nullptr,
+                std::map<std::string, std::vector<U>>* said = nullptr) {
   std::string error;
   for (U n = 0; n < inst.units.size() && !again; ++n) {
     const Unit& unit = inst.units[n];
@@ -108,8 +110,13 @@ inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, Capa
           for (U k = 0; k < v.count; ++k) capacities.learn(inst.capacities[v.demands[k].first], v.demands[k].second);
         }
       for (U s = 0; s < unit.slots.size(); ++s) {
-        if (unit.graph.slots[s].memory != gpu::Memory::Readback || unit.slots[s].role != SlotSite::Role::Product) continue;
+        if (unit.graph.slots[s].memory != gpu::Memory::Readback || (unit.slots[s].role != SlotSite::Role::Product && !said)) continue;
         const auto bytes = raw->readback(s);
+        if (unit.slots[s].role != SlotSite::Role::Product) {
+          const auto* words = reinterpret_cast<const U*>(bytes.data());
+          if (!bytes.empty()) (*said)[unit.labels.slots.at(s)].assign(words, words + bytes.size() / 4);
+          continue;
+        }
         const auto* at = reinterpret_cast<const std::uint8_t*>(bytes.data());
         if (!bytes.empty()) out.insert(out.end(), at, at + bytes.size());
       }
@@ -201,7 +208,7 @@ struct World {
     const auto view = std::make_shared<const view3d::FrameData>(desc, *settings, resources, store);
     producers.view = view;
     const regions::FrameContext data(desc, *settings, resources, producers);
-    const auto others = lit.contexts(*built.graph, view, resources, {}, kept);
+    const auto others = lit.contexts(*built.graph, view, resources, {}, nullptr, kept);
     InstanceContext ctx;
     ctx.graph = &*built.graph, ctx.canonical = &canon, ctx.plan = lowered.plan.get();
     ctx.registry = registry, ctx.preset = &*preset, ctx.capacities = &capacities;

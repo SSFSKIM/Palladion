@@ -20,6 +20,7 @@
 // other what it has, which stands beside the rays of its neighbours in the filter as it is. A surface that no light falls on
 // is kNoLight, and no neighbour takes from it.
 #include "../view3d/surfaces.slang"
+#include "../view3d/copied.slang"
 #include "parts.slang"
 #include "../rays/let_by.slang"
 
@@ -127,6 +128,9 @@ struct From {
     uint nowBy;
     uint keyRoom[2];   // and of the key views' other surfaces
     uint2 linear;      // a sampler, between texels and held at the edge
+    uint* copies;      // the product of engine.copies, where copies have moved since the view that `now` is of
+    CopiedPlaces places;  // `then`: that view's
+    uint draws, pad;   // how many there are: the word of every copy's chunk (surfaces.slang, drawIn)
 };
 struct Push {
     SkyFrame* frame;
@@ -251,10 +255,7 @@ void setProduct(int2 p, uint index, float4 v, Opens opens) {
     if (index == kFirstSurface) setLight(p, v), setOpens(p, opens);
     else if (roomFor(index)) g.rest[index] = uint4(packAround(v), packOpens(opens));
 }
-uint drawOf(Surface s) {  // the upper bit: it moves
-    uint* t = after(g.frame) + g.frame->draws;
-    return t[1u + ((s.triangle - 1u) >> t[0])];
-}
+uint drawOf(Surface s) { return drawIn(after(g.frame) + g.frame->draws, s.triangle); }  // the upper bit: it moves
 // Whether a surface's light is asked for by itself, and not taken from a key view.
 bool ofItsOwn(uint draw) { return draw >> 31 != 0u || (g.frame->flags & kFront) != 0u; }
 
@@ -264,8 +265,14 @@ static const float kBits = 8.0 / 8388608.0, kAside = .1;
 struct Spot {
     float3 at, flat, normal;
     float off;            // that
+    float3 lift;          // and the way there
     float3 across, down;  // the pixel's two sides on the surface's plane
-    float wide;           // how much of them the surface has: all, or none where it has only some of the pixel's samples
+    Within within;        // and how much of them is its own
+    float by;             // of whose pixels it is one
+    float3 start(float2 pixel) {  // of a ray from a place in the pixel
+        const float2 o = within.at(pixel) * by;
+        return at + across * o.x + down * o.y + lift;
+    }
 };
 float3 sight(SurfaceCamera c, float2 px) { return c.perspective != 0.0 ? c.ahead + c.across * px.x + c.down * px.y : c.ahead; }
 // At grazing angles the pixel's strip on the surface has no end: 1 / .06 of the pixel is the longest.
@@ -286,10 +293,11 @@ Spot spotOf(uint2 p, Surface s) {
     o.at = c.origin + way * s.depth;
     if (c.perspective == 0.0) o.at += c.across * px.x + c.down * px.y;
     o.flat = s.flat, o.normal = facing(s.normal, s.flat);
-    o.wide = s.samples == 15u ? 1.0 : 0.0;
+    o.within = within(s), o.by = 1.0 / by;
     sides(c, way, s.depth, s.flat, o.across, o.down);
     const float3 large = max(abs(o.at), abs(c.origin));
     o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
+    o.lift = lifted(way, s.flat, o.off);
     return o;
 }
 
@@ -523,9 +531,16 @@ FromKey fromNow(float3 at, float3 flat, float tolerance, bool moving) {
     return o;
 }
 // A moving surface goes to where it was in that view.
-void carried(uint draw, inout float3 at, inout float3 flat) {
+void carried(uint draw, uint triangle, inout float3 at, inout float3 flat) {
     if (g.frame->carry == 0u) return;
-    float4* row = (float4*)(after(g.frame) + g.frame->carry) + 3u * draw;
+    From* of = (From*)g.from;
+    float4 row[3];
+    if (draw < of->draws) {
+        float4* its = (float4*)(after(g.frame) + g.frame->carry) + 3u * draw;
+        row[0] = its[0], row[1] = its[1], row[2] = its[2];
+    } else if (of->copies == nullptr || !copyCarried(of->copies, &of->places, copyOf(of->copies, &of->places, triangle), of->places.then[0], row)) {
+        return;
+    }
     const float3x3 turn = float3x3(row[0].xyz, row[1].xyz, row[2].xyz);
     at = mul(turn, at) + float3(row[0].w, row[1].w, row[2].w);
     // Its plane by two ways along it, which any matrix takes with it.
@@ -550,7 +565,7 @@ Taken takenAt(uint2 id, Surface s) {
         const uint draw = drawOf(s);
         done = ofItsOwn(draw);
         float3 at = spot.at, flat = spot.flat;
-        if (done) carried(draw & 0x7fffffffu, at, flat);
+        if (done) carried(draw & 0x7fffffffu, s.triangle, at, flat);
         const FromKey now = fromNow(at, flat, 1.0 / (length(spot.across) * 1.5 * float(((From*)g.from)->nowBy) + spot.off), done);
         if (now.found > .2) {
             taken = now.light / now.found * float4(openSky(s.normal.z), 1.0), less = times(now.opens, 1.0 / now.found);
@@ -815,7 +830,7 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, SkyPoint a, inout Rays o
         o.under = plus(o.under, says, a.weight);
         return;
     }
-    const float3 from = s.at + s.across * (a.x * s.wide) + s.down * (a.y * s.wide) + s.flat * s.off;
+    const float3 from = s.start(float2(a.x, a.y));
     const float3 band = bands(way.z) * a.share;
     const float reach = g.frame->reach;
     o.sum.asked += band, o.sum.whole += a.share;
@@ -1067,7 +1082,7 @@ Found again<let Group : bool>(Spot spot, Found has, uint* ways, bool known, Alon
         if (about.z <= 0.0) continue;
         const float3 band = bands(way.z);
         asked += band * share, whole += share;
-        const Met m = meet(g.scene, spot.at + spot.across * (off.x * spot.wide) + spot.down * (off.y * spot.wide) + spot.flat * spot.off, way);
+        const Met m = meet(g.scene, spot.start(off), way);
         const float past = skyPast(m);
         free += m.fill * share;
         if (past <= 0.0) continue;

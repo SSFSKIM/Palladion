@@ -1,0 +1,132 @@
+// Layers in the world (world.h): against points drawn at random, and what can be worked out by hand.
+#include "world_cases.h"
+
+namespace palladion::reference {
+namespace {
+
+using namespace testing;
+
+// Up to four layers of 24 by 16 pixels: turned, scaled, some leaning, moving by up to a third of the frame.
+World random_world(std::uint64_t seed, bool moves) {
+  Random r{seed * 6007 + 5};
+  World w;
+  w.width = 24;
+  w.height = 16;
+  w.background = {r.unit(), r.unit(), r.unit()};
+  const int n = 1 + int(4 * r.unit());
+  for (int k = 0; k < n; ++k) {
+    WorldLayer l;
+    const bool images = r.one_in(3);
+    Picture p = testing::random_picture(seed * 31 + std::uint64_t(k), {.groups = r.one_in(2), .images = images, .edges = seed > 9000});
+    p.above_white = true;
+    for (Draw& d : p.draws)
+      if (r.one_in(3)) d.paint.bright = std::exp(r.in(-1, 1.5));
+    for (std::size_t g = 1; g < p.groups.size(); ++g)
+      if (r.one_in(4)) p.groups[g].bright = std::exp(r.in(-1, 1));
+    l.picture = std::make_shared<const Picture>(std::move(p));
+    const double turn = r.one_in(2) ? 0 : r.in(-3, 3), size = std::exp(r.in(-0.7, 0.7)), lean = !images && r.one_in(3) ? r.in(-0.5, 0.5) : 0;
+    const std::array<double, 2> at{r.in(-6, 6), r.in(-4, 4)}, by{r.in(-8, 8), r.in(-5, 5)}, bend{r.in(-1, 1), r.in(-1, 1)};
+    const double turns = r.one_in(2) ? 0 : r.in(-0.3, 0.3), grows = r.one_in(2) ? 0 : r.in(-0.3, 0.3);
+    const bool still = !moves || (k > 0 && r.one_in(3));
+    for (int m = 0; m < 3; ++m) {
+      const double s = still ? 0 : 0.5 * m - 0.5, z = size * std::exp(grows * s), a = turn + turns * s;
+      l.seen[std::size_t(m)] = {z * std::cos(a), z * std::sin(a), z * (lean * std::cos(a) - std::sin(a)), z * (lean * std::sin(a) + std::cos(a)),
+                                at[0] + by[0] * s + (s == 0 ? bend[0] : 0), at[1] + by[1] * s + (s == 0 ? bend[1] : 0)};
+    }
+    l.blur = r.one_in(3) ? 0 : r.one_in(4) ? r.in(0.2, 1.6) : std::exp(r.in(0, 2.5));
+    l.opacity = r.one_in(2) ? 1 : r.unit();
+    l.brightness = r.one_in(2) ? 1 : std::exp(r.in(-1, 1.5));
+    l.blend = r.one_in(4) ? Blend::Plus : r.one_in(5) ? Blend::Multiply : Blend::Normal;
+    w.layers.push_back(std::move(l));
+  }
+  return w;
+}
+
+TEST(World, Still) { agree(random_world, 1, 12, false, 4); }
+TEST(World, Moving) { agree(random_world, 5001, 8, true, 3); }
+TEST(World, SoftEdges) { agree(random_world, 9001, 6, false, 3, true); }
+
+// ---- by hand ---------------------------------------------------------------------------------------------------
+
+TEST(World, APointOfLightOutOfFocus) {
+  // A lamp of 2 by 2 pixels, 70 times as bright as white in light, whose light falls on a disc of 20 pixels.
+  World w{48, 48, {0, 0, 0}, {still(picture({box(23, 23, 25, 25)}, encoded(70)), 20)}};
+  const WorldImage image = draw_layers(w);
+  double all = 0;
+  for (std::size_t p = 0; p < 48 * 48; ++p) all += image.light[p * 3];
+  EXPECT_NEAR(all, 4 * 70, 0.05);
+  near(image, 24, 24, 4 * 70 / (M_PI * 100), "the middle");
+  near(image, 30, 28, 4 * 70 / (M_PI * 100), "the disc");
+  near(image, 35, 24, 0, "past its edge");
+  near(image, 24, 12, 0, "past its edge");
+}
+
+TEST(World, AStraightEdgeOutOfFocus) {
+  World w{40, 6, {0, 0, 0}, {still(picture({box(-100, -100, 20.3, 100)}), 11)}};
+  const WorldImage image = draw_layers(w);
+  for (int i = 8; i < 32; ++i) {
+    // The part of a disc to the left of the edge, over the pixel.
+    double want = 0;
+    for (int k = 0; k < 2000; ++k) {
+      const double z = std::clamp((20.3 - (i + (k + 0.5) / 2000)) / 5.5, -1.0, 1.0);
+      want += (0.5 + (z * std::sqrt(1 - z * z) + std::asin(z)) / M_PI) / 2000;
+    }
+    near(image, i, 3, want, "an edge");
+  }
+}
+
+TEST(World, HalfTransparentIsHalfTheLight) {
+  auto glass = still(picture({box(0, 0, 4, 4)}, 1, 0.5));
+  for (double blur : {0.0, 1.0, 3.0}) {
+    glass.blur = blur;
+    World w{4, 4, {0, 0, 0}, {glass}};
+    w.layers[0].picture = picture({box(-9, -9, 19, 19)}, 1, 0.5);
+    near(draw_layers(w), 1, 2, 0.5, "white glass over black");
+    w.background = {1, 1, 1};
+    w.layers[0].blend = Blend::Multiply;
+    near(draw_layers(w), 1, 2, 1, "white glass that multiplies");
+    w.layers[0].blend = Blend::Plus;
+    w.layers[0].brightness = 4;
+    w.layers[0].opacity = 0.25;
+    near(draw_layers(w), 1, 2, 1.5, "a light on white");
+  }
+}
+
+TEST(World, TwoThatMeetAtAnEdgeUnderAPan) {
+  // Each pixel that the edge passes lies half under one and half under the other for a moment, where a sharp cover lets a
+  // quarter of the ground through; over the shutter that is a sixth of a pixel's time.
+  for (double by : {8.0, 30.0}) {
+    World w{64, 4, {0, 0, 0}, {panned(picture({box(-200, -9, 32, 13)}), by), panned(picture({box(32, -9, 300, 13)}), by)}};
+    const WorldImage image = draw_layers(w);
+    near(image, 32, 2, 1 - 1 / (6 * by), "where the edge passes");
+    near(image, 60, 2, 1, "where it doesn't");
+  }
+}
+
+TEST(World, AnEdgeSmearedIsARamp) {
+  World w{40, 4, {0, 0, 0}, {panned(picture({box(-200, -9, 20, 13)}), 16)}};
+  const WorldImage image = draw_layers(w);
+  for (int i = 13; i < 27; ++i) near(image, i, 1, (28 - (i + 0.5)) / 16, "a ramp");
+}
+
+TEST(World, LightAddedInALayer) {
+  auto p = picture({box(-9, -9, 9, 9), box(-9, -9, 9, 9)});
+  p->draws[0].paint.color = {0.5, 0, 0, 1};
+  p->draws[0].alpha = 0.5;
+  p->draws[1].paint.color = {0.4, 0.4, 0.4, 1};
+  Group plus;
+  plus.blend = Blend::Plus;
+  p->groups.push_back(plus);
+  p->draws[1].group = 1;
+  // c = (0.65, 0.4, 0.4) over an alpha of 0.5.
+  const double red = 0.5 * 1 + decoded(0.65) - decoded(0.5), green = 0.5 * decoded(0.8);
+  for (double blur : {0.0, 5.0}) {
+    World w{4, 4, {0, 0, 0}, {still(p, blur)}};
+    const WorldImage image = draw_layers(w);
+    near(image, 1, 1, red, "red");
+    EXPECT_NEAR(image.light[4 * 3 * 1 + 3 + 1], green, 1e-6);
+  }
+}
+
+}  // namespace
+}  // namespace palladion::reference

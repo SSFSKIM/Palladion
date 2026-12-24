@@ -26,7 +26,7 @@ struct FrontArrives : IArriving {
         return roundIn(front->around[side], sPixel, at, leans, up);
     }
 }
-float3 litRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool front) {
+float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
     float3 n = normalize(nIn);
     if (front == (d.meta.y != 0u)) n = -n;
     const float3 toEye = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
@@ -34,7 +34,7 @@ float3 litRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool front
     Lit* lit = litOf(gScene.shaded);
     FrontArrives arriving = {};
     arriving.side = (d.meta.x & kFlagGlass) != 0u ? 1u : 0u;
-    arriving.leans = leansBy(d);
+    arriving.leans = leansBy(d.meta.x);
     if (sDraw != kNoDraw && (lit->kinds & kFrontLit << arriving.side) != 0u) {
         arriving.front = frontOf(lit);
         const TrianglesOf whose = { gScene.shaded };

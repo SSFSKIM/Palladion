@@ -829,6 +829,7 @@ struct Tap {
       return lists_[i].get();
     }
     gpu::Pin pin(const std::shared_ptr<gpu::ResidentRange>& r) override { return in->pin(r); }
+    std::span<const std::uint64_t> pin(const std::shared_ptr<gpu::ResidentGroup>& g) override { return in->pin(g); }
     void onSegment(std::function<void(gpu::SegmentEvent&)> fn) override { in->onSegment(std::move(fn)); }
     void onDone(std::function<void(const gpu::Completion&)> fn) override { in->onDone(std::move(fn)); }
     std::span<const std::byte> readback(std::uint32_t s) const override { return in->readback(s); }
@@ -1055,6 +1056,247 @@ TEST(ShutterStorage, JudgedAccumulatorNeverStraddlesItsProducersVerdict) {
   const auto in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
   ASSERT_TRUE(in.instance) << in.error;
   EXPECT_EQ(in.instance->units.back().judged.size(), 3u);
+}
+
+// ---- Works abreast (Fragment::abreast) ------------------------------------------------------------------------
+
+/// t.pool and t.pool_shared ordered abreast.
+ExecOptions pools_abreast() {
+  ExecOptions o;
+  o.wrap = [](const std::string& id, Executable& x) {
+    if (id != "t.pool" && id != "t.pool_shared") return;
+    x.plan = [base = x.plan](std::span<const NodeShape> s, const PlanContext& c) {
+      Fragment f = base(s, c);
+      f.abreast = true;
+      return f;
+    };
+  };
+  return o;
+}
+
+/// A unit's passes of works of a kind, in order: (its place among all passes, the seed of its node, its template).
+struct PoolPass {
+  std::size_t at;
+  std::uint32_t seed, tmpl;
+  bool operator==(const PoolPass&) const = default;
+};
+std::vector<PoolPass> pool_passes(const Instance& in, const Unit& u) {
+  std::vector<PoolPass> out;
+  for (std::size_t k = 0; k < u.passes.size(); ++k) {
+    if (u.passes[k].kind != PassSite::Kind::Work) continue;
+    const Work& w = in.works[u.passes[k].work];
+    if (w.implementation.rfind("t.pool", 0) == 0) out.push_back({k, w.nodes.front()->params.at(0).u, u.passes[k].tmpl});
+  }
+  return out;
+}
+
+TEST(Abreast, WorksThatWaitOnNoneOfOneAnotherTakeTheirPassesTogether) {
+  for (const DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    World w(false, cls, pools_abreast());
+    // Four pools, each over a tint of its own, folded by a stack.
+    GraphBuilder b(*w.snapshot());
+    const NodeRef f = b.add("t.fill", den1());
+    std::vector<Input> layers;
+    for (std::uint32_t k = 1; k <= 4; ++k)
+      layers.push_back(Input::of(b.add("t.pool", seed(k), {{Input::of(b.add("t.tint", tint(0.1f * float(k)), {{Input::of(f)}}))}})));
+    const NodeRef s = b.add("t.stack", {}, {layers});
+    b.picture(s);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(s)}}));
+    const Graph g = built(b.build());
+
+    for (const std::uint64_t room : {std::uint64_t(64) << 20, std::uint64_t(0)}) {
+      const ResolvedPreset pr = w.preset({{"abreast_bytes", room}});
+      const Planned p = plan_of(g, pr, w.r);
+      ASSERT_TRUE(p.plan) << p.error;
+      FixedResolver res(w.td->device(), Answer::Keep);
+      const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+      const Instantiated in = instantiate(ctx);
+      ASSERT_TRUE(in.instance) << in.error;
+      const Unit& u = in.instance->units.back();
+      EXPECT_EQ(check_unit(u, cls), "");
+      const std::vector<PoolPass> passes = pool_passes(*in.instance, u);
+      ASSERT_EQ(passes.size(), 16u);
+      std::set<std::uint32_t> segments;
+      for (const JudgedSegment& j : u.judged) segments.insert(j.segment);
+      std::size_t alike = 0;  // neighbours that are the same pass of two pools
+      for (std::size_t k = 1; k < passes.size(); ++k)
+        alike += passes[k].at == passes[k - 1].at + 1 && passes[k].tmpl == passes[k - 1].tmpl && passes[k].seed != passes[k - 1].seed;
+      if (room) {
+        // Each template's four follow one another, and what the pools read is all made before the first of them.
+        EXPECT_EQ(alike, 12u) << in.instance->print();
+        EXPECT_EQ(passes.back().at, passes.front().at + 15) << in.instance->print();
+        EXPECT_EQ(segments.size(), 1u) << in.instance->print();
+        EXPECT_EQ(u.graph.segments.size(), 2u) << in.instance->print();
+      } else {
+        EXPECT_EQ(segments.size(), 4u) << in.instance->print();
+        if (cls == DeviceClass::VulkanCore) EXPECT_EQ(alike, 0u) << in.instance->print();
+      }
+
+      // The third pool overflows: the retry makes the row anew, that one at its demand.
+      const auto third = std::ranges::find_if(u.judged, [&](const JudgedSegment& j) { return in.instance->works[j.work].nodes.front()->params.at(0).u == 3; });
+      ASSERT_NE(third, u.judged.end());
+      Runner run(*w.td);
+      run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+        if (seg == third->segment) run.words(rec, third->readbacks[0], over(1024, 500));
+      };
+      std::string e;
+      const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+      ASSERT_EQ(out.size(), 1u) << e;
+      EXPECT_EQ(cutoff(out[0]), std::optional<std::uint32_t>(third->segment));
+      const Instantiated rt = retry(*in.instance, out, ctx);
+      ASSERT_TRUE(rt.instance) << rt.error;
+      EXPECT_EQ(check_unit(rt.instance->units[0], cls), "");
+      if (room) EXPECT_EQ(pool_passes(*rt.instance, rt.instance->units[0]).size(), 16u) << rt.instance->print();
+      run.before = nullptr;
+      const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+      ASSERT_EQ(again.size(), 1u) << e;
+      EXPECT_EQ(all_completed(again), "");
+    }
+  }
+}
+
+TEST(Abreast, OnlyWorksThatDoNotWaitOnOneAnotherAndOnlySoMuchScratchAtOnce) {
+  World w(false, DeviceClass::VulkanCore, pools_abreast());
+  const auto order = [&](const Graph& g, std::uint64_t room) {
+    std::vector<std::uint32_t> seeds;
+    const ResolvedPreset pr = w.preset({{"abreast_bytes", room}});
+    const Planned p = plan_of(g, pr, w.r);
+    EXPECT_TRUE(p.plan) << p.error;
+    if (!p.plan) return seeds;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    EXPECT_TRUE(in.instance) << in.error;
+    if (!in.instance) return seeds;
+    EXPECT_EQ(check_unit(in.instance->units.back(), DeviceClass::VulkanCore), "");
+    for (const PoolPass& x : pool_passes(*in.instance, in.instance->units.back()))
+      if (x.tmpl < 2) seeds.push_back(x.seed);
+    return seeds;
+  };
+  using Seeds = std::vector<std::uint32_t>;
+  const auto stacked = [&](const std::function<std::vector<Input>(GraphBuilder&, NodeRef)>& layers) {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef f = b.add("t.fill", den1());
+    const std::vector<Input> made = layers(b, f);
+    const NodeRef s = b.add("t.stack", {}, {made});
+    b.picture(s);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(s)}}));
+    return built(b.build());
+  };
+  const auto pool = [](GraphBuilder& b, const char* kind, std::uint32_t k, NodeRef in) { return b.add(kind, seed(k), {{Input::of(in)}}); };
+
+  // The second reads the first through a tint, so the third goes with the first alone.
+  const Graph waits = stacked([&](GraphBuilder& b, NodeRef f) {
+    const NodeRef one = pool(b, "t.pool", 1, f), two = pool(b, "t.pool", 2, b.add("t.tint", tint(0.2f), {{Input::of(one)}}));
+    return std::vector<Input>{Input::of(one), Input::of(two), Input::of(pool(b, "t.pool", 3, f))};
+  });
+  Seeds got = order(waits, std::uint64_t(64) << 20);
+  EXPECT_TRUE(got == (Seeds{1, 3, 1, 3, 2, 2}) || got == (Seeds{3, 1, 3, 1, 2, 2})) << ::testing::PrintToString(got);
+
+  // Two kinds that read one another across: a row of either is an order, of both none.
+  const Graph crossed = stacked([&](GraphBuilder& b, NodeRef f) {
+    const NodeRef a = pool(b, "t.pool", 1, f), c = pool(b, "t.pool_shared", 2, f);
+    return std::vector<Input>{Input::of(pool(b, "t.pool_shared", 3, a)), Input::of(pool(b, "t.pool", 4, c))};
+  });
+  got = order(crossed, std::uint64_t(64) << 20);
+  std::ranges::sort(got);
+  EXPECT_EQ(got, (Seeds{1, 1, 2, 2, 3, 3, 4, 4}));
+
+  // Four with room for the scratch of two: the counter's header and 256 words each.
+  const Graph four = stacked([&](GraphBuilder& b, NodeRef f) {
+    std::vector<Input> layers;
+    for (std::uint32_t k = 1; k <= 4; ++k) layers.push_back(Input::of(pool(b, "t.pool", k, f)));
+    return layers;
+  });
+  got = order(four, 2 * (sizeof(gpu::BumpCounterWords) + 4 * 256));
+  ASSERT_EQ(got.size(), 8u);
+  for (const std::size_t row : {0, 4}) {
+    EXPECT_NE(got[row], got[row + 1]);
+    EXPECT_EQ(got[row], got[row + 2]) << ::testing::PrintToString(got);
+    EXPECT_EQ(got[row + 1], got[row + 3]) << ::testing::PrintToString(got);
+  }
+}
+
+// The row that one implementation's works make can have a work of another wait on itself: it writes its product first,
+// for the second of the row, and reads what the first of the row made. It goes alone.
+TEST(Abreast, AWorkThatWaitsOnItselfThroughARowIsInNone) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    const bool late = kind == "t.pool";  // writes its product last; t.pool_shared, which comes after it, first
+    if (!late && kind != "t.pool_shared") return std::nullopt;
+    return impl(kind, kind, "", {"t.rgba16", "", {}}, [late](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("own")};
+      const auto own = [](gpu::Access a) { return use(SlotRef::own(0), a, kC); };
+      const auto in = use(SlotRef::input(0), gpu::Access::Read, kC), out = use(SlotRef::output(), gpu::Access::Write, kC);
+      if (late) f.passes = {pass("p0", gpu::PassKind::Compute, {own(gpu::Access::Write)}), pass("p1", gpu::PassKind::Compute, {own(gpu::Access::Read), in, out})};
+      else f.passes = {pass("p0", gpu::PassKind::Compute, {own(gpu::Access::Write), out}), pass("p1", gpu::PassKind::Compute, {own(gpu::Access::ReadWrite), in})};
+      f.abreast = true;
+      return f;
+    });
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  GraphBuilder b(*w.snapshot());
+  const NodeRef f = b.add("t.fill", den1());
+  const auto node = [&](const char* kind, std::uint32_t k, NodeRef in) { return b.add(kind, seed(k), {{Input::of(in)}}); };
+  const NodeRef a1 = node("t.pool", 1, f), x = node("t.pool_shared", 2, a1), x2 = node("t.pool_shared", 3, f), a2 = node("t.pool", 4, x);
+  const NodeRef s = b.add("t.stack", {}, {{Input::of(x), Input::of(x2), Input::of(a2)}});
+  b.picture(s);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(s)}}));
+  const Graph g = built(b.build());
+  const ResolvedPreset pr = w.preset();
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(check_unit(in.instance->units.back(), DeviceClass::VulkanCore), "");
+  EXPECT_EQ(pool_passes(*in.instance, in.instance->units.back()).size(), 8u);
+}
+
+TEST(Abreast, AWorkWithNoReportThisFrameGoesWithTheOthers) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.pool") return std::nullopt;
+    Implementation i = impl(kind, kind, "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("own"), bytes("report", gpu::Memory::Readback)};
+      f.passes = {pass("draw", gpu::PassKind::Compute, {use(SlotRef::input(0), gpu::Access::Read, kC), use(SlotRef::own(0), gpu::Access::Write, kC),
+                                                        use(SlotRef::output(), gpu::Access::Write, kC)}),
+                  pass("report", gpu::PassKind::Compute, {use(SlotRef::own(0), gpu::Access::Read, kC), use(SlotRef::own(1), gpu::Access::Write, kC)})};
+      f.judged = {{"check", {1}}};
+      f.abreast = true;
+      return f;
+    });
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes s;
+      s.slots = {256, 256};
+      if (c.nodes[0]->params[0].u == 2) s.absent = {1};
+      return s;
+    };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  GraphBuilder b(*w.snapshot());
+  const NodeRef f = b.add("t.fill", den1());
+  std::vector<Input> layers;
+  for (std::uint32_t k = 1; k <= 3; ++k) layers.push_back(Input::of(b.add("t.pool", seed(k), {{Input::of(f)}})));
+  const NodeRef s = b.add("t.stack", {}, {layers});
+  b.picture(s);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(s)}}));
+  const Graph g = built(b.build());
+  const ResolvedPreset pr = w.preset();
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.back();
+  EXPECT_EQ(check_unit(u, DeviceClass::VulkanCore), "");
+  ASSERT_EQ(u.judged.size(), 2u) << in.instance->print();
+  EXPECT_EQ(u.judged[0].segment, u.judged[1].segment);
+  std::vector<std::uint32_t> order;
+  for (const PoolPass& x : pool_passes(*in.instance, u)) order.push_back(x.tmpl);
+  EXPECT_EQ(order, (std::vector<std::uint32_t>{0, 0, 0, 1, 1})) << in.instance->print();
 }
 
 // ---- L5's checks refuse ---------------------------------------------------------------------------------------
@@ -3740,6 +3982,16 @@ std::set<std::string> used_labels(const Instance& inst) {
   return out;
 }
 
+/// Waits until every pipeline of the set is made: false where one was refused. What `settled` tells to one who asks when none
+/// is outstanding may come before the maker's thread has completed the set.
+bool completes(const Pipelines& set) {
+  while (!set.complete()) {
+    if (set.refused()) return false;
+    std::this_thread::yield();
+  }
+  return true;
+}
+
 /// The registry with one more implementation, which has a pipeline that no graph here uses, under its own label.
 std::shared_ptr<const RegistrySnapshot> with_unused(const RegistrySnapshot& base) {
   Registry r(base);
@@ -3898,7 +4150,7 @@ TEST(Beside, SetsThatShareABaseMakeEachPipelineOnce) {
   first->settled([&](const std::string&) { over[0].set_value(); });
   second->settled([&](const std::string&) { over[1].set_value(); });
   for (auto& o : over) o.get_future().get();
-  EXPECT_TRUE(first->complete() && second->complete());
+  EXPECT_TRUE(completes(*first) && completes(*second));
   EXPECT_EQ(device.created, second->size());
   for (const auto& i : A->implementations())
     if (const auto* of = first->of(*i)) EXPECT_EQ(*second->of(*i), *of) << i->id;
@@ -3923,6 +4175,7 @@ TEST(Threading, MembersOfOneKernelHaveOnePipelineOfIt) {
     std::promise<void> over;
     set->settled([&](const std::string&) { over.set_value(); });
     over.get_future().get();
+    ASSERT_TRUE(completes(*set));
     const auto *one = set->of("t.tint", "t.tint"), *other = set->of("t.tint", "t.tint.twin");
     ASSERT_TRUE(one && other);
     EXPECT_EQ(*one, *other);
@@ -3987,7 +4240,7 @@ TEST(Beside, ARefusedPipelineIsToldToWhoUsesItAndMadeAgainByTheNextSet) {
       const auto good = Pipelines::begin(*registry, device, bad.get(), &e, 2);
       ASSERT_TRUE(good) << e;
       EXPECT_EQ(settled(*good), "");
-      EXPECT_TRUE(good->complete() && !good->refused());
+      EXPECT_TRUE(completes(*good) && !good->refused());
       EXPECT_EQ(good->created(), 1u) << "only what was refused is made again";
       EXPECT_EQ(device.created, before + 1);
       EXPECT_EQ(drawn(good, device), "");

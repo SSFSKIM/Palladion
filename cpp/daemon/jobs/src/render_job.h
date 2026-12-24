@@ -51,13 +51,14 @@ struct Gpu {
 
 // What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
 // renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
+struct ChunkFile;
 struct LoopRefusal : JobError {
   explicit LoopRefusal(const std::string& why, std::uint32_t of = 0, bool bits = false) : JobError(why), package(of), of_bits(bits) {}
   LoopRefusal(const std::string&, bool) = delete;  // it would be taken for the package
   std::uint32_t package;  // of the request's packages, the one whose frames it is about; the first where it is about none
   bool of_bits;           // no encoder for a stream of 10 bits, by either renderer: one of 8 may do
   bool of_mixed = false;  // it is about a picture made of two, which nobody else draws
-  std::optional<std::size_t> file;  // of a chunk job's files, the one with the frame it is about
+  const ChunkFile* file = nullptr;  // of a chunk job's files, the one with the frame it is about; none where it is about none
 };
 
 /// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
@@ -71,6 +72,8 @@ bool drop_present_renderers();
 void drop_loop_memory();
 /// Whether the loop makes a video, or did a moment ago. From any thread, as the next two.
 bool loop_draws_pictures();
+/// Whether the loop is at a picture that somebody waits for.
+bool loop_draws_for_authors();
 /// The queue's answer for the videos' jobs: Now while the loop makes one, ahead of whose frames it draws pictures, and Soon
 /// where the next one is expected to be the loop's.
 Beside loop_beside();
@@ -102,7 +105,8 @@ void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// The same of the output.
 void set_output(schema::PresetSettingsT& settings, const W::RenderSettings* s);
-rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
+/// `opening`: with one step, whatever shutter the request has.
+rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s, bool opening = false);
 /// The caller holds Gpu::use, for as long as it draws.
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);
 std::string device_name(const rhi::Device& dev);

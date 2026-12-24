@@ -24,8 +24,10 @@
 #include "frame_keys.h"
 #include "jobs_fixture.h"
 #include "mixed.h"
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/graph/key.h"
 #include "palladion/ir/keys.h"
+#include "palladion/scene/frame_program.h"
 
 namespace {
 
@@ -542,6 +544,47 @@ TEST(Jobs, AFrameMadeOfTwoPicturesIsRefusedByWhatIsWrongWithIt) {
   EXPECT_FALSE(fs::exists(out));
 }
 
+// A video's plan says which curves its frames draw unresolved, the second time too, when the daemon has the plan and the
+// package's frames in mind and opens nothing; and a passage's says those of the frames it shows.
+TEST(Jobs, APlanTheDaemonRemembersSaysTheCurvesItCouldNotResolve) {
+  using namespace palladion::daemon::jobs::detail;
+  Daemon daemon;
+  et::Package s;
+  const std::uint32_t iv = s.frames(8);
+  s.t().root = iv;
+  const auto t = s.b.param(0);
+  s.curve(0, t, sin(t * 3294198.0 + s.b.time()), 0, 1);  // finer than any sampling, and another at every frame
+  ir::Diagnostics said;
+  const std::optional<ir::BuiltPackage> built = ir::build_package(s.wire(), said);
+  ASSERT_TRUE(built) << et::messages(said);
+  const fs::path path = daemon.dir / "noise.pldn";
+  const PackageFile file{path, *ir::Hash::from_hex(write_package(path, built->file))};
+  const palladion::render::source::Blur sharp;
+  EXPECT_FALSE(planned(file.hash, sharp));
+  for (const bool again : {false, true}) {
+    ir::Diagnostics d;
+    const PackagePlan plan = again ? planned(file.hash, sharp) : plan_of(file, sharp, d);
+    ASSERT_TRUE(plan) << again;
+    EXPECT_FALSE(plan->loose().empty());
+    report_loose(file, plan->loose(), d, 2, 5);
+    ASSERT_EQ(d.items().size(), 1u) << again;
+    EXPECT_EQ(d.items()[0].code->code, "PLOT_APPROXIMATE");
+    EXPECT_NE(d.items()[0].message.find("frames 2 to 4"), std::string::npos) << d.items()[0].message;
+    report_loose(file, plan->loose(), d, 5, 5);  // no frame of it
+    EXPECT_EQ(d.items().size(), 1u);
+  }
+}
+
+TEST(Jobs, APassageShowsARunOfEachShotsFrames) {
+  using palladion::daemon::jobs::detail::frames_shown;
+  using M = W::MixedFrame;
+  const std::vector<M> mixed = {M(17, 3, 1, 3, 0, 1, 0, W::Over::Picture), M(18, 4, 2, 3, 0, 1, 0, W::Over::Picture),
+                                M(5, 9, 1, 2, 1, 0, 0, W::Over::Color)};
+  EXPECT_EQ(frames_shown(0, mixed), std::pair(std::int64_t(17), std::int64_t(19)));
+  EXPECT_EQ(frames_shown(1, mixed), std::pair(std::int64_t(3), std::int64_t(6)));
+  EXPECT_EQ(frames_shown(2, mixed), std::pair(std::int64_t(0), std::int64_t(0)));
+}
+
 // A mix is named by its formula, its pictures' digests or the colour, and its weight as a fraction.
 TEST(Jobs, AMixIsNamedByItsPicturesAndItsWeight) {
   using M = W::MixedFrame;
@@ -740,6 +783,38 @@ TEST(Jobs, AReusedFrameIsALinkOrItsOwnBytes) {
   EXPECT_FALSE(fs::exists(daemon.dir / "000002.rgba.link.tmp"));
 }
 
+// The text that is compiled round an author's (ShaderBuild.generator) is in the key of what it draws, and in no other's.
+TEST(Keys, WhoWroteTheKernelsIsInTheKeysOfWhatTheyDraw) {
+  const auto keyed = [](int wears) {
+    et::Package s;
+    const std::uint32_t mesh = s.mesh(0);
+    s.light(0, S::LightKind::Directional);
+    s.camera();
+    s.t().root = s.frames(2);
+    if (wears == 2) {
+      const std::uint32_t grade = s.shader(S::ShaderPoint::FrameEffect, "Plain", "import palladion.shader;\nstruct Plain : IFrameEffect { struct Params { float x; }; static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return c * p.x; } };");
+      s.shader_value(grade, "x", {0.5});
+      s.pkg->composition->effects = {grade};
+    } else if (wears == 1) {
+      const std::uint32_t stone = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "import palladion.shader;\nstruct Stone : ISurfaceMaterial { struct Params { float x; }; static const uint reads = 0u; static Material eval(Params p, MaterialPoint at) { return metalRough(float3(p.x), 0.0, 0.5); } };");
+      s.shader_value(stone, "x", {0.5});
+      s.pkg->composition->nodes[mesh]->kind.AsSurface()->shader = stone;
+    }
+    ir::Diagnostics d;
+    auto built = palladion::daemon::jobs::build_package(s.wire(), d);
+    if (!built) return ADD_FAILURE() << et::messages(d), false;
+    const auto scene = palladion::scene::OpenedScene::open(std::move(built->file), d);
+    if (!scene) return ADD_FAILURE() << et::messages(d), false;
+    palladion::scene::Worker worker(scene);
+    const auto frame = worker.describe(0, {}, d);
+    if (!frame) return ADD_FAILURE() << et::messages(d), false;
+    return palladion::daemon::jobs::detail::shown_by(*scene, *frame).key != palladion::scene::sections_digest(*frame);
+  };
+  EXPECT_FALSE(keyed(0));
+  EXPECT_TRUE(keyed(1));
+  EXPECT_TRUE(keyed(2));
+}
+
 // What sends a package to the frame loop for its `render` and `keys` too: each kind of thing that it alone
 // draws, by the node that holds it. Nothing where there is none, or every scene's keys would change.
 TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
@@ -760,7 +835,22 @@ TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).isolate = true; }), "");
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::LayerOpacity, et::constant({0.5})); }), "");
   EXPECT_EQ(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::LayerOpacity, et::constant({1})); }), "");
+  EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::Brightness, et::constant({0.5})); }).find("has a brightness"), std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).world.push_back(std::make_unique<S::WorldLayerT>()); }), "");
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.paint_with(i, false, 0); }).find("is painted by"), std::string::npos);
+  EXPECT_EQ(what([](et::Package& p, std::uint32_t) { p.mesh(0); }), "");
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t) { node(p, p.mesh(0)).kind.AsSurface()->shader = 0; }).find("wears a shader"),
+            std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).kind.Set(S::CopiesT{}); }).find("('it') draws copies"), std::string::npos);
+  EXPECT_NE(what([](et::Package& p, std::uint32_t) { p.light(0, S::LightKind::Rectangle); }).find("is a rectangle that shines"), std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t) {
+              node(p, p.mesh(0)).kind.AsSurface()->lines = std::make_unique<S::SurfaceLinesT>();
+            }).find("has lines drawn on it"), std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t) {
+              auto by = std::make_unique<S::ColorByT>();
+              by->value = S::SurfaceValue::Vertex;
+              node(p, p.mesh(0)).kind.AsSurface()->color_by = std::move(by);
+            }).find("a number of its own"), std::string::npos);
 }
 
 // Shadows are the loop's where its device traces rays, and nobody's elsewhere: a Mac draws the scene as it did.
@@ -800,6 +890,15 @@ TEST(LoopOnly, ALampThatCastsIsTheLoopsWhereItsDeviceTracesRays) {
     const auto round = [&](et::Package& p, S::LightT& l) { l.casts_shadows = false, p.light(0, kind); };
     EXPECT_NE(the_loops_alone(facts(round), device(true)).find("is light from all round"), std::string::npos);
     EXPECT_EQ(the_loops_alone(facts(round), device(false)), "");
+    if (kind == S::LightKind::Fill) continue;
+    // Which nothing darkens where it casts no shadows, but beside a fill.
+    for (const bool filled : {false, true}) {
+      const auto open = [&](et::Package& p, S::LightT& l) {
+        l.casts_shadows = false, p.pkg->composition->nodes[p.light(0, kind)]->kind.AsLight()->casts_shadows = false;
+        if (filled) p.light(0, S::LightKind::Fill);
+      };
+      EXPECT_EQ(the_loops_alone(facts(open), device(true)).empty(), !filled);
+    }
   }
   // What the loop alone draws anywhere stays its.
   const auto blends = [](et::Package& p, S::LightT&) { p.pkg->composition->nodes.back()->blend = S::BlendMode::Multiply; };

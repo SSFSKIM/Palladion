@@ -4271,8 +4271,9 @@ TEST(TraceLoop, AFastFrameNeedsMoreOfThemAtOnce) {
     EXPECT_EQ(w.run(6, 6, Class::Master, ns), Failure::None);
     EXPECT_EQ(w.members(), Members{member}) << ns;
   }
-  FoldRig w(members, frameBudget(3 * need));
-  EXPECT_EQ(w.run(40, 6), Failure::None);  // the trace device's frames end within microseconds
+  // Learned, and not said by the job: a tenth of a millisecond, however long this machine takes to hear of a completion.
+  FoldRig w(members, frameBudget(3 * need), [](EngineOptions& o) { o.tookNs = 100'000; });
+  EXPECT_EQ(w.run(40, 6), Failure::None);
   EXPECT_EQ(w.members(), (Members{".views8", ""}));
   const auto down = std::ranges::find(w.made, "", &FoldRig::Made::member);
   EXPECT_LE(std::count_if(down, w.made.end(), [](const auto& x) { return x.member == ".views8"; }), 2)
@@ -4808,10 +4809,15 @@ TEST(TraceLoop, ThePoolFollowsTheMachine) {
   EXPECT_EQ(r.engine->poolThreads(), defaultPoolThreads(cpus));
 }
 
-// A job that names no window has twice the pool's threads in flight, and one that names one has that many.
+// A job that names no window has as many frames in flight as defaultWindow says for the pool, and one that names one has that many.
 TEST(TraceLoop, TheDefaultWindowFollowsThePool) {
-  EXPECT_EQ(defaultWindow(16, 1), 32u);
-  EXPECT_EQ(defaultWindow(16, 2), 16u);
+#ifdef __APPLE__
+  constexpr std::uint32_t kWide = 26;
+#else
+  constexpr std::uint32_t kWide = 16;
+#endif
+  EXPECT_EQ(defaultWindow(13, 1), kWide);
+  EXPECT_EQ(defaultWindow(13, 2), kWide / 2);
   EXPECT_EQ(defaultWindow(1, 1), 4u);
   EXPECT_EQ(defaultWindow(8, 8), 4u);
   EXPECT_EQ(EngineJob{}.spec.window, 0u);
@@ -4823,7 +4829,7 @@ TEST(TraceLoop, TheDefaultWindowFollowsThePool) {
       while (!free) std::this_thread::sleep_for(1ms);
       return Decision{};
     };
-    const std::uint32_t want = named ? named : 2 * ShotRig::kPools;
+    const std::uint32_t want = named ? named : defaultWindow(ShotRig::kPools, 1);
     const auto sink = w.add(1, Class::Master, 1, 12, named, kMoving, kStill);
     const auto attempts = [&] { return w.r.engine->holding().attempts; };
     EXPECT_TRUE(within(5s, [&] { return attempts() == want; })) << attempts();
@@ -5812,12 +5818,13 @@ struct Reading {
   }
   void check(graph::RecordContext& c, const ResidentSet& of) {
     const ResidentSet* set = &of;
-    const std::vector<gpu::Pin> pins = set->pin(c);
+    const std::span<const std::uint64_t> pins = set->pin(c);
     ASSERT_EQ(pins.size(), set->size());
     for (std::uint32_t p = 0; p < set->size(); ++p) {
       const auto range = EngineTestPeer::resident(*engine, *set, p);
       ASSERT_NE(range, nullptr);
       EXPECT_EQ(range->usage(), set->key(p).usage);
+      EXPECT_NE(pins[p], 0u);
       const Made made = madeOf(set->key(p).content);
       EXPECT_EQ(range->bytes(), made.bytes);
       const bool texture = set->layout(p).texture.format != gpu::Format::Undefined;

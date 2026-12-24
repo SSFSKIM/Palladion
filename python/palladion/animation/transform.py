@@ -18,7 +18,7 @@ import math
 
 from palladion.mobject.frame import add
 from palladion.theme import constants as C
-from palladion.timeline.animation import Change, _handles_only
+from palladion.timeline.animation import Change, _handles_only, moved
 
 from . import _direct as D
 from ._base import ManimAnimation, ScoreValue
@@ -64,6 +64,8 @@ class ShrinkToCenter(ScaleInPlace):
 class CyclicReplace(ManimAnimation):
     """Moves each of `mobjects` to the centre of the next (the last to the first's) along
     an arc of `path_arc`; Manim's `Group(*mobjects)` is the subject."""
+
+    _mapped_props = ("translation",)
 
     def __init__(self, *mobjects, path_arc: float = 90 * C.DEGREES, **kwargs):
         _handles_only(mobjects, type(self).__name__)
@@ -116,6 +118,7 @@ class CyclicReplace(ManimAnimation):
                     return tuple(add(cur[e], d[e]) for e in range(3))
 
                 out.append(Change(node, "translation", translation))
+        self._moved = moved(out)
         return out
 
 

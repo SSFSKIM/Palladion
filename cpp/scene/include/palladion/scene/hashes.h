@@ -54,6 +54,7 @@ inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-
 inline constexpr std::string_view kDraw2ListDomain = "palladion.scene.draw2-list.v1";
 inline constexpr std::string_view kAroundDomain = "palladion.scene.around.v1";
 inline constexpr std::string_view kLitAroundDomain = "palladion.scene.sections-around.v1";
+inline constexpr std::string_view kSeenLayerDomain = "palladion.scene.seen-layer.v1";
 inline constexpr std::string_view kSectionsDomain = "palladion.scene.sections.v1";
 inline constexpr std::string_view kShaderProgramDomain = "palladion.scene.shader-program.v1";
 inline constexpr std::string_view kShaderSeedDomain = "palladion.scene.shader-seed.v1";
@@ -129,9 +130,10 @@ Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> poin
 
 /// A Draw2's encoding (draw2.v2's parts, no domain): u8 kind, hash, u8 place, then for place 0
 /// (direct) f32x6 transform, for 1 (in view) f64x6 placement, for 2 (own) f32x6 transform and
-/// f32x6 scene_map; then u8 fill_rule, opt(width, u8 join, u8 cap, f32 miter_limit), the width an
-/// f32 for places 0 and 2 and for place 1 the width in view as an f64; u8 paint kind, f32x4
-/// color, f32 opacity; under a picture then its hash, u8 picture_byte (leaf4.h), f64x6 place and, of a kept one, f32 kept. Written part by part by the Encoder: the definition the direct-store
+/// f32x6 scene_map; then u8 rule_byte (leaf4.h), opt(width, u8 join, u8 cap, f32 miter_limit), the width an
+/// f32 for places 0 and 2 and for place 1 the width in view as an f64; u8 paint_byte (leaf4.h), f32x4
+/// color, f32 opacity and, where the paint's byte says so, f32 brightness; under a gradient with a grain that one's hash after its numbers; under a picture then its hash, u8 picture_byte (leaf4.h), f64x6 place and, of a kept one, f32 kept;
+/// under a field or a form its hash; of a soft edge its hash; where the paint lies at rest the hash of that. Written part by part by the Encoder: the definition the direct-store
 /// encoder (leaf4.h encode_draw2) is held to.
 Bytes draw2_encoding(const Draw2& d);
 /// A list of stops: its interpolation, whether premultiplied, and each stop's place and colour.
@@ -148,9 +150,12 @@ Hash draw2_hash(const Draw2& d, Bytes* preimage = nullptr);
 ///   vec(u32 output), u32 leaf_count, vec(f32 param), u32 u_samples, u32 v_samples,
 ///   f32x4 domain; then vec(f32x16 turn, f64x3 at), f32x4 base_color, f32 metalness, f32 roughness,
 ///   f32x3 emission, u8 translucent, u8 domain, u8 (1 double_sided, 2 casts_shadows, 4 a colour by value, 8 images on
-///   it); of a colour by value, u8 value, f32 low, f32 high, its stops' hash, f32 share; of images, their u64 count, f32
-///   cut and, of each, u8 kind, the image's hash, u8 wrap_u, u8 wrap_v, u8 uv_set, u8 pixelated, u8 alpha, f32 strength,
-///   f32x6 to_image; then zeros until the domain and all of this fill whole 64-byte blocks, which lets many be hashed
+///   it, 16 glass, 32 lines, 64 colours at its vertices, 128 copies); of a colour by value, u8 value, f32 low, f32 high, its stops'
+///   hash, f32 share and, by a formula, the u32 output that it is; of images, their u64 count, f32 cut and, of each, u8
+///   kind, the image's hash, u8 wrap_u, u8 wrap_v, u8 uv_set, u8 pixelated, u8 alpha, f32 strength, f32x6 to_image; of
+///   lines, u32 u, u32 v, f32x4 color, f32 width, f32x2 part; of copies, their places' hash (eval RowWork), u32 child,
+///   vec(f32x16 below), u8 whether they have looks and, if so, those' hash and u32x4 own; then zeros until the domain and
+///   all of this fill whole 64-byte blocks, which lets many be hashed
 ///   side by side). A mesh contributes its hash alone; the kernel's fields follow only a kernel's hash.
 Hash draw3_hash(const Draw3& d, Bytes* preimage = nullptr);
 /// The length of that preimage, and the preimage itself at `out`.
@@ -195,6 +200,10 @@ Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage = nu
 Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage = nullptr,
                        const std::optional<Vec3>& base = std::nullopt, std::span<const DrawGroup> groups = {}, bool over_scene = false);
 
+/// H("palladion.scene.seen-layer.v1", the content's hash as stored, vec(f64x6 transform, f64 stroke scale), f32 z,
+///   f32 blur, f32 opacity, f32 brightness, u8 blend).
+Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage = nullptr);
+
 /// H("palladion.scene.shader-program.v1", source, u64-counted type name, module, u64-counted compiler): what decides the
 /// pixels of a shader's code. `source` is its ShaderSource resource's hash, `module` that of palladion.shader as it was
 /// compiled with. Not in it: the code, which differs by target, and what the engine wrote round it (Baked.shader_build).
@@ -208,11 +217,12 @@ std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes*
 ///   reach. The seed follows from the program's own parts, and is not in it.
 Hash shader_call_hash(const ShaderCall& c, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film or there are effects,
-/// and vec(shader call) where there are.
+/// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film or anything follows;
+/// then vec(shader call) where there are effects or layers in the world, and vec(seen layer) where there are those.
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps,
                      Bytes* preimage = nullptr, schema::Look look = schema::Look::Film,
-                     std::span<const std::shared_ptr<const ShaderCall>> effects = {});
+                     std::span<const std::shared_ptr<const ShaderCall>> effects = {},
+                     std::span<const SeenLayer> world = {});
 
 /// H("palladion.scene.around.v1", vec(key view's digest, f32x3 origin), f32 weight, vec(u8 still), f32 reach,
 /// vec(u32 draw, f32x3 lo, f32x3 hi, f32 loose)).

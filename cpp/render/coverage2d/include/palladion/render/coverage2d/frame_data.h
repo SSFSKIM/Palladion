@@ -4,7 +4,7 @@
 // node builds from `sizes` and reads in its CPU work and record.
 //
 // One entry per distinct overlay step, by the step's hash, drawn from the
-// first step that has it, so the ids are the opening step's (an entity
+// first step that has it, so the ids are the earliest step's (an entity
 // enters no hash). An entry is made once, whoever asks, and kept through
 // retries: the streams' contents, or why there are none.
 #pragma once
@@ -17,6 +17,7 @@
 
 #include "palladion/ir/hash.h"
 #include "palladion/render/coverage2d/bin.h"
+#include "palladion/render/coverage2d/drawn_layers.h"
 #include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/streams.h"
 
@@ -83,14 +84,16 @@ class FrameData {
   // laid out or blurred pictures made afresh, to the same bytes. `layers`: the
   // frame's, as its nodes name them (frame_layers); without them kept pictures
   // are drawn on the frame's own pixels. With them the steps below are those
-  // of FrameLayers::drawn, but for `cut` and `laid`.
+  // of FrameLayers::drawn, but for `cut` and `laid`. `pictures`: of the layers
+  // that change (engine.layers2d).
   static std::shared_ptr<const FrameData> make(std::shared_ptr<const scene::FrameDescription> frame,
                                                std::shared_ptr<OutlineStore> outlines = nullptr,
                                                std::shared_ptr<CpuReuse> reuse = nullptr,
                                                std::shared_ptr<bin::PathStore> paths = nullptr,
                                                LightSteps light = LightSteps::Cpu,
                                                std::shared_ptr<SoftStore> soft = nullptr, const KeepPictures* keep = nullptr,
-                                               std::shared_ptr<const FrameLayers> layers = nullptr);
+                                               std::shared_ptr<const FrameLayers> layers = nullptr,
+                                               std::shared_ptr<const DrawnLayers> pictures = nullptr);
   ~FrameData();
 
   // Draws the step on the first call, with this worker's executor
@@ -104,8 +107,16 @@ class FrameData {
   // then names the error.
   const FrontData* front(const ir::Hash& step, const regions::FrameContext& context) const;
   const FrontData* find_front(const ir::Hash& step) const;
+  // Of the pictures of the layers that change, by their places there: as build and find, front and find_front.
+  const std::shared_ptr<const DrawnLayers>& pictures() const { return pictures_; }  // null: none
+  const StepData& build_picture(size_t picture, const regions::FrameContext& context) const;
+  const StepData* find_picture(size_t picture) const;
+  const FrontData& front_picture(size_t picture, const regions::FrameContext& context) const;
+  const FrontData* find_front_picture(size_t picture) const;
   // What a step of the frame is laid of, if it is cut (LayerStack); null: it is drawn as it is.
   const FrameLayers::Step* cut(const ir::Hash& step) const;
+  // The layers that a step or a run reads as it is; null: none are kept.
+  const StepLayers* reads(const ir::Hash& step) const;
   // bin::drawn_points of a step; 0 for one the frame does not have.
   uint64_t points(const ir::Hash& step, const regions::FrameContext& context) const;
   uint64_t points(const regions::FrameContext& context) const;  // of all of its steps, equal ones once
@@ -127,6 +138,8 @@ class FrameData {
   struct Slot;
   FrameData();
   Slot* slot(const ir::Hash& step) const;
+  const StepData& draw(Slot&, const regions::FrameContext&) const;
+  const FrontData& lay_out(Slot&, const regions::FrameContext&) const;
 
   std::shared_ptr<const scene::FrameDescription> frame_;
   std::shared_ptr<OutlineStore> outlines_;
@@ -142,6 +155,8 @@ class FrameData {
   mutable uint64_t points_ = 0;
   mutable std::unique_ptr<const CpuFrame> drawn_;  // needs the context's extent
   std::vector<std::unique_ptr<Slot>> slots_;
+  std::shared_ptr<const DrawnLayers> pictures_;
+  std::vector<std::unique_ptr<Slot>> picture_slots_;
 };
 
 }  // namespace palladion::render::coverage2d

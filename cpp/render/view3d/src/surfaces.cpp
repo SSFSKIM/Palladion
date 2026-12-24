@@ -1,4 +1,5 @@
 #include "palladion/render/view3d/surfaces.h"
+#include "palladion/render/view3d/copies.h"
 
 #include <algorithm>
 #include <cmath>
@@ -24,7 +25,7 @@ using enum gpu::Access;
 struct Find {
   Bytes shaded, pool, rest;
   U origin[2], end[2];
-  U from, pad;
+  U from, copies;
   Bytes ids, k, s, more;
 };
 static_assert(sizeof(Find) == shaders::push::find_surfaces::g::size && sizeof(Find) <= gpu::kPushBytes);
@@ -63,9 +64,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
 }
 
 const FrameData& data_of(const void* frame) { return *regions::FrameContext::from(frame).producers.view; }
-// The draws that a node of engine.surfaces.front looks for.
+// What a node of engine.surfaces.front looks for.
 template <class Context>
-std::span<const U> front_of(const Context& c) { return data_of(c.frame).front(c.nodes.front()->params.back().u != 0); }
+bool glass_of(const Context& c) { return c.nodes.front()->params.back().u != 0; }
+template <class Context>
+ChunkRange front_of(const Context& c) { return data_of(c.frame).front(glass_of(c)); }
 
 // The records of the pixels' other surfaces: three a pixel at most.
 Bytes rest_records(const SizeContext& c) {
@@ -80,7 +83,7 @@ Sizes sizes(const SizeContext& c, Of of) {
   for (int k = 0; k < 3; ++k) s.slots.push_back(sizeof(gpu::BumpCounterWords));
   s.counts = raster_step::counts(c.frame, c.width, c.height);
   if (of == Of::Front)
-    for (const U draw : front_of(c)) std::ranges::find(s.counts, "opaque", &Count::name)->total += data_of(c.frame).index_count(draw) / 3;
+    std::ranges::find(s.counts, "opaque", &Count::name)->total += Bytes(front_of(c).count) << data_of(c.frame).triangle_ids().bits;
   s.counts.push_back({"rows", c.height, 1});
   if (rest_records(c) > (UINT32_MAX - Bytes(gpu::kBumpInFlight) * 3 * kRecordWords) / kRecordWords)
     s.error = "a view's surfaces exceed guarded pool addressing";
@@ -104,9 +107,11 @@ void upload(const CpuContext& c) {
 void record(RecordContext& c, Of of) {
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[0]);
-    case Numbers:
-      if (of == Of::Under) return id_step::record_under(c, {c.pipelines[1], c.pipelines[3], c.pipelines[1]}, c.pipelines[4]);
-      return id_step::record(c, {c.pipelines[1], c.pipelines[3], c.pipelines[1]}, of == Of::Front ? front_of(c) : std::span<const U>{}, false, opened(*c.nodes.front()) ? c.pipelines[4] : nullptr);
+    case Numbers: {
+      const raster_step::Pipelines pipelines{c.pipelines[1], c.pipelines[3], c.pipelines[1]};
+      if (of == Of::Under) return id_step::record_under(c, pipelines, c.pipelines[4]);
+      return id_step::record(c, pipelines, of == Of::Front ? std::optional(glass_of(c)) : std::nullopt, false, opened(*c.nodes.front()) ? c.pipelines[4] : nullptr);
+    }
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
     default: break;
@@ -117,12 +122,15 @@ void record(RecordContext& c, Of of) {
   const U begin = U(c.chunk.begin), end = U(c.chunk.end);
   e->bump({1, 0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 3 * kRecordWords, 0, gpu::BumpForm::Guarded});
   U from = 1;  // the first number that it looks for
+  U copies = 1;  // and of the copies' numbers
   if (of == Of::Front) {
-    from = UINT32_MAX;
-    for (const U draw : front_of(c))
-      if (const U first = data_of(c.frame).triangle_ids().first[draw]) from = std::min(from, first);
+    const auto& f = data_of(c.frame);
+    const U bits = f.triangle_ids().bits;
+    from = front_of(c).count ? (front_of(c).first << bits) + 1 : UINT32_MAX;
+    using Kind = DrawList::Copied::Kind;
+    copies = f.front_copies(glass_of(c)) ? ((f.chunk_count() + Copies::of_frame(c.frame, f).head.first_chunk[U(glass_of(c) ? Kind::Glass : Kind::Fading)]) << bits) + 1 : UINT32_MAX;
   }
-  const Find push{e->address(c.uses[3][0]), e->address(c.uses[1][0]), e->address(out[SurfacesRest]), {0, begin}, {c.width, end}, from, 0,
+  const Find push{e->address(c.uses[3][0]), e->address(c.uses[1][0]), e->address(out[SurfacesRest]), {0, begin}, {c.width, end}, from, copies,
                   e->handle(c.uses[0][0]), e->handle(out[SurfacesK]), e->handle(out[SurfacesS]), e->handle(out[SurfacesMore])};
   e->dispatch(c.pipelines[2], &push, sizeof push, (c.width + 7) / 8, (end - begin + 7) / 8);
   e->end();
@@ -146,10 +154,10 @@ std::uint64_t first_room(std::uint64_t pixels, std::uint32_t part, std::uint32_t
 }
 
 std::vector<std::uint32_t> chunk_draws(const FrameData& f) {
-  const auto& ids = f.triangle_ids();
-  std::vector<U> out{ids.bits};
-  out.reserve(1 + ids.chunks);
-  for (const U draw : f.numbered()) out.insert(out.end(), (Bytes(f.index_count(draw) / 3) + (1u << ids.bits) - 1) >> ids.bits, draw);
+  std::vector<U> out{f.triangle_ids().bits | U(f.set->chunks.size()) << 5};
+  out.reserve(2 + f.set->chunks.size());
+  for (const abi::Chunk& c : f.set->chunks) out.push_back(c.draw);
+  out.push_back(f.source->scene3->draw_count);
   return out;
 }
 
@@ -220,7 +228,7 @@ void register_surfaces_kind(Registry& r) {
 
 namespace {
 void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = false) {
-  exprnodes::ensure_streams_form(r);
+  ensure_surface_forms(r);
   Implementation i;
   i.kind = kind;
   i.id = "surfaces.ids";
@@ -228,7 +236,7 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
-  i.forms = {kSurfacesForm, "", {std::vector<std::string>{exprnodes::kForm}}};
+  i.forms = {kSurfacesForm, "", {surface_forms()}};
   auto& x = i.exec;
   x.modules = {shaders::addresses(), shaders::view_ids(), shaders::find_surfaces()};
   x.pipelines = {id_step::addresses_pipeline(), id_step::pipeline("surfaces.view"),

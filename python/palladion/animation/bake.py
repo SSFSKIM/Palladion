@@ -6,9 +6,8 @@ the author's own objects once per call Manim makes, and played back from what th
 refuses it, any clause but 2, whose carrier has no node to write) or when it holds a `Do` and
 an updater (the stage page's section 1, item 1: found at the compile, before any probe). A
 bake scene runs *every* updater the schedule calls in the bake, in Manim's update order, so no
-traced updater ever runs beside a baked call or a `Do`. On the default clock an updater is
-called only while its object is on Manim's scene lists (`_cuts`); under `frame_clock="manim"`
-the calls are the producer's (`calls`), which keeps the lists itself.
+traced updater ever runs beside a baked call or a `Do`. An updater is called only while its
+object is on Manim's scene lists (`_cuts`).
 
 **Two compiles, never one.** A bake runs the author's code on the author's objects, so the
 package is built by a compile that reads none of the Python state the bake touched (root
@@ -21,7 +20,7 @@ them takes them, and a later compile finds none.
 **The loop** (`_Loop`) iterates the scene's frames ascending and, at each, the schedule's calls
 (`Schedule.frame_calls`) in their order, a handle's consecutive calls as one call of its
 updaters in Manim's list order (the handle's call is the unit), and each `Do` at its solved
-instant, between the calls before a boundary's body and those after. A call's argument is
+instant, after the frame's steps and before the calls of the runs that start there. A call's argument is
 the handle itself, as Manim's is (`_redirecting`): the author's own state on it is the
 handle's, and its methods run on running views (`running`), head 1's views of the handle,
 whose reads are the read source's numbers (`Builder`). What a call writes is taken from the
@@ -57,6 +56,8 @@ from pathlib import Path
 from dataclasses import dataclass, field
 
 import numpy as np
+
+from palladion.timeline.regroup import as_then
 
 from . import entropy, fill_spans, running
 from .schedule import BODY_RESUME, CALL_UPDATER
@@ -309,9 +310,9 @@ class _Plan:
     cause: object = None
     nodes: dict = field(default_factory=dict)  # id(node) -> its index (`_node_index`)
     by_index: list = field(default_factory=list)
-    # on the default clock, each run's window cut to Manim's scene lists (`_cuts`): its start
-    # and end points, or None where its object is on no list over it; None under Manim's clock
-    cuts: list | None = None
+    # each run's window cut to Manim's scene lists (`_cuts`): its start and end points, or None
+    # where its object is on no list over it
+    cuts: list = field(default_factory=list)
 
 
 _PLANS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # compiler -> _Plan
@@ -340,10 +341,9 @@ def plan(compiler, handles, cause=None) -> bool:
         return False
     if not has_updater:
         return False
-    if compiler.frame_clock != "manim":  # its refusal holds in a bake scene too, before either entry
-        from .updaters import _refuse_call_updater
+    from .updaters import _refuse_call_updater
 
-        _refuse_call_updater(items)
+    _refuse_call_updater(items)  # in a bake scene too, before either entry
     _begin(compiler, handles, items, dos, cause)
     return True
 
@@ -395,28 +395,19 @@ def takes(compiler, handles, error) -> bool:
 def _begin(compiler, handles, items, dos, cause) -> None:
     from .schedule import Schedule, _placed
 
-    manim = compiler.frame_clock == "manim"
-    if manim and dos:  # its place among the frame's calls is not read under that clock yet
-        d = dos[0]
-        raise UpdaterRefused(f"{d._text()} at {_where(d.site)} runs in a scene on Manim's frame clock "
-                             "(Scene(frame_clock=\"manim\")), where this build does not yet place a Do "
-                             "among a frame's updater calls. Build the scene on the default clock.")
     sched = Schedule(compiler, items, handles)
     for d in dos:
         _placed(sched.clock, d)
     runs = list(sched.produce(handles))
     _refuse_blocked(compiler, sched, runs, handles, items)
-    cuts = None if manim else _cuts(sched, runs)
-    if manim:
-        _refuse_unkeyed(sched, items)
+    cuts = _cuts(sched, runs)
     scene = compiler.s
     recording = getattr(_RECORDING, "scene", None) is scene
     samples = None if recording else _SAMPLES.pop(scene, None)
     if not recording and samples is None:
         raise _diagnostic("BAKE_NEEDS_RUNNER", f"the scene {_stem(scene)} has a Python stepped bake ({_why(cause, dos)}), "
                           "which needs two builder runs, and this compile was given no samples.") from cause
-    if not manim:  # the solver's frames, whatever the order route; never a windows answer (none is read
-        compiler.require_solve()  # under Manim's clock, whose frames are its arithmetic: `_frames`)
+    compiler.require_solve()  # the solver's frames, whatever the order route; never a windows answer
     p = _Plan(sched, runs, dos, list(handles), samples, recording, cause, cuts=cuts)
     p.nodes, p.by_index = _node_index(compiler, handles)
     _PLANS[compiler] = p
@@ -433,9 +424,9 @@ def _begin(compiler, handles, items, dos, cause) -> None:
 def _refuse_blocked(compiler, sched, runs, handles, items) -> None:
     """Manim's `Mobject.update` returns at an object whose own updating is suspended, before it
     reaches its members: an updater under an ancestor suspended alone is never called there.
-    Before the timeline, head 1's refusal (`updaters._refuse_blocked`), on either clock; on
-    the timeline, a `SuspendUpdating(..., recursive=False)` of an ancestor of a handle whose
-    updaters run after it, refused by name: the bake would call them."""
+    Before the timeline, head 1's refusal (`updaters._refuse_blocked`); on the timeline, a
+    `SuspendUpdating(..., recursive=False)` of an ancestor of a handle whose updaters run after
+    it, refused by name: the bake would call them."""
     from .schedule import _Pt, _segments
     from .updaters import _refuse_blocked as blocked
 
@@ -473,7 +464,6 @@ def _refuse_under_suspended(compiler, sched, runs, handles, items) -> None:
     from .schedule import END, _timed
 
     clock = sched.clock
-    manim = compiler.frame_clock == "manim"
 
     def before(a, b):
         return clock.le(a, b) and not clock.same(a, b)
@@ -484,7 +474,7 @@ def _refuse_under_suspended(compiler, sched, runs, handles, items) -> None:
             ids.add(id(x))
             tops.append(x)
     spans: dict = {}  # id(ancestor) -> [(start, end, the event that suspends it)]
-    timed = _timed(clock, tops, manim)  # one walk of the timeline for every candidate
+    timed = _timed(clock, tops)  # one walk of the timeline for every candidate
     for a in tops:
         events = timed.get(id(a), [])
         out, opened = [], None
@@ -531,38 +521,6 @@ def _cuts(sched, runs) -> list:
                                      "which of them Manim calls in a frame.")
         out.append(first)
     return out
-
-
-def _refuse_unkeyed(sched, items) -> None:
-    """Under Manim's frame clock, a call the producer makes (`calls`) that no run of its
-    updater covers: Manim makes it, and the bake would have no samples to hold what it writes
-    (an `AddUpdater(..., call_updater=True)` whose updater is removed or suspended before its
-    next frame). Refused by name. A call at the line made there (`updaters._call_now`) or left
-    pending (refused by the loop) is not this refusal's."""
-    from . import calls
-    from .updaters import _UpdaterItem
-
-    t = calls._trace(sched)
-    by_handle: dict = {}
-    for r in sched.runs():
-        by_handle.setdefault(id(r.handle), []).append(r)
-    for rec in t.records:
-        if t._covering(by_handle.get(id(rec.handle), ()), rec) is not None:
-            continue
-        if rec.side == "before" and (any(f == rec.fn for _, f in made_at_the_line(rec.handle))
-                                     or any(p.fn == rec.fn for p in pending_calls(rec.handle))):
-            continue
-        it = next((i for i in items if isinstance(i, _UpdaterItem) and i.kind == "add"
-                   and getattr(i, "call_updater", False) and i.mobject is rec.handle and i.update_function == rec.fn),
-                  None)
-        if it is not None:
-            raise UpdaterRefused(
-                f"{it._text()[:-1]}, call_updater=True) at {_where(it.site)}: Manim calls {_updater_name(rec.fn)} "
-                f"once there, at frame {rec.frame}, and it runs no frame of its own after that call (it is removed "
-                "or suspended first), so a bake has no samples to hold what the call writes.")
-        raise UpdaterRefused(
-            f"Manim calls {_updater_name(rec.fn)} on {rec.handle!r} at frame {rec.frame}, where no run of its "
-            "updaters covers that call, so a bake has no samples to hold what the call writes.")
 
 
 def _why(cause, dos) -> str:
@@ -753,7 +711,8 @@ class Builder:
         if not whole:
             self.frame_calls.extend(fn for fn, _ in steps)
         key = self._key(frame, place, frame if at is None else at)
-        with _context(self.source, lambda: _updater_name(who[0]), handle, watch, self.carried, whole, key) as call:
+        with as_then([fn for fn, _ in steps], watch.carried), \
+                _context(self.source, lambda: _updater_name(who[0]), handle, watch, self.carried, whole, key) as call:
             for fn, dt in steps:
                 who[0] = fn
                 _STEP.fn = fn
@@ -817,7 +776,9 @@ class Builder:
         that name) and `at` (the loop's: "", the place naming the Do; by default `frame`) key
         its entropy stream, as a step's."""
         key = self._key(frame, place if place is not None else ("do", _callable_name(item.fn)), frame if at is None else at)
-        with _context(self.source, item._text, None, self.watch or _Watch(()), self.carried, key=key) as call:
+        watch = self.watch or _Watch(())
+        with as_then([item.fn], watch.carried), \
+                _context(self.source, item._text, None, watch, self.carried, key=key) as call:
             _CALL.base = sys._getframe()
             try:
                 item.fn(*item.args, **item.kwargs)
@@ -1612,25 +1573,12 @@ def refuse_schedule_edit(handle, method: str) -> None:
 # -- the loop ----------------------------------------------------------------------------------
 
 def _frames(compiler, x, what: str) -> tuple[int, int]:
-    """The first and last frame of `x`, an item of the timeline or a core interval (a clip's,
-    a suspension's), for the bake's checks: the solve's frames on the default clock; under
-    Manim's frame clock its root child's (`Compiler.root_child`, `first_frame`, `frames`), on
-    whose frames a play's leaf runs there (the frame-clock plan's B4), an interval read as the
-    item it belongs to. Where neither places it the scene is refused by name: a check that
-    cannot read its frames does not pass. An item with no interval of its own (a lagged
+    """The first and last solved frame of `x`, an item of the timeline or a core interval (a
+    clip's, a suspension's), for the bake's checks. Where the solve does not place it the scene
+    is refused by name: a check that cannot read its frames does not pass. An item with no interval of its own (a lagged
     group's member) answers as the nearest item above it that has one."""
     from palladion.core import timing as T
 
-    if compiler.frame_clock == "manim":
-        item = _item_of(compiler, x) if isinstance(x, T.Interval) else x
-        if item is not None:
-            try:
-                child = compiler.root_child(item)
-                a = compiler.first_frame(child)
-                return a, a + (compiler.frames(child) if compiler._positive(child) else 0)
-            except (ValueError, KeyError) as e:
-                raise _unplaced(what, e) from e
-        raise _unplaced(what, None)
     target = x
     ivs = compiler.__dict__.get("intervals", {})
     while not isinstance(target, T.Interval) and ivs.get(id(target)) is None \
@@ -1658,16 +1606,11 @@ def solve_missing():
 
 
 def _item_of(compiler, iv):
-    """The timeline item whose interval (its own, or its frame-clock clock's) `iv` is."""
+    """The timeline item whose own interval `iv` is."""
     ivs = compiler.__dict__.get("intervals", {})
     for it in [*compiler.items, *compiler.__dict__.get("_wrappers", ())]:
         if ivs.get(id(it)) is iv:
             return it
-    for it_id, clock in compiler.__dict__.get("_f1", {}).items():
-        if clock.interval is iv or clock.own is iv:
-            for it in compiler.items:
-                if id(it) == it_id:
-                    return it
     return None
 
 
@@ -1689,9 +1632,6 @@ def _precedes(i, at):
         return False
     if i is None:
         return None
-    if isinstance(at, tuple):  # ("body", the indices of the items that make calls at the instant)
-        idx = at[1]
-        return True if min(idx) > i else False if max(idx) < i else None
     return i < at
 
 
@@ -1722,8 +1662,7 @@ class _Working:
         self.after: dict = {}  # (id(node), prop) -> where that write stood among its frame's instants
         self.frame = 0
         # where the call running stands among the frame's instants (`_Loop.run`): BEFORE or AFTER
-        # them all, the root child index of a `Do`, or ("body", indices) for a call an item makes
-        # at the instant (`AddUpdater(..., call_updater=True)`, `ResumeUpdating`) under Manim's clock
+        # them all, or the root child index of a `Do`
         self.side = BEFORE
         self.reader = None  # what the call running is, for a refusal of an order not known
         self._first: dict = {}  # (id(node), prop) -> the first frame a clip other than the bake writes it
@@ -1812,8 +1751,7 @@ class _Working:
         """Whether a zero-length clip other than the bake's (an instant edit) writes `prop` of
         `node` between the bake's last write, at frame `last`, and a read at `frame`: at a
         frame, an instant stands after the calls before the boundary and before those after it,
-        and among the boundary's items in the timeline's order (a `Do`, a call an item makes
-        there). Where that order is not known, the read is refused by name."""
+        and among the boundary's items in the timeline's order (a `Do`). Where that order is not known, the read is refused by name."""
         if frame < last:
             return False
         for (a, b), i, c in self._instants_of(node, prop):
@@ -1865,12 +1803,9 @@ class _Working:
 
 
 def _run_frames(p: _Plan, i: int):
-    """Run `i`'s first and last frame: its window cut to the lists on the default clock
-    (`_Plan.cuts`; None where it is on none), its solved frames under Manim's clock."""
-    sched, run = p.sched, p.runs[i]
-    if p.cuts is None:
-        return sched.frames(run)
-    got = p.cuts[i]
+    """Run `i`'s first and last frame: its window cut to the lists (`_Plan.cuts`; None where it
+    is on none)."""
+    sched, got = p.sched, p.cuts[i]
     if got is None:
         return None
     sched.compiler.require_solve()
@@ -1952,7 +1887,7 @@ class _Loop:
         index = self.index = {id(r): i for i, r in enumerate(p.runs)}
         self.place = {**_run_places(p), **_do_places(p)}
         self.frames = [_run_frames(p, i) for i in range(len(p.runs))]
-        windows = None if p.cuts is None else {id(r): self.frames[i] for i, r in enumerate(p.runs)}
+        windows = {id(r): self.frames[i] for i, r in enumerate(p.runs)}
         self.held = {i: self._held(r) for i, r in enumerate(p.runs)}
         self.plays = self._plays()
         dos = {}
@@ -1965,8 +1900,7 @@ class _Loop:
         for k in range(last + 1):
             self.working.frame = k
             calls = [rc for rc in sched.frame_calls(k, windows) if self._due(rc[1])]
-            cut = next((j for j, (_, c) in enumerate(calls)
-                        if c.side == "after" or c.phase == "first_frame"), len(calls))
+            cut = next((j for j, (_, c) in enumerate(calls) if c.phase == "first_frame"), len(calls))
             self._calls(calls[:cut], index, k, BEFORE)
             for d in dos.get(k, ()):  # among the frame's instants, in the timeline's order
                 self.working.side, self.working.reader = _root_index(self.compiler, d), d._text()
@@ -1987,8 +1921,7 @@ class _Loop:
     def _due(self, c) -> bool:
         """Whether the loop makes call `c`: every call but one of the script's at the line
         (CALL_UPDATER, BODY_RESUME at frame 0) that was made there (`updaters._call_now`); one
-        left pending there is made here, once, in the script's order, as is a timeline item's
-        (an `AddUpdater` with `call_updater`, a `ResumeUpdating`), which nothing made before."""
+        left pending there is made here, once, in the script's order."""
         if c.phase not in (CALL_UPDATER, BODY_RESUME):
             return True
         fn = self._fn_of(c)
@@ -2012,41 +1945,23 @@ class _Loop:
         return None
 
     def _calls(self, calls, index, k, side) -> None:
-        def at(c):  # a call an item makes at the instant stands where that item stands among the boundary's
-            if c.side is not None or c.phase not in (CALL_UPDATER, BODY_RESUME):
-                return side
-            return ("body", (c.maker,) if c.maker is not None else self._body_items(k))
-
         j = 0
         while j < len(calls):
             run, c = calls[j]
             group = [c]
-            # one call of the builder per run of calls on one handle at one place among the instants
-            while j + len(group) < len(calls) and calls[j + len(group)][0] is run \
-                    and calls[j + len(group)][1].bound is c.bound and at(calls[j + len(group)][1]) == at(c):
+            while j + len(group) < len(calls) and calls[j + len(group)][0] is run:  # one call of the builder
                 group.append(calls[j + len(group)][1])
             j += len(group)
             fns = {key: fn for key, fn, _ in run.entries}
             steps = [(fns[g.key], g.dt) for g in group]
-            self.working.side = at(c)
-            self.working.reader = _updater_name(steps[0][0])
-            if c.bound is not run.handle:
-                raise UpdaterRefused(f"{_updater_name(steps[0][0])} is called on a live copy of {run.handle!r}, "
-                                     "which a bake does not draw yet: the copies' writes reach the picture through "
-                                     "the live rule, not built yet.")
+            self.working.side, self.working.reader = side, _updater_name(steps[0][0])
             self.current = (run, k)
             # the key's frame part: the call's frame less its run's first frame, both solved on the
             # frame grid (whole frames: no rounding of the bake's own), so a play or a wait before
-            # the run moves none of its draws
-            # the place's side: the frame's side of its instants, or, for a call an item makes at
-            # the instant (an attachment's), "body" alone: the item's root child index orders the
-            # calls (`at`), and an item inserted before it would move it; the occurrence keeps
-            # two such calls at one place apart
-            where = at(c)
-            tag = "body" if isinstance(where, tuple) and where[0] == "body" else repr(where)
+            # the run moves none of its draws; the place's side is the frame's side of its instants
             with fill_spans.asking(fill_spans.Span(self.fillers, run.handle, run.place, run.start, run.end)):
-                writes = self.builder.call(run.handle, steps, k, self.place[id(run)] + (tuple(repr(g.key) for g in group),
-                                                                                        tag),
+                writes = self.builder.call(run.handle, steps, k,
+                                           self.place[id(run)] + (tuple(repr(g.key) for g in group), repr(side)),
                                            k - self.frames[index[id(run)]][0])
             self._gives(run, index[id(run)])
             self._refuse_held(run, k)  # also where the call wrote nothing
@@ -2078,30 +1993,6 @@ class _Loop:
                 self.fillers.add(n, got)
             got.filled = got.filled or filled
 
-    def _body_items(self, k: int) -> tuple:
-        """The root child indices of the items that make calls at frame `k`'s instant (an
-        `AddUpdater` with `call_updater`, a `ResumeUpdating`), in order."""
-        got = self.__dict__.setdefault("_bodies", None)
-        if got is None:
-            from .updaters import _UpdaterItem
-
-            got = self._bodies = {}
-            kids, _ = self.compiler._root_children()
-            for j, kid in enumerate(kids):
-                if isinstance(kid, _UpdaterItem) and (kid.kind == "resume" or getattr(kid, "call_updater", False)):
-                    a = _frames(self.compiler, kid, f"{kid._text()} at {_where(kid.site)}")[0]
-                    got.setdefault(a, []).append(j)
-        return tuple(got.get(k, ()))
-
-    def _ends_the_item_before(self, f: int) -> bool:
-        """Whether the current run's calls at frame `f` all end the item before the one that
-        begins there (an after-loop's or a finish's, `AFTER_LOOP`, `FINISH_RESUME`): Manim makes
-        them before that item's begin, which starts from what they wrote."""
-        from .schedule import AFTER_LOOP, FINISH_RESUME
-
-        calls = self.p.sched.calls(self.current[0], f)
-        return bool(calls) and all(c.phase in (AFTER_LOOP, FINISH_RESUME) for c in calls)
-
     def _first_write(self, node, key, k: int, fn, window) -> None:
         """A bake's first write of a property, at frame `k` of its run's `window`: no clip other
         than the bake writes the property within the window (a zero-length one at its first
@@ -2113,8 +2004,6 @@ class _Loop:
             a, b = _frames(self.compiler, c.interval, _clip_text(c, node))
             if a == b == f0 == k or b < k or a > f1 or (b == k and a < b):
                 continue  # the instant, before the window, after it, or ending where the step starts
-            if a == f1 and a < b and self._ends_the_item_before(f1):
-                continue  # starting where the window's last calls end the item before: the item begins from them
             # raised from the first frame they share, after that frame's other refusals
             self.overlaps.setdefault(key, (max(a, k), UpdaterRefused(
                 f"{_updater_name(fn)} writes {key[1]} of {_node_text(node)} at frames {k} to {f1}, and the item at "
@@ -2153,7 +2042,7 @@ class _Loop:
         the run's first call from that play's first frame on (after the call's writes are
         checked against the plays, `_refuse_live_object`); None for a run no play holds. The
         bake does not step around a hold yet (head 1 splits a traced step clip around it; the
-        default clock's calls do not skip it)."""
+        calls do not skip it)."""
         from .schedule import suspenders
 
         h = run.handle
@@ -2168,9 +2057,7 @@ class _Loop:
 
                 it, iv = got[0]
                 fn = run.entries[0][1]
-                # under Manim's clock a suspension's span not an item's own is read as its item's
-                manim_unmapped = self.compiler.frame_clock == "manim" and _item_of(self.compiler, iv) is None
-                a = _frames(self.compiler, it if manim_unmapped else iv, f"{_play(it)}'s hold")[0]
+                a = _frames(self.compiler, iv, f"{_play(it)}'s hold")[0]
                 return a, UpdaterRefused(f"{_updater_name(fn)} steps {h!r} in Python, and {_play(it)} at "
                                          f"{_where(it.site)} suspends it within its window: a bake does not step "
                                          "around a hold yet.")
@@ -2285,7 +2172,7 @@ def _play(compiler, p: _Plan) -> None:
     updaters_by_place: dict = {}
     own: set = set()  # the clips this playback writes: not a body item's
     for t in p.samples.tracks:
-        a, b = runs[t.start], runs[t.end]
+        a = runs[t.start]
         wa, wb = _run_frames(p, t.start), _run_frames(p, t.end)
         if wa is None or wb is None:
             raise UpdaterRefused(f"the samples of {t.prop} of node {t.node} were recorded over frames {t.frames[0]} to "
@@ -2299,8 +2186,7 @@ def _play(compiler, p: _Plan) -> None:
         node = p.by_index[t.node]
         fn = a.entries[0][1]
         site = t.site
-        pa = a.start if p.cuts is None else p.cuts[t.start][0]
-        pb = b.end if p.cuts is None else p.cuts[t.end][1]
+        pa, pb = p.cuts[t.start][0], p.cuts[t.end][1]
         iv = _span(compiler, sched.clock, pa, pb, fn)
         if not _refuse_first_conflict(compiler, node, t, f0, a, own):  # an equal write there is the instant
             clip = _instant(compiler, node, t.prop, t.values[0], iv, site)
