@@ -384,4 +384,3 @@ def test_a_shape_that_is_only_placed_by_another_is_sized_with_the_group(film, pl
     scene.wait(.2)
     ev = film(scene)
     np.testing.assert_allclose(boxes(ev, len(ev.frames) - 1, "l"), [[-1, .5, 1, 1.5]], atol=1e-4)
-
