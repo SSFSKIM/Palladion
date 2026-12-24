@@ -287,6 +287,36 @@ TEST(Field, WithoutSetsItIsTheColourOfItsOffset) {
   }
 }
 
+TEST(Field, OneTooFlatOrTooLargeToReadPaintsNothing) {
+  Resources r;
+  scene::FieldUse f;
+  f.softness = 12, f.sets = {line(r, {80, 60}, {1, 0}, 1)};
+  const auto clear = [&](const scene::Draw2& d) {
+    for (const auto& c : shoot(d, r.resources())) EXPECT_EQ(c, (std::array<double, 4>{}));
+  };
+  for (const double flat : {1e-16, 1e-9}) {
+    auto d = lit(f);
+    auto g = *d.field;
+    g.place = {flat, 0, 0, -1, 0, double(H)}, d.field = scene::make_field(std::move(g));
+    clear(d);
+  }
+  auto high = f, thin = f, lost = f;
+  high.sets[0].high = 1e39, thin.from = 0, thin.to = 1e-39, lost.sets[0].weight = INFINITY;
+  for (const auto& one : {high, thin, lost}) clear(lit(one));
+}
+
+TEST(Field, OneOutsideOfTheFrameReadsNoPicture) {
+  Resources r;
+  SoftStore store;
+  scene::FieldUse f;
+  f.sets = {line(r, {80, 60}, {1, 0}, 1)};
+  Placed to;
+  paint_draw(lit(f), {1, 0, 0, 1, 0, 0}, W, H, r.resources(), store, to);
+  EXPECT_EQ(to.pictures.size(), 1u);
+  paint_draw(lit(f), {1, 0, 0, 1, 10. * W, 0}, W, H, r.resources(), store, to);
+  EXPECT_EQ(to.pictures.size(), 1u);
+}
+
 TEST(Field, GrainMovesItMostOnTheBorderAndNotPastTheEdge) {
   Resources r;
   const auto white = r.image(4, 4, [](double, double, uint32_t) { return 1.; });

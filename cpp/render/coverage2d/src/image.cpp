@@ -100,8 +100,9 @@ std::shared_ptr<const ImageCopy> pack(const Deep& d, const ir::Hash& name) {
   });
 }
 
-// Whether a draw's geometry can show in the frame.
-bool seen(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources) {
+}  // namespace
+
+bool can_show(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources) {
   if (d.stroke) return true;
   Box b{INFINITY, INFINITY, -INFINITY, -INFINITY};
   const auto over = [&](double x, double y) {
@@ -115,8 +116,6 @@ bool seen(const scene::Draw2& d, const Affine2d& px, int width, int height, cons
   } else return true;  // whose fault is found where it is drawn
   return b[0] < width + 1 && b[1] < height + 1 && b[2] > -1 && b[3] > -1;
 }
-
-}  // namespace
 
 struct ImageStore::Impl {
   struct Entry {
@@ -245,7 +244,7 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
     p.color = {}, p.what = BLEND_PLUS << 4;
     return p;
   };
-  if (a == 0 || (!net && !seen(d, px, width, height, resources))) return nothing();
+  if (a == 0 || (!net && !can_show(d, px, width, height, resources))) return nothing();
   const Affine2d to_px = after(px, use.place);
   if (!inverse(to_px)) return nothing();
   const bool opaque = store.extent(use.image, resources).opaque;

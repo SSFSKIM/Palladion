@@ -52,6 +52,8 @@ class ImageStore {
   std::shared_ptr<Impl> impl_;
 };
 
+// Whether a draw's geometry can show in the frame; `px` takes it to pixels.
+bool can_show(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources);
 // A draw painted by an image, as paint_picture's. One that no pixel of the frame sees reads none of its copies.
 Paint paint_image(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
                   ImageStore& store, std::vector<PlacedPicture>& pictures, const PlacedNet* net = nullptr);

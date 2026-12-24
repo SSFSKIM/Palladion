@@ -45,8 +45,8 @@ std::shared_ptr<const Later<FieldCells>> cells_of_set(const scene::FieldSet& s, 
 }
 }  // namespace
 
-Paint paint_field(const scene::Draw2& d, const Affine2d& px, const CpuResources& resources, SoftStore& store,
-                  std::vector<PlacedPicture>& pictures) {
+Paint paint_field(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
+                  SoftStore& store, std::vector<PlacedPicture>& pictures, const PlacedNet* net) {
   if (!d.field || d.paint != scene::PaintKind::Field) throw std::invalid_argument("coverage2d: a field's draw without one");
   if (!(d.color[3] >= 0 && d.color[3] <= 1 && d.opacity >= 0 && d.opacity <= 1)) throw std::invalid_argument("coverage2d: color or opacity outside [0, 1]");
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
@@ -68,16 +68,16 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, const CpuResources&
     return p.color[3] == 0 ? nothing() : p;
   }
   const auto back = inverse(after(px, f.place));  // pixels to the paint's space
-  if (!back || !(f.width > 0 && f.height > 0)) return nothing();
+  if (!back || !(f.width > 0 && f.height > 0) || (!net && !can_show(d, px, width, height, resources))) return nothing();
   const Affine2d& t = *back;
-  const auto real = [](double v) { return std::bit_cast<uint32_t>(float(v)); };
+  bool fits = true;  // or its numbers are too large to be read with, as where it is almost edge-on
+  const auto real = [&](double v) {
+    fits = fits && std::fabs(v) < 0x1p30;
+    return std::bit_cast<uint32_t>(float(v));
+  };
   const size_t first = pictures.size();
   double offset = f.offset;
   for (const scene::FieldSet& s : f.sets) {
-    if (!std::isfinite(s.weight)) {
-      pictures.resize(first);
-      return nothing();
-    }
     PlacedPicture at;
     at.cells = cells_of_set(s, resources);
     auto& w = at.place;
@@ -86,7 +86,6 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, const CpuResources&
     const Affine2d to = after({W / f.width, 0, 0, -H / f.height, 0, H}, t);
     for (size_t k = 0; k < 2; ++k) {
       const double from = .5 * (to[k] + to[k + 2]) + to[k + 4] - 1;
-      if (!(std::fabs(from) < 0x1p29)) throw std::invalid_argument("coverage2d: a field placed too far away");
       w[PICTURE_TURN + k] = real(to[k]), w[PICTURE_TURN + 2 + k] = real(to[k + 2]), w[PICTURE_FROM + k] = real(from);
     }
     w[PICTURE_SIZE] = at.cells->width | at.cells->height << 16;
@@ -110,6 +109,10 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, const CpuResources&
   w[FIELD_SETS] = uint32_t(f.sets.size()), w[FIELD_GRAIN] = grain, w[FIELD_STRENGTH] = real(f.grain_strength);
   w[FIELD_LEAST] = real(f.keeps_width && f.sets.size() > 1 ? .125 : 1);
   w[FIELD_PLAIN] = real(std::min(2. * double(list->fine), std::ldexp(1, -int(list->bits))));
+  if (!fits) {
+    pictures.resize(first);
+    return nothing();
+  }
   pictures[first].list = list;
   p.gradient = uint32_t(first);
   p.what |= PAINT_FIELD | list->bits << 12 | PAINT_RARE;
@@ -126,7 +129,7 @@ Paint paint_draw(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     net = &to.nets.placed[at - 1];
   }
   const Affine2d& map = net ? net->frame : px;
-  Paint p = d.field     ? paint_field(d, map, resources, store, to.pictures)
+  Paint p = d.field     ? paint_field(d, map, width, height, resources, store, to.pictures, net)
             : d.picture ? paint_picture(d, map, width, height, resources, store, to.pictures, points, net)
                         : paint_of(d, map, width, height, to.gradients, net);
   if (!net || p.kind() == PAINT_SOLID) return p;

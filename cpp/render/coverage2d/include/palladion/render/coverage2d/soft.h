@@ -97,9 +97,9 @@ std::optional<std::array<double, 4>> picture_box(const scene::Draw2& draw, const
 // picture shows nothing, or no part of it is in the frame, the paint is clear.
 Paint paint_picture(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
                     SoftStore& store, std::vector<PlacedPicture>& pictures, bool points = false, const PlacedNet* net = nullptr);
-// A draw painted by a field.
-Paint paint_field(const scene::Draw2& draw, const scene::Affine2d& px, const CpuResources& resources, SoftStore& store,
-                  std::vector<PlacedPicture>& pictures);
+// A draw painted by a field. One that no pixel of the frame sees reads none of its sets.
+Paint paint_field(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
+                  SoftStore& store, std::vector<PlacedPicture>& pictures, const PlacedNet* net = nullptr);
 
 // Any draw's paint, of whatever kind, at rest or not.
 Paint paint_draw(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
