@@ -1719,6 +1719,11 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
+    case S::PropertyId::FormMelt:
+    case S::PropertyId::LampReach:
+    case S::PropertyId::LightGain:
+    case S::PropertyId::LightAt:
+    case S::PropertyId::LightSoftness:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2032,6 +2037,11 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
+    case S::PropertyId::FormMelt:
+    case S::PropertyId::LampReach:
+    case S::PropertyId::LightGain:
+    case S::PropertyId::LightAt:
+    case S::PropertyId::LightSoftness:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
