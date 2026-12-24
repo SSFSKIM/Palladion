@@ -120,6 +120,7 @@ enum class Conversion : std::uint8_t {
   Composite,        // the triple and the overlays to display-linear: the view transform, sRGB decode, averaging
   OutputEncode,     // display-linear to the sink's encoding
   RenderToTexture,  // a layer or a picture into a texture another node reads resampled
+  Finish,           // a picture, and an overlay that is laid on it, to display-linear (stage 6)
 };
 
 /// Stage 3's restricted form (4.12): so that light cannot move without its coverage, a stage 3 kind is a spreading

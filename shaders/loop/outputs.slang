@@ -33,19 +33,47 @@
 #include "output_codes.slang"
 #include "row_cells.slang"
 
+#ifdef FINISHED
+// A picture that is finished where it is coded (finish_outputs.slang): the address of a Finish, as an integer, since Metal allows
+// no pointer to textures in a pushed block.
+#include "finish_picture.slang"
+typedef uint64_t PictureWord;
+struct Texels {
+    Finish finish;
+    float4 at(uint2 xy) { return float4(finished(finish, xy), -1.0); }
+};
+Texels texelsOf(PictureWord w) {
+    const Texels t = { *(Finish*)w };
+    return t;
+}
+#else
 // A picture an earlier pass stored.
+typedef DescriptorHandle<Texture2D<float4>> PictureWord;
+struct Texels {
+    PictureWord texture;
+    float4 at(uint2 xy) { return texture.Load(int3(int2(xy), 0)); }
+};
+Texels texelsOf(PictureWord w) {
+    const Texels t = { w };
+    return t;
+}
+#endif
 struct Stored : IPicture {
-    DescriptorHandle<Texture2D<float4>> picture;
-    float3 linearAt(uint2 xy) { return picture.Load(int3(int2(xy), 0)).rgb; }
+    Texels texels;
+    float3 linearAt(uint2 xy) { return texels.at(xy).rgb; }
     float3 valueAt(uint2 xy) { return finalValue(linearAt(xy)); }
     float3 encodedAt(uint2 xy) { return encodedValue(linearAt(xy)); }
 };
 struct StoredWide : IPicture {
-    DescriptorHandle<Texture2D<float4>> picture;
+    Texels texels;
     OutputBlock output;
-    float3 linearAt(uint2 xy) { return picture.Load(int3(int2(xy), 0)).rgb; }
+    float3 linearAt(uint2 xy) { return texels.at(xy).rgb; }
     float3 valueAt(uint2 xy) { return float3(0); }  // no conversion to 10 bits asks for it
-    float3 encodedAt(uint2 xy) { return outputValue(output, linearAt(xy)); }
+    // The fourth number of a finished picture is below 0: its light has been bent towards this output's peak (finish.h).
+    float3 encodedAt(uint2 xy) {
+        const float4 t = texels.at(xy);
+        return outputValue(output, t.rgb, t.a < 0.0);
+    }
 };
 
 // ---- RGBA8 into Readback memory -----------------------------------------------------------------------------------
@@ -56,14 +84,14 @@ struct Rgba8Push {
     uint height;
     uint row0;     // the chunk: rows [row0, row0 + rows)
     uint rows;
-    DescriptorHandle<Texture2D<float4>> picture;
+    PictureWord picture;
 };
 [[vk::push_constant]] ConstantBuffer<Rgba8Push> gRgba8;
 
 void rgbaAt(uint3 t) {
     if (t.x >= gRgba8.width || t.y >= gRgba8.rows) return;
     const uint y = gRgba8.row0 + t.y;
-    const Stored picture = { gRgba8.picture };
+    const Stored picture = { texelsOf(gRgba8.picture) };
     gRgba8.bytes[y * gRgba8.width + t.x] = rgba8Word(picture, uint2(t.x, y));
 }
 
@@ -91,7 +119,7 @@ struct Nv12Push {
     uint pad1;
     uint2* cells;    // of a linear plane (row_cells.slang), or null
     float* output;   // csPackWide: the output's block
-    DescriptorHandle<Texture2D<float4>> picture;
+    PictureWord picture;
 };
 [[vk::push_constant]] ConstantBuffer<Nv12Push> gNv12;
 
@@ -100,7 +128,7 @@ struct Nv12Push {
 [numthreads(64, 1, 1)]
 void csNv12(uint3 t : SV_DispatchThreadID) {
     if (t.y >= gNv12.pairs) return;  // the local pair index, before the base
-    const Stored picture = { gNv12.picture };
+    const Stored picture = { texelsOf(gNv12.picture) };
     nv12Word(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows, gNv12.bytes, gNv12.width, gNv12.height,
              gNv12.pair0 + t.y, t.x);
 }
@@ -118,7 +146,7 @@ void csPack32(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thre
     uint2 part = uint2(0u);
     if (blockInside(t.xy, 3u)) {
         const uint stride = gNv12.pitch / 4u, pair = gNv12.pair0 + t.y;
-        const Stored picture = { gNv12.picture };
+        const Stored picture = { texelsOf(gNv12.picture) };
         part = cellPart(uint2(t.x, pair), nv12Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows,
                                                     gNv12.bytes, stride, gNv12.height * stride, pair, t.x));
     }
@@ -148,7 +176,7 @@ void pack10<P : IPicture, S : IShown>(P picture, S shown, uint2 t, uint2 group, 
 [shader("compute")]
 [numthreads(32, 8, 1)]
 void csPack10(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 place : SV_GroupThreadID, uint thread : SV_GroupIndex) {
-    const Stored picture = { gNv12.picture };
+    const Stored picture = { texelsOf(gNv12.picture) };
     const ShownSrgb shown = {};
     pack10(picture, shown, t.xy, group.xy, place.xy, thread);
 }
@@ -158,7 +186,7 @@ void csPack10(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 pla
 [numthreads(32, 8, 1)]
 void csPackWide(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 place : SV_GroupThreadID, uint thread : SV_GroupIndex) {
     const ShownOutput shown = { { gNv12.output, 0u } };
-    const StoredWide picture = { gNv12.picture, shown.o };
+    const StoredWide picture = { texelsOf(gNv12.picture), shown.o };
     pack10(picture, shown, t.xy, group.xy, place.xy, thread);
 }
 
@@ -175,7 +203,7 @@ struct PlanesPush {
     uint pad0;
     uint pad1;
     float* output;   // csPlanesWide: the output's block
-    DescriptorHandle<Texture2D<float4>> picture;
+    PictureWord picture;
     DescriptorHandle<RWTexture2D<float>> luma;     // R8Unorm (csPlanes10: R16Unorm), the even extent
     DescriptorHandle<RWTexture2D<float2>> chroma;  // RG8Unorm (csPlanes10: RG16Unorm), Cb and Cr, half of it
 };
@@ -187,7 +215,7 @@ struct PlanesPush {
 void csPlanes(uint3 t : SV_DispatchThreadID) {
     if (t.y >= gPlanes.pairs) return;  // the local pair index, before the base
     if (t.x * 2u >= gPlanes.width) return;
-    const Stored picture = { gPlanes.picture };
+    const Stored picture = { texelsOf(gPlanes.picture) };
     planesBlock(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), gPlanes.rows, gPlanes.luma, gPlanes.chroma,
                 uint2(t.x, gPlanes.pair0 + t.y));
 }
@@ -208,7 +236,7 @@ void planes10<P : IPicture, S : IShown>(P picture, S shown, uint2 t, uint2 place
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csPlanes10(uint3 t : SV_DispatchThreadID, uint3 place : SV_GroupThreadID) {
-    const Stored picture = { gPlanes.picture };
+    const Stored picture = { texelsOf(gPlanes.picture) };
     const ShownSrgb shown = {};
     planes10(picture, shown, t.xy, place.xy);
 }
@@ -218,6 +246,6 @@ void csPlanes10(uint3 t : SV_DispatchThreadID, uint3 place : SV_GroupThreadID) {
 [numthreads(8, 8, 1)]
 void csPlanesWide(uint3 t : SV_DispatchThreadID, uint3 place : SV_GroupThreadID) {
     const ShownOutput shown = { { gPlanes.output, 0u } };
-    const StoredWide picture = { gPlanes.picture, shown.o };
+    const StoredWide picture = { texelsOf(gPlanes.picture), shown.o };
     planes10(picture, shown, t.xy, place.xy);
 }

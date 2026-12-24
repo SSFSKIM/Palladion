@@ -182,6 +182,10 @@ pld_library(pld_loop_fused_outputs SOURCES src/fused_outputs.cpp PUBLIC_DEPS pld
   DEPS pld_loop_fused_shaders pld_motion_composite)
 target_compile_options(pld_loop_fused_outputs PRIVATE ${_pld_loop_prefix_map})
 
+# The finish (finish.h): bloom, halation, grade, grain, and its fused forms over the output kinds.
+pld_library(pld_loop_finish SOURCES src/finish.cpp PUBLIC_DEPS pld_loop_outputs DEPS pld_loop_finish_shaders pld_motion_composite)
+target_compile_options(pld_loop_finish PRIVATE ${_pld_loop_prefix_map})
+
 # The kinds' independent CPU reference (tests/output_reference.h), in no production library.
 add_library(pld_loop_output_reference STATIC tests/output_reference.cpp)
 target_link_libraries(pld_loop_output_reference PUBLIC pld_ir)

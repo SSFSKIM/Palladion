@@ -19,8 +19,14 @@ pld_gpu_shader_library(pld_loop_fused_shaders NAMESPACE palladion::render::loop:
 add_dependencies(pld_loop_fused_shaders pld_motion_shaders)
 
 # The output kinds' GPU tests' fixture kernels: a picture written from stream data, and the frame-local planes read back.
-pld_gpu_shader_library(pld_loop_check_shaders NAMESPACE palladion::render::loop::check NO_CONTRACT SOURCES check.slang)
+pld_gpu_shader_library(pld_loop_check_shaders NAMESPACE palladion::render::loop::check NO_CONTRACT SOURCES check.slang finish_check.slang)
 
 # writeFinal's arithmetic as the present path has it (its pow, contraction not pinned), for the reported comparison with
 # engine.out.rgba8's threshold rule: test-only, in no graph.
 pld_gpu_shader_library(pld_loop_present_shaders NAMESPACE palladion::render::loop::present SOURCES present.slang)
+
+# The finish (cpp/render/loop/include/palladion/render/loop/finish.h): what it spreads, its grain, the picture it makes, and
+# the output kinds' kernels over that picture where they make it themselves.
+pld_gpu_shader_library(pld_loop_finish_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT
+  SOURCES finish_spread.slang finish_grain.slang finish_store.slang finish_outputs.slang
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph")

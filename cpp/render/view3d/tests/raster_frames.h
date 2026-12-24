@@ -121,16 +121,16 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   EXPECT_TRUE(r.add_implementation(surface(OutputKind::Surface10, true), &why)) << why;  // preset_of names it
   for (FusedOutput o : loop::kFusedOutputs) {
     if ((one_plane ? planar(o) : linear(o)) || beside.value_or(wide(o)) != wide(o)) continue;
-    const auto form = [&](FusedForm f, U link, U passes) {  // before the capture
+    const auto form = [&](FusedForm f, U link) {
       if (planar(o) || linear(o)) f.chain.back().group = surface(kind_of(o), wide(o)).id;
-      if (planar(o)) f.exec = loop::test::captured(std::move(f.exec), f.id, bits_of(o), link, passes);
+      if (planar(o)) f.exec = loop::test::captured(std::move(f.exec), f.id, bits_of(o), link);
       EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
     };
     FusedForm two = loop::fused_output(o);
     two.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-    form(std::move(two), 1, 1);
+    form(std::move(two), 1);
     for (auto cls : kClasses)
-      if (raster) form(raster_output(o, cls), 2, cls == gpu::DeviceClass::VulkanCore ? 3 : 2);
+      if (raster) form(raster_output(o, cls), 2);
   }
   auto snapshot = r.freeze(&why);
   EXPECT_TRUE(snapshot) << why;

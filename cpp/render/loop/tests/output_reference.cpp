@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 
 namespace palladion::render::loop::reference {
@@ -43,10 +44,30 @@ std::uint16_t sample_of(Row m, float r, float g, float b) {
 struct Rgb {
   float r, g, b;
 };
+// Light above white on a screen whose brightest is `peak` (the header's "Light above white"), in binary32 as written.
+float past_white(float x) { return x > 1.0f ? std::min(x, 65504.0f) - 1.0f : 0.0f; }
+Rgb shown(Rgb v, float peak) {
+  const float over = std::max({past_white(v.r), past_white(v.g), past_white(v.b)});
+  if (over == 0.0f) return v;
+  float fade = std::max(1.0f - over * (1.0f / 10240.0f), 0.0f);
+  for (int i = 0; i < 8; ++i) fade *= fade;
+  const float more = (0.035f * over) * fade, room = peak - 1.0f;
+  for (float* x : {&v.r, &v.g, &v.b}) {
+    *x += more;
+    const float d = past_white(*x);
+    if (!(room > 0.0f) || !(d > 0.0f)) continue;
+    const float b = room + d;
+    float inverse = std::bit_cast<float>(0x7EF311C3u - std::bit_cast<std::uint32_t>(b));
+    for (int i = 0; i < 3; ++i) inverse = inverse * (2.0f - b * inverse);
+    *x = 1.0f + (room * d) * inverse;
+  }
+  return v;
+}
 // R'G'B' of the even extent's texel (x, y): the edge repeated past an odd width or height, each channel's code / 255.
 Rgb value(const Picture& p, std::uint32_t x, std::uint32_t y) {
   const float* c = p.at(std::min(x, p.width - 1), std::min(y, p.height - 1));
-  return {float(srgb_code(c[0])) / 255.0f, float(srgb_code(c[1])) / 255.0f, float(srgb_code(c[2])) / 255.0f};
+  const Rgb v = shown({c[0], c[1], c[2]}, 1.0f);
+  return {float(srgb_code(v.r)) / 255.0f, float(srgb_code(v.g)) / 255.0f, float(srgb_code(v.b)) / 255.0f};
 }
 
 Rgb add(Rgb a, Rgb b) { return {a.r + b.r, a.g + b.g, a.b + b.b}; }
@@ -187,7 +208,10 @@ float limited(float x) { return std::isnan(x) ? 0.0f : std::clamp(x, -65504.0f, 
 
 Rgb value10(const Picture& p, std::uint32_t x, std::uint32_t y, OutputTransform t = OutputTransform::Srgb) {
   const float* c = p.at(std::min(x, p.width - 1), std::min(y, p.height - 1));
-  if (t == OutputTransform::Srgb) return {srgb_value(c[0]), srgb_value(c[1]), srgb_value(c[2])};
+  if (t == OutputTransform::Srgb) {
+    const Rgb v = shown({c[0], c[1], c[2]}, 1.0f);
+    return {srgb_value(v.r), srgb_value(v.g), srgb_value(v.b)};
+  }
   const auto v = output_value(t, c);
   return {v[0], v[1], v[2]};
 }
@@ -219,18 +243,29 @@ double curve(OutputTransform t, double light) { return definition(t).encode(std:
 std::array<float, 3> output_value(OutputTransform t, const float* linear) {
   const Wide& w = wide(t);
   const float r = limited(linear[0]), g = limited(linear[1]), b = limited(linear[2]);
-  std::array<float, 3> out{};
-  for (int i = 0; i < 3; ++i) out[std::size_t(i)] = curve_value(t, (r * w.matrix[i][0] + g * w.matrix[i][1]) + b * w.matrix[i][2]);
-  return out;
+  const auto in = [&](int i) { return (r * w.matrix[i][0] + g * w.matrix[i][1]) + b * w.matrix[i][2]; };
+  const Rgb v = shown({in(0), in(1), in(2)}, float(definition(t).most));
+  return {curve_value(t, v.r), curve_value(t, v.g), curve_value(t, v.b)};
+}
+
+std::array<double, 3> exact_shown(std::array<double, 3> light, double peak) {
+  double over = 0;
+  for (double x : light) over = std::max(over, x - 1);
+  if (over <= 0) return light;
+  const double room = peak - 1;
+  for (double& x : light) {
+    x += 0.035 * over * std::exp(-over / 40);
+    if (x > 1) x = room > 0 ? 1 + room * (x - 1) / (room + x - 1) : 1;
+  }
+  return light;
 }
 
 std::array<double, 3> exact_output_value(OutputTransform t, const float* linear) {
   std::array<double, 3> out{};
-  for (int i = 0; i < 3; ++i) {
-    double light = 0;
-    for (int j = 0; j < 3; ++j) light += double(limited(linear[j])) * wide(t).exact[i][j];
-    out[std::size_t(i)] = curve(t, light);
-  }
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j) out[std::size_t(i)] += double(limited(linear[j])) * wide(t).exact[i][j];
+  out = exact_shown(out, definition(t).most);
+  for (double& x : out) x = curve(t, x);
   return out;
 }
 
@@ -246,9 +281,10 @@ std::vector<std::uint8_t> rgba8(const Picture& p) {
     for (std::uint32_t x = 0; x < p.width; ++x) {
       const float* c = p.at(x, y);
       std::uint8_t* o = &out[(std::size_t(y) * p.width + x) * 4];
-      o[0] = srgb_code(c[0]);
-      o[1] = srgb_code(c[1]);
-      o[2] = srgb_code(c[2]);
+      const Rgb v = shown({c[0], c[1], c[2]}, 1.0f);
+      o[0] = srgb_code(v.r);
+      o[1] = srgb_code(v.g);
+      o[2] = srgb_code(v.b);
       o[3] = 255;
     }
   return out;

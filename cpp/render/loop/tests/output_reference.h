@@ -8,6 +8,12 @@
 //           saturated to [0, 1]; 12.92 x at or below 0.0031308, else 1.055 x^(1/2.4) - 0.055), evaluated in binary64
 //           on the input's exact value, then floor(e * 255 + 0.5): round half up to an 8-bit code. NaN gives 0, as
 //           saturate maps it; below 0 (and -0) 0; above 1 (and +inf) 255. Bytes R, G, B, then 255.
+//   Light above white  (every kind, before its encoding, each channel's light in the output's primaries.) Where no channel is above
+//           1 it stays as it is. Else, with `over` the most that a channel has past 1 (its light taken as at most 65504, a NaN's
+//           as none), each gets 0.035 over e^(-over / 40) more, and then what it has past 1, d, becomes room d / (room + d),
+//           room = the output's peak less 1; an output whose peak is 1 stops there. In binary32, in this order: fade =
+//           max(1 - over (1 / 10240), 0), squared eight times; more = (0.035 over) fade; 1 + (room d) inverse, inverse being
+//           three steps r = r (2 - b r) from the float of bits 0x7EF311C3 less those of b = room + d.
 //   NV12    ITU-R BT.709-6's matrix (item 3.2: Kr = 0.2126, Kb = 0.0722, so Kg = 1 - Kr - Kb; Cb = (B' - Y') /
 //           (2 (1 - Kb)), Cr = (R' - Y') / (2 (1 - Kr))) with its limited-range quantization (item 4.6: 219 luma codes
 //           from 16, 224 chroma codes about 128), applied to the sRGB-encoded codes as R'G'B' = code / 255, binary32
@@ -94,6 +100,8 @@ float brightness(ir::OutputTransform, const std::array<float, 3>& rgb);
 /// from the same limited light.
 std::array<float, 3> output_value(ir::OutputTransform, const float* linear);
 std::array<double, 3> exact_output_value(ir::OutputTransform, const float* linear);
+/// Light above white, by its definition (exp, a division) in binary64.
+std::array<double, 3> exact_shown(std::array<double, 3> light, double peak);
 /// The transfer curve itself, of light in the output's primaries.
 double curve(ir::OutputTransform, double light);
 
