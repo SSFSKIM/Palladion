@@ -171,3 +171,14 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
 
   `diorama` and `classroom` lie at what four sample places a pixel cost at edges. In `gearbox` and on `classroom`'s walls it is still the sky's light, whose cure is on another branch; the twelve are drawn again with it.
 - [x] (2026-12-24) **`hub_gear`** 894 and 1595 (engine of the 48th landing, 480 by 270): RMS 19.5 over the frame, 5 to 6 in flat places. The exact picture is nearly black inside the hub, the engine lights it as if the whole sky reached it, since nothing in the 48th blocks the sky. It is the hardest frame there is for `c5/surface-light`'s sky and is drawn with it next.
+- [x] (2026-12-24) **Lamps, third look: the sky's cure** (`c5/sky-key-views` dfcfb2201, a trial head whose tests are still running; 480 by 270, RMS in codes):
+
+  | Scene | Whole | Flat | Edges | Flat before the cure |
+  |---|---|---|---|---|
+  | diorama, 4 frames | 3.1 to 3.3 | 0.6 | 5.2 to 5.5 | 1.2 to 1.4 |
+  | gearbox, 4 | 4.8 to 5.0 | 1.4 to 1.5 | 9.0 to 9.3 | 5.9 to 6.4 |
+  | classroom, 4 | 4.7 to 6.5 | 2.4 to 3.4 | 8.1 to 10.3 | 3.2 to 4.0 |
+  | hub_gear, 2 | 5.1, 5.7 | 0.3 to 0.4 | 8.2 to 9.0 | 4.7 to 5.9 |
+
+  Left: dark metal tubes in `classroom` too light, `gearbox`'s wheels behind the glass, a dotted border of a soft shadow. Else it is edges at four places a pixel.
+- [x] (2026-12-24) **What a viewer sees of it** is measured from these pictures by `C11` (`perf/c11/stretch.md`): a model of human judgement of video, 10 for no difference, 9.75 the floor's first value, at the worst place of a frame. Four places at an edge cost 9.66 to 9.75 there, eight 9.80 to 9.89.
