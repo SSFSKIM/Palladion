@@ -67,6 +67,21 @@ def whole(ring) -> np.ndarray:
     return a[np.r_[True, np.any(a[1:] != a[:-1], axis=1)]]
 
 
+def met(rings: list[np.ndarray]) -> list[np.ndarray]:
+    """Rings whose points on the source's cut at 180 degrees have the same latitudes on both sides: it has them up to 160 m
+    apart."""
+    half = TURN // 2
+    y = np.unique(np.concatenate([r[np.abs(r[:, 0]) == half, 1] for r in rings]))
+    first = np.maximum.accumulate(np.where(np.r_[True, np.diff(y) > 20], np.arange(len(y)), 0))
+    out = []
+    for r in rings:
+        r = r.copy()
+        on = np.abs(r[:, 0]) == half
+        r[on, 1] = y[first[np.searchsorted(y, r[on, 1])]]
+        out.append(r[np.r_[True, np.any(r[1:] != r[:-1], axis=1)]])
+    return out
+
+
 def key(p) -> tuple[int, int]:
     """A place, the same on both sides of 180 degrees."""
     return (int(p[0]) % TURN, int(p[1]))
@@ -125,12 +140,15 @@ def lines_of(pieces: list[tuple[int, np.ndarray]]):
         return None if left == right else (left, right)
 
     ways: dict[tuple, set] = {}
+    inner = set()                                    # where a line begins that an area is cut by in the source alone
     for (a, b) in edge:
-        if s := sides(a, b):
+        if not (s := sides(a, b)):
+            inner |= {a, b}
+        else:
             mark = frozenset(s)
             ways.setdefault(a, set()).add((b, mark))
             ways.setdefault(b, set()).add((a, mark))
-    ends = {p for p, w in ways.items() if len(w) != 2 or len({m for _, m in w}) != 1}
+    ends = {p for p, w in ways.items() if len(w) != 2 or len({m for _, m in w}) != 1} | inner
 
     out, done = [], set()
     for who, r in pieces:
@@ -161,7 +179,38 @@ def lines_of(pieces: list[tuple[int, np.ndarray]]):
             step = np.diff(p[:, 0])
             p[1:, 0] = p[0, 0] + np.cumsum((step + half) % TURN - half)
             out.append((left, right, p))
-    return out
+    return joined(out)
+
+
+def joined(lines):
+    """Lines between the same two areas that go on in each other, where no other line meets them, made one."""
+    at: dict[tuple, set] = {}
+    lines = dict(enumerate(lines))
+    for i, (_, _, p) in lines.items():
+        for q in (p[0], p[-1]):
+            at.setdefault(key(q), set()).add(i)
+    closed = {i for i, (_, _, p) in lines.items() if key(p[0]) == key(p[-1])}
+    for here, who in at.items():
+        if len(who) != 2 or who & closed:
+            continue
+        i, j = who
+        (a, b, p), (c, d, q) = lines[i], lines[j]
+        if {a, b} != {c, d}:
+            continue
+        if key(p[-1]) != here:
+            a, b, p = b, a, p[::-1]
+        if key(q[0]) != here:
+            c, d, q = d, c, q[::-1]
+        if (a, b) != (c, d):
+            continue
+        p = np.concatenate([p, q[1:] + [round((p[-1, 0] - q[0, 0]) / TURN) * TURN, 0]])
+        lines[i] = a, b, p
+        del lines[j]
+        end = key(p[-1])
+        at[end] = {i if k == j else k for k in at[end]}
+        if key(p[0]) == end:
+            closed.add(i)
+    return list(lines.values())
 
 
 def pack(lines: list[np.ndarray], closed_too: bool = True) -> dict[str, np.ndarray]:
@@ -196,7 +245,7 @@ def main(folder: Path, out: Path) -> None:
             ids[name] = len(ids)
             owner.append(p["SR_ADM0_A3"])
         pieces += [(ids[name], whole(r)) for r in parts(g)]
-    pieces = [(w, r) for w, r in pieces if len(r) > 3]
+    pieces = [(w, r) for w, r in zip([w for w, _ in pieces], met([r for _, r in pieces])) if len(r) > 3]
     views = {w: list(owner) for w in WORLDS}
     about = {}
     for p, _ in features(folder, "ne_10m_admin_0_disputed_areas"):

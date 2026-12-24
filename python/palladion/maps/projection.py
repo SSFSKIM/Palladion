@@ -156,8 +156,9 @@ def chart(shares: dict, x, y):
 class View(NamedTuple):
     """What the formula reads of an instant. `m` (three rows) and `c` take a direction of the ball to scene units before the
     lens, the eye `eye` units ahead of the picture; `e` is the way from the ball's middle to the eye; a place is seen where
-    its direction times `e` is above `edge`; `look` is the direction that is looked at, `near` the cosine of how far from it the
-    frame reaches, `far` that of the last place it can show, `fine` the error in radii that is too small to see."""
+    its direction times `e` is above `edge`; `look` is the direction that is looked at, `near` how far from it the frame
+    reaches, squared, and `far` how far the last place is that it can show, straight through the sheet, in radii of the Earth;
+    `fine` is the error, in radii, that is too small to see."""
 
     m: tuple
     c: tuple
@@ -224,7 +225,8 @@ def view(*, lon, lat, size, tilt, roll, shares: dict, cut, eye: float, half: tup
     reach = where(leans > 1.3, PI, ground / r)
     to_edge = np.arccos(held(edge, -1, 1)) + np.arccos(held(_dot(e, n0), -1, 1))
     reach = where(reach > .8 * to_edge, PI, reach)
-    return View(m, c, e, edge, side, n0, np.cos(least(reach, PI)), np.cos(least(to_edge, PI)), error / size, eye, k, cut, a0, b0, shares)
+    near, far = ((2 * np.sin(least(w, PI) / 2) / k) ** 2 for w in (reach, to_edge))
+    return View(m, c, e, edge, side, n0, near, far, error / size, eye, k, cut, a0, b0, shares)
 
 
 def seen(v: View, n):
@@ -241,9 +243,9 @@ def seen(v: View, n):
 
 
 def how_fine(v: View, away):
-    """The error that is too small to see at a place, `away` being 1 less the cosine of how far it is from the one looked at:
-    more, beyond the frame, the farther it is."""
-    return v.fine * most(1.0, least(away, 1 - v.far) / (1 - v.near))
+    """The error that is too small to see at a place, `away` being how far it is from the one looked at, squared: more, beyond
+    the frame, the farther it is."""
+    return v.fine * most(1.0, least(away, v.far) / v.near)
 
 
 def on_sheet(v: View, x, y):
