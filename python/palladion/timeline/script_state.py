@@ -51,7 +51,7 @@ _BOX_READS = frozenset({
     "width", "height", "depth"})
 _PAINT, _POINTS = frozenset({"paint"}), frozenset({"points"})
 # The properties of a node that say nothing of where it is, how large or of what shape.
-_PAINTED = frozenset({"fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "opacity",
+_PAINTED = frozenset({"fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "opacity", "layer_opacity",
                       "base_color", "visible", "z_index"})
 _PLACING = frozenset({"box", "points"})  # what a placement moves: every read but paint
 # The reads a translation leaves as they were: on an object placed by avoidance as a whole (it,
@@ -1367,6 +1367,7 @@ class ScriptState:
         from palladion.morph.terms import TransformMatchingTex
         from palladion.morph.transform import ReplacementTransform, Transform
         from palladion.plot.bars import GrowBars
+        from palladion.three_d.motion import ModelMotion
 
         from .animation import Hold, Wait
 
@@ -1519,6 +1520,9 @@ class ScriptState:
                 return _uncovered(r, (0, 1))
 
             return _Decision.edit(item.mobjects[0], [item.path])
+        if kind is ModelMotion:
+            # Not Manim's. Each part stands where the file has it at `rate_func(1)`, whatever that is.
+            return _Decision.edit(item.mobjects[0], [])
         return _Decision.unknown("is not among the animations whose end this build knows at the script's line")
 
     def _settle(self, leaf: _Leaf) -> bool:

@@ -13,6 +13,16 @@ float4 imageWeights(float t, bool square, float sharp) {
 }
 float4 imagePixel(uint v) { return float4(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u), float(v >> 24)); }
 
+// `at` brought into the image, which is `side` long and repeats or, by `wrap`, is mirrored past it.
+int64_t imageWrapped(int64_t at, int64_t side, uint wrap) {
+    if (wrap == 0u) return at;
+    const int64_t again = wrap == IMAGE_REFLECT ? int64_t(2) * side : side;
+    int64_t to = at - int64_t(int(floor(float(at) / float(again)))) * again;  // off by one at most, however it is rounded
+    if (to < int64_t(0)) to += again;
+    else if (to >= again) to -= again;
+    return to > side ? again - to : to;
+}
+
 float4 imageRead(uint* copy, uint pitch, int64_t2 at, uint bits, int64_t2 far_, bool square, float2 sharp) {
     const int64_t half_ = int64_t(1) << (bits - 1u);
     const int64_t x = clamp(at.x, -half_, far_.x + half_) - half_, y = clamp(at.y, -half_, far_.y + half_) - half_;
@@ -42,12 +52,14 @@ uint4 imageAt(uint4* place, float4 tint, int2 pixel) {
     int64_t2 at = int64_t2(((int64_t(turn.x) * int64_t(pixel.x) + int64_t(turn.z) * int64_t(pixel.y)) >> 8) + word64(from.xy),
                            ((int64_t(turn.y) * int64_t(pixel.x) + int64_t(turn.w) * int64_t(pixel.y)) >> 8) + word64(from.zw));
     const int64_t2 far_ = int64_t2(word64(end.xy), word64(end.zw));
+    const uint2 wrap = uint2(IMAGE_WRAP_U(flags), IMAGE_WRAP_V(flags));
     const uint each = share != 0.0f ? 2u : 1u;
     float4 sum = float4(0.0f), fine = float4(0.0f);
     // One loop over both copies of every read, so that a read is compiled once.
     [loop] for (uint k = 0u; k < reads * each; ++k) {
         const bool coarse = share != 0.0f && (k & 1u) != 0u;
-        const float4 c = imageRead(addressOf(coarse ? coarser.xy : finer.xy), coarse ? coarser.z : finer.z, at, coarse ? bits + 1u : bits, far_, square, coarse ? sharp.zw : sharp.xy);
+        const int64_t2 inside = int64_t2(imageWrapped(at.x, far_.x, wrap.x), imageWrapped(at.y, far_.y, wrap.y));
+        const float4 c = imageRead(addressOf(coarse ? coarser.xy : finer.xy), coarse ? coarser.z : finer.z, inside, coarse ? bits + 1u : bits, far_, square, coarse ? sharp.zw : sharp.xy);
         if (!coarse && share != 0.0f) {
             fine = c;
             continue;

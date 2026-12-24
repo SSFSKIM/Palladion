@@ -198,7 +198,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   scene::Worker oracle(scene);
   for (U pos = 0; pos < count; ++pos) {
     auto value = oracle.describe_oracle(frames[pos], {steps});
-    require(value && !value->scene3->draws.empty(), "expected a Classroom view");
+    require(value && !value->scene3->runs.empty(), "expected a Classroom view");
     expected.push_back(value->digest);
     auto desc = source->describe(0, pos);
     require(desc->refusal.empty(), desc->refusal);

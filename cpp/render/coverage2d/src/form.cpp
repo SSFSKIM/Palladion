@@ -114,8 +114,8 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   };
   double far = 0;  // the longest way to a stroke's middle, in pixels
   if (!f.strokes.is_zero() && f.stroke_reach > 0) {
-    if (!store.images().extent(f.strokes, resources).opaque) throw std::invalid_argument("coverage2d: strokes' numbers in an image with alpha");
-    if (auto of = place_image(f.strokes, false, after(net ? net->frame : px, f.strokes_place), resources, store.images())) {
+    if (!store.images().extent({f.strokes}, resources).opaque) throw std::invalid_argument("coverage2d: strokes' numbers in an image with alpha");
+    if (auto of = place_image({f.strokes}, false, after(net ? net->frame : px, f.strokes_place), resources, store.images())) {
       w[FORM_STROKES] = 1 + uint32_t(to.pictures.size() * (PICTURE_WORDS / 4));
       to.pictures.push_back(std::move(*of));
       const Affine2d& m = net ? net->frame : px;

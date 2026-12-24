@@ -13,6 +13,7 @@
 #include "palladion/curve/flatten.h"
 #include "palladion/render/coverage2d/grid.h"
 #include "palladion/render/coverage2d/groups.h"
+#include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/coverage2d/streams.h"
 #include "palladion/scene/compose.h"
@@ -738,6 +739,32 @@ struct Summary {
     b.cover_words = at;
   }
 
+  // After finish()'s sums. What a picture paints can be as fine as an edge.
+  void varied(std::span<const Paint> paints, std::span<const Extent> extents) {
+    const size_t R = size_t(frame.r), B = size_t(frame.b);
+    std::vector<uint8_t> at(R*B);
+    const auto painted = [&](auto&& of) {
+      if (std::ranges::none_of(paints,of)) return;
+      std::vector<int64_t> store;
+      Difference boxes(frame.r,frame.b,store);
+      for (size_t d=0; d<extents.size(); ++d) if (of(paints[d])) boxes.insert(extents[d].box,1);
+      boxes.sum();
+      for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) at[y*R+x] |= boxes.at(int(x),int(y)) != 0;
+    };
+    const auto count = [&] {  // with the eight around each
+      std::vector<uint8_t> wide(R*B);
+      for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) wide[y*R+x] = at[y*R+x] | (x ? at[y*R+x-1] : 0) | (x+1 < R ? at[y*R+x+1] : 0);
+      U n = 0;
+      for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) n += wide[y*R+x] | (y ? wide[(y-1)*R+x] : 0) | (y+1 < B ? wide[(y+1)*R+x] : 0);
+      return n;
+    };
+    for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) at[y*R+x] = plus(segments.at(int(x),int(y)),single[y*R+x]) != 0;
+    painted([](const Paint& p) { return p.pictured(); });
+    out.bounds.edge_tiles = count();
+    painted([](const Paint& p) { return p.kind() != PAINT_SOLID && !p.pictured(); });
+    out.bounds.shaded_tiles = count()-out.bounds.edge_tiles;
+  }
+
   // The entries of a tile stay in `draws` once this has run.
   void finish(const GroupTable& table, std::span<const Paint> paints, std::span<const Extent> extents) {
     auto& c = out.constants;
@@ -748,10 +775,12 @@ struct Summary {
       U n = draws.at(x,y);
       if (n > G2_MAX_ENT) throw Refused{"P6 entries"};
       b.max_entries = std::max(b.max_entries,n);
-      b.max_tile_segments = std::max(b.max_tile_segments,plus(segments.at(x,y),single[size_t(y)*frame.r+x]));
+      const U n_segments = plus(segments.at(x,y),single[size_t(y)*frame.r+x]);
+      b.max_tile_segments = std::max(b.max_tile_segments,n_segments);
       add(b.rank_pairs,times(n,n),"P4 rank pairs");
     }
     b.max_path_segments = std::min(b.max_path_segments,b.max_tile_segments);
+    varied(paints,extents);
     if (b.max_tile_segments > kMostTileSegments) throw Refused{"P6 tile segments"};
     if (out.folds) grouped(table,paints,extents);
     // One group per scan, at most G2_MAX_BLOCKS steps.
@@ -907,7 +936,7 @@ uint64_t drawn_points(const scene::FrameDescription& frame, size_t step, const C
 }
 
 Upload build(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
-             float tolerance, PathStore* kept, bool lanes, SoftStore* soft, const ResidentPlaces* resident) try {
+             float tolerance, PathStore* kept, bool lanes, SoftStore* soft, const ResidentPlaces* resident, const StepLayers* layers) try {
   if (width<=0 || height<=0 || width>kGridLimit || height>kGridLimit ||
       !(tolerance>0 && tolerance<=curve::kMaxDeviceTolerance) ||
       !frame.view || !(frame.view->frame_size[0]>0 && std::isfinite(frame.view->frame_size[0])))
@@ -986,7 +1015,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     const bool solid = d->paint == scene::PaintKind::Solid;
     if (!solid && !soft) soft = &own.emplace();
     const Paint paint = solid ? paint_of(*d,{},width,height,drawn.gradients)
-                              : paint_draw(*d,to_pixels(*d,s.header,px,width,height),width,height,resources,*soft,drawn,s.over_scene);
+                              : paint_draw(*d,to_pixels(*d,s.header,px,width,height),width,height,resources,*soft,drawn,s.over_scene,layers ? layers->of(*d) : nullptr);
     if (nothing) continue;
     plain = plain && paint.plain();
     const auto& ref = d->geometry;
@@ -995,7 +1024,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     LastMap map;
     const size_t start = bits.size();
     if (ref.kind == scene::GeometryRef::Kind::Whole) {  // whole pixels, so it has no edge that shows
-      if (paint.kind() != PAINT_PICTURE) continue;
+      if (!paint.whole()) continue;
       const auto [x0,y0,x1,y1] = drawn.pictures[paint.gradient].reach;
       map = {float(x1-x0),0,0,float(y1-y0),{},{float(x0),float(y0)}};
       src = &square();

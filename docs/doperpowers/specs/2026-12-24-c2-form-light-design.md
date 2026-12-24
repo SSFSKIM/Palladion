@@ -65,7 +65,7 @@ It needs the heights of the whole figure, each part inside its own outline. Two 
 
 ## 5. The package
 
-After `c3/core`, one schema step with `RestMesh`.
+One schema step, on the 49th's line. `ExprRef` holds any number of outputs already, so nothing here waits for `c3/core`; `RestMesh` follows it.
 
 ```
 /// A part's form under light. A definition: it draws nothing. `values` gives 4 numbers a mark, x, y, z, r, in their order.
@@ -78,9 +78,10 @@ table FormPiece {
   picture:ResourceRef; channel:ubyte; place:Affine2D; width:double; height:double; low:double; high:double;
 }
 
-/// Where light comes from, for the forms of a drawing. A definition; `LampPlace` is in its parent's coordinates.
+/// Where light comes from, for the forms of a drawing. A definition with a place, as any node has one: a near lamp is at
+/// its node's origin, z a height over the picture; a far one's direction is its Translation, times its strength.
 enum FormLampKind : ubyte { Near = 0, Far = 1 }
-table FormLamp { kind:FormLampKind; }                       // properties LampPlace (x, y, z), LampGain, LampReach (0: no fall-off)
+table FormLamp { kind:FormLampKind; }                       // properties LightGain, LampReach (in its own units; 0: no fall-off)
 
 table FormPaint {                              // children: FormLight, in their order. Property Color: the base
   form:uint;                                   // a Form
@@ -95,8 +96,14 @@ table FormLight {
   rim_from:double; rim_to:double;              // 0, 0: everywhere
   grain:double;                                // of the strokes' blue
   add:bool;                                    // later: a picture that is one more factor of the share
-}                                              // properties LightAt, LightSoftness, LightGain (times the lamp's)
+}                                              // properties LightAt, LightSoftness, LightGain (times the lamp's own)
 ```
+
+How it is evaluated:
+
+- **A form's marks are its node's geometry step**: `values` is one program, evaluated once an instant however many paints name the form, and only while what it reads varies. A `FormPaint`'s user waits for that step, the lamps' places and its lights' properties.
+- **A lamp has no property for its place.** Its node is moved, parented to a hand or a flame, animated and read as any other. The way into a part is that of a `SoftPicture`'s source: both places in the world, as one map. A height, a reach and a far lamp's direction count sqrt |A| of the maps they go through. With C4's layers in scenes this becomes its `place_in(lamp, part)`, whose reasons a paint is refused by.
+- Five new properties, not more: a set of them is held in 64 bits, which C3 and C4 fill as well.
 
 Refused at load, by node: a form without pieces, or a mark that `values` doesn't give; a flattening that isn't above 0; ends out of order; a strokes' image without a reach, or with alpha; a `FormPaint` used in another unit than User, since its form is posed already; a picture of heights without its channel. A mark, lamp or number that isn't finite at an instant paints the base alone.
 

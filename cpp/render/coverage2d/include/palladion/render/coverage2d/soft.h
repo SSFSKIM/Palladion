@@ -81,6 +81,8 @@ struct SoftTimes {
   static std::array<double, 3> read();
 };
 
+// A content as a frame of one step whose pixels are the cells, as every maker of them draws it.
+std::shared_ptr<const scene::FrameDescription> cells_frame(const CellsJob& job, const CpuResources& resources);
 // A content's cells, unblurred, then blurred.
 Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& inner);
 Cells blurred(Cells cells, std::span<const Tap> along, std::span<const Tap> across);
@@ -94,24 +96,29 @@ std::optional<std::array<double, 4>> content_box(const scene::PictureContent& co
 std::optional<std::array<double, 4>> picture_box(const scene::Draw2& draw, const scene::Affine2d& px, const CpuResources& resources);
 
 // A draw painted by a blurred picture or an image (paint_image), as paint_of's others. It draws no picture. `px` takes the draw's geometry to pixels, y down. Where the
-// picture shows nothing, or no part of it is in the frame, the paint is clear.
+// picture shows nothing, or no part of it is in the frame, the paint is clear. `layer`: of a kept one, where it is read
+// from its layer (frame_layers).
 Paint paint_picture(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
-                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points = false, const PlacedNet* net = nullptr);
+                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points = false, const PlacedNet* net = nullptr,
+                    std::shared_ptr<const LayerView> layer = nullptr);
+// The same of a kept one whose layer shows in the frame.
+Paint paint_layer(const scene::Draw2& draw, std::shared_ptr<const LayerView> layer, std::vector<PlacedPicture>& pictures);
 // A draw painted by a field. One that no pixel of the frame sees reads none of its sets.
 Paint paint_field(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
                   SoftStore& store, std::vector<PlacedPicture>& pictures, const PlacedNet* net = nullptr);
 
-// Any draw's paint, of whatever kind, at rest or not.
+// Any draw's paint, of whatever kind, at rest or not. `layer`: as paint_picture's.
 Paint paint_draw(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
-                 SoftStore& store, Placed& to, bool points = false);
+                 SoftStore& store, Placed& to, bool points = false, std::shared_ptr<const LayerView> layer = nullptr);
 
-// The pictures that a step's draws are painted by, in their order; those of a draw that can't be drawn left out.
+// The pictures that a step's draws are painted by, in their order; those of a draw that can't be drawn left out,
+// and of one that reads a kept layer.
 struct DrawnPicture {
   uint32_t entity;
   PlacedPicture picture;
 };
 std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size_t step, int width, int height,
-                                      const CpuResources& resources, SoftStore& store);
+                                      const CpuResources& resources, SoftStore& store, const StepLayers* layers = nullptr);
 
 // The pixels it can show in, as a path in pixels, y down: the geometry of a draw that is the whole of it.
 scene::Path32 whole_path(const PlacedPicture& picture);

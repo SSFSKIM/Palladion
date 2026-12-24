@@ -1106,7 +1106,10 @@ struct Arena {
 struct Place {
     MemKind kind = MemKind::Scratch;
     uint64_t bytes = 0, align = kAlign;
-    uint32_t key = 0;  // a stream region's: placed only where the frame's region of the key does not hold the bytes
+    // A stream region of the frame's, under its key: placed only where the frame's region of the key does not hold the
+    // bytes. Not a slot written as it is recorded, which is of the same kind and placed anew for each recording.
+    bool region = false;
+    uint32_t key = 0;
 };
 
 // Why FrameImpl::allocBlock placed nothing: the frame's reservation had no room (a growth answers it: a Frame ticket);
@@ -1601,6 +1604,7 @@ public:
     uint64_t address(uint32_t use) const override;
     uint64_t handle(uint32_t use) const override;
     Location location(uint32_t use) const override;
+    std::span<std::byte> stream(uint32_t use) const override;
     void dispatch(Pipeline*, const void*, uint32_t pushBytes, uint32_t, uint32_t, uint32_t) override;
     void dispatchIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
     void draw(Pipeline*, const void*, uint32_t pushBytes, uint32_t, uint32_t) override;
@@ -1609,6 +1613,7 @@ public:
     void bump(const BumpPool&) override;
     void buildBottom(std::span<const BottomBuild>) override;
     void buildTop(const TopBuild&) override;
+    void references(std::span<const StructurePlace>, uint32_t use, uint64_t offset) override;
     void compactedSizes(std::span<const StructurePlace>, uint32_t use, uint64_t offset) override;
     void compact(const StructurePlace& from, const StructurePlace& into) override;
     void* native() override;
@@ -2064,12 +2069,13 @@ public:
     // Under the lock.
     SubmissionState& newSubmission(std::shared_ptr<SubmissionRec> rec);
     void serveGrowths(Deferred& d);
-    // Whether record places a frame-local slot in new memory of the frame's: not a Stream slot (bound to its stream
-    // region) nor a carried one (the frame keeps it).
-    static bool placed(const SlotDecl& sd) {
-        return sd.own == Ownership::FrameLocal && !(sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream) &&
-               !sd.carried;
+    // Whether a slot binds to the frame's stream region of its key: a Stream slot, but one written as it is recorded.
+    static bool regional(const SlotDecl& sd) {
+        return sd.own == Ownership::FrameLocal && sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream && !sd.recorded;
     }
+    // Whether record places a frame-local slot in new memory of the frame's: not one bound to a stream region, nor a
+    // carried one (the frame keeps it).
+    static bool placed(const SlotDecl& sd) { return sd.own == Ownership::FrameLocal && !regional(sd) && !sd.carried; }
     // The first frame-local texture of the graph that this device does not make (msaaRefusal), and why; `why` left empty
     // when it makes them all. A product's component or a surface's plane was checked where it was made, as it is (a slot
     // may bind a plane for part of its usage).
@@ -4352,7 +4358,7 @@ FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint6
         const uint64_t size = alignUpSat(p.bytes);
         if (size == 0) continue;
         const Block* moved = nullptr;  // the region a stream slot outgrew
-        if (p.kind == MemKind::Stream) {
+        if (p.region) {
             const auto it = streams.find(p.key);
             if (it != streams.end() && it->second->bytes >= p.bytes) continue;  // bound where it is (Frame::stream)
             if (it != streams.end()) moved = it->second;
@@ -5300,6 +5306,17 @@ uint64_t PassImpl::address(uint32_t use) const {
     return r.slots[slot].address;
 }
 
+std::span<std::byte> PassImpl::stream(uint32_t use) const {
+    RecordingImpl& r = *list->rec;
+    const PassDecl& pd = r.graph->passes[pass];
+    if (!open || !r.live() || use >= pd.useCount) return {};
+    const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
+    const SlotDecl& sd = r.graph->slots[slot];
+    std::byte* cpu = r.slots[slot].cpu;
+    if (!sd.recorded || !cpu) return {};
+    return {cpu, sd.bytes};
+}
+
 uint64_t PassImpl::handle(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
@@ -5732,13 +5749,15 @@ void PassImpl::buildTop(const TopBuild& b) {
     const RayFacts& rays = r.dev->facts_.rays;
     const auto slotOf = [&](uint32_t use) { return g.uses[pd.firstUse + use].slot; };
     TopView v;
-    v.desc = b.desc, v.instances = b.instances;
+    const bool written = b.count;  // the records are the graph's own
+    v.desc = b.desc, v.instances = b.instances, v.count = written ? b.count : uint32_t(b.instances.size());
     std::string why;
     StructureSizes z;
     if (!b.desc || !b.desc->top) why = "it has no description of a top-level structure";
     else if (z = r.dev->structureSizes(*b.desc); !z.refusal.empty()) why = z.refusal;
-    else if (b.instances.size() > b.desc->instances)
-        why = std::to_string(b.instances.size()) + " instances where its description allows " + std::to_string(b.desc->instances);
+    else if (written && !b.instances.empty()) why = "it is given both instances and a count of records written before";
+    else if (v.count > b.desc->instances)
+        why = std::to_string(v.count) + " instances where its description allows " + std::to_string(b.desc->instances);
     else if (b.into >= pd.useCount) why = "the structure names no use of the pass";
     if (why.empty()) why = structureAt({b.into, 0, g.slots[slotOf(b.into)].bytes}, true, "the structure", v.into);
     if (why.empty() && v.into.bytes < z.structure)
@@ -5746,33 +5765,36 @@ void PassImpl::buildTop(const TopBuild& b) {
     v.into.top = true;
     if (why.empty()) why = bytesAt(b.scratch, b.scratchOffset, rays.scratchAlign, z.build, "its scratch", true, v.scratch);
     if (why.empty())
-        why = bytesAt(b.records, b.recordsOffset, 16, b.instances.size() * uint64_t(rays.instanceBytes),
+        why = bytesAt(b.records, b.recordsOffset, 16, v.count * uint64_t(rays.instanceBytes),
                       "its instances' records", false, v.records);
-    if (why.empty()) {
+    if (why.empty() && !written) {
         const SlotDecl& sd = g.slots[slotOf(b.records)];
         const SlotBind& sb = r.slots[slotOf(b.records)];
         if (sd.own != Ownership::FrameLocal || sd.memory != Memory::Stream || !sb.cpu)
             why = "its instances' records are not in a Stream slot";
+        else if (!sd.recorded)
+            why = "its instances' records are written as it is recorded, into a slot that is not (SlotDecl::recorded)";
         else v.recordsCpu = sb.cpu + b.recordsOffset;
     }
     const bool product = why.empty() && g.slots[slotOf(b.into)].own == Ownership::SharedDerived;
-    std::vector<StructureView> structures(b.instances.size());
+    const size_t names = written ? b.named.size() : b.instances.size();
+    if (why.empty() && written && !names) why = "it is given records and no structure they name";
+    std::vector<StructureView> structures(names);
     std::set<uint32_t> slotsNamed;
     std::vector<const SlotDecl*> usesNamed(pd.useCount);  // each checked whole where first named, then by its place alone
     std::vector<SlotView> views(pd.useCount);
-    for (size_t i = 0; i < b.instances.size() && why.empty(); ++i) {
-        const Instance& in = b.instances[i];
-        if (in.index >> 24) {
-            why = "instance " + std::to_string(i) + "'s index is " + std::to_string(in.index) + ", past 24 bits";
+    for (size_t i = 0; i < names && why.empty(); ++i) {
+        if (!written && b.instances[i].index >> 24) {
+            why = "instance " + std::to_string(i) + "'s index is " + std::to_string(b.instances[i].index) + ", past 24 bits";
             break;
         }
-        const StructurePlace& at = in.structure;
+        const StructurePlace& at = written ? b.named[i] : b.instances[i].structure;
         if (const SlotDecl* sd = at.use < pd.useCount ? usesNamed[at.use] : nullptr;
             sd && at.offset % rays.structureAlign == 0 && at.bytes && at.offset <= sd->bytes && at.bytes <= sd->bytes - at.offset) {
             structures[i] = {views[at.use], at.offset, at.bytes, false};
             continue;
         }
-        why = structureAt(at, false, "instance #'s structure", structures[i], int64_t(i));
+        why = structureAt(at, false, written ? "named structure #" : "instance #'s structure", structures[i], int64_t(i));
         if (why.empty()) usesNamed[at.use] = &g.slots[slotOf(at.use)], views[at.use] = structures[i].slot;
     }
     for (uint32_t u = 0; u < pd.useCount && why.empty(); ++u)
@@ -5798,6 +5820,32 @@ void PassImpl::buildTop(const TopBuild& b) {
     (void)takeRefusal();
     list->nat->buildTop(v);
     settleBuild("buildTop");
+}
+
+void PassImpl::references(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) {
+    RoleScope role_(Role::Recording);
+    if (!building("references")) return;
+    RecordingImpl& r = *list->rec;
+    const PassDecl& pd = r.graph->passes[pass];
+    std::vector<StructureView> out(from.size());
+    std::string why;
+    for (size_t i = 0; i < from.size() && why.empty(); ++i)
+        why = structureAt(from[i], false, "structure #", out[i], int64_t(i));
+    BuildBytes to;
+    if (why.empty()) why = bytesAt(use, offset, 8, from.size() * 8, "their references", false, to);
+    std::byte* cpu = nullptr;
+    if (why.empty()) {
+        const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
+        if (r.graph->slots[slot].memory != Memory::Stream || !r.slots[slot].cpu) why = "their references are not in a Stream slot";
+        else if (!r.graph->slots[slot].recorded)
+            why = "their references are written as it is recorded, into a slot that is not (SlotDecl::recorded)";
+        else cpu = r.slots[slot].cpu + offset;
+    }
+    if (!why.empty()) return refuseBuild("references", why);
+    if (out.empty() || !list->nat) return;
+    (void)takeRefusal();
+    list->nat->references(out, cpu);
+    settleBuild("references");
 }
 
 void PassImpl::compactedSizes(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) {
@@ -7371,7 +7419,9 @@ Place DeviceImpl::placeOf(const SlotDecl& sd) {
         const TextureFootprint fp = memoryless ? TextureFootprint{0, 1} : backend_->footprint(sd.texture);
         p.bytes = fp.bytes, p.align = fp.align;
     } else {
-        p.kind = sd.memory == Memory::Readback ? MemKind::Readback : MemKind::Scratch;
+        p.kind = sd.memory == Memory::Readback ? MemKind::Readback
+                 : sd.memory == Memory::Stream ? MemKind::Stream
+                                               : MemKind::Scratch;
         p.bytes = sd.bytes, p.align = kAlign;
     }
     return p;
@@ -7380,8 +7430,7 @@ Place DeviceImpl::placeOf(const SlotDecl& sd) {
 std::vector<Place> DeviceImpl::placesOf(const PassGraph& g) {
     std::vector<Place> out;
     for (const SlotDecl& sd : g.slots)
-        if (sd.own == Ownership::FrameLocal && sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream)
-            out.push_back({MemKind::Stream, sd.bytes, kAlign, sd.key});
+        if (regional(sd)) out.push_back({MemKind::Stream, sd.bytes, kAlign, true, sd.key});
     for (const SlotDecl& sd : g.slots)
         if (placed(sd)) out.push_back(placeOf(sd));
     return out;
@@ -7659,7 +7708,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     const SlotDecl& sd = g.slots[s];
                     if (sd.own != Ownership::FrameLocal) continue;
                     SlotBind& sb = r->slots[s];
-                    if (sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream) {
+                    if (regional(sd)) {
                         auto it = fr.streams.find(sd.key);
                         if (it != fr.streams.end() && it->second->bytes >= sd.bytes) sb.block = it->second;
                         else r->setPending(s, true);
@@ -7839,7 +7888,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                             seed.obligations = k.obligations;
                             seed.writerSeen = !k.lastWriter ||
                                               k.lastWriter.verdict() != Verdict::Pending;
-                        } else if (opts_.poison && sb.cpu && !(sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream)) {
+                        } else if (opts_.poison && sb.cpu && !regional(sd)) {
                             poisonFill(sb.cpu, sb.block->bytes);
                         }
                     }
@@ -9206,6 +9255,8 @@ StructureSizes DeviceImpl::structureSizes(const StructureDesc& d) const {
             if (!t.vertices || !t.triangles) why = "a set of no triangles, or of no vertices";
             else if (t.stride < 12 || t.stride % 4) why = "a stride of " + std::to_string(t.stride) + ": at least 12, a multiple of 4";
             else if (!t.indexed && uint64_t(t.triangles) * 3 > t.vertices) why = "fewer vertices than its triangles have, and no indices";
+            else if (t.transformed && !rays.setTransforms)
+                why = "a set of triangles with a transform of its own, which this device does not take (RayFacts::setTransforms)";
         }
         if (why.empty() && n > rays.maxTriangles)
             why = std::to_string(n) + " triangles, more than the device's " + std::to_string(rays.maxTriangles);

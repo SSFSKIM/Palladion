@@ -3,17 +3,20 @@
 // every section (NX2, hashes.h). The renderer's input on the new path; the snapshot stays the
 // oracle's form, and the two convert both ways (bridge.h).
 //
-// Field for field it is a FrameSnapshot (cpp/ir/schema/snapshot.fbs) with four differences:
+// Field for field it is a FrameSnapshot (cpp/ir/schema/snapshot.fbs) with five differences:
 // a draw's geometry is a reference by content hash (a PathData resource by its package hash,
-// or a generated Path32 by its own); every section carries its hash (a 2D draw has none of its
-// own: its list is hashed four records to a leaf, leaf4.h); entity ids sit beside the records and
-// enter no hash; and a draw under the view group carries its placement in the group's coordinates
-// with the group's transform once per overlay step, in the step's header (the composite's 4.3,
-// D18: compose.h gives the snapshot's transform back). Every one-encoding rule of the snapshot's
-// header holds of it (validate_description).
+// or a generated Path32 by its own); every section carries its hash (a 2D draw has none of its own:
+// a list is hashed four records to a leaf, leaf4.h; a 3D draw's stands in its run, and the section
+// hashes them as one list whatever the runs, hashes.h C); entity ids sit beside the records and
+// enter no hash; a draw under the view group carries its placement in the group's coordinates with
+// the group's transform once per overlay step, in the step's header (the composite's 4.3, D18:
+// compose.h gives the snapshot's transform back); and a 3D draw holds its place in the world, with
+// the camera's once in the section, in runs that frames share (Run3, D21). Every one-encoding rule
+// of the snapshot's header holds of it (validate_description).
 //
 // Sections: the view; the 3D scene; one content section per in-world card; one overlay section
-// per shutter step. A boundary is semantic, never a grouping the engine chose.
+// per shutter step. A section's boundary is semantic, never a grouping the engine chose; that of a
+// run of 3D draws is the engine's, chosen once for a package.
 //
 // Ownership (the pin of the plan's D7): a description is immutable and holds shared ownership
 // of everything it references: its sections, and whatever its producer pins (`pins`: the opened
@@ -23,7 +26,8 @@
 // completes, and reads a section, a record or a path only while it holds the description. A
 // record's own pointers hold nothing where what they name lives in the frame's block, so a copy of
 // a record, or of its `geometry.path`, `gradient` or `picture`, keeps nothing alive either; a copy
-// of what they name (the Path32 owns its arrays) does.
+// of what they name (the Path32 owns its arrays) does. A 3D run is the same: a pointer to one that
+// frames share holds it, and one to a frame's own (`serial` 0) holds nothing.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -51,18 +55,22 @@ using Affine2 = std::array<float, 6>;
 using Affine2d = std::array<double, 6>;
 /// Column-major 4x4 (common.fbs Mat4f).
 using Mat4 = std::array<float, 16>;
+/// A place in the world.
+using Vec3d = std::array<double, 3>;
 
 /// Path data in local float32 coordinates: a generated output (a plot, a trimmed resource),
-/// named by `hash` (path32_hash of its verbs and points). Its arrays are vectors, on the heap or in
+/// named by `hash` (path32_hash of its verbs, points and widths). Its arrays are vectors, on the heap or in
 /// the block of the frame it was made for.
 struct Path32 {
-  PathArray<std::uint8_t> verbs;  // schema::PathVerb
-  PathArray<Vec2> points;
+  BlockArray<std::uint8_t> verbs;  // schema::PathVerb
+  BlockArray<Vec2> points;
   Hash hash;
+  BlockArray<float> widths{};  // a stroke's at each point, as a share of its width (resources.fbs PathData), or none
 };
 
 /// A Path32 with its hash.
-std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points);
+std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points,
+                                          const std::vector<float>& widths = {});
 /// An inline path's in `block`, which holds all of it. Its hash is still to be made: the writer makes a step's together.
 Path32* place_path32(FrameBlock& block, const schema::InlinePathT& path);
 /// Whether `p` names something and holds nothing: what it names lives in a frame's block.
@@ -144,8 +152,8 @@ struct SoftPicture {
 
 /// A picture as a draw is painted with it: a blurred one, or an image of the package by its resource's hash, whose space
 /// is its pixels, x to the right and y down from its first corner. `place` takes the picture's space to the draw's
-/// geometry, whose transform follows. A blurred picture is clear past its reach; an image goes on as its outermost
-/// pixels.
+/// geometry, whose transform follows. A blurred picture is clear past its reach; past an image's edges, across and along,
+/// its outermost pixels go on, or it is there again or mirrored.
 struct PictureUse {
   std::shared_ptr<const SoftPicture> soft;  // null: an image
   Hash image;                               // zero for a blurred one
@@ -153,6 +161,12 @@ struct PictureUse {
   bool tinted = false;     // the draw's colour, times the picture's alpha; else the picture's own colours
   bool inverse = false;    // of a tinted one: one less the alpha
   bool pixelated = false;  // of an image: its pixels are squares, not smoothed
+  /// Of a blurred picture without a blur, not inverse: over 0 where its content holds for so long that its cells are worth
+  /// making once for all the frames that show it (render/coverage2d/layer_view.h); then it is the size that it rests at, of
+  /// one unit of its space in the frame's units. The same for as long as the content holds, so whoever sets it goes by the
+  /// package and the frame alone. 0: drawn on every frame's own pixels.
+  float kept = 0;
+  schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // of an image
 };
 
 /// A drawing at rest, as a net of triangles: its corners' places there, and three corners for each triangle, of which a
@@ -312,22 +326,96 @@ struct ValueColor {
   float share = 1;
 };
 
+/// An image on a surface (package.fbs SurfaceMap), and where on it a point of the surface is.
+struct SurfaceMap {
+  schema::SurfaceMapKind kind = schema::SurfaceMapKind::Color;
+  Hash image;
+  Affine2 to_image{};  // u, v to the image's unit square, its first row along y = 0; at the shutter's opening, as a material
+  schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;
+  bool pixelated = false, alpha = false;
+  std::uint8_t uv_set = 0;
+  float strength = 1;
+};
+
+/// Where an object stands in the world at one shutter step: its matrix without the translation (those
+/// three are zero), and the translation in binary64. No camera is in it, so what stands still has the
+/// same one in every frame.
+struct Pose {
+  Mat4 turn{};
+  Vec3d at{};
+
+  Pose() = default;
+  /// A matrix of binary32 as it is.
+  Pose(const Mat4& m) : turn(m), at{m[12], m[13], m[14]} { turn[12] = turn[13] = turn[14] = 0; }
+  bool operator==(const Pose&) const = default;
+};
+/// The matrix to the view-relative world, whose origin is `origin` (Scene3::origin): the snapshot's floats.
+inline Mat4 seen_from(const Pose& p, const Vec3d& origin) {
+  Mat4 m = p.turn;
+  for (std::size_t k = 0; k < 3; ++k) m[12 + k] = float(p.at[k] - origin[k]);
+  return m;
+}
+
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.
 struct Draw3 {
   enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1 };
   Kind kind = Kind::Mesh;
   Hash mesh;      // Kind::Mesh
   Kernel kernel;  // Kind::Kernel
-  std::vector<Mat4> model;  // per shutter step
+  BlockArray<Pose> model;  // per shutter step
   Material material;
   std::optional<ValueColor> color_by;
+  std::vector<SurfaceMap> maps;  // by kind; no FrameSnapshot holds one
+  float cut = 0;                 // of a Cut's
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;
   bool casts_shadows = false;  // it throws a shadow; never a display-referred draw
   std::uint32_t entity = 0;
-  Hash leaf;
 };
+
+/// A stretch of a list's leaves, with the pieces of the list (hashes.h, C) that lie whole in it where they are made
+/// once for many lists: of leaves [begin, end), which are none where no piece was made.
+struct LeafStretch {
+  BlockArray<Hash> leaves;
+  std::uint32_t begin = 0, end = 0;
+  std::vector<Hash> pieces;
+  bool operator==(const LeafStretch&) const = default;
+};
+
+/// Draws that follow one another in a frame, one at least, with what a reader would otherwise walk them
+/// for. It never changes once it is made. Where nothing of its draws changes over a stretch of time,
+/// every frame there has the same run, whatever its camera does (the plan's D21), so what a reader makes
+/// of one can be kept by its hash. Where something does, it is the frame's own. Which objects go
+/// together follows from the package alone and never from the frame: one that starts or stops moving,
+/// or shows or hides, changes its own run and no other. No frame's hash tells how its draws stand in
+/// runs (hashes.h, C).
+///
+/// `hash` is over the draws and holds no entity id, as no draw's does: two runs of other objects that
+/// look the same have one hash.
+struct Run3 {
+  BlockArray<Draw3> draws;
+  LeafStretch leaves;  // the draws' hashes
+  std::uint32_t opaque = 0;  // the others are translucent
+  std::uint32_t steps = 1;   // the most shutter steps a draw of it has values for: 1 where it all holds still
+  std::vector<Hash> meshes;  // of its mesh draws, each once, ascending
+  bool casts = false;        // whether a draw throws a shadow,
+  bool lit = false;          // is scene-referred,
+  bool display = false;      // is display-referred,
+  bool formula = false;      // is a kernel surface,
+  bool coloured = false;     // has a colour by value,
+  bool images = false;       // or images on it
+  double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
+  /// Of a run that frames share, a number no other run of this process has; 0 of a frame's own. What a
+  /// reader keeps of more than the look (the entity ids) goes by it: an address may come again for
+  /// another run once this one is gone.
+  std::uint64_t serial = 0;
+  Hash hash;
+};
+/// A run of `draws` (one at least), what it says of them made. `leaves` are their hashes, or empty: made here. In
+/// `block`, which owns it, where one is given. One with a serial, which many frames hold, has its pieces made.
+std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> leaves = {}, FrameBlock* block = nullptr,
+                                      std::uint64_t serial = 0);
 
 /// An in-world card's content section: its 2D draws in paint order and their hash.
 struct CardContent {
@@ -340,6 +428,9 @@ struct Card {
   std::vector<Mat4> plane;  // per shutter step
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   std::shared_ptr<const CardContent> content;
+  /// Its content stands still for so many frames about this one that a picture of it, made once, is worth keeping. Said
+  /// where the frame is described with kept layers (Worker::describe).
+  bool still = false;
   std::uint32_t entity = 0;
   Hash leaf;
 };
@@ -382,13 +473,41 @@ struct Light {
 };
 
 /// The 3D section (Tier1Section).
+///
+/// A draw's number is its place over all the runs in order, and the cards' follow the draws'. A draw that
+/// is not shown is in no run, so the numbers after it move up: numbers are a frame's, and dense. What must
+/// hold from frame to frame names a draw by its run and its place there, which nothing outside the run
+/// can change.
 struct Scene3 {
   std::vector<Lamp> lamps;
   Within<SkyValue> sky;  // dark where there is none, as the fill
   Within<Vec3> fill;
-  std::vector<Draw3> draws;
+  /// The view-relative world's origin in the world: the camera's place at the frame's instant. The view, the
+  /// lamps and the cards are in that world as they are; a draw is seen from here (seen_from). Zero in a
+  /// frame without a draw.
+  Vec3d origin{};
+  struct Placed {
+    std::shared_ptr<const Run3> run;
+    std::uint32_t first = 0;  // its first draw's number
+  };
+  std::vector<Placed> runs;
+  std::uint32_t draw_count = 0;
   std::vector<Card> cards;
   Hash hash;
+
+  void add(std::shared_ptr<const Run3> run) {
+    const std::uint32_t first = draw_count;
+    draw_count += std::uint32_t(run->draws.size());
+    runs.push_back({std::move(run), first});
+  }
+  /// The draw of a number below draw_count. A reader of all of them goes through the runs.
+  const Draw3& draw(std::uint32_t number) const;
+  /// f(number, draw) of every draw, in order.
+  template <class F>
+  void each_draw(F&& f) const {
+    for (const Placed& p : runs)
+      for (std::uint32_t k = 0; k < p.run->draws.size(); ++k) f(p.first + k, p.run->draws[k]);
+  }
 };
 
 /// What a draw in view inherits from the view group at one shutter step (D18): the group's world
@@ -514,8 +633,8 @@ std::vector<Section> sections(const FrameDescription& d);
 
 /// The number of distinct 3D shutter steps: the largest count among the per-step vectors of the
 /// view and the 3D section, which the one encoding collapses to one entry when their steps are
-/// equal: the view's camera `steps`, every Draw3's `model`, every kernel Draw3's `params` counted
-/// in slices of `leaf_count`, every Card's `plane`, and the steps of every lamp, the sky and the
+/// equal: the view's camera `steps`, every run's `steps` (each Draw3's `model`, and a kernel's `params`
+/// counted in slices of `leaf_count`), every Card's `plane`, and the steps of every lamp, the sky and the
 /// fill. So 1 when each holds one entry, else the preset's count. (An overlay step's count is the description's `overlay.size()`.)
 std::size_t scene3_steps(const FrameDescription& d);
 /// The same without the light: 1 where the camera, the draws and the cards all hold still.
@@ -545,10 +664,14 @@ class DescriptionBuilder {
   /// A sky that holds still and is `e` on all sides.
   void environment(const Vec3& e);
   void fill(Within<Vec3> f);
+  /// The next draw, in one run with those before it since the last run3().
   void draw3(Draw3 d);
+  void run3(std::shared_ptr<const Run3> run);
+  /// Where the camera stands (Scene3::origin): zero until told, so that a draw given by a matrix is seen as given.
+  void origin(const Vec3d& at);
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
-            std::uint32_t entity = 0);
+            std::uint32_t entity = 0, bool still = false);
   /// The next shutter step's overlay, in resolved paint order, with its header.
   /// `over_scene`: whatever 3D the frame has (OverlayStep::over_scene).
   void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,
@@ -562,14 +685,16 @@ class DescriptionBuilder {
 
  private:
   std::shared_ptr<View> view_;
+  void close_run();
   std::shared_ptr<Scene3> scene3_ = std::make_shared<Scene3>();
+  BlockArray<Draw3> run3_;  // the run being written
+  Vec3d origin_{};
   std::vector<std::shared_ptr<const OverlayStep>> overlay_;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;
   std::vector<std::shared_ptr<const void>> pins_;
 };
 
-/// Sets a record's hash from its values.
-void seal(Draw3& d);
+/// Sets a call's hash from its values.
 void seal(ShaderCall& c);
 
 /// An overlay step over `draws` (pointers into `blocks`) with `header`, and its hashes.

@@ -86,7 +86,7 @@ TEST(FrameContext, LocalInkOnlyKeepsGeneralHistoryWhereEitherInputCanChange) {
     b.view(v);
     scene::Draw3 mesh;
     for (U k = 0; k < (moving ? 8u : 1u); ++k)
-      mesh.model.push_back({1,0,0,0, 0,1,0,0, 0,0,1,0, float(k),0,0,1});
+      mesh.model.push_back(scene::Mat4{1,0,0,0, 0,1,0,0, 0,0,1,0, float(k),0,0,1});
     b.draw3(mesh);
     auto unchanged = bar(0, -30);
     unchanged.stroke.emplace().width = 1;

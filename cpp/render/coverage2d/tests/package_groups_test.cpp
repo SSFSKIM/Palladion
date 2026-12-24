@@ -151,6 +151,19 @@ TEST(PackagePaints, ALightTravelsBetweenThePlacesOfALamp) {
   }
 }
 
+TEST(PackageGroups, OpacityFadesWholeWhatIsolatesAndEachDrawOfTheRest) {
+  Art s;
+  for (const bool isolate : {true, false}) {
+    const auto g = s.group_at(0, isolate ? -3 : 3);
+    s.square(g, {1, 0, 0}, -0.5), s.square(g, {0, 0, 1}, 0.5);
+    s.base(g, P::Opacity, constant({0.5}));
+    s.node(g).isolate = isolate;
+  }
+  const Pixels p = drawn(s)[0];
+  expect(p, -3, {0, 0, 0.5, 0.5}, "blue over red, as one");
+  expect(p, 3, {0.25, 0, 0.5, 0.75}, "red through blue");
+}
+
 TEST(PackageGroups, AMaskMovesAndAFadeEnds) {
   Art s;
   const auto g = s.group();

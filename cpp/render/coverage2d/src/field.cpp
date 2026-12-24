@@ -114,7 +114,7 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, int width, int heig
   }
   uint32_t grain = 0;
   if (!f.grain.is_zero())
-    if (auto of = place_image(f.grain, false, after(px, f.grain_place), resources, store.images())) {
+    if (auto of = place_image({f.grain}, false, after(px, f.grain_place), resources, store.images())) {
       grain = uint32_t(pictures.size() * (PICTURE_WORDS / 4));
       pictures.push_back(std::move(*of));
     }
@@ -136,7 +136,7 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, int width, int heig
 }
 
 Paint paint_draw(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
-                 SoftStore& store, Placed& to, bool points) {
+                 SoftStore& store, Placed& to, bool points, std::shared_ptr<const LayerView> layer) {
   const PlacedNet* net = nullptr;
   uint32_t at = 0;
   if (d.rest && d.paint != scene::PaintKind::Solid && d.color[3] * d.opacity != 0) {
@@ -147,7 +147,7 @@ Paint paint_draw(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   const Affine2d& map = net ? net->frame : px;
   Paint p = d.form      ? paint_form(d, px, width, height, resources, store, to, net)
             : d.field       ? paint_field(d, map, width, height, resources, store, to.pictures, net)
-            : d.picture ? paint_picture(d, map, width, height, resources, store, to.pictures, points, net)
+            : d.picture ? paint_picture(d, map, width, height, resources, store, to.pictures, points, net, std::move(layer))
                         : paint_of(d, map, width, height, to.gradients, net);
   if (!net || p.kind() == PAINT_SOLID) return p;
   p.what |= PAINT_BENT | PAINT_RARE, p.net = at;

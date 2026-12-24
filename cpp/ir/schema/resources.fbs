@@ -10,6 +10,10 @@ namespace palladion.schema;
 table PathData {
   verbs:[ubyte] (id: 0);
   points:[double] (id: 1);
+  /// The stroke's width at each point, control points included, as a share of StrokeWidth, 0 or more. Between a curve's
+  /// ends it goes as its coordinates do, by the curve's own polynomial, and what cuts the curve cuts it alike. The
+  /// stroke is then the union of the circles whose diameters these are. Absent: 1 everywhere.
+  widths:[float] (id: 2);
 }
 
 /// Uniform samples of a function over [domain_min, domain_max], both ends
@@ -19,6 +23,9 @@ table SampledFunction {
   domain_max:double (id: 1);
   dims:uint (id: 2);
   values:[double] (id: 3);
+  /// Its segments are straight and meet in corners (a folded strip, steps), and a surface over them is lit so. Without it
+  /// they stand for a smooth curve, and the surface is lit as one. The values are the same.
+  corners:bool (id: 4);
 }
 
 /// A triangle mesh in metres, counter-clockwise front faces.
@@ -29,17 +36,34 @@ table MeshData {
   indices:[uint] (id: 3);       // three per triangle
   values:[double] (id: 4);      // a number per vertex, or empty (SurfaceValue.Vertex)
   colors:[float] (id: 5);       // linear r, g, b per vertex, or empty: the surface's colour in place of BaseColor
+  uvs2:[double] (id: 6);        // a second u, v per vertex, or empty (SurfaceMap.uv_set)
+  /// Per vertex the direction on the surface in which a SurfaceMap.Normal's first number leans, x, y, z, and 1 or -1: the
+  /// second leans along the normal crossed with it, times that. Or empty.
+  tangents:[double] (id: 7);
 }
 
 /// An image, decoded where it was imported: 8 bits of sRGB-encoded red, green and blue and of straight alpha per pixel,
-/// rows from the top, without padding. Or a picture of numbers, which nothing shows as colours: `channels` (1 to 4) a pixel
-/// in the same order, a number n being n / 65535. One of `pixels` and `numbers` is there.
+/// rows from the top, without padding. Where a SurfaceMap that is no colour uses it, its bytes are numbers from 0 to 1.
+/// Or a picture of numbers, which nothing shows as colours: `channels` (1 to 4) a pixel in the same order, a number n
+/// being n / 65535. One of `pixels` and `numbers` is there.
 table ImageData {
   width:uint (id: 0);
   height:uint (id: 1);
   pixels:[ubyte] (id: 2);
   numbers:[ushort] (id: 3);
   channels:ubyte (id: 4);  // of `numbers`; 0 with `pixels`
+}
+
+/// Values of a Column (package.fbs), row after row and in a row component after component: one of the two, the other empty.
+/// All are finite.
+table ColumnData {
+  singles:[float] (id: 0);
+  doubles:[double] (id: 1);
+}
+
+/// Rows of a Table, or the author's numbers of them (package.fbs Table.numbers, TableSamples.rows).
+table RowList {
+  rows:[uint] (id: 0);
 }
 
 /// A file of a shader's source. `path` is as an import finds it, with forward slashes (`noise/cells.slang` for

@@ -22,6 +22,7 @@
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
+#include "palladion/ir/output_transform.h"
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
@@ -90,11 +91,13 @@ bool drop_renderers_on_backend_errors(Gpu& g, std::uint32_t before);
 void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job);
 
 std::string preset_name(const W::RenderSettings* s);
+ir::OutputTransform output_name(const W::RenderSettings* s);  // JobError for a name there is none of
 /// Whether the preset is a finished video's, and not a quick look's. Where the request does not say, a finished video's
 /// samples have 10 bits, and its frames of 3D motion blur (owner's rulings, 2026-12-22).
 bool finished(const W::RenderSettings* s);
 std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
-void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false);
+/// JobError for an output beside sRGB too, except of `video`: a video of 10 bits, whose job says itself what it can make.
+void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false, bool video = false);
 inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false) {
   require_drawable(s, pkg.frame_size(), by_loop);
 }
@@ -102,6 +105,8 @@ inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames
 void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// The same of the look, where the request names one.
 void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s);
+/// The same of the output.
+void set_output(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
 /// The caller holds Gpu::use, for as long as it draws.
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);

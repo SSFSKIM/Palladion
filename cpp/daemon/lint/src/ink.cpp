@@ -284,6 +284,14 @@ bool ink_meets(const Contour& a, const Outline& A, const Contour& b, const Outli
          (crosses(a.points, b.points, b.box) || inside(B, a.points[0]) || inside(A, b.points[0]));
 }
 
+bool passes(const Outline& shape, const Point& p, double reach) {
+  for (const Contour& c : shape)
+    if (c.box.grown(reach).holds(Box{p[0], p[1], p[0], p[1]}))
+      for (std::size_t i = 0; i + 1 < c.points.size(); ++i)
+        if (distance(p, c.points[i], c.points[i + 1]) <= reach) return true;
+  return false;
+}
+
 bool strikes(const Contour& path, double half, const Contour& letter, const Outline& text) {
   Box middle = letter.box;
   const double ix = middle.width() / 5, iy = middle.height() / 5;

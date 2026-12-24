@@ -1,3 +1,4 @@
+#include "palladion/render/coverage2d/layer_read.h"
 #include "palladion/render/coverage2d/paint.h"
 
 #include <algorithm>
@@ -746,6 +747,11 @@ C4 colour_at(const Paint& p, const Paints& of, int px, int py) {
     for (size_t k = 0; k < 4; ++k) c[k] = fixed(v[p.what & PICTURE_COLOUR ? k : 3] * p.color[k]);
     return c;
   }
+  if (p.kind() == PAINT_LAYER) {
+    const auto v = of.pictures[p.gradient].layer->at(x, y);
+    for (size_t k = 0; k < 4; ++k) c[k] = fixed(v[p.what & PICTURE_COLOUR ? k : 3] * p.color[k]);
+    return c;
+  }
   if (p.kind() == PAINT_FIELD) return field_at(p.what, of.pictures.subspan(p.gradient), of.pictures, p.color[3], at_rest);
   if (p.kind() == PAINT_FORM) return form_at(of.forms[p.gradient], of.pictures, p.what, p.color[3], px, py, at_rest);
   if (p.kind() == PAINT_IMAGE) return image_at(of.pictures[p.gradient], p.color, x, y);
@@ -836,10 +842,10 @@ void PaintTable::put_pictures(std::byte* to) const {
     std::memcpy(to + s.own * 4, made->data(), made->size() * 4);
   }
 }
-std::array<uint64_t, PLACE_ADDRESSES> PaintTable::addresses(size_t picture, uint64_t own, std::span<const uint64_t> resident) const {
+std::array<uint64_t, PLACE_ADDRESSES> PaintTable::addresses(size_t place, uint64_t own, std::span<const uint64_t> resident) const {
   std::array<uint64_t, PLACE_ADDRESSES> out{};
   for (size_t k = 0; k < out.size(); ++k)
-    if (const uint32_t n = reads[picture][k]) {
+    if (const uint32_t n = reads[place][k]) {
       const Source& s = sources[n - 1];
       out[k] = s.resident ? resident[s.resident->range] + s.resident->offset : own + s.own * 4;
     }
@@ -885,9 +891,16 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
   }
   std::unordered_map<ir::Hash, uint32_t, NameHash> known;
   for (const auto& p : paints.pictures) {
+    // A layer has an empty place, so that a picture's place is where it stands among them (paint_field's and paint_form's words).
     auto& own = t.places.emplace_back(p.place);
     t.lists.push_back(p.list ? listed(*p.list) : 0);
+    t.pictures.push_back(uint32_t((t.places.size() - 1) * (PICTURE_WORDS / 4)));
     if (p.list && p.net) own[FIELD_NET] = t.nets[p.net - 1];
+    if (p.layer) {
+      const auto w = p.layer->table();
+      t.pictures.back() = place(w.size());
+      std::ranges::copy(w, t.words.begin() + ptrdiff_t(t.pictures.back() - row_words));
+    }
     auto& reads = t.reads.emplace_back();
     for (size_t k = 0; const auto& of : p.sources()) {
       uint32_t& to = reads[k++];
@@ -910,13 +923,13 @@ std::array<uint32_t, PAINT_WORDS> paint_row(const Paint& p, const Paints& of, co
   if (p.kind() == PAINT_SOLID) {
     for (size_t k = 0; k < 4; ++k) r[k] = tier0::to_fixed(p.color[k]);
     r[PAINT_KEEP] = std::bit_cast<uint32_t>(1.f - p.color[3]);
-  } else if (p.kind() == PAINT_PICTURE || p.kind() == PAINT_IMAGE) {
+  } else if (p.pictured()) {
     for (size_t k = 0; k < 4; ++k) r[k] = std::bit_cast<uint32_t>(p.color[k]);
-    r[PAINT_AT] = p.gradient * (PICTURE_WORDS / 4);
+    r[PAINT_AT] = t.pictures[p.gradient];
     if (p.net) r[PAINT_MORE] = t.nets[p.net - 1];
   } else if (p.kind() == PAINT_FIELD) {
     r[3] = std::bit_cast<uint32_t>(p.color[3]);
-    r[PAINT_AT] = t.lists[p.gradient], r[PAINT_MORE] = p.gradient * (PICTURE_WORDS / 4);
+    r[PAINT_AT] = t.lists[p.gradient], r[PAINT_MORE] = t.pictures[p.gradient];
   } else if (p.kind() == PAINT_FORM) {
     r[3] = std::bit_cast<uint32_t>(p.color[3]);
     r[PAINT_AT] = t.forms[p.gradient];

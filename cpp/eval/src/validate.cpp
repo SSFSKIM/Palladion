@@ -20,6 +20,7 @@
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lights.h"
 #include "palladion/eval/shaders.h"
+#include "palladion/eval/tables.h"
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
@@ -79,6 +80,7 @@ struct Context {
   const std::string* sink = nullptr;  // "Table.field" of the enclosing baked sink, if any
   std::uint32_t params = 0;  // the domain parameters an ExprRef here may read
   std::uint32_t components = 0;  // inside a Track: its property's component count
+  bool of_row = false;    // a Column's formula: a Column leaf may stand here
   bool captures = false;  // a ProgressClip's value, a WarpClip's map or a StepClip's step: a captured read may stand here
 
   /// "field.field[item].field<Member>"
@@ -115,7 +117,7 @@ class WalkPlan {
     std::vector<const Table*> members;           // Union: by type; null for one that leads to no expression
     std::optional<std::uint32_t> params;         // the parameters this field defines
     bool with_components = false;                // and the property's components
-    bool captures = false;
+    bool of_row = false, captures = false;
     std::string sink;
   };
   struct Table {
@@ -220,6 +222,7 @@ class WalkPlan {
       // Progress, then the current value's components (C3 AD7), and elapsed seconds (C3 AD13).
       if (t.name == "ProgressClip" && field == "value") out.params = 2, out.with_components = out.captures = true;
       if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
+      if (t.name == "Column" && field == "formula") out.params = 2, out.of_row = true;  // the row, its author's number
       // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
       if (t.name == "StepClip" && field == "step") out.params = 3, out.with_components = out.captures = true;
       t.fields.push_back(std::move(out));
@@ -267,6 +270,7 @@ void walk(const WalkPlan::Table& o, const flatbuffers::Table& t, Context ctx, co
     if (!c.sink && !f.sink.empty()) c.sink = &f.sink;
     if (f.params) c.params = *f.params + (f.with_components ? ctx.components : 0);
     c.captures = c.captures || f.captures;
+    c.of_row = f.of_row;
     switch (f.kind) {
       case WalkPlan::Field::Kind::Table: walk(*f.table, *held, c, visit); break;
       case WalkPlan::Field::Kind::Tables: {
@@ -846,6 +850,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
 // ------------------------------------------------------------------ surfaces coloured by value (C5)
 
 /// What a ColorBy holds (package.fbs). Its formula, an expression, is checked with the others.
+std::string shortest(double v);
+
 bool check_colors(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   using V = schema::SurfaceValue;
   const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
@@ -879,6 +885,63 @@ bool check_colors(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       }
       last = p.place();
     }
+  }
+  return ok;
+}
+
+/// What a surface's images are (package.fbs SurfaceMap). What a mesh must bring for them is its resource's (scene.cpp).
+bool check_maps(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  using M = schema::SurfaceMapKind;
+  const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+  bool ok = true;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const auto refuse = [&](const std::string& what, const ir::DiagnosticCode& code) {
+      Context ctx;
+      ctx.node = i;
+      locate(d.add(code, "node " + std::to_string(i) + what), pkg, ctx);
+      ok = false;
+    };
+    const auto invalid = [&](const std::string& what) { refuse(what, ir::code("SURFACE_MAP_INVALID")); };
+    const schema::Surface* s = nodes->Get(i)->kind_as_Surface();
+    if (!s) continue;
+    std::int32_t last = -1;
+    for (std::uint32_t k = 0; s->maps() && k < s->maps()->size(); ++k) {
+      const schema::SurfaceMap& m = *s->maps()->Get(k);
+      if (m.kind() > M::MAX || std::int32_t(m.kind()) <= last) {
+        invalid(" has an image of no kind there is, two of a kind, or images out of the order of their kinds");
+        break;
+      }
+      last = std::int32_t(m.kind());
+      const std::string what = "'s " + std::string(schema::EnumNameSurfaceMapKind(m.kind())) + " image ";
+      const schema::PaintUse* use = m.paint();
+      if (!use || use->node() >= nodes->size()) {
+        invalid(what + "names no definition");
+        continue;
+      }
+      const schema::ImagePaint* image = nodes->Get(use->node())->kind_as_ImagePaint();
+      if (!image) {
+        refuse(what + "is a " + schema::EnumNameNodeKind(nodes->Get(use->node())->kind_type()) +
+                   "; of the paints only an ImagePaint can lie on a surface yet", ir::code("PAINT_UNSUPPORTED"));
+        continue;
+      }
+      if (image->tinted() || use->unit() != schema::PaintUnit::User) invalid(what + "is tinted, or lies in a box: a surface has neither");
+      if (use->place())
+        for (const double v : *use->place()->m())
+          if (!std::isfinite(v)) {
+            invalid(what + "has a place that is not finite");
+            break;
+          }
+      const bool leans = m.kind() == M::Normal, shades = m.kind() == M::Occlusion;
+      if (!(m.strength() >= 0) || !std::isfinite(m.strength()) || (shades && m.strength() > 1) || (!leans && !shades && m.strength() != 1))
+        invalid(what + "has a strength of " + shortest(m.strength()) + (leans ? "; one is 0 or more" : shades ? "; one is from 0 to 1" : ", which only a normal and an occlusion have"));
+      if (m.alpha() && m.kind() != M::Color) invalid(what + "gives an alpha, which only a Color does");
+      if (m.uv_set() > (s->source_as_MeshResource() ? 1 : 0)) invalid(what + "lies by a set of coordinates the surface does not have");
+      if (m.kind() == M::Color && s->color_by()) invalid(what + "stands beside a colour by value, which is the surface's colour");
+    }
+    const bool cuts = last == std::int32_t(M::Cut);
+    if (cuts ? !(s->cut() > 0 && s->cut() <= 1) : s->cut() != 0)
+      invalid(cuts ? " is cut out where an opacity is below " + shortest(s->cut()) + ", which is not over 0 and at most 1"
+                  : std::string(" has a cut and no Cut image"));
   }
   return ok;
 }
@@ -1713,6 +1776,7 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::ShaderValue:
       case schema::NodeKind::FieldPaint:
       case schema::NodeKind::FieldSet:
+      case schema::NodeKind::Table:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:
         break;
@@ -2204,8 +2268,10 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_property_kinds(pkg, diagnostics) && members;
   members = check_paints(pkg, diagnostics) && members;
   members = check_colors(pkg, diagnostics) && members;
+  members = check_maps(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;
   members = check_shaders(pkg, diagnostics) && members;
+  members = check_tables(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)
@@ -2226,6 +2292,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     diagnostics.add(ir::code("PACKAGE_INVALID"), error);
     return false;
   }
+  if (!check_column_reads(pkg, graph, diagnostics)) return false;
   // Binding times through reads (reads.h), and the order they need: a cycle of
   // reads is EXPR_READ_CYCLE.
   auto through = facts_through_reads(pkg, graph, to.facts, diagnostics);
@@ -2249,6 +2316,17 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
       holds_capture[i] = h;
     }
   }
+  // The same of a value of a table: 1 where it names its row, 2 where it is of the row that is worked out there.
+  std::vector<char> holds_column;
+  if (comp->column_reads() && comp->column_reads()->size()) {
+    holds_column.assign(graph.nodes.size(), 0);
+    for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
+      const ExprNode& n = graph.nodes[i];
+      char h = n.op != ExprOp::Column ? 0 : n.a == kNone ? 2 : 1;
+      for (std::uint32_t o : n.operands()) h |= holds_column[o];
+      holds_column[i] = h;
+    }
+  }
   const auto visit = [&](std::span<const std::uint32_t> outputs, const Context& ctx) {
     auto invalid = [&](const std::string& what) {
       ir::Diagnostic& d = diagnostics.add(ir::code("PACKAGE_INVALID"), ctx.path() + ": " + what);
@@ -2267,6 +2345,17 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
             return invalid("expression node " + std::to_string(o) + " holds Composition.reads[" + std::to_string(r) +
                            "], a captured read, which is taken at a clip's start: valid only in a ProgressClip's "
                            "value, a WarpClip's map or a StepClip's step");
+      }
+    if (!holds_column.empty() && !ctx.of_row)
+      for (std::uint32_t o : outputs) {
+        if (!holds_column[o]) continue;
+        const bool none = holds_column[o] & 2;
+        ir::Diagnostic& d = diagnostics.add(none ? ir::code("TABLE_INVALID") : ir::code("NOT_DRAWN_YET"),
+                                            ctx.path() + (none ? " reads a table's column of the row that is worked out, and none is here: name the row"
+                                                               : " reads a row of a table, which only a formula of a table's column does yet"));
+        locate(d, pkg, ctx);
+        ok = false;
+        return;
       }
     for (std::uint32_t o : outputs) {
       const NodeFacts& f = facts[o];

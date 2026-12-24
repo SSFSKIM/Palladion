@@ -197,7 +197,7 @@ struct Oracle {
     for (int a = 0; a < 3; ++a) eye[a] = f.view3d.steps[0].camPos[a];
     for (const U draw : f.view3d.opaque) {
       const DrawRecord& r = f.view3d.records[draw];
-      const auto* mesh = flatbuffers::GetRoot<schema::MeshData>(meshes(f.source->scene3->draws[draw].mesh).data());
+      const auto* mesh = flatbuffers::GetRoot<schema::MeshData>(meshes(f.source->scene3->draw(draw).mesh).data());
       const auto& p = *mesh->positions();
       const auto& at = *mesh->indices();
       for (U t = 0; t < at.size(); t += 3) {
@@ -346,7 +346,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
           if (shade < .95) fail(px, py, "its shading normal is another's");
           if (g.depth < nearest * (1 - 2e-4) || g.depth > farthest * (1 + 2e-4)) fail(px, py, "its depth is past its samples'");
           if (dot(flat, oracle.eye - at) < 0) fail(px, py, "its flat normal looks away");
-          const bool lit = read.data->source->scene3->draws[g.draw].domain == schema::RadiometricDomain::SceneReferred;
+          const bool lit = read.data->source->scene3->draw(g.draw).domain == schema::RadiometricDomain::SceneReferred;
           if (bool(g.lit) != lit) fail(px, py, "whether it is lit");
           unlit += !lit;
           double middle[2]{};

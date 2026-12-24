@@ -246,6 +246,7 @@ std::vector<std::uint8_t> overlay_pdl(const S::FrameSnapshot& snap, const Resour
   if (step && step->groups() && step->groups()->size()) refuse("overlay.steps[0]", "groups of draws that show as one");
   std::vector<std::uint8_t> verbs;
   std::vector<double> local;  // x, y in path-local units
+  std::vector<float> widths;  // a stroke's at each point, or none
   std::vector<float> px;
   for (std::size_t di = 0; di < n; ++di) {
     const S::Draw2D* d = step->draws()->Get(std::uint32_t(di));
@@ -261,6 +262,7 @@ std::vector<std::uint8_t> overlay_pdl(const S::FrameSnapshot& snap, const Resour
 
     verbs.clear();
     local.clear();
+    widths.clear();
     if (const S::PathGeometry* g = d->geometry_as_PathGeometry()) {
       if (!g->path()) refuse(at, "names no path resource");
       ir::Hash h;
@@ -273,11 +275,13 @@ std::vector<std::uint8_t> overlay_pdl(const S::FrameSnapshot& snap, const Resour
       if (pd->verbs()) verbs.assign(pd->verbs()->begin(), pd->verbs()->end());
       if (pd->points()) local.assign(pd->points()->begin(), pd->points()->end());
       if (local.size() % 2) refuse(at, "its PathData has an odd number of coordinates");
+      if (pd->widths()) widths.assign(pd->widths()->begin(), pd->widths()->end());
       ++st.resource_paths;
     } else if (const S::InlinePath* g = d->geometry_as_InlinePath()) {
       if (g->verbs()) verbs.assign(g->verbs()->begin(), g->verbs()->end());
       if (g->points())
         for (const S::Vec2f* p : *g->points()) local.insert(local.end(), {double(p->x()), double(p->y())});
+      if (g->widths()) widths.assign(g->widths()->begin(), g->widths()->end());
       ++st.inline_paths;
     } else {
       refuse(at, "no geometry");
@@ -306,6 +310,7 @@ std::vector<std::uint8_t> overlay_pdl(const S::FrameSnapshot& snap, const Resour
       style.cap = cap(sk->cap(), at);
       style.join = join(sk->join(), at);
       style.miter_limit = sk->miter_limit();
+      style.widths = widths;
       std::vector<curve::Verb> cv(verbs.size());
       std::transform(verbs.begin(), verbs.end(), cv.begin(), [](std::uint8_t v) { return curve::Verb(v); });
       std::vector<curve::Point> cp(px.size() / 2), lp(px.size() / 2);
