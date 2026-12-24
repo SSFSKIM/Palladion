@@ -33,6 +33,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
 #include "palladion/perf/w3d.h"
+#include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/regions/reference.h"
 #include "palladion/render/regions/counters.h"
@@ -352,6 +353,7 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
 // under the ordinary view key. Only replace the quad in the CPU upload.
 void register_plane_trial(Registry& r) {
   exprnodes::ensure_streams_form(r);
+  coverage2d::ensure_layer_form(r);
   Registry base = r;
   register_view3d(base);
   for (const auto& item : base.implementations()) {
@@ -384,6 +386,7 @@ enum class Arithmetic { Pinned, Default };
 // boundary moves, so missing geometry cannot explain the lost column.
 void register_poison(Registry& r, bool shrink) {
   exprnodes::ensure_streams_form(r);
+  coverage2d::ensure_layer_form(r);
   Registry source = r;
   register_view3d(source, ViewStorage::Recyclable, CountLinks::Granted, TileResolve::Never);  // the box is what it moves
   for (const auto& item : source.implementations()) {
@@ -402,6 +405,7 @@ void register_poison(Registry& r, bool shrink) {
 // their own pre-sized bounds, even though the capacity ID is shared.
 void register_short_view(Registry& r, U step, ViewStorage storage) {
   exprnodes::ensure_streams_form(r);
+  coverage2d::ensure_layer_form(r);
   Registry source = r;
   register_view3d(source, storage);
   for (const auto& item : source.implementations()) {
@@ -460,6 +464,7 @@ auto project_cold(const SizeContext& c, const F& calculate, bool requested, bool
 
 void register_projection(Registry& r, ViewStorage storage, CountLinks counts) {
   exprnodes::ensure_streams_form(r);
+  coverage2d::ensure_layer_form(r);
   Registry source = r;
   register_view3d(source, storage, counts);
   const bool requested = counts == CountLinks::Requested;
@@ -940,7 +945,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   } else if (cycle.audit) {
     tail_control::register_capture(r, counts);
   } else {
-    register_view3d(r, storage, counts, TileResolve::PerFrame, cycle.in_tiles ? Layers::TileMemory : Layers::Lists);
+    register_view3d(r, storage, counts, TileResolve::PerFrame, false, cycle.in_tiles ? Layers::TileMemory : Layers::Lists);
   }
   if (cycle.tail != tail_control::Trial::Off) register_other_tail_sort(r, counts);
   if (arithmetic == Arithmetic::Default) {

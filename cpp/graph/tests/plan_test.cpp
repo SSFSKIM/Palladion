@@ -312,6 +312,27 @@ TEST(Fusion, ACacheWriteRootsTheOutputAndKeepsNoPicture) {
   }
 }
 
+// Read through a port of whole pictures (PortDecl::other_contexts), a product of a kind that shares nothing is asked of
+// the store, and no form takes it from its reader. Through any other port both plans are as they were.
+TEST(Fusion, NeverThroughAPortThatReadsWholePictures) {
+  for (bool apart : {false, true}) {
+    World w;
+    NodeKind over = *w.r.kind("t.offset");
+    over.id = "t.over";
+    over.inputs[0].other_contexts = apart;
+    ASSERT_TRUE(w.r.add_kind(over));
+    std::string e;
+    ASSERT_TRUE(w.r.add_implementation(impl("t.over", "t.over", "", w.r.implementation("t.offset", "t.offset")->forms, generic), &e)) << e;
+    for (DeviceClass c : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) ASSERT_TRUE(w.r.prefer("t.over", c, {"t.over"}, &e)) << e;
+    fused(w.r, "t.fuse.tint_over", {{"t.tint", "t.tint", 0}, {"t.over", "t.over", 0}});
+    const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.over", amount(0.5f)}}), w.preset(), w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    EXPECT_EQ(std::ranges::count(chain_ids(*p.plan), "t.fuse.tint_over"), apart ? 0 : 1);
+    const PlanNode& tinted = p.plan->nodes[node_of(p, "t.tint")];
+    EXPECT_EQ(p.plan->products[*tinted.main].storage, apart ? Storage::Shared : Storage::Local);
+  }
+}
+
 /// fill -> tint (at "tinted") -> offset -> t.temporal, which reads "tinted" at -1 when `other`: the previous frame's tint,
 /// a node of this graph at frame -1 (with its own fill), of colour `prev` (equal to this frame's in a still scene).
 Graph read_by_other_frame(const RegistrySnapshot& r, bool other, float prev = 0.7f) {
@@ -682,7 +703,7 @@ std::vector<SlotRef> nothing(std::span<const NodeShape>) { return {}; }
 
 /// The whole flat frame, overlay to output, with the ports its composite needs absent.
 std::vector<ChainLink> flat_chain(std::vector<std::uint32_t> absent) {
-  return {{"engine.overlay2d", "standin.tier0", 0},
+  return {{"engine.overlay2d", "standin.tier0", 0, 0, {0, 1}},
           {"engine.composite", "standin.composite", 1, 1, std::move(absent)},
           {"engine.out.rgba8", "standin.encode", 0}};
 }
@@ -1274,7 +1295,8 @@ std::string hash_before_band_bytes(const Plan& p) {
 /// element each: pinned at the commit before a kind could declare which elements' ids it reads. A compatibility test,
 /// which passes there as here (the plan's hash taken without band_bytes, dispatch_ns and the estimates, which came
 /// later).
-/// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved.
+/// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved. Re-pinned when
+/// engine.overlay2d gained its list of kept layers: the same for the overlay.
 TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
   std::vector<std::string> got;
   const auto pin = [&](const std::string& name, World& w, const Graph& g, const ResolvedPreset& pr) {
@@ -1297,8 +1319,8 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
                      "shared chain b4f12bb5d40e48c7 5312d87bf6c7aa74",
                      "three segments 68709ffa32e753d0 44fecbb00034b26e",
                      "ids chain 3efcb2e2dcb0784a be5a17a46cbd6c4f",
-                     "today 2d with ids 210b795542c0b58d 1474e4d3a48673e3",
-                     "today 3d at one step with ids bf891a9dc733ea47 13dc5636bb622579",
+                     "today 2d with ids b18ab66502a9223e 1dbf6f12ac831073",
+                     "today 3d at one step with ids 7778c595477fce27 c1f1db2dfe42e253",
                  }));
   // At eight steps with no ids asked for, the plan is as before too. Every value here is main's own, printed by the
   // same graphs at main without this change (3885a2a97): the plan print's tuning line carries main's stream_steps. Re-pinned
@@ -1306,7 +1328,7 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
 // plan print changed, and the shape hashes of graphs holding that node with them.
   const Planned eight = plan_of(built(today_3d(*s.snapshot(), 8)), s.preset({}, 8), s.r);
   ASSERT_TRUE(eight.plan) << eight.error;
-  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "95c19720f42c4ccc");
+  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "ea211508231d0596");
 }
 
 // A slot declared lifetime-local (SlotTemplate::lifetime_local) is marked in the plan's print, so the plan's hash
@@ -1566,7 +1588,8 @@ std::vector<FirstSameCase> first_same_cases() {
 /// Re-pinned with output kinds: the three graphs over today's kinds hold engine.out.rgba8 where they held engine.encode
 /// (their shape hash, plan hash, and the memo key's preset part, whose test line names the output kind, moved), and
 /// the registry's content changed in both worlds (the memo key's registry part).
-/// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved.
+/// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved. And the same when
+/// engine.overlay2d gained its list of kept layers.
 /// Re-pinned with engine.out.surface10: the registry's content alone.
 /// Schema 39 moved the preset part.
 /// Re-pinned with the look film as the presets' own view transform: the memo key's preset part moved, nothing else.
@@ -1591,9 +1614,9 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   // `dispatch_ns` joined the tuning and the registry's tuning names (the memo key's tuning and registry parts moved);
   // the plan hash is taken without it and without the passes' estimates, and holds, as do the shape and preset parts.
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view f9958bcb2df149b3 key f9958bcbab33b9b77aa385d35eefe0d7 3ae8b6ff456cf85f",
-                     "today 3d at eight steps 9f4b515706746dd8 key 9f4b5157ab33b9b77aa385d35eefe0d7 95c19720f42c4ccc",
-                     "partial repeat 73fe4598f5680e6f key 73fe4598ab33b9b77aa385d35eefe0d7 f3b9f62c1e5c797c",
+                     "moving overlay, one view 207862e9f777753a key 207862e9ab33b9b77aa385d3db758f87 cf98db4399a58b59",
+                     "today 3d at eight steps 7e26f27936d3b3ca key 7e26f279ab33b9b77aa385d3db758f87 ea211508231d0596",
+                     "partial repeat 2ef71a6609c989cd key 2ef71a66ab33b9b77aa385d3db758f87 d99b6b570fa2a527",
                      "other frames, still 373907566b37022b key 373907563f4f26fd7aa385d35691c4dc 839c7032862f8dd7",
                  }));
 }
@@ -1751,6 +1774,7 @@ TEST(Registry, TheContentHashCoversAKindsWholeDeclaration) {
       {"a list port", [](NodeKind& k) { k.inputs[0].list = true; }},
       {"an optional port", [](NodeKind& k) { k.inputs[0].optional = true; }},
       {"a port that reads other frames", [](NodeKind& k) { k.inputs[0].other_frames = k.inputs[0].optional = true; }},
+      {"a port that reads whole pictures", [](NodeKind& k) { k.inputs[0].other_contexts = true; }},
       {"which elements' ids a port reads", [](NodeKind& k) { k.inputs[0].ids_reads = IdsRead::First; }},
       {"a shape parameter", [](NodeKind& k) { k.params[0].shape = true; }},
       {"a parameter's name", [](NodeKind& k) { k.params[0].name = "gain2"; }},

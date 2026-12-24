@@ -113,7 +113,7 @@ struct TileFacts {
 // is opened for it (DeviceOptions::rays); the calls work where `enabled` says so and are refused by name everywhere
 // else. A pass that asks rays states the need as a predicate over `enabled` when its preset is resolved.
 //  - Vulkan: VK_KHR_acceleration_structure and VK_KHR_ray_query, with their features.
-//  - Metal: not built, so never supported.
+//  - Metal: MTLDevice supportsRaytracing.
 //  - The trace device supports it on both classes.
 struct RayFacts {
     bool supported = false;       // the device can, whether or not it was opened for it
@@ -124,6 +124,7 @@ struct RayFacts {
     uint32_t maxGeometries = 0;   // sets of triangles in one bottom-level structure
     uint64_t maxTriangles = 0;    // in one bottom-level structure
     uint64_t maxInstances = 0;    // in one top-level structure
+    bool setTransforms = false;   // TriangleDesc::transformed. Metal: no (matrices by their rows need Apple9).
     bool operator==(const RayFacts&) const = default;
 };
 

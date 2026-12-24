@@ -332,6 +332,7 @@ class CaptureEncoder final : public gpu::PassEncoder {
   void bump(const gpu::BumpPool&) override {}
   void buildBottom(std::span<const gpu::BottomBuild>) override {}
   void buildTop(const gpu::TopBuild&) override {}
+  void references(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void compactedSizes(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void compact(const gpu::StructurePlace&, const gpu::StructurePlace&) override {}
   void* native() override { return nullptr; }
@@ -792,7 +793,7 @@ class Source final : public JobSource {
   std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
     while (open_ && pos >= from_ && !*open_) std::this_thread::sleep_for(50us);
     auto d = std::make_shared<Described>();
-    d->context = test::frame_context(pos);
+    d->contexts = {test::frame_context(pos)};
     d->graph = g_;
     d->canonical = c_;
     d->plan = p_;

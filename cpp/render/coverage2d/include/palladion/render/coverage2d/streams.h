@@ -25,8 +25,8 @@
 //           record's kHasComplex alone does not put a tile here, since two
 //           edged entries set it even where no pixel is complex.
 //
-// Empty, flat, edged, few and many tiles together are all the frame's tiles,
-// once each; the last three lists are one after another.
+// Empty, flat, edged, few and many tiles together are all the
+// frame's tiles, once each; the last three lists are one after another.
 // Where the lists begin is not in the stream; the node pushes it.
 #pragma once
 #include "palladion/render/coverage2d/cpu.h"
@@ -63,7 +63,7 @@ struct ListWork {
 struct TileLists {
   uint32_t width = 0, height = 0, tiles_x = 0;
   TileList empty, flat, values, edged, few, many, complex, few_complex, many_complex;
-  ListWork edged_work, complex_work;  // of all three lists
+  ListWork edged_work, complex_work;  // of the first three lists, and of the last
   uint64_t level_entries = 0;         // more in the few and many: a tile's entries and batch entries, by its levels, 2 at least
   uint64_t most_level_entries = 0;    // of one tile
   std::vector<uint32_t> tiles;  // the stream

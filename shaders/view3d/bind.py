@@ -228,6 +228,17 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     emit("view_shade", ids + "#define VIEW_RESOLVE\n" + shallow)
     emit("view_shaded_lists", ids + "#define VIEW_RESOLVE\n" + lists)
     emit("view_opaque_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
+    # The same where some of the surfaces are opaque tiles of cards' pictures, and what draws those and the others.
+    emit("view_shade_cards", ids + "#define VIEW_CARDS\n#define VIEW_RESOLVE\n" + shallow)
+    layout = here / "../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"
+    emit("layer_layout", layout.read_text())
+    emit("coverage2d_layer", replace((here / "../coverage2d/coverage2d_layer.slang").read_text(),
+                                     '"../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"', '"layer_layout.slang"'))
+    emit("card_picture", (here / "card_picture.slang").read_text())
+    emit("flat_walk", (here / "flat_walk.slang").read_text())
+    emit("sort_cards", (here / "sort_cards.slang").read_text())
+    tiles = (here / "card_tiles.slang").read_text()
+    emit("view_card_ids", tiles)
     # The same two over a view's surfaces and lamps' light (lit.slang).
     emit("view_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n" + shallow)
     emit("view_opaque_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)

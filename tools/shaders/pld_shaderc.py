@@ -395,6 +395,33 @@ def build_layout(module: str, spv_refl: dict, msl_refl: dict | None, interface: 
 
 # ----------------------------------------------------------------------------------------------- MSL patches
 
+def asks_rays(words: list[int]) -> bool:
+    """Whether a module's SPIR-V has ray queries (OpCapability RayQueryKHR)."""
+    return any(op == 17 and args[0] == 4472 for _, op, args in spirv_instructions(words))
+
+
+RAY_FLAGS = "raytracing::intersection_params _slang_ray_flags_to_intersection_params(uint flags){"
+RAY_PARAMS = "raytracing::intersection_params params;\n"
+
+
+def patch_ray_flags(text: str, module: str) -> str:
+    """Slang 2026.23.1's helper that turns RAY_FLAG_* into Metal's intersection_params passes over
+    RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH (0x04): a query that asks only whether anything is hit then looks for the
+    nearest hit, the same answer later. The line it lacks is added."""
+    start = text.find(RAY_FLAGS)
+    if start < 0:
+        return text
+    end = text.find("return params;", start)
+    if end >= 0 and "accept_any_intersection" in text[start:end]:
+        return text
+    at = text.find(RAY_PARAMS, start)
+    if at < 0 or end < at:
+        raise ShaderError(f"{module}: Slang's helper for the flags of a ray query has another form: see patch_ray_flags")
+    at += len(RAY_PARAMS)
+    return (text[:at] + "                if (flags & 0x04) /* RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH */\n"
+            "                    params.accept_any_intersection(true);\n" + text[at:])
+
+
 def patch_msl(text: str, module: str, entry_patches: dict, binding_patches: dict, groups: list,
               cross: bool = False) -> str:
     """The MSL patches, on Slang's MSL. On SPIRV-Cross's MSL of one entry point (cross), they are checked instead:
@@ -1255,7 +1282,9 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
                           f"none (only patches that name an entry point apply)")
     run(common + ["-target", "spirv", "-o", str(spv), "-reflection-json", str(refl), "-depfile", str(dep)], base)
     if "metal" in targets:
-        run(common + ["-target", "metal", "-o", str(msl), "-reflection-json", str(mrefl)], base)
+        # With no capability named, Slang 2026.23.1 takes RayDesc for a type Metal has, and defines none.
+        named = ["-capability", "metal"] if asks_rays(spirv_words(spv.read_bytes())) else []
+        run(common + named + ["-target", "metal", "-o", str(msl), "-reflection-json", str(mrefl)], base)
     else:
         msl.write_text("")
     version = run([slangc, "-version"]).strip()
@@ -1278,7 +1307,7 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
     if METAL_ENTRY_RE.search(source) and not files:
         raise ShaderError(f"{name}: a Metal entry, and no `//! metal <file>`")
     if "metal" in targets:
-        msl_text = patch_msl(msl.read_text(), name, entry_patches, {}, [])
+        msl_text = patch_ray_flags(patch_msl(msl.read_text(), name, entry_patches, {}, []), name)
         for f in files:
             if not f.is_file():
                 raise ShaderError(f"{name}: no Metal file {f.name}")

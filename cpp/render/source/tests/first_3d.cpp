@@ -203,8 +203,8 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
     expected.push_back(value->digest);
     auto desc = source->describe(0, pos);
     require(desc->refusal.empty(), desc->refusal);
-    require(desc->residents && desc->residents->size() && desc->context->producers.view &&
-            desc->context->description->digest == expected.back(), "preflight differs from N1");
+    require(desc->residents && desc->residents->size() && desc->contexts[0]->producers.view &&
+            desc->contexts[0]->description->digest == expected.back(), "preflight differs from N1");
   }
   std::cerr << "package=" << scene->package_hash().hex() << " preset=" << job.preset->key.hex()
             << " preview 4x AgX sRGB " << format.width << 'x' << format.height << " shutter_steps=" << steps
@@ -214,7 +214,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   auto head = source->describe(0, 0);
   auto tail = last.get();
   require(head->refusal.empty() && tail->refusal.empty() &&
-          head->context->description->digest == expected.front() && tail->context->description->digest == expected.back()
+          head->contexts[0]->description->digest == expected.front() && tail->contexts[0]->description->digest == expected.back()
           && head->frameKey != tail->frameKey, "position order changed a frame or its key");
   head.reset();
   tail.reset();

@@ -35,6 +35,8 @@ struct ChunkFile {
   std::span<const ir::Hash> keys;     // of its frames: equal ones show the same picture
   std::vector<W::ChunkFrameSource> sources;  // where each frame came from: draw() writes it
   std::uint32_t package = 0;          // of the request's
+  // Where not empty, `count` frames each made of two pictures (mixed.h), and `first` and `package` say nothing.
+  std::span<const W::MixedFrame> mixed;
 };
 
 struct ChunkCounts {
@@ -78,7 +80,18 @@ struct ChunkAsk {
   const W::RenderSettings* settings;
   std::string sink;  // "hardware" or "readback"
   std::uint32_t bits = 8;  // of the video's samples: 8, 10 for the loop's hardware sink alone, or 0 for path_of's choice
+  bool mixed = false;      // some of its frames are made of two pictures: the loop's alone
+  bool passages = false;   // it is a shot of a film that has such frames
 };
+// Whether the loop is the first asked for a request that names no renderer.
+struct Usual {
+  bool needed = false;             // it alone draws what a package holds, or the bits asked for
+  bool cache_write = false;        // the frame cache is the present renderer's
+  bool sooner_by_present = false;  // of every package
+  // A passage takes both its pictures from the loop, and is refused beside a shot of the other's: time is no reason here.
+  bool passages = false;
+};
+inline bool the_loops(const Usual& u) { return u.needed || !(u.cache_write || (u.sooner_by_present && !u.passages)); }
 std::unique_ptr<ChunkPath> present_chunks(const ChunkAsk&);
 std::unique_ptr<ChunkPath> loop_chunks(const ChunkAsk&);
 
