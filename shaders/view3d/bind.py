@@ -106,7 +106,7 @@ uint coverAt(uint triangle, float4 pos) {
     emit("shading", "#pragma once\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "corners", "images"):
+    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "corners", "images", "surface_image"):
         emit(name, (here / f"{name}.slang").read_text())
     opaque = replace(read("opaque"), "    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    wearAt(d, i);\n")
     opaque = opaque.replace("i.draw", "gScene.draw") + """

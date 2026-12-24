@@ -181,6 +181,9 @@ void normalized(float* dst, double x, double y, double z) {
   }
 }
 
+// ir::OpenLight's slopes: by axis, then colour.
+float& slope_at(StepUniforms& u, size_t k) { return k < kMaxLights ? u.lightDir[k][3] : u.env[3]; }
+
 StepUniforms lighting(const scene::Scene3& s, const scene::View& view, uint32_t step, double exposure, uint32_t width, uint32_t height) {
   StepUniforms u{};
   u.size[0] = width;
@@ -189,7 +192,7 @@ StepUniforms lighting(const scene::Scene3& s, const scene::View& view, uint32_t 
   const auto open = ir::OpenLight::of(s.sky.at(step), s.fill.at(step));  // lit.h has what differs by side and what arrives
   for (size_t c = 0; c < 3; ++c) {
     u.env[c] = float(open.level[c] * exposure);
-    u.lightDir[c][3] = float(open.slope[c] * exposure);
+    for (size_t axis = 0; axis < 3; ++axis) slope_at(u, 3 * axis + c) = float(open.slope[axis][c] * exposure);
     u.background[c] = round_half(float(srgb_decode(view.background[c])));
   }
   for (size_t l = 0; l < s.lamps.size(); ++l) {
@@ -326,7 +329,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     AroundLight a{};
     for (size_t c = 0; c < 3; ++c) {
       a.overhead[c] = float(double(sky.overhead[c]) * exposure), a.horizon[c] = float(double(sky.horizon[c]) * exposure);
-      a.ground[c] = float(double(sky.ground[c]) * exposure), a.fill[c] = float(double(fill[c]) * exposure);
+      a.ground[c] = float(double(sky.ground[c]) * exposure), a.fill[c] = float(double(fill.color[c]) * exposure), a.lean[c] = fill.lean[c];
     }
     p.around.push_back(a);
   }
@@ -354,7 +357,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       entries += uint32_t(maps.size()) + 1;
     }
   p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
-  if (entries && p.record_count > (1u << 24) / kImagesARecord) throw std::invalid_argument("view3d: too many images on surfaces");
+  if (entries && p.record_count > (1u << (32 - kFirstImageFrom)) / kImagesARecord) throw std::invalid_argument("view3d: too many images on surfaces");
   p.records.resize(size_t(p.steps3d) * p.record_count);
   for (uint32_t k = 0; k < p.steps3d; ++k)
     for (const auto& on : p.images) {
@@ -406,8 +409,8 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       r.meta[2] = i;
     }
     for (const auto& on : p.images) {
-      for (const scene::SurfaceMap& m : s.draws[on.draw].maps) records[on.draw].meta[0] |= 4u << uint32_t(m.kind);
-      records[on.draw].meta[0] |= on.first << 8;
+      for (const scene::SurfaceMap& m : s.draws[on.draw].maps) records[on.draw].meta[0] |= 1u << kImageKindsFrom << uint32_t(m.kind);
+      records[on.draw].meta[0] |= on.first << kFirstImageFrom;
     }
 
     // All glyphs of a card share its depth at a sample, so its layers tie exactly. Compose
@@ -445,14 +448,17 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
 // The steps' mean light, for one picture of a scene in which nothing else changes.
 void add_mean_light(PreparedView& p) {
   StepUniforms mean = p.steps[0];
-  double env[3]{}, slope[3]{}, e[kMaxLights][3]{};
+  double env[3]{}, slope[9]{}, e[kMaxLights][3]{};
+  for (StepUniforms& u : p.steps)
+    for (size_t k = 0; k < 9; ++k) slope[k] += slope_at(u, k);
+  for (size_t k = 0; k < 9; ++k) slope_at(mean, k) = float(slope[k] / p.steps3d);
   for (const StepUniforms& u : p.steps)
     for (size_t c = 0; c < 3; ++c) {
-      env[c] += u.env[c], slope[c] += u.lightDir[c][3];
+      env[c] += u.env[c];
       for (size_t l = 0; l < p.lights; ++l) e[l][c] += u.lightE[l][c];
     }
   for (size_t c = 0; c < 3; ++c) {
-    mean.env[c] = float(env[c] / p.steps3d), mean.lightDir[c][3] = float(slope[c] / p.steps3d);
+    mean.env[c] = float(env[c] / p.steps3d);
     for (size_t l = 0; l < p.lights; ++l) mean.lightE[l][c] = float(e[l][c] / p.steps3d);
   }
   for (size_t l = 0; l < p.lights; ++l)
@@ -463,12 +469,12 @@ void add_mean_light(PreparedView& p) {
       }
   p.steps.push_back(mean);
   if (!p.around.empty()) {
-    using Words = std::array<float, 16>;
-    std::array<double, 16> sum{};
+    using Words = std::array<float, sizeof(AroundLight) / 4>;
+    std::array<double, sizeof(AroundLight) / 4> sum{};
     for (const AroundLight& a : p.around)
-      for (size_t k = 0; k < 16; ++k) sum[k] += std::bit_cast<Words>(a)[k];
+      for (size_t k = 0; k < sum.size(); ++k) sum[k] += std::bit_cast<Words>(a)[k];
     Words all;
-    for (size_t k = 0; k < 16; ++k) all[k] = float(sum[k] / p.steps3d);
+    for (size_t k = 0; k < sum.size(); ++k) all[k] = float(sum[k] / p.steps3d);
     p.around.push_back(std::bit_cast<AroundLight>(all));
   }
   p.records.resize(p.records.size() + p.record_count);

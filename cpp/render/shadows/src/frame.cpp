@@ -8,6 +8,7 @@
 #include <string>
 
 #include "palladion/render/rays/rays.h"
+#include "palladion/render/view3d/view.h"
 
 namespace palladion::render::shadows {
 namespace {
@@ -33,10 +34,6 @@ void onto_disc(float (&p)[2]) {
   const bool wide = std::abs(x) > std::abs(y);
   const double r = wide ? x : y, turn = wide ? kQuarter * (y / x) : 2 * kQuarter - kQuarter * (x / y);
   p[0] = float(r * std::cos(turn)), p[1] = float(r * std::sin(turn));
-}
-
-bool translucent_caster(const scene::Draw3& d) {
-  return d.casts_shadows && d.translucent && d.domain == schema::RadiometricDomain::SceneReferred;
 }
 
 }  // namespace
@@ -118,17 +115,8 @@ void put_glass(const rays::FrameData* data, Frame& f) {
   std::ranges::copy(box.lo, f.glass_lo), std::ranges::copy(box.hi, f.glass_hi);
 }
 
-std::uint32_t takes(float opacity) {
-  const double by = 1 - std::clamp(double(opacity), 0., 1.);
-  constexpr double kHalf = 1 << 20, kAll = 1 << 30;
-  return std::uint32_t(by > 0 ? std::min(std::round(-std::log2(by) * kHalf), kAll) : kAll);
-}
-std::vector<std::uint32_t> taken_by(const scene::Scene3& s) {
-  if (std::ranges::none_of(s.draws, translucent_caster)) return {};
-  std::vector<std::uint32_t> out;
-  out.reserve(s.draws.size());
-  for (const scene::Draw3& d : s.draws) out.push_back(translucent_caster(d) ? takes(d.material.base_color[3]) : 0);
-  return out;
+view3d::Takes taken_by(const scene::Scene3& s) {
+  return view3d::takes_of(s, [](const scene::Draw3& d) { return rays::Casters::blocks(d, false); });
 }
 
 namespace {
@@ -182,16 +170,16 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
   return out;
 }
 
-std::size_t after_bytes(std::size_t taken, const Movers& m, std::size_t chunks) {
-  return aligned(4 * taken) + (m.any ? 16 + 48 * kMoments * m.draws.size() + aligned(4 * chunks) : 0);
+std::size_t after_bytes(const view3d::Takes& taken, const Movers& m, std::size_t chunks) {
+  return taken.bytes() + (m.any ? 16 + 48 * kMoments * m.draws.size() + aligned(4 * chunks) : 0);
 }
 
-std::size_t put_after(const scene::FrameDescription& d, std::uint32_t step, std::span<const std::uint32_t> taken, const Movers& m,
-                      std::span<const std::uint32_t> chunks, Frame& f, std::byte* to) {
-  std::memcpy(to, taken.data(), taken.size_bytes());
-  f.moves = std::uint32_t(sizeof(Frame) + aligned(taken.size_bytes()));
-  if (!m.any) return aligned(taken.size_bytes());
-  to += aligned(taken.size_bytes());
+std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData* view, std::uint32_t step, const view3d::Takes& taken, const Movers& m,
+                      std::span<const std::uint32_t> chunks, Frame& f, std::byte* base) {
+  taken.put(view, base, sizeof(Frame));
+  f.moves = std::uint32_t(sizeof(Frame) + taken.bytes());
+  if (!m.any) return taken.bytes();
+  std::byte* to = base + f.moves;
   const std::uint32_t head[4]{std::uint32_t(m.draws.size())}, steps = std::uint32_t(scene::scene3_steps(d));
   std::memcpy(to, head, sizeof head), to += sizeof head;
   std::vector<std::uint32_t> place(d.scene3->draws.size());
@@ -207,7 +195,7 @@ std::size_t put_after(const scene::FrameDescription& d, std::uint32_t step, std:
   std::vector<std::uint32_t> of(chunks.begin(), chunks.end());  // the first is not a chunk's
   for (std::size_t k = 1; k < of.size(); ++k) of[k] = of[k] < place.size() ? place[of[k]] : 0;
   std::memcpy(to, of.data(), of.size() * 4);
-  return after_bytes(taken.size(), m, chunks.size());
+  return after_bytes(taken, m, chunks.size());
 }
 
 bool moved(const scene::Scene3& s, std::uint32_t step, std::uint32_t from) {

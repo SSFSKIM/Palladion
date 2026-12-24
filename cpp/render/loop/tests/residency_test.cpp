@@ -42,6 +42,7 @@ struct Set final : loop::ResidentSet {
   std::vector<palladion::gpu::Pin> pin(const palladion::graph::RecordContext&) const override { return {}; }
   palladion::gpu::Pin pin(const palladion::graph::RecordContext&, std::uint32_t) const override { return {}; }
   std::uint64_t handle(std::uint32_t) const override { return 0; }
+  std::uint64_t address(std::uint32_t) const override { return 0; }
 };
 struct Describing final : loop::ResidentStore {
   using loop::ResidentStore::request;

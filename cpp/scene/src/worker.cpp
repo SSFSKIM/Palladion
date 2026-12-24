@@ -947,7 +947,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
         for (const LampValue& v : l.value.values)
           ok = ok && ir::finite_light(v) && (l.kind != schema::LightKind::Rectangle || ir::square_panel(v.place));
       for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
-      for (const Vec3& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
+      for (const FillValue& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
       ok = ok && w.effects_finite() && w.overlay_finite();  // every overlay record's, checked where it was written
       if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field
         own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a gradient or a picture as paint (its place, its blur or what it shows) is not finite, or a shader's value or reach is no number");
