@@ -1403,7 +1403,7 @@ TEST(StaticPath, TheOverlayComparisonCoversEverySemanticField) {
   EXPECT_EQ(fields(ir::object_of<S::OverlayStep>()), (Ids{0, 1, 2}));  // `base`: one for a frame, whatever its steps
   EXPECT_EQ(fields(ir::object_of<S::Draw2D>()), (Ids{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}));
   EXPECT_EQ(fields(ir::object_of<S::PathGeometry>()), (Ids{0}));
-  EXPECT_EQ(fields(ir::object_of<S::InlinePath>()), (Ids{0, 1}));
+  EXPECT_EQ(fields(ir::object_of<S::InlinePath>()), (Ids{0, 1, 2}));
   EXPECT_EQ(fields(ir::object_of<S::SolidPaint>()), (Ids{0}));
   EXPECT_EQ(fields(ir::object_of<S::LinearPaint>()), (Ids{0}));
   EXPECT_EQ(fields(ir::object_of<S::RadialPaint>()), (Ids{0}));

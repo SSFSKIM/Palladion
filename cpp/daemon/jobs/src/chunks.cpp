@@ -68,7 +68,7 @@ std::string at(const ChunkAsk& a, const ChunkPackage& p) {
 void require_drawable(const ChunkAsk& a, bool by_loop) {
   for (const ChunkPackage& p : a.packages) {
     try {
-      detail::require_drawable(a.settings, p.facts.frame_size, by_loop);
+      detail::require_drawable(a.settings, p.facts.frame_size, by_loop, by_loop);
     } catch (const JobError& e) {
       throw JobError(at(a, p) + e.what());
     }
@@ -88,6 +88,22 @@ void tell_refusal(const std::string& why) {
 // refuses of it stops.
 bool stops(const ChunkAsk& a, const ChunkPackage& p) { return !p.facts.casts.empty() && loop_traces_rays(a.q.roots.cache); }
 
+// What a video of another output than sRGB cannot be asked with, by name. It has 10 bits and is the frame loop's or nobody's.
+void require_output(const ChunkAsk& a, const std::string& by, bool cache_write) {
+  const ir::OutputTransform output = output_name(a.settings);
+  if (output == ir::OutputTransform::Srgb) return;
+  const auto refuse = [&](const std::string& why) {
+    throw JobError(std::string(a.job) + ": FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: a video in " + std::string(ir::name(output)) + " " + why);
+  };
+  if (a.sink != "hardware") refuse("comes from the hardware sink; the lossless one writes sRGB of 8 bits");
+  if (a.bits == 8) refuse("has samples of 10 bits, not 8");
+  if (by == kPresent) refuse("is the frame loop's to draw; the present renderer draws sRGB alone");
+  if (cache_write) refuse("fills no frame cache, which holds the present renderer's sRGB pictures");
+  if (output != ir::OutputTransform::Pq) return;
+  for (const ChunkPackage& p : a.packages)
+    if (p.facts.light) refuse("cannot show the 3D light of " + p.file.path.string() + ": " + std::string(ir::kNoPqSceneLight));
+}
+
 // `stand_in`: whether the present renderer is asked where the loop refuses; else there is no path then.
 Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bool stand_in) {
   const std::string by = asked ? asked->str() : "";
@@ -95,6 +111,8 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
     throw JobError(std::string(a.job) + ": renderer " + by.substr(0, 40) + " is not \"loop\" or \"present\"");
   if (a.bits != 0 && a.bits != 8 && a.bits != 10)
     throw JobError(std::string(a.job) + ": a video has samples of 8 or 10 bits, not " + std::to_string(a.bits));
+  require_output(a, by, cache_write);
+  if (output_name(a.settings) != ir::OutputTransform::Srgb) a.bits = 10;
   const bool deep = a.bits == 10, chosen_here = a.bits == 0;
   if (deep && a.sink != "hardware") throw JobError(std::string(a.job) + ": only the hardware sink writes samples of 10 bits");
   if (deep && by == kPresent)
@@ -102,22 +120,22 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   Drawn out;
   const bool loop_alone = ipc::frame_path_from_env() == ipc::FramePath::Loop;
   const std::string overlay = overlay_name(a.settings);
-  // The frame cache is the present renderer's. What only the loop draws goes to it on a Mac too, and of a film's shots those
+  const bool its_overlay = !overlay.empty() && overlay != ipc::kTodaysOverlay;  // a 2D function asked for by name: the loop's or nobody's
+  // The frame cache is the present renderer's. What only the loop draws goes to it all the same, and of a film's shots those
   // that hold it.
-  std::string only;
-  for (const ChunkPackage& p : a.packages)
-    if (by.empty() && only.empty()) only = the_loops_alone(p.facts, [&] { return loop_traces_rays(a.q.roots.cache); });
-  const bool needed = !only.empty();
-  const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || needed || (ipc::kLoopByDefault && !cache_write)));
-  if (needed && by.empty() && !ipc::kLoopByDefault)
-    std::fprintf(stderr, "palladiond: the frame loop draws this video: %s\n", only.c_str());
-  if (chosen_here) a.bits = a.sink == "hardware" && finished(a.settings) && (by_loop || kPresentStreamsTen) ? 10 : 8;
+  const bool needed = by.empty() && std::ranges::any_of(a.packages, [&](const ChunkPackage& p) {
+    return !the_loops_alone(p.facts, [&] { return loop_traces_rays(a.q.roots.cache); }).empty();
+  });
+  const bool ten = a.sink == "hardware" && finished(a.settings);  // its samples' bits, unless the request says
+  const bool sooner = !its_overlay && !(ten && chosen_here && !kPresentStreamsTen) &&  // not at the price of two bits
+                      std::ranges::all_of(a.packages, [](const ChunkPackage& p) { return p.facts.sooner_by_present; });
+  const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || needed || !(cache_write || sooner)));
+  if (chosen_here) a.bits = ten && (by_loop || kPresentStreamsTen) ? 10 : 8;
   out.may_shorten = chosen_here && a.bits == 10;
   if (by_loop) {
     require_drawable(a, true);
     out.by = kLoop, out.bits = a.bits;
-    // A 2D function that was asked for by name is the loop's or nobody's, and so are samples of 10 bits.
-    out.may_refuse = by.empty() && !loop_alone && !deep && (overlay.empty() || overlay == ipc::kTodaysOverlay);
+    out.may_refuse = by.empty() && !loop_alone && !deep && !its_overlay;  // samples of 10 bits asked for are the loop's too
     try {
       out.path = loop_chunks(a);
       loop_makes_videos(true);

@@ -19,7 +19,10 @@
 
 namespace palladion::render::coverage2d {
 class CpuReuse;
+class LayerStore;
 class OutlineStore;
+class PictureHistory;
+class SoftStore;
 namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
 namespace palladion::render::exprnodes { class Package; }
@@ -45,13 +48,16 @@ Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);
 Brought join(std::span<const Brought> all);
 
 // What a frame is described under: the shutter, or, `only_3d`, the frame's start alone where nothing lies in the 3D pass
-// there. Then 2D stays sharp but for what lies over 3D that may be blurred.
+// there. Then 2D stays sharp but for what lies over 3D that may be blurred. `layers`: what stands still in a space that
+// moves is a kept picture (scene::Worker::describe), as the frames of a preset are that keeps_layers.
 struct Blur {
   eval::Shutter shutter;
   bool only_3d = false;
+  bool layers = false;
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);
+bool keeps_layers(const graph::ResolvedPreset&);
 
 // A worker that describes frames so. Which of the two a frame takes follows from the frame alone.
 class Describer {
@@ -82,14 +88,17 @@ class SceneWorkers final {
   std::vector<Describer> idle_;
 };
 
-// The strokes' outlines and the packed paths that N5's overlay has made, named by content alone: a program that lives on
-// keeps one pair for all its sources, of any package and size, beside each other too, and then an edit's first picture
-// makes only what is new in it. Bounded (32 and 128 MB), what was not used lately leaving first. The same bytes with or
+// The strokes' outlines, the packed paths, the blurred pictures and what is known of the kept layers that N5's overlay has made, named by content alone: a
+// program that lives on keeps one set for all its sources, of any package and size, beside each other too, and then an edit's first picture
+// makes only what is new in it. Bounded (32, 128 and 256 MB, and 512 MB of images), what was not used lately leaving first. The same bytes with or
 // without them.
 struct OverlayStores {
   std::shared_ptr<coverage2d::OutlineStore> outlines;
   std::shared_ptr<coverage2d::bin::PathStore> paths;
+  std::shared_ptr<coverage2d::SoftStore> soft;
+  std::shared_ptr<coverage2d::LayerStore> layers;
   static OverlayStores make();
+  std::size_t bytes() const;  // held now
 };
 
 // From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
@@ -97,7 +106,7 @@ struct OverlayStores {
 // closed-form fixture's (tests/closedform.cpp). Any thread.
 class FrameMaker final {
  public:
-  // The registry, the preset and the store as PackageSource takes them; the others as there too.
+  // As PackageSource takes them, `flat` too: what it draws a frame with nothing in the 3D pass by.
   FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry, std::shared_ptr<const graph::ResolvedPreset> preset,
              std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds = ViewBounds::Whole,
              OverlayStores kept = {}, std::shared_ptr<graph::PlanMemo> plans = {},
@@ -111,6 +120,7 @@ class FrameMaker final {
 
   const graph::TodayRoots& roots() const { return roots_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
+  bool keeps() const { return layers_ != nullptr; }  // whether frames read kept layers (keeps_layers)
   bool flat() const { return flat_ != nullptr; }  // whether frames with nothing in the 3D pass have a preset of their own
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
 
@@ -127,6 +137,9 @@ class FrameMaker final {
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
   std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
   std::shared_ptr<view3d::DrawSets> draw_sets_;
+  std::shared_ptr<coverage2d::SoftStore> soft_;
+  std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class draws no kept layers
+  std::shared_ptr<coverage2d::PictureHistory> pictures_;
 };
 
 // Supply the same frozen registry and resolved preset as the EngineJob.

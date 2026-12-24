@@ -59,16 +59,18 @@ using Mat4 = std::array<float, 16>;
 using Vec3d = std::array<double, 3>;
 
 /// Path data in local float32 coordinates: a generated output (a plot, a trimmed resource),
-/// named by `hash` (path32_hash of its verbs and points). Its arrays are vectors, on the heap or in
+/// named by `hash` (path32_hash of its verbs, points and widths). Its arrays are vectors, on the heap or in
 /// the block of the frame it was made for.
 struct Path32 {
   BlockArray<std::uint8_t> verbs;  // schema::PathVerb
   BlockArray<Vec2> points;
   Hash hash;
+  BlockArray<float> widths{};  // a stroke's at each point, as a share of its width (resources.fbs PathData), or none
 };
 
 /// A Path32 with its hash.
-std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points);
+std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points,
+                                          const std::vector<float>& widths = {});
 /// An inline path's in `block`, which holds all of it. Its hash is still to be made: the writer makes a step's together.
 Path32* place_path32(FrameBlock& block, const schema::InlinePathT& path);
 /// Whether `p` names something and holds nothing: what it names lives in a frame's block.
@@ -150,8 +152,8 @@ struct SoftPicture {
 
 /// A picture as a draw is painted with it: a blurred one, or an image of the package by its resource's hash, whose space
 /// is its pixels, x to the right and y down from its first corner. `place` takes the picture's space to the draw's
-/// geometry, whose transform follows. A blurred picture is clear past its reach; an image goes on as its outermost
-/// pixels.
+/// geometry, whose transform follows. A blurred picture is clear past its reach; past an image's edges, across and along,
+/// its outermost pixels go on, or it is there again or mirrored.
 struct PictureUse {
   std::shared_ptr<const SoftPicture> soft;  // null: an image
   Hash image;                               // zero for a blurred one
@@ -159,6 +161,12 @@ struct PictureUse {
   bool tinted = false;     // the draw's colour, times the picture's alpha; else the picture's own colours
   bool inverse = false;    // of a tinted one: one less the alpha
   bool pixelated = false;  // of an image: its pixels are squares, not smoothed
+  /// Of a blurred picture without a blur, not inverse: over 0 where its content holds for so long that its cells are worth
+  /// making once for all the frames that show it (render/coverage2d/layer_view.h); then it is the size that it rests at, of
+  /// one unit of its space in the frame's units. The same for as long as the content holds, so whoever sets it goes by the
+  /// package and the frame alone. 0: drawn on every frame's own pixels.
+  float kept = 0;
+  schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // of an image
 };
 
 /// How a 2D draw places its points (D18), chosen by structure and never by what varies:
@@ -221,6 +229,17 @@ struct ValueColor {
   float share = 1;
 };
 
+/// An image on a surface (package.fbs SurfaceMap), and where on it a point of the surface is.
+struct SurfaceMap {
+  schema::SurfaceMapKind kind = schema::SurfaceMapKind::Color;
+  Hash image;
+  Affine2 to_image{};  // u, v to the image's unit square, its first row along y = 0; at the shutter's opening, as a material
+  schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;
+  bool pixelated = false, alpha = false;
+  std::uint8_t uv_set = 0;
+  float strength = 1;
+};
+
 /// Where an object stands in the world at one shutter step: its matrix without the translation (those
 /// three are zero), and the translation in binary64. No camera is in it, so what stands still has the
 /// same one in every frame.
@@ -249,6 +268,8 @@ struct Draw3 {
   BlockArray<Pose> model;  // per shutter step
   Material material;
   std::optional<ValueColor> color_by;
+  std::vector<SurfaceMap> maps;  // by kind; no FrameSnapshot holds one
+  float cut = 0;                 // of a Cut's
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;
@@ -286,7 +307,8 @@ struct Run3 {
   bool lit = false;          // is scene-referred,
   bool display = false;      // is display-referred,
   bool formula = false;      // is a kernel surface,
-  bool coloured = false;     // has a colour by value
+  bool coloured = false;     // has a colour by value,
+  bool images = false;       // or images on it
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
   /// Of a run that frames share, a number no other run of this process has; 0 of a frame's own. What a
   /// reader keeps of more than the look (the entity ids) goes by it: an address may come again for
@@ -310,6 +332,9 @@ struct Card {
   std::vector<Mat4> plane;  // per shutter step
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   std::shared_ptr<const CardContent> content;
+  /// Its content stands still for so many frames about this one that a picture of it, made once, is worth keeping. Said
+  /// where the frame is described with kept layers (Worker::describe).
+  bool still = false;
   std::uint32_t entity = 0;
   Hash leaf;
 };
@@ -443,6 +468,7 @@ struct PictureContent {
 struct OverlayStep {
   std::optional<OverlayHeader> header;
   std::optional<Vec3> base;
+  bool over_scene = false;  // it shows blurred pictures over 3D, whose alphas then differ inside a pixel
   std::vector<DrawGroup> groups;
   std::span<const Draw2* const> draws;
   std::vector<std::shared_ptr<const void>> blocks;
@@ -582,10 +608,11 @@ class DescriptionBuilder {
   void origin(const Vec3d& at);
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
-            std::uint32_t entity = 0);
+            std::uint32_t entity = 0, bool still = false);
   /// The next shutter step's overlay, in resolved paint order, with its header.
+  /// `over_scene`: whatever 3D the frame has (OverlayStep::over_scene).
   void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,
-                    std::optional<Vec3> base = std::nullopt, std::vector<DrawGroup> groups = {});
+                    std::optional<Vec3> base = std::nullopt, std::vector<DrawGroup> groups = {}, bool over_scene = false);
   /// The frame's next effect. A call is sealed here, and what it reads before it (seal).
   void effect(ShaderCall c);
   void pin(std::shared_ptr<const void> p);
@@ -628,6 +655,10 @@ bool needs_base(const FrameDescription& d);
 
 /// `step` lying on `base` (OverlayStep::base), its order shared and not copied.
 std::shared_ptr<const OverlayStep> with_base(std::shared_ptr<const OverlayStep> step, const Vec3& base);
+
+/// The frame's steps that show a blurred picture where the frame has 3D, marked so (OverlayStep::over_scene).
+void mark_over_scene(FrameDescription& d);
+std::shared_ptr<const OverlayStep> with_over_scene(std::shared_ptr<const OverlayStep> step);
 
 /// `step` with `groups` over its draws, its order shared and not copied.
 std::shared_ptr<const OverlayStep> with_groups(std::shared_ptr<const OverlayStep> step, std::vector<DrawGroup> groups);

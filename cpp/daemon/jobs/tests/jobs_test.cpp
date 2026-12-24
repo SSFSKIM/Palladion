@@ -11,6 +11,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -88,6 +89,55 @@ TEST(Jobs, TenBitVideoIsRefusedWhereNothingWritesIt) {
   expect_refused([&] { plan("hardware", 10, "present"); }, "the present renderer draws samples of 8 bits");
   expect_refused([&] { plan("readback", 10, "loop"); }, "only the hardware sink");
   expect_refused([&] { plan("hardware", 12, ""); }, "8 or 10 bits, not 12");
+}
+
+// Another output than sRGB is a finished video's, of 10 bits, by the frame loop: whatever else is asked for is refused by
+// name before a device is opened, and nothing falls back to sRGB.
+TEST(Jobs, AnotherOutputThanSrgbIsRefusedWhereNothingMakesIt) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "render", lit = daemon.dir / "lit.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  const auto settings = [](flatbuffers::FlatBufferBuilder& b, const char* output) {
+    return W::CreateRenderSettingsDirect(b, "preview", 0, 0, nullptr, 0, 0, nullptr, output);
+  };
+  const auto plan = [&](const char* output, const char* sink, std::uint8_t bits, const char* renderer, bool cache_write = false,
+                        const fs::path* file = nullptr, const std::string* id = nullptr) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), (file ? *file : pkg).c_str(), (id ? *id : hash).c_str(), settings(b, output), sink,
+                                             renderer, cache_write, 0, 0, bits));
+    daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+  };
+  for (const std::string output : {"Rec.709", "Display P3", "PQ"}) {
+    SCOPED_TRACE(output);
+    const char* o = output.c_str();
+    const std::string video = "FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: a video in " + output + " ";
+    expect_refused([&] { plan(o, "hardware", 8, ""); }, video + "has samples of 10 bits, not 8");
+    expect_refused([&] { plan(o, "readback", 0, ""); }, video + "comes from the hardware sink");
+    expect_refused([&] { plan(o, "hardware", 0, "present"); }, video + "is the frame loop's to draw");
+    expect_refused([&] { plan(o, "hardware", 0, "", true); }, video + "fills no frame cache");
+    const std::string other = "FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: " + output + " is for a finished video";
+    flatbuffers::FlatBufferBuilder r;
+    r.Finish(W::CreateRenderRequestDirect(r, schema_id(), pkg.c_str(), settings(r, o), out.c_str(), nullptr, true, false, hash.c_str()));
+    expect_refused([&] { daemon.call<W::RenderReply>("render", r); }, other);
+    flatbuffers::FlatBufferBuilder s;
+    s.Finish(W::CreateSheetRequestDirect(s, schema_id(), pkg.c_str(), settings(s, o), out.c_str(), 12, 4, 480, hash.c_str()));
+    expect_refused([&] { daemon.call<W::SheetReply>("sheet", s); }, other);
+    flatbuffers::FlatBufferBuilder f;
+    f.Finish(W::CreateFrameRequestDirect(f, schema_id(), pkg.c_str(), hash.c_str(), settings(f, o), 0, out.c_str()));
+    expect_refused([&] { daemon.call<W::FrameReply>("frame", f); }, other);
+  }
+  expect_refused([&] { plan("HLG", "hardware", 0, ""); }, "no output \"HLG\"");
+  // The looks that take 3D light to a screen end at sRGB's white.
+  et::Package p;
+  p.t().root = p.frames(6);
+  p.camera();
+  p.mesh(0);
+  ir::Diagnostics d;
+  auto built = ir::build_package(p.wire(), d);
+  ASSERT_TRUE(built) << et::messages(d);
+  const std::string id = write_package(lit, built->file);
+  expect_refused([&] { plan("PQ", "hardware", 0, "", false, &lit, &id); }, "a video in PQ cannot show the 3D light of ");
+  EXPECT_FALSE(fs::exists(out));
 }
 
 // Nor does the present renderer draw with a 2D function that only the loop has.
@@ -590,8 +640,8 @@ TEST(Jobs, AReusedFrameIsALinkOrItsOwnBytes) {
   EXPECT_FALSE(fs::exists(daemon.dir / "000002.rgba.link.tmp"));
 }
 
-// What sends a package to the frame loop whatever the platform's default is: each kind of thing that it alone
-// draws, by the node that holds it. Nothing where there is none, or every scene of a Mac's would change its renderer.
+// What sends a package to the frame loop for its `render` and `keys` too: each kind of thing that it alone
+// draws, by the node that holds it. Nothing where there is none, or every scene's keys would change.
 TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   const auto what = [](const std::function<void(et::Package&, std::uint32_t)>& change) {
     et::Package p;
@@ -654,6 +704,47 @@ TEST(LoopOnly, ALampThatCastsIsTheLoopsWhereItsDeviceTracesRays) {
   // What the loop alone draws anywhere stays its.
   const auto blends = [](et::Package& p, S::LightT&) { p.pkg->composition->nodes.back()->blend = S::BlendMode::Multiply; };
   EXPECT_NE(the_loops_alone(facts(blends), device(false)), "");
+}
+
+// What a Mac's choice of the renderer that takes less time counts (sooner_by_present): the 3D that shows through, whoever
+// makes it so, against the surfaces that are given as formulas.
+TEST(Layers3D, CountsWhatShowsThroughAndWhatIsAFormula) {
+  using P = S::PropertyId;
+  const auto count = [](const std::function<void(et::Package&)>& fill) {
+    et::Package p;
+    fill(p);
+    p.pkg->composition->expr = palladion::eval::to_schema(p.b.graph);
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(S::ScenePackage::Pack(b, p.pkg.get()));
+    const auto n = palladion::daemon::jobs::detail::layers_3d(*flatbuffers::GetRoot<S::ScenePackage>(b.GetBufferPointer()));
+    return std::pair(n.see_through, n.formulas);
+  };
+  const auto formula = [](et::Package& p) { return p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0)); };
+  const auto fades = [&](std::optional<double> from, double to) {
+    return count([&](et::Package& p) {
+      p.tween(p.mesh(0), P::Opacity, 0, from ? et::constant({*from}) : et::from_current(), et::constant({to}));
+    }).first;
+  };
+  using Two = std::pair<std::size_t, std::size_t>;
+  EXPECT_EQ(count([](et::Package&) {}), Two(0, 0));
+  EXPECT_EQ(count([&](et::Package& p) { p.mesh(0), formula(p), p.path(0, et::unit_square()); }), Two(0, 1)) << "solid, and flat";
+  EXPECT_EQ(count([&](et::Package& p) { p.base(p.mesh(0), P::Opacity, et::constant({1})); }), Two(0, 0));
+  EXPECT_EQ(count([&](et::Package& p) { p.base(formula(p), P::Opacity, et::constant({0.4})); }), Two(1, 1));
+  EXPECT_EQ(count([&](et::Package& p) {
+              const std::uint32_t outer = p.group();
+              p.base(outer, P::Opacity, et::constant({0.4}));
+              const std::uint32_t inner = p.group(outer);
+              p.mesh(inner), p.mesh(inner), p.path(inner, et::unit_square());
+            }), Two(2, 0)) << "what an ancestor makes see-through; a path that isn't on a card is not in 3D";
+  EXPECT_EQ(count([&](et::Package& p) {
+              const std::uint32_t card = p.group(0, S::Embedding::PlanarInWorld);
+              p.path(p.group(card), et::unit_square()), p.path(card, et::unit_square());
+            }), Two(2, 0)) << "what a card shows, and not the card";
+  EXPECT_EQ(fades(0, 1), 0u);
+  EXPECT_EQ(fades({}, 0), 0u);
+  EXPECT_EQ(fades({}, 0.4), 1u) << "it stays at 0.4";
+  EXPECT_EQ(fades(0.4, 1), 1u);
+  EXPECT_EQ(count([&](et::Package& p) { p.expr_clip(p.mesh(0), P::Opacity, 0, {p.b.param(0).id}); }), Two(1, 0)) << "a formula's opacity may be anything";
 }
 
 }  // namespace

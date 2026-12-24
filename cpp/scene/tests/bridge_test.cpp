@@ -148,6 +148,26 @@ TEST(SceneBridge, RecordsReferenceGeometryByContentHash) {
             sections_digest(d->view->hash, d->scene3->hash, std::vector<Hash>{s[3].hash, s[4].hash}, nullptr, d->view->look));
 }
 
+TEST(SceneBridge, APathsWidthsGoThereAndBack) {
+  const std::vector<std::uint8_t> plain = testing::rich_snapshot();
+  const auto all = std::unique_ptr<S::FrameSnapshotT>(flatbuffers::GetRoot<S::FrameSnapshot>(plain.data())->UnPack());
+  S::InlinePathT& path = *all->overlay->steps[0]->draws[1]->geometry.AsInlinePath();
+  for (std::size_t i = 0; i < path.points.size(); ++i) path.widths.push_back(float(i) * .25f);
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(S::FrameSnapshot::Pack(fbb, all.get()));
+  ir::Diagnostics r;
+  const auto d = describe_snapshot({fbb.GetBufferPointer(), fbb.GetSize()}, r), before = describe_snapshot(plain, r);
+  ASSERT_TRUE(d && before);
+  const Path32& got = *d->overlay[0]->draws[1]->geometry.path;
+  EXPECT_TRUE(std::equal(got.widths.begin(), got.widths.end(), path.widths.begin(), path.widths.end()));
+  EXPECT_NE(got.hash, before->overlay[0]->draws[1]->geometry.hash);
+  EXPECT_NE(d->overlay[0]->hash, before->overlay[0]->hash);
+  const std::vector<std::uint8_t> back = to_snapshot(*d);
+  const auto* there = flatbuffers::GetRoot<S::FrameSnapshot>(back.data())->overlay()->steps()->Get(0)->draws()->Get(1)->geometry_as_InlinePath();
+  ASSERT_TRUE(there && there->widths());
+  EXPECT_TRUE(std::equal(there->widths()->begin(), there->widths()->end(), path.widths.begin(), path.widths.end()));
+}
+
 TEST(SceneBridge, ADescriptionOwnsWhatItReferences) {
   std::vector<std::uint8_t> expected = testing::rich_snapshot();
   std::shared_ptr<const FrameDescription> d;

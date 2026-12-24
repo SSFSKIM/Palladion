@@ -118,8 +118,12 @@ const char* name(Mutation m) {
     case Mutation::LayoutEndsJob: return "layout-ends-job";
     case Mutation::SpareEndsJob: return "spare-ends-job";
     case Mutation::WaitSkipsRestart: return "wait-skips-restart";
+    case Mutation::HostsOneKey: return "hosts-one-key";
+    case Mutation::PrepareWhileRunning: return "prepare-while-running";
+    case Mutation::DryStreamEnds: return "dry-stream-ends";
     case Mutation::KeepFinishedClaims: return "keep-finished-claims";
     case Mutation::GenerationStartsOver: return "generation-starts-over";
+    case Mutation::TakenOverUnnamed: return "taken-over-unnamed";
     case Mutation::LoadRefusedAsBudget: return "load-refused-as-budget";
     case Mutation::LoadBesideFrames: return "load-beside-frames";
     case Mutation::EvictPinnedRange: return "evict-pinned-range";
@@ -375,6 +379,7 @@ const char* name(Event::Kind k) {
     case Event::Kind::HoldReleased: return "hold-released";
     case Event::Kind::Tick: return "tick";
     case Event::Kind::LetGoIdle: return "let-go-idle";
+    case Event::Kind::Extend: return "extend";
   }
   return "?";
 }
@@ -651,6 +656,13 @@ const std::vector<AttemptId>& Core::priority() const {
   return order_;
 }
 
+template <class Act> void Core::eachPublished(Attempt& a, const Unit& u, Act act) {
+  for (const auto& [key, gen] : a.claims) {
+    if (!writes(u, key) || (config_.mutation == Mutation::HostsOneKey && key != u.spec.publishes.front())) continue;
+    if (Claim& c = claims_.at(key); c.gen == gen && c.producer == a.id) act(key, c);
+  }
+}
+
 Resolved Core::resolve(AttemptId att, Key key) {
   Attempt* a = attempt(att);
   ++returnsEpoch_;  // the resolver can pin or replace a generation between scheduler steps
@@ -658,8 +670,7 @@ Resolved Core::resolve(AttemptId att, Key key) {
   Claim& c = at->second;
   const PositionKey pk = a ? pkey(*a) : PositionKey{};
   const auto claim = [&] {
-    if (c.gen && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned)
-      ;  // a takeover: the generation moves below
+    if (config_.mutation != Mutation::TakenOverUnnamed) pass(key, c, c.state);  // a takeover ends one that stood
     if (fresh) c.gen = genFloor_;
     else pastReaders_.push_back(ReaderCount{key, c.gen, std::uint32_t(c.consumers.size())});
     ++c.gen;
@@ -793,7 +804,7 @@ std::uint64_t Core::renewFailedProducer(AttemptId att, Key key) {
 std::uint64_t Core::openAnew(Attempt& a, Key key, ClaimState left, ClaimState next) {
   Claim& c = claims_.at(key);
   const auto old = std::pair{key, c.gen};
-  c.state = left;
+  pass(key, c, left);
   wakeWaiters(c);
   std::erase(a.claims, old);
   resolve(a.id, key);  // failed or abandoned: a new Publish, preserving the old generation's reader count
@@ -827,7 +838,7 @@ bool Core::evictProduct(Key key, std::uint64_t generation) {
   }
   // The next resolve publishes a new generation. Never leave a Trusted claim naming an empty store slot.
   // This eviction is part of the probe, before its outstanding sample.
-  it->second.state = ClaimState::Abandoned;
+  pass(key, it->second, ClaimState::Abandoned);
   loose_.push_back(key);
   return true;
 }
@@ -845,6 +856,11 @@ Visits Core::visits() const {
   for (const Stream& s : streams_.uncounted()) v.positions += s.positions.visited();
   v.live = attempts_.visited();
   return v;
+}
+
+void Core::pass(Key key, Claim& c, ClaimState state) {
+  if (c.gen && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned) passed_.emplace_back(key, c.gen);
+  c.state = state;
 }
 
 void Core::wakeWaiters(Claim& c) {
@@ -872,7 +888,7 @@ void Core::abandonClaims(Attempt& a) {
     Claim& c = it->second;
     if (c.gen != gen || c.producer != a.id) continue;
     if (c.state == ClaimState::Trusted || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) continue;
-    c.state = ClaimState::Abandoned;
+    pass(key, c, ClaimState::Abandoned);
     tally_.add(&CoreCounters::abandoned);
     wakeWaiters(c);
   }
@@ -939,6 +955,7 @@ void Core::kill(Attempt& a, Death d) {
   }
   ++returnsEpoch_;
   a.death = d;
+  editsAlive_ -= a.cls == Class::Edit;
   if (config_.mutation != Mutation::OrderKeepsDead) orderStands_ = false;
   if (lead_.deviceTurn == a.id && config_.mutation != Mutation::DeviceTurnOutlivesWinner) lead_.deviceTurn = 0;
   if (lead_.productTurn == a.id) lead_.productTurn = 0;
@@ -1041,7 +1058,11 @@ void Core::maybeGone(Attempt& a) {
 }
 
 void Core::collect() {
-  for (const AttemptId id : gone_) attempts_.erase(id);
+  for (const AttemptId id : gone_) {
+    const Attempt& a = attempts_.at(id);
+    editsAlive_ -= a.cls == Class::Edit && a.death == Death::None;
+    attempts_.erase(id);
+  }
   if (!gone_.empty()) orderStands_ = false;
   gone_.clear();
   if (config_.mutation == Mutation::KeepFinishedClaims) loose_.clear();
@@ -1135,6 +1156,9 @@ std::string Core::indexFault() const {
       if (revocableSets(it->second, s) == keptPins_->free && pinToRevoke(it->second, s, keptPins_->need, keptPins_->free, walked))
         return "pins kept that would make the winner's room";
     }
+  std::uint32_t edits = 0;
+  for (const auto& [id, a] : attempts_) edits += a.death == Death::None && a.cls == Class::Edit;
+  if (edits != editsAlive_) return "the edits' attempts alive";
   if (jobs != openJobs_) return "the open jobs";
   if (streams != openStreams_) return "the open streams";
   if (open != openRanges_) return "the ranges not settled";
@@ -1412,6 +1436,7 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
     case Event::Kind::Fail: onFail(e); break;
     case Event::Kind::HoldReleased: onHoldReleased(e); break;
     case Event::Kind::LetGoIdle: letGoIdle(); break;
+    case Event::Kind::Extend: onExtend(e); break;
   }
   // A frame-less effect can finish a return too. Recheck a parked Device judgement on its answer.
   if ((!bindPending_.empty() || ticketWaiters_) && e.kind != Event::Kind::Reclaimed && e.kind != Event::Kind::Tick &&
@@ -1448,6 +1473,7 @@ void Core::onAddJob(const Event& e) {
     st.index = s;
     st.positions.resize(e.spec.streams[s].positions);
     st.ring = e.spec.streams[s].ring;
+    st.open = e.spec.streams[s].open;
     st.surfaces.assign(st.ring, Stream::Surf::Free);
     st.surfaceOwner.assign(st.ring, 0);
     j.streams.push_back(std::uint32_t(streams_.size()));
@@ -1474,6 +1500,19 @@ void Core::onFail(const Event& e) {
 void Core::onCancel(const Event& e) {
   auto it = jobs_.find(e.job);
   if (it != jobs_.end()) stopJob(it->second, Failure::Cancelled, "cancelled");
+}
+
+// More of an open stream. The job may have ended meanwhile, or be ending: then nobody draws them.
+void Core::onExtend(const Event& e) {
+  const auto it = jobs_.find(e.job);
+  if (it == jobs_.end() || it->second.stopped || e.stream >= it->second.streams.size()) return;
+  Stream& st = streams_[it->second.streams[e.stream]];
+  if (!st.open) return;
+  if (e.value > st.positions.size()) {
+    st.positions.resize(e.value);
+    orderStands_ = false;
+  }
+  st.open = !e.flag;
 }
 
 void Core::onDescribed(const Event& e) {
@@ -1681,12 +1720,12 @@ void Core::onInstantiated(const Event& e) {
   // abandoned, its readers woken.
   for (Key key : a->adopted) {
     bool published = false;
-    for (const Unit& u : a->rounds.back().units) published |= u.spec.publishes && *u.spec.publishes == key;
+    for (const Unit& u : a->rounds.back().units) published |= writes(u, key);
     if (published) continue;
     Claim& c = claims_.at(key);
     if (c.producer == a->id && c.state != ClaimState::Abandoned && c.state != ClaimState::Failed &&
         c.state != ClaimState::Trusted) {
-      c.state = ClaimState::Abandoned;
+      pass(key, c, ClaimState::Abandoned);
       tally_.add(&CoreCounters::abandoned);
       wakeWaiters(c);
     }
@@ -1750,12 +1789,9 @@ void Core::onAdmitted(const Event& e) {
     u.frame = e.frame;
     u.postponed = {};
     streams_[a->stream].positions[a->pos].lostToWinner = false;  // readmitted: the cover rule's wait is over
-    if (u.spec.publishes)
-      for (const auto& [key, gen] : a->claims)
-        if (key == *u.spec.publishes) {
-          Claim& c = claims_.at(key);
-          if (c.gen == gen && c.producer == a->id && c.state == ClaimState::Claimed) c.state = ClaimState::Admitted;
-        }
+    eachPublished(*a, u, [](Key, Claim& c) {
+      if (c.state == ClaimState::Claimed) c.state = ClaimState::Admitted;
+    });
     return;
   }
   // A "wait" leaves a room waiter with the layer whether or not its attempt still lives: it is kept (and a reclaim asked
@@ -2320,7 +2356,7 @@ void Core::lostToWinner(Attempt& a) {
   if (!a.rounds.empty())
     for (std::uint32_t i = 0; i < a.rounds.back().units.size(); ++i)
       if (const Unit& u = a.rounds.back().units[i]; u.admitted && u.frame) {
-        std::uint64_t& n = p.lostNeeds[i];
+        std::uint64_t& n = p.lostNeeds[unitRole(u)];
         n = std::max(n, frameCharged(u.frame));
       }
 }
@@ -2464,7 +2500,7 @@ bool Core::coverMet(const Attempt& a, bool countAsks, bool exclude) const {
     for (std::uint32_t i = 0; i < a.rounds.back().units.size(); ++i) {
       const Unit& u = a.rounds.back().units[i];
       if (u.admitted && u.grownOk) continue;
-      const auto ln = p.lostNeeds.find(i);
+      const auto ln = p.lostNeeds.find(unitRole(u));
       own += std::max(u.spec.bytes, ln == p.lostNeeds.end() ? 0 : ln->second);
     }
   // The room is what the layer may still place: the frames held, and every other attempt's admission or growth asked
@@ -2758,9 +2794,9 @@ void Tally::coverAsked(AttemptId a, std::uint64_t needSeen, Req r) {
 // while the attempt's other units hold the room): the units it had admitted, the refused one (`refused`) aside, replay
 // without a loan (the pool's third form, #455). Under the pool's bound the refused sibling's exact match comes back with
 // the unwind, so the pool retires nothing for it; a unit replayed first that borrowed a larger idle chunk would borrow it
-// again, and the pair would cycle. A unit is named by its role (the product it publishes, or the frame's own), since a
+// again, and the pair would cycle. A unit is named by its role (the product it is made for, or the frame's own), since a
 // cold replay's round may hold other units at other indices. Kept until the position records a round.
-std::uint64_t Core::unitRole(const Unit& u) { return u.spec.publishes ? *u.spec.publishes : ~std::uint64_t(0); }
+std::uint64_t Core::unitRole(const Unit& u) { return u.spec.producer ? u.spec.publishes.front() : ~std::uint64_t(0); }
 
 void Core::markNoLoan(Attempt& a, std::optional<std::uint32_t> refused) {
   if (!config_.noLoanAdmission || config_.mutation == Mutation::ReplayMayBorrow || a.rounds.empty()) return;
@@ -3104,13 +3140,9 @@ void Core::onRecorded(const Event& e) {
   switch (e.refusal) {
     case Refusal::None:
       note(*a, StageNote::Stage::Record, pd.unit, true);
-
-      if (u.spec.publishes)
-        for (const auto& [key, gen] : a->claims)
-          if (key == *u.spec.publishes) {
-            Claim& c = claims_.at(key);
-            if (c.gen == gen && c.producer == a->id && c.state <= ClaimState::Admitted) c.state = ClaimState::Bound;
-          }
+      eachPublished(*a, u, [](Key, Claim& c) {
+        if (c.state <= ClaimState::Admitted) c.state = ClaimState::Bound;
+      });
       break;
     case Refusal::BindNever:
       // Refused for good (the layer's Never: the device's final refusal, or larger than its budget can ever hold).
@@ -3213,7 +3245,7 @@ void Core::onRecorded(const Event& e) {
           // left to the impossible-request path, not learned.
           if (fresh > limit && (byChild ? winnerChild : winnerRoot) > 0) tally_.add(&CoreCounters::coverNeedsAbove);
           if (fresh <= limit || config_.mutation == Mutation::LearnRootRoom) {
-            std::uint64_t& n = p.lostNeeds[pd.unit];
+            std::uint64_t& n = p.lostNeeds[unitRole(u)];
             n = std::max(n, fresh);
           }
           tally_.add(&CoreCounters::lossesAtBind);
@@ -3323,12 +3355,18 @@ void Core::onSubmitted(const Event& e) {
     a->outstanding.insert(e.serial);
     a->serials.insert(e.serial);
     jobs.insert(a->job);
-    if (u.spec.publishes)
-      for (const auto& [key, gen] : a->claims)
-        if (key == *u.spec.publishes) {
-          Claim& c = claims_.at(key);
-          if (c.gen == gen && c.producer == a->id && c.state <= ClaimState::Bound) c.state = ClaimState::Submitted;
-        }
+    if (config_.mutation == Mutation::PrepareWhileRunning) {
+      Effect x;
+      x.kind = Effect::Kind::Prepare;
+      x.att = en.att, x.unit = en.unit, x.round = en.round;
+      x.frame = u.frame;
+      x.req = next();
+      ++a->leases;
+      emit(x);
+    }
+    eachPublished(*a, u, [](Key, Claim& c) {
+      if (c.state <= ClaimState::Bound) c.state = ClaimState::Submitted;
+    });
   }
   for (AttemptId id : seen)
     if (Attempt* a = attempt(id)) {
@@ -3376,22 +3414,19 @@ void Core::onSegmentDone(const Event& e) {
   ++u.segsDone;
   if (e.outcome > u.outcome) u.outcome = e.outcome;
   u.errors += e.errors;
-  u.retry |= e.retry && !(config_.mutation == Mutation::IgnoreRetry && !u.spec.publishes);
+  u.retry |= e.retry && !(config_.mutation == Mutation::IgnoreRetry && !u.spec.producer);
   u.reject |= e.reject;
   u.demand = std::max(u.demand, e.demand);
   if (e.holdRefused) u.holdRefused = e.text.empty() ? "a readback hold was refused" : e.text;
   if (e.errors) readCount();
-  if (config_.mutation == Mutation::TrustFromHook && u.spec.publishes && e.outcome == Outcome::Completed &&
-      !e.retry && u.segsDone == u.spec.segments)
-    for (const auto& [key, gen] : a->claims)
-      if (key == *u.spec.publishes) {
-        Claim& c = claims_.at(key);
-        if (c.gen == gen && c.producer == a->id && c.state != ClaimState::Trusted) {
-          c.state = ClaimState::Trusted;
-          u.trusted = true;
-          wakeWaiters(c);
-        }
-      }
+  if (config_.mutation == Mutation::TrustFromHook && e.outcome == Outcome::Completed && !e.retry &&
+      u.segsDone == u.spec.segments)
+    eachPublished(*a, u, [&](Key, Claim& c) {
+      if (c.state == ClaimState::Trusted) return;
+      c.state = ClaimState::Trusted;
+      u.trusted = true;
+      wakeWaiters(c);
+    });
 }
 
 void Core::onRecordingDone(const Event& e) {
@@ -3568,15 +3603,11 @@ void Core::judge(Attempt& a) {
     for (std::uint32_t i = 0; i < r.units.size(); ++i) {
       const Unit& u = r.units[i];
       if (u.demand) a.demands[i] = std::max(a.demands[i], u.demand);
-      if (u.reject && u.spec.publishes)
-        for (const auto& [key, gen] : a.claims)
-          if (key == *u.spec.publishes) {
-            Claim& c = claims_.at(key);
-            if (c.gen == gen && c.producer == a.id) {
-              c.state = ClaimState::Failed;
-              wakeWaiters(c);
-            }
-          }
+      if (u.reject)
+        eachPublished(a, u, [&](Key key, Claim& c) {
+          pass(key, c, ClaimState::Failed);
+          wakeWaiters(c);
+        });
     }
     Position& p = streams_[a.stream].positions[a.pos];
     for (const auto& [u, d] : a.demands) p.learned = std::max(p.learned, d);
@@ -3586,16 +3617,12 @@ void Core::judge(Attempt& a) {
     // A producer quarantined with its submission (a pack's rejection) is not trusted: its generation fails, its readers
     // re-resolve, and the retry produces it again (resolve claims a new generation).
     for (const Unit& u : r.units)
-      if (u.spec.publishes && !u.trusted && !u.trustAsked)
-        for (const auto& [key, gen] : a.claims)
-          if (key == *u.spec.publishes) {
-            Claim& c = claims_.at(key);
-            if (c.gen == gen && c.producer == a.id && c.state != ClaimState::Failed &&
-                c.state != ClaimState::Abandoned) {
-              c.state = ClaimState::Failed;
-              wakeWaiters(c);
-            }
-          }
+      if (!u.trusted && !u.trustAsked)
+        eachPublished(a, u, [&](Key key, Claim& c) {
+          if (c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) return;
+          pass(key, c, ClaimState::Failed);
+          wakeWaiters(c);
+        });
     a.phase = Phase::Instantiating;
     a.req = next();
     Effect x;
@@ -3652,20 +3679,17 @@ void Core::askTrust(Attempt& a, std::uint32_t ri) {
   Round& r = a.rounds[ri];
   for (std::uint32_t i = 0; i < r.units.size(); ++i) {
     Unit& u = r.units[i];
-    if (!u.spec.publishes || u.trusted || u.trustAsked) continue;
+    if (u.spec.publishes.empty() || u.trusted || u.trustAsked) continue;
     if (!u.done || u.outcome != Outcome::Completed || u.retry || u.reject || u.errors) continue;  // not clean
     if (!serialClean(u.serial)) continue;  // its submission did not end clean (a pack's rejection): quarantined
     if (config_.settlement == Settlement::Final) {
       // Its outcome is final at its final completion: nothing counted later lands in it (S10 under final settlement).
       u.trusted = true;
-      for (const auto& [key, gen] : a.claims)
-        if (key == *u.spec.publishes) {
-          Claim& c = claims_.at(key);
-          if (c.gen == gen && c.producer == a.id && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned) {
-            c.state = ClaimState::Trusted;
-            wakeWaiters(c);
-          }
-        }
+      eachPublished(a, u, [&](Key, Claim& c) {
+        if (c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) return;
+        c.state = ClaimState::Trusted;
+        wakeWaiters(c);
+      });
       continue;
     }
     u.trustAsked = true;
@@ -3695,7 +3719,7 @@ void Core::finalCheck(Attempt& a) {
     return;
   }
   for (const Unit& u : round(a).units)
-    if (u.spec.publishes && !u.trusted) return;
+    if (!u.spec.publishes.empty() && !u.trusted) return;
   for (const auto& [key, gen] : a.ownReads) {
     const Claim& c = claims_.at(key);
     if (c.gen != gen || c.state != ClaimState::Trusted) {
@@ -3747,19 +3771,16 @@ void Core::onTrustCount(const Event& e) {
   if (!a || pd.round >= a->rounds.size()) return;
   Unit& u = a->rounds[pd.round].units[pd.unit];
   const bool clean = e.value == u.countBefore;
-  for (const auto& [key, gen] : a->claims)
-    if (u.spec.publishes && key == *u.spec.publishes) {
-      Claim& c = claims_.at(key);
-      if (c.gen != gen || c.producer != a->id) continue;
-      if (clean && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned) {
-        c.state = ClaimState::Trusted;
-        u.trusted = true;
-      } else if (!clean) {
-        tally_.add(&CoreCounters::trustWithheld);
-        c.state = ClaimState::Failed;  // retired: losing a valid hit is safe
-      }
-      wakeWaiters(c);
+  eachPublished(*a, u, [&](Key key, Claim& c) {
+    if (clean && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned) {
+      c.state = ClaimState::Trusted;
+      u.trusted = true;
+    } else if (!clean) {
+      tally_.add(&CoreCounters::trustWithheld);
+      pass(key, c, ClaimState::Failed);  // retired: losing a valid hit is safe
     }
+    wakeWaiters(c);
+  });
   if (a->death != Death::None) return;
   if (!clean) {
     cause(*a, Cause::LostSource);
@@ -4482,11 +4503,11 @@ bool Core::haveSet(Attempt& a, bool winner) {
   return false;
 }
 
-// Every range nobody loads yet, in tasks of Config::loadBytes. Staging is taken as far as it fits beside all of the set.
+// Every range nobody loads yet, in tasks of Config::loadBytes and loadNs. Staging is taken as far as it fits beside all of the set.
 void Core::askLoads(Attempt& a, const Set& s) {
   const std::uint64_t all = residentHeld_ + s.absent;
   std::uint64_t spare = config_.residentLimit > all ? config_.residentLimit - all : 0;
-  std::uint64_t bytes = 0;
+  std::uint64_t bytes = 0, ns = 0;
   Effect x;
   const auto send = [&] {
     if (x.ranges.empty()) return;
@@ -4506,7 +4527,7 @@ void Core::askLoads(Attempt& a, const Set& s) {
     tally_.add(&CoreCounters::loadTasks);
     emit(x);
     x = Effect{};
-    bytes = 0;
+    bytes = ns = 0;
   };
   for (const RangeNeed& n : s.of->needs) {
     Range& r = ranges_.at(n.id);
@@ -4517,12 +4538,15 @@ void Core::askLoads(Attempt& a, const Set& s) {
       break;
     }
     spare -= staging;
-    if (config_.loadBytes && bytes && bytes + n.bytes > config_.loadBytes) send();
+    if ((config_.loadBytes && bytes + n.bytes > config_.loadBytes) ||
+        (config_.loadNs && ns + n.writeNs > config_.loadNs))
+      send();
     r.staging = staging;
     residentHeld_ += staging;
     rangeState(r, Range::State::Loading);
     x.ranges.push_back(n.id);
     bytes += n.bytes;
+    ns += n.writeNs;
   }
   send();
 }
@@ -5228,7 +5252,7 @@ bool Core::advance(Attempt& a, bool winner) {
             former->reresolve = true;
             std::erase_if(former->claims, [&](const auto& k) { return k.first == key; });
           }
-          c.state = ClaimState::Abandoned;
+          pass(key, c, ClaimState::Abandoned);
           loose_.push_back(key);
           tally_.add(&CoreCounters::takeovers);
           a.reresolve = true;
@@ -5307,6 +5331,7 @@ void Core::startAttempts() {
     attRecords_[a.id] = AttemptRecord{jid, st.index, p, a.cold, Cause::None};
     pos.current = a.id;
     tally_.add(&CoreCounters::attempts);
+    editsAlive_ += a.cls == Class::Edit;
     attempts_[a.id] = std::move(a);
     orderStands_ = false;
     guard(attempts_[pos.current], false);
@@ -5378,7 +5403,7 @@ void Core::finishStreams() {
     Stream& st = streams_[si];
     if (st.finishing || st.committing) continue;
     const Job& j = jobs_.at(st.job);
-    const bool complete = st.head >= st.positions.size();
+    const bool complete = st.head >= st.positions.size() && (!st.open || config_.mutation == Mutation::DryStreamEnds);
     if (!complete && !j.stopped) continue;
     st.finishing = true;
     Effect f;
@@ -5400,7 +5425,7 @@ bool Core::producerRunnable(const Attempt& p, Key key) const {
   const Round& r = p.rounds.back();
   std::optional<std::uint32_t> k;
   for (std::uint32_t i = 0; i < r.units.size(); ++i)
-    if (r.units[i].spec.publishes && *r.units[i].spec.publishes == key) k = i;
+    if (writes(r.units[i], key)) k = i;
   if (!k) return false;
   const Unit& pu = r.units[*k];
   // The last write is submitted, and no verdict asks for it again: its completion ends the wait.
@@ -5508,6 +5533,7 @@ void Core::takeOver(Attempt& w, AttemptId victim) {
 std::set<AttemptId> Core::lentEdit() const {
   std::set<AttemptId> lent;
   if (config_.editDependency != EditDependency::Inherit || config_.mutation == Mutation::NoEditDependency) return lent;
+  if (!editsAlive_) return lent;
   for (bool grew = true; grew;) {
     grew = false;
     for (const auto& [id, a] : attempts_) {
@@ -5533,6 +5559,7 @@ Class Core::effClass(const Attempt& a) const {
 // Edit attempts (or masters lent an edit's class) whose current round is not yet submitted: while any is, no master
 // unit is granted (S5, S6).
 std::uint32_t Core::editUnsubmitted() const {
+  if (!editsAlive_) return 0;
   const std::set<AttemptId> lent = lentEdit();
   std::uint32_t n = 0;
   for (const auto& [id, a] : attempts_) {
@@ -5565,7 +5592,7 @@ bool Core::editAdmissible() const {
 bool Core::unitSubmittedOrSubmitting(const Attempt& p, Key key) const {
   if (p.rounds.empty()) return false;
   for (const Unit& u : p.rounds.back().units)
-    if (u.spec.publishes && *u.spec.publishes == key) return u.submitted || u.submitting;
+    if (writes(u, key)) return u.submitted || u.submitting;
   return false;
 }
 
@@ -5678,6 +5705,12 @@ std::uint32_t Core::committed(JobId id, std::uint32_t stream) const {
   return streams_[it->second.streams[stream]].committed;
 }
 
+std::uint32_t Core::positions(JobId id, std::uint32_t stream) const {
+  const auto it = jobs_.find(id);
+  if (it == jobs_.end() || stream >= it->second.streams.size()) return 0;
+  return std::uint32_t(streams_[it->second.streams[stream]].positions.size());
+}
+
 bool Core::attemptDead(AttemptId id) const {
   const Attempt* a = attempt(id);
   return !a || a->death != Death::None;
@@ -5768,8 +5801,9 @@ std::string Core::waitHolds() const {
   return {};
 }
 
-bool Core::quiescent() const {
-  if (!openJobs_.empty()) return false;
+bool Core::quiescent() const { return openJobs_.empty() && atRest(); }
+
+bool Core::atRest() const {
   // Every request answered (trust marks, room waiters, allocations, flushes) and every submission final: nothing the
   // layer or a sink can still call back about.
   if (!pending_.empty() || !holds_.empty()) return false;
@@ -5848,6 +5882,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   }
   for (const Stream& st : streams_) {
     h(st.head);
+    h(std::uint64_t(st.positions.size()) << 1 | st.open);
     h(st.committing | st.draining << 1 | st.finishing << 2 | st.finished << 3);
     h(st.lastRound ^ 0x1a570000ull);
     h(st.drainReq);
@@ -5862,7 +5897,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
       h(p.bindWait);
       h(p.refused);
       h(p.returning);
-      for (const auto& [i, n] : p.lostNeeds) h(std::uint64_t(i) << 48 ^ n ^ 0x10580000ull);
+      for (const auto& [i, n] : p.lostNeeds) h(i << 48 ^ n ^ 0x10580000ull);
       if (p.exactReplay) h(0x105a0000ull);
       if (p.lastAsk) h(0x105b1000ull);
       if (p.tried) h(0x105d0000ull);
@@ -5925,6 +5960,8 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
         h(u.demand);
         h(u.countBefore);
         h(u.spec.bytes);
+        if (!u.spec.producer)
+          for (const Key k : u.spec.publishes) h(k ^ 0x40570000ull);
         h(std::uint64_t(u.regrows) | std::uint64_t(u.refusedDone) << 8 | std::uint64_t(u.granted) << 9 |
           std::uint64_t(u.onChild) << 10);
       }

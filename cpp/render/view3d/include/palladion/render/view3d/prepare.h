@@ -1,8 +1,11 @@
 // engine.view3d's CPU output. No recording, mesh lookup or device lifetime is involved.
 #pragma once
-#include <cstddef>
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -15,7 +18,9 @@
 namespace palladion::render::view3d {
 
 inline constexpr std::uint32_t kMaxLights = 8;
-inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 4, kFlagDoubleSided = 8;
+inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 256, kFlagDoubleSided = 512;
+// Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first entry of its images.
+inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 10;
 
 // Shader records. The band and pool fields not known until recording are zero.
 struct StepUniforms {
@@ -60,9 +65,12 @@ struct DrawRecord {
   float base[4];
   float emission[4];
   float params[4];
-  std::uint32_t meta[4];  // flags (kFlag...), mirrored, first entity slot, depth plane record (cards)
+  std::uint32_t meta[4];  // flags (kFlag...), the kinds of images from kImageKindsFrom on and from kFirstImageFrom on their first entry; mirrored, first entity slot, depth plane record (cards)
 };
 static_assert(sizeof(DrawRecord) == 240);
+inline constexpr std::uint32_t kImagesARecord = 5;
+/// The least alpha, 1 to 255, that is no hole where one under `cut` is.
+inline std::uint8_t least_alpha(float cut) { return std::uint8_t(std::clamp(std::ceil(double(cut) * 255 - 1e-4), 1.0, 255.0)); }
 
 struct CardGlyph {
   float xf[4];    // path to plane: a, b, c, d
@@ -86,6 +94,10 @@ struct DrawList {
   // that fade, then those of glass (scene::Draw3::glass).
   std::vector<std::uint32_t> order;
   std::uint32_t fading = 0, glass = 0, others = 0;  // where in it each part after the opaque ones begins
+  // Whether a draw has images, and whether one cuts holes into it, which take other pipelines. It keeps its place among the
+  // others: of two surfaces at one depth the later one is in front.
+  enum class Images : std::uint8_t { None, Some, Holes };
+  Images images(std::uint32_t draw) const { return images_[draw]; }
   std::span<const std::uint32_t> opaque() const { return std::span(order).first(fading); }
   std::span<const std::uint32_t> translucent() const { return std::span(order).subspan(fading); }
   // The draws of surfaces given as a formula, but not those with an empty grid: element `group` of the view's list of
@@ -114,7 +126,8 @@ struct DrawList {
  private:
   enum class Part : std::uint8_t { Opaque, Fading, Glass, Others };
   static Part part(const scene::Draw3&);
-  std::vector<Part> parts_;  // per draw
+  std::vector<Part> parts_;          // per draw
+  std::vector<Images> images_;  // likewise
 };
 
 struct PreparedView {
@@ -124,11 +137,18 @@ struct PreparedView {
   std::vector<StepUniforms> steps;
   // As many where the frame says how much light arrives from all round (scene::Around), else none.
   std::vector<AroundLight> around;
-  // Per entry of `steps`: every mesh and card draw, every card's depth plane, each visible glyph's map, then the colours of the
-  // surfaces coloured by value, each list once.
+  // Per entry of `steps`: every mesh and card draw, every card's depth plane, each visible glyph's map, the colours of the
+  // surfaces coloured by value, each list once, and the images on surfaces (abi.h, SurfaceImage), kImagesARecord to a record.
   std::uint32_t record_count = 0;
   std::vector<std::uint32_t> colours;  // per 3D draw, its list's first record, or 0
   std::vector<DrawRecord> records;
+
+  // The draws with images on them, and the first entry of each. What an entry holds of the image itself, and of where the
+  // corners' coordinates lie, only what reads the frame's content on the device knows: FrameData::put_images.
+  struct Images {
+    std::uint32_t draw, first;
+  };
+  std::vector<Images> images;
 
   std::shared_ptr<const DrawList> list;
   std::vector<std::uint32_t> entities;  // 3D draws, then one slot per card Draw2
@@ -168,8 +188,16 @@ std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t
 // A validated N1 description and its preset. Resources are read only for card paths.
 // Throws std::invalid_argument on a surface whose leaves disagree with the shutter, a bad path,
 // or a view exceeding the shader's limits. `list`: what DrawList::of gives for the frame, by who has it.
+// `pictured`: whether a card is read as a picture (card_pictures.h); it then has no glyph, and one entity.
+struct CardRead {
+  bool pictured = false;  // and not drawn from its paths
+  double nearer = 1;      // times its depth
+};
+using Pictured = std::function<CardRead(std::uint32_t card)>;
 PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&,
-                          std::shared_ptr<const DrawList> list = nullptr);
+                          std::shared_ptr<const DrawList> list = nullptr, const Pictured& = {});
+// A card's plane to clip, column-major, at the first step.
+std::array<double, 16> card_clip(const scene::FrameDescription&, std::size_t card, std::uint32_t width, std::uint32_t height);
 
 // Optional, per preparation worker. Remembers decoded outlines by content hash across calls.
 // A PreparedView owns its data independently of the cache, description and resource bytes.
@@ -182,10 +210,10 @@ class ShapeCache {
   struct Impl;
   std::unique_ptr<Impl> impl_;
   friend PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, ShapeCache&,
-                                   std::shared_ptr<const DrawList>);
+                                   std::shared_ptr<const DrawList>, const Pictured&);
 };
 
 PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, ShapeCache&,
-                          std::shared_ptr<const DrawList> list = nullptr);
+                          std::shared_ptr<const DrawList> list = nullptr, const Pictured& = {});
 
 }  // namespace palladion::render::view3d

@@ -19,6 +19,12 @@ inline constexpr std::uint32_t kColor = 2, kDepth = 3, kMeshes = 4, kSlots = 5;
 /// The pass that draws it, for the first link's shape, and its pipeline.
 graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);
 gpu::RenderPipelineDesc pipeline(std::string label);
+/// The one beside a pipeline of an opaque raster, for the draws with holes (PreparedView::cut).
+gpu::RenderPipelineDesc cut(gpu::RenderPipelineDesc);
+/// For the draws without images, those with holes and the others with images (images_step.h, of_draws).
+struct Pipelines {
+  gpu::Pipeline *whole, *cut, *images;
+};
 
 /// Each context is the form's own, its first node the view's.
 ///
@@ -29,7 +35,7 @@ std::vector<graph::Count> counts(const void* frame, std::uint32_t width, std::ui
 /// The bytes of the slots, or why this frame's view cannot be drawn. No counts.
 graph::Sizes sizes(const graph::SizeContext&);
 void upload(const graph::CpuContext&);
-void record(graph::RecordContext&, gpu::Pipeline* pipeline);
+void record(graph::RecordContext&, const Pipelines&);
 
 /// The same for a node that draws several views of a frame, each with slots like these, in passes whose first uses are
 /// pass()'s: one view's two streams, of sizeof(StepUniforms) and records_bytes, the table, of addresses_bytes, which all
@@ -44,7 +50,7 @@ std::uint64_t records_bytes(const FrameData&), addresses_bytes(const FrameData&)
 void upload(const void* frame, std::uint32_t step, const Target&, std::span<std::byte> uniforms, std::span<std::byte> records);
 /// Its light at `light`, where a view is lit as at another step than its own.
 void light_at(const void* frame, std::uint32_t light, std::span<std::byte> uniforms);
-void record(graph::RecordContext&, gpu::Pipeline* pipeline, std::uint32_t step, const Target&);
+void record(graph::RecordContext&, const Pipelines&, std::uint32_t step, const Target&);
 /// The same once more in some of its tiles, over what is there: what a pixel shows without its nearest draw. Its pass's
 /// uses are the first one's, the colour ReadWrite, and these two. `nearest`: the texture of the draws' codes; `tiles`: a
 /// draw's four words, four others, and the tiles of 16 px, by their place in the view's rows.
@@ -53,6 +59,6 @@ struct Under {
   std::uint32_t nearest, tiles;
 };
 gpu::RenderPipelineDesc open_pipeline(std::string label), under_pipeline(std::string label);
-void record_under(graph::RecordContext&, gpu::Pipeline* pipeline, std::uint32_t step, const Target&, const Under&);
+void record_under(graph::RecordContext&, const Pipelines&, std::uint32_t step, const Target&, const Under&);
 
 }  // namespace palladion::render::view3d::raster_step

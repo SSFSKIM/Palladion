@@ -39,6 +39,7 @@
 #include "../src/backends.h"
 #include "../src/cache_file.h"
 #include "../src/pools.h"
+#include "../src/structures.h"
 #include "../src/watchdog.h"
 
 #include <vulkan/vulkan.h>
@@ -408,10 +409,7 @@ struct RayCalls {
     }
 };
 
-// A VkAccelerationStructureKHR: a handle over a range of a buffer, with no memory of its own. The backend keeps those it
-// made, by range, until their buffer is freed (whatever slots and products its memory served meanwhile), so that a frame
-// whose structures lie where an earlier one's lay makes none. A list holds the ones it names until its submission has
-// ended.
+// A VkAccelerationStructureKHR: a handle over a range of a buffer, with no memory of its own (src/structures.h).
 struct VkStructure {
     ~VkStructure() {
         countDriver(DriverOp::Released, DriverClass::Structure);
@@ -422,39 +420,6 @@ struct VkStructure {
     VkAccelerationStructureKHR object = VK_NULL_HANDLE;
     VkDeviceAddress address = 0;
 };
-struct StructureKey {
-    uint64_t offset = 0, bytes = 0;
-    bool top = false;
-    auto operator<=>(const StructureKey&) const = default;
-};
-struct BufferStructures {
-    struct Entry {
-        std::shared_ptr<VkStructure> s;
-        uint64_t used = 0;  // larger: named later
-    };
-    std::map<StructureKey, Entry> of;
-    size_t sweepAt = 256;
-    // Lets go of every structure whose memory a later one took, into `gone`: what sizes that keep changing would pile up.
-    // One that may still be asked, or named by a kept top-level structure, has no later one over it.
-    void sweep(std::vector<std::shared_ptr<VkStructure>>& gone) {
-        std::vector<std::pair<uint64_t, StructureKey>> late;
-        for (const auto& [k, e] : of) late.push_back({e.used, k});
-        std::sort(late.rbegin(), late.rend());
-        std::map<uint64_t, uint64_t> taken;  // disjoint ranges, first byte to past the last
-        for (const auto& [used, k] : late) {
-            uint64_t a = k.offset, b = k.offset + k.bytes;
-            auto it = taken.upper_bound(a);
-            if (it != taken.begin() && std::prev(it)->second > a) --it;
-            if (it != taken.end() && it->first < b) {
-                gone.push_back(std::move(of.at(k).s)), of.erase(k);
-                for (; it != taken.end() && it->first < b; it = taken.erase(it)) a = std::min(a, it->first), b = std::max(b, it->second);
-            }
-            taken[a] = b;
-        }
-        sweepAt = std::max<size_t>(256, 2 * of.size());
-    }
-};
-
 class VkBackend;
 
 struct VkBuf {
@@ -538,15 +503,7 @@ public:
     std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, query)
     uint32_t queries = 0;
     uint32_t sizesAsked = 0;                            // of set.sizes
-    // The objects its commands name, by where they are: a scene names the same few thousands of times.
-    struct Range {
-        uint64_t buffer, offset, bytes;
-        bool operator==(const Range&) const = default;
-        struct Hash {
-            size_t operator()(const Range& r) const { return size_t((r.buffer ^ r.offset * 31) * 0x9E3779B97F4A7C15ull >> 16); }
-        };
-    };
-    std::unordered_map<Range, std::shared_ptr<VkStructure>, Range::Hash> structures, topStructures;
+    ListStructures<VkStructure> structures;  // the objects its commands name
 };
 
 class VkBackend final : public BackendImpl {
@@ -776,7 +733,7 @@ private:
     // recorded on any thread takes no lock a submission, an allocation or the completion thread holds while it works.
     // structuresM (the structures' objects) is another.
     mutable std::mutex m, setsM, tableM, viewsM, structuresM;
-    std::unordered_map<VkBuffer, BufferStructures> structures;  // under structuresM
+    std::unordered_map<VkBuffer, BufferStructures<VkStructure>> structures;  // under structuresM
     uint64_t structureUses = 0;                                 // under structuresM: BufferStructures::Entry::used
     std::atomic<uint64_t> nextId{0};
     std::unordered_map<uint64_t, VkBuf> buffers;  // by allocation id
@@ -1172,6 +1129,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         F.rays.maxGeometries = uint32_t(std::min<uint64_t>(pRay.maxGeometryCount, ~0u));
         F.rays.maxTriangles = pRay.maxPrimitiveCount;
         F.rays.maxInstances = pRay.maxInstanceCount;
+        F.rays.setTransforms = true;
     }
     // Surfaces another API reads (export.h): the buffers makeBuffer makes for them, exportable as opaque descriptors.
     if (hasExt(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) {
@@ -1646,7 +1604,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
 
 void VkBackend::destroyBuffer(VkBuf& b) {
     if (facts_.rays.enabled && b.buffer) {  // its structures' objects first: nothing in flight names them any more
-        BufferStructures gone;
+        BufferStructures<VkStructure> gone;
         std::lock_guard<std::mutex> l(structuresM);
         if (auto it = structures.find(b.buffer); it != structures.end()) gone = std::move(it->second), structures.erase(it);
     }
@@ -2267,7 +2225,7 @@ VkList::~VkList() {
 void VkList::giveBack() {
     if (!ended) return;
     b.giveSet(std::exchange(set, CmdSet{}));
-    structures.clear(), topStructures.clear();
+    structures.clear();
 }
 
 void VkList::barriers(std::span<const Command> cmds) {
@@ -2547,8 +2505,8 @@ std::shared_ptr<VkStructure> VkBackend::structureOver(const StructureView& v) {
     made->address = ray.address(dev, &ai);
     std::vector<std::shared_ptr<VkStructure>> gone;  // let go of after the lock
     std::lock_guard<std::mutex> l(structuresM);
-    BufferStructures& bs = structures[buffer];
-    auto& e = bs.of.emplace(key, BufferStructures::Entry{made, 0}).first->second;
+    BufferStructures<VkStructure>& bs = structures[buffer];
+    auto& e = bs.of.emplace(key, BufferStructures<VkStructure>::Entry{made, 0}).first->second;
     e.used = ++structureUses;
     const std::shared_ptr<VkStructure> s = e.s;
     if (bs.of.size() >= bs.sweepAt) bs.sweep(gone);
@@ -2556,12 +2514,7 @@ std::shared_ptr<VkStructure> VkBackend::structureOver(const StructureView& v) {
 }
 
 VkStructure* VkList::structure(const StructureView& v) {
-    auto& named = v.top ? topStructures : structures;
-    const Range at{v.slot.buffer, v.slot.offset + v.offset, v.bytes};
-    if (auto it = named.find(at); it != named.end()) return it->second.get();
-    auto s = b.structureOver(v);
-    if (!s) return nullptr;
-    return named.emplace(at, std::move(s)).first->second.get();
+    return structures.find(v, [&] { return b.structureOver(v); });
 }
 
 uint64_t VkList::structureHandle(const StructureView& v) {
@@ -2609,9 +2562,7 @@ void VkList::buildTop(const TopView& v) {
     for (size_t i = 0; i < v.instances.size(); ++i) {
         const Instance& in = v.instances[i];
         // Instances of one mesh mostly follow one another.
-        if (const StructureView &x = v.structures[i], &y = v.structures[i ? i - 1 : 0];
-            !s || x.slot.buffer != y.slot.buffer || x.slot.offset + x.offset != y.slot.offset + y.offset || x.bytes != y.bytes)
-            s = structure(x);
+        if (!s || !samePlace(v.structures[i], v.structures[i - 1])) s = structure(v.structures[i]);
         if (!s) return;  // noted
         InstanceRecord r;
         std::memcpy(r.transform, in.transform, sizeof r.transform);

@@ -505,7 +505,7 @@ TEST(View3dRecord, FramesWhoseObjectsOnlyMoveShareTheirSet) {
       b.draw3(d);
     }
     b.overlay_step({});
-    return std::make_shared<const FrameData>(b.finish(), settings, resources, store, std::move(also), &kept);
+    return std::make_shared<const FrameData>(b.finish(), settings, resources, store, std::move(also), nullptr, &kept);
   };
   const std::vector<Object> objects{{cube}, {large, 0, .5f}, {cube, 1}, {{}, 0, 1, 4}, {cube, 2}, {{}, 0, 1, 4, 3}};
   const auto first = frame(objects);

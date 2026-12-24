@@ -213,6 +213,8 @@ std::vector<std::uint8_t> Graph::preimage(std::uint32_t node) const {
 
 NodeRef GraphBuilder::add(std::string_view kind, Params params, std::vector<std::vector<Input>> inputs,
                           std::string place, std::int32_t frame) {
+  if (const NodeKind* k = registry_->kind(kind))
+    while (inputs.size() < k->inputs.size() && k->inputs[inputs.size()].list) inputs.emplace_back();
   added_.push_back({std::string(kind), std::move(params), std::move(inputs), std::move(place), frame});
   return {std::uint32_t(added_.size() - 1)};
 }
