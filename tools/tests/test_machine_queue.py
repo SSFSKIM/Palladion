@@ -395,6 +395,47 @@ def test_a_sharer_whose_process_is_gone_holds_nothing(tmp_path, clock):
     assert begun(q, job(clock, "whole"))
 
 
+def test_what_a_killed_process_leaves_behind_blocks_nobody(tmp_path, clock):
+    (tmp_path / "d").mkdir()
+    q = queue(tmp_path, clock, share=SHARE, announce_file=str(tmp_path / "d/palladion"))
+    (q.q / "running-0").write_text(json.dumps({**who(clock, "killed").said(), "pid": 1}))  # its pid is in use again
+    line = tmp_path / "d/palladion.4242"
+    line.write_text(f"{stamp(clock.now() - 60)} {stamp(clock.now() + 1200)} killed\n")
+    (q.q / "share-4242-ab").write_text(json.dumps(job(clock, "killed", 10, 1).said()))
+    assert mq.lines_in_force(str(tmp_path / "d/other"), clock.now()), "an older checkout would obey it"
+    s = begun(q, job(clock, "next", 10, 1))
+    assert s and [r["run"] for r in q.running()] == ["next"] and not line.exists()
+    s.close()
+
+
+def test_a_job_that_would_run_past_the_other_cis_turn_does_not_pass_a_waiting_one(tmp_path, clock):
+    q = queue(tmp_path, clock, share=SHARE, turn={"after_min": 30, "max_min": 30, "jobs": "x"}, jobs=lambda _: [])
+    long = begun(q, job(clock, "long", 4, 4, limit=60))
+    clock.sleep(60)
+    with q.ticket(job(clock, "first", 8, 4)):  # 2 cores are free beside it, but at its turn it needs all
+        clock.sleep(1)
+        assert not begun(q, job(clock, "past the end", 2, 2, limit=600))
+        assert begun(q, job(clock, "within", 2, 2, limit=50))
+    long.close()
+
+
+def test_short_jobs_that_overlap_do_not_keep_a_whole_machine_job_out(tmp_path, clock):
+    q = queue(tmp_path, clock, share=SHARE)
+    t = clock.now()
+    run, whole = [(begun(q, job(clock, "short", 2, 1, limit=2)), t + 100)], job(clock, "whole")
+    while clock.now() - t < 3600:
+        for s in [s for s, end in run if end <= clock.now()]:
+            s.close()
+        run = [(s, end) for s, end in run if end > clock.now()]
+        with q.ticket(whole) as own:
+            if (s := q.admit(whole, own, q.waiting(own))[0]):
+                break
+            if len(run) < 3 and (x := begun(q, job(clock, "short", 2, 1, limit=2))):
+                run.append((x, clock.now() + 100))
+        clock.sleep(20)
+    assert s and 300 < clock.now() - t < mq.SHORT_RUN_S + 300, clock.now() - t
+
+
 def test_a_turn_of_the_other_ci_needs_the_whole_machine_and_costs_its_giver_no_place(tmp_path, clock):
     seen = []
     q = queue(tmp_path, clock, share=SHARE, turn={"after_min": 30, "max_min": 30, "jobs": "x"},

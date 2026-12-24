@@ -74,6 +74,7 @@ TURN_PASS_MIN = 10  # while a turn waits for the machine to empty, only a job up
 TURN_GAP_S = 90  # nor is one between two of its jobs: the next follows within seconds, or a minute for a guest
 BREAK_S = 180  # a pause this long gave the other projects' CI its chance
 SETTLE_S = 90  # `run --alone`: their CI reads the line every 60 s
+ADMISSION_S = 5  # a decision takes milliseconds
 USE_S = 5  # `run`: how often it looks at what the command uses
 TICKET = re.compile(r"([01])-(\d{15})-(\d+)-[0-9a-f]+")
 DATED = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\dZ)\s+(\d{4}-\d\d-\d\dT\d\d:\d\dZ)\s+\S")
@@ -159,7 +160,8 @@ class Who:
 
     def said(self) -> dict:
         return {"run": self.run, "job": self.job, "limit_min": self.limit_min, "landing": self.landing,
-                "arrived": self.arrived, "ahead_h": self.ahead_h, "uses": self.uses, "pid": os.getpid()}
+                "arrived": self.arrived, "ahead_h": self.ahead_h, "uses": self.uses, "short": self.short,
+                "pid": os.getpid()}
 
 
 class Slot:
@@ -194,7 +196,9 @@ class Slot:
         if self.mark is None:
             write_json(self.record, said)
             return
-        with self.queue.admission():  # in place: a new file would not have its lock
+        with self.queue.admission() as mine:  # in place: a new file would not have its lock
+            if not mine:
+                return  # its limit then counts as if it had not begun: longer, never shorter
             self.mark.seek(0)
             self.mark.truncate()
             self.mark.write(json.dumps(said))
@@ -279,10 +283,12 @@ class Queue:
         """The same for a job that took its slot at `t`: 0 when none had ended for SHORT_GAP_S by then.
         On several slots another may have ended since, and theirs add up. An older checkout's entry
         says no `used` and counts as the whole gap, as it takes it to be. A landing's job of over
-        SHORT_GAP_S gives them a new gap too; landings are too rare for that to hold a long job up."""
+        SHORT_GAP_S gives them a new gap too; landings are too rare for that to hold a long job up. While
+        one shares the machine the gap goes on, or some that overlap would keep a whole-machine job out."""
         st = read_json(self.q / "short")
         end = float(st.get("end", 0))
-        return float(st.get("used", SHORT_RUN_S)) if end <= self.now() and t - end < SHORT_GAP_S else 0
+        same = end <= self.now() and (t - end < SHORT_GAP_S or any(r.get("short") for r in self.sharers()))
+        return float(st.get("used", SHORT_RUN_S)) if same else 0
 
     def kept(self) -> str:
         """The landing the machine is kept for just now, between two of its jobs, or ""."""
@@ -306,8 +312,12 @@ class Queue:
         return None
 
     def left(self, s: Slot) -> None:
-        with self.admission():
-            self.note_end(s)
+        with self.admission() as mine:
+            if mine:
+                self.note_end(s)
+            else:  # the notes cost a place or a turn; the machine is let go all the same
+                with contextlib.suppress(FileNotFoundError):
+                    s.record.unlink()
 
     def note_end(self, s: Slot) -> None:
         ran = read_json(s.record)
@@ -327,10 +337,19 @@ class Queue:
     @contextlib.contextmanager
     def admission(self):
         """One decision at a time about who has what of the machine. It guards the sum and the notes; that
-        nobody runs beside a whole-machine job is slot 0's lock alone."""
+        nobody runs beside a whole-machine job is slot 0's lock alone. False after ADMISSION_S: whoever
+        has it is suspended, and a job that ends must not wait for that one."""
         with open(self.q / "admission", "w") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
-            yield
+            end, mine = time.monotonic() + ADMISSION_S, False
+            while not mine:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    mine = True
+                except BlockingIOError:
+                    if time.monotonic() >= end:
+                        break
+                    time.sleep(0.01)
+            yield mine
 
     def join(self, who: Who) -> Slot | None:
         """A share of the machine, or None while a whole-machine job has it."""
@@ -340,6 +359,8 @@ class Queue:
         except BlockingIOError:
             f.close()
             return None
+        if who.short and not self.short_used():
+            write_json(self.q / "short", {"end": self.now(), "used": 0})  # a new gap of theirs
         i = f"{os.getpid()}-{secrets.token_hex(4)}"
         tmp = self.q / f".share-{i}.tmp"
         mark = open(tmp, "w")
@@ -376,12 +397,14 @@ class Queue:
         is waited for; one behind it starts only if that one finds room no later for it. A turn of the
         other CI that is due needs the whole machine, and the first waiter takes it for that."""
         at = names.index(own)
-        with self.admission():
+        with self.admission() as mine:
+            if not mine:
+                return None, "the machine is busy"
             if at == 0 and (why := self.blocked(who)):
                 return None, why
-            busy = self.running()
-            run, first = list(busy), None
-            due = bool(self.turn) and self.held_off(bool(run)) >= 60 * float(self.turn["after_min"])
+            run, first = self.running(), None
+            left = 60 * float(self.turn["after_min"]) - self.held_off(bool(run)) if self.turn else float("inf")
+            due = left <= 0  # else a turn is, `left` seconds from now
             for name in names[:at + 1]:
                 r = who.said() if name == own else read_json(self.q / name)
                 if not r:
@@ -389,8 +412,11 @@ class Queue:
                 uses = None if due and first is None and not r.get("landing") else r.get("uses")
                 fit = self.fits(run, uses)
                 if fit and first is not None:
-                    fit = ((not due or float(r.get("limit_min") or 0) <= TURN_PASS_MIN)
-                           and self.opens([*run, r], first[0]) <= self.opens(run, first[0]))
+                    limit = float(r.get("limit_min") or 0)
+                    fit = ((not due or limit <= TURN_PASS_MIN)
+                           and self.opens([*run, r], first[0]) <= self.opens(run, first[0])
+                           # past the turn's time the first one needs the whole machine too
+                           and (60 * limit <= left or self.opens([*run, r], None) <= self.opens(run, None)))
                 if name == own:
                     break
                 if fit:
@@ -436,8 +462,10 @@ class Queue:
                     if self.share:
                         s, why = self.admit(who, own, names)
                         if s is not None and who.uses is not None and s.mark is None:
-                            self.ci_turn(who, say)  # it was given the whole machine for that, and still has its place
-                            s.give_back()
+                            try:  # it was given the whole machine for that, and still has its place
+                                self.ci_turn(who, say)
+                            finally:
+                                s.give_back()
                             s = None
                             continue
                         if s is not None:
@@ -477,16 +505,33 @@ class Queue:
         return "".join(f"; {describe(x)} {state(x)}" for x in r)
 
     def running(self) -> list[dict]:
+        """What runs here by its own word. A record whose slot is free was left by a process that was
+        killed; it goes, and only a holder of the slot writes one, so none is lost."""
         out = []
         for i in range(self.slots):
-            r = read_json(self.q / f"running-{i}")
-            if r and alive(r.get("pid")):
-                out.append(r)
+            p = self.q / f"running-{i}"
+            if not (r := read_json(p)):
+                continue
+            with open(self.dir / f"{i}.lock", "w") as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    with contextlib.suppress(FileNotFoundError):
+                        p.unlink()
+                except BlockingIOError:
+                    out.append(r)
+        return out + self.sharers()
+
+    def sharers(self) -> list[dict]:
+        """Who has a share now. One whose process is gone goes, with its quiet line, which a checkout that
+        knows no sharing takes for another project's."""
+        out = []
         for p in sorted(self.q.glob("share-*")):
             try:
                 with open(p) as f:
                     fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                    p.unlink()  # its process is gone
+                    p.unlink()
+                if self.announce_file:
+                    os.unlink(os.path.expanduser(f"{self.announce_file}.{p.name.split('-')[1]}"))
             except BlockingIOError:
                 if r := read_json(p):
                     out.append(r)
@@ -569,16 +614,6 @@ class Queue:
         if self.announce_file:
             out += [f"         only a landing starts: {x}" for x in lines_in_force(self.announce_file, self.now())]
         return "\n".join(out)
-
-
-def alive(pid) -> bool:
-    try:
-        os.kill(int(pid), 0)
-    except (TypeError, ValueError, ProcessLookupError):
-        return False
-    except PermissionError:
-        return True
-    return True
 
 
 def clock(t) -> str:
