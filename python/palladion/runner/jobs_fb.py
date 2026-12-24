@@ -3670,8 +3670,15 @@ class StoryboardRequest(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # StoryboardRequest
+    def Every(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
 def StoryboardRequestStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def StoryboardRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -3684,6 +3691,9 @@ def StoryboardRequestAddOut(builder, out):
 
 def StoryboardRequestAddPackageHash(builder, packageHash):
     builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
+
+def StoryboardRequestAddEvery(builder, every):
+    builder.PrependFloat64Slot(4, every, 0.0)
 
 def StoryboardRequestEnd(builder):
     return builder.EndObject()

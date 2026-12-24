@@ -1381,7 +1381,8 @@ JobReply storyboard_job(const JobRequest& q) {
   if (pkg) {
     require_frames(*pkg, "storyboard");
     out = resolve(q, r.out(), "storyboard");
-    board = lint::storyboard(pkg->container(), pkg->evaluator());
+    if (!(r.every() >= 0 && std::isfinite(r.every()))) throw std::invalid_argument("storyboard: `every` is not a number of seconds");
+    board = lint::storyboard(pkg->container(), pkg->evaluator(), r.every());
     write_in_order(q, out, bytes_of(board.markdown));
   }
   const auto oc = outcome(fbb, pkg != nullptr, d);
