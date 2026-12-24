@@ -166,6 +166,18 @@ At 1080p the memory is cured. At 4K it is not: a frame's unit may write products
 
 Of the 98 ms at 1080p most were the processor's: laying out (that host needs about 2 ms a part) and the driver, which gives memory to an engine that has none yet. The parts are laid out on up to 8 threads since (6fdbef275: 114 parts of a 4K frame in 4.5 ms and not 28, on palladion-cpu).
 
+## One picture alone (2026-12-24)
+
+An author's preview, `orbits` where 27 parts are new, the L4 with its host in use, warm:
+
+| | drawn | layers |
+|---|---|---|
+| 1080p | 17 to 20 ms | 64 to 67 ms |
+| 4K | 15 to 21 ms | 108 to 270 ms |
+| an engine's first picture, 1080p and 4K | | 84 to 101, 253 to 262 ms |
+
+A preview has 0.1 s, and one of a scene that is being edited finds few of its parts made. **So layers stay off** until a picture alone pays little for them: by making only the cells that it reads, by leaving out what an opaque draw hides, or by many parts in one run of the passes, which `engine.layers2d` and `engine.cards2d` have shown to work.
+
 ## Open, and what settles it
 
 | | |
@@ -175,8 +187,10 @@ Of the 98 ms at 1080p most were the processor's: laying out (that host needs abo
 | 9 cells of a spline at 1.5 cells a pixel, on a picture sharpened once (`cinematic-2d`'s test) | the same table; it would nearly halve memory and reads |
 | A zoom makes the layers again at each step of √2: `orbits` zooms 1 : 28 in 600 frames, about ten times | smaller parts, so that only what a frame sees is made; and leaving out what an opaque draw hides |
 | Scratch and time of the frames that make layers in a 4K video | the loop's row on work ahead of a frame. Off by default until then |
-| What one picture alone pays (a preview, 0.1 s) | the same run: the first frame with layers, whose parts are all new. Drawn anew it would be another picture than the video's frame, by a few codes at edges |
-| Many layers made in one run of the passes | worth doing if first frames prove slow: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
+| What one picture alone pays | measured above: too much, so it decides whether layers are switched on |
+| Many layers made in one run of the passes | the picture alone: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
+| The 1.5 GB counts the parts at the size first asked for | a part that takes more is made again, and with it all that the frame's unit makes, each with the room of the largest: a spike of memory and a frame drawn twice. Counting by what the pack passes report, or room by part, cures it |
+| A straight edge that lies level or upright breathes by 0.07 to 0.09 of a pixel's cover as a slow pan carries it across the cells (`C4`, `pld-world2d edge 270 TILT DIR`) | cells of 1/1.5 pixel with a spline, or a read that is sharpened along the edge; `world_frames.cpp` has the scene |
 | Layers under a draw that multiplies or screens, as a film's shadows do | the other draws' overlay would have to hold a factor by channel, not one; until then those layers are binned, as before |
 
 ## Order of building
