@@ -14,9 +14,9 @@ An agent that writes a film needs figures that act: that stand, turn, walk, reac
 
 **D3. A walk is one table along `q`, the steps taken so far.** Feet, hips, back and arms are worked out in numpy from the figure's legs, the gait's numbers and the ground. `q` may follow any ease, and a foot on the ground stays where it is. A gait's lengths are shares of the leg, so it fits any figure; two gaits mix, and one can be pushed. A walk's numbers are added to a pose, so a figure walks and waves.
 
-**D4. What has memory is stepped at build** (springs, loose chains) and read as samples, so a frame alone, a shard and the whole job have the same bytes.
+**D4. What has memory is stepped at build** (springs, loose chains) and read as samples, so a frame alone, a shard and the whole job have the same bytes. A step is the spring's own solution for a target that moves straight between two frames, so 24 and 60 frames a second show the same swing. A root that is put elsewhere from one frame to the next is the exception: what hangs on it is thrown differently at another rate.
 
-**D5. Rigs on the SDK wait for `C3`'s first two core steps** (order; places, turns and outlines that follow values), on the owner's word: "avoid building from imperfact base". What is below them, `python/palladion/rig/`, needs the core's nodes only and is written now.
+**D5. Rigs on the SDK waited for `C3`'s core steps** (order; places, turns and outlines that follow values), on the owner's word: "avoid building from imperfact base". They stand on `c3/core-49` since 2026-12-24.
 
 **D6. On the SDK a rig is values, joints that follow them, and drawings that follow the joints** (2026-12-24, on `c3/core` with its order step). The graph is the same from the moment the rig is made; everything that happens to it is a value that changes. So the SDK's own means carry it, with nothing of ours beside them: `.animate`, a line after a play, reads at a line, `.live`, `copy()`, a frame alone.
 
@@ -26,46 +26,52 @@ An agent that writes a film needs figures that act: that stand, turn, walk, reac
 - *Acts and walks are animations of values.* `P.Act` works its poses out in numbers (going back before, past and to rest, one joint after another) and writes one table for its length; `P.Walk` writes the walk's numbers along the steps taken. Each begins from what the values are when it starts, whatever left them there. `girl["right hand"].animate.reach(p)` and `girl.animate.set_pose(UP)` are ordinary `.animate` chains.
 - *What has memory* (springs, loose chains) is stepped by clips the compile writes, over the whole film.
 
-`Rig` is an `Owner`, as an imported group is; it becomes a `P.Layer` when `C2-shapes-svg`'s branch is in `c3/core`, and then has a fade, a clip and a shadow of its own.
+- *What is said of a figure* goes through one class, `posed.Posed`: named points, controls, poses, reaches. `Rig`, `Drawings` and `Face` are it, and each is a `P.Layer`, with a fade, a clip and a shadow of its own. A `Face` or `Drawings` put on a rig is in the rig's poses.
 
-## What is there (`c2/drawings` is in `c3/core`; the rest on `c2/face` above it)
+**D7. Light takes a figure for bodies, and lies on a net under what bends** (2026-12-24). What goes together is one body: all on one joint, all along one chain, a whole face with its hair. Each is swelled from its outline as it was drawn, a face with a nose, eyes' hollows and cheeks besides. A part a joint carries has its form in its own coordinates. A part that bends names a `RestMesh`, a net of some 100 to 600 triangles moved by the same weights and values as its outline (D2), and its brush marks, grain and heights are read where the drawing lay at rest. Several paths on one chain share a net. A form an author says by hand (`P.Form`) may name joints instead. Any other paint can lie on the same nets; that is M4.
+
+## What is there
+
+On `c2/face` (above `c3/core-49`), and light on a figure on `c2/lit-rigs`, which has `light-transport`'s and `C2-shapes-svg`'s branches in it.
 
 | Module of `palladion.rig` | Gives |
 |---|---|
+| `figure`, `drawn`, `head`, `acting` | What an author writes: `P.Rig`, `P.Limb`, `P.Drawings`, `P.Face`, `P.Act`, `P.Walk`, `P.Gait`, `P.Spring` |
+| `posed`, `points`, `pose`, `parts`, `reads` | What these share: points and controls as values, poses, parts that follow, reads at a line of the script |
 | `bend`, `drawings` | Outlines bent by named marks; several drawings of one thing, one shown, bent towards the next |
 | `chain`, `skin` | What bends along joints; what lies on one joint, and one drawing that goes over from one way of bending to another |
-| `skeleton`, `pose` | Joints that carry one another, two sides from one, figures from the side, hands and feet that reach; poses as values, acts |
+| `skeleton` | Joints that carry one another, two sides from one, figures from the side, hands and feet that reach |
 | `walk`, `stance` | Fourteen ways to walk and run, over hills and up stairs, a gait a step, from one way of standing into another; breathing, and a body that answers its arms |
 | `form`, `face` | A head as a rounded form that turns some 15 to 25 degrees either way; eyes, brows and mouths fitted to a character's marks, twenty-five expressions as poses |
-| `light` | Light drawn on a part for several places of a lamp, made into numbers that mix (`2026-12-24-c2-light-between.md`) |
-| `net` | The triangles under a drawing that bends, for paints that lie on it |
+| `sheet`, `net` | Which shapes of a figure are one body, how each lay as drawn, and the net under those that bend |
+| `light` | Light painted on a part for several places of a lamp, made into numbers that mix (`2026-12-24-c2-light-between.md`) |
 | `spring`, `loose` | A value that comes after another; a sash, a braid, a tail |
 
-Development scenes: `perf/tools/rigs/scholar.py` (a head in five drawings), `perf/tools/rigs/boy.py` (a whole figure cut from one picture walks, stops, waves and runs), `perf/tools/rigs/portrait.py` (his face and one hand through ten expressions and seven signs), `perf/tools/rigs/light_fields.py` (his portrait under one lamp at four places and between them, in numpy).
+Development scenes in `perf/tools/rigs/`: `scholar.py` (a head in five drawings, 41 lines), `boy.py` (a whole figure cut from one picture walks, stops, waves and runs, 89 lines), `portrait.py` (his face through ten expressions, some 60 lines), `fox.py`, `door.py`, `wave.py`; `boy_lit.py` and `portrait_lit.py` (a lamp carried round the two).
 
-Measured on 2026-12-24 on palladion-cpu, whose load was 60 to 80 of 64 cores:
+Measured on palladion-cpu, whose load was 60 to 110 of 64 cores:
 
 | The boy: 216 shapes, 4,231 curves, 5,803 once cut to bend, nearly all moving in every frame | |
 |---|---|
+| His script, for 14 s of film | 1.2 to 1.5 s; lighting him adds about 2.5 s |
 | Describing a frame | 0.61 ms (0.34 ms the values and outlines, 0.25 ms the list of draws) |
-| Package, for 9 s | 3.0 MB |
 | Drawn whole, in three parts and one frame alone (software Vulkan, 960x540, no cache) | 216 of 216 frames the same bytes |
 | Bending one elbow otherwise | changes that arm's 11 outlines and no other |
 
-Not measured: what drawing him costs a GPU.
+Not measured: what drawing him costs a GPU, unlit or lit.
 
 ## Milestones
 
-**M1. The author layer: figures.** `P.Rig`, `P.Limb`, `P.Drawings`, `P.Act`, `reach`, `P.Walk`, springs: scripts 1, 2, 3 and 4 of the authoring page run as they stand there. *Begins* when `C3`'s steps `core-order` and `core-values` are in `c3/core`. Accepted when:
+**M1. The author layer: figures.** *Stands* (2026-12-24), but for parts from `P.trace` straight from a file and the authoring page's scripts in the names as built. `P.Rig`, `P.Limb`, `P.Drawings`, `P.Act`, `reach`, `P.Walk`, springs: scripts 1, 2, 3 and 4 of the authoring page run as they stand there. *Begins* when `C3`'s steps `core-order` and `core-values` are in `c3/core`. Accepted when:
 - the four scripts give the pictures they describe, and `Scene.to_wire(at=)` of each equals the whole build at every tenth frame;
 - the boy and the scholar are written with it, in at most a quarter of their present lines, and move as they do now;
 - parts come from an imported SVG, from `P.trace` and from code alike, and stay where they are in their file's tree;
 - a joint, a chain, a drawing or a pose that doesn't exist is refused at the author's line with the nearest names;
 - an act moves as animation does unless told otherwise: it goes back before it goes, past where it stops, and its parts come one after another. The owner chose the pushed way of moving as the default (2026-12-24), of two clips shown side by side. How much is one number an author sets.
 
-**M2. Face and hands.** Brows, lids, eyes that look, mouths and hands as parts of a pose; a blink that hides a change of drawing; expressions mixed from others. Accepted when one head carries eight expressions an onlooker names without being told, and goes between any two of them without a fold.
+**M2. Face and hands.** *The face stands*: of twelve expressions shown without names an agent that had seen none of it named all twelve as meant or nearly. Open: hands on an arm (drawings with marks), several drawn views of one head behind one set of expressions, for turns past 25 degrees, and in an act the eyes before the brows before the mouth. Brows, lids, eyes that look, mouths and hands as parts of a pose; a blink that hides a change of drawing; expressions mixed from others. Accepted when one head carries eight expressions an onlooker names without being told, and goes between any two of them without a fold.
 
-**M2b. Light that lies on a figure.** It comes before themes and creatures, since painterly light is the look finished first. The target is the scholar's shot as `cinematic-2d` first made it (`set/0-the-film.mp4`): the owner took back the judgement of the same day against it, and with it "Drawn light" (2026-12-24: "this does reach the bar. this is what I'd call good"), as an example of the bar and not the one style. Its light is worked out: each part has a rough form of balls and tapered capsules between the rig's marks, melted together, and the lamp's place against that form says where a palette is read, with edges broken by grain, brush marks that stick to the part and hard shadows from what stands in front (`src/s2_light.py`).
+**M2b. Light that lies on a figure.** *First pictures* (2026-12-24): one `set_light(lamp)` lights the boy and his face, and marks and light stay on them as they move. Open: the scholar's shot against its clips, a GPU's time, shadow of part on part (`light-transport`'s). It comes before themes and creatures, since painterly light is the look finished first. The target is the scholar's shot as `cinematic-2d` first made it (`set/0-the-film.mp4`): the owner took back the judgement of the same day against it, and with it "Drawn light" (2026-12-24: "this does reach the bar. this is what I'd call good"), as an example of the bar and not the one style. Its light is worked out: each part has a rough form of balls and tapered capsules between the rig's marks, melted together, and the lamp's place against that form says where a palette is read, with edges broken by grain, brush marks that stick to the part and hard shadows from what stands in front (`src/s2_light.py`).
 - *From the form in its pose* first, worked out on the frame and not baked at rest: `Form` and its paint by `light-transport` (`docs/doperpowers/specs/2026-12-24-c2-form-light-design.md`), the author's side by `C2-shapes-svg`. **From here come the forms**: a limb's from its joints and widths without the author writing a body, an imported part's from its outline's width along its chain, a head's from its marks, the heights of hands and faces from the drawing, all following the joints as ordinary values.
 - *Painted under a lamp in a few places* second: the numbers are made (`light`) and the engine's paint for them stands; nothing more is built on it until a target needs it.
 
