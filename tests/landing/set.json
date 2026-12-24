@@ -15,8 +15,8 @@
   "accumulation": {
    "shows": "areas under curves, labels",
    "script": "perf/c11/unseen/1/accumulation/scene.py",
-   "frames": [954, 2100, 2701],
-   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180, "frames": [2100]}]
+   "frames": [954, 2030, 2701],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180, "frames": [2030]}]
   },
   "vector_spaces": {
    "shows": "grids, arrows, text",
@@ -78,7 +78,7 @@
   "kirchhoff": {
    "shows": "unlit 3D with labels",
    "script": "perf/c11/unseen/1/kirchhoff/scene.py",
-   "frames": [294, 1500, 2515],
+   "frames": [240, 1500, 2515],
    "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}]
   },
   "cats": {
