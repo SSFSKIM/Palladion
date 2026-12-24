@@ -146,4 +146,4 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
   | gearbox 300 | 2.6 | 1.9 | 1.5 | 0.75 |
   | classroom 300 | 2.3 | 1.4 | 1.2 | |
 
-  Beside edges, a few pixels on `gearbox`'s metal rims hold a highlight far brighter than white in a sliver; light is averaged before the look, so the pixel is near white (214), and 64 places miss it as 4 do. More places or exact areas do not answer that; the highlight's own size has to.
+  Beside edges, a highlight far brighter than white can fill a sliver of a pixel on `gearbox`'s metal rims; light is averaged before the look, so the pixel is near white (214 in the worst), and whether a set of places finds it is luck: 8 come close there, 4, 16 and 64 do not. It is rare: 10 pixels of the frame are over 16 codes off at every count, none over 40.
