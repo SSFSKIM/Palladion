@@ -394,7 +394,7 @@ TEST(AirGpu, WhatIsThinnerThanAPixelHoldsStill) {
     double light;  // of one that is wide enough, in pixels as bright as white: its line of sight's sums over the plane
   };
   // The integral of (1 - r^2)^2.5 over a disc is 2 pi / 7; across a beam that of its half width, 15 pi / 48; and along either, of
-  // (1 - z^2)^2, 8/15, where 9/16 of the strength is what is halfway.
+  // (1 - z^2)^3, 16/35, where 27/64 of the strength is what is halfway.
   const Thin thin[] = {{"a far lamp", density(Kind::Ball, false, kShown, {1, 1, 1}, 200, placed({}, {.1 * px, .1 * px, .1 * px})), 200 * .01 * 2 * std::numbers::pi / 7},
                        {"a beam", lying(Kind::Cone, .2 * px, 40 * px, 1, 2), 2 * .2 * 15 * std::numbers::pi / 48 * 40 * 16 / 35 / (27. / 64)},
                        {"a window's light", lying(Kind::Shaft, .3 * px, 40 * px, .1f, 1.5f), 1.5 * .3 * 1.9 * 40 * 16 / 35 / (27. / 64)}};
