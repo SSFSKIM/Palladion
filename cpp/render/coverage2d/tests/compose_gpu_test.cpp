@@ -387,7 +387,7 @@ Differences against_cpu(gpu::Device& device, const char* name, const Arm& arm, b
     bench.frame(in, [&](const NodeFrame& f, const graph::Instance& in_, const Pixels& got) {
       compare(in.name, got, finished(f), d);
       d.fronted += f.fronted(in_), d.parts += f.parts;
-      if (arm.options.members != Options::Members::Both || device.deviceClass() != gpu::DeviceClass::VulkanCore) return;
+      if (arm.options.members != Options::Members::Both) return;
       for (const auto& step : in.frame->overlay)
         if (const FrontData* front = step ? f.data->find_front(step->hash) : nullptr)  // none for a step that draws nothing
           EXPECT_EQ(front->upload.refusal.empty(), f.fronted(in_)) << in.name;
@@ -414,7 +414,7 @@ TEST(CoverageCompose, TheFrontPassesGiveTheCpusPixelsAndIds) {
   arm.options = fronted();
   const Differences diff = against_cpu(*d, "front", arm, true);
   EXPECT_EQ(diff.all(), 0u);
-  EXPECT_EQ(diff.fronted != 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
+  EXPECT_NE(diff.fronted, 0u);
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
@@ -653,13 +653,12 @@ TEST(CoverageCompose, EachFaultIsSeen) {
   const Differences i = against_cpu(*d, "fault: ids", ids, false);
   EXPECT_GT(i.ids, 0u);
   EXPECT_EQ(i.colour + i.points, 0u);
-  if (d->deviceClass() == gpu::DeviceClass::VulkanCore)
-    for (const uint32_t fault : {1u, 2u, 3u}) {
-      Arm front;
-      front.options = fronted();
-      front.options.front_fault = fault;
-      EXPECT_GT(against_cpu(*d, ("fault: front " + std::to_string(fault)).c_str(), front, false).all(), 0u);
-    }
+  for (const uint32_t fault : {1u, 2u, 3u}) {
+    Arm front;
+    front.options = fronted();
+    front.options.front_fault = fault;
+    EXPECT_GT(against_cpu(*d, ("fault: front " + std::to_string(fault)).c_str(), front, false).all(), 0u);
+  }
   EXPECT_TRUE(tk::noErrors(*d));
 }
 

@@ -366,7 +366,7 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
       ASSERT_TRUE(f.error.empty()) << f.error;
       const auto in = graph::instantiate(f.ic);
       ASSERT_TRUE(in.instance) << in.error;
-      EXPECT_EQ(f.fronted(*in.instance), c == DeviceClass::VulkanCore && d == shallow);
+      EXPECT_EQ(f.fronted(*in.instance), d == shallow);
       // The CPU draws nothing the front passes will.
       EXPECT_EQ(f.data->find(d->overlay[0]->hash) == nullptr, f.fronted(*in.instance));
       const auto r = record_unit(f, *in.instance, 0);
