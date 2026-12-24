@@ -24,7 +24,6 @@ import numpy as np
 from palladion import files
 from palladion.expr import call_site
 from palladion.geometry import Dot, Polygon, RoundedRectangle
-from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.collection import VGroup
 from palladion.mobject.membership import to_scene
 from palladion.tex.matrix import KeyedGroup
@@ -176,8 +175,19 @@ class Code(KeyedGroup):
     # -- its parts, by what they say and by their numbers ---------------------------------------
     @property
     def text(self) -> str:
-        """The program."""
+        """The program it was made of."""
         return self.code_lines.text
+
+    def _its_own(self, name: str) -> None:
+        """Refuses `name` where a play has left this listing showing another, whose lines are not the ones it knows."""
+        from palladion.timeline.script_state import current
+
+        lines = self.code_lines
+        if (state := current()) is not None and id(lines.__dict__.get("_real", lines)) in state.unseen:
+            raise NotImplementedError(
+                f"{name}(...) of {self!r} after a Transform of it: it shows another listing, whose lines and place are the ones "
+                "to take. Name that one: b = code.with_code(two); scene.play(P.ReplacementTransform(code, b)); then "
+                f"b.{name}(...)")
 
     def _number(self, n) -> int:
         """The index of the line that shows `n`."""
@@ -195,16 +205,19 @@ class Code(KeyedGroup):
 
     def line(self, first: int, last: int | None = None):
         """The line that shows the number `first`, or those from `first` to `last`."""
+        self._its_own("line")
         a, b = self._numbers(first, last)
         return self.code_lines[a] if last is None else VGroup(*self.code_lines[a:b + 1])
 
     def select(self, words: str, occurrence: int | None = None):
         """The letters of `words` wherever they stand in the program, or only at the `occurrence`-th place, from 1."""
+        self._its_own("select")
         return self.code_lines._selected(words, occurrence, 0, len(self.text), "this Code")
 
     def focus(self, first: int | None = None, last: int | None = None, *, dim: float = .3):
         """Dims every line but `first`, or `first` to `last`; with no line, none is dim. `code.animate.focus(3, 5)` moves the
         light."""
+        self._its_own("focus")
         a, b = (0, len(self.code_lines) - 1) if first is None else self._numbers(first, last)
         for group in (self.code_lines, self.line_numbers):
             for i, line in enumerate(group if group is not None else ()):
@@ -215,6 +228,7 @@ class Code(KeyedGroup):
     def band(self, first: int, last: int | None = None, *, color=PURE_YELLOW, opacity: float = .16, **style) -> Polygon:
         """A strip across the card over the line that shows `first`, or over `first` to `last`, to show which is meant: an object of its
         own, which a `Transform` into another takes from line to line."""
+        self._its_own("band")
         a, b = self._numbers(first, last)
         x0, _, x1, _ = self._rows if self.background is None else self._outside
         x0, x1 = (x0, x1) if self.background is None else (x0 + .06, x1 - .06)
@@ -235,6 +249,7 @@ class Code(KeyedGroup):
         `P.Code` takes can be changed with it.
 
             scene.play(P.ReplacementTransform(code, code.with_code(new)))"""
+        self._its_own("with_code")
         made = {k: v for k, v in self._made_with.items() if k != "file"}
         if made["language"] is None and code_file is None:
             from .tokens import language_of
@@ -244,15 +259,7 @@ class Code(KeyedGroup):
         # Both as they lie on their lattices: a corner of the card, or where the first line begins, and a step along it.
         by_card = self.background is not None and new.background is not None
         x, y = (self._outside[0], self._outside[3]) if by_card else (0.0, 0.0)
-        try:
-            at, along = np.asarray(self._drawn([[x, y, 0], [x + 1, y, 0]]), dtype=float)
-        except DiagnosticError as e:
-            if e.code != "PLAY_READ_UNKNOWN":
-                raise
-            raise NotImplementedError(
-                f"with_code(...) of {self!r} after a Transform of it: it shows another listing, whose place is the one to "
-                "take. Name that one: b = code.with_code(two); scene.play(P.ReplacementTransform(code, b)); then "
-                "b.with_code(three)") from None
+        at, along = np.asarray(self._drawn([[x, y, 0], [x + 1, y, 0]]), dtype=float)
         way = along - at
         if (k := float(np.linalg.norm(way))) != 1:
             new.scale(k)

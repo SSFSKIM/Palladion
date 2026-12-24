@@ -204,6 +204,12 @@ class AnimationBuilder(Animation):
             return arg
 
         real = operand(self.mobject)
+        for name, _, _ in self._calls:  # a method of its class, whose parts by name an earlier morph has made others
+            if not hasattr(type(real), name) and hasattr(type(self.mobject), name):
+                raise NotImplementedError(
+                    f"TRANSFORM_CONSUMER: `.animate.{name}(...)` at {self.site[0]}:{self.site[1]}, of {self.mobject!r}, which "
+                    f"an earlier play has left showing another object: that is no {type(self.mobject).__name__}, and has no "
+                    f"{name}. Use ReplacementTransform(mob, other) for the earlier play, and other.animate.{name}(...) here.")
         replay = AnimationBuilder(real)(lag_ratio=self.lag_ratio)
         vars(replay)["_made_seq"] = self._made_seq  # the author's line, where `fills` answers
         token = PLACED_AGAIN.set(tuple(self.__dict__.get("_placed_in", ())))

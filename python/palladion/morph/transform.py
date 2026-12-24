@@ -27,7 +27,7 @@ of `morphing.py`, one per pair of Manim's family alignment (`family.py`):
 
 from __future__ import annotations
 
-from palladion.core import Glyph
+from palladion.core import Glyph, Morph
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.handle import Mobject, family_nodes, is_view
 from palladion.rate import smooth
@@ -198,7 +198,8 @@ class Transform(Morphing):
         return self._pair_ends(source, target)
 
     def _pair_ends(self, source, target):
-        return [(s, End(_FadedCopy(t.handle, self)) if t.faded and not isinstance(t.handle.node, Glyph) else t)
+        # what an earlier morph draws has no outline to copy either
+        return [(s, End(_FadedCopy(t.handle, self)) if t.faded and not isinstance(t.handle.node, (Glyph, Morph)) else t)
                 for s, t in align(source, target, type(self).__name__)]
 
     def _end_node(self, end: End):

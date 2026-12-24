@@ -194,21 +194,43 @@ def test_a_transform_after_a_transform_starts_from_what_is_shown(tool, played):
     scene.add(a)
     scene.play(P.Transform(a, b))
     scene.play(P.Transform(a, c))
-    scene.play(a.line(2).animate.set_color(P.RED))
     scene.play(P.FadeOut(a))
     assert len(scene.to_wire()) > 0
     stay = [x for x, y, _ in played[-1] if x is not None and y is not None]
     assert sorted(stay)[1:] == ["2", "=", "Result", "b"] or len(stay) == 5, "the card, the number 1 and b = 2"
 
 
-def test_after_a_transform_another_program_is_made_of_the_one_it_became(tool):
+@pytest.mark.parametrize("name, ask", [
+    ("with_code", lambda c: c.with_code("x")), ("line", lambda c: c.line(1)), ("select", lambda c: c.select("def")),
+    ("band", lambda c: c.band(1)), ("focus", lambda c: c.focus(1)), ("focus", lambda c: c.animate.focus(1)),
+])
+def test_after_a_transform_it_is_asked_by_the_name_of_the_one_it_became(tool, name, ask):
+    scene = P.Scene(fps=10)
+    code = listing()
+    scene.add(group := P.VGroup(code))
+    scene.play(P.Transform(group, P.VGroup(code.with_code(TWO))))
+    with pytest.raises(NotImplementedError, match=rf"^{name}.*Name that one: b = code.with_code\(two\).*b\.{name}\("):
+        ask(code)
+
+
+def test_one_line_that_shows_another_leaves_the_others_its_own(tool):
     scene = P.Scene(fps=10)
     code = listing()
     scene.add(code)
-    scene.play(P.Transform(code, code.with_code(TWO)))
-    with pytest.raises(NotImplementedError, match=r"Name that one: b = code.with_code\(two\)"):
-        code.with_code("x")
-    scene.to_wire()
+    scene.play(P.Transform(code.line(1), P.Text("def")))
+    assert code.focus(2).line(2) is code.code_lines[1] and len(code.select("return")) == 6
+
+
+def test_a_third_program_takes_the_place_of_the_second(tool):
+    """Of the letters the third has not, some were drawn by the first change: they fade as it drew them."""
+    scene = P.Scene(fps=10)
+    code = listing("a = 1\nb = 2\nc = 3")
+    scene.add(code)
+    scene.play(P.Transform(code, code.with_code("a = 11\nbb = 2")))
+    scene.play(code.animate.shift(P.UP))
+    scene.play(P.Transform(code, listing("a")))
+    scene.play(P.Transform(code, listing("a = 1\nb = 2\nc = 3")))
+    assert len(scene.to_wire()) > 0
 
 
 def test_a_listing_in_an_area_is_made_smaller_and_keeps_its_lines(tool):
