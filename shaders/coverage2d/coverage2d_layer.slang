@@ -7,25 +7,36 @@ float4 layerWide(uint2 c) { return float4(float(c.x & 0xFFFFu), float(c.x >> 16)
 float4 layerBytes(uint c) { return float4(float(c & 255u), float((c >> 8) & 255u), float((c >> 16) & 255u), float(c >> 24)); }
 float3 layerParabola(float x) { return float3((0.5f * (x - 1.0f)) * (x - 2.0f), x * (2.0f - x), (0.5f * x) * (x - 1.0f)); }
 
-// The cells' weights from cell `first` on, for the mean over [a, a + r), 2 <= r < 3: 5 or 6 of them.
-struct LayerTaps {
-    float w[6];
+// The mean over [a, a + r) of a line of cells, 1 < r <= 2, a >= -1: which cells it lies in, and of the last how much.
+struct LayerSpan {
     int first;
-    uint count;
-    __init(float a, float r, float per) {
-        const float b = a + r, c0 = floor(a), c1 = floor(b), s = a - c0, e = b - c1;
-        const float ja = (0.25f * s) * (1.0f - s), jb = (0.25f * e) * (1.0f - e);  // what a slope adds to a cell that is covered in part
-        const bool wide = c1 - c0 > 2.5f;
-        first = int(c0) - 1;
-        w[0] = -ja * per;
-        w[1] = (1.0f - s) * per;
-        w[2] = wide ? (1.0f + ja) * per : ((1.0f + ja) + jb) * per;
-        w[3] = wide ? (1.0f + jb) * per : e * per;
-        w[4] = wide ? e * per : -jb * per;
-        w[5] = wide ? -jb * per : 0.0f;
-        count = wide ? 6u : 5u;
+    int last;
+    float s;  // where it begins in the first
+    float e;  // where it ends in the last
+    __init(float a, float r) {
+        const float b = a + r, c0 = floor(a), c1 = min(floor(b), float(LAYER_TILE));
+        first = int(c0), last = int(c1), s = a - c0, e = b - c1;
     }
 };
+float4 layerOver(float4 v) { return float4(inverse(v.x), inverse(v.y), inverse(v.z), inverse(v.w)); }
+// What the cell of mean v holds up to t, by the two before it and the two behind. Between cells that hold still on both
+// sides it holds an edge, which lies where the mean says; along a ramp it has a slope; and what is between the two is some
+// of each. A cell that is as one beside it is flat.
+float4 layerTo(float4 l2, float4 l, float4 v, float4 r, float4 r2, float t) {
+    const float4 d = r - l, up = v - l, on = r - v, both = up * on, by = layerOver(abs(d) + 0.001f);
+    const float4 slope = (0.5f * d) * min((8.0f * abs(both)) * (by * by), float4(1.0f));
+    const float4 edge = select(both >= 0.0f, clamp(1.0f - (1.5f * (abs(l - l2) + abs(r2 - r))) * by, float4(0.0f), float4(1.0f)), float4(0.0f));
+    const float4 share = min(abs(on) * by, float4(1.0f));
+    const float4 ramp = v * t + (0.5f * slope) * (t * t - t), step = l * min(float4(t), share) + r * max(t - share, float4(0.0f));
+    return ramp + edge * (step - ramp);
+}
+// `c`: the cells from two before the first up to two behind the last.
+float4 layerMean(float4 c[7], LayerSpan of, float per) {
+    const bool wide = of.last - of.first > 1;
+    const float4 head = c[2] - layerTo(c[0], c[1], c[2], c[3], c[4], of.s);
+    const float4 tail = layerTo(wide ? c[2] : c[1], wide ? c[3] : c[2], wide ? c[4] : c[3], wide ? c[5] : c[4], wide ? c[6] : c[5], of.e);
+    return ((wide ? head + c[3] : head) + tail) * per;
+}
 float2 layerIn(float2 v) { return clamp(v, float2(0.0f), float2(1.0f)); }
 float2 layerLine(float2 t) { return 0.25f * (t * t - t); }
 float2 layerUnder(float2 x) { return (layerIn(x + 0.5f) + layerLine(layerIn(x + 1.5f))) - layerLine(layerIn(x - 0.5f)); }
@@ -57,13 +68,18 @@ float4 layerIn<let TURNS : bool>(uint4* place, uint word, uint* w, float2 q) {
         const uint4 turned = place[LAYER_TURNED / 4];
         if (!TURNS || turned.x == 0u) {
             const float2 v_ = asfloat(grid.zw);
-            const LayerTaps x = LayerTaps(q.x - 0.5f * r, r, head.w), y = LayerTaps(q.y - 0.5f * v_.x, v_.x, v_.y);
-            uint row = uint(y.first + LAYER_BORDER) * uint(LAYER_PITCH) + uint(x.first + LAYER_BORDER);
-            for (uint b = 0u; b < y.count; ++b, row += uint(LAYER_PITCH)) {
-                float4 line = float4(0.0f);
-                for (uint a = 0u; a < x.count; ++a) line += x.w[a] * layerBytes(cells[row + a]);
-                v += y.w[b] * line;
+            const LayerSpan x = LayerSpan(q.x - 0.5f * r, r), y = LayerSpan(q.y - 0.5f * v_.x, v_.x);
+            const uint across = uint(x.last - x.first) + 5u, down = uint(y.last - y.first) + 5u;  // 6 or 7
+            uint at = uint(y.first - 2 + LAYER_BORDER) * uint(LAYER_PITCH) + uint(x.first - 2 + LAYER_BORDER);
+            float4 rows[7];
+            [ForceUnroll] for (uint b = 0u; b < 7u; ++b, at += uint(LAYER_PITCH)) {
+                rows[b] = float4(0.0f);
+                if (b >= down) continue;
+                float4 row[7];
+                [ForceUnroll] for (uint a = 0u; a < 7u; ++a) row[a] = a < across ? layerBytes(cells[at + a]) : float4(0.0f);
+                rows[b] = layerMean(row, x, head.w);
             }
+            v = layerMean(rows, y, v_.y);
         } else {
             const float2 axis = asfloat(turned.zw), reach = asfloat(grid.zw);
             const float half_ = 0.5f * r;

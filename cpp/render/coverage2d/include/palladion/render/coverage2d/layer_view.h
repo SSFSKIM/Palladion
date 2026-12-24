@@ -5,9 +5,12 @@
 //  * The cells are counted from the origin of the content's space, x to the right and y down, in tiles of 16 x 16, and
 //    cut into parts of LAYER_PART tiles each way, which are drawn alone. How many there are to a unit goes in steps of the
 //    square root of 2 as a layer comes nearer (layer_cells), so that a long zoom makes few; along x and along y it may differ.
-//  * A pixel is 2 to 2.83 cells wide and high, in whose every cell there is a slope that keeps its mean: 5 or 6 cells
-//    along each axis count. One that lies askew takes every cell by the same weight along both of its own axes, over their
-//    sum. It reads the tile that its middle lies in and no other, since each has its neighbours' cells around it.
+//  * A pixel is 1.41 to 2 cells wide and high. It takes the cells between its ends whole, and of the two that it ends in a
+//    share, by where the cells about them say that an edge or a slope lies in them (held_to): an edge that lies level or
+//    upright is exact wherever it lies. First along x, then along y.
+//  * One that lies askew is 2 to 2.83 cells wide, with a slope in every cell that keeps its mean, and takes each by the
+//    same weight along both of its own axes, over their sum.
+//  * A pixel reads the tile that its middle lies in and no other, since each has its neighbours' cells around it.
 //  * Only a map that slides, mirrors, scales, turns by a right angle, or turns by any and scales evenly, is read so, and nothing over 3D, where a pixel's four samples
 //    can differ. Any other draw of a kept content is drawn on the frame's own pixels, as one that is not kept.
 #pragma once
@@ -31,9 +34,10 @@ struct LayerName {
   int32_t x = 0, y = 0;  // the part
   bool operator==(const LayerName&) const = default;
 };
-// The cells a unit of a layer shown `zoom` times as large as at rest, where a unit is `rest` pixels: twice as many as
-// pixels at rest, and then the first of the ladder at which a pixel is at least two cells wide.
-float layer_cells(double rest, double zoom);
+// The cells a unit of a layer shown `zoom` times as large as at rest, where a unit is `rest` pixels: the first of a ladder
+// of steps of the square root of 2, one of which is twice the pixels at rest, at which a pixel is at least 1.41 cells wide,
+// or 2 of a layer that lies askew.
+float layer_cells(double rest, double zoom, bool turned = false);
 
 // `box`: content_box of the content. Nullopt: the part shows nothing.
 std::optional<LayerPlace> layer_place(const std::array<double, 4>& box, std::array<float, 2> cells, int x, int y);

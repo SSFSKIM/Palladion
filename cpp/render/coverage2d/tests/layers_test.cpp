@@ -80,6 +80,26 @@ TEST(Layers, OneIsNearItsContentWhereverItLies) {
   EXPECT_LT(worst.mean, .05);
 }
 
+// Whose edges lie along its cells, and which slides by less than a cell a frame: no edge of it breathes.
+TEST(Layers, AnEdgeAlongTheCellsIsExactWhereverItLies) {
+  std::vector<scene::Draw2> draws;
+  for (int k = 0; k < 3; ++k) {
+    scene::Draw2 d;
+    const float s = float(40 - 13.3 * k), t = float(30 - 7.7 * k);
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-s, -t}, {s, -t}, {s, t}, {-s, t}}));
+    d.transform = {1, 0, 0, 1, .21f, .43f}, d.color = {k == 0 ? 1.f : .2f, .5f, k == 1 ? .9f : .1f, 1}, d.opacity = 1;
+    draws.push_back(d);
+  }
+  const auto c = scene::make_picture_content(std::move(draws));
+  for (const double zoom : {1., 1.13, 1.41})
+    for (int k = 0; k < 12; ++k) {
+      const scene::Affine2d m{zoom, 0, 0, zoom, .083 * k, -.057 * k};
+      const Off off = apart(draw(KeptScenes::frame({KeptScenes::layer(c, m, 1, 1)}, 160, 120), 160, 120).overlay,
+                            draw(KeptScenes::frame({KeptScenes::layer(c, m, 1, 1, 1, false)}, 160, 120), 160, 120).overlay);
+      EXPECT_LT(off.most, 1.6) << zoom << ' ' << k;
+    }
+}
+
 TEST(Layers, OneMayBeSquashedAlongItsAxes) {
   KeptScenes make(5);
   const int W = 200, H = 140;

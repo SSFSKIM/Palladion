@@ -24,7 +24,7 @@
 #define LAYER_PLACE_WORDS 16
 #define LAYER_TURN 0    // what u, then v, gain by a pixel along x, then along y
 #define LAYER_FROM 4    // u and v, in cells, at pixel 0's middle, from the first part's corner
-#define LAYER_WIDE 6    // cells a pixel, 2 to 2.83; of one that isn't turned along u
+#define LAYER_WIDE 6    // cells a pixel: 1.41 to 2, along u; of a turned layer 2 to 2.83
 #define LAYER_PER 7     // 1 / that
 #define LAYER_ACROSS 8  // whole: parts, across and down
 #define LAYER_REACH 10  // half of the cells along u, and along v, that a turned pixel takes some of; else WIDE and PER along v

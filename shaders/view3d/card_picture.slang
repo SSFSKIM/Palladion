@@ -32,7 +32,7 @@ LayerSpot cardSpot(Shaded* v, CardPicture* all, CardPicture c, uint2 p) { return
 // Premultiplied, encoded. A card drawn for its frame alone has the frame's pixels for cells (drawn_cards.h): one is read.
 float4 cardCells(LayerSpot spot) {
     if (spot.word == 0u) return float4(0);
-    if ((spot.word & 7u) != LAYER_FULL || asfloat(spot.place[LAYER_WIDE / 4][LAYER_WIDE % 4]) > 1.5) return layerIn<true>(spot.place, spot.word, spot.words, spot.q);
+    if ((spot.word & 7u) != LAYER_FULL || asfloat(spot.place[LAYER_WIDE / 4][LAYER_WIDE % 4]) > 1.2) return layerIn<true>(spot.place, spot.word, spot.words, spot.q);
     const uint4 ends = ((uint4*)spot.words)[0];
     const uint2 own = uint2(spot.q) + uint(LAYER_BORDER);
     const float4 v = (layerWide(ends.xy) + layerBytes(spot.words[4u + own.y * uint(LAYER_PITCH) + own.x]) * layerWide(ends.zw) * (1.0f / 255.0f)) * (1.0f / 65535.0f);

@@ -24,17 +24,37 @@ std::vector<uint32_t> LayerView::table() const {
 }
 
 namespace {
-// The cells' weights from cell `first` on, for the mean over [a, a + r), 2 <= r < 3: 5 or 6 of them.
-struct Taps {
-  std::array<float, 6> w;
-  int first, count;
+// The mean over [a, a + r) of a line of cells, 1 < r <= 2, a >= -1: which cells it lies in, and of the last how much.
+struct Span {
+  int first, last;
+  float s, e;  // where it begins in the first, and ends in the last
 };
-Taps taps(float a, float r, float per) {
-  const float b = a + r, c0 = std::floor(a), c1 = std::floor(b), s = a - c0, e = b - c1;
-  const float ja = (.25f * s) * (1.f - s), jb = (.25f * e) * (1.f - e);  // what a slope adds to a cell that is covered in part
-  const bool wide = c1 - c0 > 2.5f;
-  return {{-ja * per, (1.f - s) * per, wide ? (1.f + ja) * per : ((1.f + ja) + jb) * per, wide ? (1.f + jb) * per : e * per, wide ? e * per : -jb * per, wide ? -jb * per : 0.f},
-          int(c0) - 1, wide ? 6 : 5};
+Span span_of(float a, float r) {
+  const float b = a + r, c0 = std::floor(a), c1 = std::min(std::floor(b), float(LAYER_TILE));
+  return {int(c0), int(c1), a - c0, b - c1};
+}
+float over(float v);
+// What the cell of mean v holds up to t, by the two before it and the two behind. Between cells that hold still on both
+// sides it holds an edge, which lies where the mean says; along a ramp it has a slope; and what is between the two is some
+// of each. A cell that is as one beside it is flat.
+float held_to(float l2, float l, float v, float r, float r2, float t) {
+  const float d = r - l, up = v - l, on = r - v, both = up * on, by = over(std::fabs(d) + .001f);
+  const float slope = (.5f * d) * std::min((8.f * std::fabs(both)) * (by * by), 1.f);
+  const float edge = both >= 0.f ? std::clamp(1.f - (1.5f * (std::fabs(l - l2) + std::fabs(r2 - r))) * by, 0.f, 1.f) : 0.f;
+  const float share = std::min(std::fabs(on) * by, 1.f);
+  const float ramp = v * t + (.5f * slope) * (t * t - t), step = l * std::min(t, share) + r * std::max(t - share, 0.f);
+  return ramp + edge * (step - ramp);
+}
+// `c`: the cells from two before the first up to two behind the last.
+Four mean_of(const Four* c, const Span& in, float per) {
+  const int n = in.last - in.first;
+  Four out;
+  for (size_t i = 0; i < 4; ++i) {
+    const float head = c[2][i] - held_to(c[0][i], c[1][i], c[2][i], c[3][i], c[4][i], in.s);
+    const float tail = held_to(c[n][i], c[n + 1][i], c[n + 2][i], c[n + 3][i], c[n + 4][i], in.e);
+    out[i] = ((n > 1 ? head + c[3][i] : head) + tail) * per;
+  }
+  return out;
 }
 // The weight of a cell whose middle lies d from the pixel's, by half of the pixel's side.
 float under(float x) {  // the integral up to x of what the cell at 0 counts
@@ -87,13 +107,14 @@ std::array<float, 4> LayerView::at(int x, int y) const {
     const auto cell = [&](int cx, int cy, size_t i) { return float(w[4 + (cy + LAYER_BORDER) * LAYER_PITCH + cx + LAYER_BORDER] >> (8 * i) & 255); };
     const float r = real(LAYER_WIDE);
     if (!place[LAYER_TURNED]) {
-      const Taps u = taps(qx - .5f * r, r, real(LAYER_PER)), n = taps(qy - .5f * real(LAYER_REACH), real(LAYER_REACH), real(LAYER_REACH + 1));
-      for (int b = 0; b < n.count; ++b) {
-        Four line{};
-        for (int a = 0; a < u.count; ++a)
-          for (size_t i = 0; i < 4; ++i) line[i] += u.w[size_t(a)] * cell(u.first + a, n.first + b, i);
-        for (size_t i = 0; i < 4; ++i) v[i] += n.w[size_t(b)] * line[i];
+      const Span u = span_of(qx - .5f * r, r), n = span_of(qy - .5f * real(LAYER_REACH), real(LAYER_REACH));
+      std::array<Four, 7> rows, row;
+      for (int b = n.first - 2; b <= n.last + 2; ++b) {
+        for (int a = u.first - 2; a <= u.last + 2; ++a)
+          for (size_t i = 0; i < 4; ++i) row[size_t(a - u.first + 2)][i] = cell(a, b, i);
+        rows[size_t(b - n.first + 2)] = mean_of(row.data(), u, real(LAYER_PER));
       }
+      v = mean_of(rows.data(), n, real(LAYER_REACH + 1));
     } else {
       const float c = real(LAYER_AXES), s = real(LAYER_AXES + 1), half = .5f * r, du = real(LAYER_REACH), dv = real(LAYER_REACH + 1);
       const auto from = [](float q, float d) { return std::max(int(std::ceil((q - d) - .5f)), -LAYER_BORDER); };
