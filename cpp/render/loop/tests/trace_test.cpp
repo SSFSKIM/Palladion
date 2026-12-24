@@ -4271,8 +4271,9 @@ TEST(TraceLoop, AFastFrameNeedsMoreOfThemAtOnce) {
     EXPECT_EQ(w.run(6, 6, Class::Master, ns), Failure::None);
     EXPECT_EQ(w.members(), Members{member}) << ns;
   }
-  FoldRig w(members, frameBudget(3 * need));
-  EXPECT_EQ(w.run(40, 6), Failure::None);  // the trace device's frames end within microseconds
+  // Learned, and not said by the job: a tenth of a millisecond, however long this machine takes to hear of a completion.
+  FoldRig w(members, frameBudget(3 * need), [](EngineOptions& o) { o.tookNs = 100'000; });
+  EXPECT_EQ(w.run(40, 6), Failure::None);
   EXPECT_EQ(w.members(), (Members{".views8", ""}));
   const auto down = std::ranges::find(w.made, "", &FoldRig::Made::member);
   EXPECT_LE(std::count_if(down, w.made.end(), [](const auto& x) { return x.member == ".views8"; }), 2)

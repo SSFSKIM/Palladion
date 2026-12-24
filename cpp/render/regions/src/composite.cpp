@@ -102,7 +102,7 @@ bool tier0_rows(const scene::FrameDescription& d, U width, U height, Region& cha
 
 // All per-step data is bound through the declared uses. A single view or overlay
 // can be broadcast for an n-step shutter; the arithmetic still has n contributions.
-enum InputUse : U { Tables, Tiles, Ow, S, Edge, Store, Overlay };  // then a tiled overlay's tiles (overlay_uses)
+enum Slot : U { Tables, Tiles, Runs };
 // Low byte shared with compose_step.slang and compose_common.slang. Keep the view index above it so the
 // rectangle and all six descriptor handles still fit the 128-byte push.
 enum Flag : U {
@@ -142,7 +142,7 @@ constexpr Cost::Fs texel_price(gpu::DeviceClass c, U closes) {
   return Cost::Fs::fs(step_fs * (3 + 2 * closes) / 2);
 }
 
-// The view's components that a step reads, in the order of InputUse.
+// The view's components that a step reads: its two pictures, its edges and its samples.
 constexpr U kStepComponents[] = {0, 1, 2, 4};
 
 // A step's overlay, by component: a use of all of them would bind a tiled overlay's two slots as one split product.
@@ -167,6 +167,16 @@ OverlayAddress overlay_address(const RecordContext& c, const gpu::PassEncoder& e
   const auto at = [&](U u) { return c.uses[u].empty() ? 0 : e.address(c.uses[u][0]); };
   return {at(use), tiled(c, use) ? at(use + 1) : 0};
 }
+// The same, of an element of the composite's overlays, in a pass that shows it: it names the pixels, though there may be
+// none, and the tiles of a tiled one, which come with its pixels.
+OverlayAddress overlay_of(const RecordContext& c, const gpu::PassEncoder& e, U element) {
+  const auto at = [&](U component) { return SlotRef::input(1, std::int32_t(element), component); };
+  const Address pixels = c.address(e, at(OverlayPixels), {.may_be_missing = true});
+  return {pixels, c.names(at(OverlayTiles)) ? c.address(e, at(OverlayTiles), {.may_be_missing = !pixels}) : 0};
+}
+bool there(const RecordContext& c, const SlotRef& slot) { return c.use(slot, {.may_be_missing = true}) != RecordContext::kNoUse; }
+// The element of an input port that a step reads: one held through the shutter has a single element.
+U element(std::size_t inputs, U step) { return inputs == 1 ? 0 : step; }
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   using enum gpu::Access;
@@ -288,9 +298,10 @@ void upload(const CpuContext& c) {
   if (auto* counts = CounterScope::current()) counts->composite_stream_bytes += table_bytes + tile_bytes;
 }
 
-// How many edge pixels' samples the store bound to this use holds.
+// How many edge pixels' samples the store bound to this use of the pass holds.
 U store_records(const RecordContext& c, U use) {
-  const auto& store = c.graph.uses[c.graph.passes[c.pass].firstUse + c.uses[use][0]];
+  if (use == RecordContext::kNoUse) return 0;  // refused
+  const auto& store = c.graph.uses[c.graph.passes[c.pass].firstUse + use];
   return U(std::min<Address>(UINT32_MAX, c.graph.slots[store.slot].bytes / 64));
 }
 
@@ -311,11 +322,11 @@ void record(RecordContext& c) {
     e->end();
     return;
   }
-  auto addr = [&](U use) { return c.uses[use].empty() ? 0 : e->address(c.uses[use][0]); };
-  auto handle = [&](U use) { return c.uses[use].empty() ? 0 : e->handle(c.uses[use][0]); };
+  const auto& inputs = c.nodes.front()->inputs;
+  const auto view = [&](U component) { return SlotRef::input(0, std::int32_t(element(inputs[0].size(), k)), component); };
   Push p{};
-  p.tables = addr(Tables);
-  p.tiles = addr(Tiles);
+  p.tables = c.address(*e, SlotRef::own(Tables));
+  p.tiles = c.address(*e, SlotRef::own(Tiles));
   p.extent = halves(c.width, c.height);
   p.lo = halves(rect.x0, rect.y0);
   p.hi = halves(rect.x1, rect.y1);
@@ -324,28 +335,27 @@ void record(RecordContext& c) {
   if (last) p.flags |= Last;
   if (!f.active()) p.flags |= Empty;
   if (compact) p.flags |= Compact;
-  if (!c.uses[Ow].empty()) {
+  if (there(c, view(0))) {
     p.flags |= HasView;
-    p.ow = handle(Ow);
-    p.s = handle(S);
-    p.edge = handle(Edge);
-    p.samples = addr(Store);
-    p.records = store_records(c, Store);
+    p.ow = c.handle(*e, view(0));
+    p.s = c.handle(*e, view(1));
+    p.edge = c.handle(*e, view(2));
+    p.samples = c.address(*e, view(4));
+    p.records = store_records(c, c.use(view(4)));
   }
-  if (!c.uses[Overlay].empty()) {
+  if (const U o = element(inputs[1].size(), k); there(c, SlotRef::input(1, std::int32_t(o), OverlayPixels))) {
     p.flags |= HasOverlay;
-    const auto ink = overlay_address(c, *e, Overlay);
+    const auto ink = overlay_of(c, *e, o);
     p.overlay = ink.pixels;
     p.overlay_tiles = ink.tiles;
   }
-  U next = Overlay + 1 + tiled(c, Overlay);
-  if (f.steps() > 1) p.runs = addr(next++);
-  if (last) p.picture = handle(next++);
-  if (next < c.uses.size()) {
+  if (f.steps() > 1) p.runs = c.address(*e, SlotRef::own(Runs));
+  if (last) p.picture = c.handle(*e, SlotRef::output());
+  if (c.names(SlotRef::output(Port::Ids))) {
     p.flags |= Ids;
-    p.view_ids = handle(next++);
-    p.overlay_ids = handle(next++);
-    p.ids = addr(next);
+    p.view_ids = c.handle(*e, SlotRef::input(0, 0, 0, Port::Ids), {.may_be_missing = !(p.flags & HasView)});
+    p.overlay_ids = c.handle(*e, SlotRef::input(1, 0, 0, Port::Ids), {.may_be_missing = !(p.flags & HasOverlay)});
+    p.ids = c.address(*e, SlotRef::output(Port::Ids));
   }
   if (f.local()) p.flags |= Local;
   auto* pipeline = c.pipelines[f.single_run() ? 1 : 0];
@@ -374,10 +384,6 @@ void record(RecordContext& c) {
 
 // ---- Several steps' views in each pass (compose_views.slang).
 enum ViewsSlot : U { ViewsTables, ViewsTiles, ViewsSteps, ViewsRuns };
-constexpr U kViewComponents = 4;
-
-// The element of an input port that a step reads: one held through the shutter has a single element.
-U element(std::size_t inputs, U step) { return inputs == 1 ? 0 : step; }
 
 Fragment views_plan(U views, std::span<const NodeShape> nodes, const PlanContext& pc) {
   using enum gpu::Access;
@@ -447,21 +453,15 @@ void views_record(U views, RecordContext& c) {
     e->end();
     return;
   }
-  auto bound = [&](U use) { return use < c.uses.size() && !c.uses[use].empty(); };
-  auto addr = [&](U use) { return bound(use) ? e->address(c.uses[use][0]) : 0; };
-  auto handle = [&](U use) { return bound(use) ? e->handle(c.uses[use][0]) : 0; };
-  const U held = U(node.inputs[0].size() == 1), still = U(node.inputs[1].size() == 1);
+  const auto own = [&](U slot) { return c.address(*e, SlotRef::own(slot)); };
+  const auto view = [&](U step, U component) { return SlotRef::input(0, std::int32_t(element(node.inputs[0].size(), step)), component); };
   if (refs) {
-    U o = 1 + (held ? 1 : end - k) * kViewComponents;
-    OverlayAddress ink = overlay_address(c, *e, o);
-    for (U j = 0; j < end - k; ++j) {
-      const U v = 1 + (held ? 0 : j) * kViewComponents;
-      if (j && !still) {
-        o += 1 + tiled(c, o);
-        ink = overlay_address(c, *e, o);
-      }
-      StepPush p{addr(0) + j * sizeof(StepRef), 0, {}};
-      if (bound(v)) p.step = {addr(v + 3), 0, 0, 0, store_records(c, v + 3), 1, handle(v), handle(v + 1), handle(v + 2)};
+    for (U step = k; step < end; ++step) {
+      StepPush p{own(ViewsSteps) + (step - k) * sizeof(StepRef), 0, {}};
+      if (there(c, view(step, 0)))
+        p.step = {c.address(*e, view(step, 4)), 0, 0, 0, store_records(c, c.use(view(step, 4))), 1,
+                  c.handle(*e, view(step, 0)), c.handle(*e, view(step, 1)), c.handle(*e, view(step, 2))};
+      const OverlayAddress ink = overlay_of(c, *e, element(node.inputs[1].size(), step));
       p.step.overlay = ink.pixels;
       p.step.overlay_tiles = ink.tiles;
       e->dispatch(c.pipelines[2], &p, sizeof p, 1);
@@ -470,12 +470,11 @@ void views_record(U views, RecordContext& c) {
     return;
   }
   ViewsPush p{};
-  p.tables = addr(0);
-  p.tiles = addr(1);
-  p.steps = addr(2);
-  U next = 3;
-  if (f.steps() > views) p.runs = addr(next++);
-  if (last) p.picture = handle(next++);
+  p.tables = own(ViewsTables);
+  p.tiles = own(ViewsTiles);
+  p.steps = own(ViewsSteps);
+  if (f.steps() > views) p.runs = own(ViewsRuns);
+  if (last) p.picture = c.handle(*e, SlotRef::output());
   p.width = c.width;
   p.height = c.height;
   p.count = end - k;
@@ -485,15 +484,14 @@ void views_record(U views, RecordContext& c) {
   if (last) p.flags |= Last;
   if (!f.active()) p.flags |= Empty;
   if (f.local()) p.flags |= Local;
-  const auto& uses = c.tmpl.uses;
-  if (std::ranges::find(uses, SlotRef::output(Port::Ids), &UseTemplate::slot) != uses.end()) {
+  if (there(c, view(k, 0))) p.flags |= HasView;
+  if (there(c, SlotRef::input(1, std::int32_t(element(node.inputs[1].size(), k)), OverlayPixels))) p.flags |= HasOverlay;
+  if (c.names(SlotRef::output(Port::Ids))) {
     p.flags |= Ids;
-    p.view_ids = handle(next++);
-    p.overlay_ids = handle(next++);
-    p.ids = addr(next++);
+    p.view_ids = c.handle(*e, SlotRef::input(0, 0, 0, Port::Ids), {.may_be_missing = !(p.flags & HasView)});
+    p.overlay_ids = c.handle(*e, SlotRef::input(1, 0, 0, Port::Ids), {.may_be_missing = !(p.flags & HasOverlay)});
+    p.ids = c.address(*e, SlotRef::output(Port::Ids));
   }
-  if (bound(next)) p.flags |= HasView;
-  if (bound(next + (held ? 1 : end - k) * kViewComponents)) p.flags |= HasOverlay;
   const bool wide = c.device.deviceClass() == gpu::DeviceClass::VulkanCore;
   const U side = wide ? kWideGroup / kGroup : 1;  // a group's, in tiles; the first begins at the rectangle's first tile
   const U across = groups(rect.x1) - rect.x0 / kGroup, down = groups(rect.y1) - rect.y0 / kGroup;
@@ -549,7 +547,7 @@ Inputs inputs(const RecordContext& c, const gpu::PassEncoder& e) {
     p.s = e.handle(c.uses[S][0]);
     p.edge = e.handle(c.uses[Edge][0]);
     p.samples = e.address(c.uses[Store][0]);
-    p.records = store_records(c, Store);
+    p.records = store_records(c, c.uses[Store][0]);
   }
   if (!c.uses[Overlay].empty()) {
     const auto ink = overlay_address(c, e, Overlay);
