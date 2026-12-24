@@ -16,7 +16,7 @@
 # N1 D2 read (c12/n1-path-lanes): narrowed_path writes into a path it is given, whose vectors it empties first; what it
 # writes is the same.
 # C2 read (schema 50): a snapshot refuses a FieldPaint by name; the description's oracle alone holds the writer to one.
-frame_snapshot.cpp	03bedbaa5bb87fa24288ffcc9b23bef2
+frame_snapshot.cpp	de4a2d72472b2edc2b4cb277db34090b
 static_path.cpp	04254b3ec1acfe640c2d376bcb9b1cfe
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
@@ -27,8 +27,9 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
 # and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
 # C2 read (schema 50): a field's paint waits for its offset and softness and its sets' weights (gradient_follows, which
-# varies.cpp shares).
-read_graph	1bfde2df296c0d90337e7a6842844a95
+# varies.cpp shares). A form's light waits for its marks, its lights and its lamps' places, which PictureWaits carries to
+# varies.cpp and still.cpp as a SoftPicture's.
+read_graph	26384729032d2b1a7057656cf2a244cd
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -40,6 +41,7 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # D2 read (#811, schema 40): both also give the box a gradient lies in, which the memo and the worker carry.
 # C5 read (schema 48): a value of a table has its table's times (facts_through_reads); only a column's formula reads one, and
 # no step evaluates that yet.
-run_geometry	b698ae2172d55e796616bcd3951994e6
+# C2 read (schema 50): a Form's marks are its step's, which no memo holds: it draws nothing.
+run_geometry	e742515dabc505dffe4649deb0c56ab6
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

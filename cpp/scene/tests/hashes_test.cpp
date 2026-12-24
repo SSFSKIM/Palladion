@@ -218,6 +218,7 @@ Draw2 form_draw() {
   f.lights[0] = {stops, -0.7, 1.0 / 7, false, true, {1.5, -0.5, 2.25}, 0.2, 0.3, 1.9, 0.55, 6.5, 0.1, 0.6, -0.45};
   f.lights[1].stops = stops, f.lights[1].far = true, f.lights[1].lamp = {0.8, -0.52, 0.1};
   f.strokes = filled(22);
+  f.strokes_u = schema::Spread::Repeat, f.strokes_v = schema::Spread::Reflect;
   f.strokes_place = {0.5, 0.01, -0.02, 0.6, 7, 8.1};
   f.stroke_reach = 0.4, f.stroke_share = 0.55;
   d.form = make_form_use(std::move(f));
@@ -368,6 +369,7 @@ Pre form_use_pre(const FormUse& f) {
   }
   p.hash(f.strokes);
   if (f.strokes == Hash{}) return p;
+  p.u8(std::uint8_t(f.strokes_u)).u8(std::uint8_t(f.strokes_v));
   for (double v : f.strokes_place) p.f64(v);
   p.f64(f.stroke_reach).f64(f.stroke_share);
   return p;
