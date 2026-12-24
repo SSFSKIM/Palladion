@@ -29,7 +29,7 @@ from pathlib import Path
 from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core import Scene as CoreScene
-from palladion.core.invocation import named, scene_scope, scene_script
+from palladion.core.invocation import named, scene_scope, scene_script, script_frames
 from palladion.expr import _internal, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
@@ -113,6 +113,7 @@ class Scene:
         self._script = None
         self._early = None  # what starts `--at`'s frame once the plays reach it (`runner/early.py`)
         self._made_site = call_site()
+        self._made_in = script_frames()
         _drop_script(self)  # a new scene is a new script: another scene's script state answers none of it
         theme = current_theme()
         theme_aspect = Fraction(theme.pixel_width, theme.pixel_height)

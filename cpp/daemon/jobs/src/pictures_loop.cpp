@@ -25,7 +25,7 @@ using namespace std::chrono_literals;
 class LoopPictures final : public PicturePath {
  public:
   explicit LoopPictures(const PictureAsk& a)
-      : mixed_(a.mixed), by_(a.q, a.job, a.settings, LoopRequest::For::Pictures, a.laps) {
+      : mixed_(a.mixed), measured_(a.measured), by_(a.q, a.job, a.settings, LoopRequest::For::Pictures, a.laps) {
     if (a.mixed.empty()) packages_.push_back({&a.package, {}, nullptr});
     for (const auto& p : a.packages) packages_.push_back({p.get(), {}, nullptr});
     for (std::size_t i = 0; i < std::min(packages_.size(), a.files.size()); ++i) packages_[i].name = scene_name(a.files[i]);
@@ -91,7 +91,9 @@ class LoopPictures final : public PicturePath {
         std::vector<source::Brought> brought;
         for (std::uint32_t i = 0; i < packages_.size(); ++i) brought.push_back(scene(i)->brought);
         by_.lap("scene");
-        making_ = by_.make(source::join(brought));
+        source::Brought all = source::join(brought);
+        all.measured = measured_;
+        making_ = by_.make(all);
       } catch (const LoopRefusal& e) {
         if (!errors()) refuse_elsewhere(by_.in_job(e));
         by_.refuse(e);
@@ -138,7 +140,8 @@ class LoopPictures final : public PicturePath {
   // What the engine draws them from, and how many positions that has.
   std::pair<std::shared_ptr<loop::JobSource>, std::uint32_t> source_of(std::vector<std::int64_t> frames, const LoopRequest::Making& by,
                                                                        const std::shared_ptr<loop::ResidentStore>& store) {
-    const graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false, by_.drawing.two_views};
+    graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false, by_.drawing.two_views};
+    roots.measured = measured_;
     if (mixed_.empty()) {
       auto s = std::make_shared<source::PackageSource>(scene(), std::move(frames), by.registry, by.preset, store, roots,
                                                        source::ViewBounds::Whole, source::Positions::Frames,
@@ -244,6 +247,7 @@ class LoopPictures final : public PicturePath {
   };
   std::vector<Of> packages_;
   const std::span<const W::MixedFrame> mixed_;  // PictureAsk's
+  const bool measured_;
   LoopRequest by_;
   std::unique_lock<std::mutex> threads_{by_.g.threads_use, std::defer_lock};
   PictureMaker m_;

@@ -95,6 +95,9 @@ struct TodayRoots {
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
   /// not drawn from their paths there. The caller asks for them, and gives build_today what they are made by.
   bool cards = false;
+  /// A frame that is measured, not shown: engine.meter's numbers are in the place of its picture (render/view3d/meter.h),
+  /// before its effects and its finish. Asked for without two views.
+  bool measured = false;
 };
 
 /// The roots of `roots` on `picture`: one node for each output asked for, each reading it, and the ids, of `ids` where that

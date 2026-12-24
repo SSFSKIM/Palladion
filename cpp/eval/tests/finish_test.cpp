@@ -65,7 +65,7 @@ TEST(PackageFinish, OnlyOneThatMakesSenseBuilds) {
     Finished f = finished();
     c.change(f);
     ir::Diagnostics d;
-    const bool made = bool(ir::build_package(f.s.wire(), d, {.allow_undrawn = true}));
+    const bool made = bool(ir::build_package(f.s.wire(), d));
     const std::string said = messages(d);
     if (*c.says) EXPECT_NE(said.find(c.says), std::string::npos) << "wanted: " << c.says << "\nsaid: " << said;
     EXPECT_EQ(made, !*c.says) << said;

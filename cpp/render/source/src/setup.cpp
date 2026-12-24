@@ -27,6 +27,7 @@
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/meter.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -119,6 +120,12 @@ std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistryS
   graph::Registry r(base);
   loop::register_finish(r);
   view3d::register_glow_light(r);
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_meter(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  view3d::register_meter(r);
   return r.freeze();
 }
 

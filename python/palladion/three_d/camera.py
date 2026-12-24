@@ -237,7 +237,8 @@ class Camera(FrameCamera, Mobject):
     grain = finish.word("grain", """The grain of film, another on each frame: 1 is natural.""")
     exposure = finish.word("exposure", """
         How much light the whole picture gets, in stops: 1 is twice the light, -1 half of it, and
-        `scene.camera.animate.set(exposure=-12)` is a fade to black. What is fixed to the frame, as a caption, stays as it is.""")
+        `scene.camera.animate.set(exposure=-12)` is a fade to black. What is fixed to the frame, as a caption, stays as it is.
+        A run with `--at 4 --measure-exposure=clock` prints the exposure that brings `clock` to a middle grey.""")
 
     def _quantity(self, name: str):
         self._posed = True

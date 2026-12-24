@@ -28,6 +28,7 @@
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/glow.h"
+#include "palladion/render/view3d/meter.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "scene_build.h"
@@ -817,6 +818,7 @@ struct Asked {
   std::uint32_t steps = 1;
   bool ids = false;
   OverlayStores kept = {};
+  bool measured = false;
 };
 std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<const scene::OpenedScene> scene,
                                                               std::vector<std::int64_t> frames, const Asked& o = {}) {
@@ -824,6 +826,7 @@ std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<co
   parts.overlay = o.overlay;
   auto registry = make_registry(o.cls, parts);
   if (scene->may_finish()) registry = add_finish(*registry);
+  if (o.measured) registry = add_meter(*registry);
   auto input = graph::builtin_preset("preview", *registry).value();
   input.settings->shutter_steps = o.steps;
   std::string why;
@@ -833,9 +836,10 @@ std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<co
   const auto engine = std::shared_ptr<loop::Engine>(new loop::Engine(*device, {}), [device](loop::Engine* e) { delete e; });
   auto store = engine->residents();
   const auto count = std::uint32_t(frames.size());
+  graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, o.ids};
+  roots.measured = o.measured;
   PackageSource source(std::make_shared<SceneWorkers>(scene), std::move(frames), registry,
-                       std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), store,
-                       {{graph::OutputKind::Rgba8}, false, o.ids}, ViewBounds::Whole, Positions::Frames, {}, o.kept);
+                       std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), store, roots, ViewBounds::Whole, Positions::Frames, {}, o.kept);
   std::vector<std::shared_ptr<const loop::Described>> out;
   for (std::uint32_t pos = 0; pos < count; ++pos) {
     // A frame that holds a mesh needs the engine and the device to let go of it, and its graph the registry: each keeps them
@@ -846,6 +850,36 @@ std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<co
     EXPECT_TRUE(out.back()->refusal.empty()) << out.back()->refusal;
   }
   return out;
+}
+
+// A frame that is measured has the meter in its picture's place, over what the composite reads, and nothing of its finish.
+TEST_F(PackageTest, AMeasuredFrameIsTheMetersOfTheViewOrOfThePicture) {
+  using P = schema::PropertyId;
+  for (const bool mesh : {false, true}) {
+    SCOPED_TRACE(mesh);
+    eval::test::Package p;
+    p.t().root = p.frames(4);
+    if (mesh) p.camera(), p.mesh(0);
+    p.base(p.path(0, eval::test::unit_square()), P::StrokeWidth, eval::test::constant({.1}));
+    const auto f = p.picture_finish();
+    p.base(f, P::Exposure, eval::test::constant({2}));
+    p.base(f, P::Halation, eval::test::constant({.1}));
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto frame = described(scene, {1}, {.measured = true})[0];
+    ASSERT_TRUE(frame->graph);
+    std::map<std::string, std::vector<const graph::Node*>> nodes;
+    for (const graph::Node& n : frame->graph->nodes()) nodes[n.kind->id].push_back(&n);
+    ASSERT_EQ(nodes[view3d::kMeter].size(), 1u);
+    EXPECT_EQ(&frame->graph->picture(), nodes[view3d::kMeter][0]);
+    const auto given = [&](std::size_t port) { return nodes[view3d::kMeter][0]->inputs[port].at(0).from != graph::Input::From::Absent; };
+    EXPECT_EQ((std::array{given(0), given(1), given(2)}), (std::array{mesh, mesh, !mesh}));
+    EXPECT_EQ(nodes[loop::kFinish].size(), 0u);
+    EXPECT_EQ(nodes[view3d::kGlowLight].size() + nodes[loop::kFinishSource].size(), 0u);
+  }
 }
 
 // A finish in a frame's graph: over the composite, with what is fixed to the frame over it, which the 2D nodes draw as they draw

@@ -48,4 +48,4 @@
 # 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
 # 56: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish and a snapshot's finish.
 version = 56
-fingerprint = "3d649996758b9a9646f37473f3d8a7199a82a0f8036cfa3c325611aaf1c1451b"
+fingerprint = "7783f33ff9ec99f3474b944f916f67605acb065d081dc5ae223bbeb01cb1e834"

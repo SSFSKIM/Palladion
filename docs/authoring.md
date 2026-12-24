@@ -696,6 +696,7 @@ P.run(scene)
 - **`contrast`** and **`saturation`** leave the picture at 1. `contrast` turns about a middle grey, `contrast_around=.18`; on white paper write `contrast_around=.9`, so that the paper stays white and the ink deepens.
 - **`tint_darks`** and **`tint_lights`** lean the dark and the light parts towards a colour, and `tint=.3` leans them farther. They change no brightness.
 - **`exposure`** is in stops: 1 is twice the light, -1 half. Animated to -12 it is a fade to black.
+- **To find the exposure of a lit scene, measure it.** `python3 scene.py --at 4 --measure-exposure=clock` prints the line to paste, `scene.camera.exposure = 2.9`, by which the script's `clock` is a middle grey at 4 s, and how much of the frame is then burnt out or black. Without a name it measures what is in focus, or else the middle of the frame, and says which. It changes no picture. A middle grey is where to start, not always where to end: a face by candlelight stands a stop below it.
 - **What `fix_in_frame()` holds lies over all of this**, so a caption keeps its colours, and stays when the picture fades.
 - Each is a value as any other: `scene.camera.animate.set(bloom=2)`, `scene.camera.exposure = -glow.value`. A film takes them for all its scenes, `P.Film(..., grain=1, contrast=1.1)`, and a scene's own win, word by word.
 
@@ -771,6 +772,7 @@ scene.play(look.animate.set(amount=.8))
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | let bright light bloom, add grain, grade the colours, fade all to black | `scene.camera.set(bloom=1, grain=1, contrast=1.1)`, `scene.camera.animate.set(exposure=-12)`: [above](#glow-colour-and-grain-of-the-whole-picture) |
+| brighten or darken a lit scene to the right amount | `python3 scene.py --at 4 --measure-exposure=clock` prints the `scene.camera.exposure` for it: [above](#glow-colour-and-grain-of-the-whole-picture) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
 | **On screen** | |
 | lay one thing over another | `z_index=1`, `.set_z_index(-1)`, `.set_order("front")` or `"back"`, at any moment; else what comes on later lies on top, and what comes back lies under what still lies over it |
