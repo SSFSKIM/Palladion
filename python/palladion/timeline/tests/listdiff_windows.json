@@ -34,9 +34,6 @@
  "gen0483": {
   "rejected": true
  },
- "gen0562": {
-  "refused": "ShapeOrder"
- },
  "own0008": {
   "refused": "ShapeOrder"
  },
@@ -48,12 +45,6 @@
  },
  "own0037": {
   "rejected": true
- },
- "own0120": {
-  "refused": "ShapeOrder"
- },
- "own0143": {
-  "refused": "ShapeOrder"
  },
  "own0159": {
   "rejected": true
@@ -78,12 +69,6 @@
  },
  "own0348": {
   "refused": "OrderRefused"
- },
- "own0385": {
-  "refused": "ShapeOrder"
- },
- "own0402": {
-  "refused": "ShapeOrder"
  },
  "own0429": {
   "rejected": true
@@ -118,9 +103,6 @@
  "own0544": {
   "refused": "OrderRefused"
  },
- "own0549": {
-  "refused": "ShapeOrder"
- },
  "own0555": {
   "rejected": true
  },
@@ -142,17 +124,11 @@
  "own0705": {
   "refused": "ModelStopped"
  },
- "own0719": {
-  "refused": "ShapeOrder"
- },
  "own0743": {
   "rejected": true
  },
  "own0762": {
   "refused": "OrderRefused"
- },
- "own0768": {
-  "refused": "ShapeOrder"
  },
  "own0798": {
   "rejected": true

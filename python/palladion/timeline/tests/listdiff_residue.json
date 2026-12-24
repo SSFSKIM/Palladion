@@ -2225,9 +2225,6 @@
   "order": 1,
   "presence": 0
  },
- "own0455": {
-  "refused": "KeyError"
- },
  "own0457": {
   "refused": "ModelStopped"
  },
