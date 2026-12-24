@@ -142,7 +142,7 @@ std::uint32_t most_margin(std::uint32_t height);
 /// register_lit. The same options.
 void register_shutter_lookup(graph::Registry&, const ShutterOptions& = {});
 /// Either node and engine.out.surface's linear plane, of 8 or 10 bits, in one form each: the tiles that need one read at a
-/// time and have no overlay are written as an encoder's samples at once. The bytes are the chain's. After the nodes, with
+/// time and have no overlay are written as an encoder's samples at once. The samples are the chain's, to a code. After the nodes, with
 /// the same options, and the output kinds; without those kinds it adds nothing.
 void register_shutter_codes(graph::Registry&, const ShutterOptions& = {});
 std::vector<graph::FusedForm> shutter_codes(const graph::Registry&, const ShutterOptions& = {});  // those that it adds
