@@ -46,10 +46,12 @@ table Cutter { shape:CutterShape (id: 0); }      // a NodeKind
 
 ## Notes for the builders (advice)
 
-- *The nearest hit that is left does not tell whether there is a face.* A ray may leave the cutter inside the skin and meet the heart next, from outside: the face is the skin's. Each cut body has to be asked at the end of the ray's stretch. Candidates: a count for each body of what lies behind that point, made in one pass over the cut bodies; or a ray from the face, in the tiles where a cutter's surface is seen.
+- *The nearest hit that is left does not tell whether there is a face.* A ray may leave the cutter inside the skin and meet the heart next, from outside: the face is the skin's. Each cut body has to be asked.
+- *For planes, a half space's and a box's sides, first choice: the face as a filled outline* (`Palladion-advisor`; geometry, nothing measured). Each triangle that crosses the plane leaves one segment on it, and a body's segments together are the exact, closed outline of its cut, filled where it winds above zero. Bodies in one another lie by volume, the smallest on top. What lies outside a box's side or in another cutter is left out by a formula. It gives the rim exact areas, where four places a pixel would crawl and the solids' own exact edges can't help, since the rim is no triangle's edge. Its cost goes by the triangles that cross the plane. It enters the view as a solid, with depth, body and the plane's normal. `C12-cards` answers how a filled outline made on the GPU reaches the 2D front passes, or that it can't.
+- *Ball and cylinder:* the same segments on the screen, closed along the cutter's own outline; or, if that gets long, a count at the pixel for each body of what lies behind the end of the ray's stretch. Planes come first: hearts, housings and the Earth are cut by them.
 - *Rays* (shadows, sky, mirrors) meet a cut body as something not opaque: a hit inside a cutter is passed over. With one cutter a sun's shadow needs no more, since a ray that enters by the face still meets the body's far side. With two it does (a slab left between two half spaces has a face on both sides), and so does all that goes by the distance: fill, sky near things, mirrors.
 - *What rays cost* (`3d-light`): the cut body alone is marked as not opaque, as surfaces with holes and glass are, so only rays that enter its box pay, by the triangles they cross before the first that is left. The bad case is a dense body cut near a lamp or the camera; to be timed on a million triangles before a figure is promised. A cutter that moves makes its body a moving one for the kept light of the sky, so a slow sweep through a large body is as dear as that body moving. A cut that stands still costs nothing there.
-- *Blur:* a cut face lies where the cutter is and ends where the body does, so in the 3D picture's table of poses it goes by its cutter's.
+- *Blur:* a cut face goes into the 3D picture's table of poses by its cutter's. A point found on a cut body is asked again whether it lies in a cutter at that instant; if so it is passed over, and an instant that finds nothing else joins those that the view doesn't show. The face's outline slides along the body and doesn't go with the cutter: under a pixel that is nothing, and in a fast sweep those instants join the same queue.
 - *What is kept* (shadows, key views, a room's light) has the cutters among its inputs.
 
 ## What an author writes
@@ -83,4 +85,5 @@ other = heart.copy().cut_by(P.HalfSpace(P.LEFT))                 # the half that
 - Something that moves inside an opened body, as in most such films: copies that flow along a path through a cut vessel, whole and in the light that the cut lets in.
 - A slab between two half spaces throws the shadow of a slab.
 - An imported model that nobody has tuned for, with a plane sweeping through it, looked at in motion; its frames drawn alone equal the film's.
+- A plane that sweeps fast through a round body, with blur, beside the exact renderer.
 - Frame time with and without the cut, for a body of a thousand triangles and one of a million.
