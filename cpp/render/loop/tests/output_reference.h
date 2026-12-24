@@ -11,7 +11,7 @@
 //   NV12    ITU-R BT.709-6's matrix (item 3.2: Kr = 0.2126, Kb = 0.0722, so Kg = 1 - Kr - Kb; Cb = (B' - Y') /
 //           (2 (1 - Kb)), Cr = (R' - Y') / (2 (1 - Kr))) with its limited-range quantization (item 4.6: 219 luma codes
 //           from 16, 224 chroma codes about 128), applied to the sRGB-encoded codes as R'G'B' = code / 255, binary32
-//           rounded to nearest: the present conversion's tags (cpp/media's videoTags, H.273 matrix 1, range "tv").
+//           rounded to nearest: what the files are tagged with (cpp/media's videoTags, H.273 matrix 1, range "tv").
 //           Each coefficient is the binary64 product rounded to binary32, and a code is evaluated in binary32 as
 //           ((r Kr' + g Kg') + b Kb') + offset, each operation rounded to nearest, then floor(v + 0.5) clamped to
 //           0..255 (the rounding pinned identically on the GPU: contraction off, no dot). Chroma is the mean of each
