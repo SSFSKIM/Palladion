@@ -2123,6 +2123,9 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   s.base(view, P::Scale, constant({1.5, 1.5, 1}));
   const auto framed = s.path(view, unit_square());
   s.base(framed, P::Translation, constant({0.5, 0, 0}));
+  using V = S::PathVerb;
+  const auto pressed = s.path(0, path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 1, 0, 1, 1}, {0.5f, 1, 0.25f}));
+  s.base(pressed, P::TrimEnd, constant({0.75}));  // cut, so its points are the frame's
   s.pkg->composition->background = std::make_unique<S::Vec3>(0.1, 0.2, 0.3);
   b = build(s, {}, true);
   if (!b) return {};

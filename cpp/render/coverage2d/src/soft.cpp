@@ -241,15 +241,19 @@ std::optional<Box> content_box(const scene::PictureContent& content, const CpuRe
       const double u = m[0] * x + m[2] * y + m[4], v = m[1] * x + m[3] * y + m[5];
       b = {std::min(b[0], u), std::min(b[1], v), std::max(b[2], u), std::max(b[3], v)};
     };
+    double widest = 1;  // a stroke's, as a share of its width
     if (d.geometry.path) {
       for (const auto& p : d.geometry.path->points) over(p[0], p[1]);
+      for (const float w : d.geometry.path->widths) widest = std::max(widest, double(w));
     } else if (const auto* data = resource_data(resources, d.geometry.hash); data && data->points()) {
       for (uint32_t k = 0; k + 1 < data->points()->size(); k += 2) over(double(data->points()->Get(k)), double(data->points()->Get(k + 1)));
+      if (data->widths())
+        for (const float w : *data->widths()) widest = std::max(widest, double(w));
     }
     if (!(b[0] <= b[2] && b[1] <= b[3])) continue;
     if (d.stroke) {
       const double miter = d.stroke->join == schema::LineJoin::Miter ? std::max(1.f, d.stroke->miter_limit) : 1;
-      const double out = .5 * double(d.stroke->width) * std::max(miter, d.stroke->cap == schema::LineCap::Square ? 1.4142136 : 1.);
+      const double out = .5 * double(d.stroke->width) * widest * std::max(miter, d.stroke->cap == schema::LineCap::Square ? 1.4142136 : 1.);
       b = widened(b, out, out);
     }
     join(all, b);

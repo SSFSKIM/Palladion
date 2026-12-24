@@ -180,3 +180,23 @@ def test_a_picture_takes_a_layers_words() -> None:
     clip, mask = P.Circle(), P.Square()
     fox = P.SVGMobject(WALKER, clip=clip, mask=mask, blend="screen", opacity=.5)
     assert fox.clip is clip and fox.mask is mask and fox.get_opacity() == .5 and fox.node.blend == fb.BlendMode.Screen
+
+
+def test_a_line_keeps_its_widths_with_its_points(tmp_path) -> None:
+    art = svg(tmp_path, '<path id="line" fill="none" stroke="#000" stroke-width="4" data-widths="0 .5 1 1.5 .25" '
+                        'd="M10 10C20 10 30 20 40 20L60 20"/><path id="even" stroke="#000" d="M10 50L60 50"/>')
+    drawing = P.SVGMobject(art, height=4)
+    line = drawing["line"]
+    assert np.allclose(line.node.widths, [0, .5, 1, 1.5, .25]) and drawing["even"].node.widths is None
+    copy = line.copy()  # out of the drawing's frame, so its points are written, all of them cubics
+    line.rotate(.5).scale(2)
+    for one in (line, copy):
+        assert one.node.widths.size == one.node.points.size // 2
+        assert np.allclose(one.node.widths, [0, .5, 1, 1.5, 1.5 - 1.25 / 3, .25 + 1.25 / 3, .25])
+    line.reverse_points()
+    assert np.allclose(line.node.widths, one.node.widths[::-1])
+    line.insert_n_curves(2)
+    assert np.allclose(line.node.widths[::3], [.25, .875, 1.5, .75, 0])
+    with pytest.warns(SvgWarning, match="is even"):
+        copy = copy.get_subcurve(.2, .6)
+    assert copy.node.widths is None

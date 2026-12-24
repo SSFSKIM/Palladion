@@ -111,10 +111,12 @@ class SvgNode:
 @dataclass(slots=True)
 class Outline:
     """A path's verbs (uint8: move, line, quadratic, cubic and close are 0 to 4) and points (float64, one
-    row each), as `PathData` has them. Not writable."""
+    row each), as `PathData` has them, and where its stroke's width changes along it that width at each
+    point as a share of the stroke's (`data-widths`, as `P.trace` writes it). Not writable."""
 
     verbs: np.ndarray
     points: np.ndarray
+    widths: np.ndarray | None = None
 
 
 @dataclass(slots=True)
@@ -238,6 +240,8 @@ def _picture(resources: Sequence[bytes]) -> SvgPicture:
     for verb_count, point_count in told["outlines"]:
         outlines.append(Outline(every.verbs[v:v + verb_count], every.points[p:p + point_count]))
         v, p = v + verb_count, p + point_count
+    for which, widths in told.get("widths", ()):
+        outlines[which].widths = np.array(widths, np.float32)
     elements = [SvgElement(**e) for e in told["elements"]]
     nodes = [SvgNode(**n) for n in told["nodes"]]
     for n in nodes:
