@@ -58,6 +58,16 @@ def serves(process, root):
         return False
 
 
+look = lambda: (time.monotonic(), *unseen.ticks())
+
+
+def others(before, after):
+    """Processors at work between two looks but for this build's: the edits' own Python, and whatever others run."""
+    seconds = after[0]-before[0]
+    busy = os.cpu_count() - (after[1]-before[1])/seconds
+    return round(max(0, busy - unseen.worked([before[2], after[2]])[0]/seconds), 2)
+
+
 def measure(directory, rounds, edits, made):
     directory.mkdir()
     for name in {*PROBES, *made}:
@@ -81,12 +91,10 @@ def measure(directory, rounds, edits, made):
                         scenes[EDITED[k % len(EDITED)]].edit()
                     for name in made:
                         video(name)
-                before = time.monotonic(), *unseen.ticks()
+                before = look()
                 row = dict(edits=n*edits, videos=n*len(made), **{p: [video(p) for _ in range(4)][1:] for p in PROBES})  # the first opens its scene anew
                 row["picture"] = [round(scenes["vertex_form"].edit("--no-sheet"), 3) for _ in range(5)]
-                after = time.monotonic(), *unseen.ticks()
-                busy = os.cpu_count() - (after[1]-before[1])/(after[0]-before[0])
-                row["others"] = round(max(0, busy - unseen.worked([before[2], after[2]])[0]/(after[0]-before[0])), 2)  # not this build's: our edits' Python, and whatever others run
+                row["others"] = others(before, look())
                 record["rows"].append(dict(row, **held(root)))
                 (directory/"record.json").write_text(json.dumps(record, indent=1) + "\n")
                 print(*table(record)[-1:], flush=True)
@@ -101,14 +109,16 @@ def measure(directory, rounds, edits, made):
 
 
 def in_turn(out, packages, plan):
-    """Videos without blur in one daemon, in the order given (SHOT or SHOT*TIMES): [[shot, [seconds, ...]], ...]. DIRECTORY/SHOT is what `scene.py --build --out` made."""
+    """Videos without blur in one daemon, in the order given (SHOT or SHOT*TIMES): [[shot, [seconds, ...], others' processors], ...]. DIRECTORY/SHOT is what `scene.py --build --out` made."""
     rows = []
     with tempfile.TemporaryDirectory(prefix="c11-used-", dir="/tmp") as root:
         env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(suite.BIN/"palladiond"), PALLADION_DAEMON_IDLE_EXIT="600")
         try:
             for name, _, times in (item.partition("*") for item in plan):
                 package = next(p for p in (packages/name/"scene.film.json", packages/name/"scene.pldn") if p.exists())
-                rows.append((name, [unseen.video(package, Path(root)/"v.mp4", env, unseen.WHOLE[0], "--shutter-steps", "1")["seconds"] for _ in range(int(times or 1))]))
+                before = look()
+                took = [unseen.video(package, Path(root)/"v.mp4", env, unseen.WHOLE[0], "--shutter-steps", "1")["seconds"] for _ in range(int(times or 1))]
+                rows.append((name, took, others(before, look())))
                 print(*rows[-1], flush=True)
         finally:
             executor.stop_private(PALLADION, env)

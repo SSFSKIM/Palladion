@@ -2,8 +2,8 @@
 
 **Without blur the forty-eighth makes three of these shots 2 to 8 times as fast as the forty-seventh
 and the other four with 3D in 7 to 33% less time. The motion blur that it now gives every finished 3D video costs
-more than that in five of the seven.** Five minutes of the four 3D shots take 220 s as a user gets them, 84 without
-blur, and took 154 before, which had none.
+more than that in five of the seven.** Five minutes of the four 3D shots take 220 s with it, 84 without,
+and took 154 before.
 
 This is the [first set of unseen shots](unseen-1.md) once more. They are development shots since its
 first reading: their slowness was taken apart and worked on, so nothing here
@@ -17,7 +17,7 @@ shows that an aim is met by what a new author will write.
 | illustrated film | 30 | 457.9 | **474.7** | 208.3 | 1899 | 1845 |
 
 As in the first reading: seconds of `palladion master` for five minutes at 60 frames a second,
-at 1080p unless it says 4K, later videos of a warm daemon on an NVIDIA L4. *Mathematics* now has `ivt`
+at 1080p unless it says 4K, later videos of a warm daemon on an NVIDIA L4 ([the first one takes longer](#the-first-time-takes-longer-and-it-is-what-one-gets)). *Mathematics* now has `ivt`
 in it, which had no video before. Without it, it takes 14.0 s, as it did.
 
 | Seconds a video | the forty-seventh | **the forty-eighth** | without blur | blur costs | 4K, the forty-seventh | 4K |
@@ -35,6 +35,27 @@ in it, which had no video before. Without it, it takes 14.0 s, as it did.
 | `reading_room` | 34.1 | **72.6** | 31.6 | 2.3 times | 111.1 | 253.5 |
 | `container_port` | 53.8 | **25.1** | 9.4 | 2.7 times | 35.3 | 78.5 |
 | `cats` | 111.6 | **115.7** | 50.7 | 2.3 times | 462.8 | 449.5 |
+
+## The first time takes longer, and it is what one gets
+
+**The first video of a scene takes 62 s for five minutes of mathematics, not 32, and 73 for science, 256 for 3D and 490 for the film.** The figures on this
+page are, like those of the first reading, for a daemon that has made that very video before. Nobody asks for the same video twice: every edit makes a new
+scene, and only the parts of the old video that it leaves alone are kept.
+
+| Seconds for five minutes, 1080p | the forty-seventh, the first time | again | the forty-eighth, the first time | again |
+|---|---:|---:|---:|---:|
+| mathematics | 27 | 14 | 62 | 32 |
+| science | 86 | 63 | 73 | 61 |
+| 3D with light | 194 | 154 | 256 | 220 |
+| illustrated film | 457 | 458 | 490 | 475 |
+
+Before it draws, the daemon describes every frame once to plan the video, and then each again to draw it. That doubles `ivt` (31.7 s, then
+15.0) and `fourier` (7.1, 3.6), where describing is most of the work, and adds 8 to 11 s to `saddle` and `container_port`.
+A part is the daemon's own first use of a kind of drawing, which no later scene pays: on the forty-ninth's line `kirchhoff` with its author's change took 0.3 s longer
+the first time than later, `orbits` and `fourier` with theirs still 2.3 and 2.5 ([record](used-daemon.json), beside another session's build). [A master that is drawn while it is
+planned](../../docs/doperpowers/plans/2026-12-14-p1-c12-n4-frame-loop.md) is being built.
+
+## Shot by shot
 
 - **Blur costs these shots 2.3 to 4.8 times their time,** most in `kirchhoff` and `forces`, which have labels over the 3D.
   It is half a frame of shutter, on in finished videos since #885, for frames with 3D in them only. `--shutter-steps 1`

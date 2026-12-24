@@ -82,7 +82,7 @@ passes before the renderer is asked for a picture. At 4K only the videos were ti
 ## What was found since
 
 [What limits each shot](../../docs/doperpowers/ledgers/2026-12-23-unseen-shots-causes.md) was
-taken apart within the day. Two of the causes change how this page is read:
+taken apart within the day. Two of the causes change how this page is read, and so does what a later look at the record showed:
 
 - **`kirchhoff` and `container_port` waited for bookkeeping.** Every formula surface of a
   frame was looked up in a list of its own. #869, in the forty-eighth, ends that: 3.4 and 8.9 s a video
@@ -92,6 +92,9 @@ taken apart within the day. Two of the causes change how this page is read:
   other shots; `container_port` 36 in fresh daemons and 52 in the used one. One daemon made all shots of this
   reading, so those after `kirchhoff` (`forces`, `rotation`, all 3D and `cats`) stand here for an author
   whose daemon has made such a shot. With #869 `orbits` takes 5.2 s after it.
+
+- **The first video of a scene takes longer than these figures,** which are for one made before: five minutes of mathematics 27 s and not 14, of
+  science 86, of 3D 194; the film the same. [The later page](unseen-1-48.md#the-first-time-takes-longer-and-it-is-what-one-gets) says why.
 
 [All thirteen on the forty-eighth](unseen-1-48.md) are read since.
 
@@ -130,7 +133,7 @@ in `/tmp`, so only there it had to compute it. Until 2026-12-23 16Z this page ga
 
 ## Limits
 
-- Four shots a family tell a large miss from a hit, not one within a tenth. The
+- Four shots a family tell a large miss from a hit, and no more: [without one of them its figure moves by up to a factor of two](confidence.md). The
   mathematics has three, for `ivt` gave none.
 - **One maker.** All thirteen are the same model with the same guide. They had the
   project's instructions too, which name speed beside picture quality.

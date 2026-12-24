@@ -172,37 +172,53 @@ def shot(source, directory, env, size, watched=False, flags=()):
     return row
 
 
-def read(which, directory, sizes, names=None, watched=False, sharp=False):
+@contextmanager
+def warm(directory, size):
+    """The environment of a private daemon that has made one short film: its root is `TMPDIR` there."""
     from . import executor, film
+    with tempfile.TemporaryDirectory(prefix="c11-unseen-", dir="/tmp") as root:
+        env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(suite.BIN/"palladiond"), PALLADION_DAEMON_IDLE_EXIT="600")
+        try:
+            (directory/"film").mkdir(parents=True)
+            film.finish(film.stage(directory/"film", ("area_scale_native",))[0], directory/"out", env, size, "--no-cache")
+            # What stands in for the shots' speech goes with the reading; that film's was recorded, and is in the host's store.
+            yield dict(env, PALLADION_BLOB_ROOT=f"{root}/blobs", TMPDIR=root)
+        finally:
+            executor.stop_private(suite.BIN/"palladion", env)
+
+
+def read(which, directory, sizes, names=None, watched=False, sharp=False):
+    from . import film
     chosen = json.loads((SETS/which/"set.json").read_text())
     if names:
         chosen["shots"] = {n: chosen["shots"][n] for n in names}
     directory.mkdir()
     flags = ("--shutter-steps", "1") if sharp else ()
     record = dict(film.host(), set=which, flags=flags, shots=chosen["shots"], complete=False, sizes={})
+    save = lambda: (directory/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
     for size in sizes:
-        rows = record["sizes"][size] = {}
-        with tempfile.TemporaryDirectory(prefix="c11-unseen-", dir="/tmp") as root:
-            env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(suite.BIN/"palladiond"), PALLADION_DAEMON_IDLE_EXIT="600")
-            try:
-                (directory/size/"warm").mkdir(parents=True)
-                film.finish(film.stage(directory/size/"warm", ("area_scale_native",))[0], directory/size/"warm-out", env, size, "--no-cache")
-                env["PALLADION_BLOB_ROOT"] = f"{root}/blobs"  # what stands in for their speech goes with the reading; the film before them has recorded speech in the host's store
-                for name in chosen["shots"]:
-                    own = Path(root)/"own"/name  # a script may keep its work in the system's temporary directory: its first run finds nothing there
-                    own.mkdir(parents=True)
-                    rows[name] = shot(SETS/which/name, directory/size/name, dict(env, TMPDIR=str(own)), size, watched, flags)
-                    (directory/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
-                    print(size, name, json.dumps(rows[name]), flush=True)
-                for name, row in rows.items() if size in WHOLE else ():  # once more, now that this daemon has made all the others
-                    if len(row.get("masters", ())) == 2:
-                        for _ in range(2):  # the first opens its scene anew, as the first of all did
-                            row["used"] = video(directory/size/name/"written"/row["package"], directory/size/name/"master.mp4", env, size, *flags)
-                        print(size, name, "after all the others", row["used"]["seconds"], flush=True)
-            finally:
-                executor.stop_private(suite.BIN/"palladion", env)
+        rows, at = record["sizes"].setdefault(size, {}), directory/size
+        again = lambda env, name: video(at/name/"written"/rows[name]["package"], at/name/"master.mp4", env, size, *flags)
+        with warm(at/"warm", size) as env:
+            for name in chosen["shots"]:
+                own = Path(env["TMPDIR"])/"own"/name  # a script may keep its work in the system's temporary directory: its first run finds nothing there
+                own.mkdir(parents=True)
+                rows[name] = shot(SETS/which/name, at/name, dict(env, TMPDIR=str(own)), size, watched, flags)
+                save()
+                print(size, name, json.dumps(rows[name]), flush=True)
+            made = [n for n, row in rows.items() if size in WHOLE and len(row.get("masters", ())) == 2]
+            for name in made:  # once more, now that this daemon has made all the others
+                again(env, name)  # the first opens its scene anew
+                rows[name]["used"] = again(env, name)
+                print(size, name, "after all the others", rows[name]["used"]["seconds"], flush=True)
+        if made:  # what an author gets of a scene just written: a running daemon that has made others, and never this one
+            with warm(at/"warm-again", size) as env:
+                for name in made:
+                    rows[name]["first"] = again(env, name)
+                    print(size, name, "the first time", rows[name]["first"]["seconds"], flush=True)
+        save()
     record["complete"] = True
-    (directory/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
+    save()
 
 
 def parts(kept, frames):
@@ -317,6 +333,23 @@ def pack(which, directories, name="reading"):
 def five_minutes(row):
     """Seconds for 18,000 frames at the shot's own rate, or None without a video."""
     return 18000*mean(m["seconds"] for m in row["masters"])/row["masters"][0]["frames"] if len(row.get("masters", ())) == 2 else None
+
+
+def newly(row):
+    """Seconds of the first video of a scene, by a daemon that has made others. The first set's 1080p readings timed it inside the whole command only."""
+    return row["first"]["seconds"] if "first" in row else sum(row["nothing"][k] for k in ("plan_s", "draw_s", "join_s"))
+
+
+def firsts(*records):
+    """Five minutes of each family, the first time and again, in one reading after another."""
+    out = []
+    for family in AIMS:
+        cells = []
+        for record in records:
+            rows = [r for n, r in record["sizes"]["1920x1080"].items() if record["shots"][n]["family"] == family and five_minutes(r)]
+            cells += [18000*sum(map(newly, rows))/sum(r["masters"][0]["frames"] for r in rows), score(record, "1920x1080")[family]["seconds"]]
+        out.append(f"| {family} | " + " | ".join(f"{c:.0f}" for c in cells) + " |")
+    return out
 
 
 def families(record):

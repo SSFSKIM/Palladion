@@ -168,7 +168,7 @@ def test_the_forty_eighths_page_says_what_its_records_hold():
     of = {line.split("|")[1].strip(): [c.strip(" *") for c in line.split("|")[2:-1]] for line in lines if line.startswith("| ") and "→" not in line}
     whole = lambda *cells: tuple(f"{float(c):.0f}" for c in cells)
     aim, before, now, bare, *_ = of["3D with light"]
-    assert "take {} s as a user gets them, {} without blur, and took {} before".format(*whole(now, bare, before)) in page
+    assert "take {} s with it, {} without, and took {} before".format(*whole(now, bare, before)) in page
     took = lambda record, size, n: sum(m["seconds"] for m in record["sizes"][size][n]["masters"])/2
     seven = {n: (took(judged, "1920x1080", n), took(later, "1920x1080", n), sharp["sizes"]["1920x1080"][n]["masters"][-1]["seconds"]) for n in sharp["shots"] if n != "orbits"}
     faster = {n: a/c for n, (a, _, c) in seven.items()}
@@ -214,3 +214,19 @@ def test_the_confidence_page_says_how_far_the_unseen_shots_spread():
     assert f"{min(larger):.1f} to {max(larger):.1f} times among the thirteen" in raw
     apart = sorted(p[-1]/p[0]-1 for p in first["passes"].values())
     assert len(apart) == 12 and apart[-3] < .1 and f"{100*apart[-2]:.0f} and {apart[-1]:.0%} apart" in raw
+
+
+def test_the_first_time_is_told_from_the_later_ones():
+    records = [json.loads((unseen.SETS/"1"/f"{n}.json").read_text()) for n in ("reading", "reading-48")]
+    lines, pages = unseen.firsts(*records), {n: " ".join(unseen.SETS.with_name(n).read_text().replace("**", "").split()) for n in ("unseen-1-48.md", "unseen-1.md", "README.md", "confidence.md")}
+    assert "\n".join(lines) in unseen.SETS.with_name("unseen-1-48.md").read_text()
+    maths, science, solid, film = ([c.strip() for c in line.split("|")[2:-1]] for line in lines)
+    assert f"takes {maths[2]} s for five minutes of mathematics, not {maths[3]}, and {science[2]} for science, {solid[2]} for 3D and {film[2]} for the film" in pages["unseen-1-48.md"]
+    assert f"mathematics {maths[0]} s and not {maths[1]}, of science {science[0]}, of 3D {solid[0]}; the film the same" in pages["unseen-1.md"]
+    assert f"mathematics | {maths[2]}, made again {maths[3]} |" in pages["README.md"] and f"3D | {solid[2]}, again {solid[3]}, and" in pages["README.md"]
+    assert f"mathematics {maths[2]} s, then {maths[3]}; 3D {solid[2]}, then {solid[3]}" in pages["confidence.md"]
+    rows = records[1]["sizes"]["1920x1080"]
+    longer = lambda n: (unseen.newly(rows[n]), sum(m["seconds"] for m in rows[n]["masters"])/2)
+    assert "`ivt` ({:.1f} s, then {:.1f})".format(*longer("ivt")) in pages["unseen-1-48.md"] and "`fourier` ({:.1f}, {:.1f})".format(*longer("fourier")) in pages["unseen-1-48.md"]
+    assert [round(a-b) for a, b in map(longer, ("container_port", "saddle"))] == [8, 11]
+    assert unseen.newly(dict(first=dict(seconds=3.), nothing=dict(plan_s=9.))) == 3.

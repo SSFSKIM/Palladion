@@ -63,6 +63,8 @@ a second was drawn.
   different pictures, 84% of the first set's. Speech is bought for none: the
   writer writes the words, and `--rehearse` gives them estimated times over silence.
   3D stays without words.
+- **The figure is the first video of a scene,** by a running daemon that has made others and never this one. That is what somebody gets, since every
+  edit makes a new scene. The first set was read by later videos of the same scene, which take as little as half the time; they stand beside it.
 - **Each family's figure is also given for a thousand different pictures,** which
   holds can't improve.
 - **Two makers.** All of the first set was written by one model, and what it finds

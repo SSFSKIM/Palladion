@@ -37,3 +37,16 @@ def test_the_page_says_what_the_record_holds():
     assert f"grows by {grown(edits, 0, 200):.1f} GB in the first 200, some {grown(edits, 0, 200)*1000/240:.0f} MB for each edit with the 40 of the looks, and by {grown(edits, 200, 300):.1f} in the next 100" in page
     assert f"The first picture after other work takes {median(r['picture'][0] for r in rows[1:]):.2f} s" in page and 1.2 < median(r["picture"][0]/median(r["picture"][1:]) for r in rows[1:]) < 1.3
     assert f"it grows by {grown(videos, 0, 96):.1f} GB in 96" in page
+
+
+def test_the_page_says_what_a_heavy_scene_leaves_behind():
+    later, page = json.loads(study.RECORD.read_text())["later"], " ".join(study.RECORD.with_suffix(".md").read_text().split())
+    names = [n for n, *_ in later["after_cats"]]
+    took = later["after_cats"][names.index("cats")+1][1]
+    assert "{:.1f}, {:.1f} and {:.1f} s, then {:.1f} and {:.1f}".format(*took) in page
+    films = {n: v[-1] for n, v, *_ in later["films"]}  # of two rounds the later, which had the host to itself
+    assert "then `kirchhoff` took {:.1f} s, `kirchhoff` first {:.1f}".format(films["heavy_first"], films["heavy_last"]) in page
+    assert abs(films["heavy"]+films["kirchhoff"] - films["heavy_last"]) < .1
+    new = {n: v for n, v, *_ in later["new"]}
+    first = {n: new[f"{n}-changed"][0]-min(new[f"{n}-changed"][1:]) for n in ("kirchhoff", "orbits", "fourier")}
+    assert [round(v, 1) for v in first.values()] == [.3, 2.3, 2.5]

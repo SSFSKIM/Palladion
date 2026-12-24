@@ -6,18 +6,19 @@ C11's record: what was timed and compared, on which scenes, and how far it carri
 
 | | Seconds | Measured on |
 |---|---:|---|
-| Five minutes of a new author's mathematics | 32 | [four shots nobody here had seen](unseen-1-48.md) |
-| of their science | 61 | four |
-| of their 3D | 220, without motion blur 84 | four |
-| of their illustrated film | 475, without motion blur 208 | one film |
+| Five minutes of a new author's mathematics | 62, made again 32 | [four shots nobody here had seen](unseen-1-48.md) |
+| of their science | 73, again 61 | four |
+| of their 3D | 256, again 220, and without motion blur 84 | four |
+| of their illustrated film | 490, again 475, and without motion blur 208 | one film |
 | Five minutes of our own library's mathematics, science, 3D and film | 7.5, 10.3, 16 to 31, 28 | [its shots](library/README.md) on the forty-seventh, whose 3D had neither blur nor lamps |
 | An edit, until its picture is there | 0.1 to 0.3 | [three scenes](edit-during-master.md) |
 | the same while a film is being made | 0.1 to 0.5 | the same, beside three films |
 | An edit to a five-minute film, until the finished file is there again | 0.9; if it moves or changes the sound 1.6 to 1.7 | [six of the library's shots](film-edit.md) |
 | Eleven minutes with narration, from nothing | 16 | [eleven of them](film.md), on the forty-seventh |
 
-*Five minutes* are 18,000 frames at 60 a second, from the built package to the closed file, by a
-daemon that has made the video before. The last three rows are whole commands, at 30 frames a second.
+*Five minutes* are 18,000 frames at 60 a second, from the built package to the closed file, by a running
+daemon that sees the scene for the first time. *Again* is the same video once more, which nobody asks for but which most figures of this record are, the
+library's among them. The last three rows are whole commands, at 30 frames a second.
 
 **The pictures.** In flat shots 99.9% of the pixels are within 3 of 255 codes of
 the exact picture ([C9's comparison](../../docs/doperpowers/plans/2026-12-24-p1-c9-exact-renderer.md), six of the new
