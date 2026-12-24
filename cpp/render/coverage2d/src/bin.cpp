@@ -950,7 +950,6 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     return &it->second;
   };
   Placed drawn;
-  std::vector<PlacedPicture> pictures;
   std::optional<SoftStore> own;
   // With groups or paints, `members`: by shown draw its place in the step, its paint, and as a clip its group's end.
   size_t group = 0;
@@ -984,10 +983,10 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     U original = index++;
     const bool nothing = (d->color[3]*d->opacity == 0 && !clips) || at < hidden;
     if (nothing && (d->picture || d->field)) continue;  // so that none is made for it
-    const auto to_px = d->paint != scene::PaintKind::Solid ? to_pixels(*d,s.header,px,width,height) : scene::Affine2d{};
-    if ((d->picture || d->field) && !soft) soft = &own.emplace();
-    const Paint paint = d->paint == scene::PaintKind::Solid ? paint_of(*d,to_px,width,height,drawn.gradients)
-                                                                  : paint_draw(*d,to_px,width,height,resources,soft ? *soft : own.emplace(),drawn,s.over_scene);
+    const bool solid = d->paint == scene::PaintKind::Solid;
+    if (!solid && !soft) soft = &own.emplace();
+    const Paint paint = solid ? paint_of(*d,{},width,height,drawn.gradients)
+                              : paint_draw(*d,to_pixels(*d,s.header,px,width,height),width,height,resources,*soft,drawn,s.over_scene);
     if (nothing) continue;
     plain = plain && paint.plain();
     const auto& ref = d->geometry;

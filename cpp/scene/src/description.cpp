@@ -299,9 +299,10 @@ class Integrity {
     const std::string at = path + ".field";
     const auto finite = [](const auto& v) { return std::all_of(v.begin(), v.end(), [](double x) { return std::isfinite(x); }); };
     if (d.color[0] != 0 || d.color[1] != 0 || d.color[2] != 0) fail(path + ".color", "a colour under a field");
-    if (!finite(f.place) || !finite(f.grain_place) || !finite(std::array{f.from, f.to, f.offset, f.softness, f.grain_strength}))
+    if (!finite(f.place) || !finite(f.grain_place) || !finite(std::array{f.from, f.to, f.width, f.height, f.offset, f.softness, f.grain_strength}))
       fail(at, "holds a number that is not finite");
     if (!(f.from < f.to)) fail(at + ".to", "is not past `from`");
+    if (!(f.width > 0 && f.height > 0)) fail(at + ".width", "a space without an area");
     if (f.grain.is_zero() != (f.grain_strength == 0)) fail(at + ".grain", "without a strength, or a strength without one");
     stop_list(at + ".stops", f.stops.get());
     for (std::size_t k = 0; k < f.sets.size(); ++k) {

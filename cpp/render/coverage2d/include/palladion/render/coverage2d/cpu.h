@@ -70,8 +70,7 @@ class CpuStep {
   uint32_t word_count_ = 0;
   std::unique_ptr<uint32_t[]> words_;
   std::vector<Paint> paints_;
-  std::vector<PlacedGradient> gradients_;
-  std::vector<PlacedPicture> pictures_;
+  Placed placed_;
   std::optional<C4> base_;
   GroupTable groups_;
   std::unique_ptr<TileCounts[]> counts_;

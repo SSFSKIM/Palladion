@@ -748,22 +748,28 @@ std::array<float, 4> alphas(const PlacedPicture& p, uint32_t what, float x, floa
   return out;
 }
 
-// The list's colour at the depth t in an edge, a pixel covering `extent` of t, both already of the list's places
-// (coverage2d_edge.slang). `plain`: a stretch up to this shows the colour at its middle.
-F4 edge_colour(const List& list, float t, float extent, float plain) {
-  if (extent <= plain || t >= 1.f + .5f * extent || t <= -(.5f * extent)) {
-    const float q = std::clamp(t, 0.f, 1.f);
+// The list's colour at the depth t in an edge, a pixel covering `stretch` of t (coverage2d_edge.slang). The list's place is
+// t `per` + `start`; up to a stretch of `plain` of it a pixel shows the colour at its middle. `grain`: what moves t on the
+// border, less and less up to the edge's ends.
+struct EdgeEnds {
+  float per, start, plain;
+};
+F4 edge_colour(const List& list, const EdgeEnds& ends, float t, float stretch, float grain) {
+  if (t > -.5f && t < .5f) t = t + grain * (1.f - (4.f * t) * t);
+  const float at = t * ends.per + ends.start, extent = stretch * ends.per;
+  if (extent <= ends.plain || at >= 1.f + .5f * extent || at <= -(.5f * extent)) {
+    const float q = std::clamp(at, 0.f, 1.f);
     const uint32_t i = list.cell_at(q);
-    const uint32_t* at = list.w + LIST_HEADER + 4 * size_t(i);
-    if (at[0] != CELL_NOT_PLAIN || at[1] != 0) {
-      const F4 c0 = List::cells(at[0], at[1]), c1 = List::cells(at[2], at[3]);
+    const uint32_t* cell = list.w + LIST_HEADER + 4 * size_t(i);
+    if (cell[0] != CELL_NOT_PLAIN || cell[1] != 0) {
+      const F4 c0 = List::cells(cell[0], cell[1]), c1 = List::cells(cell[2], cell[3]);
       const float f = q * float(1u << list.bits) - float(i);
       F4 c;
       for (size_t k = 0; k < 4; ++k) c[k] = c0[k] + f * (c1[k] - c0[k]);
       return c;
     }
   }
-  return list.mean(SPREAD_PAD, t, std::max(extent, 0x1p-20f));
+  return list.mean(SPREAD_PAD, at, std::max(extent, 0x1p-20f));
 }
 
 float length(float x, float y) {
@@ -772,11 +778,12 @@ float length(float x, float y) {
 }
 
 // coverage2d_field.slang.
-C4 field_at(uint32_t what, std::span<const PlacedPicture> sets, std::span<const PlacedPicture> all, float opacity, float x, float y) {
+C4 field_at(uint32_t what, std::span<const PlacedPicture> sets, std::span<const PlacedPicture> all, float opacity, const RestPlace& at_rest) {
+  const auto [x, y, turn] = at_rest;
   const std::span<const uint32_t> head = sets[0].place;
   const auto real = [](std::span<const uint32_t> w, size_t at) { return std::bit_cast<float>(w[at]); };
   const uint32_t n = head[FIELD_SETS];
-  float d = real(head, FIELD_OFFSET), s = real(head, FIELD_SOFTNESS), gx = 0, gy = 0, parts = 0;
+  float d = real(head, FIELD_OFFSET), s = real(head, FIELD_SOFTNESS), gx = 0, gy = 0, parts = 0;  // the slope along the paint's own axes
   for (uint32_t k = 0; k < n; ++k) {
     const std::span<const uint32_t> w = sets[k].place;
     const FieldCells& cells = **sets[k].cells;
@@ -790,8 +797,8 @@ C4 field_at(uint32_t what, std::span<const PlacedPicture> sets, std::span<const 
       first[i] = uint32_t(whole), part[i] = held - whole;
     }
     const float a = part[0], b = part[1], e = 1.f - a, f = 1.f - b;
-    const float p0 = .5f * (e * e) + real(w, PICTURE_SPREAD), p2 = .5f * (a * a) + real(w, PICTURE_SPREAD), p1 = (1.f - p0) - p2;
-    const float q0 = .5f * (f * f) + real(w, PICTURE_SPREAD + 1), q2 = .5f * (b * b) + real(w, PICTURE_SPREAD + 1);
+    const float p0 = .5f * (e * e), p2 = .5f * (a * a), p1 = (1.f - p0) - p2;
+    const float q0 = .5f * (f * f), q2 = .5f * (b * b);
     const std::array q{q0, (1.f - q0) - q2, q2}, r{-f, f - b, b};
     float distance = 0, soft = 0, du = 0, dv = 0;
     for (uint32_t m = 0; m < 3; ++m) {
@@ -803,26 +810,27 @@ C4 field_at(uint32_t what, std::span<const PlacedPicture> sets, std::span<const 
       du = du + q[m] * ((a * c2 - e * c0) + (e - a) * c1);
       soft = soft + q[m] * ((p0 * cell(at[0] >> 16) + p1 * cell(at[1] >> 16)) + p2 * cell(at[2] >> 16));
     }
-    const float scale = real(w, FIELD_DISTANCE);
-    d = d + scale * distance;
+    d = d + real(w, FIELD_DISTANCE) * distance;
     s = s + real(w, FIELD_SOFT) * soft;
-    const float ex = scale * (real(w, PICTURE_TURN) * du + real(w, PICTURE_TURN + 1) * dv), ey = scale * (real(w, PICTURE_TURN + 2) * du + real(w, PICTURE_TURN + 3) * dv);
+    const float ex = real(w, FIELD_SLOPE) * du, ey = real(w, FIELD_SLOPE + 1) * dv;
     gx = gx + ex, gy = gy + ey;
     parts = parts + length(ex, ey);
   }
   // How much of its parts' slope the mix keeps: the edge is that much steeper than the distances have it.
-  const float slope = length(gx, gy);
-  const float kept = n > 1 ? std::clamp(slope * inverse(parts), FIELD_LEAST, 1.f) : 1.f;
+  const float kept = n > 1 ? std::clamp((length(gx, gy) + 0x1p-10f) * inverse(parts + 0x1p-10f), FIELD_LEAST, 1.f) : 1.f;
+  // Its change over the pixel: through the frame it lies in, and that one's pixels.
+  const float fx = real(head, FIELD_TURN) * gx + real(head, FIELD_TURN + 1) * gy, fy = real(head, FIELD_TURN + 2) * gx + real(head, FIELD_TURN + 3) * gy;
+  const float slope = length(turn[0] * fx + turn[1] * fy, turn[2] * fx + turn[3] * fy);
   const float per = inverse(std::max(std::max(s, 0.f) * kept, std::max(slope * 0x1p-10f, 0x1p-20f)));
-  float t = std::clamp(d * per, -0x1p20f, 0x1p20f);
-  if (head[FIELD_GRAIN] && t > -.5f && t < .5f) {
+  float grain = 0;
+  if (head[FIELD_GRAIN]) {
     const C4 g = image_at(all[head[FIELD_GRAIN] / (PICTURE_WORDS / 4)], {1, 1, 1, 1}, x, y);
     const float light = float(((g[0] + g[1]) + g[2]) >> 4) * (1.f / 3145728);
-    t = t + (real(head, FIELD_STRENGTH) * (light - .5f)) * (1.f - (4.f * t) * t);
+    grain = real(head, FIELD_STRENGTH) * (light - .5f);
   }
   const ColourList& colours = *sets[0].list;
   const List list{colours.words.data(), colours.entries(), PAINT_BITS(what)};
-  const F4 c = edge_colour(list, t * real(head, FIELD_PER) + real(head, FIELD_START), (slope * per) * real(head, FIELD_PER), real(head, FIELD_PLAIN));
+  const F4 c = edge_colour(list, {real(head, FIELD_PER), real(head, FIELD_START), real(head, FIELD_PLAIN)}, std::clamp(d * per, -0x1p20f, 0x1p20f), slope * per, grain);
   const float alpha = std::clamp(c[3] * kWhole, 0.f, 1.f);
   C4 out;
   for (size_t k = 0; k < 3; ++k) out[k] = fixed(std::clamp(c[k] * kWhole, 0.f, alpha) * opacity);
@@ -833,7 +841,7 @@ C4 field_at(uint32_t what, std::span<const PlacedPicture> sets, std::span<const 
 }  // namespace
 
 C4 list_colour(const ColourList& l, float at) {
-  const F4 c = edge_colour({l.words.data(), l.entries(), l.bits}, at, 0, 0);
+  const F4 c = edge_colour({l.words.data(), l.entries(), l.bits}, {1, 0, 0}, at, 0, 0);
   C4 out;
   out[3] = fixed(std::clamp(c[3] * kWhole, 0.f, 1.f));
   for (size_t k = 0; k < 3; ++k) out[k] = std::min(fixed(std::clamp(c[k] * kWhole, 0.f, 1.f)), out[3]);
@@ -844,13 +852,14 @@ C4 to_linear(const C4& c) { return straight(c, light_of); }
 C4 to_encoded(const C4& c) { return straight(c, code_of); }
 
 // Where a pixel's number lies for the draw's paint.
-static std::array<float, 2> place_of(const Paint& p, const Paints& of, int x, int y) {
-  return p.what & PAINT_BENT ? rest_at(of.nets[p.net - 1].words, x, y) : std::array{float(x), float(y)};
+static RestPlace place_of(const Paint& p, const Paints& of, int x, int y) {
+  return p.what & PAINT_BENT ? rest_at(of.nets[p.net - 1].words, x, y) : RestPlace{float(x), float(y)};
 }
 
 C4 colour_at(const Paint& p, const Paints& of, int px, int py) {
   C4 c;
-  const auto [x, y] = place_of(p, of, px, py);
+  const RestPlace at_rest = place_of(p, of, px, py);
+  const auto [x, y, turn] = at_rest;
   if (p.kind() == PAINT_PICTURE) {
     const PlacedPicture& at = of.pictures[p.gradient];
     auto v = read(at, p.what, x, y);
@@ -858,7 +867,7 @@ C4 colour_at(const Paint& p, const Paints& of, int px, int py) {
     for (size_t k = 0; k < 4; ++k) c[k] = fixed(v[p.what & PICTURE_COLOUR ? k : 3] * p.color[k]);
     return c;
   }
-  if (p.kind() == PAINT_FIELD) return field_at(p.what, of.pictures.subspan(p.gradient), of.pictures, p.color[3], x, y);
+  if (p.kind() == PAINT_FIELD) return field_at(p.what, of.pictures.subspan(p.gradient), of.pictures, p.color[3], at_rest);
   if (p.kind() == PAINT_IMAGE) return image_at(of.pictures[p.gradient], p.color, x, y);
   const auto gradients = of.gradients;
   if (p.kind() == PAINT_SOLID) {
@@ -874,7 +883,7 @@ std::array<float, 4> keep_of(const Paint& p, const Paints& of, const C4& c, int 
   if (p.blend() == BLEND_PLUS) return all(1);
   const auto rest = [](uint32_t alpha) { return float(kOne - alpha) * 0x1p-24f; };
   if (p.kind() != PAINT_PICTURE || !(p.what & PICTURE_POINTS)) return all(rest(c[3]));
-  const auto [x, y] = place_of(p, of, px, py);
+  const auto [x, y, turn] = place_of(p, of, px, py);
   auto r = alphas(of.pictures[p.gradient], p.what, x, y);
   for (float& v : r) v = rest(fixed((p.what & PICTURE_INVERSE ? 1.f - v : v) * p.color[3]));
   return r;

@@ -15,6 +15,7 @@
 
 #include "palladion/scene/description.h"
 #include "palladion/scene/pictures.h"
+#include "palladion/scene/rest.h"
 
 namespace palladion::render::coverage2d::testing {
 
@@ -41,12 +42,40 @@ inline std::span<const uint8_t> scene_images(const ir::Hash& hash) {
     }
     return out;
   }();
-  constexpr uint8_t kMark = 0xa5;
+  // Pictures of numbers: a hill whose slopes are about 1 in the picture's lengths, waves, and noise.
+  static const auto numbers = [] {
+    constexpr std::array<std::array<uint32_t, 3>, 6> sizes{{{3, 3, 1}, {12, 9, 2}, {40, 40, 2}, {25, 60, 4}, {130, 70, 3}, {200, 200, 2}}};
+    std::vector<std::vector<uint8_t>> out;
+    std::mt19937 rng(11);
+    for (size_t n = 0; n < sizes.size(); ++n) {
+      const auto [w, h, channels] = sizes[n];
+      std::vector<uint16_t> v;
+      for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w; ++x)
+          for (uint32_t k = 0; k < channels; ++k) {
+            const double a = (x + .5) / w, b = (y + .5) / h, r = std::hypot(a - .4 - .1 * k, b - .5);
+            const double value = n == 1 ? double(rng() % 65536) / 65535 : k % 2 ? .5 + .5 * std::sin(6 * a + 4 * b) : n % 2 ? .5 + .3 * std::sin(9 * a) * std::cos(7 * b + k) : r;
+            v.push_back(uint16_t(std::lround(std::clamp(value, 0., 1.) * 65535)));
+          }
+      flatbuffers::FlatBufferBuilder b;
+      b.Finish(schema::CreateImageData(b, w, h, 0, b.CreateVector(v), uint8_t(channels)));
+      out.emplace_back(b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize());
+    }
+    return out;
+  }();
+  constexpr uint8_t kMark = 0xa5, kNumbers = 0xa6;
+  if (hash.bytes[1] == kNumbers) return hash.bytes[0] < numbers.size() ? std::span<const uint8_t>(numbers[hash.bytes[0]]) : std::span<const uint8_t>{};
   return hash.bytes[1] == kMark && hash.bytes[0] < all.size() ? std::span<const uint8_t>(all[hash.bytes[0]]) : std::span<const uint8_t>{};
 }
 inline ir::Hash scene_image(uint32_t n) {
   ir::Hash h{};
   h.bytes[0] = uint8_t(n), h.bytes[1] = 0xa5;
+  return h;
+}
+
+inline ir::Hash scene_numbers(uint32_t n) {
+  ir::Hash h{};
+  h.bytes[0] = uint8_t(n), h.bytes[1] = 0xa6;
   return h;
 }
 
@@ -143,9 +172,72 @@ class PaintScenes {
     d.color = u->tinted ? colour(pick(2)) : scene::Vec4{0, 0, 0, alpha};
     d.gradient = nullptr, d.paint = scene::PaintKind::Picture, d.picture = std::move(u);
   }
+  // Paints `d` with the light between one to five sets of distances: hard and soft, wide and narrow, with and without grain.
+  void field(scene::Draw2& d, float half_width) {
+    scene::FieldUse f;
+    f.stops = !lists_.empty() && pick(2) ? lists_[pick(uint32_t(lists_.size()))] : lists_.emplace_back(list());
+    if (!pick(3)) f.from = -1, f.to = .4 + unit();
+    const double size = half_width * std::exp2(signed_(1.5)), turn = pick(2) ? unit() * 6 : 0, squeeze = pick(3) ? .6 + unit() : .05;
+    const bool own = pick(2);  // the paint's lengths are the drawing's, or some of its own
+    const double s = own ? 1 : size / 7;
+    f.width = own ? size : 7, f.height = f.width * (.5 + unit());
+    f.place = {s * std::cos(turn), s * std::sin(turn), -s * squeeze * std::sin(turn), s * squeeze * std::cos(turn), signed_(half_width), signed_(half_width)};
+    constexpr std::array<uint8_t, 6> kChannels{1, 2, 2, 4, 3, 2};
+    const bool hard = !pick(3);
+    for (int k = 0, n = pick(3) ? 1 + int(pick(3)) : 1 + int(pick(5)); k < n; ++k) {
+      scene::FieldSet set;
+      const uint32_t picture = pick(6);
+      set.picture = scene_numbers(picture), set.distance = uint8_t(pick(kChannels[picture]));
+      if (!hard && pick(3)) set.softness = uint8_t(pick(kChannels[picture])), set.softness_high = f.width * .5 * unit();
+      set.weight = pick(5) ? unit() : -.2 * unit();
+      set.low = -f.width * (.2 + .3 * unit()), set.high = f.width * (.2 + .5 * unit());
+      f.sets.push_back(set);
+    }
+    f.offset = pick(2) ? 0 : signed_(f.width * .2);
+    f.softness = hard ? 0 : pick(2) ? f.width * .3 * unit() : -f.width * .05 * unit();
+    if (!pick(3)) {
+      f.grain = scene_image(pick(8)), f.grain_strength = signed_(1);
+      const double g = std::exp2(signed_(2));
+      f.grain_place = {g, 0, .2 * g, -g, signed_(half_width), signed_(half_width)};
+    }
+    d.color = {0, 0, 0, pick(2) ? 1.f : float(unit())};
+    d.gradient = nullptr, d.picture = nullptr, d.paint = scene::PaintKind::Field, d.field = scene::make_field(std::move(f));
+  }
+  // Lays the paint of `d` on a net: whole, bent, folded over itself, squeezed flat, with corners that are nowhere, off the
+  // frame, smaller than what it paints, or so fine that its triangles are below a pixel.
+  void bend(scene::Draw2& d, float half_width) {
+    if (d.paint == scene::PaintKind::Solid || d.geometry.kind == scene::GeometryRef::Kind::Whole) return;
+    if (d.picture && d.picture->soft && !(d.picture->soft->sigma[0] > 0 && d.picture->soft->sigma[1] > 0)) return;  // not drawn yet
+    const uint32_t kind = pick(6), n = kind == 5 ? 40 : 1 + pick(9), m = kind == 5 ? 60 : 1 + pick(9);
+    const double wide = half_width * (pick(3) ? 1.5 : .3), turn = unit() * 6, squeeze = std::exp2(signed_(2)), waves = unit() * 4;
+    const double ox = pick(8) ? 0 : 5 * half_width, oy = signed_(half_width);
+    std::vector<scene::Vec2> rest, now;
+    for (uint32_t j = 0; j <= m; ++j)
+      for (uint32_t i = 0; i <= n; ++i) {
+        const double u = wide * (2. * i / n - 1), v = wide * (2. * j / m - 1);
+        rest.push_back({float(u), float(v)});
+        double x = u, y = v * squeeze;
+        if (kind >= 2) {  // round an axis
+          const double a = waves * v / wide;
+          x = (u + 1.4 * wide) * std::cos(a) - 1.4 * wide, y = (u + 1.4 * wide) * std::sin(a);
+        }
+        if (kind == 3) x += signed_(.6 * wide / n), y += signed_(.6 * wide / m);
+        if (kind == 4 && !pick(6)) x = pick(2) ? NAN : 0, y = 0;
+        now.push_back({float(x * std::cos(turn) - y * std::sin(turn) + ox), float(x * std::sin(turn) + y * std::cos(turn) + oy)});
+      }
+    std::vector<uint32_t> triangles;
+    for (uint32_t j = 0; j < m; ++j)
+      for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t a = j * (n + 1) + i, b = a + 1, c = a + n + 1, e = c + 1;
+        for (const uint32_t t : {a, b, c, b, e, c}) triangles.push_back(t);
+      }
+    d.rest = scene::make_rest(scene::make_rest_net(std::move(rest), std::move(triangles)), std::move(now), pick(2) ? scene::Affine2d{1, 0, 0, 1, 0, 0} : scene::Affine2d{.7, .3, -.2, 1.1, 3, -2});
+  }
   // `three`: as over a 3D scene, plus alone and no base. `soft`: two draws of three are painted by blurred pictures;
-  // `images`: by images, and some of those blurred.
-  PaintScene scene(std::string name, int width, int height, int draws, bool blends, bool three = false, bool soft = false, bool images = false) {
+  // `images`: by images, and some of those blurred; `fields`: by light between sets of distances; `nets`: two of three lie on
+  // a drawing at rest.
+  PaintScene scene(std::string name, int width, int height, int draws, bool blends, bool three = false, bool soft = false, bool images = false, bool fields = false,
+                   bool nets = false) {
     std::vector<scene::Draw2> all;
     bool any = false;
     images_ = images;
@@ -153,6 +245,8 @@ class PaintScenes {
       all.push_back(draw(.5f * float(width), blends));
       if (soft && pick(3)) soften(all.back(), .5f * float(width));
       if (images && pick(3)) image(all.back(), .5f * float(width));
+      if (fields && (nets ? !pick(3) : pick(3) > 0)) all.back().geometry.kind == scene::GeometryRef::Kind::Whole ? void() : field(all.back(), .5f * float(width));
+      if (nets && pick(3)) bend(all.back(), .5f * float(width));
       auto& b = all.back().blend;
       if (three && b != schema::BlendMode::Normal) b = schema::BlendMode::Plus;
       any |= b != schema::BlendMode::Normal;
@@ -221,6 +315,10 @@ class PaintScenes {
       out.push_back(PaintScenes(200 + i).scene("soft " + std::to_string(i), 100 + 9 * int(i), 80 + 5 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, true));
     for (uint32_t i = 0; i < 20; ++i)
       out.push_back(PaintScenes(300 + i).scene("images " + std::to_string(i), 100 + 9 * int(i), 80 + 5 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, i % 5 == 4, true));
+    for (uint32_t i = 0; i < 16; ++i)
+      out.push_back(PaintScenes(400 + i).scene("fields " + std::to_string(i), 100 + 9 * int(i), 80 + 5 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, false, false, true));
+    for (uint32_t i = 0; i < 24; ++i)
+      out.push_back(PaintScenes(500 + i).scene("at rest " + std::to_string(i), 100 + 9 * int(i), 80 + 5 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, i % 3 == 0, i % 2, true, true));
     // Alone over the whole frame, and nothing but a blend above an empty rest.
     for (const auto kind : {scene::PaintKind::Linear, scene::PaintKind::Radial}) {
       scene::Draw2 d;

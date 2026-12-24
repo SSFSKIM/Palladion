@@ -101,12 +101,6 @@ Paint paint_picture(const scene::Draw2& draw, const scene::Affine2d& px, int wid
 Paint paint_field(const scene::Draw2& draw, const scene::Affine2d& px, const CpuResources& resources, SoftStore& store,
                   std::vector<PlacedPicture>& pictures);
 
-// What a step's draws are painted with.
-struct Placed {
-  std::vector<PlacedGradient> gradients;
-  std::vector<PlacedPicture> pictures;
-  Nets nets;
-};
 // Any draw's paint, of whatever kind, at rest or not.
 Paint paint_draw(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
                  SoftStore& store, Placed& to, bool points = false);

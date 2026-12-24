@@ -24,5 +24,6 @@
 # 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
 # 45: shaders the package brings with it: Shader and ShaderValue with ShaderElement and ShaderReach, their source and code
 #     as resources, Composition.effects, Baked.shaders and Baked.shader_build.
-version = 45
+# 46: pictures of numbers (ImageData.numbers, channels).
+version = 46
 fingerprint = "d612f4e3ef29eed3b3bea422c5bf29319adf5ab926746cd49360d92cb8910e06"

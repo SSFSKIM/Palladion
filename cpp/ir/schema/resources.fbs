@@ -32,11 +32,14 @@ table MeshData {
 }
 
 /// An image, decoded where it was imported: 8 bits of sRGB-encoded red, green and blue and of straight alpha per pixel,
-/// rows from the top, without padding.
+/// rows from the top, without padding. Or a picture of numbers, which nothing shows as colours: `channels` (1 to 4) a pixel
+/// in the same order, a number n being n / 65535. One of `pixels` and `numbers` is there.
 table ImageData {
   width:uint (id: 0);
   height:uint (id: 1);
   pixels:[ubyte] (id: 2);
+  numbers:[ushort] (id: 3);
+  channels:ubyte (id: 4);  // of `numbers`; 0 with `pixels`
 }
 
 /// A file of a shader's source. `path` is as an import finds it, with forward slashes (`noise/cells.slang` for

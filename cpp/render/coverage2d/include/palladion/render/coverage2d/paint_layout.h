@@ -67,20 +67,20 @@
 #define PLACE_NET 8  // of a bent one alone, whose place is four words longer
 
 // A net: what its pixels' places at rest are found from, in a frame at rest whose pixels are about as large as the
-// output's. The header; for each cell of NET_CELL x NET_CELL pixels where its triangles begin in the list and how many
-// they are, one at least; the list; and the triangles. Words from the net's start.
-#define NET_CELL 16
+// output's. The header; for each square cell of pixels where its triangles begin in the list and how many they are, one at
+// least; the list, whose later ones lie above; and the triangles. Words from the net's start.
 #define NET_HEADER 8
 #define NET_CORNER 0     // int: the first cell's first pixel
 #define NET_COLUMNS 2
 #define NET_ROWS 3
 #define NET_LIST 4
 #define NET_TRIANGLES 5  // a whole four of words
+#define NET_SHIFT 6      // a cell is 1 << that many pixels wide
 // A triangle, binary32: the shares l1 and l2 of its second and third corner as forms of a pixel's number, its first
 // corner's place at rest, and the way from there to the others'. A pixel's place is that, l1 and l2 of the ways on.
 #define TRIANGLE_WORDS 12
-#define NET_SLACK 0x1p-12f  // a share that is this far below 0 is still inside
-#define NET_FAR 0x1p20f     // places at rest end here
+#define NET_SLACK 0.000244140625f  // 2^-12: a share that is this far below 0 is still inside
+#define NET_FAR 1048576.0f         // 2^20: places at rest end here
 
 // A list: the header; 1 << PAINT_BITS cells over [0, 1], four words each: the colours at a cell's ends, between which it
 // is straight; its entries; and for each cell the last entry at or before its start. Colours are as pictures' are,
@@ -119,12 +119,13 @@
 #define PICTURE_FLAT 25
 
 // A field's, one for each of its sets, that follow each other, and in the first what the whole has. A cell is a word: the
-// distance in its low half, the softness in the high one. Its first three fours are as a blurred picture's; lengths are in
-// pixels of the frame it lies in. Binary32 unless said.
-#define FIELD_DISTANCE 14  // what 65536 of a distance's number count, its weight in it
-#define FIELD_SOFT 15      // the same of a softness
-#define FIELD_PLAIN 17     // the stretch of the list from which on a pixel shows the mean over it
-#define FIELD_OFFSET 20    // of the first alone from here on
+// distance in its low half, the softness in the high one. PICTURE_FROM, PICTURE_TURN and PICTURE_SIZE are as a blurred
+// picture's; lengths are the paint's own. Binary32 unless said.
+#define FIELD_SLOPE 8      // what the distance gains along the paint's x, then y, by one of its numbers a cell along u, v
+#define FIELD_DISTANCE 10  // what 65536 of a distance's number count, its weight in it
+#define FIELD_SOFT 14      // the same of a softness
+#define FIELD_PLAIN 17     // of the first alone from here on: the stretch of the list up to which a pixel shows its middle's colour
+#define FIELD_OFFSET 20
 #define FIELD_SOFTNESS 21
 #define FIELD_PER 22       // the list's place is t FIELD_PER + FIELD_START
 #define FIELD_START 23
@@ -132,6 +133,7 @@
 #define FIELD_NET 25       // whole
 #define FIELD_GRAIN 26     // whole: the place of the grain's image, in fours of words; 0: none
 #define FIELD_STRENGTH 27
+#define FIELD_TURN 28      // what the paint's x, then y, gain by a pixel along x, then along y
 #define FIELD_LEAST 0.125f // what a mix keeps of its parts' slope is held at this
 
 // The four positions of a pixel's 3D samples, from its middle.

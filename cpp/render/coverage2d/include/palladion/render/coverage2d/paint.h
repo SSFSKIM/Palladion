@@ -140,8 +140,13 @@ struct PlacedNet {
   scene::Affine2d frame{};      // the drawing's coordinates at rest to that frame's pixels, y down
   std::array<double, 4> box{};  // all that a pixel can lie at there: x0, y0, x1, y1
 };
-// The place at rest of a pixel's centre, less half a pixel as pixels' numbers are.
-std::array<float, 2> rest_at(std::span<const uint32_t> net, int x, int y);
+// The place at rest of a pixel's centre, less half a pixel as pixels' numbers are, and what it gains by a pixel along x,
+// then along y.
+struct RestPlace {
+  float x, y;
+  std::array<float, 4> turn{1, 0, 0, 1};
+};
+RestPlace rest_at(std::span<const uint32_t> net, int x, int y);
 // A step's nets. One that several draws name in one place is made once.
 class Nets {
  public:
@@ -151,6 +156,13 @@ class Nets {
 
  private:
   std::vector<std::tuple<ir::Hash, scene::Affine2d, uint32_t>> known_;
+};
+
+// What a step's draws are painted with.
+struct Placed {
+  std::vector<PlacedGradient> gradients;
+  std::vector<PlacedPicture> pictures;
+  Nets nets;
 };
 
 struct Paint {

@@ -70,11 +70,25 @@ inline Seen check_streams(const CpuStep& step) {
     const uint32_t* p = paints.data() + PAINT_WORDS * i;
     hold(p[PAINT_ENTITY] == draws[i].entity && p[PAINT_WHAT] == draws[i].what, "a paint differs");
     const bool tinted = std::ranges::equal(std::span(p, 4), draws[i].color, {}, {}, [](float f) { return std::bit_cast<uint32_t>(f); });
+    const auto bent = [&](uint32_t at) {
+      const auto& net = draws.nets[draws[i].net - 1].words;
+      hold(std::ranges::equal(std::span(paints).subspan(at, net.size()), net), "a net differs");
+    };
+    if (draws[i].kind() == PAINT_FIELD) {
+      const auto& first = draws.pictures[draws[i].gradient];
+      const uint32_t* place = paints.data() + lists.places + PICTURE_WORDS * draws[i].gradient;
+      hold(p[PAINT_MORE] == draws[i].gradient * (PICTURE_WORDS / 4) && p[3] == std::bit_cast<uint32_t>(draws[i].color[3]), "a field's row differs");
+      hold(std::ranges::equal(std::span(paints).subspan(p[PAINT_AT], first.list->words.size()), first.list->words), "a field's list differs");
+      for (size_t k = 0; k < PICTURE_WORDS; ++k) hold(place[k] == first.place[k] || (k == FIELD_NET && draws[i].net), "a field's place differs");
+      if (draws[i].net) bent(place[FIELD_NET]);
+      continue;
+    }
     if (draws[i].kind() == PAINT_IMAGE || draws[i].kind() == PAINT_PICTURE) {
       const auto& picture = draws.pictures[draws[i].gradient];
       hold(p[PAINT_AT] == draws[i].gradient * (PICTURE_WORDS / 4) && tinted, "a picture's row differs");
       const uint32_t* places = paints.data() + lists.places;
       hold(std::equal(picture.place.begin(), picture.place.end(), places + PICTURE_WORDS * draws[i].gradient), "a picture's place differs");
+      if (draws[i].net) bent(p[PAINT_MORE]);
       // Its addresses, as bytes from the first word behind the places.
       const uint32_t* own = places + PICTURE_WORDS * draws.pictures.size();
       const auto at = lists.paints.addresses(draws[i].gradient, 1 << 20, {});
@@ -91,7 +105,11 @@ inline Seen check_streams(const CpuStep& step) {
     if (draws[i].kind() != PAINT_SOLID) {
       const auto& g = draws.gradients[draws[i].gradient];
       hold(std::ranges::equal(std::span(p, 3), g.form, {}, {}, [](float f) { return std::bit_cast<uint32_t>(f); }), "a gradient's form differs");
-      if (draws[i].kind() == PAINT_LINEAR) hold(p[PAINT_MORE] == std::bit_cast<uint32_t>(g.reach), "a gradient's reach differs");
+      if (draws[i].net) {
+        const auto place = std::span(paints).subspan(p[PAINT_MORE], PLACE_WORDS + 4);
+        hold(place[PLACE_REACH] == std::bit_cast<uint32_t>(g.reach), "a bent gradient's reach differs");
+        bent(place[PLACE_NET]);
+      } else if (draws[i].kind() == PAINT_LINEAR) hold(p[PAINT_MORE] == std::bit_cast<uint32_t>(g.reach), "a gradient's reach differs");
       else hold(std::ranges::equal(std::span(paints).subspan(p[PAINT_MORE], PLACE_WORDS), g.place), "a gradient's place differs");
       hold(std::ranges::equal(std::span(paints).subspan(p[PAINT_AT], g.list->words.size()), g.list->words),
            "a gradient's list differs");

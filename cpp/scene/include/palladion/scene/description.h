@@ -182,13 +182,15 @@ struct FieldSet {
 };
 /// A paint by the distance from a border that several pictures give together (package.fbs FieldPaint): the list's colour
 /// at t = (sum of weight distance + offset) / ((sum of |weight| softness + softness) r), its place 0 being t = `from` and
-/// 1 being t = `to`. The pictures fill (0, 0) to (1, 1), their first row along y = 1; `place` takes that on as a
+/// 1 being t = `to`, r what keeps an edge between two sets as wide as asked. The pictures fill (0, 0) to (`width`,
+/// `height`), their first row along y = `height`, and all its lengths are of that space; `place` takes it on as a
 /// gradient's does. No set has the weight 0. `grain`: an image whose light moves the place where the list is read, by
 /// `grain_strength`, its own `grain_place` being a PictureUse's; zero for none. `hash` is over all of it (rest.h).
 struct FieldUse {
   std::shared_ptr<const StopList> stops;
   double from = -.5, to = .5;
   Affine2d place{1, 0, 0, 1, 0, 0};
+  double width = 1, height = 1;
   double offset = 0, softness = 0;
   std::vector<FieldSet> sets;
   Hash grain;

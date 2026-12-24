@@ -24,7 +24,7 @@ Hash field_hash(const FieldUse& f, Bytes* preimage) {
   e.hash(f.stops ? f.stops->hash : Hash{});
   real(f.from), real(f.to);
   e.raw(f.place.data(), sizeof f.place);
-  real(f.offset), real(f.softness);
+  real(f.width), real(f.height), real(f.offset), real(f.softness);
   e.count(f.sets);
   for (const FieldSet& s : f.sets) {
     e.hash(s.picture).u8(s.distance).u8(s.softness);

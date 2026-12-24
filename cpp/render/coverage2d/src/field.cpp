@@ -5,7 +5,6 @@
 #include <stdexcept>
 
 #include "maps.h"
-#include "palladion/ir/resources_generated.h"
 #include "palladion/render/coverage2d/image.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/scene/encoder.h"
@@ -63,20 +62,17 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, const CpuResources&
   const double per = 1 / (f.to - f.from);
   if (a == 0 || !std::isfinite(f.offset) || !std::isfinite(f.softness) || !std::isfinite(per)) return nothing();
   if (f.sets.empty()) {  // the same everywhere
-    const double t = f.softness > 0 ? f.offset / f.softness : f.offset == 0 ? 0 : std::copysign(INFINITY, f.offset);
+    const double t = f.offset / std::max(f.softness, 0x1p-20);
     const C4 c = list_colour(*list, float(std::clamp((t - f.from) * per, 0., 1.)));
     for (size_t k = 0; k < 4; ++k) p.color[k] = float(c[k]) * 0x1p-24f * a;
     return p.color[3] == 0 ? nothing() : p;
   }
-  const Affine2d m = after(px, f.place);
-  const auto back = inverse(m);
-  // Lengths of the space its place goes to, in pixels of the frame it lies in.
-  const double unit = std::sqrt(std::fabs(px[0] * px[3] - px[1] * px[2]));
-  if (!back || !(unit > 0) || !std::isfinite(unit)) return nothing();
+  const auto back = inverse(after(px, f.place));  // pixels to the paint's space
+  if (!back || !(f.width > 0 && f.height > 0)) return nothing();
   const Affine2d& t = *back;
   const auto real = [](double v) { return std::bit_cast<uint32_t>(float(v)); };
   const size_t first = pictures.size();
-  double offset = f.offset * unit;
+  double offset = f.offset;
   for (const scene::FieldSet& s : f.sets) {
     if (!std::isfinite(s.weight)) {
       pictures.resize(first);
@@ -85,21 +81,20 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, const CpuResources&
     PlacedPicture at;
     at.cells = cells_of_set(s, resources);
     auto& w = at.place;
-    // From the unit square, y up, to cells, y down, less the cell that a read begins before its own.
+    // From the paint's space, y up, to cells, y down, less the cell that a read begins before its own.
     const double W = at.cells->width, H = at.cells->height;
-    const Affine2d to = after({W, 0, 0, -H, 0, H}, t);
+    const Affine2d to = after({W / f.width, 0, 0, -H / f.height, 0, H}, t);
     for (size_t k = 0; k < 2; ++k) {
       const double from = .5 * (to[k] + to[k + 2]) + to[k + 4] - 1;
       if (!(std::fabs(from) < 0x1p29)) throw std::invalid_argument("coverage2d: a field placed too far away");
       w[PICTURE_TURN + k] = real(to[k]), w[PICTURE_TURN + 2 + k] = real(to[k + 2]), w[PICTURE_FROM + k] = real(from);
-      const double spread = (to[k] * to[k] + to[k + 2] * to[k + 2]) / 24;
-      w[PICTURE_SPREAD + k] = real(spread < 1e-6 ? 0 : std::min(spread, .5));
     }
     w[PICTURE_SIZE] = at.cells->width | at.cells->height << 16;
-    offset += s.weight * s.low * unit;
+    offset += s.weight * s.low;
     constexpr double kWhole = 65536. / 65535;
-    w[FIELD_DISTANCE] = real(s.weight * (s.high - s.low) * unit * kWhole);
-    w[FIELD_SOFT] = real(s.softness == scene::FieldSet::kNone ? 0 : std::fabs(s.weight) * s.softness_high * unit * kWhole);
+    const double one = s.weight * (s.high - s.low) * kWhole;
+    w[FIELD_DISTANCE] = real(one), w[FIELD_SLOPE] = real(one * W / f.width), w[FIELD_SLOPE + 1] = real(-one * H / f.height);
+    w[FIELD_SOFT] = real(s.softness == scene::FieldSet::kNone ? 0 : std::fabs(s.weight) * s.softness_high * kWhole);
     pictures.push_back(std::move(at));
   }
   uint32_t grain = 0;
@@ -109,7 +104,8 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, const CpuResources&
       pictures.push_back(std::move(*of));
     }
   auto& w = pictures[first].place;
-  w[FIELD_OFFSET] = real(offset), w[FIELD_SOFTNESS] = real(std::max(0., f.softness * unit));
+  w[FIELD_OFFSET] = real(offset), w[FIELD_SOFTNESS] = real(f.softness);
+  for (size_t k = 0; k < 4; ++k) w[FIELD_TURN + k] = real(t[k]);
   w[FIELD_PER] = real(per), w[FIELD_START] = real(-f.from * per);
   w[FIELD_SETS] = uint32_t(f.sets.size()), w[FIELD_GRAIN] = grain, w[FIELD_STRENGTH] = real(f.grain_strength);
   w[FIELD_PLAIN] = real(std::min(2. * double(list->fine), std::ldexp(1, -int(list->bits))));

@@ -10624,7 +10624,8 @@ def MeshDataEnd(builder):
 
 
 # An image, decoded where it was imported: 8 bits of sRGB-encoded red, green and blue and of straight alpha per pixel,
-# rows from the top, without padding.
+# rows from the top, without padding. Or a picture of numbers, which nothing shows as colours: `channels` (1 to 4) a pixel
+# in the same order, a number n being n / 65535. One of `pixels` and `numbers` is there.
 class ImageData(object):
     __slots__ = ['_tab']
 
@@ -10688,8 +10689,42 @@ class ImageData(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
         return o == 0
 
+    # ImageData
+    def Numbers(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint16Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 2))
+        return 0
+
+    # ImageData
+    def NumbersAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint16Flags, o)
+        return 0
+
+    # ImageData
+    def NumbersLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ImageData
+    def NumbersIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
+    # ImageData
+    def Channels(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def ImageDataStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(5)
 
 def ImageDataAddWidth(builder, width):
     builder.PrependUint32Slot(0, width, 0)
@@ -10702,6 +10737,15 @@ def ImageDataAddPixels(builder, pixels):
 
 def ImageDataStartPixelsVector(builder, numElems):
     return builder.StartVector(1, numElems, 1)
+
+def ImageDataAddNumbers(builder, numbers):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(numbers), 0)
+
+def ImageDataStartNumbersVector(builder, numElems):
+    return builder.StartVector(2, numElems, 2)
+
+def ImageDataAddChannels(builder, channels):
+    builder.PrependUint8Slot(4, channels, 0)
 
 def ImageDataEnd(builder):
     return builder.EndObject()
