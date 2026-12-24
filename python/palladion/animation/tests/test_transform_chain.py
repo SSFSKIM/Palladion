@@ -75,7 +75,7 @@ def compare(case: dict, pld_ir: str, tmp, plays: int | None = None, succession: 
         """What `frame` shows is Manim's members, `points` and `style` a row each, and nothing else."""
         assert seen(ev, frame) == {ev.index[id(n)] for n, m in zip(drawers, style, strict=True) if shows(m)}, at
         for i, n in enumerate(drawers):
-            if not shows(style[i]) and ev.node(n, frame)["geometry"]["kind"] is None:
+            if not shows(style[i]) and ev.node(n, frame)["geometry"]["kind"] == "None":
                 continue  # a member that has become nothing: Manim holds it at opacity 0
             got = ev.points(n, frame)
             assert got.shape == points[i].shape, f"{at}, member {i}: {len(got)} points, Manim's {len(points[i])}"
