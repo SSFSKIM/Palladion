@@ -140,6 +140,8 @@ table SkyLight {
 table FillLight {
   values:[Vec3f] (id: 0);
   steps:[ushort] (id: 1);
+  /// A vector for each value: a surface of normal n gets value * max(1 + dot(lean, n), 0). Absent where all are 0.
+  lean:[Vec3f] (id: 2);
 }
 
 /// A Tier-1 mesh resource (MeshData).
@@ -214,6 +216,8 @@ table Tier1Draw {
   double_sided:bool (id: 7);
   /// Throws a shadow: Surface.casts_shadows, and false for a DisplayReferred draw.
   casts_shadows:bool (id: 8);
+  /// Of a translucent scene-referred one: at no time in the whole scene is it opaque. False for one that only fades now.
+  glass:bool (id: 9);
 }
 
 /// A path resource (PathData) in its local units.

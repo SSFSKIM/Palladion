@@ -24,6 +24,7 @@
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/view.h"
@@ -413,8 +414,8 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   EXPECT_EQ(views, 8u);
   ASSERT_TRUE(frame->contexts[0]->producers.expressions);
   EXPECT_EQ(frame->contexts[0]->producers.expressions->groups().size(), 2u);
-  EXPECT_EQ(frame->contexts[0]->producers.view->view3d.surfaces.size(), 3u);
-  EXPECT_EQ(frame->contexts[0]->producers.view->view3d.surface_groups, 2u);
+  EXPECT_EQ(frame->contexts[0]->producers.view->view3d.list->surfaces.size(), 3u);
+  EXPECT_EQ(frame->contexts[0]->producers.view->view3d.list->surface_groups, 2u);
 
   graph::InstanceContext ctx;
   ctx.device = device.get();
@@ -437,6 +438,85 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   std::string declined;
   for (const auto& unit : made.instance->units) recycled += unit.recycling.views, declined += "[" + unit.recycling.declined + "]";
   EXPECT_EQ(recycled, 8u) << declined;
+}
+
+// Frame 0's refusal, and the kinds of its graph's nodes, by a source on a device with rays or without.
+std::pair<std::string, std::set<std::string>> graph_of(eval::test::Package& p, gpu::DeviceClass c, bool rays) {
+  p.t().root = p.frames(1);
+  auto package = eval::test::build(p);
+  if (!package) return {"no package", {}};
+  ir::Diagnostics diag;
+  const auto shared = std::make_shared<SceneWorkers>(scene::OpenedScene::open(std::move(package->file), diag));
+  auto device = gpu::trace::TraceDevice::running(c);
+  loop::Engine engine(*device, {});
+  Parts parts;
+  parts.rays = rays;
+  const auto registry = make_registry(c, parts);
+  auto facts = gpu::trace::factsFor(c);
+  facts.rays.enabled = rays;
+  std::string why;
+  auto resolved = graph::resolve_preset(graph::builtin_preset("preview", *registry).value(), *registry, c, facts, &why);
+  EXPECT_TRUE(resolved) << why;
+  PackageSource source(shared, {0}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), engine.residents());
+  const auto frame = source.describe(0, 0);
+  std::set<std::string> kinds;
+  if (frame->graph)
+    for (const auto& node : frame->graph->nodes()) kinds.insert(node.kind->id);
+  return {frame->refusal, kinds};
+}
+
+// A lamp that casts puts its shadows into the graph where the device has rays. A Vulkan device without refuses the frame by
+// name; a Mac's registry has no such nodes, and draws the lamp as it did before.
+TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
+  eval::test::Package p;
+  p.camera();
+  p.mesh(0);
+  p.light(0, schema::LightKind::Directional);
+  const auto [with, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
+  EXPECT_EQ(with, "");
+  for (const char* kind : {"engine.surfaces", "engine.scene_rays", "engine.lamp_shares", "engine.lit3d"}) EXPECT_TRUE(nodes.contains(kind)) << kind;
+  // A large picture's surfaces share fewer rays.
+  Parts parts;
+  parts.rays = true;
+  const auto registry = make_registry(cls, parts);
+  gpu::DeviceOptions options;
+  options.rays = true;
+  auto device = gpu::trace::TraceDevice::running(cls, options);
+  for (const auto& [height, group] : {std::pair{1080u, "shared_rays.4.16"}, std::pair{2160u, "shared_rays.2.16"}}) {
+    const auto at = make_preset("preview", *registry, *device, [height = height](schema::PresetT& p) {
+      p.settings->output_height = height, p.settings->output_width = height * 16 / 9;
+    });
+    EXPECT_EQ(at->group(shadows::kLampSharesKind), group);
+  }
+  EXPECT_FALSE(nodes.contains("engine.sky_light") || nodes.contains("engine.key_light") || nodes.contains("engine.surfaces.front"));
+  const auto [without, unasked] = graph_of(p, gpu::DeviceClass::VulkanCore, false);
+  EXPECT_EQ(without, "");
+  EXPECT_FALSE(unasked.contains("engine.scene_rays") || unasked.contains("engine.lamp_shares"));
+  const auto [mac, there] = graph_of(p, gpu::DeviceClass::AppleTile, false);
+  EXPECT_EQ(mac, "");
+  EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
+}
+
+// So does the light from all round, which no device refuses, and what is seen through is asked for apart.
+TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
+  for (const auto kind : {schema::LightKind::Sky, schema::LightKind::Environment, schema::LightKind::Fill}) {
+    eval::test::Package p;
+    p.camera();
+    p.mesh(0);
+    const auto pane = p.mesh(0);
+    for (const auto n : {pane - 1, pane}) p.pkg->composition->nodes[n]->domain = schema::RadiometricDomain::SceneReferred;
+    p.base(pane, schema::PropertyId::Opacity, eval::test::constant({.5}));
+    p.base(p.light(0, kind), schema::PropertyId::Illuminance, eval::test::constant({1}));
+    const auto [with, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
+    EXPECT_EQ(with, "");
+    for (const char* one : {"engine.sky_light", "engine.key_light", "engine.surfaces.front", "engine.lit3d"}) EXPECT_TRUE(nodes.contains(one)) << one;
+    EXPECT_FALSE(nodes.contains("engine.lamp_shares"));
+    for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+      const auto [without, there] = graph_of(p, c, false);
+      EXPECT_EQ(without, "");
+      EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
+    }
+  }
 }
 
 // A `master` preset draws a scene's surfaces with kernels of their own: it is the same preset for every scene, and all

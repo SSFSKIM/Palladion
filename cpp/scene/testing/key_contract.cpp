@@ -154,6 +154,7 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
     s.tier1->fill = std::make_unique<S::FillLightT>();
     s.tier1->fill->values = {S::Vec3f(0.0625f, 0.125f, 0.25f), S::Vec3f(0.03125f, 0.0625f, 0.125f)};
     s.tier1->fill->steps = {0, 1};
+    s.tier1->fill->lean = {S::Vec3f(0.25f, -0.125f, 0.5f), S::Vec3f(0.25f, -0.125f, 0.75f)};
   }
 
   auto mesh = std::make_unique<S::Tier1DrawT>();
