@@ -569,7 +569,8 @@ struct Sizes {
   ///
   /// The choice follows from the node's values and the frame's own data, never from `learned` or a demand, so that every
   /// attempt at a frame makes the same one. The graph cannot see where it came from. It refuses a retry whose work names
-  /// other slots than an earlier attempt's work of the same node and implementation did, by name (Defect).
+  /// other slots than an earlier attempt's same work did (its node, implementation and fragment, which is another with ids
+  /// and another for a published product), by name (Defect).
   std::vector<std::uint32_t> absent;
   bool lacks(std::uint32_t slot) const { return std::find(absent.begin(), absent.end(), slot) != absent.end(); }
   /// Per output port (Main, Ids), per component of its form: the bytes the instance laid out for the product this work

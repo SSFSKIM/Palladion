@@ -531,6 +531,37 @@ TEST(Absent, APassGoesWithItsLastWrittenSlotAlone) {
   EXPECT_NE(m->in.instance->print().find("absent: 'gone'; passes not emitted: 'b'\n"), std::string::npos) << "named twice";
 }
 
+// A pass that is not emitted ends no run of passes that repeat together (Axis): the loop it lay in runs its body in order.
+TEST(Absent, APassThatIsGoneSplitsNoLoop) {
+  const auto kind = [](bool glass, bool without) {
+    Kind k;
+    k.plan = [glass](std::span<const NodeShape>) {
+      Named n;
+      if (glass) n.slot(bytes("glass"));
+      n.slot(bytes("band"));
+      n.f.passes.push_back(pass("a", PassKind::Compute, {use(SlotRef::input(0), R, kC), use(n.own("band"), W, kC)}, Axis::Band));
+      if (glass) n.f.passes.push_back(pass("glass.make", PassKind::Compute, {use(n.own("glass"), W, kC)}));
+      n.f.passes.push_back(pass("b", PassKind::Compute, {use(n.own("band"), R, kC), use(SlotRef::output(), W, kC, 0, true)}, Axis::Band));
+      return n.f;
+    };
+    k.sizes = [without](const SizeContext& c) {
+      Sizes s;
+      s.slots.assign(c.fragment.slots.size(), 1024);
+      s.bands = 3;
+      if (without) s.absent = {0};
+      return s;
+    };
+    return k;
+  };
+  for (const DeviceClass cls : kBoth)
+    same(kind, one, {}, cls, {}, [](const Instance& in) {
+      std::string order;
+      for (const std::string& p : pass_labels(in.units[0]))
+        if (p.starts_with("t.part")) order += p[p.rfind('.') + 1];
+      EXPECT_EQ(order, "ababab") << in.print();
+    });
+}
+
 // The pass whose list of names the layer writes, which it declares a read of (SlotTemplate::recorded), goes with it.
 TEST(Absent, ABuildPassThatOnlyWritesReferencesGoesWithThem) {
   Fragment f;
@@ -947,8 +978,13 @@ TEST(Absent, TheCapacitiesOfAPointThatIsNotJudgedStand) {
   f.passes = {pass("count", PassKind::Compute, {use(SlotRef::own(0), W, kC)}), writes_out()};
   f.judged = {{"pool", {0}}};
   f.capacities = {"pool"};
-  Parts w(of(f, {0}));
-  const Graph g = one(w);
+  Kind k = of(f, {0});
+  std::optional<std::uint64_t> learned;
+  k.sizes = [&learned, sizes = k.sizes](const SizeContext& c) {
+    learned = c.learned[0];
+    return sizes(c);
+  };
+  Parts w(k);
   const ResolvedPreset pr = w.preset({{"capacities", 1}});
   const CapacityId id{"t.part", "t.part", "pool", pr.key};
   LocalCapacityTable table;
@@ -961,7 +997,7 @@ TEST(Absent, TheCapacitiesOfAPointThatIsNotJudgedStand) {
   for (const SegmentOutcome& s : out.at(0)) EXPECT_TRUE(!s.verdict.retry && !s.verdict.count && !s.verdict.needed);
   run.release();
   EXPECT_TRUE(w.log.points.empty());
-  EXPECT_EQ(table.get(id), 777u);
+  EXPECT_EQ(learned, 777u) << "and what is known of it is handed on as ever";
 }
 
 }  // namespace

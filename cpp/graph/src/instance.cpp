@@ -2933,13 +2933,18 @@ class Build {
         for (std::uint32_t m : f.complements[k].members)
           if (m < set_of.size()) set_of[m] = k;
       std::vector<std::vector<std::uint8_t>> set_written(f.complements.size());
-      for (std::size_t i = 0; i < f.passes.size();) {
+      std::vector<std::size_t> passes;  // without those not emitted, which end no run of one axis (Axis)
+      for (std::size_t t = 0; t < f.passes.size(); ++t)
+        if (!work.cuts[t].absent) passes.push_back(t);
+      for (std::size_t i = 0; i < passes.size();) {
+        const Axis axis = f.passes[passes[i]].repeat;
         std::size_t j = i;
-        while (j < f.passes.size() && f.passes[j].repeat == f.passes[i].repeat) ++j;
-        const std::uint32_t count = count_of(f.passes[i].repeat);
+        while (j < passes.size() && f.passes[passes[j]].repeat == axis) ++j;
+        const std::uint32_t count = count_of(axis);
         for (auto& x : set_written) x.resize(std::max(x.size(), std::size_t(count)), 0);
         for (std::uint32_t rep = 0; rep < count; ++rep)
-          for (std::size_t t = i; t < j; ++t) {
+          for (std::size_t x = i; x < j; ++x) {
+            const std::size_t t = passes[x];
             const std::uint64_t n = chunks_of(t);
             if (t < work.cuts.size() && work.cuts[t].axis == PassCut::Axis::Own) {
               const PassCut& c = work.cuts[t];

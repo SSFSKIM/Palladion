@@ -114,7 +114,7 @@
 //     not to all works sharing a learned capacity. A retry that cannot be sized fails the frame by name.
 //     It keeps the picks and takes exactly the matches of the attempts before it over every node they lowered, and so
 //     asks nothing of the products those matches elide (retry, below). A work that names other slots absent
-//     (Sizes::absent) than an attempt before it did, of the same node and implementation, is refused by name (Defect):
+//     (Sizes::absent) than the same work of an attempt before it did (Instance::WorkId) is refused by name (Defect):
 //     the choice did not come from the frame. There is no retry for a judge that found more
 //     than its executable promised (Judgement::exceeded): the frame ends by name, a Defect (Verdict::broken_fit).
 // L8. Runs of regional nodes (plan.h, Runs). A unit takes a plan's run where two or more of its consecutive stages are
@@ -768,7 +768,7 @@ struct Instance {
   std::vector<Settled> settled;
   /// A retry's: the own slots (Sizes::absent, sorted) the works of the attempts before it named absent, which its own
   /// works must name too (L7). A fresh instance's is empty.
-  struct WorkId {
+  struct WorkId {  // a node's own fragments number their slots each its own way
     std::uint32_t node = 0, member = 0;  // as Work's
     std::int32_t chain = -1;
     bool ids = false, shadow = false, published = false;
