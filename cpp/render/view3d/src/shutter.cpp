@@ -173,7 +173,7 @@ U overlays_pipeline(bool glass) { return glass ? GlassStep + glass_step::kPipeli
 constexpr const char* kFolds[] = {"csFoldStill", "csFoldStillOver", "csFoldOneMoments", "csFoldOneReads", "csFoldOneFiltered", "csFoldOneTexel", "csFoldOneOver", "csFoldShort", "csFoldShortRaw"};
 enum FoldKernel : U { Still, StillOver, One, OneOver = One + 4, Short, ShortRaw, kFoldKernels };
 static_assert(std::size(kFolds) == kFoldKernels);
-enum FoldPipeline : U { CsTiles, CsTilesGlass, CsTilesGlassOne, CsLight, CsLightOne, CsNeedFold, CsKindsFold, CsPlainBoth, CsStillGlass, CsPlainBothOne, CsStillGlassOne,
+enum FoldPipeline : U { CsTiles, CsTilesOne, CsTilesGlass, CsTilesGlassOne, CsLight, CsLightOne, CsNeedFold, CsKindsFold, CsPlainBoth, CsStillGlass, CsPlainBothOne, CsStillGlassOne,
                         CsFoldCodes, CsFold, CsPicture = CsFold + 2 * kFoldKernels, CsMean = CsPicture + 2 * kFoldKernels, CsLook = CsMean + 2 * kFoldKernels, CsLookTwo };
 U fold_pipeline(const Member& m, FoldPipeline p) { return overlays_pipeline(m.glass) + 3 + p; }
 constexpr const char* kKernels[] = {"csRefs", "csSweep", "csClear", "csAgain", "csLists", "csNeed", "csKinds", "csStill", "csPlain", "csGeneral", "csGlass", "csPlainGlass", "csHidden", "csHiddenGlass", "csOver", "csOverGlass"};
@@ -798,7 +798,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
       glass_step::declare_queues(*e, use(SlotRef::own(o(glass_step::Pools))), view, c.sizes);
     }
     auto* kernel = c.pipelines[glassy ? (one ? CsMotionGlassOne : CsMotionGlass) : one ? CsMotionOne : CsMotion];
-    if (member.fold && !view) kernel = c.pipelines[fold_pipeline(member, glassy ? (one ? CsTilesGlassOne : CsTilesGlass) : CsTiles)];
+    if (member.fold && !view) kernel = c.pipelines[fold_pipeline(member, glassy ? (one ? CsTilesGlassOne : CsTilesGlass) : one ? CsTilesOne : CsTiles)];
     if (view) {
       p.tiles = address(SlotRef::own(Second)) + 32;
       e->dispatchIndirect(kernel, &p, sizeof p, use(SlotRef::own(Second)), 16);
@@ -1195,7 +1195,7 @@ Executable executable(const Member& member, U most) {
   if (member.fold) {
     const auto folds = regions::shaders::shutter_fold();
     x.modules.push_back(folds);
-    for (const char* entry : {"csTiles", "csTilesGlass", "csTilesGlassOne", "csLight", "csLightOne"}) x.pipelines.push_back(gpu::ComputePipelineDesc{motion, entry, std::string("fold.") + entry});
+    for (const char* entry : {"csTiles", "csTilesOne", "csTilesGlass", "csTilesGlassOne", "csLight", "csLightOne"}) x.pipelines.push_back(gpu::ComputePipelineDesc{motion, entry, std::string("fold.") + entry});
     for (const char* entry : {"csNeedFold", "csKindsFold", "csPlainBoth", "csStillGlass"}) x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, entry, std::string("fold.") + entry});
     for (const char* entry : {"csPlainBoth", "csStillGlass"}) x.pipelines.push_back(gpu::ComputePipelineDesc{lookup_one, entry, std::string("fold.one.") + entry});
     x.pipelines.push_back(gpu::ComputePipelineDesc{folds, "csFoldCodes", "fold.csFoldCodes"});

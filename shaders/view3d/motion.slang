@@ -125,18 +125,20 @@ void tile<let one : bool, let glass : bool, let fold : bool>(uint2 group, uint2 
     const uint2 xy = group * 16u + place;
     const bool ours = all(xy < g.size);
     if (i == 0u) sharedGlass = 0u;
-    if (glass && fold && i == 0u) groupChanges = 0u;
+    if (fold && i == 0u) groupChanges = 0u;
     sharedMotion[i] = 0u;
     if (ours) sharedMotion[i] = packed(resolve<one, !fold>(int2(xy)));
     GroupMemoryBarrierWithGroupSync();
-    if (glass && fold && hereChanges) InterlockedOr(groupChanges, 1u);
+    if (fold && hereChanges) InterlockedOr(groupChanges, 1u);
     const uint at = group.y * tiles.x + group.x;
     if (!fold || !together(i, g.tolerance, g.own + at, (Fit*)(g.own + 4u * tiles.x * tiles.y) + at)) distinct(i, ours, kMost, g.tolerance, g.own + at);
-    if (!glass) return;
-    // The transparent layer's motions are the solid one's where it has nothing.
-    if (i == 0u) g.own[2u * tiles.x * tiles.y + at] = g.own[at];
-    route(xy, ours, i, at);
-    if (!fold || (groupSeen == 0u && groupChanges == 0u)) return;
+    if (glass) {
+        // The transparent layer's motions are the solid one's where it has nothing.
+        if (i == 0u) g.own[2u * tiles.x * tiles.y + at] = g.own[at];
+        route(xy, ours, i, at);
+    }
+    if (!fold) return;
+    if (groupChanges == 0u && (!glass || groupSeen == 0u)) return;
     if (ours) resolve<one, true>(int2(xy));
     if (i == 0u) g.own[at].n |= kKeeps;
 }
@@ -157,6 +159,9 @@ void csMotionGlassOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csTiles(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<false, false, true>(gid.xy, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csTilesOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true, false, true>(gid.xy, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csTilesGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<false, true, true>(gid.xy, lid.xy, i); }

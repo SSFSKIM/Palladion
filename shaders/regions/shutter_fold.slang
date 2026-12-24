@@ -506,7 +506,7 @@ void csFoldLookTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { look<
 [numthreads(16, 16, 1)]
 void csFoldCodes(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) {
     const uint2 origin = placeOf(listed(gid.x)) - g.p->margin, out = origin + lid.xy;
-    if (all(out < g.p->extent)) groupPicture[i] = (g.flags & SHOW) != 0u ? float3(1) : finalValue(g.light.Load(int3(out, 0)).xyz);
+    if (all(out < g.p->extent)) groupPicture[i] = (g.flags & SHOW) != 0u ? float3(float(230u + 2u * (g.which & 0xffu)) / 255.0) : finalValue(g.light.Load(int3(out, 0)).xyz);
     codes(origin, i);
 }
 #endif
