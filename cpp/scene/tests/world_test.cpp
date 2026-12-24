@@ -6,6 +6,7 @@
 #include <cmath>
 #include <random>
 
+#include "compare.h"
 #include "layers.h"
 #include "palladion/ir/snapshot.h"
 #include "palladion/scene/compose.h"
@@ -480,6 +481,57 @@ TEST(SceneWorld, ADeepLayerIsKeptAsSeveralAndOneThatAnswersToItsSizeIsNot) {
   const Opened o = opened(w, 40);
   EXPECT_EQ(kept_in(o, 20), (std::vector<bool>{true, false}));
   EXPECT_EQ(described(o, 20, 1, true)->world[0].content->draws.size(), 2u);
+}
+
+TEST(SceneWorld, ALayerThatStandsApartIsWrittenInlineWhereAnotherStepCutsIt) {
+  World w;
+  const auto l = w.s.group(w.view), n = w.square(l, 0.1);
+  w.entry(l, S::Stands::Fixed);
+  w.s.base(l, P::WorldChoice, constant({1}));
+  w.s.tween(n, P::TrimEnd, w.span(2, 3), constant({1}), constant({0.4}));  // whole at the first of frame 2's instants alone
+  w.span.finish(8);
+  const auto b = build(w.s);
+  ASSERT_TRUE(b);
+  expect_same("a trimmed path under a fixed layer", *b);
+}
+
+TEST(SceneWorld, AGlowIsDimmedWithItsLampAndByWhatItIsMadeOfNoMore) {
+  for (const bool stands : {false, true}) {
+    World w;
+    const auto lamp = stands ? w.layer(10) : w.s.group(w.view);
+    w.s.base(lamp, P::Brightness, constant({0.5}));
+    const auto source = w.s.group();
+    w.node(source).part = S::Part::Source;
+    w.s.base(source, P::Brightness, constant({0.25}));
+    w.square(source);
+    for (const bool tinted : {true, false}) w.s.whole_picture(lamp, w.s.soft_picture(source, {0.2, 0.2}, tinted));
+    const auto d = described(opened(w, 2), 0);
+    if (!d) return;
+    // The lamp's own light is the picture's in the world, and each drawing's where it is flat.
+    const double own = stands ? 1 : 0.5;
+    if (stands) EXPECT_FLOAT_EQ(d->world[0].brightness, 0.5f);
+    const auto& draws = stands ? d->world[0].content->draws : d->overlay[0]->draws;
+    ASSERT_EQ(draws.size(), 2u);
+    EXPECT_FLOAT_EQ(draws[0]->brightness, float(own)) << "a glow";
+    EXPECT_FLOAT_EQ(draws[1]->brightness, float(own * 0.25)) << "a blurred picture";
+  }
+}
+
+TEST(SceneWorld, TheSelfCheckComparesWhoseTheLayersDrawsAre) {
+  World w;
+  const auto l = w.layer(10);
+  w.square(l);
+  const auto d = described(opened(w, 2), 0);
+  if (!d) return;
+  EXPECT_EQ(detail::compare_with_oracle(*d, *d), "");
+  FrameDescription other = *d;
+  other.world[0].entity += 1;
+  EXPECT_NE(detail::compare_with_oracle(*d, other).find("layer 0 in the world: entity"), std::string::npos);
+  other = *d;
+  std::vector<Draw2> draws{*d->world[0].content->draws[0]};
+  draws[0].entity += 1;
+  other.world[0].content = own_overlay_step(std::move(draws), {}, std::nullopt);
+  EXPECT_NE(detail::compare_with_oracle(*d, other).find("layer 0 in the world, draw 0: entity"), std::string::npos);
 }
 
 }  // namespace

@@ -398,7 +398,8 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
     for (const auto* list : {&gc.step_live, &gc.captured})
       for (std::uint32_t r : *list) {
         const auto& re = e.read_entries[r];
-        targets[re.node] |= re.channel == S::ReadChannel::AnchorBox || re.channel == S::ReadChannel::PointsBox;
+        for (const std::uint32_t n : nodes_read(comp, re.node, re.channel, re.frame))
+          targets[n] |= re.channel == S::ReadChannel::AnchorBox || re.channel == S::ReadChannel::PointsBox;
       }
     for (const auto& [x, box] : targets)
       if (x != p.node || box) refuse(x, box, " reads " + node_name(comp, x));

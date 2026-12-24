@@ -190,6 +190,8 @@ class OpenedScene {
   /// smeared by is the shutter, though the frame's overlay has one step.
   bool has_world() const;
   bool shows_world(std::int64_t frame) const;
+  /// Whether a node states or animates a Brightness: else every drawing's is 1.
+  bool has_brightness() const;
 
   /// Whether frames `a` and `b` under `shutter` have the same description because nothing
   /// the frame program evaluates can vary from the first shutter step of the earlier to the last

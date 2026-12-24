@@ -792,7 +792,7 @@ std::shared_ptr<const StopList> Writer::kept_list(std::shared_ptr<const StopList
 /// What `d` paints with, a draw of node `n` with this colour property and alpha, and how it blends; false where its
 /// gradient paints nothing. `q0`: the point its geometry is re-based about, as its maps are.
 bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color, float alpha,
-                     const std::array<double, 2>* q0) {
+                     const std::array<double, 2>* q0, double light, bool held) {
   d.blend = prep(i).draw_blend();
   if (prep(i).part == S::Part::Clip) {  // its paint shows nowhere, so it is always the same one
     d.color = {0, 0, 0, 1};
@@ -800,10 +800,10 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
   }
   const std::optional<eval::EvaluatedPaint>* use =
       n.paints ? (color == P::FillColor ? &n.paints->fill : &n.paints->stroke) : nullptr;
-  // A blurred picture has the light of its source too; a shadow, the colour it is given and no other.
-  const bool picture = use && *use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft;
-  const double light = !picture ? n.brightness : (*use)->tinted ? 1 : n.brightness * (*use)->brightness;
-  d.brightness = f32(clamp01(light));
+  // A blurred picture has the light of its source too; a tinted one, as a glow, that of whoever shows it alone
+  // (EvaluatedPaint::brightness is 1).
+  if (use && *use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft) light *= (*use)->brightness;
+  d.brightness = f32(held ? clamp01(light) : light);
   if (!use || !*use) {
     const auto& c = n[color];
     d.color = {f32(c[0]), f32(c[1]), f32(c[2]), alpha};
@@ -975,7 +975,12 @@ void Writer::content_draws(std::uint32_t i, std::uint32_t source, const Passed& 
   if (p.whole) {
     geometry = GeometryRef::whole();
   } else if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
-    geometry = GeometryRef::resource(n.geometry.resource);
+    // Of a layer that stands apart, as Writer::geometry: inline where another step of the frame draws it cut. A picture's
+    // content is kept over frames, and is the same whatever a frame's other steps draw.
+    if (!prep(source).layered || !drawn_inline(i))
+      geometry = GeometryRef::resource(n.geometry.resource);
+    else if (const std::shared_ptr<const eval::EvaluatedPath>& whole = p.ops_source_at(n))
+      geometry = generated(*whole);
   } else if (n.geometry.kind == NodeGeometry::Kind::Trail) {
     if (const std::optional<eval::TrailRange> range = eval::held_range(*p.trail, n.geometry))
       geometry = range->whole() ? std::optional(GeometryRef::resource(range->resource)) : generated(*eval::materialise_trail(*range));
@@ -1000,15 +1005,9 @@ void Writer::content_draws(std::uint32_t i, std::uint32_t source, const Passed& 
   }
   const auto add = [&](P color, float alpha, std::optional<Stroke> stroke) {
     Draw2 d;
-    if (!painted(d, n, i, color, alpha, nullptr)) return;
+    if (!painted(d, n, i, color, alpha, nullptr, from.light, from.held)) return;
     if (i == source) d.blend = S::BlendMode::Normal;  // the source's own mode is no part of its picture
     if (prep(source).layered) d.entity = p.entity;
-    if (!clip) {  // painted() has the node's own light, with all above it
-      const std::optional<eval::EvaluatedPaint>* use = n.paints ? (color == P::FillColor ? &n.paints->fill : &n.paints->stroke) : nullptr;
-      const bool picture = use && *use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft;
-      const double light = !picture ? from.light : (*use)->tinted ? 1 : from.light * (*use)->brightness;
-      d.brightness = f32(from.held ? clamp01(light) : light);
-    }
     d.geometry = *geometry;
     d.transform = empty ? Affine2{1, 0, 0, 1, 0, 0} : affine2f(eval::affine2(from.place));
     d.fill_rule = stroke ? S::FillRule::NonZero : p.fill_rule;
@@ -1096,7 +1095,7 @@ void Writer::draws(const R& r, std::int64_t time, std::vector<Draw2>& out, const
     return;
   static const std::shared_ptr<const Path32> nothing = make_path32({}, {});
   Draw2 d;
-  painted(d, r.n, r.i, P::FillColor, 1, nullptr);
+  painted(d, r.n, r.i, P::FillColor, 1, nullptr, 1);
   d.entity = prep(r.i).entity;
   d.geometry = GeometryRef::generated(nothing);
   d.transform = {1, 0, 0, 1, 0, 0};
@@ -1259,7 +1258,7 @@ void Writer::drawn_by(const R& r, std::int64_t time, std::vector<Draw2>& out, co
   }
   auto make = [&](P color, float a) -> std::optional<Draw2> {
     Draw2 d;
-    if (!painted(d, n, i, color, a, nullptr)) return std::nullopt;
+    if (!painted(d, n, i, color, a, nullptr, n.brightness)) return std::nullopt;
     d.entity = prep(i).entity;
     d.geometry = *geom;
     d.place = place;
@@ -1486,7 +1485,7 @@ bool Writer::rebased_draws(const R& rn, const eval::Mat4& transform, std::vector
     const std::optional<GeometryRef> geom = generated_at(k, draw.points);
     if (!geom) return;  // a Written part is never empty (decide_rebase)
     Draw2 r;
-    if (!painted(r, n, i, color, alpha, &draw.q0)) return;
+    if (!painted(r, n, i, color, alpha, &draw.q0, n.brightness)) return;
     r.entity = prep(i).entity;
     r.geometry = *geom;
     r.place = Place::Own;

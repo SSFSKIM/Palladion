@@ -60,6 +60,7 @@ std::vector<ir::Hash> OpenedScene::meshes() const {
 
 bool OpenedScene::draws_3d() const { return impl_->evaluator->draws_3d(); }
 bool OpenedScene::has_world() const { return impl_->e->in_world; }
+bool OpenedScene::has_brightness() const { return impl_->e->active[std::size_t(schema::PropertyId::Brightness)]; }
 bool OpenedScene::shows_world(std::int64_t frame) const {
   return impl_->e->in_world && impl_->e->grid.frame_in_range(frame) && eval::FrameLayers(*impl_->e, frame, {}).world();
 }
