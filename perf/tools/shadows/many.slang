@@ -418,9 +418,6 @@ void csMPlain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 la
 #ifndef APIECE     // rays of its own a surface has for each lamp with an edge, from OWN up to 64 in all
 #define APIECE 8
 #endif
-#ifndef DEEP     // a surface that asks for itself sends a lamp so many times its rays where they disagree
-#define DEEP 1
-#endif
 #ifndef DARK     // so many rays more to a lamp that none reached, where it would give more than twice all other light
 #define DARK 24
 #endif
@@ -439,9 +436,17 @@ Own ownRays(Surf s, uint g, Skin sk, uint2 dispute, float open_, float3 lit, flo
         most = clamp(APIECE * uint(K), most, max(most, 64u)); uint n = min(uint(float(most) * C / (C + open_) + .999), most); float step = C / n, plus = C * EVEN / K, run = 0; uint t = 0; b = bits(dispute);
         while (b.any_()) {
             uint j = b.next(); Lamp L = theLamps[j]; float h = heed(L, kept(j)); if (h <= 0) continue; float part = h * (1 - EVEN) + plus; run += part; Gives e = gives(L, s.p, sk, cd); con += e.matte; conS += e.shine; float open1 = 0, asked = 0, even = 0, evenOpen = 0; uint t0 = t;
-            for (; t < n && (float(t) + off) * step < run; ++t) { float width, w; bool v = open(L, s, g, point(L, s, 192 + set * 16 + t - t0), e.matte, width, w); if (w <= 0) continue; asked += w; even++; if (v) { open1 += w; evenOpen++; } if (even == SETTLED && (evenOpen == even || (evenOpen == 0 && (DARK == 0 || e.weight <= 2 * (known + dot(num, kLum) * cd + dot(numS, kLum)))))) { while (t < n && (float(t) + off) * step < run) ++t; break; } }
-            if (evenOpen == 0 && even > 0 && e.weight > 2 * (known + dot(num, kLum) * cd + dot(numS, kLum))) for (uint q = t - t0, to = min(q + DARK, 64); q < to; ++q) { float width, w; bool v = open(L, s, g, point(L, s, 192 + q), e.matte, width, w); if (w <= 0) continue; asked += w; even++; if (v) { open1 += w; evenOpen++; } }  // nothing else lights the place: is it really dark?
-            if (DEEP > 1 && set == 0 && evenOpen > 0 && evenOpen < even) for (uint q = t - t0, to = min(q * DEEP, 64); q < to; ++q) { float width, w; bool v = open(L, s, g, point(L, s, 192 + q), e.matte, width, w); if (w <= 0) continue; asked += w; even++; if (v) { open1 += w; evenOpen++; } }  // rays that disagree: an edge, and worth more
+            bool dark = false; uint to = 0;  // (the rays for dark places cost 1 to 2 ms a frame at 1080p)
+            for (uint q = 0; q < 128; ++q) {
+                if (!dark) {
+                    if (t < n && (float(t) + off) * step < run) ++t;
+                    else { dark = DARK > 0 && evenOpen == 0 && even > 0 && e.weight > 2 * (known + dot(num, kLum) * cd + dot(numS, kLum)); to = min(q + DARK, 64); }  // nothing else lights the place: is it really dark?
+                    if (t - t0 <= q && !dark) break;
+                }
+                if (dark && q >= to) break;
+                float width, w; bool v = open(L, s, g, point(L, s, 192 + (dark ? 0 : set * 16) + q), e.matte, width, w); if (w <= 0) continue; asked += w; even++; if (v) { open1 += w; evenOpen++; }
+                if (!dark && even == SETTLED && (evenOpen == even || (evenOpen == 0 && (DARK == 0 || e.weight <= 2 * (known + dot(num, kLum) * cd + dot(numS, kLum)))))) { while (t < n && (float(t) + off) * step < run) ++t; break; }
+            }
             if (asked <= 0) continue; float c = 1 / min(part / step, 1); den += e.matte * c; num += e.matte * (c * open1 / asked); denS += e.shine * c; numS += e.shine * (c * evenOpen / even);
         }
     }
