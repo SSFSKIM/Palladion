@@ -34,7 +34,7 @@ struct FromFirst {
 };
 [[vk::push_constant]] ConstantBuffer<FromFirst> gFrom;
 
-static const uint kOwnHead = 8u, kOwnCount = 3u, kOwnRest = 4u, kOwnGiven = 6u;
+static const uint kOwnHead = 16u, kOwnCount = 3u, kOwnRest = 4u, kOwnGiven = 6u;
 groupshared uint groupRest;
 
 float3 pointOf(SurfaceCamera c, float2 px, float depth) {

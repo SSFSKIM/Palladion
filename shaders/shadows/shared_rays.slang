@@ -26,8 +26,9 @@
 struct Push {
     ShadowFrame* frame;
     uint* tiles;   // three lists of tiles: their dispatches' arguments, in 16 words, and then the lists one after another
-    uint* own;     // the surfaces that ask for themselves. 8 words first: arguments, count, the most of `rest` that any pixel
-                   // names, and from kOwnGiven the room for each of these two; then two words a surface
+    uint* own;     // the surfaces that ask for themselves. kOwnHead words first: arguments, count, the most of `rest` that any
+                   // pixel names, from kOwnGiven the room for each of these two, and from kOwnSaid what was asked, for who
+                   // measures; then two words a surface
     uint* rest;    // of a pixel's other surfaces, by Surface::index: the light
     uint* spare;   // of the same: the light between the two passes of the filter, and what `width` is of a first; two words each
     uint4* others;  // Surfaces::rest
@@ -50,9 +51,10 @@ void write(uint2 handle, int2 p, uint v) { DescriptorHandle<RWTexture2D<uint>>(h
 float3 edgeAt(int2 b) { return DescriptorHandle<Texture2D<float4>>(g.edge).Load(int3(b, 0)).xyz; }
 void setEdge(int2 b, float3 v) { DescriptorHandle<RWTexture2D<float4>>(g.edge).Store(b, float4(v, 0.0)); }
 
-static const uint kTileHead = 16u, kOwnHead = 8u;
+static const uint kTileHead = 16u, kOwnHead = 16u;
 static const uint kNeed = 0u, kEdge = 1u, kNear = 2u;  // the lists of tiles, their arguments 4 words each
 static const uint kOwnCount = 3u, kOwnRest = 4u, kOwnGiven = 6u;
+static const uint kOwnSaid = 8u;  // tiles near a shadow's edge, at one, and there the filter's; surfaces' lamps asked, and of those slits
 
 uint2 size() { return uint2(g.frame->camera.width, g.frame->camera.height); }
 uint2 blocks() { return (size() + 3u) / 4u; }
@@ -378,6 +380,7 @@ static const uint kFirstOwn = 4u;  // of a surface's own
 [numthreads(8, 8, 1)]
 void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     const uint2 id = tileAt(kEdge, group.x) * 8u + lane.xy;
+    if (group.x == 0u && all(lane.xy == 0u)) [ForceUnroll] for (uint t = 0; t < 3; ++t) g.own[kOwnSaid + t] = g.tiles[4u * t];
     if (any(id >= size())) return;
     const int2 p = int2(id);
     const float3 width = widthNear(p);
@@ -419,6 +422,8 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         const bool3 sliver = asks && (high < kWhole || low > 1.0 - kWhole) && many == 9u;
         uint o;
         InterlockedAdd(g.own[kOwnCount], 1u, o);
+        InterlockedAdd(g.own[kOwnSaid + 3u], (asks.x ? 1u : 0u) + (asks.y ? 1u : 0u) + (asks.z ? 1u : 0u));
+        if (any(sliver)) InterlockedAdd(g.own[kOwnSaid + 4u], 1u);
         if (o >= g.frame->list) continue;
         if ((o & 63u) == 0u) InterlockedAdd(g.own[0], 1u);
         g.own[kOwnHead + 2u * o] = id.x | id.y << 16;

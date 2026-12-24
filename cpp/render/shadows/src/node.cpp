@@ -28,7 +28,7 @@ struct Push {
   A glass, scene, k, s, more;
 };
 static_assert(sizeof(Push) == 128 && sizeof(Push) == shaders::push::shared_rays::g::size && sizeof(Push) <= gpu::kPushBytes);
-constexpr A kTileHead = 64, kOwnHead = 32;  // bytes
+constexpr A kTileHead = 64, kOwnHead = 64;  // bytes
 constexpr U kOwnCount = 3, kOwnRest = 4;    // words of the latter
 
 // What a pass uses, by Push's field or the product's component.
