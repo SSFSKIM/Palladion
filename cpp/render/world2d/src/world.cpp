@@ -248,7 +248,7 @@ void Maker::copies(const Source& of, double disc, const Box& looks) {
     lay(of, name, which, (1 - sharp) * share, looks);
   };
   const double fine = of.coarse * cell_of(disc), scale = std::sqrt(of.scale[0] * of.scale[1]), whole = spread_of(disc, 0);
-  if (of.nears && disc < kStepped && of.coarse == 1 && of.rest > 0 && std::fabs(of.scale[0] - of.scale[1]) <= 1e-3 * scale) {
+  if (of.nears && disc < kStepped && of.rest > 0 && std::fabs(of.scale[0] - of.scale[1]) <= 1e-3 * scale) {
     // As the camera goes ahead every layer's disc changes with every frame, and a copy for its one width would be made for
     // that frame alone. The small discs, whose copies have the most cells, are mixed from two of fixed widths instead, which
     // last for as long as the disc is between them. Their edges are less than half a pixel apart, too little to be seen as two.

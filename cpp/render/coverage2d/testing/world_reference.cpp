@@ -50,6 +50,11 @@ bool adding(std::span<const scene::Draw2* const> draws, const std::vector<scene:
   }
   return false;
 }
+/// Whether a draw in the picture that paints `d`, or in one of its own, has a brightness; a tinted picture shows none.
+bool lit_within(const scene::Draw2& d) {
+  if (!d.picture || !d.picture->soft || d.picture->tinted || !d.picture->soft->content) return false;
+  return std::ranges::any_of(d.picture->soft->content->draws, [](const scene::Draw2& in) { return in.brightness != 1 || lit_within(in); });
+}
 Cells drawn(const scene::SeenLayer& l, const scene::OverlayHeader& map, const scene::View& view, int width, int height, int margin,
             int cells, const CpuResources& resources) {
   // The 2D function takes no colour above white, so all are drawn darker by the brightest one's factor, and the picture is
@@ -62,6 +67,7 @@ Cells drawn(const scene::SeenLayer& l, const scene::OverlayHeader& map, const sc
   auto draws = std::make_shared<std::vector<scene::Draw2>>();
   for (const scene::Draw2* from : l.content->draws) {
     scene::Draw2 d = *from;
+    if (lit_within(d)) throw std::invalid_argument("world reference: a brightness inside a picture");
     if (d.place != scene::Place::Direct) throw std::invalid_argument("world reference: a content that is not in its own space");
     scene::Affine2d own;
     std::copy(d.transform.begin(), d.transform.end(), own.begin());

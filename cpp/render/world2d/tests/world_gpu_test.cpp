@@ -155,10 +155,12 @@ TEST_F(World2dGpu, LayersLieOnOneAnotherAsTheReferenceHasIt) {
 }
 
 // A camera that travels towards a layer shows it many times as large as it was laid out: what the lens blurs of it is as
-// fine there as the sharp picture is.
+// fine there as the sharp picture is. What is left is a code's worth of light at the hard edges of ink on ink, a pixel wide:
+// a kept picture's cell on one is their mean as codes and not as light, there as at rest, where it comes to as much
+// (`pld-world2d check 270 disc`). With cells as coarse as at rest it would be steps five pixels wide.
 TEST_F(World2dGpu, ALayerComesNearAndIsBlurredFromFinerCells) {
   const auto marks = drawing(4, 7, 4, float(kPx), false, 40);
-  for (const double w : {1.6, 3., 7.}) near("5 times as large, " + std::to_string(w).substr(0, 3) + " px", world({standing(marks, {{5, 0, 0, 5, .3, .2}}, 20, float(w * kPx))}, {1, 1, 1}), .6, 6);
+  for (const double w : {1.6, 3., 7.}) near("5 times as large, " + std::to_string(w).substr(0, 3) + " px", world({standing(marks, {{5, 0, 0, 5, .3, .2}}, 20, float(w * kPx))}, {1, 1, 1}), .2, 13);
 }
 
 TEST_F(World2dGpu, AWayLongerThanTheFrameIsItsMean) {

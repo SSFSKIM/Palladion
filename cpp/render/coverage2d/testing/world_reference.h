@@ -32,7 +32,7 @@ struct WorldPicture {
   const std::array<double, 3>& at(int x, int y) const { return light[std::size_t(y) * std::size_t(width) + std::size_t(x)]; }
 };
 /// The world of `frame` on its background: what the frame's overlay then lies on. Throws std::invalid_argument for a
-/// content that has a brightness on a gradient or a picture, which the 2D function does not draw yet.
+/// content that has a brightness on a gradient or a picture, or inside one, which the 2D function does not draw yet.
 WorldPicture draw_world(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources = {},
                         const WorldReference& how = {});
 

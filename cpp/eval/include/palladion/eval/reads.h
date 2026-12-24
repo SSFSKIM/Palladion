@@ -337,6 +337,11 @@ inline std::uint32_t stops_of(const schema::Node& n) {
   return 0xFFFFFFFFu;
 }
 
+/// The nodes, over all instants, whose state a read of `node` on `channel` (in `frame`) takes, each with its ancestors; of a
+/// box the subtree is left to the asker. A Seen and a PlaceIn read take the layers they ask of, and the layouts of those,
+/// each made for the camera and the view group at a moment of its own: so both, also where the frame's are not in the read.
+std::vector<std::uint32_t> nodes_read(const schema::Composition& comp, std::uint32_t node, schema::ReadChannel channel, std::uint32_t frame);
+
 std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, schema::PropertyId property = {});
 /// Why a read of `node` on `channel` (`property`, `component`, in `frame`) is malformed, or
 /// nothing: the rule each Composition.reads entry is held to, and a read first met at the

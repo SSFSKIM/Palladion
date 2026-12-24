@@ -83,6 +83,7 @@ struct ClipMemo {
   std::atomic<bool> made[3] = {false, false, false};  // by Memo::Kind: computed
   Vec4 start{}, end{};
   std::vector<double> captured;  // parallel to the clip's captured reads (ClipGraph::Clip)
+  std::vector<std::pair<std::uint32_t, std::string>> apart;  // of those, the PlaceIn reads without a place, and why
   // A WarpClip: the geometry at its start (local units) and the node's transform
   // into its embedding then; its geometry after it.
   std::shared_ptr<const EvaluatedPath> warp_start, warp_end;
@@ -796,10 +797,14 @@ struct SceneEvaluator::Impl {
   bool in_world = false;
   /// What a frame's layers are placed by (frame_layers.h): positions in ReadGraph::order.
   std::vector<std::uint32_t> layer_steps;
-  /// The steps that take a live PlaceIn read, each with it, in a package with layers: whether its two nodes stand so that
-  /// they have a place for one another is looked at in every frame.
+  /// The steps that take a PlaceIn read, each with it, in a package with layers: whether its two nodes stand so that they
+  /// have a place for one another is looked at in every frame that shows one of `users`; of one that `clip` of `track`
+  /// captures, how they stood at the clip's start (ClipMemo::apart).
   struct PlaceUse {
     std::uint32_t step = 0, read = 0;
+    std::int32_t track = -1;  // a live one: none
+    std::uint32_t clip = 0;
+    std::vector<std::uint32_t> users;
   };
   std::vector<PlaceUse> place_uses;
   double frame_distance = 20;  // package.fbs Camera.frame_distance

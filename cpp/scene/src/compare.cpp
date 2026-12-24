@@ -218,6 +218,19 @@ std::string compare_with_oracle(const FrameDescription& got, const FrameDescript
         return "overlay step " + std::to_string(s) + ", draw " + std::to_string(j) + ": entity " +
                std::to_string(a[j]->entity) + " against the oracle's " + std::to_string(b[j]->entity);
   }
+  if (got.world.size() != oracle.world.size()) return "the layers in the world differ in count from its oracle's";
+  for (std::size_t l = 0; l < got.world.size(); ++l) {
+    const SeenLayer &a = got.world[l], &b = oracle.world[l];
+    const std::string at = "layer " + std::to_string(l) + " in the world";
+    if (a.entity != b.entity) return at + ": entity " + std::to_string(a.entity) + " against the oracle's " + std::to_string(b.entity);
+    if (!a.content || !b.content) continue;  // the digest has it
+    const auto &x = a.content->draws, &y = b.content->draws;
+    if (x.size() != y.size()) return at + ": the draws differ in count";
+    for (std::size_t j = 0; j < x.size(); ++j)
+      if (x[j]->entity != y[j]->entity)
+        return at + ", draw " + std::to_string(j) + ": entity " + std::to_string(x[j]->entity) + " against the oracle's " +
+               std::to_string(y[j]->entity);
+  }
   const auto& c = got.scene3->cards;
   const auto& d = oracle.scene3->cards;
   for (std::size_t j = 0; j < std::min(c.size(), d.size()); ++j) {

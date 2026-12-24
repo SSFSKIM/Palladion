@@ -7,6 +7,7 @@
 #include <optional>
 
 #include "palladion/render/coverage2d/transfer.h"
+#include "palladion/scene/pictures.h"
 #include "world_reference.h"
 
 namespace palladion::render::coverage2d {
@@ -177,6 +178,18 @@ TEST(WorldReference, WhatADrawAddsInALayerIsLight) {
     const auto p = drawn({{.path = whole, .color = {0.6f, 0, 0, 0.5f}, .more = a_draw(whole, {0.4f, 0.4f, 0, 1}, 1, schema::BlendMode::Plus)}});
     EXPECT_NEAR(p.at(9, 9)[0], 0.5 + decode(0.7f) - decode(0.5f) + 0.5 * grey(), 1e-3);
     EXPECT_NEAR(p.at(9, 9)[1], 0.5 * decode(0.8f) + 0.5 * grey(), 1e-3);
+  }
+}
+
+TEST(WorldReference, ABrightnessInsideAPictureIsRefused) {
+  for (const float shines : {1.f, .5f}) {
+    const auto content = make_picture_content({a_draw(box(-9, -9, 9, 9), {1, 0, 0, 1}, shines), a_draw(box(-5, -5, 5, 5), {0, 1, 0, 1})});
+    Draw2 d = a_draw(box(-9, -9, 9, 9), {1, 1, 1, 1});
+    d.geometry = GeometryRef::whole();
+    paint_with(d, make_soft_picture(content, {0, 0}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, std::nullopt, 1, false, 1);
+    const Layer l{.path = box(-9, -9, 9, 9), .more = d};
+    if (shines == 1) EXPECT_NEAR(drawn({l}).at(48, 41)[0], 1, 1e-3);
+    else EXPECT_THROW(drawn({l}), std::invalid_argument);
   }
 }
 

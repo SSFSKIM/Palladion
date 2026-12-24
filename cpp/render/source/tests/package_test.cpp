@@ -589,6 +589,47 @@ TEST_F(PackageTest, OnAMacAFrameWithALayerInTheWorldIsRefusedByNameAndTheOthersA
   EXPECT_NE(source.describe(0, 1)->refusal.find("LAYER_UNSUPPORTED"), std::string::npos);
 }
 
+// The same of a drawing's brightness, also where the frame reads the drawing from a picture: one kept because it holds
+// still in a space that moves, or the blurred picture of a node.
+TEST_F(PackageTest, ABrightnessInsideAPictureIsRefusedToo) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  for (const bool soft : {false, true})
+    for (const bool dim : {false, true}) {
+      eval::test::Package p;
+      p.t().root = p.frames(60);
+      const auto space = p.group();
+      std::uint32_t above = space;
+      if (soft) {
+        above = p.group();
+        p.pkg->composition->nodes[above]->part = schema::Part::Source;
+        p.whole_picture(space, p.soft_picture(above, {0.1, 0.1}));
+      }
+      for (int k = 0; k < 12; ++k) {
+        const auto square = p.path(above, eval::test::unit_square());
+        p.base(square, P::Scale, constant({12, 8, 1}));
+        p.base(square, P::FillOpacity, constant({0.5}));
+        if (dim) p.base(square, P::Brightness, constant({0.5}));
+      }
+      p.tween(space, P::Translation, p.t().root, constant({0, 0, 0}), constant({3, 0, 0}));
+      const auto package = eval::test::build(p);
+      ASSERT_TRUE(package);
+      ir::Diagnostics diag;
+      const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+      ASSERT_TRUE(scene) << eval::test::messages(diag);
+      Describer describer(scene);
+      const auto d = describer.describe(30, {.shutter = {1, 180}, .kept = Kept::All}, diag);
+      if (dim) {
+        EXPECT_FALSE(d) << soft;
+        EXPECT_NE(eval::test::messages(diag).find("a drawing has a brightness of its own"), std::string::npos);
+        continue;
+      }
+      ASSERT_TRUE(d) << eval::test::messages(diag);
+      ASSERT_EQ(d->overlay[0]->draws.size(), 1u) << "one picture has them all";
+      EXPECT_TRUE(d->overlay[0]->draws[0]->picture && d->overlay[0]->draws[0]->picture->soft);
+    }
+}
+
 // A scene that reads its clock could change at any frame, so the scene proves none equal; the caller's keys may.
 TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
   auto device = gpu::trace::TraceDevice::running(cls);

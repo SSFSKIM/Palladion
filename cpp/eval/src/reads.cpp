@@ -279,6 +279,26 @@ void read_targets(const S::Composition& comp, const S::Read& read, std::span<con
   for (std::uint32_t x : sub) out.push_back({x, higher(comp, read.frame(), frames[x])});
 }
 
+std::vector<std::uint32_t> nodes_read(const S::Composition& comp, std::uint32_t node, S::ReadChannel channel, std::uint32_t frame) {
+  std::vector<std::uint32_t> out{node};
+  const auto layer = [&](std::uint32_t n) {
+    const std::int32_t l = layer_holding(comp, n);
+    if (l >= 0) out.push_back(std::uint32_t(l));
+    return l >= 0;
+  };
+  bool eye = channel == S::ReadChannel::Seen;
+  if (eye) layer(node);
+  if (channel == S::ReadChannel::PlaceIn) {
+    out.push_back(frame);
+    const bool lamp = layer(node), part = layer(frame);
+    eye = lamp || part;
+  }
+  if (eye) each_eye(comp, [&](std::uint32_t m) { out.push_back(m); });
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
 std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, S::PropertyId property) {
   const std::size_t base = std::size_t(node) * kStepsPerNode;
   switch (kind) {
@@ -1015,7 +1035,13 @@ std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnosti
         if (x >= graph.nodes.size() || stamp[x] == mark) continue;
         stamp[x] = mark;
         const ExprNode& n = graph.nodes[x];
-        if (n.op == ExprOp::Read) read_targets(*comp, *reads->Get(n.index), children, placed, t);  // in range
+        if (n.op == ExprOp::Read) {  // in range
+          const S::Read& r = *reads->Get(n.index);
+          read_targets(*comp, r, children, placed, t);
+          if (r.channel() == S::ReadChannel::PlaceIn)  // its own two only as far up as it takes them; the rest whole
+            for (const std::uint32_t x : nodes_read(*comp, r.node(), r.channel(), r.frame()))
+              if (x != r.node() && x != r.frame()) t.push_back({x, kWorldFrame});
+        }
         for (std::uint32_t o : n.operands()) stack.push_back(o);
       }
       std::sort(t.begin(), t.end());

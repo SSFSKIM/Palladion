@@ -65,29 +65,36 @@ bool keeps_layers(const graph::ResolvedPreset& preset) {
 
 bool has_3d(const scene::FrameDescription& d) { return d.scene3 && (!d.scene3->runs.empty() || !d.scene3->cards.empty()); }
 
-namespace {
-/// Whether something of these draws has a brightness of its own, in the pictures that paint them too.
-bool shines(const scene::Draw2& d) {
-  if (d.brightness != 1) return true;
-  const auto* in = d.picture && d.picture->soft ? d.picture->soft->content.get() : nullptr;
-  return in && std::ranges::any_of(in->draws, [](const scene::Draw2& own) { return shines(own); });
-}
-bool shines(const scene::OverlayStep& s) { return std::ranges::any_of(s.draws, [](const scene::Draw2* d) { return shines(*d); }); }
-}  // namespace
-
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
     : scene_(std::move(scene)), worker_(scene_, options) {}
+
+namespace {
+/// Whether the light of `d`, or of what a picture in it shows, is not 1. A tinted picture shows none of its content's.
+bool has_light(const scene::Draw2& d) {
+  if (d.brightness != 1) return true;
+  if (!d.picture || !d.picture->soft || d.picture->tinted || !d.picture->soft->content) return false;
+  const auto& below = d.picture->soft->content->draws;
+  return std::any_of(below.begin(), below.end(), has_light);
+}
+}  // namespace
 
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
   auto out = under(frame, blur, diagnostics);
   if (!out) return out;
   // Until the paints have it. A layer's own, on its whole picture, they have (engine.world2d).
-  const char* what = nullptr;
-  if (std::ranges::any_of(out->overlay, [](const auto& step) { return shines(*step); }) ||
-      std::ranges::any_of(out->world, [](const auto& l) { return shines(*l.content); }))
-    what = "a drawing has a brightness of its own";
-  if (!what) return out;
-  diagnostics.add(ir::code("LAYER_UNSUPPORTED"), "frame " + std::to_string(frame) + ": " + what + ", which no pass draws yet");
+  bool light = false;
+  if (scene_->has_brightness()) {
+    const auto lit = [](const scene::Draw2* d) { return has_light(*d); };
+    for (const auto& step : out->overlay)
+      if (std::ranges::any_of(step->draws, lit)) light = true;
+    for (const scene::SeenLayer& l : out->world)
+      if (std::ranges::any_of(l.content->draws, lit)) light = true;
+    if (out->scene3)
+      for (const scene::Card& c : out->scene3->cards)
+        if (c.content && std::ranges::any_of(c.content->draws, has_light)) light = true;
+  }
+  if (!light) return out;
+  diagnostics.add(ir::code("LAYER_UNSUPPORTED"), "frame " + std::to_string(frame) + ": a drawing has a brightness of its own, which no pass draws yet");
   return nullptr;
 }
 
