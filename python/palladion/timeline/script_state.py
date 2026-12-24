@@ -1990,6 +1990,21 @@ class ScriptState:
         _say_as_made(h, name, number, why)
         return None
 
+    def of_node(self, node):
+        """The object of `node` that a play has had to do with, or None."""
+        by_node, n = self._over
+        for h in self.pinned[n:]:
+            if h.node is not None:
+                by_node.setdefault(id(h.node), []).append(h)
+        self._over = by_node, len(self.pinned)
+        return next(iter(by_node.get(id(node), ())), None)
+
+    def goes_by(self, node, prop: str):
+        """What `node`'s `prop` goes by after the plays so far (`_ValueUnknown` where that is not known): as it was made
+        where none has had to do with it."""
+        seen = id(node) in self.memo or self.of_node(node) is not None
+        return self._left_at(node, prop) if seen else node.current(prop)
+
     def _left_at(self, node, prop: str):
         """What the plays left `node`'s property at."""
         from palladion.animation.updaters import UPDATED
@@ -1998,11 +2013,8 @@ class ScriptState:
         if node is self._scene().__dict__.get("_view"):
             return self._view_at(node, prop)
 
-        by_node, n = self._over
-        for h in self.pinned[n:]:
-            if h.node is not None:
-                by_node.setdefault(id(h.node), []).append(h)
-        self._over = by_node, len(self.pinned)
+        self.of_node(node)
+        by_node = self._over[0]
         for h in (*by_node.get(id(node), ()), self.controls.get(id(node)), self.shows.get(id(node))):
             if h is None:
                 continue

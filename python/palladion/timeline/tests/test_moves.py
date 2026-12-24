@@ -135,9 +135,10 @@ class Oracle:
             return *_box(points @ goes[:2, :2].T + goes[:2, 2]), (goes @ [*np.mean(_box(points), 0), 1])[:2]
 
         now, (low, high, end) = box(frame)[2], box(m["end"])  # its box is the one it has where it gets there
-        if kind in ("scale", "accent", "turn", "width"):
+        if kind in ("scale", "accent", "turn", "width", "stretch", "lean"):
             by = value / (high - low)[0] if kind == "width" else value
-            linear = _turn(value * share) if kind == "turn" else np.eye(2) * (1 + share * (by - 1))
+            by = by if np.ndim(by) else by * np.eye(2)
+            linear = _turn(value * share) if kind == "turn" else np.eye(2) + share * (by - np.eye(2))
             about = m["about"] or now + ((low + high) / 2 - end if kind == "width" else 0)
             return _map(linear, about - linear @ about) @ pose
 
@@ -182,7 +183,12 @@ def _move(rng, oracle, targets, first, length, kinds, **when):
         kind, (rng.uniform(-3, 3), rng.uniform(-2, 2)))
     if kind == "along":
         value = value, (rng.uniform(-3, 3), rng.uniform(-2, 2))
-    about = rng.choice([None, (1., .5)]) if kind in ("scale", "turn") else None
+    by, axis = rng.choice([.5, 1.5, -1.]), rng.choice([0, 1])
+    if kind == "stretch":
+        value = np.diag([by, 1.] if axis == 0 else [1., by])
+    elif kind == "lean":
+        value = np.array([[1., by], [.3, 1.]])
+    about = rng.choice([None, (1., .5)]) if kind in ("scale", "turn") else (1., .5) if kind == "lean" else None
     oracle.moves.append({"parts": parts, "kind": kind, "value": value, "about": about, "lag": lag, **{
         "start": first, "found": first - .5 * (not length), "begin": first, "end": first + length, **when}})
     point = {} if about is None else {"about_point": np.array([*about, 0.])}
@@ -190,6 +196,7 @@ def _move(rng, oracle, targets, first, length, kinds, **when):
     chain = h.animate(**timed, **({"lag_ratio": lag} if lag else {}))
     return {"shift": lambda: chain.shift([*value, 0]), "scale": lambda: chain.scale(value, **point),
             "turn": lambda: P.Rotate(h, value, **timed, **point), "width": lambda: chain.set_width(value),
+            "stretch": lambda: chain.stretch(by, axis), "lean": lambda: chain.apply_matrix(value, **point),
             "to": lambda: chain.move_to([*value, 0]), "beside": lambda: chain.next_to([*value, 0], P.RIGHT),
             "along": lambda: P.MoveAlongPath(h, P.Line(*([*v, 0] for v in value)), rate_func=P.smooth, **timed),
             "accent": lambda: P.Indicate(h, **timed),
@@ -197,7 +204,7 @@ def _move(rng, oracle, targets, first, length, kinds, **when):
 
 
 KINDS = ["shift", "scale", "turn", "to", "beside"]
-ALL = [*KINDS, "width", "along", "lagged", "accent"]
+ALL = [*KINDS, "stretch", "lean", "width", "along", "lagged", "accent"]
 
 
 @pytest.mark.parametrize("seed", range(24))

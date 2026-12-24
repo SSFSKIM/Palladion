@@ -134,11 +134,6 @@ class AnimatePointwiseRefused(DiagnosticError, NotImplementedError):
     """`.animate.apply_function(f)` / `.animate.apply_complex_function(f)` (MANIM_FORM_UNSUPPORTED)."""
 
 
-class AnimateFormRefused(DiagnosticError, NotImplementedError):
-    """A change under `.animate` that no node transform holds, whose animation is named
-    (MANIM_FORM_UNSUPPORTED)."""
-
-
 class AnimateArgumentRefused(DiagnosticError, TypeError):
     """An argument of Manim's `.animate(...)` whose meaning is Python per frame (MANIM_FORM_UNSUPPORTED)."""
 
@@ -1180,38 +1175,78 @@ class _View:
     def _where_followed(self, which: str) -> list:
         """`(axis, middle)` where this carrier's place follows another that the chain has moved: that takes it along, and
         no edit of its own does. Its middle is as far from that place as the chain found it."""
+        node, c = self._real.node, self._vs.captured
+        moved = {id(w._real.node): w for w in self._vs.views.values() if w is not self and w._ops and w._real.node is not None}
+        return [] if node is None or not moved else [
+            (d, Lin.of(add(by, mul(0.5, add(*(node.read_box(which, d + side, captured=c) for side in (0, 3)))))))
+            for d, by in self._taken_along(node, moved, {}).items()]
+
+    def _taken_along(self, node, moved: dict, known: dict) -> dict:
+        """`{axis: by how much}` the place of `node` has gone with what it follows, as the chain's edits so far leave that:
+        `moved` has the chain's views of what they moved."""
+        from palladion.timeline.mapped import _apart, _numbers, _Some
         from palladion.timeline.presence import _read_targets
 
-        node = self._real.node
-        if node is None or node.parent is not None and node.parent.parent is not None:
-            return []  # drawn inside another: what it follows is told in that one's coordinates
-        c, known = self._vs.captured, {}
-        moved = {id(w._real.node): w for w in self._vs.views.values() if w is not self and w._ops and w._real.node is not None}
+        if id(node) in known or node.parent is None or node.parent.parent is not None:
+            return known.get(id(node), {})  # drawn inside another, it goes by that one's coordinates
+        known[id(node)], c = {}, self._vs.captured
+
+        def goes(r) -> bool:
+            if r.captured or getattr(r, "channel", None) is None:
+                return False
+            if (w := moved.get(id(r.node))) is None:
+                by = self._taken_along(r.node, moved, known)
+                return r.component % 3 in by if r.channel != "world" else bool(by)
+            return any(op[0] != "shift" or not _is_zero(op[1][r.component % 3]) for op in w._ops) if r.channel != "world" \
+                else True
+
+        def as_found(e):
+            return X.read(replace(e.owner, captured=c)) if e.op == X.Op.Read and hasattr(e.owner, "channel") else None
 
         def now(e):
             """What a read is once the chain's edits so far are made."""
             if e.op != X.Op.Read or not hasattr(e.owner, "channel"):
                 return None
             r, w = e.owner, moved.get(id(e.owner.node))
+            found, by = X.read(replace(r, captured=c)), {} if w is not None else self._taken_along(r.node, moved, known)
+            if not goes(r):
+                return found
+            box = r.channel in ("anchor_box", "points_box") and (r.frame is None or r.frame.parent is None)
+            if not box:
+                raise NotImplementedError(
+                    f"{_caller_name()} under `.animate` reads the box of {self._real!r}, which goes by more than the box of "
+                    "an object that the same chain has moved: write the move that reads it as an animation of its own after "
+                    "this one")
             if w is None:
-                return X.read(replace(r, captured=c))
-            if r.channel in ("anchor_box", "points_box") and (r.frame is None or r.frame.parent is None):
-                kind = r.channel[:-4]
-                if (id(w), kind) not in known:
-                    known[id(w), kind] = w._box(kind)
-                return X.lift(known[id(w), kind][r.component // 3][r.component % 3].value())
-            raise NotImplementedError(
-                f"{_caller_name()} under `.animate` reads the box of {self._real!r}, which goes by the turn or the place of "
-                f"{w._real!r} that the same chain has moved: write the move that reads it as an animation of its own after "
-                "this one")
+                return X.lift(add(found, by.get(r.component % 3, 0.0)))
+            if (key := (id(w), r.channel)) not in known:
+                known[key] = w._box(r.channel[:-4])
+            return X.lift(known[key][r.component // 3][r.component % 3].value())
 
-        out = []
-        for d, v in enumerate(node.current("translation")):
-            if is_expr(v) and any(id(r.node) in moved for r in _read_targets([v])):
-                at, = X.replace_leaves((v,), now)
-                lo, hi = (node.read_box(which, d + side, captured=c) for side in (0, 3))
-                out.append((d, Lin.of(add(at, less(mul(0.5, add(lo, hi)), node.read("translation", d, captured=c))))))
+        out = {}
+        for d, v in enumerate(self._goes_by(node)):
+            if is_expr(v) and any(map(goes, _read_targets([v]))):
+                at, was = X.replace_leaves((v,), now)[0], X.replace_leaves((v,), as_found)[0]
+                if any(_apart(*(_numbers((e,), some.leaf) for e in (at, was))).any() for some in map(_Some, range(3))):
+                    out[d] = less(at, node.read("translation", d, captured=c))
+        known[id(node)] = out
         return out
+
+    def _goes_by(self, node) -> tuple:
+        """What the place of `node` goes by, as the plays before this line have left that."""
+        from palladion.timeline.script_state import _ValueUnknown
+
+        from .plain_reads import line
+
+        v, state = node.current("translation"), line()
+        if state is None or not any(map(is_expr, v)):
+            return v
+        try:
+            return state.goes_by(node, "translation")
+        except _ValueUnknown as e:
+            raise NotImplementedError(
+                f"{_caller_name()} under `.animate` reads the box of {self._real!r}, whose place follows another's, and {e}: "
+                "write the move that reads the box as a play of its own") from None
 
     def _edited_box(self, which: str, ops: list, role) -> tuple[list, list]:
         c, node = self._vs.captured, self._real.node

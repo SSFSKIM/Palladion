@@ -2747,7 +2747,8 @@ class Compiler(PresenceMixin):
         writers: dict[tuple, list] = {}
         for index, a, iv in run:
             for c in changes[id(a)]:
-                writers.setdefault((id(c.node), c.prop), []).append((index, a, iv, c))
+                if not c.silent:
+                    writers.setdefault((id(c.node), c.prop), []).append((index, a, iv, c))
         for ws in writers.values():
             _, a, iv, last = ws[-1]
             finishes = [_finish_of(c) for *_, c in ws]
