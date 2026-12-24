@@ -3,7 +3,8 @@
 
     tools/env python3 tests/reference/standard/engine.py --out DIR [--bin BUILD_BIN] [--jobs N] [NAME ...]
 
-For each scene: its script compiled into DIR/NAME/, three frames by its name (frames.py), and each drawn by the
+For each scene: its script compiled into DIR/NAME/, three frames by its name (frames.py) and those the set
+asks for beside them (`also`), each drawn by the
 frame loop on Mesa's CPU driver without a shutter at each of the set's sizes, DIR/NAME/FRAME-WxH.png. DIR/NAME/frames.json
 says what was drawn: the package (its hash), the frame in it, the picture's key, or what refused it. A scene that is
 already there is left alone but for the pictures it lacks.
@@ -60,14 +61,18 @@ def scene(name, about, out, sizes, tool, env):
             shown = packages(directory / "build")
             row["length"] = sum(end - first for _, first, end in shown)
             row["frames"] = []
-            for at in chosen(name, row["length"]):
-                within = at
-                for package, first, end in shown:
-                    if within < end - first:
-                        break
-                    within -= end - first
-                row["frames"].append({"at": at, "package": str(package.relative_to(directory)), "hash": package_hash(package),
-                                      "frame": first + within, "pictures": {}})
+    if "frames" in row:
+        have = {f["at"] for f in row["frames"]}
+        for at in chosen(name, row["length"]) + about.get("also", []):
+            if at in have:
+                continue
+            within = at
+            for package, first, end in packages(directory / "build"):
+                if within < end - first:
+                    break
+                within -= end - first
+            row["frames"].append({"at": at, "package": str(package.relative_to(directory)), "hash": package_hash(package),
+                                  "frame": first + within, "pictures": {}})
     for f in row.get("frames", ()):
         for size in sizes:
             png = directory / f"{f['at']}-{size}.png"

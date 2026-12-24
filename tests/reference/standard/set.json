@@ -50,13 +50,22 @@
    "script": "examples/foundation_seams/scene.py"
   },
   "classroom": {
-   "script": "examples/classroom/scene.py"
+   "script": "examples/classroom/scene.py",
+   "also": [
+    300
+   ]
   },
   "diorama": {
-   "script": "examples/diorama/scene.py"
+   "script": "examples/diorama/scene.py",
+   "also": [
+    300
+   ]
   },
   "gearbox": {
-   "script": "examples/gearbox/scene.py"
+   "script": "examples/gearbox/scene.py",
+   "also": [
+    300
+   ]
   },
   "ripple": {
    "script": "examples/ripple/scene.py"
