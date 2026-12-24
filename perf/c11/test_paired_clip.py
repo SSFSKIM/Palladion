@@ -51,7 +51,7 @@ def test_timeout_in_reference_replay_survives_private_daemon_cleanup(tmp_path, m
     monkeypatch.setattr(subprocess, "run", fail)
     with pytest.raises(RuntimeError, match="metal-timeout-341"):
         pilot.main(["--decode-quality"])
-    assert calls == ["encode"]
+    assert calls == ["master"]
     failure = json.loads((tmp_path/"failure.json").read_text())
     assert failure["error"] == "metal-timeout-341" and failure["phase"] == "quality-first"
     assert "private" not in str(failure)
@@ -66,10 +66,11 @@ def test_reference_must_match_every_position_and_setting():
     frames = [dict(frame=i, render_key=k, source="reused" if i == 1 else "rendered")
               for i, k in enumerate(keys)]
     delivered = dict(frames=frames)
-    frames = [dict(f, render_key=f["render_key"].replace("a", "c")) for f in frames]  # the replay's keys are its own
-    source = dict(format="palladion.encode/0", sink="nv12", width=8, height=4,
+    source = dict(format="palladion.encode/0", sink="readback", width=8, height=4,
                   rate="60/1", preset_key="p", render_epoch="e", frames=frames)
     assert paired_clip.match_source(source, video, delivered) == [1]
+    drawn = [dict(f, source="rendered") for f in frames]  # frame 1 begins a chunk: drawn again, and held all the same
+    assert paired_clip.match_source(dict(source, frames=drawn), video, delivered) == [1]
     for change in [dict(rate="30/1"), dict(render_epoch="z"), dict(preset_key="q"),
                    dict(sink="hardware"), dict(height=8), dict(frames=frames[:2]),
                    dict(frames=[frames[0], dict(frames[1], source="cached"), frames[2]]),
