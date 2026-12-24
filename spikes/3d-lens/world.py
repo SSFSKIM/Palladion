@@ -1,0 +1,89 @@
+"""A frame's solids, lamps and camera for lens.cpp: from the clock's data (to_palladion.py's shot.json and shot.npz), or from
+study 9's file of moments and a list of lamps.
+
+    python world.py clock SHOT_DIR FRAME OUT [STEPS]
+    python world.py moments FILE LAMPS.json OUT
+
+The file: 16 words, then materials, lamps, camera a step, draws, matrices a step and draw, meshes; see `write`."""
+import json, math, struct, sys
+import numpy as np
+
+MAGIC = 0x534E454C
+
+
+def write(path, *, size, materials, lamps, sky, cameras, draws, poses, meshes, exposure):
+    """materials: (base 3, metal, emission 3, roughness). lamps: (centre 3, half u 3, half v 3, radiance 3), or a sun (towards 3,
+    0 0 0, radius 0 0, illuminance 3). cameras [steps]: (eye 3, right 3, up 3, ahead 3, tan of half the height's angle, focus,
+    radius of the lens, near). draws: (mesh, material, flags: 1 both sides). poses [steps][draws]: 3 x 4. meshes: v [n, 6], i [m, 3]."""
+    steps = len(cameras)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<16I", MAGIC, 1, size[0], size[1], steps, len(materials), len(lamps), len(draws), len(meshes), *([0] * 7)))
+        f.write(np.array([*np.ravel(sky), exposure, 0, 0], np.float32).tobytes())                       # over, horizon, ground: 9 + 3
+        f.write(np.asarray(materials, np.float32).reshape(-1, 8).tobytes())
+        f.write(np.asarray(lamps, np.float32).reshape(-1, 12).tobytes())
+        f.write(np.asarray(cameras, np.float32).reshape(steps, 16).tobytes())
+        f.write(np.asarray(draws, np.uint32).reshape(-1, 3).tobytes())
+        f.write(np.asarray(poses, np.float32).reshape(steps * len(draws), 12).tobytes())
+        for v, i in meshes:
+            f.write(struct.pack("<2I", len(v), i.size)); f.write(v.astype(np.float32).tobytes()); f.write(i.astype(np.uint32).tobytes())
+
+
+def rot(q):
+    x, y, z, w = np.asarray(q, float) / np.linalg.norm(q)
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+
+
+def sampled(table, at):
+    """A row of samples at a place between them; quaternions (columns 3 to 6) take the short way."""
+    i = min(int(at), len(table) - 2); f = at - i; a, b = table[i].copy(), table[i + 1].copy()
+    if a[3:7] @ b[3:7] < 0: b[3:7] *= -1
+    return a * (1 - f) + b * f
+
+
+def clock(folder, frame, out, steps=33):
+    J, Z = json.load(open(f"{folder}/shot.json")), np.load(f"{folder}/shot.npz")
+    names = list(J["materials"]); materials = [(*J["materials"][n]["color"], J["materials"][n]["metalness"], *J["materials"][n]["emission"], J["materials"][n]["roughness"]) for n in names]
+    meshes, number, draws, own, node = [], {}, [], [], []
+    def mesh(key, v, n, f):
+        if key not in number: number[key] = len(meshes); meshes.append((np.hstack([v, n]), f))
+        return number[key]
+    for p in J["parts"]:
+        if J["meshes"][p["mesh"]]["deforms"] and "node.balance" not in Z: continue
+        if J["meshes"][p["mesh"]]["deforms"]: continue
+        k = mesh(p["mesh"], *(Z[f"{p['mesh']}.{c}"] for c in "vnf"))
+        ats = Z[f"{p['name']}@{p['material']}.at"].reshape(-1, 4, 4) if "copies" in p else [np.reshape(p["at"], (4, 4))]
+        if "copies" in p and len(ats) > 400:                                                            # dust: one mesh for all
+            v, n, f = (Z[f"{p['mesh']}.{c}"] for c in "vnf"); V, F, o = [], [], 0
+            for m in ats:
+                q = n @ np.linalg.inv(m[:3, :3]); V.append(np.hstack([v @ m[:3, :3].T + m[:3, 3], q / np.linalg.norm(q, axis=1)[:, None].clip(1e-12)])); F.append(f + o); o += len(v)
+            k, ats = len(meshes), [np.eye(4)]; meshes.append((np.vstack(V), np.vstack(F)))
+        for m in ats: draws.append((k, names.index(p["material"]), 1)); own.append(np.asarray(m, float)); node.append(p["node"])
+    def pose(name, at):
+        if name is None: return np.eye(4)
+        N = J["nodes"][name]; r = sampled(Z[N["table"]], at * N["per_frame"]); m = np.eye(4); m[:3, :3] = rot(r[3:7]) * r[7:10]; m[:3, 3] = r[:3]
+        return pose(N["parent"], at) @ m
+    ats = [frame + .5 * s / (steps - 1) for s in range(steps)]                                          # open for half the frame
+    b = 2 * math.atan2(*sampled(Z["node.balance"], ats[steps // 2] * 8)[5:7])                           # the hairspring, as it stands in the middle
+    turns = np.unwrap(2 * np.arctan2(Z["node.balance"][:, 5], Z["node.balance"][:, 6])); b = float(np.interp(ats[steps // 2] * 8, range(len(turns)), turns))
+    u, v = np.meshgrid(np.linspace(0, 1, 1153), np.linspace(0, 2 * np.pi, 33), indexing="ij"); ALL = 18 * np.pi; a = u * ALL + (1 - u) * b
+    e = np.clip(np.minimum(u, 1 - u) * 9 / .75, 0, 1); r = .75 + (4.1 * ALL / (ALL - b) - .75) * e * e * (3 - 2 * e); k = (abs(np.cos(v)) ** 6 + abs(np.sin(v)) ** 6) ** (-1 / 6); r = r + .045 * k * np.cos(v)
+    P = np.stack([9.8 + r * np.cos(a), r * np.sin(a), 3.6 + 9.2 + 9.6 * u + .275 * k * np.sin(v)], -1); du, dv = np.gradient(P, axis=0), np.gradient(P, axis=1); n = np.cross(du, dv); n /= np.linalg.norm(n, axis=-1)[..., None].clip(1e-12)
+    I = np.arange(u.size).reshape(u.shape); q = np.stack([I[:-1, :-1], I[1:, :-1], I[1:, 1:], I[:-1, :-1], I[1:, 1:], I[:-1, 1:]], -1).reshape(-1, 3)
+    draws.append((mesh("hairspring", P.reshape(-1, 3), n.reshape(-1, 3), q), names.index("blue"), 1)); own.append(np.eye(4)); node.append(None)
+    poses = []
+    for at in ats:
+        now = {n: pose(n, at) for n in set(node)}; poses.append([(now[node[d]] @ own[d])[:3] for d in range(len(draws))])
+    cameras = []
+    for at in ats:
+        c = sampled(Z["camera.table"], at * J["camera"]["per_frame"]); R = rot(c[3:7])
+        cameras.append((*c[:3], *R[:, 0], *R[:, 1], *-R[:, 2], math.tan(c[7] / 2), c[8], c[9], 1.))
+    lamps = []
+    for L in J["lamps"]:
+        m = np.reshape(L["at"], (4, 4)); lamps.append((*m[:3, 3], *(m[:3, 0] * L["size"][0] / 2), *(m[:3, 1] * L["size"][1] / 2), *(np.array(L["color"]) * L["radiance"])))
+    w = J["world"]; write(out, size=J["size"], materials=materials, lamps=lamps, sky=[w["over"], w["horizon"], w["ground"]], cameras=cameras, draws=draws, poses=poses, meshes=meshes, exposure=1 / 1.2)
+    print(f"{len(draws)} draws, {len(meshes)} meshes, {sum(len(i) for _, i in meshes)} triangles, focus {cameras[0][13]:.2f}, lens {cameras[0][14]:.3f}, tan {cameras[0][12]:.4f}")
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a[0] == "clock": clock(a[1], int(a[2]), a[3], *map(int, a[4:]))
