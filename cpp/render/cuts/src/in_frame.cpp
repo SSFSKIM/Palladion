@@ -221,7 +221,7 @@ Fineness fineness_of(const scene::FrameDescription& d, const scene::Cutter& cutt
   for (const scene::CameraStep& cam : {d.view->steps.front(), d.view->steps.back()})
     for (const scene::Pose& p : {cutter.place.front(), cutter.place.back()}) {
       double radius = 0;
-      for (std::size_t c = 0; c < 3; ++c) radius = std::max(radius, std::hypot(p.turn[4 * c], p.turn[4 * c + 1], p.turn[4 * c + 2]) / 2);
+      for (std::size_t c = 0; c < 3; ++c) radius = std::max<double>(radius, std::hypot(p.turn[4 * c], p.turn[4 * c + 1], p.turn[4 * c + 2]) / 2);
       double pixels = height / std::max(double(cam.ortho_height), 1e-30);  // to a unit
       if (cam.projection == schema::Projection::Perspective) {
         const auto& v = cam.view_from_world;
