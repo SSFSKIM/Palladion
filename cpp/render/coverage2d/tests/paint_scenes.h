@@ -253,10 +253,33 @@ class PaintScenes {
     d.color = {0, 0, 0, pick(2) ? 1.f : float(unit())};
     d.gradient = nullptr, d.picture = nullptr, d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
   }
+  // Makes the edge of `d` soft: everywhere alike or by places, wider than the shape or hard, in colours by the depth, broken by
+  // grain; and some shapes with a hole or crossing themselves.
+  void soften_edge(scene::Draw2& d, float half_width) {
+    if (d.stroke || d.geometry.kind == scene::GeometryRef::Kind::Whole) return;
+    if (d.picture && d.picture->soft && !pick(2)) return;
+    scene::EdgeUse e;
+    const double size = half_width / std::max(1e-6, std::hypot(double(d.transform[0]), double(d.transform[1])));
+    e.softness = pick(6) ? size * std::exp2(-4 * unit()) * (pick(6) ? .6 : 3) : 0;
+    if (pick(3))
+      for (uint32_t k = 1 + pick(5); k; --k) e.places.push_back({{signed_(size), signed_(size)}, pick(3) ? unit() : 0});
+    if (!pick(3)) {
+      std::vector<scene::GradientStop> stops;
+      for (uint32_t k = 0, n = 1 + pick(5); k < n; ++k) stops.push_back({float(k) / float(n), {float(unit()), float(unit()), float(unit()), pick(2) ? 1.f : float(unit())}});
+      e.stops = scene::make_stop_list(std::move(stops), schema::Interpolation::Encoded, pick(2));
+      if (pick(2)) e.from = -.4 * unit(), e.to = e.from + (pick(4) ? unit() : 1e-3) + 1e-3;
+    }
+    if (pick(2)) {
+      const double g = .02 * size * std::exp2(signed_(2));
+      e.grain = scene_image(pick(8)), e.grain_strength = pick(3) ? unit() : 1, e.grain_place = {g, 0, .2 * g, -g, signed_(size), signed_(size)};
+      e.grain_u = e.grain_v = pick(2) ? schema::Spread::Repeat : schema::Spread::Pad;
+    }
+    d.edge = scene::make_edge(std::move(e));
+  }
   // Lays the paint of `d` on a net: whole, bent, folded over itself, squeezed flat, with corners that are nowhere, off the
   // frame, smaller than what it paints, or so fine that its triangles are below a pixel.
   void bend(scene::Draw2& d, float half_width) {
-    if (d.paint == scene::PaintKind::Solid || d.geometry.kind == scene::GeometryRef::Kind::Whole) return;
+    if ((d.paint == scene::PaintKind::Solid && !d.edge) || d.geometry.kind == scene::GeometryRef::Kind::Whole) return;
     if (d.picture && d.picture->soft && !(d.picture->soft->sigma[0] > 0 && d.picture->soft->sigma[1] > 0)) return;  // not drawn yet
     const uint32_t kind = pick(6), n = kind == 5 ? 40 : 1 + pick(9), m = kind == 5 ? 60 : 1 + pick(9);
     const double wide = half_width * (pick(3) ? 1.5 : .3), turn = unit() * 6, squeeze = std::exp2(signed_(2)), waves = unit() * 4;
@@ -285,9 +308,9 @@ class PaintScenes {
   }
   // `three`: as over a 3D scene, plus alone and no base. `soft`: two draws of three are painted by blurred pictures;
   // `images`: by images, and some of those blurred; `fields`: by light between sets of distances; `nets`: two of three lie on
-  // a drawing at rest; `forms`: two of three by a form under lights.
+  // a drawing at rest; `forms`: two of three by a form under lights; `edges`: two of three have a soft edge.
   PaintScene scene(std::string name, int width, int height, int draws, bool blends, bool three = false, bool soft = false, bool images = false, bool fields = false,
-                   bool nets = false, bool forms = false) {
+                   bool nets = false, bool forms = false, bool edges = false) {
     std::vector<scene::Draw2> all;
     bool any = false;
     images_ = images;
@@ -297,6 +320,7 @@ class PaintScenes {
       if (images && pick(3)) image(all.back(), .5f * float(width));
       if (fields && (nets ? !pick(3) : pick(3) > 0)) all.back().geometry.kind == scene::GeometryRef::Kind::Whole ? void() : field(all.back(), .5f * float(width));
       if (forms && pick(3) && all.back().geometry.kind != scene::GeometryRef::Kind::Whole) form(all.back(), .5f * float(width));
+      if (edges && pick(3)) soften_edge(all.back(), .5f * float(width));
       if (nets && pick(3)) bend(all.back(), .5f * float(width));
       auto& b = all.back().blend;
       if (three && b != schema::BlendMode::Normal) b = schema::BlendMode::Plus;
@@ -372,6 +396,8 @@ class PaintScenes {
       out.push_back(PaintScenes(500 + i).scene("at rest " + std::to_string(i), 100 + 9 * int(i), 80 + 5 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, i % 3 == 0, i % 2, true, true));
     for (uint32_t i = 0; i < 32; ++i)
       out.push_back(PaintScenes(600 + i).scene("forms " + std::to_string(i), 100 + 7 * int(i), 80 + 4 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, i % 8 == 5, false, false, i % 2, true));
+    for (uint32_t i = 0; i < 12; ++i)
+      out.push_back(PaintScenes(700 + i).scene("edges " + std::to_string(i), 100 + 9 * int(i), 80 + 5 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, i % 6 == 5, i % 4 == 2, false, i % 2, i % 5 == 4, true));
     // Alone over the whole frame, and nothing but a blend above an empty rest.
     for (const auto kind : {scene::PaintKind::Linear, scene::PaintKind::Radial}) {
       scene::Draw2 d;

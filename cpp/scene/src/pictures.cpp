@@ -63,6 +63,12 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
       same = same && f.stops->hash == d.field->stops->hash;
       d.field = make_field(std::move(f));
     }
+    if (d.edge && d.edge->stops) {
+      EdgeUse e = *d.edge;
+      e.stops = without(*e.stops);
+      same = same && e.stops->hash == d.edge->stops->hash;
+      d.edge = make_edge(std::move(e));
+    }
     if (d.form) {  // light that is added has no alpha
       FormUse f = *d.form;
       const auto adds = [](const FormLight& l) { return l.add; };

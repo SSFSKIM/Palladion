@@ -404,10 +404,26 @@ class Integrity {
     check(at, f.hash, form_use_hash(f), "hash");
   }
 
+  void edge(const std::string& path, const Draw2& d) {
+    const EdgeUse& e = *d.edge;
+    const std::string at = path + ".edge";
+    if (d.stroke || d.geometry.kind == GeometryRef::Kind::Whole) fail(at, "present on a draw that is no fill of a path");
+    bool finite = std::isfinite(e.softness) && std::isfinite(e.from) && std::isfinite(e.to) && std::isfinite(e.grain_strength);
+    for (const double v : e.grain_place) finite = finite && std::isfinite(v);
+    for (const EdgePlace& p : e.places) finite = finite && std::isfinite(p.at[0]) && std::isfinite(p.at[1]) && std::isfinite(p.softness);
+    if (!finite) fail(at, "holds a number that is not finite");
+    if (e.grain.is_zero() != (e.grain_strength == 0)) fail(at + ".grain", "without a strength, or a strength without one");
+    if (e.stops) {
+      if (!(e.from < e.to)) fail(at + ".to", "is not past `from`");
+      stop_list(at + ".stops", e.stops.get());
+    }
+    check(at, e.hash, edge_hash(e), "hash");
+  }
+
   void rest(const std::string& path, const Draw2& d) {
     const Rest& r = *d.rest;
     const std::string at = path + ".rest";
-    if (d.paint == PaintKind::Solid || d.geometry.kind == GeometryRef::Kind::Whole) fail(at, "present on a draw whose paint has no place");
+    if ((d.paint == PaintKind::Solid && !d.edge) || d.geometry.kind == GeometryRef::Kind::Whole) fail(at, "present on a draw whose paint has no place");
     if (!std::all_of(r.place.begin(), r.place.end(), [](double x) { return std::isfinite(x); })) fail(at + ".place", "holds a number that is not finite");
     if (!r.net) return fail(at + ".net", "absent");
     const RestNet& n = *r.net;
@@ -537,6 +553,7 @@ class Integrity {
       fail(path + ".form", d.form ? "present on a paint that is none" : "absent on a form's");
     else if (d.form)
       form(path, d);
+    if (d.edge) edge(path, d);
     if (d.rest) rest(path, d);
     if (d.blend > schema::BlendMode::MAX) fail(path + ".blend", "value " + std::to_string(unsigned(d.blend)) + " is not a blend mode");
     // The fields of its place and no other (description.h Draw2): what a place does not use holds
@@ -686,18 +703,18 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
   if (out.items().empty()) {  // else the snapshot would read what is absent or misnamed
     FrameDescription bare = d;  // a snapshot has no pictures yet: a colour of each one's own stands for it
     for (auto& step : bare.overlay) {
-      if (std::none_of(step->draws.begin(), step->draws.end(), [](const Draw2* x) { return x->picture || x->field || x->form || x->rest; })) continue;
+      if (std::none_of(step->draws.begin(), step->draws.end(), [](const Draw2* x) { return x->picture || x->field || x->form || x->edge || x->rest; })) continue;
       auto block = std::make_shared<std::vector<Draw2>>();
       std::vector<const Draw2*> order;
       block->reserve(step->draws.size());
       for (const Draw2* x : step->draws) {
         Draw2& s = block->emplace_back(*x);
         order.push_back(&s);
-        if (!x->picture && !x->field && !x->form && !x->rest) continue;
+        if (!x->picture && !x->field && !x->form && !x->edge && !x->rest) continue;
         const Hash own = draw2_hash(*x);
         s.paint = PaintKind::Solid;
         s.color = {float(own.bytes[0]) / 255, float(own.bytes[1]) / 255, float(own.bytes[2]) / 255, x->color[3]};
-        s.picture = nullptr, s.gradient = nullptr, s.field = nullptr, s.form = nullptr, s.rest = nullptr;
+        s.picture = nullptr, s.gradient = nullptr, s.field = nullptr, s.form = nullptr, s.edge = nullptr, s.rest = nullptr;
         if (x->geometry.kind == GeometryRef::Kind::Whole) s.geometry = GeometryRef::generated(make_path32({}, {}));
       }
       auto stand = make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}, step->header);

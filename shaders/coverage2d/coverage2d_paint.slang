@@ -410,6 +410,7 @@ uint4 alphasAt(uint4* places, Row row, uint2 pixel, float2 p) {
 #include "coverage2d_field.slang"
 #include "coverage2d_form.slang"
 #include "coverage2d_layer.slang"
+#include "coverage2d_soft_edge.slang"
 
 uint4 blend(uint mode, uint4 d, uint4 s) {
     if (mode == BLEND_NORMAL) {
@@ -458,6 +459,9 @@ uint4 blend(uint mode, uint4 d, uint4 s) {
 Drawn drawnBy<let RARE : bool>(uint* table, uint4* places, uint64_t* products, Row row, uint2 pixel) {
     Drawn r;
     const uint what = row.what(), kind = what & 15u;
+    const bool soft = RARE && (what & PAINT_EDGE) != 0u;
+    uint* edge = table + row.more();
+    if (soft) row.rest[PAINT_MORE - 4] = edge[EDGE_MORE];
     r.color = row.color;
     r.keep = float4(row.keep());
     r.mode = PAINT_BLEND(what);
@@ -469,7 +473,11 @@ Drawn drawnBy<let RARE : bool>(uint* table, uint4* places, uint64_t* products, R
     else if (RARE && kind == PAINT_IMAGE) r.color = imageAt(places + row.at(), asfloat(row.color), fineOf(p.at));
     else if (RARE && kind == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, row, pixel));
     else if (kind != PAINT_SOLID) r.color = gradientAt<RARE>(table, row, p.at);
-    if ((what & 255u) != 0u) {
+    if (soft) {
+        const uint4 by = softEdgeAt(table, places, edge, pixel, p);
+        r.color = uint4(mulFixed(r.color.x, by.x), mulFixed(r.color.y, by.y), mulFixed(r.color.z, by.z), mulFixed(r.color.w, by.w));
+    }
+    if ((what & (255u | PAINT_EDGE)) != 0u) {
         uint4 alpha = uint4(r.color.w);
         if (RARE && kind == PAINT_PICTURE && (what & PICTURE_POINTS) != 0u) alpha = alphasAt(places, row, pixel, p.at);
         r.keep = BLEND_KEEPS(r.mode) ? float4(1.0f) : float4(kOne - alpha) * asfloat(0x33800000u);

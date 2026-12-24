@@ -262,6 +262,30 @@ struct FormUse {
   Hash hash;
 };
 
+/// How soft a fill's edge is about a place of the draw's geometry.
+struct EdgePlace {
+  std::array<double, 2> at{};
+  double softness = 0;  // a share of EdgeUse's
+};
+/// A fill's edge that is soft (package.fbs Edge): the outline seen through a kernel as wide as the softness, a length of the
+/// draw's geometry from where the edge begins inside to where it ends outside, 0 for a hard one. With `places` it is
+/// `softness` times their shares' mean at a point, each weighed by 1 / its distance squared. The draw's colour counts as much
+/// as the share of the kernel that lies inside; with `stops` it is multiplied by their colour at the depth, place 0 being
+/// `from` and 1 `to`, where -1/2 is the edge's beginning inside, 0 the outline and 1/2 its end. `grain`: an image whose light
+/// breaks the edge up, as strongly as `grain_strength`, 0 to 1, its `grain_place` being a PictureUse's; zero for none. `hash`
+/// is over all of it (rest.h).
+struct EdgeUse {
+  double softness = 0;
+  std::vector<EdgePlace> places;
+  std::shared_ptr<const StopList> stops;
+  double from = -.5, to = .5;
+  Hash grain;
+  Affine2d grain_place{1, 0, 0, 1, 0, 0};
+  schema::Spread grain_u = schema::Spread::Pad, grain_v = schema::Spread::Pad;  // past its edges
+  double grain_strength = 0;
+  Hash hash;
+};
+
 /// How a 2D draw places its points (D18), chosen by structure and never by what varies:
 /// `Direct`, its `transform` (a draw outside the view group, a card's); `InView`, its `placement`
 /// in the view group's coordinates in binary64 (the affine of Impl::relative to the group), the
@@ -295,8 +319,9 @@ struct Draw2 {
   std::shared_ptr<const PictureUse> picture;  // the same
   std::shared_ptr<const FieldUse> field;      // the same
   std::shared_ptr<const FormUse> form;        // the same
+  std::shared_ptr<const EdgeUse> edge;        // of a fill of any paint but a clip's, whose geometry is not Whole; null: a hard one
   /// Its paint lies on the drawing at rest: the paint's `place` goes there, and not to the draw's geometry. Never on a
-  /// solid one, or on one whose geometry is Whole.
+  /// solid one without an edge, or on one whose geometry is Whole.
   std::shared_ptr<const Rest> rest;
   schema::BlendMode blend = schema::BlendMode::Normal;
   std::uint32_t entity = 0;

@@ -10,12 +10,14 @@ inline constexpr std::string_view kRestDomain = "palladion.scene.rest.v1";
 inline constexpr std::string_view kFieldDomain = "palladion.scene.field.v1";
 inline constexpr std::string_view kFormDomain = "palladion.scene.form.v1";
 inline constexpr std::string_view kFormUseDomain = "palladion.scene.form-use.v1";
+inline constexpr std::string_view kEdgeDomain = "palladion.scene.edge.v1";
 
 Hash rest_net_hash(const RestNet& n, Bytes* preimage = nullptr);
 Hash rest_hash(const Rest& r, Bytes* preimage = nullptr);
 Hash field_hash(const FieldUse& f, Bytes* preimage = nullptr);
 Hash form_hash(const Form& f, Bytes* preimage = nullptr);
 Hash form_use_hash(const FormUse& f, Bytes* preimage = nullptr);
+Hash edge_hash(const EdgeUse& e, Bytes* preimage = nullptr);
 
 std::shared_ptr<const RestNet> make_rest_net(std::vector<Vec2> places, std::vector<std::uint32_t> triangles);
 /// `corners`: as many as the net has, finite or not.
@@ -25,5 +27,7 @@ std::shared_ptr<const FieldUse> make_field(FieldUse field);
 /// Without the pieces of a radius below 0.
 std::shared_ptr<const Form> make_form(double melt, std::vector<FormPiece> pieces);
 std::shared_ptr<const FormUse> make_form_use(FormUse form);
+/// An edge with its hash; without a strength it has no grain.
+std::shared_ptr<const EdgeUse> make_edge(EdgeUse edge);
 
 }  // namespace palladion::scene

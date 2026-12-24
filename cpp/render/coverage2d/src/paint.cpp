@@ -736,9 +736,8 @@ static RestPlace place_of(const Paint& p, const Paints& of, int x, int y) {
   return p.what & PAINT_BENT ? rest_at(of.nets[p.net - 1].words, x, y) : RestPlace{float(x), float(y)};
 }
 
-C4 colour_at(const Paint& p, const Paints& of, int px, int py) {
+static C4 paint_at(const Paint& p, const Paints& of, int px, int py, const RestPlace& at_rest) {
   C4 c;
-  const RestPlace at_rest = place_of(p, of, px, py);
   const auto [x, y, turn] = at_rest;
   if (p.kind() == PAINT_PICTURE) {
     const PlacedPicture& at = of.pictures[p.gradient];
@@ -761,6 +760,16 @@ C4 colour_at(const Paint& p, const Paints& of, int px, int py) {
     return c;
   }
   return gradient_at(p.what, gradients[p.gradient], p.color[3], x, y);
+}
+
+C4 colour_at(const Paint& p, const Paints& of, int px, int py) {
+  const RestPlace at_rest = place_of(p, of, px, py);
+  C4 c = paint_at(p, of, px, py, at_rest);
+  if (p.what & PAINT_EDGE) {
+    const C4 by = edge_at(of.edges[p.edge - 1], of.pictures, px, py, at_rest);
+    for (size_t k = 0; k < 4; ++k) c[k] = mul_fixed(c[k], by[k]);
+  }
+  return c;
 }
 
 std::array<float, 4> keep_of(const Paint& p, const Paints& of, const C4& c, int px, int py) {
@@ -857,6 +866,13 @@ std::array<uint64_t, PLACE_ADDRESSES> PaintTable::addresses(size_t place, uint64
   return out;
 }
 
+// A row's PAINT_MORE.
+static uint32_t more_of(uint32_t kind, uint32_t gradient, uint32_t net, const PaintTable& t) {
+  if (kind == PAINT_FIELD) return t.pictures[gradient];
+  if (kind == PAINT_LINEAR || kind == PAINT_RADIAL) return t.at[gradient][0];
+  return kind == PAINT_FORM || !net ? 0 : t.nets[net - 1];
+}
+
 PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPlaces* resident) {
   PaintTable t;
   std::map<const ColourList*, uint32_t> named;
@@ -920,6 +936,12 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
       t.sources.push_back(std::move(s));
     }
   }
+  for (const PlacedEdge& e : paints.edges) {
+    std::vector<uint32_t> words = e.words;
+    words[EDGE_MORE] = more_of(e.kind, e.gradient, e.net, t);
+    if (e.list) words[EDGE_COLOURS] = listed(*e.list);
+    t.edges.push_back(put(words));
+  }
   return t;
 }
 
@@ -931,17 +953,17 @@ std::array<uint32_t, PAINT_WORDS> paint_row(const Paint& p, const Paints& of, co
   } else if (p.pictured()) {
     for (size_t k = 0; k < 4; ++k) r[k] = std::bit_cast<uint32_t>(p.color[k]);
     r[PAINT_AT] = t.pictures[p.gradient];
-    if (p.net) r[PAINT_MORE] = t.nets[p.net - 1];
   } else if (p.kind() == PAINT_FIELD) {
     r[3] = std::bit_cast<uint32_t>(p.color[3]);
-    r[PAINT_AT] = t.lists[p.gradient], r[PAINT_MORE] = t.pictures[p.gradient];
+    r[PAINT_AT] = t.lists[p.gradient];
   } else if (p.kind() == PAINT_FORM) {
     r[3] = std::bit_cast<uint32_t>(p.color[3]);
     r[PAINT_AT] = t.forms[p.gradient];
   } else {
     for (size_t k = 0; k < 4; ++k) r[k] = std::bit_cast<uint32_t>(k < 3 ? of.gradients[p.gradient].form[k] : p.color[3]);
-    r[PAINT_AT] = t.at[p.gradient][1], r[PAINT_MORE] = t.at[p.gradient][0];
+    r[PAINT_AT] = t.at[p.gradient][1];
   }
+  r[PAINT_MORE] = p.edge ? t.edges[p.edge - 1] : more_of(p.kind(), p.gradient, p.net, t);
   r[PAINT_ENTITY] = p.entity;
   r[PAINT_WHAT] = p.what;
   return r;

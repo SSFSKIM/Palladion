@@ -1011,8 +1011,8 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     if (!scene::composed_shows(*d,s.header)) continue;
     U original = index++;
     const bool nothing = (d->color[3]*d->opacity == 0 && !clips) || at < hidden;
-    if (nothing && (d->picture || d->field || d->form)) continue;  // so that none is made for it
-    const bool solid = d->paint == scene::PaintKind::Solid;
+    if (nothing && (d->picture || d->field || d->form || d->edge)) continue;  // so that none is made for it
+    const bool solid = d->paint == scene::PaintKind::Solid && !d->edge;
     if (!solid && !soft) soft = &own.emplace();
     const Paint paint = solid ? paint_of(*d,{},width,height,drawn.gradients)
                               : paint_draw(*d,to_pixels(*d,s.header,px,width,height),width,height,resources,*soft,drawn,s.over_scene,layers ? layers->of(*d) : nullptr);
@@ -1023,12 +1023,12 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     if (ref.kind == scene::GeometryRef::Kind::Generated && !src) throw std::invalid_argument("coverage2d: missing bin path");
     LastMap map;
     const size_t start = bits.size();
-    if (ref.kind == scene::GeometryRef::Kind::Whole) {  // whole pixels, so it has no edge that shows
+    if (ref.kind == scene::GeometryRef::Kind::Whole || d->edge) {  // whole pixels, so it has no edge that shows
       if (!paint.whole()) continue;
-      const auto [x0,y0,x1,y1] = drawn.pictures[paint.gradient].reach;
+      const auto [x0,y0,x1,y1] = paint.reach(drawn);
       map = {float(x1-x0),0,0,float(y1-y0),{},{float(x0),float(y0)}};
       src = &square();
-      append_name(ref.kind,ref.hash,bits);
+      append_name(scene::GeometryRef::Kind::Whole,{},bits);
     } else if (d->stroke) {
       if (ref.kind == scene::GeometryRef::Kind::Resource) src = decode(ref.hash);
       if (src->verbs.empty()) { check_path(*src); continue; }
@@ -1043,7 +1043,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     const U path = path_of(start,src);
     for (auto* v : {&map.a,&map.b,&map.c,&map.d,&map.about.x,&map.about.y,&map.at.x,&map.at.y})
       *v = flush_denormal(*v);
-    U flags = U(!d->stroke && d->fill_rule == schema::FillRule::EvenOdd) | (U(paint.opaque())<<1) | paint.what<<8;
+    U flags = U(!d->stroke && !d->edge && d->fill_rule == schema::FillRule::EvenOdd) | (U(paint.opaque())<<1) | paint.what<<8;
     shown.push_back({original,path,map,flags,{paint.color,paint.entity}});
     if (s.groups.empty() && plain) continue;
     solids(shown.size()-1);
@@ -1125,8 +1125,8 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   u.rows = u.folds ? U(paints.size()) : nd;
   const size_t rows = u.rows*size_t(G2_DRAW_WORDS)+(u.folds ? (u.rows+1)*size_t(PAINT_WORDS) : 0);
   PaintTable table;
-  const Paints placed({},drawn.gradients,{},nullptr,drawn.pictures,drawn.nets.placed,drawn.forms);
-  if (!drawn.gradients.empty() || !drawn.pictures.empty() || !drawn.forms.empty()) {
+  const Paints placed({},drawn.gradients,{},nullptr,drawn.pictures,drawn.nets.placed,drawn.forms,drawn.edges);
+  if (!drawn.gradients.empty() || !drawn.pictures.empty() || !drawn.forms.empty() || !drawn.edges.empty()) {
     table = paint_table(placed,rows,resident);
   }
   if (u.folds) put_groups(u,groups,paints,placed,table,s.base ? std::optional(base_colour(*s.base)) : std::nullopt);
