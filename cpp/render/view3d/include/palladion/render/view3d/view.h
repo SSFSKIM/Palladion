@@ -93,6 +93,9 @@ class DrawSets {
  public:
   std::shared_ptr<const Residence> of(const scene::Scene3&, std::uint32_t steps3d, const ResourceFn&, loop::ResidentStore&,
                                       std::vector<loop::ResidentRequest> also = {});
+  // What frames write anew though it holds still, in bytes, from which on it goes to the device. Less costs a frame less to
+  // write, a few microseconds, than another set costs; and where many runs come to rest one after another, not each makes one.
+  static constexpr std::uint64_t kWorthKeeping = 16 << 10;
 
  private:
   static constexpr std::size_t kKept = 4;

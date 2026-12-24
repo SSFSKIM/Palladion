@@ -579,10 +579,11 @@ TEST(View3dRecord, RunsThatHoldStillAreKeptFromTheSecondFrameOn) {
   schema::PresetSettingsT settings;
   settings.output_width = 64, settings.output_height = 32, settings.shutter_steps = 2, settings.samples_3d = 4;
   constexpr scene::Mat4 identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-  // Two objects of one mesh, at x on.
-  const auto run = [&](std::uint64_t serial, double x, bool moves = false, bool coloured = false) {
-    scene::BlockArray<scene::Draw3> draws(2);
-    for (U i = 0; i < 2; ++i) {
+  // Objects of one mesh, at x on: enough to be worth keeping (DrawSets::kWorthKeeping).
+  constexpr U kMany = 200;
+  const auto run = [&](std::uint64_t serial, double x, bool moves = false, bool coloured = false, U count = kMany) {
+    scene::BlockArray<scene::Draw3> draws(count);
+    for (U i = 0; i < count; ++i) {
       draws[i].entity = i + 1, draws[i].mesh = mesh, draws[i].model = {identity}, draws[i].model[0].at = {x + i, 1.0 / 3, 0};
       draws[i].material.base_color = {float(x), 0, 0, 1};
       if (moves) draws[i].model.push_back(draws[i].model[0]), draws[i].model[1].at[1] = 1;
@@ -608,12 +609,12 @@ TEST(View3dRecord, RunsThatHoldStillAreKeptFromTheSecondFrameOn) {
   using Kept = std::vector<std::uint8_t>;
   const auto first = frame({still, other, colours});
   EXPECT_TRUE(first->kept.empty()) << "a scene that is drawn once keeps nothing";
-  EXPECT_EQ(first->view3d.places.size(), 6u);
+  EXPECT_EQ(first->view3d.places.size(), 3 * kMany);
   const auto second = frame({still, other, colours});
   EXPECT_EQ(second->set, first->set);
   EXPECT_EQ(second->kept, (Kept{all, all, kKeptPlaces})) << "the table of a colour by value is in the frame";
   EXPECT_TRUE(second->view3d.places.empty());
-  EXPECT_EQ(second->view3d.looks.size(), 2u);
+  EXPECT_EQ(second->view3d.looks.size(), kMany);
   EXPECT_EQ(second->residents()->size(), 1u + 1 + 3) << "the mesh, the chunks and the runs";
   EXPECT_EQ(frame({still, other, colours})->residence, second->residence);
 
@@ -621,8 +622,8 @@ TEST(View3dRecord, RunsThatHoldStillAreKeptFromTheSecondFrameOn) {
   const auto moving = frame({still, run(0, 1000.1, true), colours});
   EXPECT_EQ(moving->residence, second->residence);
   EXPECT_EQ(moving->kept, (Kept{all, 0, kKeptPlaces}));
-  EXPECT_EQ(moving->view3d.step_places, 2u);
-  EXPECT_EQ(moving->view3d.places.size(), 4u);
+  EXPECT_EQ(moving->view3d.step_places, kMany);
+  EXPECT_EQ(moving->view3d.places.size(), 2 * kMany);
   EXPECT_EQ(frame({still, run(7, 1000.1, true), colours})->kept, (Kept{all, 0, kKeptPlaces})) << "one that moves in the same way in each frame moves too";
   // It comes to rest elsewhere, and is kept as soon as two frames have it.
   const auto rest = run(8, 2000);
@@ -632,17 +633,28 @@ TEST(View3dRecord, RunsThatHoldStillAreKeptFromTheSecondFrameOn) {
   EXPECT_EQ(rested->set, first->set);
   EXPECT_EQ(rested->kept, (Kept{all, all, kKeptPlaces}));
 
+  // A few objects are written in every frame, whether the scene has no more or others are kept already.
+  const auto few = run(9, 0, false, false, 2), later = run(10, 7, false, false, 2);
+  for (int k = 0; k < 3; ++k) EXPECT_TRUE(frame({few})->kept.empty());
+  std::shared_ptr<const FrameData> beside;
+  for (int k = 0; k < 3; ++k) beside = frame({still, few});
+  EXPECT_EQ(beside->kept, (Kept{all, all})) << "with what is worth keeping, all of it is kept";
+  const auto residence = beside->residence;
+  for (int k = 0; k < 3; ++k) beside = frame({still, later});
+  EXPECT_EQ(beside->residence, residence);
+  EXPECT_EQ(beside->kept, (Kept{all, 0}));
+
   // What a kept run's bytes on the device say is what a frame would have written, to the bit.
   for (U r = 0; r < 2; ++r) {
     const auto& at = TestStore::range(*rested->residents(), rested->residence->runs[r].place);
     const auto& draws = rested->source->scene3->runs[r].run->draws;
-    ASSERT_EQ(at->bytes(), 2 * sizeof(abi::Look) + 2 * sizeof(abi::Place));
+    ASSERT_EQ(at->bytes(), kMany * (sizeof(abi::Look) + sizeof(abi::Place)));
     ASSERT_NE(at->cpu(), nullptr);
-    for (U i = 0; i < 2; ++i) {
+    for (U i = 0; i < kMany; ++i) {
       const abi::Look look = look_of(draws[i]);
       const abi::Place place = place_of(draws[i].model[0]);
       EXPECT_EQ(std::memcmp(at->cpu() + i * sizeof look, &look, sizeof look), 0);
-      EXPECT_EQ(std::memcmp(at->cpu() + 2 * sizeof look + i * sizeof place, &place, sizeof place), 0);
+      EXPECT_EQ(std::memcmp(at->cpu() + kMany * sizeof look + i * sizeof place, &place, sizeof place), 0);
     }
   }
 }
