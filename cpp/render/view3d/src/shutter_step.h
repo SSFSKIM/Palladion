@@ -18,7 +18,7 @@ using U = std::uint32_t;
 using Address = std::uint64_t;
 
 inline constexpr U kViews = 2;
-inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 4, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
+inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 5, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
 // MotionLists: the lists of the solid surfaces, so many times the tiles, then each view's tiles' own.
 inline constexpr Address kOwnLists = kViews * 2;
 inline constexpr U kGeneral = 2;  // the kind of tile that searches
@@ -80,9 +80,9 @@ struct MotionPush {
   float scale = 0, tolerance = 0;
   Address own = 0;
   Address heads = 0, queues = 0, seen = 0;  // csMotionGlass'
-  U target_width = 0, target_height = 0;
+  U target = 0;
   float range = 0;
-  U pad = 0;
+  Address tiles = 0;
   Address color = 0, depth = 0, ow = 0, s = 0, motion = 0, near = 0, shapes = 0;
 };
 struct GlassPush {

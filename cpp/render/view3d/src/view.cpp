@@ -1054,6 +1054,13 @@ void light_at(const void* context, U light, std::span<std::byte> uniforms) {
   std::memcpy(uniforms.data() + offsetof(StepUniforms, lightDir), from.lightDir, sizeof from.lightDir + sizeof from.lightE);
 }
 
+void materials_at(const void* context, U step, std::span<std::byte> to) {
+  const auto& v = frame(context).view3d;
+  constexpr std::size_t kFrom = offsetof(DrawRecord, base), kBytes = offsetof(DrawRecord, meta) - kFrom;
+  for (std::size_t i = 0; i < v.draw_count; ++i)
+    std::memcpy(to.data() + i * sizeof(DrawRecord) + kFrom, &v.records[std::size_t(step) * v.record_count + i].base, kBytes);
+}
+
 void upload(const void* context, U k, const Target& t, std::span<std::byte> uniforms, std::span<std::byte> to) {
   const auto& f = frame(context);
   const auto& v = f.view3d;
@@ -1117,7 +1124,7 @@ static void draw(RecordContext& c, const Pipelines& pipelines, U k, bool keep_de
   const auto& f = frame(c.frame);
   gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = keep_depth}};
   std::ranges::copy(std::span(f.view3d.steps[k].background).first(3), targets[0].clear);
-  if (under) targets[0].load = true, targets[1].clearDepth = 1;
+  if (under) targets[0].load = under->nearest != kAll, targets[0].discard = !targets[0].load, targets[1].clearDepth = 1;
   auto* e = c.list.render(c.pass, targets, area);
   if (!e) return;
   if (under) {
@@ -1130,7 +1137,7 @@ static void draw(RecordContext& c, const Pipelines& pipelines, U k, bool keep_de
   abi::Raster push{};
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
-  if (under) push.opaque_depth = e->handle(under->nearest);
+  if (under && under->nearest != kAll) push.opaque_depth = e->handle(under->nearest);
   if (draw_meshes(c, *e, pipelines.whole, pipelines.cut, push, f, f.view3d.opaque, kStepUses, k)) e->end();
 }
 

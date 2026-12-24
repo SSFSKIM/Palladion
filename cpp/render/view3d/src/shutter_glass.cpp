@@ -176,7 +176,7 @@ void record(RecordContext& c) {
   const Named by{c, e};
   if (c.template_index == Route) {
     MotionPush p;
-    p.width = p.target_width = c.width, p.height = p.target_height = c.height;
+    p.width = c.width, p.height = c.height, p.target = c.height << 16 | c.width;
     p.heads = by.address(SlotRef::own(kOwn(glass_step::Heads)));
     p.queues = by.address(SlotRef::own(kOwn(glass_step::Pools))) + glass_step::kQueues;
     p.seen = by.address(out(GlassTiles));
