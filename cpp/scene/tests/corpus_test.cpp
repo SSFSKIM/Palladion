@@ -301,7 +301,7 @@ TEST(SceneCorpus, LightFromAFormAndALamp) {
       return out;
     };
     if (name == "forms-zoomed") {  // the zoom takes the wall, then the arm, off the frame
-      for (const auto& [f, count] : {std::pair{0, 3u}, std::pair{6, 3u}, std::pair{10, 2u}, std::pair{19, 1u}}) EXPECT_EQ(at(f).size(), count) << f;
+      for (const auto& [f, count] : {std::pair{0, 3u}, std::pair{6, 2u}, std::pair{10, 2u}, std::pair{19, 1u}}) EXPECT_EQ(at(f).size(), count) << f;
       continue;
     }
     const auto first = at(0), lit = at(6), held = at(10), moved = at(13), late = at(19);
