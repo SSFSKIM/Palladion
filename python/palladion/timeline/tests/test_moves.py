@@ -261,7 +261,8 @@ def test_moves_of_every_kind_and_a_read_after_them(pld_ir, tmp_path, seed):
     items = []
     for i in range(3):
         late = 0 if together else rng.choice([0, 3, 5])
-        kinds = [*ALL, "entrance"] if i == 0 else ALL  # two that fade one object are refused for their paint
+        # two that paint one object at once are refused for that
+        kinds = [*ALL, "entrance"] if i == 0 else [k for k in ALL if k != "accent" or all(m["kind"] != k for m in oracle.moves)]
         item = _move(rng, oracle, targets, late, rng.choice(lengths), kinds)
         items.append(P.Sequential(P.Wait(late / FPS), item) if late else item)
     s.play(P.Parallel(*items))
@@ -288,7 +289,7 @@ def test_a_figure_of_values_moves_as_one_of_their_numbers_or_is_refused(pld_ir, 
         items = []
         for _ in range(2):
             late = rng.choice([0, 0, 4])
-            item = _move(rng, oracle, targets, late, rng.choice([6, 10]), ALL)
+            item = _move(rng, oracle, targets, late, rng.choice([6, 10]), [k for k in ALL if k != "accent" or not items])
             items.append(P.Sequential(P.Wait(late / FPS), item) if late else item)
         s.play(P.Parallel(*items))
         read = {parts: _read(h) for h, parts in targets[:2]}
@@ -297,7 +298,7 @@ def test_a_figure_of_values_moves_as_one_of_their_numbers_or_is_refused(pld_ir, 
         return _drawn(pld_ir.exe, s, folder), read, max(m["end"] for m in oracle.moves)
 
     taken = 0
-    for seed in range(16):
+    for seed in range(24):
         numbers, _, last = film(seed, False)
         plain_reads.HOOK[0] = None
         try:
@@ -311,7 +312,7 @@ def test_a_figure_of_values_moves_as_one_of_their_numbers_or_is_refused(pld_ir, 
                 np.testing.assert_allclose(values(k, frame), numbers(k, frame), atol=1e-6, err_msg=f"{seed} {k} {frame}")
             if read.get(k) is not None:
                 np.testing.assert_allclose(read[k], values(k, last), atol=1e-6)
-    assert taken > 8
+    assert taken > 9
 
 
 # -- what another animation says of its own moves (`Change.adds`, `Change.stops`) -------------------------------------

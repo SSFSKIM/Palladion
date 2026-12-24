@@ -38,12 +38,9 @@ def test_a_turn_out_of_the_plane_after_one_in_it_turns_what_the_first_left(pld_i
     np.testing.assert_allclose(ev.points("sq", 46), turned, rtol=0, atol=golden.TOL)
 
 
-def test_a_turn_about_out_after_a_turn_out_of_the_plane_is_refused_and_the_other_order_builds(pld_ir,
-                                                                                               tmp_path) -> None:
-    """A node's transform is `T · R · Rz(angle) · S`: once `R` is turned out of the plane,
-    a turn about OUT written on `angle` would turn the node about its own normal, so the
-    compile refuses that order with the kernel's message; the other order composes the
-    out-of-plane turn on the left, and builds."""
+def test_a_turn_about_out_and_a_turn_out_of_the_plane_go_in_the_order_played(pld_ir, tmp_path) -> None:
+    """A node's transform is `T · R · Rz(angle) · K · S`: once `R` is turned out of the plane, a turn
+    about OUT written on `angle` would turn the node about its own normal."""
     import numpy as np
 
     from palladion import UP, Rotate, Square
@@ -63,13 +60,11 @@ def test_a_turn_about_out_after_a_turn_out_of_the_plane_is_refused_and_the_other
     def turn(sq):
         return Rotate(sq, 0.7, run_time=0.5)
 
-    with pytest.raises(NotImplementedError, match=r"Rotate turns Square 'sq' about OUT, and Rotate writes its "
-                                                  r"rotation, which may turn it out of the plane"):
-        scene(tilt, turn).to_wire()
-    ev = golden.Evaluated(pld_ir, scene(turn, tilt), tmp_path)
-    start = ev.points("sq", 0)
-    c = start.mean(axis=0)
     a, b = 0.7, 1.0
     rz = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1.0]])
     ry = np.array([[np.cos(b), 0, np.sin(b)], [0, 1.0, 0], [-np.sin(b), 0, np.cos(b)]])
-    np.testing.assert_allclose(ev.points("sq", 31), c + (start - c) @ (ry @ rz).T, rtol=0, atol=golden.TOL)
+    for name, plays, whole in (("one", (turn, tilt), ry @ rz), ("other", (tilt, turn), rz @ ry)):
+        ev = golden.Evaluated(pld_ir, scene(*plays), tmp_path, name)
+        start = ev.points("sq", 0)
+        c = start.mean(axis=0)
+        np.testing.assert_allclose(ev.points("sq", 31), c + (start - c) @ whole.T, rtol=0, atol=golden.TOL)

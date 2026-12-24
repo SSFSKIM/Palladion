@@ -14,9 +14,11 @@ import pytest
 import palladion as P
 from palladion.animation.tests.golden import Evaluated
 from palladion.core.nodes import Group as CoreGroup
+from palladion.glyphs.structure import TypesetToolProvider
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject import plain_reads
+from palladion.mobject import plain_reads, using_measure_provider
 from palladion.mobject.owner import Owner
+from palladion.timeline.animation import Animation, Change
 
 FPS = 10
 CORNERS = np.array([[0, 0], [2, 0], [.5, 1.2]])
@@ -193,20 +195,21 @@ def test_a_figure_squashed_and_back_has_its_arm_as_it_was_though_that_turned_on(
     s.play(figure.animate.stretch(.7, 1))
     s.play(P.Rotate(arm, .6))
     s.play(figure.animate.stretch(1 / .7, 1))
+    corner = np.asarray(arm.get_corner(P.UR), dtype=float)[:2]
     got, = _ends(pld_ir, tmp_path, s, "arm")
     sides = np.linalg.norm(np.diff(got[:4], axis=0), axis=1)
-    assert sides[0] != pytest.approx(sides[2] * 1.1)  # a parallelogram again: its opposite sides are alike
-    np.testing.assert_allclose(sides[0], sides[2], atol=1e-6)
-    np.testing.assert_allclose(np.asarray(arm.get_corner(P.UR), dtype=float)[:2], got.max(0), atol=1e-6)
+    np.testing.assert_allclose(sides[0], sides[2], atol=1e-6)  # its opposite sides are alike
+    np.testing.assert_allclose(corner, got.max(0), atol=1e-6)
 
 
-def test_a_letter_of_a_text_leans(pld_ir, tmp_path):
-    s, text = P.Scene(fps=FPS), P.Text("abc", key="t")
-    s.add(text)
-    s.play(P.Rotate(text, .5))
-    s.play(text.animate.stretch(2, 0))
-    s.play(text[0].animate.apply_matrix([[1, .4], [0, 1]]))
-    s.to_wire()
+def test_a_letter_of_a_text_leans():
+    with using_measure_provider(TypesetToolProvider()):
+        s, text = P.Scene(fps=FPS), P.Text("abc", key="t")
+        s.add(text)
+        s.play(P.Rotate(text, .5))
+        s.play(text.animate.stretch(2, 0))
+        s.play(text[0].animate.apply_matrix([[1, .4], [0, 1]]))
+        s.to_wire()
 
 
 def test_a_value_turns_what_is_stretched_as_it_turns(pld_ir, tmp_path):
@@ -232,3 +235,118 @@ def test_what_an_updater_turns_is_stretched_as_it_then_stands(pld_ir, tmp_path):
         assert "updater" in str(e)
         return
     assert np.abs(got[:, 0]).max() > 2.
+
+
+# -- a turn, a stretch and a tilt, whatever plays them and in whatever order ---------------------------------------
+X, Z = np.array([1., 0, 0]), np.array([0, 0, 1.])
+
+
+def _rot(axis, a):
+    K = np.cross(np.eye(3), axis)
+    return np.eye(3) + np.sin(a) * K + (1 - np.cos(a)) * K @ K
+
+
+TURN, WIDE, DEEP, TIP = _rot(Z, .5), np.diag([2., 1, 1]), np.diag([1., 1, 2]), _rot(X, .8)
+
+
+class Tilt(Animation):
+    """Sets how its object is turned, whatever that was."""
+
+    def changes(self):
+        q = (np.sin(.4), 0., 0., np.cos(.4))
+        return [Change(self.mobjects[0].node, "rotation", lambda p, cur: q)]
+
+
+class Both(Animation):
+    """The changes of two chains."""
+
+    def __init__(self, *items):
+        super().__init__(*(m for x in items for m in x.mobjects))
+        self.items = items
+
+    def changes(self):
+        return [c for x in self.items for c in x.changes()]
+
+
+class Told(Figure):
+    def stretch_then_turn(self):
+        self.stretch(2, 0)
+        self.submobjects[0].rotate(.5, about_point=P.ORIGIN)
+        return self
+
+
+def _tiny(a, box):
+    box.node.scale = (1e-13, 2e-13, 1.)
+    return a.animate.rotate(.5)
+
+
+def _turned_first(a, box):
+    a.rotate(.8, axis=P.RIGHT)
+    return a.animate.stretch(2, 2)
+
+
+ENDS = {  # the play of a part `a` of the figure `box`, and what it makes of the sides of `a`
+    "groups in a Sequential": (lambda a, box: P.Sequential(P.AnimationGroup(a.animate.rotate(.5)), P.AnimationGroup(a.animate.stretch(2, 0))),
+                               WIDE @ TURN),
+    "a group": (lambda a, box: P.AnimationGroup(a.animate.rotate(.5), a.animate.stretch(2, 0)), WIDE @ TURN),
+    "a lagged group": (lambda a, box: P.AnimationGroup(a.animate.stretch(2, 0), a.animate.rotate(.5), lag_ratio=.5), TURN @ WIDE),
+    "one after the other": (lambda a, box: P.LaggedStart(a.animate.rotate(.5), a.animate.stretch(2, 0), lag_ratio=1), WIDE @ TURN),
+    "a Succession of a rate": (lambda a, box: P.Succession(a.animate.rotate(.5), a.animate.stretch(2, 0), rate_func=P.smooth), WIDE @ TURN),
+    "one amid the other": (lambda a, box: P.Parallel(a.animate.stretch(2, 0), a.animate.rotate(.5).at(.5)), TURN @ WIDE),
+    "a part stretched as its figure turns": (lambda a, box: P.Parallel(box.animate.rotate(.5), a.animate.stretch(2, 0)), TURN @ WIDE),
+    "a figure stretched, then its part turned, in one chain": (lambda a, box: box.animate.stretch_then_turn(), TURN @ WIDE),
+    "two chains one animation returns": (lambda a, box: Both(a.animate.rotate(.5), box.animate.stretch(2, 0)), WIDE @ TURN),
+    "a figure next to nothing in size": (_tiny, TURN),
+    "a tilt, then a turn": (lambda a, box: P.Sequential(Tilt(a), a.animate.rotate(.5)), TURN @ TIP),
+    "a tilt beside a turn": (lambda a, box: P.AnimationGroup(Tilt(a), a.animate.rotate(.5)), TURN @ TIP),
+    "a figure tilted, then its part turned": (lambda a, box: P.Sequential(Tilt(box), a.animate.rotate(.5)), TURN @ TIP),
+    "a tilt, then a stretch in depth": (lambda a, box: P.Sequential(Tilt(a), a.animate.stretch(2, 2)), DEEP @ TIP),
+    "tilted before the film, then stretched in depth": (_turned_first, DEEP),
+}
+
+
+@pytest.mark.parametrize("name", ENDS)
+def test_the_sides_end_as_the_maps_in_their_order_say(pld_ir, tmp_path, name):
+    s, a = P.Scene(fps=FPS), P.Polygon(*[[*c, 0] for c in CORNERS], key="a")
+    box = Told(a, P.Square(key="b").shift(P.RIGHT * 2))
+    s.add(box)
+    make, linear = ENDS[name]
+    play = make(a, box)
+    s.wait(1 / FPS)
+    s.play(play)
+    s.wait(1 / FPS)
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    before, after = (np.diff(ev.points("a", f)[::4][:3], axis=0) for f in (0, len(ev.frames) - 1))
+    np.testing.assert_allclose(after, before @ linear.T, rtol=0, atol=1e-6 * np.abs(before).max())
+
+
+STANDS = {"stretched": lambda box: box.rotate(.4).stretch(2, 0), "tilted": lambda box: box.rotate(.7, axis=P.RIGHT),
+          "tilted and stretched": lambda box: box.rotate(.7, axis=P.RIGHT).stretch(1.5, 1)}
+
+
+@pytest.mark.parametrize("make", [lambda m: P.Wiggle(m), lambda m: P.SpinInFromNothing(m, angle=2.), lambda m: P.Rotate(m, 1.),
+                                  lambda m: P.Rotate(m, 1., axis=P.UP), lambda m: P.Indicate(m), lambda m: P.GrowFromCenter(m)],
+                         ids=["Wiggle", "SpinInFromNothing", "Rotate", "Rotate out of the plane", "Indicate", "GrowFromCenter"])
+@pytest.mark.parametrize("which", ["the part", "the figure"])
+@pytest.mark.parametrize("stand", STANDS)
+def test_an_animation_of_a_figure_does_to_it_what_it_does_to_a_shape_by_itself(pld_ir, tmp_path, stand, which, make):
+    def shape():
+        return P.Polygon(*[[*c, 0] for c in CORNERS], key="a")
+
+    def film(name, figure):
+        s, a = P.Scene(fps=FPS), shape()
+        box = STANDS[stand](Figure(a)) if figure else a
+        s.add(box)
+        s.play(make(a if which == "the part" else box), run_time=1)
+        s.wait(1 / FPS)
+        (folder := tmp_path / name).mkdir()
+        ev = Evaluated(pld_ir.exe, s, folder)
+        return [ev.points("a", f)[::4][:3] for f in range(len(ev.frames))]
+
+    start = np.array(STANDS[stand](Figure(shape())).submobjects[0].get_vertices(), dtype=float)[:3]
+    middle = (start.min(0) + start.max(0)) / 2
+    for have, free in zip(film("figure", True), film("free", False), strict=True):
+        x, y = np.linalg.solve(np.diff(CORNERS, axis=0), np.diff(free, axis=0))  # a turn and an even size: of X, of Y
+        size = np.linalg.norm(x)
+        linear = np.array([x, y, np.cross(x, y) / size if size > 1e-9 else 0 * x]).T
+        np.testing.assert_allclose(have, middle + (start - middle) @ linear.T, atol=1e-6)
