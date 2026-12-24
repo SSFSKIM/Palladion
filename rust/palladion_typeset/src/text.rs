@@ -4,9 +4,10 @@ use kurbo::Affine;
 use typst::layout::{Frame, FrameItem, Point};
 use unicode_normalization::char::decompose_canonical;
 
-use crate::faces::{Family, Setting};
+use crate::faces::{Align, Family, Setting};
 use crate::frame::{self, Output};
 use crate::math::{MAX_SOURCE_BYTES, compile, page_setup};
+use crate::runs::{self, Run};
 use crate::world::{self, EM_PT, MINUS, SANS, TEXT_FAMILY};
 use crate::{ErrorKind, NONE, TextRequest, TsError, Typeset};
 
@@ -98,10 +99,31 @@ struct Piece {
     plain: bool,
 }
 
-/// The body that sets `text`: one string literal when no character is rewritten (the
-/// body text has always had), else literals between the calls that raise or lower the
-/// script characters' bases; with the pieces that map the document back to the source.
-fn body(text: &str, setting: &Setting) -> (String, Vec<Piece>) {
+/// A stretch of a text in one style: its bytes, and the run it is, or `None` where it has the text's own.
+type Stretch<'a> = (std::ops::Range<usize>, Option<&'a Run>);
+
+/// `text` cut where the style changes.
+fn stretches<'a>(text: &str, setting: &'a Setting) -> Result<Vec<Stretch<'a>>, TsError> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for run in &setting.runs {
+        let bytes = runs::bytes(text, &run.chars).map_err(|e| TsError::new(ErrorKind::Invalid, format!("text-runs: {e}")))?;
+        if at < bytes.start {
+            out.push((at..bytes.start, None));
+        }
+        at = bytes.end;
+        out.push((bytes, Some(run)));
+    }
+    if at < text.len() {
+        out.push((at..text.len(), None));
+    }
+    Ok(out)
+}
+
+/// The body that sets `text`: one string literal when no character is rewritten and no part has
+/// a style of its own (the body text has always had), else literals between the calls that raise or lower the
+/// script characters' bases and those that style the runs; with the pieces that map the document back to the source.
+fn body(text: &str, stretches: &[Stretch], t: &TextRequest, weight: u16, setting: &Setting) -> (String, Vec<Piece>) {
     let mut out = String::new();
     let mut pieces = Vec::new();
     let lit = |out: &mut String, pieces: &mut Vec<Piece>, s: &str, src: (u32, u32), plain: bool| {
@@ -110,28 +132,69 @@ fn body(text: &str, setting: &Setting) -> (String, Vec<Piece>) {
         out.push_str(&literal(s));
         pieces.push(Piece { doc: at..out.len(), src, plain });
     };
-    let mut run = 0;
-    for (i, c) in text.char_indices() {
-        let Some((kind, base)) = script_char_in(c, setting) else { continue };
-        if run < i {
-            lit(&mut out, &mut pieces, &text[run..i], (run as u32, i as u32), true);
+    for (bytes, run) in stretches {
+        let setting = run.map_or(setting, |r| &r.setting);
+        if let Some(r) = run {
+            out.push_str(&run_open(r, &text[bytes.clone()], t, weight));
         }
-        let src = (i as u32, (i + c.len_utf8()) as u32);
-        for (shift, chars) in script_pieces(kind, base) {
-            if let Some(k) = shift {
-                out.push_str(&shift_open(k));
+        let mut at = bytes.start;
+        for (i, c) in text[bytes.clone()].char_indices().map(|(i, c)| (bytes.start + i, c)) {
+            let Some((kind, base)) = script_char_in(c, setting) else { continue };
+            if at < i {
+                lit(&mut out, &mut pieces, &text[at..i], (at as u32, i as u32), true);
             }
-            lit(&mut out, &mut pieces, chars, src, false);
-            if shift.is_some() {
-                out.push_str("];");
+            let src = (i as u32, (i + c.len_utf8()) as u32);
+            for (shift, chars) in script_pieces(kind, base) {
+                if let Some(k) = shift {
+                    out.push_str(&shift_open(k));
+                }
+                lit(&mut out, &mut pieces, chars, src, false);
+                if shift.is_some() {
+                    out.push_str("];");
+                }
             }
+            at = i + c.len_utf8();
         }
-        run = i + c.len_utf8();
-    }
-    if run < text.len() {
-        lit(&mut out, &mut pieces, &text[run..], (run as u32, text.len() as u32), true);
+        if at < bytes.end {
+            lit(&mut out, &mut pieces, &text[at..bytes.end], (at as u32, bytes.end as u32), true);
+        }
+        if run.is_some() {
+            out.push_str("];");
+        }
     }
     (out, pieces)
+}
+
+/// The call that sets what follows it, up to `]`, in the style of run `r`, which holds `words`. It is
+/// shaped apart from what stands beside it whatever its style: a ligature does not cross its ends.
+fn run_open(r: &Run, words: &str, t: &TextRequest, weight: u16) -> String {
+    let (weight, italic) = (r.weight.unwrap_or(weight), r.italic.unwrap_or(t.italic));
+    let style = if italic { "italic" } else { "normal" };
+    let mut out = format!(
+        "#text(font: {}, weight: {weight}, style: \"{style}\", size: {}em, baseline: {}em",
+        fonts(&r.setting, weight, italic, words),
+        r.size,
+        -r.rise / r.size
+    );
+    for (what, said) in faced(&r.setting) {
+        out.push_str(&format!(", {what}: {said}"));
+    }
+    out.push_str(")[");
+    out
+}
+
+/// A setting's features and its places on its face's axes, as Typst's `text` takes them.
+fn faced(setting: &Setting) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    if !setting.features.is_empty() {
+        let on: Vec<String> = setting.features.iter().map(|(tag, v)| format!("\"{tag}\": {v}")).collect();
+        out.push(("features", format!("({})", on.join(", "))));
+    }
+    if !setting.axes.is_empty() {
+        let at: Vec<String> = setting.axes.iter().map(|(tag, v)| format!("\"{tag}\": {v:?}")).collect();
+        out.push(("variations", format!("({})", at.join(", "))));
+    }
+    out
 }
 
 fn setting(t: &TextRequest) -> Result<Setting, TsError> {
@@ -200,7 +263,7 @@ fn class(chars: impl Iterator<Item = char>) -> Option<String> {
     (!class.is_empty()).then_some(class)
 }
 
-fn document(t: &TextRequest, setting: &Setting, wrap: Option<f64>) -> Result<(String, Vec<Piece>), TsError> {
+fn document(t: &TextRequest, setting: &Setting, stretches: &[Stretch], wrap: Option<f64>) -> Result<(String, Vec<Piece>), TsError> {
     if t.text.len() > MAX_SOURCE_BYTES {
         return Err(TsError::new(
             ErrorKind::Limit,
@@ -212,7 +275,7 @@ fn document(t: &TextRequest, setting: &Setting, wrap: Option<f64>) -> Result<(St
         return Err(TsError::new(ErrorKind::Invalid, format!("weight {weight} is outside 1-1000")));
     }
     let style = if t.italic { "italic" } else { "normal" };
-    let (body, mut pieces) = body(t.text, setting);
+    let (body, mut pieces) = body(t.text, stretches, t, weight, setting);
     let wrap = match wrap {
         // zero is a layout's min-content measure: every break taken
         Some(w) if w.is_finite() && w >= 0.0 => Some(w),
@@ -240,17 +303,20 @@ fn document(t: &TextRequest, setting: &Setting, wrap: Option<f64>) -> Result<(St
         let height = setting.line_height.unwrap_or(MANIM_LINE_GAP);
         more = format!("#set text(top-edge: {cap}em)\n#set par(leading: {}em)\n", height - cap);
     }
-    if !setting.features.is_empty() {
-        let on: Vec<String> = setting.features.iter().map(|(tag, v)| format!("\"{tag}\": {v}")).collect();
-        more.push_str(&format!("#set text(features: ({}))\n", on.join(", ")));
-    }
-    if !setting.axes.is_empty() {
-        let at: Vec<String> = setting.axes.iter().map(|(tag, v)| format!("\"{tag}\": {v:?}")).collect();
-        more.push_str(&format!("#set text(variations: ({}))\n", at.join(", ")));
+    for (what, said) in faced(setting) {
+        more.push_str(&format!("#set text({what}: {said})\n"));
     }
     // its direction is that of its first letter, as Pango takes it and Unicode advises (UAX 9, P2)
     if t.text.chars().find(|c| c.is_alphabetic()).is_some_and(is_leftward) {
         more.push_str("#set text(dir: rtl)\n");
+    }
+    if let Some(align) = setting.align {
+        let side = match align {
+            Align::Left => "left",
+            Align::Center => "center",
+            Align::Right => "right",
+        };
+        more.push_str(&format!("#set align({side})\n"));
     }
     let head = format!(
         "{}#set smartquote(enabled: false)\n#set text(font: {}, weight: {weight}, style: \"{style}\")\n{more}",
@@ -277,15 +343,16 @@ pub(crate) fn wrap_slack(w: f32) -> f32 {
     (w.abs() * 2e-7).max(1e-4)
 }
 
-/// First baseline (page y, pt) and the right end of the longest line.
-fn metrics(f: &Frame, at: Point, first: &mut Option<f64>, right: &mut f64) {
+/// First baseline (page y, pt), and the left and right ends of what the lines reach.
+fn metrics(f: &Frame, at: Point, first: &mut Option<f64>, left: &mut f64, right: &mut f64) {
     for (p, it) in f.items() {
         let pos = at + *p;
         match it {
-            FrameItem::Group(g) => metrics(&g.frame, pos, first, right),
+            FrameItem::Group(g) => metrics(&g.frame, pos, first, left, right),
             FrameItem::Text(t) => {
                 let y = pos.y.to_pt();
                 *first = Some(first.map_or(y, |b: f64| b.min(y)));
+                *left = left.min(pos.x.to_pt());
                 *right = right.max((pos.x + t.width()).to_pt());
             }
             _ => {}
@@ -300,14 +367,17 @@ pub(crate) fn typeset(t: &TextRequest) -> Result<Typeset, TsError> {
 /// Typeset text at a wrap width in em (`None`: unwrapped).
 pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, TsError> {
     let setting = setting(t)?;
-    let (doc, pieces) = document(t, &setting, wrap)?;
+    let stretches = stretches(t.text, &setting)?;
+    let (doc, pieces) = document(t, &setting, &stretches, wrap)?;
     let leftward = t.text.chars().any(is_leftward);
     let w = world::shared().text_world(&setting, doc);
     let doc = compile(&w)?;
     let page = &doc.pages()[0].frame;
     let mut first = None;
-    let mut right = 0.0f64;
-    metrics(page, Point::zero(), &mut first, &mut right);
+    let (mut left, mut right) = (f64::INFINITY, 0.0f64);
+    metrics(page, Point::zero(), &mut first, &mut left, &mut right);
+    // lines that stand to one another are as wide together as the longest, however wide the room is
+    let left = if setting.align.is_some() && left.is_finite() { left } else { 0.0 };
     // The highest run is not on the first line's baseline where it is a raised script, or a mark
     // that its face stands over a letter or over another mark: the box or block that holds the text
     // states that line's.
@@ -319,7 +389,7 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
         }
     }
     let base = first.unwrap_or(0.0);
-    let origin = Point::new(typst::layout::Abs::zero(), typst::layout::Abs::pt(base));
+    let origin = Point::new(typst::layout::Abs::pt(left), typst::layout::Abs::pt(base));
     let mut raw = Vec::new();
     frame::collect(page, Affine::IDENTITY, &Output { origin, em: EM_PT, tex: false }, &mut raw).map_err(|e| match setting.files() {
         // a face of the author's is named, since another file may have the character
@@ -327,7 +397,7 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
         None => e,
     })?;
     let height = page.height().to_pt();
-    let mut ts = Typeset::new(right / EM_PT, base / EM_PT, (height - base) / EM_PT);
+    let mut ts = Typeset::new((right - left) / EM_PT, base / EM_PT, (height - base) / EM_PT);
     // a glyph's span names the literal it was set from, and its place in that text
     let spans = crate::math::span_table(&w);
     let by_doc: std::collections::HashMap<_, _> = pieces.iter().map(|p| (p.doc.clone(), p)).collect();
@@ -346,8 +416,28 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
         // in the order it is read, not the one its runs stand in from left to right
         placed.sort_by_key(|(_, source)| source.map_or(u32::MAX, |s| s.0));
     }
+    let marks = setting.marks.iter().map(|m| {
+        let bytes = runs::bytes(t.text, &m.chars).map_err(|e| TsError::new(ErrorKind::Invalid, format!("text-decoration: {e}")))?;
+        let within = |r: &std::ops::Range<usize>| r.start <= bytes.start && bytes.end <= r.end;
+        // it follows the run it is within, or the line
+        let of = stretches.iter().find(|(b, _)| within(b)).and_then(|(_, r)| *r);
+        let held: Vec<_> = placed.iter().filter_map(|(item, source)| {
+            let at = source.filter(|s| bytes.contains(&(s.0 as usize)))?.0 as usize;
+            let run = stretches.iter().find(|(b, _)| b.contains(&at)).and_then(|(_, r)| *r);
+            Some((item, if of.is_some() { 0.0 } else { run.map_or(0.0, |r| r.rise) }))
+        }).collect();
+        let (letters, rises): (Vec<_>, Vec<_>) = held.into_iter().unzip();
+        let (face, scale) = of.map_or((&setting, 1.0), |r| (&r.setting, r.size));
+        Ok((m.item(&letters, &rises, face, scale), (bytes.start as u32, bytes.end as u32)))
+    }).collect::<Result<Vec<_>, TsError>>()?;
     for (item, source) in placed {
         ts.push(item, NONE, source);
+    }
+    // after every letter, so that a letter has the same number with them and without
+    for (item, source) in marks {
+        if let Some(item) = item {
+            ts.push(item, NONE, Some(source));
+        }
     }
     Ok(ts)
 }

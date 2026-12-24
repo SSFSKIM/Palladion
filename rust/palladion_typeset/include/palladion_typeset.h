@@ -77,6 +77,27 @@
  *     OpenType features by tag, on where no number follows.
  *   line-height: 1.2
  *     From one line's baseline to the next, in em; 0.975 where it is not said.
+ *   text-align: center
+ *     How the lines stand to one another, left, center or right: along the longest of them, which
+ *     begins at 0 however wide the room is that a wrap width gives. Where it is not said a line
+ *     begins at the left, or at the right in a script written from there.
+ *   text-runs: "font-weight: 700; font-family: 'Noto Sans'" 4 8, "font-size: 0.7; baseline-shift: 0.35" 9 10
+ *     Characters in a style of their own, each run by its first character and the one after its
+ *     last, in order and none within another. A run states what differs from the text: font-family,
+ *     font-feature-settings and font-variation-settings as above, in quotes of the other kind (a
+ *     family has features and axes of its own), font-weight, font-style (normal, italic), font-size
+ *     and baseline-shift (up) in the text's em. A raised or lowered run moves no line; a larger one
+ *     stands on the same baseline and takes the height it needs. No ligature crosses a run's end,
+ *     so a run with no style, "", parts one.
+ *   text-decoration: "underline" 4 20, "line-through double" 22 25
+ *     Lines along characters: underline, overline or line-through, single, double or wavy, where
+ *     the face puts them and as thick. Each is one item flagged PLD_TS_ITEM_RULE after the text's
+ *     letters, in this order, with the source range of its characters, and one outline of a piece
+ *     for each line of the text they stand on, so a text has the same items on whatever lines it
+ *     is set. Along a part of one run it follows the run's size and height, else the text's.
+ * Characters are counted from 0 as Unicode scalar values of the request's text: not its bytes, and
+ * not the glyphs drawn (a line end counts as the space it stands for). What begins or ends inside a
+ * grapheme cluster, a letter and the mark over it, or past the text's end, is refused by name.
  * Only font-family is required. A glyph with a picture and no outline, as emoji have, fails the
  * request with PLD_TS_ERR_GLYPH.
  *

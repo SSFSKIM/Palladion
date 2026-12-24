@@ -14,6 +14,7 @@ typesets.
 - `src/faces.rs` — the author's own font files, given by their digests (`pld_typeset_add_font`) and named in a
   text's font string with its features, axes and line distance (the header, Fonts). A given file stays for the
   process's life.
+- `src/runs.rs` — the same string's alignment, styles of parts of the text, and lines along them, by characters.
 - `src/texpar.rs`, `src/tfm.rs` — a `Tex` (`PLD_TS_TEX`) as LaTeX's paragraph in Manim's
   environment: text set from cmr's TFM files as TeX sets it, each `$…$` a math list in text
   style, lines broken by `src/paragraph.rs`; Manim's group markers end control words,
