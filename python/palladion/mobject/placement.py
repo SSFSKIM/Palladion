@@ -861,13 +861,17 @@ class Placement:
         if np.all(curr_vect == 0):
             raise ValueError("put_start_and_end_on: the start and the end coincide, so there is no direction "
                              "to turn (Manim collapses the points to the start)")
-        target_vect = _numbers(end - start, "put_start_and_end_on")
-        axis = (mm.normalize(np.cross(curr_vect, target_vect))
-                if np.linalg.norm(np.cross(curr_vect, target_vect)) != 0 else C.OUT)
-        self.scale(np.linalg.norm(target_vect) / np.linalg.norm(curr_vect), about_point=curr_start)
-        self.rotate(mm.angle_between_vectors(curr_vect, target_vect), about_point=curr_start, axis=axis)
+        size, angle, axis = mm.onto_ends(curr_start, curr_end, start, end)
+        if self._put_at_once(curr_start, start, size, angle, axis):
+            return self
+        self.scale(size, about_point=curr_start)
+        self.rotate(angle, about_point=curr_start, axis=axis)
         self.shift(start - curr_start)
         return self
+
+    def _put_at_once(self, curr_start, start, size, angle, axis) -> bool:
+        """Whether the three edits of `put_start_and_end_on` were made as one: a path's to say (`VMobject`)."""
+        return False
 
     def _put_start_and_end_on_expressions(self, curr_start, curr_end, start, end) -> Placement:
         """Manim's scale about the start, turn and shift, where an end or the path is an

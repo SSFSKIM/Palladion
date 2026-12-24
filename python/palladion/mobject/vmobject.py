@@ -59,6 +59,8 @@ their identity across edits of the scene.
 
 from __future__ import annotations
 
+from math import isfinite
+
 import numpy as np
 
 from palladion import expr as X
@@ -176,7 +178,7 @@ def _level(P, L, T, about) -> tuple:
     return P, L, T, about
 
 
-def _straight(starts, ends, dtype=float) -> np.ndarray:
+def straight(starts, ends, dtype=float) -> np.ndarray:
     """The curves that run straight from each of `starts` to its one of `ends`: four points each."""
     points = np.empty((4 * len(starts), 3), dtype=dtype)
     for i, t in enumerate(_THIRDS):
@@ -197,7 +199,7 @@ def closed_corners(groups) -> np.ndarray | None:
     first = np.cumsum([0] + [len(a) for a in arrays])
     after = np.arange(1, len(starts) + 1)
     after[first[1:] - 1] = first[:-1]
-    return _straight(starts, starts[after])
+    return straight(starts, starts[after])
 
 
 def _mixes_z(L) -> bool:
@@ -291,6 +293,7 @@ _EDITED_BY = ("apply_points_function_about_point", "set_anchors_and_handles", "_
               "_geo_skip", "_geometry_children", "_carries", "_shift_own", "_affine_own", "_shift_in", "_affine_in",
               "_set_points", "_admit", "_fold", "_clear_transform", "_in_layout", "_move_translation", "_view", "_points",
               "_T", "_equation")
+_PUT_BY = ("scale", "rotate", "shift", "rotate_sheen_direction")  # what `put_start_and_end_on` is made of
 _OWN_WAY: dict[tuple, bool] = {}  # (class, names) -> whether it answers one of them its own way
 
 
@@ -807,6 +810,14 @@ class VMobject(VectorFamily, Mobject):
         return self._pts.dtype != object and not self._submobjects and self.node.parent is None \
             and self.node.is_unplaced() and not _own_way(type(self), _EDITED_BY)
 
+    def _put_at_once(self, curr_start, start, size, angle, axis) -> bool:
+        if _IN_CALL or not self._takes_points() or _own_way(type(self), _PUT_BY):
+            return False
+        _guard_edit(self)
+        self._set_points(mm.put_on_ends(self._pts, curr_start, start, size, angle, axis), breaks=self._breaks)
+        self.rotate_sheen_direction(float(angle), axis)
+        return True
+
     # -- the primitives of placement ---------------------------------------------------
     def _carries(self) -> bool:  # the path's own points: a clip on the node does not change how many
         return len(self._pts) > 0
@@ -1096,7 +1107,7 @@ class VMobject(VectorFamily, Mobject):
         end_corners = points
         if objects:  # Manim's interpolation, keeping the corners' expression objects
             start_corners, end_corners = start_corners.view(Vector), np.asarray(end_corners).view(Vector)
-        new_points = _straight(start_corners, end_corners, object if objects else float)
+        new_points = straight(start_corners, end_corners, object if objects else float)
         # Manim drops a new path's lone start first; here the whole result is admitted at
         # once, so a refused corner leaves the path as it was.
         return self._set_points(np.concatenate([np.asarray(self._started()), np.asarray(new_points)]), keep=True)
@@ -1193,6 +1204,9 @@ class VMobject(VectorFamily, Mobject):
         p0, p1 = np.asarray(p0), np.asarray(p1)
         if _objects(p0) or _objects(p1):
             return _same(p0, p1, 3, self.tolerance_for_point_equality, alias=self._alias)
+        if p0.shape == p1.shape == (3,) and p0.dtype == p1.dtype == np.float64:  # `np.allclose`, by hand
+            return all([abs(a - b) <= self.tolerance_for_point_equality + 1.0e-5 * abs(b) and isfinite(b) or a == b
+                        for a, b in zip(p0.tolist(), p1.tolist())])
         return np.allclose(p0, p1, atol=self.tolerance_for_point_equality)
 
     def consider_points_equals_2d(self, p0, p1) -> bool:
@@ -1229,16 +1243,27 @@ class VMobject(VectorFamily, Mobject):
         return self._gen_subpaths_from_points(
             points, lambda n: not self.consider_points_equals_2d(points[n - 1], points[n]))
 
+    def _parted(self, points: np.ndarray) -> list:
+        """The first point of each curve of the numbers `points` that does not start where the last ended:
+        `consider_points_equals` (`np.allclose`) of every joint at once."""
+        ends, starts = points[3:-1:4], points[4::4]
+        with np.errstate(invalid="ignore"):
+            met = (np.abs(ends - starts) <= self.tolerance_for_point_equality + 1.0e-5 * np.abs(starts)) \
+                & np.isfinite(starts) | (ends == starts)
+        return (4 * np.flatnonzero(~met.all(axis=1)) + 4).tolist()
+
     def _subpath_spans(self) -> list:
         """Manim's subpaths of the path's own points, as (start, end) index pairs: split
         where a curve does not start where the last ended (3D)."""
         # an expression path's own points, whose values its aliases name; a constant path's as read
         P = self._pts if self._expression_path else self._outline
-        if P.dtype == object and type(self).consider_points_equals is VMobject.consider_points_equals:
+        if type(self).consider_points_equals is not VMobject.consider_points_equals:
+            split = [n for n in range(4, len(P), 4) if not self.consider_points_equals(P[n - 1], P[n])]
+        elif P.dtype == object:
             rows, tol = P.tolist(), self.tolerance_for_point_equality
             split = [n for n in range(4, len(P), 4) if not _same(rows[n - 1], rows[n], 3, tol, alias=self._alias)]
         else:
-            split = [n for n in range(4, len(P), 4) if not self.consider_points_equals(P[n - 1], P[n])]
+            split = self._parted(P)
         if self._breaks:
             split = sorted(set(split).union(self._breaks))
         bounds = [0, *split, len(P)]

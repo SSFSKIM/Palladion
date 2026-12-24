@@ -24,14 +24,15 @@ import numpy as np
 
 from palladion.core.nodes import FILL_RULES
 from palladion.mobject import VGroup, VMobject
+from palladion.mobject import manim_math as mm
 from palladion.mobject.values import pack, static
-from palladion.mobject.vmobject import closed_corners
+from palladion.mobject.vmobject import closed_corners, straight
 from palladion.theme.colors import BLUE, WHITE
 from palladion.theme.constants import DL, DOWN, DR, RIGHT, TAU, UL, UR
 
 from ._params import _follows, classified
-from ._space import adjacent_n_tuples, adjacent_pairs, angle_between, cross, regular_vertices, sign, times, unit
-from .arc import ArcBetweenPoints
+from ._space import adjacent_n_tuples, adjacent_pairs, angle_between, cross, regular_vertices, sign, times, unit, varies
+from .arc import ArcBetweenPoints, arc_between
 
 
 class Polygram(VMobject):
@@ -73,7 +74,7 @@ class Polygram(VMobject):
         new_points: list = []
         for vertex_group in self.get_vertex_groups():
             vertex_group = pack(vertex_group)  # numbers as float64; with an expression, a `Vector`
-            arcs = []
+            corners = []  # each arc's start, end and angle
             # A list of radii is repeated to the number of vertices.
             if isinstance(radius, (int, float)):
                 radius_list = [radius] * len(vertex_group)
@@ -90,9 +91,13 @@ class Polygram(VMobject):
                 # Length cut off each side, and which way to turn.
                 cut_off_length = current_radius * np.tan(angle / 2)
                 turn_sign = sign(cross(vect1, vect2)[2])
-                arc = ArcBetweenPoints(v2 - times(unit_vect1, cut_off_length), v2 + times(unit_vect2, cut_off_length),
-                                       angle=turn_sign * angle, num_components=components_per_rounded_corner)
-                arcs.append(arc)
+                corners.append((v2 - times(unit_vect1, cut_off_length), v2 + times(unit_vect2, cut_off_length),
+                                turn_sign * angle))
+            if type(components_per_rounded_corner) is int and not varies(corners):
+                new_points.extend(_corners_of_numbers(corners, evenly_distribute_anchors, components_per_rounded_corner))
+                continue
+            arcs = [ArcBetweenPoints(start, end, angle=turn, num_components=components_per_rounded_corner)
+                    for start, end, turn in corners]
             if evenly_distribute_anchors:
                 # Arcs of zero length have no curves worth counting.
                 nonzero_length_arcs = [arc for arc in arcs if len(arc.points) > 4]
@@ -115,6 +120,25 @@ class Polygram(VMobject):
                 new_points.extend(line.points)
         self.set_points(np.array(new_points))
         return self
+
+
+def _corners_of_numbers(corners, evenly_distribute_anchors: bool, num_components: int) -> np.ndarray:
+    """`Polygram.round_corners` of one vertex group of numbers: the points of its arcs and of the lines between them."""
+    arcs = [arc_between(start, end, turn, num_components) for start, end, turn in corners]
+    if evenly_distribute_anchors:
+        curved = [arc for arc in arcs if len(arc) > 4]
+        average = 1.0
+        if curved:
+            lengths = [sum(np.sum(p) for p in mm.length_pieces(arc.reshape(-1, 4, 3))) for arc in curved]
+            average = sum(lengths) / (sum(map(len, curved)) / 4)
+    pieces = []
+    for arc, after in adjacent_pairs([arcs[-1], *arcs[:-1]]):
+        line = straight(arc[-1:], after[:1])
+        if evenly_distribute_anchors:
+            added = ceil(float(np.linalg.norm(line[0] - line[-1])) / average)
+            line = mm.bezier_remap(line.reshape(1, 4, 3), 1 + added).reshape(-1, 3)
+        pieces += arc, line
+    return np.concatenate(pieces)
 
 
 class Polygon(Polygram):

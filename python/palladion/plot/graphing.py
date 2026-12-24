@@ -1010,6 +1010,10 @@ class GraphMethods:
             ys = [function(t) for t in ts]
             if all(_plain(y) for y in ys):
                 return points(ts, ys)
+            traced = [isinstance(y, X.Expr) and y.type == X.Type.F64 for y in ys]
+            if type(self.y_axis.scaling) is LinearBase and all(t or _plain(y) for t, y in zip(traced, ys)) and \
+                    (values := X._numbers(ys)) is not None:  # constant expressions among them
+                return points(ts, values, np.array(traced))
             out = [self.coords_to_point(t, y) for t, y in zip(ts, ys, strict=True)]
             return [p if contains_expr(p) else np.asarray(p) for p in out]  # as ParametricFunction's function
 

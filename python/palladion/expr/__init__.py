@@ -1092,8 +1092,17 @@ def _sampled_value(t: SampledTable, c: int, x) -> np.float64:
 def _evaluate(e: Expr) -> float:
     """The value of an expression with no free variable (time, inputs, parameters
     and loop leaves bound inside their loops only)."""
-    with np.errstate(all="ignore"):
-        return float(_Eval().value(e, None))
+    got = _NODES.evaluated([e], _Shared())
+    if got is None:  # it reads something: the rules say what is missing
+        with np.errstate(all="ignore"):
+            return float(_Eval().value(e, None))
+    return got[0]
+
+
+def _numbers(values: list) -> list[float] | None:
+    """`float(v)` of each of `values`, numbers and expressions, all at once; None where one is an expression that varies
+    or is no number a float holds exactly."""
+    return _NODES.evaluated(values, _Shared())
 
 
 class _Eval:
@@ -1137,6 +1146,21 @@ class _Eval:
                 states = [self.value(a, inner) for a in e.args[m:]]
             memo[key] = states
         return states
+
+
+class _Shared:
+    """What `_nodes.evaluated` asks of the constant expressions it does not work out, one table of values for them all."""
+
+    __slots__ = ("run",)
+
+    def __init__(self) -> None:
+        self.run = None
+
+    def __call__(self, e: Expr) -> float:
+        if self.run is None:
+            self.run = _Eval()
+        with np.errstate(all="ignore"):
+            return float(self.run.value(e, None))
 
 
 class Graph(_NODES.Graph):

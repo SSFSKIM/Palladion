@@ -6,7 +6,7 @@ made beside this very file (it carries the file's SHA-256), else this module, wi
 (`report()`). $PALLADION_EXPR_NODES overrides the choice: `python`, or `compiled`, which refuses to run without it.
 
 Both have `Node`, the base class of `Expr`, with the operators whose operands are numbers; the functions `const`, `lift`,
-`f64`, `boolean`, `unary`, `binary` and `compare`; `pairwise`, `folded`, `reads_in` and `packed`, over whole lists; `Graph`,
+`f64`, `boolean`, `unary`, `binary` and `compare`; `pairwise`, `folded`, `reads_in`, `packed` and `evaluated`, over whole lists; `Graph`,
 the base class of `palladion.expr.Graph`; and `setup`, called with `Expr` once it is made. What needs numpy or the
 author's file stays in `palladion.expr`, for both: `slow_lift` and `slow_operator` below.
 """
@@ -285,6 +285,22 @@ def packed(rows: list, width: int):
         return None
     ints = float not in kinds
     return bytearray(array.array("q" if ints else "d", values).tobytes()), ints, in_rows
+
+
+def evaluated(values: list, other) -> list | None:
+    """Each of `values` as a float: a number as itself, an expression that reads nothing by its operations' rules
+    (`palladion.expr._EVAL`), `other(e)` giving the value of one this module does not work out. None where one is an
+    expression that varies, or neither an expression nor a number a float holds."""
+    out = []
+    for v in values:
+        if isinstance(v, Expr):
+            if v.has_time or v.has_param or v.has_loop:
+                return None
+            v = other(v)
+        elif not (isinstance(v, float) or type(v) is int and -2**53 <= v <= 2**53):
+            return None
+        out.append(float(v))
+    return out
 
 
 class Graph:

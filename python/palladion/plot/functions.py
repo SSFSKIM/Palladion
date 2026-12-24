@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import math
 from fractions import Fraction
+from itertools import chain
 from typing import Callable
 
 import numpy as np
@@ -97,6 +98,24 @@ def _flat(points) -> bool:
     then the rows `_planar` would give."""
     return (type(points) is np.ndarray and points.dtype == np.float64 and points.ndim == 2 and points.shape[1] == 3
             and not np.any(points[:, 2] != 0))
+
+
+def _sampled(function):
+    """`ts -> points`, `function` called once a parameter, in order: an (n, 3) float array where every point is numbers
+    and constant expressions, evaluated together; else each as `ParametricFunction` keeps it."""
+    def points(ts):
+        made = [function(t) for t in ts]
+        if made and all([isinstance(p, np.ndarray) and p.dtype == np.float64 and p.shape == (3,) for p in made]):
+            return np.array(made)
+        width = len(made[0]) if made and type(made[0]) in (tuple, list) else 0
+        if width in (2, 3) and all([type(p) in (tuple, list) and len(p) == width for p in made]):
+            rows = X._numbers(list(chain.from_iterable(made)))
+            if rows is not None:
+                rows = np.array(rows).reshape(-1, width)
+                return rows if width == 3 else np.column_stack([rows, np.zeros(len(rows))])
+        return [p if contains_expr(p) else np.asarray(p) for p in made]
+
+    return points
 
 
 def _planar_rows(out, n: int, name: str):
@@ -268,6 +287,8 @@ class ParametricFunction(Mobject):
         # `_held(ts)`: the function at each of many parameters at once, rows bit for bit
         # `self.function`'s, for the samples taken while the curve is made (a plot's, its
         # axes read once: `graphing.py` `_plot`). Not kept: a later call reads the axes anew.
+        if _held is None and not use_vectorized:
+            _held = _sampled(function)
         node = self._curve_node(samples, key, None if use_vectorized else _held)
         if isinstance(function, _PathCapture):
             self._path_data = function.finish(node)

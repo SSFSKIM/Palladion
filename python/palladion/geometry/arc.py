@@ -46,7 +46,9 @@ import numpy as np
 from palladion import expr as X
 from palladion.expr import Expr
 from palladion.mobject import VGroup, VMobject
+from palladion.mobject.manim_math import onto_ends, put_on_ends, rotation_matrix
 from palladion.mobject.values import Vector, as_point, in_plane
+from palladion.mobject.vmobject import _interleave, straight
 from palladion.theme.colors import BLACK, BLUE, RED, WHITE
 from palladion.theme.constants import (DEFAULT_ARROW_TIP_LENGTH, DEFAULT_DOT_RADIUS, LEFT, ORIGIN, OUT, PI, RIGHT,
                                        SMALL_BUFF, TAU, UP)
@@ -119,6 +121,54 @@ def _arc_between(start, end, angle, n: int):
     t = Vector(end) - Vector(start)
     along, across = Vector([t[0], t[1], 0.0]), Vector([-t[1], t[0], 0.0])
     return np.array([list(Vector(start) + along * x + across * y) for x, y in rel], dtype=object).view(Vector)
+
+
+def _unit_arc(start_angle, angle, num_components: int) -> tuple:
+    """Manim's arc of the unit circle about the origin: its curves' anchors and handles."""
+    angles = _linspace(start_angle, start_angle + angle, num_components)
+    if isinstance(angles, np.ndarray):  # Manim's arithmetic
+        anchors = np.array([np.cos(a) * RIGHT + np.sin(a) * UP for a in angles])
+    else:  # the same on `Vector`s, which add no node for a factor of 0 or 1
+        anchors = np.array([Vector(RIGHT) * np.cos(a) + Vector(UP) * np.sin(a) for a in angles],
+                           dtype=object).view(Vector)
+    # The tangent vectors are rotations of the anchors by a quarter turn.
+    d_theta = angle / (num_components - 1.0)
+    tangent_vectors = np.zeros(anchors.shape, dtype=anchors.dtype).view(type(anchors))
+    tangent_vectors[:, 1] = anchors[:, 0]
+    tangent_vectors[:, 0] = -anchors[:, 1]
+    factor = 4 / 3 * np.tan(d_theta / 4)
+    handles1 = anchors[:-1] + tangent_vectors[:-1] * factor
+    handles2 = anchors[1:] - tangent_vectors[1:] * factor
+    return anchors[:-1], handles1, handles2, anchors[1:]
+
+
+_REAL = frozenset((int, float, np.float64))
+_UNIT_ARCS: dict[tuple, np.ndarray] = {}  # by start angle, angle and number of components: `_arc_of_numbers`
+
+
+def _arc_of_numbers(start_angle, angle, num_components: int, radius=1.0, centre=ORIGIN) -> np.ndarray:
+    """The points of an `Arc` of numbers: the arc of the unit circle, which many shapes share, scaled about the origin
+    and shifted."""
+    given = start_angle, angle, num_components
+    unit = _UNIT_ARCS.get(given)
+    if unit is None:
+        unit = _interleave(*_unit_arc(*given))
+        if np.isfinite(unit).all():  # else each says what numpy says of it
+            if len(_UNIT_ARCS) >= 1024:
+                _UNIT_ARCS.clear()
+            _UNIT_ARCS[given] = unit
+    origin = np.asarray(ORIGIN, dtype=float)
+    points = float(radius) * (unit - origin)
+    points += origin
+    return points + centre.astype(float)
+
+
+def arc_between(start, end, angle, num_components: int) -> np.ndarray:
+    """The points of `ArcBetweenPoints(start, end, angle, num_components=...)` of numbers, without the object."""
+    points = straight(LEFT[None], RIGHT[None]) if angle == 0 else _arc_of_numbers(0, angle, num_components)
+    if np.all(points[0] == points[-1]):
+        return ArcBetweenPoints(start, end, angle, num_components=num_components).points  # which says that it can't be
+    return put_on_ends(points, points[0], start, *onto_ends(points[0], points[-1], start, end))
 
 
 class TipableVMobject(VMobject):
@@ -297,8 +347,7 @@ class TipableVMobject(VMobject):
         return float(np.linalg.norm(start - end))
 
 
-_REAL = frozenset((int, float, np.float64))
-_UNIT_ARCS: dict[tuple, np.ndarray] = {}  # by start angle, angle and number of components: `_set_pre_positioned_points`
+_QUARTER_TURN = rotation_matrix(TAU / 4, OUT)
 
 
 class Arc(TipableVMobject):
@@ -344,18 +393,7 @@ class Arc(TipableVMobject):
                 or any([getattr(type(self), n) is not getattr(TipableVMobject, n) for n in ("scale", "shift")])
                 or type(self)._set_pre_positioned_points is not Arc._set_pre_positioned_points):
             return False
-        unit = _UNIT_ARCS.get(given)
-        if unit is None:
-            self._set_pre_positioned_points()
-            unit = self._pts
-            if np.isfinite(unit).all():  # else each says what numpy says of it
-                if len(_UNIT_ARCS) >= 1024:
-                    _UNIT_ARCS.clear()
-                _UNIT_ARCS[given] = unit
-        origin = np.asarray(ORIGIN, dtype=float)
-        points = float(self.radius) * (unit - origin)
-        points += origin
-        self._set_points(points + centre.astype(float))
+        self._set_points(_arc_of_numbers(*given, self.radius, centre))
         return True
 
     def _set_pre_positioned_points(self) -> None:
@@ -371,21 +409,7 @@ class Arc(TipableVMobject):
             c, s = np.cos(start_angle), np.sin(start_angle)
             self.apply_matrix(np.array([[c, -s], [s, c]], dtype=object), about_point=ORIGIN)
             return
-        angles = _linspace(self.start_angle, self.start_angle + self.angle, self.num_components)
-        if isinstance(angles, np.ndarray):  # Manim's arithmetic
-            anchors = np.array([np.cos(a) * RIGHT + np.sin(a) * UP for a in angles])
-        else:  # the same on `Vector`s, which add no node for a factor of 0 or 1
-            anchors = np.array([Vector(RIGHT) * np.cos(a) + Vector(UP) * np.sin(a) for a in angles],
-                               dtype=object).view(Vector)
-        # The tangent vectors are rotations of the anchors by a quarter turn.
-        d_theta = self.angle / (self.num_components - 1.0)
-        tangent_vectors = np.zeros(anchors.shape, dtype=anchors.dtype).view(type(anchors))
-        tangent_vectors[:, 1] = anchors[:, 0]
-        tangent_vectors[:, 0] = -anchors[:, 1]
-        factor = 4 / 3 * np.tan(d_theta / 4)
-        handles1 = anchors[:-1] + tangent_vectors[:-1] * factor
-        handles2 = anchors[1:] - tangent_vectors[1:] * factor
-        self.set_anchors_and_handles(anchors[:-1], handles1, handles2, anchors[1:])
+        self.set_anchors_and_handles(*_unit_arc(self.start_angle, self.angle, self.num_components))
 
     def get_arc_center(self, warning: bool = True) -> np.ndarray:
         """The centre, from the normals at the first curve's two anchors."""
@@ -414,8 +438,8 @@ class Arc(TipableVMobject):
             return np.copy(a1)
         t1 = h1 - a1
         t2 = h2 - a2
-        n1 = rotate_vector(t1, TAU / 4)
-        n2 = rotate_vector(t2, TAU / 4)
+        n1 = _QUARTER_TURN @ t1  # `rotate_vector`'s
+        n2 = _QUARTER_TURN @ t2
         try:
             return line_intersection(line1=(a1, a1 + n1), line2=(a2, a2 + n2))
         except Exception:
