@@ -213,7 +213,11 @@ bool has_glass(const void* frame) {
   const auto& v = regions::FrameContext::from(frame).producers.view->view3d;
   return !v.translucent.empty() || !v.glyphs.empty();
 }
-const CardPictures* pictures_of(const void* frame) { return regions::FrameContext::from(frame).producers.view->pictures.get(); }
+// Null too where none of its cards shows anything in either view: then no product is an input, and the node has no slot for them.
+const CardPictures* pictures_of(const void* frame) {
+  const CardPictures* all = regions::FrameContext::from(frame).producers.view->pictures.get();
+  return all && all->products() ? all : nullptr;
+}
 // Its layer is made of lists, of cards' pictures, or of both.
 bool has_layer(const void* frame) { return has_glass(frame) || pictures_of(frame); }
 // Whether a surface given as a formula has another shape at another step.

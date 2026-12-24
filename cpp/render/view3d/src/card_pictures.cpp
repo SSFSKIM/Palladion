@@ -207,13 +207,17 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
       }
     } else {
       bool any = false;
+      const std::size_t named = out->layers.names.size(), viewed = out->layers.views.size();
       for (const Placed& p : at[c]) {
         auto view = p.seen ? out->layers.lay(content, p.to, 1, int(width), int(height), resources, cells) : std::make_shared<const coverage2d::LayerView>(0);
         if (!view) break;
         any = any || !view->parts.empty();
         read.push_back(read_kept(std::move(view), p.to, width, height));
       }
-      if (read.size() < steps.size()) continue;
+      if (read.size() < steps.size()) {  // one of the views can't read it: its parts are no one's
+        out->layers.names.resize(named), out->layers.views.resize(viewed);
+        continue;
+      }
       if (any) out->contents.push_back(content);
     }
     out->pictured[c] = true, ++taken;
