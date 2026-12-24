@@ -1,6 +1,6 @@
 """seen.py FRAME... --only NAME,...: what a viewer sees of each form's error in a paused frame, by ColorVideoVDP as
 perf/c11/stretch.py asks it (branch c11/run-50): 10 is no difference, 9.75 the design's floor. The whole picture; the tile of 90
-where it is lowest; and the same of the tiles alone that open the second view today."""
+where it is lowest; the same of the tiles alone that open the second view today; and the next three lowest that don't touch it."""
 import sys, numpy as np, torch, pycvvdp
 from pycvvdp.display_model import vvdp_display_geometry, vvdp_display_photo_eotf
 from look import load, kinds
@@ -26,4 +26,8 @@ for f in args:
                 if np.abs(x[at] - truth[at]).max() < 1: continue
                 rows.append((score(tile, x[at], truth[at]), (int(cx), int(cy)), both[at].mean() > .1))
         low, moved = min(rows), min([r for r in rows if r[2]], default=(10., None, 1))
-        print(f'  {n:6s} {score(whole, x, truth):6.3f}  {low[0]:6.3f} {low[1]}  {moved[0]:6.3f} {moved[1]}', flush=True)
+        apart = []
+        for r in sorted(rows):
+            if all(abs(r[1][0] - o[1][0]) > 90 or abs(r[1][1] - o[1][1]) > 90 for o in apart): apart.append(r)
+            if len(apart) == 4: break
+        print(f'  {n:6s} {score(whole, x, truth):6.3f}  {low[0]:6.3f} {low[1]}  {moved[0]:6.3f} {moved[1]}  then ' + ' '.join(f'{r[0]:.2f} {r[1]}' for r in apart[1:]), flush=True)
