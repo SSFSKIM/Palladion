@@ -255,6 +255,21 @@ Settled on 2026-12-24 on C5-3d-content's proposal (the record is its format page
 
 It comes after the mirrored rays, which it needs, and beside the local lamps.
 
+### Light that a material turns into a colour of its own
+
+Asked for by C5-cinematic-3d on 2026-12-24, from the painted bay it built twelve ways (`~/.local/share/palladion-cinematic-3d/frames/shot5-variants.jpg`). Two things made the bay a painting, and neither is a brush: the shade has a colour chosen for each kind of thing, where the same bay with shade as darker light is brown; and the light stands where the painter wants it, not where the sun is seen. Proposed, to be agreed with C12-package-shaders:
+
+- **What the function reads.** Beside the surface's point as every material reads it: for each lamp, by its name, how much of its light lands there, from 0 to 1, shadow and the angle to the lamp in it; the coloured sum of all of them; how open the place is to the sky and the fill; the highlight apart. The lit view has each of these before it makes a colour, so the function replaces its last step and costs no pass and no ray.
+- **What it gives back:** the matte light the surface sends, linear, before the look. What mirrors the surface sees that same colour. A path tracer evaluates it once where a path meets the surface, from the light that comes there straight from the lamps, and takes the colour as what is sent on to all sides.
+- **An edge between two colours is one pixel soft by itself.** A step over a value that was averaged in a pixel gives stairs, and one over a grainy value gives torn edges. So the function gets each value with its slope across the picture, and the ready-made step uses it.
+- **A ready-made form beside the free function**, for one kind of thing: the colours of light, half light, shade and the deepest shade, that of the highlight, and how soft each edge is. Most authors should need no shader.
+- **A lamp that lights only some things**, and one that casts from only some: a set of things to a lamp, for its light, its highlight and its shadow alike unless stated apart. A mask at the draw and at the ray's instance answers it.
+- **A sky or a sun that is seen but doesn't light**, and the other way round.
+
+The first use is the bay itself: its variant `target` against the engine's picture.
+
+**A fill that a pale or coloured crowd sends on** (science-animation, 2026-12-24). In a packed crowd of matt balls the light that goes from ball to ball carries most of what is seen: without it the fill had to be 2.8 times as strong in a dark plum crowd and 3.7 times in a red one, so no one number serves two colours side by side. Its darkening knows nothing of the surface's colour today. To be tried first in the 51st: by channel, with `c` the surface's colour, `open / (1 - c (1 - open))`, the whole series of bounces where what shuts the place in has the surface's own colour; judged on pairs from science-animation's path tracer, and on the classroom and the gearbox, where that is only a guess.
+
 ## Contracts this touches
 
 - **Schema 41**, one change if it can be: new lamp kinds and their members, what casts, the sky and the fill, the look, a mesh's colours. Its shape goes to the ledger of Phase 1's interfaces (palladion-architecture-design) when it settles, and in through the schema owner (palladion-e4), after `P`'s schema 40. What needs no schema change (normals of a mesh, which the form already carries) does not wait for it.
