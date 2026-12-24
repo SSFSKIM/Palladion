@@ -74,3 +74,8 @@ fix = "Give `cut_by` a P.HalfSpace, or an ordinary P.Box, P.Cube, P.Sphere or P.
 severity = "error"
 summary = "What is to be cut open holds something that cannot be cut yet: a drawing, a card, a label, a density, copies, or a surface with more than four cutters; or a body whose shape only the GPU knows and that is too fine to be worked out for its cut face. The message names it."
 fix = "Take it out of the group that is cut, or name it in `leave=`; cut with four shapes at most; give the surface fewer samples."
+
+[CUT_NOT_CLOSED]
+severity = "warning"
+summary = "A surface is said to be closed, and it bounds no volume or faces inwards."
+fix = "Take closed=True away, or turn its faces round: they are listed counter-clockwise as seen from outside."
