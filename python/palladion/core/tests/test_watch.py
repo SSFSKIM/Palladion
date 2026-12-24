@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -122,6 +124,22 @@ def test_a_function_of_very_short_calls_is_not_named(clock):
         assert of(1, 3.) == []
     finally:
         sys.monitoring.free_tool_id(watch._TOOL)
+    w = looked(clock, "def f():\n    look(3.)\nf()\n")
+    sys.monitoring.free_tool_id(watch._TOOL)  # as a script may
+    w.stop()
+    assert w.numbers() == []
+
+
+def test_a_small_function_called_often_is_soon_left_alone_and_what_calls_it_is_named():
+    """With the real clock and thread: the count is no time of the SDK's, and ends once the calls are known to be short."""
+    scope = {}
+    exec(compile("def noise(x):\n    return x * 1.5\ndef table(until, now):\n    n = 0\n    while now() < until:\n"
+                 "        noise(2.); n += 1\n    return n\n", "/shots/scene.py", "exec"), scope)
+    w = watch.Watch()
+    calls = scope["table"](time.perf_counter() + 1.5, time.perf_counter)
+    w.stop()
+    assert calls > 1000 and [r["function"] for r in w.numbers()] == ["table"]
+    assert w._counted[scope["noise"].__code__][0] == math.inf
 
 
 def test_what_follows_the_scripts_last_line_is_the_sdks(clock):

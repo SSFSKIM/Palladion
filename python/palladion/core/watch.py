@@ -18,6 +18,7 @@ called it. This module uses the standard library alone.
 from __future__ import annotations
 
 import _thread
+import math
 import os
 import sys
 import threading
@@ -91,7 +92,7 @@ class Watch:
             elif code.co_name == "run" and code.co_filename == _RUN:
                 running = True  # what called it is the script's last line
                 break
-            elif code.co_filename.startswith(_SDK):
+            elif code.co_filename.startswith(_SDK) and code.co_filename != __file__:
                 sdk = True
             frame = frame.f_back
         self.root.seconds += spent
@@ -116,17 +117,26 @@ class Watch:
             return
         self._counted[code] = [1, spent]
         monitoring = getattr(sys, "monitoring", None)  # from Python 3.12 on
-        if self._counting is None:
-            self._counting = False
-            if monitoring is not None and monitoring.get_tool(_TOOL) is None:
-                monitoring.use_tool_id(_TOOL, __name__)
-                monitoring.register_callback(_TOOL, monitoring.events.PY_START, self._called)
-                self._counting = self._all_counted = True
-        if self._counting:
-            monitoring.set_local_events(_TOOL, code, monitoring.events.PY_START)
+        try:  # where another tool has our place, or takes it, nothing is counted
+            if self._counting is None:
+                self._counting = False
+                if monitoring is not None:
+                    monitoring.use_tool_id(_TOOL, __name__)
+                    self._counting = self._all_counted = True
+                    monitoring.register_callback(_TOOL, monitoring.events.PY_START, self._called)
+            if self._counting:
+                monitoring.set_local_events(_TOOL, code, monitoring.events.PY_START)
+        except ValueError:
+            self._counting = self._all_counted = False
 
     def _called(self, code, _) -> None:
-        self._counted[code][0] += 1
+        """A call of `code` begins. Told of the first few hundred alone where they are far too short, since this takes
+        longer than many a small function."""
+        counted = self._counted[code]
+        counted[0] += 1
+        if counted[0] % 200 == 0 and counted[1] + 2 * EVERY < A_CALL / 2 * counted[0]:
+            counted[0] = math.inf
+            sys.monitoring.set_local_events(_TOOL, code, 0)
 
     def stop(self) -> None:
         """Stops looking and counting."""
@@ -134,11 +144,14 @@ class Watch:
         held = self._looking.acquire(timeout=0.5)
         self.going = False
         if self._counting:
-            for code in self._counted:
-                sys.monitoring.set_local_events(_TOOL, code, 0)
-            sys.monitoring.register_callback(_TOOL, sys.monitoring.events.PY_START, None)
-            sys.monitoring.free_tool_id(_TOOL)
             self._counting = False
+            try:
+                for code in self._counted:
+                    sys.monitoring.set_local_events(_TOOL, code, 0)
+                sys.monitoring.register_callback(_TOOL, sys.monitoring.events.PY_START, None)
+                sys.monitoring.free_tool_id(_TOOL)
+            except ValueError:  # somebody else freed it
+                self._all_counted = False
         if held:
             self._looking.release()
 
