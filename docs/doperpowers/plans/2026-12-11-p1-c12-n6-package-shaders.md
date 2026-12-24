@@ -26,7 +26,7 @@ Two things decide whether that is true for an author. **The rules they must know
 - [x] (2026-12-24) By the advisor's order and not of this child, on `c12/n6-table`: a surface's formula reads a table along itself (`EXPR_SAMPLED_IN_KERNEL`, which is gone). Below, "A table along a surface". cinematic-rendering did the case where the place in the table is the same for the whole surface (#901).
 - [x] (2026-12-24) M5 on `c12/n6-repeat`: shaders of several passes, and the mark for textures that differ between threads. As built: Milestones, M5.
 - [x] (2026-12-24) M6 on `c12/n6-loop`: a saved shader is compiled before it is asked for. As built: Milestones, M6.
-- [ ] M7 on `c12/n6-material`, over `c5/join-49th` with M5 and M6 merged in: a surface's material is drawn. Design: Milestones, M7. Nobody else writes it (asked of gpu-driven-rendering, 3d-light, C5-3d-content and the advisor, 2026-12-24).
+- [ ] M7 on `c12/n6-material`, over the 50th's line (c3577afcaa) with M5 and M6 in it, schema 54: a surface's material is drawn, on Vulkan. As built: Milestones, M7. On an L4 and on lavapipe a material that repeats what the engine draws gives its picture within 1 of 255 steps, and the suites of materials, lit surfaces, surfaces and images pass (6, 3, 1 and 8 tests). Reviewed; three findings, all fixed. What it costs is being timed on a quiet L4.
 
 ## Measured so far
 
