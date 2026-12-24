@@ -46,7 +46,7 @@ def draw(tree, scene, first, count, size, out, forms):
     rate = fb.ScenePackage.GetRootAs(whole.ir, 0).FrameRate()
     record = dict(scene=scene, first=first, count=count, fps=rate.Num()/rate.Den(), size=size, commit=(tree/".pld-sync-commit").read_text().strip() if (tree/".pld-sync-commit").exists() else None,
                   package=whole.package_hash.hex(), forms={})
-    with tempfile.TemporaryDirectory(prefix="c11-stretch-", dir="/tmp") as root:
+    with tempfile.TemporaryDirectory(prefix="c11-stretch-", dir="/tmp", ignore_cleanup_errors=True) as root:
         env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(tools/"palladiond"))
         try:
             for name, flags in forms.items():
@@ -70,7 +70,7 @@ def file(tree, package, movie, first, count, out, own=None):
     tools = tree/"build/release/bin"
     said = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate", "-of", "json", movie], check=True, stdout=subprocess.PIPE).stdout)["streams"][0]
     size = f"{said['width']}x{said['height']}"
-    with tempfile.TemporaryDirectory(prefix="c11-stretch-", dir="/tmp") as root:
+    with tempfile.TemporaryDirectory(prefix="c11-stretch-", dir="/tmp", ignore_cleanup_errors=True) as root:
         env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(tools/"palladiond"))
         try:
             for k in range(first, first+count):

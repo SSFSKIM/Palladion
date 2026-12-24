@@ -17,21 +17,23 @@ the light learnt where the sky is hidden. The floor's first value is 9.75:
 
 Means of the frames, and the worst place of any. The branches `c5/surface-light` at 70b9ef0e7 and `c5/sky-key-views` at dfcfb2201, a trial head; neither is on `main`, which draws no shadow from the sky at all.
 
-**In motion the same faults are seen sooner, and one scene flickers.** The first eight frames of two stretches at 60 a second, with blur as a finished video has it, on the same trial head:
+**In motion the same faults are seen sooner, and one scene flickers.** Two stretches of 24 frames at 60 a second, with blur as a finished video has it, on the same trial head:
 
-| Eight frames from 300 | Whole picture | Worst place | the same frames paused | What flickers or crawls, by itself | a perfect picture of 8 bits |
+| Frames 300 to 323 | Whole picture | Worst place | the same frames paused | What flickers or crawls, by itself | a perfect picture of 8 bits |
 |---|---:|---:|---:|---:|---:|
-| `gearbox` | 8.73 | **7.28** | 9.21, 8.29 | 9.56, 8.96 | 9.96 |
-| `classroom` | 7.43 | **4.96** | 8.41, 6.99 | 8.33, 5.84 | 9.99 |
+| `gearbox` | 8.75 | **7.33** | 9.20, 8.31 | 9.56, 8.87 | 9.96 |
+| `classroom` | 7.54 | **5.18** | 8.39, 6.82 | 8.05, 5.23 | 9.99 |
 
 - **Matte surfaces are clean in both:** floor, walls, board and painted housing neither flicker nor crawl, and no place's brightness steps.
-- **`classroom` flickers at thin bright edges in the dark.** A slit of light by the window stands at 54 to 57 codes in all eight exact frames, and jumps between 0 and 105 in the engine's: a line thinner than a pixel, seen by
+- **`classroom` flickers at thin bright edges in the dark.** A slit of light by the window stands at 54 to 57 codes in the first eight exact frames, and jumps between 0 and 105 in the engine's: a line thinner than a pixel, seen by
   four places in it. Exact areas at edges of visible contrast are [decided on](../../docs/doperpowers/specs/2026-12-24-c12-3d-picture-design.md).
 - **The dotted edge of a patch of sun** on the front chair's back changes in every frame. It is the soft shadow's.
 - **On `gearbox` the wheels' metal turns its error along with them:** bright and dark sectors on the discs.
-- **A steady error scores lower in motion than paused,** 7.28 against 8.29 on `gearbox`: one looks at it longer. So the table of paused frames is too friendly where it is bad.
+- **A steady error scores lower in motion than paused,** 7.33 against 8.31 on `gearbox`: one looks at it longer. So the table of paused frames is too friendly where it is bad.
 
-Each stretch has a film to look at: exact and engine above, their difference and its change below. [Record](stretch/moving.json).
+The first eight frames gave the same figures within 0.3, but for `classroom`'s flicker at its worst place (5.84, and 5.23 over 24). Each stretch has a film to look at: exact and engine above, their difference and its change below. [Record](stretch/moving.json).
+
+**All of this is by the light as it was defined until 2026-12-24.** Since then [what shuts the sky out sends half of it on](../../docs/doperpowers/specs/2026-12-24-3d-light-definition.md), and every exact picture with a sky is drawn again before a build with the new rule is scored.
 
 ## The worst places, and who cures them
 
@@ -112,5 +114,5 @@ An exact stretch is good for a tree while the scene is the same, so the command 
 - The viewer is a model. It was fitted to other people's videos, mostly of compression, noise, blur and flicker, and to none with a renderer's sampling errors at edges.
 - One screen and one distance: 200 cd/m², a contrast of 1000, an office's light. 4K at twice the picture's height is easier, since a pixel is half as large to the eye; at once its height
   (65 inches from 0.8 m) a pixel is as large as here. The paused frames have a score of their own.
-- Two stretches at 480 by 270, eight frames each so far, 24 to come. Fine shadows and thin wires are coarser there than in a 1080p video of the same scene.
+- Two stretches at 480 by 270, 24 frames each. Fine shadows and thin wires are coarser there than in a 1080p video of the same scene.
 - What the video's encoder adds to a real shot is not in it yet: at 1080p the finished files of flat shots are 54 to 56 dB from the exact picture ([unseen shots](unseen-1.md)).

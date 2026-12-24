@@ -31,7 +31,7 @@ plainly off where something hides it; with the light that is being built, two of
 
 **What it can show.** Thirteen new authors wanted eight things that the library didn't have on the forty-seventh, first of all lamps that cast shadows, then
 gradients ([their notes](unseen/1/notes.md)). A figure holds for the picture that its shots hold: the four 3D shots above bake their light into thousands of
-coloured meshes, so 256 s is no figure for lit 3D. [Each aim names its level](../../docs/doperpowers/specs/2026-12-11-below-package-design.md), and from the second set on each figure does.
+coloured meshes, so 256 s is no figure for lit 3D. [Each aim names its level](../../docs/doperpowers/specs/2026-12-11-below-package-design.md), and from the second set on each figure does. And [how many things of a kind](counts.md) can move while a video is still made within its aim: thousands of shapes, letters or solid objects, but not four see-through films.
 
 ## How far to trust it
 
@@ -58,13 +58,14 @@ kind of figure carries](confidence.md) has the rest, and what nothing here cover
 | **Hard conditions** | Can an author work while a film is made? | [120 edits beside three films](edit-during-master.md) |
 | | Does a daemon slow down with use? | [250 edits and 80 videos](used-daemon.md) |
 | | What fills the lists of see-through 3D? | [pressure by size](resolution.md) |
-| **Single mechanisms** | A cache of frames against drawing again | [one shot](delivery.md), [four more](screen30/README.md), [a cue moved](cue.md), [4K](cube4k/README.md), [on a Mac](metal/README.md) |
+| **Single mechanisms** | How many things of a kind fit in a frame? | [ten kinds on the forty-ninth](counts.md) |
+| | A cache of frames against drawing again | [one shot](delivery.md), [four more](screen30/README.md), [a cue moved](cue.md), [4K](cube4k/README.md), [on a Mac](metal/README.md) |
 | | Keeping work from one frame to the next | [reuse](reuse.md), [parts of a video](parts.md), [a narrated revision in lossless parts](panel/ripple.md) |
 | | Can a small picture choose the way a large one is drawn? | [grid transfer](grid-transfer.md) |
 | | Do frames with other keys look different? | [picture pairs](picture_pairs.md) |
 | **What the owner's videos are like** | Lengths, holds, movement, repairs | [the reference panels](panel/README.md) |
 
-The pages on single mechanisms are from the middle of December, most of them on the renderer
+The other pages on single mechanisms are from the middle of December, most of them on the renderer
 before this one. Their times are history; what they say about choosing by a proxy still holds, and
 [confidence](confidence.md) uses it.
 

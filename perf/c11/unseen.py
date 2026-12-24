@@ -8,7 +8,8 @@
     python3 -B -m perf.c11.unseen landings SET BEFORE NOW SHARP    # the newest landing's page
 
 A set is unseen/SET/set.json, {"tree": ..., "shots": {NAME: {"family": ..., "topic": ...}}}, and for each name a directory with
-scene.py as its writer left it and changed.py, the same after the change they were asked for."""
+scene.py as its writer left it and changed.py, the same after the change they were asked for. From the second set on a shot has its
+"maker" too, the model that wrote it, and its "level", the level of picture that it holds, and the tables say both."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
@@ -192,7 +193,7 @@ def warm(directory, size, blobs):
     The GPU's programs that daemons have compiled are kept beside the readings, as a user's cache keeps them from one day to the next."""
     from . import executor, film
     compiled = blobs.parents[1]/"pipelines"
-    with tempfile.TemporaryDirectory(prefix="c11-unseen-", dir="/tmp") as root:
+    with tempfile.TemporaryDirectory(prefix="c11-unseen-", dir="/tmp", ignore_cleanup_errors=True) as root:
         if compiled.exists():
             shutil.copytree(compiled, f"{root}/cache/pipelines")
         env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(suite.BIN/"palladiond"), PALLADION_DAEMON_IDLE_EXIT="600")
@@ -387,7 +388,8 @@ def families(record):
     for family, about in ((f, a) for f, a in AIMS.items() if f in small):
         s = small[family]
         thousand = f"{float(about['library'])*1000/about['different']:.2f}" if "different" in about else "–"
-        out.append(f"| {family} | {about['aim']} | {about['library']} | **{s['seconds']:.1f}** | {large[family]['seconds']:.0f} | {thousand} | {s['seconds']/18/s['distinct']:.2f} |")
+        held = ", ".join(dict.fromkeys(a["level"] for a in record["shots"].values() if a["family"] == family and "level" in a))
+        out.append(f"| {family}{held and f', *{held}*'} | {about['aim']} | {about['library']} | **{s['seconds']:.1f}** | {large[family]['seconds']:.0f} | {thousand} | {s['seconds']/18/s['distinct']:.2f} |")
     return out
 
 
@@ -421,7 +423,8 @@ def table(record):
             row = small[name]
             first = row["masters"][0] if row.get("masters") else None
             waits = [f(row.get(k)) for k in ("nothing", "changed") for f in (lambda r: r and r["wall_s"], script)]
-            out.append(f"| `{name}` | {cell(first and first['frames']/first['fps'], '.0f')} | {cell(first and first['rendered']/first['frames'], '.0%')} | "
+            by = "".join(f", {record['shots'][name][k]}" for k in ("maker", "level") if k in record["shots"][name])
+            out.append(f"| `{name}`{by} | {cell(first and first['frames']/first['fps'], '.0f')} | {cell(first and first['rendered']/first['frames'], '.0%')} | "
                        f"{cell(five_minutes(row), '.1f')} | {cell(five_minutes(large[name]), '.1f')} | " + " | ".join(cell(w, '.1f') for w in waits) + " |")
     return out
 

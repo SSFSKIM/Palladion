@@ -59,6 +59,8 @@ def test_a_shots_script_is_told_from_its_renderer_and_a_missing_video_from_a_slo
     record = dict(shots=dict(a=dict(family="science"), b=dict(family="science")), sizes={"1920x1080": dict(a=made, b=dict(failed="no video")), "3840x2160": dict(a=made, b={})})
     assert unseen.table(record)[-2:] == ["| `a` | 30 | 50% | 30.0 | 30.0 | 10.0 | 3.5 | 8.0 | 1.5 |", "| `b` | – | – | – | – | – | – | – | – |"]
     assert unseen.held(record, "science") == pytest.approx(30*13900/9000)
+    record["shots"]["a"].update(maker="one model", level="drawn")
+    assert unseen.table(record)[-2].startswith("| `a`, one model, drawn | 30 |") and unseen.families(record)[-1].startswith("| science, *drawn* | 10 |")
 
 
 def test_a_shot_whose_passes_disagree_stands_with_the_second_quickest_of_four():
