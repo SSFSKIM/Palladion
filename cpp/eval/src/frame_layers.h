@@ -53,14 +53,14 @@ class FrameLayers {
     std::vector<LayerMap> seen;
     LayerMap laid;  // its layout's, or that of the first of the layouts that each began as the one before was seen
     float z = 0, blur = 0, opacity = 1, brightness = 1;
-    /// In a frame with a layer on a plane: its place among all the layers in paint order, from 1, those on planes counted
-    /// where they are hidden too, and that of the ground it stands on (Plane::ground); 0 where it stands by itself.
+    /// In a frame with a layer on a plane: its place among all the layers in paint order, from 1, but nothing before
+    /// what it lies on, whether that shows or not; and that of the ground it stands on (Plane::ground); 0 where it stands by itself.
     std::uint32_t rank = 0, ground = 0;
     std::array<float, 2> ends{};  // there also `z` as the shutter opens and as it closes
   };
   std::vector<Picture> pictures();
 
-  /// The layers on planes, in paint order. Such a frame is seen by eyes() at each of moments(), which are the shutter's where
+  /// The layers on planes, by `rank`. Such a frame is seen by eyes() at each of moments(), which are the shutter's where
   /// one of them is smeared, else the middle alone.
   bool any_plane() const { return planes_; }
   const std::vector<std::int64_t>& moments() const { return moments_; }

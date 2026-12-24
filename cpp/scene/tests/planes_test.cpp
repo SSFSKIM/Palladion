@@ -201,16 +201,16 @@ TEST(ScenePlanes, WhatLiesOnAGroundGoesWithIt) {
     if (!at_moment || !later) return;
     const std::size_t cards = shown ? 3 : 2;
     ASSERT_EQ(later->scene3->cards.size(), cards);
-    // In paint order, on one ground, whose place there is counted whether it shows or not.
+    // In paint order, but the ground first, whose place is counted whether it shows or not.
     for (std::size_t k = 0; k < cards; ++k) {
-      EXPECT_EQ(later->scene3->cards[k].layer->rank, shown || k == 0 ? k + 1 : 3);
-      EXPECT_EQ(later->scene3->cards[k].layer->ground, 2u);
+      EXPECT_EQ(later->scene3->cards[k].layer->rank, shown ? k + 1 : k + 2);
+      EXPECT_EQ(later->scene3->cards[k].layer->ground, 1u);
     }
     ASSERT_EQ(later->world.size(), 2u);
     EXPECT_EQ(later->world[0].rank, 5u);  // the tree, farther off
     EXPECT_EQ(later->world[0].ground, 0u);
     EXPECT_EQ(later->world[1].rank, 4u);
-    EXPECT_EQ(later->world[1].ground, 2u);
+    EXPECT_EQ(later->world[1].ground, 1u);
     // At its layout the shadow is as drawn.
     const Card &first = at_moment->scene3->cards[cards - 1], &last = later->scene3->cards[cards - 1];
     const Seen now = seen(*at_moment, first, {1, -2});

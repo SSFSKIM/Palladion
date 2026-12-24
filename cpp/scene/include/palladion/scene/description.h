@@ -529,7 +529,9 @@ struct CardLayer {
   /// Nearer to the eye than this none of it is shown, and all of it from twice that on; evenly between, by the distance of
   /// each of its points. `opacity` doesn't hold that.
   float nearest = 0;
-  std::uint32_t rank = 0;    // its place among the layers in the world, in paint order, from 1; a hidden one on a plane has one too
+  /// Its place among the layers in the world, from 1: of all whose ground has one already, or that lie on none, the one
+  /// painted first comes next. What something shown lies or stands on has one, shown or not.
+  std::uint32_t rank = 0;
   std::uint32_t ground = 0;  // the rank of the one whose plane it is on, its own or another's, shown or not
   bool operator==(const CardLayer&) const = default;
 };
@@ -790,7 +792,7 @@ struct SeenLayer {
   float z = 0, blur = 0;
   float opacity = 1, brightness = 1;  // over 0 and at most 1; at least 0
   schema::BlendMode blend = schema::BlendMode::Normal;
-  /// In a frame with a layer on a plane alone: its place among all of them in paint order, from 1 (CardLayer::rank); and
+  /// In a frame with a layer on a plane alone: its place among all of them, from 1 (CardLayer::rank); and
   /// that of the ground it stands on, 0 for none.
   /// There also how far off it is as the shutter opens and as it closes, with `z` in the middle on a parabola, as its maps go;
   /// of one that is sharp both are `z`.

@@ -29,7 +29,7 @@ struct Dice {
 
 struct Random : World {
   Dice dice;
-  std::vector<std::uint32_t> layers;
+  std::vector<std::uint32_t> layers, all;  // those on planes; and the figure too
 
   explicit Random(unsigned seed) : dice{std::mt19937(seed)} {
     const auto whole = [&] { return span(int(dice.in(0, 4)), int(dice.in(8, 14))); };
@@ -74,10 +74,35 @@ struct Random : World {
       e.anchor = std::make_unique<S::Vec2>(dice.in(-2, 2), dice.in(-3.5, -1));
     }
     if (dice.one_in(5)) s.base(l, P::Visible, constant({0}));
+    if (dice.one_in(2)) s.base(l, P::ZIndex, constant({std::floor(dice.in(-3, 4))}));
     square(l);
+    all.push_back(l);
     if (!stands) layers.push_back(l);
   }
 };
+
+/// The layers that show, with all that those are on: of all whose ground is there already, or that lie on none, the one that
+/// is painted first comes next.
+std::vector<std::uint32_t> in_turn(const Random& w, const eval::EvaluatedScene& now) {
+  const auto entry = [&](std::uint32_t l) -> const S::WorldLayerT& {
+    return *w.s.pkg->composition->nodes[l]->world[std::size_t(now.nodes[l][P::WorldChoice][0]) - 1];
+  };
+  std::vector<std::uint32_t> all, painted, out;
+  const auto has = [](const std::vector<std::uint32_t>& v, std::uint32_t l) { return std::ranges::find(v, l) != v.end(); };
+  for (const std::uint32_t l : w.all)
+    if (now.nodes[l].visible)
+      for (std::uint32_t at = l; at != 0xFFFFFFFFu && !has(all, at); at = entry(at).on) all.push_back(at);
+  painted = all;
+  std::ranges::sort(painted, {}, [&](std::uint32_t l) { return std::pair(now.nodes[l][P::ZIndex][0], l); });
+  while (out.size() < all.size())
+    for (const std::uint32_t l : painted) {
+      const S::WorldLayerT& e = entry(l);
+      if (has(out, l) || (e.on != 0xFFFFFFFFu && e.on_as == S::OnLayer::Lies && !has(out, e.on))) continue;
+      out.push_back(l);
+      break;
+    }
+  return out;
+}
 
 TEST(PlanesJudged, EachPlaceIsSeenWhereTheExactRendererSeesIt) {
   int cards = 0, places = 0, refused = 0;
@@ -112,17 +137,21 @@ TEST(PlanesJudged, EachPlaceIsSeenWhereTheExactRendererSeesIt) {
       const double lens = height / 2 / std::tan(double(eye.vertical_fov) / 2);
       static const std::vector<Card> none;
       const auto& shown = frame->scene3 ? frame->scene3->cards : none;
-      std::map<std::uint32_t, std::uint32_t> grounds;  // the numbers of the shown ones, by their nodes
-      for (const Card& c : shown)
-        if (!judge.ground(node_of(c.entity))) grounds[node_of(c.entity)] = c.layer->ground;
-      for (const SeenLayer& l : frame->world)
-        if (const auto on = judge.ground(node_of(l.entity)); on && grounds.contains(*on)) EXPECT_EQ(l.ground, grounds[*on]);
+      const std::vector<std::uint32_t> order = in_turn(w, now);
+      const auto rank = [&](std::uint32_t node) { return std::uint32_t(std::ranges::find(order, node) - order.begin()) + 1; };
+      for (const SeenLayer& l : frame->world) {
+        const auto on = judge.ground(node_of(l.entity));
+        EXPECT_EQ(l.rank, shown.empty() ? 0 : rank(node_of(l.entity)));
+        EXPECT_EQ(l.ground, on && !shown.empty() ? rank(*on) : 0);
+      }
       for (const Card& c : shown) {
+        const std::uint32_t node = node_of(c.entity);
+        EXPECT_EQ(c.layer->rank, rank(node));
+        EXPECT_EQ(c.layer->ground, rank(judge.ground(node).value_or(node)));
         ++cards;
-        if (const auto on = judge.ground(node_of(c.entity)); on && grounds.contains(*on)) EXPECT_EQ(c.layer->ground, grounds[*on]);
-        const auto onto = judge.onto_plane(node_of(c.entity));
+        const auto onto = judge.onto_plane(node);
         ASSERT_TRUE(onto);
-        const reference::Nine before = judge.plane_seen(node_of(c.entity), now);
+        const reference::Nine before = judge.plane_seen(node, now);
         for (const Point p : {Point{0, 0}, {0, -3}, {3, -2}, {-4, 1}, {1, 3}, {-2, -5}}) {
           const reference::P2 q{p[0], p[1]};
           const double third = reference::at(reference::row_of(*onto, 2), q);

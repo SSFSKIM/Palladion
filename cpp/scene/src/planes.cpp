@@ -86,7 +86,7 @@ std::vector<std::uint32_t> order_along(std::span<const LayerShare> layers) {
   };
   std::vector<std::uint32_t> upright;
   struct Plane {
-    std::vector<std::uint32_t> layers;  // the ground, where it shows, and what lies on it in paint order
+    std::vector<std::uint32_t> layers;  // by their ranks: the ground, where it shows, and what lies on it
     std::size_t before = 0;             // of the upright ones
   };
   std::vector<Plane> planes;
@@ -100,7 +100,7 @@ std::vector<std::uint32_t> order_along(std::span<const LayerShare> layers) {
     at->layers.push_back(k);
   }
   for (Plane& p : planes) {
-    std::ranges::sort(p.layers, {}, [&](std::uint32_t k) { return std::pair(layers[k].rank != layers[k].plane, layers[k].rank); });
+    std::ranges::sort(p.layers, {}, [&](std::uint32_t k) { return layers[k].rank; });
     while (p.before < upright.size() && nearer(upright[p.before], p.layers[0]) < 0) ++p.before;
   }
   // Those that go to one place among the upright ones: by insertion, since what counts as one distance is no order.

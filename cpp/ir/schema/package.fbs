@@ -1372,8 +1372,9 @@ table WorldLayer {
   plane:LayerPlane (id: 5);
   /// The node of another layer in the world, its ground; 0xFFFFFFFF: none. Shown or not, it is one.
   on:uint = 4294967295 (id: 6);
-  /// One that Lies takes its ground's plane, shutter, Distance and PlaneTurn, and paint order decides between the two. In
-  /// plan, it comes to where the ground's plan has its places.
+  /// One that Lies takes its ground's plane, shutter, Distance and PlaneTurn, and lies on it: of all things whose ground is
+  /// already drawn, or that have none, the one painted first is drawn next. In plan, it comes to where the ground's plan has its
+  /// places.
   on_as:OnLayer (id: 7);
 }
 

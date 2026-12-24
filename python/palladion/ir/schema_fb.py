@@ -8069,8 +8069,9 @@ class WorldLayer(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
-    # One that Lies takes its ground's plane, shutter, Distance and PlaneTurn, and paint order decides between the two. In
-    # plan, it comes to where the ground's plan has its places.
+    # One that Lies takes its ground's plane, shutter, Distance and PlaneTurn, and lies on it: of all things whose ground is
+    # already drawn, or that have none, the one painted first is drawn next. In plan, it comes to where the ground's plan has its
+    # places.
     # WorldLayer
     def OnAs(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))

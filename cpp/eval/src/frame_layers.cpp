@@ -1,6 +1,8 @@
 #include "frame_layers.h"
 
 #include <algorithm>
+#include <functional>
+#include <queue>
 #include <cmath>
 #include <utility>
 
@@ -150,11 +152,19 @@ std::optional<FrameLayers::Flat> FrameLayers::flat(std::uint32_t node, std::int6
 std::vector<std::uint32_t> FrameLayers::shown() {
   const EvaluatedScene& sc = at(middle_);
   const auto visible = [&](std::uint32_t l) { return sc.nodes[e_.layers[l].node].visible; };
-  std::vector<std::uint32_t> shown;  // layers; and at first the hidden ones that are grounds of theirs
+  std::vector<std::uint32_t> shown;  // layers; and at first the hidden ones that are under them
   for (std::uint32_t l = 0; l < e_.layers.size(); ++l)
     if ((stands_[l] == Way::World || stands_[l] == Way::Plane) && visible(l)) shown.push_back(l);
-  for (std::size_t k = 0, all = planes_ ? shown.size() : 0; k < all; ++k)
-    if (const std::optional<std::uint32_t> g = ground_under(shown[k]); g && std::ranges::find(shown, *g) == shown.end()) shown.push_back(*g);
+  const auto under = [&](std::uint32_t l) -> std::optional<std::uint32_t> {  // what it lies on, or stands on, if that is on a plane
+    const LayerPrep::Entry& entry = e_.layers[l].entries[choice_[l] - 1];
+    return entry.on >= 0 && stands_[std::size_t(entry.on)] == Way::Plane ? std::optional(std::uint32_t(entry.on)) : std::nullopt;
+  };
+  if (planes_) {
+    std::vector<bool> have(e_.layers.size());
+    for (std::uint32_t l : shown) have[l] = true;
+    for (std::size_t k = 0; k < shown.size(); ++k)
+      if (const auto g = under(shown[k]); g && !have[*g]) have[*g] = true, shown.push_back(*g);
+  }
   // In paint order: by the keys of the two nodes that are siblings, each the one or the other or above it.
   const auto above = [&](std::uint32_t l) {
     std::vector<std::uint32_t> up;
@@ -172,7 +182,21 @@ std::vector<std::uint32_t> FrameLayers::shown() {
     const auto [x, y] = std::mismatch(chains[a].begin(), chains[a].end(), chains[b].begin(), chains[b].end());
     return x != chains[a].end() && y != chains[b].end() && key(*x) < key(*y);  // no layer lies above another
   });
-  if (planes_ && ranks_.empty()) {
+  if (planes_) {
+    // Of all whose ground is there already, or that lie on none, the one painted first comes next.
+    std::vector<std::vector<std::uint32_t>> on(e_.layers.size());  // places of what lies on each
+    std::priority_queue<std::uint32_t, std::vector<std::uint32_t>, std::greater<>> next;
+    for (std::uint32_t k = 0; k < shown.size(); ++k) {
+      const auto g = stands_[shown[k]] == Way::Plane ? under(shown[k]) : std::nullopt;
+      g ? on[*g].push_back(k) : next.push(k);
+    }
+    std::vector<std::uint32_t> laid;
+    while (!next.empty()) {
+      const std::uint32_t l = shown[next.top()];
+      next.pop(), laid.push_back(l);
+      for (std::uint32_t k : on[l]) next.push(k);
+    }
+    shown = std::move(laid);
     ranks_.assign(e_.layers.size(), 0);
     for (std::uint32_t k = 0; k < shown.size(); ++k) ranks_[shown[k]] = k + 1;
   }

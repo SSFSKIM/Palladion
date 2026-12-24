@@ -67,8 +67,8 @@ struct LayerShare {
 };
 /// The order along one ray, from back to front, by places in `layers`: the upright ones as they come there, which is the
 /// frame's (FrameDescription::world); each plane directly behind the first of them, counted from the back, that is nearer
-/// than it; and what lies on one plane right after its ground there, in paint order. Of two at one distance, to one part in
-/// 10^9, the paint order says which is nearer, a plane having its ground's place in it.
+/// than it; and what lies on one plane right after its ground there, by `rank`. Of two at one distance, to one part in
+/// 10^9, that says which is nearer, a plane having its ground's.
 std::vector<std::uint32_t> order_along(std::span<const LayerShare> layers);
 /// What the layers give the pixel in that order, and what they leave of the light behind them.
 ///
