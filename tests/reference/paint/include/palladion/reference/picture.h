@@ -88,7 +88,7 @@ struct Paint {
   // are averaged, Encoded or Linear.
   std::shared_ptr<const Picture> source;
   std::array<double, 2> sigma{};  // along x and y of the source's coordinates; both above 0
-  double fade = 1;                // multiplies its alpha
+  double fade = 1;                // multiplies what is painted, after `inverse`
   bool tinted = false;            // `color` in place of its colours
   bool inverse = false;           // of a tinted one: one less its alpha
   bool operator==(const Paint& o) const;

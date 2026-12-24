@@ -210,8 +210,7 @@ Straight drawn_from(const Paint& g, P2 p, const std::function<double()>* random)
   const P2 q{m[0] * p.x + m[2] * p.y + m[4] + g.sigma[0] * r * std::cos(turn), m[1] * p.x + m[3] * p.y + m[5] + g.sigma[1] * r * std::sin(turn)};
   const Rgba c = at_point(*g.source, q, false, random);
   if (g.tinted) {
-    const double a = c.a * clip(g.fade);
-    return {{clip(g.color[0]), clip(g.color[1]), clip(g.color[2])}, g.inverse ? 1 - a : a};
+    return {{clip(g.color[0]), clip(g.color[1]), clip(g.color[2])}, clip(g.fade) * (g.inverse ? 1 - c.a : c.a)};
   }
   if (c.a <= 0) return {{0, 0, 0}, 0};
   return {{c.r / c.a, c.g / c.a, c.b / c.a}, c.a * clip(g.fade)};
