@@ -8,8 +8,8 @@ are development shots by now, so nothing here shows that an aim is met by what a
 
 | Seconds for five minutes | Aim | the landing before | **the first time** | again | the first time without blur | 4K, the first time | again |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| mathematics | 6 | 61.6 | **36.6** | 21.6 | has none | – | – |
-| science | 10 | 72.7 | **55.2** | 45.0 | 27.8 | – | – |
+| mathematics | 6 | 61.6 | **36.6** | 21.6 | has none | 47.7 | 33.0 |
+| science | 10 | 72.7 | **55.2** | 45.0 | 27.8 | 147 | 139 |
 | 3D with light | 60 and 90 | 256 | **229** | 210 | 90.4 | – | – |
 | illustrated film | 30 | 490 | **479** | 470 | 213 | – | – |
 
@@ -20,18 +20,18 @@ baked their light, since the library had no lamp that casts a shadow, so nothing
 
 | Seconds a video | the landing before | **the first time** | again | the first time without blur | 4K, the first time | again |
 |---|---:|---:|---:|---:|---:|---:|
-| `accumulation` | 2.7 | **2.6** | 1.8 | has none | – | – |
-| `fourier` | 7.1 | **7.1** | 3.5 | has none | – | – |
-| `vector_spaces` | 2.0 | **2.1** | 1.9 | has none | – | – |
-| `ivt` | 31.7 | **14.1** | 8.0 | has none | – | – |
-| `orbits` | 7.5 | **7.4** | 4.7 | has none | – | – |
-| `kirchhoff` | 21.4 | **12.1** | 10.0 | 4.3 | – | – |
-| `forces` | 21.5 | **18.1** | 16.1 | 6.1 | – | – |
-| `rotation` | 2.2 | **2.3** | 1.8 | has none | – | – |
-| `saddle` | 47.7 | **38.0** | 33.1 | 15.0 | – | – |
-| `hub_gear` | 34.4 | **31.8** | 28.1 | 10.7 | – | – |
+| `accumulation` | 2.7 | **2.6** | 1.8 | has none | 5.4 | 4.8 |
+| `fourier` | 7.1 | **7.1** | 3.5 | has none | 9.6 | 5.9 |
+| `vector_spaces` | 2.0 | **2.1** | 1.9 | has none | 4.8 | 4.7 |
+| `ivt` | 31.7 | **14.1** | 8.0 | has none | 13.9 | 7.9 |
+| `orbits` | 7.5 | **7.4** | 4.7 | has none | 14.1 | 12.0 |
+| `kirchhoff` | 21.4 | **12.1** | 10.0 | 4.3 | 37.7 | 35.2 |
+| `forces` | 21.5 | **18.1** | 16.1 | 6.1 | 49.0 | 48.5 |
+| `rotation` | 2.2 | **2.3** | 1.8 | has none | 5.6 | 5.1 |
+| `saddle` | 47.7 | **38.0** | 33.1 | 15.0 | 93.0 | 89.5 |
+| `hub_gear` | 34.4 | **31.8** | 28.1 | 10.7 | 96.1 | 94.1 |
 | `reading_room` | 76.9 | **74.5** | 71.8 | 32.1 | – | – |
-| `container_port` | 33.2 | **27.9** | 24.4 | 10.1 | – | – |
+| `container_port` | 33.2 | **27.9** | 24.4 | 10.1 | 80.7 | 78.2 |
 | `cats` | 119 | **117** | 115 | 51.9 | – | – |
 
 ## What made it quicker
@@ -41,6 +41,7 @@ baked their light, since the library had no lamp that casts a shadow, so nothing
 - **The picture over a blurred 3D frame has room for what is in it, and no more** ([#929](https://github.com/SSFSKIM/Palladion/pull/929)): `kirchhoff` 21.4 → 12.1 s, `forces` 21.5 → 18.1.
 - **A frame's 3D costs the processors less** ([#870](https://github.com/SSFSKIM/Palladion/pull/870), #914), and surfaces without a picture on them are drawn by a program that knows of none: `saddle` 47.7 → 38.0 s, `container_port` 33.2 → 27.9, `hub_gear` 34.4 → 31.8.
 - **`reading_room` and `cats` are the GPU's from end to end** and gain 2 to 3%.
+- **At 4K 3D stands where it stood,** since the GPU is its limit: `saddle` 90 → 90 s, `hub_gear` 96 → 94, `container_port` 79 → 78, made again. `forces` and `kirchhoff` gain 12% and 16% by #929.
 - The files are written with [settings of their own for 10 bits](https://github.com/SSFSKIM/Palladion/pull/926), as large as before and nearer in colour.
 
 ## What is left
