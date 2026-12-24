@@ -242,9 +242,10 @@
 #define LIGHT_FAR 1u
 #define LIGHT_ADD 2u
 #define LIGHT_ON_BASE 4u   // its colour is of the paint under it; its list gives its alpha
+#define LIGHT_SHADED 8u    // LIGHT_SHADOWED and LIGHT_CAST say how much
 #define LIGHT_FACTOR 16    // that colour: red, green and blue times (b + the fourth s), b the paint's own colour in linear light, s = min(1, 20 Y(b))^2
 #define LIGHT_SHADOWED 20  // how much of it a shadow takes
-#define LIGHT_CAST 21      // whole: 0 where nothing shades it, or where the cells begin that say, for each cell of the form's, where the capsules
+#define LIGHT_CAST 21      // whole: where the cells begin that say, for each cell of the form's, where the capsules
                            // that can shade it from this lamp begin in the list, and how many they are
 
 // A soft edge's record: the header; for each square cell of pixels where its pieces begin in the list, and how many they are

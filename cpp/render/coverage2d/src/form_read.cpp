@@ -212,7 +212,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
     }
     float share = std::clamp(v(LIGHT_GAIN) * fall - v(LIGHT_CUT), 0.f, 1.f);
     if (v(LIGHT_RIM_PER) != 0.f) share = share * std::clamp(((1.f - nz) - v(LIGHT_RIM)) * v(LIGHT_RIM_PER), 0.f, 1.f);
-    if (l[LIGHT_CAST] != 0 && share > 0.f) {
+    if ((l[LIGHT_WHAT] & LIGHT_SHADED) && share > 0.f) {
       if (l[LIGHT_CAST] != cast) {
         cast = l[LIGHT_CAST];
         taken = reader.shadow(w + cast + (c - (w + FORM_HEADER)), sx_, sy_, sz + real(FORM_CAST + 3), v(LIGHT_LAMP), v(LIGHT_LAMP + 1), v(LIGHT_LAMP + 2), (l[LIGHT_WHAT] & LIGHT_FAR) != 0);
