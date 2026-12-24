@@ -22,7 +22,7 @@
 //       axes, sizes and rates, evaluated as the debris moves, into one 3 x 4 matrix a copy and step. The figure that a node
 //       which states many copies is held against, on one thread and on all.
 //
-// STEPS is the shutter's: 1, 8, 8v for eight steps from two views (view3d/shutter.h), or `film`, what a finished video has
+// STEPS is the shutter's: 1, 8, 8v for eight steps from two views (view3d/shutter.h), 8m from one in the middle, or `film`, what a finished video has
 // of itself (cpp/daemon/jobs/src/loop_request.cpp, blur_of): 8v for a frame with 3D in it, and 1 for one without. One JSON
 // object on standard output.
 #include <algorithm>
@@ -104,6 +104,7 @@ struct Given {
   std::string mode, package;
   U first = 0, count = 0, width = 0, height = 0, steps = 1;
   bool two_views = false, film = false;
+  bool middle = false;  // one view in the middle of the shutter in place of the two
   U pool = 0, window = 0;
 };
 
@@ -121,10 +122,10 @@ class Jobs {
     std::shared_ptr<const graph::ResolvedPreset> flat;  // for a film's frames without 3D
   };
   Made of(const Given& g, const source::Brought& brought, bool timed, bool pipelines) {
-    auto& base = bases_[g.two_views];
+    auto& base = bases_[g.two_views + g.middle];
     if (!base) {
       source::Parts parts;
-      parts.overlay = "coverage2d", parts.two_views = g.two_views;
+      parts.overlay = "coverage2d", parts.two_views = g.two_views, parts.middle = g.middle;
       base = source::make_registry(device_.deviceClass(), parts);
     }
     Made made;
@@ -148,7 +149,7 @@ class Jobs {
  private:
   gpu::Device& device_;
   ir::Hash build_;
-  std::map<bool, std::shared_ptr<const graph::RegistrySnapshot>> bases_;
+  std::map<int, std::shared_ptr<const graph::RegistrySnapshot>> bases_;
   std::shared_ptr<const graph::Pipelines> pipelines_;
 };
 
@@ -524,7 +525,7 @@ int main(int argc, char** argv) try {
     require(a.size() == 7 || a.size() == 9, "usage: pld-frame-stages ladder|cpu|rate|held|passes PACKAGE FIRST COUNT WIDTH HEIGHT 1|8|8v|film [POOL WINDOW], or serve");
     const auto number = [&](std::size_t i) { return U(std::stoul(a[i])); };
     Given g{.mode = a[0], .package = a[1], .first = number(2), .count = number(3), .width = number(4), .height = number(5)};
-    g.film = a[6] == "film", g.two_views = g.film || a[6].ends_with('v'), g.steps = g.film ? 8 : number(6);
+    g.film = a[6] == "film", g.middle = a[6].ends_with('m'), g.two_views = g.film || g.middle || a[6].ends_with('v'), g.steps = g.film ? 8 : number(6);
     if (a.size() == 9) g.pool = number(7), g.window = number(8);
     const bool ladder = g.mode == "ladder";
     require(ladder || g.mode == "cpu" || g.mode == "rate" || g.mode == "held" || g.mode == "passes", "no mode " + g.mode);

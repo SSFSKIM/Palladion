@@ -49,6 +49,8 @@
 namespace palladion::render::view3d {
 
 inline constexpr const char* kShutter = "engine.shutter";
+/// Its implementation that ShutterOptions::middle adds.
+inline constexpr const char* kShutterMiddle = "shutter.middle";
 /// A draw's number is a normal half (draw_code.slang's kCodedDraws).
 inline constexpr std::uint32_t kCodedDraws = 30720;
 
@@ -123,6 +125,10 @@ struct ShutterOptions {
   /// background then has its four sample places and not the eight of both, and the worst hundredth of the pixels begins at
   /// 1.65 and not at 1.13 (OKLab times 100, against 64 steps).
   bool follows = false;
+  /// Whether a frame that is described with the middle of its shutter (scene::with_middle, source::Blur::middle) is drawn from
+  /// one view there, in which each moment finds a thing by the thing's own pose (shaders/regions/shutter_pose.slang). The
+  /// others are drawn from two as they were.
+  bool middle = false;
 };
 /// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On
 /// VulkanCore alone, until it has been timed on a Mac.

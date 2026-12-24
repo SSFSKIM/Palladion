@@ -81,6 +81,7 @@ Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot&
   if (!two_views || preset.group(view3d::kShutter).empty()) return out;
   out.size = {settings.output_width, settings.output_height};
   out.lit = registry.kind(view3d::kShutterLookup) != nullptr;
+  out.middle = registry.implementation(view3d::kShutter, view3d::kShutterMiddle) != nullptr;
   return out;
 }
 
@@ -102,7 +103,8 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   const bool still = scene::scene3_steps(*two) == 1;
   if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
   if (!still && scene::light_steps(*two->scene3).value_or(2) > 1) return nullptr;  // both views are lit as at one step
-  if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two))) return nullptr;
+  const bool lit = two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3);
+  if (!still && lit && !(blur.lit && light_of_two(*two))) return nullptr;
   auto steps = scene::overlay_moments(*two, double(blur.size[1]) / two->view->frame_size[1], [&](const ir::Hash& path) {
     const auto [at, is_new] = extents_.try_emplace(path);
     if (is_new) at->second = scene::path_extent(resources_of(scene_)(path));
@@ -121,7 +123,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     scene::seal(*placed);
     two = std::move(placed);
   }
-  return blur.middle && !still ? scene::with_middle(*two) : two;
+  return blur.middle && !still && !lit ? scene::with_middle(*two) : two;  // the lit views are still two
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {

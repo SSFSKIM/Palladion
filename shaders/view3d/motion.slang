@@ -6,24 +6,40 @@
 #include "palladion/msaa.slang"
 #include "draw_code.slang"
 #include "moves.slang"
+#ifdef POSED
+// For one view in the middle of the shutter: which thing each pixel shows, and a tile's things in place of its motions. The
+// motion is then from the shutter's opening to its close.
+#define LISTS_THINGS
+#include "things.slang"
+typealias TileList = Things;
+#else
 #include "distinct.slang"
+typealias TileList = List;
+#endif
 #include "tail_route.slang"
 #include "tail_enqueue.slang"
 #include "palladion/tile_list.slang"
 import palladion.gpu.bump;
 
 struct MotionPush {
+#ifdef POSED
+    Posed* posed;
+    uint2 size;
+#else
     DrawMotion* draws;
     uint2 size;
     float scale;  // of the way between the two ends, which are inside the interval's
     float tolerance;  // px between motions that count as one
-    List* own;        // the tile's list, row after row; csUnder's: the tiles it resolves, a word each
+#endif
+    TileList* own;    // the tile's list, row after row; csUnder's: the tiles it resolves, a word each
     uint* heads;      // csMotionGlass': the transparent surfaces' lists and their lengths, for `target` px, then the tickets
     BumpCounter* queues;  // of those lists, for the view's own kernels (resolve_store.slang, tail.slang)
     uint* seen;       // the tiles that have one: a dispatch's three words, one more, the tiles
     uint target;      // its width and, 16 bits up, its height
     float range;      // draw_code.slang's
+#ifndef POSED
     uint* tiles;      // the tiles that the view is drawn in, x | y << 16, or null: all of them
+#endif
     DescriptorHandle<Texture2DMS<float4>> color;
     DescriptorHandle<Texture2DMS<float>> depth;
     DescriptorHandle<WTexture2D<float4>> ow;
@@ -31,11 +47,38 @@ struct MotionPush {
     DescriptorHandle<WTexture2D<float2>> motion;
     DescriptorHandle<WTexture2D<float2>> near;  // the depth and the draw's code, 0 where there is none
     DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, where some draw changes its shape
+#ifdef POSED
+    DescriptorHandle<WTexture2D<uint2>> shown;  // the raster's depth as a float's bits, and the set (poses.slang)
+    DescriptorHandle<Texture2DMS<float4>> deep;  // fsShapeWays' second
+#endif
 };
 [[vk::push_constant]] ConstantBuffer<MotionPush> g;
 
+#ifdef POSED
+// What a pixel of a view in the middle shows moves by, from the opening to the close; and whether it doesn't go straight.
+float2 wayOver(Posed* posed, uint set, float2 at, float depth, float code, DescriptorHandle<Texture2DMS<float4>> shapes, DescriptorHandle<Texture2DMS<float4>> deep, out bool curved, out float2 from) {
+    curved = false;
+    from = float2(0.0);
+    if (posesIn(set) < 2u) return float2(0.0);
+    float2 to;
+    if (bends(set)) {
+        float4 ways;
+        float2 depths;
+        shapeWays(shapes, deep, int2(at), code, ways, depths);
+        from = ways.xy;
+        to = ways.zw;
+    } else {
+        PoseRows* rows = rowsOf(posed) + (set & 0xffffffu);
+        from = goes(rows[0], at, depth).xy - at;
+        to = goes(rows[posesIn(set) - 1u], at, depth).xy - at;
+    }
+    curved = (!bends(set) && !goesStraight(set)) || any(abs(from + to) > 1.0);
+    return clamp(to - from, -8192.0, 8192.0);
+}
+groupshared uint sharedBent[8];  // a bit a pixel
+#endif
 // What a pixel of the raster holds, and its motion.
-float2 resolve<let one : bool>(int2 xy) {
+float2 resolve<let one : bool>(int2 xy, uint i = 0u) {
     float4 c[4];
     for (int k = 0; k < 4; ++k) c[k] = loadMS(g.color, xy, k);
     float4 ow = float4(0);
@@ -58,11 +101,29 @@ float2 resolve<let one : bool>(int2 xy) {
         }
     float2 motion = float2(0);
     if (code != 0.0) {
+#ifdef POSED
+        const uint set = setsOf(g.posed)[drawOf(code)];
+        bool curved;
+        float2 from;
+        motion = wayOver(g.posed, set, float2(xy) + 0.5, near, code, g.shapes, g.deep, curved, from);
+        if (curved) InterlockedOr(sharedBent[i / 32u], 1u << (i % 32u));
+        sharedSet[i] = set;
+        sharedDepth[i] = bends(set) ? asfloat(packed(from)) : near;
+        g.shown.Store(xy, uint2(asuint(near), set));
+#else
         const DrawMotion d = g.draws[drawOf(code)];
         if (changes(d)) motion = shapeMotion(g.shapes, xy, code);
         else motion = motionOf(d, xy, near, g.scale);
+#endif
         motion = resting(motion);
     }
+#ifdef POSED
+    else {
+        sharedSet[i] = kNothing;
+        sharedDepth[i] = 0.0;
+        g.shown.Store(xy, uint2(0u, kNothing));
+    }
+#endif
     if (one) ow.rgb = s;
     g.ow.Store(xy, roundHalf4(ow * 0.25));
     if (!one) g.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
@@ -112,21 +173,33 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
 
 void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {
     const uint2 tiles = (g.size + 15u) / 16u;
+#ifndef POSED
     if (g.tiles != nullptr) {
         const uint listed = g.tiles[group.x];
         group = uint2(listed & 0xffffu, listed >> 16u);
     }
+#endif
     const uint2 xy = group * 16u + place;
     const bool ours = all(xy < g.size);
     if (i == 0u) sharedGlass = 0u;
     sharedMotion[i] = 0u;
-    if (ours) sharedMotion[i] = packed(resolve<one>(int2(xy)));
+#ifdef POSED
+    if (i < 8u) sharedBent[i] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+#endif
+    if (ours) sharedMotion[i] = packed(resolve<one>(int2(xy), i));
     GroupMemoryBarrierWithGroupSync();
     const uint at = group.y * tiles.x + group.x;
+#ifdef POSED
+    listThings(i, ours, (sharedBent[i / 32u] >> (i % 32u) & 1u) != 0u, float2(group) * 16.0 + 8.0, g.posed, g.own + at);
+    if (!glass) return;
+    if (i == 0u) g.own[2u * tiles.x * tiles.y + at].n = 0u;  // csGlassMotion's
+#else
     distinct(i, ours, kMost, g.tolerance, g.own + at);
     if (!glass) return;
     // The transparent layer's motions are the solid one's where it has nothing.
     if (i == 0u) g.own[2u * tiles.x * tiles.y + at] = g.own[at];
+#endif
     route(xy, ours, i, at);
 }
 [shader("compute")]
@@ -154,11 +227,16 @@ void csRoute(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_G
 // The transparent layer's motions, once glass_pixel.slang has said which of its surfaces is nearest, in the tiles that have
 // one; where a pixel has none, the solid one's is listed.
 struct GlassPush {
+#ifdef POSED
+    Posed* posed;
+    uint2 size;
+#else
     DrawMotion* draws;
     uint2 size;
     float scale;
     float tolerance;
-    List* own;
+#endif
+    TileList* own;
     uint* seen;
     float range;
     uint pad;
@@ -166,6 +244,9 @@ struct GlassPush {
     DescriptorHandle<Texture2D<float2>> solid;
     DescriptorHandle<WTexture2D<float2>> motion;
     DescriptorHandle<Texture2DMS<float4>> shapes;
+#ifdef POSED
+    DescriptorHandle<Texture2DMS<float4>> deep;
+#endif
 };
 [[vk::push_constant]] ConstantBuffer<GlassPush> layer;
 [shader("compute")]
@@ -178,6 +259,28 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
     if (i == 0u) sharedGlass = 0u;
     sharedMotion[i] = 0u;
     GroupMemoryBarrierWithGroupSync();
+#ifdef POSED
+    // Its things alone: those of what is solid are in the other list.
+    bool curved = false, some = false;
+    if (ours) {
+        const float2 near = layer.near.Load(int3(xy, 0));
+        if (near.y != 0.0) InterlockedOr(sharedGlass, 1u);  // the edge of something solid before glass has a code and no layer
+        if (near.x > 0.0) {
+            some = true;
+            const uint set = setsOf(layer.posed)[drawOf(near.y)];
+            const float depth = depthOf(near.x, layer.range);
+            float2 from;
+            const float2 motion = resting(wayOver(layer.posed, set, float2(xy) + 0.5, depth, near.y, layer.shapes, layer.deep, curved, from));
+            layer.motion.Store(xy, motion);
+            sharedMotion[i] = packed(motion);
+            sharedSet[i] = set;
+            sharedDepth[i] = bends(set) ? asfloat(packed(from)) : depth;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    listThings(i, some, curved, float2(at % tiles.x, at / tiles.x) * 16.0 + 8.0, layer.posed, layer.own + 2u * tiles.x * tiles.y + at);
+}
+#else
     if (ours) {
         const float2 near = layer.near.Load(int3(xy, 0));
         if (near.y != 0.0) InterlockedOr(sharedGlass, 1u);  // the edge of something solid before glass has a code and no layer
@@ -194,6 +297,7 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
     GroupMemoryBarrierWithGroupSync();
     distinct(i, ours, kMost, layer.tolerance, layer.own + 2u * tiles.x * tiles.y + at);
 }
+#endif
 
 // The finished picture of the first view, in the tiles that some reader wants it in: glass_pixel.slang has stored the pixels
 // that have something transparent, whole; the others are what motion.slang stored of them.
@@ -220,6 +324,7 @@ void csFinish(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { finished<f
 [numthreads(16, 16, 1)]
 void csFinishOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { finished<true>(gid.x, lid.xy); }
 
+#ifndef POSED
 // The layer under the nearest surfaces, in the tiles that it was drawn in; its motions are listed nowhere.
 void under<let one : bool>(uint group, uint2 place) {
     const uint at = ((uint*)g.own)[group];
@@ -232,3 +337,4 @@ void csUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<false
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csUnderOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<true>(gid.x, lid.xy); }
+#endif

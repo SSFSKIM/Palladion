@@ -39,7 +39,8 @@ shutter_step::Push at_once(const shutter_step::Named&, U first, shutter_step::Pu
 inline constexpr U kPipelines = 7;
 constexpr U pipeline(U kind, bool one) { return kind + (one ? 3 : 0); }
 static_assert(tile_step::kStill == 0 && tile_step::kAlong == 1 && tile_step::kAlongGlass == 2);
-void add_pipelines(graph::Executable&, U bits, bool given);
+/// `given`: over views that other nodes draw; `posed`: from one view in the middle of the shutter.
+void add_pipelines(graph::Executable&, U bits, bool given, bool posed = false);
 
 /// The form of `kind`'s member `member` with that ending.
 graph::FusedForm form(const char* kind, const char* group, const char* member, U bits, graph::Executable);

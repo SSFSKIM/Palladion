@@ -27,6 +27,13 @@
 #include "compose_step.slang"
 #include "../common/palladion/msaa.slang"
 #include "shutter_push.slang"
+#ifdef POSED
+#include "things.slang"
+#include "../view3d/moves.slang"
+typealias TileList = Things;
+#else
+typealias TileList = List;
+#endif
 #include "tile_class.slang"
 #include "../common/palladion/tile_list.slang"
 #include "../view3d/glass_samples.slang"
@@ -99,7 +106,7 @@ struct LookupPush {
     uint* over;     // a tiled overlay's tiles (overlay_record.slang)
 #endif
     uint* given;    // the tiles where what lies under the nearest surfaces is drawn: a draw's four words, a dispatch's, the tiles (x | y << 16)
-    List* lists;    // [layer][view][near, far][tile]
+    TileList* lists;  // [layer][view][near, far][tile]; POSED: [layer][tile]
     uint* kinds;    // [tile]
 #ifdef CODES
     uint* bytes;    // the output's
@@ -151,7 +158,11 @@ void csOverlays() {
 }
 
 uint tileCount() { return g.p->tiles.x * g.p->tiles.y; }
+#ifdef POSED
+uint slotOf(uint view, uint layer, uint whole, uint tile) { return layer * tileCount() + tile; }
+#else
 uint slotOf(uint view, uint layer, uint whole, uint tile) { return ((layer * 2u + view) * 2u + whole) * tileCount() + tile; }
+#endif
 
 // ---------------------------------------------------------------- the layer under the nearest surfaces
 // Where neither view shows what a place holds, the first view drawn without each pixel's nearest object may (view 2 of
@@ -367,6 +378,7 @@ float4 read(DescriptorHandle<Texture2D<float4>> t, Shares q) {
 float past(ViewRef r, float t) { return (t - r.time.x) / (r.time.z - r.time.y); }
 bool inside(float2 p) { return all(p >= 0.0) && all(p < float2(g.p->size)); }
 
+#ifndef POSED  // shutter_pose.slang
 struct Hit { float2 at; float near; float2 motion; };  // the motion of what is seen there
 struct Motions { float2 v[kMost]; };
 Motions motionsOf(uint slot, uint n) {
@@ -518,6 +530,8 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
     return hit;
 }
 
+#endif
+
 // Whether some transparent surface is display-referred, and whether nothing at all is, so that sharpOw holds radiance and
 // the coverage of what has it.
 static const uint DISPLAY_GLASS = 16u, SHARP_ONE = 32u;
@@ -647,6 +661,7 @@ void sharp<let glass : bool>(uint2 xy, OverlayRec ov, out float4 ow, out float3 
 }
 #endif
 
+#ifndef POSED
 // The motions that a pixel's search in one view starts from.
 struct Starts { Motions solid, glassy; float2 here, hereGlass; uint own, ownGlass; };
 Starts startsOf<let kind : uint>(uint k, uint tile, uint2 xy) {
@@ -663,6 +678,7 @@ Starts startsOf<let kind : uint>(uint k, uint tile, uint2 xy) {
     if (kind == GLASS && (g.kinds[tile] & kSees) != 0u) { from.glassy = motionsOf(slotGlass, from.ownGlass); from.hereGlass = motionAt<1>(r, at); }
     return from;
 }
+#endif
 // The transparent layer's light at a place, and what it takes of the light behind it.
 struct Layer { float4 ow; float3 s; float through; };
 Layer layerOf(float4 light, float4 display) {
@@ -713,6 +729,9 @@ void lightUnder(ViewRef r, float2 at, Over over, Layer layer, float near, out fl
     }
     close<true>(sum, c, d);
 }
+#ifdef POSED
+#include "shutter_pose.slang"
+#else
 // A pixel's light at `t`, which is of view k's part of the shutter. False: both views hide it (never with `again`).
 bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
     const ViewRef r = g.views[k];
@@ -765,6 +784,7 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     }
     return true;
 }
+#endif
 uint instants(uint k, uint tile) { return g.kinds[tile] >> (8u * k) & 0xffu; }
 // The part of the shutter that a view is looked up for in a tile: its own half, or all of it.
 float2 partOf(uint k, uint tile) { return (g.kinds[tile] & kOne) != 0u ? float2(0.0, 1.0) : g.views[k].time.yz; }
@@ -877,7 +897,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         bool varies = false;
         for (uint k = 1; k < overlays(); ++k) varies = varies || any(overlayOf(k * kOverlays / overlays(), out, extent.x) != raw);
         if (varies) {
-#ifndef GIVEN
+#if !defined(GIVEN) && !defined(POSED)
             if (again) shadeOver<kind, true>(tile, xy);
             else
 #endif
@@ -939,7 +959,7 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     bool hidden = false, moved = false;
     if ((g.kinds[tile] & 0xffffu) != 0u)
         for (uint h = 0; h < 2u; ++h) {
-            const bool one = (g.kinds[tile] & kOne) != 0u;  // the first view for both halves
+            const bool one = (g.kinds[tile] & kOne) != 0u || g.p->views == 1u;  // the first view for both halves
             const uint k = one ? 0u : h, every = one ? steps : half;
             const uint n = (instants(k, tile) + every - 1u) / every;
             Starts starts = startsOf<kind>(k, tile, xy);
@@ -984,7 +1004,7 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     }
     leave(out, sum / float(steps));
 }
-#ifdef GIVEN
+#if defined(GIVEN) || defined(POSED)
 static const bool kAgain = true;  // the layer under the nearest surfaces is there already
 #else
 static const bool kAgain = false;
@@ -1034,7 +1054,7 @@ void shadeListed<let glass : bool, let again : bool>(uint* from, uint i) {
     if (again) shade<glass ? GLASS : GENERAL, true>(tile, xy);
     else shadeOver<glass ? GLASS : GENERAL, kAgain>(tile, xy);
 }
-#ifndef GIVEN
+#if !defined(GIVEN) && !defined(POSED)
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csHidden(uint3 id : SV_DispatchThreadID) { shadeListed<false, true>(g.counts, id.x); }

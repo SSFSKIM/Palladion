@@ -11,7 +11,16 @@
 //   csFile    the same lists from the words alone, for a node that lays another overlay over given views
 //
 // The first five are asked for each view by itself; without a second one csNeed opens nothing and csKinds asks one.
+//
+// POSED: one view in the middle of the shutter (view3d/poses.slang). A list is then of the things that a tile shows or that come to
+// it (things.slang), the nearest first, each with a depth from which it is searched, and there is one for each tile and layer.
 #include "shutter_push.slang"
+#ifdef POSED
+#include "things.slang"
+typealias TileList = Things;
+#else
+typealias TileList = List;
+#endif
 #include "tile_class.slang"
 #include "overlay_record.slang"
 #include "../common/palladion/tile_list.slang"
@@ -22,28 +31,54 @@ static const float kStill = 0.02;  // px
 // among its uses, and a buffer that was forgotten can't come here as a null address, which hangs the device.
 struct SweepPush {
     Params* p;
-    List* own;    // [layer][view][tile]
+    TileList* own;    // [layer][view][tile]
     uint* counts; // [layer][view][near, far][tile]
     uint* given;  // the same with kGiven each
     uint* over;   // csClear's and csAgain's arguments, of one view: no groups while every tile's motions fit
     uint* kinds;  // [tile]
     uint which;   // layer * 2 + view
+#ifdef POSED
+    uint pad;
+    Posed* posed;
+#endif
 };
 struct ClearPush { Params* p; uint* counts; uint* given; uint which; };
-struct AgainPush { Params* p; List* own; uint* counts; uint* given; uint which; };
-struct ListsPush { Params* p; List* own; List* lists; uint* counts; uint* given; uint* kinds; uint which; };  // lists: as counts
+struct AgainPush {
+    Params* p;
+    TileList* own;
+    uint* counts;
+    uint* given;
+    uint which;
+#ifdef POSED
+    uint pad;
+    Posed* posed;
+#endif
+};
+struct ListsPush {
+    Params* p;
+    TileList* own;
+    TileList* lists;  // as counts
+    uint* counts;
+    uint* given;
+    uint* kinds;
+    uint which;
+#ifdef POSED
+    uint pad;
+    Posed* posed;
+#endif
+};
 struct NeedPush {
     Params* p;
-    List* own;
-    List* lists;
+    TileList* own;
+    TileList* lists;
     uint* kinds;
     uint* second;    // the tiles of the second view that are wanted: a draw's four words, a dispatch's, the tiles (x | y << 16); null: there is none
     uint* finished;  // the tiles that ALONG_GLASS ones read, tile_list.slang's with one class; null: nobody asks
 };
 struct KindsPush {
     Params* p;
-    List* own;
-    List* lists;
+    TileList* own;
+    TileList* lists;
     uint* kinds;
     uint* queue;           // tile_list.slang's
     OverlayRef* overlays;  // `moments` of them; null: not known yet, and a tile is listed as one that has something
@@ -59,7 +94,11 @@ struct FilePush { Params* p; uint* kinds; uint* queue; OverlayRef* overlays; uin
 [[vk::push_constant]] ConstantBuffer<FilePush> forFile;
 
 uint countOf(Params* p) { return p->tiles.x * p->tiles.y; }
+#ifdef POSED
+uint slotOf(Params* p, uint view, uint layer, uint whole, uint tile) { return layer * countOf(p) + tile; }
+#else
 uint slotOf(Params* p, uint view, uint layer, uint whole, uint tile) { return ((layer * 2u + view) * 2u + whole) * countOf(p) + tile; }
+#endif
 
 // Motions that count as one mostly share a place.
 uint placeOf(Params* p, uint v) {
@@ -69,6 +108,66 @@ uint placeOf(Params* p, uint v) {
 }
 // Its length in px, then its place in its tile's list: 2^20 hold an 8K picture's tiles, kMost each. Never zero.
 uint keyOf(uint v, uint tile, uint m) { return (min(uint(length(unpacked(v))), 4094u) << 20u | tile * kMost + m) + 1u; }
+#ifdef POSED
+// What a tile shows of a thing, as a square that goes with it: from place to place of its poses, straight between two. The
+// tiles it touches there, each once as long as it stays about them.
+interface IGive { void give(uint slot, uint to, Things own, uint m); }
+void sweep<G : IGive>(Params* p, Things* owns, Posed* posed, uint which, uint tile, G to) {
+    const int2 tiles = int2(p->tiles);
+    const uint layer = which / 2u;
+    const Things own = owns[which * countOf(p) + tile];
+    const float2 at = float2(tile % p->tiles.x, tile / p->tiles.x), middle = (at + 0.5) * float(kTile);
+    PoseRows* rows = rowsOf(posed);
+    for (uint m = 0; m < min(own.n & 0xffu, kMost); ++m) {
+        const uint set = own.set[m], poses = bends(set) ? 3u : max(posesIn(set), 1u);
+        const float slack = goesStraight(set) ? 0.0 : 0.25;  // a square that turns
+        float2 last = float2(0.0);
+        int2 hadLow = int2(0), hadHigh = int2(-1);
+        for (uint k = 0; k < poses; ++k) {
+            float2 next = float2(0.0);
+            // Of what bends the way from the opening is where its depth would be (motion.slang), as nothing asks for that.
+            if (bends(set)) next = k == 0u ? unpacked(asuint(own.z[m])) : k == 2u ? unpacked(asuint(own.z[m])) + unpacked(own.v[m]) : float2(0.0);
+            else if (poses > 1u) next = goes(rows[(set & 0xffffffu) + k], middle, own.z[m]).xy - middle;
+            next = clamp(next, -8192.0, 8192.0) / float(kTile);
+            const float2 d = next - last;
+            const int steps = k == 0u ? 0 : 1 + int(min(max(abs(d.x), abs(d.y)), 500.0));
+            for (int i = k == 0u ? 0 : 1; i <= steps; ++i) {
+                const float2 on = at + (k == 0u ? next : last + d * float(i) / float(steps));
+                const int2 lo = int2(floor(on + 0.01 - slack)), hi = int2(floor(on + 0.99 + slack));
+                for (int y = max(lo.y, 0); y <= min(hi.y, tiles.y - 1); ++y)
+                    for (int x = max(lo.x, 0); x <= min(hi.x, tiles.x - 1); ++x) {
+                        if (all(int2(x, y) >= hadLow) && all(int2(x, y) <= hadHigh)) continue;
+                        const uint u = uint(y * tiles.x + x);
+                        to.give(slotOf(p, 0u, layer, 0u, u), u, own, m);
+                    }
+                hadLow = lo;
+                hadHigh = hi;
+            }
+            last = next;
+        }
+    }
+}
+uint keyOf(Things own, uint tile, uint m) { return (min(uint(own.way[m]), 4094u) << 20u | tile * kMost + m) + 1u; }
+uint placeOf(Params* p, Things own, uint m) { return (placeOf(p, own.v[m]) ^ own.set[m] * 0x9e3779b1u >> 20u) % kGiven; }
+struct Given : IGive {
+    void give(uint slot, uint to, Things own, uint m) {
+        uint place;
+        InterlockedAdd(forSweep.counts[slot], 1u, place);
+        if (place < forSweep.p->fits) forSweep.given[slot * kGiven + place] = keyOf(own, tile, m);
+        else InterlockedMax(forSweep.over[0], (countOf(forSweep.p) + 63u) / 64u);
+        if ((own.n >> 31u) != 0u) InterlockedOr(forSweep.kinds[to], kSees);
+    }
+    uint tile;
+};
+struct GivenAgain : IGive {
+    uint tile;
+    void give(uint slot, uint to, Things own, uint m) {
+        if (forAgain.counts[slot] > forAgain.p->fits) InterlockedMax(forAgain.given[slot * kGiven + placeOf(forAgain.p, own, m)], keyOf(own, tile, m));
+    }
+};
+void sweepAll(uint tile) { Given to; to.tile = tile; sweep(forSweep.p, forSweep.own, forSweep.posed, forSweep.which, tile, to); }
+void sweepAgain(uint tile) { GivenAgain to; to.tile = tile; sweep(forAgain.p, forAgain.own, forAgain.posed, forAgain.which, tile, to); }
+#else
 // Each motion that a tile's own pixels have (`own`, of the view and layer `which`), where it goes: `slot` is of the lists.
 interface IGive { void give(uint slot, uint to, bool whole, List own, uint m); }
 void sweep<G : IGive>(Params* p, List* owns, uint which, uint tile, G to) {
@@ -116,6 +215,10 @@ struct GivenAgain : IGive {
     }
 };
 
+void sweepAll(uint tile) { Given to; sweep(forSweep.p, forSweep.own, forSweep.which, tile, to); }
+void sweepAgain(uint tile) { GivenAgain to = {tile}; sweep(forAgain.p, forAgain.own, forAgain.which, tile, to); }
+#endif
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csSweep(uint3 id : SV_DispatchThreadID) {
@@ -123,14 +226,12 @@ void csSweep(uint3 id : SV_DispatchThreadID) {
         forSweep.over[1] = 1u;
         forSweep.over[2] = 1u;
     }
-    Given to;
-    if (id.x < countOf(forSweep.p)) sweep(forSweep.p, forSweep.own, forSweep.which, id.x, to);
+    if (id.x < countOf(forSweep.p)) sweepAll(id.x);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csAgain(uint3 id : SV_DispatchThreadID) {
-    GivenAgain to = {id.x};
-    if (id.x < countOf(forAgain.p)) sweep(forAgain.p, forAgain.own, forAgain.which, id.x, to);
+    if (id.x < countOf(forAgain.p)) sweepAgain(id.x);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -143,6 +244,99 @@ void csClear(uint3 id : SV_DispatchThreadID) {
     }
 }
 
+#ifdef POSED
+// One thread a list. Of what it was given: the one that goes the longest way, then each time the one farthest from those taken;
+// of equal ones the one from the last tile, so the order in which they arrived does not matter. Then the nearest first.
+struct One { uint v, set; float z, near, way; bool curved; };
+bool takeOne(uint slot, uint i, out One one, out uint key) {
+    key = forLists.given[slot * kGiven + i];
+    one = { 0u, 0u, 0.0, 0.0, 0.0, false };
+    if (key == 0u) return false;
+    const uint from = (key - 1u) & 0xfffffu, m = from % kMost;
+    Things* own = forLists.own + forLists.which * countOf(forLists.p) + from / kMost;
+    one = { own->v[m], own->set[m], own->z[m], own->near[m], own->way[m], (own->n & kCurved << m) != 0u };
+    return true;
+}
+// How far apart two of them lead from a place, px.
+float apartAt(PoseRows* rows, One a, One b, float2 at) {
+    if (a.set != b.set) return 1e6;
+    if (bends(a.set)) return between(unpacked(a.v), unpacked(b.v));
+    float d = 0.0;
+    if (posesIn(a.set) > 1u && a.z != b.z)
+        for (uint e = 0; e < momentsOf(a.set); ++e) {
+            const PoseRows r = poseAt(rows, a.set, momentOf(a.set, e));
+            const float2 off = abs(comes(r, at, a.z) - comes(r, at, b.z));
+            d = max(d, max(off.x, off.y));
+        }
+    return d;
+}
+// The nearest that it comes at a place, the raster's depth; a hundredth more, for its other pixels.
+float nearestAt(PoseRows* rows, One a, float2 at) {
+    float near = a.near;
+    if (posesIn(a.set) > 1u && !bends(a.set))
+        for (uint e = 0; e < momentsOf(a.set); ++e) {
+            const PoseRows r = poseAt(rows, a.set, momentOf(a.set, e));
+            const float2 from = comes(r, at, a.near);
+            if (from.x != kNowhere) near = max(near, goes(r, from, a.near).z);
+        }
+    return a.set == kNothing ? -1.0 : near * 1.01;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csLists(uint3 id : SV_DispatchThreadID) {
+    const uint tile = id.x;
+    if (tile >= countOf(forLists.p)) return;
+    const uint slot = slotOf(forLists.p, 0u, forLists.which / 2u, 0u, tile), n = forLists.counts[slot], count = n > forLists.p->fits ? kGiven : n;
+    const float2 middle = (float2(tile % forLists.p->tiles.x, tile / forLists.p->tiles.x) + 0.5) * float(kTile);
+    PoseRows* rows = rowsOf(forLists.posed);
+    One taken[kMost];
+    float near[kMost], longest = 0.0;
+    uint have = 0u;
+    for (; have < (n == 1u ? 1u : forLists.p->most); ++have) {
+        float best = -1.0;
+        uint bestKey = 0u;
+        One chosen = { 0u, 0u, 0.0, 0.0, 0.0, false };
+        for (uint i = 0; i < count; ++i) {
+            One one;
+            uint key;
+            if (!takeOne(slot, i, one, key)) continue;
+            float value = have == 0u ? one.way : 1e30;
+            for (uint k = 0; k < have; ++k) value = min(value, apartAt(rows, one, taken[k], middle));
+            if (value > best || (value == best && (key & 0xfffffu) > (bestKey & 0xfffffu))) { best = value; bestKey = key; chosen = one; }
+        }
+        if (best < 0.0 || (have != 0u && best <= forLists.p->tolerance)) break;
+        if (have == 0u) longest = best;
+        taken[have] = chosen;
+        near[have] = -2.0;
+    }
+    // How near each comes, of all that count as it.
+    for (uint i = 0; i < count && have != 0u; ++i) {
+        One one;
+        uint key, of = 0u;
+        if (!takeOne(slot, i, one, key)) continue;
+        float best = 1e30;
+        for (uint k = 0; k < have; ++k) { const float d = have == 1u ? 0.0 : apartAt(rows, one, taken[k], middle); if (d < best) { best = d; of = k; } }
+        near[of] = max(near[of], nearestAt(rows, one, middle));
+    }
+    uint curved = 0u, placed = 0u;
+    for (uint k = 0; k < have; ++k) {
+        uint next = 0u;
+        float nearest = -1e30;
+        for (uint j = 0; j < have; ++j) if ((placed >> j & 1u) == 0u && near[j] > nearest) { nearest = near[j]; next = j; }
+        placed |= 1u << next;
+        Things* to = forLists.lists + slot;
+        to->v[k] = taken[next].v;
+        to->set[k] = taken[next].set;
+        to->z[k] = taken[next].z;
+        to->near[k] = nearest;
+        to->way[k] = taken[next].way;
+        if (taken[next].curved) curved |= kCurved << k;
+    }
+    if (have == 0u) forLists.lists[slot].v[0] = 0u;
+    forLists.lists[slot].longest = longest;
+    forLists.lists[slot].n = have | curved;
+}
+#else
 // One thread a list: most lists are given one motion or none, and few have many, so a group of threads for each would mostly
 // wait. What it takes: the longest, then each time the one farthest from those taken; of equal ones the largest code, so the
 // order in which they arrived does not matter (distinct.slang's rule).
@@ -188,6 +382,7 @@ void csLists(uint3 id : SV_DispatchThreadID) {
     }
     forLists.lists[slot].n = have;
 }
+#endif
 
 // ---------------------------------------------------------------- where the first view is enough
 // (As a tile that lists one motion mostly is in both: Params' tolerance is of half the shutter, and enoughIn's of all of it.)
@@ -212,6 +407,14 @@ void along<V : IVisit>(Params* p, float3 time, uint tile, float2 v, float more, 
 struct Meeting : IVisit {
     Met met;
     uint layer;
+#ifdef POSED
+    // What doesn't go straight can't be read along one way.
+    [mutating] void with(Things of, uint m) {
+        if (of.set[m] == kNothing && (forNeed.p->flags & FOLLOWS) != 0u) return;
+        if ((of.n & kCurved << m) != 0u) { met.out = true; met.most = max(met.most, 1e6); }
+        with(of.v[m]);
+    }
+#endif
     [mutating] void with(uint code) {
         if (code == 0u && (forNeed.p->flags & FOLLOWS) != 0u) return;
         const float2 v = unpacked(code);
@@ -220,8 +423,12 @@ struct Meeting : IVisit {
         met.most = max(met.most, length(v));
     }
     [mutating] void at(uint2 tile) {
-        const List own = forNeed.own[layer * 2u * countOf(forNeed.p) + tile.y * forNeed.p->tiles.x + tile.x];
+        const TileList own = forNeed.own[layer * 2u * countOf(forNeed.p) + tile.y * forNeed.p->tiles.x + tile.x];
+#ifdef POSED
+        for (uint m = 0; m < min(own.n & 0xffu, kMost); ++m) with(own, m);
+#else
         for (uint m = 0; m < min(own.n & 0xffu, kMost); ++m) with(own.v[m]);
+#endif
     }
     [mutating] void beyond() { met.out = true; }
 };
@@ -269,9 +476,14 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
     meet.met = {float2(1e30), float2(-1e30), 0.0, false};
     for (uint layer = 0; layer < layers; ++layer) {
         meet.layer = layer;
-        const List all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
+        const TileList all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
         for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) {
+#ifdef POSED
+            meet.with(all, m);
+            if (meet.met.out) break;  // no way to look along
+#else
             meet.with(all.v[m]);
+#endif
             along(forNeed.p, time, tile, unpacked(all.v[m]), 0.0, meet);
         }
     }
@@ -282,19 +494,23 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
         if (enough == kHeld || layers < 2u || forNeed.finished == nullptr) return;
         Finishing finish;  // three pixels past the way: a read's filter, and what kAlike allows between the motions
         for (uint layer = 0; layer < layers; ++layer) {
-            const List all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
+            const TileList all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
             for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) along(forNeed.p, time, tile, unpacked(all.v[m]), 4.0, finish);
         }
-    } else if (forNeed.second != nullptr) {  // which stands as far from the shutter's end as this one from its start
+    }
+#ifndef POSED
+    else if (forNeed.second != nullptr) {  // which stands as far from the shutter's end as this one from its start
         Opening open;
         for (uint layer = 0; layer < layers; ++layer) {
             const List all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
             for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) along(forNeed.p, 1.0 - time.xzy, tile, unpacked(all.v[m]), forNeed.p->tolerance + 2.0, open);
         }
     }
+#endif
 }
 
 // ---------------------------------------------------------------- the kinds of tile
+#ifndef POSED
 // Whether every surface that a tile's reads can meet has the one motion it lists. A tile that a moving object fills lists
 // that alone, since a neighbour that stands still never reaches it, and yet its reads run past the object.
 bool alike(uint view, uint layer, uint tile) {  // csKinds'
@@ -320,6 +536,7 @@ bool alike(uint view, uint layer, uint tile) {  // csKinds'
     return true;
 }
 
+#endif
 // ---------------------------------------------------------------- what draws each
 // Whether no overlay has anything in a tile at any moment.
 bool bareAt(Params* p, OverlayRef* overlays, uint moments, uint tile) {
@@ -363,6 +580,10 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
         // Where nothing moves the picture is the first view's, so that a held shot stays as it is when something elsewhere
         // begins to move.
         still = max(longest[0], longest[1]) < kStill;
+#ifdef POSED
+        if (!still) word |= clamp(instantsOver(longest[0], forKinds.p->least), 1u, 255u);
+    }
+#else
         alone = !sees && forKinds.p->views > 1u;
         const int2 lo = int2(tile % forKinds.p->tiles.x, tile / forKinds.p->tiles.x) * int(kTile), hi = lo + int(kTile);
         for (uint k = 0; k < forKinds.p->views && !still; ++k) {
@@ -375,6 +596,7 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
             word |= clamp(instantsOver(longest[k], forKinds.p->least), 1u, 255u) << (8u * k);
         }
     }
+#endif
     const uint kind = kindOf(word, still, alone);
     forKinds.kinds[tile] = word | kind << kKindAt;
     file(forKinds.p, forKinds.queue, forKinds.overlays, forKinds.moments, tile, kind);

@@ -23,10 +23,11 @@ inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kLists = 2 * 2;  // lists
 // MotionLists: `kLists` lists a tile, then `kOwn` lists of a tile's own.
 inline constexpr Address kOwn = 2 * kViews;
 inline constexpr Address kList = 8 + 4 * kMost;
+inline constexpr Address kThings = 8 + 5 * 4 * kMost;  // things.slang's, of one view in the middle
 inline constexpr U kOverlays = 8;  // the most that a shutter has
 constexpr bool overlays_fit(std::size_t n) { return n < 3 || n == 4 || n == kOverlays; }
-// Two: the frame is described at its views' own instants (scene/moments.h).
-constexpr bool steps_fit(U n) { return n == 2 || (n && n % 4 == 0); }
+// Two: the frame is described at its views' own instants (scene/moments.h); three: and in the middle, where one view stands.
+constexpr bool steps_fit(U n) { return n == 2 || n == 3 || (n && n % 4 == 0); }
 inline constexpr Address kOverlayRef = 16;
 inline constexpr Address kRefsEnd = kOverlays * kOverlayRef + 16;  // after the views': the overlays, then the filter between texels
 struct Params {
@@ -101,6 +102,24 @@ struct GlassPush {
   Address near, solid, motion, shapes = 0;
 };
 
+// motion.slang's where the view stands in the middle of the shutter (POSED).
+struct PosedPush {
+  Address posed = 0;
+  U width = 0, height = 0;
+  Address own = 0, heads = 0, queues = 0, seen = 0;
+  U target = 0;
+  float range = 0;
+  Address color = 0, depth = 0, ow = 0, s = 0, motion = 0, near = 0, shapes = 0, shown = 0, deep = 0;
+};
+struct PosedGlassPush {
+  Address posed;
+  U width, height;
+  Address own, seen;
+  float range;
+  U pad;
+  Address near, solid, motion, shapes, deep;
+};
+
 // moved.slang's.
 struct Moved {
   Address draws, chunks, rest, own;
@@ -157,6 +176,7 @@ Params params_of(const void* frame, U width, U height, U steps, const ShutterOpt
 
 // A view's motions as its kernels read them: the draws', then the ends of those that change their shape.
 Address motion_bytes(const ShutterData&, U view);
+Address ends_in(const ShutterData&, U view);  // where the latter begin
 // `extent`: of the pictures that the view is drawn into, in which the frame begins a margin in.
 void put_motions(const ShutterData&, U view, std::array<U, 2> extent, std::span<std::byte> to);
 
