@@ -199,12 +199,12 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
 // Surfaces that may ask for themselves, and records of the pixels' other surfaces. A frame that needs more is drawn again.
 A own_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
-  return (std::min(4 * pixels, c.learned[0].value_or(pixels / 4)) + 63) / 64 * 64;
+  return (std::min(4 * pixels, c.learned[0].value_or(view3d::first_room(pixels, 4, 256))) + 63) / 64 * 64;
 }
 A rest_room(const SizeContext& c) {
   // Of what moves too the surfaces' records are those of the whole view.
   const A by = form_of(*c.nodes[0]) == Form::Moving ? kNowBy : 1, pixels = A(c.width) * c.height * by * by;
-  return std::min(3 * pixels, c.learned[1].value_or(std::max<A>(1, pixels / 8)));
+  return std::min(3 * pixels, c.learned[1].value_or(view3d::first_rest(pixels)));
 }
 // The words before a key view's other surfaces: a place for each pixel.
 A places(const SizeContext& c) { return (A(c.width) * c.height + 3) / 4 * 4; }

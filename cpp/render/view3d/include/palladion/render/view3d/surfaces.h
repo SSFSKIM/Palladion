@@ -34,6 +34,16 @@ struct Surfaces {
 static_assert(sizeof(Surfaces) == 32);
 // Its SurfaceCamera is prepare.h's, and surface_camera fills it.
 
+/// First rooms, in records, of what lies along the edges of things. Edges are lengths: their pixels grow with the picture's
+/// side and not with its area, so a small picture has more of them for its size, and a room that is a part of the area
+/// alone is too small there. The numbers are twice what the scenes of examples/ and of the 3D pictures were seen to need. A
+/// frame that needs more is drawn again.
+std::uint64_t first_room(std::uint64_t pixels, std::uint32_t part, std::uint32_t along);
+/// `rest`'s, which who keeps a record for each of `rest`'s takes too.
+inline std::uint64_t first_rest(std::uint64_t pixels) { return first_room(pixels, 8, 96); }
+/// A lit view's pixels that are shaded for each sample.
+inline std::uint64_t first_edges(std::uint64_t pixels) { return first_room(pixels, 16, 160); }
+
 /// Whose draw a triangle of a surface is, a front one's too, for a reader that needs it (surfaceDraw's words, which it uploads): the same in
 /// every frame that has the product's key.
 std::vector<std::uint32_t> chunk_draws(const FrameData&);
