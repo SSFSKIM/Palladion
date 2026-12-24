@@ -100,8 +100,10 @@ class PaintScenes {
     return scene::make_stop_list(std::move(stops), schema::Interpolation(pick(3)), pick(2));
   }
   scene::Grain grain(double pixel, double size) {
-    const auto wrap = pick(2) ? schema::Spread::Repeat : schema::Spread::Pad;
-    return scene::make_grain({scene_image(pick(8)), {pixel, 0, .2 * pixel, -pixel, signed_(size), signed_(size)}, wrap, wrap, pick(3) ? unit() : 1, {}});
+    scene::Grain g;
+    g.image = scene_image(pick(8)), g.strength = pick(3) ? unit() : 1, g.place = {pixel, 0, .2 * pixel, -pixel, signed_(size), signed_(size)};
+    g.wrap_u = g.wrap_v = pick(2) ? schema::Spread::Repeat : schema::Spread::Pad;
+    return scene::make_grain(g);
   }
   std::shared_ptr<const scene::Gradient> gradient(bool radial, float size) {
     auto g = std::make_shared<scene::Gradient>();
