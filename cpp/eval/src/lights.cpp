@@ -100,6 +100,33 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
+bool may_misplace_lamps(const S::ScenePackage& pkg) {
+  std::vector<std::uint32_t> panels;
+  std::uint32_t lamps = 0;
+  each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
+    const S::Light* l = n.kind_as_Light();
+    if (!l || (l->kind() != S::LightKind::Rectangle && l->kind() != S::LightKind::Directional)) return;
+    ++lamps;
+    if (l->kind() == S::LightKind::Rectangle) panels.push_back(i);
+  });
+  if (lamps > ir::kMostLamps) return true;
+  if (panels.empty()) return false;
+  const auto& nodes = *pkg.composition()->nodes();
+  std::vector<char> scaled(nodes.size(), 0), skewed(nodes.size(), 0);
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (const auto* properties = nodes.Get(i)->properties())
+      for (const S::Property* p : *properties) scaled[i] |= p->id() == S::PropertyId::Scale, skewed[i] |= p->id() == S::PropertyId::Skew;
+  if (const auto* tracks = pkg.composition()->tracks())
+    for (const S::Track* t : *tracks)
+      if (t->node() < nodes.size()) scaled[t->node()] |= t->property() == S::PropertyId::Scale, skewed[t->node()] |= t->property() == S::PropertyId::Skew;
+  return std::ranges::any_of(panels, [&](std::uint32_t i) {
+    if (skewed[i]) return true;
+    for (std::int32_t p = nodes.Get(i)->parent(); p >= 0; p = nodes.Get(std::uint32_t(p))->parent())
+      if (scaled[std::size_t(p)] || skewed[std::size_t(p)]) return true;
+    return false;
+  });
+}
+
 bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
   const S::ScenePackage& pkg = *package.package();
   std::vector<std::uint32_t> panels, lamps;  // of all of them, more than may shine at once, or none
@@ -113,12 +140,17 @@ bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
   const auto evaluator = SceneEvaluator::create(package, d);
   if (!evaluator) return false;
   const SceneEvaluator::Impl& e = impl_of(*evaluator);
-  // Only a parent whose scale differs between its axes shears what turns below it.
+  // Only a parent whose scale differs between its axes shears what turns below it, and a skew what has it or lies below it.
+  const auto skewed = [&](const NodePrep& n) {
+    const auto& skew = n.base[std::size_t(S::PropertyId::Skew)];
+    return skew.program || n.track[std::size_t(S::PropertyId::Skew)] >= 0 || skew.values[0] != 0 || skew.values[1] != 0 || skew.values[2] != 0;
+  };
   std::erase_if(panels, [&](std::uint32_t i) {
+    if (skewed(e.nodes[i])) return false;
     for (std::int32_t p = e.nodes[i].parent; p >= 0; p = e.nodes[std::size_t(p)].parent) {
       const NodePrep& at = e.nodes[std::size_t(p)];
       const auto& scale = at.base[std::size_t(S::PropertyId::Scale)];
-      if (scale.program || at.track[std::size_t(S::PropertyId::Scale)] >= 0 ||
+      if (skewed(at) || scale.program || at.track[std::size_t(S::PropertyId::Scale)] >= 0 ||
           std::fabs(scale.values[0]) != std::fabs(scale.values[1]) || std::fabs(scale.values[1]) != std::fabs(scale.values[2]))
         return false;
     }
@@ -132,8 +164,8 @@ bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
     for (const std::uint32_t i : panels)
       if (!square_sides(scene.nodes[i].world)) {
         refuse(d, ir::code("LIGHT_INVALID"), pkg, i,
-               "is a rectangle that its parents' scale shears at frame " + std::to_string(frame) +
-                   ", so that its sides are no longer at right angles; scale it on its own node, or its parents alike along every axis");
+               "is a rectangle that a skew or its parents' scale shears at frame " + std::to_string(frame) +
+                   ", so that its sides are no longer at right angles; scale it on its own node, or its parents alike along every axis, and leave the skew out");
         return false;
       }
     std::vector<std::uint32_t> shine;

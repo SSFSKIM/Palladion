@@ -12,7 +12,10 @@ bool check_lights(const schema::ScenePackage& package, ir::Diagnostics& diagnost
 
 /// Refuses a Rectangle whose sides its transform, its parents' included, does not keep at right angles, and more suns and
 /// rectangles that shine at one time than a frame has room for (ir::kMostLamps): LIGHT_INVALID. Looks at instants spread
-/// over the scene, and at none where neither can be. `package` holds every bake.
+/// over the scene. `package` holds every bake.
 bool check_lamps(const ir::Container& package, ir::Diagnostics& diagnostics);
+
+/// Whether either can be, by what the nodes hold alone: a panel that is skewed or lies below a node with a scale, or as many lamps.
+bool may_misplace_lamps(const schema::ScenePackage& package);
 
 }  // namespace palladion::eval

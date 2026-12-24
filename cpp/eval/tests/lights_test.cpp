@@ -294,11 +294,13 @@ TEST(Lights, WhatIsWrongWithALightIsRefusedByName) {
 }
 
 TEST(Lights, APanelThatItsParentsShearIsRefusedAndOneThatTheyTurnIsNot) {
-  for (const bool sheared : {true, false}) {
+  for (const int by : {0, 1, 2}) {  // nothing, an uneven scale, a skew
+    const bool sheared = by != 0;
     Package s;
     stage(s, 90);
     const auto wide = s.group();
-    s.base(wide, P::Scale, constant(sheared ? std::vector<double>{2, 1, 1} : std::vector<double>{2, 2, 2}));
+    s.base(wide, P::Scale, constant(by == 1 ? std::vector<double>{2, 1, 1} : std::vector<double>{2, 2, 2}));
+    if (by == 2) s.base(wide, P::Skew, constant({.5, 0, 0}));
     const auto n = panel(s, 100, wide);
     const auto first = s.frames(60), then = s.frames(30);  // it turns in the last third alone
     s.tween(n, P::Rotation, then, constant({0, 0, 0, 1}), constant({0, 0, 0.38268343236508977, 0.9238795325112867}));

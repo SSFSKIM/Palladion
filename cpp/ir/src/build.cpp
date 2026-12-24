@@ -20,7 +20,6 @@
 #include "palladion/eval/trail.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
-#include "palladion/ir/light.h"
 #include "palladion/ir/node_id.h"
 #include "palladion/ir/reflect.h"
 
@@ -545,12 +544,7 @@ bool color_ranges(PackageBuild& build, Diagnostics& diagnostics) {
 /// Whether every Rectangle light keeps its sides at right angles and no more lamps shine at once than are drawn (lights.h), on
 /// the package with every bake.
 bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
-  const auto* nodes = build.view().composition()->nodes();
-  std::uint32_t suns = 0, panels = 0;
-  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i)
-    if (const auto* l = nodes->Get(i)->kind_as_Light())
-      suns += l->kind() == schema::LightKind::Directional, panels += l->kind() == schema::LightKind::Rectangle;
-  if (!panels && suns <= kMostLamps) return true;
+  if (!eval::may_misplace_lamps(build.view())) return true;
   const auto so_far = build.closed_so_far(diagnostics);
   if (!so_far) return false;
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
