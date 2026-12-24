@@ -403,8 +403,8 @@ struct Draw3 {
   std::optional<Vec3> cut_color;
   std::uint32_t entity = 0;
 };
-/// Whether an image cuts holes into it: whether a ray passes is then asked where it meets the surface.
-inline bool has_holes(const Draw3& d) { return !d.maps.empty() && d.maps.back().kind == schema::SurfaceMapKind::Cut; }
+/// Whether an image or a cutter cuts holes into it: whether a ray passes is then asked where it meets the surface.
+inline bool has_holes(const Draw3& d) { return !d.cut_by.empty() || (!d.maps.empty() && d.maps.back().kind == schema::SurfaceMapKind::Cut); }
 
 /// A stretch of a list's leaves, with the pieces of the list (hashes.h, C) that lie whole in it where they are made
 /// once for many lists: of leaves [begin, end), which are none where no piece was made.

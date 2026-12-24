@@ -258,7 +258,7 @@ float letBy(CastScene glass, ShadowFrame* f, float3 from, float3 way, float far,
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const float t = q.CandidateTriangleRayT();
             uint takes = ((uint*)(f + 1))[q.CandidateInstanceID() + q.CandidateGeometryIndex()];
-            if (imaged(takes)) takes = takenAt(uint64_t(f), takes, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), wide.x + wide.y * t);
+            if (imaged(takes)) takes = takenAt(uint64_t(f), takes, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), wide.x + wide.y * t);
             if (takes == 0u) continue;
             if (takes >= kTakesAll) {
                 q.CommitNonOpaqueTriangleHit();

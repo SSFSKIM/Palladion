@@ -7,6 +7,7 @@
 // cutters that take part of it away. A draw without images has the first one, too, where kFlagMore or kFlagOpened is set.
 #pragma once
 #include "corners.slang"
+#include "cutter.slang"
 #include "surface_image.slang"
 static const uint kImageKinds = 63u;  // of meta.x >> 2
 static const uint kFlagMore = 2048u;  // of meta.x, and a chunk's: its entries say more than its images
@@ -28,9 +29,6 @@ struct ImageHead {
 struct CutterShapes {
     uint shape[4];  // package.fbs, CutterShape
     uint pad[8];
-};
-struct CutterPlace {
-    float4 rows[3];  // from the draw's own space to the cutter's
 };
 
 struct SurfaceLines {
@@ -128,19 +126,6 @@ uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint 
     return cover;
 }
 
-// Whether a place lies in a cutter by more than `least` a direction, and so far in that it does even a little beside its
-// place on the screen, over which it changes by `x` and `y`: the skin goes on for a 64th of a pixel under the edge of the
-// cut face, whose corners are rounded otherwise than the skin's, so that no sample falls between the two.
-bool withinCutter(uint shape, float3 q, float3 x, float3 y, float3 least) {
-    static const float kRim = 1.0 / 64.0;
-    if (shape == 0u) return q.z > least.z + kRim * length(float2(x.z, y.z));
-    if (shape == 1u) return all(0.5 - abs(q) > least + kRim * sqrt(x * x + y * y));
-    const float3 way = shape == 2u ? q : float3(q.xy, 0.0);
-    const float off = length(way), by = 1.0 / max(off, 1e-30);
-    if (!(0.5 - off > max(max(least.x, least.y), least.z) + kRim * by * length(float2(dot(way, x), dot(way, y))))) return false;
-    return shape == 2u || 0.5 - abs(q.z) > least.z + kRim * length(float2(x.z, y.z));
-}
-
 // Which of a pixel's four samples see the triangle, of a draw that cutters take part of away.
 uint openCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size) {
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
@@ -153,21 +138,14 @@ uint openCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size) {
     const float3 px = t.pa * wx.x + t.pb * wx.y + t.pc * wx.z, py = t.pa * wy.x + t.pb * wy.y + t.pc * wy.z;
     uint cover = 15u;
     for (uint c = 0u; c < head.cutters && cover != 0u; ++c) {
-        const float4 r0 = places[c].rows[0], r1 = places[c].rows[1], r2 = places[c].rows[2];
+        const CutterPlace to = places[c];
         const uint shape = shapes.shape[c];
-        // What the sums below can be off by: a skin that lies in the cutter's own surface stays.
-        const float3 far = max(max(abs(t.pa), abs(t.pb)), abs(t.pc));
-        const float3 least = 2e-6 * float3(dot(abs(r0), float4(far, 1.0)), dot(abs(r1), float4(far, 1.0)), dot(abs(r2), float4(far, 1.0)));
-        #define INTO(p) float3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w)
+        const float3 least = to.least(max(max(abs(t.pa), abs(t.pb)), abs(t.pc)));
         // Every shape is convex.
-        if (withinCutter(shape, INTO(t.pa), 0.0, 0.0, least) && withinCutter(shape, INTO(t.pb), 0.0, 0.0, least) && withinCutter(shape, INTO(t.pc), 0.0, 0.0, least)) return 0u;
-        const float3 x = float3(dot(r0.xyz, px), dot(r1.xyz, px), dot(r2.xyz, px)), y = float3(dot(r0.xyz, py), dot(r1.xyz, py), dot(r2.xyz, py));
-        for (uint s = 0u; s < 4u; ++s) {
-            if ((cover >> s & 1u) == 0u) continue;
-            const float3 p = t.point(t.shares(float2(pixel) + kSamplePlaces[s], size));
-            if (withinCutter(shape, INTO(p), x, y, least)) cover &= ~(1u << s);
-        }
-        #undef INTO
+        if (withinCutter(shape, to.into(t.pa), 0.0, 0.0, least) && withinCutter(shape, to.into(t.pb), 0.0, 0.0, least) && withinCutter(shape, to.into(t.pc), 0.0, 0.0, least)) return 0u;
+        const float3 x = to.way(px), y = to.way(py);
+        for (uint s = 0u; s < 4u; ++s)
+            if ((cover >> s & 1u) != 0u && withinCutter(shape, to.into(t.point(t.shares(float2(pixel) + kSamplePlaces[s], size))), x, y, least)) cover &= ~(1u << s);
     }
     return cover;
 }

@@ -123,6 +123,14 @@ struct RayImage {
   float opacity;
 };
 static_assert(sizeof(RayImage) == 80);
+// And the cutters that take part of a surface away: what lies in one of them takes nothing of a ray.
+struct RayCuts {
+  std::uint32_t count, shape[4];
+  std::uint32_t next;  // what is left of the surface takes this: a draw's word without cutters
+  std::uint32_t pad[2];
+  CutterPlace places[4];
+};
+static_assert(sizeof(RayCuts) == 224);
 
 // resolve.slang: entities is zero without an ID output. report points to the edge
 // pool header (16 bytes, capacity in words), then max layers and truncated walk.
