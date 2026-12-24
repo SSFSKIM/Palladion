@@ -90,13 +90,15 @@ class DrawnKeys:
                    default=0.0)
 
     def nodes(self, art: Mapping[str, Iterable[tuple]], weights: Mapping[str, object], *, keep, during, key: str = "drawings",
-              tolerance: float = TOLERANCE) -> Group:
+              moved: Mapping[str, tuple] | None = None, reach: float | None = None, tolerance: float = TOLERANCE) -> Group:
         """The thing in a scene: every drawing's shapes, `art[drawing]` as (fill, verbs, points) back to front, bent by `weights`, one
         a drawing, and only the drawing with the largest shown. It changes from one frame to the next, so a frame lies
-        between two drawings nowhere. `keep` puts a tracker into the scene, `during` is all the time it is there."""
+        between two drawings nowhere. `keep` puts a tracker into the scene, `during` is all the time it is there. `moved`
+        marks go so far besides in every drawing, `reach` at most: the end of a sleeve that stays with the arm."""
         if odd := set(art) ^ set(self.names):
             raise ValueError(f"{sorted(odd)[0]!r} is among the drawings' marks or among their shapes, and not in both")
         now, out = {d: once([(lift(weights[d]), 0.0)], keep, f"{key} weight {d}")[0][0] for d in self.names}, Group(key=key)
+        moved = dict(zip(moved, once(list(moved.values()), keep, f"{key} moved"))) if moved else {}
         shown = Tracker(key=f"{key} shown")
         shown.step("value", lambda _: (largest([now[d] for d in self.names]), 0), during=during, hold=True)
         keep(shown)
@@ -104,7 +106,7 @@ class DrawnKeys:
             g = Group(key=f"{key} {d}")
             g.visible = where(eq(shown.read("value", 0), float(i)), 1.0, 0.0)
             for j, (fill, verbs, points) in enumerate(art[d]):
-                n = self.outline(d, verbs, points, tolerance=tolerance).path([now], key=f"{key} {d} {j}")
+                n = self.outline(d, verbs, points, hands=tuple(moved), reach=reach, tolerance=tolerance).path([now], moved, key=f"{key} {d} {j}")
                 n.fill_color, n.fill_opacity, n.stroke_opacity = fill, 1, 0
                 g.add(n)
             out.add(g)

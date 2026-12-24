@@ -61,7 +61,17 @@ ARM = Skeleton({"shoulder": (420, -1010), "elbow": (420, -1130), "hand": (420, -
 
 def in_hand(x, y):
     """A place of a cell, about the wrist."""
-    return ((x - 200) * HAND, (466 - y) * HAND)
+    return ((x - 200) * HAND, (392 - y) * HAND)
+
+
+#: The cut end of the arm on every drawing of the hand: it stays with the forearm, so the drawing bends at the wrist.
+CUT = {"arm l": in_hand(144, 480), "arm r": in_hand(254, 480)}
+
+
+def held(turn, m=np) -> dict:
+    """How far the cut end goes in the hand's own frame as the hand turns on the forearm by `turn`."""
+    c, s = m.cos(turn), m.sin(turn)
+    return {n: (c * x + s * y - x, c * y - s * x - y) for n, (x, y) in CUT.items()}
 
 
 class Portrait:
@@ -72,12 +82,13 @@ class Portrait:
             traced = [(fill, verbs, np.stack(in_hand(*(points / 3).T), axis=1)) for fill, _, _, verbs, points in shapes((ART / f"hand-{n}.svg").read_text())]
             self.hand_art[n] = [(f, v, p) for f, v, p in traced if np.prod(np.ptp(p, axis=0)) > 25]
         ink, skin, shade, light = (.227, .102, .031), (.910, .565, .310), (.659, .353, .173), (.988, .784, .565)
-        strip = lambda a, b, c, d, colour: (colour, [0, 1, 1, 1, 4], np.array([in_hand(a, 452), in_hand(b, 452), in_hand(d, 1000), in_hand(c, 1000)]))  # noqa: E731
-        self.forearm = [strip(141, 258, 118, 290, ink), strip(147, 252, 124, 284, skin), strip(147, 166, 124, 156, shade), strip(243, 252, 272, 284, light)]
+        strip = lambda a, b, c, d, colour: (colour, [0, 1, 1, 1, 4], np.array([in_hand(a, 470), in_hand(b, 470), in_hand(d, 1000), in_hand(c, 1000)]))  # noqa: E731
+        self.forearm = [strip(142, 150, 118, 126, ink), strip(248, 256, 282, 290, ink), strip(148, 250, 124, 284, skin), strip(148, 166, 124, 156, shade), strip(241, 250, 272, 284, light)]
         self.face = Face(FORM, **FACE)
         over = FORM.larger(1.32)
         neck = Between(FORM, OnJoint(COLLAR), (790, -655), (770, -745))
-        self.ways = {"back": over, "head": Added(neck, Pull(CHIN, 95)), "hair": Later(over, HAIR)}
+        # Turned towards us, the far side of his face comes out from under the hair that hung before it.
+        self.ways = {"back": over, "head": Added(Added(neck, Pull(CHIN, 95)), Pull((985, -385), 80)), "hair": Added(Later(over, HAIR), Pull((1010, -350), 120))}
         temple = Pull((965, -335), 95)
         self.art = {n: [] for n in self.ways}
         for name in ("bald", "hair"):
@@ -96,7 +107,8 @@ class Portrait:
     @staticmethod
     def poses(turn: Turn, jaw=0.0, body=Placed(*COLLAR, 0.0), late=None) -> dict:
         """The pose of each layer's way of bending; `late`: the head's turn as the tips of the hair have it."""
-        return {"back": (turn,), "head": ((turn, body), (0.0, -1.0 * jaw)), "hair": (turn, late or turn)}
+        towards = lambda v, m: m * .5 * ((v * v + .0009) ** .5 - v)  # noqa: E731  (0 for a turn away, rounded at 0)
+        return {"back": (turn,), "head": (((turn, body), (0.0, -1.0 * jaw)), (towards(turn.yaw, 60), 0.0)), "hair": ((turn, late or turn), (towards(turn.yaw, 195), 0.0))}
 
     @staticmethod
     def arm(at, turn, m=X) -> tuple:
@@ -121,8 +133,8 @@ class Portrait:
         lower, at, upper = self.arm(hand, wrist, np)
         weights = {n: pose.get(("hand", ("drawing", n)), 0.0) for n in HANDS}
         shown = max(weights, key=weights.get)
-        outlines = [(self.hands.outline(shown, v, p, tolerance=.3), f) for f, v, p in self.hand_art[shown]]
-        for a, art in ((lower, [(v, p, f) for f, v, p in self.forearm]), (upper, [(o.shape.verbs, o.points(weights), f) for o, f in outlines])):
+        outlines = [(self.hands.outline(shown, v, p, hands=tuple(CUT), reach=30, tolerance=.3), f) for f, v, p in self.hand_art[shown]]
+        for a, art in ((upper, [(o.shape.verbs, o.points(weights, held(wrist)), f) for o, f in outlines]), (lower, [(v, p, f) for f, v, p in self.forearm])):
             c, s = np.cos(a), np.sin(a)
             for verbs, p, fill in art:
                 yield verbs, p @ np.array([[c, s], [-s, c]]) + (at.x, at.y), fill, "", None
@@ -264,8 +276,8 @@ def scene() -> Scene:
         n = Outline(verbs, points, key=f"forearm {i}")
         n.fill_color, n.fill_opacity, n.stroke_opacity = fill, 1, 0
         forearm.add(n)
-    hand = boy.hands.nodes(boy.hand_art, {n: pose.get(("hand", ("drawing", n)), 0.0) for n in HANDS}, keep=s.add, during=s.timeline, key="hand", tolerance=.06)
-    for g, a in ((forearm, lower), (hand, upper)):
+    hand = boy.hands.nodes(boy.hand_art, {n: pose.get(("hand", ("drawing", n)), 0.0) for n in HANDS}, keep=s.add, during=s.timeline, key="hand", moved=held(say["wrist"], X), reach=30, tolerance=.06)
+    for g, a in ((hand, upper), (forearm, lower)):
         g.translation, g.rotation = (at.x, at.y, 0), (0, 0, X.sin(a / 2), X.cos(a / 2))
         figure.add(g)
     size = 8 / 864
