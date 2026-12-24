@@ -828,10 +828,11 @@ has that frame's coverage almost for nothing, because most tiles are kept
 from the frame before.
 
 **Since 2026-12-23 the front passes draw every step, unless the frame has a 3D
-view or the job asks for the rows that changed** ([why](#every-step-on-the-gpu)).
-What follows is the rule for those two.
+view** ([why](#every-step-on-the-gpu)). What follows is the rule for that one, as
+it was first measured. **Since 2026-12-24 the bound is 1,500 points over all of
+the frame's steps** ([why](#names-over-a-3d-view)).
 
-A step goes to the front passes from 12,000 path points on (its drawn
+A step went to the front passes from 12,000 path points on (its drawn
 paths' points, a path once a draw; `CostRow::front_from`). It is read from the
 description before either member's input is made, in 1 to 70 µs. It is not a
 time, a count of cores or what a store holds, so a render repeats the choice;
@@ -936,11 +937,64 @@ shutter steps is a run of the front passes, on the one GPU. Seconds at 1080p wit
 | projectile | **2.2–2.5** | 4.4–4.7 |
 
 (Without three runs on a busier host: `physics` at 20 and 24 s, projectile at 5.7,
-all from 12,000 points.) The film gains 10 s, so the GPU keeps these too. To win the cheap shots back, lay out and bin once
+all from 12,000 points.) The film gains 10 s, so the GPU keeps these too. Since
+2026-12-24 the eight go side by side ([how](#names-over-a-3d-view)), which wins most of the loss back. Milliseconds a
+frame in the loop, eight steps, 1080p, before and after: linearity 1.32 and 0.47, projectile 0.91 and 0.55, `area_scale`
+3.07 and 1.75, `physics` 3.42 and 3.23. What more there is to win: lay out and bin once
 what the steps share; most of a blurred frame's draws are the same in all eight.
 
 The source decides it for each frame (`LightSteps`, `frame_data.h`), from the
 frame's graph and the job, so a render still repeats the choice.
+
+### Names over a 3D view
+
+A few moving names beside a globe cost more than many, blurred: the processors
+drew them, in each of the eight steps ([find 1 of the count ladder](../2026-12-24-count-ladder.md)).
+With the bound taken away alone the GPU's path was the slower one up to 8 names,
+for a reason of its own. It is a line of about a dozen small passes, each of which
+waits for the one before, and a blurred frame ran eight such lines one after
+another. Two changes take that away, and neither gains anything alone:
+
+- **The steps go abreast** (`Fragment::abreast`): the first pass of each, then the
+  second of each, in one submission and not nine. Their scratch is held together,
+  1.0 to 1.5 MB more a frame.
+- **One barrier serves every slot whose obligations it names.** The derivation
+  counted a barrier, which is over all memory, for the one slot it was made for.
+  So eight passes side by side still waited eight times. A blurred frame waits
+  about 27 times and not 104 (counted before copies and fills got their own
+  barrier back for #343, which adds up to one for each step's report).
+
+Names of four letters over a globe, all moving, 1080p, `palladion-l4`, clocks free,
+otherwise idle; milliseconds a frame, in brackets the loop's threads together.
+Medians of 5 laps sharp and 3 blurred. "One line after another" is the GPU's path
+before the two changes:
+
+| Names (points) | Sharp: processors | Sharp: GPU | Blurred: processors | Blurred: GPU, one line after another | Blurred: GPU, abreast |
+|---|---:|---:|---:|---:|---:|
+| 1 (167) | **0.28** (1.4) | 0.35 (1.2) | **0.92** (6.5) | 1.53 | 1.03 (4.3) |
+| 2 (348) | **0.25** (1.6) | 0.35 (1.1) | 1.04 (9.4) | 1.45 | **1.04** (4.6) |
+| 4 (732) | **0.28** (2.5) | 0.36 (1.1) | 1.19 (16) | 1.49 | **1.08** (4.5) |
+| 8 (1,442) | **0.30** (3.9) | 0.36 (1.2) | 1.99 (28) | 1.59 | **1.16** (4.6) |
+| 16 (2,879) | 0.54 (6.8) | **0.38** (1.3) | 3.41 (50) | 1.71 | **1.30** (4.4) |
+| 32 (5,871) | 0.75 (10) | **0.38** (1.4) | 5.43 (74) | 1.81 | **1.44** (4.9) |
+| 64 (12,310) | 1.26 (17) | **0.40** (1.4) | 9.45 (122) | 2.03 | **1.63** (5.8) |
+
+The GPU's path asks for a flat 0.1 ms more of the GPU, the processors' for about
+0.35 ms of a thread for each name and step. **From 1,500 points on, over all of the
+frame's steps, the GPU draws them**: from 9 such names in a sharp frame and 2 in a
+blurred one, close to where the two lines meet (about 10 and 2). As it then chooses,
+1 to 64 names take 0.27, 0.27, 0.26, 0.30, 0.37, 0.38 and 0.42 ms sharp, and 0.97,
+1.03, 1.07, 1.15, 1.32, 1.42 and 1.59 blurred, so more never cost less than fewer.
+
+A number of points and not of names, because a label of three words has the points of
+four of these. With fewer threads than this host's 13 the GPU's path pays earlier.
+
+**Not on an Apple GPU yet.** Its front passes aren't registered there; a trial is on
+`c12/n4-labels-mac`.
+
+**What is left there:** a sharp frame's front passes take 69 µs of the GPU, of which
+`offsets` and `tiles`, which prepare what little there is, take 28. The 3D view's own
+eight steps don't go abreast.
 
 ## Groups, clips and masks
 
