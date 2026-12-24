@@ -510,11 +510,15 @@ bool names_absent(const SlotRef& r, std::span<const std::uint32_t> absent) {
   return r.space == SlotRef::Space::Own && std::ranges::find(absent, r.index) != absent.end();
 }
 
-/// Whether a frame with none of the own slots `absent` does not emit pass `pt`: it writes, and only slots among them.
-bool not_emitted(const PassTemplate& pt, std::span<const std::uint32_t> absent) {
+/// Whether a frame with none of the own slots `absent` does not emit pass `t`: it writes, and only slots among them. What
+/// the layer writes for a Build pass as that is recorded (SlotTemplate::recorded) is written by the pass that reads it.
+bool not_emitted(const Fragment& f, std::size_t t, std::span<const std::uint32_t> absent) {
+  const PassTemplate& pt = f.passes[t];
   bool wrote = false;
   for (const UseTemplate& u : pt.uses) {
-    if (u.access == gpu::Access::Read) continue;
+    const bool recorded = pt.kind == gpu::PassKind::BuildStructures && u.slot.space == SlotRef::Space::Own &&
+                          f.slots[u.slot.index].recorded;
+    if (u.access == gpu::Access::Read && !recorded) continue;
     if (!names_absent(u.slot, absent)) return false;
     wrote = true;
   }
@@ -961,7 +965,7 @@ class Build {
     for (std::size_t t = 0; t < f.passes.size(); ++t) {
       const PassTemplate& pt = f.passes[t];
       PassCut& c = w.cuts[t];
-      c.absent = not_emitted(pt, w.sizes.absent);
+      c.absent = not_emitted(f, t, w.sizes.absent);
       if (!has_dispatch(pt) || c.absent) continue;
       const std::string pass = where + ", pass " + std::to_string(t) + " '" + pt.name + "'";
       if (std::string e = resolve_cut(f, t, w.sizes.counts, w.width, w.height, by_rows(w), c); !e.empty())
@@ -4305,7 +4309,7 @@ FinestDispatches finest_dispatches(const Fragment& f, std::span<const Count> cou
   for (const Count& c : counts)
     if (c.name == kTexels) return {{}, "the counts name '" + c.name + "', which is the lowering's own"};
   for (std::size_t t = 0; t < f.passes.size(); ++t) {
-    if (not_emitted(f.passes[t], absent)) {
+    if (not_emitted(f, t, absent)) {
       out.passes.push_back({});
       continue;
     }

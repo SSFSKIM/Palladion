@@ -555,7 +555,8 @@ struct Sizes {
   /// still counts it (Cost::dispatches), and even a Calibrated one may then record fewer than it declares.
   ///
   /// A pass that declares a write, and writes only absent slots, is not emitted, and counts nowhere: no estimate, no
-  /// limit, no chunk, no count asked of `counts`. The graph goes no further: a slot nothing but such a pass read is still
+  /// limit, no chunk, no count asked of `counts`. A Build pass writes what the layer writes for it as it is recorded, which
+  /// it declares a read of (SlotTemplate::recorded). The graph goes no further: a slot nothing but such a pass read is still
   /// written, unless it is named here as well. Every other pass is emitted unless it has no chunks (CutAxis, an extent of
   /// 0). So of two passes that write one slot, one of them another slot too that only some frames have, a frame has one
   /// or the other as a complementary set (Fragment::complements).

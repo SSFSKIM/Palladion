@@ -531,6 +531,22 @@ TEST(Absent, APassGoesWithItsLastWrittenSlotAlone) {
   EXPECT_NE(m->in.instance->print().find("absent: 'gone'; passes not emitted: 'b'\n"), std::string::npos) << "named twice";
 }
 
+// The pass whose list of names the layer writes, which it declares a read of (SlotTemplate::recorded), goes with it.
+TEST(Absent, ABuildPassThatOnlyWritesReferencesGoesWithThem) {
+  Fragment f;
+  f.slots = {bytes("named", gpu::Memory::Stream)};
+  f.slots[0].recorded = true;
+  f.passes = {pass("name", PassKind::BuildStructures, {use(SlotRef::own(0), R, gpu::kStageStructure)}),
+              writes_out({use(SlotRef::own(0), R, kC)})};
+  for (const bool absent : {false, true}) {
+    Parts w(of(f, absent ? std::vector<std::uint32_t>{0} : std::vector<std::uint32_t>{}));
+    const auto m = make(w, one(w));
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    const std::vector<std::string> labels = pass_labels(m->in.instance->units[0]);
+    EXPECT_EQ(std::ranges::count_if(labels, [](const std::string& l) { return l.ends_with(".name"); }), absent ? 0 : 1);
+  }
+}
+
 // A pass that stays without its table has no row, and no memory is laid for one.
 TEST(Absent, APassWithoutItsTableIsHandedNoRow) {
   Fragment f;
