@@ -385,6 +385,10 @@ class Item:
         """The handles this item names (for the scene's tree and BASE_EDIT_AFTER_TIMELINE)."""
         return []
 
+    def _turns_in_space(self) -> list:
+        """The handles this item turns out of the picture's plane, for `spin.stand_apart`."""
+        return []
+
     # -- an item that stands for what it holds ------------------------------------------
     def _stands_for(self) -> Item | None:
         """The item the compile plays in this one's place, or None (this item is itself):

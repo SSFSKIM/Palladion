@@ -216,8 +216,8 @@ def _copy_handle(handle, memo: dict):
             continue
         if name == "_fill_said":  # by the timeline's statements of the original (`animate.fills`)
             continue
-        if name in ("_taken_by", "_read_only", "_named", "_edits"):  # a copy is a new handle: not taken, named
-            # by no item, and the author's to write
+        if name in ("_taken_by", "_read_only", "_named", "_edits", "_points_taken"):  # a copy is a new handle: not
+            # taken, named by no item, and the author's to write
             new.__dict__.pop(name, None)
             continue
         if name == "_held_handles":  # keyed by node: the copies' nodes
@@ -328,7 +328,8 @@ def own_values(handle, memo: dict, own: bool) -> list:
     """Before `handle` is copied: the values that belong to it or to a part of it, which are copied with it, or (`own` False)
     are the copy's as they are the original's."""
     family = _handles(handle)
-    values = list({id(t): t for t in (*(t for h in family for t in h.trackers), *(h for h in family if h._VALUE))}.values())
+    values = [t for h in family for t in h.trackers]
+    values = list({id(t): t for t in (*values, *(h for h in family if h._VALUE and h is not handle))}.values())
     if not own:
         for t in values:
             memo.setdefault(id(t), t)

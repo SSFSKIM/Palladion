@@ -407,8 +407,12 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     from palladion.timeline.mapped import _apart, _numbers, _Some
     from palladion.timeline.presence import _subtree
 
+    from .spin import lie_flat
+
     if name == "set_value" and isinstance(h, DecimalNumber):  # it goes by its tracker
         h = h.value_tracker or ChangeDecimalToValue(h, h.number, run_time=0).tracker
+    for x in h.get_family():
+        lie_flat(x, False)
     state = script()
     was, now, moved = (h.copy() if state is None else state.copy_for(h, name, placing=True) for _ in range(3))
     # the axes on which it is not known here where it stands, and those of them on which it goes by that

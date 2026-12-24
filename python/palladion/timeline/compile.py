@@ -63,6 +63,7 @@ from . import moments, moves, trails
 from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
 from palladion.expr import Expr
+from palladion.mobject import spin
 from palladion.mobject.handle import read_only_by, read_only_node, refuse_read_only
 
 INT64_MAX = T.INT64_MAX
@@ -703,6 +704,7 @@ class Compiler(PresenceMixin):
         self._check_clocked()
         self._check_stretches()
         self._check_tilts()
+        spin.refuse_deep(self._declaring_handles() if self.tilters else (), self.tilters)
         self._hooks("_check")
         if "lens" in self.__dict__:
             # Presence needs authored operands. Resolve holds first, while

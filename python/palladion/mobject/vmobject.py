@@ -143,6 +143,9 @@ def _flat(P: np.ndarray) -> tuple | None:
     return points, turn, origin
 
 
+_SPACE = np.ones((3, 3))  # any map that takes depth into the picture
+
+
 def _anchors(P: np.ndarray) -> np.ndarray:
     """The two anchors of each cubic of the control points `P`; a lone point is its own."""
     if len(P) <= 1:
@@ -943,6 +946,20 @@ class VMobject(VectorFamily, Mobject):
         if turn is not None:
             node.rotation = matrix_quaternion(turn)
         self._lower_to_node()
+
+    def _has_depth(self) -> bool:
+        """Whether numbers have given its points a depth, which its node, that draws x and y, does not hold."""
+        return self._pts.dtype != object and bool(np.any(np.abs(self._pts[:, 2]) > 1e-12))
+
+    def _in_one_plane(self) -> bool:
+        return _flat(self._pts) is not None
+
+    def _lie_flat(self) -> None:
+        """Before a play turns it in space: its points in a plane of their own, which the node turns, where they lie in one."""
+        if self._live or self._in_layout() or type(self.node) is not Path or not self._in_one_plane():
+            return
+        self._fold()
+        self._stand_apart((), _SPACE)
 
     def _refuse_depth(self) -> None:
         raise TypeError(f"{type(self).__name__}: a turn out of the picture's plane by a value, of a path whose points lie in "

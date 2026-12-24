@@ -1038,6 +1038,7 @@ class Scene:
         from palladion.mobject.embed import refuse_off_plane
         from palladion.mobject.handle import settling
         from palladion.mobject.membership import reachable
+        from palladion.mobject.spin import stand_apart
 
         camera = self.__dict__.get("_camera_handle")
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
@@ -1072,6 +1073,7 @@ class Scene:
             handles = _emitted(list(self._handles) + self._timeline_handles())
             for m in handles:
                 m._hand_over()
+            stand_apart(handles, self._timeline_items())
             for m in handles:
                 if (seen := getattr(m, "_seen_by", None)) is not None:  # words that face the camera
                     seen(camera if camera is not None and camera._posed else None)
