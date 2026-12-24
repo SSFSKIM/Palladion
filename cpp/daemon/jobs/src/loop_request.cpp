@@ -415,7 +415,7 @@ std::shared_ptr<const graph::Pipelines> LoopRequest::pipelines() const {
 }
 
 void open_ahead(const std::filesystem::path& cache_root, std::string_view build_id) {
-  if (ipc::frame_path_from_env() != ipc::FramePath::Loop && (!ipc::kLoopByDefault || ipc::renderer_from_env() == "present")) return;
+  if (ipc::renderer_from_env() == "present") return;
   end_at_once();  // the daemon may end while a driver's library is still being opened
   std::thread([roots = Roots{.cache = cache_root}, id = std::string(build_id)] {
     try {
@@ -569,7 +569,7 @@ bool loop_draws_pictures() {
 }
 
 namespace {
-std::atomic<bool> next_video{ipc::kLoopByDefault};  // whether it is expected to be the loop's
+std::atomic<bool> next_video{true};  // whether it is expected to be the loop's
 }
 void loop_makes_videos(bool so) { next_video = so; }
 
