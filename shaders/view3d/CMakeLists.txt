@@ -7,7 +7,7 @@ set(_sources "")
 foreach(name opaque build_metal card_build_metal resolve
              count_build_metal count_card_build_metal shallow
              requested_build_metal requested_card_build_metal
-             tail_32 tail_128 tail_512 tail_4096 tail_parallel32 tail_parallel128 coded motion moved under open shape
+             tail_32 tail_128 tail_512 tail_4096 tail_parallel32 tail_parallel128 coded motion moved under open shape shape_copies
              glass_see glass_cards glass_lists glass_tail_32 glass_tail_128 glass_tail_512 glass_tail_4096
              given_lists given_tail_32 given_tail_128 given_tail_512 given_tail_4096
              see cards ids ids_under shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128
@@ -46,7 +46,7 @@ add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}"
           open.slang glass_pixel.slang glass_samples.slang shape.slang fragments.slang place_build.slang see_through.slang seen.slang ../regions/distinct.slang ../regions/overlay_record.slang VERBATIM)
 # Match the production compiler's contraction policy; no graph fusion of these modules but the opaque raster, which a
 # form may run as it is (graph::FusedForm).
-pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders SOURCES ${_modules} tail_args.slang
+pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders SOURCES ${_modules} tail_args.slang copies.slang
   addresses.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph")
 pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact})
 # The composite and an output kind in one pass over a view's triangle numbers (shaders/loop, raster_*): the same shading.

@@ -10,6 +10,7 @@
 #include <string>
 #include <utility>
 
+#include "palladion/eval/tables.h"
 #include "palladion/ir/snapshot.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/hashes.h"
@@ -68,6 +69,7 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     const bool scene = d.domain == schema::RadiometricDomain::SceneReferred;
     r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader != nullptr;
     r.images |= !d.maps.empty() || d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
+    if (d.copied) r.copied = true, r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
     if (d.kind == Draw3::Kind::Kernel) {
       r.formula = true;
       if (d.kernel.leaf_count) r.steps = std::max(r.steps, std::uint32_t(d.kernel.params.size() / d.kernel.leaf_count));
@@ -191,6 +193,8 @@ std::vector<Section> sections(const FrameDescription& d) {
 }
 
 bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark(); }
+
+bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }
 
 std::size_t moving_steps(const FrameDescription& d) {
   std::size_t n = d.view ? std::max<std::size_t>(d.view->steps.size(), 1) : 1;
@@ -687,6 +691,8 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         const std::string at = "tier1.draws[" + std::to_string(number++) + "]";
         if (x.kind != Draw3::Kind::Mesh && x.kind != Draw3::Kind::Kernel)
           in.fail(at + ".geometry", "kind " + std::to_string(unsigned(x.kind)) + " is not a Draw3 kind");
+        if (x.copied && (!x.copied->places || !x.copied->places->ask->placing || x.copied->below.empty()))
+          in.fail(at + ".copied", "copies without places");
         for (const Pose& p : x.model)
           if (p.turn[12] != 0 || p.turn[13] != 0 || p.turn[14] != 0) in.fail(at + ".model", "a translation beside its place");
         if (x.shader) in.shader(at + ".shader", x.shader.get(), Integrity::For::Surface);
@@ -696,7 +702,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (r.leaves != made->leaves) in.fail(rj + ".leaves", "are not its draws' hashes, or its pieces not theirs");
       if (r.opaque != made->opaque || r.steps != made->steps || r.meshes != made->meshes || r.casts != made->casts ||
           r.lit != made->lit || r.display != made->display || r.formula != made->formula ||
-          r.coloured != made->coloured || r.images != made->images || r.shaded != made->shaded || r.reach != made->reach)
+          r.coloured != made->coloured || r.images != made->images || r.shaded != made->shaded || r.copied != made->copied || r.reach != made->reach)
         in.fail(rj, "what it says of its draws is not theirs");
     }
     if (t.draw_count != number) in.fail("tier1.draw_count", "is not the draws of its runs");

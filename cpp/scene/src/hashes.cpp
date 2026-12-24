@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "palladion/eval/tables.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/leaf4.h"
 
@@ -113,6 +114,7 @@ std::size_t draw3_length(const Draw3& d) {
   if (d.lines) n += 8 + 16 + 4 + 8;
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
   if (d.shader) n += 32;
+  if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + 16 : 0);
   return (n + 63) / 64 * 64;
 }
 
@@ -137,9 +139,9 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   vec(d.model);
   const Material& m = d.material;
   put(m.base_color), put(m.metalness), put(m.roughness), put(m.emission);
-  byte(d.translucent), byte(unsigned(d.domain));
+  byte(d.translucent), byte(unsigned(d.domain) | (d.shader ? 2u : 0u));
   byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u) |
-       (d.lines ? 32u : 0u) | (d.vertex_colors ? 64u : 0u) | (d.shader ? 128u : 0u));
+       (d.lines ? 32u : 0u) | (d.vertex_colors ? 64u : 0u) | (d.copied ? 128u : 0u));
   if (const auto& c = d.color_by) {
     byte(unsigned(c->value)), put(c->low), put(c->high), put(c->stops ? c->stops->hash : Hash{}), put(c->share);
     if (c->value == schema::SurfaceValue::Formula) put(c->output);
@@ -153,6 +155,10 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   }
   if (const auto& l = d.lines) put(l->u), put(l->v), put(l->color), put(l->width), put(l->part);
   if (d.shader) put(d.shader->hash);
+  if (const auto& c = d.copied) {
+    put(c->places->hash), put(c->child), vec(c->below), byte(c->looks ? 1 : 0);
+    if (c->looks) put(c->looks->hash), put(c->own);
+  }
   std::memset(q, 0, draw3_length(d) - std::size_t(q - out));
 }
 

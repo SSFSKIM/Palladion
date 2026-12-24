@@ -47,6 +47,7 @@
 #     world and Draw2D.brightness.
 # 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
 # 56: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge; LinearGradient.grain, RadialGradient.grain.
-# 57: a surface's material by a shader: ShaderPoint.SurfaceMaterial and Surface.shader.
-version = 57
-fingerprint = "bbfc9d7d9ef225779094caeaf87547db7a3686f30e04706c9119ab7cb01e7fa4"
+# 57: copies of what a node's children draw, one for each row of a table: Copies.
+# 58: a surface's material by a shader: ShaderPoint.SurfaceMaterial and Surface.shader.
+version = 58
+fingerprint = "FILL"

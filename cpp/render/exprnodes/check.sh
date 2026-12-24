@@ -1,19 +1,18 @@
 #!/usr/bin/env bash
-# The n4-expr jobs (C12 N4 M3, D19): identity of engine.expr_surface with today's Prepass on the same device, surface by
-# surface. Run from the checkout root, inside tools/env.
+# The n4-expr jobs (C12 N4 M3, D19): engine.expr_surface's streams, surface by surface, against their formulas evaluated on
+# the CPU in binary64, and against themselves however the work is cut. Run from the checkout root, inside tools/env.
 #   cpp/render/exprnodes/check.sh <artifacts> [gpu|cover|identity]
-# The corpus: the fixtures (cpp/render/exprnodes/tests/fixtures.h: today's expr tests' graphs, the two output orders of
+# The corpus: the fixtures (cpp/render/exprnodes/tests/fixtures.h: S5's expressions, every operation, the two output orders of
 # one graph in one package, the seam surfaces, and one frame of many surfaces) and every frame of examples/expr_surface,
 # built into a package (the daemon's build job: no GPU), at 1 and 8 shutter steps, under both evaluators (Tape, Kernel).
-#   (a) `cover`, validated: over each corpus entry's covering subset (the frames whose shape signature is new): identity,
-#       the forced cut to the finest chunk, the straddling cut (7-unit chunks), the fold (a fixture past kFold groups a
-#       chunk on every pass, and its padding widened by a row), two output orders and reuse across frames, the negative
-#       controls A, F, I and S, and the warm cost per structure.
-#   (b) `identity`, only once (a)'s result at the same head has been read as passed: identity and the forced cut over
+#   (a) `cover`, validated: over each corpus entry's covering subset (the frames whose shape signature is new): the streams
+#       against their formulas, the forced cut to the finest chunk, the straddling cut (7-unit chunks), the fold (a fixture
+#       past kFold groups a chunk on every pass, and its padding widened by a row), two output orders and reuse across
+#       frames, the negative controls A, F, I and S, and the warm cost per structure.
+#   (b) `identity`, only once (a)'s result at the same head has been read as passed: the formulas and the forced cut over
 #       every frame, without validation (validation catches misuse of the API, which (a) covers on every shape).
 #   No argument (`gpu`) runs (a), then (b) per executor only if its (a) passed.
-# Executors: mac metal, kosmickrisp; l4 vulkan; linux the lock's lavapipe. On kosmickrisp the Kernel evaluator's positions
-# may round otherwise than today's (check_gpu_test.cpp, Diff::faults).
+# Executors: mac metal, kosmickrisp; l4 vulkan; linux the lock's lavapipe.
 set -euo pipefail
 out=${1:?missing artifact directory}
 mode=${2:-gpu}
@@ -62,8 +61,8 @@ done
 export PLD_EXPRNODES_PACKAGES="$package" PLD_EXPRNODES_STEPS=1,8
 
 suite=Check
-covering="$suite.IdentityWithTodaysPrepass,$suite.AForcedCutGivesTheSameBytes,$suite.AStraddlingCutGivesTheSameBytes,$suite.AFoldedAxisGivesTheSameBytesAndItsPaddingWritesNothing,$suite.TwoOrdersAndReuseAcrossFrames,$suite.EachNegativeControlFailsItsOwnRegionOnly,$suite.WarmCostPerStructure"
-identity="$suite.IdentityWithTodaysPrepass,$suite.AForcedCutGivesTheSameBytes"
+covering="$suite.EverySurfaceIsItsFormulas,$suite.AForcedCutGivesTheSameBytes,$suite.AStraddlingCutGivesTheSameBytes,$suite.AFoldedAxisGivesTheSameBytesAndItsPaddingWritesNothing,$suite.TwoOrdersAndReuseAcrossFrames,$suite.EachNegativeControlFailsItsOwnRegionOnly,$suite.AMissingFlagAndANonFiniteWordAreSeen,$suite.WarmCostPerStructure"
+identity="$suite.EverySurfaceIsItsFormulas,$suite.AForcedCutGivesTheSameBytes"
 listing=$("$bin/$exe" --gtest_list_tests 2>/dev/null) || { echo 'n4-expr: cannot list tests' >&2; exit 1; }
 listed=$(awk -v s="$suite" '$0 == s "." { on=1; next } /^[^ ]/ { on=0 } on && /^  / { print s "." $1 }' <<<"$listing" \
   | paste -sd, -)
@@ -111,7 +110,7 @@ rc=0
 for executor in ${executors//,/ }; do
   if [[ $mode != identity ]] &&
      ! battery "$PWD/$bin/$exe" "$executor" cover "$covering" PLD_EXPRNODES_FRAMES=cover; then
-    echo "n4-expr: $executor: the validated covering battery failed; its identity arms do not run"
+    echo "n4-expr: $executor: the validated covering battery failed; its every-frame run does not start"
     rc=1
     continue
   fi

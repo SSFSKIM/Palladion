@@ -177,7 +177,11 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const std::size_t light = scene::only_dims(s3) ? all : all / 2;
   const std::size_t steps3 = lamps_alone ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);
-  const std::vector<Input> surfaces = formula_surfaces(b, s3);
+  std::vector<Input> surfaces = formula_surfaces(b, s3);
+  if (std::ranges::any_of(s3.runs, [](const scene::Scene3::Placed& p) { return p.run->copied; })) {
+    if (!roots.copies) throw std::invalid_argument("copies of things in 3D: who made this frame's graph draws none");
+    surfaces.push_back(Input::of(roots.copies(b)));
+  }
   std::vector<Input> cards;
   for (const Params& p : pictures) cards.push_back(Input::of(b.add("engine.layer2d", p)));
   if (drawn) cards.push_back(Input::of(b.add("engine.cards2d", *drawn)));

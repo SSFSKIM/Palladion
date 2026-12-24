@@ -13,6 +13,7 @@
 
 #include "palladion/ir/light.h"
 #include "palladion/render/exprnodes/groups.h"
+#include "palladion/render/regions/regions.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/resources.h"
 #include "palladion/scene/description.h"
@@ -51,10 +52,10 @@ struct StepUniforms {
   std::uint32_t surfaces;  // how many draws are surfaces: a card's numbers follow them
   std::uint32_t records;   // the DrawRecords, after which there is a bit for each draw: whether it is display-referred
   // Written with the records (view.cpp): how many chunks the surfaces have, and after how many words of the records those
-  // of the cards read as pictures are.
-  std::uint32_t chunks, more;
+  // of the cards read as pictures are; and the first chunk of a copy's, after them all.
+  std::uint32_t chunks, more, copied, pad[3];
 };
-static_assert(sizeof(StepUniforms) == 464);
+static_assert(sizeof(StepUniforms) == 480);
 // A matrix to the clip space of a frame of this size, to that of a picture of `to` in which the frame begins `margin` px in
 // from the upper left.
 void widen(float (&clip)[16], std::uint32_t width, std::uint32_t height, const std::array<std::uint32_t, 2>& to, std::uint32_t margin);
@@ -144,6 +145,18 @@ struct DrawList {
   };
   std::vector<Surface> surfaces;
   std::uint32_t surface_groups = 0;  // the elements of that list
+  // The draws of things that are copied (scene::Copied), which are none of `order`'s: engine.copies finds their triangles
+  // (copies.h). By their kind and then by their indices.
+  struct Copied {
+    enum class Kind : std::uint32_t { Opaque, Holes, Fading, Glass };
+    std::uint32_t draw, rows;  // of its table
+    Kind kind;
+    bool operator==(const Copied&) const = default;
+  };
+  std::vector<Copied> copied;
+  static std::uint32_t rows_of(const scene::Draw3&);  // 0: it is no copied thing's
+  // The products that a view's list of surfaces has: the groups', and after them engine.copies' where something is copied.
+  std::uint32_t products() const { return surface_groups + !copied.empty(); }
   const Surface* surface(std::uint32_t draw) const;  // null for a mesh or an empty grid
 
   // Throws std::invalid_argument on a surface whose leaves disagree with the shutter.
@@ -157,6 +170,7 @@ struct DrawList {
   enum class Part : std::uint8_t { Opaque, Fading, FadingFilm, GlassFilm, Glass, Others, OtherFilm };
   static Part part(const scene::Draw3&);
   std::vector<Part> parts_;  // per draw
+  std::vector<std::uint32_t> rows_;  // likewise: rows_of; empty where nothing is copied
 };
 
 // Of a run of draws, what lies on the device already and is not prepared: bits of what prepare_view is given for each.
@@ -184,6 +198,7 @@ struct PreparedView {
   std::span<const abi::Place> places_at(std::uint32_t step) const {
     return step_places ? std::span(places).subspan(std::min<std::size_t>(step, places.size() / step_places - 1) * step_places, step_places) : std::span<const abi::Place>{};
   }
+  abi::Look look(const scene::Scene3&, std::uint32_t draw) const;  // wherever it lies
   std::vector<std::uint32_t> display;  // a bit for each draw, the cards' too
 
   // Per entry of `steps`: one that is nobody's, so that 0 names none; every card's, every card's depth plane, each visible
@@ -219,6 +234,9 @@ struct DrawMotion {
   float end[2][3][4]{};
 };
 static_assert(sizeof(DrawMotion) == 96);
+/// What copies.slang reads of each copied draw at every step, draw after draw: `draws` with their meshes' boxes.
+std::vector<abi::CopyStep> prepare_copies(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t steps,
+                                          std::span<const std::pair<std::uint32_t, regions::Box>> draws);
 // A view's part of the shutter: `from` and `to` are steps, of the part that step `at` stands for, or in a frame described at
 // two steps the part's ends themselves (scene/moments.h).
 struct ViewPart {
@@ -252,8 +270,14 @@ Poses prepare_poses(const scene::FrameDescription&, std::uint32_t width, std::ui
 struct DrawEnds {
   float clip[16]{};  // and where step `at` has them: the draw's matrix to clip, column after column
   float end[2][4][4]{};
+  // Of copies, whose own places have the rest of the way: the space all of this is from begins here, as a place has its
+  // translation, and whether the view turns front faces round.
+  float origin_high[3]{};
+  std::uint32_t mirrored = 0;
+  float origin_low[3]{};
+  std::uint32_t pad = 0;
 };
-static_assert(sizeof(DrawEnds) == 192);
+static_assert(sizeof(DrawEnds) == 224);
 std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::span<const std::uint32_t> draws, ViewPart);
 
 // The draws' matrices to clip at a step, for work on the CPU.

@@ -1,11 +1,11 @@
-"""Build Tier 0's resolve as two modules of the GPU layer (C12 N4, the 2D nodes' D5), each with today's two entries
+"""Build Tier 0's resolve as two modules of the GPU layer (C12 N4, the 2D nodes' D5), each with Tier 0's two entries
 and the fused entry (FUSED) that calls both of them, unchanged, from one dispatch.
 
-The arithmetic stays in shaders/tier0, which is the oracle until N7: only the binding changes. The
+The arithmetic stays in shaders/tier0: only the binding changes. The
 parameter block becomes one pushed block of 96 bytes (the 64-byte step uniforms inline, then the
 addresses of the words, the paints and the records, then the ids texture's handle), and the entity
 sink stores to the ids texture at (pixel mod width, pixel div width). Every replacement must match
-exactly once, so the port cannot drift from the oracle: a change there fails this build.
+exactly once: a change of the source that this does not know fails this build.
 
   bind.py <shaders/tier0> <out> [--perturb colour|bs|ids|ids0]
 
@@ -41,11 +41,11 @@ PUSH = """struct Resolve {
 # The fused form (one dispatch a chunk, the node's default; node.h's ResolveForm): the chunk's simple groups, then its
 # complex groups, on one compact grid of `rows` = ceil(units / 65,535) rows of `cols` = ceil(units / rows) groups
 # (cost.h's fused_grid, which the node dispatches; both read the units from the pushed list lengths), so a chunk past
-# one row launches at most rows - 1 groups past its units, not a row's worth. A workgroup takes one of today's two
+# one row launches at most rows - 1 groups past its units, not a row's worth. A workgroup takes one of the two
 # bodies, chosen uniformly by its flattened index against the chunk's simple groups, and each body is handed its group
-# rebuilt on today's grid (65,535 groups a row), the complex part renumbered from zero, so each reads exactly the group
-# id, list base and list length it reads dispatched alone. The bodies are the oracle's, called unchanged; a group past
-# both lists finds no tile and stores nothing, as today's last row.
+# rebuilt on a list's own grid (65,535 groups a row), the complex part renumbered from zero, so each reads exactly the group
+# id, list base and list length it reads dispatched alone. The bodies are Tier 0's, called unchanged; a group past
+# both lists finds no tile and stores nothing.
 FUSED = """
 [shader("compute")]
 [numthreads(256, 1, 1)]

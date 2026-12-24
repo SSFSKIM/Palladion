@@ -598,7 +598,7 @@ TEST(AdmitClassPreset, ATableWithNoTuningIsAdmittedWithTheSameKeyAndNoTuningValu
   EXPECT_TRUE(p->tuning("lists_per_frame"));
 }
 
-TEST(Builtins, SharedPinsEachKindToOneGroupOnEveryClassThatNeedsNothing) {
+TEST(Builtins, HaveTheirSettingsAndSharedPinsEachKindToOneGroupOnEveryClassThatNeedsNothing) {
   const Registry r = registry();
   auto shared = builtin_preset("shared", *r.freeze());
   ASSERT_TRUE(shared);
@@ -612,6 +612,24 @@ TEST(Builtins, SharedPinsEachKindToOneGroupOnEveryClassThatNeedsNothing) {
   }
   EXPECT_EQ(builtin_preset_names(), (std::vector<std::string>{"preview", "master-1080p", "master-4k", "shared"}));
   EXPECT_FALSE(builtin_preset("nonesuch", *r.freeze()));
+  for (const std::string& name : builtin_preset_names()) {
+    const auto built = builtin_preset(name, *r.freeze());
+    ASSERT_TRUE(built) << name;
+    const S::PresetSettingsT& s = *built->settings;
+    const bool uhd = name == "master-4k", master = uhd || name == "master-1080p";
+    EXPECT_EQ(s.output_width, uhd ? 3840u : 1920u) << name;
+    EXPECT_EQ(s.output_height, uhd ? 2160u : 1080u) << name;
+    EXPECT_EQ(s.expr_evaluator, master ? S::ExprEvaluator::Kernel : S::ExprEvaluator::Tape) << name;
+    EXPECT_EQ(s.view_transform, "") << name << ": the package's look";
+    EXPECT_EQ(s.output_transform, "sRGB") << name;
+    EXPECT_EQ(s.samples_3d, 4u) << name;
+    EXPECT_EQ(s.shutter_steps, 1u) << name;
+    EXPECT_EQ(s.tier0_mode, S::Tier0Mode::Hybrid64) << name;
+    ASSERT_TRUE(built->tuning) << name;
+    EXPECT_EQ(built->tuning->frames_in_flight, 3u) << name;
+    EXPECT_TRUE(built->tuning->copy_queue) << name;
+    EXPECT_EQ(built->tuning->worker_threads, 0u) << name << ": as many as the machine has";
+  }
 }
 
 /// `registry()` with a stand-in for engine.expr_surface: groups "tape" (two members) and "kernel", registered in the
