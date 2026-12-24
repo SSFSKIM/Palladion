@@ -132,11 +132,12 @@ struct Off {
   double mean[4]{}, worst[4]{}, bias[4]{};
   U pixels = 0, dimmed = 0;
 };
-/// Every seventh pixel of the floor that `boxes` leave in view of a picture `tall` metres high.
+/// Every seventh pixel of the floor, of a picture of 180 lines, that `boxes` leave in view of one `tall` metres high.
 Off off(const World& w, const std::vector<Arrives>& got, const std::vector<Box>& boxes, double tall, double high) {
   Off o;
-  for (U y = 3; y < w.height; y += 7)
-    for (U x = 3; x < w.width; x += 7) {
+  const U by = 7 * w.height / 180;
+  for (U y = 3; y < w.height; y += by)
+    for (U x = 3; x < w.width; x += by) {
       const double pixel = tall / w.height;
       const V at{(x + .5 - w.width / 2.) * pixel, (w.height / 2. - y - .5) * pixel, 0};
       bool under = false;  // something is between the camera and here, or stands within a pixel
@@ -223,6 +224,35 @@ TEST(SkyGpu, WhatStandsInTheWayDarkensAsMuchAsItCovers) {
       EXPECT_LT(o.worst[2], 1e-6) << "the ground's light comes from below";
     }
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A picture of twice the key views' lines finds light on a coarser grid, and what moves in it, and what of it is see-through,
+// asks at every fourth pixel: no less right for it.
+TEST(SkyGpu, ALargePictureSharesOverMorePixels) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  w.width = 1920, w.height = 1080, w.group = group_of({540, 4, 16});
+  const std::vector<Box> wall{{{-1.5f, 0, 1}, {.5f, 50, 1}}}, block{{{0, 0, .2f}, {.4f, .4f, .2f}}};
+  for (const auto* things : {&wall, &block})
+    for (const int moves : {0, 1, 2, 3}) {  // nothing, the things, all, the things and a floor that is glass
+      std::vector<Box> boxes{kFloor};
+      boxes[0].moves = moves == 2;
+      if (moves == 3) boxes[0].opacity = .9999f;
+      for (Box b : *things) b.moves = moves == 1 || moves == 2, boxes.push_back(b);
+      const auto eye = from(10, 2.5f);
+      std::vector<Arrives> got;
+      w.front = moves == 3;
+      ASSERT_NO_FATAL_FAILURE(w(frame(boxes, eye, moves == 2 ? std::vector<scene::View>{} : std::vector<scene::View>{eye}), resources(), got));
+      const Off o = off(w, got, *things, 2.5, 10);
+      std::printf("[sky] large, %zu, %d: overhead %.4f (%+.4f) horizon %.4f (%+.4f) fill %.4f (%+.4f), at most %.3f %.3f %.3f\n", things->size(), moves, o.mean[0], o.bias[0], o.mean[1],
+                  o.bias[1], o.mean[3], o.bias[3], o.worst[0], o.worst[1], o.worst[3]);
+      for (const int k : {0, 1, 3}) {
+        EXPECT_LT(o.mean[k], .012) << moves << ", part " << k;
+        EXPECT_LT(std::abs(o.bias[k]), moves == 1 ? .01 : .005) << moves << ", part " << k;
+        EXPECT_LT(o.worst[k], .12) << moves << ", part " << k;
+      }
+    }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
