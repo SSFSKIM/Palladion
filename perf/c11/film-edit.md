@@ -2,7 +2,7 @@
 
 **Under a second after an edit the whole film is finished again, at 1080p: 0.83 s after one
 to a shot's picture, 0.84 to 0.91 after one that moves or changes the sound.** Those are medians; the
-slowest of fifteen edits took 1.2. That is the forty-ninth landing's line, through `palladion preview film.py --no-sheet --encode`. The forty-eighth
+slowest of the thirty behind them took 1.2. That is the forty-ninth landing's line, through `palladion preview film.py --no-sheet --encode`. The forty-eighth
 ([#834](https://github.com/SSFSKIM/Palladion/pull/834)) takes 0.9 and 1.6 to 1.7 s, the forty-seventh 1.7 and 2.5 to 2.7.
 
 [`film_edit.py`](film_edit.py) keeps a film as an author does: a list of

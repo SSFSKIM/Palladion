@@ -1,8 +1,8 @@
 # A daemon after a day's work
 
-**After 250 edits and 80 videos the daemon is as quick as it was at the start.** A light video
-takes 0.85 s, a heavy one 2.5 and an edit's picture 0.10, at every one of eleven looks.
-Its memory grows from 3.0 to 5.3 GB.
+**After 250 edits and 80 videos of the library's scenes the daemon is as quick with flat shots as it was at the start.** A light
+video takes 0.85 s, a heavy one 2.5 and an edit's picture 0.10, at every one of eleven looks.
+Its memory grows from 3.0 to 5.3 GB. One shot by a new author is known that heavy 3D before it slows: `kirchhoff`, by half.
 
 `palladiond` stays up while an author works and keeps what it made: opened
 scenes, products on the GPU, pipelines. In [the unseen shots' first
@@ -16,7 +16,7 @@ sheet, and makes finished videos of eight other shots. Before the first round an
 times the same three things: a video of `projectile`, whose light frames wait for anything the daemon does between them, one
 of `raindrop`, the library's heaviest flat shot, and the picture of a fresh edit.
 
-| Edits before | Videos before | `projectile`, s | `raindrop`, s | An edit's picture, s | Memory, MB | GPU memory, MB | Processors of others |
+| Edits before | Videos before | `projectile`, s | `raindrop`, s | An edit's picture, s | Memory, MB | GPU memory, MB | Other processors at work |
 |---:|---:|---:|---:|---:|---:|---:|---:|
 | 0 | 0 | 0.86 | 2.52 | 0.10 | 2,953 | 7,624 | 0.8 |
 | 25 | 8 | 0.85 | 2.48 | 0.10 | 3,552 | 14,311 | 0.8 |
@@ -30,22 +30,27 @@ of `raindrop`, the library's heaviest flat shot, and the picture of a fresh edit
 | 225 | 72 | 0.86 | 2.46 | 0.10 | 5,173 | 14,299 | 0.7 |
 | 250 | 80 | 0.85 | 2.52 | 0.10 | 5,328 | 14,312 | 0.8 |
 
-Medians of three videos and of five pictures, 1080p. *Processors of others* says whether the host was quiet meanwhile.
+Medians of three videos and of five pictures, 1080p. Each look makes four videos of a shot and leaves out the first, which opens its scene anew.
+The looks come on top of the edits and videos counted: 13 of their own each time. *Other processors at work* are all but the daemon's and its
+commands', so the edits' own Python and whatever others run: below one, the host was quiet.
 
-- **What `kirchhoff` did, an ordinary day doesn't do.** The walk is still in the loop, and the products of these
-  scenes are too few for it to show.
+- **What `kirchhoff` did, a day of these scenes doesn't do.** The walk is still in the loop, and their products are too few for it to
+  show.
+- **`kirchhoff` itself still feels what came before.** On the forty-ninth's line, without blur, it takes 3.3 to 3.6 s a video, seven times in a row after the
+  first; after one video of `cats` and one of `container_port` 5.2, 5.4 and 4.2. `forces` and `accumulation` don't, within 4%. Why wasn't looked into.
 - **Edits make it grow, up to a bound.** Each is a new package, and opened scenes are kept up to a thirty-second of the host's
   memory, between half a gigabyte and four ([`frame_keys.cpp`](../../cpp/daemon/jobs/src/frame_keys.cpp)): 2.1 GB on this host, which has 66.
-  With edits alone the daemon grows by 2.0 GB in the first 200, some 10 MB each, and by 0.1 in the next 100. With videos
-  alone it grows by 1.2 GB in 96, and five edits are timed after every eight. After ten minutes without a request the scenes
+  With edits alone it grows by 2.0 GB in the first 200, some 8 MB for each edit with the 40 of the looks, and by 0.1 in the next 100. With videos
+  alone it grows by 1.2 GB in 96, the looks' 60 edits among them. After ten minutes without a request the scenes
   kept fall to a quarter of a gigabyte, by the code.
+- **The first picture after other work takes 0.13 s,** a fourth more than the next ones.
 - **The three gigabytes at the start have none that we know of.** They are there after four videos of each kind and
   eight pictures.
 
 ## Limits
 
 - One host (NVIDIA L4, 16 CPUs, 66 GB), 2026-12-23, the forty-eighth landing's `4f7297a04` with changes under `perf/c11/`.
-- One author, one edit after the other with a second and a half between them, and scenes of the library. A day of heavier 3D would leave more on the
+- One author, one edit after the other with a second and a half between them, and scenes of the library. The probes are flat, and a day of heavier 3D would leave more on the
   GPU, where 14.3 GB of 23 are in use from the first round on.
 - A run just before had its last three looks beside another session's build: 3.5 to 3.7 s and 5.8 to 6.2 for the same
   videos. Hence the last column.

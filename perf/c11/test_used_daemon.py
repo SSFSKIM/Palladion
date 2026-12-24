@@ -22,12 +22,18 @@ def test_the_page_says_what_the_record_holds():
     record, raw = json.loads(study.RECORD.read_text()), study.RECORD.with_suffix(".md").read_text()
     assert "\n".join(study.table(record)) in raw
     page, rows = " ".join(raw.replace("**", "").split()), record["rows"]
-    assert f"After {rows[-1]['edits']} edits and {rows[-1]['videos']} videos the daemon is as quick as it was at the start" in page and len(rows) == 11
+    assert f"After {rows[-1]['edits']} edits and {rows[-1]['videos']} videos of the library's scenes the daemon is as quick with flat shots as it was at the start" in page and len(rows) == 11
     looks = {k: [median(r[k]) for r in rows] for k in ("projectile", "raindrop", "picture")}
     assert all(max(v) < 1.05*min(v) for v in looks.values()) and [f"{median(v):.{d}f}" for v, d in zip(looks.values(), (2, 1, 2))] == ["0.85", "2.5", "0.10"]
     assert f"grows from {rows[0]['memory_mb']/1000:.1f} to {rows[-1]['memory_mb']/1000:.1f} GB" in page
     assert max(r["others"] for r in rows) < 1 and all(14.2 < r["gpu_mb"]/1000 < 14.4 for r in rows[1:])
+    before, others, after = record["unseen"][:5], record["unseen"][5:7], dict(record["unseen"][7:])
+    assert [n for n, _ in others] == ["cats", "container_port"] and len(dict(before)["kirchhoff"]) == 8
+    said = "it takes {:.1f} to {:.1f} s a video, seven times in a row after the first; after one video of `cats` and one of `container_port` {:.1f}, {:.1f} and {:.1f}."
+    assert said.format(*(f(dict(before)["kirchhoff"][1:]) for f in (min, max)), *after["kirchhoff"]) in page
+    assert all(abs(median(after[n])/median(dict(before)[n][1:]) - 1) < .04 for n in ("forces", "accumulation")) and "within 4%" in page
     edits, videos = (record["alone"][k] for k in ("edits", "videos"))
     grown = lambda rows, a, b: (dict(rows)[b] - dict(rows)[a])/1000
-    assert f"grows by {grown(edits, 0, 200):.1f} GB in the first 200, some {grown(edits, 0, 200)*1000/200:.0f} MB each, and by {grown(edits, 200, 300):.1f} in the next 100" in page
+    assert f"grows by {grown(edits, 0, 200):.1f} GB in the first 200, some {grown(edits, 0, 200)*1000/240:.0f} MB for each edit with the 40 of the looks, and by {grown(edits, 200, 300):.1f} in the next 100" in page
+    assert f"The first picture after other work takes {median(r['picture'][0] for r in rows[1:]):.2f} s" in page and 1.2 < median(r["picture"][0]/median(r["picture"][1:]) for r in rows[1:]) < 1.3
     assert f"it grows by {grown(videos, 0, 96):.1f} GB in 96" in page

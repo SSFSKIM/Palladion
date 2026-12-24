@@ -424,7 +424,7 @@ at 1080p and 4K: whether its lead holds on shots nobody tuned it on.
 after encoding.
 [Thirteen shots by new authors](unseen-1.md): what the aims by subject come to on
 scenes that nobody here had seen, and what each author waits for.
-[The same thirteen on the forty-eighth](unseen-1-48.md): twice as fast in 3D, and what the default motion blur costs.
+[The same thirteen on the forty-eighth](unseen-1-48.md): which became faster, and what the default motion blur costs.
 [How they are drawn, written and read](unseen.md).
 [Where a scene script's seconds go](script_time.py) before anything is drawn;
 [the first reading](../../docs/doperpowers/ledgers/2026-12-23-script-and-build-time.md).
