@@ -1031,9 +1031,8 @@ struct SceneEvaluator::Impl {
   /// A PlaceIn read (package.fbs): the origin of `lamp` for `part`. NaN where the part has no size, or either's layer is laid
   /// out nowhere (check_layouts).
   std::array<double, 3> place_in(std::uint32_t lamp, std::uint32_t part, const StepScene& scene, const Activation& activation) const;
-  /// A Seen read: `node`'s map from the layout to the frame, and how far ahead of the eye it stands. NaN where the frame
-  /// could not show it.
-  std::array<double, 7> seen(std::uint32_t node, const StepScene& scene) const;
+  /// A Seen read (package.fbs). NaN where the frame could not show it.
+  std::array<double, 10> seen(std::uint32_t node, const StepScene& scene) const;
   /// Every layout made, refused by name where one is none, or begins as seen where the film shows another entry just before.
   bool check_layouts(ir::Diagnostics& diagnostics) const;
   /// The scene at `t` with the steps `from` (positions in ReadGraph::order) and all they wait for run there.

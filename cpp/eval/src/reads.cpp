@@ -29,6 +29,13 @@ bool is_glyph(const S::Node& n) { return n.kind_type() == S::NodeKind::Glyph; }
 /// how sharp (package.fbs ReadChannel.Seen).
 constexpr S::PropertyId kEyeProps[] = {S::PropertyId::VerticalFov, S::PropertyId::LensShift};
 constexpr S::PropertyId kStandProps[] = {S::PropertyId::WorldChoice, S::PropertyId::Distance};
+/// Calls `of` with each property that says how layer `l` stands.
+template <class F>
+void each_stand_prop(const S::Composition& comp, std::uint32_t l, F&& of) {
+  for (S::PropertyId p : kStandProps) of(p);
+  for (const S::WorldLayer* e : *comp.nodes()->Get(l)->world())
+    if (e->plane() != S::LayerPlane::Upright) return of(S::PropertyId::PlaneTurn);
+}
 /// The properties that can change a node's points (path operations, morph), with its
 /// world transform and its geometry's own expressions: what a box read depends on.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
@@ -253,7 +260,7 @@ void read_targets(const S::Composition& comp, const S::Read& read, std::span<con
                   std::span<const std::uint32_t> frames, std::vector<ReadTarget>& out) {
   // What a layer states of itself, and not where its parents place it.
   const auto layer = [&](std::uint32_t n) {
-    if (const std::int32_t l = layer_holding(comp, n); l >= 0) out.push_back({std::uint32_t(l), std::uint32_t(l)});
+    for (const std::uint32_t l : layers_under(comp, n)) out.push_back({l, l});
   };
   if (read.channel() == S::ReadChannel::PlaceIn) {
     for (const std::uint32_t n : {read.node(), read.frame()}) out.push_back({n, layout_space(comp, n)}), layer(n);
@@ -276,9 +283,9 @@ void read_targets(const S::Composition& comp, const S::Read& read, std::span<con
 std::vector<std::uint32_t> nodes_read(const S::Composition& comp, std::uint32_t node, S::ReadChannel channel, std::uint32_t frame) {
   std::vector<std::uint32_t> out{node};
   const auto layer = [&](std::uint32_t n) {
-    const std::int32_t l = layer_holding(comp, n);
-    if (l >= 0) out.push_back(std::uint32_t(l));
-    return l >= 0;
+    const std::vector<std::uint32_t> all = layers_under(comp, n);
+    out.insert(out.end(), all.begin(), all.end());
+    return !all.empty();
   };
   bool eye = channel == S::ReadChannel::Seen;
   if (eye) layer(node);
@@ -290,6 +297,18 @@ std::vector<std::uint32_t> nodes_read(const S::Composition& comp, std::uint32_t 
   if (eye) each_eye(comp, [&](std::uint32_t m) { out.push_back(m); });
   std::sort(out.begin(), out.end());
   out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
+std::vector<std::uint32_t> layers_under(const S::Composition& comp, std::uint32_t node) {
+  std::vector<std::uint32_t> out;
+  const auto add = [&](auto&& self, std::int32_t l) -> void {
+    if (l < 0 || std::ranges::find(out, std::uint32_t(l)) != out.end()) return;
+    out.push_back(std::uint32_t(l));
+    for (const S::WorldLayer* e : *comp.nodes()->Get(std::uint32_t(l))->world())
+      if (e->on_as() == S::OnLayer::Lies && e->on() < comp.nodes()->size() && has_layers(*comp.nodes()->Get(e->on()))) self(self, std::int32_t(e->on()));
+  };
+  add(add, layer_holding(comp, node));
   return out;
 }
 
@@ -351,8 +370,7 @@ std::vector<std::size_t> read_dependencies(const S::Composition& comp, std::uint
       local_props(std::uint32_t(m));
   };
   auto of_layer = [&](std::uint32_t m) {
-    if (const std::int32_t l = layer_holding(comp, m); l >= 0)
-      for (S::PropertyId p : kStandProps) out.push_back(step_index(std::uint32_t(l), K::Property, p));
+    for (const std::uint32_t l : layers_under(comp, m)) each_stand_prop(comp, l, [&](S::PropertyId p) { out.push_back(step_index(l, K::Property, p)); });
   };
   switch (channel) {
     case S::ReadChannel::Property:
@@ -407,7 +425,7 @@ std::uint32_t read_components(S::ReadChannel channel, S::PropertyId property) {
     case S::ReadChannel::World: return 16;
     case S::ReadChannel::AnchorBox:
     case S::ReadChannel::PointsBox: return 6;
-    case S::ReadChannel::Seen: return 7;
+    case S::ReadChannel::Seen: return 10;
     case S::ReadChannel::PlaceIn: return 3;
     default: return 0;
   }
@@ -489,8 +507,7 @@ void each_source(const S::Composition& comp, const ReadAt& e, std::span<const st
     }
   };
   const auto of_layer = [&](std::uint32_t node) {
-    if (const std::int32_t l = layer_holding(comp, node); l >= 0)
-      for (S::PropertyId p : kStandProps) of_property(std::uint32_t(l), p);
+    for (const std::uint32_t l : layers_under(comp, node)) each_stand_prop(comp, l, [&](S::PropertyId p) { of_property(l, p); });
   };
   switch (e.channel) {
     case S::ReadChannel::Property:

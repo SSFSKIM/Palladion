@@ -109,7 +109,7 @@ struct LaidOut {
   bool as_seen = false;
   Vec2d anchor{};
   SeeingCamera camera;    // at the moment
-  double distance = 0;    // the node's Distance there; of one that stands in the world
+  double distance = 0;    // the node's Distance there; of one that stands in the world. Of one that lies, its anchor's
   LayerMap seen;          // L, but for one that begins as an entry on a plane is seen
 
   /// Of an entry on a plane, its own or its ground's.
@@ -173,6 +173,10 @@ struct LaidPlane {
   Vec3d origin{}, u{1, 0, 0}, v{0, 1, 0}, toward{0, 0, 1};
 };
 LaidPlane laid_plane(const LaidOut& l, double distance);
+/// The same of one on a plane, which stands at `plane`, the layout's coordinates coming to its own by `place`: about the
+/// layout's point `at`, which lies where the plane has it. In plan the axes are the plane's own, and `toward` is the way its
+/// front looks; one drawn as seen has those of the card that would face its layout's camera at its anchor.
+LaidPlane laid_plane(const LaidOut& l, const WorldPlane& plane, const Homography& place, bool plan, const Vec2d& at);
 /// Point `at` of the layout on `lamp`, `height` before it, in the space that `own` lays into the layout on `part`: across,
 /// and towards the viewer by the square root of its area's scale. NaN in all where that space has no area.
 Vec3d place_between(const LaidPlane& lamp, const Vec2d& at, double height, const LaidPlane& part, const std::array<double, 6>& own);

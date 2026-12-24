@@ -165,6 +165,7 @@ LaidOut lie_on_plane(schema::LayerPlane plane, const std::optional<Homography>& 
   } else {
     l.plane->place = plan;
   }
+  if (l.plane->place) l.distance = after(see(ground, camera), *l.plane->place)(anchor)[2] / (*l.plane->place)(anchor)[2];
   return l;
 }
 
@@ -294,6 +295,30 @@ LaidPlane laid_plane(const LaidOut& l, double distance) {
     out.toward[k] = -c.ahead[k];
   }
   out.u = across({m[0], m[1]}), out.v = across({m[2], m[3]});
+  return out;
+}
+
+LaidPlane laid_plane(const LaidOut& l, const WorldPlane& plane, const Homography& place, bool plan, const Vec2d& at) {
+  // A step of the layout about `of`, by the map's slope there.
+  const auto slope = [](const Homography& h, const Vec2d& of, std::size_t axis) {
+    const Vec3d v = h(of);
+    return Vec2d{(h.m[3 * axis] - v[0] / v[2] * h.m[3 * axis + 2]) / v[2], (h.m[3 * axis + 1] - v[1] / v[2] * h.m[3 * axis + 2]) / v[2]};
+  };
+  LaidPlane out;
+  const auto along = [&](std::size_t axis) {
+    Vec3d v;
+    const SeeingCamera& c = l.camera;
+    const Vec2d s = plan ? slope(place, at, axis) : unturned(c.turn, slope(l.plane->seen, l.anchor, axis));
+    const double unit = plan ? 1 : l.distance / c.lens;
+    for (std::size_t k = 0; k < 3; ++k) v[k] = ((plan ? plane.u : c.right)[k] * s[0] + (plan ? plane.v : c.up)[k] * s[1]) * unit;
+    return v;
+  };
+  out.u = along(0), out.v = along(1);
+  const Vec2d on = place.at(at);
+  for (std::size_t k = 0; k < 3; ++k) {
+    out.origin[k] = plane.origin[k] + plane.u[k] * on[0] + plane.v[k] * on[1] - out.u[k] * at[0] - out.v[k] * at[1];
+    out.toward[k] = plan ? plane.u[(k + 1) % 3] * plane.v[(k + 2) % 3] - plane.u[(k + 2) % 3] * plane.v[(k + 1) % 3] : -l.camera.ahead[k];
+  }
   return out;
 }
 

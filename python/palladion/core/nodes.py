@@ -900,9 +900,10 @@ class Node:
 
     def read_seen(self, component: int, *, captured: bool = False) -> Expr:
         """Where the camera sees the node: components 0-5 its map from the layout to the frame, 6 how far ahead of the eye
-        it stands (package.fbs ReadChannel.Seen)."""
-        if not 0 <= component < 7:
-            raise ValueError("where a node is seen has 7 components")
+        it stands, 7-9 the third row of that map, by which the first two are divided: 0, 0, 1 off a plane (package.fbs
+        ReadChannel.Seen)."""
+        if not 0 <= component < 10:
+            raise ValueError("where a node is seen has 10 components")
         return read(ReadTarget(self, "seen", P.Translation, int(component), bool(captured)))
 
     def read_place(self, component: int, part: Node, *, captured: bool = False) -> Expr:

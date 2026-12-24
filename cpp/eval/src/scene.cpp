@@ -2331,7 +2331,7 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, cons
         }
         break;
       case S::ReadChannel::Seen: {
-        const std::array<double, 7> v = seen(e.node, scene);
+        const std::array<double, 10> v = seen(e.node, scene);
         take_group([&](std::uint32_t c) { return v[c]; });
         break;
       }

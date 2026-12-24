@@ -13,10 +13,10 @@ namespace {
 
 double decoded(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); }
 
-using Place = std::array<double, 2>;
+using Spot = std::array<double, 2>;
 /// Places spread evenly over the unit disc, in pairs that lie across its middle from one another, so that their mean is it.
-std::vector<Place> disc(std::uint32_t count) {
-  std::vector<Place> out;
+std::vector<Spot> disc(std::uint32_t count) {
+  std::vector<Spot> out;
   const std::uint32_t half = std::max(1u, count / 2);
   for (std::uint32_t k = 0; k < half; ++k) {
     const double r = std::sqrt((k + 0.5) / half), a = k * std::numbers::pi * (3 - std::sqrt(5.));
@@ -45,7 +45,7 @@ std::vector<std::array<double, 3>> planes_reference(const FrameDescription& fram
   const View& view = *frame.view;
   const std::size_t steps = moving_steps(frame);
   const LayerLens lens = layer_lens(view);
-  const std::vector<Place> eyes = disc(settings.lens);
+  const std::vector<Spot> eyes = disc(settings.lens);
   std::vector<const Card*> cards;
   for (const Card& c : frame.scene3->cards)
     if (c.layer) cards.push_back(&c);
@@ -60,13 +60,13 @@ std::vector<std::array<double, 3>> planes_reference(const FrameDescription& fram
     for (std::uint32_t column = 0; column < settings.width; ++column) {
       const auto place = [&](std::uint32_t i, std::uint32_t j) {
         const double scale = double(view.frame_size[1]) / settings.height;
-        return Place{(column + (i + 0.5) / settings.across - settings.width / 2.) * scale, (settings.height / 2. - row - (j + 0.5) / settings.across) * scale};
+        return Spot{(column + (i + 0.5) / settings.across - settings.width / 2.) * scale, (settings.height / 2. - row - (j + 0.5) / settings.across) * scale};
       };
       const auto each = [&](auto&& f) {
         for (std::size_t s = 0; s < steps; ++s)
           for (std::uint32_t i = 0; i < settings.across; ++i)
             for (std::uint32_t j = 0; j < settings.across; ++j)
-              for (const Place& e : eyes) f(s, place(i, j), e);
+              for (const Spot& e : eyes) f(s, place(i, j), e);
       };
       // Each layer's own mean.
       std::vector<LayerShare> shares(uprights + cards.size());
@@ -84,7 +84,7 @@ std::vector<std::array<double, 3>> planes_reference(const FrameDescription& fram
           const SeenLayer& l = frame.world[k];
           share.blend = l.blend, share.rank = l.rank, share.stands = l.ground;
           opacity = l.opacity, brightness = l.brightness, in_light = l.blur > 0 || l.seen.size() > 1;
-          each([&](std::size_t s, const Place& at, const Place& e) {
+          each([&](std::size_t s, const Spot& at, const Spot& e) {
             Affine2d m = l.seen[0].transform;
             if (l.seen.size() == 3)
               for (std::size_t c = 0; c < 6; ++c) m[c] = through(l.seen[0].transform[c], l.seen[1].transform[c], l.seen[2].transform[c], (s + 0.5) / steps);
@@ -95,10 +95,10 @@ std::vector<std::array<double, 3>> planes_reference(const FrameDescription& fram
           const Card& c = *cards[k - uprights];
           share.blend = c.layer->blend, share.rank = c.layer->rank, share.plane = c.layer->ground;
           opacity = c.layer->opacity, brightness = c.layer->brightness;
-          each([&](std::size_t s, const Place& at, const Place& e) {
+          each([&](std::size_t s, const Spot& at, const Spot& e) {
             const std::optional<PlaneSeen>& plane = seen[k - uprights][s];
             if (!plane) return light.add({}), encoded.add({});
-            const Place p = place_behind(*plane, lens, e, at);
+            const Spot p = place_behind(*plane, lens, e, at);
             const Map3& m = plane->from_picture;
             const double third = m[6] * p[0] + m[7] * p[1] + m[8], near = plane->nearness.at(p[0], p[1]);
             const double left = third > 0 ? near_share(*c.layer, near) : 0;
@@ -117,13 +117,13 @@ std::vector<std::array<double, 3>> planes_reference(const FrameDescription& fram
       // Laid on one another in the order that each ray meets them in.
       std::array<double, 3> pixel{};
       double count = 0;
-      each([&](std::size_t s, const Place& at, const Place& e) {
+      each([&](std::size_t s, const Spot& at, const Spot& e) {
         for (std::size_t k = 0; k < shares.size(); ++k)
           if (k < uprights) {
             const SeenLayer& l = frame.world[k];
             shares[k].nearness = 1 / (l.rank ? through(l.ends[0], l.z, l.ends[1], (s + 0.5) / steps) : l.z);
           } else if (const std::optional<PlaneSeen>& plane = seen[k - uprights][s]) {
-            const Place p = place_behind(*plane, lens, e, at);
+            const Spot p = place_behind(*plane, lens, e, at);
             shares[k].nearness = plane->nearness.at(p[0], p[1]);
           }
         const Laid laid = lay_down(shares, order_along(shares));

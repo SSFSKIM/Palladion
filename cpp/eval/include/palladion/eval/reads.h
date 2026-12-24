@@ -323,6 +323,9 @@ inline std::int32_t layer_holding(const schema::Composition& comp, std::uint32_t
   while (m >= 0 && !has_layers(*comp.nodes()->Get(std::uint32_t(m)))) m = comp.nodes()->Get(std::uint32_t(m))->parent();
   return m;
 }
+/// layer_holding's layer, and those on whose planes it lies by some entry (package.fbs WorldLayer.on), and those on which they
+/// do, each once.
+std::vector<std::uint32_t> layers_under(const schema::Composition& comp, std::uint32_t n);
 /// The node whose space a 2D node is laid out in: the view group where that is above it, else the scene (0xFFFFFFFF).
 inline std::uint32_t layout_space(const schema::Composition& comp, std::uint32_t n) {
   for (std::int32_t m = comp.nodes()->Get(n)->parent(); m >= 0; m = comp.nodes()->Get(std::uint32_t(m))->parent())

@@ -220,7 +220,7 @@ void ClipGraph::layouts_needed(std::span<const std::uint32_t> reads, const Leave
     if (k < 0) continue;
     const std::int32_t choice = choice_in(std::uint32_t(k), leave, &reader);
     for (std::uint32_t e = 0; e < layers_[std::size_t(k)].entries.size(); ++e)
-      if (choice < 0 || choice == std::int32_t(e) + 1) needs.push_back({Memo::Kind::Layout, std::uint32_t(k), e});
+      if (choice < 0 || choice == std::int32_t(e) + 1) on_plane(std::uint32_t(k), e, leave, reader, needs, nullptr);
   }
 }
 
@@ -243,6 +243,7 @@ bool ClipGraph::asked_early(std::uint32_t layer, std::uint32_t entry, const Clip
   const auto asks = [&](const Leave& leave) {
     const std::int32_t choice = choice_in(layer, leave, nullptr);
     if (choice < 0) return true;
+    if (layers_[layer].ground) return std::uint32_t(choice) > entry;  // each carries over what lies there
     std::uint32_t k = std::uint32_t(choice);  // back through those that each began as the one before was seen
     while (k > entry + 1 && k <= entries.size() && entries[k - 1].as_seen) --k;
     return k == entry + 1;
@@ -287,6 +288,12 @@ std::optional<Memo> ClipGraph::later_layout(std::uint32_t track, std::uint32_t c
   for (std::uint32_t r : reads)
     for (const std::int32_t l : read_layers_[r])
       if (l >= 0) asked.insert(std::uint32_t(l));
+  for (std::size_t before = 0; before != asked.size();) {  // and the grounds they lie on, and those in turn
+    before = asked.size();
+    for (const std::uint32_t l : std::vector<std::uint32_t>(asked.begin(), asked.end()))
+      for (const Layer::Entry& e : layers_[l].entries)
+        if (e.lies_on >= 0) asked.insert(std::uint32_t(e.lies_on));
+  }
   for (std::uint32_t l : asked)
     for (std::uint32_t k = 0; k < layers_[l].entries.size(); ++k) {
       const Memo m{Memo::Kind::Layout, l, k};
@@ -309,7 +316,10 @@ void ClipGraph::on_plane(std::uint32_t layer, std::uint32_t entry, const Leave& 
       if (steps) steps->push_back(steps_.position[step_index(node, EvalStep::Kind::Property, p)]);
     };
     const std::int32_t on = layers_[l].entries[k].lies_on;
-    if (on < 0) return step(layers_[l].node, S::PropertyId::Distance), step(layers_[l].node, S::PropertyId::PlaneTurn);
+    if (on < 0) {
+      if (layers_[l].entries[k].plane) step(layers_[l].node, S::PropertyId::Distance), step(layers_[l].node, S::PropertyId::PlaneTurn);
+      return;
+    }
     const std::uint32_t g = std::uint32_t(on);
     step(layers_[g].node, S::PropertyId::WorldChoice);
     // Up to the entry in force there: each carries the places over from the one before it.
@@ -1296,15 +1306,15 @@ std::optional<std::uint32_t> SceneEvaluator::Impl::choice_of(std::uint32_t layer
   return std::uint32_t(v);
 }
 
-std::array<double, 7> SceneEvaluator::Impl::seen(std::uint32_t node, const StepScene& scene) const {
-  std::array<double, 7> out;
+std::array<double, 10> SceneEvaluator::Impl::seen(std::uint32_t node, const StepScene& scene) const {
+  std::array<double, 10> out;
   out.fill(std::numeric_limits<double>::quiet_NaN());
   std::string why;
   const std::optional<SeeingCamera> now = seeing(scene, why);
   if (!now || (!masked.empty() && masked[node])) return out;
   const auto is = [&](const std::array<double, 6>& map, double z) {
     std::copy(map.begin(), map.end(), out.begin());
-    out[6] = z;
+    out[6] = z, out[7] = out[8] = 0, out[9] = 1;
     return out;
   };
   std::int32_t layer = layer_holding(*pkg->composition(), node);
@@ -1313,6 +1323,14 @@ std::array<double, 7> SceneEvaluator::Impl::seen(std::uint32_t node, const StepS
   if (!choice) return out;
   if (*choice == 0) return is(now->frame.affine, now->frame_plane());
   const LayoutMemo& memo = layout_of(std::uint32_t(layer), *choice - 1);
+  if (memo.laid.plane) {
+    const std::optional<OnPlane> on = on_plane(std::uint32_t(layer), *choice - 1, scene, why);
+    if (!on || !on->place) return out;
+    const Homography h = after(see(on->plane, *now), *on->place);
+    for (std::size_t c = 0; c < 3; ++c) out[2 * c] = h.m[3 * c], out[2 * c + 1] = h.m[3 * c + 1], out[7 + c] = h.m[3 * c + 2];
+    out[6] = h(memo.laid.anchor)[2] / (*on->place)(memo.laid.anchor)[2];
+    return out;
+  }
   const double distance = scene.node(node)[S::PropertyId::Distance][0];
   if (!memo.fault.empty() || (memo.laid.stands == S::Stands::World && !(distance > 0))) return out;
   const SeenAt at = seen_by(memo.laid, *now, distance);
@@ -1329,7 +1347,7 @@ std::array<double, 3> SceneEvaluator::Impl::place_in(std::uint32_t lamp, std::ui
     std::array<double, 6> own{};  // its own space in the layout's
     std::int32_t layer = -1;      // the node
   };
-  const auto side = [&](std::uint32_t n) -> std::optional<Side> {
+  const auto side = [&](std::uint32_t n, bool is_lamp) -> std::optional<Side> {
     Side s;
     const std::uint32_t space = layout_space(comp, n);
     s.own = affine2(relative(scene, n, space, activation));
@@ -1344,10 +1362,16 @@ std::array<double, 3> SceneEvaluator::Impl::place_in(std::uint32_t lamp, std::ui
     const LayoutMemo& memo = layout_of(k, choice - 1);
     if (!memo.fault.empty()) return std::nullopt;
     s.stands = memo.laid.stands;
-    s.plane = laid_plane(memo.laid, l[S::PropertyId::Distance][0]);
+    if (!memo.laid.plane) return s.plane = laid_plane(memo.laid, l[S::PropertyId::Distance][0]), s;
+    std::string why;
+    const std::optional<OnPlane> on = on_plane(k, choice - 1, scene, why);
+    if (!on || !on->place) return std::nullopt;
+    // Each by its own place on the plane, but a part drawn as seen, which is lit as the card at its anchor.
+    const bool plan = layers[k].entries[choice - 1].plane == S::LayerPlane::InPlan;
+    s.plane = laid_plane(memo.laid, on->plane, *on->place, plan, plan || is_lamp ? Vec2d{s.own[4], s.own[5]} : memo.laid.anchor);
     return s;
   };
-  std::optional<Side> from = side(lamp), to = side(part);
+  std::optional<Side> from = side(lamp, true), to = side(part, false);
   if (!from || !to) return {nan, nan, nan};
   if (from->stands != to->stands) from->plane = to->plane = {};  // each as its layout has it, on one plane
   // The lamp's own height over its layout: what each node adds, in the units of the one above it.

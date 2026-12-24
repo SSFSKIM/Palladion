@@ -567,8 +567,65 @@ TEST(LayerPlanes, WhatIsNoPlaneIsRefusedByName) {
     w.entry(g, S::Stands::World, start(w.after(5, 5)), true).plane = S::LayerPlane::AsSeen;
   });
   expect("is a layer's", [&](World& w, U, U, W, W) { w.s.base(w.s.group(w.view), P::PlaneTurn, constant({0, 0, 0, 1})); });
-  expect("which is not read yet", [&](World& w, U g, U, W, W) { w.holder(g, C::Seen); });
-  expect("where places are not read yet", [&](World& w, U g, U o, W, W) { w.holder(o, C::PlaceIn, g); });
+}
+
+/// What a script reads of a thing on a plane is what is drawn, live: where it is seen, by nine numbers; and where a lamp stands
+/// to it, across and along the plane's normal.
+TEST(LayerPlanes, ReadsFollowThePlane) {
+  World w;
+  const auto floor = w.layer(10), cover = w.s.group(w.view), lamp = w.layer(12), painted = w.layer(10);
+  auto& nodes = w.s.pkg->composition->nodes;
+  const auto turn = [](double angle) { return constant({std::sin(angle / 2), 0, 0, std::cos(angle / 2)}); };
+  w.entry(cover), w.s.base(cover, P::WorldChoice, constant({1}));
+  nodes[floor]->world[0]->plane = nodes[cover]->world[0]->plane = S::LayerPlane::InPlan;
+  nodes[painted]->world[0]->plane = S::LayerPlane::AsSeen;
+  for (const auto l : {floor, painted}) {
+    nodes[l]->world[0]->anchor = std::make_unique<S::Vec2>(0, -3);
+    w.s.base(l, P::PlaneTurn, turn(-std::numbers::pi / 2));
+    w.s.tween(l, P::PlaneTurn, w.after(4, 12), turn(-std::numbers::pi / 2), turn(-1));
+  }
+  nodes[cover]->world[0]->on = floor, nodes[cover]->world[0]->on_as = S::OnLayer::Lies;
+  const auto light = w.at(lamp, {2, 1, 0.5}), stone = w.at(cover, {1, 1, 0});
+  w.s.tween(w.camera, P::Translation, w.after(0, 16), constant({0, 0, 20}), constant({4, 0, 16}));
+  std::array<std::array<std::uint32_t, 3>, 2> rows;  // of the floor and of what lies on it
+  std::array<std::uint32_t, 2> on = {floor, cover};
+  for (std::size_t k = 0; k < 2; ++k) rows[k] = {w.holder(on[k], C::Seen, kWorldFrame, {0, 2, 4}), w.holder(on[k], C::Seen, kWorldFrame, {1, 3, 5}), w.holder(on[k], C::Seen, kWorldFrame, {7, 8, 9})};
+  const auto far = w.holder(floor, C::Seen, kWorldFrame, {6, 6, 6});
+  const auto over = w.holder(light, C::PlaceIn, stone), as_card = w.holder(light, C::PlaceIn, painted), under = w.holder(stone, C::PlaceIn, light);
+  const Shown s(w);
+  for (const double f : {0., 9., 18.}) {
+    const double t = std::min(1., f / 16), a = -std::numbers::pi / 2 + (std::numbers::pi / 2 - 1) * std::clamp((f - 4) / 12, 0., 1.);
+    const auto place = [&](double x, double y) {  // of the plan, half a unit of the world for one
+      return std::array<double, 3>{x / 2, -1.5 + (y + 3) / 2 * std::cos(a), 10 + (y + 3) / 2 * std::sin(a)};
+    };
+    for (const auto& r : rows)
+      for (const std::array<double, 2> p : {std::array{0., -3.}, {2., 1.}, {-3., 4.}}) {
+        const auto world = place(p[0], p[1]);
+        const auto row = [&](std::size_t k) { const auto v = s.place(r[k], f); return v[0] * p[0] + v[1] * p[1] + v[2]; };
+        const double z = 20 - 4 * t - world[2];
+        EXPECT_NEAR(row(2), z, 1e-9);
+        EXPECT_NEAR(row(0) / row(2), 20 * (world[0] - 4 * t) / z, 1e-9);
+        EXPECT_NEAR(row(1) / row(2), 20 * world[1] / z, 1e-9);
+      }
+    EXPECT_NEAR(s.place(far, f)[0], 10 - 4 * t, 1e-9) << "at its anchor";
+    // The lamp, half a unit before its card, whose units are 0.6 of the world's.
+    const std::array<double, 3> at = {1.2, 0.6, 8 + 0.3}, foot = place(1, 1);
+    const std::array<double, 3> off = {at[0] - foot[0], at[1] - foot[1], at[2] - foot[2]};
+    const auto got = s.place(over, f);
+    EXPECT_NEAR(got[0], off[0] * 2, 1e-9);
+    EXPECT_NEAR(got[1], (off[1] * std::cos(a) + off[2] * std::sin(a)) * 2, 1e-9);
+    EXPECT_NEAR(got[2], (-off[1] * std::sin(a) + off[2] * std::cos(a)) * 2, 1e-9);
+    // One that is drawn as seen is lit as the card it is drawn from, however its plane is turned.
+    const auto card = s.place(as_card, f);
+    EXPECT_NEAR(card[0], 1.2 * 2, 1e-9);
+    EXPECT_NEAR(card[1], (0.6 + 1.5) * 2 - 3, 1e-9);
+    EXPECT_NEAR(card[2], (8.3 - 10) * 2, 1e-9);
+    // And from the lamp's card back to the stone.
+    const auto back = s.place(under, f);
+    EXPECT_NEAR(back[0], -off[0] / 0.6, 1e-9);
+    EXPECT_NEAR(back[1], -off[1] / 0.6, 1e-9);
+    EXPECT_NEAR(back[2], (foot[2] - 8) / 0.6, 1e-9);
+  }
 }
 
 }  // namespace

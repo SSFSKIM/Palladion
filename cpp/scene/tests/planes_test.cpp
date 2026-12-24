@@ -523,7 +523,7 @@ TEST(PlanesReference, AFloorStaysEvenAndALampOnItKeepsItsLight) {
     ASSERT_EQ(d->scene3->cards.size(), 2u);
     const std::uint32_t lit = d->scene3->cards[1].entity;
     double lamps[2] = {};
-    const PlanesReference settings{56, 32, 4, 96};
+    const PlanesReference settings = aperture > 0 ? PlanesReference{56, 32, 4, 96} : PlanesReference{56, 32, 24, 2};
     for (const bool on : {false, true}) {
       const auto picture = planes_reference(*d, [&](std::uint32_t entity, double x, double y) -> std::array<double, 4> {
         if (entity != lit) return {0.5, 0.25, 0.75, 1};

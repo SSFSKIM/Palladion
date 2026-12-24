@@ -158,6 +158,8 @@ enum ReadChannel : ubyte {
   /// Where the node is seen: components 0-5 its map from the layout's coordinates (Node.world) to the frame's, as
   /// Affine2d's; 6 how far ahead of the eye it stands, at its anchor. Of a node without entries, those of the nearest
   /// node above it that has some; without one it is plain flat. What is flat or fixed stands on the frame's own plane.
+  /// Components 7 to 9 are the map's third row, for x, for y and alone, over which 0-5 are its first two: 0, 0, 1 but for
+  /// what is on a plane (WorldLayer.plane), where it gives times how far ahead of the eye a place is.
   /// By the same arithmetic that draws a layer, so a focus on it blurs it by 0. It follows the camera's pose and lens,
   /// the view group, WorldChoice and Distance, and neither focus nor aperture.
   Seen = 4,
@@ -168,7 +170,8 @@ enum ReadChannel : ubyte {
   /// the part's units, of an uneven one the third in those of its area's square root.
   ///
   /// Two layers in the world stand on the planes that they were laid down on, at their Distances, wherever the camera
-  /// has gone since. Two that are both flat, or both fixed, lie on one plane. Of any other two, each is taken as it
+  /// has gone since. For a part on a plane of its own (WorldLayer.plane) in plan, the axes are the plane's, turned as it is
+  /// turned then, and the third its normal; one drawn as seen has those of a card that faces its layout's camera at its anchor. Two that are both flat, or both fixed, lie on one plane. Of any other two, each is taken as it
   /// lies in its own layout's coordinates, as if both lay flat on one plane, and no Distance counts: where the author
   /// saw them, a layer being laid down where its layout has it. For something fixed, whose coordinates are the frame's,
   /// that is its place on the screen only while the view group is at rest; by the part's Seen, its map from the layout

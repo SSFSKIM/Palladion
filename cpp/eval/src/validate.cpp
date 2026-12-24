@@ -1312,14 +1312,6 @@ bool check_places(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   for (std::uint32_t i = 0; i < nodes->size(); ++i)
     if (nodes->Get(i)->parent() >= std::int32_t(i)) return true;  // refused by another check
   bool ok = true;
-  // The nearest layer at or above a node that has an entry on a plane.
-  const auto on_plane = [&](std::uint32_t i) -> std::int64_t {
-    const std::int32_t l = layer_holding(*comp, i);
-    if (l < 0) return -1;
-    for (const schema::WorldLayer* e : *nodes->Get(std::uint32_t(l))->world())
-      if (e->plane() != schema::LayerPlane::Upright) return l;
-    return -1;
-  };
   const auto solid = [&](std::uint32_t i) {
     if (nodes->Get(i)->kind_type() != schema::NodeKind::Group && !shows_in_2d(nodes->Get(i)->kind_type())) return true;
     std::int32_t m = std::int32_t(i);
@@ -1328,25 +1320,7 @@ bool check_places(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   };
   for (std::uint32_t r = 0; r < comp->reads()->size(); ++r) {
     const schema::Read& e = *comp->reads()->Get(r);
-    if (e.channel() == schema::ReadChannel::Seen && e.node() < nodes->size() && on_plane(e.node()) >= 0) {
-      ir::Diagnostic& x = d.add(ir::code("LAYER_UNSUPPORTED"), "Composition.reads[" + std::to_string(r) + "] asks where node " + std::to_string(e.node()) +
-                                                                   " is seen, on the plane of node " + std::to_string(on_plane(e.node())) +
-                                                                   ", which is not read yet");
-      Context ctx;
-      ctx.node = e.node();
-      locate(x, pkg, ctx);
-      ok = false;
-    }
     if (e.channel() != schema::ReadChannel::PlaceIn || e.node() >= nodes->size() || e.frame() >= nodes->size()) continue;  // the shape's (read_entry_invalid)
-    if (const std::int64_t l = std::max(on_plane(e.node()), on_plane(e.frame())); l >= 0) {
-      ir::Diagnostic& x = d.add(ir::code("LAYER_UNSUPPORTED"), "Composition.reads[" + std::to_string(r) + "] asks for the place of node " + std::to_string(e.node()) +
-                                                                   " in node " + std::to_string(e.frame()) + ", one of them on the plane of node " + std::to_string(l) +
-                                                                   ", where places are not read yet");
-      Context ctx;
-      ctx.node = e.node();
-      locate(x, pkg, ctx);
-      ok = false;
-    }
     const auto refuse = [&](const std::string& what) {
       ir::Diagnostic& x = d.add(ir::code("LAYER_INVALID"), "Composition.reads[" + std::to_string(r) + "] asks for the place of node " + std::to_string(e.node()) +
                                                                " in node " + std::to_string(e.frame()) + ", " + what);
