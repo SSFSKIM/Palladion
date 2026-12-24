@@ -676,8 +676,8 @@ table FormLamp {
 /// pixel, times
 ///   clamp(gain / (1 + (|lamp - P| / reach)^2) - cut, 0, 1)     and, unless both are 0,
 ///   clamp((1 - n.z - rim_from) / (rim_to - rim_from), 0, 1).
-/// PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite paints
-/// the colour alone. It is a definition as a gradient is.
+/// PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
+/// paints the colour alone. It is a definition as a gradient is.
 table FormPaint {
   form:uint = 4294967295 (id: 0);  // a Form
   /// An ImagePaint, of which only the image and its sides count, read as numbers: red and green are the way from a place to
@@ -776,9 +776,9 @@ enum PaintUnit : ubyte {
   Box = 1,   // (0, 0) to (1, 1) is the user's box, from its lowest x and y: the tight box of its source's points at that
              // instant, morphed and warped but not trimmed or dashed, without its stroke. For a gradient a side of
              // nothing, a level line's, is as long as the other, about the line
-  Rest = 2,  // not of a SoftPicture: the user's coordinates while its drawing is at rest: Path2D.rest says where each place of it is now. Of a
-             // FormPaint only the strokes and the pictures of heights lie there, `place` before them too; its marks and
-             // lamps are where they are now
+  Rest = 2,  // the user's coordinates while its drawing is at rest: Path2D.rest says where each place of it is now. Not of a
+             // SoftPicture. Of a FormPaint only its strokes and its pictures of heights lie there, the pictures through
+             // `place`; its marks and lamps are where they are now
 }
 
 /// Where a drawing's points lie at rest: a net of triangles that is bent with it, so that a paint is read where a point
@@ -816,8 +816,7 @@ table Path2D {
   /// colour, and one with no stop, or in a Box without width or height, paints nothing.
   fill_paint:PaintUse (id: 8);
   stroke_paint:PaintUse (id: 9);
-  /// A RestMesh, for the paints whose unit is Rest. Several paths may name one. None on a path with a warp, or without a
-  /// source.
+  /// A RestMesh, for the paints whose unit is Rest: a WarpClip on such a path is refused. Several paths may name one.
   rest:uint = 4294967295 (id: 10);
 }
 

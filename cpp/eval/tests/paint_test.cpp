@@ -345,7 +345,12 @@ TEST(AtRest, WhatDoesNotFitTogetherIsRefusedByName) {
   says("a WarpClip moves its points and not its net's", [](Pkg& s, std::uint32_t n, std::uint32_t) {
     const auto iv = s.frames(4);
     s.t().root = iv;
-    s.warp(n, iv, [](const E&, const E& x, const E& y) { return std::array{x, y}; });
+    S::WarpClipT w;
+    w.map = std::make_unique<S::ExprRefT>();
+    w.map->outputs = {s.b.param(1).id, s.b.param(2).id};
+    S::ClipContentUnion u;
+    u.Set(std::move(w));
+    s.clip(n, P::Geometry, iv, std::move(u));
   });
   says("lies under a RestMesh, which holds nothing", [](Pkg& s, std::uint32_t, std::uint32_t net) { s.path(net, unit_square()); });
   says("its unit is User", [](Pkg& s, std::uint32_t n, std::uint32_t) { s.paint_with(n, true, s.soft_picture(s.path(0, unit_square()), {1, 1}), S::PaintUnit::Rest); });
