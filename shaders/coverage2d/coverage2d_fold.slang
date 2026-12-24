@@ -259,7 +259,7 @@ void put_steps(uint tile, uint first, Folding f) {
   const bool fits = take(B_STEP_WORDS,n+2u*(edged+clips),steps) && take(B_COVERS,own+clips,covers) && take(B_HELD,1u,slot);
   if (!fits) return;
   const bool value = edged == 0u && (all&A_GRADED) == 0u;
-  const uint kind = (all&A_DRAWN) != 0u ? 3u : (all&A_RARE) != 0u || levels > 2u ? 2u : levels-1u;
+  const uint kind = (all&A_DRAWN) != 0u || cU(C_ABOVE) != 0u ? 3u : (all&A_RARE) != 0u || levels > 2u ? 2u : levels-1u;
   const uint h = at(R_HELD,G2_HELD_WORDS,slot,0u), to = regOff(R_STEPS)+steps, list = at(R_COVERS,G2_COVER_WORDS,covers,0u);
   gWork[h] = tile;
   gWork[h+1u] = steps;

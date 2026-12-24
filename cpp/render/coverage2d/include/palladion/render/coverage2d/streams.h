@@ -23,7 +23,7 @@
 //           the one that is drawn into
 //   many    the same of more, up to kMostLevels, and any edged tile with a
 //           rare paint (PAINT_RARE)
-//   drawn   and any with a drawn one (PAINT_DRAWN)
+//   drawn   and any with a drawn one (PAINT_DRAWN), and all of a step whose colours may pass white
 //   complex, few_complex, many_complex, drawn_complex
 //           those of the four with a complex pixel, again: the same pair. The
 //           record's kHasComplex alone does not put a tile here, since two
