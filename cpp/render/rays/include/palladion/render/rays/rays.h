@@ -37,6 +37,8 @@
 //                 since which meshes stand together can change as things come and go.
 //   kSurfaceRays  a formula surface's structures or those of several, one for each step that a moment shows, from their
 //                 places in the product of the node that evaluates them.
+//   kSheetRays    a flat grid's structure of so many points, from which a large formula surface's are refitted in every
+//                 frame: about a tenth of what a build takes, and the same whatever frame was drawn before.
 //   kSceneRays    the structure over both, by where each caster is, so a camera, a lamp or a colour builds nothing.
 // Every implementation needs the device's rays (gpu::RayFacts): a preset without them is refused by that name.
 #pragma once
@@ -59,6 +61,7 @@ namespace palladion::render::rays {
 
 inline constexpr char kMeshRays[] = "engine.mesh_rays";
 inline constexpr char kSurfaceRays[] = "engine.surface_rays";
+inline constexpr char kSheetRays[] = "engine.sheet_rays";
 inline constexpr char kSceneRays[] = "engine.scene_rays";
 inline constexpr char kPartForm[] = "rays.parts.v1";    // bottom-level structures, one after another
 inline constexpr char kSceneForm[] = "rays.scene.v1";   // a top-level structure
@@ -134,6 +137,9 @@ struct Casters {
 /// Smaller groups cost rays: at 16 MiB the classroom's shadows took 7 % longer, at 4 a third (examples/, 1080p).
 inline constexpr std::size_t kTogether = 32u << 20;
 
+/// From how many cells on a formula surface is refitted from a flat grid of its own. A smaller one builds as fast.
+inline constexpr std::uint32_t kSheetFrom = 4096;
+
 /// Adds the scene's node, and those it reads, to a graph over `casters`' frame.
 graph::NodeRef add_scene(graph::GraphBuilder&, const Casters& casters);
 
@@ -169,8 +175,9 @@ struct FrameData final {
   regions::Box translucent_;
 };
 
-/// The kinds, their forms and their implementations. A formula surface of several steps is built at one and refitted to
-/// the others (kRefitted, the first of its group), or built at each (kRebuilt); rays meet the same either way.
+/// The kinds, their forms and their implementations. A formula surface's structures are refitted from kSheetRays', or where
+/// there is none the first is built and the others from that (kRefitted, the first of its group), or each is built
+/// (kRebuilt); rays meet the same in all of them.
 inline constexpr char kRefitted[] = "surface_rays.refitted";
 inline constexpr char kRebuilt[] = "surface_rays.rebuilt";
 void register_rays(graph::Registry&);

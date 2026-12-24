@@ -299,10 +299,15 @@ void register_kinds(Registry& r) {
   NodeKind surface;
   surface.id = kSurfaceRays;
   data.name = "surface";
-  surface.inputs = {data};
+  surface.inputs = {data, data};
+  surface.inputs[1].name = "sheet", surface.inputs[1].list = true;  // or none
   surface.params = {param("sheets", ParamType::Hash), param("leaf_steps", ParamType::U32, true), param("moments", ParamType::U32, true),
                     param("opaque", ParamType::Bool)};
   add(std::move(surface));
+  NodeKind sheet;
+  sheet.id = kSheetRays;
+  sheet.params = {param("u", ParamType::U32), param("v", ParamType::U32), param("opaque", ParamType::Bool)};
+  add(std::move(sheet));
   NodeKind scene;
   scene.id = kSceneRays;
   data.name = "parts";
@@ -322,9 +327,12 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
     if (p.mesh) {
       parts.push_back(Input::of(b.add(kMeshRays, {Value::of(p.meshes), Value::boolean(p.opaque), Value::u32(std::uint32_t(p.more.size()) + 1)})));
     } else {
+      std::vector<Input> sheet;
+      if (const Sheet& s = p.sheets.front(); p.sheets.size() == 1 && std::uint64_t(s.u - 1) * (s.v - 1) >= kSheetFrom)
+        sheet.push_back(Input::of(b.add(kSheetRays, {Value::u32(s.u), Value::u32(s.v), Value::boolean(p.opaque)})));
       parts.push_back(Input::of(b.add(kSurfaceRays,
                                       {Value::of(p.meshes), Value::u32(std::max(1u, leaf_steps(draws[p.draw].kernel))), Value::u32(c.moments), Value::boolean(p.opaque)},
-                                      {{evaluated.at(p.evaluated)}})));
+                                      {{evaluated.at(p.evaluated)}, std::move(sheet)})));
     }
   }
   return b.add(kSceneRays, {Value::of(c.key), Value::u32(std::uint32_t(c.placed.size()))}, {std::move(parts)});

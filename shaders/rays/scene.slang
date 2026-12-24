@@ -4,6 +4,8 @@
 //   csCorners  a formula surface's triangles at one step as their corners alone, so that a structure is refitted from
 //              step to step: a refit may move corners and change nothing else, and the surface's own indices
 //              (expr.streams.v1) change where a point of it comes to be or ceases to.
+//   csFlat     the triangles of a grid of points that lie in a plane, one apart: what a large surface of as many points is
+//              refitted from in every frame.
 struct PlacePush {
     uint* placed;          // 14 words each: rows of the transform; index and mask; structure and flags
     uint64_t* structures;
@@ -65,4 +67,22 @@ void csCorners(uint3 id: SV_DispatchThreadID) {
             to[2] = p.z;
         }
     }
+}
+
+struct FlatPush {
+    float* to;  // as gCorners.to
+    uint cells;
+    uint row;
+};
+[[vk::push_constant]] ConstantBuffer<FlatPush> gFlat;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csFlat(uint3 id: SV_DispatchThreadID) {
+    if (id.x >= gFlat.cells) return;
+    const uint across = gFlat.row - 1;
+    const float2 at = float2(id.x % across, id.x / across);
+    static const float2 corner[6] = { float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1) };
+    float* to = gFlat.to + 18 * id.x;
+    for (uint k = 0; k < 6; ++k) to[3 * k] = at.x + corner[k].x, to[3 * k + 1] = at.y + corner[k].y, to[3 * k + 2] = 0.0;
 }

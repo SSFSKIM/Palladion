@@ -31,7 +31,12 @@ struct CornersPush {
   std::uint64_t points, indices, to, flags;
   std::uint32_t cells, row;
 };
+struct FlatPush {
+  std::uint64_t to;
+  std::uint32_t cells, row;
+};
 namespace layout = shaders::push::scene;
+static_assert(layout::gFlat::size == sizeof(FlatPush) && layout::gFlat::offset::cells == offsetof(FlatPush, cells));
 static_assert(layout::gPlace::size == sizeof(PlacePush) && layout::gPlace::offset::count == offsetof(PlacePush, count));
 static_assert(layout::gCorners::size == sizeof(CornersPush) && layout::gCorners::offset::flags == offsetof(CornersPush, flags) &&
               layout::gCorners::offset::cells == offsetof(CornersPush, cells) && layout::gCorners::offset::row == offsetof(CornersPush, row));
@@ -264,13 +269,15 @@ struct Way {
   gpu::StructureDesc desc;
   gpu::StructureSizes z;
   std::uint64_t each = 0, scratch = 0, corners = 0;  // bytes: a structure's, its build's, its corners'
-  std::uint32_t rest = 0;                            // the one the others are refitted from
+  bool sheet = false;                                // they are all refitted from a flat grid's
+  std::uint32_t rest = 0;                            // or from this one of them
 };
 Way way(const gpu::Device* device, const FrameData& data, const Node& n, bool refitted) {
   Way w;
   const std::uint32_t of_leaves = n.params[1].u;
   w.steps = moment_steps(of_leaves, n.params[2].u);
-  const bool many = refitted && w.steps.size() > 1;
+  w.sheet = refitted && !n.inputs[1].empty();
+  const bool many = w.sheet || (refitted && w.steps.size() > 1);
   for (const Sheet& s : data.sheets(n.params[0].hash)) {
     const Way::Part& p = w.parts.emplace_back(s, exprnodes::streams_layout(s.u, s.v, of_leaves), w.corners);
     gpu::TriangleDesc t;
@@ -282,7 +289,7 @@ Way way(const gpu::Device* device, const FrameData& data, const Node& n, bool re
     w.desc.triangles.push_back(t);
     if (many) w.corners += 36ull * t.triangles;
   }
-  w.desc.fastBuild = true;
+  w.desc.fastBuild = !w.sheet;
   w.desc.refit = many;
   w.z = measured(device, w.desc);
   w.each = up(w.z.structure, 256);
@@ -298,15 +305,21 @@ Fragment plan(const NodeShape& n, bool refitted) {
   const auto in = SlotRef::input(0), out = SlotRef::output();
   Fragment f;
   f.slots = {scratch()};
-  if (!refitted || steps == 1) {
+  const bool sheet = refitted && !n.inputs[1].empty();
+  if (!refitted || (steps == 1 && !sheet)) {
     f.passes = {pass("surface_rays.build", kBuild, {use(SlotRef::own(Scratch), Write), use(in, Read), use(out, Write)})};
     return f;
   }
   f.slots.push_back({"corners"});
   f.passes = {pass("surface_rays.corners", gpu::PassKind::Compute,
-                   {use(in, Read, gpu::kStageCompute), use(SlotRef::own(Corners), Write, gpu::kStageCompute)}),
-              pass("surface_rays.build", kBuild, {use(SlotRef::own(Scratch), Write), use(SlotRef::own(Corners), Read), use(out, Write)}),
-              pass("surface_rays.refit", kBuild, {use(SlotRef::own(Scratch), Write), use(SlotRef::own(Corners), Read), use(out, ReadWrite)})};
+                   {use(in, Read, gpu::kStageCompute), use(SlotRef::own(Corners), Write, gpu::kStageCompute)})};
+  if (sheet) {
+    f.passes.push_back(pass("surface_rays.refit", kBuild, {use(SlotRef::own(Scratch), Write), use(SlotRef::own(Corners), Read), use(out, Write), use(SlotRef::input(1, 0), Read)}));
+    return f;
+  }
+  f.passes.insert(f.passes.end(),
+             {pass("surface_rays.build", kBuild, {use(SlotRef::own(Scratch), Write), use(SlotRef::own(Corners), Read), use(out, Write)}),
+              pass("surface_rays.refit", kBuild, {use(SlotRef::own(Scratch), Write), use(SlotRef::own(Corners), Read), use(out, ReadWrite)})});
   return f;
 }
 
@@ -354,7 +367,7 @@ void record(RecordContext& c, bool refitted) {
   std::vector<gpu::TriangleData> triangles(w.steps.size() * w.parts.size());
   std::vector<gpu::BottomBuild> builds;
   for (std::uint32_t k = 0; k < w.steps.size(); ++k) {
-    if (w.desc.refit && refit == (k == w.rest)) continue;
+    if (w.desc.refit && !w.sheet && refit == (k == w.rest)) continue;
     const std::span<gpu::TriangleData> of = std::span(triangles).subspan(k * w.parts.size(), w.parts.size());
     for (std::size_t j = 0; j < of.size(); ++j) {
       const Way::Part& p = w.parts[j];
@@ -369,7 +382,8 @@ void record(RecordContext& c, bool refitted) {
     b.desc = &w.desc;
     b.triangles = of;
     b.into = {at(2), k * w.each, w.each};
-    if (refit) b.from = gpu::StructurePlace{at(2), w.rest * w.each, w.each};
+    if (w.sheet) b.from = gpu::StructurePlace{at(3), 0, w.each};
+    else if (refit) b.from = gpu::StructurePlace{at(2), w.rest * w.each, w.each};
     b.scratch = at(0);
     b.scratchOffset = k * w.scratch;
     builds.push_back(b);
@@ -379,6 +393,59 @@ void record(RecordContext& c, bool refitted) {
 }
 
 }  // namespace surface
+
+// ---- A flat grid ----------------------------------------------------------------------------------------------------
+//
+// The cells of a surface that are near one another in the grid are so on the surface, whatever its formula: a tree over the
+// grid fits it. The grid is of no frame, so what is refitted from it is the same whichever was drawn before.
+
+namespace sheet {
+
+enum Slot : std::uint32_t { Scratch, Corners };
+
+gpu::StructureDesc description(const Node& n) {
+  gpu::StructureDesc d;
+  gpu::TriangleDesc t;
+  t.triangles = 2 * (n.params[0].u - 1) * (n.params[1].u - 1), t.vertices = 3 * t.triangles;
+  t.stride = 12, t.indexed = false, t.opaque = n.params[2].u != 0;
+  d.triangles.push_back(t);
+  d.refit = true;
+  return d;
+}
+Fragment plan() {
+  Fragment f;
+  f.slots = {scratch(), {"corners"}};
+  f.passes = {pass("sheet_rays.flat", gpu::PassKind::Compute, {use(SlotRef::own(Corners), Write, gpu::kStageCompute)}),
+              pass("sheet_rays.build", kBuild, {use(SlotRef::own(Scratch), Write), use(SlotRef::own(Corners), Read), use(SlotRef::output(), Write)})};
+  return f;
+}
+Sizes sizes(const SizeContext& c) {
+  return sized([&](Sizes& s) {
+    const gpu::StructureDesc d = description(*c.nodes[0]);
+    s.slots = {up(measured(c.device, d).build, 256), 36ull * d.triangles[0].triangles};
+  });
+}
+std::vector<std::vector<std::uint64_t>> outputs(const SizeContext& c) {
+  return laid_out([&] { return up(measured(c.device, description(*c.nodes[0])).structure, 256); });
+}
+void record(RecordContext& c) {
+  const gpu::StructureDesc d = description(*c.nodes[0]);
+  gpu::PassEncoder* e = c.open();
+  if (!e) return;
+  const auto at = [&](std::uint32_t t) { return c.uses[t].at(0); };
+  if (c.tmpl.kind == gpu::PassKind::Compute) {
+    const FlatPush p{e->address(at(0)), d.triangles[0].triangles / 2, c.nodes[0]->params[0].u};
+    e->dispatch(c.pipelines[0], &p, sizeof p, (p.cells + kGroup - 1) / kGroup);
+  } else {
+    const gpu::TriangleData t{gpu::BuildSource::slot(at(1)), {}, {}};
+    gpu::BottomBuild b;
+    b.desc = &d, b.triangles = {&t, 1}, b.into = {at(2), 0, c.sizes.output_bytes[0][0]}, b.scratch = at(0);
+    e->buildBottom({&b, 1});
+  }
+  e->end();
+}
+
+}  // namespace sheet
 
 // ---- The scene ------------------------------------------------------------------------------------------------------
 
@@ -517,13 +584,23 @@ void register_rays(Registry& r) {
   for (const bool refitted : {true, false}) {
     Implementation i;
     i.kind = kSurfaceRays, i.id = refitted ? kRefitted : kRebuilt, i.group = "surface_rays";
-    i.forms = {kPartForm, "", {{exprnodes::kForm}}};
+    i.forms = {kPartForm, "", {{exprnodes::kForm}, {kPartForm}}};
     i.exec.modules = {module};
     i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csCorners", "rays.corners"}};
     i.exec.plan = [=](std::span<const NodeShape> s, const PlanContext&) { return surface::plan(s[0], refitted); };
     i.exec.sizes = [=](const SizeContext& c) { return surface::sizes(c, refitted); };
     i.exec.outputs = [=](const SizeContext& c) { return surface::outputs(c, refitted); };
     i.exec.record = [=](RecordContext& c) { surface::record(c, refitted); };
+    add(r, std::move(i));
+  }
+  {
+    Implementation i;
+    i.kind = kSheetRays, i.id = "sheet_rays";
+    i.forms = {kPartForm, "", {}};
+    i.exec.modules = {module};
+    i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csFlat", "rays.flat"}};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) { return sheet::plan(); };
+    i.exec.sizes = sheet::sizes, i.exec.outputs = sheet::outputs, i.exec.record = sheet::record;
     add(r, std::move(i));
   }
   {
@@ -536,7 +613,7 @@ void register_rays(Registry& r) {
     i.exec.sizes = whole::sizes, i.exec.outputs = whole::outputs, i.exec.cpu = whole::cpu, i.exec.record = whole::record;
     add(r, std::move(i));
   }
-  for (const auto& [kind, group] : {std::pair{kMeshRays, "mesh_rays"}, {kSurfaceRays, "surface_rays"}, {kSceneRays, "scene_rays"}})
+  for (const auto& [kind, group] : {std::pair{kMeshRays, "mesh_rays"}, {kSurfaceRays, "surface_rays"}, {kSheetRays, "sheet_rays"}, {kSceneRays, "scene_rays"}})
     for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile})
       if (std::string error; !r.prefer(kind, cls, {group}, &error)) throw std::logic_error("rays: " + error);
 }

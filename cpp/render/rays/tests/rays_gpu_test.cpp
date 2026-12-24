@@ -95,6 +95,23 @@ TEST(SceneRaysGpu, RaysMeetWhatTheDescriptionHasHoweverItIsBuilt) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A large surface's structures are refitted from a flat grid's, which no frame has a say in.
+TEST(SceneRaysGpu, RaysMeetALargeSurfaceHoweverItIsBuilt) {
+  PLD_RAYS_OPEN(dev);
+  for (const U steps : {1u, 8u}) {
+    World w(*dev, nullptr, steps);
+    ASSERT_NO_FATAL_FAILURE(w.open());
+    const auto d = frame({draw(meshes().cube, {at(0)}), ring(steps, .1f, 97, 65)});
+    ASSERT_GE(96u * 64u, kSheetFrom);
+    for (const char* way : {kRefitted, kRebuilt}) {
+      w.chooser.name = way;
+      ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, d, std::to_string(steps) + " steps, " + way));
+      w.resolver.forget();
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Together under one matrix, meshes are met to the bit where each is met alone: so a thing that leaves such a group, or
 // joins it, changes nothing that rays find of the others or of it.
 TEST(SceneRaysGpu, AGroupIsMetWhereItsPartsAre) {
