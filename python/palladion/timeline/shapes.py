@@ -518,8 +518,15 @@ class Shapes:
 
     def ends(self) -> list:
         """The nodes the build captures outlines from, which the scene keeps, off, where nothing puts them on it."""
-        return [n for s in self.all for p in s.pairs for d in (p.captured,) for n in (d.source.node, d.target.node, d.place)
-                if n is not None]
+        return [n for s in self.all for n in self._captures(s)]
+
+    @staticmethod
+    def _captures(shape: Shape) -> list:
+        return [n for p in shape.pairs for d in (p.captured,) for n in (d.source.node, d.target.node, d.place) if n is not None]
+
+    def touched(self, shape: Shape) -> set:
+        """The ids of the nodes `shape` draws in or takes outlines from."""
+        return {id(n) for n in (*shape.nodes, *(p.node for p in shape.pairs), *self._captures(shape))}
 
     def targets(self) -> set:
         """The ids of the nodes another object takes the form of."""
