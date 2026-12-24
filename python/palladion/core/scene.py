@@ -1237,6 +1237,15 @@ class _Emitter:
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
+        if isinstance(n, N.Density):
+            fb.DensityStart(b)
+            fb.DensityAddKind(b, n.density_kind)
+            fb.DensityAddCovers(b, n.covers)
+            if n.core is not None:
+                fb.DensityAddCore(b, n.core)
+            if n.height is not None:
+                fb.DensityAddHeight(b, n.height)
+            return fb.NodeKind.Density, fb.DensityEnd(b)
         if isinstance(n, N.Light):
             surfaces = self.s._fill_reads(n)
             fb.LightStart(b)

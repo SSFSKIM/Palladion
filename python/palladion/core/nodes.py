@@ -2228,6 +2228,46 @@ class Light(Node):
         return self
 
 
+DENSITY_KINDS = {"ball": fb.DensityKind.Ball, "halo": fb.DensityKind.Halo, "haze": fb.DensityKind.Haze}
+
+
+class Density(Node):
+    """Light or mist in the air of a 3D scene, which has no surface: light adds its `color` to whatever is seen through it,
+    and mist (`covers=True`) covers that in its colour. The shape is the unit ball's in the node's own space, so `scale`
+    is its radius:
+
+    - "ball": thickest in the middle, softly none at the rim.
+    - "halo": the light round a lamp whose radius is `core` of the ball's.
+    - "haze": everywhere, always a mist. With a `height` in metres it is as thick at the node's place and below it, and
+      thins above, along its local +Z, to 1 / e at that height.
+
+    `strength` is of a light how much of its colour is added where one looks through its middle, times `opacity`; of a mist
+    how many times as thick it is as one that hides `opacity` of what lies behind its middle; of a haze how thick a metre of
+    it is, times `opacity`. The colour is taken as a Light's is, and is a luminance in a lit scene;
+    `domain=RadiometricDomain.DisplayReferred` makes it the very colour that is shown."""
+
+    KIND = fb.NodeKind.Density
+    color = LightColor(P.LightColor, 3)
+    strength = Prop(P.Strength, 1)
+
+    def __init__(self, *children: Node, kind: str = "ball", covers: bool = False, core: float | None = None,
+                 height: float | None = None, color=None, **kw):
+        if kind not in DENSITY_KINDS:
+            raise ValueError(f"Density(kind={kind!r}): it is one of {', '.join(map(repr, DENSITY_KINDS))}")
+        for what, stated, of in (("core", core, "halo"), ("height", height, "haze")):
+            if stated is None:
+                continue
+            if kind != of:
+                raise TypeError(f"Density(kind={kind!r}): {what} is of a {of}")
+            if isinstance(stated, Expr) or not math.isfinite(stated) or stated <= 0:
+                raise ValueError(f"Density({what}={stated!r}): a finite number above 0")
+        super().__init__(*children, **kw)
+        self.density_kind, self.covers = DENSITY_KINDS[kind], bool(covers) or kind == "haze"
+        self.core, self.height = None if core is None else float(core), None if height is None else float(height)
+        if color is not None:
+            self.color = color
+
+
 def _array(values, dtype, what: str) -> np.ndarray:
     a = meshes.as_array(values, 2)
     if a.dtype.kind not in "iufcmb":  # numbers (of time, too) and bools

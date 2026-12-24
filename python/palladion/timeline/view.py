@@ -350,9 +350,9 @@ def _elide(root: Node, g: Node) -> None:
 
 def _in_world(root: Node, itself: bool = False) -> tuple | None:
     """The first node under `root` (or `root` too) that is not screen 2D content, and what it is."""
-    from palladion.core import Camera, Light, Surface
+    from palladion.core import Camera, Density, Light, Surface
 
-    kinds = {Surface: "a Surface", Camera: "a Camera", Light: "a Light"}
+    kinds = {Surface: "a Surface", Camera: "a Camera", Light: "a Light", Density: "light or mist in the air"}
     for n in _subtree(root):
         if n is root and not itself:
             continue
