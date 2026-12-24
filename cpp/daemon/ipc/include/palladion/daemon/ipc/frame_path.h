@@ -7,6 +7,8 @@
 //
 // Where it is unset, a package that holds what the present renderer cannot draw (jobs' frame_keys.h, loop_only: a gradient,
 // a group that shows as one, ...) has its render and keys by the loop too.
+// And on a Mac the present renderer has the pictures, and the videos of 8 bits, of a package that it draws in less time
+// (sooner_by_present there: 3D that many see-through layers cover).
 //
 // The daemon of the first two rows is one, and opens each of the two devices when a request needs it. "loop" has a daemon
 // of its own, with the loop's device alone: the socket's name carries it. python/palladion/client/client.py reads the
