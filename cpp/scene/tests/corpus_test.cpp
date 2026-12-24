@@ -523,6 +523,70 @@ TEST(SceneCorpus, ObjectsThatChangeTheirShape) {
   expect_same("changes-of-shape", *built);
 }
 
+TEST(SceneCorpus, AClipAndWhatAPictureIsOfThatChangeTheirShape) {
+  // A clip and a square, each of which becomes a ring, drawn by a rule of its own; and the blurred picture of the square,
+  // which shows it as it is drawn there, that rule with it.
+  Package s;
+  Spans span{s, {}};
+  const auto ring = s.path(0, eval::test::path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close, V::MoveTo,
+                                                     V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                                    {-2, -2, 2, -2, 2, 2, -2, 2, -1, -1, 1, -1, 1, 1, -1, 1}));
+  s.base(ring, P::Visible, constant({0}));
+  const auto now = span(4, 0), change = span(4, 8);
+  const auto changing = [&](std::uint32_t parent) {
+    const auto n = std::uint32_t(s.pkg->composition->nodes.size());
+    const E a = read(s, n, C::Property, 0, P::Value), zero = s.b.constant(0);
+    std::vector<S::PathSourceUnion> k(1);
+    S::PathResourceT own;
+    own.data = std::make_unique<S::ResourceRef>(s.ref(eval::test::unit_square()));
+    k[0].Set(std::move(own));
+    k.push_back(s.captured({n, 1}, {ring}, change, {1.0 - a, zero, zero, 1.0 - a, a, zero, zero, a}));
+    s.path_switch(parent, std::move(k));
+    auto& look = s.pkg->composition->nodes[n]->kind.AsPath2D()->source.AsPathSwitch()->alternates[1]->look;
+    look = std::make_unique<S::PathLookT>();
+    look->fill_rule = S::FillRule::EvenOdd;
+    look->join = S::LineJoin::Round;
+    styled(s, n);
+    s.base(n, P::Choice, constant({1}));
+    s.tween(n, P::Choice, now, eval::test::from_current(), constant({2}));
+    s.tween(n, P::Value, change, constant({0, 0}), constant({1, 0}));
+    return n;
+  };
+  const auto g = s.group();
+  s.pkg->composition->nodes[changing(g)]->part = S::Part::Clip;
+  const auto shown = changing(g);
+  s.whole_picture(0, s.soft_picture(shown, {0.2, 0.1}), 0.5);
+  span.finish(16);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("changes-in-groups-and-pictures", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (const auto& [frame, changed] : {std::pair{3, false}, std::pair{4, true}, std::pair{15, true}}) {
+    SCOPED_TRACE(frame);
+    const auto desc = w.describe(frame, {1}, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const auto rule = changed ? S::FillRule::EvenOdd : S::FillRule::NonZero;
+    const auto join = changed ? S::LineJoin::Round : S::LineJoin::Miter;
+    std::size_t pictures = 0;
+    for (const Draw2* x : desc->overlay[0]->draws) {
+      if (!x->picture) {
+        EXPECT_EQ(x->fill_rule, x->stroke ? S::FillRule::NonZero : rule);
+        continue;
+      }
+      ++pictures;
+      const auto& draws = x->picture->soft->content->draws;
+      ASSERT_EQ(draws.size(), 2u);
+      EXPECT_EQ(draws[0].fill_rule, rule);
+      ASSERT_TRUE(draws[1].stroke);
+      EXPECT_EQ(draws[1].stroke->join, join);
+    }
+    EXPECT_EQ(pictures, 1u);
+  }
+}
+
 TEST(SceneCorpus, UnderAZoomingViewGroup) {
   // view_group_scene.h's content (a moving path, a trimmed and dashed path, a curve cut to the
   // view, a moving warp, a change of shape, glyphs, a box read in the group's frame) under a
