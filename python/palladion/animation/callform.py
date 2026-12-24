@@ -57,6 +57,10 @@ class _Record:
 
     _box = _V._box
     _turned_box = _V._turned_box
+    _edited_box = _V._edited_box
+    _where_followed = _V._where_followed
+    _taken_along = _V._taken_along
+    _goes_by = _V._goes_by
     _paths_drawn = _V._paths_drawn
     _owner_views = _V._owner_views
     _shift_own = _V._shift_own

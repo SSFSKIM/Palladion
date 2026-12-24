@@ -9,11 +9,13 @@ binding itself; a released channel leaves it alone.
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import Tracker
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.handle import settling
@@ -207,8 +209,16 @@ class Cut:
             return record[key]
         if not t.captured:
             return None  # resolve live controls together, including those in captured boxes
-        h = self.handles.get(id(t.node))
+        if t.channel == "property" and isinstance(t.node, Tracker):
+            held, = self.state.resolve_controls((X.read(replace(t, captured=False)),), self.writing)
+            if isinstance(held, X.Expr) and held.has_time:
+                raise _UNKNOWN
+            return held
+        h = self.handles.get(id(t.node)) or self._followed(t)
         if h is None:
+            if t.channel == "property" and self.state.of_node(t.node) is None and not (
+                    self.state.updated or self.state._updater_seen):  # as it was made
+                return self._as_found(_components(t.node.current(t.node.property_names()[t.property]))[t.component])
             raise _UNKNOWN
         start = self.state.state(h)
         own = t.frame is not None  # what the node itself holds: its turn and size, or its box in its own coordinates
@@ -220,7 +230,7 @@ class Cut:
             mark = self.state.unknown.get(id(h))
             if mark and t.component in mark.fields.get(prop, ()):
                 raise _UNKNOWN
-            return _components(start.node.base(prop))[t.component]
+            return self._as_found(_components(start.node.base(prop))[t.component])
         if t in self.cache:
             return self.cache[t]
         # A box reads the shape and owners; a world matrix reads only
@@ -244,8 +254,28 @@ class Cut:
             value = plain_reads._box_component(start, t.channel, t.component)
         else:
             raise _UNKNOWN
-        self.cache[t] = value
+        self.cache[t] = value = self._as_found(value)
         return value
+
+    def _followed(self, t):
+        """The object outside this edit that the read `t` is of, or None where it, or how it stands, is not known."""
+        if (h := self.state.of_node(t.node)) is None and (role := getattr(t, "role", None)) is not None:
+            h = next((x for x in role.get_family() if x.node is t.node), None)
+        return None if h is None or self.state._marked(h, whole=True, operand=True) else h
+
+    def _as_found(self, value):
+        """What was captured, where that follows others: as they stand here."""
+        if not isinstance(value, X.Expr) or not value.has_time:
+            return value
+
+        def there(e):
+            if e.op == X.Op.Read and not e.owner.captured and e.owner.channel in ("points_box", "anchor_box", "world"):
+                return X.lift(self._capture(X.read(replace(e.owner, captured=True))))
+
+        try:
+            return X.replace_leaves(self.state.resolve_controls((value,), self.writing), there)[0]
+        except _UNKNOWN:
+            return value
 
     def _number(self, v):
         if isinstance(v, X.Expr):
