@@ -20,10 +20,9 @@ std::array<double, 4> cubic(double t) {
 
 }  // namespace
 
-Reader::Reader(const Paint& paint)
-    : image_(*paint.image), wrap_u_(paint.wrap[0]), wrap_v_(paint.wrap[1]), pixelated_(paint.pixelated) {
+Reader::Reader(const Pixels& image, const std::array<Paint::Spread, 2>& wrap, bool pixelated, const std::array<double, 6>& m)
+    : image_(image), wrap_u_(wrap[0]), wrap_v_(wrap[1]), pixelated_(pixelated) {
   // How wide the frame's pixel, as a circle of width 1, is here along the rows and along the columns, less a pixel's own.
-  const auto& m = paint.to_gradient;
   side_ = {std::sqrt(std::max(0.0, m[0] * m[0] + m[2] * m[2] - 1)), std::sqrt(std::max(0.0, m[1] * m[1] + m[3] * m[3] - 1))};
 }
 
