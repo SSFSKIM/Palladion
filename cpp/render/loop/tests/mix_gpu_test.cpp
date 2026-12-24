@@ -255,7 +255,7 @@ TEST(MixGpu, ThePictureIsTheReferencesAndTheOutputsAreThePictures) {
         const reference::Planes planes = planes_of(coded["engine.out.surface"], width, height), planes_want = reference::planes(got);
         EXPECT_EQ(planes.luma, planes_want.luma);
         EXPECT_EQ(planes.chroma, planes_want.chroma);
-        EXPECT_EQ(samples_of(coded["engine.out.surface10"]), reference::p010(got, reference::SumOrder::Rows));
+        EXPECT_EQ(samples_of(coded["engine.out.surface10"]), reference::p010(got));
       }
   std::printf("[outputs] engine.mix is at most %.3g from the reference in encoded values\n", worst);
   EXPECT_TRUE(tk::noErrors(*dev));
