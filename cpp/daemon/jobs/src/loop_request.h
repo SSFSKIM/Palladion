@@ -127,6 +127,7 @@ class LoopRequest {
   ir::Hash render_epoch;
   std::string device;  // the backend and the adapter
   render::source::Blur blur;  // as it is drawn
+  const std::shared_ptr<render::source::InSteps> in_steps = std::make_shared<render::source::InSteps>();  // of its frames
 
   void lap(const char* part) const {
     if (laps_) (*laps_)(part);
