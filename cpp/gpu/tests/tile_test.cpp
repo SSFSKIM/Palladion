@@ -103,7 +103,7 @@ TEST(Tile, WhatATileWasNotMeasuredToHoldIsRefusedAtRecord) {
     more.b.slot(extra).texture.samples = 4;
     more.b.g.uses.push_back({extra, Access::Write, kStageColorTarget});
     ++more.b.g.passes[0].useCount;
-    EXPECT_TRUE(has(refusal(more), "pass 0 'see-through': its colour attachments hold 192 bytes of a pixel, more than the "
+    EXPECT_TRUE(has(refusal(more), "pass 'see-through': its colour attachments hold 192 bytes of a pixel, more than the "
                                    "128 a tile of 32 x 16"))
         << refusal(more);
     more.b.g.passes[0].tileWidth = 16;
@@ -136,7 +136,7 @@ TEST(Tile, AKernelMadeForAnotherPassIsRefusedByName) {
         const uint64_t push = 0;
         run.e->tile(p.get(), &push, sizeof push);
         EXPECT_EQ(run.r->state(), RecordingState::Refused);
-        EXPECT_TRUE(has(run.r->refusal(), "tile: pass 0 'see-through': pipeline 'fold'") && has(run.r->refusal(), c.why))
+        EXPECT_TRUE(has(run.r->refusal(), "tile: pass 'see-through': pipeline 'fold'") && has(run.r->refusal(), c.why))
             << run.r->refusal();
     }
     // The push is the declared block's, as every entry's; a draw does not take a tile kernel, nor `tile` a draw's.
