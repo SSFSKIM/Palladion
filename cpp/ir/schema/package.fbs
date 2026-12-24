@@ -123,6 +123,8 @@ enum PropertyId : ushort {
   Aperture = 57,      // 1: of a perspective Camera, its lens's diameter in units; an orthographic one states none but 0.
                       // Base 0, no blur
   LensShift = 58,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
+  CutColor = 59,      // 3: linear: of a Surface that is a body, the colour of its cut faces. Where it is not stated: its
+                      // BaseColor times the mean of its colour image, in linear light and weighted by its alpha
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1064,7 +1066,26 @@ table Surface {
   casts_shadows:bool = true (id: 5);
   maps:[SurfaceMap] (id: 6);          // by kind, one at most of each; a Color not beside color_by
   cut:double (id: 7);                 // of a Cut map, over 0 and at most 1; else 0
+  /// It bounds a body, which lies where the surface winds around a point more than zero times, in the surface's own space:
+  /// where a Cutter takes part of it away, the face that is left is filled. Else it is a sheet, whose back shows there.
+  body:bool (id: 8);
 }
+
+/// Takes away what lies inside it from the solids whose nodes name it (Node.cut_by). It draws nothing. Its node carries it:
+/// place, turn, size and skew, all animated, wherever in the tree the node stands. One that is not visible, or is flattened
+/// to nothing, takes nothing away.
+///
+/// What is left of a body is the closure of what lies in it and in none of its Cutters. A cut face has the body's
+/// Roughness, Metalness and Opacity, its CutColor and no images, and looks towards the Cutter. Where a point lies in several
+/// bodies that one Cutter cuts, the one of the smallest volume shows there: the volume of its shape as stated, times its
+/// transform's determinant at the frame; of equal ones the later in the paint order.
+enum CutterShape : ubyte {
+  HalfSpace = 0,  // z > 0
+  Box = 1,        // |x|, |y|, |z| < 1/2
+  Ball = 2,       // |p| < 1/2
+  Cylinder = 3,   // x^2 + y^2 < 1/4, |z| < 1/2
+}
+table Cutter { shape:CutterShape (id: 0); }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
 
@@ -1212,6 +1233,7 @@ union NodeKind {
   SubdivMesh, VolumeField, PointSplatCloud, ImplicitExpr, Sliced4D, SpaceDescriptor, AudioStemNode,
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
+  Cutter,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -1327,6 +1349,9 @@ table Node {
   /// (LAYER_INVALID, LAYER_UNSUPPORTED): on what is not drawn in 2D on the screen, on a node outside the view group of a
   /// scene that has one, inside another node that has some, and under anything that makes one picture of several.
   world:[WorldLayer] (id: 18);
+  /// Cutters that act on this node and all below it, beside those named above it. At most four act on one Surface. Refused by
+  /// name (CUT_INVALID, CUT_UNSUPPORTED): one that is no Cutter or is named twice, and what is drawn in 2D below the node.
+  cut_by:[uint] (id: 19);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose

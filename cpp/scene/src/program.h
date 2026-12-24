@@ -573,6 +573,7 @@ struct OpenedScene::Impl {
   std::vector<std::uint32_t> card_roots;
   std::shared_ptr<const std::vector<detail::StillTimes>> card_times;  // when what each shows changes, in its own space
   std::vector<std::uint32_t> lights;
+  std::vector<std::uint32_t> cutters;
   /// The scene's shaders (shaders.h); null in one without effects.
   std::shared_ptr<const detail::ShaderPlan> shaders;
 

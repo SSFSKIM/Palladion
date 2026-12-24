@@ -109,6 +109,7 @@ std::size_t draw3_length(const Draw3& d) {
   if (d.kind != Draw3::Kind::Mesh) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16;
   if (d.color_by) n += 1 + 8 + 32 + 4;
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
+  if (!d.cut_by.empty()) n += 8 + 4 * d.cut_by.size() + 1 + 12;
   return (n + 63) / 64 * 64;
 }
 
@@ -134,7 +135,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   const Material& m = d.material;
   put(m.base_color), put(m.metalness), put(m.roughness), put(m.emission);
   byte(d.translucent), byte(unsigned(d.domain));
-  byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u));
+  byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u) | (d.cut_by.empty() ? 0u : 32u));
   if (const auto& c = d.color_by)
     byte(unsigned(c->value)), put(c->low), put(c->high), put(c->stops ? c->stops->hash : Hash{}), put(c->share);
   if (!d.maps.empty()) {
@@ -144,6 +145,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
       byte(i.pixelated), byte(i.alpha), put(i.strength), put(i.to_image);
     }
   }
+  if (!d.cut_by.empty()) vec(d.cut_by), byte((d.body ? 1u : 0u) | (d.cut_color ? 2u : 0u)), put(d.cut_color.value_or(Vec3{}));
   std::memset(q, 0, draw3_length(d) - std::size_t(q - out));
 }
 
@@ -198,7 +200,8 @@ bool usual_light(const Scene3& s) {
 
 }  // namespace
 
-Hash scene3_hash(const Scene3& s, Bytes* preimage) {
+namespace {
+Hash uncut_scene_hash(const Scene3& s, Bytes* preimage) {
   PieceList list;
   for (const Scene3::Placed& p : s.runs) list.add(p.run->leaves);
   const Hash draws = list.done(kDraw3ListDomain);
@@ -213,6 +216,17 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage) {
   const std::size_t steps = light_steps(s).value_or(1);  // whoever takes light from outside asks this first
   e.u64(steps);
   for (std::size_t k = 0; k < steps; ++k) e.hash(light_step_hash(s, k));
+  return e.done();
+}
+
+}  // namespace
+
+Hash scene3_hash(const Scene3& s, Bytes* preimage) {
+  if (s.cutters.empty()) return uncut_scene_hash(s, preimage);  // the bytes from before them
+  const Hash whole = uncut_scene_hash(s, nullptr);
+  Encoder e("palladion.scene.cutters.v1", preimage);
+  e.hash(whole).count(s.cutters);
+  for (const Cutter& c : s.cutters) e.u8(std::uint8_t(c.shape)).count(c.place).raw(c.place.data(), sizeof(Pose) * c.place.size());
   return e.done();
 }
 

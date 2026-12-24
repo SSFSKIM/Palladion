@@ -893,6 +893,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::Table:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
+    case S::NodeKind::Cutter:
       p.geo = Geo::None;
       return;
     case S::NodeKind::Path2D: {
@@ -1735,6 +1736,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::FocusDistance:
     case S::PropertyId::Aperture:
     case S::PropertyId::LensShift:
+    case S::PropertyId::CutColor:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2059,6 +2061,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::FocusDistance:
     case S::PropertyId::Aperture:
     case S::PropertyId::LensShift:
+    case S::PropertyId::CutColor:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:

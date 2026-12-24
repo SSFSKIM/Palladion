@@ -545,7 +545,7 @@ class Node:
             else:
                 parent.children.append(c)
             made[id(n)] = c
-            if c.NAMES or c.order_by:
+            if c.NAMES or c.order_by or c.cut_by:
                 naming.append(c)
             if c.READS:
                 readers.append(c)
@@ -563,6 +563,8 @@ class Node:
                     setattr(c, name, new)
             if c.order_by:  # beside the copy of a node copied with it
                 c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
+            if c.cut_by:  # by the copy of a cutter copied with it
+                c.cut_by = tuple(made.get(id(o), o) for o in c.cut_by)
         for c in readers:
             c.copied(made)
         return out
@@ -598,6 +600,8 @@ class Node:
     # The nodes this one can be drawn beside, each with whether behind it: entry k - 1 is what a
     # value k of `paint_order` picks. Empty (the class's) for one that has only its own place.
     order_by: tuple[tuple[Node, bool], ...] = ()
+    # The Cutters that take part of it and of all below it away (package.fbs Node.cut_by).
+    cut_by: tuple[Node, ...] = ()
 
     def beside(self, node: Node, *, behind: bool = False) -> int:
         """The value of `paint_order` that places the node beside `node`: drawn, with all it holds,
@@ -2049,6 +2053,8 @@ class Surface(Node):
     metalness = Prop(P.Metalness, 1)
     roughness = Prop(P.Roughness, 1)
     emission = Prop(P.Emission, 3)
+    cut_color = Prop(P.CutColor, 3)  # linear, of its cut faces where it is a `body`
+    body = False  # it bounds a body, whose cut faces are filled (package.fbs Surface.body)
     color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
@@ -2185,6 +2191,21 @@ class Camera(Node):
     def __init__(self, *children: Node, orthographic: bool = False, **kw):
         super().__init__(*children, **kw)
         self.projection = fb.Projection.Orthographic if orthographic else fb.Projection.Perspective
+
+
+class Cutter(Node):
+    """Takes away what lies inside it from the solids whose nodes name it in `cut_by` (package.fbs Cutter), and draws nothing:
+    all with z over 0, or a cube, a ball or a cylinder one unit across about its middle, wherever its node stands."""
+
+    KIND = fb.NodeKind.Cutter
+    SHAPES = {"half space": fb.CutterShape.HalfSpace, "box": fb.CutterShape.Box, "ball": fb.CutterShape.Ball,
+              "cylinder": fb.CutterShape.Cylinder}
+
+    def __init__(self, shape: str = "half space", *children: Node, **kw):
+        if shape not in self.SHAPES:
+            raise ValueError(f"Cutter({shape!r}): one of {', '.join(map(repr, self.SHAPES))}")
+        super().__init__(*children, **kw)
+        self.shape = self.SHAPES[shape]
 
 
 # What an author calls each kind of light.

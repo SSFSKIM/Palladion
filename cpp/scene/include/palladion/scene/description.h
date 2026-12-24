@@ -362,6 +362,13 @@ inline Mat4 seen_from(const Pose& p, const Vec3d& origin) {
   return m;
 }
 
+/// A shape that takes part of the solids away (package.fbs Cutter): where it stands, per shutter step. Its turn is zero
+/// where it takes nothing.
+struct Cutter {
+  schema::CutterShape shape = schema::CutterShape::HalfSpace;
+  std::vector<Pose> place;
+};
+
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.
 struct Draw3 {
   enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1 };
@@ -378,6 +385,11 @@ struct Draw3 {
   bool double_sided = false;
   bool casts_shadows = false;  // it throws a shadow; never a display-referred draw
   bool glass = false;          // of a translucent one: it is never opaque in the whole scene, not only fading now
+  /// Which of the scene's cutters take part of it away, ascending, four at most; no FrameSnapshot holds any. Where there
+  /// are some: whether it bounds a body, whose cut faces are filled, and their linear colour, else the surface's own.
+  std::vector<std::uint32_t> cut_by;
+  bool body = false;
+  std::optional<Vec3> cut_color;
   std::uint32_t entity = 0;
 };
 /// Whether an image cuts holes into it: whether a ray passes is then asked where it meets the surface.
@@ -413,7 +425,8 @@ struct Run3 {
   bool display = false;      // is display-referred,
   bool formula = false;      // is a kernel surface,
   bool coloured = false;     // has a colour by value,
-  bool images = false;       // or images on it
+  bool images = false;       // or images on it,
+  bool cut = false;          // or names a cutter
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
   /// Of a run that frames share, a number no other run of this process has; 0 of a frame's own. What a
   /// reader keeps of more than the look (the entity ids) goes by it: an address may come again for
@@ -503,6 +516,7 @@ struct Scene3 {
   std::vector<Placed> runs;
   std::uint32_t draw_count = 0;
   std::vector<Card> cards;
+  std::vector<Cutter> cutters;  // the scene's, in node order: all of them in every frame that has a draw
   /// Of three steps the second lies in the middle of the shutter, between the two moments that the frame is described at
   /// (moments.h, with_middle).
   bool middle = false;

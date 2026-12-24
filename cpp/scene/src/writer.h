@@ -594,6 +594,7 @@ class Writer {
   std::vector<Placed> cards3_;  // parallel to scene3_'s cards
   bool cards_finite_ = true;
   std::vector<CameraStep> camera_steps_;
+  std::vector<Cutter> cutters3_;
   bool shows3_ = false;  // a 3D draw or a card
   float exposure_ = 0;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening

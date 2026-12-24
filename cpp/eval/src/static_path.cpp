@@ -244,7 +244,7 @@ bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step) {
   if (p.kind == S::NodeKind::Surface &&
       (step.kind == Kind::Paint || step.kind == Kind::Gradient ||
        (property && (step.property == P::BaseColor || step.property == P::Emission || step.property == P::Metalness ||
-                     step.property == P::Roughness || step.property == P::ColorByShare))))
+                     step.property == P::Roughness || step.property == P::ColorByShare || step.property == P::CutColor))))
     return true;
   if (p.card < 0) return false;
   if (std::uint32_t(p.card) == step.node)  // the card itself: its plane is a value of each step

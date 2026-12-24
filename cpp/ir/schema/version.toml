@@ -45,5 +45,6 @@
 # 54: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
 #     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
 #     world and Draw2D.brightness.
-version = 54
+# 55: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body and CutColor.
+version = 55
 fingerprint = "e48b0ad411ec1d53ba2771521bde042adeb71c8202362f02f013a8c3f104fbba"

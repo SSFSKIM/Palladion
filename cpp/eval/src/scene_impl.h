@@ -74,6 +74,7 @@ class BaseValues {
   /// The value of `property`, to be written: its unset value when first asked for. Another property's reference does
   /// not outlive this, unless room was reserved.
   ValueSource& set(std::size_t property);
+  bool states(std::size_t property) const { return at_[property] != 0; }
   void reserve(std::size_t n) { set_.reserve(n); }
   std::size_t bytes() const { return set_.capacity() * sizeof(ValueSource); }  // of heap
 
@@ -546,6 +547,9 @@ struct NodePrep : SourcePrep {
   S::LineCap cap = S::LineCap::Butt;
   double miter_limit = 4.0;
   bool double_sided = false;
+  bool body = false;                   // a Surface that bounds a body
+  std::vector<std::uint32_t> cut_by;   // the Cutters that act on the node, by itself and all above it, ascending
+  S::CutterShape cutter = S::CutterShape::HalfSpace;
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
   bool casts_shadows = false;  // a Surface or a Light: package.fbs

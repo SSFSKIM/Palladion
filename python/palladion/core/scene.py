@@ -1207,7 +1207,13 @@ class _Emitter:
                 fb.SurfaceAddMaps(b, maps)
                 if n.cut:
                     fb.SurfaceAddCut(b, n.cut)
+            if n.body:
+                fb.SurfaceAddBody(b, True)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
+        if isinstance(n, N.Cutter):
+            fb.CutterStart(b)
+            fb.CutterAddShape(b, n.shape)
+            return fb.NodeKind.Cutter, fb.CutterEnd(b)
         if isinstance(n, N.Camera):
             fb.CameraStart(b)
             fb.CameraAddProjection(b, n.projection)
@@ -1509,6 +1515,7 @@ class _Emitter:
         avoid = self.avoid(n) if n.avoid is not None else None
         world = self.world(n) if n.world else None
         order_by = self.order_by(n) if n.order_by else None
+        cut_by = self.cut_by(n) if n.cut_by else None
         fb.NodeStart(b)
         fb.NodeAddId(b, 0)
         fb.NodeAddParent(b, parent)
@@ -1540,6 +1547,8 @@ class _Emitter:
             fb.NodeAddOrderBy(b, order_by)
         if world is not None:
             fb.NodeAddWorld(b, world)
+        if cut_by is not None:
+            fb.NodeAddCutBy(b, cut_by)
         return fb.NodeEnd(b)
 
     def order_by(self, n: N.Node) -> int:
@@ -1550,6 +1559,16 @@ class _Emitter:
         fb.NodeStartOrderByVector(self.b, len(n.order_by))
         for o, behind in reversed(n.order_by):
             fb.CreateOrderBy(self.b, self.node_index[id(o)], fb.OrderSide.Behind if behind else fb.OrderSide.InFront)
+        return self.b.EndVector()
+
+    def cut_by(self, n: N.Node) -> int:
+        """The Cutters that take part of `n` and of what it holds away, by node index."""
+        for o in n.cut_by:
+            if id(o) not in self.node_index:
+                raise SceneInvalid(self._absent(f"a shape that cuts {_named(n)}", o), n.site)
+        fb.NodeStartCutByVector(self.b, len(n.cut_by))
+        for o in reversed(n.cut_by):
+            self.b.PrependUint32(self.node_index[id(o)])
         return self.b.EndVector()
 
     def world(self, n: N.Node) -> int:

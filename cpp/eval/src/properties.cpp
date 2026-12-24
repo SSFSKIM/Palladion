@@ -79,6 +79,7 @@ constexpr PropertyInfo kRows[] = {
     {P::FocusDistance, "focus_distance", 1, {20}},
     {P::Aperture, "aperture", 1, {0}},
     {P::LensShift, "lens_shift", 2, {0, 0}},
+    {P::CutColor, "cut_color", 3, {0, 0, 0}},
 };
 
 constexpr bool in_order() {
