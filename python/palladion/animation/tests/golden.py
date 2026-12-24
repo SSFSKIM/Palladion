@@ -105,13 +105,16 @@ def _placed(mob, at):
 class Planner:
     """A stand-in for the compile's planning query, for a test that asks an animation's
     `_plan(compiler)` itself (the compile asks it of every animation it plays): it
-    answers `may_change_during(node, item)` with `answer`, whatever is asked."""
+    answers `may_change_during(node, item)` with `answer`, whatever is asked, and shows nothing."""
 
     def __init__(self, answer: bool):
         self.answer = answer
 
     def may_change_during(self, node, item) -> bool:
         return self.answer
+
+    def on_screen(self, what) -> list:
+        return []
 
 
 def _follower(tracker):

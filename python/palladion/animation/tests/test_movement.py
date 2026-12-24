@@ -79,18 +79,15 @@ def _bend(x, y, z, t):
 
 
 @pytest.mark.parametrize("order", ["before", "beside"])
-@pytest.mark.parametrize("change", ["Homotopy", "ReplacementTransform"])
-def test_a_move_after_or_beside_a_change_of_its_paths_shape_is_refused(change, order) -> None:
-    """The move walks the points Python holds; Manim walks the shape a warp or a morph
-    left on the path."""
+def test_a_move_after_or_beside_a_warp_of_its_path_is_refused(order) -> None:
+    """The move walks the points Python holds; Manim walks the shape a warp left on the path. (One along the old name of
+    a path that was replaced: `timeline/tests/test_members.py`.)"""
     dot, path = _dot_and_path()
     scene = Scene(fps=30)
     scene.add(dot, path)
-    shaper = (palladion.Homotopy(_bend, path) if change == "Homotopy"
-              else palladion.ReplacementTransform(path, palladion.Circle()))
-    move = palladion.MoveAlongPath(dot, path)
+    shaper, move = palladion.Homotopy(_bend, path), palladion.MoveAlongPath(dot, path)
     scene.timeline = Sequential(shaper, move) if order == "before" else Sequential(Parallel(shaper, move))
-    with pytest.raises(NotImplementedError, match=f"{WALKS_BUILT_SHAPE[:60]}.*{change}"):
+    with pytest.raises(NotImplementedError, match=f"{WALKS_BUILT_SHAPE[:60]}.*Homotopy"):
         scene.to_wire()
 
 

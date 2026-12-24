@@ -118,10 +118,7 @@ class MoveAlongPath(ManimAnimation):
         return [*self.mobjects, self.path]
 
     def _check_view_operands(self, views):
-        if views[id(self.path)] is not self.path:
-            raise NotImplementedError(
-                f"TRANSFORM_POINTS: MoveAlongPath at {self.site[0]}:{self.site[1]} walks a path that another takes the "
-                "place of while it plays. Move along one of the two after that, or along a copy of it (`path.copy()`).")
+        self._path_named = None if views[id(self.path)] is self.path else self.path
 
     def _plan(self, compiler) -> None:
         """Before the compile emits anything: whether the path's transform, or an
@@ -134,6 +131,7 @@ class MoveAlongPath(ManimAnimation):
         self._inside_moving = [node for node, frame in self._ready()["nodes"]
                                if frame is not D.ROOT and compiler.may_change_during(node.parent, self)]
         self._path_moves = bool(compiler.may_change_during(self.path.node, self))
+        self._path_shown = bool(compiler.on_screen(self.path.node))
         self._as_built = _as_built(self.path)
 
     def _check(self, compiler) -> None:
@@ -165,6 +163,13 @@ class MoveAlongPath(ManimAnimation):
             held = compiler.held(node, prop, at=self)
             if held is None or not covers(held[0]):
                 raise NotImplementedError(f"{WALKS_WHOLE_PATH} (its {prop} when the move starts is not {whole})")
+        if self.__dict__.get("_path_named") is not None:  # `self.path` stands for the path it was given
+            for w in compiler.items:
+                if any(t is self.path for _, t in compiler.lens.swaps(w)) and not compiler.before(w, self):
+                    raise NotImplementedError(
+                        f"TRANSFORM_POINTS: MoveAlongPath at {self.site[0]}:{self.site[1]} walks a path that another takes "
+                        "the place of while it plays. Move along one of the two after that, or along a copy of it "
+                        "(`path.copy()`).")
         shapers = [w for w in compiler.writers(node, "geometry") if w is not self]
         shapers += [it for it in compiler.items if isinstance(it, Animation) and it is not self
                     and not getattr(it, "animations", None)  # a group's replaces() are its members'
@@ -185,7 +190,7 @@ class MoveAlongPath(ManimAnimation):
 
     def changes(self) -> list[Change]:
         made = self._ready()
-        point = _path_point(self.path, type(self).__name__, self._path_moves, self._as_built)
+        point = _path_point(self.path, type(self).__name__, self._path_moves, self._as_built, self._path_shown)
         centre, rate = made["centre"], self.rate_func
         out = []
         for node, frame in made["nodes"]:
@@ -199,9 +204,9 @@ class MoveAlongPath(ManimAnimation):
         return out
 
 
-def _path_point(path, name: str, moves: bool, as_built):
+def _path_point(path, name: str, moves: bool, as_built, shown: bool):
     """`alpha -> the path's point at proportion alpha` as `MoveAlongPath` reads it (the
-    module's docstring): as built off the scene; on it, through its node's world
+    module's docstring): as built off the scene; on it, or once it is `shown`, through its node's world
     transform, captured at the move's start where nothing moves the path during the move
     (`moves` false) and at each instant otherwise, and as built wherever every node from
     the path's up to the scene stands at its base transform. `as_built` is what `_plan`
@@ -212,7 +217,7 @@ def _path_point(path, name: str, moves: bool, as_built):
     top = path.node
     while top is not None and top.parent is not None:
         top = top.parent
-    if not _is_root(top):
+    if not shown and not _is_root(top):
         curves, off = _scene_curves(path)
         return _built(curves, off)
     node, captured = path.node, not moves

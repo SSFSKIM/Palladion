@@ -296,7 +296,7 @@ class Cut:
             item._prepare()
             if isinstance(item, MoveAlongPath):
                 # A path moving beside its follower fails the apart check.
-                item._path_moves, item._as_built = False, None
+                item._path_moves, item._path_shown, item._as_built = False, True, None
             chain = getattr(item, "target", None)
 
         family = reachable([*item._handles(), *([t] if (t := vars(item).get("tracker")) is not None else ())])
