@@ -281,6 +281,8 @@ TEST(SceneCorpus, PicturesOfNodes) {
     const auto blur = s.soft_picture(ink, {0, 0});
     s.tween(blur, P::BlurSigma, span(2, 6), constant({0, 0}), constant({0.3, 0.3}));
     s.whole_picture(badge, blur);
+    s.tween(blur, P::Scale, span(5, 3), constant({1, 1, 1}), constant({1.5, 1.25, 1}));  // while nothing else of it moves
+    s.tween(blur, P::Angle, span(15, 3), constant({0}), constant({0.5}));
     s.tween(badge, P::Translation, span(10, 4), constant({0, 0, 0}), constant({-3, 0, 0}));
     const auto photo = shape(view);
     const auto print = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 128}), false, view);

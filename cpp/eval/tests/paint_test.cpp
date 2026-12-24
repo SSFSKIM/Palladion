@@ -239,6 +239,31 @@ TEST(Pictures, APictureIsCarriedFromItsSourceToItsUser) {
   EXPECT_NE(messages(d).find("holds no SoftPicture"), std::string::npos);
 }
 
+// Its own transform moves it from there in the user's coordinates, and may change while neither of them does: a shadow
+// that grows as the lamp comes nearer.
+TEST(Pictures, APictureMovesByItself) {
+  Package s;
+  const auto of = square(s, 0), user = square(s, 0);
+  s.base(user, P::Translation, constant({2, 0, 0}));
+  const auto paint = s.soft_picture(of, {0, 0});
+  s.paint_with(user, true, paint, S::PaintUnit::User, Six{1, 0, 0, 1, 10, 0});
+  s.base(paint, P::Angle, constant({std::acos(-1.0) / 2}));
+  s.base(paint, P::Translation, constant({0, 1, 0}));
+  s.t().root = s.frames(2);
+  s.tween(paint, P::Scale, s.frames(1), constant({1, 1, 1}), constant({3, 2, 1}));
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (const int frame : {0, 1}) {
+    const EvaluatedPaint p = *e->evaluate(frame * s.frame).nodes[user].paints->fill;
+    // (1, 1) of the source is (-1, 1) to the user; scaled, turned a quarter, one up, then ten to the right.
+    const auto x = at(p.place, 1, 1);
+    EXPECT_NEAR(x[0], 10 - (frame ? 2 : 1), 1e-12) << frame;
+    EXPECT_NEAR(x[1], 1 - (frame ? 3 : 1), 1e-12) << frame;
+  }
+}
+
 TEST(Paints, StopsOutOfOrderOrOutsideAreClamped) {
   Package s;
   const auto n = square(s);
@@ -252,8 +277,6 @@ TEST(Paints, StopsOutOfOrderOrOutsideAreClamped) {
   EXPECT_EQ(g->stops()->colors()->Get(3)->w(), 1.0f);
 }
 
-// SVG 2, 14.2: one stop, a vector of no length or a circle of no radius paints the last stop's colour; no stop, or
-// two circles that are one, paints nothing. One colour at every point is written as the plain colour is, byte for byte.
 // A rate that overshoots takes a colour past its range: it is painted as far as the range goes.
 TEST(Paints, AColourPastItsRangeIsHeld) {
   Package s;
@@ -271,6 +294,8 @@ TEST(Paints, AColourPastItsRangeIsHeld) {
   EXPECT_EQ((Three{stroke.x(), stroke.y(), stroke.z()}), (Three{0, 0.5, 1}));
 }
 
+// SVG 2, 14.2: one stop, a vector of no length or a circle of no radius paints the last stop's colour; no stop, or
+// two circles that are one, paints nothing. One colour at every point is written as the plain colour is, byte for byte.
 TEST(Paints, ADegenerateGradientIsAPlainColourOrNothing) {
   using Make = std::function<std::uint32_t(Package&)>;
   const auto frame = [](const Make& gradient, S::PaintUnit unit, bool flat, std::optional<Six> place = std::nullopt) {
