@@ -345,6 +345,10 @@ double product_of(Blend mode, double cs, double as, double cb, double ab) {  // 
 Rgba laid(Rgba on, Rgba s, Blend mode) {
   if (mode == Blend::Plus)
     return {std::fmin(on.r + s.r, 1), std::fmin(on.g + s.g, 1), std::fmin(on.b + s.b, 1), on.a};
+  if (mode == Blend::Atop) {  // where there is something it lies on it, and nowhere else
+    const auto there = [&](double b, double c) { return std::fmin(b - b * s.a + c * on.a, 1); };
+    return {there(on.r, s.r), there(on.g, s.g), there(on.b, s.b), on.a};
+  }
   const auto one = [&](double b, double c) {
     if (mode == Blend::Normal) return std::fmin(c + b * (1 - s.a), 1);
     return std::fmin(c * (1 - on.a) + b * (1 - s.a) + product_of(mode, c, s.a, b, on.a), 1);
