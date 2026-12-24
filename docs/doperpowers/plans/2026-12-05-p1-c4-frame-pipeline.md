@@ -62,6 +62,10 @@ Whole-frame effects of the engine's own, at stage 6 (display-linear, white at 1,
 
 **Bloom must not flicker.** The usual chain of halved pictures does: `cinematic-2d` found a test in which a small light that moved by a pixel changed the result by up to 98 of 255 codes, and by 0.13 in a careful version at about the same cost. So the judgement moves a small bright light by fractions of a pixel and compares the glow, shifted back; a still picture does not show it.
 
+**What bloom starts from** *(proposed to the 3D picture's design, 2026-12-24)*. The look doesn't change under a finish, and a finish at strength zero gives the bytes of no finish. Beside the composed light the last drawing step writes a small picture, one value for each 4 x 4 pixels: 3D as the look would show it with a higher peak (one constant for all outputs, so that a scene glows alike in SDR and HDR), layers and drawings as they are, by their visible share, without what is fixed to the frame. The level above which light glows is taken off there, for each class of samples and before the mean. Taken off the mean, a one-pixel light at 12 times white would not glow at all, and a larger one would flicker as it moves.
+
+**Exposure** is one factor a frame that acts before the look on 3D, and on the light of layers and flat drawings; after the look, a darkened highlight would be flat grey. Contrast with its pivot comes after bloom.
+
 **Clean edges where 2D meets glowing 3D** *(the rule `I4` leaves open; proposed)*. Bloom is split in two: `(1 − k)` of the sharp light and `k` of the spread light. The sharp part keeps `I4`'s rule sample by sample, so an edge along a bright outline has no fringe. The spread part is smooth across a pixel, so adding it once a pixel errs by no more than `k` times its own slope there. The shot shows it: a drawn ray over the sun in the well.
 
 ## 2D motion blur
