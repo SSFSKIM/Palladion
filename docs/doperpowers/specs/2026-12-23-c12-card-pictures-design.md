@@ -119,7 +119,7 @@ Eight cards of one flat colour take 0.97 and 1.31, little less than eight full o
 | `trick` | 13.3 | 11.7 | 4.4 |
 | `drops` | 4.5 | 7.6 | 4.3 |
 
-The picture's own pass took 1.5 ms of `branch` before the 49th was merged in. Why it takes several times that now is not found yet, and `drops` is slower than from its paths. Until it is found the switch stays off.
+The cards are now read inside the picture's own pass, which a trial of this way had brought to about 3 ms for all of `branch`'s passes. Why it takes 8 now is not found yet (candidates: more tiles among cards than in the trial, more moments a tile), and `drops` is slower than from its paths. Until it is found the switch stays off.
 
 ## Risks, and what settles each
 
