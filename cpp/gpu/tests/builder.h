@@ -19,6 +19,12 @@ public:
     // Slots. Each returns the slot's index.
     uint32_t scratch(uint64_t bytes = 256, uint32_t key = ~0u) { return frame(Memory::Scratch, bytes, key); }
     uint32_t stream(uint64_t bytes = 256, uint32_t key = ~0u) { return frame(Memory::Stream, bytes, key); }
+    // What the layer writes while the pass that reads it is recorded (SlotDecl::recorded).
+    uint32_t recorded(uint64_t bytes) {
+        const uint32_t s = stream(bytes);
+        slot(s).recorded = true;
+        return s;
+    }
     uint32_t readback(uint64_t bytes = 256, uint32_t key = ~0u) { return frame(Memory::Readback, bytes, key); }
     uint32_t frame(Memory m, uint64_t bytes, uint32_t key) {
         SlotDecl s;

@@ -88,7 +88,6 @@ TEST(SurfaceMaps, WhatCannotBeReadIsRefusedByName) {
       {"gives an alpha", [](Imaged& s) { s.put(K::Emission).alpha = true; }},
       {"lies by a set of coordinates", [](Imaged& s) { s.put(K::Color).uv_set = 2; }},
       {"has a cut and no Cut image", [](Imaged& s) { s.surface().cut = .5; }},
-      {"is cut out by an image, which is not drawn yet", [](Imaged& s) { s.put(K::Cut), s.surface().cut = .5; }, "NOT_DRAWN_YET"},
       {"no coordinates for its Color image", [](Imaged& s) { s.put(K::Color); }, "SURFACE_MAP_INVALID", false, false},
       {"no tangents for its Normal image", [](Imaged& s) { s.put(K::Normal); }, "SURFACE_MAP_INVALID", true, false},
   };

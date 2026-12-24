@@ -341,8 +341,10 @@ class Worker {
   /// diagnostics SceneEvaluator::snapshot gives for the frame (D15): SNAPSHOT_INVALID for a frame
   /// out of range or a shutter at fault, a path that is not drawable, SNAPSHOT_INVALID for a transform that is not
   /// finite. The curves it draws unresolved are in the description (`loose`), and said here too.
+  /// `layers`: what stands still while its space moves is a kept picture (description.h PictureUse::kept), which a
+  /// renderer that keeps them reads and one that doesn't draws; it looks the same to about a tenth of a colour step.
   std::shared_ptr<const FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
-                                                   ir::Diagnostics& diagnostics);
+                                                   ir::Diagnostics& diagnostics, bool layers = false);
 
   /// The frames describe() will be asked next, in that order and under `shutter`: a hint, which lets the
   /// worker evaluate the scene's formulas for several of them at once. It changes no byte; a frame not

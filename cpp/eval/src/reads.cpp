@@ -490,7 +490,20 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
     if (graph.nodes[i].op == ExprOp::Read && graph.nodes[i].index >= count)
       return invalid("expression node " + std::to_string(i) + " reads Composition.reads[" +
                      std::to_string(graph.nodes[i].index) + "], which does not exist");
-  if (count == 0) return facts;
+  // The values of tables: a sampled column's vary with time, and whether a row is there where the table has samples.
+  const auto* columns = comp ? comp->column_reads() : nullptr;
+  std::vector<char> of_time(columns ? columns->size() : 0, 0);
+  std::vector<std::pair<std::uint32_t, const S::ExprRef*>> worked_out;  // those that are a formula's
+  for (std::uint32_t k = 0; k < of_time.size(); ++k) {
+    const S::ColumnRead& x = *columns->Get(k);
+    const S::Table* t = x.table() < nodes ? comp->nodes()->Get(x.table())->kind_as_Table() : nullptr;
+    if (!t) continue;
+    of_time[k] = t->samples() && t->samples()->size() > 0;
+    if (const S::ExprRef* f = t->columns() && x.column() < t->columns()->size() ? t->columns()->Get(x.column())->formula() : nullptr;
+        f && f->outputs())
+      worked_out.push_back({k, f});
+  }
+  if (count == 0 && of_time.empty()) return facts;
 
   const Roots roots(*comp);
   const auto children = content_of(*comp);
@@ -533,10 +546,14 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
     for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
       const ExprNode& n = graph.nodes[i];
       NodeFacts& f = facts[i];
-      f.has_time = base[i].has_time || (n.op == ExprOp::Read && timed[n.index]);
+      f.has_time = base[i].has_time || (n.op == ExprOp::Read && timed[n.index]) ||
+                   (n.op == ExprOp::Column && n.index < of_time.size() && of_time[n.index]);
       for (std::uint32_t o : n.operands()) f.has_time |= facts[o].has_time;
     }
     changed = false;
+    for (const auto& [k, f] : worked_out)
+      for (std::uint32_t o : *f->outputs())
+        if (!of_time[k] && o < facts.size() && facts[o].has_time) of_time[k] = 1, changed = true;
     for (std::uint32_t r = 0; r < count; ++r) {
       char t = 0;
       each_source(

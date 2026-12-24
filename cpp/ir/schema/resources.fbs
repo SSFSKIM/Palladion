@@ -10,6 +10,10 @@ namespace palladion.schema;
 table PathData {
   verbs:[ubyte] (id: 0);
   points:[double] (id: 1);
+  /// The stroke's width at each point, control points included, as a share of StrokeWidth, 0 or more. Between a curve's
+  /// ends it goes as its coordinates do, by the curve's own polynomial, and what cuts the curve cuts it alike. The
+  /// stroke is then the union of the circles whose diameters these are. Absent: 1 everywhere.
+  widths:[float] (id: 2);
 }
 
 /// Uniform samples of a function over [domain_min, domain_max], both ends
@@ -44,6 +48,18 @@ table ImageData {
   width:uint (id: 0);
   height:uint (id: 1);
   pixels:[ubyte] (id: 2);
+}
+
+/// Values of a Column (package.fbs), row after row and in a row component after component: one of the two, the other empty.
+/// All are finite.
+table ColumnData {
+  singles:[float] (id: 0);
+  doubles:[double] (id: 1);
+}
+
+/// Rows of a Table, or the author's numbers of them (package.fbs Table.numbers, TableSamples.rows).
+table RowList {
+  rows:[uint] (id: 0);
 }
 
 /// A file of a shader's source. `path` is as an import finds it, with forward slashes (`noise/cells.slang` for

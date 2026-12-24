@@ -27,10 +27,13 @@
 # 46: ExprGraph.tables: a surface's kernel names the tables that it reads along the surface. SampledFunction.corners.
 # 47: images on surfaces: Surface.maps (SurfaceMap, SurfaceMapKind) and cut, a mesh's second u, v and its tangents, what
 #     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
-# 48: Skew, the three numbers that make a node's transform any linear map; a place in the paint order beside a named node
+# 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
+#     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
+# 49: a stroke's width at each point of a path (PathData.widths, InlinePath.widths).
+# 50: Skew, the three numbers that make a node's transform any linear map; a place in the paint order beside a named node
 #     (Node.order_by, OrderBy, Order); an outline that is a sum of constant columns times values (LinearPath, LinearTerm,
 #     LinearData), one source of several by the node's Choice (PathSwitch, PathAlternate), and the pieces a curve was cut
 #     into (PathVerbs.pieces).
-# 49: time of its own for a node and all below it: Node.shown_frame and Node.own_time.
-version = 49
-fingerprint = "dd0bbb1996b6621d07a3699312d22deda137271d1a4abfb36f10884d9973dddd"
+# 51: time of its own for a node and all below it: Node.shown_frame and Node.own_time.
+version = 51
+fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"

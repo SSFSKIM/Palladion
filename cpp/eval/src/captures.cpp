@@ -550,10 +550,7 @@ std::shared_ptr<const EvaluatedPath> points_of(const SceneEvaluator::Impl& e, co
   if (n.geometry.kind == NodeGeometry::Kind::Path) return n.geometry.path;
   const S::PathData* data = e.nodes[i].path_data_at(n);  // a Glyph's chosen item's (C3 AD9)
   if (n.geometry.kind != NodeGeometry::Kind::PathResource || data == nullptr) return nullptr;
-  auto out = std::make_shared<EvaluatedPath>();
-  if (data->verbs()) out->verbs.assign(data->verbs()->begin(), data->verbs()->end());
-  if (data->points()) out->points.assign(data->points()->begin(), data->points()->end());
-  return out;
+  return std::make_shared<EvaluatedPath>(evaluated_path(*data));
 }
 
 /// Node i's transform into its embedding's coordinates: its world transform for
