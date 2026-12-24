@@ -29,7 +29,7 @@ LENGTH = 10.0
 scene = Scene(fps=60, background=(0.64, 0.78, 1.0))
 
 # ---------------------------------------------------------------- lamps: all of them, in one place
-sun = Light(kind="directional", key="sun")  # low, through the windows on the left
+sun = Light(kind="directional", key="sun", casts_shadows=True)  # low, through the windows on the left
 sun.rotation = facing((-0.8127, -0.3894, 0.4334))
 sun.color, sun.illuminance = (1.0, 0.78, 0.55), 30.0
 fill = Light(kind="fill", key="fill")  # what the sunlit room sends back: its colour and strength follow from the sun and the walls

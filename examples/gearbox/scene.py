@@ -50,7 +50,7 @@ LAMPS = {"key": ((-4.8, -3.0, 4.8), (3.2, 3.2), 1050, (1.0, 0.90, 0.78)),  # war
 def panel(name):
     """One of LAMPS."""
     at, size, power, colour = LAMPS[name]
-    lamp = Light(kind="rectangle", size=size, key=name)
+    lamp = Light(kind="rectangle", size=size, key=name, casts_shadows=True)
     lamp.translation, lamp.power, lamp.color = at, power, colour
     return lamp.aim((0, 0, -0.2 if name == "strip" else 0))
 

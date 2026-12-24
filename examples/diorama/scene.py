@@ -33,7 +33,7 @@ scene = Scene(fps=60, background="#f3b79a")
 view = Orbit(eye=(10.6, -13.6, 8.6), look=(0.46, -0.02, 0.22), fov_degrees=34.5, azimuth=0.022 * t)
 
 # ---------------------------------------------------------------- lamps: all of them, in one place
-sun = Light(kind="directional", key="sun")  # low and warm, with long shadows
+sun = Light(kind="directional", key="sun", casts_shadows=True)  # low and warm, with long shadows
 sun.rotation = facing((-0.80, 0.22, 0.52))
 sun.color, sun.illuminance = (1.0, 0.76, 0.50), 7.8
 fill = Light(kind="fill", key="fill")  # what the island and the table send back: its colour and strength follow from theirs and the sun's
