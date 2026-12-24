@@ -158,6 +158,45 @@ inline graph::Implementation fixed_fixture() {
   };
   return i;
 }
+// The same place with check.slang's pattern, as motion.overlay.v1 or as v2.
+inline graph::Implementation pattern_fixture(bool tiled) {
+  using namespace graph;
+  struct Push {
+    std::uint64_t records;
+    std::uint32_t width, height;
+    std::uint64_t tiles;
+    std::uint32_t shift, grey;
+  };
+  static_assert(sizeof(Push) == check::push::check::gOverlay::size);
+  Implementation i = fixed_fixture();
+  i.id = tiled ? "check.pattern.tiled" : "check.pattern";
+  i.forms.main = tiled ? regions::kOverlayTiled : regions::kOverlay;
+  const auto m = check::check();
+  i.exec.modules = {m};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{m, tiled ? "csOverlayTiled" : "csOverlay", i.id}};
+  i.exec.plan = [](std::span<const NodeShape>, const PlanContext& pc) {
+    Fragment f;
+    PassTemplate p;
+    p.name = "fixed";
+    p.uses = {{SlotRef::output(), gpu::Access::Write, gpu::kStageCompute}};
+    p.cost = fixture_cost(pc);
+    f.passes.push_back(std::move(p));
+    return f;
+  };
+  i.exec.sizes = {};
+  i.exec.cpu = {};
+  if (tiled) i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<std::uint64_t>>{{regions::overlay_pixel_bytes(c.width, c.height), regions::overlay_tile_bytes(c.width, c.height)}}; };
+  i.exec.record = [tiled](RecordContext& c) {
+    auto* e = c.open();
+    if (!e) return;
+    const auto& u = c.uses[0];
+    const std::uint32_t of = tiled ? regions::kOverlayTile : 8;
+    const Push p{e->address(u[tiled ? std::uint32_t(regions::OverlayPixels) : 0]), c.width, c.height, tiled ? e->address(u[regions::OverlayTiles]) : 0, 0, 0};
+    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + of - 1) / of, (c.height + of - 1) / of);
+    e->end();
+  };
+  return i;
+}
 // The finished picture as it is, in engine.out.rgba8's place.
 inline graph::Implementation light_read() {
   using namespace graph;
@@ -192,7 +231,7 @@ inline graph::Implementation light_read() {
 /// The outputs of a world: each kind's bytes in readable memory, over two planes or over one; or the picture itself.
 struct FinishOutputs {
   bool light = false, one_plane = false, wide = false;
-  bool native = false;  // as production has them (rgba8 and nv12 alone): for timing
+  enum class Fixed { Words, Pattern, Tiled } fixed = Fixed::Words;  // what FinishShot::fixed says, or, where it says anything, check.slang's pattern
 };
 
 inline std::shared_ptr<const graph::RegistrySnapshot> finish_registry(const FinishOutputs& o, bool joined) {
@@ -239,7 +278,7 @@ inline std::shared_ptr<const graph::RegistrySnapshot> finish_registry(const Fini
   });
   // After the finish's forms, one of which the light may have.
   add(light_fixture(joined));
-  add(fixed_fixture());
+  add(o.fixed == FinishOutputs::Fixed::Words ? fixed_fixture() : pattern_fixture(o.fixed == FinishOutputs::Fixed::Tiled));
   return r.freeze();
 }
 

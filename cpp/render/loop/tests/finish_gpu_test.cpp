@@ -94,7 +94,7 @@ struct World {
   gpu::Device& dev;
   std::map<int, std::unique_ptr<FinishRun>> runs;
   FinishRun& of(const FinishOutputs& o, bool joined = false) {
-    auto& r = runs[o.light | o.one_plane << 1 | o.wide << 2 | joined << 3];
+    auto& r = runs[o.light | o.one_plane << 1 | o.wide << 2 | joined << 3 | int(o.fixed) << 4];
     if (!r) r = std::make_unique<FinishRun>(dev, o, joined);
     return *r;
   }
@@ -473,6 +473,24 @@ TEST(FinishGpu, AWideGlowOverTheDarkHasNoBands) {
   std::printf("[finish] a wide glow over the dark, 8 bits, means of 8x8 px: %.3f of a code off (%.3f at most); without dither %.3f (%.3f)\n", a[0], a[1], b[0], b[1]);
   EXPECT_LE(a[0], 0.06);
   EXPECT_LE(a[1], 0.25);
+}
+
+TEST(FinishGpu, WhatIsFixedToTheFrameLiesTheSameInTiles) {
+  PLD_GPU_OPEN(dev, tk::options());
+  World w{*dev, {}};
+  const Light l = picture(161, 97);
+  FinishShot s;
+  s.light = &l;
+  s.finish = everything();
+  s.fixed = {0};
+  s.prepare();
+  const auto bytes = [&](FinishOutputs::Fixed fixed, bool fused) { return w.of({.fixed = fixed})(s, OutputKind::Rgba8, {.fused = fused}); };
+  const auto one = bytes(FinishOutputs::Fixed::Pattern, true);
+  EXPECT_TRUE(bytes(FinishOutputs::Fixed::Tiled, true) == one);
+  EXPECT_TRUE(bytes(FinishOutputs::Fixed::Tiled, false) == one);
+  s.fixed.clear();
+  EXPECT_FALSE(w.of({})(s, OutputKind::Rgba8) == one);
+  EXPECT_TRUE(tk::noErrors(*dev));
 }
 
 TEST(FinishGpu, ACaptionOverAFlameStaysTextWhite) {
