@@ -991,7 +991,7 @@ public:
     virtual DeviceFacts facts() const = 0;
     // True only for the trace device's backend, which runs no kernel (detail::waiveIndirectHangRule).
     virtual bool runsNoKernel() const { return false; }
-    // Whether it was opened to report a kernel's access past the end of its memory (DeviceOptions::guard).
+    // Whether it was opened to report a shader's access past the end of its memory (DeviceOptions::guard).
     virtual bool guards() const { return false; }
     // Whether it begins a render pass suspending or resuming (PassOpen::suspending, ::resuming; detail::
     // continueRenderPass): Vulkan's dynamic rendering and Metal 4 can; the trace device models it.
