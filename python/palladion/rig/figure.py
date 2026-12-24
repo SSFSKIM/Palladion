@@ -29,6 +29,7 @@ from .drawn import Drawings
 from .head import Face
 from .loose import Stage, bone
 from .parts import Bent, Carried, Limb, bend, bent_by, dots, map_of, outline_of, outlines, part_called
+from .places import is_place
 from .points import Joint, Mark
 from .pose import Controls, Pose
 from .posed import Posed
@@ -267,7 +268,7 @@ class Rig(Posed):
 
     # The drawings of a part keep their own values.
     def _set_of(self, control) -> tuple:
-        part = self._itself._sets.get(control[0]) if isinstance(control[1], tuple) else None
+        part = self._itself._sets.get(control[0]) if isinstance(control[1], tuple) and not is_place(control[1]) else None
         return part, None if part is None else (part._calls(control[0]), control[1])
 
     def _has(self, control) -> bool:
@@ -461,15 +462,21 @@ class Rig(Posed):
         if self.alive and self._stands_alive() and self.limbs.back and self.limbs.arm_chains:
             out = out + answer(self.skeleton, out.turn, back=self.limbs.back, arms=self.limbs.arm_chains, much=self.alive, late=self._after)
         held = {r.end: r for r in out.reaches}
+        flat = {leg[2] for leg in self._limbs.legs} if self._limbs is not None else ()
+
+        def hold(end: str, to, much) -> None:
+            mine = Reach(end, to, weight=much, bend=self._side_said(end), turn=0.0 if end in flat else None)
+            held[end] = mine if (before := held.get(end)) is None else _both(before, mine)
+
+        for end in [c[0] for c in self._said if c[1] == "reach" and c[0] not in self._marks]:
+            hold(end, *self._placing(end))
         for end, (much, _) in self._hands.items():
             if end in self._marks:
                 continue
             to = self.skeleton.rest[end]
             for there, share in self._goals(end):  # each over those before it
                 to = tuple(a + (b - a) * share for a, b in zip(to, there))
-            mine = Reach(end, to, weight=read(much), bend=self._side_said(end),
-                         turn=0.0 if self._limbs is not None and any(end == leg[2] for leg in self._limbs.legs) else None)
-            held[end] = mine if (walks := held.get(end)) is None else _both(walks, mine)
+            hold(end, to, read(much))
         return Moves(out.turn, out.swing, out.stretch, out.shift, tuple(held.values()), out.at)
 
     def _stands_alive(self) -> bool:
@@ -546,6 +553,27 @@ class Rig(Posed):
         up = self.skeleton.parent.get(end)
         return None if up is None or self.skeleton.parent[up] is None else up
 
+    def _round(self, name: str) -> tuple | None:
+        if name in self._marks or (elbow := self._elbow(name)) is None:
+            return None
+        at = [fold(v) for v in self._places[self.skeleton.parent[elbow]].get_center()[:2]]
+        return None if any(isinstance(v, X.Expr) for v in at) else tuple(map(float, at))
+
+    def _may_be_on(self, name: str, on: str) -> None:
+        moved = {name} if name in self._marks else set(self.skeleton._down(self._elbow(name)))
+        stands, seen = [on], set()
+        while stands:
+            n = stands.pop()
+            if n in moved:
+                raise ValueError(f"{name!r} can't be at {on!r}, which goes where it goes" if on != name else f"{name!r} can't be at itself")
+            if n not in seen:
+                seen.add(n)
+                stands += self._marks[n].by if n in self._marks else ()
+
+    def _way_of(self, name: str) -> tuple:
+        turn = self._places[name].node.read("angle")
+        return X.cos(turn), X.sin(turn)
+
     def _may_reach(self, end: str) -> None:
         if end not in self._marks:
             self.skeleton.solve(reaches=[Reach(end, self.skeleton.rest[end])], m=np)  # which says why it can't
@@ -573,10 +601,11 @@ def _both(walks: Reach, own: Reach) -> Reach:
     reaches."""
     much = 1 - (1 - walks.weight) * (1 - own.weight)
     share = X.where(much > 1e-9, own.weight / X.maximum(much, 1e-9), 1.0)
+    side = own.bend if own.bend is None or walks.bend is None or callable(own.bend) else walks.bend  # of an arm: the same
     mix = lambda a, b: a + (b - a) * share  # noqa: E731
     return Reach(walks.end, tuple(mix(a, b) for a, b in zip(walks.to, own.to)), weight=much,
-                 bend=walks.bend if own.bend is None else mix(walks.bend, own.bend), soft=mix(walks.soft, own.soft),
-                 turn=walks.turn * (1 - share), cut=walks.cut)
+                 bend=side if callable(side) or side is None else walks.bend if own.bend is None else mix(walks.bend, own.bend), soft=mix(walks.soft, own.soft),
+                 turn=None if walks.turn is None else walks.turn * (1 - share), cut=walks.cut)
 
 
 __all__ = ["Rig", "Limb", "Joint", "Mark"]

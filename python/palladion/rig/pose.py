@@ -13,6 +13,8 @@ from typing import Iterable, Mapping, Sequence
 
 import numpy as np
 
+from .places import AT_ONCE, Follow, Round, is_place, through
+from .places import told as _place
 from .skeleton import SIDES, Skeleton, _list
 
 #: A control's value where nothing says otherwise.
@@ -46,8 +48,8 @@ class Controls:
         """`{"right elbow": angle}` turns what hangs from a joint. A chain's name bends the chain by that angle in all, each of
         its bones by as much, and turns nothing that hangs beside it. `{"back": {"stretch": .7}}` makes its bones that long.
         `{"right hand": "fist"}` is a drawing, `{"mouth": {"oh": .6}}` some way to one from the first; `{"face": "happy"}` is
-        an expression and `{"face": {"happy": .5, "surprised": .3}}` some way to two. What comes later in the dict goes over
-        what came before."""
+        an expression and `{"face": {"happy": .5, "surprised": .3}}` some way to two. `{"right hand": {"at": (2, 1)}}` is where a hand, a
+        foot or a mark is (`places`). What comes later in the dict goes over what came before."""
         out: dict = {}
         says = {self.alone: says} if isinstance(says, str) and self.alone else {**(says or {}), **more}
         if self.alone in self.whole:
@@ -72,12 +74,19 @@ class Controls:
                     out.update(self._drawing(name, v))
                     continue
                 # What lies on a joint may be called as it: an angle is the joint's, and what is no angle and no stretch is the drawing's.
-                limb = {k: x for k, x in v.items() if k in ("turn", "stretch")} if isinstance(v, _Mapping) else {} if isinstance(v, str) else v
+                limb = {k: x for k, x in v.items() if k in ("turn", "stretch", "at", "by")} if isinstance(v, _Mapping) else {} if isinstance(v, str) else v
                 if drawn := {k: x for k, x in v.items() if k not in limb} if isinstance(v, _Mapping) else isinstance(v, str) and v:
                     out.update(self._drawing(name, drawn))
                 if isinstance(limb, dict) and not limb:
                     continue
                 v = limb
+            if isinstance(v, _Mapping) and "at" in v:
+                if name in self.skeleton.chains or name not in self.marks and name not in self.skeleton.rest:
+                    raise ValueError(f"{name!r}: `at` is where a hand, a foot or a mark is, one of {_list([*self.skeleton.ends, *self.marks])}")
+                out.update(_place(name, v["at"], v.get("by")))
+                v = {k: x for k, x in v.items() if k not in ("at", "by")}
+                if not v:
+                    continue
             if name in self.marks:
                 if isinstance(v, (str, _Mapping)) or np.shape(v) not in ((2,), (3,)):
                     raise TypeError(f"{name!r} is a mark, and a pose says how far it is out of its place, (x, y), not {v!r}")
@@ -85,7 +94,7 @@ class Controls:
                 continue
             v = dict(v) if isinstance(v, _Mapping) else {"turn": v}
             if odd := set(v) - {"turn", "stretch"}:
-                raise ValueError(f"{name!r}: a pose says its turn (a number alone) and its stretch, not {sorted(odd)[0]!r}")
+                raise ValueError(f"{name!r}: a pose says its turn (a number alone), its stretch and where it is, `at`, not {sorted(odd)[0]!r}")
             if name in self.skeleton.rest:
                 out.update({(name, k): _number(name, x) for k, x in v.items()})
                 continue
@@ -183,7 +192,7 @@ class Controls:
     def rest(self) -> "Pose":
         """Every control as the figure was drawn."""
         out = {(j, k): v for j in self.skeleton.order for k, v in _REST.items()}
-        out |= {(n, k): 0.0 for n in self.marks for k in "xy"}
+        out |= {(n, k): 0.0 for n in self.marks for k in "xy"} | {(n, "reach"): 0.0 for n in (*self.skeleton.ends, *self.marks)}
         for p in self.drawings:
             out |= self._drawing(p, self.drawings[p][0])
         out |= {(w, ("number", n)): float(v) for w, among in self.numbers.items() for n, v in among.items()}
@@ -191,6 +200,8 @@ class Controls:
 
     def value_at_rest(self, control) -> float:
         name, what = control
+        if is_place(what):
+            return 0.0
         if isinstance(what, str):
             return {**_REST, **_OUT}[what]
         if what[0] == "number":
@@ -225,7 +236,8 @@ class Pose(_Mapping):
         """What `other` says, and this where it says nothing. `other` may be a plain dict, as `pose` takes it."""
         other = other if isinstance(other, Pose) else self.of.pose(other)
         self._same(other)
-        return Pose({**self._says, **other._says}, self.of)
+        placed = {c[0] for c in other._says if c[1] == "reach"}  # where a hand is, is said as a whole
+        return Pose({**{c: v for c, v in self._says.items() if not (c[0] in placed and is_place(c[1]))}, **other._says}, self.of)
 
     def _same(self, other: "Pose") -> None:
         if other.of is not self.of:
@@ -242,7 +254,7 @@ class Pose(_Mapping):
         """Left for right: the same gesture on the other side, and what is in the middle turned the other way. A figure seen from
         the side goes on looking to that side, so its back stays and only its limbs are changed."""
         def swapped(name: str, what) -> str:
-            among = (self.of.skeleton.rest, self.of.marks) if isinstance(what, str) else (self.of.drawings,)
+            among = (self.of.skeleton.rest, self.of.marks) if isinstance(what, str) or is_place(what) else (self.of.drawings,)
             for a, b in (SIDES, SIDES[::-1]):
                 if name.startswith(a + " ") and any(b + name[len(a):] in names for names in among):
                     return b + name[len(a):]
@@ -251,13 +263,15 @@ class Pose(_Mapping):
         out = {}
         for (name, what), v in self._says.items():
             to = swapped(name, what)
-            other_way = what == "x" or to == name and what in ("turn", "swing") or what[0] == "number" and what[1] in ("turn", "tilt", "look x")
+            if isinstance(what, tuple) and is_place(what) and isinstance(what[1], str):
+                what = what[0], swapped(what[1], "turn")
+            other_way = what == "x" or what[0] == "by x" or to == name and what in ("turn", "swing") or what[0] == "number" and what[1] in ("turn", "tilt", "look x")
             out[to, what] = -v if other_way and not self.of.skeleton.profile else v
         return Pose(out, self.of)
 
     def __repr__(self) -> str:
         def one(c, v):
-            what = "" if c[1] == "turn" else f" {c[1] if isinstance(c[1], str) else c[1][1]}"
+            what = "" if c[1] == "turn" else f" {c[1] if isinstance(c[1], str) else ' '.join(map(str, c[1])) if is_place(c[1]) else c[1][1]}"
             return f"{c[0]}{what} {math.degrees(v):.4g} deg" if c[1] in ("turn", "swing", *_ANGLES) else f"{c[0]}{what} {v:.4g}"
 
         return "<Pose " + ", ".join(one(c, v) for c, v in self._says.items()) + ">"
@@ -267,7 +281,13 @@ def mix(a: Pose, b: Pose, share: float) -> Pose:
     """The pose on the way from `a` (0) to `b` (1), or past either; what only one of them says goes to and from its rest."""
     a._same(b)
     at = a.of.value_at_rest
-    return Pose({c: (1 - share) * a.get(c, at(c)) + share * b.get(c, at(c)) for c in {**a._says, **b._says}}, a.of)
+
+    def told(p: Pose, other: Pose, c) -> float:
+        """What `p` says of a control. A hand that it has at no place, it has at the other's by nothing."""
+        lone = is_place(c[1]) and c[1] != "reach" and not (p.get((c[0], "reach")) and c[1][0] == "on")
+        return p.get(c, other.get(c) if lone else at(c))
+
+    return Pose({c: (1 - share) * told(a, b, c) + share * told(b, a, c) for c in {**a._says, **b._says}}, a.of)
 
 
 def _told(v) -> dict:
@@ -322,7 +342,8 @@ class Way:
 BACK, PAST, WIND, SETTLE, LONG = .13, .10, .24, .36, .55
 
 
-def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str, float] = 0.06, push: float = 0.0) -> dict:
+def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str, float] = 0.06, push: float = 0.0,
+        about: Mapping[str, tuple] | None = None, arc: float = 1.0) -> dict:
     """Each control's `Way` through the poses at their seconds, from `start`, which says at 0 all that the keys speak of. A
     control goes through the poses that name it. What stands further out on a limb comes later, by `overlap` seconds a joint:
     a wave runs through the arm, and the act ends when its last joint has come. As a dict `overlap` names chains, for so
@@ -330,7 +351,10 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
 
     `push` above 0 moves as animation does: what has stood goes back a little before it goes, and what comes to stand is at its
     pose on its moment, goes on past it and settles, for which the act goes on after its last pose. Poses it only passes, and
-    those it turns back at, are as they were given. 1 is the usual amount."""
+    those it turns back at, are as they were given. 1 is the usual amount.
+
+    A hand that a pose has at a place is there on the moment, whatever the overlap, and goes from place to place in an arc round its
+    shoulder, `about` by the hand's name; `arc` 0 is straight."""
     if not keys:
         raise ValueError("an act has at least one pose at a moment")
     if not (isinstance(push, (int, float)) and math.isfinite(push) and push >= 0):
@@ -341,6 +365,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     of = start.of
     for p in keys.values():
         start._same(p)
+    keys, start, jumps = through(keys, start)
     late = depth(of.skeleton)
     if isinstance(overlap, _Mapping):  # a chain's says how much later each joint is, any other name's how much later it is itself
         chains = {n: v for n, v in overlap.items() if n in of.skeleton.chains}
@@ -349,7 +374,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     for c in dict.fromkeys(c for t in moments for c in keys[t]):
         x, y = [0.0], [start.get(c, of.value_at_rest(c))]
         behind = 0.0
-        chain, k = late.get(c[0], ("", 0))
+        chain, k = ("", 0) if is_place(c[1]) else late.get(c[0], ("", 0))
         if isinstance(overlap, _Mapping):
             behind = alone.get(c[0], k * chains.get(chain, 0.0))
         else:
@@ -360,10 +385,18 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                     y[0] = keys[t][c]
                 else:
                     x.append(t + behind), y.append(keys[t][c])
-        if push:
-            x, y = _pushed(x, y, push * (1.0 if isinstance(c[1], str) else .5))
+                if t in (to := jumps.get(c, {})):
+                    x.append(t + behind + AT_ONCE), y.append(to[t])
+        if push and c[1] != "reach" and c[1][0] != "on":
+            x, y = _pushed(x, y, push * (1.0 if isinstance(c[1], str) and not is_place(c[1]) else .5))
         x, y = np.array(x), np.array(y)
         out[c] = Way(x, y, _slopes(x, y))
+    for name, at in (about or {}).items() if arc else ():
+        if (name, "at x") in out:
+            x, y = (out[name, k] for k in ("at x", "at y"))
+            t = np.union1d(x.times, y.times)
+            if len(t) == len(x.times) == len(y.times):
+                out[name, "at x"], out[name, "at y"] = (Round(x, y, at, arc, k) for k in (0, 1))
     return out
 
 

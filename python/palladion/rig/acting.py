@@ -18,6 +18,7 @@ from palladion.timeline.animation import Animation, Change, _Anchor
 
 from . import walk as G
 from .figure import Rig
+from .places import is_place
 from .reads import current_value, now
 from .pose import Pose, act
 from .posed import Posed
@@ -40,6 +41,9 @@ class Act(Animation):
 
     What is made of several drawings has poses too: `P.Act(head, {.3: "rising", .8: {"turn": .9}})`.
 
+    A hand that the poses have at places, `{.3: {"right hand": {"at": cup}}, .9: {"right hand": {"at": "mouth"}}}`, goes from one to the
+    next in an arc round its shoulder; `arc=0`: straight, along a table.
+
     A pose names only what it moves, so another play can move the other arm at the same time."""
 
     _SETS_VALUES = True  # its changes say where they end: a line after it reads that (`ScriptState._decide`)
@@ -47,7 +51,7 @@ class Act(Animation):
     _off = {}  # what is elsewhere then than when it was made, by how much
 
     def __init__(self, rig: Posed, poses: Mapping[float, Pose | Mapping | str], *, overlap: float | Mapping[str, float] = .06, push: float = 1.0,
-                 run_time=None, rate_func=linear, key: str | None = None):
+                 arc: float = 1.0, run_time=None, rate_func=linear, key: str | None = None):
         if not isinstance(rig, Posed):
             raise TypeError(f"an act is of a P.Rig or a P.Drawings, which have poses, not of a {type(rig).__name__}")
         self._moments = [(t, p if isinstance(p, Pose) else rig.pose(p)) for t, p in poses.items()]
@@ -61,8 +65,10 @@ class Act(Animation):
         if self._cued and (run_time is not None or rate_func is not linear):
             raise ValueError("an act that keeps to words has their times: leave out run_time= and rate_func=")
         self._poses = self._timed(lambda point, last: last + 1.0)  # in some order of theirs, until the words' times are known
-        self._how, self._rig = {"overlap": overlap, "push": push}, rig
-        start = rig._pose_of({c for _, p in self._moments for c in p})
+        hands = dict.fromkeys(c[0] for _, p in self._moments for c, v in p.items() if c[1] == "reach" and v)
+        about = {h: at for h in hands if arc and (at := rig._round(h)) is not None}
+        self._how, self._rig = {"overlap": overlap, "push": push, "about": about, "arc": arc}, rig
+        start = rig._pose_of({c for _, p in self._moments for c in p} | {c for c in rig._all_said() if c[0] in hands and is_place(c[1])})
         self._work_out(start)
         for c in self._ways:  # each has its value from here on, whichever play comes first
             rig._value(c).__dict__["_moves"] = True
@@ -85,8 +91,8 @@ class Act(Animation):
         """The script has come to where the act starts (`ScriptState`): what stands where every pose of it has it is no part of it,
         and another play may move that."""
         said = self._rig._all_said()
-        at = {c: float(now([current_value(said[c])], "an act")[0]) for c in (*self._ways, *self._stay) if c in said}
-        self._off = {c: v - self._start[c] for c, v in at.items() if abs(v - self._start[c]) > 1e-12}
+        at = {c: float(now([current_value(said[c])], "an act")[0]) for c in (*self._ways, *self._stay) if c in said and not self._new(c)}
+        self._off = {c: v - self._start.get(c, 0.0) for c, v in at.items() if abs(v - self._start.get(c, 0.0)) > 1e-12}
         self._take({c for c in self._stay if c in self._off})
         self.__dict__["_known"] = True
 
@@ -128,11 +134,16 @@ class Act(Animation):
         """The way of each control, those that are anywhere other than where it began (`_going`) and those that stand (`_stay`), which
         something played before the act may yet have moved."""
         ways = {c: w for c, w in act(self._poses, start, **self._how).items() if self._rig._has(c)}
-        going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0])}
+        self.__dict__["_start"] = start
+        going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or self._new(c) and w.values[0] != start.get(c, 0.0)}
         seconds = max([float(w.times[-1]) for w in going.values()] or [max(self._poses) or 1.0])
         kept = {} if "_ways" not in self.__dict__ else {c for c in self._ways if c not in self._going}
-        self.__dict__.update(_start=start, _going=going, _stay={c: w for c, w in ways.items() if c not in going}, seconds=seconds)
+        self.__dict__.update(_going=going, _stay={c: w for c, w in ways.items() if c not in going}, seconds=seconds)
         self._take(kept)
+
+    def _new(self, c) -> bool:
+        """Whether a control is of where a hand is that was at no place as the act was made: it has nowhere to come from."""
+        return is_place(c[1]) and c[1] != "reach" and not self._start.get((c[0], "reach"), 0.0)
 
     def _handles(self) -> list:
         rig = self.mobjects[0]
@@ -154,10 +165,10 @@ class Act(Animation):
             began, first = self._start.get(c, rig._controls.value_at_rest(c)), float(min(max(w.times[1], 1e-3), self.seconds))
             left = self._off.get(c, 0.0) * float(1 - _smooth(lands / first))
 
-            def value(p, cur, i=i, began=began, first=first):
+            def value(p, cur, i=i, began=began, first=first, new=self._new(c)):
                 t = self.alpha(p) * self.seconds
                 v = X.sampled(self._table, t, i)
-                off = cur[0] - began  # what something else has made of it by then, gone by the first pose
+                off = 0.0 if new else cur[0] - began  # what something else has made of it by then, gone by the first pose
                 if not (isinstance(off, float) and off == 0):
                     u = X.clip(t / first, 0.0, 1.0)
                     v = v + off * (1 - u * u * (3 - 2 * u))

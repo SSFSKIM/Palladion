@@ -21,11 +21,14 @@ from palladion.mobject.layer import Layer
 from palladion.mobject.stepping import CALL, TRACING
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold
+from palladion.timeline.animation import Change
 
+from .places import Follow, is_place
 from .points import Place
 from .pose import Controls, Pose
 from .reads import Pair, all_captured, current_value, now, place_of, taken
 from .sheet import Sheet
+from .skeleton import _list
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -170,10 +173,63 @@ class Posed(Layer):
         self._mine(pose)
         self._before_edit(self)
         said = self._all_said()
+        pose = self._placed_whole(pose)
         for c, v in pose.items():
             if self._has(c) and (c in said or v != self._controls.value_at_rest(c)):
                 self._edit(self, c, lambda _, v=v: v)
         return self
+
+    def _placed_whole(self, pose: Pose) -> Mapping:
+        """The pose with all that says where its hands are: on none of the points they have been on and it doesn't name."""
+        hands = {c[0] for c, v in pose.items() if c[1] == "reach" and v}
+        return {**{c: 0.0 for c in self._all_said() if c[0] in hands and c[1][0] == "on"}, **pose}
+
+    def _placing(self, name: str) -> tuple | None:
+        """Where poses have a hand or a mark, in its own coordinates, and how much; None where none has said."""
+        said = self._said
+        if (name, "reach") not in said:
+            return None
+
+        def read(*what):
+            c = name, what if len(what) > 1 else what[0]
+            return said[c].node.read("value", 0) if c in said else 0.0
+
+        to = self._inwards((read("at x"), read("at y")), captured=False, live=True)
+        for on in (c[1][1] for c in said if c[0] == name and c[1][0] == "on"):
+            dx, dy = read("by x", on), read("by y", on)
+            if isinstance(on, Follow):
+                there = self._inwards((on.point[0] + dx, on.point[1] + dy), captured=False)
+            else:
+                node = self._places[on].node
+                (x, y), (c, s) = (node.read("translation", i) for i in (0, 1)), self._way_of(on)
+                there = x + c * dx - s * dy, y + s * dx + c * dy
+            to = tuple(a + (b - a) * read("on", on) for a, b in zip(to, there))
+        return to, read("reach")
+
+    def _unknown(self, name):
+        raise KeyError(f"{name!r} is none of its points; there are {_list(self._places)}")
+
+    def _round(self, name: str) -> tuple | None:
+        """The place in the scene round which a hand goes in arcs; None for what hangs on no limb."""
+        return None
+
+    def _way_of(self, name: str) -> tuple:
+        """The cosine and the sine of how what lies on one of its points is turned."""
+        return 1.0, 0.0
+
+    def _may_be_on(self, name: str, on: str) -> None:
+        """Raises where a point of it can't be put on another, which goes with it."""
+
+    def _recorded(self, builder, changes: list) -> list:
+        """`.animate.set_pose` of a hand at a place: one that was at none goes there from where its limb had it."""
+        said = self._itself._said
+        places = {id(t.node): c[0] for c, t in said.items() if is_place(c[1]) and c[1] != "reach"}
+        for i, c in enumerate(changes):
+            if name := places.get(id(c.node)):
+                much = said[name, "reach"].node.read("value", 0, captured=True)
+                changes[i] = Change(c.node, c.prop, lambda p, cur, end=c.destination, much=much: (X.where(much > 0.0, cur[0] + (end[0] - cur[0]) * builder.alpha(p), end[0]), 0.0),
+                                    destination=c.destination)
+        return changes
 
     def _mine(self, pose: Pose) -> None:
         if pose.of is not self._controls:
@@ -188,8 +244,14 @@ class Posed(Layer):
         self = self._itself
         got = self._said.get(control)
         if got is None:
+            if control[1] == "reach":
+                self._may_reach(control[0])
+            elif control[1][0] == "on" and isinstance(control[1][1], str):
+                if control[1][1] not in self._places:
+                    self._unknown(control[1][1])
+                self._may_be_on(control[0], control[1][1])
             got = self._said[control] = self._own(ValueTracker(self._controls.value_at_rest(control)))
-            got.node._called = repr(self), " ".join(w for w in (control[0], control[1] if isinstance(control[1], str) else control[1][-1]))
+            got.node._called = repr(self), " ".join(str(w) for w in (control[0], control[1] if isinstance(control[1], str) else control[1][-1]))
             self._unsettled = True
         return got
 
@@ -252,7 +314,10 @@ class Posed(Layer):
                 for there, share, at in self._hands[name][1]]
 
     def _reached(self, name: str, at: Sequence) -> tuple:
-        """A point that stands at `at`, on what it reaches for by how much it does."""
+        """A point that stands at `at`, where poses have it and on what it reaches for, by how much it does."""
+        if (put := self._placing(name)) is not None:
+            to, much = put
+            at = tuple(a + (b - a) * much for a, b in zip(at, to))
         if name not in self._hands:
             return tuple(at)
         much, to = self._hands[name][0].node.read("value", 0), self._rest(name)

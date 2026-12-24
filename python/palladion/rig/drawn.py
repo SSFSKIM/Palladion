@@ -222,7 +222,7 @@ class Drawings(Posed):
                 write(late[n].node, "value", (read(w[n]), 0.0))
                 how.after(late[n].node, read(w[n]))
             write(late[first].node, "value", (1.0 - sum(read(late[n]) for n in self.names[1:]), 0.0))
-        moved = tuple(m for m in self._keys.marks if m in self._hands or (m, "x") in self._said)
+        moved = tuple(m for m in self._keys.marks if m in self._hands or (m, "x") in self._said or (m, "reach") in self._said)
         for m in self._keys.marks:
             x, y = self._stands_by_weights(m, read)
             said = [read(self._said[m, k]) if (m, k) in self._said else 0.0 for k in "xy"]

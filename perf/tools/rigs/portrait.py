@@ -27,9 +27,34 @@ def boy_face(**more):
     return face.add(drawing("hair"), over=1.32, loose=P.Spring(2.4, .26))
 
 
+#: His right hand in eight drawings, by the places they have in common, in cells of 400 x 485: the arm's end and the wrist, left and
+#: right, the palm's sides, the crotch of the thumb, and the tips from the little finger to the thumb (of a curled one its bend).
+SPOTS = ("arm l", "arm r", "wrist l", "wrist r", "side l", "side r", "crotch", "little", "ring", "middle", "index", "thumb")
+HANDS = {"loose": [(143, 480), (254, 480), (147, 372), (252, 372), (110, 260), (262, 235), (277, 272), (150, 198), (195, 148), (245, 118), (290, 172), (345, 228)],
+         "spread": [(145, 480), (255, 480), (148, 372), (256, 370), (112, 255), (270, 205), (285, 255), (40, 180), (95, 95), (188, 50), (285, 80), (375, 228)],
+         "flat": [(143, 480), (253, 480), (145, 370), (255, 370), (110, 250), (280, 195), (272, 282), (130, 115), (170, 68), (212, 45), (255, 75), (325, 200)],
+         "fist": [(142, 480), (258, 480), (145, 372), (257, 372), (97, 270), (297, 215), None, (120, 208), (150, 180), (212, 160), (270, 157), (212, 238)],
+         "point": [(145, 480), (256, 480), (148, 370), (257, 370), (102, 280), (262, 215), None, (125, 235), (148, 203), (195, 170), (218, 50), (210, 243)],
+         "two": [(145, 480), (255, 480), (148, 370), (256, 370), (110, 280), (264, 215), None, (135, 235), (172, 195), (158, 63), (275, 65), (200, 255)],
+         "thumb": [(144, 480), (250, 480), (148, 370), (250, 370), (117, 285), (292, 260), None, None, None, None, None, (250, 90)],
+         "pinch": [(143, 480), (257, 480), (145, 370), (255, 370), (100, 260), (235, 215), (255, 255), (40, 185), (90, 95), (180, 55), (295, 175), (305, 195)]}
+WRIST, HAND = (420, 450), .72  # where the wrist is drawn, in the pictures, and how large a cell is there
+cell = lambda x, y: at(WRIST[0] + (x - 200) * HAND, WRIST[1] + (y - 392) * HAND)  # noqa: E731
+
+
+def boy_arm():
+    """An arm that comes up from below the picture, and the hand's eight drawings along it: the wrist bends in them as in the arm."""
+    arm = P.Rig(joints={"shoulder": at(420, 1080), "elbow": at(420, 880), "hand": at(*WRIST), "fingers": at(420, 250)}, chains={"arm": "shoulder elbow hand fingers"})
+    strip = lambda a, b, c, d, colour: P.Polygon(cell(a, 470), cell(b, 470), cell(d, 1000), cell(c, 1000), fill_color=colour, fill_opacity=1, stroke_width=0)  # noqa: E731
+    arm.add(P.VGroup(strip(140, 256, 116, 290, "#3a1a08"), strip(148, 250, 124, 284, "#e89050"), strip(148, 166, 124, 156, "#a85a2c"), strip(241, 250, 272, 284, "#fcc890")), on="arm")
+    hands = P.Drawings({n: P.SVGMobject(ART / f"hand-{n}.svg", height=485 * HAND * S, page=True).shift(cell(200, 242.5)) for n in HANDS},
+                       marks={n: {m: cell(*p) for m, p in zip(SPOTS, places) if p} for n, places in HANDS.items()})
+    return arm.add(hands, on="arm", name="hand")
+
+
 face = boy_face(alive=1)
 scene = P.Scene(fps=24, background="#cce0db")
-scene.add(face)
+scene.add(face, arm := boy_arm())
 bird = P.VectorizedPoint((9, 1.5, 0))
 scene.wait(.6)
 scene.play(face.animate(run_time=.5).look_at(bird))

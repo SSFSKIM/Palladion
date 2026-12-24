@@ -181,6 +181,11 @@ class Skeleton:
                              f"one joint carries all the others, and here {_list(loose)} hang from nothing")
         return {n: parent.get(n) for n in rest}, loose[0]
 
+    @property
+    def ends(self) -> tuple[str, ...]:
+        """The joints with two bones above them, which can be put at a place."""
+        return tuple(n for n, p in self.parent.items() if p and self.parent[p])
+
     def _down(self, joint: str):
         yield joint
         for n, p in self.parent.items():
