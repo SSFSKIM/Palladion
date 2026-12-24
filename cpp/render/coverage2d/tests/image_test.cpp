@@ -174,6 +174,78 @@ TEST(Image, NothingJumpsWhereTheReadersPartsChange) {
     }
 }
 
+// Of an image that repeats, or is mirrored, past its sides: at one to one its own pixels there.
+TEST(Image, ItIsThereAgainOrMirroredPastItsEdges) {
+  Images images;
+  ImageStore store;
+  auto at = noise(3, true);
+  std::vector<Pixel> own;
+  const auto image = images.add(23, 17, [&](uint32_t x, uint32_t y) { return own.emplace_back(at(x, y)); });
+  using enum schema::Spread;
+  const auto of = [](int i, int n, schema::Spread s) {
+    if (s == Pad) return std::clamp(i, 0, n - 1);
+    const int m = ((i % (2 * n)) + 2 * n) % (2 * n);
+    return s == Repeat ? m % n : std::min(m, 2 * n - 1 - m);
+  };
+  for (const auto u : {Pad, Repeat, Reflect})
+    for (const auto v : {Repeat, Reflect, Pad})
+      for (const int far : {0, 23 * 2000}) {
+        const Shot s = shoot(images, image, {1, 0, 0, 1, 5. - far, 4. - far}, 90, 70, store, {.wrap_u = u, .wrap_v = v});
+        for (int y = 0; y < 70; ++y)
+          for (int x = 0; x < 90; ++x) {
+            const Pixel& p = own[size_t(of(y - 4 + far, 17, v) * 23 + of(x - 5 + far, 23, u))];
+            for (size_t k = 0; k < 3; ++k) ASSERT_NEAR(s.at(x, y)[k], p[k], .51 / 255) << int(u) << int(v) << " " << far << " " << x << " " << y;
+          }
+      }
+}
+
+// The endless picture of one that repeats has no seam, however it is turned and as small as it is, though its sides are odd:
+// it is the smooth function it was drawn from.
+TEST(Image, OneThatRepeatsHasNoSeam) {
+  Images images;
+  ImageStore store(size_t(512) << 20);
+  constexpr double tau = 2 * std::numbers::pi;
+  for (const auto& [W, H] : {std::pair{64u, 64u}, {101u, 77u}, {333u, 90u}}) {
+    const auto wave = [W, H](double x, double y) { return Pixel{.5 + .4 * std::sin(tau * x / W), .5 + .4 * std::cos(tau * y / H), .5 + .3 * std::sin(tau * (x / W + y / H)), 1}; };
+    const auto image = images.add(W, H, [&](uint32_t x, uint32_t y) { return wave(x + .5, y + .5); });
+    // Mirrored, a picture whose slope is none at its sides goes on smoothly.
+    const auto hill = [W, H](double x, double y) { return Pixel{.5 + .4 * std::cos(tau * x / 2 / W), .5 + .4 * std::cos(tau * y / 2 / H), .5, 1}; };
+    const auto mirrored = images.add(W, H, [&](uint32_t x, uint32_t y) { return hill(x + .5, y + .5); });
+    for (const double scale : {3., 1., .7, .5, .3, .17, .08}) {
+      for (const double turn : {0., 31., 90.}) {
+        const auto place = turned(turn, scale, scale, 13.3, 7.1);
+        const Shot a = shoot(images, image, place, 80, 60, store, {.wrap_u = schema::Spread::Repeat, .wrap_v = schema::Spread::Repeat});
+        const Shot b = shoot(images, mirrored, place, 80, 60, store, {.wrap_u = schema::Spread::Reflect, .wrap_v = schema::Spread::Reflect});
+        const double det = place[0] * place[3] - place[1] * place[2];
+        // A wave over fewer than some 12 pixels of the frame is flattened a little by any reader.
+        const double near = scale * std::min(W, H) < 12 ? 32 : scale * std::min(W, H) < 24 ? 10 : 2.5;
+        for (int y = 0; y < 60; ++y)
+          for (int x = 0; x < 80; ++x) {
+            const double px = x + .5 - place[4], py = y + .5 - place[5];
+            const double u = (place[3] * px - place[2] * py) / det, v = (place[0] * py - place[1] * px) / det;
+            const Pixel p = wave(u, v), q = hill(u, v);
+            for (size_t k = 0; k < 3; ++k) {
+              ASSERT_NEAR(a.at(x, y)[k] * 255, p[k] * 255, near) << W << " " << scale << " " << turn << " " << x << " " << y << " " << k;
+              ASSERT_NEAR(b.at(x, y)[k] * 255, q[k] * 255, near) << W << " " << scale << " " << turn << " " << x << " " << y << " " << k;
+            }
+          }
+      }
+    }
+  }
+}
+
+// One far smaller than a pixel is its mean, wherever it lies.
+TEST(Image, OneThatRepeatsWithinAPixelIsItsMean) {
+  Images images;
+  ImageStore store;
+  const auto image = images.add(40, 30, [](uint32_t x, uint32_t) { return x < 20 ? Pixel{1, 0, .5, 1} : Pixel{0, 1, .5, 1}; });
+  for (const double scale : {1e-2, 1e-3, 1e-5}) {
+    const Shot s = shoot(images, image, turned(20, scale, scale, 9, 4), 30, 20, store, {.wrap_u = schema::Spread::Repeat, .wrap_v = schema::Spread::Reflect});
+    for (const auto& p : s.pixels)
+      for (size_t k = 0; k < 3; ++k) ASSERT_NEAR(p[k], .5, .02) << scale;
+  }
+}
+
 TEST(Image, SquarePixelsKeepTheirEdges) {
   Images images;
   ImageStore store;

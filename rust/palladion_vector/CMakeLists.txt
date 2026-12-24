@@ -1,5 +1,5 @@
 # rust/palladion_vector/ — owner C2: shape operations on curves and SVG import. A Rust
-# library and the tool pld-vector; no C++ links it yet (Cargo.toml says how the daemon will).
+# library, which C++ links as a part of pld_typeset (Cargo.toml says why), and the tool pld-vector.
 #
 # Its own cargo commands and target directory: pld_rust_staticlib keeps one crate's prebuilt state in
 # build/<preset>/cargo, and a second crate there would remove palladion_typeset's files.

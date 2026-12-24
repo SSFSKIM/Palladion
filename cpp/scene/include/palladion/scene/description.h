@@ -150,8 +150,8 @@ struct SoftPicture {
 
 /// A picture as a draw is painted with it: a blurred one, or an image of the package by its resource's hash, whose space
 /// is its pixels, x to the right and y down from its first corner. `place` takes the picture's space to the draw's
-/// geometry, whose transform follows. A blurred picture is clear past its reach; an image goes on as its outermost
-/// pixels.
+/// geometry, whose transform follows. A blurred picture is clear past its reach; past an image's edges, across and along,
+/// its outermost pixels go on, or it is there again or mirrored.
 struct PictureUse {
   std::shared_ptr<const SoftPicture> soft;  // null: an image
   Hash image;                               // zero for a blurred one
@@ -159,6 +159,7 @@ struct PictureUse {
   bool tinted = false;     // the draw's colour, times the picture's alpha; else the picture's own colours
   bool inverse = false;    // of a tinted one: one less the alpha
   bool pixelated = false;  // of an image: its pixels are squares, not smoothed
+  schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // of an image
 };
 
 /// How a 2D draw places its points (D18), chosen by structure and never by what varies:
@@ -221,6 +222,17 @@ struct ValueColor {
   float share = 1;
 };
 
+/// An image on a surface (package.fbs SurfaceMap), and where on it a point of the surface is.
+struct SurfaceMap {
+  schema::SurfaceMapKind kind = schema::SurfaceMapKind::Color;
+  Hash image;
+  Affine2 to_image{};  // u, v to the image's unit square, its first row along y = 0; at the shutter's opening, as a material
+  schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;
+  bool pixelated = false, alpha = false;
+  std::uint8_t uv_set = 0;
+  float strength = 1;
+};
+
 /// Where an object stands in the world at one shutter step: its matrix without the translation (those
 /// three are zero), and the translation in binary64. No camera is in it, so what stands still has the
 /// same one in every frame.
@@ -249,6 +261,8 @@ struct Draw3 {
   BlockArray<Pose> model;  // per shutter step
   Material material;
   std::optional<ValueColor> color_by;
+  std::vector<SurfaceMap> maps;  // by kind; no FrameSnapshot holds one
+  float cut = 0;                 // of a Cut's
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;
@@ -285,7 +299,8 @@ struct Run3 {
   bool lit = false;          // is scene-referred,
   bool display = false;      // is display-referred,
   bool formula = false;      // is a kernel surface,
-  bool coloured = false;     // has a colour by value
+  bool coloured = false;     // has a colour by value,
+  bool images = false;       // or images on it
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
   /// Of a run that frames share, a number no other run of this process has; 0 of a frame's own. What a
   /// reader keeps of more than the look (the entity ids) goes by it: an address may come again for

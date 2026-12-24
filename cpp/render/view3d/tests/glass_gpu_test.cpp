@@ -88,10 +88,12 @@ TEST(ShutterGlassGpu, KeepsWhatTheGlassAddsAndHidesAndItsNearestSurface) {
           ++lists[layers == 0 ? 0 : layers <= 8 ? 1 : layers <= 32 ? 2 : layers <= 128 ? 3 : layers <= 512 ? 4 : 5];
           outside += want->draw && (px < x.margin || py < x.margin || px >= x.margin + x.width || py >= x.margin + x.height);
           if (want->draw) nearest.insert(want->draw);
+          // Of a colour is kept its root, in nine bits (places.slang).
           double off = 0;
-          for (int k = 0; k < 4; ++k) off = std::max({off, std::abs(got.light[k] - want->light[k]), linear ? std::abs(got.display[k] - want->display[k]) : 0.});
+          const auto share = [](double got, double want) { return std::abs(got - want) / (2e-3 + 4e-3 * std::abs(want)); };
+          for (int k = 0; k < 4; ++k) off = std::max({off, share(got.light[k], want->light[k]), linear ? share(got.display[k], want->display[k]) : 0.});
           close += want->close;
-          const bool same = off < 4e-3 && (want->close || got.draw() == want->draw) &&
+          const bool same = off < 1 && (want->close || got.draw() == want->draw) &&
                             std::abs(got.near - want->near) < 1e-5 + (want->close ? 3 : .5) * half_step(want->near);
           if (same) continue;
           if (++wrong <= 5)

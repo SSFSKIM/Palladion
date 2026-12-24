@@ -394,6 +394,9 @@ void register_poison(Registry& r, bool shrink) {
   }
 }
 
+// What of the slot "nodes" comes before the pool.
+A place_bytes(const Sizes& s) { return std::ranges::find(s.counts, "place bytes", &Count::name)->total; }
+
 // Under-size one real node pool for one view, not its output or its
 // report. The retry must use the GPU's actual demand. Other steps keep
 // their own pre-sized bounds, even though the capacity ID is shared.
@@ -411,8 +414,8 @@ void register_short_view(Registry& r, U step, ViewStorage storage) {
       const auto nodes = std::ranges::find(slots, "nodes", &SlotTemplate::role);
       auto& bytes = s.slots.at(nodes - slots.begin());
       constexpr A capacity = A(count) * 16;
-      if (c.nodes.front()->params[2].u != step) bytes = capacity * 32;
-      else if (c.learned[0] == capacity) bytes = 32;
+      if (c.nodes.front()->params[2].u != step) bytes = place_bytes(s) + capacity * 32;
+      else if (c.learned[0] == capacity) bytes = place_bytes(s) + 32;
       return s;
     };
     std::string error;
@@ -507,7 +510,7 @@ struct Cycle {
 A node_capacity(const Work& w) {
   const auto& slots = w.fragment->slots;
   const auto nodes = std::ranges::find(slots, "nodes", &SlotTemplate::role);
-  return w.sizes.slots.at(nodes - slots.begin()) / 32;
+  return (w.sizes.slots.at(nodes - slots.begin()) - place_bytes(w.sizes)) / 32;
 }
 
 // No shaders on the trace device. For the learning control the complete

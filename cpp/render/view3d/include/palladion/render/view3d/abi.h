@@ -34,6 +34,19 @@ struct Addresses {
 };
 static_assert(sizeof(Addresses) == 128);
 
+// images.slang: a draw's images are entries of this size among the draws' records, the first of them what its corners hold.
+struct ImageHead {
+  std::uint32_t uv[2], tangent;  // in words from the draw's vertices
+  std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
+  std::uint32_t pad[7];
+};
+struct SurfaceImage {
+  float u[3], strength, v[3];
+  std::uint32_t bits;
+  std::uint64_t image, sampler;  // handles
+};
+static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48);
+
 // resolve.slang: entities is zero without an ID output. report points to the edge
 // pool header (16 bytes, capacity in words), then max layers and truncated walk.
 // All row ranges of one view share that header and address the full-width image.

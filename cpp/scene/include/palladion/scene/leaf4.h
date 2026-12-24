@@ -52,7 +52,8 @@ inline std::uint8_t paint_byte(const Draw2& d) { return std::uint8_t(unsigned(d.
 
 /// What a picture's use is, its place apart.
 inline std::uint8_t picture_byte(const PictureUse& u) {
-  return std::uint8_t(unsigned(bool(u.soft)) | unsigned(u.tinted) << 1 | unsigned(u.inverse) << 2 | unsigned(u.pixelated) << 3);
+  return std::uint8_t(unsigned(bool(u.soft)) | unsigned(u.tinted) << 1 | unsigned(u.inverse) << 2 | unsigned(u.pixelated) << 3 |
+                      unsigned(u.wrap_u) << 4 | unsigned(u.wrap_v) << 6);
 }
 
 /// A Draw2's encoding (hashes.h draw2_encoding's bytes) by direct stores at `out`, which holds

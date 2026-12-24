@@ -21,7 +21,7 @@ Seen seenAt(uint place) {
         o.slope = gScene.draws[gScene.draws[v.x >> 16].meta.w].mvp[3].xy;  // tier1_card.slang's cardDepth
         o.id |= v.z & 0xffffu, alpha = h2f(v.z >> 16);
     } else {
-        o.slope = unpackSlopes(o.z, v.z), alpha = gScene.draws[v.x >> 16].base.a;
+        o.slope = unpackSlopes(o.z, v.z), alpha = gScene.draws[v.x >> 16].base.a * shareOf(v.x);
     }
     const float3 c = unpackLight(v.w) * alpha;
     o.rg = packHalf2(c.r, c.g), o.ba = packHalf2(c.b, alpha);

@@ -88,7 +88,7 @@ float3 sceneRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool fro
     float3 cDiff = d.base.rgb * (1.0 - metal);
     float3 f0 = lerp(float3(0.04), d.base.rgb, metal);
     float nv = max(dot(n, v), 1e-4);
-    float3 L = d.emission.rgb + gScene.step.env.rgb * (cDiff * (1.0 - f0) + f0);
+    float3 L = d.emission.rgb + gScene.step.env.rgb * (1.0 - d.params.z) * (cDiff * (1.0 - f0) + f0);
     if (NL == kLightsDynamic) {
         for (uint k = 0; k < gScene.step.band.y; ++k) addLight(L, k, n, v, nv, a, f0, cDiff);
     } else {

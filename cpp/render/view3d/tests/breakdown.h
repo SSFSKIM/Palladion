@@ -190,7 +190,7 @@ inline void bracket(graph::Instance& inst, const gpu::Device& d, Meter& meter) {
             }
           }
         } else if (name == "clear heads" || name == "initialize pools") stage = ClearInit;
-        else if (name == "build") stage = Build;
+        else if (name == "build" || name == "films") stage = Build;
         else if (name == "resolve") {
           stage = Shallow;
           // Proxies restrict the raster only. A cut resolve is one site per chunk.

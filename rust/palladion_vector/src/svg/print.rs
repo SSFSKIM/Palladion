@@ -94,6 +94,9 @@ impl Document {
             if node.blend != Blend::Normal {
                 let _ = write!(out, "; blend {}", node.blend);
             }
+            if node.hidden.is_some() {
+                out.push_str("; hidden");
+            }
             out.push('\n');
             stack.extend(node.children.iter().rev().map(|&c| (c, depth + 1)));
         }
