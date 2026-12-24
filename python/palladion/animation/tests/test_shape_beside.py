@@ -376,3 +376,32 @@ def test_and_a_way_that_its_updater_would_drop_is_refused(film, y) -> None:
         return
     ev = film(s)
     assert np.allclose(boxes(ev, last(ev)), [[.5, -.5, 1.5, .5]], atol=1e-3)
+
+
+@pytest.mark.parametrize("order", (0, 1))
+@pytest.mark.parametrize("how", (P.Transform, P.ReplacementTransform))
+def test_a_paint_given_on_the_instant_of_a_change_without_time_stays(film, how, order) -> None:
+    s, a, b = P.Scene(fps=10), sq(-2., color=P.BLUE), ci(1., color=P.RED)
+    s.add(a)
+    of = a if how is P.Transform else b
+    its = [how(a, b, run_time=0.), of.animate(run_time=0.).set_fill(P.GREEN, .5)]
+    s.play(*its[::-1] if order else its)
+    ev = film(s)
+    ((_, _, look),) = ink(ev, last(ev))
+    assert np.allclose(look[:7], [*rgb(P.GREEN), .5, *rgb(P.RED)])
+
+
+@pytest.mark.parametrize("move", (lambda m: m.animate.shift(P.RIGHT), lambda m: P.Rotate(m, 1.), lambda m: m.animate.move_to(P.DOWN)))
+@pytest.mark.parametrize("wait", (0., .2))
+def test_a_placement_without_time_after_a_moved_replacement_is_by_where_it_stands(film, move, wait) -> None:
+    a, new, b = sq(-3., -2.), P.Rectangle(width=2., height=1.).shift((0., 2., 0.)), sq(3., -1., .3)
+    s = P.Scene(fps=10)
+    s.add(a, b)
+    s.play(P.ReplacementTransform(a, new), move(new), run_time=.4)
+    if wait:
+        s.wait(wait)
+    s.play(b.animate(run_time=0.).next_to(new, P.UP, buff=.25))
+    ev = film(s)
+    k = last(ev)
+    (of,), (at,) = boxes(ev, k, new), boxes(ev, k, b)
+    assert np.allclose([(at[0] + at[2]) / 2, at[1]], [(of[0] + of[2]) / 2, of[3] + .25], atol=1e-6)

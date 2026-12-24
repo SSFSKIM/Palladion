@@ -983,6 +983,9 @@ class Shapes:
                     return None
                 continue
             (start, end), (a, b) = span, mine
+            if start == end == a == b and not (w := c.item_of.get(id(iv))) is shape.item and w is not None and not (
+                    c.before(w, shape.item) or c.before(shape.item, w)):
+                return None  # neither takes time: what is given beside the change stays
             if start >= b or end <= a or start == end == a:
                 continue
             if start <= a:
