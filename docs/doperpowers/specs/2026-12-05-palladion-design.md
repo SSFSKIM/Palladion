@@ -8,7 +8,12 @@ Palladion is an **automated AI-studio rendering and compositing backend** author
 
 After Palladion is built, an automated studio pipeline authors a video as a declarative script, iterates on it in about one second (lint plus contact sheet), materializes conditioned AI assets under spend control and a lockfile, and renders narrated 4K60 masters on local Apple Silicon Macs and headless Linux GPU nodes, with rented NVIDIA nodes carrying path-traced finals and large bakes, re-rendering only the frames an edit changed.
 
-The owner's co-primary priorities are **rendering speed** and **visual quality**, both pushed continuously along the speed–quality frontier with no pass/fail cutoff (measured on pinned workloads and tracked on every merge). Do not silently sacrifice one for the other, and when a real trade-off exists between them, try to keep both sides available as selectable options rather than locking in one. The next priority is **visual correctness**. A phase that proves pixel exactness and ships no real video has not met its purpose.
+The owner's three priorities are pushed together, and the ceiling of each keeps rising: **visual expression** (the range and richness of what a video can show; examples, not a limit: drawn form, light and shadow, reflections, indirect light, refraction, shafts of light, materials, depth and camera, timing), **picture quality** (how good it looks, in motion), and **rendering speed**.
+- The highest level comes first, and every level is made fast. The engine always offers the highest expression and quality we can build, and speed means the fastest rendering at each level, the highest included. Quality is never what fits into the time left over. Speed-priority options are provided beside it, stated with what they give up.
+- Bring any non-trivial conflict whose resolution would be hard to reverse to the owner, with the detailed context they need to make the call. Where the answer is obvious, keep the expression and the picture as the default and the faster form as an option, and report it.
+- Visual correctness comes next, as a floor: what an author asked for is drawn without an error anyone can see.
+
+None has a pass/fail cutoff; speed is measured on pinned workloads and tracked on every merge. A phase that proves pixel exactness and ships no real video has not met its purpose.
 
 **Assumptions about the authoring agents** (owner, 2026-12-06):
 - **Code:** the agents that write Palladion scripts write code better than the best human expert. The design does not defend against their incompetence, and a mechanism whose only reason is that the author might write careless or hostile code needs another reason to exist.

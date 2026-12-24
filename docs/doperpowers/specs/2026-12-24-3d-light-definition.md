@@ -46,6 +46,18 @@ Light arrives once: no surface lights another *(choice)*. All light is multiplie
 - A surface whose image gives it an alpha is judged point by point: where opacity times alpha is 1 it is opaque, in a hole that a limit cuts there is nothing, elsewhere it is see-through.
 - Display-referred surfaces are in no light's way.
 
+## What a surface mirrors (coming)
+
+Agreed by `3d-light`, `Palladion-advisor` and `C9` on 2026-12-24. **Today's pictures are judged by the rest of this page,** in which a mirrored direction that meets a solid is black, until the engine draws this; the exact renderer draws it behind a switch first, so that the engine has a target.
+
+Along a direction `l` of the mirrored part, `mirrored · B(v)`, comes the light of what is met on the way, laid on one another as see-through surfaces are, and the sky's only by what all of it lets through. Along that direction the fill gives nothing by the same share: it stood for this light. The matte part is unchanged.
+
+- *A thing met at `y` sends towards `x`* the `L` that the rest of this page gives: emission, its matte light, and its own mirrored part of the lamps, of the sky where that is open, and of the fill by the rule above, which there stands for the light that is not followed further. So there is one mirrored step.
+- *It is seen from `x`:* the direction `v` at `y` is towards `x`, its side facing `x` is the one shaded, and its images (colour, roughness, bent normals, holes) count as for the eye. One that is not `double_sided` is met from behind too, as it blocks the sky. An occlusion image at `x` takes its share off this light as off the sky's.
+- *What is met:* solids, cards and glows, whether they cast a shadow or not. Annotations (axes, grids, lines, labels and text that stand by themselves in the world) are not, unless their author says so; what is drawn on a card is the card's. (A package cannot say which is which yet; until it can, the exact renderer refuses a frame with 2D in the world here, by name.) Each is dimmed and layered by its opacity or its content's alpha. A card that the scene lights brings its lit light, as paper; **a thing that the scene does not light brings the colour that the eye sees,** display-linear with white at 1 after the exposure, times its cover, and goes through the look with the metal that mirrors it. A glow or a haze as a density brings its integral along the ray, once densities are on this page. A see-through solid gives its own light by its opacity and then what lies behind it on the straight line, without refraction.
+- *At any roughness:* wide lobes mirror their neighbours as polished ones do. Where the engine fades this out as the lobe widens, and where it leaves out cards and densities, that is an approximation whose size the exact picture states.
+- The lamps' own highlights at `x` stay as they are, by what is in the lamps' way.
+
 ## See-through surfaces
 
 Along a ray from the camera the surfaces are met in their true order. Each gives `opacity · L` and lets `1 − opacity` of what is behind it through, its highlight included in what its opacity scales *(choice; glass and water with a coat of their own come later, under "Water and glass" in the 3D light design)*. A display-referred surface gives its own colour in place of `L`, into `O` and not into `S`. Surfaces at the same depth lie in the order of `I4`'s `(depth, draw, sub-element)`. Behind all of them is the background, in `O`.
@@ -59,3 +71,12 @@ As `C12-cards` states them (2026-12-24). A card's content is evaluated where the
 - *It casts nothing today:* no card, opaque or not, is in a lamp's, the sky's or the fill's way, which is the one exception to "every opaque surface" above. By design it will cast where its author says `casts_shadows`, in the shape of its content's alpha.
 - *A display-referred card* gives its colour unlit, as display-linear light in `O`, in its order and depth as any surface.
 - Paths of one card tie in depth and lie in paint order.
+
+## The lens
+
+As `C4-frame-output` states it (2026-12-24, `c4/world-layers`; no picture is judged by it yet). A perspective camera's `Aperture` is the diameter of its lens in units, 0 for none; `FocusDistance` is how far ahead of the eye it is sharp, along the view's axis, and counts as the near clip where it is less.
+
+- The lens is an even, round disc about the eye, parallel to the picture. A pixel's rays start on it and pass through the point of the plane of focus that the ray from the eye would meet. So a thing at depth `z` under focus `s` has a disc of `A · K · |z − s| / (z · s)` on the screen, `K = (H / 2) / tan(fov / 2)`. No blades, no darkening or squeezing towards the corners, and no change of brightness; `LensShift` moves the picture and leaves the disc.
+- Everything that stands in the world goes through it: solids, glass, cards, text in the world, and flat layers with a distance, each at its anchor's depth facing the picture. What is flat or fixed to the frame does not.
+- Each ray meets what is see-through where it passes, takes its cover and colour there and goes on, so two soft layers hide each other by the place on the lens.
+- The mean over lens and shutter together is of light, not clamped, `S` through the look afterwards and `O` beside it. The engine holds a disc to 0.32 of the picture's height; this page does not.
