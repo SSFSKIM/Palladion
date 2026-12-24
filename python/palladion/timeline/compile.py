@@ -2576,7 +2576,7 @@ class Compiler(PresenceMixin):
         recs = [(leaf, end) for leaf, by, end, _ in self.written.get((id(node), prop), ())
                 if leaf is not at and by != (at,) and not self.before(at, leaf)]
         since = [r for r in recs if all(clock.le(b, _Pt(r[0], "start")) for _, clock, b, _ in steps)]
-        since.sort(key=lambda r: sum(1 for o in since if o is not r and self.before(o[0], r[0])))
+        since = sorted(since, key=lambda r: sum(1 for o in since if o is not r and self.before(o[0], r[0])))
         chain = [*(r for r in recs if r not in since), *since, (at, None)]
         if not since or not all(self.before(r[0], since[0][0]) for r in chain[:-len(since) - 1]) or not all(
                 a[0] is b[0] or self.before(a[0], b[0]) for a, b in zip(since, chain[-len(since):])):
@@ -2632,7 +2632,7 @@ class Compiler(PresenceMixin):
             for j, b, _ in before[i + 1:]:
                 if a is not b and not self.before(a, b) and not self.before(b, a):
                     return None
-        before.sort(key=lambda r: sum(1 for o in before if o[1] is not r[1] and self.before(o[1], r[1])))
+        before = sorted(before, key=lambda r: sum(1 for o in before if o[1] is not r[1] and self.before(o[1], r[1])))
         for _, _, end in before:
             if end is None:
                 return None

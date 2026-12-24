@@ -680,6 +680,9 @@ class PresenceMixin:
                 elif len(comes) < len(nodes):  # some are there already: all in their own order
                     placements.remove(comes[id(n)])
                     placements.append(comes[id(n)])
+        def gone(n: Node) -> bool:
+            return id(n) in events and not events[id(n)].events[-1].value
+
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
             for h, source in of(item, "replaces"):  # the source leaves as the handle takes its slot
                 # a source drawn inside an owner leaves alone; the handle takes the owner's slot
@@ -708,9 +711,15 @@ class PresenceMixin:
                 introduce(h, item, start_iv, "start", start_order, source)
             for h in comes_on(item):
                 for n in self._nodes_at(item, h):
-                    if not here_at(top_of(n), (self.item_of[id(start_iv)], "start", start_order)) or top_of(n) is not n \
-                            and id(n) in events and not events[id(n)].events[-1].value:
+                    if not here_at(top_of(n), (self.item_of[id(start_iv)], "start", start_order)) or top_of(n) is not n and gone(n):
                         introduce(n, item, start_iv, "start", start_order)
+                        continue
+                    stack = [*n.children]  # and what of it had been put away by itself
+                    while stack:
+                        if gone(m := stack.pop()):
+                            introduce(m, item, start_iv, "start", start_order)
+                        else:
+                            stack.extend(m.children)
             # what fades into another's place: what it brings on lies directly over that one, and leaves its order alone
             whose = getattr(item, "_takes_place_of", lambda: None)()
             brought = of(item, "introduces")
@@ -787,10 +796,11 @@ class PresenceMixin:
                     top.visible = 0.0
             targets[nid] = self.presence_target(n, authored[nid], id(n) in self.present or nid in with_owner)
         self._keep_ends()
-        # Members of a frame-only owner that nothing introduces stay off.
+        # Members of a frame-only owner that nothing introduces stay off; what a change of shape draws there goes by its
+        # choice (`Shapes.plan`).
         for oid in frame_only:
             for c in nodes[oid].children:
-                if id(c) not in own and id(c) not in self.present:
+                if id(c) not in own and id(c) not in self.present and c.type_name != "Unpaired":
                     c.visible = 0.0
         # Keep proof of a sole departure for live owner reads (no return).
         departures = self.__dict__["_tree_departures"] = {}

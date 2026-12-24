@@ -691,8 +691,11 @@ class _Before:
                                      move=self._read_before(move, lambda r: True) if move else ()))
 
     def _read_before(self, exprs, which, but=None) -> tuple:
+        shapes = self.compiler.__dict__.get("shapes")
+        ways = () if shapes is None else shapes.ways  # what holds one is written at this instant, from what it finds
+
         def leaf(e):
-            if e.op == X.Op.Read and which(e.owner) and self._reached(e.owner, but, set()):
+            if e.op == X.Op.Read and which(e.owner) and id(e.owner.node) not in ways and self._reached(e.owner, but, set()):
                 r = e.owner
                 node = self._copy(r)
                 return X.read(replace(r, node=node, frame=r.frame and self.copies[id(r.frame)]))
@@ -787,6 +790,11 @@ class _Before:
         pairs = list(zip(_subtree(top), _subtree(copy), strict=True))
         within = {id(old): new for old, new in pairs}
         self.copies.update(within)
+        shapes = self.compiler.__dict__.get("shapes")
+        for old, new in pairs if shapes is not None else ():  # and what stands for it where it has become nothing
+            if (first := shapes.copied(old, new, self.copies)) is not None and id(first) not in self.copies \
+                    and self._reached(r := N.ReadTarget(first, "anchor_box", Node.translation.pid, 0, False), None, set()):
+                self._copy(r)
         self._kept_for(within.values())
         self._holder(top.parent).add(copy)
         for pose in list(core._layout_poses):
