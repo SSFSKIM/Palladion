@@ -143,10 +143,17 @@ Order::Order(const World& world, const std::vector<std::optional<Stance>>& stanc
     if (!layers[k].leans() || layers[k].ground || !stances[k]) continue;
     place[k] = grounds_.size();
     Ground g{{}, &*stances[k], layers[k].painted, 0};
+    // Of all whose ground is already there, the one painted first is next.
+    std::vector<std::size_t> left;
     for (std::size_t l = 0; l < layers.size(); ++l)
-      if (l != k && layers[l].leans() && ground_of[l] == k) g.layers.push_back(l);
-    std::sort(g.layers.begin(), g.layers.end(), [&](std::size_t a, std::size_t b) { return layers[a].painted < layers[b].painted; });
-    g.layers.insert(g.layers.begin(), k);
+      if (l != k && layers[l].leans() && ground_of[l] == k) left.push_back(l);
+    std::sort(left.begin(), left.end(), [&](std::size_t a, std::size_t b) { return layers[a].painted < layers[b].painted; });
+    g.layers.push_back(k);
+    while (!left.empty()) {
+      const auto next = std::find_if(left.begin(), left.end(), [&](std::size_t l) { return std::find(g.layers.begin(), g.layers.end(), *layers[l].ground) != g.layers.end(); });
+      g.layers.push_back(*next);
+      left.erase(next);
+    }
     g.scale = std::fabs(g.stance->nearness[2]) + std::fabs(g.stance->nearness[0]) * world.width + std::fabs(g.stance->nearness[1]) * world.height;
     grounds_.push_back(std::move(g));
   }

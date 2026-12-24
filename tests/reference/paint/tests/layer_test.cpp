@@ -513,6 +513,65 @@ TEST(LayersOnPlanes, AGroundThatShowsNothingHasItsPlaceInPaintOrder) {
   }
 }
 
+TEST(LayersOnPlanes, PaintOrderHoldsButNothingLiesUnderItsGround) {
+  struct Sheet {
+    int on;  // -1: the floor itself
+    double high;
+    std::array<double, 3> color;
+  };
+  // Each is a box about the plan's middle, as high as said; the pixels at 0, 1.25, 1.75 and 2.5 tell who is seen there.
+  const auto seen = [](const std::vector<Sheet>& sheets, const std::vector<int>& painted, bool clear) {
+    Film f;
+    const auto group = f.s.group(f.view);
+    std::vector<std::uint32_t> node(sheets.size());
+    for (int k : painted) node[std::size_t(k)] = sheets[std::size_t(k)].on < 0 ? f.on_plane(kInPlan, 10, kFoot, about_x(-M_PI / 2)) : f.s.group(f.view);
+    for (std::size_t k = 0; k < sheets.size(); ++k) {
+      if (sheets[k].on >= 0) {
+        f.s.base(node[k], P::WorldChoice, constant({1}));
+        S::WorldLayerT& e = f.plane(node[k], kInPlan);
+        e.on = node[std::size_t(sheets[k].on)], e.on_as = S::OnLayer::Lies;
+      } else if (clear) {  // in a clear group that is painted before all
+        f.s.pkg->composition->nodes[node[k]]->parent = std::int32_t(group);
+        f.s.base(group, P::Opacity, constant({0}));
+      }
+      f.box(node[k], 0, 0, 3, sheets[k].high, 1, sheets[k].color);
+    }
+    const FlatFrame at = f.draw(0);
+    std::string out;
+    for (const double y : {0., 1.25, 1.75, 2.5}) {
+      const P2 q = Hand{}.seen(on_floor({0.1, y}));
+      const float* c = &at.rgb[std::size_t(int(90 - kUnit * q.y) * 320 + int(160 + kUnit * q.x)) * 3];
+      out += c[0] > 0.5F ? (c[1] > 0.5F ? (c[2] > 0.5F ? 'w' : 'y') : 'r') : c[1] > 0.5F ? 'g' : c[2] > 0.5F ? 'b' : '-';
+    }
+    return out;
+  };
+  const std::array<double, 3> white{1, 1, 1}, yellow{1, 1, 0};
+  // A floor, a rug on it, a mat on the rug, a poster on the floor, letters on the rug.
+  const std::vector<Sheet> all{{-1, 20, white}, {0, 3, kBlue}, {1, 2, kGreen}, {0, 1.5, yellow}, {1, 1, kRed}};
+  for (const bool clear : {false, true}) {
+    EXPECT_EQ(seen(all, {0, 1, 2, 3, 4}, clear), "rygb") << "as they are painted, whatever lies on what";
+    EXPECT_EQ(seen(all, {4, 2, 1, 3, 0}, clear), "yygb") << "the floor, the rug, all that waited for it, the poster " << clear;
+    EXPECT_EQ(seen(all, {1, 2, 3, 0, 4}, clear), "rygb") << "all wait for the floor, and then go as they are painted " << clear;
+    EXPECT_EQ(seen(all, {0, 2, 3, 1, 4}, clear), "rggb") << "the mat comes when its rug does, and so after the poster " << clear;
+  }
+}
+
+TEST(LayersOnPlanes, WhoStandsOnWhatIsOnNoPlaneStandsByHimself) {
+  for (const bool flat : {false, true}) {
+    Film f;
+    const auto floor = f.on_plane(kInPlan, 10, kFoot, about_x(-M_PI / 2)), boy = f.layer(10);
+    f.box(floor, 0, 0, 1, 1, 1, kGreen);
+    f.box(boy, 0, -2.5, 1, 1, 1, kRed);
+    f.s.pkg->composition->nodes[boy]->world[0]->on = floor;
+    // From frame 5 on the floor is a flat drawing, or an upright layer.
+    const auto off = f.after(5);
+    if (!flat) f.plane(floor, S::LayerPlane::Upright, {}, off);
+    f.s.tween(floor, P::WorldChoice, off, constant({1}), constant({flat ? 0. : 2.}));
+    const FlatFrame at = f.draw(6);
+    EXPECT_NEAR(double(at.rgb[std::size_t(int(90 + kUnit * 3.2) * 320 + 160) * 3]), 1, 1e-6) << flat;
+  }
+}
+
 TEST(LayersOnPlanes, WhoStandsOnTheFloorIsWholeBeforeIt) {
   for (const bool stands : {false, true}) {
     Film f;

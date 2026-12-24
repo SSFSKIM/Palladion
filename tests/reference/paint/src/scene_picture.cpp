@@ -1118,7 +1118,7 @@ struct Maker {
     const std::size_t f = faded.size(), l = layered.size();
     if (own || left != 1) {
       left = std::clamp(left, 0.0, 1.0);
-      if (!(left > 0)) return;
+      if (!(left > 0)) return hidden(i);
       Group g;
       g.parent = group;
       g.node = i;
@@ -1245,7 +1245,7 @@ struct Maker {
       if (g.blend == Blend::Atop && group == 0 && (of == Of::Flat || of == Of::Screen)) g.blend = Blend::Normal;
       if (fades(i)) g.opacity = std::clamp(g.opacity, 0.0, 1.0) * std::clamp(opacity_of(i), 0.0, 1.0);
       finite_or_refuse(i, {g.opacity}, "a group's opacity");
-      if (!(g.opacity > 0)) return;
+      if (!(g.opacity > 0)) return hidden(i);
       if (fades(i))
         for (std::uint32_t k : fading(i)) faded.push_back(k);
       layered.push_back(i);
@@ -1449,7 +1449,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
 
   std::vector<standing::Place> places;                  // of the upright ones
   std::vector<WorldLayer> upright, leaning;
-  std::vector<std::optional<std::uint32_t>> stand, lie;  // the nodes on whose planes they do
+  std::vector<std::optional<std::uint32_t>> stand, lie;  // the node on whose plane they do, and that on which they do
   const auto nine = [](const Affine& m) { return Nine{m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1}; };
   const auto lens = [&](double unit) {
     const auto l = layers.lens(middle);
@@ -1554,7 +1554,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
     lies_on_them.traced.insert(lies_on_them.traced.end(), m.out.traced.begin(), m.out.traced.end());
     lies_on_them.traced_times = std::max(lies_on_them.traced_times, large * m.out.traced_times);
     l.picture = std::make_shared<const Picture>(std::move(m.out));
-    (leans ? lie : stand).push_back(ground == i ? std::nullopt : ground);
+    (leans ? lie : stand).push_back(leans ? layers.lies_on(i) : ground);
     if (!leans) places.push_back(layers.place(i, seen->z, middle));
     (leans ? leaning : upright).push_back(std::move(l));
   }
@@ -1575,6 +1575,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
       for (std::size_t n = 0; n < 3; ++n)
         bare.plane->seen[n] = product(nine(flat_ones.frame), layers.plane_seen(bare.node, layers.smeared(bare.node) ? scenes[n] : middle));
       bare.painted = painted_at(bare.node);
+      grounds.push_back(layers.lies_on(bare.node));
       all.push_back(std::move(bare));
     }
     all[k].ground = g;
