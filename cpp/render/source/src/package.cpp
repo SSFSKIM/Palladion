@@ -202,7 +202,20 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   auto roots = roots_;
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
-  auto built = graph::build_today(*description, *registry_, roots);
+  const auto& brought_shaders = brought.shaders;
+  std::string wrong;  // what a shader asks for and is not made
+  const graph::PassesOf passes = [&](const scene::ShaderCall& call) {
+    if (!brought_shaders || !wrong.empty()) return graph::ShaderPasses{};
+    try {
+      const auto all = brought_shaders->passes(call, settings.output_width, settings.output_height, description->view->frame_size[1]);
+      return all ? graph::ShaderPasses{std::uint32_t(all->each.size()), all->sized} : graph::ShaderPasses{};
+    } catch (const std::runtime_error& e) {
+      wrong = e.what();
+      return graph::ShaderPasses{};
+    }
+  };
+  auto built = graph::build_today(*description, *registry_, roots, passes);
+  if (!wrong.empty()) return refuse(wrong);
   if (!built.graph) {
     std::string why = "graph construction failed";
     for (const auto& error : built.errors) why += "\n" + error.to_string();
@@ -242,7 +255,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (data.view) result->residents = data.view->residents();
     else if (asked) result->residents = store_->request(also);
     if (!description->effects.empty())
-      data.shaders = std::make_shared<const package::FrameData>(*description, shaders, result->residents, asked ? result->residents->size() - asked : 0, *store_);
+      data.shaders = std::make_shared<const package::FrameData>(*description, shaders, result->residents, asked ? result->residents->size() - asked : 0, *store_, {settings.output_width, settings.output_height});
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),

@@ -28,7 +28,7 @@
 // 6. A stochastic kernel takes the wrapper's seed (every eval receives it: PackagePush.seed, the node's seed) and has no
 //    other source of variation. The node's seed is the first four bytes of the node's hash, little-endian: the same in
 //    the separate and the fused form, independent of the preset, mixing in nothing else (the design's B19, stated for
-//    package kernels). A repeated kernel varies by its pass index, which the repeat block carries.
+//    package kernels). A kernel of several passes (palladion.shader's IFramePasses, IDataPasses) is given its pass too.
 // A package kernel may be `keep` only: the engine passes ids through it.
 module package;
 

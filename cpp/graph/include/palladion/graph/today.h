@@ -27,6 +27,7 @@
 // form, so on today's content the frame key's equal classes match ir::frame_key's in both directions.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <set>
 
@@ -69,14 +70,23 @@ std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s);
 /// each pixel alone and from those round it, and the texture one makes, a kind for each form it may be stored in.
 inline constexpr char kPackageEffect[] = "package.effect", kPackageFilter[] = "package.filter";
 const char* package_texel_kind(schema::TexelFormat f);
+/// How a call is made at an output's size (package::Package::passes says it): how many passes a shader that has several
+/// runs, 0 for one that runs once, and whether each gives its picture a size of its own.
+struct ShaderPasses {
+  std::uint32_t count = 0;
+  bool sized = false;
+};
+using PassesOf = std::function<ShaderPasses(const scene::ShaderCall&)>;
 /// Whether a call's values are read from memory, as they and its handles are more than a pushed block has room for
 /// (cpp/shaderc/src/wrapper.h block_of).
-bool package_values_in_memory(const scene::ShaderCall& call);
-/// A call's parameters, in its kind's order: its hash, whether its values are in memory, and a texture's extent.
-Params package_params(const scene::ShaderCall& call);
+bool package_values_in_memory(const scene::ShaderCall& call, bool repeats);
+/// A call's parameters, in its kind's order: its hash, then what follows from it and the output (derived): whether its
+/// values are in memory, its passes, and whether those have sizes; and a texture's extent.
+Params package_params(const scene::ShaderCall& call, const ShaderPasses& passes);
 
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
-/// composite, in the description's order, and the picture is the last one's.
-BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {});
+/// composite, in the description's order, and the picture is the last one's. Without `passes` every shader runs once, which
+/// changes no hash.
+BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {}, const PassesOf& passes = {});
 
 }  // namespace palladion::graph

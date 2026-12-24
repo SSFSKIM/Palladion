@@ -81,12 +81,24 @@ public struct FramePoint {
     public int2 pixel;       // from the upper left
     public int2 extent;      // the frame, in pixels
 
+    // Where it is for Texels.sample: (0, 0) to (1, 1) from the frame's upper left corner.
+    public property float2 uv {
+        get { return (float2(pixel) + 0.5) / float2(extent); }
+    }
+
     // For the engine: `height` is the frame's, in its units.
     public __init(int2 pixel, int2 extent, float height) {
         this.pixel = pixel;
         this.extent = extent;
         this.step = height / float(extent.y);
         this.position = (float2(pixel) + 0.5 - 0.5 * float2(extent)) * float2(step, -step);
+    }
+    // Of a pass whose picture has another size than the `frame`, and perhaps not quite its shape.
+    public __init(int2 pixel, int2 extent, int2 frame, float height) {
+        this.pixel = pixel;
+        this.extent = extent;
+        this.step = height / float(extent.y);
+        this.position = ((float2(pixel) + 0.5) / float2(extent) - 0.5) * height * float2(float(frame.x) / float(frame.y), -1.0);
     }
 }
 
@@ -119,6 +131,71 @@ public struct FrameIn {
 public interface IFrameFilter {
     associatedtype Params;
     static float4 eval(Params p, FramePoint at, FrameIn frame, uint seed);
+}
+
+// ---- Several passes -------------------------------------------------------------------------------------------------
+
+// A shader may run several times over, each pass reading what the pass before it wrote, all of it: a wide blur or a glow, a
+// flood of distances, a pattern that grows or flows. `passes` says how often, from the values and from the size of what
+// is made. The last pass gives the shader's result. What the others write is for the next one alone and may hold
+// anything, in as many bits as the result has; a frame's has 16 a number, which tells no two pixels apart past 2048, so keep how far a
+// thing is and not where.
+public static const int kMostPasses = 4096;
+
+public struct Pass {
+    public int index;  // from 0
+    public int count;
+    public property bool first { get { return index == 0; } }
+    public property bool last { get { return index == count - 1; } }
+    public __init(int index, int count) { this.index = index; this.count = count; }
+}
+
+// A picture a pass reads.
+public struct Texels<T : ITexelElement> {
+    internal DescriptorHandle<Texture2D<T>> texture;
+    public int2 extent;  // 0 for the one before a data shader's first pass, which reads as 0
+
+    // For the engine.
+    public __init(DescriptorHandle<Texture2D<T>> texture, int2 extent) {
+        this.texture = texture;
+        this.extent = extent;
+    }
+    // Beyond the edge, the nearest one within.
+    public T load(int2 texel) {
+        T v = T(T.Element(0));
+        if (extent.x > 0) v = texture.Load(int3(clamp(texel, int2(0), extent - 1), 0));
+        return v;
+    }
+    // Between texels, (0, 0) to (1, 1) from the upper left corner; not of whole numbers.
+    public T sample(Sampler sampler, float2 uv) {
+        T v = T(T.Element(0));
+        if (extent.x > 0) v = texture.SampleLevel(sampler, uv, 0.0);
+        return v;
+    }
+}
+
+// The whole frame. `before` is the frame too in the first pass. It states no reach.
+public interface IFramePasses {
+    associatedtype Params;
+    // `extent` is the frame, in pixels, and `step` a pixel's side in the frame's units.
+    static int passes(Params p, int2 extent, float step);
+    static float4 eval(Params p, FramePoint at, Pass pass, Texels<float4> before, Texels<float4> frame, uint seed);
+}
+
+// A texture. `extent` is the pass's own.
+public interface IDataPasses {
+    associatedtype Params;
+    associatedtype Texel : ITexelElement;
+    static int passes(Params p, int2 extent);
+    static Texel eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<Texel> before, uint seed);
+}
+
+// Beside either: the size of what a pass writes, for one that shrinks a picture and grows it again. It is asked for all
+// but the last, whose size is the result's, `extent`; with it a shader has kMostSizedPasses at most.
+public static const int kMostSizedPasses = 64;
+public interface IPassSize {
+    associatedtype Params;
+    static int2 size(Params p, Pass pass, int2 extent);
 }
 
 // ---- A 2D paint --------------------------------------------------------------------------------------------------------

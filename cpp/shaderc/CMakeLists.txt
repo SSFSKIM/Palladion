@@ -1,11 +1,12 @@
 # cpp/shaderc/ — C12 N6: the compiler of a package's shaders.
-#   pld_shaderc_code   what the engine reads of compiled code: the scan and the runner (no compiler in it)
+#   pld_shaderc_code   what the engine reads of compiled code: the scan, the runner, and how often a shader runs (no
+#                      compiler in it)
 #   pld-shaderc        the process that holds the Slang compiler (build/<preset>/bin, beside palladiond)
 #   pld_shaderc        the client the build job links, which starts and asks it
 find_package(flatbuffers CONFIG REQUIRED)
 find_package(slang CONFIG REQUIRED PATHS "${PALLADION_ENV_SLANG_DIR}" NO_DEFAULT_PATH)
 
-pld_library(pld_shaderc_code SOURCES src/spirv.cpp src/loops.cpp src/run.cpp)
+pld_library(pld_shaderc_code SOURCES src/spirv.cpp src/loops.cpp src/run.cpp src/passes.cpp)
 target_include_directories(pld_shaderc_code SYSTEM PRIVATE "${PALLADION_ENV_VULKAN_SDK}/include")
 
 set(_schema "${CMAKE_CURRENT_SOURCE_DIR}/schema/shaderc.fbs")

@@ -207,6 +207,7 @@ bool well_formed(const NodeKind& k, std::string* error) {
       if (p.name == k.params[b].name) return fail("two parameters named '" + p.name + "'");
     if (p.type == ParamType::F32 && (p.count == 0 || p.count > kMaxFloats))
       return fail("parameter '" + p.name + "' has " + std::to_string(p.count) + " floats");
+    if (p.derived && !p.shape) return fail("parameter '" + p.name + "' is derived and no shape parameter");
     if (p.type == ParamType::Enum && p.values.empty()) return fail("enum parameter '" + p.name + "' lists no value");
   }
   for (const PortDecl& port : k.inputs)

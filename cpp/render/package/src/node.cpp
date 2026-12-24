@@ -36,9 +36,15 @@ void require(bool ok, const std::string& error) {
   if (!ok) throw std::logic_error("package shaders: " + error);
 }
 
-ParamDecl param(const char* name, ParamType t, bool shape = false) {
+ParamDecl param(const char* name, ParamType t) {
   ParamDecl p;
-  p.name = name, p.type = t, p.shape = shape;
+  p.name = name, p.type = t;
+  return p;
+}
+/// What follows from the call and the output's size.
+ParamDecl derived(const char* name) {
+  ParamDecl p = param(name, ParamType::U32);
+  p.shape = p.derived = true;
   return p;
 }
 PortDecl textures() {
@@ -47,7 +53,7 @@ PortDecl textures() {
   p.list = true;
   return p;
 }
-enum Param : std::uint32_t { kCall, kInMemory, kWidth, kHeight };
+enum Param : std::uint32_t { kCall, kInMemory, kPasses, kSized, kWidth, kHeight };
 
 const regions::FrameContext& context(const void* frame) { return regions::FrameContext::from(frame); }
 const FrameData& data_of(const void* frame) {
@@ -66,6 +72,7 @@ struct Impl {
   std::shared_ptr<const Package> package;
   std::vector<std::int64_t> pipeline;  // by the shader's place in the package, or -1
   bool picture = false;                // it reads the frame's
+  gpu::Format format = gpu::Format::RGBA16Float;  // what it writes, in each pass
 };
 
 /// The registry may be of several packages, and the frame's data is of its own.
@@ -86,38 +93,75 @@ Cost cost(gpu::DeviceClass cls) {
   return c;
 }
 
+std::uint32_t number(const NodeShape& s, const char* name) {
+  const Value* v = s.param(name);
+  return v ? v->u : 0;
+}
+/// Where the passes that are not the last write: the place among the node's textures.
+std::uint32_t scratch_of(std::uint32_t pass, bool sized) { return sized ? pass : pass % 2; }
+std::string numbered(const char* name, std::uint32_t pass) { return std::string(name) + "." + std::to_string(pass); }
+
 Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Impl& im) {
   using enum gpu::Access;
   const NodeShape& s = shapes[0];
-  const bool in_memory = s.param("in_memory") && s.param("in_memory")->u;
+  const bool in_memory = number(s, "in_memory"), sized = number(s, "sized");
+  const std::uint32_t passes = std::max(number(s, "passes"), 1u), scratch = in_memory ? 1 : 0;
   Fragment f;
-  PassTemplate p;
-  p.name = s.kind;
-  p.kind = gpu::PassKind::Compute;
-  const std::uint32_t list = im.picture ? 1 : 0;
-  if (im.picture) p.uses.push_back({SlotRef::input(0), Read, gpu::kStageCompute});
-  for (std::size_t e = 0; e < s.inputs[list].size(); ++e) p.uses.push_back({SlotRef::input(list, std::int32_t(e)), Read, gpu::kStageCompute});
-  p.uses.push_back({SlotRef::output(), Write, gpu::kStageCompute});
   if (in_memory) {
     f.cpu = true;
     f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
-    p.uses.push_back({SlotRef::own(0), Read, gpu::kStageCompute});
-  } else {
-    p.flags = gpu::kPassNoAddress;
   }
-  p.cost = cost(pc.device_class);
-  p.cut = CutAxis{"rows", kFinest, std::nullopt};
-  f.passes = {std::move(p)};
+  for (std::uint32_t k = 0; k < (sized ? passes - 1 : std::min(passes - 1, 2u)); ++k) {
+    SlotTemplate t;
+    t.role = numbered("pass", k);
+    t.kind = gpu::SlotKind::Texture;
+    t.format = im.format;
+    t.usage = gpu::kTexStorage | gpu::kTexSampled;
+    f.slots.push_back(std::move(t));
+  }
+  f.passes.reserve(passes);
+  for (std::uint32_t k = 0; k < passes; ++k) {
+    PassTemplate p;
+    p.name = passes > 1 ? numbered(s.kind.c_str(), k) : s.kind;
+    p.kind = gpu::PassKind::Compute;
+    const std::uint32_t list = im.picture ? 1 : 0;
+    if (im.picture) p.uses.push_back({SlotRef::input(0), Read, gpu::kStageCompute});
+    for (std::size_t e = 0; e < s.inputs[list].size(); ++e) p.uses.push_back({SlotRef::input(list, std::int32_t(e)), Read, gpu::kStageCompute});
+    if (k) p.uses.push_back({SlotRef::own(scratch + scratch_of(k - 1, sized)), Read, gpu::kStageCompute});
+    p.uses.push_back({k + 1 < passes ? SlotRef::own(scratch + scratch_of(k, sized)) : SlotRef::output(), Write, gpu::kStageCompute});
+    if (in_memory) {
+      p.uses.push_back({SlotRef::own(0), Read, gpu::kStageCompute});
+    } else {
+      p.flags = gpu::kPassNoAddress;
+    }
+    p.cost = cost(pc.device_class);
+    p.cut = CutAxis{"rows", kFinest, std::nullopt};
+    if (sized) {  // by counts of its own: the lowering's are the whole picture's
+      std::erase_if(p.cost->counts, [](const auto& c) { return c.name == graph::kTexels; });
+      for (auto& c : p.cost->counts) c.name = numbered(c.name.c_str(), k);
+      p.cut->extent = numbered("rows", k);
+    }
+    f.passes.push_back(std::move(p));
+  }
   return f;
 }
 
 /// What cost() is charged by. Each row is alike, so none is dearer than the counts' share of it.
-std::vector<Count> counts(const Shader& shader, std::uint32_t width, std::uint32_t height) {
-  const auto of = [&](const char* name, std::uint64_t each) {
-    const std::uint64_t row = std::min(each, (std::uint64_t(1) << 52) / width / height) * width;
-    return Count{name, row * height, row};
+std::vector<Count> counts(const Shader& shader, const Passes* passes, std::uint32_t width, std::uint32_t height) {
+  const auto of = [](std::string name, std::uint64_t each, std::uint32_t w, std::uint32_t h) {
+    const std::uint64_t row = std::min(each, (std::uint64_t(1) << 52) / w / h) * w;
+    return Count{std::move(name), row * h, row};
   };
-  return {{"rows", height, 1}, of("operations", shader.row->operations()), of("reads", shader.row->texture_reads())};
+  const std::uint64_t operations = shader.row->operations(), reads = shader.row->texture_reads();
+  if (!passes || !passes->sized) return {{"rows", height, 1}, of("operations", operations, width, height), of("reads", reads, width, height)};
+  std::vector<Count> all;
+  for (std::uint32_t k = 0; k < passes->each.size(); ++k) {
+    const auto [w, h] = passes->each[k];
+    all.push_back({numbered("rows", k), h, 1});
+    all.push_back(of(numbered("operations", k), operations + 32, w, h));  // and what a texel costs however little is done (cost)
+    all.push_back(of(numbered("reads", k), reads, w, h));
+  }
+  return all;
 }
 
 /// A shader too much for the device is refused here, in words of use to its author.
@@ -127,12 +171,14 @@ bool fits(const FitContext& c) {
   const FrameData::Call* call = d ? d->find(c.nodes.front()->params[kCall].hash) : nullptr;
   if (!call) return true;  // sizes() says so
   const Shader& shader = d->package().shaders()[call->shader];
-  const FinestDispatches all = c.finest(counts(shader, c.width, c.height));
-  if (!all.error.empty() || all.passes.at(0).ps <= c.hard_ceiling_ps) return true;
+  const FinestDispatches all = c.finest(counts(shader, call->passes.get(), c.width, c.height));
+  if (!all.error.empty()) return true;
+  const auto dearest = std::max_element(all.passes.begin(), all.passes.end(), [](const FinestDispatch& a, const FinestDispatch& b) { return a.ps < b.ps; });
+  if (dearest->ps <= c.hard_ceiling_ps) return true;
   c.misfit = {"the shader \"" + shader.name + "\" may take " + std::to_string(shader.row->operations()) + " operations and " + std::to_string(shader.row->texture_reads()) +
                   " texel reads at one pixel, more than this machine's GPU is given time for at " + std::to_string(c.width) + " x " + std::to_string(c.height) +
                   "; lower the limits of its loops, or draw it smaller",
-              0, all.passes[0].ps, c.hard_ceiling_ps, false};
+              std::uint32_t(dearest - all.passes.begin()), dearest->ps, c.hard_ceiling_ps, false};
   return false;
 }
 
@@ -146,8 +192,17 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
       s.error = "the shader \"" + shader.name + "\" is not among those its registry was made for";
       return s;
     }
-    s.counts = counts(shader, c.width, c.height);
-    if (c.nodes.front()->params[kInMemory].u) s.slots = {4 * call.words.size() + 8 * std::max<std::size_t>(call.samplers.size(), 1)};
+    const auto& params = c.nodes.front()->params;
+    if (params[kPasses].u != (call.passes ? call.passes->each.size() : 0) || params[kSized].u != (call.passes && call.passes->sized)) {
+      s.error = "the graph and the frame's data differ in the passes of the shader \"" + shader.name + "\"";
+      return s;
+    }
+    s.counts = counts(shader, call.passes.get(), c.width, c.height);
+    s.slots.assign(c.fragment.slots.size(), 0);
+    s.extents.assign(c.fragment.slots.size(), {0, 0});
+    const std::size_t scratch = params[kInMemory].u ? 1 : 0;
+    if (scratch) s.slots[0] = 4 * call.words.size() + 8 * std::max<std::size_t>(call.samplers.size(), 1);
+    for (std::size_t k = scratch; call.passes && k < s.extents.size(); ++k) s.extents[k] = call.passes->each[k - scratch];
   } catch (const std::exception& e) {
     s.error = e.what();
   }
@@ -171,11 +226,22 @@ void record(RecordContext& c, const Impl& im) {
   if (std::any_of(call.images.begin(), call.images.end(), [](std::int64_t p) { return p >= 0; })) pins = d.residents()->pin(c);
   gpu::PassEncoder* e = c.open();
   if (!e) return;
-  // The uses in plan()'s order: the picture, a texture for each that a shader makes, the output, the values.
+  // The uses in plan()'s order: the picture, a texture for each that a shader makes, what the pass before wrote, the
+  // output, the values.
   const std::uint32_t first = im.picture ? 1 : 0, output = std::uint32_t(c.uses.size()) - (in_memory ? 2 : 1);
-  const std::uint32_t rows = c.chunk.end ? std::uint32_t(c.chunk.end - c.chunk.begin) : c.height, from = c.chunk.end ? std::uint32_t(c.chunk.begin) : 0;
-  std::array<std::uint32_t, 32> push{0, from, c.width, rows, c.width, c.height, call.of->seed, scene::reach_pixels(*call.of, c.height, d.frame_height())};
-  std::size_t at = 8;
+  const Passes* passes = call.passes.get();
+  const std::uint32_t pass = c.template_index;
+  const auto [width, height] = passes ? passes->each[pass] : std::array{c.width, c.height};
+  const std::uint32_t rows = c.chunk.end ? std::uint32_t(c.chunk.end - c.chunk.begin) : height, from = c.chunk.end ? std::uint32_t(c.chunk.begin) : 0;
+  std::array<std::uint32_t, 32> push{0, from, width, rows};
+  std::size_t at = 4;
+  if (passes) {
+    const auto both = [](std::array<std::uint32_t, 2> e) { return e[0] | e[1] << 16; };
+    const std::uint32_t before = pass ? both(passes->each[pass - 1]) : im.picture ? both({c.width, c.height}) : 0;
+    for (const std::uint32_t w : {both({width, height}), both({c.width, c.height}), call.of->seed, before, pass, std::uint32_t(passes->each.size())}) push[at++] = w;
+  } else {
+    for (const std::uint32_t w : {c.width, c.height, call.of->seed, scene::reach_pixels(*call.of, c.height, d.frame_height())}) push[at++] = w;
+  }
   const auto put = [&](std::uint64_t v) {
     if (at + 2 > push.size()) throw std::logic_error("package shaders: a pushed block past its room");
     std::memcpy(&push[at], &v, 8);
@@ -202,7 +268,8 @@ void record(RecordContext& c, const Impl& im) {
     }
   put(e->handle(c.uses[output][0]));
   put(im.picture ? e->handle(c.uses[0][0]) : 0);
-  e->dispatch(c.pipelines[std::size_t(pipeline_of(im, shader))], push.data(), std::uint32_t(at * 4), (c.width + 7) / 8, (rows + 7) / 8);
+  if (passes) put(pass ? e->handle(c.uses[output - 1][0]) : im.picture ? e->handle(c.uses[0][0]) : 0);
+  e->dispatch(c.pipelines[std::size_t(pipeline_of(im, shader))], push.data(), std::uint32_t(at * 4), (width + 7) / 8, (rows + 7) / 8);
   e->end();
 }
 
@@ -226,7 +293,7 @@ void register_kinds(Registry& r) {
     in.name = "picture";
     in.domain = Domain::DisplayLinear;
     k.inputs = {in, textures()};
-    k.params = {param("call", ParamType::Hash), param("in_memory", ParamType::U32, true)};
+    k.params = {param("call", ParamType::Hash), derived("in_memory"), derived("passes"), derived("sized")};
     k.output = as_port(0);
     if (id == kPackageFilter) {
       // In pixels it follows from the frame's height, which no parameter holds.
@@ -240,7 +307,7 @@ void register_kinds(Registry& r) {
     k.id = package_texel_kind(S::TexelFormat(f));
     k.stage = Stage::Data;
     k.inputs = {textures()};
-    k.params = {param("call", ParamType::Hash), param("in_memory", ParamType::U32, true), param("width", ParamType::U32), param("height", ParamType::U32)};
+    k.params = {param("call", ParamType::Hash), derived("in_memory"), derived("passes"), derived("sized"), param("width", ParamType::U32), param("height", ParamType::U32)};
     k.output = [](const TypeArgs& a) {
       ProductType t;
       t.raster.grid = Grid::extent(a.params[kWidth].u, a.params[kHeight].u);
@@ -253,10 +320,11 @@ void register_kinds(Registry& r) {
 
 void add_shaders(Registry& r, std::shared_ptr<const Package> package) {
   if (!package) return;
-  const auto add = [&](const std::string& kind, const std::string& form, bool picture, const auto& of) {
+  const auto add = [&](const std::string& kind, const std::string& form, gpu::Format format, bool picture, const auto& of) {
     Impl im;
     im.package = package;
     im.picture = picture;
+    im.format = format;
     im.pipeline.assign(package->shaders().size(), -1);
     Implementation i;
     for (std::size_t k = 0; k < package->shaders().size(); ++k) {
@@ -282,9 +350,9 @@ void add_shaders(Registry& r, std::shared_ptr<const Package> package) {
     require(r.add_implementation(std::move(i), &error), error);
     for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) require(r.prefer(kind, c, {kind}, &error), error);
   };
-  add(kPackageEffect, regions::kPackagePicture, true, [](const Shader& s) { return s.point == S::ShaderPoint::FrameEffect; });
-  add(kPackageFilter, regions::kPackagePicture, true, [](const Shader& s) { return s.point == S::ShaderPoint::FrameFilter; });
-  for (std::size_t f = 0; f < kTexels; ++f) add(package_texel_kind(S::TexelFormat(f)), texel_form(f), false, [&](const Shader& s) { return s.formats.count(S::TexelFormat(f)) > 0; });
+  add(kPackageEffect, regions::kPackagePicture, gpu::Format::RGBA16Float, true, [](const Shader& s) { return s.point == S::ShaderPoint::FrameEffect; });
+  add(kPackageFilter, regions::kPackagePicture, gpu::Format::RGBA16Float, true, [](const Shader& s) { return s.point == S::ShaderPoint::FrameFilter; });
+  for (std::size_t f = 0; f < kTexels; ++f) add(package_texel_kind(S::TexelFormat(f)), texel_form(f), kFormats[f], false, [&](const Shader& s) { return s.formats.count(S::TexelFormat(f)) > 0; });
 }
 
 namespace {
@@ -333,7 +401,7 @@ std::vector<loop::ResidentRequest> pictures(const scene::FrameDescription& d, co
 }
 
 FrameData::FrameData(const scene::FrameDescription& d, std::shared_ptr<const Package> package, std::shared_ptr<const loop::ResidentSet> residents,
-                     std::size_t first, const loop::ResidentStore& store)
+                     std::size_t first, const loop::ResidentStore& store, std::array<std::uint32_t, 2> output)
     : package_(std::move(package)), residents_(std::move(residents)), frame_height_(d.view->frame_size[1]) {
   if (!package_) throw std::invalid_argument("a frame of a package's shaders needs the package's");
   const auto [colors, numbers] = pictures_of(d, *package_);
@@ -346,6 +414,7 @@ FrameData::FrameData(const scene::FrameDescription& d, std::shared_ptr<const Pac
     const S::BakedShader& row = *package_->shaders()[call.shader].row;
     call.words = scene::params_words(row, *c);
     call.words.resize(call.words.size() + call.words.size() % 2);
+    call.passes = package_->passes(*c, output[0], output[1], frame_height_);
     each_picture(*c, row, [&](const scene::ShaderCall::Texture& t, bool color) {
       if (t.made) return call.images.push_back(-1);
       const auto& all = color ? colors : numbers;

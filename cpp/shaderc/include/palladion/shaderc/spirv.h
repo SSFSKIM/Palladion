@@ -135,7 +135,8 @@ struct Outcome {
 class Runner {
  public:
   Runner(const Module& module, const Given& given);
-  /// `push`: the pushed block's leaves, where a handle's first word is an index into `resources`.
+  /// `push`: the pushed block's leaves, where a handle's first word is an index into `resources`. A texture's texels may
+  /// come from another run of this same one, and what they throw goes through.
   Outcome run(std::span<const std::uint32_t> push, std::array<std::uint32_t, 3> thread, std::span<const RunResource> resources, std::uint64_t most_steps);
 
  private:
