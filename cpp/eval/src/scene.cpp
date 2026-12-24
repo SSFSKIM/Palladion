@@ -1648,7 +1648,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       return true;
     }
     default:
-      static_assert(S::PathSource::MAX == S::PathSource::PathSwitch, "Preparer::source: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::MappedPath, "Preparer::source: a new PathSource member");
       return invalid(name + ": a Path2D with no source", std::int32_t(i));
   }
 }

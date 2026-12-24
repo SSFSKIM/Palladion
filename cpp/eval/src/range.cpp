@@ -1087,7 +1087,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           p.geo = Geo::None;  // filled with a whole SoftPicture: no geometry
           return;
       }
-      static_assert(S::PathSource::MAX == S::PathSource::PathSwitch, "Impl::geometry: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::MappedPath, "Impl::geometry: a new PathSource member");
       return refused(ir::code("LAYOUT_UNSUPPORTED"), "a path source this file does not know");
     }
     case S::NodeKind::Text:

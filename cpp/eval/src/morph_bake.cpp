@@ -339,7 +339,7 @@ std::uint32_t bake_stop(const S::Composition& comp, std::uint32_t root, std::siz
     case S::PathSource::StepTrail:  // unreachable while check_morphs refuses a trail endpoint (MORPH_ENDPOINT; C3 V7)
     case S::PathSource::PathChoice:  // unreachable: validation refuses a redraw slot as an endpoint (check_redraw_slots)
     default:
-      static_assert(S::PathSource::MAX == S::PathSource::PathSwitch, "bake_stop: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::MappedPath, "bake_stop: a new PathSource member");
       return kWorldFrame;
   }
 }
