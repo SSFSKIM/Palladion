@@ -31,27 +31,34 @@ struct Shows {
 };
 
 /// What the brightest point of each place brings beyond the others there: a light that few points meet is at a few places by
-/// luck, and may be at all of them. Told in grey, by the largest channel.
+/// luck, and may be at all of them, or at all of those that are as bright without it, where these are enough to tell. Told in
+/// grey, by the largest channel.
 struct Rare {
-  static constexpr int kBins = 24;            // doublings of the light
-  std::array<double, kBins> places{}, rest{};  // the places by their light without it, and the sum of that
-  double brought = 0, shows = 0;               // summed over the places: what it brings to their mean, and changes in what they show
+  static constexpr int kBins = 24;                         // doublings of the light
+  std::array<double, kBins> places{}, rest{}, brought{};  // the places by their light without it, the sum of that, and of what it brings to their mean
+  double squares = 0, shows = 0;                           // summed over all places: of what it brings the squares, and what it changes in what they show
   void add(double top, double all, double points, const Look& look) {
     const double others = points > 1 ? (all - top) / (points - 1) : 0, more = (top - others) / points;
     const std::size_t bin = others > 0x1p-14 ? std::size_t(std::min(kBins - 1, std::ilogb(others) + 15)) : 0;
     ++places[bin], rest[bin] += others;
-    if (more > 0) brought += more, shows += grey(others + more, look) - grey(others, look);
+    if (more > 0) brought[bin] += more, squares += more * more, shows += grey(others + more, look) - grey(others, look);
   }
   void add(const Rare& r) {
-    for (std::size_t i = 0; i < std::size_t(kBins); ++i) places[i] += r.places[i], rest[i] += r.rest[i];
-    brought += r.brought, shows += r.shows;
+    for (std::size_t i = 0; i < std::size_t(kBins); ++i) places[i] += r.places[i], rest[i] += r.rest[i], brought[i] += r.brought[i];
+    squares += r.squares, shows += r.shows;
   }
-  /// What the places show in the mean as it is found, and were all of it spread over them evenly.
+  /// What the places show in the mean as it is found, and were it spread evenly.
   std::array<double, 2> found_and_spread(const Look& look) const {
-    double n = 0, found = shows, spread = 0;
-    for (const double p : places) n += p;
+    double n = 0, all = 0, found = shows, spread = 0;
+    for (std::size_t i = 0; i < std::size_t(kBins); ++i) n += places[i], all += brought[i];
+    // The places at which it is found, as many as would bring so much alike; of a bin that should hold several of them what is
+    // found there is what it gets.
+    const double met = squares > 0 ? all * all / squares : 0;
     for (std::size_t i = 0; i < std::size_t(kBins); ++i)
-      if (places[i] > 0) found += places[i] * grey(rest[i] / places[i], look), spread += places[i] * grey(rest[i] / places[i] + brought / n, look);
+      if (places[i] > 0) {
+        const double here = rest[i] / places[i];
+        found += places[i] * grey(here, look), spread += places[i] * grey(here + (met * places[i] >= 8 * n ? brought[i] / places[i] : all / n), look);
+      }
     if (n > 0) found /= n, spread /= n;
     return {std::max(0.0, found), spread};
   }
@@ -165,6 +172,7 @@ double unmet(const Round& round, const Classes& classes, double enough) {
 
 struct Judged : Value {
   Vec bias, bias_error;  // what the look of noisy means may leave, in codes, and that number's own standard error
+  double noise = 0;      // the rest of the error
   double rare = 0;       // and what it would change were each light that few points met there for all
 };
 /// By LookAt::Place: the look of a mean over few points is off by about as much as twice that mean's points take it off
@@ -202,6 +210,7 @@ Judged judged_by_place(const Round& round, const Classes& classes, const Look& l
   }
   const Vec luck = code(spread) - code(found);
   v.rare = std::max({std::fabs(luck.x), std::fabs(luck.y), std::fabs(luck.z)});
+  v.noise = largest(v.error);
   const auto with = [&](double error, double bias) { return std::hypot(error, bias, v.rare); };
   v.error = {with(v.error.x, v.bias.x), with(v.error.y, v.bias.y), with(v.error.z, v.bias.z)};
   return v;
@@ -399,14 +408,17 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     if (!by_place) return met && largest(judged_by_pixel(round, classes, look).error) <= aim ? n : Many{n.points * 2, 1};
     const Judged v = judged_by_place(round, classes, look);
     if (given) return largest(v.error) <= aim ? n : Many{n.points * 2, n.each * 2};
-    // More at each place where the look of their mean is off by too much, or may be.
+    // More at each place where the look of their mean is off by too much, or may be, and by more than chance makes: before that
+    // more places tell better how much it is, and serve either way.
     double off = v.rare;
     for (int k = 0; k < 3; ++k)
       if (v.bias[k] > 2 * v.bias_error[k]) off = std::max(off, v.bias[k]);
     double each = n.each;
-    if (off > aim / 2) each = std::max(each, n.each * std::min(16.0, off / (aim / 2)));
+    if (off > aim / 2 && off > v.noise) each = n.each * std::min(4.0, off / (aim / 2));
+    // What the halves of the points at each place differ by may be the most of that chance, however many the places.
+    if (largest(v.bias) > aim / 2 && largest(v.bias_error) > v.noise / 2) each = std::max(each, n.each * 4.0);
     const std::uint32_t most = ask.most / 4, to = each >= most ? std::max(most, n.each) : std::max(std::bit_ceil(std::uint32_t(std::ceil(each))), n.each);
-    if (to > n.each) return {std::max(n.points, 4 * to), to};
+    if (to > n.each) return {std::max(n.points, 2 * to), to};
     return met && largest(v.error) <= aim ? n : Many{n.points * 2, n.each};
   };
 

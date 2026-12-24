@@ -95,12 +95,15 @@ void expect_everywhere(World world, const Vec& expected, const std::string& what
   const Stage stage(std::move(world), kThreads);
   const Picture p = draw(stage, Look("none", ""), {.width = 24, .height = 24, .threads = kThreads});
   const Vec want = code(expected);
-  for (int k = 0; k < 3; ++k) {
+  // By the look of the pixel's mean light, whose error is chance alone, and by that of each place's, which also states what
+  // the look may do to noisy means.
+  for (const bool by_pixel : {true, false}) for (int k = 0; k < 3; ++k) {
+    const std::vector<float>&values = by_pixel ? p.by_pixel : p.value, &errors = by_pixel ? p.by_pixel_error : p.error;
     ASSERT_LT(want[k], 250) << what << ": too bright to tell";
     double mean = 0, squares = 0, stated = 0;
     const std::size_t n = p.samples.size();
     for (std::size_t i = 0; i < n; ++i) {
-      const double off = double(p.value[i * 3 + std::size_t(k)]) * 255 - want[k], e = std::max(double(p.error[i * 3 + std::size_t(k)]), 1e-5);
+      const double off = double(values[i * 3 + std::size_t(k)]) * 255 - want[k], e = std::max(double(errors[i * 3 + std::size_t(k)]), 1e-5);
       EXPECT_LT(e, 1) << what;
       mean += off / double(n), stated += e * e / double(n);
       squares += off * off / (e * e) / double(n);
@@ -110,7 +113,7 @@ void expect_everywhere(World world, const Vec& expected, const std::string& what
     // Stated against actual, each pixel by its own, where rounding is no part of either: within a quarter.
     if (error > 0.01) {
       const double ratio = std::sqrt(squares);
-      EXPECT_GT(ratio, 0.8) << what << ": states more error than there is";
+      if (by_pixel) EXPECT_GT(ratio, 0.8) << what << ": states more error than there is";
       EXPECT_LT(ratio, 1.25) << what << ": states less error than there is";
     }
   }
