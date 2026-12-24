@@ -39,6 +39,8 @@ Each has cost us wrong pictures or stuck authors when it was not kept.
 | `set_order(...)` | an object's place among those that lie over and under it; `z_index` is Manim's number for the same |
 | `attach_to`, `detach` | goes along with something that isn't its group |
 | `frames_held` | how many frames a drawing is held |
+| `delay`, `speed`, `loop`, `drawings`, `time` | a thing's own time: seconds later, how many times as fast, seconds a round, pictures a round is held to, any formula of the scene's time |
+| `place`, `turn`, `size`, `shown`, `which` | a copy's own, one row each, in `P.Rows` |
 | `reach` | what a limb does (rigs), and how far beyond an object an author's shader draws |
 | yes and no | what the thing does: `casts_shadows=False`, `numbers=True` |
 
@@ -52,9 +54,23 @@ Settled for 3D light (schema 41): `Light(kind="rectangle" | "directional" | "sky
 
 **Drawn timing.** Holding a motion on twos or threes, as animators do, belongs to the object that is drawn so and not to the scene or the play: `fox.set(frames_held=2)`. The camera and everything else stay on ones, and what follows the fox follows where it is drawn.
 
-**3D content** (agreed with C5-3d-content on 2026-12-23). Manim's solids by Manim's names and sizes, and `P.Box(width, depth, height, bevel=)`, of which `Prism` is Manim's spelling. A solid made from a shape is a noun, since a capital verb is an animation: `P.Extrusion(outline, depth)`, `P.SolidOfRevolution(profile, axis=, angle=)`. `scene.camera.project(point_or_object)` is the live point of the frame, by which 2D words and arrows stand beside 3D things. Proposed: `P.Model("robot.glb", height=2)` with parts by name and its own motions as animations, `scene.play(robot.motion("walk", run_time=3))`; the material words are the surface's own (`roughness`, `metallic`, a `color` that takes an image).
+**A time of its own** (words settled 2026-12-24; one record in the package for a layer and for a copy, the interface ledger's row "Time of its own"). They are the object's own as `frames_held` is: in the constructor, in `.set(...)`, from a moment on by a line after a play or `P.Do(walker.set, speed=.5)`.
 
-**One camera, and layers at a distance** (C4's page `2026-12-23-c4-one-camera-design.md`). `scene.camera` has `look_at`, `distance`, `azimuth`, `elevation`, `fov`, `focus`, `aperture` and `frame`; `P.Camera(...)` is another one, and `page.area("inset").place(P.View(camera))` shows the scene through it. `hills.at_distance(90)` lays a layer out and keeps its look; `figure.animate.move_to_distance(12)` moves it, and it grows. The word is `distance`, since Manim's `depth` is an extent along z. A thing on the glass is `fix_in_frame()`.
+```python
+walker = P.Layer(body, arm, leg, loop=1.2, drawings=12)       # comes round every 1.2 s, in twelve pictures
+friend = walker.copy().set(delay=.4)                          # the same, .4 s later
+ghost.set(speed=.5)                                           # half as fast
+clouds.set(time=lambda t: 3 * X.sin(t / 3))                   # to and fro: any formula of the scene's time
+crowd = P.Copies(walker, P.Rows(place=spots, delay=lags, speed=paces))
+```
+
+- `delay` and `speed` are read first: at the scene's `t` it is at `speed * (t - delay)`. `loop` brings that round, `drawings` holds a round to so many pictures, and `frames_held` counts frames of the film instead. `time=` stands for all of them and is refused beside them.
+- `delay` is the word an action has too (`.delay(.4)`), and means the same: this much later.
+- In `P.Rows` a copy may have a `delay` and a `speed` of its own; `loop` and `drawings` belong to what is copied. Fifty walkers in twelve drawings cost twelve outlines, so the guide shows `drawings=` first where it shows a crowd.
+
+**3D content** (agreed with C5-3d-content on 2026-12-23). Manim's solids by Manim's names and sizes, and `P.Box(width, depth, height, bevel=)`, of which `Prism` is Manim's spelling. A solid made from a shape is a noun, since a capital verb is an animation: `P.Extrusion(outline, depth)`, `P.SolidOfRevolution(profile, axis=, angle=)`. `scene.camera.project(point_or_object)` is the live point of the frame, by which 2D words and arrows stand beside 3D things. **Many copies as one object** (2026-12-24, 2D and 3D alike): `P.Copies(what, rows)`, where `rows = P.Rows(place=, turn=, size=, shown=, which=, ...)` holds arrays with a row each or formulas of the row; further columns are the author's, read in `P.Copies(lambda leaf: P.Dot(color=leaf.tint), rows)`. `field[17]` is one copy's place, followed. (`P.Table` is Manim's table of cells.) A picture's holes: `P.ImagePaint("leaf.png", alpha_cutoff=.5)`. Proposed: `P.Model("robot.glb", height=2)` with parts by name and its own motions as animations, `scene.play(robot.motion("walk", run_time=3))`; the material words are the surface's own (`roughness`, `metallic`, a `color` that takes an image).
+
+**One camera, and layers at a distance** (C4's page `2026-12-23-c4-one-camera-design.md`). `scene.camera` has `look_at`, `distance`, `azimuth`, `elevation`, `fov`, `focus`, `aperture` and `frame`; `P.Camera(...)` is another one, and `page.area("inset").place(P.View(camera))` shows the scene through it. `hills.at_distance(90)` lays a layer out and keeps its look; `figure.animate.move_to_distance(12)` moves it, and it grows. The word is `distance`, since Manim's `depth` is an extent along z. What has no distance is flat, so `hills.at_distance(None)` takes it out of the world again, where it is seen. A thing on the glass is `fix_in_frame()`.
 
 **Shaders an author writes** (agreed with C12-package-shaders on 2026-12-23, for the 49th). `P.ShaderTexture(...)` is a paint and goes wherever a colour goes; `P.ShaderEffect(..., reach=, reach_unit="frame" | "pixels", values={...})` changes a picture, on an object, a layer or the camera (`scene.camera.add_effects(...)`, `remove_effects`; one put back takes its old place). `effect.value("name")` is animated like a tracker. `P.ShaderSampler(smooth=, wrap=)` says how it reads an image.
 
