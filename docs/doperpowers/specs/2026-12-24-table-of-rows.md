@@ -11,6 +11,8 @@ Sixteen thousand rocks, a flock, ten thousand dots of a scatter plot, the letter
 - A frame drawn alone equals the film's, at every moment of its shutter.
 - 2D copies, 3D copies, letters and labels name the same table and need no second form.
 
+Numbers on a regular grid have a record of their own that takes this one's columns, samples and time: [a sampled field](2026-12-24-sampled-field.md).
+
 A table holds values and says nothing of what they are for. Whoever uses it says that: which column is a copy's place, what is copied, in which order it is painted.
 
 ## The format

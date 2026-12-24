@@ -1,0 +1,90 @@
+# A sampled field: numbers on a regular grid, still or over time
+
+Format page for the ledger's row of the same name. Written 2026-12-24 by the schema's owner on a request by `science-animation`, whose study found the gap. To read before it is frozen: `C12-package-shaders`, `C12-densities`, `C5-3d-content`, `C3-Manim-Advisor`, `C9`'s exact renderers. Status: **settled as a shape, not built.**
+
+## What it is for
+
+The temperature of a plate, the height of a map, the charge around a molecule, the gas of an exploding star. A simulation's or an instrument's *points* have a home, the [table of rows](2026-12-24-table-of-rows.md). Its *grid* has none: a picture is 8 or 16 bit, holds colours or numbers from 0 to 1 and stands still; a surface's formula reads one-dimensional tables only; `VolumeField` is empty. So each reader was about to get a form of its own, shaders first. What must be true:
+
+- One array from a script, stated once, is read by formulas, by shaders, by colours and by a density in the air, and gives all of them the same number at the same place and moment.
+- A number keeps the precision it was given with, and stands at a place in units its author chose, never at a texel.
+- A film that nothing of it changes in is still. A frame drawn alone equals the film's.
+
+A field holds numbers and says nothing of what they are for. Whoever uses it says that, and where it lies.
+
+## The record
+
+It is a table of rows whose rows are the places of a grid, so it takes the table's columns, samples and time as they are and adds the axes.
+
+```
+/// One axis of a grid: sample i lies at first + i * step.
+table FieldAxis { count:uint (id: 0); past:Spread (id: 1); first:double (id: 2); step:double (id: 3); }
+
+table SampledField {
+  axes:[FieldAxis] (id: 0);       // 1 to 3; along the first the values follow one another
+  columns:[Column] (id: 1);       // a Table's, a row being a place of the grid; Constant or Sampled; Number, Color, Light or Whole
+  samples:[TableSamples] (id: 2); // a Table's, with every row there
+  sample_step:long (id: 3);       // a Table's
+  sample_time:ExprRef (id: 4);    // a Table's
+  /// The Sampled Number column that holds how fast the stuff itself moves, along each axis in the axis' units per second
+  /// along the samples, as wide as there are axes; 0xFFFFFFFF for none. Between two samples every column is then followed
+  /// along it, not mixed in place.
+  flow:uint = 4294967295 (id: 5);
+}
+
+/// What a Field leaf (expr.fbs) reads: a component of a column.
+table FieldRead { field:uint (id: 0); column:uint (id: 1); component:uint (id: 2); }   // Composition.field_reads
+```
+
+- `resources.fbs`: `ColumnData` gets a third form, `halves:[ushort]`, 16-bit floats, for tables too. One of the three is there.
+- `expr.fbs`: a leaf `Field`; `index` names the FieldRead, and `a`, `b`, `c` are the place along the axes, as many as there are. NaN where one of them is NaN.
+- `package.fbs`: `ShaderTexture` may name a field's node and a column in place of an image or a shader's texture.
+
+## What it means
+
+**Between places** the values of the 2, 4 or 8 samples around are mixed along the first axis, then the second, then the third, by the column's kind as two samples in time are. A `Whole` is the nearest place's. Past an axis' ends, `Pad` keeps the end sample, `Repeat` starts again after `count` steps, so a longitude closes on itself, `Reflect` runs back.
+
+**Between moments** it is the table's rule: k and k + 1 mixed by the kind, a `rate` making the mix a cubic. **With a `flow`** the value at the place `x`, `w` of the way through a step of `h` seconds, is the mix by `w` of sample k at `x - v w h` and of sample k + 1 at `x + v (1 - w) h`, with `v` the flow at `x`, itself mixed by `w`. Root `I3` asks for this: stored steps of smoke or of a fluid mixed in place show two pale clouds and none that moves, at any resolution. A column can't have a `rate` in a field with a `flow`.
+
+**Its coordinates are its own.** The user says where it lies: a shader or a formula computes the place it asks for, a density is placed by its node. A grid that is no regular one (pressure levels, a globe's latitude by its sine) is a formula in front of the leaf.
+
+**Holes** in measured data are a second column that says where there is something, since a value that isn't finite is refused.
+
+**A frame's key** covers it as it covers a table: constants by their resources, samples by the values of k and k + 1 and the share between them, never by the resource that holds them.
+
+## Who reads it, and in which order
+
+| | Reader | Who | When |
+|---|---|---|---|
+| 1 | The record, its checks and hashes, and **shaders**: exact at a place of the grid, and mixed at a place in the axes' units, so that a shader never counts texels. First the constant columns, then the frame's moment of the sampled ones | `C12-package-shaders`, in place of its "numbers as a field" | next after its `M7` |
+| 2 | **The leaf in formulas**, on the processor and in a surface's kernel: a surface's height and its colour (`ColorBy.formula`), a table's formula columns (particles coloured by the field they are in), a number on screen | `C12-package-shaders`, who did a table along a surface; `C3` for the words and the processor's evaluator | after 1 |
+| 3 | **A density**: gas, smoke, an electron cloud | `C12-densities` | after its clouds; the record is there before it starts |
+| 4 | **A field as a flat picture**: a palette over a column, mixed as numbers and coloured after, contour lines from the same leaf | open; a package's shader draws it until then | when 1 is in use |
+
+What an engine doesn't read yet it refuses by name, as with tables.
+
+**Not in it.** Sparse volumes and files such as OpenVDB (`P2`). Values on the points of a mesh (`MeshData.values`). A field that a formula or a shader works out once a frame, for a surface or a density to read: that is a further `ColumnSource`, expected, so nobody should build it beside this record. `SampledFunction` stays for curves and tables along one axis in 64 bits.
+
+## For the engine
+
+Advisory.
+
+- **Mix in the shader, not in the sampler.** A hardware sampler's weights have 8 bits, which shows as 256 steps between two samples as soon as a camera goes in, and filtering 32-bit floats isn't there on every Apple GPU.
+- **A surface over a field** is lit by slopes that are mixed too, or a coarse map shows its cells; "A table along a surface" in `N6`'s plan has the rule for one axis.
+- **Seen small,** a field needs means over its places, or a fine map shimmers. Means are of the numbers. A palette with a hard edge then smears, which a reader may cure by asking at more places.
+- **Size.** 256 places a side at half precision are 32 MB a column and sample; a package stays under 2 GiB. So a gas is a few seconds of film or a coarser grid until products have a store of their own (`P2`).
+
+## What a script says
+
+A sketch; `C3-Manim-Advisor` gives the names.
+
+```python
+relief = P.Field(heights, x=(-180, 180), y=(-90, 90), wrap="x")          # one array: one column
+gas = P.Field.from_samples(24, {"density": d, "heat": t, "flow": v}, x=(-1, 1), y=(-1, 1), z=(-1, 1))
+land = P.ParametricSurface(lambda u, v: (u, v, .01 * relief(u, v)), ...)
+P.ShaderTexture("absorption.slang", spectrum=relief)
+```
+
+## Refusals
+
+`FIELD_INVALID`, with the field's and the column's name: no axis or over three; a count of 0; a step that is 0 or not finite; a column of another kind, or by a formula; what a table refuses of its columns and samples; a flow that isn't a Sampled Number as wide as there are axes; a `rate` beside a flow; a leaf with another number of places than there are axes; a FieldRead of nothing. `NOT_DRAWN_YET`: a reader that the engine does not have.
