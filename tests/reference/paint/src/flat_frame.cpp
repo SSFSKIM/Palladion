@@ -14,6 +14,18 @@ double decoded(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055
 double encoded(double v) { return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055; }
 double slope(double v) { return v <= 0.04045 ? 1 / 12.92 : 2.4 / 1.055 * std::pow((v + 0.055) / 1.055, 1.4); }  // of decoded
 
+// What is above white bent to a peak that is white itself (the camera page, "How light above white reaches a screen").
+void bend(FlatFrame& f) {
+  if (std::none_of(f.rgb.begin(), f.rgb.end(), [](float v) { return v > 1.0F; })) return;
+  f.bent = f.rgb;
+  for (std::size_t p = 0; p < f.rgb.size(); p += 3) {
+    const double most = double(std::max({f.rgb[p], f.rgb[p + 1], f.rgb[p + 2]}));
+    if (!(most > 1)) continue;
+    const double over = decoded(most) - 1;
+    for (std::size_t q = 0; q < 3; ++q) f.bent[p + q] = float(encoded(std::min(1.0, decoded(double(f.rgb[p + q])) + 0.035 * over * std::exp(-over / 40))));
+  }
+}
+
 // The mean of its instants' pictures as light.
 FlatFrame mean_of(std::vector<Picture> each, int width, int height, double tolerance_codes, const std::uint8_t* only, int threads) {
   std::vector<Picture> pictures;
@@ -109,6 +121,7 @@ FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& ev
     }
     if (only != nullptr && only[p] == 0) std::fill_n(&out.rgb[p * 3], 3, std::numeric_limits<float>::quiet_NaN());
   }
+  bend(out);
   return out;
 }
 

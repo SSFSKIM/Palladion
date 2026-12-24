@@ -25,12 +25,11 @@ Affine about(P2 r, double scale, P2 from, P2 to) {
   return {scale * r.x, scale * r.y, -scale * r.y, scale * r.x, to.x - back.x, to.y - back.y};
 }
 
-// The direction of the world's vertical in the picture's own axes.
+// The direction of the world's vertical in the picture's own axes; its up where the camera looks exactly along it.
 P2 vertical_in(const Eye& e, const V3& vertical) {
   const P2 v{dot3(vertical, e.right), dot3(vertical, e.up)};
   const double l = std::hypot(v.x, v.y);
-  if (l < 1e-9) throw Refused("a layer in the world, seen by a camera that looks exactly along what is upright for it");
-  return {v.x / l, v.y / l};
+  return l < 1e-12 ? P2{0, 1} : P2{v.x / l, v.y / l};
 }
 
 }  // namespace

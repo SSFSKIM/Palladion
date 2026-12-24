@@ -3,7 +3,8 @@
 //   pld-exact-flat PACKAGE --frame N --size WxH [--steps N --angle A] [--tolerance CODES] [--only FILE]
 //                  [--threads N] [--scene NAME] --out DIR
 //
-// Writes DIR/picture.f32 and error.f32 (RGB float32; sRGB-encoded, and codes), picture.png and record.json.
+// Writes DIR/picture.f32 and error.f32 (RGB float32; sRGB-encoded, and codes), picture.png and record.json. Where light of
+// layers in the world is above white, picture.f32 keeps it; bent.f32 and the PNG are as a screen shows it.
 // Exit status: 0 drawn; 3 refused, naming what isn't drawn; 2 an error.
 #include <algorithm>
 #include <chrono>
@@ -65,9 +66,11 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(out);
     write_raw(out + "/picture.f32", f.rgb.data(), f.rgb.size() * sizeof(float));
     write_raw(out + "/error.f32", f.error.data(), f.error.size() * sizeof(float));
+    const std::vector<float>& shown = f.bent.empty() ? f.rgb : f.bent;
+    if (!f.bent.empty()) write_raw(out + "/bent.f32", f.bent.data(), f.bent.size() * sizeof(float));
     ImageU8 png{width, height, 3, {}};
-    png.v.reserve(f.rgb.size());
-    for (float v : f.rgb) png.v.push_back(to_code(std::isfinite(v) ? v : 0));
+    png.v.reserve(shown.size());
+    for (float v : shown) png.v.push_back(to_code(std::isfinite(v) ? v : 0));
     write_png(out + "/picture.png", png);
     std::vector<float> sorted = f.error;
     std::sort(sorted.begin(), sorted.end());
@@ -85,7 +88,7 @@ int main(int argc, char** argv) {
     if (f.layers > 0) {
       double most = 0;
       for (float v : f.rgb) most = std::max(most, std::isfinite(v) ? double(v) : 0.0);
-      j.kv("layers", f.layers).kv("brightest", most);  // encoded; above 1 the PNG is cut
+      j.kv("layers", f.layers).kv("brightest", most);  // encoded
     }
     j.kv("traced_curves", f.traced).kv("traced_departure_pixels", f.traced_departure);
     j.kv("seconds", seconds).kv("threads", threads).end();

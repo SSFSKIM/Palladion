@@ -14,6 +14,7 @@ struct FlatFrame {
   int width = 0, height = 0;
   std::vector<float> rgb;    // three a pixel, sRGB-encoded, not rounded, with the light of layers in the world above 1 where
                              // it is above white; NaN where not asked for
+  std::vector<float> bent;   // the same shape: where some of it is above white, how a screen whose peak is white shows it
   std::vector<float> error;  // the same shape: the largest change when chords and integrals were halved, in codes
   int instants = 1;          // different pictures drawn; with layers in the world, the most moments of them in a pixel
   int layers = 0;            // in the world
