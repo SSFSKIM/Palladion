@@ -1235,6 +1235,11 @@ class Shapes:
 
         _replace_reads(self.compiler.core.root, leaf)
 
+    @staticmethod
+    def _ends_as_nothing(pair: Pair) -> bool:
+        r = pair.shape.last(pair.index)
+        return pair.source.faded and r == 0.0 or pair.target.faded and r == 1.0
+
     # -- which drawing -------------------------------------------------------------------------------
     def _choices(self) -> None:
         """Each node's `choice` through the film: a drawing from where its change begins; at the end of a replacement
@@ -1252,11 +1257,11 @@ class Shapes:
                 s, iv, k = pair.shape, pair.shape.clock.interval, order[id(pair.shape)]
                 steps.append((_Event(0.0, iv, "start", s.item, k), node, float(pair.choice)))
                 if s.stays:
-                    r = s.last(pair.index)
-                    gone = pair.source.faded and r == 0.0 or pair.target.faded and r == 1.0
+                    gone = self._ends_as_nothing(pair)
                     end = nothing if gone else None
                     if gone and pair.own:
-                        self._gone[id(node)] = nothing, s.pairs[0].node
+                        stays = next((p for p in s.pairs if not self._ends_as_nothing(p)), s.pairs[0])
+                        self._gone[id(node)] = nothing, stays.node
                 else:
                     end = before
                 if s.stays:

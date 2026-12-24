@@ -813,8 +813,8 @@ class PresenceMixin:
             return not self.before(x, y) and not self.before(y, x)
 
         for item, start_iv, _, order, _ in self.presence_items:
-            if not isinstance(item, Animation) or _at_line(item):
-                continue
+            if not isinstance(item, Animation) or _at_line(item) or getattr(item, "_keeps_source", bool)():
+                continue  # the last reads its object, and leaves it as it is
             now = ("out", self.item_of[id(start_iv)], "start", order)
             its = item if isinstance(item, rewrites) else None  # brings on what it acts on
             for h in item.mobjects:
