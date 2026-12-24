@@ -1306,7 +1306,6 @@ class Build {
     if (drafted_[i]) return {};
     drafted_[i] = 1;
     if (std::string e = choose(i); !e.empty()) return e;
-    const PlanNode& pn = ctx_.plan->nodes[i];
     for (std::uint32_t c = 0; c < match_check_.size(); ++c) {
       const std::vector<std::uint32_t>& links = ctx_.plan->chains[c].nodes;
       if (!match_check_[c] || std::find(links.begin(), links.end(), i) == links.end()) continue;
@@ -4798,6 +4797,7 @@ class SeeingEncoder final : public gpu::PassEncoder {
   void bump(const gpu::BumpPool&) override {}
   void buildBottom(std::span<const gpu::BottomBuild>) override {}
   void buildTop(const gpu::TopBuild&) override {}
+  void references(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void compactedSizes(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void compact(const gpu::StructurePlace&, const gpu::StructurePlace&) override {}
   void* native() override { return nullptr; }  // as on the trace device

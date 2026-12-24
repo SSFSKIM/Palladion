@@ -66,9 +66,10 @@ struct LoopEncoderOptions {
     // Frames between key frames (0: two seconds), counted as shown. A run is one encoded picture, so a key frame waits for
     // the first one that starts at least this far from the last.
     uint32_t keyframeInterval = 0;
-    // sink.h's HardwareSinkOptions (B18), each encoder's own scale:
+    // sink.h's HardwareSinkOptions (B18), each encoder's own scale, for 8 bits. What a stream of 10 bits is encoded at is
+    // derived from them, and streamSettings says it:
     double quality = 0.9;           // VideoToolbox's kVTCompressionPropertyKey_Quality, in speed-priority mode
-    uint32_t qp = 20;               // NVENC's constant QP, at preset P1; PQ's is 6 below it
+    uint32_t qp = 20;               // NVENC's constant QP, at preset P1
     uint32_t ring = 16;             // surfaces
     // A frame that shows what the frame before it does is a repeat of its picture and is not encoded: the later ones of a
     // run, and a commit whose rows are those of the commit before (Output::rows).
