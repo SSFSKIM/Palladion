@@ -86,6 +86,52 @@ TEST(Derive, OnMetalCoverageIsPerEncoderAndARenderPassIsAnEncoderOfItsOwn) {
     EXPECT_FALSE(all(v.passes[3]).any());
 }
 
+TEST(Derive, OnVulkanOneBarrierServesEverySlotWhoseObligationsItNames) {
+    constexpr uint32_t both = kStageCompute | kStageIndirect;
+    Builder b;
+    const uint32_t a = b.scratch(), c = b.scratch(), e = b.scratch(), out = b.scratch();
+    b.compute({{a, W, kStageCompute}});           // 0, 1: two chains of passes, side by side
+    b.compute({{c, W, kStageCompute}});
+    b.compute({{a, RW, kStageCompute}});          // 2: waits for both writes
+    b.compute({{c, RW, kStageCompute}});          // 3: has nothing left to wait for
+    b.compute({{a, R, both}, {e, W, kStageCompute}});  // 4: a stage no barrier has reached
+    b.compute({{c, R, both}, {e, RW, kStageCompute}}); // 5: c is served by 4's, but 4 wrote e since
+    b.compute({{a, W, kStageCompute}});           // 6: after 4's reads of a, one at a stage 5's barrier does not name
+    b.copy(c, out);                               // 7: another stage again
+    const Derivation& v = derived(b.build(), Api::Vulkan);
+    EXPECT_TRUE(all(v.passes[2]).any());
+    EXPECT_FALSE(all(v.passes[3]).any());
+    EXPECT_TRUE(all(v.passes[4]).any());
+    EXPECT_TRUE(all(v.passes[5]).any());
+    EXPECT_EQ(all(v.passes[5]).dstStages, uint32_t(kStageCompute)) << "c's reads were served";
+    EXPECT_TRUE(all(v.passes[6]).srcStages & kStageIndirect) << "5's barrier names compute alone";
+    EXPECT_TRUE(all(v.passes[7]).dstStages & kStageCopy);
+    // A copy on Vulkan has a barrier of its own, even where the one before the pass before it does as much (#343's rule).
+    Builder t;
+    const uint32_t m = t.scratch(), n = t.scratch(), to = t.scratch(), other = t.scratch();
+    t.compute({{m, W, kStageCompute}});
+    t.compute({{n, W, kStageCompute}});
+    t.copy(m, to);
+    t.copy(n, other);
+    const Derivation& w = derived(t.build(), Api::Vulkan);
+    EXPECT_TRUE(all(w.passes[2]).any());
+    EXPECT_TRUE(all(w.passes[3]).any());
+    const Derivation& mtl = derived(t.build(), Api::Metal);
+    EXPECT_TRUE(all(mtl.passes[2]).any());
+    EXPECT_FALSE(all(mtl.passes[3]).any());
+    // A slot an earlier graph left something on keeps its own: what that was is known when the graph is recorded.
+    Builder s;
+    const uint32_t x = s.scratch(), y = s.scratch(), carried = s.scratch();
+    s.slot(carried).carried = true;
+    s.compute({{x, W, kStageCompute}});
+    s.compute({{y, W, kStageCompute}, {carried, R, kStageCompute}});
+    s.compute({{x, R, kStageCompute}});
+    s.compute({{y, R, kStageCompute}, {carried, W, kStageCompute}});
+    const Derivation& k = derived(s.build(), Api::Vulkan);
+    EXPECT_TRUE(all(k.passes[2]).any());
+    EXPECT_EQ(k.passes[3].seedCount, 1u);
+}
+
 TEST(Derive, ADependencyOnAnEarlierListIsKeptApart) {
     Builder b;
     const uint32_t a = b.scratch();
