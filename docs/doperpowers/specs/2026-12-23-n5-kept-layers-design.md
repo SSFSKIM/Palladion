@@ -177,6 +177,16 @@ A layer in the world (`2026-12-24-c4-world-layers-engine-design.md`) that change
 - **Members:** the front passes for solid pictures, the same for pictures with groups or paints (one such sends all through it), and the CPU's records where the front passes refuse a picture or the device has none (Metal). No picture is ever left out: what none can draw refuses the frame by name.
 - **Shown** by `CoverageCompose.TheLayersPicturesAreTheCpus`: 202 pictures of the test scenes, seven to a node, 655 kept parts, on an NVIDIA L4: no word differs from the CPU's, by the front passes and by the records.
 
+### Colours above white
+
+The lens and the world's pass add light, so a small lamp must reach them as bright as it is, and a glow added to a lit wall must not stop at white. A flat overlay still does, to the byte.
+
+- **A second unit, not a second arithmetic.** The kernels hold colours as whole numbers up to 2^24, one being white. Where a colour of a picture may pass white (`scene::may_pass_white`: something is added, or a brightness is above 1), all of the node's pictures hold their colours in units of 64 times white, and their alphas as before. Normal, Plus, Atop, Darken, Lighten, coverage, fades and the means over a pixel are the same sums in any unit, so they are the same code. The colours are multiplied back where a pixel is written.
+- **What it costs in exactness:** 2^-18 of white, which a half float cannot hold above 1/128. **The most it holds** is 64 in encoded values, about 20,000 times white.
+- **What knows the unit:** Screen, Multiply, Overlay and SoftLight, under names of their own (`BLEND_ABOVE`), and a mask by luminance, which lets through all at most. Above white a formula takes what of each colour lies up to white, and the rest is added (the camera page's "Blend modes above white").
+- **A draw's `brightness`** is `encode(b)` on its encoded premultiplied colour, from 0 to 1 in every overlay. It lies in the colour of a solid and in the tint of a picture, an image, a field and a form; a gradient has a word for it behind its place, which only the kernel for rare paints reads.
+- **Not yet:** sums inside a blurred picture stop at white before they are blurred. Its cells are whole numbers of 16 bits, in light, and light 64 times white would leave them too few steps for the darks; they need half floats. The same holds for kept parts, so a content that may pass white isn't kept.
+
 Not there yet: which entity each cell shows (a second product, wanted by picks), its use in a frame (`C4`), its time in one, and pixel memory by what is stored: it is 16 bytes a cell of the picture's whole size, 33 MB for a full frame at 1080p, so a caller should trim.
 
 ## Open, and what settles it
