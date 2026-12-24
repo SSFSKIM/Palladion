@@ -301,7 +301,7 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
   bool ok = true;
   const auto wrong = [&](std::uint32_t node, const std::string& what, bool grid = false) {
     if (node < size_of(nodes) && nodes->Get(node)->kind_as_SampledField()) grid = true;
-    refuse(d, ir::code(grid ? "FIELD_INVALID" : "TABLE_INVALID"), *comp, node, what);
+    refuse(d, grid ? ir::code("FIELD_INVALID") : ir::code("TABLE_INVALID"), *comp, node, what);
     ok = false;
   };
   for (std::uint32_t r = 0; r < size_of(reads); ++r) {

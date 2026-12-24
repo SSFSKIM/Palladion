@@ -524,8 +524,9 @@ Interval GridField::over(std::uint32_t column, std::uint32_t j, std::span<const 
       const Span mixed = all(j, from, to, false, false).v * Span{1 / alpha.hi, 1 / alpha.lo};
       const double off = 16 * std::numeric_limits<double>::epsilon() * std::max(std::fabs(mixed.lo), std::fabs(mixed.hi));
       r.lo = std::max(r.lo, mixed.lo - off), r.hi = std::min(r.hi, mixed.hi + off);
-    } else {  // a place where nothing is there, the colour being 0 of any that comes near it
-      r.may_jump = true, r.lo = std::min(r.lo, 0.0), r.hi = std::max(r.hi, 0.0);
+    } else {  // a place where nothing is there, the colour being 0 of any that comes near it, where little of its alpha is left to divide by
+      const double off = 1e-9 * std::max(std::fabs(v.lo), std::fabs(v.hi));
+      r.may_jump = true, r.lo = std::min(r.lo - off, 0.0), r.hi = std::max(r.hi + off, 0.0);
     }
   }
   if (slopes.empty()) return r;

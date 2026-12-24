@@ -173,7 +173,7 @@ TEST(Fields, WhatDoesNotHoldTogetherIsRefusedByName) {
          fb.Finish(S::CreateRowListDirect(fb, &rows));
          s.grid_of(f).samples[0]->rows = std::make_unique<S::ResourceRef>(s.ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
        }},
-      {"alpha is below 0, column 1 \"glow\", sample 0, place 3", [](Package& s, U f) {
+      {"alpha is below 0, column \"glow\", sample 0, place 3", [](Package& s, U f) {
          std::vector<float> v(16, 1);
          v[15] = -0.5f;
          s.grid_column(f, "glow", 4, column_data(v), Kind::Light);
