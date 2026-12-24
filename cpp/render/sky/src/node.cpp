@@ -107,7 +107,7 @@ std::vector<Step> make(Form form) {
     else out.push_back({name, asked, Module::Rays, kAsk, with(with(with(seen, scenes), lent), {{Tiles, Read, true}, {Work, Write}, {Edge, ReadWrite}})});
     out.push_back({"edges", "csEdges", Module::Rays, 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}});
     out.push_back({"alone", alone, Module::Rays, kEdge, with(with(seen, lent), {{Tiles, Read, true}, {Work, Read}, {Edge, Read}, {Own, ReadWrite}})});
-    out.push_back({"own", own, Module::Rays, kList, with(with(seen, scenes), {{Own, Read, true}, {Tiles, ReadWrite}, {Work, ReadWrite}})});
+    out.push_back({"own", own, Module::Rays, kList, with(with(seen, scenes), {{Own, Read, true}, {Work, ReadWrite}})});
     out.push_back({"across", across, Module::Rays, kNear, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
     out.push_back({"down", down, Module::Rays, kEdge, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
   };
@@ -709,7 +709,7 @@ void register_sky(Registry& r) {
   Component rest;
   rest.name = "rest", rest.kind = gpu::SlotKind::Bytes, rest.record_bytes = 4, rest.defined_by = "k";
   require(r.add_form({kKeyForm, {texture("k", gpu::Format::RG32Uint, ""), texture("light", gpu::Format::RGBA16Float, "k"),
-                                 texture("open", gpu::Format::RGBA8Unorm, "k"), texture("open 2", gpu::Format::RGBA8Unorm, "k"), rest}, "", false}, &error));
+                                 texture("open", gpu::Format::RGBA16Float, "k"), texture("open 2", gpu::Format::RGBA16Float, "k"), rest}, "", false}, &error));
   for (const Form form : {Form::Key, Form::Moving, Form::Frame}) {
     const bool key = form == Form::Key;
     NodeKind k;

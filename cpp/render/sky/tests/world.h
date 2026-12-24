@@ -51,7 +51,7 @@ inline void register_reader(Registry& r) {
   Component words;
   words.name = "halves", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 8, words.memory = gpu::Memory::Readback;
   Component a = words, b;
-  a.name = "open", a.record_bytes = 4;
+  a.name = "open";
   b = a, b.name = "open 2";
   ASSERT_TRUE(r.add_form({kRow, {words, a, b}, ""}, &why)) << why;
   Implementation i;
@@ -69,7 +69,7 @@ inline void register_reader(Registry& r) {
     f.passes.push_back(std::move(p));
     return f;
   };
-  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{A(c.width) * c.height * 8, A(c.width) * c.height * 4, A(c.width) * c.height * 4}}; };
+  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{A(c.width) * c.height * 8, A(c.width) * c.height * 8, A(c.width) * c.height * 8}}; };
   i.exec.sizes = [](const SizeContext&) { return Sizes{}; };
   i.exec.record = [](RecordContext& c) {
     gpu::PassEncoder* e = c.open();
@@ -235,17 +235,14 @@ struct World {
       ASSERT_NO_FATAL_FAILURE(run(d, *made.instance, ctx, capacities, bytes, again));
       if (again) continue;
       const std::size_t pixels = std::size_t(width) * height;
-      ASSERT_EQ(bytes.size(), pixels * 16);
+      ASSERT_EQ(bytes.size(), pixels * 24);
       out.resize(pixels);
       const auto* h = reinterpret_cast<const std::uint16_t*>(bytes.data());
       for (std::size_t k = 0; k < 4 * out.size(); ++k) out[k / 4][k % 4] = of_half(h[k]);
       if (!opens) return;
       opens->resize(pixels);
       for (std::size_t k = 0; k < pixels; ++k)
-        for (U c = 0; c < 8; ++c) {
-          const int told = bytes[pixels * (c < 4 ? 8 : 12) + 4 * k + c % 4];
-          (*opens)[k][c] = c ? float(told - 128) / 255 * 5.2f : float(told) / 255 * 2.5066283f;
-        }
+        for (U c = 0; c < 8; ++c) (*opens)[k][c] = of_half(h[4 * (pixels * (1 + c / 4) + k) + c % 4]);
       return;
     }
   }

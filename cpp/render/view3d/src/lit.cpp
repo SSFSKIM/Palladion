@@ -213,7 +213,7 @@ void register_lit_kind(Registry& r) {
   Component first;
   first.name = "light", first.format = gpu::Format::RGBA16Float, first.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
   Component a, b, others;
-  a.name = "open", a.format = gpu::Format::RGBA8Unorm, a.usage = first.usage, a.defined_by = "light";
+  a.name = "open", a.format = gpu::Format::RGBA16Float, a.usage = first.usage, a.defined_by = "light";
   b = a, b.name = "open 2";
   others.name = "rest", others.kind = gpu::SlotKind::Bytes, others.record_bytes = kAroundBytes, others.defined_by = "light";
   require(r.add_form({.id = kAroundForm, .components = {first, a, b, others}, .rounding = "", .lies_as_inputs = true}, &error));
