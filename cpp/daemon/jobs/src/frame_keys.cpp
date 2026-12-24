@@ -11,6 +11,7 @@
 #include <list>
 #include <mutex>
 #include <numeric>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -79,6 +80,18 @@ std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile& file) 
   if (package && package->container().package_hash != file.hash)
     throw JobError("the package at " + file.path.string() + " is another one than its video was planned from");
   return opened(package, d);
+}
+
+std::string scene_name(const std::filesystem::path& package) {
+  constexpr std::string_view kFirst = ".frame.pldn";
+  const std::string file = package.filename().string();
+  if (file.starts_with('.') && file.ends_with(kFirst)) {
+    const std::string_view rest = std::string_view(file).substr(1, file.size() - 1 - kFirst.size());  // <stem>.<process>
+    const std::size_t dot = rest.rfind('.');
+    if (dot != rest.npos && dot && dot + 1 < rest.size() && rest.find_first_not_of("0123456789", dot + 1) == rest.npos)
+      return (package.parent_path() / (std::string(rest.substr(0, dot)) + ".pldn")).string();
+  }
+  return package.string();
 }
 
 Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d) {
