@@ -22,7 +22,7 @@ struct Run {
 };
 static const uint kRunFrom = 12u;           // of Chunk::looks and places: the run, over the flags of its draw
 static const uint kFlagDoubleSided = 512u;  // among them, which are meta.x's below its images,
-static const uint kFlagColoured = 1024u;    // and whether meta.w is its colours by value
+static const uint kFlagColoured = 1024u;    // whether meta.w is its colours by value
 
 // A draw at a step, seen from the step's origin.
 struct Placed {
@@ -58,6 +58,7 @@ PER_PIXEL Placed placeOf(Run* runs, uint run, uint place, StepUniforms* step) {
     const Run r = runs[run >> kRunFrom];
     return placedAt(r.places + (place - r.first), step);
 }
+// `draw`: or the place, of a copy with a look of its own (shade.slang, lookIn).
 PER_PIXEL Look lookOf(Run* runs, uint run, uint draw, StepUniforms* step) {
     const Run r = runs[run >> kRunFrom];
     Look l = r.looks[draw - r.first];
