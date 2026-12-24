@@ -725,18 +725,21 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case ClearVaried: c.list.fill(c.pass, 0, 16, 0); return;
     default: break;
   }
-  // Uses are found by what they name.
-  const auto use = [&](SlotRef s) {
-    const auto it = std::ranges::find(c.tmpl.uses, s, &UseTemplate::slot);
-    return it == c.tmpl.uses.end() || c.uses[std::size_t(it - c.tmpl.uses.begin())].empty() ? ~0u : c.uses[std::size_t(it - c.tmpl.uses.begin())][0];
-  };
+  // Slots are asked for by their names: one that a pass doesn't name, or that isn't there, fails the recording.
+  const auto use = [&](SlotRef s) { return c.use(s); };
   if (pass == RasterUnder)
     return raster_step::record_under(c, images_step::of_draws(c.pipelines, DrawUnder, overlays_pipeline(member.glass) + 2), part(0, steps).step, room,
                                      {c.pipelines[DrawOpen], use(SlotRef::own(slot(0, Near))), use(SlotRef::own(Opened))});
   auto* e = c.open();
   if (!e) return;
-  const auto address = [&](SlotRef s) { const U u = use(s); return u == ~0u ? 0 : e->address(u); };
-  const auto handle = [&](U s) { return e->handle(use(SlotRef::own(s))); };
+  const auto address = [&](SlotRef s) { return c.address(*e, s); };
+  const auto handle = [&](U s) { return c.handle(*e, SlotRef::own(s)); };
+  // A pass that shows an overlay names its pixels, though it may have none, and the tiles of a tiled one.
+  const auto overlay = [&](U k, U component) {
+    const SlotRef s = SlotRef::input(Overlay, std::int32_t(k), component);
+    const bool named = component == regions::OverlayTiles ? c.names(s) : k < overlays;
+    return named ? c.address(*e, s, {.may_be_missing = true}) : 0;
+  };
   const float range = depth_range(c.frame, part(view, steps).step);
   const Address own_lists = Address(view) * 2 * tiles(width) * tiles(height) * kList;
   if (pass == MotionOf) {
@@ -766,7 +769,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
                 std::bit_cast<float>(c.height << 16 | c.width), std::bit_cast<float>(flags), range};
       if (!view) {
         p.sharp_ow = handle(glass.shared(SharpOw)), p.sharp_s = handle(glass.shared(SharpS));
-        if (overlays < 2) p.ow = address(SlotRef::input(Overlay, 0, regions::OverlayPixels)), p.s = address(SlotRef::input(Overlay, 0, regions::OverlayTiles));
+        if (overlays < 2) p.ow = overlay(0, regions::OverlayPixels), p.s = overlay(0, regions::OverlayTiles);
       }
       e->dispatch(c.pipelines[CsRefs], &p, sizeof p, 1);
     }
@@ -821,7 +824,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     }
     for (U k = 0; overlays > 1 && k < overlays; ++k) {
       const OverlayPush p{address(SlotRef::own(Refs)) + (kViews + 1) * kRef + k * kOverlayRef,
-                          address(SlotRef::input(Overlay, std::int32_t(k), regions::OverlayPixels)), address(SlotRef::input(Overlay, std::int32_t(k), regions::OverlayTiles))};
+                          overlay(k, regions::OverlayPixels), overlay(k, regions::OverlayTiles)};
       e->dispatch(c.pipelines[overlays_pipeline(member.glass)], &p, sizeof p, 1);
     }
     e->end();
@@ -835,7 +838,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   }
   for (const auto& [s, to] : {std::pair{Tables, &p.tables}, {Values, &p.params}, {Refs, &p.views}, {Own, &p.own}, {Counts, &p.counts}, {Over, &p.over},
                               {Given, &p.given}, {Lists, &p.lists}, {Kinds, &p.kinds}, {Queue, &p.queue}})
-    *to = address(SlotRef::own(s));
+    *to = c.names(SlotRef::own(s)) ? address(SlotRef::own(s)) : 0;  // one block for all of them: each pass has its own few
   const U n = tiles(width) * tiles(height);
   const auto each = [&](auto&& go) {
     for (U k = 0; k < kViews * 2; ++k)
@@ -854,8 +857,8 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
         p.overlays = address(SlotRef::own(Refs)) + (kViews + 1) * kRef;
         if (pass != ShadeHidden) p.varied = address(SlotRef::own(varied_slot(member)));
       } else {
-        p.overlay = address(SlotRef::input(Overlay, 0, regions::OverlayPixels));
-        p.over = address(SlotRef::input(Overlay, 0, regions::OverlayTiles));
+        p.overlay = overlay(0, regions::OverlayPixels);
+        p.over = overlay(0, regions::OverlayTiles);
       }
       p.picture = e->handle(use(SlotRef::output()));
       if (under) p.counts = address(SlotRef::own(Hidden));

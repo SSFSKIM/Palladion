@@ -1631,7 +1631,7 @@ public:
     // What the backend noted while it recorded the call (memory the driver refused) refuses the recording.
     void settleBuild(const char* call) const;
 
-    bool check(Pipeline*, uint32_t pushBytes, int indirectUse, const char* call, const uint32_t* groups = nullptr);
+    bool check(Pipeline*, uint32_t pushBytes, std::optional<uint32_t> indirectUse, const char* call, const uint32_t* groups = nullptr);
     // The bump helper's check at a dispatch; `groups` null for an indirect one.
     bool bumpLoad(Pipeline&, const uint32_t* groups, const char* call);
     SlotView view(uint32_t use) const;
@@ -5367,7 +5367,8 @@ Location PassImpl::location(uint32_t use) const {
     return {sb.buffer, sb.offset};
 }
 
-bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const char* call, const uint32_t* groups) {
+bool PassImpl::check(Pipeline* p, uint32_t pushBytes, std::optional<uint32_t> indirectUse, const char* call,
+                     const uint32_t* groups) {
     RecordingImpl& r = *list->rec;
     // A recording that stopped records nothing more: its refusal (or the failure that stopped it) was counted once.
     // What the pass's list binds stays until the list finishes (releaseHeld), so a stop between here and the backend's
@@ -5382,8 +5383,9 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const cha
         why = "a pushed block of " + std::to_string(pushBytes) + " bytes to pipeline '" + p->label() + "', whose entry " +
               (p->pushBytes() ? "reads one of " + std::to_string(p->pushBytes()) + " (its padded size)"
                               : std::string("reads none (push 0 bytes)"));
-    else if (indirectUse >= 0 && (uint32_t(indirectUse) >= pd.useCount ||
-                                  !(r.graph->uses[pd.firstUse + uint32_t(indirectUse)].stages & kStageIndirect)))
+    else if (indirectUse && *indirectUse >= pd.useCount)
+        why = "its arguments' use " + std::to_string(*indirectUse) + " is not one of the pass's " + std::to_string(pd.useCount);
+    else if (indirectUse && !(r.graph->uses[pd.firstUse + *indirectUse].stages & kStageIndirect))
         why = "its arguments' use is not declared at kStageIndirect";
     for (int i = 0; why.empty() && groups && i < 3; ++i)
         if (groups[i] > r.dev->facts_.limits.maxDispatch[i])
@@ -5502,23 +5504,23 @@ bool PassImpl::bumpLoad(Pipeline& p, const uint32_t* groups, const char* call) {
 void PassImpl::dispatch(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y, uint32_t z) {
     RoleScope role_(Role::Recording);
     const std::array<uint32_t, 3> groups{x, y, z};
-    if (!check(p, pushBytes, -1, "dispatch", groups.data()) || !bumpLoad(*p, groups.data(), "dispatch") || !list->nat) return;
+    if (!check(p, pushBytes, {}, "dispatch", groups.data()) || !bumpLoad(*p, groups.data(), "dispatch") || !list->nat) return;
     if (x && y && z) list->nat->dispatch(*p, push, pushBytes, x, y, z);
 }
 void PassImpl::dispatchIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, int(use), "dispatchIndirect") || !bumpLoad(*p, nullptr, "dispatchIndirect") || !list->nat)
+    if (!check(p, pushBytes, use, "dispatchIndirect") || !bumpLoad(*p, nullptr, "dispatchIndirect") || !list->nat)
         return;
     list->nat->dispatchIndirect(*p, push, pushBytes, view(use), offset);
 }
 void PassImpl::draw(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, -1, "draw") || !list->nat) return;
+    if (!check(p, pushBytes, {}, "draw") || !list->nat) return;
     if (vertices && instances) list->nat->draw(*p, push, pushBytes, vertices, instances);
 }
 void PassImpl::drawIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, int(use), "drawIndirect") || !list->nat) return;
+    if (!check(p, pushBytes, use, "drawIndirect") || !list->nat) return;
     list->nat->drawIndirect(*p, push, pushBytes, view(use), offset);
 }
 // The source is resolved to the range the recording holds (by the Pin's buffer among its Index pins), and the address
@@ -5527,7 +5529,7 @@ void PassImpl::drawIndirect(Pipeline* p, const void* push, uint32_t pushBytes, u
 void PassImpl::drawIndexed(Pipeline* p, const void* push, uint32_t pushBytes, const IndexSource& src, uint32_t indices,
                            uint32_t instances) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, -1, "drawIndexed")) return;
+    if (!check(p, pushBytes, {}, "drawIndexed")) return;
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
     std::string why;
