@@ -31,7 +31,8 @@ struct OrderScene {
     bool isolates = false;                                  // it does, or it may fade, or it has a mask
     std::vector<double> opacity;                            // Opacity at each frame
     std::vector<double> layer;                              // LayerOpacity at each frame; empty: 1
-    bool fades() const { return isolates && !draws; }       // a group that is one picture fades as one by its Opacity too
+    // A group that is one picture, by a blend mode too, fades as one by its Opacity.
+    bool fades() const { return (isolates || blend != S::BlendMode::Normal) && !draws; }
   };
   std::unique_ptr<Package> package = std::make_unique<Package>();
   std::vector<Node> nodes;
