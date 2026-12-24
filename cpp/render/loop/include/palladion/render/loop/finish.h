@@ -126,10 +126,14 @@ static_assert(sizeof(FinishRow) == 496);
 
 /// The spread of a picture of this extent.
 abi::SpreadBlock design_spread(std::uint32_t width, std::uint32_t height, float bloom, float halation);
-/// How the pixels of a cell of `px` px (2, 4, 8 or 16) read the glow's grid along an axis, by a cubic spline in two of the sampler's
-/// reads: where each lies, in cells from the first of the pixel's own cell, and what the second counts for. A sampler places a
+/// What the four cells about a place count for in it, the place `t` past the second of them. A cubic spline's weights shake a
+/// little as a light moves over the cells: they keep its light, its place and its width the same wherever the place lies, but
+/// not the next even moment. These do, but for t^4: the four that also have the variance 5/12, a twelfth more than the spline's.
+inline constexpr double kGlowReadVariance = 5.0 / 12;
+std::array<double, 4> glow_read(double t);
+/// How the pixels of a cell of `px` px (2, 4, 8 or 16) read the glow's grid along an axis, in two of the sampler's reads: where each lies, in cells from the first of the pixel's own cell, and what the second counts for. A sampler places a
 /// read in 256ths of a cell, which alone would shake the glow of a light that moves: so both lie on one, and are chosen with their
-/// weight so that together they have the spline's place exactly and read a glow as nearly as it does as can be.
+/// weight so that together they have the place exactly and read a glow as nearly as glow_read does as can be.
 const std::array<std::array<float, 4>, 16>& design_glow_read(std::uint32_t px);
 /// The gain that makes the grain as strong at every size of the picture, and the cells of its noise in a pixel.
 struct GrainScale {

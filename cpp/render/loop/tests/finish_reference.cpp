@@ -276,9 +276,24 @@ Light glow_gridded(U width, U height, const std::vector<U>& records, double bloo
   const auto up = [&](const Grid& of, double x, double y) {  // at a place in cells of its own, the first at 1/2 past the pad
     const double ax = x - 0.5 + kPad, ay = y - 0.5 + kPad;
     const int ix = int(std::floor(ax)), iy = int(std::floor(ay));
+    // Four cells along each axis, whose weights have the moments 1, 0, 5/12 and 0 about the place.
+    const auto weights = [](double t) {
+      std::array<double, 4> w;
+      for (int i = 0; i < 4; ++i) {
+        double sum = 0, product = 1, under = 1;
+        for (int j = 0; j < 4; ++j) {
+          if (j == i) continue;
+          const double a = j - 1 - t;
+          sum += a, product *= a, under *= i - j;
+        }
+        w[std::size_t(i)] = (-sum * 5 / 12 - product) / under;
+      }
+      return w;
+    };
+    const auto wx = weights(ax - ix), wy = weights(ay - iy);
     Glowing sum{};
-    for (int j = iy - 1; j <= iy + 2; ++j)
-      for (int i = ix - 1; i <= ix + 2; ++i) add(sum, of.held(i, j), spline(3, ax - i) * spline(3, ay - j));
+    for (int j = 0; j < 4; ++j)
+      for (int i = 0; i < 4; ++i) add(sum, of.held(ix - 1 + i, iy - 1 + j), wx[std::size_t(i)] * wy[std::size_t(j)]);
     return sum;
   };
   Grid glow = padded(narrow);
@@ -289,7 +304,7 @@ Light glow_gridded(U width, U height, const std::vector<U>& records, double bloo
       std::array<double, 5> in;
       const double sigma[5] = {kBloomWidths[0].width, kBloomWidths[1].width, kBloomWidths[2].width, kHalationWidths[0].width, kHalationWidths[1].width};
       for (std::size_t i = 0; i < 5; ++i) {
-        const double s = std::sqrt(std::max(sigma[i] * sigma[i] * tall * tall / (cell * cell) - 1.0 / 3, 0.05));
+        const double s = std::sqrt(std::max(sigma[i] * sigma[i] * tall * tall / (cell * cell) - 5.0 / 12, 0.05));
         in[i] = std::max(inside(x, extent[0], s) * inside(y, extent[1], s), 1e-3);
       }
       const Glowing a = n.read(gx, gy), b = up(m, x / 4, y / 4), c = up(w, x / 16, y / 16);

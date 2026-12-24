@@ -589,7 +589,7 @@ abi::SpreadBlock design_spread(U width, U height, float bloom, float halation) {
     d.grid[2][i] = std::int32_t(groups(U(d.grid[1][i]), 4));
   }
   // Variances in cells of the narrow grid: the splat's spline, each step down, and the splines that read a grid back.
-  const double unit = tall * tall / (double(d.cell) * d.cell), splat = (d.cell == 2 ? 4 : 1) * 5.0 / 12, read = 1.0 / 3;
+  const double unit = tall * tall / (double(d.cell) * d.cell), splat = (d.cell == 2 ? 4 : 1) * 5.0 / 12, read = kGlowReadVariance;
   const double middle = splat + 3.75, wide = middle + 60;
   const auto left = [&](double w, double have, double cell) { return (w * w * unit - have - read) / (cell * cell); };
   kernel(left(kBloomWidths[0].width, splat, 1), d.narrow, 0);
@@ -603,15 +603,18 @@ abi::SpreadBlock design_spread(U width, U height, float bloom, float halation) {
   return d;
 }
 
+std::array<double, 4> glow_read(double t) {
+  return {spline3(t + 1) + (1 - t) / 24, spline3(t) + (3 * t - 2) / 24, spline3(1 - t) + (1 - 3 * t) / 24, spline3(2 - t) + t / 24};
+}
 using GlowReads = std::array<std::array<float, 4>, 16>;
 static GlowReads glow_reads(U px) {
   GlowReads out{};
   for (U i = 0; i < px; ++i) {
     // Between the centres of cells k and k + 1.
     const double at = (i + 0.5) / px - 0.5, k = std::floor(at), t = at - k;
-    const double w[4] = {spline3(t + 1), spline3(t), spline3(1 - t), spline3(2 - t)};
+    const auto w = glow_read(t);
     const double l0 = std::round(256 * w[1] / (w[0] + w[1])), h0 = std::round(256 * w[3] / (w[2] + w[3]));
-    // Of the places about the spline's own, those that read the narrowest glow, wherever its light lies, most nearly as it does.
+    // Of the places about its own, those that read the narrowest glow, wherever its light lies, most nearly as it does.
     double least = 1e9, low = 0, high = 0, second = 0;
     for (int m = -3; m <= 3; ++m)
       for (int n = -3; n <= 3; ++n) {

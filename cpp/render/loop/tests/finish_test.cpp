@@ -53,7 +53,7 @@ TEST(Finish, EverySpreadHasAllOfItsLightAndItsWidth) {
       double sum = 0, var = 0;
       for (int i = -int(k.reach); i <= int(k.reach); ++i) sum += k.at[std::abs(i)][channel], var += i * i * k.at[std::abs(i)][channel];
       EXPECT_NEAR(sum, 1, 1e-6) << height;
-      const double want = width * width * unit, got = var * cell * cell + have + cell * cell / 3;
+      const double want = width * width * unit, got = var * cell * cell + have + cell * cell * 5 / 12;
       // Under some 700 lines the narrowest widths are finer than the cells can hold, and stay wider.
       if (height >= 720) EXPECT_NEAR(std::sqrt(got / want), 1, 0.03) << height << " lines, " << width << " px";
     };
@@ -80,8 +80,8 @@ TEST(Finish, APixelReadsTheGlowWhereItLies) {
         place += w * (k + f), square += w * ((1 - f) * (k - at) * (k - at) + f * (k + 1 - at) * (k + 1 - at));
       }
       EXPECT_NEAR(place, at, 1e-6);
-      EXPECT_NEAR(square, 1.0 / 3, 4e-3);
-      width = std::max(width, std::abs(square - 1.0 / 3)), sum += square;
+      EXPECT_NEAR(square, 5.0 / 12, 4e-3);
+      width = std::max(width, std::abs(square - 5.0 / 12)), sum += square;
     }
     std::printf("[finish] cells of %u px: the read's square width is off by %.1e at most\n", px, width);
   }

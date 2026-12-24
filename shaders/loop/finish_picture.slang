@@ -48,7 +48,7 @@ float3 encodeLight(float3 v) { return float3(encodeOne(v.x), encodeOne(v.y), enc
 float3 decodeLight(float3 v) { return float3(decodeOne(v.x), decodeOne(v.y), decodeOne(v.z)); }
 float lumaOf(float3 v) { return (v.x * 0.2126 + v.y * 0.7152) + v.z * 0.0722; }
 
-// The glow's grid read by a cubic spline, in four of the sampler's reads (GlowRead): straight lines between its cells would show
+// The glow's grid between its cells (finish.h, glow_read), in four of the sampler's reads: straight lines between them would show
 // as bands.
 float3 glowAt(Finish f, uint2 xy) {
     const uint2 cell = xy >> f.glowShift, in_ = xy - (cell << f.glowShift);

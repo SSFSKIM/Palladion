@@ -218,16 +218,17 @@ void csBlur(uint3 t : SV_DispatchThreadID) {
 
 // ---- All together
 
-// The cubic spline's four weights at a place t past the second of them.
-float4 spline3(float t) {
+// How four cells read a place t past the second of them (finish.h, glow_read): a cubic spline, a little wider.
+float4 readWeights(float t) {
     const float u = 1.0 - t;
-    return float4(u * u * u * (1.0 / 6.0), 2.0 / 3.0 - t * t * (1.0 - 0.5 * t), 2.0 / 3.0 - u * u * (1.0 - 0.5 * u), t * t * t * (1.0 / 6.0));
+    return float4(u * u * u * (1.0 / 6.0), 2.0 / 3.0 - t * t * (1.0 - 0.5 * t), 2.0 / 3.0 - u * u * (1.0 - 0.5 * u), t * t * t * (1.0 / 6.0)) +
+           (1.0 / 24.0) * float4(u, 3.0 * t - 2.0, 1.0 - 3.0 * t, t);
 }
 // A coarse grid at a cell of the narrow one, `ratio` of whose cells make one of its own.
 float4 readUp(DescriptorHandle<Texture2D<float4>> of, int2 grid, int2 cell, float ratio) {
     const int2 last = int2(padded(grid)) - 1;
     const float2 at = (float2(cell) + 0.5) / ratio - 0.5 + float(PAD), low = floor(at);
-    const float4 wx = spline3(at.x - low.x), wy = spline3(at.y - low.y);
+    const float4 wx = readWeights(at.x - low.x), wy = readWeights(at.y - low.y);
     const int2 first = int2(low) - 1;
     float4 sum = float4(0.0);
     for (int j = 0; j < 4; ++j) {
