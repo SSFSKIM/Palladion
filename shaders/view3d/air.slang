@@ -25,7 +25,7 @@ struct AirLayer {
     uint kind;      // and AIR_* above it
     float gain;     // from the sum over its shape to what it adds, or to its optical depth
     float a, b;
-    float start;    // of a Cone and a Shaft, the share of its length along which it begins: a pixel or two
+    float start;    // of a Cone and a Shaft, the share of its length along which it begins, half of that before it: a pixel or two
 };
 // A line of sight in the layer's own space, as a function of the distance s along the view:
 // (p + side) + (s - at) (d + side / at), side = q.x px + q.y py.
@@ -169,14 +169,14 @@ void airWithin(float p, float d, float lo, float hi, inout float a, inout float 
     const float x = (lo - p) / d, y = (hi - p) / d;
     a = max(a, min(x, y)), b = min(b, max(x, y));
 }
-float airFade(float z, float start) { const float v = saturate(1.0 - z * z), u = saturate(z / start); return v * v * (u * u * (3.0 - 2.0 * u)); }
+float airFade(float z, float start) { const float v = saturate(1.0 - z * z), u = saturate(z / start + 0.5); return v * v * (u * u * (3.0 - 2.0 * u)); }
 float airSide(float x, float soft) { return smoothstep(0.0, 1.0, saturate((1.0 - abs(x)) / soft)); }
 bool airLight(AirLayer l, AirRow r, float2 q, float s, out AirLight o) {
     const float3 side = r.px * q.x + r.py * q.y, p = r.p + side, d = r.d + side * r.inv;
     const bool cone = (l.kind & AIR_KIND) == AIR_CONE;
     float a = -r.at, b = s - r.at;  // from the eye to there, counted from the row's own distance
     o.amount = 0.0, o.at = float2(0);
-    airWithin(p.z, d.z, 0.0, 1.0, a, b);
+    airWithin(p.z, d.z, -0.5 * l.start, 1.0, a, b);
     float4 at, much;  // of the light in up to three stretches: how much, times where, and times where squared
     float all = 0.0, where = 0.0, spread = 0.0;
     if (cone) {

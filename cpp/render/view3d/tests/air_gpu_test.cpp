@@ -351,9 +351,12 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
         }
       }
     // Mists of two colours, both thick, are off by up to 5 codes, smoothly: each asks at two places what lies before it. A
-    // sample or two of the raster's falls beside a cube's edge that the exact line hits.
+    // sample or two of the raster's falls beside a cube's edge that the exact line hits. A pixel asks the air along one line,
+    // so where a cone is but a few pixels wide its sides are as sharp as that, and the four samples a little softer.
+    const bool narrow = std::ranges::any_of(s.air, [](const auto& a) { return a.kind == Kind::Cone; });
     EXPECT_LE(rms, .5);
-    EXPECT_LE(wrong, 4u);
+    EXPECT_LE(wrong, narrow ? 40u : 4u);
+    EXPECT_LE(most, 17);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

@@ -212,6 +212,11 @@ Tiles tiles_of(const Density& a, const Map* at, std::span<const Sight> eyes, con
   if (a.kind == Density::Kind::Haze) box.whole();
   else
     for (std::size_t k = 0; k < eyes.size(); ++k) bounds(a, at[k], eyes[k], box);
+  if (a.kind >= Density::Kind::Cone)  // half of where it begins lies before it
+    for (int c = 0; c < 2; ++c) {
+      const double more = kWidth / (c ? p.height : p.width);
+      box.lo[c] -= more, box.hi[c] += more;
+    }
   if (where) *where = box;
   return tiles_of(box, p);
 }
