@@ -991,7 +991,7 @@ void Preparer::groups() {
       p.picture = !one_draw;
     }
     if (p.picture || p.part != S::Part::Content) e_.grouped.push_back(i);
-    p.fades = p.isolate && p.kind == S::NodeKind::Group;
+    p.fades = p.kind == S::NodeKind::Group && (p.isolate || p.blend != S::BlendMode::Normal);
   }
   for (std::uint32_t i = count; i-- > 0;) {  // parents precede children
     const NodePrep& p = e_.nodes[i];

@@ -220,6 +220,17 @@ TEST(Groups, OpacityFadesAGroupThatIsolatesAsOne) {
   EXPECT_EQ(step(inside).draws()->Get(0)->opacity(), 1.0f);
 }
 
+TEST(Groups, OpacityFadesAGroupThatBlendsAsOne) {
+  Package s;
+  const auto g = s.group();
+  node(s, g).blend = S::BlendMode::Multiply;
+  s.base(g, P::Opacity, constant({0.5}));
+  square(s, g), square(s, g);
+  const Bytes f = snapshots(s)[0];
+  EXPECT_EQ(groups(f), "0-2 50 Multiply");
+  EXPECT_EQ(step(f).draws()->Get(0)->opacity(), 1.0f);
+}
+
 TEST(Groups, AClipAndAMaskMayFollowTheBoxOfTheirGroup) {
   for (const bool world : {true, false}) {
     Package s;
