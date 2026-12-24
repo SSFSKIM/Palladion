@@ -1,0 +1,71 @@
+#include "images_step.h"
+
+#include <algorithm>
+#include <array>
+#include <variant>
+
+#include "palladion/shaders/pld_view3d_exact_shaders.h"
+#include "palladion/shaders/pld_view3d_shaders.h"
+
+namespace palladion::render::view3d::images_step {
+namespace {
+
+using Module = std::shared_ptr<const gpu::ShaderModule>;
+
+// bind.py's SHADES.
+Module of(const Module& plain) {
+  using namespace shaders;
+  static const auto pairs = std::to_array<std::array<Module, 2>>({
+      {view_opaque(), view_opaque_images()}, {view_coded(), view_coded_images()}, {view_under(), view_under_images()},
+      {view_glass_build(), view_glass_build_images()},
+      {view_count_build(), view_count_build_images()}, {view_count_build_metal(), view_count_build_metal_images()},
+      {view_requested_build(), view_requested_build_images()}, {view_requested_build_metal(), view_requested_build_metal_images()},
+      {view_shade(), view_shade_images()}, {view_shade_cards(), view_shade_cards_images()}, {view_opaque_shade(), view_opaque_shade_images()},
+      {view_lit(), view_lit_images()}, {view_opaque_lit(), view_opaque_lit_images()}, {view_shaded_lists(), view_shaded_lists_images()},
+      {view_lit_around(), view_lit_around_images()}, {view_opaque_lit_around(), view_opaque_lit_around_images()}, {view_lit_build(), view_lit_build_images()},
+      {view_shaded_tail_32(), view_shaded_tail_32_images()}, {view_shaded_tail_128(), view_shaded_tail_128_images()},
+      {view_shaded_tail_512(), view_shaded_tail_512_images()}, {view_shaded_tail_4096(), view_shaded_tail_4096_images()},
+      {view_shaded_tail_parallel32(), view_shaded_tail_parallel32_images()}, {view_shaded_tail_parallel128(), view_shaded_tail_parallel128_images()},
+  });
+  const auto it = std::ranges::find(pairs, plain, [](const auto& p) { return p[0]; });
+  return it == pairs.end() ? nullptr : (*it)[1];
+}
+
+}  // namespace
+
+void with_images(graph::Executable& x, std::span<const std::array<Module, 2>> more) {
+  const auto twin = [&](const Module& m) {
+    const auto it = std::ranges::find(more, m, [](const auto& p) { return p[0]; });
+    return it == more.end() ? of(m) : (*it)[1];
+  };
+  const std::size_t modules = x.modules.size(), pipelines = x.pipelines.size();
+  for (std::size_t i = 0; i < modules; ++i)
+    if (auto m = twin(x.modules[i])) x.modules.push_back(std::move(m));
+  for (std::size_t i = 0; i < pipelines; ++i) {
+    auto p = x.pipelines[i];
+    std::visit([&](auto& d) {
+      if (auto m = twin(d.module)) d.module = std::move(m), d.label += ".images";
+    }, p);
+    x.pipelines.push_back(std::move(p));
+  }
+}
+
+void without_images(graph::Executable& x) {
+  x.pipelines.resize(x.pipelines.size() / 2);
+  std::vector<Module> kept;
+  for (const auto& m : x.modules)
+    if (std::ranges::none_of(x.modules, [&](const auto& plain) { return of(plain) == m; })) kept.push_back(m);
+  x.modules = std::move(kept);
+}
+
+Pipelines of_frame(const graph::RecordContext& c, bool images) {
+  const std::size_t own = c.pipelines.size() / 2;
+  return c.pipelines.subspan(images ? own : 0, own);
+}
+
+raster_step::Pipelines of_draws(Pipelines all, std::size_t whole, std::size_t cut) {
+  const std::size_t own = all.size() / 2;
+  return {all[whole], all[own + cut], all[own + whole]};
+}
+
+}  // namespace palladion::render::view3d::images_step

@@ -94,9 +94,10 @@ struct DrawList {
   // that fade, then those of glass (scene::Draw3::glass).
   std::vector<std::uint32_t> order;
   std::uint32_t fading = 0, glass = 0, others = 0;  // where in it each part after the opaque ones begins
-  // Whether an image cuts holes into a draw, which takes another pipeline. It keeps its place among the others: of two
-  // surfaces at one depth the later one is in front.
-  bool cut(std::uint32_t draw) const { return cuts_[draw] != 0; }
+  // Whether a draw has images, and whether one cuts holes into it, which take other pipelines. It keeps its place among the
+  // others: of two surfaces at one depth the later one is in front.
+  enum class Images : std::uint8_t { None, Some, Holes };
+  Images images(std::uint32_t draw) const { return images_[draw]; }
   std::span<const std::uint32_t> opaque() const { return std::span(order).first(fading); }
   std::span<const std::uint32_t> translucent() const { return std::span(order).subspan(fading); }
   // The draws of surfaces given as a formula, but not those with an empty grid: element `group` of the view's list of
@@ -126,7 +127,7 @@ struct DrawList {
   enum class Part : std::uint8_t { Opaque, Fading, Glass, Others };
   static Part part(const scene::Draw3&);
   std::vector<Part> parts_;          // per draw
-  std::vector<std::uint8_t> cuts_;  // likewise: whether it has holes
+  std::vector<Images> images_;  // likewise
 };
 
 struct PreparedView {

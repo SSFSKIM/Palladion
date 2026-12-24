@@ -57,7 +57,12 @@ struct DrawSet {
   std::map<std::pair<std::string, ir::Hash>, std::uint32_t> textures;
   TriangleIds ids;
   std::array<std::uint32_t, 5> parts{};  // the first chunk of each part of DrawList::order, and the end of the last
-  std::vector<ChunkRange> cuts;  // the chunks of the draws with holes, ascending; each range as long as it can be
+  // The chunks of the draws with images, ascending; each range as long as it can be.
+  struct Imaged {
+    ChunkRange chunks;
+    DrawList::Images images;
+  };
+  std::vector<Imaged> imaged;
   // The chunks of the frame's triangles at a step, ids.chunks * abi::Chunk.
   void put_chunks(std::uint32_t step, std::byte* to) const;
   std::uint32_t index_count(std::uint32_t draw) const {

@@ -637,13 +637,14 @@ DrawList::Part DrawList::part(const scene::Draw3& d) {
   return d.glass ? Part::Glass : Part::Fading;
 }
 
-static bool has_holes(const scene::Draw3& d) {
-  return std::ranges::contains(d.maps, schema::SurfaceMapKind::Cut, &scene::SurfaceMap::kind);
+static DrawList::Images images_of(const scene::Draw3& d) {
+  if (d.maps.empty()) return DrawList::Images::None;
+  return std::ranges::contains(d.maps, schema::SurfaceMapKind::Cut, &scene::SurfaceMap::kind) ? DrawList::Images::Holes : DrawList::Images::Some;
 }
 
 DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
   DrawList l;
-  l.meshes.reserve(s.draw_count), l.entities.reserve(s.draw_count), l.parts_.reserve(s.draw_count), l.cuts_.reserve(s.draw_count);
+  l.meshes.reserve(s.draw_count), l.entities.reserve(s.draw_count), l.parts_.reserve(s.draw_count), l.images_.reserve(s.draw_count);
   l.surfaces = surfaces_of(s, steps3d);
   for (const Surface& surface : l.surfaces) l.surface_groups = std::max(l.surface_groups, surface.group + 1);
   std::array<std::vector<uint32_t>, 4> parts;
@@ -651,7 +652,7 @@ DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
     const bool formula = d.kind == scene::Draw3::Kind::Kernel;
     l.meshes.push_back(formula ? ir::Hash{} : d.mesh);
     l.entities.push_back(d.entity);
-    l.parts_.push_back(part(d)), l.cuts_.push_back(has_holes(d));
+    l.parts_.push_back(part(d)), l.images_.push_back(images_of(d));
     if (!formula || l.surface(i)) parts[size_t(l.parts_.back())].push_back(i);
   });
   for (const auto& p : parts) l.order.insert(l.order.end(), p.begin(), p.end());
@@ -663,7 +664,7 @@ bool DrawList::holds(uint32_t first, std::span<const scene::Draw3> draws) const 
   for (size_t i = 0; i < draws.size(); ++i) {
     const scene::Draw3& d = draws[i];
     const uint32_t draw = first + uint32_t(i);
-    if (part(d) != parts_[draw] || has_holes(d) != cut(draw) || d.entity != entities[draw]) return false;
+    if (part(d) != parts_[draw] || images_of(d) != images(draw) || d.entity != entities[draw]) return false;
     if (d.kind == scene::Draw3::Kind::Kernel ? meshes[draw] != ir::Hash{} : d.mesh != meshes[draw]) return false;
   }
   return true;
