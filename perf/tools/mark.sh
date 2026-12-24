@@ -124,14 +124,37 @@ else
 fi
 # Read executable names, never arguments. The guarded command must start and
 # finish its private daemons between the two edges.
-pld=$(ps -axo "pid=,$comm=" | awk '
+names() {
+  ps -axo "pid=,$comm=" | awk '
   $1 ~ /^[0-9]+$/ {
     seen=1; pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "")
-    if ($0 ~ /^(palladiond?|pld[-_][[:alnum:]_-]+|graph-check|graph-cost-[[:alnum:]_-]+)$/) {
-      printf "%s%s:%s", sep, pid, $0; sep="+"
-    }
+    if ($0 ~ /^(palladiond?|pld[-_][[:alnum:]_-]+|graph-check|graph-cost-[[:alnum:]_-]+)$/) print pid ":" $0
   }
-  END { if (!seen) exit 1; if (!sep) print "none" }') || pld='?'
+  END { if (!seen) exit 1 }'
+}
+# A host may make others' builds and suites stand still while a guarded command holds the lock: they are put into the
+# control group palladion-builds, which is then frozen. A frozen process takes no processor time and gives the GPU no
+# new work (one with the GPU open is refused above all the same), so it is counted (stopped) and refuses nothing. The
+# host notices the lock within a second or two: before a start, give those of the group that still run five to stop.
+stopped=0
+for _ in 1 2 3 4 5 6; do
+  all=$(names) || { pld='?'; break; }
+  pld='' stopped=0 stopping=''
+  for p in $all; do
+    group=$(cat "/proc/${p%%:*}/cgroup" 2> /dev/null) || group=''
+    group=${group#0::}
+    if [ -n "$group" ] && [[ $(cat "/sys/fs/cgroup$group/cgroup.events" 2> /dev/null) = *'frozen 1'* ]]; then
+      stopped=$((stopped + 1))
+      continue
+    fi
+    if [ "$group" = /palladion-builds ]; then stopping=1; fi
+    pld="$pld${pld:++}$p"
+  done
+  if [ "$edge" != --before ] || [ -z "$stopping" ]; then break; fi
+  sleep 1 || exit 76
+done
+pld=${pld:-none}
+if [ "$stopped" -gt 0 ]; then cpu="$cpu stopped $stopped"; fi
 echo "$now up $up load $load $cpu pld $pld $gpu"
 if [ -n "$edge" ]; then
   if [ "$pld" != none ]; then reason="Palladion processes: $pld"; fi
