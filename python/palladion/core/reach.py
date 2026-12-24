@@ -24,7 +24,7 @@ from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
 from .shaders import Shader
-from .tables import Table
+from .tables import Table, may_read
 
 ALL = -1  # as an instant: every one of the timeline
 _LAID = (N.fb.BlendMode.Normal, N.fb.BlendMode.Plus)  # what blends so shows the same in a group that isolates and out of it
@@ -374,7 +374,7 @@ class Reached:
 
     def _read(self, exprs, t: int, captured: int) -> None:
         """What `exprs` read at frame `t`, and at `captured` what they capture."""
-        varying = [e for e in exprs if e.has_time]  # as a read does
+        varying = [e for e in exprs if may_read(e)]  # as a read does
         if not varying:
             return
         if t != ALL and X.moments_made and (past := [e for e in varying if X.holds(e, X.AT)]):

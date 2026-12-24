@@ -189,7 +189,7 @@ class Table(Node):
                     stack.extend((a, False) for a in e.args)
                     continue
                 args, owner = tuple(done[id(a)] for a in e.args), e.owner
-                if e.op == Op.Column and (new := made.get(id(owner.table))) is not None:
+                if e.op in (Op.Column, Op.Field) and (new := made.get(id(owner.table))) is not None:
                     owner = replace(owner, table=new)
                 same = owner is e.owner and all(a is b for a, b in zip(args, e.args, strict=True))
                 done[id(e)] = e if same else Expr(e.op, e.type, args, e.value, e.index, owner)
@@ -221,14 +221,20 @@ class Copies(Node):
         self.by = dict(zip(self.COLUMNS, (place, turn, size, shown, which), strict=True))
 
 
+def may_read(e: Expr) -> bool:
+    """Whether a table's or a field's leaf may stand under `e`: one is a function of the time, or, of a field that stands
+    still, of a parameter alone."""
+    return e.has_time or made and (e.has_param or e.has_loop)
+
+
 def tables_in(exprs) -> list[Table]:
-    """The tables of the distinct Column leaves under `exprs`."""
+    """The tables and the fields that the distinct leaves under `exprs` read."""
     seen, stack, out = set(), list(exprs), []
     while stack:
         e = stack.pop()
-        if id(e) not in seen and e.has_time:
+        if id(e) not in seen and may_read(e):
             seen.add(id(e))
-            if e.op == Op.Column:
+            if e.op in (Op.Column, Op.Field):
                 out.append(e.owner.table)
             stack.extend(e.args)
     return out

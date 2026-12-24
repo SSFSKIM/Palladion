@@ -130,74 +130,75 @@ class SampledField(tables.Table, Tracker):
 
     def worked_out(self, target: tables.ColumnTarget, place: Sequence) -> float:
         """What `FieldColumn.at` gives at numbers, the seconds last (cpp/eval/include/palladion/eval/fields.h GridField)."""
-        return float(self.values(target.column, place[:-1], float(place[-1]))[target.component])
+        return float(self.values(target.column, place[:-1], place[-1])[target.component])
 
-    def values(self, column: int, place, seconds: float = 0.0) -> np.ndarray:
-        """A column at places, an array of numbers for each axis, all of one shape or numbers: an array of that shape by the
-        column's width. A place or moment that is not a number gives none."""
-        c = self.columns[column]
-        q = np.broadcast_arrays(*(np.asarray(v, float) for v in place))
-        with np.errstate(all="ignore"):
-            q = [(v - a.first) / a.step for v, a in zip(q, self.axes, strict=True)]
-            odd = np.isnan(sum(q)) | math.isnan(seconds)
-            q = [np.where(np.isnan(v), 0.0, np.clip(v, -1e15, 1e15)) for v in q]
-            k, share = self._moment(0.0 if math.isnan(seconds) else seconds)
-            h = self.step / FLICKS_PER_SECOND
-            names = [x.name for x in self.columns]
-            if c.values is not None or share == 0 or c.kind == "whole":
-                v = self._mixed(c, k, q)
-            elif self.flow is not None:
-                flow = self.columns[names.index(self.flow)]
-                was, to = self._mixed(flow, k, q), self._mixed(flow, k + 1, q)
-                x = [v - was[..., a] * share * h / axis.step for a, (v, axis) in enumerate(zip(q, self.axes, strict=True))]
-                y = [v + to[..., a] * (1 - share) * h / axis.step for a, (v, axis) in enumerate(zip(q, self.axes, strict=True))]
-                v = _between(self._mixed(c, k, x), self._mixed(c, k + 1, y), share)
-            else:
-                v, to = self._mixed(c, k, q), self._mixed(c, k + 1, q)
-                if c.rate is None:
-                    v = _between(v, to, share)
+    def values(self, column: int, place, seconds=0.0) -> np.ndarray:
+        """A column at places in the axes' units, x first, `seconds` along the samples, all of them numbers or arrays that go
+        together: an array of their shape by the column's width, step by step as cpp/eval/src/fields.cpp GridField has it. A
+        place or a moment that is not a number gives none."""
+        c, columns = self.columns[column], {x.name: x for x in self.columns}
+        *q, seconds = np.broadcast_arrays(*(np.asarray(p, float) for p in place), np.asarray(seconds, float))
+        q = [(p - a.first) / a.step for p, a in zip(q, self.axes, strict=True)]
+        lost = np.logical_or.reduce([np.isnan(seconds), *(np.isnan(p) for p in q)])
+        q = [np.clip(np.where(lost, 0.0, p), -1e15, 1e15) for p in q]
+        samples = sum(s.count for s in self.samples)
+        flicks = np.minimum(np.rint(seconds * FLICKS_PER_SECOND), 2.0 ** 62)
+        k, share = np.zeros(seconds.shape, np.int64), np.zeros(seconds.shape)
+        if c.values is None:
+            whole = np.where(flicks > 0, flicks, 0).astype(np.int64)
+            k, share = whole // self.step, (whole % self.step) / self.step
+            share, k = np.where(k >= samples - 1, 0.0, share), np.minimum(k, samples - 1)
+        starts = np.cumsum([0, *(s.count for s in self.samples)])
+
+        def mixed(c, k, q):
+            def load(at):
+                row = np.zeros(k.shape, np.int64)
+                for a, i in zip(reversed(self.axes), reversed(at), strict=True):
+                    row = row * a.count + i
+                if c.values is not None:
+                    v = c.values[row].astype(float)
+                elif len(self.samples) == 1:
+                    v = self.samples[0].values[c.name][k * self.rows + row].astype(float)
                 else:
-                    rate = self.columns[names.index(c.rate)]
-                    a, b, w = self._mixed(rate, k, q), self._mixed(rate, k + 1, q), share
+                    held, v = np.searchsorted(starts, k, "right") - 1, np.empty((*k.shape, c.width))
+                    for e in np.unique(held):
+                        here = held == e
+                        v[here] = self.samples[e].values[c.name][(k[here] - starts[e]) * self.rows + row[here]]
+                if c.kind == "light" and c.width == 4:
+                    v[..., :3] *= v[..., 3:]
+                return v
+
+            if c.kind == "whole":
+                return load([_within(a, np.floor(p + 0.5)) for a, p in zip(self.axes, q, strict=True)])
+            low = [np.floor(p) for p in q]
+            way = [(p - at)[..., None] for p, at in zip(q, low, strict=True)]
+            ends = [(_within(a, at), _within(a, at + 1)) for a, at in zip(self.axes, low, strict=True)]
+            corner = [load([ends[a][n >> a & 1] for a in range(len(ends))]) for n in range(1 << len(ends))]
+            for w in way:
+                corner = [_between(x, y, w) for x, y in zip(corner[::2], corner[1::2], strict=True)]
+            return corner[0]
+
+        if c.values is not None or c.kind == "whole" or not share.any():
+            v = mixed(c, k, q)
+        else:
+            w, h, after = share[..., None], self.step / FLICKS_PER_SECOND, np.minimum(k + 1, samples - 1)
+            if self.flow is not None:
+                was, to = (mixed(columns[self.flow], at, q) for at in (k, after))
+                x = [p - was[..., i] * share * h / a.step for i, (p, a) in enumerate(zip(q, self.axes, strict=True))]
+                y = [p + to[..., i] * (1 - share) * h / a.step for i, (p, a) in enumerate(zip(q, self.axes, strict=True))]
+                v = _between(mixed(c, k, x), mixed(c, after, y), w)
+            else:
+                v, to = mixed(c, k, q), mixed(c, after, q)
+                if c.rate is None:
+                    v = _between(v, to, w)
+                else:
+                    a, b = (mixed(columns[c.rate], at, q) for at in (k, after))
                     v = v + ((to - v) * (w * w * (3 - 2 * w)) + w * (1 - w) * h * (a * (1 - w) - b * w))
-            if c.kind == "light" and c.width == 4:
-                v = np.concatenate([np.where(v[..., 3:] != 0, v[..., :3] / v[..., 3:], 0.0), v[..., 3:]], axis=-1)
-        return np.where(odd[..., None], np.nan, v)
-
-    def _moment(self, seconds: float) -> tuple[int, float]:
-        count = sum(s.count for s in self.samples)
-        flicks = round(min(max(seconds * FLICKS_PER_SECOND, 0.0), 2.0**62))
-        if not count or flicks <= 0:
-            return 0, 0.0
-        k, left = divmod(flicks, self.step)
-        return (count - 1, 0.0) if k >= count - 1 else (k, left / self.step)
-
-    def _mixed(self, c: tables.Column, k: int, q: list) -> np.ndarray:
-        a = c.values
-        if a is None:
-            for s in self.samples:
-                if k < s.count:
-                    a = s.values[c.name].reshape(s.count, self.rows, c.width)[k]
-                    break
-                k -= s.count
-        a = a.reshape(self.rows, c.width).astype(float)
         if c.kind == "light" and c.width == 4:
-            a = np.concatenate([a[:, :3] * a[:, 3:], a[:, 3:]], axis=1)
-        whole = c.kind == "whole"
-        low = [np.floor(v + 0.5 if whole else v) for v in q]
-
-        def corner(n: int) -> np.ndarray:
-            row = 0
-            for i in reversed(range(len(self.axes))):
-                row = row * self.axes[i].count + _within(self.axes[i], low[i] + (n >> i & 1))
-            return a[row]
-
-        if whole:
-            return corner(0)
-        r = [corner(n) for n in range(1 << len(q))]
-        for v, at in zip(q, low, strict=True):
-            r = [_between(x, y, (v - at)[..., None]) for x, y in zip(r[::2], r[1::2], strict=True)]
-        return r[0]
+            alpha = v[..., 3:]
+            v[..., :3] = np.divide(v[..., :3], alpha, out=np.zeros_like(v[..., :3]), where=alpha != 0)
+        v[lost] = np.nan
+        return v
 
 
 def _between(x, y, w):
@@ -205,14 +206,13 @@ def _between(x, y, w):
 
 
 def _within(axis: Axis, i: np.ndarray) -> np.ndarray:
-    """The samples that whole numbers stand for."""
+    """The sample that each whole number `i` stands for."""
     n = axis.count
     if axis.past == "edge":
         return np.clip(i, 0, n - 1).astype(np.int64)
-    if axis.past == "repeat":
-        return np.mod(i, n).astype(np.int64)
-    r = np.mod(i, max(2 * (n - 1), 1))
-    return np.minimum(r, max(2 * (n - 1), 1) - r).astype(np.int64)
+    round_ = n if axis.past == "repeat" else max(2 * (n - 1), 1)
+    r = np.mod(i, round_)
+    return (r if axis.past == "repeat" else np.minimum(r, round_ - r)).astype(np.int64)
 
 
 def _refuse_drawn(n: SampledField) -> None:

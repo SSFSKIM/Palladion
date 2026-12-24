@@ -207,91 +207,7 @@ def _near(x, y, by: float) -> bool:
     return bool(np.abs(x - y).max() <= by)
 
 
-# -- what the numbers are at a place: `GridField` (cpp/eval/src/fields.cpp), step by step ----------
-
-def _between(x, y, w):
-    return x + (y - x) * w
-
-
-def _within(axis: Axis, i: np.ndarray) -> np.ndarray:
-    """The sample that each whole number `i` stands for."""
-    n = axis.count
-    if axis.past == "edge":
-        return np.clip(i, 0, n - 1).astype(np.int64)
-    round_ = n if axis.past == "repeat" else max(2 * (n - 1), 1)
-    r = np.fmod(i, round_)
-    r = np.where(r < 0, r + round_, r)
-    return (r if axis.past == "repeat" else np.minimum(r, round_ - r)).astype(np.int64)
-
-
-def values_at(node: SampledField, name: str, place, seconds=0.0) -> np.ndarray:
-    """A column of the record at places in its axes' units, x first, `seconds` along the samples: what the engine gives,
-    (..., as many as it is wide). Numbers and arrays of them, which are broadcast."""
-    columns = {c.name: c for c in node.columns}
-    c = columns[name]
-    *q, seconds = np.broadcast_arrays(*(np.asarray(p, float) for p in place), np.asarray(seconds, float))
-    q = [(p - a.first) / a.step for p, a in zip(q, node.axes, strict=True)]
-    lost = np.logical_or.reduce([np.isnan(p) for p in q])
-    q = [np.clip(np.where(lost, 0.0, p), -1e15, 1e15) for p in q]
-    samples = sum(s.count for s in node.samples)
-    flicks = np.minimum(np.rint(seconds * FLICKS_PER_SECOND), 2.0 ** 62)
-    k, share = np.zeros(seconds.shape, np.int64), np.zeros(seconds.shape)
-    if c.values is None:
-        whole = np.where(flicks > 0, flicks, 0).astype(np.int64)
-        k, share = whole // node.step, (whole % node.step) / node.step
-        share, k = np.where(k >= samples - 1, 0.0, share), np.minimum(k, samples - 1)
-    starts = np.cumsum([0, *(s.count for s in node.samples)])
-
-    def mixed(c, k, q):
-        def load(at):
-            row = np.zeros(k.shape, np.int64)
-            for a, i in zip(reversed(node.axes), reversed(at), strict=True):
-                row = row * a.count + i
-            if c.values is not None:
-                v = c.values[row].astype(float)
-            elif len(node.samples) == 1:
-                v = node.samples[0].values[c.name][k * node.rows + row].astype(float)
-            else:
-                held, v = np.searchsorted(starts, k, "right") - 1, np.empty((*k.shape, c.width))
-                for e in np.unique(held):
-                    here = held == e
-                    v[here] = node.samples[e].values[c.name][(k[here] - starts[e]) * node.rows + row[here]]
-            if c.kind == "light" and c.width == 4:
-                v[..., :3] *= v[..., 3:]
-            return v
-
-        if c.kind == "whole":
-            return load([_within(a, np.floor(p + 0.5)) for a, p in zip(node.axes, q, strict=True)])
-        low = [np.floor(p) for p in q]
-        way = [(p - at)[..., None] for p, at in zip(q, low, strict=True)]
-        ends = [(_within(a, at), _within(a, at + 1)) for a, at in zip(node.axes, low, strict=True)]
-        corner = [load([ends[a][n >> a & 1] for a in range(len(ends))]) for n in range(1 << len(ends))]
-        for w in way:
-            corner = [_between(x, y, w) for x, y in zip(corner[::2], corner[1::2], strict=True)]
-        return corner[0]
-
-    if c.values is not None or c.kind == "whole" or not share.any():
-        v = mixed(c, k, q)
-    else:
-        w, h, after = share[..., None], node.step / FLICKS_PER_SECOND, np.minimum(k + 1, samples - 1)
-        if node.flow is not None:
-            was, to = (mixed(columns[node.flow], at, q) for at in (k, after))
-            x = [p - was[..., i] * share * h / a.step for i, (p, a) in enumerate(zip(q, node.axes, strict=True))]
-            y = [p + to[..., i] * (1 - share) * h / a.step for i, (p, a) in enumerate(zip(q, node.axes, strict=True))]
-            v = _between(mixed(c, k, x), mixed(c, after, y), w)
-        else:
-            v, to = mixed(c, k, q), mixed(c, after, q)
-            if c.rate is None:
-                v = _between(v, to, w)
-            else:
-                a, b = (mixed(columns[c.rate], at, q) for at in (k, after))
-                v = v + ((to - v) * (w * w * (3 - 2 * w)) + w * (1 - w) * h * (a * (1 - w) - b * w))
-    if c.kind == "light" and c.width == 4:
-        alpha = v[..., 3:]
-        v[..., :3] = np.divide(v[..., :3], alpha, out=np.zeros_like(v[..., :3]), where=alpha != 0)
-    v[lost] = np.nan
-    return v
-
+# -- a read --------------------------------------------------------------------------------------
 
 def where_along(field: Field, i: int, p):
     """The place `p` along axis `i`, x first, as the record has it: itself, or its index where the places are not even."""
@@ -321,17 +237,6 @@ def _index_of(places: np.ndarray, p: Expr, again: bool) -> Expr:
     low, _ = X.loop(n.bit_length(), (0.0, float(n)), half)
     a, b = X.sampled(table, low), X.sampled(table, low + 1)
     return low + (q - a) / (b - a)
-
-
-def _leaf(column: Column, place: tuple, moment) -> tuple:
-    """A column at a place that changes, or at each moment, as the engine reads it: as many expressions as it is wide.
-    `place`: along the record's axes; `moment`: seconds along the samples, None for the field's own time."""
-    # return column.at(*place, moment=moment)  # the leaf's spelling in core/fields.py (C12 N6), when it is there
-    raise DiagnosticError(
-        "NOT_DRAWN_YET", f"{column!r} is read where the place or the moment changes, and that is not built yet: so far a field is "
-        "read at numbers, and in a shader.", *call_site(),
-        fix="Along a way that is known, read it at numbers first and follow the table: `xs = np.linspace(-20, 20, 81)`, then "
-            "`X.sampled(X.SampledTable(-20, 20, relief(xs, 45)), x.value)`. On a picture or a surface, let a shader read it.")
 
 
 # -- the author's own ---------------------------------------------------------------------------
@@ -402,7 +307,7 @@ class Column(FieldColumn):
                  np.frompyfunc(lambda v, i=i: where_along(of, i, v), 1, 1)(p) for i, p in enumerate(place)]
         if any(map(_changes, place)) or c.values is None and _changes(at) or moves and (is_view(of) or TRACING.traces):
             return self._followed(c, place, None if c.values is not None else at, shape)
-        v = values_at(node, self.name, place, (of._moment(self) if moves else at) if c.values is None else 0.0)
+        v = node.values(self.index, place, (of._moment(self) if moves else at) if c.values is None else 0.0)
         if c.kind == "color":
             v = [ManimColor.from_rgba([*x[:3], x[3] if c.width == 4 else 1.0]) for x in v.reshape(-1, c.width)]
             out = np.empty(len(v), object)
@@ -414,15 +319,17 @@ class Column(FieldColumn):
         return v if np.ndim(v) else v.item()
 
     def _followed(self, c, place: list, at, shape: tuple):
-        """The same as expressions."""
+        """The same as expressions; `at` None is the field's own time, or no time at all of a column that has none."""
         if c.kind == "color" and c.width == 4:
             _refuse(f"{self!r} is read where the place or the moment changes, and its colours let light through, which a colour that "
                     "follows a value does not say.", "Give the colours without an opacity, and the opacity as a column of numbers.")
+        own = self.of._get_tracked()[0] if at is None and c.values is None else 0.0
 
         def told(place, moment):
-            place = tuple(float(p) if not isinstance(p, Expr) else p for p in place)
-            v = _leaf(self, place, moment if moment is None or isinstance(moment, Expr) else float(moment))
-            return LiveColor(v[:3]) if c.kind == "color" else v[0] if c.width == 1 else point(v) if c.width == 3 else tuple(v)
+            place = [p if isinstance(p, Expr) else float(p) for p in place]
+            moment = own if moment is None else moment if isinstance(moment, Expr) else float(moment)
+            v = [self.at(*place, component=k, moment=moment) for k in range(c.width)]
+            return LiveColor(v) if c.kind == "color" else v[0] if c.width == 1 else point(v) if c.width == 3 else tuple(v)
 
         if not shape:
             return told(place, at)

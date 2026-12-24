@@ -16,16 +16,15 @@ import palladion as P
 from palladion import expr as X
 from palladion import field as F
 from palladion.animation import bake
+from palladion.animation.tests import golden
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.core import Scene as CoreScene
 from palladion.core.fields import Axis, SampledField
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.expr.containers import expressions
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.shader.tests.test_effects import LOOK, Wire
-from palladion.theme.colors import LiveColor
 
 HEIGHTS = np.add.outer(np.arange(-90., 91), 1000 * np.cos(np.radians(np.arange(-180., 180))))  # 181 rows of 360
 
@@ -168,7 +167,8 @@ def test_a_read_is_the_engines_on_grids_of_every_kind(seed, pld_ir, tmp_path):  
             for t in (0, -1, r.uniform(0, last), r.randint(0, last), last + 3, r.uniform(0, last)):
                 asked.append((f, c.name, t * f.step / FLICKS_PER_SECOND, places))
     for (f, name, t, places), want in zip(asked, engine(pld_ir, tmp_path, s, asked), strict=True):
-        np.testing.assert_array_equal(F.values_at(f, name, [places[:, a] for a in range(len(f.axes))], t), want, err_msg=f"{name} at {t}")
+        got = f.values([c.name for c in f.columns].index(name), [places[:, a] for a in range(len(f.axes))], t)
+        np.testing.assert_array_equal(got, want, err_msg=f"{name} at {t}")
 
 
 @pytest.mark.parametrize("seed", range(6))
@@ -278,27 +278,40 @@ def test_a_moment_that_is_not_known_at_the_line_is_refused_by_name():
         rolling["value"](0, 0)
 
 
-def test_a_step_of_an_updater_reads_at_its_frame():
-    hills, gas, still = P.Field(np.arange(11.) ** 2, x=(0, 10)), rising(), rising(time=2)
-    seen = []
+def test_a_step_of_an_updater_reads_at_its_frame(pld_ir, tmp_path):  # noqa: F811
+    """In the engine, where the updater traces, and in Python, where it is baked: the same film."""
+    def film(update):
+        gas = rising()
+        tracker = P.ValueTracker(0)
+        tracker.add_updater(lambda m: update(m, gas))
+        s = P.Scene(fps=10)
+        s.add(tracker, P.Dot([tracker.value, 0, 0], key="d"))
+        s.wait(1)
+        return s
 
-    def climb(m):
-        m.increment_value(1)
-        seen.append((m.get_value(), hills(m.get_value()) + still(0, 0) + gas(0, 0, at=1.5)))
+    hills, still, seen = P.Field(np.arange(11.) ** 2, x=(0, 10)), rising(time=2), []
 
-    x = P.ValueTracker(0)
-    x.add_updater(climb)
-    s = P.Scene(fps=10)
-    s.add(x, P.Dot([x.value, 0, 0]))
-    s.wait(1)
+    def climb(m, gas):
+        seen.append(None)
+        m.set_value(m.get_value() + hills(m.get_value() + .3) / 50 + still(0, 0) / 100 + gas(0, 0, at=1.5) / 100)
+
+    traced = golden.Evaluated(pld_ir, film(climb), tmp_path, "traced")
+    s = film(climb)
     seen.clear()
-    bake.record(s)
-    assert len(seen) >= 10 and all(got == min(at, 10) ** 2 + 35 for at, got in seen)
-    y, s = P.ValueTracker(0), P.Scene(fps=10)
-    y.add_updater(lambda m: m.set_value(gas(0, 0)))  # whose own moment goes by the time: refused as a tracker's that does
-    s.add(y, P.Dot([y.value, 0, 0]))
-    s.wait(1)
-    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
+    with bake.forced(s):
+        bake.provide(s, bake.record(s))
+        baked = golden.Evaluated(pld_ir, s, tmp_path, "baked")
+    steps = [0.]
+    for _ in range(11):
+        steps.append(steps[-1] + hills(steps[-1] + .3) / 50 + .35)
+    for ev, first in ((traced, 0), (baked, 1)):  # without a dt a baked updater has run once at frame 0, whatever it reads
+        assert [ev.prop("d", "translation", k)[0] for k in range(11)] == pytest.approx(steps[first:first + 11], abs=1e-12)
+    assert len(seen) >= 10
+    # Its own moment, which goes by the scene's time: the engine follows it; a bake refuses it as a tracker's that does.
+    follow = golden.Evaluated(pld_ir, film(lambda m, gas: m.set_value(gas(0, 0))), tmp_path, "follow")
+    assert [follow.prop("d", "translation", k)[0] for k in range(1, 11)] == pytest.approx([k for k in range(1, 11)], abs=1e-9)
+    s = film(lambda m, gas: m.set_value(gas(0, 0)))
+    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
         bake.record(s)
 
 
@@ -417,53 +430,109 @@ def test_a_field_is_no_object_of_the_picture(line, says):
 
 # -- a value that changes ---------------------------------------------------------------------
 
-def test_a_read_that_changes_is_refused_until_the_engine_has_it():
+@pytest.mark.parametrize("seed", range(6))
+def test_a_read_that_changes_is_what_the_plain_one_gives_at_each_frame(seed, pld_ir, tmp_path):  # noqa: F811
+    """A walk through a field, at places even and not, round and past the ends: the engine's value of the formula at every
+    frame, against the numbers read at that place and moment."""
+    r, rng = random.Random(seed), np.random.default_rng(seed)
+    names = r.choice(["x", "yx", "xy", "zyx", "xz"])
+    shape, wrap = [r.randint(3, 6) for _ in names], [n for n in names if r.random() < .4]
+    flows = r.random() < .5
+    axes = {}
+    for n, k in zip(names, shape, strict=True):
+        way = r.choice([-1, 1])
+        axes[n] = (way * -4., way * 4.) if flows or r.random() < .5 else way * np.cumsum(rng.uniform(.3, 2, k + (n in wrap)))
+    data = dict(heat=rng.normal(size=(4, *shape)), wind=rng.normal(size=(4, *shape, 3)), kind=rng.integers(0, 9, (4, *shape)),
+                tint=rng.choice(["#ff8800", "#0044cc", "#77aa11"], (4, *shape)))
+    if flows:
+        data["velocity"] = rng.normal(size=(4, *shape, len(names)))
+    gas = P.Field.from_samples(3, data, time=.5 * P.time(), wrap=wrap or None, **axes)
+    walk, ends = P.ValueTracker(0), rng.uniform(-9, 9, (2, len(names)))
+    place = [a + (b - a) * walk.value for a, b in ends.T]
+    s = P.Scene(fps=8)
+    places = [[gas["heat"](*place), gas["kind"](*place), 0], gas["wind"](*place), list(gas["tint"](*place)),
+              [gas["heat"](*place, at=1), gas.live["heat"](*ends[0]), 0]]
+    s.add(*(P.Dot(at, key=f"dot {k}") for k, at in enumerate(places)))
+    s.play(walk.animate(run_time=2, rate_func=P.linear).set_value(1))
+    wire, built = tmp_path / "f.wire", tmp_path / "f.pldn"
+    wire.write_bytes(s.to_wire())
+    subprocess.run([pld_ir, "build", wire, "-o", built], check=True, capture_output=True)
+    def said(command):
+        return subprocess.run([pld_ir, command, built], check=True, capture_output=True, text=True).stdout.splitlines()
+
+    nodes, seen = json.loads(said("dump")[0])["composition"]["nodes"], [json.loads(line)["nodes"] for line in said("evaluate")]
+    ids = [next(str(n["id"]) for n in nodes if f"dot {k}" in json.dumps(n.get("key", ""))) for k in range(4)]
+    where = [np.array([[float.fromhex(v) for v in frame[i]["properties"]["translation"]] for frame in seen]) for i in ids]
+    t = np.arange(len(seen)) / 8
+    at = [a + (b - a) * np.minimum(t / 2, 1) for a, b in ends.T]
+    tint = np.array([list(c)[:3] for c in gas["tint"](*at, at=t / 2)], float)
+    still = [np.full(len(t), v) for v in ends[0]]
+    want = [np.c_[gas["heat"](*at, at=t / 2), gas["kind"](*at, at=t / 2), 0 * t], gas["wind"](*at, at=t / 2), tint,
+            np.c_[gas["heat"](*at, at=1), gas["heat"](*still, at=t / 2), 0 * t]]
+    for got, w in zip(where, want, strict=True):
+        np.testing.assert_allclose(got, w, atol=1e-9)
+
+
+def test_a_field_stands_wherever_a_formula_does():
     x = P.ValueTracker(0)
     relief, gas = P.Field(HEIGHTS, y=(-90, 90), x=(-180, 180), wrap="x"), rising()
     assert relief.live(0, 45) == relief(0, 45, at=x.value) == 1045  # which stands still
-    for read in (lambda: relief(x.value, 45), lambda: gas.live["value"](0, 0),
-                 lambda: gas(0, 0, at=x.value), lambda: relief([0, x.value], 0),
-                 lambda: P.ParametricSurface(lambda u, v: (u, v, relief(u, v)), u_range=(-1, 1), v_range=(-1, 1))):
-        with refuses("not built yet", r"X\.sampled", code="NOT_DRAWN_YET"):
-            read()
-    # what it says to write instead
-    xs = np.linspace(-20, 20, 81)
-    height = X.sampled(X.SampledTable(-20, 20, relief(xs, 45)), x.value)
-    s = P.Scene(fps=10)
-    s.add(P.Dot([height / 1000, 0, 0]))
-    s.play(x.animate.set_value(10))
+    two = P.Field.from_samples(1, dict(heat=np.zeros((3, 4)), velocity=np.zeros((3, 4))), x=(0, 1))
+    assert [float(v.args[-1]) for v in (relief(x.value, 45), gas(x.value, 1, at=2))] == [0, 2]  # no time in them
+    assert two["heat"](x.value).args[-1].owner.node is two.node  # the field's own
+    s, lines = P.Scene(fps=10), P.Axes(x_range=(-180, 180, 60), y_range=(-90, 90, 30))
+    s.add(lines, lines.plot(lambda u: relief(u, x.value) / 20), lines.plot_implicit_curve(lambda u, v: relief(u, v) - 500))
+    s.add(P.Dot([relief([0, x.value], 0)[1] / 1000, gas(0, 0, at=x.value) / 10, 0], color=P.interpolate_color(P.RED, P.BLUE, relief(x.value, 0) / 1000)))
+    s.play(x.animate.set_value(3))
     s.to_wire()
-
-
-def test_the_leaf_is_asked_with_places_along_the_axes_as_the_record_has_them(monkeypatch):
-    asked = []
-
-    def leaf(column, place, moment):
-        asked.append((column.name, place, moment))
-        return tuple(X.lift(k) + place[0] for k in range(next(c.width for c in column.field.columns if c.name == column.name)))
-
-    monkeypatch.setattr(F, "_leaf", leaf)
-    x = P.ValueTracker(3)
-    level = np.array([1000., 925, 700, 300, 100])
-    f = P.Field(dict(heat=np.zeros((5, 4)), wind=np.zeros((5, 4, 3)), tint=[["red"] * 4] * 5), z=level, x=(0, 1))
-    assert isinstance(f["heat"](x.value, 600), X.Expr) and len(f["wind"](0, x.value)) == 3
-    assert isinstance(f["tint"](x.value, 1), LiveColor)
-    assert f["heat"]([x.value, 1], 600).shape == (2,)
-    name, place, moment = asked[0]
-    assert (name, moment, expressions(list(place), [])) == ("heat", None, [place[0]]) and place[1] == pytest.approx(2.25)
-    gas = rising()
-    gas(0, 1, at=x.value), gas.live(0, 1), gas(x.value, 1, at=2)
-    assert [type(m) for _, _, m in asked[-3:]] == [X.Expr, type(None), float] and asked[-1][2] == 2
     with refuses("let light through"):
         P.Field([P.ManimColor("#ff0000", .5), P.RED], x=(0, 1))(x.value)
+
+
+def test_a_scene_takes_the_field_that_anything_of_it_reads():
+    """No line puts a field on a scene; what reads one may have no time in it, a curve's points over a still map."""
+    def grids(wire) -> int:
+        comp = fb.ScenePackage.GetRootAs(container.read(wire).ir).Composition()
+        return sum(comp.Nodes(i).KindType() == fb.NodeKind.SampledField for i in range(comp.NodesLength()))
+
+    relief = P.Field(np.arange(12.).reshape(3, 4), y=(0, 2), x=(0, 3))
+    rows = P.Rows(4, place=lambda r: (r.number, 0, relief(r.number, 1)))
+    for thing in (lambda: P.ParametricFunction(lambda t: (t, relief(t, 1) / 9, 0), t_range=(0, 3)),
+                  lambda: P.Copies(P.Sphere(radius=.1), rows), lambda: P.Copies(P.Sphere(radius=.1), rows).copy(),
+                  lambda: P.Dot([relief(P.time(), 1), 0, 0]), lambda: P.Dot([P.ValueTracker(relief(P.time(), 1)).value, 0, 0]),
+                  P.Dot, P.Dot):
+        s, d = P.Scene(fps=10), thing()
+        s.add(d)
+        s.play(d.animate.move_to([relief(P.time(), 1), 0, 0])) if thing is P.Dot else s.wait(1)
+        assert grids(s.to_wire()) == grids(s.to_wire(at=.5)) == 1
+        assert relief.node.parent is None  # and gives it back
+    first, second = P.Scene(fps=10), P.Scene(fps=10)
+    first.camera.add_effects(P.ShaderEffect(LOOK, "Smear", reach=.1, radius=0, heat=relief))
+    second.add(P.Dot([relief(P.time(), 1), 0, 0]))
+    with pytest.raises(ValueError, match=r"on another scene.*copy\(\)"):
+        second.to_wire()
+
+
+def test_a_field_is_read_over_many_places_at_once_and_has_no_slope_by_its_formula():
+    from palladion.layout.ink import _Over
+    from palladion.plot._derivative import derivative
+
+    relief, at = P.Field(HEIGHTS, y=(-90, 90), x=(-180, 180), wrap="x"), np.linspace(-200, 200, 9)
+    np.testing.assert_array_equal(_Over([at], {}).value(relief(X.param(0), 45) + 1, None), relief(at, 45) + 1)
+    with pytest.raises(NotImplementedError, match="a read of a field depends on the curve parameter"):
+        derivative([relief(X.param(0), 45)])
+
+
+def test_uneven_places_are_looked_up_in_a_formula_as_at_numbers():
+    level = np.array([1000., 925, 700, 300, 100])
     for axis, places, wrap in ((level, [2000, 1000, 960., 925, 700, 512, 100, 50], None),
                                (np.array([0., 1, 3, 7, 24]), [-30, -1, 0, .5, 1, 2, 5, 7, 20, 24, 26, 999], "z"),
                                (np.array([24., 7, 3, 1, 0]), [-30, 0, .5, 2, 7, 20, 24, 26], "z")):
         g = P.Field(np.zeros(len(axis) - (wrap is not None)), z=axis, wrap=wrap)
         got = []
         for p in places:
-            g(X.where(X.time() < -1, 0, p))
-            got.append(F.at_base(asked[-1][1][0], "").item())
+            e = g(X.where(X.time() < -1, 0, p))
+            got.append(F.at_base(e.args[0], "").item())
         n = len(axis) - (wrap is not None)
         want = [F.where_along(g, 0, np.float64(p)) for p in places]
         np.testing.assert_allclose(np.mod(got, n) if wrap else got, np.mod(want, n) if wrap else want, atol=1e-9)
