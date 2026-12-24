@@ -2325,6 +2325,7 @@ def _stated_exprs(n: Node) -> list:
         v = getattr(n, attr, None)
         if isinstance(v, tuple):
             exprs.extend(x for x in v if isinstance(x, Expr))
+    exprs.extend(e for e in (n.shown_frame, n.own_time) if e is not None)
     return exprs
 
 

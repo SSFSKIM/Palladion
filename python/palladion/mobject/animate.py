@@ -113,7 +113,7 @@ VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_on
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view", "_own_paint", "_casts", "_said_casts", "_cast_ends", "_cast_nodes",
-                              "_casts_become", "_says", "_laid_under", "_laid_over"))
+                              "_casts_become", "_says", "_laid_under", "_laid_over", "_own_time", "_said_time", "_time_turns"))
 # The commonest types of a handle's attributes, none of which holds a handle (`_Views._rebound`).
 _ENDS = "ends", "pose"  # edits of a view that leave it at a place of their own, which nothing after them in the chain reads
 _HOLDS_NOTHING = frozenset((type(None), bool, int, float, str, bytes, np.ndarray))

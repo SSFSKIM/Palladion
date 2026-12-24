@@ -497,6 +497,7 @@ class ScriptState:
         self._schedule: list = []  # (the play, the item) of each updater item, in order
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
         self.worn: set[int] = set()  # ids of the sources whose shadow is a copy of their target
+        self.in_layers: dict[int, tuple] = {}  # id(a part of a layer) -> (it, the last item that changed it)
         self.plays = 0  # the plays applied
         self.line = 0  # where the last one stands in the order the script made things (`making_order`)
         self.frame = None  # the camera's frame after them, `((x, y), height)`; None: as authored
@@ -1791,6 +1792,8 @@ class ScriptState:
         from .settled import TRANSFORM
 
         shadow = self.touch(h)
+        if any(hasattr(o, "_say_time") for o in _owners_above(h)):
+            self.in_layers[id(h)] = h, item
         missing = {i for i, v in enumerate(result) if v is None}
         if isinstance(prop, tuple):  # a node of its gradient's
             from palladion.paint.node import part_with
@@ -2073,6 +2076,9 @@ class ScriptState:
             event = _carries_updater(x)
             if event is not None:
                 _refuse_updated(h, name, x, event)
+            if id(x) in self.in_layers and name != "copy" and not self._is_shadow(h):
+                partly = True  # whose layer may come to keep time of its own at a later line
+                self._refuse_own_time(h, name, x)
             grows = getattr(x, "_grows_within", None)  # a trail: its line is in the box of a group that holds it
             if grows is not None and x is not h and any(x is y for y in family):
                 partly = True  # the paint and a plot's points are answered
@@ -2108,6 +2114,16 @@ class ScriptState:
                 self._keep(h, version, "held" if taken else "self")
             return h if taken else None
         return self._made_for_read(h, _handles(h), {})
+
+    def _refuse_own_time(self, h, name: str, x) -> None:
+        """Refuses a read of `h` where a play has changed `x`, it or what it holds, and a layer draws that at another time than
+        this line's."""
+        from palladion.mobject.own_time import shown
+
+        for o in _owners_above(x):
+            if hasattr(o, "_say_time") and shown(self.state(o)):
+                _refuse_unknown(h, name, x, _Unknown(self.in_layers[id(x)][1], f"changes a part of {o!r}: that keeps time of its "
+                                "own for what it holds, so the change is drawn at another time than this line's"))
 
     def _items_apart(self, h) -> set:
         """The ids of what `h`'s layouts hold, where all that is not known of `h` is what an item of

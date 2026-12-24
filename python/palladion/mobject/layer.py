@@ -23,6 +23,7 @@ from . import effects
 from . import stepping as _stepping
 from .handle import Mobject
 from .membership import _PROBE, _affine, last_held, owner_of
+from .own_time import OwnTimeMixin, seen
 from .owner import LayoutOwner, Owner
 from .stepping import CALL
 from .frame import Turned, add, mul
@@ -33,20 +34,25 @@ _stepping.register(globals())
 _MASK_BY = {"alpha": fb.MaskKind.Alpha, "luminance": fb.MaskKind.Luminance}
 
 
-class Layer(Owner):
+class Layer(OwnTimeMixin, Owner):
     """A group drawn as one picture. `P.Layer(card, words, opacity=.4)` fades it whole, without its parts showing through
     one another. `clip=shape` shows it only inside a shape, `mask=anything` by how much the mask covers (`mask_by="alpha"`)
     or by how light it is (`"luminance"`), `blend=` lays the picture on what is below. `layer.clip` and `layer.mask` are
     those objects, to animate like any other. `layer.set_opacity` and `layer.get_opacity` are the picture's own opacity;
     each part keeps its own.
 
-    An object is in one layer. The layer has a place, a turn and a size of its own, so what moves it carries its parts."""
+    An object is in one layer. The layer has a place, a turn and a size of its own, so what moves it carries its parts.
+
+    What it holds may keep time of its own: `delay=.4` is later, `speed=.5` half as fast, `loop=1.2` comes round every 1.2 s,
+    `drawings=12` holds a round to twelve pictures, `time=lambda t: ...` is any formula in their place. `frames_held=2` holds
+    every drawing for two frames, where the layer stands too: on twos. Each also by `layer.set(speed=.5)`."""
 
     KEEPS_MEMBERS_PLACED = True
     _VECTOR = True  # it goes wherever a drawing does, into a `VGroup` too
 
     def __init__(self, *mobjects, opacity=1, clip=None, mask=None, mask_by: str = "alpha", blur=0,
-                 blend: str = "normal", shadow=None, glow=None, z_index: float = 0, key: str | None = None):
+                 blend: str = "normal", shadow=None, glow=None, delay=None, speed=None, loop=None, drawings=None, time=None,
+                 frames_held=None, z_index: float = 0, key: str | None = None):
         if mask_by not in _MASK_BY:
             raise ValueError(f"mask_by is one of {', '.join(map(repr, _MASK_BY))}, not {mask_by!r}")
         self._clip = self._mask = None
@@ -64,6 +70,9 @@ class Layer(Owner):
         if is_expr(fold(blur)) or blur != 0:
             self.set_blur(blur)
         self._first_effects(shadow, glow, blend)
+        words = {"delay": delay, "speed": speed, "loop": loop, "drawings": drawings, "time": time, "frames_held": frames_held}
+        if any(v is not None for v in words.values()):
+            self.set(**{w: v for w, v in words.items() if v is not None})
 
     @classmethod
     def _of(cls, node) -> Layer:
@@ -180,6 +189,9 @@ class Layer(Owner):
 
     def _boxed(self, member) -> bool:
         return not any(member is p for p in self._parts())
+
+    def _member_groups(self, member, groups: list) -> list:
+        return super()._member_groups(member, seen(self, groups) if "_own_time" in self.__dict__ and self._boxed(member) else groups)
 
     def _copied(self) -> None:
         super()._copied()

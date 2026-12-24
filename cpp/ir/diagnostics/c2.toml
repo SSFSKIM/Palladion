@@ -95,3 +95,8 @@ fix = "Look at what the message names at that frame: a division by zero or a pow
 severity = "error"
 summary = "What keeps time of its own uses something from outside that time which cannot be drawn or placed there yet."
 fix = "Put both inside the same layer, or give both the same time of their own."
+
+[OWN_TIME_NOT_REACHED]
+severity = "error"
+summary = "A part of a layer changes at a moment that the layer's own time never comes to, so no frame would show it."
+fix = "Say it within the layer's round, as a value of the time (`X.time()`), or of the layer itself, whose own place, size and opacity go by the film's time."

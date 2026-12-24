@@ -1,0 +1,385 @@
+"""A layer's own time by the words an author has for it: what each frame shows, from a script to the engine."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion import expr as X
+from palladion.animation.tests.golden import Evaluated
+from palladion.core.tests.test_lights import package
+from palladion.ir.diagnostics import DiagnosticError
+
+FPS = 10
+
+
+def runner(key="w", **words):
+    """What goes right by one a second."""
+    return P.Layer(P.Dot(key=key).shift(P.RIGHT * X.time()), **words)
+
+
+def scene(*on) -> P.Scene:
+    s = P.Scene(fps=FPS)
+    s.add(*on)
+    return s
+
+
+def places(pld_ir, s, key="w") -> list:
+    """Where that is at each frame, None where it isn't there."""
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    return [float(ev.points(key, f)[:, 0].mean()) if ev.visible(key, f) else None for f in range(len(ev.frames) - 1)]
+
+
+def near(got, want) -> bool:
+    return len(got) == len(want) and all(a is b is None or a is not None and b is not None and abs(a - b) < 1e-6
+                                         for a, b in zip(got, want))
+
+
+T = np.arange(20) / FPS
+
+
+# -- each word -------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("words, shown", [
+    ({"delay": .4}, T - .4), ({"speed": .5}, T / 2), ({"speed": -1, "delay": 1}, 1 - T), ({"speed": 2, "delay": .25}, 2 * (T - .25)),
+    ({"loop": .5}, np.arange(20) % 5 / 10), ({"loop": 1.2, "speed": 3}, np.arange(20) * 3 % 12 / 10),
+    ({"loop": 1, "drawings": 5}, np.arange(20) % 10 // 2 / 5), ({"loop": .7, "drawings": 7}, np.arange(20) % 7 / 10),
+    ({"time": lambda t: 2 - t}, 2 - T), ({"time": .3}, 0 * T + .3), ({"frames_held": 2}, np.arange(20) // 2 / 5),
+    ({"frames_held": [1, 2, 2]}, np.array([k - (0, 0, 1, 0, 1)[k % 5] for k in range(20)]) / 10),
+    ({"frames_held": 3, "delay": .1}, np.arange(20) // 3 * .3 - .1)])
+def test_what_each_word_shows(pld_ir, words, shown) -> None:
+    s = scene(runner(**words))
+    s.wait(2)
+    assert near(places(pld_ir, s), shown)
+
+
+def test_a_value_that_changes_is_a_delay_and_a_time(pld_ir) -> None:
+    for words, shown in (({"delay": lambda k: k.value}, T - np.minimum(T, 1)), ({"time": lambda k: lambda t: t + k.value}, T + np.minimum(T, 1))):
+        k = P.ValueTracker(0)
+        s = scene(runner(**{w: v(k) for w, v in words.items()}))
+        s.play(k.animate(rate_func=P.linear).set_value(1))
+        s.wait(1)
+        assert near(places(pld_ir, s), shown)
+
+
+# -- on the timeline -------------------------------------------------------------------------------------------------------
+
+def test_a_new_speed_goes_on_from_where_it_is_and_a_new_delay_counts_at_once(pld_ir) -> None:
+    s = scene(w := runner())
+    s.wait(.5)
+    w.set(speed=.5)
+    s.wait(.5)
+    s.play(P.Wait(1), P.Do(w.set, speed=-1).at(1.5) if hasattr(P.Do(w.set, speed=-1), "at") else P.Wait(1))
+    w.set(delay=.3)
+    s.wait(.5)
+    got = places(pld_ir, s)
+    assert near(got[:15], [*T[:5], *(.5 + (T[5:15] - .5) / 2)])
+    assert near(got[15:20], 1 - (T[15:20] - 1.5)) and near(got[20:], .5 + .3 - np.arange(5) / 10)
+
+
+@pytest.mark.parametrize("rate", [P.linear, P.smooth, P.rate_functions.ease_in_out_sine, lambda p: p * p * (3 - 2 * p)])
+def test_a_speed_that_eases_adds_up(pld_ir, rate) -> None:
+    s = scene(w := runner())
+    s.wait(.5)
+    s.play(w.animate(rate_func=rate).set(speed=0), run_time=1)
+    s.wait(.5)
+    s.play(w.animate(rate_func=P.linear).set(speed=2), run_time=.5)
+    s.wait(.3)
+    fine = np.linspace(0, 1, 20001)
+    pace = np.array([1 - float(rate(p)) for p in fine])
+    slowed = np.concatenate([[0], np.cumsum((pace[1:] + pace[:-1]) / 2) * (fine[1] - fine[0])])
+    want = [*T[:5], *(.5 + slowed[np.arange(10) * 2000]), *[.5 + slowed[-1]] * 5, *(.5 + slowed[-1] + 2 * (np.arange(5) / 10) ** 2),
+            *(.5 + slowed[-1] + .5 + 2 * np.arange(3) / 10)]
+    assert np.abs(np.array(places(pld_ir, s)) - want).max() < 1e-6
+
+
+def test_holds_are_counted_from_the_line_that_says_them(pld_ir) -> None:
+    s = scene(w := runner())
+    s.wait(.5)
+    w.set(frames_held=3)
+    s.wait(1)
+    w.set(frames_held=1)
+    s.wait(.5)
+    assert near(places(pld_ir, s), [*T[:5], *(.5 + np.arange(10) // 3 * .3), *T[15:]])
+
+
+def test_a_round_begins_and_ends_at_a_line(pld_ir) -> None:
+    s = scene(w := runner())
+    s.wait(1)
+    w.set(loop=.4, drawings=2)
+    s.wait(.5)
+    w.set(loop=None, drawings=None)
+    s.wait(.2)
+    w.set(time=lambda t: 7)
+    s.wait(.2)
+    w.set(time=None, speed=2)
+    s.wait(.2)
+    got = places(pld_ir, s)
+    assert near(got[:10], T[:10]) and near(got[10:15], [.2 * (k % 4 // 2) for k in range(10, 15)])
+    assert near(got[15:], [1.5, 1.6, 7, 7, 1.9, 2.1])
+
+
+def test_the_layer_itself_goes_by_the_films_time(pld_ir) -> None:
+    """A loop doesn't keep it from coming, going and walking on; and a part comes back every round."""
+    dot = P.Dot(key="w")
+    w = P.Layer(dot, loop=.5)
+    s = scene()
+    s.wait(1)
+    s.play(P.FadeIn(w), run_time=.5)
+    s.play(w.animate(rate_func=P.linear).shift(P.RIGHT), run_time=1)
+    s.play(P.FadeOut(w), run_time=.5)
+    s.wait(.5)
+    assert near(places(pld_ir, s), [None] * 10 + [0] * 5 + list(np.arange(10) / 10) + [1] * 5 + [None] * 5)
+    s = scene(w := P.Layer(dot := P.Dot(key="w"), loop=1.))
+    s.play(dot.animate(rate_func=P.linear).shift(P.RIGHT))
+    s.wait(1)
+    assert near(places(pld_ir, s), np.arange(20) % 10 / 10)
+
+
+def test_a_part_that_blinks_by_the_time_blinks_by_the_layers(pld_ir) -> None:
+    dot = P.Dot(key="w")
+    dot.visible = X.time() < .2
+    s = scene()
+    s.wait(1)
+    s.add(P.Layer(dot, loop=.5))
+    s.wait(1)
+    assert near(places(pld_ir, s), [None] * 10 + ([0.] * 2 + [None] * 3) * 2)
+
+
+def test_what_follows_it_from_outside_follows_what_is_drawn(pld_ir) -> None:
+    s = scene(w := runner(speed=.5), follower := P.Dot(key="f"))
+    follower.always.move_to(w[0].live.get_center())
+    s.wait(1)
+    assert near(places(pld_ir, s, "f"), T[:10] / 2)
+
+
+# -- whatever is done with it ----------------------------------------------------------------------------------------------
+
+def _fades(s, x):
+    s.wait(.3)
+    s.play(P.FadeIn(x, shift=P.UP), run_time=.5)
+    s.play(P.FadeOut(x), run_time=.4)
+
+
+def _walks(s, x):
+    s.add(x)
+    s.play(x.animate.shift(2 * P.RIGHT).rotate(.5), run_time=.4)
+    s.play(x.animate.scale(2), run_time=.2)
+    x.set_opacity(.5)
+    s.play(P.Rotate(x, 1.), run_time=.5)
+
+
+def _grows(s, x):
+    s.wait(.2)
+    s.play(P.GrowFromCenter(x), run_time=.5)
+    s.play(P.ShrinkToCenter(x), run_time=.5)
+
+
+def _grouped(s, x):
+    g = P.VGroup(P.Square(key="q"), x).arrange()
+    s.add(g)
+    s.play(g.animate.scale(.5).shift(P.UP), run_time=.5)
+    s.remove(g)
+    s.wait(.2)
+    s.play(P.FadeIn(g), run_time=.3)
+
+
+def _layered(s, x):
+    outer = P.Layer(P.Square(key="q"), x, clip=P.Circle(3.), opacity=.6)
+    s.play(P.FadeIn(outer), run_time=.5)
+    s.play(outer.animate.rotate(1.), run_time=.5)
+
+
+def _casts(s, x):
+    x.set_shadow().set_glow(P.RED)
+    s.add(x)
+    s.play(x.animate.set_shadow(blur=.5).shift(P.UP), run_time=.5)
+    s.wait(.3)
+
+
+def _becomes(s, x):
+    s.add(x)
+    s.wait(.3)
+    s.play(P.FadeTransform(x, y := P.Square(1.5, key="q").shift(P.UP)), run_time=.5)
+    s.play(P.FadeOut(y), run_time=.2)
+
+
+def _came_from(s, x):
+    s.add(q := P.Square(1.5, key="q").shift(P.UP))
+    s.wait(.2)
+    s.play(P.FadeTransform(q, x), run_time=.5)
+    s.wait(.3)
+
+
+def _updated(s, x):
+    x.add_updater(lambda m, dt: m.shift(dt * P.UP))
+    s.add(x)
+    s.wait(.5)
+    x.clear_updaters()
+    s.wait(.3)
+
+
+def _followed(s, x):
+    s.add(x, words := P.Square(.2, key="q"))
+    words.always.next_to(x, P.UP)
+    s.play(x.animate.shift(P.LEFT), run_time=.8)
+
+
+def _copied(s, x):
+    s.add(x)
+    s.play(x.animate.shift(P.UP), run_time=.4)
+    s.play(P.FadeOut(x), run_time=.2)
+    y = x.copy()
+    y[0].node.key = "q"
+    s.play(P.FadeIn(y), run_time=.4)
+
+
+WORDS = {"slow": ({"speed": .5, "delay": .1}, lambda t: .5 * (t - .1)), "round": ({"loop": .4}, lambda t: X.mod(t + 1e-7, .4) - 1e-7),
+         "form": ({"time": lambda t: 1 - t}, lambda t: 1 - t)}
+
+
+@pytest.mark.parametrize("word", WORDS)
+@pytest.mark.parametrize("life", [_fades, _walks, _grows, _grouped, _layered, _casts, _becomes, _came_from, _updated, _followed, _copied])
+def test_it_lives_as_one_whose_parts_say_that_time_themselves(pld_ir, life, word) -> None:
+    """The same script with the words, and with their formula written into what moves the part."""
+    words, formula = WORDS[word]
+    shown = []
+    for name, (t, kw) in {"by words": (X.time(), words), "by hand": (formula(X.time()), {})}.items():
+        s = scene()
+        life(s, P.Layer(P.Dot(key="w").shift(P.RIGHT * t).rotate(t), **kw))
+        ev = Evaluated(pld_ir.exe, s, pld_ir.tmp, name)
+        shown.append([{k: (ev.points(k, f), ev.node(k, f)["opacity"]) if ev.visible(k, f) else None for k in ("w", "q") if k in ev.ids}
+                      for f in range(len(ev.frames) - 1)])
+    for f, (a, b) in enumerate(zip(*shown, strict=True)):
+        assert a.keys() == b.keys() and {k for k in a if a[k] is None} == {k for k in b if b[k] is None}, f
+        for k in a:
+            if a[k] is not None:
+                assert np.allclose(a[k][0], b[k][0], atol=1e-6) and a[k][1] == b[k][1], (f, k)
+
+
+def test_a_line_reads_a_part_where_its_layer_draws_it(pld_ir) -> None:
+    k = P.ValueTracker(.5)
+    w = P.Layer(P.Dot(key="w").shift(P.RIGHT * (X.time() + k.value)), speed=.5)
+    beside = P.Dot(key="q").next_to(w[0], P.UP)
+    s = scene(w, beside, k)
+    s.play(k.animate(rate_func=P.linear).set_value(1.5))
+    w.set(speed=2)
+    with pytest.raises(NotImplementedError, match="live.get_center"):
+        w[0].get_center()
+    want = T[:10] / 2 + .5 + T[:10] / 2
+    assert near(places(pld_ir, s), want) and near(places(pld_ir, s, "q"), want)
+
+
+def test_a_line_after_a_play_of_a_part_does_not_say_where_it_is(pld_ir) -> None:
+    s = scene(w := P.Layer(dot := P.Dot(key="w"), P.Square(.1), loop=.5), free := P.Layer(P.Dot()))
+    s.play(dot.animate.shift(P.UP), free[0].animate.shift(P.UP), run_time=.4)
+    for read in (dot.get_center, w.get_center, lambda: P.Dot().next_to(dot)):
+        with pytest.raises(DiagnosticError, match="keeps time of its own.*live") as e:
+            read()
+        assert e.value.code == "PLAY_READ_UNKNOWN"
+    assert np.allclose(w[1].get_center(), 0) and np.allclose(free[0].get_center(), P.UP) and w.copy()[0] is not dot
+    s.play(w.animate.shift(P.UP), run_time=.1)
+    s.add(other := P.Dot(key="q"))
+    other.next_to(dot, P.UP, buff=0)
+    s.wait(.1)
+    s.to_wire()
+
+
+# -- copies ----------------------------------------------------------------------------------------------------------------
+
+def test_a_copy_goes_on_as_the_first_one_does(pld_ir) -> None:
+    s = scene(w := runner(speed=2))
+    s.wait(.5)
+    w.set(speed=.5)
+    s.wait(.5)
+    s.play(w.animate(rate_func=P.linear).set(speed=1), run_time=.5)
+    same, late, fast = w.copy(), w.copy().set(delay=.2), w.copy()
+    for c, key in ((same, "same"), (late, "late"), (fast, "fast")):
+        c[0].node.key = key
+    s.add(same, late, fast)
+    s.wait(.3)
+    fast.set(speed=3)
+    w.set(speed=0)
+    s.wait(.2)
+    first, there = np.array(places(pld_ir, s)), slice(15, 20)
+    going = first[15] + np.arange(5) / 10
+    assert near(first[there], [*going[:4], going[3]])
+    assert near(places(pld_ir, s, "same")[there], going) and near(places(pld_ir, s, "late")[there], going - .2)
+    assert near(places(pld_ir, s, "fast")[there], [*going[:4], going[3] + .3])
+    w = P.Layer(P.Dot(), delay=.1)
+    c = w.copy().set(speed=3)
+    assert (w.delay, w.speed, c.delay, c.speed, c.loop, c.frames_held) == (.1, 1, .1, 3, None, 1)
+
+
+# -- one frame, and a scene that says nothing of it ----------------------------------------------------------------------------
+
+def test_one_frame_alone_is_the_films(pld_ir) -> None:
+    def keys(wire, *frames):
+        (pld_ir.tmp / "s.wire").write_bytes(wire)
+        subprocess.run([pld_ir.exe, "build", pld_ir.tmp / "s.wire", "-o", pld_ir.tmp / "s.pldn"], check=True, capture_output=True)
+        out = subprocess.run([pld_ir.exe, "keys", pld_ir.tmp / "s.pldn", *frames], check=True, capture_output=True, text=True).stdout
+        return [json.loads(line)["frame_key"] for line in out.splitlines()]
+
+    k = P.ValueTracker(0)
+    arm = P.Square(.5, key="arm").shift(P.RIGHT)
+    s = scene(w := P.Layer(P.Dot(), arm, runner("in", frames_held=2), loop=1., drawings=5), k, late := runner("late", delay=k.value))
+    s.play(arm.animate.rotate(1.), k.animate.set_value(.5))
+    s.play(w.animate.shift(P.UP), late.animate.set(frames_held=3))
+    w.set(speed=.5)
+    s.wait(1)
+    whole = keys(s.to_wire())
+    assert len(whole) == 30
+    for f in (0, 1, 7, 10, 13, 22, 29):
+        assert keys(s.to_wire(at=Fraction(f, FPS)), "--frames", f"{f}:{f + 1}") == [whole[f]]
+    assert s.to_wire() == s.to_wire()
+
+
+def test_a_layer_that_says_nothing_of_it_is_written_as_ever(pld_ir) -> None:
+    def film(**words):
+        s = scene(P.Layer(P.Dot(), clip=P.Circle(1.), **words))
+        s.wait(.5)
+        return s
+
+    plain = film().to_wire()
+    assert film(delay=0, speed=1).to_wire() == plain != film(delay=1).to_wire()
+    c = package(film(loop=1., frames_held=2)).Composition()
+    nodes = [c.Nodes(i) for i in range(c.NodesLength())]
+    layer = next(n for n in nodes if n.TypeName() == b"Layer")
+    inner = next(n for n in nodes if n.TypeName() == b"OwnTime")
+    assert layer.ShownFrame() is not None and layer.OwnTime() is None and inner.OwnTime() is not None and inner.ShownFrame() is None
+    assert not any(n.Label() in (b"loop", b"frames_held") for n in nodes)
+
+
+# -- what is refused -----------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("words, error, says", [
+    ({"loop": 0}, ValueError, "more than 0"), ({"loop": -1}, ValueError, "more than 0"), ({"speed": float("inf")}, ValueError, "finite"),
+    ({"drawings": 12}, ValueError, "loop="), ({"drawings": 2.5, "loop": 1}, ValueError, "whole"), ({"frames_held": 0}, ValueError, "from 1"),
+    ({"frames_held": 1.5}, ValueError, "whole"), ({"frames_held": []}, ValueError, "a list"), ({"speed": "2"}, TypeError, "a number"),
+    ({"time": lambda t: t, "speed": 2}, ValueError, "speed="), ({"time": "2"}, TypeError, "function"), ({"time": float("nan")}, ValueError, "finite"),
+    ({"speed": X.time()}, NotImplementedError, "time="), ({"loop": X.time()}, NotImplementedError, "a line")])
+def test_what_is_no_time(words, error, says) -> None:
+    for say in (lambda: runner(**words), lambda: runner().set(**words)):
+        with pytest.raises(error, match=says):
+            say()
+
+
+def test_a_part_that_changes_where_the_round_never_gets_is_refused_at_its_line() -> None:
+    s = scene(w := P.Layer(dot := P.Dot(key="hat"), loop=.5))
+    s.wait(1)
+    s.play(dot.animate.shift(P.UP))
+    with pytest.raises(DiagnosticError, match="translation of Dot 'hat' changes at 1 s .* never goes past 0.4 s") as e:
+        s.to_wire()
+    assert e.value.code == "OWN_TIME_NOT_REACHED" and e.value.file == __file__
+
+
+def test_words_are_a_layers_and_other_names_go_on_to_set() -> None:
+    w = runner()
+    assert w.set(speed=2, height=3.) is w and w.speed == 2 and np.isclose(w.height, 3)
+    w.set(drawing="open")
+    assert w.drawing == "open"

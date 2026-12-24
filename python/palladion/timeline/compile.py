@@ -63,6 +63,7 @@ from . import moments, moves, trails
 from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
 from palladion.expr import Expr
+from palladion.mobject import own_time
 from palladion.mobject.handle import read_only_by, read_only_node, refuse_read_only
 
 INT64_MAX = T.INT64_MAX
@@ -636,6 +637,7 @@ class Compiler(PresenceMixin):
             constant_points.check(self)  # the live reads of points served as constant geometry (V3)
             self._settle_forms()
             self._check_conditioning()
+            own_time.lower(self)
             self.trackers()
             if self.s._sounds:
                 raise ValueError("%s:%d: add_sound: the scene plays nothing, so it has no time for a sound: wait or play"
@@ -734,6 +736,7 @@ class Compiler(PresenceMixin):
         self.never_on_screen()
         self._say_what_comes_back()
         self._hooks("_check_placed")  # on the tree the wire writes (a morph's end another scene holds)
+        own_time.lower(self)  # every clip is written, and what the frame reaches goes by it
         self.trackers()
         if self.s._sounds and self.only is None:
             from palladion.sound import write_sounds
