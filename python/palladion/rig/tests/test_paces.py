@@ -112,9 +112,10 @@ def test_it_goes_over_from_a_walk_into_a_gallop_without_a_stop() -> None:
     at = lambda share: v[int(share * len(v))]  # noqa: E731
     assert .8 < at(.2) / (PACES["walk"].stride * PACES["walk"].pace) < 1.2 and .8 < at(.75) / (GALLOP.stride * GALLOP.pace) < 1.2
     assert at(.2) < .5 * at(.5) < .7 * at(.75)
+    at = [paws(g, k) for k in q[::20]]
     for f, j in PAW.items():
-        xy = np.array([paws(g, k)[f] for k in q[::10]]) - g.of.rest[j]
-        down = (np.abs(rows[f"{f} turn"][::10]) < 1e-6) & (np.abs(xy[:, 1]) < 1e-3)
+        xy = np.array([a[f] for a in at]) - g.of.rest[j]
+        down = (np.abs(rows[f"{f} turn"][::20]) < 1e-6) & (np.abs(xy[:, 1]) < 1e-3)
         both = down[1:] & down[:-1]
         assert np.abs(np.diff(xy[:, 0]))[both].max() < 2e-3, f
     assert rows["y"].min() > -.2 * g.leg
@@ -144,6 +145,31 @@ def test_any_size_and_either_way_round() -> None:
         assert np.allclose(b[n], (2 if length else 1) * a[n], atol=1e-6), n
         turned = n in ("x", "pitch", "arch", "neck", "head") or n.endswith((" x", " slide", " turn"))
         assert np.allclose(m[n], (-1 if turned else 1) * a[n], atol=1e-6), n
+
+
+def test_whatever_the_way_no_paw_is_dragged_and_none_turns_at_once() -> None:
+    from itertools import product
+
+    names = ("walk", "sneaky", "tired", "trot", "canter", "gallop", "bound")
+    for by, how in product((.9, 2.22, 4.19, 7.3), [*((n,) for n in names), *product(names, names)]):
+        g = going(by, list(how))
+        w, q = g.parts[0], np.linspace(0, g.end, round(g.end * 200) + 1)
+        rows = g.rows(q)
+        for f in g.feet:
+            assert np.abs(np.diff(rows[f"{f} turn"])).max() < .17, (by, how, f)
+            hip, _, ankle, _ = g.legs_of[f]
+            _, _, _, _, air = w._foot(f, q)
+            across = g.of.rest[ankle][0] + rows[f"{f} x"] - g.of.rest[hip][0] - rows["x"] - rows[f"{f} slide"]
+            assert np.abs(across[air == 0]).max() < 1.0 * g.long[f], (by, how, f)
+
+
+def test_a_walk_to_where_it_stands_is_none_and_each_begins_with_the_foot_it_names() -> None:
+    assert going(4.0).then(0.0).parts[1].closed < 1.5 and not any(going(0.0).parts[0].swings.values())
+    g = going(4.0, first="right foreleg").then(4.0, first="left foreleg").then(4.0)
+    begins = [min(p.swings, key=lambda f: p.swings[f][0].off) for p in g.parts]
+    assert begins[:2] == ["right foreleg", "left foreleg"] and g.first is None
+    with pytest.raises(ValueError, match="a foot that begins"):
+        g.then(1.0, first="right leg")
 
 
 def test_ways_of_going_mix_and_a_mistake_is_named() -> None:

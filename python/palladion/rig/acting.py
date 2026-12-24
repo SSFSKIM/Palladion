@@ -224,6 +224,8 @@ class Walk(Animation):
         if (to is None) == (by is None):
             raise ValueError("a walk goes `to` a place or `by` a distance: say one of them")
         ways, kind = (PACES, Paces) if isinstance(rig.limbs, Legs) else (G.GAITS, G.Gait)
+        if isinstance(mood, (list, tuple)) and not mood:
+            raise ValueError("mood: a list of ways of walking, one after the other, names one at least")
         how = [self._manner(m, ways, kind) for m in (mood if isinstance(mood, (list, tuple)) else [mood])]
         if odd := set(gait) - {f.name for f in dataclasses.fields(kind)}:
             raise TypeError(f"Walk({sorted(odd)[0]}=...): a walk takes {_list(f.name for f in dataclasses.fields(kind))}")
@@ -243,8 +245,6 @@ class Walk(Animation):
         self._goes, self._how, self._ground = (to, by), how, ground
         self._more = {"first": first, "facing": facing} | ({} if stand is ... else {"stand": stand})
         self._lands = 1.0 if rate_func is linear else float(rate_func(1.0))
-        posed = rig._pose_of({(j, what) for leg in rig.limbs.legs for j in leg for what in ("turn", "swing")})
-        self._legs_posed = any(abs(v) > 1e-9 for v in posed.values())
         self._rig = rig
         last = rig._walks[-1] if rig._walks else None
         # One made before the last one has been played goes on from where that will end.
@@ -276,7 +276,8 @@ class Walk(Animation):
         if len(self._how) == 1 or isinstance(self._rig.limbs, Legs):
             return self._how
         steps, far = [], abs(by) / self._rig.limbs.leg
-        while sum(g.stride for g in steps) < far - .5 * self._how[-1].stride or not steps:
+        slows = any(a.double < 0 <= b.double for a, b in zip(self._how, self._how[1:]))  # from a run a leg comes down as far out as it reaches
+        while not steps or (long := sum(g.stride for g in steps)) < far - .5 * self._how[-1].stride or far > (1 if slows else G.LONGEST) * long:
             steps = [over(self._how, (k + .5) / (len(steps) + 1)) for k in range(len(steps) + 1)]
         return steps
 
@@ -340,10 +341,8 @@ class Walk(Animation):
         t = np.linspace(0, self.seconds, math.ceil(self.seconds * RATE) + 1)
         q = np.interp(t, part.seconds(along), along)
         rows = self._walk.rows(self._from + q)
-        # The pose has her legs before the walk, and after it where she stands as she was drawn. Where it has them so too, the
-        # walk takes them over at once, the one standing just as the other; else within the first step and the last.
-        far = self._legs_posed
-        take, give = _smooth(q / .25) if far else q > 0, (_smooth((part.end - q) / .5) if far else q < part.end) if part.b.drawn else 1.0
+        # The pose has her legs before the walk, and after it where she stands as she was drawn; the feet stand through both.
+        take, give = _smooth(q / .25), _smooth((part.end - q) / .5) if part.b.drawn else 1.0
         rows["held"] = (self._was["held"] + (1 - self._was["held"]) * take) * give
         if self._broke_off:  # what its first step takes on from the one it broke off in
             rows = {n: v if n == "held" else v + (self._was[n] - v[0]) * (1 - _smooth(q / .7)) for n, v in rows.items()}

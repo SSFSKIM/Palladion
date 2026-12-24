@@ -32,8 +32,8 @@ UP = g.pose({f"{s} {j}": a * D for s in ("left", "right") for j, a in (("shoulde
 DOWN = g.pose({f"{s} {j}": a * D for s in ("left", "right") for j, a in (("shoulder", 128), ("elbow", 14), ("wrist", -26))})
 GLIDE = g.pose({f"{s} {j}": a * D for s in ("left", "right") for j, a in (("shoulder", 62), ("elbow", -22), ("wrist", 34))})
 beat = P.Act(g, {.2: DOWN, .5: UP}, times=5, overlap={"right wing": .045, "left wing": .045})
-WAVE = 95 * D
-swim = [P.Act(f, {.3 - .03 * k: {"spine": WAVE}, .6 - .06 * k: {"spine": -WAVE}}, times=8, overlap=.085, push=0) for k, f in enumerate(fish)]
+WAVE = 80 * D
+swim = [P.Act(f, {.3 - .03 * k: {"spine": WAVE}, .6 - .06 * k: {"spine": -WAVE}}, times=8 + k, overlap=.085, push=0) for k, f in enumerate(fish)]
 scene.play(P.Succession(beat, P.Act(g, {.35: GLIDE, 1.6: GLIDE})), g.animate(run_time=4.6, rate_func=P.linear, path_arc=-.3).shift((9.5, 1.0, 0)),
            *swim, *(f.animate(run_time=4.6, rate_func=P.linear).shift(((6.5 + k), 0, 0)) for k, f in enumerate(fish)))
 

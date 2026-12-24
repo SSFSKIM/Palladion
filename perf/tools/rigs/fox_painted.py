@@ -60,7 +60,7 @@ scene = P.Scene(fps=24, background="#c9c3d6")
 look = P.ValueTracker(-1.5)
 eye = P.Spring(.9, .9).follow(look.value)  # where the camera looks along the forest
 scene.camera.frame.set_x(eye)
-far = layer("far", 1, 9.6, left=-8.9, bottom=-4.6)
+far = layer("far", 2, 9.6, left=-8.9, bottom=-4.6)
 trees = layer("trees", 3, 8.0, step=1.06, flips=(1,), left=-9, bottom=-3.4)
 ground = layer("ground", 6, 5.4, left=-13, bottom=-4.35)
 front = layer("front", 8, 4.6, left=-14, bottom=-4.4)

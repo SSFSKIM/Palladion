@@ -105,7 +105,11 @@ class _Step(NamedTuple):
 class _Stands(dict):
     """How each foot stands, as it was drawn."""
 
-    drawn = True
+    @property
+    def drawn(self) -> bool:
+        """On a level place, as high as it was drawn there."""
+        heights = [y for _, y, _ in self.values()]
+        return max(heights) - min(heights) < 1e-9 and not any(slope for *_, slope in self.values())
 
 
 class _Way:
@@ -139,17 +143,18 @@ class _Way:
                 if off < .039 if not out else off < out[-1].on:
                     continue
                 g, down = self.at(on), self._down_for(on)
-                q = np.linspace(max(on - 1, out[-1].on + .02 if out else .04), off, 60)
+                q = np.linspace(min(out[-1].on + .1, off) if out else .04, off, 200)
                 near = np.abs(self.along(q) - at[0]) <= .6 * self._span(g)  # it has stood where it is, and not under the middle of its way
                 off = float(q[max(int(near.sum()) - 1, 0)])
                 x = float(self.along(on + down / 2))
-                last = abs(self.falls[1] - x) < min(.2 * g.stride * self.loud, .4) * L and abs(self.falls[1] - self.along(on)) < .6 * self._span(g)
+                last = abs(self.falls[1] - x) <= min(.2 * g.stride * self.loud, .4) * L and abs(self.falls[1] - self.along(on)) < .6 * self._span(g)
                 b = walk.lands(foot, self.falls[1] if last else x)
                 far = min(1.0, abs(b.x - at[0]) / (g.stride * L))
                 if last and far < 1e-9 and abs(b.y - at[1]) < 1e-9:
                     break
-                much = .35 + .65 * far
-                out.append(_Step(off, on, at, b, min(ROLLS * down, off), g.lift * L * much, g.fold * much, g.toes_off * much,
+                much, stood = .35 + .65 * far, off - (out[-1].on if out else 0)
+                rolls = min(ROLLS * down, stood)
+                out.append(_Step(off, on, at, b, rolls, g.lift * L * much, g.fold * much, g.toes_off * much * min(rolls / (.8 * ROLLS * down), 1.0),
                                  self.way * g.reach * L * far * self.loud))
                 at = (b.x, b.y, b.slope)
                 if last:
@@ -209,7 +214,7 @@ class _Way:
             roll[before] = s.leave * _smooth((q[before] - s.off + s.rolls) / s.rolls) ** 1.3
             up = (q >= s.off) & (q < s.on)
             u = (q[up] - s.off) / (s.on - s.off)
-            flung = _through([0, .2, .5, .82, 1], [0, -.8, 0, 1, 0], u, [0, 0, 5, 0, -7])
+            flung = _through([0, .2, .5, .82, 1], [0, -.8, 0, 1, 0], u, [0, 0, 5, 0, 0])
             x[up] = s.a[0] + (s.b.x - s.a[0]) * _through([0, .5, 1], [0, .54, 1], u, [.5, 1.5, .1]) + s.reach * flung
             y[up] = s.a[1] + (s.b.y - s.a[1]) * _smooth(1.4 * u if s.b.y > s.a[1] else 1.4 * u - .4) + s.high * _through([0, .42, .78, 1], [0, 1, .5, 0], u, [2.4, 0, -1.7, -.8])
             tilt[up] = s.a[2] + (s.b.slope - s.a[2]) * _smooth(u)
@@ -390,22 +395,20 @@ class Going(Legs, Walk):
     def __init__(self, legs: Legs, by: float, gait: Paces | str | Sequence = "usual", *, ground: Callable[[float], float] | None = None, sole: Sole | None = None,
                  first: str | None = None, row: dict | None = None, **_):
         self.__dict__.update(legs.__dict__)
-        self.ground, self._row, self.first, self.parts, self.stance = ground, row, None, (), None
-        if first is not None:
-            hits = [f for f in self.feet if f == first or f.startswith(first + " ")]
-            if not hits:
-                raise ValueError(f"first: a foot that begins, one of {', '.join(map(repr, self.feet))}, not {first!r}")
-            self.first = hits[0]
-        self._go(by, gait)
+        self.ground, self._row, self.parts, self.stance = ground, row, (), None
+        self._go(by, gait, first)
 
-    def then(self, by: float, gait: Paces | str | Sequence = "usual", **_) -> "Going":
+    def then(self, by: float, gait: Paces | str | Sequence = "usual", *, first: str | None = None, **_) -> "Going":
         out = object.__new__(Going)
         out.__dict__.update(self.__dict__)
         out._made = None
-        out._go(by, gait)
+        out._go(by, gait, first)
         return out
 
-    def _go(self, by, gait) -> None:
+    def _go(self, by, gait, first: str | None) -> None:
+        self.first = None if first is None else next((f for f in self.feet if f == first or f.startswith(first + " ")), None)
+        if first is not None and self.first is None:
+            raise ValueError(f"first: a foot that begins, one of {', '.join(map(repr, self.feet))}, not {first!r}")
         gaits = [PACES[g] if isinstance(g, str) else g for g in ([gait] if isinstance(gait, (str, Paces)) else gait)]
         if not math.isfinite(by):
             raise ValueError(f"a walk goes a distance that is a number, not {by!r}")

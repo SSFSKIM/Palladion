@@ -311,3 +311,17 @@ def test_in_a_scene_a_walk_goes_by_any_ease(pld_ir, tmp_path) -> None:  # noqa: 
         n = solved(w, w.end * (1 - math.cos(math.pi * f / 48)) / 2)
         for j in out:
             assert np.allclose([number(frame[j], "value", i) for i in (0, 1)], (n[j].x, n[j].y), atol=5e-4), (f, j)
+
+
+def test_ways_of_walking_in_turn_take_steps_the_legs_can() -> None:
+    from palladion.rig import acting
+    from palladion.rig.tests.test_steady import girl
+
+    g = girl(profile="right")
+    for first in ("run", "jog", "hurried", "sneaky"):
+        for then in GAITS:
+            for by in (.7, 2.86, 3.2, 4.09, 6.5):
+                g._walks.clear()
+                assert acting.Walk(g, by=by, mood=[first, then]).steps >= 1
+    with pytest.raises(ValueError, match="names one at least"):
+        acting.Walk(g, by=1.0, mood=[])
