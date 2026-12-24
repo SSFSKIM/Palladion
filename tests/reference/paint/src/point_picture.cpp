@@ -473,6 +473,9 @@ std::array<double, 2> share_inside(const Region& r, P2 p, double radius) {
       along_line((a + b) / 2 + (b - a) / 2 * std::cos(turn), (b - a) * weight / n);
     }
   }
+  // What is less than this is the digits' own.
+  if (in < 1e-13) return {0, 1};
+  if (out < 1e-13) return {1, 0};
   return {in / (in + out), out / (in + out)};
 }
 // The share past a straight outline that lies sin(a) of the radius from the middle: cos^6 from a to a right angle.

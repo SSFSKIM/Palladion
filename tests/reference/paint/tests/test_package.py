@@ -36,12 +36,16 @@ def line(points, color, width, **style):
     return p
 
 
-def gradient(*stops, kind=N.LinearGradient, ends=None, **kw):
+def stop_list(stops):
     made = []
     for offset, color, opacity in stops:
         made.append(N.GradientStop())
         made[-1].offset, made[-1].fill_color, made[-1].opacity = offset, color, opacity
-    g = kind(N.StopList(*made), **{"mix": "srgb", **kw})
+    return N.StopList(*made)
+
+
+def gradient(*stops, kind=N.LinearGradient, ends=None, **kw):
+    g = kind(stop_list(stops), **{"mix": "srgb", **kw})
     if ends:
         g.start, g.end = ends
     return g
@@ -217,19 +221,107 @@ def test_what_stands_under_a_camera_or_a_tracker_is_drawn(tmp_path):
 def test_what_is_not_drawn_is_named(tmp_path):
     p = line([(-2, 0), (2, 0)], (1, 1, 1), .4, widths=(1., .5))
     assert "width varies" in refused(tmp_path, p)
-    # A fill's soft edge, on a path and on one that clips; grain between a gradient's colours.
-    soft = N.Edge()
-    soft.soft = .5
-    p = box(-1, -1, 1, 1)
-    p.add(soft)
-    p.edge = soft
-    assert "soft edge" in refused(tmp_path, p)
-    grain = N.ImagePaint(np.full((2, 2, 4), 255, np.uint8))
-    g = gradient((0, (0, 0, 0), 1), (1, (1, 1, 1), 1), ends=((-1, 0, 0), (1, 0, 0)))
-    g.add(grain)
-    g.grain = N.PaintUse(grain)
-    g.strength = .5
-    assert "gradient with grain" in refused(tmp_path, paint(box(-1, -1, 1, 1), g))
+    # A soft edge about a picture that is not blurred.
+    lamp = box(-1, -1, 1, 1)
+    lamp.group_part = fb.Part.Source
+    p = edged(box(-1, -1, 1, 1), .5)
+    p.add(picture := N.SoftPicture(lamp))
+    p.fill_paint = N.PaintUse(picture)
+    assert "soft edge" in refused(tmp_path, lamp, p)
+
+
+def edged(p, soft, *places, colors=(), light=None, strength=0., **kw):
+    e = N.Edge(**kw)
+    e.soft = soft
+    for x, y, share in places:
+        e.add(at := N.EdgePlace())
+        at.translation, at.soft = (x, y, 0.), share
+    if colors:
+        e.add(stop_list(colors))
+    grain(e, light, strength, p)
+    p.add(e)
+    p.edge = e
+    return p
+
+
+def grain(user, light, strength, holder=None):
+    """A grain of one lightness all over."""
+    if light is not None:
+        (holder or user).add(image := N.ImagePaint(np.full((2, 2, 4), (light + 20, light - 20, light, 255), np.uint8), wrap=("repeat", "repeat")))
+        user.grain, user.strength = N.PaintUse(image), strength
+
+
+def straight(t):
+    """What of the kernel (1 - r^2)^2 lies past a straight outline at depth t, -1/2 to 1/2 of its width."""
+    x = np.linspace(-1, 1, 200001)
+    f = np.maximum(1 - x * x, 0)**2.5
+    behind = np.concatenate([[0], np.cumsum((f[1:] + f[:-1]) / 2)])
+    return 1 - np.interp(2 * np.asarray(t), x, behind / behind[-1])
+
+
+ACROSS = (np.arange(200) + .5) / 2000  # points of a pixel, from its left
+
+
+def test_a_soft_edge_is_a_round_kernels_share(tmp_path):
+    # Its right side at x = 1, 2 wide; a corner there at (1, 2). Two that hang on nothing else: one stretched, one by a third places.
+    half = edged(box(-7, -3, 1, 2), 2.)
+    image = drawn(tmp_path, half)
+    for x in (-.3, 0, .5, .9, 1, 1.4, 1.9, 2.1):
+        close(at(image, x, -.5), over((1, 1, 1), np.mean(straight((x + ACROSS - 1) / 2))))
+    # About the corner a point sees a quarter of its disc: the mean of the four pixels there is that but for what bends.
+    corner = np.mean([at(image, x, y)[0] for x in (.9, 1) for y in (1.9, 2)])
+    assert abs(corner - over((1, 1, 1), .25)[0]) < 2e-3
+
+
+def test_a_soft_edge_is_round_on_the_frame_and_as_wide_as_its_places_say(tmp_path):
+    wide = edged(box(-1.5, -12, 0, 12), .5)
+    wide.scale = (4., 1., 1.)  # of the same area: a disc twice as wide
+    image = drawn(tmp_path, wide)
+    for x in (-.4, -.1, 0, .3):
+        close(at(image, x, 0), over((1, 1, 1), np.mean(straight(x + ACROSS))))
+    image = drawn(tmp_path, edged(box(-7, -20, 0, 20), 1., (0, 3, 2.), (0, -3, 0)))
+    y = .5 + ACROSS[:, None]
+    near, far = 1 / (ACROSS**2 + (y - 3)**2), 1 / (ACROSS**2 + (y + 3)**2)
+    close(at(image, 0, .5), over((1, 1, 1), np.mean(straight(ACROSS / (2 * near / (near + far))))))
+    close(at(image, 0, -3.1), over((1, 1, 1), 0), atol=2e-3)
+    close(at(image, -.1, -3.1), over((1, 1, 1), 1), atol=2e-3)
+
+
+def test_colours_across_an_edge(tmp_path):
+    p = edged(box(-7, -20, 0, 20, (1, .5, 1)), 2., colors=((0, (1, 1, 1), 1), (.5, (1, .5, 0), .8), (1, (0, 0, 0), .4)), ends=(-.5, .5))
+    image = drawn(tmp_path, p)
+    close(at(image, -3, 0), (1, .5, 1))
+    for x in (-.9, -.5, .3, .9):
+        t = (x + ACROSS) / 2 + .5
+        alpha = np.interp(t, (0, .5, 1), (1, .8, .4))
+        color = [np.interp(t, (0, .5, 1), c) for c in ((1, 1, 0), (.5, .25, 0), (1, 0, 0))]
+        close(at(image, x, 0), [np.mean(a * alpha + g * (1 - alpha)) for a, g in zip(color, GROUND)])
+    close(at(image, 1, 0), GROUND)  # past the end nothing, though the last stop isn't clear
+
+
+def test_a_grain_moves_the_depth(tmp_path):
+    g = 178 / 255
+    image = drawn(tmp_path, edged(box(-7, -20, 0, 20), 2., light=178, strength=.4))
+    for x in (-.9, -.5, .1, .3):
+        t = np.clip(((x + ACROSS) / 2 + .4 * (g - .5)) / .6, -.5, .5)
+        close(at(image, x, 0), over((1, 1, 1), np.mean(straight(t))))
+    image = drawn(tmp_path, edged(box(-7, -20, 0, 20), 2., light=178, strength=1.))
+    ends = 2 * (.5 - g)  # -0.396: hard there
+    close(at(image, -.5, 0), (1, 1, 1))
+    close(at(image, -.3, 0), GROUND)
+    close(at(image, -.4, 0), over((1, 1, 1), (ends + .4) / .1))
+
+
+def test_a_grain_between_a_gradients_colours(tmp_path):
+    g = 178 / 255
+    for strength in (.4, 1.):
+        fill = gradient((.25, (0, 0, 0), 1), (.75, (1, .5, 0), 1), ends=((-4, 0, 0), (4, 0, 0)))
+        grain(fill, 178, strength)
+        image = drawn(tmp_path, paint(box(-4, -1, 4, 1), fill))
+        for x in (-3, -1.9, -1, -.8, -.7, 0, 1.2, 1.9, 3):
+            f = np.clip((x + ACROSS + 2) / 4, 0, 1)
+            f = np.clip(.5 + (f - .5 + .4 * (g - .5)) / .6, 0, 1) if strength < 1 else (f + g >= 1) * 1.
+            close(at(image, x, 0), np.mean(f) * np.array((1, .5, 0)), atol=2e-4 if strength < 1 else 6e-3)
 
 
 def test_a_group_apart_fades_as_one_picture(tmp_path):

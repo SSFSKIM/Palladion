@@ -648,7 +648,8 @@ struct Window {
       if (shaders[d].squares())
         for (const auto& l : shaders[d].between_squares()) lines.push_back({in_cells({l.a, l.b, l.c}), in_cells({0, 0, 1}), l.first, l.last});
       else
-        flat = flat && (shaders[d].constant() || (pixels && shaders[d].by_pixel() && !shaders[d].has_edge()));
+        flat = flat && (shaders[d].constant() || (pixels && shaders[d].by_pixel()));
+      flat = flat && !shaders[d].has_edge();
     }
     Rgba sum;
     const auto whole = [&](const std::vector<P2>& q) {

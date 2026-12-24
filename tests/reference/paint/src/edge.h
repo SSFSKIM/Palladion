@@ -7,6 +7,7 @@
 #include <optional>
 #include <vector>
 
+#include "image.h"
 #include "net.h"
 #include "palladion/reference/picture.h"
 #include "ramp.h"
@@ -47,6 +48,7 @@ class Reader {
   std::uint64_t serial_;  // no two readers share one
   std::optional<NetReader> net_;
   std::optional<mix::Ramp> ramp_;
+  std::shared_ptr<const image::Light> light_;
   std::unique_ptr<std::array<Outline, 16>> outlines_;
 };
 

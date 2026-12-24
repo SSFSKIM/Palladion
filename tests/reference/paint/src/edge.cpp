@@ -306,6 +306,7 @@ Reader::Reader(const SoftEdge& edge, double near) : edge_(edge), near_(near), ou
   double least = edge.places.empty() ? 1 : INFINITY;
   for (const auto& p : edge.places) least = std::min(least, p.share);
   near_ = std::max(near_, 1e-4 * least * std::max(edge.softness, 0.0));
+  if (grained()) light_ = image::Light::of(edge.image, edge.wrap);
   if (edge.net) net_.emplace(*edge.net);
   if (!edge.stops.empty()) ramp_.emplace(edge.stops, edge.space, edge.premultiplied);
 }
@@ -389,7 +390,7 @@ void Reader::make_patch(P2 centre, P2 half, int level) const {
 double Reader::moved(P2 p, int level) const {
   const double t = value(p, level);
   if (!grained() || !(t > -0.5 && t < 0.5)) return t;
-  return t + held(edge_.grain) * (image::light(*edge_.image, edge_.wrap, on(to_image(p), p)) - 0.5);
+  return t + held(edge_.grain) * (light_->at(on(to_image(p), p)) - 0.5);
 }
 
 Reader::By Reader::at(P2 p, int level) const {

@@ -136,6 +136,7 @@ Shader::Shader(const Draw& draw, double near, bool above_white, const Shader* li
     to_own_ = after(p.from_rest, p.to_gradient);
     to_grain_ = after(p.to_image, p.to_gradient);
     grained_ = p.grain > 0;
+    light_ = image::Light::of(p.image, p.wrap);
   }
   if (p.kind == Paint::Kind::Linear) {
     const double dx = p.to[0] - p.from[0], dy = p.to[1] - p.from[1], l2 = dx * dx + dy * dy;
@@ -193,7 +194,7 @@ double Shader::grained(double x, double y, double t) const {
   const auto next = std::upper_bound(p.stops.begin(), p.stops.end(), t, [](double v, const Paint::Stop& s) { return v < s.place; });
   if (next == p.stops.begin() || next == p.stops.end()) return t;
   const double from = std::prev(next)->place, way = next->place - from, f = (t - from) / way, s = held(p.grain);
-  const double moved = f - 0.5 + s * (image::light(*p.image, p.wrap, on(to_grain_, {x, y})) - 0.5);
+  const double moved = f - 0.5 + s * (light_->at(on(to_grain_, {x, y})) - 0.5);
   return from + way * (s < 1 ? held(0.5 + moved / (1 - s)) : moved < 0 ? 0 : 1);
 }
 Rgba Shader::color(double x, double y, double t) const {
@@ -314,7 +315,7 @@ double Shader::grain_seams(P2 low, P2 high, int level, std::vector<std::pair<P2,
   for (std::size_t k = 0; k + 1 < p.stops.size(); ++k) {
     const double from = p.stops[k].place, way = p.stops[k + 1].place - from;
     if (!(way > 0) || from > *hi + pad || from + way < *lo - pad) continue;
-    const auto moved = [&](P2 at) { return (value(at) - from) / way - 0.5 + s * (image::light(*p.image, p.wrap, on(to_grain_, at)) - 0.5); };
+    const auto moved = [&](P2 at) { return (value(at) - from) / way - 0.5 + s * (light_->at(on(to_grain_, at)) - 0.5); };
     const std::vector<double> grid = grid_of(low, high, n, moved);
     std::vector<double> off(grid.size());
     for (const double v : s < 1 ? std::vector<double>{-0.5 * (1 - s), 0.5 * (1 - s)} : std::vector<double>{0}) {

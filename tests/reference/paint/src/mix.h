@@ -88,6 +88,7 @@ class Shader {
   std::array<double, 6> to_own_;                      // to the paint's coordinates, or a net's, a Field's or a Form's drawing's
   bool grained_ = false;                              // a gradient's ways are broken up by its image,
   std::array<double, 6> to_grain_{};                  // to which this leads
+  std::shared_ptr<const image::Light> light_;
   Rgba solid_;
   std::shared_ptr<const soft::Field> field_;          // a Soft's
   std::shared_ptr<const image::Reader> image_;        // an Image's
