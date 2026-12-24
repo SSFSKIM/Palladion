@@ -19,17 +19,18 @@ uint placeAt(uint cell, uint k) { return 4u * (32u * ((cell >> 5) * kNear + k) +
 uint placeWords(uint2 size) { return 4u * kNear * cellCount(size); }  // before the pool
 // The colour's square root as three mantissas of nine bits and one exponent: as even to the eye as the encoded picture is,
 // where shares of the largest component would leave the others a step of it.
+float powerOfTwo(int e) { return asfloat(uint(e + 127) << 23); }  // exactly, which exp2 is not everywhere
 uint packLight(float3 light) {
     const float3 c = sqrt(clamp(light, 0.0, 65024.0));
     const float most = max(c.r, max(c.g, c.b));
     int e = max(-16, int(asuint(most) >> 23) - 127) + 16;
-    float unit = exp2(float(e - 24));
+    float unit = powerOfTwo(e - 24);
     if (uint(most / unit + 0.5) == 512u) unit *= 2.0, ++e;
     const uint3 m = uint3(c / unit + 0.5);
     return m.r | m.g << 9 | m.b << 18 | uint(e) << 27;
 }
 float3 unpackLight(uint w) {
-    const float3 c = float3(w & 511u, w >> 9 & 511u, w >> 18 & 511u) * exp2(float(int(w >> 27) - 24));
+    const float3 c = float3(w & 511u, w >> 9 & 511u, w >> 18 & 511u) * powerOfTwo(int(w >> 27) - 24);
     return c * c;
 }
 // The slopes as shares of the depth, so that halves hold them wherever the surface is. Of one seen almost from its edge the
