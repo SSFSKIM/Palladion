@@ -199,9 +199,10 @@ class Facts:
             if not getattr(leaf.item, "_layout_calls", None):
                 continue
             layout, (joins, _) = leaf.item.mobject, leaf.item._presence()
+            holds = _family(layout._submobjects)
             for x in joins:
                 self.pinned[id(x)] = x
-                if id(x) in self.items or any(x is m for m in layout._submobjects):
+                if id(x) in self.items or id(x) in holds:  # a piece of an item has a refusal of its own
                     continue
                 self.items.add(id(x))
                 family = _family([x])
