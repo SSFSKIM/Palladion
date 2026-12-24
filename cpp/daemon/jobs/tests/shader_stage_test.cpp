@@ -211,4 +211,35 @@ TEST(ShaderStage, AFaultIsToldWhereItIs) {
   holds(refused(std::move(a)), "the logarithm of");
 }
 
+TEST(ShaderStage, AShaderOfSeveralPassesStatesNoReach) {
+  const std::string text = with("struct Smear : IFrameFilter {\n    struct Params { float radius; };\n    static float4 eval(Params p, FramePoint at, FrameIn frame, uint seed) {",
+                                "struct Smear : IFramePasses {\n    struct Params { float radius; };\n    static int passes(Params p, int2 extent, float step) { return int(p.radius * 1000.0); }\n"
+                                "    static float4 eval(Params p, FramePoint at, Pass pass, Picture before, Picture frame, uint seed) {");
+  std::string passes = text;
+  passes.replace(passes.find("frame.load(int2(k, 0))"), 22, "before.load(at.pixel + int2(k, 0))");
+  const auto smeared = [&](double radius, bool reach) {
+    Film f = film(passes);
+    f.s.pkg->composition->nodes[f.smear]->properties.clear();
+    if (reach) f.s.base(f.smear, P::ShaderReach, et::constant({0.02}));
+    f.s.pkg->composition->nodes[f.radius]->properties.clear();
+    f.s.base(f.radius, P::ShaderElement, et::constant({radius}));
+    return f;
+  };
+  ir::Diagnostics d;
+  Film f = smeared(0.005, false);
+  const auto built = build(f, d);
+  ASSERT_TRUE(built) << said(d);
+  EXPECT_EQ(said(d), "");
+  const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c) << said(d);
+  const S::BakedShader& row = *c->package()->baked()->shaders()->Get(2);
+  EXPECT_EQ(row.point(), At::FrameFilter);
+  EXPECT_TRUE(row.passes());
+  EXPECT_EQ(row.codes()->Get(0)->kernel()->str(), "frame_passes");
+  EXPECT_FALSE(c->package()->baked()->shaders()->Get(1)->passes());
+  const std::string reach = refused(smeared(0.005, true)), many = refused(smeared(5.0, false));
+  EXPECT_NE(reach.find("states a reach, and its type is an IFramePasses"), reach.npos) << reach;
+  EXPECT_NE(many.find("\"Smear\" asks for 5000 passes at 640 x 360; it has 1 to 4096"), many.npos) << many;
+}
+
 }  // namespace
