@@ -2764,7 +2764,7 @@ void Engine::layOut(const Ahead& a) {
   }
   if (std::ranges::any_of(desc->plan->nodes, [](const graph::PlanNode& n) { return n.frame != 0; })) return;
   ViewsChooser chooser(severalSteps(ctx));
-  const FixedCapacities sizes(*capacities_, options_.capacityMargin, sized);
+  FixedCapacities sizes(*capacities_, options_.capacityMargin, sized);
   ctx.resolver = &resolver;
   ctx.chooser = &chooser;
   ctx.capacities = &sizes;
