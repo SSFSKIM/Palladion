@@ -23,4 +23,23 @@ inline std::string guardLayerRefusal(uint32_t version, bool takesSettings, bool 
     return {};
 }
 
+// The files the guard needs the process to be allowed. The layer makes 512 fences for a device at its first submission,
+// each an open file on a GPU driver, and where it cannot it crashes. So a device open counts them for every guarded device
+// alive (`devices`, itself among them), whether or not their fences are among the files already open, and leaves room
+// for what the devices and the process open beside them.
+constexpr uint64_t kGuardFences = 512, kGuardSpareFiles = 256;
+constexpr uint64_t guardFiles(uint64_t open, uint64_t devices) { return open + devices * kGuardFences + kGuardSpareFiles; }
+
+// What becomes of the process's limit on open files: raised to `need` where the hard limit lets it, never lowered.
+struct FileLimit {
+    uint64_t soft = 0;
+    std::string refusal;  // not empty: the hard limit cannot hold it
+};
+inline FileLimit guardFileLimit(uint64_t need, uint64_t soft, uint64_t hard) {
+    if (need <= soft) return {soft, {}};
+    if (need <= hard) return {need, {}};
+    return {soft, "DeviceOptions::guard: the validation layer's fences need the process to be allowed " +
+                      std::to_string(need) + " open files, and its hard limit (RLIMIT_NOFILE) is " + std::to_string(hard)};
+}
+
 }  // namespace palladion::gpu::detail

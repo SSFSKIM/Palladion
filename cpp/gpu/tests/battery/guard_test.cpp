@@ -3,6 +3,8 @@
 // changes is whether the memory was asked for whole or a byte short of them.
 #include "flow.h"
 
+#include <sys/resource.h>
+
 #include <string>
 #include <vector>
 
@@ -234,6 +236,43 @@ TEST(Guard, AFrameRefusedAgainAndAgainGathersNoBuffers) {
         << "no recording placed its first slot: the case shows nothing";
     EXPECT_EQ(held(), first);
     f->release();
+}
+
+// In a process of its own, whose limits these are. 0: two devices at once each did a frame's work with no report, from
+// a soft limit that holds one's fences at most. 1: not so.
+[[noreturn]] void twoDevicesFromALowSoftLimit() {
+    rlimit l{};
+    getrlimit(RLIMIT_NOFILE, &l);
+    l.rlim_cur = std::min<rlim_t>(l.rlim_max, 768);
+    setrlimit(RLIMIT_NOFILE, &l);
+    std::string why;
+    auto a = testkit::open(guarded(), &why), b = testkit::open(guarded(), &why);
+    if (!a || !b) std::fprintf(stderr, "no device: %s\n", why.c_str()), std::_Exit(1);
+    for (Device* d : {a.get(), b.get(), a.get()}) {
+        auto write = d->computePipeline({shaders::basics(), "csWrite", "w"});
+        auto read = d->computePipeline({shaders::basics(), "csScaleAdd", "r"});
+        if (!run(*d, *write, *read, {Where::Scratch, true}).empty()) std::_Exit(1);
+        d->wait(d->mark());
+    }
+    std::_Exit(0);
+}
+[[noreturn]] void openUnderAHardLimitOf600() {
+    const rlimit l{600, 600};
+    setrlimit(RLIMIT_NOFILE, &l);
+    std::string why;
+    auto d = testkit::open(guarded(), &why);
+    std::fprintf(stderr, "%s\n", d ? "opened" : why.c_str());
+    std::_Exit(d ? 1 : 0);
+}
+
+TEST(GuardDeathTest, TheLayersFencesFitTheProcessLimitOnOpenFilesOrTheDeviceDoesNotOpen) {
+    {
+        PLD_GUARD_OPEN(d);
+        if (d->facts().executor == Executor::Cpu) GTEST_SKIP() << "a CPU driver's fences are no files";
+    }
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(twoDevicesFromALowSoftLimit(), ::testing::ExitedWithCode(0), "");
+    EXPECT_EXIT(openUnderAHardLimitOf600(), ::testing::ExitedWithCode(0), "RLIMIT_NOFILE\\) is 600");
 }
 
 }  // namespace

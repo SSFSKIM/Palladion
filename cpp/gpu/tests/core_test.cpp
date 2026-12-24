@@ -3258,6 +3258,20 @@ TEST(Device, TheGuardIsRefusedOfALayerThatWouldIgnoreItByTheVersionFoundAndTheOn
     EXPECT_NE(guardLayerRefusal(detail::kGuardLayer, true, false).find("VK_EXT_debug_utils"), std::string::npos);
 }
 
+TEST(Device, TheGuardRaisesTheLimitOnOpenFilesNoFurtherThanItNeedsAndIsRefusedPastTheHardOne) {
+    using detail::guardFileLimit;
+    const uint64_t one = detail::guardFiles(40, 1), two = detail::guardFiles(40, 2);
+    EXPECT_GE(one, 40u + 512);
+    EXPECT_EQ(two, one + 512) << "a device beside it whose fences are still to come";
+    EXPECT_EQ(guardFileLimit(one, 1u << 20, 1u << 20).soft, 1u << 20) << "never lowered";
+    EXPECT_EQ(guardFileLimit(two, 1024, 1u << 20).soft, two);
+    EXPECT_EQ(guardFileLimit(two, 1024, two).refusal, "");
+    const auto past = guardFileLimit(two, 512, two - 1);
+    EXPECT_EQ(past.soft, 512u);
+    EXPECT_NE(past.refusal.find(std::to_string(two)), std::string::npos) << past.refusal;
+    EXPECT_NE(past.refusal.find(std::to_string(two - 1)), std::string::npos) << past.refusal;
+}
+
 // What an owner lets go of is never freed on the thread that lets it go, at an idle point or not (gpu.h, "Release"): it
 // is queued, and the reclaim step frees it with no lock of the layer's held (a freeing driver call is made outside the
 // device's lock). On a device with no reclaim thread nothing frees it but Device::reclaim: a product's memory, a

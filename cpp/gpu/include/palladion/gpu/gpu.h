@@ -167,7 +167,9 @@ struct DeviceOptions {
     // checks every address a shader reads, writes or does an atomic at against the buffers there are. For tests: a
     // submission takes from twice to a hundred times as long, and what is placed in a frame's memory keeps a buffer
     // beside it until the frame finishes, which no budget counts. Vulkan alone, with `validation` on and a layer that has
-    // the checks (src/guard_layer.h); any other device asked for it does not open. Not seen:
+    // the checks (src/guard_layer.h); any other device asked for it does not open. On a GPU the layer keeps 512 files open
+    // for a device: the device raises the process's soft limit on open files for them, and does not open where the hard
+    // one is too low. Not seen:
     //  - an access that lands in another live buffer: a wrong offset inside the range, one far enough past the end (the
     //    gap is 64 KiB) or before the start, or another slot's address;
     //  - a slot used in its frame after its last pass: its buffer lives until the frame finishes, though its place in the

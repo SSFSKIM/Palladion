@@ -46,6 +46,7 @@
 #include <vulkan/vulkan.h>
 
 #include <fnmatch.h>
+#include <sys/resource.h>
 
 #include <algorithm>
 #include <chrono>
@@ -55,6 +56,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -703,6 +705,8 @@ public:
     double tsPeriod = 1.0;
     bool validation = false;
     bool guard = false;                      // DeviceOptions::guard: exact buffers, a gap past each (makeBuffer)
+    bool guardCounted = false;               // among guardedDevices, whose fences the limit on open files holds
+    std::string allowGuardFiles();
     bool submissionTiming = false;           // DeviceOptions::submissionTiming
     bool poison = false;                     // DeviceOptions::poison: GPU-only buffers keep a host view (makeBuffer)
     std::atomic<uint64_t> timingWork{0};     // submissions recorded with timing work of their own
@@ -869,6 +873,38 @@ VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT 
 // ---------------------------------------------------------------------------------------------------------------------
 // Opening
 // ---------------------------------------------------------------------------------------------------------------------
+
+// The guarded devices alive in the process, and the hold under which one is counted and the limit raised for it.
+std::mutex guardFilesM;
+uint64_t guardedDevices = 0;
+
+// Lets the process open what the layer will for this device and the guarded ones beside it (guard_layer.h), or says why
+// it may not.
+std::string VkBackend::allowGuardFiles() {
+    std::lock_guard<std::mutex> l(guardFilesM);
+    rlimit now{};
+    if (getrlimit(RLIMIT_NOFILE, &now) != 0) return "DeviceOptions::guard: the limit on open files cannot be read";
+#ifdef __APPLE__
+    const char* const files = "/dev/fd";
+#else
+    const char* const files = "/proc/self/fd";
+#endif
+    std::error_code ec;
+    uint64_t open = 0;
+    for (auto it = std::filesystem::directory_iterator(files, ec); !ec && it != std::filesystem::directory_iterator();
+         it.increment(ec))
+        ++open;
+    const uint64_t need = guardFiles(open, guardedDevices + 1);
+    const FileLimit to = guardFileLimit(need, now.rlim_cur, now.rlim_max);
+    if (!to.refusal.empty()) return to.refusal;
+    if (to.soft != now.rlim_cur) {
+        now.rlim_cur = rlim_t(to.soft);
+        if (setrlimit(RLIMIT_NOFILE, &now) != 0)
+            return "DeviceOptions::guard: the limit on open files cannot be raised to " + std::to_string(need);
+    }
+    ++guardedDevices, guardCounted = true;
+    return {};
+}
 
 bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     auto fail = [&](const std::string& why) {
@@ -1291,6 +1327,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     dci.pQueueCreateInfos = &qci;
     dci.enabledExtensionCount = uint32_t(dext.size());
     dci.ppEnabledExtensionNames = dext.data();
+    if (guard && props.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU)  // a CPU driver's fences are memory
+        if (const std::string why = allowGuardFiles(); !why.empty()) return fail(why);
     if (const VkResult r = vkCreateDevice(phys, &dci, nullptr, &dev); r != VK_SUCCESS)
         return fail("vkCreateDevice failed (" + std::to_string(int(r)) + ")");
     if (guard) {  // a layer that cannot check on this device says so as it is made, and checks nothing from then on
@@ -1455,6 +1493,15 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
 
 VkBackend::~VkBackend() {
     shutdown();
+    // Counted until its files are closed, below.
+    struct Uncount {
+        bool counted;
+        ~Uncount() {
+            if (!counted) return;
+            std::lock_guard<std::mutex> l(guardFilesM);
+            --guardedDevices;
+        }
+    } uncount{guardCounted};
     if (!dev) {
         if (messenger) {
             auto destroy = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
