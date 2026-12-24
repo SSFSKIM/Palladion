@@ -79,7 +79,8 @@ struct Film : ::testing::Test {
     std::iota(frames.begin(), frames.end(), std::int64_t(0));
     ir::Diagnostics d;
     std::vector<ir::Hash> out;
-    for (const Shown& s : describe_frames(opened_scene(packages[package].file), frames, {}, d).value()) out.push_back(s.key);
+    eval::LooseCurves loose;
+    for (const Shown& s : describe_frames(opened_scene(packages[package].file), frames, {}, d, loose).value()) out.push_back(s.key);
     return out;
   }
   std::vector<ir::Hash> keys_of(const PlanAhead::Part& p) const {
@@ -213,6 +214,33 @@ TEST_F(Film, APlanLeftBeforeItsLastChunkWasTakenIsNotOver) {
   plan.stop();
   EXPECT_TRUE(plan.whole(0));
   EXPECT_FALSE(plan.over());
+}
+
+// Each once for every run of the package's frames that the film shows, by whichever part; those of a hold too, of which one
+// frame was described.
+TEST_F(Film, TheCurvesItCouldNotResolveAreSaid) {
+  for (const bool holds : {false, true}) {
+    SCOPED_TRACE(holds);
+    et::Package p;
+    p.t().root = p.frames(12);
+    const auto t = p.b.param(0);
+    const auto finer = t * 3294198.0;  // than any sampling
+    p.curve(0, t, holds ? sin(finer) : sin(finer + p.b.time()), 0, 1);
+    ir::Diagnostics d;
+    const std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
+    ASSERT_TRUE(built) << et::messages(d);
+    const std::uint32_t noise = add(built->file);
+    PlanAhead plan(with({shot(noise, 1, 4), shot(noise, 8), shot(noise, 3, 6)}));
+    all_of(plan);
+    plan.stop();
+    ir::Diagnostics said;
+    plan.report_loose(said);
+    ASSERT_EQ(said.items().size(), 2u) << et::messages(said);
+    for (const auto& [i, frames] : {std::pair(0u, "frames 1 to 5"), std::pair(1u, "frames 8 to 11")}) {
+      EXPECT_EQ(said.items()[i].code->code, "PLOT_APPROXIMATE");
+      EXPECT_NE(said.items()[i].message.find(frames), std::string::npos) << said.items()[i].message;
+    }
+  }
 }
 
 TEST_F(Film, NothingIsDescribedWhileAnAuthorsPictureIsDrawn) {

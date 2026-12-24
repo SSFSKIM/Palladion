@@ -156,9 +156,7 @@ def _strip_rectangle(corners):
     lo, hi = np.min(corners, axis=0), np.max(corners, axis=0)
     theme = current_theme()
     hx, hy = _BOX_FRAMES * theme.frame_width, _BOX_FRAMES * theme.frame_height
-    custom = any(c.__init__ is not c._original__init__
-                 for c in Rectangle.__mro__ if "_original__init__" in vars(c))
-    if custom or not (-hx <= lo[0] and hi[0] <= hx and -hy <= lo[1] and hi[1] <= hy):
+    if Rectangle._defaults_changed() or not (-hx <= lo[0] and hi[0] <= hx and -hy <= lo[1] and hi[1] <= hy):
         # The ordinary constructor honours set_default on the shape or
         # any superclass. Keep ordinary placement for poles and clips too.
         from palladion.mobject import VectorizedPoint
@@ -989,7 +987,8 @@ class GraphMethods:
             color = _midpoint_colour(color)
         region = _filled(MovingRegion(points, **kwargs), color, opacity)
         leaf = _area_edge.input_leaf()
-        region._edges = _area_edge.Edges(0., 1., [_area_edge.Side(leaf, X.substitute(edge, {0: leaf}), self._area_room())], whole, n)
+        region._edges = _area_edge.Edges(0., 1., [_area_edge.Side(leaf, X.substitute(edge, {0: leaf}), self._area_room())], whole, n,
+                                         site=X.call_site())
         return region
 
     def _held_samples(self, function):
@@ -1009,6 +1008,10 @@ class GraphMethods:
             ys = [function(t) for t in ts]
             if all(_plain(y) for y in ys):
                 return points(ts, ys)
+            traced = [isinstance(y, X.Expr) and y.type == X.Type.F64 for y in ys]
+            if type(self.y_axis.scaling) is LinearBase and all(t or _plain(y) for t, y in zip(traced, ys)) and \
+                    (values := X._numbers(ys)) is not None:  # constant expressions among them
+                return points(ts, values, np.array(traced))
             out = [self.coords_to_point(t, y) for t, y in zip(ts, ys, strict=True)]
             return [p if contains_expr(p) else np.asarray(p) for p in out]  # as ParametricFunction's function
 
@@ -1408,7 +1411,8 @@ class GraphMethods:
         if not any(map(_sampled_plot, graphs)):  # samples are the curve as they are
             sides = [self._area_side(g, a, b, what) for g in graphs]
             if None not in sides:
-                region._edges = _area_edge.Edges(a, b, sides, whole, len(xs) - 1, self._trace_scaling(graph), _plotted_ends(graph))
+                region._edges = _area_edge.Edges(a, b, sides, whole, len(xs) - 1, self._trace_scaling(graph), _plotted_ends(graph),
+                                                 X.call_site())
         return region
 
     def _area_side(self, graph, a, b, what: str):
@@ -1672,7 +1676,8 @@ class GraphMethods:
         fifths of the x axis, where it is not given). `x_range=(low, high)` says where it starts and
         ends in x instead, `(x.value - 1, x.value + 1)` or the whole of the axis. It is the tangent of
         the curve as drawn, on axes of any units and scales, and stands upright where the curve does.
-        Its middle is `ax.i2gp(x, graph)`. On a parametric or polar plot `x` is the parameter.
+        Its middle is `ax.i2gp(x, graph)`. On a parametric or polar plot `x` is the parameter. On a
+        `LiveRange` it is cut where the axes end, as the curve is.
 
         `tangent.slope` is dy/dx in the axes' units, a number to show or to compute with."""
         reader = _line_reader(graph, self, "get_tangent_line")

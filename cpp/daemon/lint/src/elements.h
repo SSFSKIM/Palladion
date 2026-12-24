@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "palladion/eval/paint_order.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/schema.h"
 
@@ -25,6 +26,7 @@ struct Elements {
   // What is painted: but for clips, masks and the sources of pictures, whose own ink nobody sees.
   std::vector<std::vector<std::uint32_t>> children;
   std::vector<std::uint32_t> roots;
+  std::vector<eval::Ordered> ordered;  // the nodes that may be ordered by another
   std::vector<char> unpainted;  // is, or lies in, one of those: it shows in what it does to others
   std::vector<std::int32_t> text;  // the text a node is ink of (its own index for a whole one), or -1
   std::vector<std::int32_t> whole; // the same, and for a box a text was given that text
@@ -34,7 +36,7 @@ struct Elements {
   std::vector<char> helper;        // may be there only to be read, morphed or avoided: hidden, it is not missed (off the frame, it is)
                                    // (2 where that goes for what is in it as well)
 
-  explicit Elements(const S::Composition& c) : nodes(*c.nodes()) {
+  explicit Elements(const S::Composition& c) : nodes(*c.nodes()), ordered(eval::ordered_nodes(c)) {
     const std::uint32_t n = nodes.size();
     children.resize(n);
     text.assign(n, -1);

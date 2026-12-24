@@ -78,6 +78,8 @@ class PlanAhead {
   std::span<const ir::Hash> keys(std::size_t part) const;  // of the part's first frames, as many as are known
   std::vector<const Chunk*> chunks(std::size_t part) const;
   bool whole(std::size_t part) const;
+  // The curves drawn unresolved, each once for every run of a package's frames that the parts show (PLOT_APPROXIMATE).
+  void report_loose(ir::Diagnostics&) const;
 
  private:
   using Clock = std::chrono::steady_clock;

@@ -237,7 +237,7 @@ bool PlanAhead::describe(const Block& b, std::unique_ptr<Describing>& at, Failur
       blocks_.push_back(at->worker.blocks());
     }
     if (last && at->scene->holds_between(frame - 1, frame, at->proves)) {
-      plan->tell(std::size_t(frame), *last);
+      plan->tell_as_before(std::size_t(frame), *last);
       continue;
     }
     const auto description = at->worker.describe(frame, with_.blur, f.said);
@@ -252,7 +252,7 @@ bool PlanAhead::describe(const Block& b, std::unique_ptr<Describing>& at, Failur
       if (kept_.try_emplace({b.package, frame}, Kept{description, bytes}).second) kept_bytes_ += bytes;
     }
     // Last: from here on the frame may be settled, and its description asked for.
-    plan->tell(std::size_t(frame), key);
+    plan->tell(std::size_t(frame), key, description->loose);
     last = key;
   }
   return true;
@@ -360,6 +360,25 @@ std::vector<const PlanAhead::Chunk*> PlanAhead::chunks(std::size_t part) const {
 bool PlanAhead::whole(std::size_t part) const {
   std::lock_guard l(m_);
   return parts_[part].cut == parts_[part].of.count;
+}
+
+void PlanAhead::report_loose(ir::Diagnostics& d) const {
+  std::lock_guard l(m_);
+  for (std::uint32_t i = 0; i < plans_.size(); ++i) {
+    const eval::LooseCurves loose = plans_[i]->loose();
+    if (loose.empty()) continue;
+    std::vector<std::pair<std::int64_t, std::int64_t>> shown;
+    for (const Progress& p : parts_) {
+      if (!p.of.mixed.empty()) shown.push_back(frames_shown(i, p.of.mixed));
+      else if (p.of.package == i) shown.emplace_back(p.of.first, p.of.first + p.of.count);
+    }
+    std::ranges::sort(shown);
+    for (std::size_t k = 0; k < shown.size();) {
+      auto [first, end] = shown[k];
+      while (++k < shown.size() && shown[k].first <= end) end = std::max(end, shown[k].second);
+      detail::report_loose(with_.packages[i].file, loose, d, first, end);
+    }
+  }
 }
 
 }  // namespace palladion::daemon::jobs::detail
