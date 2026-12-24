@@ -782,14 +782,15 @@ class StyleMixin:
         a flame, a spark, a line that glows where it crosses another (`blend="plus"`). It multiplies light as lamps and cameras
         do, so 2 is twice the light and not twice the number of a colour. Above 1 is for what stands in the world
         (`at_distance`): what lies flat on the frame has no light over white. In a plain group each
-        member is given it; what is a drawing of its own (a layer, axes, an equation) has it over what its parts have."""
+        member is given it, and an arrow's tip with its shaft; what is a drawing of its own (a layer, axes, an equation) has it
+        over what its parts have."""
         from .effects import _number
 
         brightness = _number("a brightness", brightness)
         _guard_family(self)
         if self.node is not None:
             self._set_number("brightness", brightness)
-        else:
+        if self.node is None or not self._owns_members():  # the parts of an owner lie under its node
             for s in self._submobjects:
                 s.set_brightness(brightness)
         return self

@@ -61,6 +61,10 @@ def test_brightness_is_said_like_any_number() -> None:
     line, two, layer = P.Line(brightness=.5), P.VGroup(P.Square(), P.Circle(glow=True)).set_brightness(.4), P.Layer(P.Dot(), brightness=.3)
     assert (line.get_brightness(), [m.node.base("brightness") for m in two], layer.get_brightness()) == (.5, [.4, .4], .3)
     assert P.Text("a", brightness=.5).copy().get_brightness() == .5
+    arrow = P.Arrow(P.LEFT, P.RIGHT, brightness=.5)
+    assert arrow.tip.get_brightness() == .5 and arrow.set_brightness(.7).tip.get_brightness() == .7
+    axes = P.Axes().set_brightness(.5)  # over what its parts have
+    assert axes.get_brightness() == .5 and axes.x_axis.get_brightness() == 1
     with pytest.raises(ValueError, match="from 0"):
         line.set_brightness(-1)
     scene = P.Scene()
