@@ -243,7 +243,7 @@ class Varies {
   bool clips_vary(const Track& tr, Span span) const;
   bool placement_varies(std::uint32_t node, Span span) const;  // a layout key pose or a travel
   bool own_varies(std::uint32_t s, Span span) const;  // step s of Impl::order
-  /// D22: when step s's own time changes it, where it does so through tables alone; and whether it does over a span.
+  /// D22: when step s's own time changes it, where that is not at every instant; and whether it does over a span.
   std::optional<std::span<const TimeChange>> own_times(std::uint32_t s) const;
   bool time_varies(std::uint32_t s, Span span) const;
   bool read_varies(std::uint32_t r, std::uint32_t at, Span span, Scratch& scratch) const;

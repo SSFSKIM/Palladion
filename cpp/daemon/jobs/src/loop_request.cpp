@@ -173,7 +173,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views) {
     Drawing d;
     d.two_views = true;
     d.registry = source::add_two_views(*steps->registry);
-    d.plain = source::add_two_views(*steps->plain);
+    d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
     return g.drawings.emplace(std::pair(overlay, true), std::move(d)).first->second;
   }
   // Not one of N5's members either: the epoch does not tell them apart.
@@ -415,7 +415,7 @@ std::shared_ptr<const graph::Pipelines> LoopRequest::pipelines() const {
 }
 
 void open_ahead(const std::filesystem::path& cache_root, std::string_view build_id) {
-  if (ipc::frame_path_from_env() != ipc::FramePath::Loop && (!ipc::kLoopByDefault || ipc::renderer_from_env() == "present")) return;
+  if (ipc::renderer_from_env() == "present") return;
   end_at_once();  // the daemon may end while a driver's library is still being opened
   std::thread([roots = Roots{.cache = cache_root}, id = std::string(build_id)] {
     try {
@@ -448,8 +448,10 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   if (brought.shaders) {
     out.registry = source::add_shaders(*out.registry, brought.shaders);
     out.preset = preset_on(*out.registry);
+    // As in pipelines(): for frames that are all flat, by a preset that names no two views.
+    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*source::add_shaders(*drawing_of(g, overlay_of(settings), false).plain, brought.shaders), true) : out.preset;
     const std::uint64_t before = g.device->errorCount();
-    out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
+    out.pipelines = source::begin_pipelines(*out.registry, *drawn, *g.device, out.pipelines.get());
     when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
       std::fprintf(stderr, "palladiond: the package's shaders' %zu pipelines were ready in %.3f s\n", made, seconds);
     });
@@ -569,7 +571,7 @@ bool loop_draws_pictures() {
 }
 
 namespace {
-std::atomic<bool> next_video{ipc::kLoopByDefault};  // whether it is expected to be the loop's
+std::atomic<bool> next_video{true};  // whether it is expected to be the loop's
 }
 void loop_makes_videos(bool so) { next_video = so; }
 
