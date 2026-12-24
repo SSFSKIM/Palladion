@@ -50,7 +50,7 @@ struct Camera { float origin[3], perspective, ahead[3]; U width; float across[3]
 struct Rec { float mvp[16], model[16], normal[12], base[4], emission[4], params[4]; U meta[4]; };
 struct Matrix { float r[3][4]; };
 struct Clip { float r[4][4]; };
-struct Mesh { std::vector<float> v; std::vector<U> i; };
+struct Mesh { std::vector<float> v; std::vector<U> i; U each = 0; bool bends = false; };  // bends: `each` vertices at every step
 struct Draw { U rec, mesh, flags, first, chunk, pad[3]; };
 static_assert(sizeof(Step) == 352 && sizeof(Camera) == 64 && sizeof(Rec) == 240 && sizeof(Draw) == 32);
 struct Frame {
@@ -76,9 +76,10 @@ struct Frame {
     for (std::size_t k = 0; k < d.size(); ++k) draws[k] = {d[k][0], d[k][1], d[k][2], d[k][3], 0, {}};
     for (Mesh& m : meshes) {
       U n[2];
-      get(n, 8), m.v.resize(std::size_t(n[0]) * 6), m.i.resize(n[1]);
+      get(n, 8), m.bends = n[0] >> 31, m.each = n[0] & 0x7fffffffu, m.v.resize(std::size_t(m.each) * (m.bends ? steps : 1) * 6), m.i.resize(n[1]);
       get(m.v.data(), m.v.size() * 4), get(m.i.data(), m.i.size() * 4);
     }
+    for (Draw& d_ : draws) d_.pad[0] = meshes[d_.mesh].each;
   }
   void resize(U w, U h) {  // the same picture in other pixels
     for (Camera& c : cameras) {
@@ -202,6 +203,11 @@ struct Gpu {
     const VkDescriptorType sampled = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, storage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     std::vector<VkDescriptorSetLayoutBinding> b{{0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 32, VK_SHADER_STAGE_ALL, nullptr}, {1, sampled, 2, VK_SHADER_STAGE_ALL, nullptr}, {2, sampled, 1, VK_SHADER_STAGE_ALL, nullptr}};
     for (U k = 3; k < 14; ++k) b.push_back({k, storage, 1, VK_SHADER_STAGE_ALL, nullptr});
+    VkSamplerCreateInfo point{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    point.addressModeU = point.addressModeV = point.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    VkSampler nearest;
+    VK(vkCreateSampler(device, &point, nullptr, &nearest));
+    b.push_back({14, sampled, 3, VK_SHADER_STAGE_ALL, nullptr}), b.push_back({15, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_ALL, &nearest});
     std::vector<VkDescriptorBindingFlags> flags(b.size(), VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT);
     VkDescriptorSetLayoutBindingFlagsCreateInfo bf{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO, nullptr, U(flags.size()), flags.data()};
     VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, &bf, 0, U(b.size()), b.data()};
@@ -209,8 +215,8 @@ struct Gpu {
     VkPushConstantRange range{VK_SHADER_STAGE_ALL, 0, 48};
     VkPipelineLayoutCreateInfo plc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0, 1, &layout, 1, &range};
     VK(vkCreatePipelineLayout(device, &plc, nullptr, &pipes));
-    VkDescriptorPoolSize ps[] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 32}, {sampled, 3}, {storage, 11}};
-    VkDescriptorPoolCreateInfo dpc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0, 1, 3, ps};
+    VkDescriptorPoolSize ps[] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 32}, {sampled, 6}, {storage, 11}, {VK_DESCRIPTOR_TYPE_SAMPLER, 1}};
+    VkDescriptorPoolCreateInfo dpc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0, 1, 4, ps};
     VK(vkCreateDescriptorPool(device, &dpc, nullptr, &sets));
     VkDescriptorSetAllocateInfo sa{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, sets, 1, &layout};
     VK(vkAllocateDescriptorSets(device, &sa, &set));
@@ -300,7 +306,8 @@ struct Gpu {
   }
 
   // Shaders, compiled when they are first asked for and kept by what they are made of.
-  VkShaderModule module(const std::string& entry, const std::string& stage, const std::string& defines) {
+  VkShaderModule module(const std::string& entry, const std::string& stage, const std::string& defines_) {
+    const std::string defines = defines_ + (env("LIGHT").empty() ? "" : " -D" + env("LIGHT") + "=1");  // LIGHT=FLAT or MATTE
     const std::string dir = env("SHADERS", "."), kept = "/tmp/pld-rays-" + std::to_string(getuid_()) + "/";
     std::filesystem::create_directories(kept);
     std::ifstream src(dir + "/rays.slang");
@@ -417,8 +424,9 @@ struct Moves { U n; float way; float v[8][4]; U of[8]; float z[8][3]; float low[
 struct Warp { float r[3][4]; };
 struct ViewData { Address there = 0, back = 0, moves = 0; U step = 0; float when = 0, from = 0, to = 1; U pad[2]{}; };
 static_assert(sizeof(ViewData) == 48);
-struct LookData { ViewData view[2]; Address slot = 0; U views = 1, still = 0; float apart = 2.5f, close = 1; U least = 8, pad = 0; };
-static_assert(sizeof(LookData) == 128);
+struct LookData { ViewData view[2]; Address slot = 0; U views = 1, still = 0; float apart = 2.5f, close = 1; U least = 8, pad = 0; Address bend = 0; };
+static_assert(sizeof(LookData) == 136);
+constexpr U kBends = 0x8000;  // slots from here on: surfaces whose own points move
 constexpr U kColumns = 129;
 struct SceneData {
   Address steps, cams, clips, recs, draws, mats, meshes, chunks, members, pattern;
@@ -444,7 +452,7 @@ class Study {
     const Image* all[] = {&shown[0], &shown[1], &sum[0], &sum[1], &mask, &each};
     for (U k = 0; k < 6; ++k) g.bind(3 + k, 0, *all[k], VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
     for (U k = 0; k < 2; ++k) second[k] = g.image(f.width, f.height, f16, store), g.bind(9 + k, 0, second[k], VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
-    for (U k = 0; k < 3; ++k) nearest[k] = g.image(f.width, f.height, VK_FORMAT_R32G32_UINT, store), g.bind(11 + k, 0, nearest[k], VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+    for (U k = 0; k < 3; ++k) nearest[k] = g.image(f.width, f.height, VK_FORMAT_R32G32_UINT, store | VK_IMAGE_USAGE_SAMPLED_BIT), g.bind(11 + k, 0, nearest[k], VK_DESCRIPTOR_TYPE_STORAGE_IMAGE), g.bind(14, k, nearest[k], VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
 
     // Draws of one kind of culling side by side, triangles numbered in chunks of 64.
     std::vector<U> chunks;
@@ -632,8 +640,10 @@ class Study {
     choose_pattern(16);
     std::map<std::string, U> slots{{"", 0}};
     std::vector<U> slot(f.draws.size()), first{~0u};
+    U bending = 0;
     for (U d = 0; d < f.draws.size(); ++d) {
       const Draw& x = f.draws[d];
+      if (x.flags & 8) { slot[d] = kBends + bending++; continue; }
       if (!(x.flags & 4)) continue;
       const auto [it, fresh] = slots.emplace(std::string(reinterpret_cast<const char*>(&f.matrices[x.first]), f.steps * sizeof(Matrix)), U(first.size()));
       if (fresh) first.push_back(d);
@@ -690,7 +700,9 @@ class Study {
     LookData data;
     data.views = views, data.still = !camera_moves, data.slot = keep_(g.upload(slot)).a;
     data.apart = std::stof(env("APART", "2.5")) * float(h) / 1080, data.close = float(h) / 1080, data.least = U(std::stoul(env("LEAST", "8")));
-    Buffer back = keep_(g.buffer(std::size_t(w) * h * 8, true));
+    if (bending && views != 1) fail("a surface that bends: one view only");
+    Buffer back = keep_(g.buffer(std::size_t(w) * h * 8, true)), bend = keep_(g.buffer(bending ? std::size_t(w) * h * 32 : 32, true));
+    data.bend = bend.a;
     std::vector<U> listed(std::size_t(across) * down, ~0u);
     for (U k = 0; k < ntiles; ++k) if ((tile_list[k] >> 16) < down) listed[(tile_list[k] >> 16) * across + (tile_list[k] & 0xffff)] = k;
     std::size_t dropped = 0, table_bytes = 0;
@@ -716,7 +728,7 @@ class Study {
         vkCmdCopyImageToBuffer(c, nearest[v].i, VK_IMAGE_LAYOUT_GENERAL, back.b, 1, &r);
         Gpu::barrier(c);
       });
-      const auto moves = reaching(static_cast<const U*>(back.p), U(first.size()), [&](U s, double t, bool again) { const M a = moment(s, stand[v]), b = moment(s, std::min(t * f.steps, f.steps - 1.)); return again ? warp(b, a) : warp(a, b); }, listed, dropped);
+      const auto moves = reaching(static_cast<const U*>(back.p), U(first.size()), [&](U s, double t, bool again) { const M a = moment(s, stand[v]), b = moment(s, std::min(t * f.steps, f.steps - 1.)); return again ? warp(b, a) : warp(a, b); }, listed, dropped, bending ? static_cast<const float*>(bend.p) : nullptr);
       data.view[v].moves = keep_(g.upload(moves)).a;
     }
     { g.once([&](VkCommandBuffer c) { const VkClearColorValue none{.uint32 = {~0u, ~0u, ~0u, ~0u}}; const VkImageSubresourceRange r{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}; vkCmdClearColorImage(c, nearest[2].i, VK_IMAGE_LAYOUT_GENERAL, &none, 1, &r); }); }
@@ -768,14 +780,14 @@ class Study {
     more << ",\"views\":" << views << ",\"places\":" << fine << ",\"under\":" << under << ",\"hidden\":" << hidden << ",\"path\":\"" << path_ << "\",\"tiles\":" << px / w / h << ",\"instants\":" << n[0] / px << ",\"dropped\":" << dropped
          << ",\"hidden_share\":" << double(n[1]) / n[0] << ",\"lost_share\":" << double(n[2]) / n[0] << ",\"lost_pixels\":" << n[5] / px << ",\"hidden_rays_a_pixel\":" << n[3] / px << ",\"under_rays_a_pixel\":" << n[4] / px << ",\"things_a_tile\":" << n[11] / px << ",\"tried_an_instant\":" << double(n[8]) / n[0] << ",\"steps_an_instant\":" << double(n[9]) / n[0] << ",\"found_an_instant\":" << double(n[10]) / n[0]
          << ",\"contrast\":" << contrast << ",\"edges\":" << n[6] << ",\"edges_with_rays\":" << n[7]
-         << ",\"table_mb\":" << double(table_bytes) / 1e6 << ",\"slots\":" << first.size() << ",\"instances\":" << instances << ",\"top_mb\":" << double(top_bytes) / 1e6;
+         << ",\"table_mb\":" << double(table_bytes) / 1e6 << ",\"slots\":" << first.size() << ",\"bending\":" << bending << ",\"instances\":" << instances << ",\"top_mb\":" << double(top_bytes) / 1e6;
     if (fine == 64) std::printf("{\"what\":\"arm\",\"name\":\"%s\",\"size\":\"%ux%u\"%s}\n", name.c_str(), w, h, more.str().c_str()), std::fflush(stdout);
     else time(name, passes(false), more.str());
     for (Buffer& b : own) g.free(b);
   }
   // For each listed tile, how far off the surfaces that reach it at some moment are as the shutter opens and closes.
   template <class Pose>
-  std::vector<Moves> reaching(const U* seen, U slots, const Pose& pose, const std::vector<U>& listed, std::size_t& dropped) {
+  std::vector<Moves> reaching(const U* seen, U slots, const Pose& pose, const std::vector<U>& listed, std::size_t& dropped, const float* bend) {
     const U w = f.width, h = f.height, across = (w + 15) / 16, down = (h + 15) / 16;
     constexpr U kPath = 9;
     std::vector<Moves> moves(ntiles);
@@ -796,6 +808,7 @@ class Study {
     const auto alike = [&](const Start& a, const Start& b, std::array<double, 2> open, std::array<double, 2> close) {
       if (a.of != b.of) return false;
       if (a.of == ~0u) return true;
+      if (a.of >= kBends) return far(a, b) < like;
       for (int e = 0; e < 2; ++e) {
         const auto& at = e ? close : open;
         const auto p = through(again[a.of][e], at[0], at[1], a.z[2 * e]), q = through(again[a.of][e], at[0], at[1], b.z[2 * e]);
@@ -813,8 +826,9 @@ class Study {
       for (U tx = 0; tx < across; ++tx) {
         std::vector<Start> own;
         std::vector<std::array<std::array<float, 2>, kPath>> ways;
-        for (U y = ty * 16 + 1; y < std::min(h, ty * 16 + 16); y += 2)
-          for (U x = tx * 16 + 1; x < std::min(w, tx * 16 + 16); x += 2) {
+        // By things every pixel counts: one column of a wall at a tile's border has its place in the tile's list.
+        for (U y = ty * 16 + !by_thing_; y < std::min(h, ty * 16 + 16); y += by_thing_ ? 1 : 2)
+          for (U x = tx * 16 + !by_thing_; x < std::min(w, tx * 16 + 16); x += by_thing_ ? 1 : 2) {
             const U* n = seen + 2 * (std::size_t(y) * w + x);
             std::array<std::array<float, 2>, kPath> way{};
             const U of = n[0] ? n[0] >> 16 : ~0u;
@@ -823,7 +837,11 @@ class Study {
             const double px = x + .5, py = y + .5;
             const bool goes = n[0] && (of || camera_moves);
             std::array<float, 3> depths{z, z, z};
-            if (goes) for (U i = 0; i < kPath; ++i) { const auto to = through(path[of][i], px, py, z); way[i] = {float(to[0] - px), float(to[1] - py)}; if (!i) depths[0] = to[2]; if (i + 1 == kPath) depths[2] = to[2]; }
+            if (goes && of >= kBends) {
+              const float* b = bend + 8 * (std::size_t(y) * w + x);
+              for (U i = 0; i < kPath; ++i) { const float t = float(i) / (kPath - 1), by = std::fabs(t - .5f) * 2; const float* v = t < .5f ? b : b + 4; way[i] = {v[0] * by, v[1] * by}; }
+              depths[0] = b[2], depths[2] = b[6];
+            } else if (goes) for (U i = 0; i < kPath; ++i) { const auto to = through(path[of][i], px, py, z); way[i] = {float(to[0] - px), float(to[1] - py)}; if (!i) depths[0] = to[2]; if (i + 1 == kPath) depths[2] = to[2]; }
             float length = 0;
             for (U i = 0; i + 1 < kPath; ++i) length += std::hypot(way[i + 1][0] - way[i][0], way[i + 1][1] - way[i][1]);
             const Start now{of, {way[0][0], way[0][1], way[kPath - 1][0], way[kPath - 1][1]}, length, depths, .99f * std::min({depths[0], depths[1], depths[2]})};
@@ -975,7 +993,7 @@ class Study {
       for (const U d : x.draws) {
         const Mesh& m = f.meshes[f.draws[d].mesh];
         VkAccelerationStructureGeometryKHR e{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR, nullptr, VK_GEOMETRY_TYPE_TRIANGLES_KHR, {}, VK_GEOMETRY_OPAQUE_BIT_KHR};
-        e.geometry.triangles = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR, nullptr, VK_FORMAT_R32G32B32_SFLOAT, {mesh_at[f.draws[d].mesh][0]}, 24, U(m.v.size() / 6) - 1, VK_INDEX_TYPE_UINT32, {mesh_at[f.draws[d].mesh][1]}, {}};
+        e.geometry.triangles = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR, nullptr, VK_FORMAT_R32G32B32_SFLOAT, {mesh_at[f.draws[d].mesh][0] + (m.bends ? 24ull * m.each * (f.steps / 2) : 0)}, 24, m.each - 1, VK_INDEX_TYPE_UINT32, {mesh_at[f.draws[d].mesh][1]}, {}};
         if (baked && !x.moves) e.geometry.triangles.transformData.deviceAddress = transforms.a + 48ull * d;
         geo.push_back(e), n.push_back(U(m.i.size() / 3)), ranges.push_back({n.back(), 0, 0, 0});
       }

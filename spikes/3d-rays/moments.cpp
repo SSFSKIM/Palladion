@@ -9,7 +9,8 @@
 // else one), then each mesh: vertices, indices, six floats a vertex, the indices.
 //
 // A surface given as a formula becomes a mesh: its grid evaluated here by the CPU's program (eval/expr_program.h), as
-// render/expr/abi.h has its triangles. One whose own points change within the shutter is counted and taken at its middle.
+// render/expr/abi.h has its triangles. One whose own points change within the shutter has them STEPS times over (its count's
+// high bit says so; the triangles are the middle's), and its draws the flag 8.
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -33,6 +34,7 @@ namespace {
 struct Mesh {
   std::vector<float> vertices;
   std::vector<U> indices;
+  bool bends = false;
 };
 // As view3d/src/mesh.cpp packs it: a mesh without normals has flat faces that share no corners.
 Mesh packed(std::span<const std::uint8_t> bytes) {
@@ -178,7 +180,14 @@ int main(int argc, char** argv) try {
         const auto add = [&](const void* p, std::size_t n) { key.append(static_cast<const char*>(p), n); };
         add(k.outputs.data(), k.outputs.size() * 4), add(k.params.data(), (changes ? k.params.size() : k.leaf_count) * 4), add(&k.domain, sizeof k.domain), add(&k.u_samples, 4), add(&k.v_samples, 4);
         const auto [m, fresh] = of_formula.try_emplace(key, U(meshes.size()));
-        if (fresh) meshes.push_back(formula(k, resources(k.kernel), changes ? own / 2 : 0));
+        if (fresh) {
+          meshes.push_back(formula(k, resources(k.kernel), changes ? own / 2 : 0));
+          if (changes) {
+            Mesh& bent = meshes.back();
+            bent.vertices.clear(), bent.bends = true;
+            for (U s = 0; s < steps; ++s) { const Mesh one = formula(k, resources(k.kernel), std::min(s, own - 1)); bent.vertices.insert(bent.vertices.end(), one.vertices.begin(), one.vertices.end()); }
+          }
+        }
         mesh = m->second;
       } else {
         const auto [m, fresh] = of.try_emplace(x.mesh, U(meshes.size()));
@@ -195,7 +204,7 @@ int main(int argc, char** argv) try {
       for (U s = 0; s < steps; ++s) all.push_back(matrix(s)), moves |= all.back() != all.front();
       if (!moves) all.resize(1);
       moving += moves, moving_formulas += moves && x.kind == scene::Draw3::Kind::Kernel;
-      draws.push_back({draw, mesh, (x.translucent ? 1u : 0u) | (v.double_sided[draw] ? 2u : 0u) | (moves ? 4u : 0u), U(matrices.size())});
+      draws.push_back({draw, mesh, (x.translucent ? 1u : 0u) | (v.double_sided[draw] ? 2u : 0u) | (moves ? 4u : 0u) | (meshes[mesh].bends ? 8u : 0u), U(matrices.size())});
       matrices.insert(matrices.end(), all.begin(), all.end());
     }
   const U head[16] = {0x4d444c50, 1, width, height, steps, v.record_count, U(draws.size()), U(meshes.size()), U(d->view->look), v.lights, U(matrices.size()), formulas};
@@ -205,7 +214,7 @@ int main(int argc, char** argv) try {
   put(depths.data(), depths.size() * 8), put(v.records.data(), std::size_t(v.record_count) * sizeof(view3d::DrawRecord));
   put(draws.data(), draws.size() * 16), put(matrices.data(), matrices.size() * 48);
   for (const Mesh& m : meshes) {
-    const U n[2] = {U(m.vertices.size() / 6), U(m.indices.size())};
+    const U n[2] = {m.bends ? U(m.vertices.size() / 6 / steps) | 0x80000000u : U(m.vertices.size() / 6), U(m.indices.size())};
     put(n, 8), put(m.vertices.data(), m.vertices.size() * 4), put(m.indices.data(), m.indices.size() * 4);
   }
   if (!out.good()) throw std::runtime_error("not written");
