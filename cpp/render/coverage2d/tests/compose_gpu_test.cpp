@@ -166,6 +166,17 @@ std::vector<Input> made() {
     s.close();
     out.push_back({"groups, a fade", testing::frame_of(s), 1, {40, 40}, std::cref(paths)});
   }
+  {  // groups of every blend that cover whole tiles in one colour
+    testing::Scene s(60, 50);
+    s.draw(testing::box(-9, -9, 80, 80), {.2f, .5f, .9f, 1});
+    for (const uint32_t blend : {BLEND_MULTIPLY, BLEND_SCREEN, BLEND_OVERLAY, BLEND_SOFT_LIGHT, BLEND_DARKEN, BLEND_LIGHTEN}) {
+      s.open({.blend = blend, .opacity = .9f});
+      s.draw(testing::box(-9, -9, 80, 80), {.7f, .1f * blend, .4f, .8f});
+      s.draw(testing::poly({{3, 4.f + blend}, {20, 9}, {11, 27}}), {.3f, .8f, .1f * blend, .6f});
+      s.close();
+    }
+    out.push_back({"groups, blends of whole tiles", testing::frame_of(s), 1, {60, 50}, std::cref(paths)});
+  }
   {  // a group that adds light over 3D, and a mask, half of it white, where more draws meet in a pixel than it has fragments
     testing::Scene s(40, 40);
     const auto fan = [&](float x, float y) {
@@ -465,6 +476,7 @@ TEST(CoverageCompose, TheResidentPicturesGiveTheSameBytes) {
 TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no kept layers here";
   std::vector<Input> all = made();
   std::erase_if(all, [](const Input& in) { return in.steps != 1 || in.frame->overlay.size() != 1 || !in.frame->overlay[0] || in.size.width > 1920; });
   // Lit ones have draws of every brightness up to 40 times white, and of every blend.

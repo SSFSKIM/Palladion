@@ -365,7 +365,7 @@ struct NodePaints {
   std::optional<EvaluatedPaint> fill, stroke;
   std::shared_ptr<const EvaluatedEdge> edge;  // the fill's, where it is not a plain one
   std::vector<EvaluatedPaint> maps;
-  std::vector<std::array<double, 4>> shader;  // the values its shader is given: by NodePrep::shader_values
+  std::vector<std::array<double, 4>> shader;  // what its shader is given (given_by): by NodePrep::shader_values
 };
 
 struct EvaluatedNode {

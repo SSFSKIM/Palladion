@@ -226,7 +226,7 @@ TEST(GraphShape, MalformedNodesAreRefusedBeforeCompileFollowsThem) {
   {
     Graph g = base;  // args on an op that takes a and b
     g.nodes.push_back({.op = ExprOp::Add, .a = 0, .b = 1, .args = {0, 1}});
-    refused(g, 3, "only a loop has args");
+    refused(g, 3, "only a loop and a field have args");
   }
   {
     Graph g = base;  // an operand out of range
