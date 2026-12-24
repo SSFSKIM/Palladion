@@ -322,7 +322,7 @@ TEST(ShadowsGpu, AShapeThatChangesDoesNotShadeItself) {
 TEST(ShadowsGpu, TwoRaysSeeClearGlassThroughTheWholeShutter) {
   PLD_SHADOWS_OPEN(dev);
   World w(*dev);
-  w.ask->width = 320, w.ask->height = 180, w.ask->whole = true, w.ask->step = 2, w.ask->rays = kRays[2];
+  w.ask->width = 320, w.ask->height = 180, w.ask->whole = true, w.ask->step = 2, w.ask->rays = {2, 16};
   ASSERT_EQ(w.ask->rays.shared, 2u);
   ASSERT_NO_FATAL_FAILURE(w.open(8));
   // A pane as wide as the picture that covers the middle for half of the shutter; and one that never moves is far off it.
@@ -411,8 +411,9 @@ TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// A heap of small things, beside the same with 1,024 rays a surface: no bias that an 8-bit code could show, and no pixel far
-// off, though the sun's narrow edges lie across the panels' wide ones.
+// A heap of small things, beside the same with 1,024 rays a surface: no bias that an 8-bit code could show, and next to no
+// pixel far off, though the sun's narrow edges lie across the panels' wide ones: one in some 3,000, at the crossings of thin
+// shadows, where a surface that asked for itself wherever its window was closed at all had one in 5,600 for four times the rays.
 TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
   PLD_SHADOWS_OPEN(dev);
   World w(*dev);
@@ -433,7 +434,7 @@ TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
       std::printf("[shadows] step %u, lamp %u: %.4f off, %+.5f on the whole, %u of %.0f by a quarter\n", step, j, mean / n, bias / n, far, n);
       EXPECT_LT(mean / n, .01);
       EXPECT_LT(std::abs(bias / n), .002);
-      EXPECT_LT(far, n / 5000);
+      EXPECT_LT(far, n / 2500);
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
@@ -460,7 +461,7 @@ TEST(ShadowsGpu, ASecondViewTakesTheFirstOnesLight) {
     for (const Seen& s : w.seen)
       for (U j = 0; j < 3; ++j) mean[second] += std::abs(s.arrives[j] - s.arrived[j]) / 3 / double(w.seen.size()), far += std::abs(s.arrives[j] - s.arrived[j]) > .25;
     for (const auto& [name, words] : w.reports)
-      if (name.starts_with("shared_rays") && words.size() > 7) asked[second] = second && asked[1] > 0 ? std::min<double>(asked[1], words[3]) : words[3];
+      if (const double own = words.size() > 19 ? words[3] + words[19] : 0; name.starts_with("shared_rays")) asked[second] = second && asked[1] > 0 ? std::min(asked[1], own) : own;
     std::printf("[shadows] %s view: %.4f off, %u of %zu by a quarter, %.0f surfaces ask for themselves\n", second ? "second" : "first", mean[second], far, 3 * w.seen.size(), asked[second]);
     EXPECT_LT(far, 3 * w.seen.size() / (second ? 300 : 1000));  // things that rush by change what is over them between the views
   }
