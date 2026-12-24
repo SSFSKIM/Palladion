@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <map>
+#include <functional>
 #include <iterator>
 #include <mutex>
 #include <thread>
@@ -170,11 +171,13 @@ Rgba by_rule(const Trapezoid& t, const Rule& q, F&& f) {
   }
   return sum;
 }
+constexpr double kMostPeriods = 12;  // of stripes in a pixel; with more its error is not known
+
 // The trapezoid is cut where the two rules differ most, until what they differ by adds up to the
 // level's tolerance. Where no cutting resolves a paint (stripes without end about a radial gradient's
 // focus) the count of parts ends it, and the difference between levels says what is left.
 template <class F>
-Rgba integral(const Trapezoid& whole, int level, F&& f) {
+Rgba integral(const Trapezoid& whole, int level, F&& f, double periods) {
   struct Part {
     double off;
     Trapezoid t;
@@ -186,12 +189,30 @@ Rgba integral(const Trapezoid& whole, int level, F&& f) {
     const Rgba fine = by_rule(t, rule(n + 1), f);
     return Part{apart(fine, by_rule(t, rule(n), f)), t, fine};
   };
-  Part first = part(whole, std::min(2 + level, 5));
   const double enough = integral_tolerance(level);
-  if (first.off <= enough) return first.value;
-  std::vector<Part> parts{first};
-  double off = first.off;
-  const std::size_t most = std::size_t(250) << std::min(level, 5);
+  std::vector<Part> parts;
+  double off = 0;
+  if (periods > 0) {
+    // Few points can agree on a stripe that they all miss: parts of a fifth of a period, before anything is compared.
+    const int n = int(std::ceil(5 * std::min(periods, kMostPeriods)));
+    const auto side = [&](double u, double v) {
+      const double l = whole.l0 + v * (whole.l1 - whole.l0), r = whole.r0 + v * (whole.r1 - whole.r0);
+      return l + u * (r - l);
+    };
+    for (int b = 0; b < n; ++b)
+      for (int a = 0; a < n; ++a) {
+        const double v0 = double(b) / n, v1 = double(b + 1) / n, u0 = double(a) / n, u1 = double(a + 1) / n;
+        const double h = whole.y1 - whole.y0;
+        parts.push_back(part({whole.y0 + v0 * h, whole.y0 + v1 * h, side(u0, v0), side(u0, v1), side(u1, v0), side(u1, v1)}, 2));
+        off += parts.back().off;
+      }
+    std::make_heap(parts.begin(), parts.end());
+  } else {
+    parts.push_back(part(whole, std::min(2 + level, 5)));
+    off = parts.front().off;
+    if (off <= enough) return parts.front().value;
+  }
+  const std::size_t most = parts.size() + (std::size_t(250) << std::min(level, 5));
   while (off > enough && parts.size() < most) {
     std::pop_heap(parts.begin(), parts.end());
     const Part p = parts.back();
@@ -273,7 +294,7 @@ struct Overlay::Impl {
       made->outlines.resize(picture.regions.size());
       parallel_for(int(picture.regions.size()), options.threads, [&](int r) {
         Outline& o = made->outlines[std::size_t(r)];
-        o.edges = outline::edges(picture.regions[std::size_t(r)], chord_tolerance(k));
+        o.edges = outline::edges(picture.regions[std::size_t(r)], chord_tolerance(k), {{-1.0, -1.0, width + 1.0, height + 1.0}});
         o.index(height);
       });
       at = std::move(made);
@@ -290,6 +311,8 @@ struct Overlay::Impl {
     std::vector<double> ys, crossings;
     std::vector<std::uint32_t> candidates, covering;
     std::map<std::uint32_t, int> wind;
+    double periods = 0;       // of the finest stripes in the pixel, where no seams name them
+    bool unresolved = false;  // a pixel had stripes too fine to be sure of
     std::vector<mix::Shader::Line> lines;
     std::vector<mix::Shader::Circle> circles;
   };
@@ -357,10 +380,11 @@ struct Overlay::Impl {
   // The paints' seams in pixel (i, j) as cuts of no region.
   void add_seams(Work& w, int i, int j, int level) const {
     w.lines.clear();
+    w.periods = 0;
     for (std::uint32_t d : w.candidates) {
       const mix::Shader& shader = shaders[d];
       w.circles.clear();
-      shader.seams(place(i, j), place(i + 1, j + 1), w.lines, w.circles);
+      w.periods = std::max(w.periods, shader.seams(place(i, j), place(i + 1, j + 1), w.lines, w.circles));
       for (const auto& c : w.circles) {
         // The circle in the frame is an ellipse c + cos u + sin v; chords of it, where they meet the pixel.
         const auto cells = [&](P2 g) {
@@ -429,6 +453,7 @@ struct Overlay::Impl {
 
   // The mean over pixel (i, j) from the cuts in w.cell.
   Rgba pixel(Work& w, int i, int j, int level, bool ground) const {
+    w.unresolved = w.periods > kMostPeriods;
     const double left = i, right = i + 1;
     const auto mix = [&](double x, double y) {
       const P2 p = place(x, y);
@@ -490,7 +515,7 @@ struct Overlay::Impl {
           const Trapezoid t{s0, s1, l0, l1, std::max(l0, r0), std::max(l1, r1)};
           if (t.area() > 0) {
             find_covering(w);
-            sum = sum + (constant(w.covering) ? t.area() * mix(0, 0) : integral(t, level, mix));
+            sum = sum + (constant(w.covering) ? t.area() * mix(0, 0) : integral(t, level, mix, w.periods));
           }
           if (k == sides.size()) break;
           if (sides[k].cut->region != kSeam) w.wind[sides[k].cut->region] += sides[k].cut->dir;
@@ -554,7 +579,8 @@ struct Overlay::Impl {
     }
   }
 
-  void row(Work& w, int k, int j, bool ground, const std::uint8_t* wanted, Rgba* out) const {
+  void row(Work& w, int k, int j, bool ground, const std::uint8_t* wanted, Rgba* out,
+           const std::function<void(int)>& unsure = {}) const {
     bool plain = false;
     Rgba flat;
     walk(
@@ -565,8 +591,10 @@ struct Overlay::Impl {
         },
         [&](int i, bool edges) {
           plain = constant(w.candidates);
+          w.periods = 0;
           if (!plain) add_seams(w, i, j, k);
           out[i] = flat = pixel(w, i, j, k, ground);
+          if (w.unresolved && unsure) unsure(i);
           plain = plain && !edges;
         });
   }
@@ -575,7 +603,7 @@ struct Overlay::Impl {
   struct Run {
     int first = 0;                         // it goes on to the next one's
     std::vector<std::uint32_t> draws;      // that cover all of it; of a pixel with edges, that may cover a point
-    std::vector<Cut> cell;                 // of a pixel with edges
+    std::vector<Cut> cell;                 // of a pixel with edges, or with a level edge along the whole run
   };
   mutable std::once_flag indexed;
   mutable std::vector<std::vector<Run>> rows;
@@ -587,7 +615,9 @@ struct Overlay::Impl {
         Work w(*this);
         auto& out = made[std::size_t(y)];
         walk(w, 1, y, nullptr, [](int) { return true; }, [&](int i, bool edges) {
-          if (edges) {
+          // One draw covers all of the pixel, and of those after it, only where every region winds alike all down its side.
+          const bool whole = std::all_of(w.cell.begin(), w.cell.end(), [&](const Cut& c) { return c.y0 == y && c.y1 == y + 1; });
+          if (edges || !whole) {
             out.push_back({i, w.candidates, w.cell});
             return;
           }
@@ -628,7 +658,7 @@ OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
   out.error.assign(pixels * 4, 0);
   out.level.assign(pixels, 1);
   std::vector<Rgba> value(pixels);
-  std::vector<std::uint8_t> wanted(pixels, 1);
+  std::vector<std::uint8_t> wanted(pixels, 1), unsure(pixels, 0);
   if (only != nullptr) std::copy_n(only, pixels, wanted.begin());
   const auto pass = [&](int k, bool all, auto&& take) {
     m.level(k);
@@ -638,7 +668,7 @@ OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
       if (!all && std::none_of(want, want + width, [](std::uint8_t v) { return v != 0; })) return;
       Impl::Work w(m);
       std::vector<Rgba> line(static_cast<std::size_t>(width));
-      m.row(w, k, j, ground, all ? nullptr : want, line.data());
+      m.row(w, k, j, ground, all ? nullptr : want, line.data(), [&](int i) { unsure[at + std::size_t(i)] = 1; });
       for (int i = 0; i < width; ++i)
         if (all || want[i] != 0) take(at + std::size_t(i), line[std::size_t(i)]);
     });
@@ -654,7 +684,9 @@ OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
     });
     bool more = false;
     for (std::size_t p = 0; p < pixels; ++p) {
-      wanted[p] = double(*std::max_element(&out.error[p * 4], &out.error[p * 4] + 4)) > m.options.tolerance_codes;
+      const float* e = &out.error[p * 4];
+      const bool fine = std::all_of(e, e + 4, [&](float v) { return double(v) <= m.options.tolerance_codes; });  // no NaN is
+      wanted[p] = !fine && unsure[p] == 0 && (only == nullptr || only[p] != 0);
       more |= wanted[p] != 0;
     }
     if (!more) break;
@@ -664,6 +696,9 @@ OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
     }
   }
   for (std::size_t p = 0; p < pixels; ++p) {
+    if (unsure[p] != 0) std::fill_n(&out.error[p * 4], 4, 255.0F);
+    for (std::size_t q = 0; q < 4; ++q)
+      if (std::isnan(out.error[p * 4 + q])) out.error[p * 4 + q] = 255;
     const double v[4] = {value[p].r, value[p].g, value[p].b, value[p].a};
     std::copy_n(v, 4, &out.rgba[p * 4]);
   }
@@ -743,7 +778,7 @@ struct Field::Impl {
     std::call_once(e.once, [&] {
       e.of.resize(ready->picture.regions.size());
       const double near = 2e-4 * std::pow(0.25, level) * std::min(sigma[0], sigma[1]);
-      for (std::size_t r = 0; r < e.of.size(); ++r) e.of[r] = outline::edges(ready->picture.regions[r], near);
+      for (std::size_t r = 0; r < e.of.size(); ++r) e.of[r] = outline::edges(ready->picture.regions[r], near, std::nullopt);
     });
     const int per = cells(level), reach = int(std::ceil(kReach * per)), side = kSide + 2 * reach;
     OverlayOptions options;
@@ -782,7 +817,8 @@ struct Field::Impl {
     bool any = false;
     Overlay::Impl::Work work(window);
     for (int j = 0; j < side; ++j) {
-      window.row(work, level, j, false, nullptr, line.data());
+      window.row(work, level, j, false, nullptr, line.data(),
+                 [](int) { throw Refused("stripes too fine to be sure of, in a blurred picture"); });
       if (std::all_of(line.begin(), line.end(), [](const Rgba& v) { return v == Rgba{}; })) continue;
       any = true;
       for (int i = 0; i < kSide; ++i) {

@@ -92,7 +92,11 @@ std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Point
       } else if (start && pen) {
         // The line back to the start, and the first run joined on behind it. The start's run is there unless the first
         // segment was left out.
-        if (!(*pen == *start) || open) draw(1, {*start});
+        if (!open) {
+          run.points.push_back(*pen);
+          open = true;
+        }
+        if (!(*pen == *start)) draw(1, {*start});
         if (first_run < out.size() && out[first_run].points.front() == *start && !out[first_run].degrees.empty()) {
           const Run head = out[first_run];
           run.points.insert(run.points.end(), head.points.begin() + 1, head.points.end());
@@ -182,6 +186,11 @@ struct Maker {
     if (std::fabs(m[2]) > 1e-9 * size || std::fabs(m[6]) > 1e-9 * size || std::fabs(m[14]) > 1e-9)
       refuse(i, "a drawing off its card's plane");
     return flat(m);
+  }
+
+  void finite_or_refuse(std::uint32_t i, std::initializer_list<double> values, const char* what) const {
+    for (double v : values)
+      if (!std::isfinite(v)) refuse(i, std::string(what) + " that is not finite");
   }
 
   double property(std::uint32_t i, S::PropertyId id) const { return scene.nodes[i][id][0]; }
@@ -323,6 +332,10 @@ struct Maker {
   // The paint of a fill or a stroke; nothing where it paints nothing.
   std::optional<Paint> paint(std::uint32_t i, const std::optional<eval::EvaluatedPaint>& used, S::PropertyId own, const Affine& m) const {
     Paint p;
+    if (!used || used->tinted) {
+      const auto& v = scene.nodes[i][own];
+      finite_or_refuse(i, {v[0], v[1], v[2]}, "a colour");
+    }
     if (!used) {
       const auto& v = scene.nodes[i][own];
       p.color = {v[0], v[1], v[2], 1};
@@ -345,11 +358,18 @@ struct Maker {
               : used->interpolation == S::Interpolation::Linear ? Paint::Space::Linear
                                                                 : Paint::Space::OkLab;
     p.premultiplied = used->premultiplied;
-    for (const auto& s : used->stops) p.stops.push_back({s.place, s.color});
+    for (const auto& s : used->stops) {
+      finite_or_refuse(i, {s.place, s.color[0], s.color[1], s.color[2], s.color[3]}, "a gradient's stop");
+      p.stops.push_back({s.place, s.color});
+    }
+    finite_or_refuse(i, {used->from[0], used->from[1], used->from[2], used->to[0], used->to[1], used->to[2]}, "a gradient's end");
     p.from = used->from;
     p.to = used->to;
     const auto back = inverse(times(m, used->place));
-    if (!back) return std::nullopt;  // the gradient's plane is seen edge on, and so is the drawing
+    if (!back) {  // the gradient's plane is seen edge on
+      if (own == S::PropertyId::StrokeColor) refuse(i, "a stroke with a gradient whose plane is seen edge on");
+      return std::nullopt;  // and so is a fill
+    }
     p.to_gradient = *back;
     return p;
   }
@@ -524,6 +544,7 @@ struct Maker {
   }
   std::optional<Paint> blurred(std::uint32_t i, const eval::EvaluatedPaint& used, S::PropertyId own, const Affine& m) const {
     if (of == Of::Card) refuse(i, "a blurred picture on a card");
+    finite_or_refuse(i, {used.sigma[0], used.sigma[1], used.alpha}, "a blur");
     if (!(used.sigma[0] > 0 && used.sigma[1] > 0)) refuse(i, "painted with a picture that is blurred along one axis or none");
     if (used.interpolation == S::Interpolation::OkLab) refuse(i, "a blur in OKLab");
     const auto back = inverse(times(m, used.place));
@@ -598,12 +619,15 @@ struct Maker {
     const bool whole = path_of && path_of->source_type() == S::PathSource::NONE && n.paints && n.paints->fill &&
                        n.paints->fill->kind == eval::EvaluatedPaint::Kind::Soft;
     if (n.geometry.kind == eval::NodeGeometry::Kind::None && !whole) return;
-    const auto held = [](double v) { return std::isnan(v) ? 0.0 : std::clamp(v, 0.0, 1.0); };
+    const auto held = [](double v) { return std::clamp(v, 0.0, 1.0); };
+    for (double v : {opacity_of(i), n[S::PropertyId::FillOpacity][0], n[S::PropertyId::StrokeOpacity][0]})
+      if (std::isnan(v)) refuse(i, "an opacity that is not a number");
     const double opacity = held(opacity_of(i));
     const double fill = held(n[S::PropertyId::FillOpacity][0]) * opacity;
     const double stroke = held(n[S::PropertyId::StrokeOpacity][0]) * opacity;
     const double width = n[S::PropertyId::StrokeWidth][0] * stroke_scale_of(i);
     const S::Path2D* p = s.kind_as_Path2D();
+    if (stroke > 0) finite_or_refuse(i, {width}, "a stroke's width");
     const bool lattice_node = p && p->source_type() == S::PathSource::LatticeLines;  // its width is its own affair
     if (!(fill > 0) && !(stroke > 0 && (width > 0 || lattice_node))) return;
     if (!mine(i)) return;
@@ -616,6 +640,7 @@ struct Maker {
     const Affine m = times(frame, placed(i));
     for (double v : m)
       if (!std::isfinite(v)) refuse(i, "a transform that is not finite");
+    if (p && p->source_type() == S::PathSource::ParametricCurve) out.traced.push_back(i);
     const std::vector<Run> runs = whole ? std::vector<Run>{} : path(i);
     if (runs.empty() && !whole) return;
     const auto add = [&](std::uint32_t region, const std::optional<eval::EvaluatedPaint>* used, S::PropertyId own, double alpha) {
@@ -668,10 +693,11 @@ struct Maker {
       case S::NodeKind::Equation:
       case S::NodeKind::FlexContainer:
       case S::NodeKind::GridContainer:
-      case S::NodeKind::Glyph: break;
+      case S::NodeKind::Glyph:
+      // These draw nothing here, and what stands under them does.
       case S::NodeKind::Tracker:
       case S::NodeKind::Camera:
-      case S::NodeKind::Light:
+      case S::NodeKind::Light: break;
       case S::NodeKind::GradientStop:
       case S::NodeKind::StopList:
       case S::NodeKind::LinearGradient:
@@ -679,8 +705,8 @@ struct Maker {
       case S::NodeKind::SoftPicture:
       case S::NodeKind::ImagePaint: return;
       case S::NodeKind::Surface:
-        if (of == Of::Flat && n.opacity > 0) refuse(i, "a surface: 3D");
-        return;
+        if (of == Of::Soft || (of == Of::Flat && n.opacity > 0)) refuse(i, "a surface: 3D");
+        break;
       default:
         if (n.opacity > 0) refuse(i, std::string("a ") + S::EnumNameNodeKind(s.kind_type()));
         return;
@@ -699,6 +725,7 @@ struct Maker {
       if (!p) refuse(*clip, "a clip that is no path");
       if (p->source_type() == S::PathSource::LatticeLines) refuse(*clip, "a lattice as a clip");
       const Affine m = times(frame, placed(*clip));
+      finite_or_refuse(*clip, {m[0], m[1], m[2], m[3], m[4], m[5]}, "a clip's transform");
       clips.push_back(fill_region(path(*clip), m, p->fill_rule() == S::FillRule::EvenOdd));
     }
     const std::size_t before = out.draws.size();
@@ -710,11 +737,12 @@ struct Maker {
       g.node = i;
       g.opacity = source ? 1 : property(i, S::PropertyId::LayerOpacity);
       g.blend = source ? Blend::Normal : blend(s.blend());
+      finite_or_refuse(i, {g.opacity}, "a LayerOpacity");
       g.masked = mask.has_value();
       group = std::uint32_t(out.groups.size());
       out.groups.push_back(g);
     }
-    leaf(i, group, clips);
+    if (s.kind_type() != S::NodeKind::Surface) leaf(i, group, clips);
     sort(content);
     for (std::uint32_t k : content) subtree(k, group, clips);
     if (of == Of::Screen && outer == 0 && group != 0 && out.draws.size() > before && s.blend() != S::BlendMode::Normal &&

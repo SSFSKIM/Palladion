@@ -15,6 +15,10 @@ struct FlatFrame {
   std::vector<float> rgb;    // three a pixel, sRGB-encoded, not rounded; NaN where not asked for
   std::vector<float> error;  // the same shape: the largest change when chords and integrals were halved, in codes
   int instants = 1;          // different pictures drawn
+  /// How many nodes are chords of a traced curve that the evaluator made, and how far those may lie from it, in pixels
+  /// (0 where there are none). `error` doesn't hold it: at a sharp edge it is as many times 255 codes, times the contrast.
+  int traced = 0;
+  double traced_departure = 0;
 };
 
 /// `only`: a byte a pixel, non-zero to draw it (null: all). Refused names what isn't drawn.

@@ -25,14 +25,15 @@ class Shader {
     P2 centre;  // in the gradient's coordinates
     double radius;
   };
-  void seams(P2 lo, P2 hi, std::vector<Line>& lines, std::vector<Circle>& circles) const;
+  /// Returns how many periods of a repeated gradient cross it, where they are too many to name; else 0.
+  double seams(P2 lo, P2 hi, std::vector<Line>& lines, std::vector<Circle>& circles) const;
   /// The gradient's coordinates to pixels (of a Radial with a seam).
   P2 to_pixels(P2 g) const;
 
  private:
   bool coordinate(double x, double y, double& t) const;
   Rgba color(double t) const;
-  void places(double lo, double hi, std::vector<double>& out) const;
+  bool places(double lo, double hi, std::vector<double>& out) const;
 
   const Draw* draw_;
   bool constant_ = true;

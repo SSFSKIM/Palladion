@@ -125,6 +125,9 @@ struct Picture {
   std::array<double, 3> background{};  // encoded
   std::vector<Region> regions;
   std::vector<Group> groups{Group{}};  // a parent before its children
+  /// Nodes that the evaluator gives as chords of a traced curve, each within 2^-16 of the frame's height of it. No level
+  /// halves that, so no error here holds it.
+  std::vector<std::uint32_t> traced;
   std::vector<Draw> draws;             // from the lowest up; those of one group stand together, a mask's last in it
   bool operator==(const Picture&) const = default;
 };

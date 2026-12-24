@@ -262,5 +262,76 @@ TEST(Overlay, PointsOfItsOwn) {
   }
 }
 
+Draw plain(std::uint32_t region, std::array<double, 4> color = {1, 1, 1, 1}) {
+  Draw d;
+  d.region = region;
+  d.paint.color = color;
+  return d;
+}
+Picture one(Region r) {
+  Picture f;
+  f.width = 24;
+  f.height = 16;
+  f.regions.push_back(std::move(r));
+  f.draws.push_back(plain(0));
+  return f;
+}
+// Points all over the frame, by the renderer and by the definition; and the means of its pixels.
+void same(const Picture& f, const char* what) {
+  const Overlay overlay(f);
+  const OverlayImage image = overlay.draw(Ground::Nothing);
+  std::uint64_t s = 5;
+  const auto unit = [&] { return double(mixed(s += 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53; };
+  int off = 0;
+  for (int k = 0; k < 6000; ++k) {
+    const P2 p{unit() * f.width, unit() * f.height};
+    off += std::fabs(overlay.at(p.x, p.y).a - at_point(f, p, false).a) > 1e-6;
+  }
+  EXPECT_LE(off, 2) << what << ": points";
+  for (int k = 0; k < 40; ++k) {
+    const int i = int(unit() * f.width), j = int(unit() * f.height);
+    const Points p = points(f, i, j, 16, false, unit);
+    const std::size_t at = (std::size_t(j) * std::size_t(f.width) + std::size_t(i)) * 4 + 3;
+    EXPECT_LE(std::fabs(255 * (image.rgba[at] - p.mean[3])), 6 * p.error[3] + double(image.error[at]) + 0.2) << what << " " << i << "," << j;
+  }
+}
+
+TEST(Overlay, LevelEdgesBetweenPixelRows) {
+  same(one({{{{2.3, 3.7}, {{1, {P2{9.6, 3.7}}}, {1, {P2{9.6, 8.2}}}, {1, {P2{2.3, 8.2}}}}, true}}}), "a box");
+}
+TEST(Overlay, HandlesFarAway) {
+  same(one({{{{4, 14}, {{3, {P2{4, -3e17}, P2{20, 2e17}, P2{20, 14}}}}, true}}}), "a fill");
+  // Not farther: the points of the definition leave out a billionth of the parameter at either end.
+  Region r{{{{4, 14}, {{3, {P2{4, -3e6}, P2{20, 2e6}, P2{20, 14}}}}}}};
+  r.stroke = true;
+  r.half_width = 1.3;
+  same(one(r), "a stroke");
+}
+TEST(Overlay, ACurveThatTurnsRoundTwiceInNoTime) {
+  // Along x with the speed (t - 0.505)(t - 0.525): two turns, each with its disc, that reach past the curve's ends.
+  const double a = 0.505, b = 0.525, k = 40, c = a * b, m = -(a + b);
+  const auto x = [&](double t) { return 12 + k * (t * t * t / 3 + m * t * t / 2 + c * t) - 0.5 * k * (1.0 / 3 + m / 2 + c); };
+  const auto v = [&](double t) { return k * (t * t + m * t + c); };
+  Region r{{{{x(0), 8}, {{3, {P2{x(0) + v(0) / 3, 8}, P2{x(1) - v(1) / 3, 8}, P2{x(1), 8}}}}}}};
+  r.stroke = true;
+  r.half_width = 6;
+  same(one(r), "a hairpin");
+}
+TEST(Overlay, StripesFinerThanAPixel) {
+  // A band of a fifth of each period, ten periods a pixel and then a hundred: right, or known not to be.
+  for (const double period : {0.1, 0.01}) {
+    Picture f = one({{{{-9, -9}, {{1, {P2{99, -9}}}, {1, {P2{99, 99}}}, {1, {P2{-9, 99}}}}, true}}});
+    Paint& p = f.draws[0].paint;
+    p.kind = Paint::Kind::Linear;
+    p.spread = Paint::Spread::Repeat;
+    p.to = {period, 0, 0};
+    for (const auto& [place, v] : {std::pair{0.0, 0.0}, {0.4, 0.0}, {0.4, 1.0}, {0.6, 1.0}, {0.6, 0.0}, {1.0, 0.0}}) p.stops.push_back({place, {v, v, v, 1}});
+    const OverlayImage image = Overlay(f).draw(Ground::Nothing);
+    const double off = 255 * std::fabs(image.rgba[4 * 30] - 0.2);
+    EXPECT_LE(off, double(image.error[4 * 30]) + 0.25);
+    EXPECT_EQ(image.error[4 * 30] > 0.25F, period < 0.05);
+  }
+}
+
 }  // namespace
 }  // namespace palladion::reference

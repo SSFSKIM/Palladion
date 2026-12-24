@@ -14,10 +14,64 @@ double length(P2 a) { return std::hypot(a.x, a.y); }
 P2 unit(P2 a) { return (1 / length(a)) * a; }
 P2 left(P2 d) { return {-d.y, d.x}; }  // the normal
 
+using Box = std::optional<std::array<double, 4>>;
+constexpr double kLarge = 1e4;        // a curve larger than this is halved until its parts aren't, or lie outside
+constexpr int kMostChords = 1 << 22;  // of a curve
+
+// Whether the control points lie all on one side of the box: so does the curve.
+bool outside(const P2* q, int degree, const Box& box, double grow) {
+  if (!box) return false;
+  bool left = true, right = true, above = true, below = true;
+  for (int i = 0; i <= degree; ++i) {
+    left &= q[i].x < (*box)[0] - grow;
+    right &= q[i].x > (*box)[2] + grow;
+    above &= q[i].y < (*box)[1] - grow;
+    below &= q[i].y > (*box)[3] + grow;
+  }
+  return left || right || above || below;
+}
+double extent(const P2* q, int degree) {
+  double e = 0;
+  for (int i = 1; i <= degree; ++i) e = std::max({e, std::fabs(q[i].x - q[0].x), std::fabs(q[i].y - q[0].y)});
+  return e;
+}
+void halve(const P2* q, int degree, P2* a, P2* b) {
+  P2 row[4];
+  std::copy(q, q + degree + 1, row);
+  a[0] = row[0];
+  b[degree] = row[degree];
+  for (int k = 1; k <= degree; ++k) {
+    for (int i = 0; i + k <= degree; ++i) row[i] = 0.5 * (row[i] + row[i + 1]);
+    a[k] = row[0];
+    b[degree - k] = row[degree - k];
+  }
+}
+
 // ---- chords of a fill --------------------------------------------------------------------------
-// Steps of equal parameter, taken from the end that comes first (by x, then y), so that a curve two
-// shapes share in opposite directions has the same points in both.
-void chords(std::vector<P2>& out, P2 start, const Segment& s, double tolerance) {
+void chords_of(std::vector<P2>& out, const P2* q, int degree, double tolerance, const Box& box, int depth) {
+  if (outside(q, degree, box, 0)) {
+    out.push_back(q[degree]);
+    return;
+  }
+  double bend = 0;  // the largest |second difference|: |B''| is at most degree (degree - 1) of it
+  for (int i = 0; i + 2 <= degree; ++i) bend = std::max(bend, length(q[i] - 2.0 * q[i + 1] + q[i + 2]));
+  const double count = std::ceil(std::sqrt(degree * (degree - 1) * bend / (8 * tolerance)));
+  if (box && extent(q, degree) > kLarge && depth < 100) {
+    P2 a[4], b[4];
+    halve(q, degree, a, b);
+    chords_of(out, a, degree, tolerance, box, depth + 1);
+    chords_of(out, b, degree, tolerance, box, depth + 1);
+    return;
+  }
+  if (!(count <= kMostChords)) throw Refused("a curve too large for its size to be drawn closely");
+  const int n = std::max(1, int(count));
+  const Segment r{degree, {q[1], q[2], q[3]}};
+  for (int k = 1; k < n; ++k) out.push_back(point(q[0], r, double(k) / n));
+  out.push_back(q[degree]);
+}
+// Steps of equal parameter, taken from the end that comes first (by x, then y), so that a curve two shapes share in
+// opposite directions has the same points in both.
+void chords(std::vector<P2>& out, P2 start, const Segment& s, double tolerance, const Box& box) {
   const P2 end = s.end();
   if (s.degree == 1) {
     out.push_back(end);
@@ -26,15 +80,8 @@ void chords(std::vector<P2>& out, P2 start, const Segment& s, double tolerance) 
   const bool back = end.x < start.x || (end.x == start.x && end.y < start.y);
   P2 q[4] = {start, s.p[0], s.p[1], s.p[2]};
   if (back) std::reverse(q, q + s.degree + 1);
-  double bend = 0;  // the largest |second difference|: |B''| is at most degree (degree - 1) of it
-  for (int i = 0; i + 2 <= s.degree; ++i) bend = std::max(bend, length(q[i] - 2.0 * q[i + 1] + q[i + 2]));
-  const double most = s.degree * (s.degree - 1) * bend;
-  const int n = std::max(1, int(std::ceil(std::sqrt(most / (8 * tolerance)))));
-  Segment r{s.degree, {q[1], q[2], q[3]}};
-  std::vector<P2> made(std::size_t(n) + 1);
-  made.front() = q[0];
-  made.back() = q[s.degree];
-  for (int k = 1; k < n; ++k) made[std::size_t(k)] = point(q[0], r, double(k) / n);
+  std::vector<P2> made{q[0]};
+  chords_of(made, q, s.degree, tolerance, box, 0);
   if (back) std::reverse(made.begin(), made.end());
   out.insert(out.end(), made.begin() + 1, made.end());
 }
@@ -48,6 +95,7 @@ double area(const Polygon& p) {
 
 struct Pieces {
   double h, tolerance;
+  Box box;
   std::vector<Polygon> all;
 
   void add(Polygon p) {
@@ -116,21 +164,74 @@ struct Pieces {
     left_side.push_back(b1);
   }
 
-  void curve(P2 start, const Segment& s) {
+  // Where a curve is slowest: its direction turns fastest there. Zeros of v . v', a cubic in t at most.
+  static std::vector<double> slowest(P2 start, const Segment& s) {
+    if (s.degree < 3) return {};  // a parabola turns nowhere within less than its flatness shows, but where it folds
+    const P2 v0 = velocity(start, s, 0), vm = velocity(start, s, 0.5), v1 = velocity(start, s, 1);
+    // v = a + b t + c t^2
+    const P2 a = v0, c = 2.0 * (v0 + v1) - 4.0 * vm, b = v1 - v0 - c;
+    const double k0 = dot(a, b), k1 = dot(b, b) + 2 * dot(a, c), k2 = 3 * dot(b, c), k3 = 2 * dot(c, c);
+    const auto f = [&](double t) { return k0 + t * (k1 + t * (k2 + t * k3)); };
+    std::vector<double> ends{0};
+    const double d = k2 * k2 - 3 * k3 * k1;
+    if (k3 != 0 && d > 0)
+      for (double t : {(-k2 - std::sqrt(d)) / (3 * k3), (-k2 + std::sqrt(d)) / (3 * k3)})
+        if (t > 0 && t < 1) ends.push_back(t);
+    ends.push_back(1);
+    std::vector<double> out;
+    for (std::size_t i = 0; i + 1 < ends.size(); ++i) {
+      double lo = ends[i], hi = ends[i + 1];
+      const bool rises = f(lo) < 0;
+      if (rises == (f(hi) < 0)) continue;
+      for (int k = 0; k < 60; ++k) {
+        const double m = 0.5 * (lo + hi);
+        ((f(m) < 0) == rises ? lo : hi) = m;
+      }
+      out.push_back(0.5 * (lo + hi));
+    }
+    return out;
+  }
+
+  void curve(P2 start, const Segment& s, int depth = 0) {
     if (s.degree == 1) {
       const P2 d = unit(s.end() - start);
       sweep({start, d}, {s.end(), d});
       strip_end();
       return;
     }
+    if (box) {
+      const P2 q[4] = {start, s.p[0], s.p[1], s.p[2]};
+      if (outside(q, s.degree, box, h)) return;
+      if (extent(q, s.degree) > kLarge && depth < 100) {
+        P2 a[4], b[4];
+        halve(q, s.degree, a, b);
+        for (const P2* half : {a, b}) {
+          const Segment part{s.degree, {half[1], half[2], half[3]}};
+          if (!no_length(half[0], part)) curve(half[0], part, depth + 1);
+        }
+        return;
+      }
+    } else if (P2 q[4] = {start, s.p[0], s.p[1], s.p[2]}; !(extent(q, s.degree) < 1e9 * std::max(tolerance, 1e-12) * 1e3)) {
+      throw Refused("a curve too large for its size to be drawn closely");
+    }
+    std::vector<double> at = slowest(start, s);
+    if (s.degree == 2) {  // where a parabola is slowest, and folds if it is flat
+      const P2 v0 = velocity(start, s, 0), dv = velocity(start, s, 1) - v0;
+      const double t = -dot(v0, dv) / dot(dv, dv);
+      if (t > 0 && t < 1) at.push_back(t);
+    }
+    constexpr int parts = 8;  // so that no inflection or turn is stepped over
+    for (int k = 1; k <= parts; ++k) at.push_back(double(k) / parts);
+    std::sort(at.begin(), at.end());
+    at.erase(std::unique(at.begin(), at.end()), at.end());
     const Station first{start, end_direction(start, s, false)}, last{s.end(), end_direction(start, s, true)};
-    const int parts = 8;  // so that no inflection or turn is stepped over
     Station from = first;
-    for (int k = 1; k <= parts; ++k) {
-      const double t = double(k) / parts;
-      const Station to = k == parts ? last : station(start, s, t, from);
-      between(start, s, double(k - 1) / parts, from, t, to, 0);
+    double before = 0;
+    for (double t : at) {
+      const Station to = t == 1 ? last : station(start, s, t, from);
+      between(start, s, before, from, t, to, 0);
       from = to;
+      before = t;
     }
     strip_end();
   }
@@ -207,8 +308,8 @@ struct PairHash {
   }
 };
 
-void stroke(const Region& region, double tolerance, std::vector<Polygon>& out) {
-  Pieces pieces{region.half_width, tolerance, {}, {}, {}};
+void stroke(const Region& region, double tolerance, const Box& box, std::vector<Polygon>& out) {
+  Pieces pieces{region.half_width, tolerance, box, {}, {}, {}};
   for (const Contour& c : region.contours) {
     struct Piece {
       P2 start;
@@ -275,16 +376,16 @@ bool no_length(P2 start, const Segment& s) {
   return true;
 }
 
-std::vector<Edge> edges(const Region& region, double tolerance) {
+std::vector<Edge> edges(const Region& region, double tolerance, Box within) {
   std::vector<Polygon> polygons;
   if (region.stroke) {
-    if (region.half_width > 0) stroke(region, tolerance, polygons);
+    if (region.half_width > 0) stroke(region, tolerance, within, polygons);
   } else {
     for (const Contour& c : region.contours) {
       Polygon p{c.start};
       P2 at = c.start;
       for (const Segment& s : c.segments) {
-        chords(p, at, s, tolerance);
+        chords(p, at, s, tolerance, within);
         at = s.end();
       }
       if (p.size() > 2) polygons.push_back(std::move(p));

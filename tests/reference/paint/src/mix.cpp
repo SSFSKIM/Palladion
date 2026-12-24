@@ -175,25 +175,26 @@ Rgba Shader::at(double x, double y, int level) const {
 }
 
 // Where in [lo, hi] the colour jumps or bends.
-void Shader::places(double lo, double hi, std::vector<double>& out) const {
+bool Shader::places(double lo, double hi, std::vector<double>& out) const {
   const Paint& p = draw_->paint;
   constexpr double kMost = 4;  // finer stripes than these are left to the integral
   if (p.spread == Paint::Spread::Pad) {
     for (const auto& s : p.stops)
       if (s.place >= lo && s.place <= hi) out.push_back(s.place);
-    return;
+    return true;
   }
-  if (!(hi - lo <= kMost)) return;
+  if (!(hi - lo <= kMost)) return false;
   for (double k = std::floor(lo) - 1; k <= hi + 1; ++k) {
     out.push_back(k);
     const bool turned = p.spread == Paint::Spread::Reflect && std::fmod(std::fabs(k), 2) == 1;
     for (const auto& s : p.stops) out.push_back(turned ? k + 1 - s.place : k + s.place);
   }
   std::erase_if(out, [&](double t) { return !(t >= lo && t <= hi); });
+  return true;
 }
 
-void Shader::seams(P2 low, P2 high, std::vector<Line>& lines, std::vector<Circle>& circles) const {
-  if (constant_ || field_) return;
+double Shader::seams(P2 low, P2 high, std::vector<Line>& lines, std::vector<Circle>& circles) const {
+  if (constant_ || field_) return 0;
   const Paint& p = draw_->paint;
   std::vector<double> at;
   if (p.kind == Paint::Kind::Linear) {
@@ -204,9 +205,9 @@ void Shader::seams(P2 low, P2 high, std::vector<Line>& lines, std::vector<Circle
       lo = std::min(lo, t);
       hi = std::max(hi, t);
     }
-    places(lo, hi, at);
+    const double many = places(lo, hi, at) ? 0 : hi - lo;
     for (double t : at) lines.push_back({ax_, ay_, t - a0_});
-    return;
+    return many;
   }
   // Past the two lines that touch all its circles a radial gradient may paint nothing.
   const P2 d{p.to[0] - p.from[0], p.to[1] - p.from[1]};
@@ -224,19 +225,29 @@ void Shader::seams(P2 low, P2 high, std::vector<Line>& lines, std::vector<Circle
     }
   }
   double lo = INFINITY, hi = -INFINITY;
-  for (int c = 0; c < 25; ++c) {
+  for (int c = 0; c < 81; ++c) {
     double t;
-    if (!coordinate(low.x + 0.25 * (c % 5) * (high.x - low.x), low.y + 0.25 * (c / 5) * (high.y - low.y), t)) continue;
+    if (!coordinate(low.x + 0.125 * (c % 9) * (high.x - low.x), low.y + 0.125 * (c / 9) * (high.y - low.y), t)) continue;
     lo = std::min(lo, t);
     hi = std::max(hi, t);
   }
-  if (!(lo <= hi)) return;
+  // The least of the coordinate lies at the point where its circles have shrunk to nothing, if that is here.
+  if (dr != 0) {
+    const double t = -p.from[2] / dr;
+    const P2 q = to_pixels({p.from[0] + t * d.x, p.from[1] + t * d.y});
+    if (q.x >= low.x && q.x <= high.x && q.y >= low.y && q.y <= high.y) {
+      lo = std::min(lo, t);
+      hi = std::max(hi, t);
+    }
+  }
+  if (!(lo <= hi)) return 0;
   const double pad = 0.5 * (hi - lo) + 1e-9;
-  places(lo - pad, hi + pad, at);
+  const double many = places(lo - pad, hi + pad, at) ? 0 : hi - lo;
   for (double t : at) {
     const double r = p.from[2] + t * (p.to[2] - p.from[2]);
     if (r > 0) circles.push_back({{p.from[0] + t * (p.to[0] - p.from[0]), p.from[1] + t * (p.to[1] - p.from[1])}, r});
   }
+  return many;
 }
 
 P2 Shader::to_pixels(P2 g) const {

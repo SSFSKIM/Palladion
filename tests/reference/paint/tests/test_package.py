@@ -193,6 +193,26 @@ def test_a_line_that_has_just_begun_to_grow_is_nothing(tmp_path):
     close(at(image, 4, .5), (1, 0, 0))
 
 
+def test_a_segment_with_a_point_that_is_not_finite_is_left_out(tmp_path):
+    # 1e39 is no number of 32 bits. The last segment, which would come back to the start, is left out; its line is drawn.
+    p = N.Path([0, 1, 1, 3, 4], [(-2, -2), (2, -2), (2, 2), (1e39, 0), (0, 0), (-2, -2)])
+    p.fill_color, p.fill_opacity, p.stroke_opacity = (0, 0, 0), 1., 0.
+    # A segment in the middle: two runs, each closed by itself, and the close joins the first on behind the last.
+    q = N.Path([0, 1, 1, 1, 1, 4], [(3, -2), (4, -2), (4, 1e39), (5, 2), (3, 2)])
+    q.fill_color, q.fill_opacity, q.stroke_opacity = (0, 0, 0), 1., 0.
+    image = drawn(tmp_path, p, q)
+    close(at(image, 1, -1), (0, 0, 0))
+    close(at(image, -1, 1), GROUND)
+    close(at(image, 3.2, 1), (0, 0, 0))
+    close(at(image, 4.8, -1), GROUND)
+
+
+def test_what_stands_under_a_camera_or_a_tracker_is_drawn(tmp_path):
+    label = box(0, 0, 1, 1, (0, 1, 0))
+    image = drawn(tmp_path, N.Tracker(label))
+    close(at(image, .5, .5), (0, 1, 0))
+
+
 def test_what_is_not_drawn_is_named(tmp_path):
     image = N.ImagePaint(np.zeros((2, 2, 4), dtype=np.uint8))
     p = box(2, 2, 3, 3)

@@ -79,9 +79,10 @@ int main(int argc, char** argv) {
     j.kv("scene", scene.empty() ? std::filesystem::path(package).stem().string() : scene);
     j.key("shutter").obj().kv("steps", int(shutter.steps));
     if (shutter.steps > 1) j.kv("angle", int(shutter.angle)).kv("instants", f.instants);
-    j.end().kv("renderer", "exact-2d/2").kv("tolerance", tolerance);
+    j.end().kv("renderer", "exact-2d/3").kv("tolerance", tolerance);
     j.kv("error_mean", sum / double(sorted.size())).kv("error_p999", double(sorted[std::size_t(double(sorted.size() - 1) * 0.999)]));
     j.kv("error_max", double(sorted.back())).kv("values_over_tolerance", (long long)over);
+    j.kv("traced_curves", f.traced).kv("traced_departure_pixels", f.traced_departure);
     j.kv("seconds", seconds).kv("threads", threads).end();
     cli::write_text(out + "/record.json", j.text());
     std::cout << j.text() << "\n";
