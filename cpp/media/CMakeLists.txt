@@ -5,7 +5,8 @@
 # The split (the frame loop plan's R7, granted with conditions by the Phase 1 writer on 2026-12-14): the file and process
 # half is pld_media_io, which links no RHI and no GPU layer; pld_media links it publicly, so its consumers see what they
 # saw before. The frame loop's sinks (pld_loop_sinks, below) link pld_media_io and never pld_media.
-pld_library(pld_media_io SOURCES src/video.cpp src/process.cpp src/mux.cpp src/readback_args.cpp)
+pld_library(pld_media_io SOURCES src/video.cpp src/process.cpp src/mux.cpp src/readback_args.cpp
+  PUBLIC_DEPS pld_ir)
 target_compile_options(pld_media_io PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 # FAAC (deps.d/c7.lock), compiled here from its sources as its documentation gives them, AAC-LC in two channels alone.
@@ -69,7 +70,8 @@ endif()
 
 # HEVC repeat pictures (C12 N4): a bitstream library alone, without a device, an encoder or a file. Its test decodes with
 # the pinned ffmpeg; pld-hevc-repeats rewrites a file, times the writer and counts its allocations.
-pld_library(pld_hevc_repeats SOURCES src/hevc_repeats.cpp src/hevc_skip.cpp src/hevc_strips.cpp src/hevc_syntax.cpp)
+pld_library(pld_hevc_repeats SOURCES src/hevc_messages.cpp src/hevc_repeats.cpp src/hevc_skip.cpp src/hevc_strips.cpp
+  src/hevc_syntax.cpp PUBLIC_DEPS pld_ir)
 target_compile_options(pld_hevc_repeats PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 pld_test(pld_hevc_repeats_test SOURCES tests/hevc_repeats_test.cpp DEPS pld_hevc_repeats)
 target_compile_definitions(pld_hevc_repeats_test PRIVATE

@@ -258,6 +258,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   if (!unresolved_.empty()) return nullptr;
   if (e_.blends && needs_base(*d))
     for (auto& s : d->overlay) s = with_base(std::move(s), d->view->background);
+  if (e_.pictures) mark_over_scene(*d);
   std::vector<Hash> steps;
   steps.reserve(d->overlay.size());
   for (const auto& s : d->overlay) steps.push_back(s->hash);
@@ -276,17 +277,24 @@ eval::Mat4 Writer::relative(const eval::Mat4& m) const {
   return r;
 }
 
+Pose Writer::pose(const Scene& sc, std::uint32_t i) const {
+  const eval::Mat4& m = world(at(sc, i), Reader::W9);
+  Pose p;
+  for (std::size_t k = 0; k < 16; ++k) p.turn[k] = f32(m[k]);
+  p.turn[12] = p.turn[13] = p.turn[14] = 0;
+  p.at = {m[12], m[13], m[14]};
+  return p;
+}
+
+void Writer::kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const {
+  for (double v : eval::leaf_values(prep(i).kernel, sc.time, sc.reads)) out.push_back(f32(v));
+}
+
 void Writer::sections_at(const Scene& sc) {
-  for (Placed3& p : placed3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
-  for (Kernel3& kd : kernels3_) {
-    const eval::KernelInfo& kn = prep(kd.node).kernel;
-    std::vector<float> slice;
-    for (std::uint32_t leaf : kn.leaves)
-      slice.push_back(
-          f32(leaf == eval::kTimeLeaf ? eval::FrameGrid::seconds(sc.time) : sc.reads[leaf & ~eval::kReadLeaf]));
-    kd.slices.push_back(std::move(slice));
-  }
-  if (scene3_ && (!scene3_->draws.empty() || !scene3_->cards.empty())) {
+  for (std::uint32_t i : own3_) poses3_.push_back(pose(sc, i));
+  for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params);
+  for (Placed& p : cards3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
+  if (scene3_ && (!runs3_.empty() || !scene3_->cards.empty())) {
     const std::uint32_t cam = std::uint32_t(e_.camera);
     const eval::NodePrep& p = prep(cam);
     const EvaluatedNode& n = node(sc, cam);
@@ -2664,32 +2672,96 @@ std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
 
 // -- Tier 1 (Realizer::tier1, draw3d, in_card_frame, card) --------------------------------------------
 
+const Stretch3* Writer::shared_run3(std::uint32_t x) {
+  if (ctx_.held3.empty()) return nullptr;
+  WorkerCounts& counts = *ctx_.counts;
+  const std::int64_t t0 = times_.front(), t1 = times_.back();
+  Stretch3& held = ctx_.held3[x];
+  if (held.covers(t0, t1)) {
+    ++counts.runs3_kept;
+    return &held;
+  }
+  std::int64_t from = 0, to = 0;
+  if (!o_.parts3.holds(x, t0, t1, from, to)) return nullptr;
+  Shared3& all = ctx_.resident->shared3[x];
+  std::shared_ptr<const Run3> run;
+  {
+    std::lock_guard lock(all.mutex);  // one worker makes it, and the others that come wait for it
+    if (!all.last.covers(t0, t1)) {
+      BlockArray<Draw3> draws;
+      const Parts3::Part& p = o_.parts3.parts[x];
+      draws.reserve(p.end - p.begin);
+      const Scene& sc = *scenes_[0];
+      for (std::uint32_t k = p.begin; k < p.end; ++k) {
+        const std::uint32_t i = o_.parts3.nodes[k];
+        if (!node(sc, i).visible) continue;
+        std::optional<Draw3> d = draw3d(i);
+        if (!d) continue;
+        d->model.push_back(pose(sc, i));
+        if (d->kind == Draw3::Kind::Kernel) kernel_slice(sc, i, d->kernel.params);
+        draws.push_back(std::move(*d));
+      }
+      static std::atomic<std::uint64_t> serials{0};
+      all.last = {from, to, draws.empty() ? nullptr : make_run3(std::move(draws), {}, nullptr, ++serials)};
+      ++counts.runs3_made;
+    } else {
+      ++counts.runs3_found;
+    }
+    run = all.last.run;
+  }
+  // The worker's own hold on it, so that its frames count on a line no other worker writes (C12's rule).
+  held = {from, to, nullptr};
+  if (run) {
+    const Run3* at = run.get();
+    held.run = {std::make_shared<std::shared_ptr<const Run3>>(std::move(run)), at};
+  }
+  return &held;
+}
+
 void Writer::tier1_first() {
   // What Tier 1 reads at the frame's instant (its first step's scene): which nodes draw, their
-  // materials and the cards' content; each draw's and card's transform per step, a kernel's
+  // materials and the cards' content; each own draw's and card's transform per step, a kernel's
   // parameters and the light are taken at each step (sections_at), and sealed in tier1().
   scene3_ = std::make_shared<Scene3>();
-  placed3_.clear();
+  runs3_.clear();
+  own3_.clear();
+  poses3_.clear();
   kernels3_.clear();
+  cards3_.clear();
   camera_steps_.clear();
   const Scene& s0 = *scenes_[0];
   Scene3& t = *scene3_;
-  for (std::uint32_t i : o_.tier1_nodes) {  // node order: a Surface, a card's root, or both
-    const eval::NodePrep& p = prep(i);
-    if (!node(s0, i).visible) continue;
-    if (p.kind == S::NodeKind::Surface)
-      if (auto d = draw3d(i)) {
-        placed3_.push_back({i, false, t.draws.size(), {}});
-        if (d->kind == Draw3::Kind::Kernel) kernels3_.push_back({i, t.draws.size(), {}});
-        t.draws.push_back(std::move(*d));
+  for (std::uint32_t x = 0; x < o_.parts3.parts.size(); ++x) {
+    if (const Stretch3* held = shared_run3(x)) {
+      if (held->run) runs3_.push_back({held->run, {}});
+      continue;
+    }
+    const Parts3::Part& p = o_.parts3.parts[x];
+    BlockArray<Draw3> draws;
+    for (std::uint32_t k = p.begin; k < p.end; ++k) {
+      const std::uint32_t i = o_.parts3.nodes[k];
+      if (!node(s0, i).visible) continue;
+      std::optional<Draw3> d = draw3d(i);
+      if (!d) continue;
+      if (draws.empty()) {
+        if (ctx_.blocks) draws = BlockArray<Draw3>(BlockAllocator<Draw3>(&block()));
+        draws.reserve(p.end - k);
       }
-    if (p.card == std::int32_t(i))
-      if (auto c = card(i)) {
-        placed3_.push_back({i, true, t.cards.size(), {}});
-        t.cards.push_back(std::move(*c));
-      }
+      if (d->kind == Draw3::Kind::Kernel)
+        kernels3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), {}});
+      own3_.push_back(i);
+      draws.push_back(std::move(*d));
+    }
+    if (!draws.empty()) runs3_.push_back({nullptr, std::move(draws)});
   }
-  if (!t.draws.empty() || !t.cards.empty()) {
+  for (std::uint32_t i : o_.card_roots) {
+    if (!node(s0, i).visible) continue;
+    if (auto c = card(i)) {
+      cards3_.push_back({i, {}});
+      t.cards.push_back(std::move(*c));
+    }
+  }
+  if (!runs3_.empty() || !t.cards.empty()) {
     if (light_) light_->clear();
     else light_.emplace(e_, o_.lights);
     exposure_ = f32(node(s0, std::uint32_t(e_.camera))[P::ExposureEv100][0]);
@@ -2700,33 +2772,58 @@ namespace {
 
 /// Ink is drawn unlit: what light there is, and its look, shows on scene-referred draws and cards alone.
 bool shows_light(const Scene3& s) {
-  const auto lit = [](const auto& x) { return x.domain == S::RadiometricDomain::SceneReferred; };
-  return std::any_of(s.draws.begin(), s.draws.end(), lit) || std::any_of(s.cards.begin(), s.cards.end(), lit);
+  return std::any_of(s.runs.begin(), s.runs.end(), [](const Scene3::Placed& p) { return p.run->lit; }) ||
+         std::any_of(s.cards.begin(), s.cards.end(), [](const Card& c) { return c.domain == S::RadiometricDomain::SceneReferred; });
 }
 
 }  // namespace
 
 std::shared_ptr<const Scene3> Writer::tier1() {
   Scene3& t = *scene3_;
+  const std::size_t m = scenes_.size(), n = own3_.size();
   for (Kernel3& kd : kernels3_) {
-    Draw3& d = t.draws[kd.draw];
-    const bool held = std::all_of(kd.slices.begin(), kd.slices.end(), [&](const std::vector<float>& s) {
-      return s.empty() || std::memcmp(s.data(), kd.slices[0].data(), s.size() * sizeof(float)) == 0;
-    });
-    for (std::size_t s = 0; s < (held ? 1 : kd.slices.size()); ++s)
-      d.kernel.params.insert(d.kernel.params.end(), kd.slices[s].begin(), kd.slices[s].end());
+    std::vector<float>& params = kd.params;
+    const std::size_t leaves = prep(kd.node).kernel.leaves.size();
+    bool held = true;
+    for (std::size_t s = 1; s < m && held; ++s)
+      held = leaves == 0 || std::memcmp(params.data() + s * leaves, params.data(), leaves * sizeof(float)) == 0;
+    if (held) params.resize(leaves);
+    runs3_[kd.run].draws[kd.draw].kernel.params = std::move(params);
   }
-  for (Placed3& p : placed3_) {
-    collapse(p.per_step);
-    if (p.card) {
-      Card& c = t.cards[p.index];
-      c.plane = std::move(p.per_step);
-      c.leaf = card_leaf(c);
-    } else {
-      Draw3& d = t.draws[p.index];
-      d.model = std::move(p.per_step);
-      seal(d);
+  std::size_t at = 0;  // the draw's place in own3_
+  FrameBlock* const memory = ctx_.blocks && n ? &block() : nullptr;
+  // The worker's hasher; one of the writer's own only where it has none (a tool's or a test's writer).
+  std::optional<PathHasher> local;
+  PathHasher& hasher = ctx_.paths ? *ctx_.paths : local.emplace();
+  for (Run& r : runs3_) {
+    if (r.shared) continue;
+    r.leaves = BlockArray<Hash>(r.draws.size(), BlockAllocator<Hash>(memory));
+    for (std::size_t j = 0; j < r.draws.size(); ++j) {
+      Draw3& d = r.draws[j];
+      // The steps are one where the view-relative matrices are, as the snapshot stores them (collapse).
+      const Pose* own = poses3_.data() + at++;
+      bool held = true;
+      if (m > 1) {
+        const Mat4 first = seen_from(own[0], origin_);
+        for (std::size_t k = 1; k < m && held; ++k) held = same_bits(seen_from(own[k * n], origin_), first);
+      }
+      const std::size_t steps = held ? 1 : m;
+      BlockArray<Pose> model{BlockAllocator<Pose>(memory)};
+      model.reserve(steps);
+      for (std::size_t k = 0; k < steps; ++k) model.push_back(own[k * n]);
+      d.model = std::move(model);
+      hasher.add(d, &r.leaves[j]);
     }
+    ++ctx_.counts->runs3_written;
+    ctx_.counts->draws3_written += r.draws.size();
+  }
+  hasher.finish();
+  for (Run& r : runs3_) t.add(r.shared ? std::move(r.shared) : make_run3(std::move(r.draws), std::move(r.leaves), memory));
+  if (!t.runs.empty()) t.origin = origin_;
+  for (std::size_t c = 0; c < t.cards.size(); ++c) {
+    collapse(cards3_[c].per_step);
+    t.cards[c].plane = std::move(cards3_[c].per_step);
+    t.cards[c].leaf = card_leaf(t.cards[c]);
   }
   if (shows_light(t)) {
     eval::FrameLight light = light_->done();
@@ -2818,7 +2915,7 @@ std::optional<Card> Writer::card(std::uint32_t root) {
 // -- the view (Realizer::view) ---------------------------------------------------------------------
 
 std::shared_ptr<const View> Writer::view(const Scene3& scene3) const {
-  const bool tier1_empty = scene3.draws.empty() && scene3.cards.empty();
+  const bool tier1_empty = scene3.runs.empty() && scene3.cards.empty();
   auto v = std::make_shared<View>();
   if (shows_light(scene3)) v->look = e_.look;
   v->background = {f32(e_.background[0]), f32(e_.background[1]), f32(e_.background[2])};

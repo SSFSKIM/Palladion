@@ -45,6 +45,7 @@ class Msl final : public Target {
       case Un::SignBit: return def(Ty::B, "signbit(" + x + ")");
       case Un::FAbs: return def(Ty::F, "fabs(" + x + ")");
       case Un::UToF: return def(Ty::F, "float(" + x + ")");
+      case Un::FToU: return def(Ty::U, "uint(" + x + ")");
       case Un::FloatBits: return def(Ty::U, "as_type<uint>(" + x + ")");
       case Un::BitsFloat: return def(Ty::F, "as_type<float>(" + x + ")");
     }
