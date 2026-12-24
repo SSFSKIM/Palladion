@@ -5,7 +5,7 @@
 //   pld-source-runs PACKAGE WIDTH HEIGHT STEPS[/ANGLE[/two]] [FIRST COUNT [RGBA]]
 // ANGLE: the shutter's length in degrees, 360 when not given; `two`: from two views, where the 3D moves (engine.shutter).
 // RGBA: a file for the bytes of the first drawing, one frame after another. On Mesa's CPU driver, or the device that
-// $PALLADION_GPU_ADAPTER names.
+// $PALLADION_GPU_ADAPTER names, and by the 2D function that $PALLADION_2D names, as in the daemon.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +21,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/shutter.h"
@@ -36,12 +37,13 @@ void require(bool ok, const std::string& message) {
 }
 
 loop::EngineJob prepare(gpu::Device& d, U width, U height, const eval::Shutter& shutter, bool two_views, const ir::Hash& build) {
+  const char* overlay = std::getenv("PALLADION_2D");
   return source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
     preset.settings->output_width = width;
     preset.settings->output_height = height;
     preset.settings->shutter_steps = shutter.steps;
     preset.settings->shutter_angle = shutter.angle;
-  }, {.two_views = two_views});
+  }, {.two_views = two_views, .overlay = overlay && *overlay ? overlay : coverage2d::kGroup});
 }
 
 struct Frame {

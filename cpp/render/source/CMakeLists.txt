@@ -25,7 +25,7 @@ target_link_libraries(pld-source-2d PRIVATE $<TARGET_NAME_IF_EXISTS:pld_loop_enc
 target_compile_definitions(pld-source-2d PRIVATE $<$<TARGET_EXISTS:pld_loop_encoder>:PLD_LOOP_ENCODER>)
 add_executable(pld-source-runs tests/runs.cpp)
 target_link_libraries(pld-source-runs PRIVATE pld_package_source pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
-  pld_loop_sinks pld_overlay2d pld_view3d)
+  pld_loop_sinks pld_overlay2d pld_coverage2d_node pld_view3d)
 add_executable(pld-source-fade tests/fade.cpp)
 target_link_libraries(pld-source-fade PRIVATE pld_package_source pld_exprnodes pld_loop_engine pld_loop_sinks)
 # The closed-form fixtures through the loop (ci/jobs.d/c4.toml). It links nothing of the old renderer: from cpp/render/frame
