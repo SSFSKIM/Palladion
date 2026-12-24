@@ -164,7 +164,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             compiler.compile()
 
             settle_shadows(core)
-            light.settle(core)
+            light.settle(core, compiler)
             from .view import emit
 
             emit(scene, compiler)
@@ -766,10 +766,13 @@ class Compiler(PresenceMixin):
     # through `Sequential`s from the root flattened into them (plays in sequence); a root that
     # is not a `Sequential` is one child. Each as played.
     def _stand(self) -> None:
-        """How each object stands before the camera, once every clip is written (`mobject/world.py`)."""
+        """How each object stands before the camera, and the lamps by the solids, once every clip is written (`mobject/world.py`,
+        `light/lamp.py`)."""
+        from palladion import light
         from palladion.mobject.world import place
 
         place(self)
+        light.stand(self)
 
     def _root_children(self) -> tuple[list, set]:
         """`(children, flattened)`: the root children in order, and the ids of the root and

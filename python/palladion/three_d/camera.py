@@ -87,6 +87,8 @@ def _drawn(of) -> bool:
     parts = drawn(vars(of).get("_real", of))
     for m in parts:
         n = m.node
+        if n.in_space:
+            return False
         while n is not None:
             if n.embedding in (planar, curve):
                 return False

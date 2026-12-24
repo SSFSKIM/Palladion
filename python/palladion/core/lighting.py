@@ -65,26 +65,31 @@ DEFAULT_FILL = False
 DEFAULT_SHADOWS = False
 
 
-def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) -> list[N.Node]:
-    """The lamps to write after the nodes of `order` (each with its parent's place in it), under the scene's root:
-    none where the scene states a lamp of any kind, shown or not (but an automatic fill: DEFAULT_FILL), or holds
-    nothing that light falls on: a surface, or drawing on a card in the world, unless it is display-referred. They
-    stand still in the world, placed by the first camera as the scene writes it, at time 0 and before any clip, so that
-    a camera that goes round a thing sees its lit and its shaded side."""
-    lit, stated, inherited = None, set(), []  # each node's embedding and domain, its own or its ancestors'
+def first_lit(order: list[tuple[N.Node, int]]) -> N.Node | None:
+    """The first of `order` (each with its parent's place in it) that light falls on: a surface, or drawing on a card in
+    the world, unless it is display-referred."""
+    inherited = []  # each node's embedding and domain, its own or its ancestors'
     for n, parent in order:
-        if isinstance(n, N.Light):
-            stated.add(n.light_kind)
         above = inherited[parent] if parent >= 0 else (0, 0)
         embedding, domain = n.embedding or above[0], n.domain or above[1]
         inherited.append((embedding, domain))
-        if lit is None and (domain != fb.RadiometricDomain.DisplayReferred if isinstance(n, N.Surface) else
-                            _drawing_in_light(n, embedding, domain)):
-            lit = n
+        if domain != fb.RadiometricDomain.DisplayReferred if isinstance(n, N.Surface) else _drawing_in_light(n, embedding, domain):
+            return n
+    return None
+
+
+def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) -> list[N.Node]:
+    """The lamps to write after the nodes of `order` (each with its parent's place in it), under the scene's root:
+    none where the scene states a lamp of any kind, shown or not (but an automatic fill: DEFAULT_FILL, and where every
+    lamp is one of `P.Lamp`), or holds nothing that light falls on (`first_lit`). They
+    stand still in the world, placed by the first camera as the scene writes it, at time 0 and before any clip, so that
+    a camera that goes round a thing sees its lit and its shaded side."""
+    lit = first_lit(order)
     if lit is None:
         return []
-    if stated:
-        if not DEFAULT_FILL or fill == 0 or stated - {fb.LightKind.Directional, fb.LightKind.Rectangle}:
+    if stated := [n for n, _ in order if isinstance(n, N.Light)]:
+        if fill == 0 or not (DEFAULT_FILL or all(n.filled for n in stated)) or {n.light_kind for n in stated} - {
+                fb.LightKind.Directional, fb.LightKind.Rectangle}:
             return []
         automatic = N.Light(kind="fill", key=KEY + "fill")
         automatic.site = lit.site

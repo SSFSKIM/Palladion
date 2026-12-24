@@ -1,5 +1,5 @@
-"""Light on a drawing (C2, docs/doperpowers/specs/2026-12-24-c2-light-authoring.md): `P.Lamp`, `set_light`, and the forms and
-colours an author may say by hand.
+"""Light on a drawing (C2, docs/doperpowers/specs/2026-12-24-c2-light-authoring.md): `set_light`, and the forms and
+colours an author may say by hand. The lamps are in `lamp.py`, with the light they are on solids.
 
 `set_light` writes down on the node of each filled shape of an object how it is lit (`Lit`). As the package is written, the
 nodes are made of that, for the shape as the script left it (`place`): a form, which nothing says otherwise is the outline
@@ -15,13 +15,11 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from palladion import expr as X
 from palladion.core import Form as FormNode
-from palladion.core import FormLamp, FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, StopList
+from palladion.core import FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, StopList
 from palladion.core.nodes import Morph
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr
-from palladion.geometry.arc import Dot
 from palladion.mobject.effects import _number, _one_color
 from palladion.mobject.handle import Mobject
 from palladion.mobject.tracker import ValueTracker
@@ -29,6 +27,8 @@ from palladion.mobject.values import fold, is_expr
 from palladion.paint import node as _paint
 
 from . import form as F
+from . import lamp as _lamp
+from .lamp import Lamp
 
 __all__ = ["Lamp", "Palette", "Form", "Ball", "Capsule", "Dent"]
 
@@ -39,41 +39,6 @@ _OTHER = (.42, .30, 1.0, 0.0, .6)
 _PROFILE = ((0.0, 1.0), (.3, .784), (.7, .216), (1.0, 0.0))  # a smooth step, over _ENDS
 _ENDS = (-.3125, .3125)
 _GRAIN, _MARKS, _SHARE = 1.1, .6, .55
-
-
-class Lamp(Dot):
-    """Where light on drawings comes from: `P.Lamp(candle, front=1.5)` follows the candle, `front` before the picture, towards
-    the viewer, and `P.Lamp(direction=(-.8, .5, .3))` is far away on that side. It is seen by what it lights alone
-    (`fox.set_light(lamp)`); draw the flame yourself.
-
-    It is moved, coloured and faded as a dot is. `front`, `strength` and `reach` are trackers:
-    `lamp.front.animate.set_value(.5)`. At `reach` from it its light is half as strong; None: as strong everywhere."""
-
-    def __init__(self, at=None, *, direction=None, front=1.5, color=F.LAMP, strength=1.0, reach=None, key: str | None = None):
-        if (at is None) == (direction is None):
-            raise ValueError("a lamp is at a place, `P.Lamp(candle, front=1.5)`, or shines from a direction, "
-                             "`P.Lamp(direction=(-.8, .5, .3))`: say one of the two")
-        follows = isinstance(at, Mobject)
-        # A dot nobody sees, whose stroke of no width has an opacity all the same: `set_opacity` and `fade` say it.
-        super().__init__(at.get_center() if follows else (0, 0, 0) if at is None else (*tuple(at)[:2], 0), radius=1e-4, fill_opacity=0,
-                         stroke_opacity=1, stroke_width=0, color=color, key=key)
-        if follows:
-            self.always.move_to(at)
-        self.far = at is None
-        self.strength = ValueTracker(_number("a lamp's strength", strength))
-        lamp = self._lamp = FormLamp(far=self.far)
-        if self.far:
-            x, y, z = (fold(v) for v in direction)
-            if not any(map(is_expr, (x, y, z))) and x == y == z == 0:
-                raise ValueError("a lamp's direction is where its light comes from, not (0, 0, 0)")
-            far = X.sqrt(x * x + y * y + z * z)
-            lamp.translation = (x / far, y / far, z / far)
-        else:
-            self.front = ValueTracker(_number("how far a lamp is before the picture", front, None))
-            self.reach = ValueTracker(0.0 if reach is None else _number("a lamp's reach", reach))
-            lamp.translation, lamp.reach = (0.0, 0.0, self.front.value), self.reach.value
-        lamp.gain = self.strength.value * self.node.read("opacity") * self.node.read("visible") * self.node.read("stroke_opacity")
-        self.node.add(lamp, self.strength.node, *(() if self.far else (self.front.node, self.reach.node)))
 
 
 @dataclass(frozen=True)
@@ -428,8 +393,14 @@ def _top(node):
     return node
 
 
+def stand(compiler) -> None:
+    """Once every clip is written (`mobject/world.py` too): the lamps as they light the scene's solids."""
+    _lamp.stand(compiler)
+
+
 def place(core, compiler) -> None:
     """Makes the light of what a compile begins with, and puts the lamps on the scene that nothing else does."""
+    _lamp.place(core, compiler)
     if not _ANY:
         return
     from palladion.mobject.membership import reachable
@@ -443,6 +414,7 @@ def place(core, compiler) -> None:
     for lamp in {id(lamp): lamp for n in lit for lamp in n.lit.lamps}.values():
         if lamp.node.parent is None and id(lamp.node) not in comes:  # what holds one is not shown for it (`settle`)
             core.root.add(lamp.node)
+            compiler.__dict__.setdefault("_for_drawings", set()).add(id(lamp.node))
     core.enroll(*compiler.outside())  # what the lamps follow
 
 
@@ -459,10 +431,14 @@ def _brought(item) -> list:
             *(h for h, _ in item.replaces())]
 
 
-def settle(core) -> None:
+def settle(core, compiler) -> None:
     """Has the light on each shape take the place of the shape's colour."""
-    if not _ANY:
-        return
+    if _ANY:
+        _settle(core)
+    _lamp.settle(core, compiler)
+
+
+def _settle(core) -> None:
     nodes, kept, bare, shone = _under(core.root), [], {}, set()
     lit = {id(n) for n in nodes if n.__dict__.get("lit") is not None}
     for node in nodes if lit else ():
@@ -491,7 +467,7 @@ def settle(core) -> None:
                 core.root.add(top)
                 if top is not lamp.node:  # what holds it was not put on the scene
                     top.visible = 0.0
-            if not lamp.far and isinstance(lamp.node, Path) and not isinstance(lamp.node.points, tuple):
+            if lamp._kind == "near" and isinstance(lamp.node, Path) and not isinstance(lamp.node.points, tuple):
                 p = np.asarray(lamp.node.points).reshape(-1, 2)
                 x, y = (p.min(0) + p.max(0)) / 2
                 lamp._lamp.translation = (float(x), float(y), lamp.front.value)

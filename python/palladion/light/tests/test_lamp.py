@@ -125,7 +125,7 @@ def test_what_a_lamp_is_follows_from_its_words(film) -> None:
     (dict(direction=(1, 0, 0), reach=1), "reach="),
     (dict(direction=(1, 0, 0), power=100), "illuminance="),
     (dict(direction=(0, 0, 0)), "not .0, 0, 0."),
-    (dict(at=(0, 0, 3), size=(2, 1), front=1), "front="),
+    (dict(at=(0, 0, 3), size=(2, 1), front=1), "how far a panel is"),
     (dict(at=(0, 0, 3), size=(2, 1), reach=1), "reach="),
     (dict(at=(0, 0, 3), size=(2, 1), angular_size=.1), "size="),
     (dict(at=(0, 0, 3), size=(2, 0)), "size="),
@@ -155,8 +155,8 @@ def test_the_words_of_later_lamps_are_refused_by_name() -> None:
 
 def test_a_word_of_another_lamp_is_refused_where_it_is_set() -> None:
     sun, panel, candle = P.Lamp(direction=(1, 0, 0)), P.Lamp((0, 0, 3), size=(2, 1)), P.Lamp((0, 0))
-    for lamp, name, value, match in ((sun, "aim", (0, 0, 0), "direction"), (sun, "size", (1, 1), "angular_size"), (sun, "front", 1, "place"),
-                                     (panel, "direction", (1, 0, 0), "aim_at"), (panel, "front", 1, "place"), (panel, "angular_size", .1, "size"),
+    for lamp, name, value, match in ((sun, "aim", (0, 0, 0), "direction"), (sun, "size", (1, 1), "angular_size"), (sun, "front", 1, "at a place"),
+                                     (panel, "direction", (1, 0, 0), "aim_at"), (panel, "front", 1, "how far"), (panel, "angular_size", .1, "size"),
                                      (candle, "aim", (0, 0, 0), "size="), (candle, "size", (1, 1), "size="), (candle, "power", 5, "size="),
                                      (sun, "power", 5, "illuminance")):
         with pytest.raises((ValueError, NotImplementedError), match=match):
@@ -271,11 +271,11 @@ def test_its_colour_is_a_colour_like_any(film) -> None:
     lamp = P.Lamp((0, 0, 4), size=(1, 1), color="#ff8040")
     s = scene_of(P.Box(), lamp)
     s.play(lamp.animate(rate_func=linear).set_color("#4080ff"))
+    s.wait(.25)
     f = film(s)
     rgb = lambda h: np.array([lighting_linear(int(h[k:k + 2], 16) / 255) for k in (1, 3, 5)])  # noqa: E731
     close(f.light(0).color, rgb("#ff8040"))
-    s.wait(.25)
-    close(film(s).light(4).color, rgb("#4080ff"))
+    close(f.light(4).color, rgb("#4080ff"))
 
 
 def lighting_linear(c: float) -> float:
@@ -308,7 +308,7 @@ def test_aim_at_plain_animated_after_a_play_and_always(film) -> None:
     for frame, at in ((0, (3, 0, 0)), (2, (0, 0, 0)), (6, (-3, 0, 0)), (8, (-3, 0, 2)), (10, (-3, 0, 3))):
         light = f.light(frame)
         close(light.way, (np.array(at) - light.at) / np.linalg.norm(np.array(at) - light.at))
-    lamp = P.Lamp((0, -5, 3), size=(1, 1))
+    b, lamp = P.Sphere(radius=.3).move_to((-3, 0, 0)), P.Lamp((0, -5, 3), size=(1, 1))
     lamp.always.aim_at(b)
     s = scene_of(b, lamp)
     s.play(b.animate(rate_func=linear).shift((4, 0, 0)))
@@ -365,7 +365,7 @@ def test_its_light_goes_up_and_down_with_it(film) -> None:
     s.wait(.5)
     f = film(s)
     got = [f.light(k).lux((0, 0, 0)) for k in range(len(f.ev.frames))]
-    close(got, [0, 0, 0, 1, 2, 3, 4, 3.5, 3, 2.5, 2, 1.5, 1, .5, 0, 0], 2e-2)
+    close(got, [0, 0, 0, 1, 2, 3, 4, 3.5, 3, 2.5, 2, 1.5, 1, .5, 0, 0, 0], 2e-2)
 
 
 def test_it_comes_on_after_a_play_and_goes(film) -> None:
@@ -383,16 +383,23 @@ def test_it_comes_on_after_a_play_and_goes(film) -> None:
     close(f.light(4).lux((4, 0, 0)), 4, 2e-2), close(f.light(6).power, f.light(4).power)
 
 
-def test_one_that_moved_before_it_came_on_is_measured_where_it_comes_on(film) -> None:
-    lamp = P.Lamp((0, 0, 2), size=(1, 1), aim=(0, 0, 0))
-    rig = P.Group(lamp)
-    s = scene_of(P.Box(.01, .01, .01))
-    s.play(rig.animate(rate_func=linear, introducer=False).shift((0, 0, 4))) if False else s.wait(1)
-    rig.shift((0, 0, 4))
-    s.play(P.FadeIn(rig))
-    s.play(rig.animate.shift((0, 0, 3)))
+def test_one_carried_about_before_it_comes_on_is_measured_where_it_does(film) -> None:
+    ball = P.Sphere(radius=.1).move_to((0, 0, 2))
+    lamp = P.Lamp(ball, size=(1, 1), aim=(0, 0, 0))
+    s = scene_of(ball)
+    s.play(ball.animate.shift((0, 0, 4)))
+    s.play(P.FadeIn(lamp))
+    s.play(ball.animate.shift((0, 0, 3)))
     f = film(s)
-    close(f.light(8).lux((0, 0, 0)), 4, 2e-2)
+    close(f.light(8).lux((0, 0, 0)), 4, 2e-2), close(f.light(11).power, f.light(8).power)
+
+
+def test_one_that_comes_from_elsewhere_is_measured_where_it_was_put(film) -> None:
+    lamp = P.Lamp((0, 0, 3), size=(1, 1), aim=(0, 0, 0))
+    s = scene_of(P.Box(.01, .01, .01))
+    s.play(P.FadeIn(lamp, shift=(0, 0, -3), scale=.5))
+    s.play(lamp.animate.shift((0, 0, 3)))
+    close(film(s).light(4).lux((0, 0, 0)), 4, 2e-2)
 
 
 def test_a_copy_is_a_lamp_of_its_own(film) -> None:
@@ -437,6 +444,73 @@ def test_a_frame_built_alone_is_lit_as_in_the_film() -> None:
         assert kinds(s, at=Fraction(at)).count(fb.NodeKind.Light) in (2, 3)
 
 
+@pytest.mark.parametrize("seed", range(12))
+def test_any_scene_of_moves_lights_as_worked_out(film, seed) -> None:
+    """Lamps and what they shine at, alone and in groups that hold one another, moved, turned and sized as a play and at a
+    line of its own, against the same moves done to the numbers."""
+    rng = np.random.default_rng(seed)
+    some = lambda by=2.: tuple(map(float, rng.uniform(-by, by, 3)))  # noqa: E731
+    ball, target, at, to = P.Sphere(radius=.2), P.Sphere(radius=.2), np.array(some()), np.array(some())
+    ball.move_to(at), target.move_to(to)
+    place, way, sides = np.array(some()) + (0, 0, 6), np.array(some()), rng.uniform(.3, 2, 2)
+    kinds = rng.integers(0, 3)
+    panel = P.Lamp(tuple(place), size=tuple(sides), aim=(ball, tuple(at), target)[kinds])
+    sun = P.Lamp(direction=tuple(way))
+    now = {"ball": at, "target": to, "panel": place, "sun": way}
+    inner = P.Group(panel, ball)
+    outer = P.Group(inner, sun)
+    of = [(panel, ("panel",)), (ball, ("ball",)), (target, ("target",)), (sun, ("sun",)), (inner, ("panel", "ball")),
+          (outer, ("panel", "ball", "sun")), (outer, ("panel", "ball", "sun"))]
+    shone = tuple(at)
+    grown = 1.0
+
+    def change(plain: bool):
+        nonlocal grown
+        thing, names = of[rng.integers(len(of))]
+        do, about = rng.integers(3), some()
+        if do == 0:
+            v = some()
+            A, b, call = np.eye(3), np.array(v), lambda x: x.shift(v)
+        elif do == 1:
+            angle, axis = float(rng.uniform(-2, 2)), np.array(some())
+            axis /= np.linalg.norm(axis)
+            K = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+            A = np.eye(3) + math.sin(angle) * K + (1 - math.cos(angle)) * K @ K
+            b, call = about - A @ about, lambda x: x.rotate(angle, axis=axis, about_point=about)
+        else:
+            k = float(rng.uniform(.6, 1.6))
+            A, b, call = k * np.eye(3), np.array(about) * (1 - k), lambda x: x.scale(k, about_point=about)
+            grown *= k if "panel" in names else 1
+        for name in names:
+            now[name] = A @ now[name] + (0 if name == "sun" else b)
+        return call(thing) if plain else call(thing.animate(run_time=.5))
+
+    for _ in range(rng.integers(0, 4)):
+        change(True)
+    s = scene_of(target, outer)
+    first = {k: v.copy() for k, v in now.items()} | {"grown": grown}
+    want = []
+    s.wait(.25)
+    for _ in range(4):
+        if rng.random() < .7:
+            s.play(change(False))
+        else:
+            change(True)
+            s.wait(.5)
+        s.wait(.25)
+        want.append(({k: v.copy() for k, v in now.items()}, grown))
+    f = film(s)
+    aim = lambda have: (have["ball"], np.array(shone), have["target"])[kinds]  # noqa: E731
+    a, b = f.lights(0)
+    close(a.lux(aim(first)), 4, 3e-2)
+    for k, (have, larger) in enumerate(want):
+        panel_, sun_ = f.lights(3 * k + 3)
+        z = have["panel"] - aim(have)
+        close(panel_.at, have["panel"]), close(panel_.way, -z / np.linalg.norm(z)), close(panel_.across[2], 0)
+        close(panel_.size, sides * larger), close(panel_.power, a.power), close(sun_.illuminance, 4)
+        close(sun_.way, -have["sun"] / np.linalg.norm(have["sun"]))
+
+
 # -- the scene's light -----------------------------------------------------------------------------------------------------
 def test_it_takes_the_place_of_the_default_lamps(film) -> None:
     assert len(film(scene_of(P.Box())).lights()) == 3
@@ -468,9 +542,8 @@ def test_no_drawing_is_written_for_it() -> None:
 
 
 def test_drawings_alone_have_no_light_of_the_worlds() -> None:
-    fox = P.Circle(1, color=P.RED, fill_opacity=1)
     for lamp in (P.Lamp((2, 1), front=1), P.Lamp(direction=(-1, .5, .3)), P.Lamp((2, 1, 3), size=(1, 1))):
-        fox.set_light(lamp)
+        fox = P.Circle(1, color=P.RED, fill_opacity=1).set_light(lamp)
         assert fb.NodeKind.Light not in kinds(scene_of(fox, lamp))
 
 

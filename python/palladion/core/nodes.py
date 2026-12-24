@@ -464,6 +464,7 @@ class Node:
     distance = Prop(P.Distance, 1)  # from the camera, while it stands in the world
     brightness = Prop(P.Brightness, 1)  # multiplies the light of the node and its subtree
     world: tuple[WorldLayer, ...] = ()
+    in_space = False  # draws nothing and has a place in the world (a lamp): it moves and turns as a solid does
 
     # How that picture meets what lies below it, what the node is to its parent, whether what it draws blends
     # among itself alone, and what of its mask counts (package.fbs Node). A node that states none writes none.
@@ -1281,6 +1282,7 @@ class _Path2D(_Shape):
     # What paints it in place of its fill_color and its stroke_color.
     fill_paint: PaintUse | None = None
     stroke_paint: PaintUse | None = None
+    bare = False  # draws nothing: a place that others stand by, written as a group
 
     def __init__(self, *children: Node, fill_rule: str = "nonzero", join: str = "miter", cap: str = "butt",
                  miter_limit: float = 4.0, trim_mode: str = "proportion", dash: Dash | None = None, **kw):
@@ -2238,6 +2240,7 @@ class Light(Node):
     color = LightColor(P.LightColor, 3)
     illuminance = Prop(P.Illuminance, 1)
     power = Prop(P.Power, 1)
+    filled = False  # whether the scene fills what this one leaves dark (`lighting.default_lamps`): for the lamps of `P.Lamp`
     horizon = SkySide(P.HorizonColor, _horizon)
     ground = SkySide(P.GroundColor, lambda over: [0.15 * (c + h) for c, h in zip(over, _horizon(over), strict=True)])
 

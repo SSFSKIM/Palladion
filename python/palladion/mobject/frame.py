@@ -522,7 +522,7 @@ class Frame:
 # -- an edit of a turn and a size that follow values -------------------------------------------
 def solid(node) -> bool:
     """Whether what `node` draws is 3D, itself or in part: then a turn of it is a turn in space, about OUT too."""
-    return node.KIND == fb.NodeKind.Surface or any(solid(c) for c in node.children)
+    return node.KIND == fb.NodeKind.Surface or node.in_space or any(solid(c) for c in node.children)
 
 
 def own_linear(node, prop: str) -> list:
