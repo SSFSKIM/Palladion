@@ -175,7 +175,14 @@ struct Resolve {
   std::uint64_t opaque_color /* where the kernel shades: Shaded's address */, opaque_draw;
   std::uint64_t ow, s, edge, entity;
   std::uint64_t opaque_depth;  // where cards are read as pictures
+  std::uint64_t lines;         // a LinesSeen, or 0
 };
-static_assert(sizeof(Resolve) == 120);
+static_assert(sizeof(Resolve) == 128);
+// lines_over.slang: the picture of a view's lines, of those that are light and of those that are shown as they are.
+struct LinesSeen {
+  std::uint64_t light[2], more[2];  // handles
+  std::uint32_t pictures, pad;      // a bit for each that there is
+};
+static_assert(sizeof(LinesSeen) == 40);
 
 }  // namespace palladion::render::view3d::abi

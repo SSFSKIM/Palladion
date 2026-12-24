@@ -63,6 +63,7 @@ struct WordsInAir : AirSamples {
 };
 void wordsInAir(int2 p, inout uint4 words[4]) {
     AirHead* air = viewAir();
+    if (air->layers == 0u) return;
     float4 s;
     [ForceUnroll] for (uint i = 0; i < 4; ++i)
 #ifdef VIEW_LIT
@@ -74,6 +75,7 @@ void wordsInAir(int2 p, inout uint4 words[4]) {
     samplesInAir(air, float2(p) + 0.5, s, those);
     words = those.words;
 }
+#include "lines_over.slang"
 #endif
 #ifdef VIEW_CARDS
 #include "flat_walk.slang"

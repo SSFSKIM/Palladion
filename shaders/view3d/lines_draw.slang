@@ -5,7 +5,7 @@
 // cubic by pieces. Where the line ends, the ends cut the time.
 #include "lines.h.slang"
 #include "../tier1/half16.slang"
-#include "palladion/msaa.slang"
+#include "../common/palladion/msaa.slang"
 #include "air.slang"
 struct Push {
     LinesHead* head;
