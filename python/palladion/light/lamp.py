@@ -397,7 +397,7 @@ def stand(compiler) -> None:
     for n, _ in order:
         if isinstance(n, N.Morph) and _lamps((n.source, n.target)):
             raise SceneInvalid("a lamp is no shape, so it does not turn into another: `P.FadeTransform(a, b)`, or move the one there and "
-                               "say the other's numbers, `a.animate.move_to(b).set(strength=2, aim=ball)`", n.site)
+                               "say the other's numbers, `a.animate.move_to(b).set(strength=2, aim=ball)`", n.during.site)
     uses = [lamp for n, _ in order if (lit := n.__dict__.get("lit")) is not None for lamp in lit.lamps]
     for lamp in {id(x): x for x in (*_lamps(n for n, _ in order), *uses)}.values():
         core.enroll((_outer(lamp.node, core.root) or [core.root])[-1])  # it may stand in what is not on the scene
@@ -549,7 +549,8 @@ class _Place:
         """Whether it shows, and how far it has not faded."""
         on, much = 1.0, _own(self.node, "stroke_opacity")[0]
         for n in self.round:
-            on, much = mul(on, _own(n, "visible")[0]), mul(much, _own(n, "opacity")[0])
+            on = mul(on, _own(n, "visible")[0])
+            much = mul(mul(much, _own(n, "opacity")[0]), _own(n, "layer_opacity")[0])
         return on, much
 
     def _larger(self, w=None):

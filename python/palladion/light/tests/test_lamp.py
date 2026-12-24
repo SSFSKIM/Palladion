@@ -524,8 +524,8 @@ def test_any_scene_of_moves_lights_as_worked_out(film, seed) -> None:
 
 
 def test_a_lamp_in_a_layer_goes_as_it_does(film) -> None:
-    room = P.Layer(P.Box(.1, .1, .1), P.Lamp((0, 0, 4), size=(2, 1), aim=(0, 0, 0)))
-    s = scene_of(room)
+    room = P.Layer(P.Lamp((0, 0, 4), size=(2, 1), aim=(0, 0, 0)))
+    s = scene_of(P.Box(.1, .1, .1), room)
     s.play(room.animate(rate_func=linear).rotate(np.pi / 2, axis=P.RIGHT, about_point=P.ORIGIN))
     s.play(P.FadeOut(room, rate_func=linear))
     f = film(s)
