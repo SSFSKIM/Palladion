@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""The engine's picture of a frame against the exact one (docs/doperpowers/plans/2026-12-24-p1-c9-exact-renderer.md).
+
+    compare.py EXACT_DIR ENGINE.png [--confirm DIR] [--out DIR] [--name NAME]
+    compare.py --table RESULT.json [RESULT.json ...]
+
+EXACT_DIR is what `pld-exact-frame` writes: `picture.f32` (RGB, sRGB-encoded, 0 to 1, not rounded),
+`error.f32` (the standard error of each value, in codes) and `record.json`. A difference is the engine's
+code less the exact value in codes, so up to half a code of it is the engine's rounding.
+
+A pixel is *proven* where the error of its three values is within the record's tolerance. Only proven
+pixels are measured; with more than 1% unproven there is no verdict. A difference is *real* where it is
+over a code and more than rounding, four standard errors and the record's last step change explain;
+`redraw.u8` marks those pixels for `pld-exact-frame --only redraw.u8 --samples-times 4 --seed OTHER`, whose
+directory given as --confirm replaces them, and the report then speaks of what is left.
+"""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "parity"))
+from measure import read_png, write_png  # noqa: E402
+
+UNPROVEN_MOST = 0.01  # of the pixels: beyond it no verdict
+SIGMAS = 4.0
+OVER = (1, 2, 4, 8)
+CELL = 16  # pixels: the cells by which places are gathered
+
+
+def read_exact(directory):
+    directory = Path(directory)
+    record = json.loads((directory / "record.json").read_text())
+    shape = (record["height"], record["width"], 3)
+    arrays = []
+    for name in ("picture.f32", "error.f32"):
+        a = np.fromfile(directory / name, dtype="<f4").astype(np.float64)
+        if a.size != np.prod(shape):
+            raise SystemExit(f"{directory / name} has {a.size} values, {np.prod(shape)} wanted")
+        arrays.append(a.reshape(shape))
+    return arrays[0] * 255, arrays[1], record
+
+
+def read_engine(path, record):
+    a = read_png(path)
+    if a.shape[2] == 4 and (a[..., 3] != 255).any():
+        raise SystemExit(f"{path} is not opaque")
+    if a.shape[:2] != (record["height"], record["width"]):
+        raise SystemExit(f"{path} is {a.shape[1]}x{a.shape[0]}, the exact picture {record['width']}x{record['height']}")
+    return a[..., :3].astype(np.float64)
+
+
+def oklab(codes):
+    """Ottosson's OKLab of sRGB codes, 0 to 255."""
+    v = np.clip(codes / 255, 0, 1)
+    linear = np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
+    lms = linear @ np.array([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566],
+                             [.0883024619, .2817188376, .6299787005]]).T
+    return np.cbrt(lms) @ np.array([[.2104542553, .7936177850, -.0040720468], [1.9779984951, -2.4285922050, .4505937099],
+                                    [.0259040371, .7827717662, -.8086757660]]).T
+
+
+def flat(exact):
+    """Where the exact picture changes by under 2 codes among a pixel and its eight neighbours: no edge."""
+    p = np.pad(exact, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    near = np.stack([p[1 + y:p.shape[0] - 1 + y, 1 + x:p.shape[1] - 1 + x] for y in (-1, 0, 1) for x in (-1, 0, 1)])
+    return ((near.max(0) - near.min(0)) < 2).all(-1)
+
+
+def measures(d, lab, mask):
+    """Of the pixels in `mask`: the signed mean, the RMS over channels, and the largest channel's spread."""
+    if not mask.any():
+        return None
+    v, worst, lab = d[mask], np.abs(d[mask]).max(-1), lab[mask]
+    return {
+        "pixels": int(mask.sum()),
+        "mean": [round(float(x), 4) for x in v.mean(0)],
+        "rms": round(float(np.sqrt((v ** 2).mean())), 4),
+        "p999": round(float(np.quantile(worst, .999)), 3),
+        "max": round(float(worst.max()), 3),
+        "over": {str(t): float((worst > t).mean()) for t in OVER},
+        "oklab": {"mean": round(float(lab.mean()), 5), "p999": round(float(np.quantile(lab, .999)), 5),
+                  "max": round(float(lab.max()), 5)},
+    }
+
+
+def places(d, real, most=8):
+    """Where the real differences lie: neighbouring cells that hold any, joined, the heaviest first."""
+    h, w = real.shape
+    cells = {(int(y), int(x)) for y, x in zip(*(np.nonzero(real)[k] // CELL for k in (0, 1)))}
+    out = []
+    while cells:
+        todo, group = [cells.pop()], []
+        while todo:
+            y, x = todo.pop()
+            group.append((y, x))
+            near = {(y + a, x + b) for a in (-1, 0, 1) for b in (-1, 0, 1)} & cells
+            cells -= near
+            todo += near
+        mask = np.zeros_like(real)
+        for y, x in group:
+            mask[y * CELL:(y + 1) * CELL, x * CELL:(x + 1) * CELL] = True
+        mask &= real
+        ys, xs = np.nonzero(mask)
+        v = d[mask]
+        worst = np.abs(v).max(-1)
+        k = int(worst.argmax())
+        out.append({"box": [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1], "pixels": len(v),
+                    "mean": [round(float(c), 2) for c in v.mean(0)], "max": round(float(worst[k]), 2),
+                    "at": [int(xs[k]), int(ys[k])], "weight": float((v ** 2).sum())})
+    out.sort(key=lambda p: -p["weight"])
+    return out[:most], len(out)
+
+
+def compare(exact_dir, engine_png, confirm=None):
+    exact, error, record = read_exact(exact_dir)
+    engine = read_engine(engine_png, record)
+    confirmed = 0
+    if confirm:
+        again, again_error, again_record = read_exact(confirm)
+        for key in ("package", "frame", "width", "height", "shutter", "look", "renderer", "held_at_opening", "left_out"):
+            if again_record.get(key) != record.get(key):
+                raise SystemExit(f"--confirm differs in {key}: {again_record.get(key)}, {record.get(key)} wanted")
+        if again_record.get("seed") == record.get("seed"):
+            raise SystemExit("--confirm was drawn with the same seed")
+        drawn = np.isfinite(again).all(-1)
+        exact[drawn], error[drawn] = again[drawn], again_error[drawn]
+        confirmed = int(drawn.sum())
+    if not np.isfinite(exact).all():
+        raise SystemExit(f"{exact_dir} holds pixels that were not drawn")
+
+    # A value whose error isn't known is not proven.
+    proven = (np.where(np.isfinite(error), error, np.inf) <= record["tolerance"]).all(-1)
+    d = engine - exact
+    step = max(record.get("step_change", {}).values(), default=0) if isinstance(record.get("step_change"), dict) else 0
+    beyond = np.abs(d) - (.5 + SIGMAS * np.where(np.isfinite(error), error, 0) + step)
+    real = proven & ((beyond > 0) & (np.abs(d) > 1)).any(-1)
+    lab = np.sqrt(((oklab(engine) - oklab(exact)) ** 2).sum(-1))
+    is_flat = flat(exact)
+    where, groups = places(d, real)
+    unproven = float(1 - proven.mean())
+    result = {
+        "record": record, "engine": str(engine_png), "confirmed": confirmed,
+        "unproven": unproven, "verdict": unproven <= UNPROVEN_MOST,
+        "all": measures(d, lab, proven), "flat": measures(d, lab, proven & is_flat), "edges": measures(d, lab, proven & ~is_flat),
+        "real": int(real.sum()), "real_share": float(real.mean()), "places": where, "groups": groups,
+    }
+    return result, exact, engine, d, proven, real
+
+
+def picture(exact, engine, d, proven, scale=16):
+    """Exact, engine, and their difference about mid grey, `scale` grey steps for a code; unproven pixels magenta."""
+    diff = np.clip(128 + d * scale, 0, 255)
+    diff[~proven] = (255, 0, 255)
+    gap = np.zeros((exact.shape[0], 4, 3))
+    row = np.concatenate([np.clip(exact + .5, 0, 255), gap, engine, gap, diff], axis=1)
+    return row.astype(np.uint8)
+
+
+def table(results):
+    lines = ["| Frame | Size | Error | Unproven | Mean R, G, B | RMS | 99.9% | Largest | Flat RMS | Edge RMS | OKLab 99.9% | Real |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for name, r in results:
+        rec, a = r["record"], r["all"]
+        rms = lambda k: f"{r[k]['rms']:.2f}" if r[k] else "none"
+        if not a:
+            lines.append(f"| {name} | {rec['width']}x{rec['height']} | {rec['tolerance']} | all | | | | | | | | |")
+            continue
+        lines.append(
+            f"| {name}{'' if r['verdict'] else ' (no verdict)'} | {rec['width']}x{rec['height']} | {rec['tolerance']} | {r['unproven']:.2%} | "
+            f"{', '.join(f'{m:+.2f}' for m in a['mean'])} | {a['rms']:.2f} | {a['p999']:.1f} | {a['max']:.1f} | {rms('flat')} | {rms('edges')} | "
+            f"{a['oklab']['p999']:.4f} | {r['real_share']:.2%} |")
+    return "\n".join(lines)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("paths", nargs="+", type=Path)
+    p.add_argument("--table", action="store_true")
+    p.add_argument("--confirm", type=Path)
+    p.add_argument("--out", type=Path, help="writes NAME.json, NAME.png and redraw.u8 there")
+    p.add_argument("--name")
+    a = p.parse_args()
+    if a.table:
+        print(table([(f.stem, json.loads(f.read_text())) for f in a.paths]))
+        return 0
+    if len(a.paths) != 2:
+        p.error("EXACT_DIR and ENGINE.png")
+    result, exact, engine, d, proven, real = compare(*a.paths, a.confirm)
+    name = a.name or f"{result['record'].get('scene', 'frame')}-{result['record']['frame']}"
+    if a.out:
+        a.out.mkdir(parents=True, exist_ok=True)
+        (a.out / f"{name}.json").write_text(json.dumps(result, indent=1) + "\n")
+        write_png(a.out / f"{name}.png", picture(exact, engine, d, proven))
+        real.astype(np.uint8).tofile(a.out / "redraw.u8")
+    print(table([(name, result)]))
+    for q in result["places"]:
+        print(f"  {q['box']}: {q['pixels']} pixels, mean {q['mean']}, largest {q['max']} at {q['at']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
