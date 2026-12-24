@@ -1,5 +1,5 @@
-// Tables of rows (package.fbs Table), and the grids that are tables of their places (SampledField): what a package may state of one, and what a row holds at an instant. This is the
-// definition of a table's values, in 64 bits, for one row at a time: what a label or a camera that follows a row reads,
+// Tables of rows (package.fbs Table), and the grids that are tables of their places (SampledField): what a package may state
+// of one, and what a row holds at an instant. This is the definition of a table's values, in 64 bits, for one row at a time: what a label or a camera that follows a row reads,
 // and what the GPU's own mixing of every row is tested against.
 #pragma once
 #include <array>
@@ -26,8 +26,9 @@ inline constexpr std::uint32_t kRowItself = 0xFFFFFFFEu, kRowNumber = 0xFFFFFFFF
 /// Every Table node by what it says of itself, its columns and its samples (TABLE_INVALID). What the resources hold is
 /// table_data_problem's, and what expressions read of it check_column_reads'.
 bool check_tables(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
-/// Composition.column_reads, and the Column leaves of columns' formulas: that each reads a column there is, that one without
-/// a row stands in a formula of its own table, and that no column is worked out from itself. `graph` is a valid one's.
+/// Composition.column_reads, and the leaves that read them: that each reads a column there is, a Column a Table's and a Field
+/// a SampledField's at as many places as it has axes, that a Column without a row stands in a formula of its own table, and
+/// that no column is worked out from itself. `graph` is a valid one's.
 bool check_column_reads(const schema::ScenePackage& package, const Graph& graph, ir::Diagnostics& diagnostics);
 /// What is wrong with the resources of a table, the first thing found; empty for none.
 std::string table_data_problem(const schema::Table& table, const PackageResources& resources);
@@ -107,6 +108,17 @@ class RowTable {
   /// The values of a Constant or a Sampled column at a row that is there, as many as it is wide.
   void value(std::uint32_t column, std::uint32_t row, Moment m, std::span<double> out) const;
 
+  struct Numbers {  // a ColumnData's
+    const float* f = nullptr;
+    const double* d = nullptr;
+    const std::uint16_t* h = nullptr;
+    std::uint32_t resource = 0;
+    double operator[](std::size_t i) const { return f ? double(f[i]) : d ? d[i] : double(half_value(h[i])); }
+  };
+  std::uint32_t samples() const { return samples_; }
+  /// The numbers of sample k of a column that has every row, or of a constant one: each row's after another.
+  Numbers sample(std::uint32_t column, std::uint32_t k) const;
+
   /// What decides the values of such a column at a moment, and nothing else: the constants, or the values of the samples it
   /// lies between and its share of the way. An edit of one sample changes the keys beside it alone, and where nothing
   /// is mixed the way does not count. Two columns with one key hold equal values. Where rows come or go between two samples
@@ -117,13 +129,6 @@ class RowTable {
   ir::Hash numbers_key() const { return numbers_key_; }
 
  private:
-  struct Numbers {  // a ColumnData's
-    const float* f = nullptr;
-    const double* d = nullptr;
-    const std::uint16_t* h = nullptr;
-    std::uint32_t resource = 0;
-    double operator[](std::size_t i) const { return f ? double(f[i]) : d ? d[i] : double(half_value(h[i])); }
-  };
   struct Column {
     schema::ColumnKind kind;
     std::uint32_t width, rate;
@@ -144,7 +149,6 @@ class RowTable {
     bool zero = false;
   };
   RowTable(const RowSource& source, const PackageResources& resources);
-  std::uint32_t samples() const { return samples_; }
   const Entry& entry(std::uint32_t k) const;
   /// Where row `row` stands in sample k, or kNone.
   std::uint32_t place(std::uint32_t k, std::uint32_t row) const;

@@ -1233,9 +1233,9 @@ table SampledField {
 }
 
 /// What a Column leaf (expr.fbs) reads, a component of a column. A component of 0xFFFFFFFE is the row itself and one of
-/// 0xFFFFFFFF its author's number, of any column.
+/// 0xFFFFFFFF its author's number, of any column. What a Field leaf reads: a component of a SampledField's column.
 table ColumnRead {
-  table:uint (id: 0);             // the node
+  table:uint (id: 0);             // the node, a Table; of a Field leaf a SampledField
   column:uint (id: 1);
   component:uint (id: 2);
 }

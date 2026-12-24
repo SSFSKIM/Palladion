@@ -289,7 +289,14 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
     const S::ColumnRead& x = *reads->Get(r);
     const S::Table* t = x.table() < size_of(nodes) ? nodes->Get(x.table())->kind_as_Table() : nullptr;
     const std::string what = "Composition.column_reads[" + std::to_string(r) + "] ";
-    if (!t) {
+    if (const S::SampledField* f = x.table() < size_of(nodes) ? nodes->Get(x.table())->kind_as_SampledField() : nullptr) {
+      if (x.column() >= size_of(f->columns()))
+        wrong(x.table(), what + "reads column " + std::to_string(x.column()) + " of " + named(*comp, x.table()) + ", which has " +
+                             std::to_string(size_of(f->columns())));
+      else if (x.component() >= f->columns()->Get(x.column())->width())
+        wrong(x.table(), what + "reads component " + std::to_string(x.component()) + " of " + named(*comp, x.table()) + "'s " +
+                             column_name(*f->columns(), x.column()) + ", which is " + std::to_string(f->columns()->Get(x.column())->width()) + " wide");
+    } else if (!t) {
       wrong(x.table(), what + "reads " + named(*comp, x.table()) + " which is no Table");
     } else if (x.column() >= size_of(t->columns()) && x.component() != kRowItself && x.component() != kRowNumber) {
       wrong(x.table(), what + "reads column " + std::to_string(x.column()) + " of " + named(*comp, x.table()) + ", which has " +
@@ -299,10 +306,23 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
                            column_name(*t->columns(), x.column()) + ", which is " + std::to_string(t->columns()->Get(x.column())->width()) + " wide");
     }
   }
-  for (std::uint32_t i = 0; i < graph.nodes.size(); ++i)
-    if (graph.nodes[i].op == ExprOp::Column && graph.nodes[i].index >= size_of(reads))
-      wrong(kNone, "expression node " + std::to_string(i) + " reads Composition.column_reads[" + std::to_string(graph.nodes[i].index) +
-                       "], which does not exist");
+  for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
+    const ExprNode& n = graph.nodes[i];
+    if (n.op != ExprOp::Column && n.op != ExprOp::Field) continue;
+    const std::string what = "expression node " + std::to_string(i) + " reads ";
+    if (n.index >= size_of(reads)) {
+      wrong(kNone, what + "Composition.column_reads[" + std::to_string(n.index) + "], which does not exist");
+      continue;
+    }
+    const std::uint32_t of = reads->Get(n.index)->table();
+    if (of >= size_of(nodes)) continue;  // said above
+    const S::SampledField* f = nodes->Get(of)->kind_as_SampledField();
+    if ((f != nullptr) != (n.op == ExprOp::Field))
+      wrong(of, what + (f ? "a row of " : "a place of ") + named(*comp, of) + ", which has " + (f ? "places" : "rows"));
+    else if (f && n.args.size() != size_of(f->axes()) + 1)
+      wrong(of, what + named(*comp, of) + " by " + std::to_string(n.args.size()) + " numbers; it takes one for each of its " +
+                    std::to_string(size_of(f->axes())) + " axes, and the seconds along its samples");
+  }
   if (!ok) return false;
 
   // What each formula reads, and from there the circles.
@@ -535,6 +555,18 @@ RowTable::Part RowTable::part(std::uint32_t column, std::uint32_t k) const {
   return p;
 }
 
+RowTable::Numbers RowTable::sample(std::uint32_t column, std::uint32_t k) const {
+  const Column& c = columns_[column];
+  if (c.sampled == kNone) return c.constant;
+  const Entry& e = entry(k);
+  Numbers v = e.values[c.sampled];
+  const std::size_t from = std::size_t(k - e.first) * rows_ * c.width;
+  if (v.f) v.f += from;
+  else if (v.d) v.d += from;
+  else v.h += from;
+  return v;
+}
+
 const RowTable::Entry& RowTable::entry(std::uint32_t k) const {
   return *(std::upper_bound(entries_.begin(), entries_.end(), k, [](std::uint32_t at, const Entry& e) { return at < e.first; }) - 1);
 }
@@ -732,6 +764,7 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
           case ExprOp::Read: leaf = {Leaf::Kind::Read, n.index, {}}; break;
           case ExprOp::Column: leaf = {Leaf::Kind::Column, n.index, {}}; break;
           case ExprOp::Sampled: leaf = {Leaf::Kind::Table, 0, ir::blake3(resources.bytes(n.resource))}; break;
+          case ExprOp::Field: leaf = {Leaf::Kind::Table, 0, graph.fields.at(n.index)->key()}; break;  // the program is compiled
           default: return;
         }
         (n.op == ExprOp::Sampled ? n.resource : n.index) = std::uint32_t(formula->leaves.size());

@@ -499,7 +499,7 @@ bool Preparer::run() {
       !check_sampled_expressions(pkg, resources.count, resources.bytes, d_))
     return false;
   e_.graph = std::move(checked.graph);
-  bind_tables(e_.graph, resources);
+  bind_tables(e_.graph, pkg, resources);
   if (const std::string error = sampled_error(e_.graph); !error.empty()) return invalid(error);
   e_.facts = std::move(checked.facts);
   if (checked.through.size() == facts_.size()) through_ = std::move(checked.through);  // else every value is taken as timed

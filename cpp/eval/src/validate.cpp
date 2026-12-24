@@ -2706,6 +2706,8 @@ class Constants {
       for (std::uint32_t& o : n.args) o = remap_[o];
       if (n.op == ExprOp::Sampled)
         if (auto it = graph_.tables.find(n.resource); it != graph_.tables.end()) sub.tables.insert(*it);
+      if (n.op == ExprOp::Field)
+        if (auto it = graph_.fields.find(n.index); it != graph_.fields.end()) sub.fields.insert(*it);
       sub.nodes.push_back(std::move(n));
     }
     std::vector<std::uint32_t> outs;
