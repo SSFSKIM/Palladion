@@ -10,6 +10,7 @@ pld_library(pld_eval
           src/loose_curves.cpp src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp src/equal_steps.cpp
           src/expr_path.cpp src/linear_path.cpp
           src/static_path.cpp
+          src/own_time.cpp
           src/curve_clip.cpp
           src/frame_of.cpp
           src/lattice_lines.cpp

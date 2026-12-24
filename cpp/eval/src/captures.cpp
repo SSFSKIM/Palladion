@@ -17,7 +17,9 @@
 #include "palladion/eval/time.h"
 #include "palladion/ir/self_check.h"
 #include "equal_steps.h"
+#include "lease.h"
 #include "node_marks.h"
+#include "own_time.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -71,6 +73,8 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
   const S::Composition& comp = *pkg.composition();
   const auto* reads = comp.reads();
   const std::uint32_t node_count = comp.nodes() ? comp.nodes()->size() : 0;
+  TimeDomains domains = TimeDomains::of_composition(comp);
+  domain_of_ = std::move(domains.of), domain_parent_ = std::move(domains.parent);
   property_track_.assign(step_index(node_count, EvalStep::Kind::Property), -1);
   geometry_track_.assign(node_count, -1);
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> preds;
@@ -198,8 +202,10 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
   key.insert(key.end(), steps.begin(), steps.end());
   key.push_back(-2);
   const std::size_t closure_size = key.size();  // what the reads take with every clip in force
+  const std::uint32_t reading = tracks_[reader.track].node;
   key.insert(key.end(), {leave.at, leave.shows ? 2 : leave.steps ? 1 : 0, by_reader ? std::int64_t(reader.track) : -1,
-                         by_reader ? std::int64_t(reader.clip) : -1});
+                         by_reader ? std::int64_t(reader.clip) : -1,
+                         domain_of_.empty() ? 0 : std::int64_t(domain_of_[reading])});
   {
     std::lock_guard lock(walks_->mutex);
     if (auto it = walks_->by_key.find(key); it != walks_->by_key.end()) return it->second;
@@ -267,6 +273,7 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
     // and the computations of what is in force in this one.
     out->steps = closure->steps;
     for (const auto& [s, t] : closure->tracked) {
+      if (!at_one_time(reading, tracks_[t].node)) continue;
       in.clear();
       in_force(t, leave, &reader, &out->needs, in, &out->ties);
     }
@@ -275,7 +282,7 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
     // all it waits for.
     out->steps = traverse([&](std::uint32_t s, auto& queue) {
       const std::int32_t t = tracked(s);
-      if (t < 0) {
+      if (t < 0 || !at_one_time(reading, tracks_[std::size_t(t)].node)) {
         for (std::uint32_t w : steps_.waits[s]) queue.push(w);
         return;
       }
@@ -536,52 +543,6 @@ bool check_captures(const S::ScenePackage& pkg, std::span<const S::SolvedInterva
 
 namespace {
 
-/// A scratch scene for a computation's steps (SceneEvaluator::Impl::scratch): taken
-/// from the free list, or made; on release, every node its steps touched is blank
-/// again and no read is taken.
-class Lease {
- public:
-  Lease(const SceneEvaluator::Impl& e, std::int64_t t) : e_(e), scene_(take(e, t)) {}
-  ~Lease() { give(e_, std::move(scene_), touched_); }
-
-  /// A blank scene at `t`, a free one when there is one.
-  static std::unique_ptr<EvaluatedScene> take(const SceneEvaluator::Impl& e, std::int64_t t) {
-    std::unique_ptr<EvaluatedScene> out;
-    {
-      std::lock_guard lock(e.scratch.mutex);
-      if (!e.scratch.free.empty()) {
-        out = std::move(e.scratch.free.back());
-        e.scratch.free.pop_back();
-      }
-    }
-    if (!out) out = std::make_unique<EvaluatedScene>(e.blank_scene(t));
-    out->time = t;
-    return out;
-  }
-  /// Back to the free list, blank again: the nodes in `touched` reset.
-  static void give(const SceneEvaluator::Impl& e, std::unique_ptr<EvaluatedScene> scene,
-                   std::vector<std::uint32_t>& touched) {
-    std::sort(touched.begin(), touched.end());
-    touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
-    for (std::uint32_t i : touched) scene->nodes[i] = e.blank;
-    std::fill(scene->reads.begin(), scene->reads.end(), 0.0);
-    std::fill(scene->has_read.begin(), scene->has_read.end(), 0);
-    scene->in_frame.clear();
-    std::lock_guard lock(e.scratch.mutex);
-    e.scratch.free.push_back(std::move(scene));
-  }
-  Lease(const Lease&) = delete;
-  Lease& operator=(const Lease&) = delete;
-
-  EvaluatedScene& scene() { return *scene_; }
-  void touch(std::uint32_t node) { touched_.push_back(node); }
-
- private:
-  const SceneEvaluator::Impl& e_;
-  std::unique_ptr<EvaluatedScene> scene_;
-  std::vector<std::uint32_t> touched_;
-};
-
 /// A node's geometry as it stands, before trim and dash: an inline path, or its
 /// path resource's; nothing for geometry without points (a surface, a group).
 std::shared_ptr<const EvaluatedPath> points_of(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
@@ -703,6 +664,24 @@ void SceneEvaluator::Impl::make(const Memo& m) const {
   const TrackEval& tr = tracks[m.track];
   const ClipEval& c = tr.clips[m.clip];
   ClipMemo& memo = *c.memo;
+  // One of a node in a domain can need others of any domain at other instants, which no order made beforehand holds:
+  // one thread at a time, and what is asked for while it is being made needs itself.
+  std::unique_lock own(own_memos, std::defer_lock);
+  if (!domains.empty()) {
+    own.lock();
+    const auto same = [&](const Memo& x) { return x.kind == m.kind && x.track == m.track && x.clip == m.clip; };
+    if (std::any_of(making.begin(), making.end(), same)) {
+      if (!circular) circular = m;
+      return;
+    }
+    making.push_back(m);
+  }
+  struct Made {
+    std::vector<Memo>* making;
+    ~Made() {
+      if (making) making->pop_back();
+    }
+  } const done{domains.empty() ? nullptr : &making};
   auto once = [&](std::once_flag& flag, auto&& body) {
     std::call_once(flag, [&] {
       {
@@ -750,7 +729,8 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
   }
   const std::int64_t t = plan.leave.at == clip_graph->clip(m.track, m.clip).start ? c.start : c.end;
   const Activation activation{t, plan.leave.self ? &c : nullptr, plan.leave.steps};
-  if (share && shared_state(plan, c)) {
+  const std::uint32_t domain = domains.empty() ? 0 : domain_of[tr.node];  // at the clip's instant, whatever shows it
+  if (share && shared_state(plan, c) && domains.empty()) {
     // The instant's state, evaluated once for every computation that reads it while
     // it is kept: each runs the steps it needs that no earlier one ran. A few states
     // are kept, the latest used; one dropped is evaluated again when asked.
@@ -775,7 +755,7 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
     const Activation independent{t, nullptr, plan.leave.steps};
     std::lock_guard lock(st->mutex);
     if (!st->scene) {
-      st->scene = Lease::take(*this, t);
+      st->scene = Lease::take(*this, t, {}, 0);
       {
         std::lock_guard pool(scratch.mutex);
         if (!scratch.free_done.empty()) {
@@ -796,7 +776,7 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
     take(*st->scene, independent);
     return;
   }
-  Lease lease(*this, t);
+  Lease lease(*this, t, activation, domain);
   if (plan.walk)
     for (std::uint32_t pos : *plan.walk->steps) {
       const std::int32_t s = order_of[pos];
@@ -817,7 +797,8 @@ std::uint64_t instants_dropped() { return t_instants_dropped; }
 
 std::shared_ptr<const EvaluatedScene> SceneEvaluator::Impl::nodes_at(std::int64_t t, InstantState state,
                                                                      std::span<const std::uint32_t> whole,
-                                                                     std::span<const std::uint32_t> placed) const {
+                                                                     std::span<const std::uint32_t> placed,
+                                                                     std::uint32_t domain) const {
   // Every step the nodes' own wait for with every clip in force, as a walk's closure (ClipGraph::walk):
   // more than this state reads, never less. What a clip takes once is computed apart (ensure).
   const ReadGraph& graph = clip_graph->steps();
@@ -844,7 +825,7 @@ std::shared_ptr<const EvaluatedScene> SceneEvaluator::Impl::nodes_at(std::int64_
   std::sort(steps.begin(), steps.end());
   t_node_steps += steps.size();
   const Activation activation{t, nullptr, state == InstantState::LeftLimit};
-  const auto lease = std::make_shared<Lease>(*this, t);
+  const auto lease = std::make_shared<Lease>(*this, t, activation, domain);
   const StepScene view(lease->scene());
   for (std::uint32_t s : steps) {
     lease->touch(order[s].node);

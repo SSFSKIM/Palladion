@@ -247,7 +247,19 @@ class ClipGraph {
   std::shared_ptr<const Walk> walk(std::vector<std::uint32_t> reads, std::int64_t geometry_of, const Leave& leave,
                                    const Memo& reader, std::vector<std::uint32_t> steps = {}) const;
 
+  /// Whether a computation of a node of `reader`'s sees `node` at its own instant: in a package without time of its own
+  /// always, else where the reader's domain is the node's or below it (package.fbs Node.shown_frame). What another node
+  /// has in force depends on a time that only an evaluation gives: then the walk runs all that the node waits for, and
+  /// the evaluator computes what a clip of it takes when it is asked for (scene.cpp).
+  bool at_one_time(std::uint32_t reader, std::uint32_t node) const {
+    if (domain_of_.empty()) return true;
+    std::uint32_t d = domain_of_[reader];
+    while (d > domain_of_[node]) d = domain_parent_[d];
+    return d == domain_of_[node];
+  }
+
   ReadGraph steps_;
+  std::vector<std::uint32_t> domain_of_, domain_parent_;  // own_time.h TimeDomains; empty without any
   std::vector<Track> tracks_;
   std::vector<std::int32_t> property_track_;  // by step_index: the track of a property step, or -1
   std::vector<std::int32_t> geometry_track_;  // by node: its Geometry track, or -1

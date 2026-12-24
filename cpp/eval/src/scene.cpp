@@ -27,6 +27,7 @@
 #include "node_marks.h"
 #include "polyline.h"
 #include "formulas.h"
+#include "own_time.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -397,6 +398,7 @@ class Preparer {
   bool node(std::uint32_t i);
   bool geometry(std::uint32_t i);
   bool paints(std::uint32_t i);
+  bool pictures_seen();
   void groups();
   bool source(std::uint32_t i, const S::Path2D& path);
   template <class P>
@@ -742,8 +744,37 @@ bool Preparer::run() {
         if (e_.nodes[i].kind == S::NodeKind::Light) e_.snapshot_nodes.push_back(i);
     }
   }
+  if (!e_.prepare_domains([&](std::uint32_t output, std::uint32_t params, std::uint32_t node) {
+        const std::uint32_t outputs[1] = {output};
+        return compile(outputs, params, [&] { return node_name(node) + (params ? ".shown_frame" : ".own_time"); },
+                       std::int32_t(node));
+      }))
+    return false;
+  if (!pictures_seen()) return false;
   e_.plan_static_path();
   return true;
+}
+
+/// A picture is drawn as its source stands in the frame: its user can't show one that changes as it was at a time of the
+/// user's own.
+bool Preparer::pictures_seen() {
+  if (e_.domains.empty()) return true;
+  bool ok = true;
+  for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)
+    e_.nodes[i].each_paint([&](const NodePrep::PaintPrep& use) {
+      if (!use.soft || !ok) return;
+      const std::uint32_t d = e_.domain_of[i];
+      std::uint32_t of = e_.domain_of[use.source];
+      while (of > d) of = e_.domains[of].parent;
+      if (of == d || same_at_all_times(e_, use.source, use.common)) return;
+      const std::uint32_t opens = std::uint32_t(e_.domains[d].node);
+      add(ir::code("OWN_TIME_UNSUPPORTED"),
+          node_name(i) + " paints with a picture of " + node_name(use.source) + ", which stands outside " +
+              node_name(opens) + ", whose time " + node_name(i) + " keeps: the picture as it was at that time isn't drawn yet",
+          std::int32_t(i));
+      ok = false;
+    });
+  return ok;
 }
 
 bool Preparer::node(std::uint32_t i) {
@@ -2091,16 +2122,33 @@ const Mat4& SceneEvaluator::Impl::relative(const StepScene& scene, std::uint32_t
     }
     chain.push_back(std::uint32_t(m));
   }
-  for (std::size_t k = chain.size(); k-- > 0;)
-    above = &(scene.in_frame[key(chain[k])] = below(above, local_of(scene.node(chain[k]), chain[k], scene.time, activation)));
+  for (std::size_t k = chain.size(); k-- > 0;) {
+    const std::uint32_t m = chain[k];
+    const Mat4 local = domains.empty() || domain_of[m] == scene.state.domain
+                           ? local_of(scene.node(m), m, scene.state.time, activation)
+                           : local_of(scene.node(m), m, domain(scene.state, domain_of[m]).time, activation_at(scene, m, activation));
+    above = &(scene.in_frame[key(m)] = below(above, local));
+  }
   return *above;
 }
 
 void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, const StepScene& scene,
                                       const Activation& activation) const {
   constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+  // What a domain sees of the scene outside it, at its own time: this scene's where that is the scene's (own_time.h).
+  EvaluatedScene& state = scene.state;
+  const std::vector<std::uint32_t>* seen_from =
+      scene.reader == state.domain || domains[scene.reader].seen_from.empty() ? nullptr : &domains[scene.reader].seen_from;
   for (std::uint32_t r : reads) {
     if (scene.has_read[r]) continue;
+    if (const std::uint32_t c = seen_from ? (*seen_from)[r] : kHere; c != kHere) {
+      const DomainState& at = domain(state, scene.reader);
+      if (c != state.domain || !at.same_instant(state.domains[c])) {
+        scene.reads[r] = state.views->read(c, at, r);
+        scene.has_read[r] = 1;
+        continue;
+      }
+    }
     const ReadEntry& e = read_entries[r];
     // Every read of a group takes its component now, a live one for a live read, a
     // capture for a capture (a frame takes no capture).
@@ -2154,7 +2202,8 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
         if (g.kind == NodeGeometry::Kind::Mesh && nodes[m].mesh && nodes[m].mesh->positions())
           return LocalPath{{}, {}, {nodes[m].mesh->positions()->data(), nodes[m].mesh->positions()->size()}};
         if (g.kind == NodeGeometry::Kind::Kernel && nodes[m].surface) {
-          surface_points(*nodes[m].surface, nodes[m].kernel, FrameGrid::seconds(scene.time), scene.reads, grid);
+          const StepScene its = seen_by(scene, m);
+          surface_points(*nodes[m].surface, nodes[m].kernel, FrameGrid::seconds(its.time), its.reads, grid);
           return LocalPath{{}, {}, grid};
         }
         if (g.kind == NodeGeometry::Kind::Trail && nodes[m].trail && nodes[m].trail->baked)
@@ -2217,13 +2266,14 @@ ValueSource& BaseValues::set(std::size_t property) {
 }
 
 void SceneEvaluator::Impl::blank_into(std::int64_t t, EvaluatedScene& scene) const {
-  scene.time = t;
   // A property no node sets, animates or reads keeps the blank node's unset value:
   // no row visit or evaluation per frame: it has no step (its storage is copied with the node).
   scene.nodes.assign(nodes.size(), blank);
   scene.reads.assign(read_entries.size(), 0.0);
   scene.has_read.assign(read_entries.size(), 0);
   scene.in_frame.clear();
+  for (DomainState& d : scene.domains) std::fill(d.reads.begin(), d.reads.end(), 0.0);
+  stand_at(scene, t);
 }
 
 EvaluatedScene SceneEvaluator::Impl::blank_scene(std::int64_t t) const {
@@ -2232,10 +2282,13 @@ EvaluatedScene SceneEvaluator::Impl::blank_scene(std::int64_t t) const {
   return scene;
 }
 
-EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t, const Activation& activation) const {
+EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t, const Activation& activation, std::uint32_t d) const {
   EvaluatedScene scene = blank_scene(t);
+  if (!domains.empty()) stand_at(scene, t, activation, d);
   const StepScene view(scene);  // once, not per step
   for (std::size_t s = 0; s < order.size(); ++s) run_step(view, s, t, activation);
+  settle(scene);
+  scene.views.reset();
   return scene;
 }
 
@@ -2243,6 +2296,7 @@ void SceneEvaluator::Impl::evaluate_into(std::int64_t t, EvaluatedScene& scene) 
   blank_into(t, scene);
   const StepScene view(scene);  // once, not per step
   for (std::size_t s = 0; s < order.size(); ++s) run_step(view, s, t, {});
+  settle(scene);
 }
 
 std::unique_ptr<FrameSteps> SceneEvaluator::Impl::take_steps() const {
@@ -2387,7 +2441,7 @@ std::array<double, 4> tight_box(const NodePrep& p, const EvaluatedNode& n) {
 
 /// The picture as `user` paints with it: how it lies, what fades it, and by how much it is blurred.
 EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep& use, std::uint32_t user,
-                          const StepScene& scene) {
+                          const StepScene& scene, const StepScene& definition) {
   EvaluatedPaint g;
   g.source = use.source;
   g.interpolation = use.interpolation;
@@ -2443,7 +2497,7 @@ EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPr
     g.place[k + 1] = a[1] * m[k] + a[3] * m[k + 1] + (k == 4 ? a[5] : 0);
   }
   if (g.place[0] * g.place[3] - g.place[1] * g.place[2] == 0) return g;
-  const auto& sigma = scene.node(use.node)[S::PropertyId::BlurSigma];
+  const auto& sigma = definition.node(use.node)[S::PropertyId::BlurSigma];
   g.sigma = {sigma[0] < 0 ? 0 : sigma[0], sigma[1] < 0 ? 0 : sigma[1]};
   g.kind = EvaluatedPaint::Kind::Soft;
   return g;
@@ -2529,8 +2583,24 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
 std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std::uint32_t i, const EvaluatedNode& n,
                                               const StepScene& scene) {
   auto out = std::make_shared<NodePaints>();
+  // A definition is as it stands at its user's time (own_time.h): this scene's, or that of a view of it.
+  const auto from = [&](const NodePrep::PaintPrep& use, const StepScene& definition) {
+    return use.soft ? picture_of(e, use, i, scene, definition) : gradient_of(use, n, definition);
+  };
   const auto of = [&](const NodePrep::PaintPrep& use) {
-    return use.soft ? picture_of(e, use, i, scene) : gradient_of(use, n, scene);
+    EvaluatedScene& state = scene.state;
+    if (use.seen_from == kHere || scene.reader == state.domain) return from(use, scene);
+    const DomainState& at = e.domain(state, scene.reader);
+    if (use.seen_from == state.domain && at.same_instant(state.domains[use.seen_from])) return from(use, scene);
+    std::vector<std::uint32_t> steps;
+    const auto wants = [&](std::uint32_t node, std::span<const S::PropertyId> ids) {
+      for (S::PropertyId p : ids) steps.push_back(e.clip_graph->steps().position[step_index(node, EvalStep::Kind::Property, p)]);
+    };
+    constexpr S::PropertyId blur[] = {S::PropertyId::BlurSigma};
+    wants(use.node, use.image ? std::span<const S::PropertyId>(kImageProps)
+                    : use.soft ? std::span<const S::PropertyId>(blur) : std::span<const S::PropertyId>(kGradientProps));
+    for (const std::uint32_t s : use.stops) wants(s, kStopProps);
+    return from(use, StepScene(state.views->scene(use.seen_from, at, steps)));
   };
   if (const auto& use = e.nodes[i].fill_paint) out->fill = of(*use);
   if (const auto& use = e.nodes[i].stroke_paint) out->stroke = of(*use);
@@ -2542,6 +2612,14 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
 
 void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::int64_t t,
                                     const Activation& activation, FormulaTable* formulas) const {
+  if (domains.empty() || domain_of[order[s].node] == scene.state.domain) return run_step_at(scene, s, t, activation, formulas);
+  // A node with time of its own, or below one: its step at that time.
+  const DomainState& at = domain(scene.state, domain_of[order[s].node]);
+  run_step_at(scene.seen_from(domain_of[order[s].node]), s, at.time, activation_of(at), nullptr);
+}
+
+void SceneEvaluator::Impl::run_step_at(const StepScene& scene, std::size_t s, std::int64_t t,
+                                       const Activation& activation, FormulaTable* formulas) const {
   const EvalStep& step = order[s];
   const std::size_t i = step.node;
   const NodePrep& p = nodes[i];
@@ -2760,7 +2838,12 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     n.geometry.path = realize_linear_path(from.linear, seconds, scene.reads);
     local_bounds = path_bounds(*n.geometry.path);
   } else if (p.trail) {  // C3 V7: its range at t, O(log clips); its bounds the whole polyline's (trail.h)
-    set_trail_geometry(*p.trail, trail_range(*p.trail, t), n.geometry);
+    // The node it follows may be in another domain: as far as this one sees it to be.
+    std::int64_t reached = t;
+    if (!domains.empty())
+      if (const std::uint32_t d = domain_of[i], of = domain_of[tracks[p.trail->track].node]; of != d)
+        reached = carried(scene.state.domains[d], d, of, *scene.state.views).time;
+    set_trail_geometry(*p.trail, trail_range(*p.trail, reached), n.geometry);
   }
   if (p.morph && !p.morph_prep.data && defer_missing_bakes) {
     // Not baked yet (EvaluatorOptions::defer_missing_bakes): nothing stands in for it, not
@@ -2953,6 +3036,12 @@ std::uint32_t SceneEvaluator::entity(std::uint32_t node) const {
   return node < impl_->nodes.size() ? impl_->nodes[node].entity : 0;
 }
 EvaluatedScene SceneEvaluator::evaluate(std::int64_t flicks) const { return impl_->evaluate(flicks); }
+EvaluatedScene SceneEvaluator::evaluate_as(std::uint32_t node, std::int64_t flicks) const {
+  return impl_->evaluate(flicks, {}, impl_->domains.empty() ? 0 : impl_->domain_of[node]);
+}
+std::int64_t SceneEvaluator::time_of(std::uint32_t node, const EvaluatedScene& scene) const {
+  return impl_->domains.empty() ? scene.time : scene.domains[impl_->domain_of[node]].time;
+}
 void SceneEvaluator::Impl::ties_in(std::int64_t t, InstantState state, ir::Diagnostics& diagnostics) const {
   const Activation activation{t, nullptr, state == InstantState::LeftLimit};
   // A hold this state selects with a tie (ClipIndex::Selection::tie): clips at one
@@ -3035,7 +3124,7 @@ void SceneEvaluator::release_scratch() const {
 }
 
 std::vector<double> SceneEvaluator::surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const {
-  return leaf_values(impl_->nodes[node].kernel, scene.time, scene.reads);
+  return impl_->surface_values(node, scene);
 }
 
 bool SceneEvaluator::fades_as_one(std::uint32_t node) const { return impl_->nodes[node].fades; }

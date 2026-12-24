@@ -29,6 +29,7 @@
 #include "palladion/eval/time.h"
 #include "palladion/eval/trail.h"
 #include "palladion/ir/schema.h"
+#include "own_time.h"
 
 namespace palladion::eval {
 
@@ -218,6 +219,7 @@ class WalkPlan {
       out.sink = sink(*f);
       const std::string_view field = f->name()->string_view();
       if (t.name == "ExprClip" && field == "value") out.params = 1;  // clip-local time
+      if (t.is_node && field == "shown_frame") out.params = 1;       // the frame's number
       // Progress, then the current value's components (C3 AD7), and elapsed seconds (C3 AD13).
       if (t.name == "ProgressClip" && field == "value") out.params = 2, out.with_components = out.captures = true;
       if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
@@ -2617,6 +2619,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   if (!to.order) return false;
   const std::vector<NodeFacts>& facts = to.through;
   bool ok = check_choices(pkg, graph, facts, diagnostics, resources, deferred);
+  ok = check_own_times(pkg, graph, *to.order, diagnostics) && ok;
   // Per expression node, whether it reaches a captured read (C3 AD7: valid only where
   // a clip's start is), in one pass: operands precede their users (validate()).
   std::vector<char> holds_capture;
