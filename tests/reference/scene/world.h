@@ -64,6 +64,15 @@ struct SurfaceImage {
   std::array<double, 4> at(double u, double v) const;
 };
 
+/// Lines of constant u and of constant v on a formula's surface (package.fbs SurfaceLines): ink in the surface.
+struct SurfaceLines {
+  std::array<std::uint32_t, 2> count{};  // evenly over the range that they are counted over, both ends among them
+  double from = 0, to = 1;               // where in that range of u the surface's own begins and ends
+  Vec color;                             // linear
+  double opacity = 1;
+  double width = 0, pixel = 0;  // a line's and a pixel's, as shares of the picture's height
+};
+
 /// What a body is made of, in its own space.
 struct Shape {
   std::vector<Vec> points;
@@ -95,6 +104,7 @@ struct Body {
   Vec emission;
   bool double_sided = false, casts_shadows = true;
   std::vector<SurfaceImage> images;  // color, metalness, roughness, emission and opacity are held to their range after them
+  std::optional<SurfaceLines> lines;
   double cut = 0;                    // where a Cut's alpha is under it there is no surface
 };
 
@@ -252,6 +262,7 @@ class Stage {
 
  private:
   struct Spot;
+  struct Eye;
   /// A body or a card that a ray meets.
   struct Met {
     double at;
@@ -267,11 +278,13 @@ class Stage {
   void put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met>& met) const;
   /// What shows of `met` towards `v`: `opacity` is a card's too, and with `display` only the spot's colour counts. False
   /// where a card has nothing there.
-  bool shown(const Met& met, const Ray& ray, const Vec& v, Spot& spot, double& opacity, bool& display) const;
+  bool shown(const Met& met, const Ray& ray, const Vec& v, const Eye& eye, Spot& spot, double& opacity, bool& display) const;
   /// Adds the light of all that stands along `way`, of so many steps, to `light`, and gives what that lets through.
   double neighbours(const Spot& spot, const Vec& way, const Point& point, std::uint32_t pair, int steps, Vec& light) const;
   Vec lamp_light(const Spot& spot, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const;
-  Spot spot(const Meeting& meeting, const Vec& v) const;
+  Spot spot(const Meeting& meeting, const Vec& v, const Eye& eye) const;
+  /// How much of a formula surface's place the ink of its lines covers.
+  double inked(const Body& body, const std::array<double, 2>& place, const Eye& eye) const;
   Spot spot(const Card& card, const Vec& at, const Vec& color, const Vec& v) const;
   /// The rest of a spot that has its place, normals, colour and lobe.
   void made_of(Spot& spot, const Vec& shading_normal, const Vec& v, double metalness) const;

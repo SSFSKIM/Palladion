@@ -949,6 +949,99 @@ TEST(ExactScene, AFormulaIsItselfAndNotItsTriangles) {
   }
 }
 
+/// A flat board of u and v from 0 to 1.
+class Board : public Formula {
+ public:
+  Board(const Vec& at, const Vec& u, const Vec& v) : at_(at), u_(u), v_(v) {}
+  std::array<Vec, 3> moves(double u, double v) const override { return {at_ + u_ * u + v_ * v, u_, v_}; }
+  At at(double u, double v) const override { return {moves(u, v)[0], unit(cross(u_, v_))}; }
+
+ private:
+  Vec at_, u_, v_;
+};
+/// A black one with white lines, not lit.
+Body board(const Vec& at, const Vec& u, const Vec& v, const SurfaceLines& lines) {
+  auto s = std::make_shared<Shape>();
+  s->formula = std::make_shared<Board>(at, u, v);
+  s->places = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+  for (const auto& p : s->places) s->points.push_back(at + u * p[0] + v * p[1]);
+  s->triangles = {{0, 1, 2}, {0, 2, 3}};
+  return {.name = "board", .shape = s, .color = {}, .display_referred = true, .double_sided = true, .lines = lines};
+}
+
+TEST(ExactScene, LinesOnASurface) {
+  constexpr double kWidth = 0.004;
+  const SurfaceLines white{.color = {1, 1, 1}, .width = kWidth, .pixel = 1e-4};
+  World w;
+  w.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {}}, .height = 1, .shift = {0.1, -0.05}};
+  const auto ink = [](const Stage& s, double x, double y) { return s.see(x, y, 1, Point(1, 0), {}).display.x; };
+  {  // On a floor that goes away from the eye, each line is as wide in the picture wherever it lies.
+    SurfaceLines l = white;
+    l.count = {0, 5};
+    w.bodies = {board({-9, -0.8, -2}, {18, 0, 0}, {0, 0.2, -4}, l)};
+    const Stage stage(w);
+    constexpr int n = 200000;
+    std::array<double, 5> wide{}, middle{};
+    for (int i = 0; i < n; ++i) {
+      const double y = (i + 0.5) / n;
+      if (!(ink(stage, 0.5, y) > 0.5)) continue;
+      const double up = 0.55 - y, v = (0.8 + 2 * up) / (0.2 - 4 * up);
+      const std::size_t k = std::size_t(std::clamp(std::lround(v * 4), 0l, 4l));
+      wide[k] += 1.0 / n, middle[k] += y / n;
+    }
+    for (std::size_t k = 0; k < 5; ++k) {
+      const double v = double(k) / 4, y = 0.55 - (-0.8 + 0.2 * v) / (2 + 4 * v), whole = k == 0 || k == 4 ? 0.5 : 1;
+      EXPECT_NEAR(wide[k], kWidth * whole, kWidth * 0.02) << k;
+      if (whole == 1) EXPECT_NEAR(middle[k] / wide[k], y, kWidth * 0.02) << k;
+    }
+  }
+  {  // Counted over more than the surface has, u's lines stand at its start, its middle and its end.
+    SurfaceLines l = white;
+    l.count = {5, 0}, l.from = 0.25, l.to = 0.75;
+    w.camera.shift = {};
+    w.bodies = {board({-0.4, -0.4, -1}, {0.8, 0, 0}, {0, 0.8, 0}, l)};
+    const Stage stage(w);
+    for (const auto& [x, want] : std::initializer_list<std::pair<double, double>>{{0.1 + 0.4 * kWidth, 1}, {0.1 + 0.6 * kWidth, 0}, {0.3, 0}, {0.5 - 0.4 * kWidth, 1}, {0.5 + 0.6 * kWidth, 0}, {0.9 - 0.4 * kWidth, 1}, {0.9 + 0.1 * kWidth, 0}})
+      EXPECT_EQ(ink(stage, x, 0.37), want) << x;
+  }
+  {  // Four widths apart they are half as strong, and where two families cross what shows between one's shows of the other.
+    SurfaceLines l = white;
+    l.count = {101, 101}, l.opacity = 0.5, l.width = 0.8 / 400;
+    w.bodies = {board({-0.4, -0.4, -1}, {0.8, 0, 0}, {0, 0.8, 0}, l)};
+    const Stage stage(w);
+    EXPECT_NEAR(ink(stage, 0.5, 0.5), 0.375, 1e-9);
+    EXPECT_NEAR(ink(stage, 0.5, 0.5 + 0.8 / 200), 0.25, 1e-9);
+    EXPECT_NEAR(ink(stage, 0.5 + 0.8 / 200, 0.5), 0.25, 1e-9);
+    // Those thinner than a pixel by the pixel: at two of them apart they are gone.
+    w.bodies[0].lines->width = 0.8 / 1000, w.bodies[0].lines->pixel = 0.8 / 400;
+    EXPECT_NEAR(ink(Stage(w), 0.5, 0.5 + 0.8 / 200), 0.25, 1e-9);
+    w.bodies[0].lines->pixel = 0.8 / 200;
+    EXPECT_NEAR(ink(Stage(w), 0.5, 0.5 + 0.8 / 200), 0, 1e-9);
+  }
+  {  // In a mirror as wide as so far away, whichever way the mirror stands.
+    SurfaceLines l = white;
+    l.count = {0, 3};
+    for (const double turn : {0.0, 0.3}) {
+      const Vec away{0, -std::sin(turn), -std::cos(turn)}, up{0, std::cos(turn), -std::sin(turn)};  // the mirror's normal is -away
+      Body mirror = quad("mirror", {0, 0, -2}, {9, 0, 0}, up * 9);
+      mirror.color = {1, 1, 1}, mirror.metalness = 1, mirror.roughness = 0;
+      const auto over = [&](const Vec& p) { return p - away * (2 * dot(p, away)); };
+      const Vec middle = over(Vec{0, 0, -5} - Vec{0, 0, -2}) + Vec{0, 0, -2};  // what the eye sees 5 metres ahead
+      w.bodies = {mirror, board(middle - over({3, 1, 0}), over({6, 0, 0}), over({0, 2, 0}), l)};
+      w.steps = 1;
+      const Stage stage(w);
+      double wide = 0, middle_of = 0;
+      constexpr int n = 40000;
+      for (int i = 0; i < n; ++i) {
+        const double y = 0.45 + 0.1 * (i + 0.5) / n, light = stage.see(0.5, y, 1, Point(1, std::uint32_t(i)), {}).light.x;
+        wide += light * 0.1 / n, middle_of += light * y * 0.1 / n;
+      }
+      EXPECT_NEAR(wide, kWidth, kWidth * 0.05) << turn;
+      EXPECT_NEAR(middle_of / wide, 0.5, kWidth * 0.1) << turn;
+    }
+  }
+}
+
 TEST(ExactScene, AnEdgeUnderAnOverlay) {
   // Root I4's own case: a pixel half white and half black, half under an opaque white sheet. 128 with the sheet over the
   // white half, 255 with it over the black one. Then a half-open sheet over a third of it, by I4's formula.

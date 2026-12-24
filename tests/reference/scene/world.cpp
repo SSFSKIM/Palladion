@@ -287,6 +287,19 @@ double Stage::opacity(const Body& body, const Meeting& m) const {
   return std::clamp(o, 0.0, 1.0);
 }
 
+/// From where a thing is seen, for what has its size in the picture: the camera, or behind mirrors its image in them.
+struct Stage::Eye {
+  Vec at, x, y, z;  // it looks along -z
+  /// Its image in a mirror at `p` that throws what comes along `in` on along `out`, both unit.
+  Eye mirrored(const Vec& p, const Vec& in, const Vec& out) const {
+    const Vec turn = out - in;
+    const double much = dot(turn, turn);
+    if (!(much > 0)) return *this;
+    const auto over = [&](const Vec& d) { return d - turn * (2 * dot(d, turn) / much); };
+    return {p + over(at - p), over(x), over(y), over(z)};
+  }
+};
+
 /// A point of a surface as its light needs it.
 struct Stage::Spot {
   Vec at;       // where rays start: on the viewer's side, off the surface by rounding's reach
@@ -304,6 +317,7 @@ struct Stage::Spot {
   std::uint32_t body = ~0u;  // or it is of a card
   std::array<double, 2> place{};  // a formula's parameters
   Vec color, emission;
+  Eye eye;  // that sees it
 
   Vec mirrored(const Vec& l) const {  // F D V n·l times B
     const double shape = lobe().shape(v, nv, l);
@@ -510,10 +524,10 @@ void Stage::put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met
     for (std::size_t j = i; j && met[j].at <= met[j - 1].at * (1 + kSame) && above(met[j], met[j - 1]); --j) std::swap(met[j], met[j - 1]);
 }
 
-bool Stage::shown(const Met& m, const Ray& ray, const Vec& v, Spot& s, double& opacity, bool& display) const {
+bool Stage::shown(const Met& m, const Ray& ray, const Vec& v, const Eye& eye, Spot& s, double& opacity, bool& display) const {
   if (!m.card) {
     opacity = m.opacity, display = world_.bodies[m.of].display_referred;
-    s = spot(m.surface, v);
+    s = spot(m.surface, v, eye);
     return true;
   }
   const Card& card = world_.cards[m.of];
@@ -522,7 +536,7 @@ bool Stage::shown(const Met& m, const Ray& ray, const Vec& v, Spot& s, double& o
   opacity = std::min(paint.alpha, 1.0), display = card.display_referred;
   const Vec color = decode(held(paint.color / paint.alpha));
   if (display) s.color = color;
-  else s = spot(card, ray.from + ray.along * m.at, color, v);
+  else s = spot(card, ray.from + ray.along * m.at, color, v), s.eye = eye;
   return true;
 }
 
@@ -544,11 +558,12 @@ double Stage::neighbours(const Spot& s, const Vec& way, const Point& point, std:
   });
   put_cards(ray, end, true, met);
   double left = 1;
+  const Eye eye = s.eye.mirrored(s.at, -s.frame.out(s.v), way);
   for (std::size_t i = 0; i < met.size() && left > 0; ++i) {
     double opacity;
     bool display;
     Spot y;
-    if (!shown(met[i], ray, -way, y, opacity, display)) continue;
+    if (!shown(met[i], ray, -way, eye, y, opacity, display)) continue;
     // What is not lit by the scene has white at 1 after the exposure.
     light += (display ? y.color / world_.camera.exposure() : y.emission + shade(y, point, k, {}, steps)) * (left * opacity);
     left *= 1 - opacity, k += 2 + std::uint32_t(world_.lamps.size());
@@ -625,8 +640,42 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
   return out;
 }
 
+double Stage::inked(const Body& body, const std::array<double, 2>& place, const Eye& eye) const {
+  const SurfaceLines& lines = *body.lines;
+  const Shape& shape = *body.shape;
+  const auto moves = shape.formula->moves(place[0], place[1]);
+  const Vec to = body.place.point(moves[0]) - eye.at;
+  // How the place in the picture, in its heights, changes with u and with v.
+  const double depth = world_.camera.perspective ? -dot(to, eye.z) : 1, x = dot(to, eye.x) / depth, y = dot(to, eye.y) / depth;
+  std::array<std::array<double, 2>, 2> by{};
+  for (std::size_t k = 0; k < 2; ++k) {
+    const Vec d = body.place.direction(moves[1 + k]);
+    const double nearer = world_.camera.perspective ? dot(d, eye.z) : 0, size = depth * world_.camera.height;
+    by[k] = {(dot(d, eye.x) + x * nearer) / size, (dot(d, eye.y) + y * nearer) / size};
+  }
+  const double area = std::fabs(by[0][0] * by[1][1] - by[0][1] * by[1][0]);
+  double clear = 1;
+  for (std::size_t k = 0; k < 2; ++k) {
+    if (!lines.count[k]) continue;
+    const double low = shape.domain[2 * k], own = shape.domain[2 * k + 1] - low, counted = k ? 1 : lines.to - lines.from;
+    const double at = (k ? 0 : lines.from) + (place[k] - low) / own * counted;
+    const double many = lines.count[k] - 1.0, nearest = many > 0 ? std::clamp(std::round(at * many), 0.0, many) / many : 0;
+    // A step across the picture that changes `at` the fastest changes it so much.
+    const double fast = std::hypot(by[1 - k][0], by[1 - k][1]) * std::fabs(counted / own);
+    if (!(std::fabs(at - nearest) * area <= lines.width / 2 * fast)) continue;
+    // Lines that lie close together in the picture fade before they would run into each other.
+    double here = 1;
+    if (many > 0) {
+      const double t = std::clamp((area / (many * fast * std::max(lines.width, lines.pixel)) - 2) / 4, 0.0, 1.0);
+      here = t * t * (3 - 2 * t);
+    }
+    if (here > 0) clear *= 1 - here;
+  }
+  return 1 - clear;
+}
+
 /// The point of a surface that `v` looks at.
-Stage::Spot Stage::spot(const Meeting& hit, const Vec& v) const {
+Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const {
   const Body& body = world_.bodies[hit.body];
   const Shape& shape = *body.shape;
   const auto& corner = shape.triangles[hit.triangle->index];
@@ -671,7 +720,7 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v) const {
   const double side = dot(g, v) < 0 ? -1 : 1;
   g = g * side, n = n * side;
 
-  s.body = hit.body, s.at = p + g * (1e-9 * (1 + largest(p))), s.g = g, s.kept = lobes_[hit.body].get();
+  s.eye = eye, s.body = hit.body, s.at = p + g * (1e-9 * (1 + largest(p))), s.g = g, s.kept = lobes_[hit.body].get();
   s.color = body.palette ? body.palette->color(value, body.color) : shape.colors.empty() ? body.color : body.color * mixed(shape.colors);
   s.emission = body.emission;
   double metalness = body.metalness;
@@ -684,6 +733,7 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v) const {
     else if (i.kind == Kind::Occlusion) s.shaded = 1 - i.strength * (1 - t[0]);
     else if (i.kind == Kind::MetalRoughness) s.own.emplace(std::clamp(body.roughness * t[1], 0.0, 1.0), *widths_), metalness *= t[2];
   }
+  if (body.lines) s.color += (body.lines->color - s.color) * (body.lines->opacity * inked(body, s.place, eye));
   // The matte part alone takes it as stated: brighter than white, or outside sRGB's primaries (made_of).
   if (body.display_referred) s.color = held(s.color);
   s.emission = {std::max(s.emission.x, 0.0), std::max(s.emission.y, 0.0), std::max(s.emission.z, 0.0)};
@@ -756,7 +806,7 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
     double opacity;
     bool display;
     Spot s;
-    if (!shown(m, seen, v, s, opacity, display)) continue;
+    if (!shown(m, seen, v, Eye{cam.place.at, cam.place.x, cam.place.y, cam.place.z}, s, opacity, display)) continue;
     const double share = left * opacity;
     if (display) out.display += s.color * share;
     else {

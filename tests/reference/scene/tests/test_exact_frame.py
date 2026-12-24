@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
-from palladion.core import Camera, ColorBy, ImagePaint, Light, PaintUse, Path, Surface
+from palladion.core import Camera, ColorBy, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
 from palladion.core.nodes import SurfaceMap
 from palladion.ir import schema_fb as fb
 
@@ -366,3 +366,28 @@ def test_the_lens(tmp_path):
     first, last = math.floor(20.5 - radius), math.ceil(20.5 + radius)
     assert np.all(picture[:, :first] == 0) and np.allclose(picture[:, last:], lit, atol=1e-3)
     assert np.all(picture[:, first + 1:last - 1] > 0.01) and np.all(picture[:, first + 1:last - 1] < lit - 1e-3)
+
+
+def test_lines_on_a_surface(tmp_path):
+    # The middle one of three, through the middle of the picture: black and 2 of its 18 rows wide, then red, half there and 1
+    # wide over halves of two rows.
+    def ruled(**kw):
+        s = Surface(lambda u, v: (u, v, 0 * u), u_range=(-9, 9), v_range=(-9, 9), samples=3, key="formula", **kw)
+        s.base_color, s.roughness = (0.5, 0.5, 0.5), 1.0
+        return s
+
+    lit = encoded(0.5 * 2 / math.pi)
+    _, picture, _ = draw(tmp_path, ruled(lines=SurfaceLines(3, 0, (0.0, 0.0, 0.0), 1.0, 8 / 9)), sun(), camera(), size=WIDE)
+    assert np.allclose(picture[:, 15:17], 0, atol=1e-3)  # 2 of 18 pixels wide
+    assert np.allclose(picture[:, :15], lit, atol=1e-4) and np.allclose(picture[:, 17:], lit, atol=1e-4)
+    _, picture, _ = draw(tmp_path, ruled(lines=SurfaceLines(0, 3, (1.0, 0.0, 0.0), 0.5, 8 / 18)), sun(), camera(), size=WIDE)
+    ink = encoded((0.5 * 0.5 + 0.5) * 2 / math.pi), encoded(0.5 * 0.5 * 2 / math.pi)
+    decoded = lambda x: ((x + 0.055) / 1.055) ** 2.4
+    want = [encoded((decoded(lit) + decoded(i)) / 2) for i in ink]
+    assert np.allclose(picture[8:10, :, 0], want[0], atol=1e-3) and np.allclose(picture[8:10, :, 1], want[1], atol=1e-3)
+    part = ruled(lines=SurfaceLines(3, 0, (0.0, 0.0, 0.0), 1.0, 8 / 9))
+    part.trim_start, part.trim_end = 0.0, 0.25  # its own end, which the picture does not show, is no line's place
+    _, picture, _ = draw(tmp_path, part, sun(), camera(), size=WIDE)
+    assert np.allclose(picture, lit, atol=1e-4)
+    run, _, _ = draw(tmp_path, ruled(lines=SurfaceLines(3, 0, (0.0, 0.0, 0.0), 1.0, 0.1)), sun(), camera(), options=("--grid",))
+    assert run.returncode == 3 and "--grid" in run.stderr

@@ -402,7 +402,6 @@ const std::map<std::string, std::string>& may_leave_out() {
       {"card", "2D in the world"},
       {"mirrored-card", "with --mirror neighbours: 2D in the world as surfaces mirror it"},
       {"curve-in-space", "lines in the world that face the viewer"},
-      {"surface-lines", "surfaces with lines of constant u and v"},
       {"frame-effect", "shaders over the whole frame"},
   };
   return kinds;
@@ -578,7 +577,6 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
-        if (surface.lines() && (surface.lines()->u() || surface.lines()->v())) not_drawn("surface-lines");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
         if (!drawn) break;
@@ -596,6 +594,12 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const schema::ColorBy* by = surface.color_by();
         if (by) body.palette = palette_of(*by, m[PropertyId::ColorByShare][0], *package.package(), i);
         body.node = i, body.place = place;
+        if (const schema::SurfaceLines* l = surface.lines(); l && formula) {
+          if (choices.grid) throw Refused("--grid, of a surface with lines");
+          const double height = scene.frame_size()->y();
+          body.lines = SurfaceLines{.count = {l->u(), l->v()}, .from = e[PropertyId::TrimStart][0], .to = e[PropertyId::TrimEnd][0], .color = decode(vec(l->color())),
+                                    .opacity = l->opacity(), .width = l->width() / height, .pixel = 1.0 / choices.height};
+        }
         if (formula) formulas.push_back({i, world.bodies.size()});  // once the camera is known
         else {
           const bool numbers = by && by->value() != schema::SurfaceValue::Vertex;
