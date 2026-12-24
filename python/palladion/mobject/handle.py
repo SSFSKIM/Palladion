@@ -239,7 +239,7 @@ class Mobject(Placement, StyleMixin):
         _guard_edit(self, membership=True)
         MEMBERSHIP[0] += 1  # before and after: a read in between keys on neither count
         note_change(self)
-        if _EMITTING[0]:
+        if _EMITTING[0] and not _QUIET[0]:  # what is settling works on copies of its own
             raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
                                "written; members (an equation's glyphs) are declared before emission starts, at "
                                "the hand-over, so every clip written after sees them: what needs them asks there")

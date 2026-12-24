@@ -70,10 +70,11 @@ struct ValueSource {
 struct OutlineMemo {
   std::once_flag places_once, once;
   std::atomic<bool> made[2] = {false, false};
-  std::array<double, 6> way{};  // the drawing node's place in the plane at the start, SVG order
+  std::array<double, 6> way{};  // the place in the plane it is made in (reads.h outline_place) at its start, SVG order
   struct End {
     std::array<double, 2> move{};
     std::vector<std::array<double, 6>> ways;  // its node's place there: one, or one for each of a Glyph's items
+    std::array<double, 6> own{};  // of a drawing of the outline's own node: its place where `ways` are, in its parent
     std::vector<double> points;               // in Manim's layout, in the drawing node's coordinates
     std::vector<std::uint32_t> pieces;
   } ends[2];

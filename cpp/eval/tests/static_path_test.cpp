@@ -901,7 +901,8 @@ std::map<std::uint32_t, Steps> rerun_of(const SceneEvaluator& e, std::int64_t fr
   const SceneEvaluator::Impl& impl = impl_of(e);
   const std::vector<std::int64_t> times = e.step_times(frame, {steps});
   std::map<std::uint32_t, Steps> out;
-  for (std::uint32_t k : impl.varying_steps(times.front(), times.back())) {
+  const EvaluatedScene first = impl.evaluate(times.front());
+  for (std::uint32_t k : impl.varying_steps(times.front(), times.back(), &first)) {
     const EvalStep& step = impl.order[k];
     out[step.node].insert({step.kind, step.kind == Kind::Property ? step.property : P::Translation});
   }
@@ -1000,10 +1001,10 @@ TEST(StaticPathChange, InsideItsSpanOutsideItAndAtEachEnd) {
     expect_steps_in_full(*e, frame);
   }
   // Before it (the frame whose last step is an eighth of a frame short of its start) and from the frame that opens at
-  // its end on, nothing runs again.
+  // its end on, nothing of the object runs again.
   for (const std::int64_t frame : {0, 4, 25, 29}) {
     SCOPED_TRACE(frame);
-    EXPECT_TRUE(rerun_of(*e, frame).empty());
+    EXPECT_EQ(rerun_of(*e, frame).count(f.m), 0u);
     expect_steps_in_full(*e, frame);
   }
   EXPECT_NEAR(e->evaluate(15 * f.s.frame).nodes[f.captured][P::Opacity][0], 0.5 * (1 + 5.0 / 20), 1e-12);

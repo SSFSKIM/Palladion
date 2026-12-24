@@ -67,7 +67,7 @@ class ReplacementTransform(Morphing):
             self.mobject, "_draw_change", None)
         between = Mobject(CoreGroup(type_name="Between"))
         own = None if draw is None else draw(self, between.node)
-        self.__dict__.update(_own_changes=own, _between=None if own is None else between)
+        self.__dict__.update(_own_changes=own, _between=None if own is None else between, _changes_shape=own is None)
 
     def changes(self) -> list:
         return [] if self._own_changes is None else self._own_changes()

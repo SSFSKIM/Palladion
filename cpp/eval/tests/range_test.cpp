@@ -1376,7 +1376,7 @@ TEST(RangeRefusals, AStepClipInTheChainIsNamedWithTheChain) {
 TEST(RangeEvaluator, AChangeOfShapeIsEnclosedBeforeItsBake) {
   // At layout no outline is baked yet, and the evaluator makes each it needs: the boxes and footprint of an object that
   // changes its shape, of its group, and of what reads its box, hold what the built package draws at every instant, and
-  // a value a clip takes once from its box is that one. A read of one drawing alone is refused by name.
+  // a value a clip takes once from its box is that one; and so does what reads the box of one of its drawings alone.
   Package s;
   const auto iv = s.frames(20), after = s.frames(5);
   const auto now = s.frames(0);
@@ -1434,6 +1434,12 @@ TEST(RangeEvaluator, AChangeOfShapeIsEnclosedBeforeItsBake) {
         }
       }
     }
+    const auto one = r->property(by_one, P::Translation, 0, t0, t1, d);
+    ASSERT_TRUE(one) << messages(d);
+    for (int i = 0; i <= 16; ++i) {
+      const double x = e->evaluate(std::min(t0 + (t1 - t0) * i / 16, t1 - 1)).nodes[by_one][P::Translation][0];
+      EXPECT_TRUE(one->lo <= x && x <= one->hi) << x;
+    }
   }
   // Exactly the square before the change, and near the drawing over a frame of it.
   ir::Diagnostics d;
@@ -1441,9 +1447,6 @@ TEST(RangeEvaluator, AChangeOfShapeIsEnclosedBeforeItsBake) {
   ASSERT_TRUE(before && during) << messages(d);
   EXPECT_NEAR(before->max()[0], 1, 1e-9);
   EXPECT_LT(during->max()[0], e->evaluate(11 * f).nodes[m].bounds.max[0] + 1);
-  ir::Diagnostics one;
-  EXPECT_FALSE(r->property(by_one, P::Translation, 0, 10 * f, 11 * f, one));
-  EXPECT_NE(messages(one).find("one drawing"), std::string::npos) << messages(one);
 }
 
 TEST(RangeExprPath, ATrackerShearsAFillBetweenFramesAndItsBoxDrivesOtherPoints) {

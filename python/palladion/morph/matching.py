@@ -120,7 +120,7 @@ straight).
 from __future__ import annotations
 
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -272,6 +272,7 @@ class TransformMatchingShapes(ManimAnimation):
     # The inner morphs and copies declare their presence at hand-over.
     # An item-time re-key would leave that declaration on the old parts.
     _requires_authored_family = True
+    _changes_shape = True
 
     key_map = ScoreValue()
     _member = ScoreValue()
@@ -520,13 +521,18 @@ class TransformMatchingShapes(ManimAnimation):
         return self._morph._writes_own_clips()
 
     def changes(self):
-        out = [c for a in self._ready()[1] for c in a.changes()]
+        out = []
+        for a in self._ready()[1]:  # what fades in is in Manim a copy: the target itself comes on at the end, or is there
+            its = a.changes()
+            out += its if not isinstance(a, FadeIn) else [
+                replace(c, tween=None, finish=lambda cur: cur) for c in its if not self._shows(c.node)]
         for a in self._pieces():  # the target's own pieces, which its copy stands for until then
             out += [Change(n, "opacity", lambda p, cur: (0.0,), finish=lambda cur: cur)
                     for n in family_nodes_outermost(a.target_mobject)]
         return out
 
     def _plan(self, compiler) -> None:
+        self._shows = lambda node: compiler.shapes.stage.shows(self, node)
         if self._ready()[0]:
             self._morph._plan_as(compiler, self)
         else:

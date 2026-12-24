@@ -21,18 +21,22 @@
 # transform.
 # C3 with C2 (schema 46 with 42 and 43): a picture is what a node's place holds, so one that stands beside another is in that one's
 # groups and pictures with the fades of those it leaves (groups.h; writer.cpp make_content; the graph's picture waits).
-frame_snapshot.cpp	e99f066b70e845f1ff1e92f165f916e1
-static_path.cpp	6719215c7b42dc4cde2d622b13708cbd
-read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
+# C3 (schema 49; N1's read of it is owed): Morph is gone, and with it a style from a bake. A PathSwitch and a Glyph draw one of
+# several sources, each with a look of its own: the writers, the memo's key and the reach of a stroke take the drawn one's
+# (SourcePrep, NodePrep::drawn). A box of one drawing (Read.drawing) waits for what that drawing reads. After its span a
+# change reruns nothing in the evaluator, where varies.cpp still runs its geometry step, whose memo gives the held path.
+frame_snapshot.cpp	933ba93908ef4c8bf7db408b04e9e23c
+static_path.cpp	751c03054bd024a24d49856c6f713d55
+read_dependencies	69a961e6d7b4c9be44d60e1d2b03100e
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
 # C2 read (schema 42): a box read counts its group's content, no clip or mask of it; both regions take content_of.
-facts_through_reads	3007718338d95498b6e17a0c6cad8901
+facts_through_reads	cbd4d791d51709da75a192b59cca3425
 # N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
 # and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
-read_graph	867780739821f0be1aa3638233f81187
-point_frames	9627fd6f8811129b3784611e7effeac3
+read_graph	e3a317c301caa23b5ebbb8b0730b0716
+point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # N1 D2 read (#619): the opened scene fixes the curve's range and cuts for the node.
@@ -41,6 +45,6 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # State::run), and one it does not runs as it did, so the memo's key and value stand; the narrowing keys a held path
 # by that same key once it holds (Writer::identity_of).
 # D2 read (#811, schema 40): both also give the box a gradient lies in, which the memo and the worker carry.
-run_geometry	6377688c25fea417751b415c2fef8ddf
-run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
+run_geometry	e98666506fc40ddc61da6542beca6484
+run_step's geometry case	1f5a85134a96589d5b61ce1b2c1fa3b3
 warp	4f932bc16783ca59422dd96c69fcdee8

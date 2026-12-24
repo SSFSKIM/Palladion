@@ -322,8 +322,15 @@ void read_targets(const schema::Composition& comp, const schema::Read& read,
                   std::span<const std::vector<std::uint32_t>> children, std::span<const std::uint32_t> frames,
                   std::vector<ReadTarget>& out);
 
-/// Appends what an outline the build captures is made from, but for what its ends' moves read: its ends, in the frame
-/// they are taken in, and the place there of `node`, which draws it.
+/// The node whose place at its start an outline captured for `node` is made in (OutlineCapture.place).
+inline std::uint32_t outline_place(std::uint32_t node, const schema::OutlineCapture& capture) {
+  return capture.place() == kNone ? node : capture.place();
+}
+/// Whether `end`, one that is the drawing node `n`'s own, may draw an item of a Glyph that does not stand where the
+/// Glyph's outlines do, in the place of its item 0. Every other end of a node's own is in its coordinates as it is.
+bool own_end_apart(const schema::Node& n, const schema::OutlineEnd& end);
+/// Appends what an outline the build captures for `node` is made from, but for what its ends' moves read: its ends, in
+/// the frame they are taken in, and there the place it is made in (outline_place).
 void outline_targets(const schema::Composition& comp, std::uint32_t node, const schema::OutlineCapture& capture,
                      std::span<const std::vector<std::uint32_t>> children, std::span<const std::uint32_t> frames,
                      std::vector<ReadTarget>& out);
