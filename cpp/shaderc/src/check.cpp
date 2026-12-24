@@ -71,11 +71,69 @@ Bits frame_colour(std::uint32_t x, std::uint32_t y, std::uint32_t kind) {
   return o;
 }
 constexpr std::uint32_t kColours = 6;
+
+/// A point of some surface: on one of a hand's size or a mountain's, in the scene's middle or far from it, flat or bent, seen from
+/// before or nearly from its edge, from close by or so far that a pixel covers much of it.
+struct Point3 {
+  std::array<std::uint32_t, kPointWords> words{};
+  std::string where;
+};
+Point3 surface_point(std::uint32_t k, std::uint32_t reads) {
+  using V = std::array<float, 3>;
+  Random r{hashed(k, 3, 9)};
+  const auto side = [&] { return 2 * r.unit() - 1; };
+  const auto unit = [&]() -> V {
+    for (;;) {
+      const V v = {side(), side(), side()};
+      if (const float n = std::hypot(v[0], v[1], v[2]); n > 0.1f && n < 1) return {v[0] / n, v[1] / n, v[2] / n};
+    }
+  };
+  const auto dot = [](V a, V b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  const auto times = [](V a, float s) { return V{a[0] * s, a[1] * s, a[2] * s}; };
+  const auto plus = [](V a, V b) { return V{a[0] + b[0], a[1] + b[1], a[2] + b[2]}; };
+  const auto made_unit = [&](V v) { return times(v, 1 / std::sqrt(dot(v, v))); };
+  const auto across = [&](V v, V n) { return plus(v, times(n, -dot(v, n))); };  // the part of it square to n
+  static constexpr float kSizes[] = {1, 0.05f, 10, 1000}, kSteps[] = {0.002f, 0.05f, 0.0001f, 0.7f};
+  const float size = kSizes[k % 4], step = size * kSteps[(k / 4) % 4];
+  Point3 p;
+  std::uint32_t at = 0;
+  const auto put = [&](std::initializer_list<float> v) { for (const float x : v) p.words[at++] = bits(x); };
+  const auto put3 = [&](V v) { put({v[0], v[1], v[2]}); };
+  V flat = unit();
+  if (k % 3 == 0) flat = {0, 0, k % 2 ? -1.0f : 1.0f};
+  const V x = times(across(unit(), flat), step), y = times(across(unit(), flat), step), bent = k % 3 == 1 ? made_unit(plus(flat, times(unit(), 0.2f))) : flat;
+  const V eye = k % 7 == 6 ? made_unit(plus(across(unit(), flat), times(flat, 1e-3f))) : made_unit(plus(flat, times(unit(), 0.9f)));
+  const V own = k ? V{side() * size, side() * size, side() * size} : V{0, 0, 0};
+  put3(k ? V{side() * size, side() * size, side() * size} : V{0, 0, 0}), put3(x), put3(y);
+  put3(own), put3(x), put3(y);
+  const float turn = k % 3 == 1 ? 0.05f : 0;
+  put3(bent), put3(times(across(unit(), bent), turn)), put3(times(across(unit(), bent), turn));
+  put3(flat), put3(eye);
+  p.words[at++] = k % 4 != 3;
+  if (reads & 1) {
+    const float u = k == 1 ? 1 : k ? 3 * r.unit() - 1 : 0, v = k == 1 ? 1 : k ? 3 * r.unit() - 1 : 0, s = k % 7 == 5 ? 0 : kSteps[(k / 4) % 4];
+    put({u, v, side() * s, side() * s, side() * s, side() * s});
+  }
+  at = kPointUv2;
+  if (reads & 2) put({k == 1 ? 1 : r.unit(), k == 1 ? 1 : r.unit(), side() * step, side() * step, side() * step, side() * step});
+  at = kPointColor;
+  if (reads & 4) put({r.unit(), r.unit(), r.unit(), k % 2 ? 1 : r.unit()});
+  at = kPointValue;
+  if (reads & 8) put({k ? 10 * side() : 0});
+  at = kPointTangent;
+  if (reads & 1 && k % 2) {
+    put3(made_unit(across(unit(), bent)));
+    put({k % 4 == 1 ? 1.0f : -1.0f});
+  }
+  p.where = "at (" + shown(own[0]) + ", " + shown(own[1]) + ", " + shown(own[2]) + ") of a surface's own space";
+  if (reads & 1) p.where += ", (u, v) (" + shown(real(p.words[kPointUv])) + ", " + shown(real(p.words[kPointUv + 1])) + ")";
+  return p;
+}
 constexpr std::uint32_t kLeastFilm = 360;  // rows of the smallest film
 
 class Shader {
  public:
-  explicit Shader(const wire::CheckT& q) : q_(q), block_(block_of(q.fields, !q.passes.empty())) {
+  explicit Shader(const wire::CheckT& q) : q_(q), block_(block_of(q.fields, !q.passes.empty(), q.point == kMaterial)) {
     std::vector<std::uint32_t> words(q.examined.size() / 4);
     std::memcpy(words.data(), q.examined.data(), words.size() * 4);
     Fault why;
@@ -102,7 +160,7 @@ class Shader {
                           {}});
   }
   explicit operator bool() const { return runner_ != nullptr; }
-  bool effect() const { return q_.point != kDataTexel; }
+  bool effect() const { return q_.point == kFrameEffect || q_.point == kFrameFilter; }
 
   /// The textures and samplers of one moment, for what runs after.
   void give(const wire::CheckValuesT& moment) {
@@ -156,15 +214,20 @@ class Shader {
   }
   std::uint64_t spent() const { return spent_; }
 
-  /// Its steps are with those of the textures it had made.
+  /// Its steps are with those of the textures it had made. `x` of a material: which point.
   Outcome at(const std::vector<std::uint32_t>& words, std::uint32_t reach, std::uint32_t x, std::uint32_t y, std::uint32_t colour) {
     std::vector<std::uint32_t> push(block_.leaves());
-    push[2] = q_.width;  // the region: the whole
-    push[3] = q_.height;
-    push[4] = q_.width;
-    push[5] = q_.height;
-    push[6] = q_.seed;
-    push[7] = reach;
+    if (block_.material) {
+      std::ranges::copy(surface_point(x, q_.reads).words, push.begin());
+      x = y = 0;
+    } else {
+      push[2] = q_.width;  // the region: the whole
+      push[3] = q_.height;
+      push[4] = q_.width;
+      push[5] = q_.height;
+      push[6] = q_.seed;
+      push[7] = reach;
+    }
     std::copy_n(words.begin(), std::min<std::size_t>(words.size(), block_.words), push.begin() + block_.wrapper_words());
     for (std::uint32_t k = 0; k < block_.handles; ++k) push[block_.handles_from() + 2 * k] = k;
     push[block_.handles_to()] = 0xffffu;
@@ -329,6 +392,8 @@ class Check {
     // The corners and the middle, then anywhere; each on another colour.
     std::vector<std::array<std::uint32_t, 2>> places = {{q_.width / 2, q_.height / 2}, {0, 0}, {q_.width - 1, q_.height - 1}, {q_.width - 1, 0}, {0, q_.height - 1}};
     while (places.size() < 40) places.push_back({random_.below(q_.width), random_.below(q_.height)});
+    if (q_.point == kMaterial)
+      for (std::uint32_t k = 0; k < places.size(); ++k) places[k] = {k, 0};
     const bool any = std::any_of(q_.fields.begin(), q_.fields.end(), [](const auto& f) { return f->ranged; });
     // Every moment at a few places before any at more, and the ranges have a part of the steps for themselves.
     most_ = any ? kAllSteps / 4 * 3 : kAllSteps;
@@ -464,7 +529,7 @@ class Check {
     const Outcome o = shader_.at(words, reach, p[0], p[1], colour);
     out_->steps += o.steps;
     ++out_->runs;
-    const std::string where = "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
+    const std::string where = q_.point == kMaterial ? surface_point(p[0], q_.reads).where + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
                               std::to_string(q_.height) + (shader_.effect() && colour < kColours ? ", on the colour " + colour_text(p, colour) : "") + (with.empty() ? "" : ", with " + with);
     judge(o, where, shader_.effect());
   }

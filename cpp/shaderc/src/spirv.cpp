@@ -530,6 +530,22 @@ std::vector<std::set<Pointer>> pointers(const Module& m, const Given& given) {
   return std::move(s).pointers();
 }
 
+std::vector<bool> pushed_leaves_read(const Module& m, const Given& given) {
+  std::vector<bool> read;
+  const auto to = pointers(m, given);
+  for (const Instruction& i : m.instructions) {
+    if (i.op != spv::OpLoad) continue;
+    for (const Pointer& p : to[m.operands(i)[0]]) {
+      const Instruction& v = m.instructions[std::size_t(m.where[p.variable])];
+      if (m.operands(v)[0] != spv::StorageClassPushConstant) continue;
+      read.resize(std::max<std::size_t>(read.size(), m.types[m.types[v.type].of].leaves));
+      for (std::uint32_t k = 0; k < m.types[i.type].leaves; ++k) read[p.leaf + k] = true;
+    }
+  }
+  read.resize(std::max<std::size_t>(read.size(), given.handles_to));
+  return read;
+}
+
 std::vector<std::uint32_t> shipped(const Module& m, bool differ) {
   using namespace spv;
   static const std::set<std::uint32_t> talk = {OpLine, OpNoLine, OpString, OpSource, OpSourceContinued, OpSourceExtension, OpName, OpMemberName, OpModuleProcessed};

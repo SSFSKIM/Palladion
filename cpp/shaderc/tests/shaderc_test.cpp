@@ -599,6 +599,89 @@ TEST(ShadercPasses, EachPassIsRunOnWhatTheOneBeforeItWrote) {
   EXPECT_GT(runs, 20u);
 }
 
+// ---- A surface's material ----
+
+std::string material(const std::string& body, const std::string& fields = "float x;", const std::string& reads = "0", const std::string& outside = "") {
+  return "import palladion.shader;\n" + outside + "struct E : ISurfaceMaterial {\n    struct Params { " + fields + " };\n    static const uint reads = " + reads + ";\n    static Material eval(Params p, MaterialPoint at) {\n" +
+         body + "\n    }\n};\n";
+}
+std::unique_ptr<wire::ReplyT> surface(const std::string& text, bool metal = false) {
+  auto q = compile(text, "E", false, metal);
+  q.compile->material = true;
+  return client().ask(q);
+}
+std::string surface_says(const std::string& text, std::vector<std::uint32_t> words = {bits(1)}) {
+  const auto r = surface(text);
+  if (!r->compiled || r->compiled->codes.empty()) return "does not compile: " + (r->compiled ? said(r->compiled->messages) : "");
+  auto q = check(*r->compiled, std::move(words));
+  q.check->reads = r->compiled->reads;
+  const auto c = client().ask(q);
+  EXPECT_EQ(c->ended, wire::Ended::Well);
+  EXPECT_GE(c->checked ? c->checked->runs : 0, 1u);
+  return c->checked ? said(c->checked->messages) : "no answer";
+}
+
+TEST(Shaderc, AMaterialCompilesForBothTargets) {
+  // More textures than a pushed block has room for, a normal map, and a function of its own that takes the point.
+  std::string fields = "float x; [Color] float3 ink; Sampler s;", sum;
+  for (int k = 0; k < 20; ++k) fields += " Tex2D t" + std::to_string(k) + ";", sum += " + p.t" + std::to_string(k) + ".SampleGrad(p.s, at.uv, at.uvX, at.uvY)";
+  const auto r = surface(material("        if (at.front && worn(at) > 0.5) return metalRough(p.ink, 1.0, 0.2);\n        return metalRough((at.sample(p.t0, p.s)" + sum +
+                                      ").rgb / 21.0, 0.0, p.x).withNormal(at.tangentNormal(at.sample(p.t1, p.s).xyz * 2.0 - 1.0)).emitting(at.own);",
+                                  fields, "kReadsUv | kReadsUv2", "float worn(MaterialPoint at) { for (int k = 0; k < 4; ++k) if (at.uv2.x * k > 2.0) return 0.0; return at.own.x; }\n"),
+                         true);
+  ASSERT_TRUE(r->compiled);
+  const wire::CompiledT& c = *r->compiled;
+  ASSERT_EQ(said(c.messages), "");
+  EXPECT_EQ(c.point, 3);
+  EXPECT_EQ(c.reads, 3u);
+  EXPECT_EQ(c.kernel, "surface_material.v1");
+  ASSERT_EQ(c.codes.size(), 2u);
+  EXPECT_GT(c.operations, 100u);
+  EXPECT_GE(c.texture_reads, 21u);
+  const std::string path = ::testing::TempDir() + "pld_material_" + std::to_string(::getpid()) + ".spv";
+  std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(c.codes[0]->code.data()), std::streamsize(c.codes[0]->code.size()));
+  EXPECT_EQ(std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 " + path).c_str()), 0);
+  std::remove(path.c_str());
+  std::vector<std::uint32_t> words(c.codes[0]->code.size() / 4);
+  std::memcpy(words.data(), c.codes[0]->code.data(), words.size() * 4);
+  Fault why;
+  const auto m = parse(words, why, true);
+  ASSERT_TRUE(m) << why.what;
+  EXPECT_EQ(m->group, (std::array<std::uint32_t, 3>{64, 1, 1}));
+  // One dispatch shades surfaces of many textures.
+  std::set<std::uint32_t> marked;
+  for (const Instruction& i : m->instructions)
+    if (i.op == 71 && m->operands(i)[1] == 5300) marked.insert(m->operands(i)[0]);
+  std::size_t reads = 0;
+  for (const Instruction& i : m->instructions)
+    if (i.op == 88) ++reads, EXPECT_EQ(marked.count(m->operands(i)[0]), 1u);
+  EXPECT_GE(reads, 21u);
+  const std::string metal(c.codes[1]->code.begin(), c.codes[1]->code.end());
+  EXPECT_NE(metal.find("csPackage"), metal.npos);
+}
+
+TEST(Shaderc, AMaterialIsHeldToWhatItSaysItReads) {
+  const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };
+  EXPECT_EQ(why(material("return metalRough(at.uv.xyx, 0.0, p.x);")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
+  EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x).withNormal(at.tangentNormal(float3(0.0, 0.0, 1.0)));")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
+  EXPECT_EQ(why(material("return metalRough(at.uv2.xyx, 0.0, p.x);", "float x;", "kReadsUv")), "look.slang:2: reads the point's uv2, and its `reads` is without kReadsUv2: it would be 0\n");
+  EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x);", "float x;", "64u")), "look.slang:2: has a `reads` of 64; it is made of kReadsUv, kReadsUv2, kReadsColor and kReadsValue, or 0\n");
+  EXPECT_EQ(why(effect("return c;")), "look.slang:2: E is no ISurfaceMaterial, which a surface's material is\n");
+  EXPECT_EQ(compiled_says(material("return metalRough(0.5, 0.0, p.x);")), "look.slang:2: E is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is\n");
+}
+
+TEST(Shaderc, AMaterialIsTriedOnPointsOfASurface) {
+  EXPECT_EQ(surface_says(material("return metalRough(resolved(0.1, length(at.positionX)), 0.0, p.x).emitting(abs(at.position));")), "");
+  EXPECT_EQ(surface_says(material("return metalRough(at.sample(p.t, p.s).rgb, 0.0, p.x).withNormal(at.tangentNormal(at.sample(p.t, p.s).xyz * 2.0 - 1.0, 2.0));", "float x; Tex2D t; Sampler s;", "kReadsUv")), "");
+  // What is wrong on some points of some surfaces alone, at its line.
+  const std::string root = surface_says(material("        const float r = sqrt(at.own.x);\n        return metalRough(r, 0.0, p.x);"));
+  EXPECT_NE(root.find("NaN"), root.npos) << root;
+  EXPECT_TRUE(root.starts_with("look.slang:6: ") || root.starts_with("look.slang:7: ")) << root;
+  EXPECT_NE(root.find("of a surface's own space"), root.npos) << root;
+  const std::string ranged = surface_says(material("return metalRough(0.5, 0.0, 1.0 / (p.x - 2.0) * 0.0);", "[Range(0.0, 2.0)] float x;"));
+  EXPECT_NE(ranged.find("with x = 2"), ranged.npos) << ranged;
+}
+
 TEST(Shaderc, WhatAShaderDoesToTheCompilerEndsThere) {
   const auto with = [](const char* fault) {
     ::setenv("PLD_SHADERC_FAULT", fault, 1);

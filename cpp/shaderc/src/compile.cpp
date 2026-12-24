@@ -180,6 +180,10 @@ class Job {
       if (repeats_ == is("IDataTexel")) return say(q_.type_name + (repeats_ ? " is an IDataTexel and an IDataPasses; it is one of them" : " is no IDataTexel and no IDataPasses, which a texture is made by"));
       return passes() && texel();
     }
+    if (q_.material) {
+      point_ = kMaterial;
+      return is("ISurfaceMaterial") || say(q_.type_name + " is no ISurfaceMaterial, which a surface's material is");
+    }
     const int of = is("IFrameEffect") + is("IFrameFilter") + (repeats_ = is("IFramePasses"));
     sized_ = is("IPassSize");
     point_ = is("IFrameEffect") ? kFrameEffect : kFrameFilter;
@@ -374,8 +378,8 @@ class Job {
   }
 
   void code() {
-    const Block block = block_of(out_->fields, repeats_);
-    if (block.far && block.textures > block.most_textures()) {
+    const Block block = block_of(out_->fields, repeats_, point_ == kMaterial);
+    if (block.far && !block.material && block.textures > block.most_textures()) {
       say("reads " + std::to_string(block.textures) + " textures; one that has more than " + std::to_string(block.most_bytes()) + " bytes of Params, a texture or a sampler 8 of them, reads " +
           std::to_string(block.most_textures()) + " at the most");
       return;
@@ -402,6 +406,7 @@ class Job {
       const Given with = given(block);
       const std::vector<Fault> faults = scan(*m, with);
       for (const Fault& f : faults) fault(f);
+      if (faults.empty() && block.material && !reads(*m, with, block)) return;
       const auto loops = faults.empty() ? parse(words_of(plain.get()), why, true) : std::nullopt;
       if (loops) {
         const Work all = work(*loops, with);
@@ -422,7 +427,7 @@ class Job {
     if (m) {
       out_->examined.assign(spirv.begin(), spirv.end());
       if (block.far) {
-        if (auto p = parse_any(words_of(emit(shipping, kShipped)))) push(false, as_bytes(shipped(*p)));
+        if (auto p = parse_any(words_of(emit(shipping, kShipped)))) push(false, as_bytes(shipped(*p, block.material)));
       } else {
         push(false, as_bytes(shipped(*m)));
       }
@@ -432,6 +437,27 @@ class Job {
       if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
       else push(true, "#pragma METAL fp contract(off)\n" + text);
     }
+  }
+
+  /// What a material says it reads of the mesh, and that its code reads no more: a point lacks the rest.
+  bool reads(const Module& m, const Given& with, const Block& block) {
+    std::vector<std::uint32_t> push(block.leaves());
+    push[kPointAsks] = 1;
+    const Outcome o = Runner(m, with).run(push, {0, 0, 0}, {}, 1000);
+    if (!o.stored) return say("does not say what it reads of the mesh: static const uint reads = kReadsUv; or 0");
+    out_->reads = o.bits[0];
+    struct Part {
+      std::uint32_t flag, from, to;
+      const char *name, *called;
+    };
+    static constexpr Part parts[] = {{1, kPointUv, kPointUv2, "kReadsUv", "uv"}, {2, kPointUv2, kPointColor, "kReadsUv2", "uv2"}, {4, kPointColor, kPointValue, "kReadsColor", "color"},
+                                     {8, kPointValue, kPointTangent, "kReadsValue", "value"}, {1, kPointTangent, kPointAsks, "kReadsUv", "tangent"}};
+    if (out_->reads >= 16) return say("has a `reads` of " + std::to_string(out_->reads) + "; it is made of kReadsUv, kReadsUv2, kReadsColor and kReadsValue, or 0");
+    const std::vector<bool> used = pushed_leaves_read(m, with);
+    for (const Part& p : parts)
+      if (!(out_->reads & p.flag) && std::any_of(used.begin() + p.from, used.begin() + p.to, [](bool b) { return b; }))
+        return say(std::string("reads the point's ") + p.called + ", and its `reads` is without " + p.name + ": it would be 0");
+    return true;
   }
 
   /// The code of `passes` and `size`, held to what a shader's is.
@@ -471,7 +497,7 @@ class Job {
     Given g{b.handles_from(), b.leaves(), {}, {}};  // with the output and the frame
     for (const EngineModule& m : modules()) g.engine_files.emplace_back(m.path);
     // The wrapper's words but the seed are pixels, or passes; and two extents in one word, which are unpacked to 16 bits.
-    for (std::uint32_t k = 0; k < b.wrapper_words(); ++k) {
+    for (std::uint32_t k = 0; !b.material && k < b.wrapper_words(); ++k) {
       if (k == 6 || (b.repeats && k >= kOwnExtent && k <= kBeforeExtent)) continue;
       const bool pass = b.repeats && k >= kPassIndex;
       g.held.push_back({k, Type::Int, pass, k == kPassCount && pass ? 1.0 : 0.0, pass ? double(kMostPasses) : Given::kMostExtent});
@@ -595,6 +621,7 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   ComPtr<slang::IBlob> why;
   slang::IModule* published = session_->loadModule("palladion/shader", why.writeRef());
   slang::IModule* engine = published ? session_->loadModule("palladion/graph/rounding", why.writeRef()) : nullptr;
+  if (engine) engine = session_->loadModule("palladion/graph/material_points", why.writeRef());
   if (!engine) throw std::runtime_error("the engine's shader modules do not compile: " + blob_text(why));
   // One shader through to both targets, so that what the compiler loads when it first needs it is there for every child.
   wire::CompileT warm;
