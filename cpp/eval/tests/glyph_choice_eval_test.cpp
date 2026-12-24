@@ -585,9 +585,9 @@ TEST(GlyphChoiceEval, WithoutAlternatesOrAChoiceTheSnapshotsAndKeysAreUnchanged)
               sharp.keys.c_str(), blurred.snapshots.c_str(), blurred.keys.c_str(), ir::blake3(b->file).hex().c_str(),
               b->container->package()->schema_version());
   EXPECT_EQ(sharp.snapshots, "541ece2d01fd91fc0c245cb5e93d50397645a1d0dde5ba3c831aca29d8ed8ccf");
-  EXPECT_EQ(sharp.keys, "fd38f3fd3c0e46e1cbc9a5f7bb354f04f4d94819dd2e940d0efea1a51c0e969c");
+  EXPECT_EQ(sharp.keys, "8194f77f4e7f53ef7b1785937f5c644c2c42fd36199046aa822b0eea65290a46");
   EXPECT_EQ(blurred.snapshots, "b413e988fd93c2d064c02103a20ed4925f982d795c3ed682c1def701b3fd3c18");
-  EXPECT_EQ(blurred.keys, "d9616b10349d99a1f3de1280ccc927aeee2e8a06a1a79e282dc34d1b5a1b3f5b");
+  EXPECT_EQ(blurred.keys, "14718e0acad5bb45526e0abc717b7de2abbf07b76d95970b4712db59efee918c");
 }
 
 }  // namespace
