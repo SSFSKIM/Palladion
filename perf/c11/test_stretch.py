@@ -1,0 +1,99 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import stretch  # noqa: E402
+
+H, W, N = 108, 192, 8
+
+
+def picture(y, x):
+    """A smooth pattern without a direction in which it repeats soon, codes of 255."""
+    v = 120 + 40*np.sin(x/7+y/19) + 35*np.cos(y/9-x/23) + 20*np.sin(x/3.7)*np.cos(y/4.3)
+    return np.stack([v, .8*v+20, .6*v+60], -1)
+
+
+def panned(down, right):
+    y, x = np.mgrid[:H, :W].astype(float)
+    return np.stack([picture(y-down*t, x-right*t) for t in range(N)])
+
+
+def test_an_error_that_stands_still_changes_nothing_and_the_standards_own_is_taken_off():
+    exact, noise = panned(0, 0), np.random.default_rng(0).standard_normal((N, H, W, 3))
+    error = np.full(exact.shape, .5)
+    got = stretch.numbers(exact+.5*noise, error, exact+2.)  # `exact` with its stated error, an engine two codes off
+    assert got["difference"]["rms"] == pytest.approx(2, abs=.02) and got["change"]["rms"] < .05
+    assert got["change"]["oklab"]["worst"] == pytest.approx(got["change"]["oklab_of_a_perfect_one"]["worst"], rel=.35)
+    flicker = stretch.numbers(exact, error*0, exact+np.array([1., -1.]*(N//2))[:, None, None, None])
+    assert flicker["difference"]["rms"] == 1 and flicker["change"]["rms"] == 2
+
+
+def test_a_value_whose_error_nobody_knows_counts_nowhere():
+    exact = panned(0, 0)
+    error = np.zeros(exact.shape)
+    error[:, :4, :, 0] = np.nan
+    engine = exact.copy()
+    engine[:, :4] += 100
+    got = stretch.numbers(exact, error, engine)
+    assert got["difference"]["rms"] == 0 and got["unknown"] == pytest.approx(4/H, abs=1e-4)
+
+
+@pytest.mark.parametrize("down,right", [(0, 0), (1, -3), (.5, 1.25)])
+def test_the_eye_goes_along_with_what_moves(down, right):
+    exact = panned(down, right)
+    moved = stretch.path(100*stretch.oklab(exact), H//2, W//2)
+    want = np.array([(down*(t-N//2), right*(t-N//2)) for t in range(N)])
+    assert np.abs(moved-want).max() < .12
+    seen = stretch.followed(exact, H//2, W//2, moved)
+    assert seen.shape == (N, 3*stretch.TILE, 3*stretch.TILE, 3)
+    if down == int(down):  # by whole pixels nothing is left of the motion
+        assert np.abs(seen-seen[:1]).max() < 1e-9
+    here = stretch.followed(exact, H//2, W//2, moved*0)
+    assert np.array_equal(here[:, 1::3, 1::3], exact[:, H//2-45:H//2+45, W//2-45:W//2+45])
+
+
+def test_another_scene_is_told_by_its_values(tmp_path):
+    row = {"frame": 3, "nodes": {"7": {"world": [(1.).hex(), (0.).hex()], "visible": True}}}
+    other = {"frame": 3, "nodes": {"7": {"world": [(1+1e-12).hex(), (0.).hex()], "visible": True}}}
+    third = {"frame": 3, "nodes": {"7": {"world": [(1.1).hex(), (0.).hex()], "visible": True}, "8": {"visible": False}}}
+    files = []
+    for k, r in enumerate((row, other, third)):
+        files.append(tmp_path/f"{k}.jsonl")
+        files[-1].write_text(json.dumps(r)+"\n")
+    assert stretch.unlike(files[0], files[1]) == {}
+    assert stretch.unlike(files[0], files[2]) == {"nodes.7.world": 1, "nodes.8": 1}
+
+
+def standard(directory, exact):
+    for f, p in enumerate(exact, 300):
+        (directory/str(f)).mkdir(parents=True)
+        (directory/str(f)/"picture.f32").write_bytes((p/255).astype("<f4").tobytes())
+        (directory/str(f)/"error.f32").write_bytes(np.full(p.shape, .1, "<f4").tobytes())
+        (directory/str(f)/"record.json").write_text(json.dumps(dict(width=W, height=H, frame=f, angle=180, tolerance=.25)))
+    (directory/"values.jsonl.zst").write_bytes(subprocess.run(["zstd", "-qc"], input=b'{"frame": 300}\n', stdout=subprocess.PIPE, check=True).stdout)
+
+
+def test_a_stretch_is_judged_and_shown(tmp_path, monkeypatch):
+    exact, drawn = panned(0, 1), tmp_path/"drawn"
+    standard(tmp_path/"gearbox", exact)
+    (drawn/"delivered").mkdir(parents=True)
+    (drawn/"values.jsonl").write_text('{"frame": 300}\n')
+    (drawn/"drawn.json").write_text(json.dumps(dict(scene="gearbox", first=300, count=N, forms=dict(delivered={}))))
+    for f, p in enumerate(exact, 300):
+        stretch.write_png(drawn/"delivered"/f"{f}.png", (p+1).round().astype("u1"))
+    monkeypatch.setattr(stretch, "visible", lambda exact, engine: dict(whole=9.5, place=9.))
+    result = stretch.judge(tmp_path/"gearbox", drawn)
+    row = result["judged"]["delivered"]
+    assert row["difference"]["rms"] == pytest.approx(1, abs=.08) and result["unlike"] == {}
+    assert "| `gearbox`, 8 frames | delivered | 9.50 | 9.00 |" in stretch.table([result])
+    probe = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=width,height,nb_read_frames", "-of", "csv=p=0", drawn/"gearbox-delivered.mp4"],
+                           check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+    assert probe == f"{4*W},{4*H},{8*N}"
+    (tmp_path/"gearbox/303/record.json").unlink()
+    with pytest.raises(SystemExit, match="has only"):
+        stretch.judge(tmp_path/"gearbox", drawn, partly=True)
