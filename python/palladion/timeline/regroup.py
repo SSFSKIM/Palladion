@@ -115,7 +115,8 @@ def _comes_and_goes(state, group, before: list, shown: list) -> None:
     item = _listed(shown[-1], *joins)  # the outermost, whose slots its members are in
     item._says = says
     scene._at_line(item)
-    if leaves := [m for m in before if not any(m is x for x in after) and not state.facts.on_stage(m)]:
+    if leaves := [m for m in before if not any(m is x for x in after) and state.facts.there(m)
+                  and not state.facts.on_stage(m)]:
         scene._at_line(Remove(*leaves))
 
 

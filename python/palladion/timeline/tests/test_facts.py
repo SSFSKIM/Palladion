@@ -431,6 +431,35 @@ def test_a_member_in_the_foreground_by_itself_stays_there_when_its_group_goes_to
     assert shown(film(s)) == "bcda"
 
 
+@pytest.mark.parametrize("held", [False, True])
+def test_what_has_left_and_then_leaves_its_group_comes_back_in_front(held, film):
+    a, b, d = map(sq, "abd")
+    s, g = P.Scene(fps=10), P.VGroup(a, b)
+    s.add(P.VGroup(g, d) if held else g)
+    s.wait(.1)
+    s.add_foreground_mobject(a)
+    s.play(FadeOut(a), run_time=.2)
+    g.remove(b) if held else s.add(d)
+    g.remove(a)
+    assert s.foreground_mobjects == [a]
+    s.add(a)
+    s.add(b)
+    s.wait(.1)
+    assert shown(film(s)) == ("bda" if held else "dba")
+
+
+def test_an_empty_group_the_film_no_longer_holds_reads_what_it_is_given():
+    a, d, f = sq("a"), sq("d", .8), sq("f")
+    g = P.VGroup(a)
+    s = scene(h := P.VGroup(g, f), d)
+    s.wait(.1)
+    h.remove(g)
+    g.remove(a)
+    h.scale(.8)
+    g.add(d)
+    assert g.width == pytest.approx(.8)
+
+
 def test_what_gave_up_its_place_in_the_foreground_can_join_it_again(film):
     a, b, n = sq("a"), sq("b"), sq("n")
     s = scene(b)

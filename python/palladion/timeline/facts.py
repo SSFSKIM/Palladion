@@ -123,7 +123,7 @@ class Facts:
         seen, stack = set(), [h]
         while stack:
             x = stack.pop()
-            if id(x) in seen or not self._there(x):
+            if id(x) in seen or not self.there(x):
                 continue
             if id(x) in self.put:
                 return True
@@ -140,17 +140,17 @@ class Facts:
         slots = self.state._occupants
         return h._submobjects if slots is None or (held := slots.held.get(id(h))) is None else held.members
 
-    def _there(self, h) -> bool:
+    def there(self, h) -> bool:
         """Whether `h` came on and has not left: of a group, whether one of its members did."""
         from palladion.mobject.membership import owner_of
 
         self.known(h, "stage")
         if h.node is None and h._submobjects:
-            return any(map(self._there, self._members(h)))
+            return any(map(self.there, self._members(h)))
         if id(h) in self.here:
             return True
         h = self.holder.get(id(h)) or owner_of(h)  # what took its place, or what draws a part made since
-        return h is not None and self._there(h)
+        return h is not None and self.there(h)
 
     def foreground(self) -> list:
         for fact, k in self.unknown:
@@ -311,7 +311,7 @@ class Facts:
         self.front = _restructured(self.front, set(its)) + list(given)
 
     def _take(self, swap: _Taken, unknown) -> None:
-        zs = [own_z(self.state.state(m)) for m in swap.its if self._there(m)]
+        zs = [own_z(self.state.state(m)) for m in swap.its if self.there(m)]
         if zs and swap.highest:
             zs.sort(key=lambda z: z if isinstance(z, (int, float)) else 0.0)
         swap.unknown, swap.z = unknown, zs[-1] if zs else None

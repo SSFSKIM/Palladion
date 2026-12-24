@@ -254,7 +254,7 @@ class Film:
         if m.members[g] and r.random() < .5:
             x = r.choice(m.members[g])
             self.said.append((self.frame, g, "remove", x))
-            was = m.staged(g)
+            was = m.staged(g) and m.there(x)
             self.made[g].remove(self.made[x])
             m.members[g].remove(x)
             if was and not m.staged(x):

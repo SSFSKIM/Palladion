@@ -554,8 +554,8 @@ class ScriptState:
         return got if got is not None and _is_handle(got) else h
 
     def holds(self, h) -> set | None:
-        """The ids of `h`'s family where the film holds one of it, or reads one: an edit of it is then a play
-        of its own."""
+        """The ids of `h`'s family where the film holds one of it, reads one or keeps how one stands: an edit of it is
+        then a play of its own."""
         from palladion.mobject.handle import _marked, _taken_node
 
         from .asked import reaches
@@ -567,8 +567,8 @@ class ScriptState:
             if id(x) in out:
                 continue
             out.add(id(x))
-            held = held or id(x) in self.facts.here or _marked(x, "_taken_by", _taken_node) is not None or \
-                id(x.node) in self._read
+            held = held or id(x) in self.facts.here or id(x) in self.memo or id(x.node) in self._read or \
+                _marked(x, "_taken_by", _taken_node) is not None
             stack.extend(x._taken_with())
             if not x.__dict__.get("_lazy"):
                 stack.extend(x._submobjects)
