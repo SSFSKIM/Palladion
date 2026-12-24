@@ -292,6 +292,35 @@ struct Package : Scene {
     u.Set(std::move(l));
     return u;
   }
+  /// `node`, a path or a letter of one drawing, becomes what `target` draws over `during`, at an even pace by its own
+  /// Value, and is that from then on. Returns the interval of no length at which its Choice turns: `during` follows that.
+  std::uint32_t become(std::uint32_t node, const End& target, std::uint32_t during) {
+    using P = S::PropertyId;
+    auto progress = std::make_unique<S::ReadT>();
+    progress->node = node, progress->channel = S::ReadChannel::Property, progress->property = P::Value;
+    pkg->composition->reads.push_back(std::move(progress));
+    const E a = b.read(std::uint32_t(pkg->composition->reads.size() - 1)), rest = 1.0 - a, zero = b.constant(0);
+    S::NodeT& n = *pkg->composition->nodes[node];
+    const bool letter = n.kind.AsGlyph();
+    auto next = std::make_unique<S::PathAlternateT>();
+    next->source = captured({node, letter ? 0u : 1u}, target, during, {rest, zero, zero, rest, a, zero, zero, a});
+    if (letter) {
+      n.kind.AsGlyph()->outlines.push_back(std::move(next));
+    } else {
+      S::Path2DT& path = *n.kind.AsPath2D();
+      S::PathSwitchT drawings;
+      drawings.alternates.push_back(std::make_unique<S::PathAlternateT>());
+      drawings.alternates[0]->source = std::move(path.source);
+      drawings.alternates.push_back(std::move(next));
+      path.source.Set(std::move(drawings));
+      base(node, P::Choice, constant({1}));
+    }
+    const std::uint32_t now = frames(0);
+    const auto choice = constant({letter ? 1.0 : 2.0});
+    tween(node, P::Choice, now, choice, choice);
+    tween(node, P::Value, during, constant({0, 0}), constant({1, 0}));
+    return now;
+  }
   /// A node whose one drawing is the outline between two nodes', the second as it is at the end of `interval`: at 0 of
   /// its Value's x the first, at 1 the second.
   std::uint32_t mixture(std::uint32_t parent, std::uint32_t from, std::uint32_t to, std::uint32_t interval) {
