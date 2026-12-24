@@ -1036,13 +1036,13 @@ void Writer::content_draws(std::uint32_t i, std::uint32_t source, const eval::Ma
     if (i == source) d.blend = S::BlendMode::Normal;  // the source's own mode is no part of its picture
     d.geometry = *geometry;
     d.transform = affine2f(eval::affine2(m));
-    d.fill_rule = stroke ? S::FillRule::NonZero : p.fill_rule;
+    d.fill_rule = stroke ? S::FillRule::NonZero : p.drawn(n).fill_rule;
     d.stroke = stroke;
     d.opacity = clip ? 1.0f : f32(clamp01(opacity));
     out.push_back(std::move(d));
   };
   if (fills) add(P::FillColor, clip ? 1.0f : f32(clamp01(n[P::FillOpacity][0])), std::nullopt);
-  if (strokes) add(P::StrokeColor, f32(clamp01(n[P::StrokeOpacity][0])), Stroke{f32(width), p.join, p.cap, miter_of(p)});
+  if (strokes) add(P::StrokeColor, f32(clamp01(n[P::StrokeOpacity][0])), stroke_of(f32(width), p.drawn(n)));
 }
 
 template <class R>

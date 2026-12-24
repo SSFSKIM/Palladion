@@ -318,7 +318,7 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
     if (label == kPlacement) return;
     if (label == kPresence && at->start() < evaluator.duration()) {
       const auto [s, fresh] = at_frame.try_emplace(at->start());
-      if (fresh) s->second = evaluator.evaluate(grid.frame_start(at->start()));
+      if (fresh) s->second = seen_at(evaluator, c, grid.frame_start(at->start()));
       const eval::EvaluatedNode& n = s->second.nodes[node];
       label = n.visible && eval::opacity_shows(n.opacity) ? kShown : kHidden;
     }
@@ -377,7 +377,7 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
 
   std::vector<std::vector<std::string>> texts(out.frames.size());
   in_parallel(out.frames.size(), [&] { return Ink(evaluator, *pkg.composition()); }, [&](std::size_t k, Ink& ink) {
-    texts[k] = texts_on_screen(e, evaluator.evaluate(grid.frame_start(out.frames[k])), ink);
+    texts[k] = texts_on_screen(e, seen_at(evaluator, *pkg.composition(), grid.frame_start(out.frames[k])), ink);
   });
 
   std::string& md = out.markdown;

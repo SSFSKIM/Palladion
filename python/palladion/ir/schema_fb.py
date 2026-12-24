@@ -249,7 +249,7 @@ class LatticePart(object):
 
 
 # Geometry sources are an extensible union (FD4): a path deformed through ExprIR
-# is an appended member, and what a path is does not change. 5 was Morph (schema 48).
+# is an appended member, and what a path is does not change. 5 was Morph (until schema 49).
 class PathSource(object):
     NONE = 0
     PathResource = 1

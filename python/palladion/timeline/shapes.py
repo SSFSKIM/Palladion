@@ -659,8 +659,10 @@ class Shapes:
                 return out if across is None else tuple(c + v * a for c, a in zip(out, across))
 
             # it goes on top of the other moves of the object, and holds the way of an earlier change where that has come
-            earlier = next((s.item for s in reversed(self.all) if node in s.nodes and self.began(s.item, item)
-                            and not self.over(s.item, item)), None)
+            earlier = None
+            for s in self.all:
+                if node in s.nodes and self.began(s.item, item) and (earlier is None or self.began(earlier, s.item)):
+                    earlier = s.item
             self._put(shape, node, "translation", value, None if shape.stays else lambda cur: cur, adds=True, stops=earlier)
 
     def _middle(self, leaves, item, captured: bool) -> tuple:

@@ -383,8 +383,9 @@ std::vector<std::size_t> read_dependencies(const schema::Composition& comp, cons
 /// The steps the place of a node in `frame` waits for, as it is where the node draws one drawing whatever its Choice
 /// holds: a World read's there, but for a Glyph's Choice.
 std::vector<std::size_t> drawing_place(const schema::Composition& comp, std::uint32_t node, std::uint32_t frame);
-/// Per node, its children, in node order.
-std::vector<std::vector<std::uint32_t>> children_of(const schema::Composition& comp);
+/// Per node, its children in node order, but for clips and masks (package.fbs Part), which no box but their own counts: a
+/// clip or a mask may be placed by the box of its group.
+std::vector<std::vector<std::uint32_t>> content_of(const schema::Composition& comp);
 
 /// The order of a package whose expressions validated: EXPR_READ_CYCLE (naming the
 /// nodes of one cycle) when the live reads make one, and nothing then.

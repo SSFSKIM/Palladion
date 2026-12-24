@@ -1379,7 +1379,7 @@ TEST(RangeEvaluator, AChangeOfShapeIsEnclosedBeforeItsBake) {
   // a value a clip takes once from its box is that one. A read of one drawing alone is refused by name.
   Package s;
   const auto iv = s.frames(20), after = s.frames(5);
-  const auto now = s.elastic(0);
+  const auto now = s.frames(0);
   s.t().root = s.seq({s.frames(5), now, iv, after});
   const auto g = s.group();
   s.tween(g, P::Translation, iv, constant({0, 0, 0}), constant({1, 2, 0}));

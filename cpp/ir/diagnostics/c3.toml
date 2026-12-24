@@ -25,6 +25,11 @@ severity = "error"
 summary = "An object was edited after scene.timeline took it: a line there has no moment of its own, so it would change the object from the first frame."
 fix = "Write the change into the timeline where it happens: Do(mob.<method>, ...) for at once, mob.animate.<method>(...) to tween it."
 
+[READ_ONLY_HANDLE]
+severity = "error"
+summary = "A handle that one animation owns and others only read (a transform's morph) was written: its base edited, animated with .animate, or given a clip by an animation other than its owner."
+fix = "Read it (its box, centre, edges, .live, always) and write the objects it stands for instead; the message names its owner and why it is read-only."
+
 [MANIM_IDIOM]
 severity = "error"
 summary = "A Manim name was used whose meaning rests on mutable state, per-frame Python or play(); it has no counterpart of that shape."

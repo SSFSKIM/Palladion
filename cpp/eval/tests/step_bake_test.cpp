@@ -213,9 +213,15 @@ void samples_equal_evaluation(const Built& b, const Expect& x) {
   const auto& grid = e->grid();
   const std::int64_t F = grid.frame_start(1);
   const auto* reads = comp.reads();
+  const auto children = content_of(comp);
   auto value = [&](const EvaluatedScene& sc, std::uint32_t r) {
     const S::Read& rd = *reads->Get(r);
     if (rd.channel() == S::ReadChannel::World) return sc.nodes[rd.node()].world[rd.component()];
+    if (rd.channel() == S::ReadChannel::PointsBox)
+      return subtree_box(rd.node(), false, sc, children, [&](std::uint32_t m) -> std::optional<LocalPath> {
+        const auto& p = sc.nodes[m].geometry.path;
+        return p ? std::optional(LocalPath{p->verbs, p->points}) : std::nullopt;
+      })[rd.component()];
     return sc.nodes[rd.node()].properties[std::size_t(rd.property())][rd.component()];
   };
   std::vector<double> taken(reads ? reads->size() : 0, 0.0);
@@ -833,7 +839,8 @@ TEST(StepBake, AStepMayReadWhatChangesItsShapeUnlessThatChangeFollowsAStepItself
       if (how != How::ItsBox || late) continue;
       // The box is the one that is drawn: from the square of side 2 to the one of side 4.
       const std::vector<double> v = samples_of(*b, want.track, want.clip);
-      EXPECT_NEAR(v[2 * 6] - v[2 * 5], 1.0 + 3.0 / 4, 1e-12);
+      EXPECT_NEAR(v[2 * 5] - v[2 * 4], 1.0 + 3.0 / 4, 1e-12);
+      EXPECT_NEAR(v[2 * 6] - v[2 * 5], 2.0, 1e-12);
     }
 }
 
