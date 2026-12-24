@@ -187,7 +187,7 @@ reference::Picture picture(U width, U height, U seed, bool wide = false) {
 struct Captured {
   std::map<std::string, std::vector<std::uint8_t>> bytes;  // per output kind
   std::map<std::string, std::vector<std::uint8_t>> cells;  // of each linear plane
-  U chunks = 0;                                            // the output kinds' sites
+  U chunks = 0, chunks10 = 0;                              // the output kinds' sites, and those of 10 bits
 };
 
 void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, const std::shared_ptr<const Pipelines>& pl,
@@ -234,7 +234,7 @@ void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, c
       if (s.kind == PassSite::Kind::Work &&
           inst.instance->works[s.work].implementation.rfind("check.picture", 0) != 0 &&
           inst.instance->works[s.work].fragment->passes[s.tmpl].cut)
-        ++out.chunks;
+        ++out.chunks, out.chunks10 += inst.instance->works[s.work].implementation.contains("surface10");
     auto a = dev.admit(dev.frameBudget(), unit.reservation);
     ASSERT_TRUE(a.frame) << a.what;
     ASSERT_TRUE(prepare(*inst.instance, u, *a.frame, ctx, &why)) << why;
@@ -276,7 +276,7 @@ std::string first_difference(const std::vector<T>& got, const std::vector<T>& wa
 struct Extents {
   U width, height;
 };
-constexpr Extents kExtents[] = {{64, 48}, {1366, 11}, {1367, 13}, {1368, 11}, {65, 33},
+constexpr Extents kExtents[] = {{64, 48}, {1366, 35}, {1367, 37}, {1368, 11}, {65, 33},
                                 {1, 1}, {2, 2}, {130, 7}, {17, 9}};
 
 // Says in the log whether the device validated, and holds it to what the run asked for (check_outputs.sh reads the line).
@@ -328,6 +328,7 @@ TEST(OutputKindsGpu, EveryKindEqualsTheReference) {
           EXPECT_EQ(n[std::size_t(x.height) * e.width + c], n[std::size_t(x.height - 1) * e.width + c]) << "column " << c;
       }
       if (ns == 9'000 && x.width >= 1366) EXPECT_GT(got.chunks, 3u);  // the bound cut the kinds into chunks
+      if (ns == 9'000 && x.width >= 1366 && x.height > kLumaSquare) EXPECT_GT(got.chunks10, 1u);
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -355,6 +356,7 @@ TEST(OutputKindsGpu, TheLinearSurfacesRowsEqualTheReference) {
       const reference::Picture pic = picture(x.width, x.height, seed++);
       Captured got;
       ASSERT_NO_FATAL_FAILURE(run(*dev, reg, pl, pic, ns, got));
+      if (ns && x.width >= 1366 && x.height > kLumaSquare) EXPECT_GT(got.chunks10, 1u);
       const Extent e = even_extent(x.width, x.height);
       const auto& linear = got.bytes["engine.out.surface"];
       ASSERT_EQ(linear.size(), linear_surface_bytes(x.width, x.height));
@@ -393,6 +395,7 @@ TEST(OutputKindsGpu, TheOutputsBesideSrgbEqualTheReference) {
           const reference::Picture pic = picture(x.width, x.height, seed++, true);
           Captured got;
           ASSERT_NO_FATAL_FAILURE(run(*dev, reg, pl, pic, ns, got, name.c_str()));
+          if (ns && x.width >= 1366 && x.height > kLumaSquare) EXPECT_GT(got.chunks10, 1u);
           const auto& ten = got.bytes["engine.out.surface10"];
           const auto want = reference::p010(pic, t);
           if (!one) {

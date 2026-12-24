@@ -93,13 +93,13 @@ std::uint32_t surface_pitch(std::uint32_t width, std::uint32_t bits = 8);
 std::uint64_t linear_surface_bytes(std::uint32_t width, std::uint32_t height, std::uint32_t bits = 8);
 
 /// What the pass that writes a linear plane says of it (shaders/loop/row_cells.slang): one 64-bit hash for each cell of
-/// the even extent, row-major, in an own Readback slot that its judged point names. A cell has one writer, a work group, so
-/// it has the shape of the pass's groups and lies in one band of kRowBand rows, and a chunk starts at a cell's top. Two
+/// the even extent, row-major, in an own Readback slot that its judged point names. A cell has one writer, a work group,
+/// which covers one cell or several whole ones. It lies in one band of kRowBand rows, and a chunk starts at a cell's top. Two
 /// pictures of one extent with the same hash in a cell have the same samples there, whichever pass wrote them.
 struct RowCells {
   const char* point;
   std::uint32_t width, height;
-  constexpr std::uint32_t pairs() const { return height / 2; }  // of rows: the finest chunk of a pass that writes them
+  constexpr std::uint32_t pairs() const { return height / 2; }  // of rows; a pass's finest chunk is finest_pairs
 };
 inline constexpr RowCells kWideCells{"row cells", 128, 4}, kSquareCells{"row cells of squares", 16, 16};
 inline constexpr RowCells kRowCells[] = {kWideCells, kSquareCells};
