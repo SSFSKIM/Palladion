@@ -9,7 +9,8 @@ Asked for by the owner on 2026-12-24 ([below-package design](2026-12-11-below-pa
 - [x] (2026-12-24) First draft, from what was measured up to this day.
 - [x] (2026-12-24) Second draft, after gpu-driven-rendering, 3d-light and cinematic-rendering: glass that moves is handed on as slabs, a sixth thing for rays, shares of a fixed size, the still view kept for later frames, meshes in clusters.
 - [x] (2026-12-24) Third draft, after C12-cards, render-research, light-transport and progress-explainer: the lens and the finish, layers with samples and an order in one plane, the overlay as a record for each tile, the number of moments by tile.
-- [ ] Read by incremental-animation, C4-frame-output, C12-package-shaders, palladion-e4; debated with an independent critic.
+- [x] (2026-12-24) incremental-animation's reading: views at a quarter and three quarters of the shutter, one finished picture where a tile moves as one, the order of the first passes.
+- [ ] Read by C4-frame-output, C12-package-shaders, palladion-e4; debated with an independent critic.
 - [ ] Section 2 settled.
 - [ ] The studies of section 9.
 
@@ -43,7 +44,7 @@ One step at the end, **the fold**, makes the frame. For each pixel, at each mome
 
 | | What it holds | Asked at | Stored |
 |---|---|---|---|
-| **Solids** | Which triangle each sample sees and its depth. For each surface in a pixel (two or three at an edge) its light **without shadow**, matte and mirrored apart | the shutter's opening; its close, in opened tiles only | ids and depth, 8 bytes a sample; the light, 8 bytes a surface; motion, one for a tile that moves as one, 4 bytes a pixel where both views are needed |
+| **Solids** | Which triangle each sample sees and its depth. For each surface in a pixel (two or three at an edge) its light **without shadow**, matte and mirrored apart | a quarter of the shutter; three quarters, in the tiles that need both views | ids and depth, 8 bytes a sample; the light, 8 bytes a surface; motion, one for a tile that moves as one, 4 bytes a pixel where both views are needed |
 | **Shares** | For each of those surfaces, how much of the light arrives: of all lamps together, a colour for the matte part and a number for the mirrored; four numbers for sky and fill | averaged over the shutter **for the pixel, not for the surface** | about 16 bytes a surface, whatever the number of lamps. In every lit tile, since a share is found with its neighbours' help |
 | **Layers** | Every see-through thing whose place and colour a formula gives: a record each, and for each tile the list of those that touch it. The answer is which samples it covers, and its colour apart from that | any place, any moment, any point of the lens, exactly | records (turn, shift and scale over the shutter, the camera apart) and tile lists, no pixels |
 | **Fragments** | See-through triangles that are no layer | *still tiles:* raw, four places a pixel and an overflow. *Moving tiles and long lists:* folded beforehand into **slabs** | raw 16 bytes a place; a slab 16 to 20 bytes: colour, what it lets through, its nearest depth and its motion |
@@ -59,7 +60,9 @@ One step at the end, **the fold**, makes the frame. For each pixel, at each mome
 
 **Why glass in motion becomes slabs.** At each of eight moments a pixel looks up a displaced place in one or both views. Raw, that is up to 512 bytes a pixel for one view, more than the whole frame may use. A slab a view is what blur reads today. A layer that lies among the fragments would have no place in it, so a slab is cut in two at the nearest layer's depth in that tile; what error is left is looked at. Long lists take the same way: a pixel with more than about eight fragments is folded by a group of threads of its own, which cannot also write the video's codes.
 
-**Tiles carry the decisions.** The picture's tiles are sorted before anything dear is drawn. Each class has its own kernel and its own dispatch, and a tile without glass pays nothing for glass elsewhere.
+**A tile where all moves as one reads one finished picture.** Its layers, fragments and solid are put together once, light and coverage, and the moments are read along one path. That holds for 95% and more of the see-through tiles in `cats` and `reading_room`. Layers are asked at every moment only where things move against each other, 5% of the tiles or fewer in most shots.
+
+**Tiles carry the decisions.** The picture's tiles are sorted before anything dear is drawn, in this order: the first view's ids and depth, each tile's motion, the classes, and only then colour, shares, layers and the second view. The motion of layers and fragments comes from a box for each record, so none is built for it; a box errs towards both views. Each class has its own kernel and its own dispatch, and a tile without glass pays nothing for glass elsewhere.
 - *Motion:* still, moving as one, in need of both views; and **how many moments** the tile needs, from how far its things move in pixels, each read widened along its interval's motion. One moment of `branch`'s cards costs up to 0.93 ms of a frame, so eight everywhere is no plan. Of the new authors' shots with blur, still 12 to 90% of the tiles, moving as one 5 to 83, both views 0.2 to 25.
 - *See-through:* none, layers alone, raw fragments, slabs.
 - *Overlay:* absent, still, moving.
@@ -70,7 +73,7 @@ One step at the end, **the fold**, makes the frame. For each pixel, at each mome
 The classes come from bounds. The processor has them for meshes, cards and layers. A surface given by a formula has none, and one that moves would open the whole picture; its node writes every corner already, so it also gives a box for each part.
 
 **When a picture is stored after all:**
-1. *Another moment reads it:* the solids' light and the slabs, in moving tiles.
+1. *Another moment reads it:* in moving tiles, the finished picture where all moves as one; where both views are needed, the solids' light and the slabs, with motion and nearness, and in a few tiles what lies under the first view's nearest surface. A read along a path touches 16 pixels, so these are resolved pixels, without the list for edges.
 2. *Its neighbours are read:* shares.
 3. *Another frame reads it:* the 3D rests while a label writes itself on. Then `I4`'s triple, light over and under and the coverage, for each sample at edges, is the stored form of a still 3D view, and those frames draw no 3D.
 
@@ -101,9 +104,9 @@ A list entry per pixel and surface is the last resort, not the first form.
 ## 4. Blur
 
 - **Layers need no second view.** They are asked at as many moments as their motion in the tile needs. A card whose *drawing* changes has one drawing for the shutter, as today; only its place is exact.
-- **Solids and fragments** are drawn at the shutter's opening, and at its close only in the tiles where things move against each other. Elsewhere the moments are looked up along one motion, or copied.
+- **Solids and fragments** are drawn at a quarter of the shutter, and at three quarters only in the tiles where things move against each other. A moment is then at most a quarter of the shutter away from a view, half of today's way, and what hides something hides it half as long. Elsewhere the moments are looked up along one motion, or copied. Labels and layers are placed and not looked up, so they are described at the opening and the close.
 - **Moments lie in the middle of their intervals.** Eight are then as near to the exact picture as sixteen are today ([page](../ledgers/2026-12-24-speed-kept-back-for-old-pictures.md)).
-- **Light's shares stay with the pixel.** The solids' light without shadow is looked up along the motion and multiplied once by the pixel's share, so one pass of rays serves both views and only what the close alone shows asks again. For a pixel that one surface covers through the shutter, each ray starts at the point of the surface that is under the pixel at that ray's moment. A still shadow then stays sharp on a thing that passes through it, and a shadow that moves blurs. Today's shares travel with the surface and smear. What is lost is a pixel whose colour and shadow change together within the shutter.
+- **Light's shares stay with the pixel.** The solids' light of all lamps without shadow is one colour, looked up along the motion, and the pixel's share is one ratio in red, green and blue, light with shadows over light without, worked out over all lamps at once. One pass of rays serves both views, since each ray has its own moment. For a pixel that one surface covers through the shutter, each ray starts at the point of the surface that is under the pixel at that ray's moment. A still shadow then stays sharp on a thing that passes through it, and a shadow that moves blurs. Today's shares travel with the surface and smear. It is wrong only where the mix of lamps changes over a pixel within the shutter; such pixels can be told (a share neither 0 nor 1 on a surface that turns) and are shaded anew at the place found.
 - **Labels** are described at the opening and the close; the GPU places them between.
 
 ## 5. Light
@@ -160,7 +163,7 @@ Each study answers one question, on a branch, against the closed 48th and the ex
 | 3 | **Round things and densities as layers** | `forces`; a cloud and a glow beside an integral by many steps | triangles are as quick, blur included |
 | 4 | **Edges:** samples or areas | 3D frames against the same drawn finer, then against `C9`; ms and bytes | – |
 | 5 | **Apple's tile memory** | the ten scenes on the mini, against the old renderer | – |
-| 6 | **Shares kept to the pixel** | the sliding panes, against 64 moments | the rays that miss their surface at edges cost more than the smear, or a striped thing turning under a shadow's edge looks wrong |
+| 6 | **Shares kept to the pixel** | the sliding panes, against 64 moments: today's, the one ratio, the ratio with shading anew | the rays that miss their surface at edges cost more than the smear, or a striped thing turning under a shadow's edge looks wrong |
 | 8 | **The lens and the finish** | one lit shot with a focus pull, bloom and captions, against the same shot without them | – |
 | 7 | **Clusters** | `container_port`, `reading_room`: in the ordinary raster first, then mesh shaders | the raster of `container_port` doesn't halve |
 
