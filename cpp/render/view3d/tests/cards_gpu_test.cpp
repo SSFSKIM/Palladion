@@ -163,8 +163,12 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
       place(std::move(draws), 0, 0, 0, false);
       break;
     }
-    case Shot::Away:
-      for (const bool still : {false, true}) place(content(still ? 4 : 0), 60, 0, 0, still);
+    case Shot::Away:  // they go, and never come into view
+      for (const bool still : {false, true}) {
+        std::vector<scene::Mat4> plane;
+        for (U i = s.instant < 0 ? 0 : U(s.instant); i < (s.instant < 0 ? s.steps : U(s.instant) + 1); ++i) plane.push_back(faced(1, 0, 1, 60 + 2 * float(i) / float(s.steps), 0, 0));
+        b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, content(still ? 4 : 0), 503, still);
+      }
       break;
     case Shot::Turning: {  // a kept one of two scales that starts to turn: only while it is upright can it be read as a picture
       std::vector<scene::Mat4> plane;
