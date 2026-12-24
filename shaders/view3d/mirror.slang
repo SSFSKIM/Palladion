@@ -247,8 +247,8 @@ uint momentOf(uint n) {
 struct Numbers {
     uint i, pair;
     [mutating] float2 next() {
-        static const uint2 kBy[8] = { uint2(3242174889u, 2447445414u), uint2(3518319155u, 2882110345u), uint2(2654435769u, 1779033704u), uint2(3144134277u, 1013904242u),
-                                      uint2(2773480762u, 1359893119u), uint2(2600822924u, 528734635u), uint2(1541459225u, 3418070365u), uint2(1654269980u, 2438541523u) };
+        static const uint2 kBy[8] = { uint2(3242174889u, 2447445415u), uint2(3518319155u, 2882110345u), uint2(2654435769u, 1779033705u), uint2(3144134279u, 1013904243u),
+                                      uint2(2773480763u, 1359893121u), uint2(2600822925u, 528734637u), uint2(1541459225u, 3418070367u), uint2(1654270251u, 2438529371u) };
         const uint k = pair & 7u, turn = pair >> 3;
         const uint2 v = i * (turn == 0u ? kBy[k] : kBy[k].yx * (2u * turn + 1u)) + uint2(0x9e3779b9u, 0x7f4a7c15u) * (pair + 1u);
         ++pair;
