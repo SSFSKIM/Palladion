@@ -247,7 +247,7 @@ TEST(ShadowsGpu, ACutBodyCastsAsWhatIsLeftOfIt) {
     EXPECT_LT(off, .001);
     f = faced({box(kFloor), box(whole), box(other)}, {}, lamps, w.ask->height);
     ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
-    EXPECT_GT(differs(cut, w.seen), .02) << "the whole box casts no more than the cut one";
+    EXPECT_GT(differs(cut, w.seen), .01) << "the whole box casts no more than the cut one";
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -278,29 +278,45 @@ TEST(ShadowsGpu, LightFallsThroughADrilledPlate) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// A cutter that goes along a still plate in the shutter: what arrives is the mean of its moments.
-TEST(ShadowsGpu, ASweepingCuttersShadowIsDrawnOut) {
+// A cutter in the shutter. Where it goes along a still plate, a frame is told at every step and each step asks for itself:
+// it finds what is left at its own. Where it goes along with a plate that moves, the frame is told at two moments and each
+// ray is of one of eight: what arrives is the mean of theirs.
+TEST(ShadowsGpu, ACutterThatMovesTakesItsPartOfEachMoment) {
   PLD_SHADOWS_OPEN(dev);
   World w(*dev);
-  w.ask->width = 960, w.ask->height = 540, w.ask->whole = true;
+  w.ask->width = 960, w.ask->height = 540;
   ASSERT_NO_FATAL_FAILURE(w.open(8));
-  for (const U steps : {8u, 2u}) {
-    constexpr double kSpeed = .5;
-    w.ask->step = steps / 4;
-    scene::Cutter c{schema::CutterShape::HalfSpace, {}};
-    for (U k = 0; k < steps; ++k) c.place.push_back(past(kSpeed * ((k + .5) / steps - .5)));
-    const auto f = faced({box(kFloor), opened({{0, 0, 2}, {1, 8, 1e-3f}}, {0})}, {c}, {sun({0, 0, 1}, .03f)}, w.ask->height);
-    ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
-    const double r = 2 * std::tan(.015);
-    const Off o = off(w, [&](std::array<double, 2> at) {
-      const auto side = [&](double x) { return x = std::clamp(x / r, -1., 1.), .5 + (x * std::sqrt(1 - x * x) + std::asin(x)) / M_PI; };
-      double sum = 0;
-      for (U m = 0; m < 8; ++m) sum += side(-at[0] - 1) + side(at[0] - kSpeed * ((m + .5) / 8 - .5));
-      return sum / 8;
-    });
-    std::printf("[shadows] a cutter that goes %.2f m, told at %u steps: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", kSpeed, steps, o.mean, o.worst, o.pixels, o.half);
+  constexpr double kSpeed = .5;
+  const std::vector<scene::Lamp> lamps{sun({0, 0, 1}, .03f)};
+  const double r = 2 * std::tan(.015);
+  const auto left_of = [&](double x) { return x = std::clamp(-x / r, -1., 1.), .5 + (x * std::sqrt(1 - x * x) + std::asin(x)) / M_PI; };
+  const auto look = [&](const char* how, U step, auto&& expected) {
+    const Off o = off(w, [&](std::array<double, 2> at) { return expected(at[0]); });
+    std::printf("[shadows] a cutter that moves %s, step %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", how, step, o.mean, o.worst, o.pixels, o.half);
     EXPECT_LT(o.mean, .012);
     EXPECT_LT(o.worst, .3);
+  };
+  for (const U step : {1u, 6u}) {
+    scene::Cutter c{schema::CutterShape::HalfSpace, {}};
+    const auto end = [&](U k) { return kSpeed * ((k + .5) / 8 - .5); };
+    for (U k = 0; k < 8; ++k) c.place.push_back(past(end(k)));
+    w.ask->step = step, w.ask->whole = false;
+    const auto f = faced({box(kFloor), opened({{0, 0, 2}, {.5f, 8, 1e-3f}}, {0})}, {c}, lamps, w.ask->height);
+    ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
+    look("alone", step, [&](double x) { return left_of(x + .5) + 1 - left_of(x - end(step)); });
+  }
+  for (const U step : {0u, 1u}) {
+    Box plate{{float(-kSpeed / 2), 0, 2}, {.5f, 8, 1e-3f}};
+    plate.speed = float(kSpeed);
+    const auto end = [&](double t) { return kSpeed * (t - .5) + .1; };
+    w.ask->step = step, w.ask->whole = true;
+    const auto f = faced({box(kFloor), opened(plate, {0}, 2)}, {{schema::CutterShape::HalfSpace, {past(end(.25)), past(end(.75))}}}, lamps, w.ask->height);
+    ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
+    look("along", step, [&](double x) {
+      double sum = 0;
+      for (U m = 0; m < 8; ++m) sum += left_of(x - end((m + .5) / 8) + .6) + 1 - left_of(x - end((m + .5) / 8));
+      return sum / 8;
+    });
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

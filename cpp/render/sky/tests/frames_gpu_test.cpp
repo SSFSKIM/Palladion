@@ -51,7 +51,8 @@ struct Film : eval::test::Package {
     block({0, 0, -.5}, {8, 6, .5}, {.7, .7, .7});
     block({0, 2, 1}, {6, .2, 1}, {.5, .6, .7});
     block({2, .6, .6}, {.4, .5, .6}, {.3, .5, .8}, .5);
-    const auto mover = block({-1, .4, .7}, {.6, .6, .7}, {.8, .4, .2});
+    const bool shrinks = middle == Middle::Shrinks;
+    const auto mover = block({shrinks ? -1.05 : -1, .4, .7}, {shrinks ? .55 : .6, .6, .7}, {.8, .4, .2});
     const auto pan = frames(40), slide = frames(18), end = frames(60);
     t().root = par({end, seq({frames(10), pan}), seq({frames(22), slide})});
     tween(eye, P::Translation, pan, constant({-1, 0, 9}), constant({1.5, .3, 8.5}));
@@ -63,13 +64,12 @@ struct Film : eval::test::Package {
       S::NodeKindUnion k;
       k.Set(S::CutterT{});
       const auto cutter = add(std::move(k), 0, "HalfSpace");
-      base(cutter, P::Rotation, constant({.5, .5, .5, .5}));  // its z along x
       base(cutter, P::Translation, constant({-.5, 0, 0}));
+      base(cutter, P::Rotation, constant({.5, .5, .5, .5}));  // its z along x
       tween(cutter, P::Translation, slide, constant({-.5, 0, 0}), constant({-1.3, 0, 0}));
       pkg->composition->nodes[mover]->cut_by = {cutter};
     } else {
       pkg->composition->nodes[mover]->kind.AsSurface()->double_sided = false;
-      base(mover, P::Translation, constant({-1.05, .4, .7})), base(mover, P::Scale, constant({.55, .6, .7}));
       tween(mover, P::Translation, slide, constant({-1.05, .4, .7}), constant({-1.45, .4, .7}));
       tween(mover, P::Scale, slide, constant({.55, .6, .7}), constant({.15, .6, .7}));
     }
