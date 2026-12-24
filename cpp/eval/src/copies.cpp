@@ -175,7 +175,7 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
     for (const auto& [node, property] : own)
       if (node == i)
         for (const S::Property* p : *nodes->Get(i)->properties())
-          if (p->id() == property) roots.emplace_back(p->value_as_ExprRef()->outputs()->begin(), p->value_as_ExprRef()->outputs()->end());
+          if (const S::ExprRef* e = p->value_as_ExprRef(); p->id() == property && e && e->outputs()) roots.emplace_back(e->outputs()->begin(), e->outputs()->end());
     std::set<std::pair<std::uint32_t, std::uint32_t>> met;
     bool sampled = false;
     while (!roots.empty() || !columns.empty()) {

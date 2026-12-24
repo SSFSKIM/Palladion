@@ -14,13 +14,19 @@ namespace S = schema;
 using eval::E;
 using eval::test::constant;
 using eval::test::expr;
+using eval::test::Kind;
 using P = schema::PropertyId;
 
 constexpr std::uint32_t kRows = 48;
 constexpr std::int64_t kFrames = 8;
+#ifdef __APPLE__
+constexpr bool kLit = false;  // panels, and a blurred frame from two views, are Vulkan's alone (source::Parts)
+#else
+constexpr bool kLit = true;
+#endif
 
 struct Film : eval::test::Rows {
-  std::uint32_t block(std::uint32_t parent, std::array<double, 3> at, std::array<double, 3> half) {
+  std::uint32_t block(std::uint32_t parent, std::array<double, 3> at, std::array<double, 3> half, S::ValueUnion color = constant({.6, .6, .6})) {
     std::vector<double> p;
     for (int k = 0; k < 8; ++k)
       for (int a = 0; a < 3; ++a) p.push_back((k >> a & 1) ? 1 : -1);
@@ -35,7 +41,7 @@ struct Film : eval::test::Rows {
     const auto n = add(std::move(k), parent, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
     base(n, P::Translation, constant({at[0], at[1], at[2]}));
     base(n, P::Scale, constant({half[0], half[1], half[2]}));
-    base(n, P::BaseColor, constant({.6, .6, .6}));
+    base(n, P::BaseColor, std::move(color));
     return n;
   }
   // What the row `k` has now.
@@ -55,7 +61,7 @@ struct Film : eval::test::Rows {
     return out;
   }
   /// The two things that are copied: a cube of the row's colour, and a pane beside the thing's origin that lets light by.
-  void cube(std::uint32_t parent, std::vector<std::uint32_t> color) { base(block(parent, {0, 0, 0}, {1, 1, 1}), P::BaseColor, expr(std::move(color))); }
+  void cube(std::uint32_t parent, std::vector<std::uint32_t> color) { block(parent, {0, 0, 0}, {1, 1, 1}, expr(std::move(color))); }
   void pane(std::uint32_t parent) {
     const auto g = group(parent);
     base(g, P::Translation, constant({.5, 0, 0}));
@@ -67,10 +73,12 @@ struct Film : eval::test::Rows {
     base(eye, P::Translation, constant({-.3, 0, 9}));
     base(eye, P::ExposureEv100, constant({0}));
     base(light(), P::Illuminance, constant({2}));
-    const auto lamp = light(0, S::LightKind::Rectangle);
-    auto& l = *pkg->composition->nodes[lamp]->kind.AsLight();
-    l.width = 1, l.height = 1;
-    base(lamp, P::Translation, constant({1, 1, 6})), base(lamp, P::Power, constant({150}));
+    if (kLit) {
+      const auto lamp = light(0, S::LightKind::Rectangle);
+      auto& l = *pkg->composition->nodes[lamp]->kind.AsLight();
+      l.width = 1, l.height = 1;
+      base(lamp, P::Translation, constant({1, 1, 6})), base(lamp, P::Power, constant({150}));
+    }
     const auto sky = light(0, S::LightKind::Sky), fill = light(0, S::LightKind::Fill);
     base(sky, P::LightColor, constant({.4, .6, 1})), base(sky, P::HorizonColor, constant({.7, .8, 1})), base(sky, P::GroundColor, constant({.3, .3, .3}));
     base(sky, P::Illuminance, constant({1})), base(fill, P::Illuminance, constant({.3}));
@@ -98,7 +106,7 @@ struct Film : eval::test::Rows {
         i % 2 ? pane(n) : cube(n, ids(tint(k)));
       }
     }
-    const auto built = eval::test::build(*this);
+    const auto built = eval::test::build(*this, {}, true);  // the lamp with it
     EXPECT_TRUE(built);
     ir::Diagnostics d;
     auto o = built ? scene::OpenedScene::open(built->file, d) : nullptr;
@@ -139,6 +147,7 @@ TEST(CopiesFrames, TheSameBytesWhoeverDrawsAndThePictureOfAsManyNodes) {
     EXPECT_EQ(other, "") << how << ", " << steps << (film ? " steps looked up in two views" : " steps");
   };
   for (const auto& [steps, film] : {std::pair{1u, false}, {8u, false}, {8u, true}}) {
+    if (film && !kLit) continue;
     std::vector<ir::Hash> want, other;
     Pictures copied, single;
     const gpu::DeviceOptions plain = tk::options();
