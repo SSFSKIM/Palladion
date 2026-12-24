@@ -139,7 +139,22 @@ def test_axes_moved_by_an_expression_are_not_held():
         Axes().shift((ValueTracker(0.5).value, 0.0, 0.0))))
 
 
+def _refilled(*parts):
+    """A function that fills one list and returns it each time."""
+    p = [0] * len(parts)
+
+    def point(t):
+        for i, part in enumerate(parts):
+            p[i] = part(t)
+        return p
+
+    return point
+
+
 CURVES = {
+    "one list": _refilled(lambda t: t, lambda t: float(t) ** 2, lambda t: 0),
+    "one list of two": _refilled(lambda t: t, lambda t: float(t) ** 2),
+    "one list with a small float": _refilled(lambda t: t, lambda t: np.float32(t) ** 2, lambda t: 0),
     "expression": lambda t: (t, X.sin(3 * t) + 0.5 * X.sin(7 * t), 0),
     "numpy": lambda t: (np.cos(t), np.sin(2 * t), 0),
     "two": lambda t: [t, t * t],
@@ -169,3 +184,21 @@ def test_a_curve_sampled_at_once_is_its_samples(monkeypatch, fn, kw):
     monkeypatch.setattr(functions, "_sampled", lambda f: lambda ts: [
         p if contains_expr(p) else np.asarray(p) for p in map(f, ts)])
     assert got == made()
+
+
+def test_a_curve_of_one_list_filled_again_goes_through_every_point() -> None:
+    for square in (lambda t: float(t) ** 2, lambda t: X.const(float(t)) ** 2):
+        points = ParametricFunction(_refilled(lambda t: t, square, lambda t: 0), t_range=(0, 2, 0.5))._manim_points
+        assert np.array_equal(points[::4, :2], [(0, 0), (.5, .25), (1, 1), (1.5, 2.25)])
+
+
+def test_a_point_that_is_no_point_stops_the_curve_where_it_is_returned() -> None:
+    asked = []
+
+    def ragged(t):
+        asked.append(t)
+        return (t, [t, t], 0) if len(asked) == 5 else (t, math.sin(t), 0)
+
+    with pytest.raises(ValueError, match="inhomogeneous"):
+        functions._sampled(ragged)([.1 * i for i in range(20)])
+    assert len(asked) == 5

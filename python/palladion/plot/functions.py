@@ -100,15 +100,25 @@ def _flat(points) -> bool:
             and not np.any(points[:, 2] != 0))
 
 
+_FLAT_KINDS = frozenset((float, int, np.float64, np.int64, Expr))  # what a point of a curve is mostly made of
+
+
 def _sampled(function):
     """`ts -> points`, `function` called once a parameter, in order: an (n, 3) float array where every point is numbers
     and constant expressions, evaluated together; else each as `ParametricFunction` keeps it."""
     def points(ts):
-        made = [function(t) for t in ts]
+        made = []
+        for t in ts:
+            p = function(t)
+            if type(p) in (tuple, list) and _FLAT_KINDS.issuperset(map(type, p)):
+                p = tuple(p)  # now: a function may fill one list and return it each time
+            elif not contains_expr(p):
+                p = np.asarray(p)
+            made.append(p)
         if made and all([isinstance(p, np.ndarray) and p.dtype == np.float64 and p.shape == (3,) for p in made]):
             return np.array(made)
-        width = len(made[0]) if made and type(made[0]) in (tuple, list) else 0
-        if width in (2, 3) and all([type(p) in (tuple, list) and len(p) == width for p in made]):
+        width = len(made[0]) if made and type(made[0]) is tuple else 0
+        if width in (2, 3) and all([type(p) is tuple and len(p) == width for p in made]):
             rows = X._numbers(list(chain.from_iterable(made)))
             if rows is not None:
                 rows = np.array(rows).reshape(-1, width)
