@@ -24,7 +24,7 @@ set(_raster_deps pld_view3d_raster_outputs pld_loop_outputs pld_loop_output_refe
 pld_test(pld_view3d_raster_test SOURCES tests/raster_test.cpp DEPS ${_raster_deps})
 pld_test(pld_view3d_raster_gpu_test SOURCES tests/raster_gpu_test.cpp DEPS ${_raster_deps} pld_graph_reuse_check LABELS gpu)
 # A moving shutter from two views (shutter.h): which frames take it, and its picture.
-pld_test(pld_view3d_shutter_test SOURCES tests/shutter_test.cpp DEPS ${_raster_deps})
+pld_test(pld_view3d_shutter_test SOURCES tests/shutter_test.cpp DEPS ${_raster_deps} pld_shutter_shaders)
 pld_test(pld_view3d_shutter_gpu_test SOURCES tests/shutter_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
 # What the two views keep of their transparent surfaces and cards, against the same composed on the CPU.
 pld_test(pld_view3d_glass_gpu_test SOURCES tests/glass_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)

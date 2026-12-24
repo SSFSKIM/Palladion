@@ -5301,13 +5301,17 @@ void RecordingImpl::drop() {
 
 // ---- Passes ---------------------------------------------------------------------------------------------------------
 
-// REPORT ONLY, for the sweep: names each finding once, counts every one, and lets it pass.
-void reportNull(const std::string& what) {
+// FOR THE SWEEP, which goes before this lands: with PALLADION_NULL_PUSH=report set, a finding is counted, named once and
+// let pass. Returns whether it was.
+bool onlyReported(const std::string& what) {
+    static const bool report = std::getenv("PALLADION_NULL_PUSH") != nullptr;
+    if (!report) return false;
     inst.nullPointersPushed.fetch_add(1, std::memory_order_relaxed);
     static std::mutex m;
     static std::set<std::string> said;
     std::lock_guard<std::mutex> l(m);
     if (said.insert(what).second) std::fprintf(stderr, "palladion gpu: NULL PUSH %s\n", what.c_str());
+    return true;
 }
 
 // A pass's calls take no lock: the recording's graph and bindings are fixed once a pass can open, and one list (with
@@ -5421,8 +5425,11 @@ bool PassImpl::pointers(const Pipeline& p, const void* push, const char* call) {
         std::memcpy(&v, static_cast<const std::byte*>(push) + f.offset, sizeof v);
         if (v) continue;
         RecordingImpl& r = *list->rec;
-        reportNull(std::string(call) + ": pass " + r.passName(pass) + ": pipeline '" + p.label() + "' (" + p.module().id +
-                   ") is pushed a null pointer in " + f.name + ", at byte " + std::to_string(f.offset) + ", which its entry reads");
+        std::string why = std::string(call) + ": pass " + r.passName(pass) + ": pipeline '" + p.label() +
+                          "' is pushed a null pointer in " + f.name + ", at byte " + std::to_string(f.offset) + ", which its entry reads";
+        if (onlyReported(why + " [" + p.module().id + "]")) continue;
+        r.refuseOnRecorder(std::move(why), true);
+        return false;
     }
     return true;
 }
@@ -5431,8 +5438,9 @@ bool PassImpl::isUse(uint32_t use, const char* call) const {
     RecordingImpl& r = *list->rec;
     const uint32_t n = r.graph->passes[pass].useCount;
     if (use < n) return true;
-    reportNull(std::string(call) + ": pass " + r.passName(pass) + ": use " + std::to_string(use) + " is not one of the pass's " +
-               std::to_string(n));
+    std::string why = std::string(call) + ": pass " + r.passName(pass) + ": use " + std::to_string(use) + " is not one of the pass's " +
+                      std::to_string(n);
+    if (!onlyReported(why)) r.refuseOnRecorder(std::move(why), true);
     return false;
 }
 

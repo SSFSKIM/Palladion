@@ -1112,6 +1112,106 @@ TEST(Recording, AnIndirectCallsArgumentsAreAUseOfItsPassAtTheIndirectStage) {
         }
 }
 
+// A push that holds null where the pipeline's entry reads a pointer (ShaderEntry::pointers) is refused, by the pass and the
+// field, for every call that records something; a render pipeline's fields are its two entries'.
+TEST(Recording, ANullPointerThatTheEntryReadsIsRefusedByItsField) {
+    Fixture f;
+    auto m = sized({{"cs", EntryStage::Compute, {64, 1, 1}, 0, 0, 32, PushPointers{{0, "to"}, {16, "steps[1].from"}}},
+                    {"none", EntryStage::Compute, {64, 1, 1}, 0, 0, 32, PushPointers{}},
+                    {"unrecorded", EntryStage::Compute, {64, 1, 1}, 0, 0, 32},
+                    {"vs", EntryStage::Vertex, {1, 1, 1}, 0, 0, 32, PushPointers{{8, "corners"}, {0, "to"}}},
+                    {"fs", EntryStage::Fragment, {1, 1, 1}, 0, 0, 32, PushPointers{{0, "to"}, {24, "looks"}}}});
+    auto cs = f.d().computePipeline({m, "cs", "cs"}), none = f.d().computePipeline({m, "none", "none"}),
+         unrecorded = f.d().computePipeline({m, "unrecorded", "unrecorded"});
+    RenderPipelineDesc rd;
+    rd.module = m, rd.vertex = "vs", rd.fragment = "fs", rd.label = "drawn", rd.colors.push_back({Format::RGBA8Unorm});
+    auto drawn = f.d().renderPipeline(rd);
+    ASSERT_TRUE(cs && none && unrecorded && drawn);
+    const auto names = [](const Pipeline& p) {
+        std::string s;
+        for (const PushPointer& x : p.pushPointers()) s += std::to_string(x.offset) + x.name + " ";
+        return s;
+    };
+    EXPECT_EQ(names(*cs), "0to 16steps[1].from ");
+    EXPECT_EQ(names(*none) + names(*unrecorded), "");
+    EXPECT_EQ(names(*drawn), "0to 8corners 24looks ");
+    Builder b;
+    const uint32_t args = b.stream(64), out = b.scratch(64), tex = b.texture();
+    b.compute({{args, R, kStageIndirect}, {out, W, kStageCompute}});
+    b.render({{args, R, kStageIndirect}, {tex, W, kStageColorTarget}});
+    b.lists({0, 1});
+    const PassGraph g = b.build();
+    using Push = std::array<uint64_t, 4>;
+    enum How { Direct, NoGroups, Indirect, Draw, NoVertices, NoInstances, DrawIndirect };
+    const auto run = [&](Pipeline& p, How how, Push push) {
+        auto r = f.d().record(f.admit(), g);
+        Attachment to;
+        to.use = 1;
+        PassEncoder* e = how < Draw ? r->list(0)->compute(0) : r->list(1)->render(1, {&to, 1});
+        if (how == Direct) e->dispatch(&p, &push, sizeof push, 1);
+        else if (how == NoGroups) e->dispatch(&p, &push, sizeof push, 4, 0, 4);
+        else if (how == Indirect) e->dispatchIndirect(&p, &push, sizeof push, 0, 0);
+        else if (how == Draw) e->draw(&p, &push, sizeof push, 3);
+        else if (how == NoVertices) e->draw(&p, &push, sizeof push, 0);
+        else if (how == NoInstances) e->draw(&p, &push, sizeof push, 3, 0);
+        else e->drawIndirect(&p, &push, sizeof push, 0, 0);
+        EXPECT_EQ(r->state(), r->refusal().empty() ? RecordingState::Recording : RecordingState::Refused);
+        return r->refusal();
+    };
+    const std::string ends = ", which its entry reads";
+    const Push whole{1, 1, 1, 1}, empty{};
+    for (const How how : {Direct, Indirect}) {
+        const std::string at = how == Direct ? "dispatch: pass 0: " : "dispatchIndirect: pass 0: ";
+        EXPECT_EQ(run(*cs, how, {1, 0, 1, 0}), "") << "what it does not read";
+        EXPECT_EQ(run(*cs, how, {0, 1, 1, 1}), at + "pipeline 'cs' is pushed a null pointer in to, at byte 0" + ends);
+        EXPECT_EQ(run(*cs, how, {1, 1, 0, 1}), at + "pipeline 'cs' is pushed a null pointer in steps[1].from, at byte 16" + ends);
+        EXPECT_EQ(run(*none, how, empty), "");
+        EXPECT_EQ(run(*unrecorded, how, empty), "");
+    }
+    EXPECT_EQ(run(*cs, NoGroups, empty), "");
+    for (const How how : {Draw, DrawIndirect}) {
+        const std::string at = how == Draw ? "draw: pass 1: " : "drawIndirect: pass 1: ";
+        EXPECT_EQ(run(*drawn, how, whole), "");
+        EXPECT_EQ(run(*drawn, how, {1, 0, 0, 1}), at + "pipeline 'drawn' is pushed a null pointer in corners, at byte 8" + ends);
+        EXPECT_EQ(run(*drawn, how, {1, 1, 0, 0}), at + "pipeline 'drawn' is pushed a null pointer in looks, at byte 24" + ends);
+    }
+    EXPECT_EQ(run(*drawn, NoVertices, empty) + run(*drawn, NoInstances, empty), "");
+}
+
+// PassEncoder::address and handle of a use that the pass has not: refused by name. A use it has keeps its zeros: a texture's
+// address, a byte slot's handle, and any address in a pass that takes none.
+TEST(Recording, AnAddressOrAHandleOfNoUseOfThePassIsRefused) {
+    Fixture f;
+    Builder b;
+    const uint32_t tex = b.texture(), out = b.scratch(64);
+    b.compute({{tex, W, kStageCompute}});
+    b.compute({{tex, R, kStageCompute}, {out, W, kStageCompute}});
+    b.compute({{tex, R, kStageCompute}}, kPassNoAddress);
+    b.lists({0, 1, 2});
+    const PassGraph g = b.build();
+    const auto run = [&](uint32_t pass, uint32_t use, bool handle, uint64_t& got) {
+        auto r = f.d().record(f.admit(), g);
+        PassEncoder* e = r->list(pass)->compute(pass);
+        got = handle ? e->handle(use) : e->address(use);
+        return r->refusal();
+    };
+    uint64_t got = 0;
+    EXPECT_EQ(run(1, 0, true, got), "");
+    EXPECT_NE(got, 0u);
+    EXPECT_EQ(run(1, 1, false, got), "");
+    EXPECT_NE(got, 0u);
+    for (const auto& [pass, use, handle] : {std::tuple{1u, 0u, false}, {1u, 1u, true}, {2u, 0u, false}}) {
+        EXPECT_EQ(run(pass, use, handle, got), "");
+        EXPECT_EQ(got, 0u);
+    }
+    for (const bool handle : {false, true})
+        for (const uint32_t use : {2u, 0x80000000u, ~0u}) {
+            EXPECT_EQ(run(1, use, handle, got), std::string(handle ? "handle" : "address") + ": pass 1: use " + std::to_string(use) +
+                                                    " is not one of the pass's 2");
+            EXPECT_EQ(got, 0u);
+        }
+}
+
 // The bump helper's record-time check (gpu.h, the bump helper; residues 31 and 35): an unguarded pool's dispatches add
 // their threads x largest request to the pool's load across the recording, and the one that takes capacity + load to
 // 2^32 is refused, naming the pass and the pool; a guarded pool's check is capacity + kBumpInFlight x largest request,
@@ -17305,6 +17405,25 @@ TEST(IndexedDraw, AKeptRangeIsTakenOnlyByARangeOfItsOwnKind) {
     EXPECT_EQ(f.t->allocationsMade(), made + 1) << "the kept Index buffer was not reused";
     EXPECT_EQ(f.t->usageOf(*again), ResidentUsage::Index);
     frame->release();
+}
+
+// An indexed draw's push is checked as any draw's (ShaderEntry::pointers), where it draws something.
+TEST(IndexedDraw, ANullPointerThatAnEntryReadsIsRefused) {
+    Fixture f;
+    RenderPipelineDesc rd;
+    rd.module = sized({{"vs", EntryStage::Vertex, {1, 1, 1}, 0, 0, 8, PushPointers{{0, "corners"}}}});
+    rd.vertex = "vs", rd.label = "drawn", rd.colors.push_back({Format::RGBA8Unorm});
+    auto pipe = f.d().renderPipeline(rd);
+    ASSERT_TRUE(pipe);
+    const uint64_t null = 0, some = 1;
+    for (const auto& [push, indices, instances, refused] :
+         {std::tuple{&some, 3u, 1u, false}, {&null, 3u, 1u, true}, {&null, 0u, 1u, false}, {&null, 3u, 0u, false}}) {
+        auto range = mappedRange(f, 256, ResidentUsage::Index, "indices");
+        IndexedPass a = openIndexedPass(f);
+        ASSERT_TRUE(a.e);
+        a.e->drawIndexed(pipe.get(), push, sizeof *push, IndexSource::pinned(a.r->pin(range)), indices, instances);
+        EXPECT_EQ(a.r->refusal(), refused ? "drawIndexed: pass 0: pipeline 'drawn' is pushed a null pointer in corners, at byte 0, which its entry reads" : "");
+    }
 }
 
 // A retired range's buffer comes back to the next Index range of its size, so a Pin another recording took of the
