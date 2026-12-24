@@ -21,10 +21,9 @@ struct FrontArrives : IArriving {
     bool found;
     bool leans;  // an image leans the surface from its normal
     float share(uint lamp) { return found ? lampArrives(front->shares[side], sPixel, at, lamp) : 1.0; }
-    float4 around(Lit* lit, float up) {
-        if (!found || uint64_t(front->around[side].rest) == 0u) return float4(openSky(up), 1.0);
-        const float4 part = at.index == kFirstSurface ? front->around[side].first.Load(int3(sPixel, 0)) : aroundIn(front->around[side].rest, front->around[side].room, at.index);
-        return leans ? leantSky(part, at.normal.z, up) : part;
+    Round around(Lit* lit, float up) {
+        if (!found) return allArrives(up);
+        return roundIn(front->around[side], sPixel, at, leans, up);
     }
 }
 float3 litRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool front) {
