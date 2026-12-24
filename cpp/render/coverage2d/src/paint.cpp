@@ -819,9 +819,11 @@ C4 blend(uint32_t named, const C4& d, const C4& s) {
     uint32_t cs = s[k], cb = d[k], rest = 0, t = 0;
     if (above && mode != BLEND_MULTIPLY) {
       // The formulas are for what lies up to white. The rest of the colour is added to what they give, and the rest of the
-      // one below too: under these two as far as the colour above leaves it, or is itself.
+      // one below too: under these two as far as the colour above leaves it, or is itself. Split where nothing is rounded,
+      // so that what paints nothing leaves the colour below as it is.
       const uint32_t over = cs, under = cb;
-      cs = std::min(over << ABOVE_BITS, as), cb = std::min(under << ABOVE_BITS, ab);
+      constexpr uint32_t kEven = ~((1u << ABOVE_BITS) - 1);
+      cs = std::min(over << ABOVE_BITS, as & kEven), cb = std::min(under << ABOVE_BITS, ab & kEven);
       const uint32_t left = under - (cb >> ABOVE_BITS);
       rest = over - (cs >> ABOVE_BITS) + (mode == BLEND_SCREEN ? left : mul_fixed(left, kOne - as + cs));
     }

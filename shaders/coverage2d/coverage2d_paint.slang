@@ -432,7 +432,8 @@ uint4 blend(uint named, uint4 d, uint4 s) {
         const bool split = above && mode != BLEND_MULTIPLY;
         if (split) {  // the formulas are for what lies up to white
             const uint over_ = cs, under = cb;
-            cs = min(over_ << ABOVE_BITS, as_), cb = min(under << ABOVE_BITS, ab);
+            const uint even = ~((1u << ABOVE_BITS) - 1u);  // so that what paints nothing leaves the colour below as it is
+            cs = min(over_ << ABOVE_BITS, as_ & even), cb = min(under << ABOVE_BITS, ab & even);
             const uint left = under - (cb >> ABOVE_BITS);
             rest = over_ - (cs >> ABOVE_BITS) + (mode == BLEND_SCREEN ? left : mulFixed(left, kOne - as_ + cs));
         }

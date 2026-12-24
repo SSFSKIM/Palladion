@@ -373,6 +373,7 @@ TEST(CoveragePaint, BlendsAboveWhite) {
       }
       const C4 got = blend(BLEND_ABOVE(mode), below, top), flat = blend(mode, flat_below, flat_top);
       ASSERT_EQ(got[3], flat[3]);
+      ASSERT_EQ(blend(BLEND_ABOVE(mode), below, C4{}), below) << "mode " << mode;  // the kernels leave out what paints nothing
       const double tight = mode == BLEND_SOFT_LIGHT && ab < .01 ? 2e-2 : mode == BLEND_SOFT_LIGHT ? 1e-3 : 4e-5;
       for (size_t k = 0; k < 3; ++k) {
         const double have = got[k] * 0x1p-24 * kAboveWhite;
