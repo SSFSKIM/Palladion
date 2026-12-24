@@ -17,6 +17,7 @@
 //
 // engine.layer2d (layer.h) has the same two: they draw a part of a layer into scratch, and one pass more packs it.
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <iterator>
 
@@ -307,6 +308,12 @@ Sizes layer_sizes(const SizeContext& c) {
     s.slots.insert(s.slots.end(), {regions::overlay_pixel_bytes(width, height), regions::overlay_tile_bytes(width, height),
                                    4 * LAYER_REPORT_WORDS, 4 * LAYER_REPORT_WORDS, 4 * LAYER_REPORT_WORDS});
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
+    // A frame may make many parts, one after another, and scratch of one size is one buffer for all of them (the graph's
+    // reuse, of slots that are equal in bytes): so in powers of two, which hold all sizes in twice the largest.
+    const bool folds = in->upload.folds;
+    std::vector<U> scratch{Work, Report, layer_slot(LayerPixels, folds), layer_slot(LayerTiles, folds)};
+    if (folds) scratch.insert(scratch.end(), {Cover, Places});
+    for (const U slot : scratch) s.slots[slot] = std::max(s.slots[slot], std::min(std::bit_ceil(s.slots[slot]), limit));
     if (const uint64_t largest = std::ranges::max(s.slots); largest > limit)
       s.error = "coverage2d: a buffer of " + std::to_string(largest) + " bytes; the device binds at most " + std::to_string(limit);
   } catch (const std::exception& e) {
