@@ -114,7 +114,7 @@ class Face(Posed):
         self._given = None
         self._behind, self._skin, self._drawn_on, self._front = (_plain() for _ in range(4))
         super().add(self._behind, self._skin, self._drawn_on, self._front)
-        middle = {part: form_place(self.form, p) for part, p in self._middles(places).items()}
+        middle = self._middles(places)
         for n, at in middle.items():
             self._places[n] = Spot(self, n, self.form.seen([at])[0])
         self._middle = middle
@@ -213,7 +213,7 @@ class Face(Posed):
         return Placed(px + c * dx + s * dy, py - s * dx + c * dy, ba - ha)
 
     def _middles(self, places) -> dict:
-        out = {f"{s} eye": self.form.front(p).mean(0) for s, p in places["eyes"].items()} | {f"{s} brow": self.form.front(p)[2] for s, p in places["brows"].items()}
+        out = {f"{s} eye": self.form.front(p).mean(0) for s, p in places["eyes"].items()}
         return out | {"mouth": self._mouth_at, "chin": self.form.front([self._chin])[0]}
 
     def _draw_features(self) -> None:
@@ -231,12 +231,12 @@ class Face(Posed):
     def _piece(self, i: int) -> VMobject:
         p = self.features.pieces[i]
         whose = p.part if isinstance(p.draws, Alike) else f"{p.part} look"
-        verbs, outline, own = _as_cubics(bytes(np.asarray(p.draws.verbs, np.uint8)))
+        verbs, outline, own, breaks = _as_cubics(bytes(np.asarray(p.draws.verbs, np.uint8)))
         matrix = np.concatenate(p.draws.columns, axis=1) if isinstance(p.draws, Alike) else p.draws.columns
         matrix = np.c_[matrix, np.ones(len(matrix))]
         rest = matrix @ np.array(self._rest_values[whose], float)
         h = VMobject(fill_color=p.colour, fill_opacity=1, stroke_width=0)
-        h._set_points(np.c_[own @ rest, np.zeros(len(own))])
+        h._set_points(np.c_[own @ rest, np.zeros(len(own))], breaks=breaks)
         self._pieces.setdefault(whose, []).append((h, verbs, outline @ matrix, outline @ rest, own @ matrix, p.name))
         self._bending.append(h)
         return h
@@ -274,6 +274,8 @@ class Face(Posed):
         if target is None:
             real._release(gaze), real._release(facing)
             return self
+        if isinstance(target, Mobject):
+            target = target.live.get_center()
         real._reach(gaze, target)
         if head or "facing" in real._hands:
             real._reach(facing, target)
@@ -336,7 +338,7 @@ class Face(Posed):
         look = says["look x"], says["look y"]
         if "gaze" in self._hands:
             a, b, much, to = self._looks("gaze", yaw0 + turn + ASIDE * look[0], pitch0 + nod + UP * look[1], read)
-            look = tuple(v + much * (X.clip((w - base) / far, -1.0, 1.0) - v) for v, w, base, far in ((look[0], a, yaw0 + turn, ASIDE), (look[1], b, pitch0 + nod, UP)))
+            look = tuple(v + much * (X.tanh((w - base) / far) - v) for v, w, base, far in ((look[0], a, yaw0 + turn, ASIDE), (look[1], b, pitch0 + nod, UP)))
             write(self._places["gaze"].node, "translation", (*to, 0.0))
         blink = says["blink"] if self._blinks is None else X.maximum(says["blink"], read(self._blinks))
         turn = Turn(turn, nod, says["tilt"])
@@ -475,34 +477,36 @@ def _controls(f: Features, expressions: Mapping) -> Controls:
 
 
 @functools.lru_cache(256)
-def _as_cubics(verbs: bytes) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """An outline of one piece as cubics alone, whatever its points are: its verbs, and the matrices from its points to those of the
-    cubics' outline and to four a cubic, as a `VMobject` has them. One with a line in it is closed by a line of its own."""
+def _as_cubics(verbs: bytes) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple]:
+    """An outline as cubics alone, whatever its points are: its verbs, the matrices from its points to those of the cubics' outline and to
+    four a cubic, as a `VMobject` has them, and where in the latter a new piece begins. A piece with a line in it is closed by a line of
+    its own."""
     verbs = np.frombuffer(verbs, np.uint8)
-    n = int(sum({_V.MoveTo: 1, _V.LineTo: 1, _V.CubicTo: 3}.get(v, 0) for v in verbs))
-    index = np.identity(n)
-    rows, at, here = [], 1, index[0]
+    takes = {_V.MoveTo: 1, _V.LineTo: 1, _V.CubicTo: 3}
+    index = np.identity(int(sum(takes.get(v, 0) for v in verbs)))
+    out, outline, own, breaks, at = [], [], [], [], 0
     straight = lambda a, b: [a, (2 * a + b) / 3, (a + 2 * b) / 3, b]  # noqa: E731
-    for v in verbs[1:]:
-        if v == _V.LineTo:
-            rows += straight(here, index[at])
-            here, at = index[at], at + 1
-        elif v == _V.CubicTo:
-            rows += [here, *index[at:at + 3]]
-            here, at = index[at + 2], at + 3
-    if _V.LineTo in verbs:
-        rows += straight(here, index[0])
-    own = np.array(rows)
-    count = len(own) // 4
-    outline = np.concatenate([own[:1], own.reshape(count, 4, n)[:, 1:].reshape(-1, n)])
-    return np.r_[_V.MoveTo, np.full(count, _V.CubicTo), _V.Close].astype(np.uint8), outline, own
+    for i, v in enumerate(verbs):
+        if v == _V.MoveTo:
+            here = start = index[at]
+            if own:
+                breaks.append(len(own))
+            lines = False
+            outline.append(here)
+        elif v == _V.Close and not lines:
+            out.append(v)
+            continue
+        else:
+            piece = [here, *index[at:at + 3]] if v == _V.CubicTo else straight(here, start if v == _V.Close else index[at])
+            here, lines = piece[-1], lines or v == _V.LineTo
+            own += piece
+            outline += piece[1:]
+        out += [v] if v in (_V.MoveTo, _V.CubicTo) else [_V.CubicTo] if v == _V.LineTo else [_V.CubicTo, _V.Close]
+        at += takes.get(v, 0)
+    return np.array(out, np.uint8), np.array(outline), np.array(own), tuple(breaks)
 
 
 # -- where the features lie, as an author says it ---------------------------------------------------
-
-
-def form_place(form: Form, front) -> np.ndarray:
-    return np.asarray(front, float)
 
 
 def _form(art, places, round, view, nose, neck) -> Form:
@@ -613,7 +617,9 @@ def _drawn(m: Mobject) -> tuple:
     for h in outlines(m):
         verbs, pts = outline_of(h)
         M, at = map_of(h, None)
-        out.append((verbs, pts @ M.T + at, tuple(float(fold(v)) for v in h.node.base("fill_color"))))
+        pieces = cubics(verbs, pts @ M.T + at)
+        verbs = np.concatenate([np.r_[_V.MoveTo, np.full(len(c), _V.CubicTo), [_V.Close] * shut] for c, shut in pieces]).astype(np.uint8)
+        out.append((verbs, np.concatenate([np.r_[c[:1, 0], c[:, 1:].reshape(-1, 2)] for c, _ in pieces]), tuple(float(fold(v)) for v in h.node.base("fill_color"))))
     return tuple(out)
 
 
