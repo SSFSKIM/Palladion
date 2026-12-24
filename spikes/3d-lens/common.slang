@@ -11,7 +11,7 @@ struct Scene {
     float3 over, horizon, ground; float exposure;
     int2 from;                                                   // where the drawn window begins in the whole picture, whose size is `size`
 };
-struct Push { Scene* s; uint4 a, b, c; float4 f, g; uint2 size; uint seed, step; uint* list; float2* places; float4* glints; };
+struct Push { Scene* s; uint4 a, b, c; float4 f, g; uint2 size; uint seed, step; uint64_t box; };
 [[vk::push_constant]] ConstantBuffer<Push> p;
 [[vk::binding(0)]] RaytracingAccelerationStructure tlas[8];     // 0: the middle of the shutter; 1 on: eight moments each, by mask
 [[vk::binding(1)]] Texture2D<float4> tex[256];

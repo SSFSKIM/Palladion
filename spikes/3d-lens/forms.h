@@ -1,21 +1,68 @@
 // The forms: which kernels, in which order.
-// Places on the lens for n = 1, 2, 4, 8, 16 a pixel, from 16 n on: n for each of 4 x 4 pixels, one run of an even sequence. The k-th places of all 16
-// lie near each other, so that threads side by side read side by side.
-inline std::vector<std::array<float, 2>> places_of() {
-  const double kPi = 3.14159265358979323846; std::vector<std::array<float, 2>> o(512, {0, 0});
-  for (U n = 1; n <= 16; n *= 2) for (U turn = 0; turn < 16; ++turn) {
-    std::vector<std::array<float, 2>> mine;
+// n places for each of 4 x 4 pixels: points of the lens, one run of an even sequence, and moments. The k-th points of all 16 lie near each other, so that threads side by
+// side read side by side. Each pixel's own moments are spread evenly over the shutter and have nothing to do with where its points lie.
+inline std::vector<std::array<float, 4>> places_of(U n, U many) {
+  const double kPi = 3.14159265358979323846; std::vector<std::array<float, 4>> o(16 * n, {0, 0, 0, 0}); std::uint64_t seed = 12345;
+  const auto below = [&](std::size_t m) { seed = seed * 6364136223846793005ull + 1442695040888963407ull; return std::size_t((seed >> 33) % m); };
+  for (U turn = 0; turn < 16; ++turn) {
+    std::vector<std::array<float, 4>> mine;
     for (U k = 0; k < n; ++k) {
       const double i = turn * n + k; double x = 2 * std::fmod(.5 + i * .7548776662466927, 1.) - 1, y = 2 * std::fmod(.5 + i * .5698402909980532, 1.) - 1;
-      const bool wide = std::abs(x) > std::abs(y); const double r = wide ? x : y, a = r == 0 ? 0 : wide ? kPi / 4 * (y / x) : kPi / 2 - kPi / 4 * (x / y); mine.push_back({float(r * std::cos(a)), float(r * std::sin(a))});
+      const bool wide = std::abs(x) > std::abs(y); const double r = wide ? x : y, a = r == 0 ? 0 : wide ? kPi / 4 * (y / x) : kPi / 2 - kPi / 4 * (x / y); mine.push_back({float(r * std::cos(a)), float(r * std::sin(a)), 0, 0});
     }
+    auto* at = &o[turn * n];
     for (U k = 0; k < n; ++k) {                                    // each takes, of those left, the one nearest to the first pixel's
-      auto& at = o[16 * n + turn * n + k]; std::size_t best = 0; double least = 1e9;
-      if (turn) for (std::size_t j = 0; j < mine.size(); ++j) { const auto& t = o[16 * n + k]; const double d = std::hypot(mine[j][0] - t[0], mine[j][1] - t[1]); if (d < least) least = d, best = j; }
-      at = mine[best], mine.erase(mine.begin() + long(best));
+      std::size_t best = 0; double least = 1e9;
+      if (turn) for (std::size_t j = 0; j < mine.size(); ++j) { const auto& t = o[k]; const double d = std::hypot(mine[j][0] - t[0], mine[j][1] - t[1]); if (d < least) least = d, best = j; }
+      at[k] = mine[best], mine.erase(mine.begin() + long(best));
     }
+    std::vector<U> now(n), kept; for (U k = 0; k < n; ++k) now[k] = k; double least = 1e9;
+    for (U t = 0; t < 4000; ++t) {
+      for (std::size_t k = n; k > 1; --k) std::swap(now[k - 1], now[below(k)]);
+      double sx = 0, sy = 0, sr = 0, s2 = 0;
+      for (U k = 0; k < n; ++k) { const double w = (now[k] + .5) / n - .5, x = at[k][0], y = at[k][1]; sx += w * x, sy += w * y, sr += w * (x * x + y * y), s2 += (w * w - 1. / 12) * (x + y); }
+      const double bad = std::abs(sx) + std::abs(sy) + .5 * std::abs(sr) + .5 * std::abs(s2); if (bad < least) least = bad, kept = now;
+    }
+    for (U k = 0; k < n; ++k) { const double t = (kept[k] + ((turn % 4) * 4 + turn / 4 + .5) / 16) / n; at[k][2] = float(std::min(U(t * many), many - 1)); }
   }
   return o;
+}
+struct Moment { float across[3], down[3], corner[3], eye[3], lens, focus, pad[2]; };
+struct Boxes { Address list, places, glints, group_of, moments, goes, comes; U many; float kr, focus, pad; };
+using M34 = std::array<std::array<double, 4>, 3>;
+inline M34 times(const M34& a, const M34& b) { M34 o{}; for (int i = 0; i < 3; ++i) for (int j = 0; j < 4; ++j) { for (int k = 0; k < 3; ++k) o[i][j] += a[i][k] * b[k][j]; if (j == 3) o[i][j] += a[i][3]; } return o; }
+inline M34 inverse(const M34& m) {
+  M34 o{}; const double d = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+  for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) { const int a = (j + 1) % 3, b = (j + 2) % 3, c = (i + 1) % 3, e = (i + 2) % 3; o[i][j] = (m[a][c] * m[b][e] - m[a][e] * m[b][c]) / d; }
+  for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) o[i][3] -= o[i][j] * m[j][3];
+  return o;
+}
+inline M34 pose_of(const Pose& p) { M34 o; for (int i = 0; i < 3; ++i) for (int j = 0; j < 4; ++j) o[i][j] = p.r[i][j]; return o; }
+// What goes together while the shutter is open, and each such motion at each moment as tiles.slang's lineOf takes it. No shutter: one motion, one moment, all at rest.
+inline Address Study::box_of(U n, bool shut) {
+  Address& kept = boxes[std::to_string(n) + (shut ? "s" : "")]; if (kept) return kept;
+  const U steps = w.head[4], all = U(w.draws.size()), mid = steps / 2, many = shut ? moments : 1; std::vector<U> of(std::max(all, 1u), 0); std::vector<std::vector<M34>> ways;
+  { M34 one{}; one[0][0] = one[1][1] = one[2][2] = 1; ways.push_back(std::vector<M34>(many, one)); }
+  if (shut) for (U d = 0; d < all; ++d) {
+    std::vector<M34> back; const M34 here = pose_of(w.poses[std::size_t(mid) * all + d]);
+    for (U m = 0; m < many; ++m) back.push_back(times(here, inverse(pose_of(w.poses[std::size_t(2 * m + 1) * all + d]))));          // from where it is then to where it is in the middle
+    const auto alike = [&](const std::vector<M34>& o) { for (U m = 0; m < many; ++m) for (int i = 0; i < 3; ++i) for (int j = 0; j < 4; ++j) if (std::abs(o[m][i][j] - back[m][i][j]) > (j == 3 ? 1e-4 * (1 + std::abs(back[m][i][3])) : 2e-5)) return false; return true; };
+    U g = 0; for (; g < ways.size(); ++g) if (alike(ways[g])) break;
+    if (g == ways.size()) ways.push_back(back);
+    of[d] = g;
+  }
+  int size[2] = {int(W), int(H)}, from[2] = {0, 0}; if (const std::string v = env("WINDOW"); !v.empty()) std::sscanf(v.c_str(), "%d,%d,%d,%d", &size[0], &size[1], &from[0], &from[1]);
+  const Eye& e = w.eyes[mid]; const double K = size[1] * .5 / e.v[12], cx = size[0] * .5 - from[0], cy = size[1] * .5 - from[1];
+  const auto camera = [](const Eye& c) { M34 o; for (int i = 0; i < 3; ++i) o[i] = {c.v[3 + i], c.v[6 + i], c.v[9 + i], c.v[i]}; return o; };          // from (right, up, ahead)
+  const M34 to = inverse(camera(e)); std::vector<Moment> table;
+  for (const auto& way : ways) for (U m = 0; m < many; ++m) {
+    const Eye& c = w.eyes[shut ? 2 * m + 1 : mid]; const double k = size[1] * .5 / c.v[12]; const M34 a = times(to, times(way[m], camera(c)));
+    const auto put = [&](float (&o)[3], double x, double y, double z, double one) { double v[3]; for (int i = 0; i < 3; ++i) v[i] = a[i][0] * x + a[i][1] * y + a[i][2] * z + a[i][3] * one; o[0] = float(K * v[0] + cx * v[2]), o[1] = float(-K * v[1] + cy * v[2]), o[2] = float(v[2]); };
+    Moment o{}; put(o.across, 1 / k, 0, 0, 0), put(o.down, 0, -1 / k, 0, 0), put(o.corner, -cx / k, cy / k, 1, 0), put(o.eye, 0, 0, 0, 1), o.lens = float(k * c.v[14]), o.focus = 1 / c.v[13]; table.push_back(o);
+  }
+  const auto hold = [&](const auto& v) { keep.push_back(g.upload(v)); return keep.back().a; };
+  Boxes b{lists.a, hold(places_of(n, many)), glints.a, hold(of), hold(table), goes.a, comes.a, many, float(K * e.v[14]), 1 / e.v[13], 0};
+  std::cout << "{\"motions\":" << ways.size() << ",\"moments\":" << many << "}" << std::endl; return kept = hold(std::vector<Boxes>{b});
 }
 inline void Study::form(const std::string& kind, const std::string& name, std::map<std::string, std::string>& set) {
   const auto number = [&](const char* k, float other) { return set.count(k) ? std::stof(set[k]) : other; };
@@ -109,14 +156,14 @@ inline void Study::form(const std::string& kind, const std::string& name, std::m
       for (U k = 15; k < 21; ++k) if (!pool[k].i || k == 19) pool[k] = g.image(k == 19 ? tw : W, k == 19 ? th : H, k == 19 ? f32 : f16);
       if (!pool[21].i) pool[21] = g.image(W, H, f16);
       pool[22] = g.image(tw, th, f32), pool[23] = g.image((W + 1) / 2, (H + 1) / 2, f16), pool[24] = g.image((W + 1) / 2, (H + 1) / 2, f16), pool[25] = g.image((W + 3) / 4, (H + 3) / 4, f16), pool[26] = g.image((W + 3) / 4, (H + 3) / 4, f16);
-      lists = g.buffer(128 + 20 * tw * th), asked = g.upload(places_of()), glints = g.buffer(16 + 8192 * 80 + tw * th * 128 + ((W + 127) / 128) * ((H + 127) / 128) * 4096);
-      pool[36] = g.image(pw, ph, f16), pool[37] = g.image(pw, ph, VK_FORMAT_R32_SFLOAT);
+      lists = g.buffer(128 + 20 * tw * th), goes = g.buffer(tw * th * 4 * 32), comes = g.buffer(tw * th * 32), glints = g.buffer(16 + 8192 * 80 + tw * th * 128 + ((W + 127) / 128) * ((H + 127) / 128) * 4096);
+      pool[36] = g.image(pw, ph, f16), pool[37] = g.image(pw, ph, f32, 6);
       pool[32] = g.image((W + 63) / 64 * 8, (H + 63) / 64 * 8, f32), pool[33] = g.image(W, H, f16), pool[34] = g.image((W + 63) / 64 * 64, (H + 63) / 64 * 64, f16), pool[35] = g.image((W + 63) / 64 * 64, (H + 63) / 64 * 64, f16);
     }
     clear(sum);
-    const char* file = "tiles.slang"; const std::string more = set.count("def") ? " -D" + set["def"] : "";
-    p.b[0] = pool[27].slot, p.b[1] = pool[28].slot, p.b[2] = pool[29].slot, p.b[3] = pool[30].slot, p.c[0] = pool[31].slot, p.c[1] = pool[36].slot, p.c[2] = pool[37].slot, p.c[3] = pool[22].slot, p.list = lists.a, p.places = asked.a, p.glints = glints.a; const float glint = number("glint", 4);  // light above so many times the mean around it goes apart; 0: none does
-    { Push t = p; t.a[0] = near.slot, t.a[1] = far.slot, t.a[2] = discs.slot, t.a[3] = mirror.slot, t.b[3] = pool[36].slot, t.c[1] = shift.slot, t.c[3] = own.slot, t.f[1] = number("from", 1.7f), t.f[2] = number("to", 2.7f), t.g[0] = 1; g.once([&](VkCommandBuffer c) { run(c, file, "csTake", t, pw / 8, ph / 8); }); }
+    const U n = U(number("n", 8)); const bool shut = number("shutter", 0) > 0; const char* file = "tiles.slang"; const std::string base = shut ? "-DMOVES=1" : "-DMOVES=0", more = " " + base + (set.count("def") ? " -D" + set["def"] : "");
+    p.b[0] = pool[27].slot, p.b[1] = pool[28].slot, p.b[2] = pool[29].slot, p.b[3] = pool[30].slot, p.c[0] = pool[31].slot, p.c[1] = pool[36].slot, p.c[2] = pool[37].slot, p.c[3] = pool[22].slot, p.box = box_of(n, shut); const float glint = number("glint", 4);  // light above so many times the mean around it goes apart; 0: none does
+    { Push t = p; t.a[0] = near.slot, t.a[1] = far.slot, t.a[2] = discs.slot, t.a[3] = mirror.slot, t.b[3] = pool[36].slot, t.c[1] = shift.slot, t.c[3] = own.slot, t.seed = under.slot, t.f[1] = number("from", 1.7f), t.f[2] = number("to", 2.7f), t.g[0] = 1; g.once([&](VkCommandBuffer c) { run(c, file, "csTake", t, pw / 8, ph / 8); }); }
     const auto copy = [&](VkCommandBuffer c, const Image& from, const Image& to) { VkImageCopy r{{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {}, {pw, ph, 1}}; g.barrier(c), vkCmdCopyImage(c, from.i, VK_IMAGE_LAYOUT_GENERAL, to.i, VK_IMAGE_LAYOUT_GENERAL, 1, &r), g.barrier(c); };
     g.once([&](VkCommandBuffer c) { copy(c, pool[27], pool[34]), copy(c, pool[31], pool[35]); });            // the view as it is before its bright things are taken out
     const auto frame = [&](VkCommandBuffer c, const auto& mark) {
@@ -124,20 +171,20 @@ inline void Study::form(const std::string& kind, const std::string& name, std::m
       { Push z = p; z.a[0] = 0; run(c, file, "csCount", z, 1, 1); }
       if (glint > 0) {
         Push z = p; z.a[0] = pool[32].slot, z.f[0] = glint, z.f[1] = number("gfrom", 2.5f), z.f[2] = number("gto", 5), z.f[3] = number("gleast", .01f);
-        run(c, file, "csMean", z, pw / 8, ph / 8), run(c, file, "csGlint", z, pw / 8, ph / 8);
+        run(c, file, "csMean", z, pw / 8, ph / 8), run(c, file, "csGlint", z, pw / 8, ph / 8, base);
         mark(c, "glints");
       }
       for (U l = 1; l < 7; ++l) { Push m = p; m.a[0] = l; run(c, file, "csLess", m, ((pw >> l) + 7) / 8, ((ph >> l) + 7) / 8); }
       mark(c, "copies");
       Push s = p; s.a[3] = tw * th;
-      s.a[0] = pool[22].slot, s.f[3] = number("wide", 1), run(c, file, "csHold", s, tw, th);
-      s.a[1] = pool[19].slot, s.f[0] = number("reach", 130), s.f[1] = number("every", 8), s.f[2] = number("more", 20), run(c, file, "csReach", s, tw / 8 + 1, th / 8 + 1);
+      s.a[0] = pool[22].slot, s.f[3] = number("wide", 1), run(c, file, "csHold", s, tw, th, base); if (shut) run(c, file, "csGo", s, tw / 8 + 1, th / 8 + 1, base);
+      s.a[1] = pool[19].slot, s.f[0] = number("reach", 130), s.f[1] = number("every", 8), s.f[2] = number("more", 20), run(c, file, "csReach", s, tw / 8 + 1, th / 8 + 1, base);
       std::swap(s.a[0], s.a[1]), run(c, file, "csClass", s, tw / 8 + 1, th / 8 + 1);
       if (glint > 0) { Push z = s; z.a[0] = 1, run(c, file, "csSow", z, tw / 64 + 1, th / 64 + 1), z.a[0] = 0, run(c, file, "csSow", z, tw / 8 + 1, th / 8 + 1); }
       run(c, file, "csCount", s, 1, 1);
       mark(c, "tiles");
       s.a[0] = pool[15].slot, s.a[1] = pool[16].slot, s.a[2] = pool[17].slot, s.step = pool[18].slot | pool[20].slot << 8 | pool[21].slot << 16;
-      s.f[0] = number("bias", 0), s.f[1] = number("from", 1.7f), s.f[2] = number("to", 2.7f), s.f[3] = number("slack", .25f), s.g[0] = number("n", 8), s.g[1] = number("mirror", 2), s.g[2] = number("half", 5), s.g[3] = number("start", 3);
+      s.f[0] = number("bias", 0), s.f[1] = number("from", 1.7f), s.f[2] = number("to", 2.7f), s.f[3] = number("slack", .25f), s.g[0] = float(n), s.g[1] = number("mirror", 2), s.g[2] = number("half", 5), s.g[3] = number("start", 3);
       if (set.count("steps")) s.seed = sum.slot;
       run(c, file, "csSharp", s, 0, 0, "", false);
       run(c, file, "csAsk", s, 1, 0, "-DSTEP=0" + more);
@@ -146,7 +193,7 @@ inline void Study::form(const std::string& kind, const std::string& name, std::m
       mark(c, "half");
       h.a[0] = pool[25].slot, h.a[1] = pool[26].slot, run(c, file, "csAsk", h, 3, 0, "-DSTEP=2" + more);
       mark(c, "quarter");
-      if (glint > 0) { Push z = s; z.a[0] = pool[33].slot, z.g[0] = number("gspread", .08f), run(c, file, "csLit", z, 4, 0); mark(c, "lit"); }
+      if (glint > 0) { Push z = s; z.a[0] = pool[33].slot, z.g[0] = number("gspread", .08f), run(c, file, "csLit", z, 4, 0, base); mark(c, "lit"); }
       s.a[3] = glint > 0 ? pool[33].slot : 0;
       if (set.count("steps")) return;
       for (U k = 0; k < 4; ++k) s.b[k] = pool[23 + k].slot;

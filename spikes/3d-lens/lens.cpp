@@ -30,17 +30,17 @@ struct World {
   }
 };
 struct SceneData { Address materials, lamps, eyes, draws, poses, meshes; U size[2], steps, nlamps, ndraws, moments; float over[3], horizon[3], ground[3], exposure; std::int32_t from[2]; };
-struct Push { Address scene = 0; U a[4]{}, b[4]{}, c[4]{}; float f[4]{}, g[4]{}; U size[2]{}, seed = 0, step = 0; Address list = 0, places = 0, glints = 0; };
-static_assert(sizeof(Push) == 128);
+struct Push { Address scene = 0; U a[4]{}, b[4]{}, c[4]{}; float f[4]{}, g[4]{}; U size[2]{}, seed = 0, step = 0; Address box = 0; };
+static_assert(sizeof(Push) == 112);
 
 struct Study {
   Gpu g; World w; U W, H; std::string out;
   Buffer scene; std::vector<Buffer> keep; std::vector<Structure> bottoms, tops; U moments = 0;
-  Image places, near, far, discs, mirror, shift, own, sum; Image pool[40]; Buffer lists, asked, glints; bool viewed = false;
+  Image places, near, far, discs, mirror, shift, own, under, sum; Image pool[40]; Buffer lists, glints, goes, comes; std::map<std::string, Address> boxes; bool viewed = false;
   std::vector<std::pair<std::string, U>> marks;  // of a timed frame: what ended, and its query
   Study(const std::string& world, U W_, U H_, std::string out_) : w(world), W(W_), H(H_), out(std::move(out_)) {
     const VkFormat f32 = VK_FORMAT_R32G32B32A32_SFLOAT;
-    places = g.image(W, H, f32), near = g.image(W, H, f32), far = g.image(W, H, f32), discs = g.image(W, H, f32), mirror = g.image(W, H, f32), shift = g.image(W, H, f32), own = g.image(W, H, f32), sum = g.image(W, H, f32);
+    places = g.image(W, H, f32), near = g.image(W, H, f32), far = g.image(W, H, f32), discs = g.image(W, H, f32), mirror = g.image(W, H, f32), shift = g.image(W, H, f32), own = g.image(W, H, f32), under = g.image(W, H, f32), sum = g.image(W, H, f32);
     build();
   }
   void build() {
@@ -109,7 +109,7 @@ struct Study {
     if (viewed) return;
     viewed = true;
     if (load(places, "view.places") && load(near, "view.near") && load(far, "view.far") && load(discs, "view.discs") && load(mirror, "view.mirror")) {
-      if (!env("SHIFT").empty() || !load(shift, "view.shift") || !load(own, "view.own")) turns();
+      if (!env("SHIFT").empty() || !load(shift, "view.shift") || !load(own, "view.own") || !load(under, "view.under")) turns();
       return;
     }
     Image raw[4];
@@ -122,8 +122,8 @@ struct Study {
     save(places, "view.places"), save(near, "view.near"), save(far, "view.far"), save(discs, "view.discs"), save(mirror, "view.mirror"), turns();
   }
   void turns() {  // the matrix of what each pixel mirrors, and whose surface it is
-    Push q = push(); q.a[0] = shift.slot, q.a[1] = places.slot, q.a[2] = own.slot; g.once([&](VkCommandBuffer c) { run(c, "exact.slang", "csShift", q, gx(), gy()); });
-    save(shift, "view.shift"), save(own, "view.own");
+    Push q = push(); q.a[0] = shift.slot, q.a[1] = places.slot, q.a[2] = own.slot, q.a[3] = under.slot; g.once([&](VkCommandBuffer c) { run(c, "exact.slang", "csShift", q, gx(), gy()); });
+    save(shift, "view.shift"), save(own, "view.own"), save(under, "view.under");
   }
   // The frame `times` times over in one submission each; the median and the least of every part, in ms.
   template <class F> void timed(const std::string& name, U times, const F& frame) {
@@ -145,6 +145,7 @@ struct Study {
     for (std::size_t j = 0; j < ms.size(); ++j) { std::sort(ms[j].begin(), ms[j].end()); std::cout << ",\"" << parts[j] << "\":[" << ms[j][ms[j].size() / 2] << "," << ms[j][0] << "]"; }
     std::cout << "}" << std::endl;
   }
+  Address box_of(U n, bool shut);
   void form(const std::string& kind, const std::string& name, std::map<std::string, std::string>& set);
 };
 #include "forms.h"

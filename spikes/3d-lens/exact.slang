@@ -78,14 +78,19 @@ void csRest(uint3 i : SV_DispatchThreadID) {
 }
 // 4: what the near part mirrors is seen elsewhere by another point of the lens than its surface is: at q + D o for a place q of the surface.
 // The mirrored ray ends at Y = X + t r. Y moves by A with the place in the picture (the surface's own bend is in it) and by B with the
-// point of the lens, so D = A^-1 B. For a flat mirror D = c(z + t) - c(z) in every direction; round things have two. a: D's image, places', whose surface (its number, its normal)
+// point of the lens, so D = A^-1 B. For a flat mirror D = c(z + t) - c(z) in every direction; round things have two. a: D's image, places', whose surface (its number, its normal), whose the far part is
 [shader("compute")] [numthreads(8, 8, 1)]
 void csShift(uint3 i : SV_DispatchThreadID) {
     if (any(i.xy >= p.size)) return;
     const Eye e = eyeAt(0.5); const When w = middle(); const float2 px = float2(i.xy) + 0.5; const float4 stands = img[p.a.y][i.xy];
-    img[p.a.x][i.xy] = 0.0, img[p.a.z][i.xy] = 0.0;
+    img[p.a.x][i.xy] = 0.0, img[p.a.z][i.xy] = 0.0, img[p.a.w][i.xy] = 0.0;
     Ray r; Hit h; float2 at = px; bool found = false;                                                 // a place where the near part is
     for (uint k = 0; k < 9u && !found; ++k) { at = px + (k == 0u ? float2(0) : (float2((k - 1u) % 3u, (k - 1u) / 3u) - 1.0) * 0.4); r = rayOf(e, at, float2(0)), h = trace(w, r.from, r.way, e.near, 1e6); found = h.any && discOf(e, h.t) > stands.z; }
+    if (stands.z > -1e8) for (uint k = 0; k < 9u; ++k) {                                             // whose the far part is
+        const Ray q = rayOf(e, px + (float2(k % 3u, k / 3u) - 1.0) * 0.4, float2(0)); const Hit g = trace(w, q.from, q.way, e.near, 1e6); if (g.any && discOf(e, g.t) <= stands.z) { img[p.a.w][i.xy] = float(g.draw + 1u); break; }
+    } else if (found) {
+        float t = h.t; for (uint j = 0; j < 24u; ++j) { const Hit g = trace(w, r.from, r.way, t * 1.00001 + 1e-5, 1e6); if (!g.any) break; t = g.t; if (discOf(e, h.t) - discOf(e, t) > 1.0 && !spotOf(w, g, r.from, r.way).back) { img[p.a.w][i.xy] = float(g.draw + 1u); break; } }
+    }
     if (!found) return;
     const Spot x = spotOf(w, h, r.from, r.way); img[p.a.z][i.xy] = float4(float(h.draw + 1u), x.normal); const float3 d = normalize(r.way), m = reflect(d, x.normal), off = x.at + x.flat * (1e-4 * max(1.0, length(x.at)));
     const Hit o = trace(w, off, m, 0.0, 1e6); float t = o.any ? o.t : 1e6;
