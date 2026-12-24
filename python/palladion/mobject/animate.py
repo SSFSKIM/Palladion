@@ -251,8 +251,11 @@ class AnimationBuilder(Animation):
                         "the ends it read are not where the line is. Write the ends' change before the geometry's")
 
     def _turns_in_space(self) -> list:
+        from . import pose
+
         return [v._real for v in self._views.views.values() if any(
-            op[0] == "affine" and (isinstance(op[3], tuple) or tilts(op[1])) for op in v._ops)]
+            op[0] == "affine" and (isinstance(op[3], tuple) or tilts(op[1])) or
+            op[0] == "pose" and pose.turns_in_space(op[1]) for op in v._ops)]
 
     def _left_unfilled(self) -> list:
         """The handles whose fill a `set_opacity` of the chain left alone."""

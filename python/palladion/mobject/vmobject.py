@@ -133,11 +133,12 @@ def _flat(P: np.ndarray) -> tuple | None:
     _, spread, axes = np.linalg.svd(P - origin, full_matrices=False)
     if len(P) > 3 and spread[2] > 1e-9 * max(1.0, spread[0]):
         return None
-    normal = axes[2] if len(axes) > 2 and spread[1] > 1e-9 * max(1.0, spread[0]) else np.cross(axes[0], np.eye(3)[
-        int(np.argmin(np.abs(axes[0])))])  # a line lies in many planes
-    normal = normal / np.linalg.norm(normal) * (-1.0 if normal[2] < 0 else 1.0)
-    across = axes[0] / np.linalg.norm(axes[0])
-    turn = np.stack([across, np.cross(normal, across), normal], axis=1)
+    normal = axes[2] if len(axes) > 2 and spread[1] > 1e-9 * max(1.0, spread[0]) else np.eye(3)[2] - axes[0] * axes[0][2]
+    if not np.abs(normal).max() > 1e-9:  # a line lies in many planes: in the one nearest the picture's, or straight in depth
+        normal = np.eye(3)[0]
+    x, y, z = np.where(np.abs(normal) <= 1e-15, 0.0, normal) / np.linalg.norm(normal) * (-1.0 if normal[2] < 0 else 1.0)
+    # The shortest turn there from the picture's plane, so that what is laid on the path, a gradient, lies as it did.
+    turn = np.array([[1.0 - x * x / (1.0 + z), -x * y / (1.0 + z), x], [-x * y / (1.0 + z), 1.0 - y * y / (1.0 + z), y], [-x, -y, z]])
     points = (P - origin) @ turn
     points[:, 2] = 0.0
     return points, turn, origin
@@ -955,10 +956,13 @@ class VMobject(VectorFamily, Mobject):
 
     def _lie_flat(self) -> None:
         """Before a play turns it in space: its points in a plane of their own, which the node turns, where they lie in one."""
+        from palladion.paint.node import lie_flat
+
         if self._live or self._in_layout() or type(self.node) is not Path or _flat(self._pts) is None:
             return
         self._fold()
         self._stand_apart((), _SPACE)
+        lie_flat(self.node)
 
     def _refuse_depth(self) -> None:
         raise TypeError(f"{type(self).__name__}: a turn out of the picture's plane by a value, of a path whose points lie in "

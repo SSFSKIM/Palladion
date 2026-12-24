@@ -95,7 +95,7 @@ def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], p
             n = n.parent
             continue
         L, t = linear_of(n), n.base("translation") if placed else (0.0, 0.0)
-        if number(L[2, 0]) or number(L[2, 1]):
+        if (number(L[2, 0]) or number(L[2, 1])) and "_laid_flat" not in vars(n):
             break
         m = _through(tuple(map(number, (L[0, 0], L[1, 0], L[0, 1], L[1, 1], t[0], t[1]))), m)
         n = n.parent
@@ -222,6 +222,33 @@ class Sheet(InScene):
 
     def _like(self, across, moved=None, base=None) -> Sheet:
         return Sheet(self.paint, moved, base, across)
+
+
+def _box_as_seen(node) -> tuple:
+    """Of a path that `lie_flat` was told of: the upright box round the picture of it, in shares of its own box."""
+    from palladion.mobject.frame import linear_of
+
+    def shares(box) -> tuple:  # a side of nothing is as long as the other
+        w, _, _, h, x, y = box
+        w, h = w or h or 1.0, h or w or 1.0
+        return 2 * w, 0.0, 0.0, 2 * h, x - w, y - h
+
+    L = linear_of(node)
+    seen, whole = tuple(float(v) for v in (L[0, 0], L[1, 0], L[0, 1], L[1, 1], 0.0, 0.0)), (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    if abs(seen[0] * seen[3] - seen[1] * seen[2]) < 1e-6 * max(map(abs, seen)) ** 2:
+        return whole  # seen from its side
+    back = _inverse(seen)
+    return _through(_inverse(shares(_outline_box(node, whole))), _through(back, shares(_outline_box(node, back))))
+
+
+def lie_flat(node) -> None:
+    """Told of a path whose points were tilted by numbers and lie now in a plane of their own, which the node turns: its
+    gradients and pictures stay where they were on the picture of it, and turn with it from there."""
+    node._laid_flat = True
+    for part in PARTS:
+        use = paint_of(node, part)
+        if use is not None and use.unit == "box" and use.place is None:
+            setattr(node, f"{part}_paint", replace(use, place=_box_as_seen))
 
 
 def copied(node, copy, memo: dict, shadow: bool) -> None:

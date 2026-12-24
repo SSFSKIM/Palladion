@@ -148,3 +148,65 @@ def test_a_tilt_that_nothing_turns_stays_in_the_points() -> None:
     s.play(x.animate.shift(RIGHT).stretch(2, 0), P.Rotate(y, 1., axis=RIGHT))
     s.to_wire()
     assert x.node.base("rotation") == (0., 0., 0., 1.) and x.points[0, 2] != 0
+
+
+# -- what lies on it, and where it is put back -----------------------------------------------------
+def corners_of_paint(ev, node, frame):
+    """Where the square from (0, 0) to (1, 1) of the coordinates that the fill of `node` counts in is seen."""
+    use, W = node.fill_paint, np.reshape([float.fromhex(v) for v in ev.node(node.key, frame)["world"]], (4, 4)).T
+    a, b, c, d, e, f = use.placed(node) or (1, 0, 0, 1, 0, 0)
+    p = np.array([(a * x + c * y + e, b * x + d * y + f) for x, y in ((0, 0), (1, 0), (0, 1), (1, 1))])
+    if use.unit == "box":
+        own = np.reshape(node.points, (-1, 2))
+        p = own.min(0) + p * np.ptp(own, axis=0)
+    return p @ W[:2, :2].T + W[:2, 3]
+
+
+PAINTS = {
+    "from side to side": lambda: P.LinearGradient(P.RED, P.BLUE),
+    "in the scene": lambda: P.LinearGradient(P.RED, P.BLUE, start=(0, 0, 0), end=(2, 1, 0)),
+    "a picture": lambda: P.ImagePaint(np.full((4, 8, 4), 200, np.uint8)),
+    "a picture at a point": lambda: P.ImagePaint(np.full((4, 8, 4), 200, np.uint8), at=(1, .5, 0), width=2),
+}
+
+
+@pytest.mark.parametrize("paint", list(PAINTS))
+@pytest.mark.parametrize("tilt", [RIGHT, UP, RIGHT + UP], ids=["about right", "about up", "between"])
+def test_its_paint_lies_where_it_did_before_the_turn(tmp_path, pld_ir, paint, tilt) -> None:
+    seen = []
+    for turned in (False, True):
+        x = keyed(P.Rectangle(width=2, height=1).shift((1, .5, 0)).rotate(TILT, axis=tilt))
+        x.set_fill(PAINTS[paint](), 1.)
+        s = P.Scene(fps=10)
+        s.add(x)
+        s.wait(.1)
+        if turned:
+            s.play(x.animate.rotate(1., axis=UP), run_time=.2)
+        (tmp_path / str(turned)).mkdir()
+        seen.append(corners_of_paint(evaluated(PldIr(pld_ir, tmp_path / str(turned)), s), x.node, 0))
+    np.testing.assert_allclose(*seen, atol=1e-6)
+
+
+@pytest.mark.parametrize("taken", ["at the start", "after a turn", "before the tilt", "of a copy"])
+def test_it_is_put_back(tmp_path, pld_ir, taken) -> None:
+    flat = P.Square(1.1).shift((1, .5, 0))
+    x = keyed(flat.copy())
+    home, want = x.placement, flat
+    x.rotate(TILT, axis=RIGHT)
+    if taken == "at the start":
+        home, want = x.placement, x.copy()
+    if taken == "of a copy":
+        want = x.copy().rotate(.5, axis=UP)
+        home = want.placement
+    want = np.asarray(want._pts, dtype=float)
+    s = P.Scene(fps=10)
+    s.add(x)
+    s.play(x.animate.rotate(1., axis=UP), run_time=.2)
+    if taken == "after a turn":
+        home, want = x.placement, None
+        s.play(x.animate.rotate(.7, axis=RIGHT).shift(UP), run_time=.2)
+    s.play(x.animate.set(placement=home), run_time=.2)
+    s.wait(.1)
+    ev = evaluated(PldIr(pld_ir, tmp_path), s)
+    want = ev.points("m0", 2) if want is None else want
+    np.testing.assert_allclose(ev.points("m0", len(ev.frames) - 1)[:, :2], want[:, :2], atol=1e-6)
