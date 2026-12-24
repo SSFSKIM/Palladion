@@ -231,7 +231,11 @@ float depthAt(float3 z, int2 at, uint place) { return dot(z, float3(float2(at) +
 [numthreads(64, 1, 1)]
 void csCrowd(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     Scene* s = g.scene;
+#ifdef BEHIND
+    const uint q = g.pixels[s->size.x * s->size.y + gid.x];
+#else
     const uint q = g.pixels[s->size.x * s->size.y - 1 - gid.x];
+#endif
     const int2 p = int2(q & 0xffff, q >> 16), at = p & 7;
     const Named t0 = g.named[uint(p.x / 8) + uint(p.y / 8) * s->tiles.x];
     const uint bit = at.x + 8 * at.y;

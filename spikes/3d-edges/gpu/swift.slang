@@ -6,6 +6,9 @@
 #define SLOTS 6
 #endif
 static const uint kSlots = SLOTS;
+#ifndef LEVEL
+#define LEVEL 0
+#endif
 uint2 halfPlane(float a, float b, float c) {
     const float size = sqrt(a * a + b * b), d = (c + .5 * (a + b)) / size;
     if (d >= .7072) return ~0u;
@@ -86,8 +89,16 @@ uint surfaces(uint q, out Slot e[kSlots], out bool sky) {
     }
     if (full) {
         uint n;
+#if LEVEL == 1  // to the second kernel, whose list grows down from the pixels' end
+        InterlockedAdd(g.counts.seconds, 1, n);
+        g.pixels[s->size.x * s->size.y - 1 - n] = q;
+#elif LEVEL == 2  // to csCrowd, behind it
+        InterlockedAdd(g.counts.dense.x, 1, n);
+        g.pixels[s->size.x * s->size.y + n] = q;
+#else
         InterlockedAdd(g.counts.dense.x, 1, n);
         g.pixels[s->size.x * s->size.y - 1 - n] = q;
+#endif
         return 0;
     }
     // What none covers: the background if the tile sees it, else to the surface that has most.
@@ -111,7 +122,11 @@ void csSwift(uint3 thread : SV_DispatchThreadID) {
     uint whole = 0, q = 0;
     Slot e[kSlots];
     bool sky = false;
+#if LEVEL == 2
+    if (thread.x < g.counts.seconds) q = g.pixels[g.scene->size.x * g.scene->size.y - 1 - thread.x], whole = surfaces(q, e, sky);
+#else
     if (thread.x < g.counts.pixels) q = g.pixels[thread.x], whole = surfaces(q, e, sky);
+#endif
     // One addition for a whole wave: single ones at one address wait for each other.
     const uint all = WaveActiveSum(whole), before = WavePrefixSum(whole);
     uint from = 0;
@@ -134,8 +149,9 @@ float2 middleOf(uint2 mask) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csFill(uint3 thread : SV_DispatchThreadID) {
-    if (thread.x >= min(g.counter[0], g.capacity)) return;
-    const Rest r = g.rest[thread.x];
+    const uint at = g.counts.begin + thread.x;
+    if (at >= g.counts.end) return;
+    const Rest r = g.rest[at];
     if (r.places != 0) return;  // csDense's
     Scene* s = g.scene;
     const int2 p = int2(r.depth & 0xffff, r.depth >> 16);
@@ -147,8 +163,11 @@ void csFill(uint3 thread : SV_DispatchThreadID) {
     const uint3 o = packSurface(f);
     if ((r.flat & 1) != 0) outK[p] = uint2(asuint(f.depth), o.x | ((r.flat & 2) != 0 ? 2u : 1u) << 28), outS[p] = o.yz;
     Rest to = { asuint(f.depth), o.x, o.y, o.z, r.mask, r.count, 64 };
-    g.rest[thread.x] = to;
+    g.rest[at] = to;
 }
 [shader("compute")]
 [numthreads(1, 1, 1)]
-void csArgs2() { g.counts.fill = uint3((min(g.counter[0], g.capacity) + 63) / 64, 1, 1); }
+void csArgs2() {  // what was listed since the last time
+    g.counts.begin = g.counts.end, g.counts.end = min(g.counter[0], g.capacity);
+    g.counts.fill = uint3((g.counts.end - g.counts.begin + 63) / 64, 1, 1), g.counts.second = uint3((g.counts.seconds + 63) / 64, 1, 1);
+}

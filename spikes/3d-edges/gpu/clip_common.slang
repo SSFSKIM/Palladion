@@ -10,7 +10,7 @@
 struct Item { uint id, tile; };  // setup.slang puts in the tile's place which of its pixels the triangle may reach
 struct Plane { float3 e0, e1, e2, z; uint id, draw, flat, pad; };  // a side's worth at (x, y, 1), px from the tile's corner; id 0: it doesn't reach the tile
 struct Named { uint from, count, sky, pad; };                      // a tile's triangles among the items
-struct Counts { uint3 setup; uint items; uint3 areas; uint pixels; uint3 dense; uint cut; uint3 fill; uint pad; uint3 later; uint pad1; };  // five indirect dispatches
+struct Counts { uint3 setup; uint items; uint3 areas; uint pixels; uint3 dense; uint cut; uint3 fill; uint begin; uint3 later; uint ordinary; uint3 second; uint seconds; uint end, pad0, pad1, pad2; };  // six indirect dispatches
 struct Push {
     Scene* scene; Rest* rest; uint* counter; uint2* open; uint* list; uint2* half;
     Item* items; Plane* planes; Named* named; uint* pixels; Counts* counts;

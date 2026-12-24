@@ -148,4 +148,4 @@ void csName(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
 }
 [shader("compute")]
 [numthreads(1, 1, 1)]
-void csArgs() { g.counts.items = min(g.counts.items, g.itemCapacity), g.counts.setup = uint3((g.counts.items + 63) / 64, 1, 1), g.counts.areas = uint3((g.counts.pixels + 63) / 64, 1, 1), g.counts.dense = uint3(0, 1, 1); }
+void csArgs() { g.counts.items = min(g.counts.items, g.itemCapacity), g.counts.ordinary = g.counts.items, g.counts.setup = uint3((g.counts.items + 63) / 64, 1, 1), g.counts.areas = uint3((g.counts.pixels + 63) / 64, 1, 1), g.counts.dense = uint3(0, 1, 1); }
