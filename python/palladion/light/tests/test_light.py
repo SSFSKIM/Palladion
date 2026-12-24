@@ -228,8 +228,9 @@ def test_what_holds_a_lamp_comes_on_as_ever() -> None:
     def seen(scene) -> list:
         comp = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir, 0).Composition()
         room = next(k for k in range(comp.NodesLength()) if comp.Nodes(k).Key() == b"room")
-        n = comp.Nodes(room)
-        return [(n.Properties(i).Property(), n.Properties(i).ValueType()) for i in range(n.PropertiesLength())]
+        n, tracks = comp.Nodes(room), [comp.Tracks(k) for k in range(comp.TracksLength())]
+        said = {n.Properties(k).Id(): n.Properties(k).ValueType() for k in range(n.PropertiesLength())}
+        return [said, sorted((t.Property(), t.ClipsLength()) for t in tracks if t.Node() == room)]
 
     for lit in (False, True):  # refused by what it is, not for being asked too early
         with pytest.raises(Exception, match="SUBJECT_GEOMETRY_UNAVAILABLE"):
