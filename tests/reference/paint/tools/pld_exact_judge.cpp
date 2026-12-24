@@ -1,6 +1,7 @@
 // pld-exact-judge: a real frame's pixels by exact area against points of the definition.
 //
 //   pld-exact-judge PACKAGE --frame N --size WxH [--pixels N] [--seed S] [--threads N]
+//   pld-exact-judge PACKAGE --frame N --size WxH --tell X,Y    (what covers the middle of that pixel)
 //
 // Takes N pixels, most of them where something changes from one pixel to the next, and for each the mean of
 // 16 batches of 256 points. Exit status 1 where one is further off than the two errors allow.
@@ -55,11 +56,13 @@ int main(int argc, char** argv) {
     long long frame = -1;
     int width = 0, height = 0, pixels = 400, threads = std::max(1, int(std::thread::hardware_concurrency()) / 4);
     unsigned seed = 1;
+    std::string tell;
     while (a.more()) {
       const std::string k = a.next("argument");
       if (k == "--frame") frame = std::stoll(a.next(k));
       else if (k == "--size") std::tie(width, height) = cli::parse_size(a.next(k));
       else if (k == "--pixels") pixels = std::stoi(a.next(k));
+      else if (k == "--tell") tell = a.next(k);
       else if (k == "--seed") seed = unsigned(std::stoul(a.next(k)));
       else if (k == "--threads") threads = std::stoi(a.next(k));
       else package = k;
@@ -69,6 +72,22 @@ int main(int argc, char** argv) {
     const eval::SceneEvaluator* evaluator = opened ? opened->evaluator(said) : nullptr;
     if (evaluator == nullptr) throw std::runtime_error("the package does not open");
     const Picture f = picture_of(opened->container(), *evaluator, evaluator->evaluate(evaluator->grid().frame_start(frame)), width, height);
+    if (!tell.empty()) {
+      const std::size_t comma = tell.find(',');
+      const P2 p{std::stod(tell.substr(0, comma)) + 0.5, std::stod(tell.substr(comma + 1)) + 0.5};
+      for (const Draw& d : f.draws) {
+        const Region& r = f.regions[d.region];
+        if (!covers(r, p)) continue;
+        std::printf("node %u %s alpha %.4f half width %.4f join %d cap %d colour %.3f %.3f %.3f\n", d.node, r.stroke ? "stroke" : "fill",
+                    d.alpha, r.half_width, int(r.join), int(r.cap), d.paint.color[0], d.paint.color[1], d.paint.color[2]);
+        for (const Contour& c : r.contours) {
+          if (c.segments.size() > 6) continue;
+          std::printf("  %s from %.17g %.17g\n", c.closed ? "closed" : "open", c.start.x, c.start.y);
+          for (const Segment& s : c.segments) std::printf("    degree %d to %.17g %.17g\n", s.degree, s.end().x, s.end().y);
+        }
+      }
+      return 0;
+    }
     OverlayOptions options;
     options.threads = threads;
     const OverlayImage image = Overlay(f, options).draw(Ground::Background);

@@ -1,7 +1,7 @@
 // pld-exact-flat: one frame of a package without 3D, by exact area.
 //
 //   pld-exact-flat PACKAGE --frame N --size WxH [--steps N --angle A] [--tolerance CODES] [--only FILE]
-//                  [--threads N] --out DIR
+//                  [--threads N] [--scene NAME] --out DIR
 //
 // Writes DIR/picture.f32 and error.f32 (RGB float32; sRGB-encoded, and codes), picture.png and record.json.
 // Exit status: 0 drawn; 3 refused, naming what isn't drawn; 2 an error.
@@ -24,7 +24,7 @@ using namespace palladion::reference;
 int main(int argc, char** argv) {
   try {
     cli::Args a{{argv + 1, argv + argc}};
-    std::string package, out, only_path;
+    std::string package, scene, out, only_path;
     long long frame = -1;
     int width = 0, height = 0, threads = std::max(1, int(std::thread::hardware_concurrency()) / 4);
     double tolerance = 0.25;
@@ -36,6 +36,7 @@ int main(int argc, char** argv) {
       else if (k == "--steps") shutter.steps = std::uint32_t(std::stoul(a.next(k)));
       else if (k == "--angle") shutter.angle = std::uint32_t(std::stoul(a.next(k)));
       else if (k == "--tolerance") tolerance = std::stod(a.next(k));
+      else if (k == "--scene") scene = a.next(k);
       else if (k == "--only") only_path = a.next(k);
       else if (k == "--threads") threads = std::stoi(a.next(k));
       else if (k == "--out") out = a.next(k);
@@ -75,8 +76,10 @@ int main(int argc, char** argv) {
     for (float e : sorted) sum += double(e);
     cli::Json j;
     j.obj().kv("package", opened->container().package_hash.hex()).kv("frame", frame).kv("width", width).kv("height", height);
-    j.kv("steps", int(shutter.steps)).kv("angle", int(shutter.angle)).kv("instants", f.instants);
-    j.kv("renderer", "exact-2d/1").kv("tolerance", tolerance);
+    j.kv("scene", scene.empty() ? std::filesystem::path(package).stem().string() : scene);
+    j.key("shutter").obj().kv("steps", int(shutter.steps));
+    if (shutter.steps > 1) j.kv("angle", int(shutter.angle)).kv("instants", f.instants);
+    j.end().kv("renderer", "exact-2d/2").kv("tolerance", tolerance);
     j.kv("error_mean", sum / double(sorted.size())).kv("error_p999", double(sorted[std::size_t(double(sorted.size() - 1) * 0.999)]));
     j.kv("error_max", double(sorted.back())).kv("values_over_tolerance", (long long)over);
     j.kv("seconds", seconds).kv("threads", threads).end();

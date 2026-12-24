@@ -41,7 +41,7 @@ struct Run {
   std::vector<int> degrees;
   bool closed = false;
 };
-bool finite(P2 p) { return std::isfinite(float(p.x)) && std::isfinite(float(p.y)); }
+bool finite(P2 p) { return std::isfinite(p.x) && std::isfinite(p.y); }
 
 template <class Verbs, class Points>
 std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Points& points, std::size_t point_count) {
@@ -54,9 +54,9 @@ std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Point
   std::size_t at = 0;
   const auto next = [&]() -> P2 {
     if (at + 2 > point_count) throw Refused("a path with fewer points than its verbs ask");
-    const P2 p{points[at], points[at + 1]};
+    const float x = float(points[at]), y = float(points[at + 1]);  // the definition's points have 32 bits
     at += 2;
-    return p;
+    return {double(x), double(y)};
   };
   const auto finish = [&] {
     if (open) out.push_back(std::move(run));
@@ -264,6 +264,11 @@ struct Maker {
       const auto near = [](double x0, double x1) { return std::fabs(x0 - x1) <= 1e-6 + 1e-5 * std::fabs(x1); };
       k.closed = run.closed || (near(a.x, b.x) && near(a.y, b.y));
       if (run.degrees.empty() && !run.closed) continue;  // a move alone is no subpath
+      const auto one = [&](P2 p) { return std::hypot(p.x - k.start.x, p.y - k.start.y) <= 1.0 / 256; };
+      const bool no_length = std::all_of(k.segments.begin(), k.segments.end(), [&](const Segment& s) {
+        return std::all_of(s.p.begin(), s.p.begin() + s.degree, one);
+      });
+      if (k.closed && no_length) k.segments.clear();
       if (k.closed && !k.segments.empty()) {
         Segment& last = k.segments.back();
         const P2 end = last.end(), gap = end - k.start;
