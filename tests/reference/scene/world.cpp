@@ -10,7 +10,11 @@
 
 namespace palladion::reference::scene {
 
-Fill automatic_fill(const std::vector<Lamp>& lamps, const Vec& mean_color, double area, double illuminance, double lean) {
+namespace {
+Vec held(const Vec& c) { return {std::clamp(c.x, 0.0, 1.0), std::clamp(c.y, 0.0, 1.0), std::clamp(c.z, 0.0, 1.0)}; }
+}  // namespace
+
+Fill automatic_fill(const std::vector<Lamp>& lamps, const Vec& mean, double area, double illuminance, double lean) {
   Vec falls, way;
   double weights = 0;
   for (const Lamp& l : lamps) {
@@ -22,9 +26,10 @@ Fill automatic_fill(const std::vector<Lamp>& lamps, const Vec& mean_color, doubl
     if (l.kind == Lamp::Kind::Sun) way += -l.to * w;
     else if (!l.two_sided) way += l.way * w;
   }
+  const Vec mean_color = held(mean);
   const double y = luminance(mean_color);
-  const Vec grey{0.35, 0.35, 0.35}, mean = y <= 0 ? grey : y < 0.35 ? mean_color * (0.35 / y) : mean_color;
-  const Vec sent = falls * mean;
+  const Vec grey{0.35, 0.35, 0.35}, sends = y <= 0 ? grey : y < 0.35 ? mean_color * (0.35 / y) : mean_color;
+  const Vec sent = falls * sends;
   const double own = luminance(sent);
   const Vec kept = Vec{own, own, own} * 0.75 + sent * 0.25;
   return {.radiance = kept * (illuminance / kPi), .lean = weights > 0 ? way * (lean / weights) : Vec{}};
@@ -55,7 +60,6 @@ Vec from_oklab(const Vec& c) {
   return {4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
           -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s};
 }
-Vec held(const Vec& c) { return {std::clamp(c.x, 0.0, 1.0), std::clamp(c.y, 0.0, 1.0), std::clamp(c.z, 0.0, 1.0)}; }
 }  // namespace
 
 Vec Palette::color(double value, const Vec& base) const {
@@ -70,7 +74,7 @@ Vec Palette::color(double value, const Vec& base) const {
     c = in_space(stops[k - 1].color) * (1 - t) + in_space(stops[k].color) * t;
     c = space == Space::Encoded ? decode(c) : space == Space::Linear ? c : from_oklab(c);
   }
-  return held(base * (1 - share) + c * share);
+  return base * (1 - share) + c * share;
 }
 
 std::array<double, 4> SurfaceImage::at(double u, double v) const {
@@ -669,7 +673,9 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v) const {
     else if (i.kind == Kind::Occlusion) s.shaded = 1 - i.strength * (1 - t[0]);
     else if (i.kind == Kind::MetalRoughness) s.own.emplace(std::clamp(body.roughness * t[1], 0.0, 1.0), *widths_), metalness *= t[2];
   }
-  s.color = held(s.color), s.emission = {std::max(s.emission.x, 0.0), std::max(s.emission.y, 0.0), std::max(s.emission.z, 0.0)};
+  // More than 1 counts in the matte part alone (made_of).
+  if (body.display_referred) s.color = held(s.color);
+  s.emission = {std::max(s.emission.x, 0.0), std::max(s.emission.y, 0.0), std::max(s.emission.z, 0.0)};
   if (!body.display_referred) made_of(s, n, v, std::clamp(metalness, 0.0, 1.0));
   return s;
 }
@@ -689,13 +695,14 @@ void Stage::made_of(Spot& s, const Vec& n, const Vec& v, double metalness) const
   const double flat = std::sqrt(s.v.x * s.v.x + s.v.y * s.v.y);
   s.from = s.v.z >= kLeastFacing ? s.v : unit(flat > 0 ? Vec{s.v.x / flat, s.v.y / flat, kLeastFacing} : Vec{1, 0, kLeastFacing});
   const Vec one{1, 1, 1};
-  s.f0 = one * (0.04 * (1 - metalness)) + s.color * metalness;
+  const Vec color{std::max(s.color.x, 0.0), std::max(s.color.y, 0.0), std::max(s.color.z, 0.0)};
+  s.f0 = one * (0.04 * (1 - metalness)) + held(color) * metalness;
   const Lobe::Sent sent = s.lobe().sent(s.nv);
-  s.matte = s.color * (1 - metalness) * (one - (s.f0 * (sent.all - sent.edge) + one * sent.edge));
+  s.matte = color * (1 - metalness) * (one - (s.f0 * (sent.all - sent.edge) + one * sent.edge));
   const double root = std::sqrt(sent.all);
   const auto bounce = [&](double f0) { return 1 + f0 * (1 / sent.all - 1) * root / (1 - f0 * (1 - root)); };
   s.bounce = {bounce(s.f0.x), bounce(s.f0.y), bounce(s.f0.z)};
-  if (world_.surfaces == Surfaces::Matte) s.matte = s.color, s.bounce = {};
+  if (world_.surfaces == Surfaces::Matte) s.matte = color, s.bounce = {};
   if (world_.surfaces == Surfaces::Mirror) s.matte = {}, s.f0 = s.bounce = one;
 }
 

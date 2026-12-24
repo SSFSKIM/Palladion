@@ -712,6 +712,24 @@ TEST(ExactScene, AFilmThatFadesInEndsAsAnOpaqueThing) {
   }
 }
 
+TEST(ExactScene, AColourAboveOne) {
+  // A paint that sends more than it gets: its colour as stated in the matte part, and held to 1 in the mirrored part.
+  const Vec bright{2.5, 1.5, -0.4}, v = slanted(30), to = slanted(40, 1.7);
+  for (const double metal : {0.0, 0.4, 1.0}) {
+    const Paper p{{1, 1, 0}, metal, 0.6};
+    Paper::Answer a = p.answer(v);
+    a.matte = a.matte * Vec{2.5, 1.5, 0};
+    World w;
+    w.bodies = {floor_of(p)};
+    w.bodies[0].color = bright;
+    w.lamps = {{.to = to, .lux = 0.6}};
+    w.camera = looking(v, 1e-6);
+    expect_code(one_code(w), p.sent(a, v, to) * 0.6, "metalness " + std::to_string(metal), 0.01);
+    w.bodies[0].display_referred = true;
+    expect_code(one_code(w), {1, 1, 0}, "shown as it is");
+  }
+}
+
 TEST(ExactScene, WhatASkySendsOn) {
   const Vec even{0.4, 0.5, 0.3}, up{0.6, 0.5, 0.4}, low{0.2, 0.4, 0.3}, ground{0.02, 0.1, 0.5}, white{1, 1, 1};
   const auto same = [](const Vec& a, const Vec& b) { EXPECT_LT(largest(a - b) + largest(b - a), 1e-12) << a.x << " " << a.y << " " << a.z; };

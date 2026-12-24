@@ -40,7 +40,7 @@ struct Palette {
   };
   std::vector<Stop> stops;
   double low = 0, high = 1, share = 1;
-  /// Linear, `share` of the way from `base`.
+  /// Linear, `share` of the way from `base`, not held to any range.
   Vec color(double value, const Vec& base) const;
 };
 
