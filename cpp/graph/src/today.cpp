@@ -142,7 +142,7 @@ void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::o
 
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
   const scene::Scene3& s3 = *d.scene3;
-  if (!roots.two_views || roots.ids || (s3.draws.empty() && s3.cards.empty() && !scene::lit(s3))) return false;
+  if (!roots.two_views || roots.ids || (s3.runs.empty() && s3.cards.empty() && !scene::lit(s3))) return false;
   const std::size_t steps = scene::scene3_steps(d);
   return steps >= 4 && steps % 4 == 0 && scene::moving_steps(d) > 1 && (d.overlay.size() <= 1 || (d.overlay.size() == steps && steps <= 8));
 }
@@ -193,8 +193,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     std::array<std::vector<Input>, 3> out;
     for (const bool glass : {false, true}) {
       float opacity = 0;
-      for (const scene::Draw3& d : s3.draws)
-        if (d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, std::min(d.material.base_color[3], 1.f));
+      for (const auto& placed : s3.runs)
+        if (placed.run->opaque < placed.run->draws.size())
+          for (const scene::Draw3& d : placed.run->draws)
+            if (d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, std::min(d.material.base_color[3], 1.f));
       if (!(opacity > 0)) continue;
       Params of = what;
       of.push_back(Value::u32(glass));
@@ -273,7 +275,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
                              {surfaces, {Input::of(seen)}, std::move(shares), std::move(around)}));
     };
     // What is transparent in a view, by itself; `opened`: the tiles it is drawn in, or none for all.
-    const bool layered = !s3.cards.empty() || std::ranges::any_of(s3.draws, [](const scene::Draw3& draw) { return draw.translucent; });
+    const bool layered = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
     std::vector<Input> glass;
     const auto layer = [&](const Input& light, std::uint32_t step, const std::vector<Input>& opened) {
       if (!layered) return;
