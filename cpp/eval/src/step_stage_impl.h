@@ -105,8 +105,7 @@ inline bool met_late_outline(const SceneEvaluator::Impl& e, const StepClipPlan& 
   const ClipGraph::Outline& o = *e.late_outline;
   ir::Diagnostic& diag =
       at_clip(d, ir::code("BAKE_INPUT_UNAVAILABLE"), comp, at,
-              "the StepClip on " + subject(comp, at.node, at.property) + " takes at frame " + std::to_string(k) +
-                  " what " + node_name(comp, o.node) + " draws while it changes its shape (its captured outline " +
+              "a StepClip takes at frame " + std::to_string(k) + " what " + node_name(comp, o.node) + " draws while it changes its shape (its captured outline " +
                   std::to_string(o.alternate + 1) + ", frames " + std::to_string(o.start) + " to " +
                   std::to_string(o.end) + "), and what that change goes from or to follows a step clip or a trail "
                   "itself, so it is made after the step clips");
