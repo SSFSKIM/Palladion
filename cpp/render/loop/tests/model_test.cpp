@@ -1247,6 +1247,93 @@ TEST(NamedCase, PackQuarantineRetry) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
 
+// A product whose write nothing judges is read as soon as it is submitted (Claim::early). early-chain: each position makes
+// a product out of the last one's, so all of them may be in flight at once; every one is trusted in order, and before any
+// frame that read it commits.
+WorldConfig earlyChain(std::uint32_t positions) {
+  WorldConfig w = world(positions > 2 ? "early-chain/3 (bounded by design)" : "early-chain/2", 4 * positions);  // room for all
+  if (positions > 2) w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
+  JobPlan j = job(1, positions, 1, 0, positions);
+  for (std::uint32_t p = 0; p < positions; ++p) {
+    j.positions[p].reads = {kK + p};
+    w.products[kK + p] = UnitPlan{.judged = false};
+    if (p) w.productInputs[kK + p] = {kK + p - 1};
+  }
+  w.jobs.push_back(j);
+  w.unitReads = true;
+  return w;
+}
+// ... and its maker is lost behind the reader: by a fault counted against its submission, whose job ends (`fault`), or by
+// a cancel of its attempt. The reader, recorded by then or not, is drawn again cold, and commits.
+WorldConfig earlyLost(bool fault) {
+  WorldConfig w = world(fault ? "early-lost/fault" : "early-lost/cancel", 4);
+  for (JobId id = 1; id <= (fault ? 2u : 1u); ++id) {
+    JobPlan j = job(id, fault ? 1 : 2);
+    for (PositionPlan& p : j.positions) p.reads = {kK};
+    w.jobs.push_back(j);
+  }
+  w.products[kK] = UnitPlan{.judged = false};
+  (fault ? w.submissionFaults : w.cancels) = 1;
+  return w;
+}
+// early-behind-judged: the product's own write is not judged, and it is made of another of its frame's that is: that one
+// overflows, so its rejection ends both. A reader of the first waits as for any judged product.
+WorldConfig earlyBehindJudged() {
+  WorldConfig w = world("early-behind-judged", 6);
+  JobPlan j = job(1, 2);
+  j.positions[0].reads = {kK};
+  j.positions[1].reads = {kK};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{.judged = false};
+  w.products[kK + 1] = UnitPlan{1, 1, 1, true, 2};
+  w.productInputs[kK] = {kK + 1};
+  w.unitReads = true;
+  return w;
+}
+// Steered to where position 0 has submitted kK, and position 1 has asked for nothing yet.
+std::optional<std::vector<Action>> madeByHead(const WorldConfig& w) {
+  return steer(w, [](const World& x, const Core& c, const std::vector<Action>& acts) {
+    for (std::size_t i = 0; i < acts.size(); ++i) {
+      const Effect* e = acts[i].kind == Action::Kind::Pool ? &x.pool[acts[i].index] : nullptr;
+      if (acts[i].kind != Action::Kind::Deliver && acts[i].kind != Action::Kind::CancelAttempt &&
+          !(e && e->kind == Effect::Kind::Instantiate && e->att != c.current(1, 0, 0))) return i;
+    }
+    return acts.size();
+  }, [](const World&, const Core& c) {
+    const auto k = c.claims().find(kK);
+    return k != c.claims().end() && k->second.state == ClaimState::Submitted;
+  });
+}
+TEST(NamedCase, EarlyReaders) {
+  for (const std::uint32_t positions : {2u, 3u}) {
+    const Result r = run(earlyChain(positions));
+    ASSERT_TRUE(r.ok) << r.violation;
+    if (positions < 3) expectComplete(r);
+    EXPECT_GT(r.witness.earlyReads, 0u);
+    if (positions > 2) EXPECT_GT(r.witness.earlyOfEarly, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  }
+  {
+    const Result r = run(earlyLost(true));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_GT(r.witness.dependencyStopped, 0u);
+    EXPECT_GT(r.witness.sourceLostAtRecord, 0u);
+    EXPECT_TRUE(r.witness.ends.count("incident;none;"));  // the maker's job stopped, the reader's not
+  }
+  for (const WorldConfig& w : {earlyLost(false), earlyBehindJudged()}) {
+    const auto prefix = madeByHead(w);
+    ASSERT_TRUE(prefix) << w.name;
+    const Result r = run(w, *prefix);
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    if (w.cancels) EXPECT_GT(r.witness.colds, 0u);
+    else EXPECT_GT(r.witness.packRejections, 0u);
+    EXPECT_GT(w.cancels ? r.witness.earlyReads : r.witness.readerWaits, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  }
+}
+
 // producer-rejected-alone: a frame's product overflows and is rejected. The retry answers it, and is not judged by the
 // submission its own rejection ended: the frame is drawn twice, never a third time.
 WorldConfig producerRejectedAlone() {
@@ -3147,6 +3234,8 @@ TEST(Mutant, SkipGate) { expectRed(countBeforeDelivery(), Mutation::SkipGate, "g
 TEST(Mutant, StopOutsideLock) { expectRed(countBeforeDelivery(), Mutation::StopOutsideLock, "stop"); }
 TEST(Mutant, CancelledCommits) { expectRed(cancelThenStale(), Mutation::CancelledCommits, "stale"); }
 TEST(Mutant, ReadBeforeTrust) { expectRed(crossInstanceReader(2), Mutation::ReadBeforeTrust, "trust"); }
+TEST(Mutant, ReaderBeforeVerdict) { expectRed(crossInstanceReader(2), Mutation::ReaderBeforeVerdict, "trust"); }
+TEST(Mutant, EarlyBehindJudged) { expectRed(earlyBehindJudged(), Mutation::EarlyBehindJudged, "trust"); }
 TEST(Mutant, KeepClaimOnRefusal) { expectRed(emptyAfterRefusal(), Mutation::KeepClaimOnRefusal, "progress"); }
 TEST(Mutant, NonWinnerWaitsHolding) { expectRed(twoHalfHeads(), Mutation::NonWinnerWaitsHolding, "cover"); }
 TEST(Mutant, NoColdRoute) { expectRed(fitsOnlyCold(), Mutation::NoColdRoute, "progress"); }
@@ -5305,7 +5394,7 @@ TEST(Hosting, Worlds) {
     if (seen.empty()) EXPECT_EQ(r.witness.hostings, 0u) << w.name;
   }
 }
-TEST(Hosting, OneKeyFollows) { expectRed(hostedOverflow(), Mutation::HostsOneKey, "progress"); }
+TEST(Hosting, OneKeyFollows) { expectRed(hostedOverflow(), Mutation::HostsOneKey, "product"); }
 
 TEST(DeviceRoom, BareWait) { expectRed(deviceWorld(false), Mutation::BareDeviceWait, "return: stranded Device ticket"); }
 TEST(DeviceRoom, CountsResidents) {

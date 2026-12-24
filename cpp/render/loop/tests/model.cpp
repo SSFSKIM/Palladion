@@ -302,6 +302,24 @@ bool World::host(const Core& core, Inst& inst, const PositionPlan::Hosting& h) c
   return true;
 }
 
+// What unit `u` binds and does not write: the frame's unit, all that its frame reads but a root beside it; a producer's,
+// the inputs of its product (unitReads).
+std::vector<World::Generation> World::unitReads(const Core& core, AttemptId att, const Inst& inst, std::uint32_t u) const {
+  std::vector<Generation> reads;
+  const std::vector<Generation>& writes = inst.units[u].writes;
+  const auto& at = core.attemptRecords().at(att);
+  const std::vector<Key>& beside = positionPlan(at.job, at.pos).beside;
+  for (const Generation& g : inst.reads) {
+    const bool binds = u + 1 == inst.plans.size() ? !std::ranges::count(beside, g.first)
+                                                  : cfg.unitReads && std::ranges::any_of(writes, [&](const Generation& w) {
+                                                      const auto in = cfg.productInputs.find(w.first);
+                                                      return in != cfg.productInputs.end() && std::ranges::count(in->second, g.first);
+                                                    });
+    if (binds && !std::ranges::count(writes, g)) reads.push_back(g);
+  }
+  return reads;
+}
+
 void World::ownUnits(Inst& inst) const {
   const UnitPlan plan = inst.plans.back();
   const Inst::Made frame = inst.units.back();
@@ -1759,6 +1777,9 @@ void World::execPool(Core& core, const Effect& e) {
           p.overflow = false;
         };
         teach(fp);
+        if (cfg.unitReads) {  // what a product is made of was asked for after it, and is made before it
+          std::ranges::reverse(inst.plans), std::ranges::reverse(inst.units), std::ranges::reverse(inst.continues);
+        }
         inst.add(fp, {});
         if (pp.hosting && !e.lastAsk && host(core, inst, *pp.hosting)) {
           UnitPlan& hp = inst.plans.back();
@@ -1834,6 +1855,11 @@ void World::execPool(Core& core, const Effect& e) {
         s.estimate = inst.plans[u].estimate;
         s.producer = inst.units[u].producer;
         for (const Generation& g : inst.units[u].writes) s.publishes.push_back(g.first);
+        s.unjudged = !inst.plans[u].judged;
+        for (std::uint32_t before = 0; before < u; ++before)
+          if (std::ranges::any_of(unitReads(core, e.att, inst, u),
+                                  [&](const Generation& g) { return std::ranges::count(inst.units[before].writes, g) > 0; }))
+            s.after.push_back(before);
         s.continues = inst.continues[u];
         d.units.push_back(s);
       }
@@ -2021,6 +2047,28 @@ void World::execPool(Core& core, const Effect& e) {
           break;
         }
       }
+      // The layer looks at what a recording reads before it places anything (gpu.h, ProductState): of a product that has
+      // failed there is no producer to wait for, and nothing is counted.
+      if (e.unit < inst.plans.size())
+        if (const auto reads = unitReads(core, e.att, inst, e.unit); std::ranges::any_of(reads, [&](const Generation& g) {
+              const auto p = products.find(g);
+              if (p == products.end() || p->second.state != Product::State::Failed) return false;
+              if (const auto k = std::ranges::find(inst.reads, g) - inst.reads.begin(); !inst.external[std::size_t(k)])
+                violation = cfg.passOpen != WorldConfig::PassOpen::None ? "product: reader kept the rejected instance's failed binding"
+                                                                        : "product: a frame reads a product of its own that failed";
+              return true;
+            })) {
+          ++witness_.sourceLostAtRecord;
+          r.refusal = Refusal::SourceLost;
+          post(r);
+          Event d;
+          d.kind = Event::Kind::RecordingDone;
+          d.att = e.att;
+          d.unit = e.unit;
+          d.round = e.round;
+          post(d);
+          break;
+        }
       // A carried retry's growth was granted on the budget's room; its new arena is placed now, from the pool: with the
       // pool at its bound (idle chunks of other sizes and lent chunks counted), the placement is refused, uncounted, of
       // the physical kind (allocBlock's takeChunk).
@@ -2161,12 +2209,23 @@ void World::execPool(Core& core, const Effect& e) {
         p = Product{.bytes = p.bytes};
         p.state = Product::State::Producing;
       }
+      if (e.unit < inst.plans.size()) rec.reads = unitReads(core, e.att, inst, e.unit);
+      // S3: a reader in another instance binds a generation only once it is trusted (final and clean), or once its last
+      // write is submitted and nothing can end or repeat it any more but a fault.
+      for (const Generation& g : e.unit + 1 == inst.plans.size() ? inst.reads : rec.reads) {
+        const auto k = std::ranges::find(inst.reads, g) - inst.reads.begin();
+        if (std::size_t(k) >= inst.external.size() || !inst.external[std::size_t(k)]) continue;
+        const auto pit = products.find(g);
+        const bool there = pit != products.end() && pit->second.by;
+        if (there && pit->second.state == Product::State::Complete && !pit->second.tainted && subs[pit->second.by - 1].final) continue;
+        if (there && pit->second.early) {
+          ++witness_.earlyReads;
+          continue;
+        }
+        violation = "trust: a reader in another instance bound a generation before it was trusted";
+        break;
+      }
       if (e.unit + 1 == inst.plans.size()) {
-        rec.reads = inst.reads;
-        std::erase_if(rec.reads, [&](const Generation& g) { return std::ranges::count(rec.writes, g) > 0; });
-        const auto& at = core.attemptRecords().at(e.att);
-        if (const auto& beside = positionPlan(at.job, at.pos).beside; !beside.empty())
-          std::erase_if(rec.reads, [&](const Generation& g) { return std::ranges::count(beside, g.first) > 0; });
         if (cfg.derivedLimit)
           for (const auto& kg : rec.reads)
             if (!products.contains(kg) || products.at(kg).state == Product::State::Empty)
@@ -2175,16 +2234,6 @@ void World::execPool(Core& core, const Effect& e) {
           for (const auto& kg : rec.reads)
             if (!products.contains(kg) || products.at(kg).state != Product::State::Producing)
               violation = "product: reader kept the rejected instance's failed binding";
-        // S3: a reader in another instance binds a generation only once it is trusted (final and clean).
-        for (std::size_t k = 0; k < inst.reads.size(); ++k) {
-          if (k >= inst.external.size() || !inst.external[k]) continue;
-          auto pit = products.find(inst.reads[k]);
-          if (pit == products.end() || pit->second.state != Product::State::Complete || pit->second.tainted ||
-              !pit->second.by || !subs[pit->second.by - 1].final) {
-            violation = "trust: a reader in another instance bound a generation before it was trusted";
-            break;
-          }
-        }
       }
       if (e.value != kNone) {
         rec.surface = std::int32_t(e.value);
@@ -2272,7 +2321,16 @@ void World::execPool(Core& core, const Effect& e) {
         r.state = Rec::State::Submitted;
         sub.atts.insert(r.att);
         sub.jobs.insert(core.jobOf(r.att));
-        for (const Generation& g : r.writes) products[g].by = sub.serial;
+        const auto trusted = [&](const Product& p) {
+          return p.state == Product::State::Complete && !p.tainted && p.by && subs[p.by - 1].final;
+        };
+        const bool early = insts.contains(r.att) && r.unit < insts[r.att].plans.size() && !insts[r.att].plans[r.unit].judged &&
+                           std::ranges::all_of(r.reads, [&](const Generation& g) {
+                             return products.contains(g) && (products.at(g).early || trusted(products.at(g)));
+                           });
+        if (early && !r.writes.empty() && std::ranges::any_of(r.reads, [&](const Generation& g) { return !trusted(products.at(g)); }))
+          ++witness_.earlyOfEarly;
+        for (const Generation& g : r.writes) products[g].by = sub.serial, products[g].early = early;
         atts.insert(r.att);
       }
       if (atts.size() > 1) ++witness_.packs;
@@ -2563,6 +2621,7 @@ void World::deliver(Core& core) {
           if (pit == products.end() || pit->second.state == Product::State::Failed) {
             o = Outcome::Invalidated;
             dependencyStopped = true;
+            ++witness_.dependencyStopped;
           }
         }
       // The layer does this only while the reader has a segment unsubmitted; the model does it at every dependency stop
@@ -4494,6 +4553,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     w.push_back(e.units.size());
     for (const UnitSpec& u : e.units) {
       w.push_back(u.bytes << 8 ^ u.continues);
+      if (u.unjudged) w.push_back(0x4a00000000000000ull);
       if (!u.producer)
         for (const Key k : u.publishes) w.push_back(k ^ 0x4057100000000000ull);
     }
@@ -4659,7 +4719,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     for (Req c : s.copies) R(c);
     for (AttemptId att : s.rejectedBy) w.push_back(0x77a3000000000000ull ^ att);
   }
-  for (const auto& [k, p] : products) w.insert(w.end(), {k.first, k.second, std::uint64_t(p.state) | p.tainted << 4, p.by, p.bytes});
+  for (const auto& [k, p] : products) w.insert(w.end(), {k.first, k.second, std::uint64_t(p.state) | p.tainted << 4 | p.early << 5, p.by, p.bytes});
   w.push_back(0x9999);
   for (const auto& ss : surfaces)
     for (const Surface& s : ss) w.insert(w.end(), {std::uint64_t(s.state), s.att, s.by});

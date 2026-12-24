@@ -5721,6 +5721,70 @@ TEST(TraceLoop, AProductLeavesTheStoreAfterItsClaim) {
   while (s.next() || r.w.td->complete()) {}
 }
 
+// A frame that reads a product of another, whose write nothing judges, is submitted right behind it: here all three before
+// the GPU has done anything. Each commits only once what it read is trusted.
+TEST(TraceLoop, AReaderGoesBehindItsMaker) {
+  Rig r;
+  r.engine.reset();
+  EngineOptions o;
+  o.publishAll = true;
+  o.narrowStart = false;
+  EngineTestPeer::Sync s(r.w.td->device(), std::move(o));
+  EngineJob job = framesJob(r, *s.engine, 1, {3, 3, true});
+  job.estimateNs = 1000;  // the credit holds all three
+  s.engine->add(std::move(job));
+  while (s.next()) {}
+  EXPECT_EQ(r.w.td->pending().size(), 3u) << "a frame waits for the work of the one whose product it reads";
+  EXPECT_EQ(s.core().committed(1, 0), 0u);
+  while (!s.core().jobDone(1)) ASSERT_TRUE(s.go(*r.w.td));
+  EXPECT_EQ(s.engine->failure(1), Failure::None) << s.engine->failureText(1);
+  EXPECT_EQ(counters(s.core()).cold, 0u);
+  while (s.next() || r.w.td->complete()) {}
+}
+
+// Its maker lost behind it, the reader is too: ended by a cancel of the maker's job, it is drawn again. A device's fault
+// stops every job for now (S8's interim); a reader about to be recorded then is refused by the layer, which counts nothing
+// more, and the engine says why.
+TEST(TraceLoop, AReaderIsLostWithItsMaker) {
+  for (const bool fault : {false, true}) {
+    SCOPED_TRACE(fault ? "a fault" : "a cancel");
+    Rig r;
+    r.engine.reset();
+    EngineOptions o;
+    o.publishAll = true;
+    EngineTestPeer::Sync s(r.w.td->device(), std::move(o));
+    EngineJob maker = framesJob(r, *s.engine, 1, {1, 1, true}), reader = framesJob(r, *s.engine, 2, {1, 1, true});
+    reader.source = maker.source;
+    s.engine->add(std::move(maker));
+    while (s.next()) {}
+    ASSERT_EQ(r.w.td->pending().size(), 1u);
+    const gpu::Serial made = r.w.td->pending().front();
+    s.engine->add(std::move(reader));
+    std::uint32_t lost = 0;
+    s.stepped = [&](const Event& e) { lost += e.kind == Event::Kind::Recorded && e.refusal == Refusal::SourceLost; };
+    const auto recording = [&] { return !s.pool.empty() && s.pool.front().kind == Effect::Kind::Record; };
+    while (!(fault && recording()) && s.next()) {}
+    if (fault) {
+      ASSERT_TRUE(recording());
+      r.w.td->complete(made, true, "a fault");
+      const Effect x = std::move(s.pool.front());  // before the core hears of the fault
+      s.pool.pop_front();
+      s.run(x);
+    } else {
+      ASSERT_EQ(r.w.td->pending().size(), 2u);
+      s.engine->cancel(1);
+    }
+    while (!s.core().jobDone(1) || !s.core().jobDone(2)) ASSERT_TRUE(s.go(*r.w.td));
+    while (s.next() || r.w.td->complete()) {}
+    EXPECT_EQ(lost, fault ? 1u : 0u);
+    EXPECT_EQ(r.w.td->device().errorCount(), fault ? 1u : 0u);
+    EXPECT_EQ(s.engine->failure(2), fault ? Failure::Incident : Failure::None) << s.engine->failureText(2);
+    const auto& records = s.core().attemptRecords();
+    EXPECT_EQ(std::ranges::count_if(records, [](const auto& a) { return a.second.job == 2 && a.second.cause == Cause::LostSource; }),
+              1);
+  }
+}
+
 // What a step's reclaim looks at follows what passed, not what the store holds: nothing with thousands of products that
 // all stand, and each product once when it goes.
 TEST(TraceLoop, ReclaimLooksAtWhatPassed) {
