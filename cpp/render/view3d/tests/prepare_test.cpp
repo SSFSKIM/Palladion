@@ -709,7 +709,7 @@ TEST(View3dPrepare, AStillCardKeepsItsDepthThroughTheShutter) {
     scene::Draw3 mover;
     mover.mesh.bytes[0] = 7;
     mover.model = {identity, identity, identity};
-    mover.model[1][12] = 1;
+    mover.model[1].at[0] = 1;
     b.draw3(mover);
     b.card({identity}, RadiometricDomain::DisplayReferred, {square()});
     if (air) b.density({scene::Density::Kind::Ball, false, RadiometricDomain::DisplayReferred, {1, 1, 1}, 1, {}, {{}}, {}});
