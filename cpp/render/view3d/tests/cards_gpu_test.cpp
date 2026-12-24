@@ -222,9 +222,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
         for (int k = 0; k <= 200; ++k) {
           const float at = -50 + .5f * float(k), half = k % 10 ? .012f : .03f;
           for (const bool across : {false, true}) {
-            auto d = shape({{across ? scene::Vec2{-50, at} : scene::Vec2{at, -50}, across ? scene::Vec2{50, at} : scene::Vec2{at, 50}}}, {.95f, .9f, .8f, 1});
-            d.stroke = scene::Stroke{2 * half};
-            draws.push_back(std::move(d));
+draws.push_back(across ? shape({box(-50, at - half, 50, at + half)}, {.95f, .9f, .8f, 1}) : shape({box(at - half, -50, at + half, 50)}, {.95f, .9f, .8f, 1}));
           }
         }
       }
