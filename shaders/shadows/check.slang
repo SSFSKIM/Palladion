@@ -51,7 +51,7 @@ bool seenAt(ShadowFrame* f, Spot s, uint2 p, float2 pixel, out float3 at) {
     const float3 way = sight(c, px), from = c.origin + (c.perspective == 0.0 ? c.across * px.x + c.down * px.y : float3(0));
     float hit = 0.0;
     at = 0.0;
-    if (!stopped(gCheck.scene, from, normalize(way), 1e6, f->mask, hit)) return false;
+    if (!stopped<true>(gCheck.scene, from, normalize(way), 1e6, f->mask, hit)) return false;
     at = from + normalize(way) * hit;
     return abs(dot(at - s.at, s.flat)) < 3.0 * s.off;
 }

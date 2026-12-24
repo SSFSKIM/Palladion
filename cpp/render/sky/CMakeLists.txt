@@ -8,7 +8,7 @@ set(_frames pld_render_sky pld_sky_check_shaders pld_package_source pld_loop_eng
 target_link_libraries(pld-sky-frames PRIVATE ${_frames})
 set_target_properties(pld-sky-frames PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # What arrives against closed forms, and that it is the same whatever came before.
-pld_test(pld_render_sky_gpu_test SOURCES tests/sky_gpu_test.cpp DEPS pld_render_sky pld_view3d_raster_outputs pld_loop_outputs pld_loop_output_reference
+pld_test(pld_render_sky_gpu_test SOURCES tests/sky_gpu_test.cpp DEPS pld_render_sky pld_sky_check_shaders pld_view3d_raster_outputs pld_loop_outputs pld_loop_output_reference
   pld_loop_check_shaders pld_motion_composite pld_exprnodes pld_gpu_testkit pld_gpu_trace LABELS gpu)
 target_include_directories(pld_render_sky_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests" "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
 set_tests_properties(pld_render_sky_gpu_test PROPERTIES TIMEOUT 600)
