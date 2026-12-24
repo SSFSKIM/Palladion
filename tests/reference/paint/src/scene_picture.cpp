@@ -3,7 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <optional>
+#include <utility>
+
+#include "standing.h"
 
 namespace palladion::reference {
 namespace {
@@ -132,7 +136,7 @@ std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Point
   return out;
 }
 
-enum class Of { Flat, Screen, Card, Soft };
+enum class Of { Flat, Screen, Card, Soft, Layer };
 constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 
 struct Maker {
@@ -146,8 +150,11 @@ struct Maker {
   std::vector<std::vector<std::uint32_t>> children;
   std::vector<std::uint32_t> roots;
   Of of = Of::Flat;
-  std::uint32_t card = kNone;  // of a Card: its node; of a Soft, the source, in whose space it is
+  std::uint32_t card = kNone;  // of a Card: its node; of a Soft, the source, in whose space it is; of a Layer, its node
   double near = 1.0 / 256;     // the distance within which two points of a stroke are one: 1/256 pixel
+  const standing::Layers* layers = nullptr;                // how nodes stand before the camera (null: all plain flat)
+  std::map<std::uint32_t, standing::Seen> apart{};         // the nodes laid down otherwise than by the view group: their maps
+  std::vector<std::uint32_t> in_world{};                   // the nodes in the world, left out of this picture, in paint order
 
   const S::Node& node(std::uint32_t i) const { return *c.nodes()->Get(i); }
   std::string name(std::uint32_t i) const {
@@ -170,7 +177,7 @@ struct Maker {
     if (of == Of::Card) return e == S::Embedding::PlanarInWorld && card_of(i) == card;
     if (of == Of::Soft && e != S::Embedding::Screen) refuse(i, "in the world, in a blurred picture");
     if (e == S::Embedding::Screen) return true;
-    if (of == Of::Flat) refuse(i, "a drawing in the world: 3D");
+    if (of == Of::Flat || of == Of::Layer) refuse(i, "a drawing in the world: 3D");
     return false;
   }
   // The product of the transforms from below `above` down to the node; nothing where it isn't under it.
@@ -185,12 +192,26 @@ struct Maker {
   // The node's transform into the picture's units: the frame's, or the card's own.
   Affine placed(std::uint32_t i) const {
     if (of == Of::Soft) return flat(below(card, i).value());
-    if (of != Of::Card) return flat(scene.nodes[i].world);
+    if (of != Of::Card) {
+      const auto [top, seen] = stands_in(i);
+      if (seen == nullptr) return flat(scene.nodes[i].world);
+      const auto m = c.view_group() == kNone ? std::optional(scene.nodes[i].world) : below(c.view_group(), i);
+      if (!m) refuse(top, "stands before the camera outside its view group");
+      return times(seen->map, flat(*m));
+    }
     const eval::Mat4 m = below(card, i).value();
     const double size = std::max({std::fabs(m[0]), std::fabs(m[1]), std::fabs(m[4]), std::fabs(m[5])});
     if (std::fabs(m[2]) > 1e-9 * size || std::fabs(m[6]) > 1e-9 * size || std::fabs(m[14]) > 1e-9)
       refuse(i, "a drawing off its card's plane");
     return flat(m);
+  }
+
+  // The node that i is laid down with, itself or above it, and its map; nothing where the view group's transform does it.
+  std::pair<std::uint32_t, const standing::Seen*> stands_in(std::uint32_t i) const {
+    if (!apart.empty())
+      for (std::int32_t p = std::int32_t(i); p >= 0; p = node(std::uint32_t(p)).parent())
+        if (const auto it = apart.find(std::uint32_t(p)); it != apart.end()) return {it->first, &it->second};
+    return {kNone, nullptr};
   }
 
   void finite_or_refuse(std::uint32_t i, std::initializer_list<double> values, const char* what) const {
@@ -347,6 +368,7 @@ struct Maker {
   // The paint of a fill or a stroke; nothing where it paints nothing.
   std::optional<Paint> paint(std::uint32_t i, const std::optional<eval::EvaluatedPaint>& used, S::PropertyId own, const Affine& m) {
     Paint p;
+    p.bright = bright(light_of(i));
     if (!used || used->tinted) {
       const auto& v = scene.nodes[i][own];
       finite_or_refuse(i, {v[0], v[1], v[2]}, "a colour");
@@ -473,6 +495,7 @@ struct Maker {
   void lattice(std::uint32_t i, const S::Path2D& p, double alpha, std::uint32_t group, const std::vector<std::uint32_t>& clips) {
     const S::LatticeLines& l = *p.source_as_LatticeLines();
     if (of == Of::Card || of == Of::Soft) refuse(i, "a lattice on a card or in a picture of a drawing");
+    if (stands_in(i).second != nullptr) refuse(i, "a lattice in a layer that stands before the camera in a way of its own");
     double z = 1;
     if (c.view_group() != kNone) {
       const eval::Mat4& v = scene.nodes[c.view_group()].world;
@@ -537,7 +560,7 @@ struct Maker {
   // source's own Opacity left out. A mask takes no opacity from above it.
   // It ends at a group whose draws blend among themselves alone (but for a blend mode's), whose picture has what is above.
   double opacity_of(std::uint32_t i) const {
-    if (of != Of::Soft) return scene.nodes[i].within;
+    if (of != Of::Soft && of != Of::Layer) return scene.nodes[i].within;
     double v = 1;
     for (std::uint32_t k = i; k != card; k = std::uint32_t(node(k).parent())) {
       if (k != i && fades(k)) break;
@@ -550,8 +573,27 @@ struct Maker {
     const bool masked = std::any_of(children[i].begin(), children[i].end(), [&](std::uint32_t k) { return node(k).part() == S::Part::Mask; });
     return node(i).kind_type() == S::NodeKind::Group && (node(i).isolate() || masked || !solid_layer(i));
   }
+  // What a draw's premultiplied colour is multiplied by: sRGB's curve at the product of Brightness, over the same nodes.
+  double bright(double light) const {
+    light = std::max(light, 0.0);
+    if (!std::isfinite(light)) throw Refused("a brightness that is not finite");
+    if (!out.above_white) light = std::min(light, 1.0);
+    return light <= 0.0031308 ? 12.92 * light : 1.055 * std::pow(light, 1 / 2.4) - 0.055;
+  }
+  double light_of(std::uint32_t i) const {
+    if (of != Of::Soft && of != Of::Layer) return scene.nodes[i].brightness;
+    double v = 1;
+    for (std::uint32_t k = i; k != card; k = std::uint32_t(node(k).parent())) v *= std::max(property(k, S::PropertyId::Brightness), 0.0);
+    return v;
+  }
   double stroke_scale_of(std::uint32_t i) const {
-    if (of != Of::Soft) return scene.nodes[i].stroke_scale;
+    if (of != Of::Soft) {
+      const auto [top, seen] = stands_in(i);
+      if (seen == nullptr) return scene.nodes[i].stroke_scale;
+      double v = seen->stroke;
+      for (std::uint32_t k = i; k != c.view_group() && k != kNone; k = std::uint32_t(node(k).parent())) v *= property(k, S::PropertyId::StrokeScale);
+      return v;
+    }
     double v = property(card, S::PropertyId::StrokeScale);
     for (std::uint32_t k = i; k != card; k = std::uint32_t(node(k).parent())) v *= property(k, S::PropertyId::StrokeScale);
     return v;
@@ -570,6 +612,7 @@ struct Maker {
     Maker inner{package, evaluator, scene, c, {}, {1, 0, 0, 1, 0, 0}, 1, {}, {}, Of::Soft, used.source, near};
     const Affine a = times(m, used.place);
     inner.near = near / std::sqrt(std::fabs(a[0] * a[3] - a[1] * a[2]));
+    inner.out.above_white = out.above_white;
     inner.begin();
     inner.subtree(used.source, 0, {});
     out.traced.insert(out.traced.end(), inner.out.traced.begin(), inner.out.traced.end());
@@ -594,6 +637,7 @@ struct Maker {
     p.tinted = used.tinted;
     p.inverse = used.inverse;
     p.source = source_of(used, m);
+    p.bright = bright(light_of(i) * (used.tinted ? 1 : used.brightness));
     if (p.source->draws.empty() && !p.inverse) return std::nullopt;
     return p;
   }
@@ -622,6 +666,7 @@ struct Maker {
     // It fills (0, 0) to (1, 1), its first row along y = 1.
     p.to_gradient = times(Affine{double(data.width()), 0, 0, -double(data.height()), 0, double(data.height())}, *back);
     p.fade = used.alpha;
+    p.bright = bright(light_of(i));
     p.tinted = used.tinted;
     p.pixelated = used.pixelated;
     const auto wrap = [](S::Spread s) {
@@ -650,11 +695,13 @@ struct Maker {
     g.parent = group;
     g.node = i;
     g.opacity = alpha * std::clamp(used.alpha, 0.0, 1.0);
+    g.bright = bright(light_of(i) * (used.tinted ? 1 : used.brightness));
     const auto& v = scene.nodes[i][own];
     if (used.inverse) {  // the user's own colour, but for where the picture is
       g.masked = g.unmasked = true;
       Draw all{i, region, std::uint32_t(out.groups.size()), {}, 1, clips};
       all.paint.color = {v[0], v[1], v[2], 1};
+      all.paint.bright = std::exchange(g.bright, 1);
       out.draws.push_back(std::move(all));
       out.groups.push_back(g);
       g = Group{};
@@ -768,6 +815,18 @@ struct Maker {
     const eval::EvaluatedNode& n = scene.nodes[i];
     const S::Node& s = node(i);
     if (!n.visible) return;
+    if (of != Of::Soft && !(of == Of::Layer && i == card) && s.world() && s.world()->size() > 0 && property(i, S::PropertyId::WorldChoice) != 0) {
+      if (layers == nullptr) refuse(i, "stands before the camera in a way of its own, in a frame with 3D or on a card");
+      const auto way = layers->way(i);
+      if (way != standing::Layers::Way::Plain && stands_in(i).second != nullptr)
+        refuse(i, "stands before the camera in a way of its own, in something that does");
+      if (way == standing::Layers::Way::World) {
+        if (group != 0 || !clips.empty()) refuse(i, "in the world, in a group that shows as one or under a clip");
+        in_world.push_back(i);
+        return;
+      }
+      if (way == standing::Layers::Way::Flat) apart.emplace(i, layers->seen(i, scene).value());
+    }
     switch (s.kind_type()) {
       case S::NodeKind::Group:
       case S::NodeKind::Path2D:
@@ -790,7 +849,7 @@ struct Maker {
       case S::NodeKind::ShaderValue:
       case S::NodeKind::Table: return;
       case S::NodeKind::Surface:
-        if (of == Of::Soft || (of == Of::Flat && n.opacity > 0)) refuse(i, "a surface: 3D");
+        if (of == Of::Soft || ((of == Of::Flat || of == Of::Layer) && n.opacity > 0)) refuse(i, "a surface: 3D");
         break;
       default:
         if (n.opacity > 0) refuse(i, std::string("a ") + S::EnumNameNodeKind(s.kind_type()));
@@ -816,7 +875,7 @@ struct Maker {
     }
     const std::size_t before = out.draws.size();
     const std::uint32_t outer = group;
-    const bool source = of == Of::Soft && i == card;  // whose own blend mode and LayerOpacity are not in its picture
+    const bool source = (of == Of::Soft || of == Of::Layer) && i == card;  // whose own blend mode and LayerOpacity are not in its picture
     if ((!source && (s.blend() != S::BlendMode::Normal || !solid_layer(i))) || s.isolate() || mask || fades(i)) {
       Group g;
       g.parent = group;
@@ -864,8 +923,7 @@ struct Maker {
     sort(roots);
   }
 
-  void make(int width, int height) {
-    begin();
+  void size(int width, int height) {
     out.width = width;
     out.height = height;
     const double fw = c.frame_size()->x(), fh = c.frame_size()->y();
@@ -873,6 +931,10 @@ struct Maker {
     if (!(std::fabs(width / fw - unit) <= 1e-6 * unit))
       throw Refused("a size of another shape than the scene's frame, " + std::to_string(fw) + " by " + std::to_string(fh));
     frame = {width / fw, 0, 0, -unit, 0.5 * width, 0.5 * height};
+  }
+  void make(int width, int height) {
+    begin();
+    size(width, height);
     if (c.effects())
       for (std::uint32_t k : *c.effects())
         if (property(k, S::PropertyId::Visible) != 0) refuse(k, "an effect on the whole frame, by a shader of the package's own");
@@ -957,8 +1019,11 @@ Maker maker(const ir::Container& package, const eval::SceneEvaluator& evaluator,
 
 Picture picture_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
                    int width, int height) {
+  const standing::Layers layers(package, evaluator, scene);
   Maker m = maker(package, evaluator, scene);
+  m.layers = &layers;
   m.make(width, height);
+  if (!m.in_world.empty()) m.refuse(m.in_world.front(), "a layer in the world, in a picture of one instant");
   return std::move(m.out);
 }
 
@@ -968,6 +1033,93 @@ Picture screen_picture(const ir::Container& package, const eval::SceneEvaluator&
   m.of = Of::Screen;
   m.make(width, height);
   return std::move(m.out);
+}
+
+Before before_the_camera(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame, const eval::Shutter& shutter,
+                         int width, int height) {
+  Before out;
+  const std::vector<std::int64_t> steps = evaluator.step_times(frame, shutter);
+  const eval::EvaluatedScene opening = evaluator.evaluate(steps.front());
+  const standing::Layers layers(package, evaluator, opening);
+  out.world.width = width;
+  out.world.height = height;
+  if (!layers.any_in_world()) {  // each instant is a picture of its own
+    for (std::int64_t t : steps) {
+      const eval::EvaluatedScene scene = evaluator.evaluate(t);
+      Maker m = maker(package, evaluator, scene);
+      m.layers = &layers;
+      m.make(width, height);
+      out.flat.push_back(std::move(m.out));
+    }
+    return out;
+  }
+  // All that isn't smeared is seen in the middle of the shutter; what is, from its opening to one Flick before it closes.
+  std::array<std::int64_t, 3> instants{steps.front(), steps.front(), steps.front()};
+  if (shutter.steps > 1) {
+    const std::int64_t length = evaluator.grid().frame_start(frame + 1) - instants[0];
+    instants[1] += std::int64_t(__int128(shutter.angle) * length / 720);
+    instants[2] += std::int64_t(__int128(shutter.angle) * length / 360) - 1;
+  }
+  const std::array<eval::EvaluatedScene, 3> scenes{opening, evaluator.evaluate(instants[1]), evaluator.evaluate(instants[2])};
+  const eval::EvaluatedScene& middle = scenes[1];
+  Maker flat_ones = maker(package, evaluator, middle);
+  flat_ones.layers = &layers;
+  flat_ones.make(width, height);
+  out.world.background = flat_ones.out.background;
+  for (const Group& g : flat_ones.out.groups)
+    if (g.node != 0 && g.parent == 0 && !g.is_mask && g.blend != Blend::Normal && g.blend != Blend::Plus)
+      flat_ones.refuse(g.node, "a flat drawing that blends otherwise than by Normal or Plus with layers in the world");
+  out.in_world = true;
+
+  std::vector<standing::Place> places;
+  std::vector<WorldLayer> made;
+  for (std::uint32_t i : flat_ones.in_world) {
+    const auto seen = layers.seen(i, middle);
+    const double fade = seen ? layers.fade(seen->z) : 0;
+    const eval::EvaluatedNode& n = middle.nodes[i];
+    WorldLayer l;
+    l.node = i;
+    l.opacity = std::clamp(n.opacity, 0.0, 1.0) * std::clamp(n[S::PropertyId::LayerOpacity][0], 0.0, 1.0) * fade;
+    l.brightness = n.brightness;
+    if (std::isnan(l.opacity) || !std::isfinite(l.brightness)) flat_ones.refuse(i, "an opacity or a brightness that is not finite");
+    if (!(l.opacity > 0)) continue;
+    // Its picture is drawn as it was laid out, and laid from there as it is seen.
+    Maker m = maker(package, evaluator, middle);
+    m.of = Of::Layer;
+    m.card = i;
+    m.layers = &layers;
+    m.out.above_white = true;
+    m.apart.emplace(i, layers.laid(i));
+    m.begin();
+    m.size(width, height);
+    const auto drawn = inverse(times(m.frame, m.placed(i)));
+    if (!drawn) continue;  // it is seen edge on
+    m.subtree(i, 0, {});
+    if (!m.in_world.empty()) flat_ones.refuse(i, "holds a layer in the world");
+    if (m.out.draws.empty()) continue;
+    l.blend = Maker::blend(m.node(i).blend());
+    l.blur = layers.disc(seen->z, middle) * m.unit;
+    for (std::size_t k = 0; k < 3; ++k) {
+      const eval::EvaluatedScene& at = layers.smeared(i) ? scenes[k] : middle;
+      const auto then = k == 1 ? seen : layers.seen(i, at);
+      if (!then) flat_ones.refuse(i, "a layer in the world that passes the eye while the shutter is open");
+      Maker place = maker(package, evaluator, at);
+      place.apart.emplace(i, *then);
+      place.unit = m.unit;
+      l.seen[k] = times(times(m.frame, place.placed(i)), *drawn);
+      for (double v : l.seen[k])
+        if (!std::isfinite(v)) flat_ones.refuse(i, "a place before the camera that is not finite");
+    }
+    Picture& lies_on_them = flat_ones.out;
+    lies_on_them.traced.insert(lies_on_them.traced.end(), m.out.traced.begin(), m.out.traced.end());
+    lies_on_them.traced_times = std::max(lies_on_them.traced_times, stretches(l.seen[1]).first * m.out.traced_times);
+    l.picture = std::make_shared<const Picture>(std::move(m.out));
+    places.push_back(layers.place(i, seen->z, middle));
+    made.push_back(std::move(l));
+  }
+  for (std::size_t k : standing::back_to_front(places)) out.world.layers.push_back(std::move(made[k]));
+  out.flat.push_back(std::move(flat_ones.out));
+  return out;
 }
 
 std::vector<Card> cards(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,

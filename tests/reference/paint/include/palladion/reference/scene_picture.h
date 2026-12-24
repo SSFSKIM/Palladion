@@ -9,12 +9,22 @@
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/reference/picture.h"
+#include "palladion/reference/world.h"
 
 namespace palladion::reference {
 
 /// A frame without 3D. `scene` is `evaluator`'s of `package` at the instant. Refuses 3D.
 Picture picture_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
                    int width, int height);
+
+/// A frame without 3D over its shutter, with the layers that stand before its camera in ways of their own.
+struct Before {
+  bool in_world = false;
+  World world;                                // its layers in the world, on its background
+  std::vector<Picture> flat;                  // with those: what lies on them, one picture; else each step's, whole
+};
+Before before_the_camera(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame,
+                         const eval::Shutter& shutter, int width, int height);
 
 /// The overlay of a frame with 3D: its Screen content alone. A mode other than Normal and Plus that would meet the 3D
 /// is refused; so is Screen content in scene light. Its background is the scene's, for whoever wants it.

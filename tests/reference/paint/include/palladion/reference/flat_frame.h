@@ -1,5 +1,5 @@
 // A frame without 3D, whole: the picture of its opening instant, or over the shutter the mean of its
-// instants' pictures as light.
+// instants' pictures as light; with layers in the world, those over the shutter and what is flat on them (world.h).
 #pragma once
 #include <cstdint>
 #include <span>
@@ -12,9 +12,11 @@ namespace palladion::reference {
 
 struct FlatFrame {
   int width = 0, height = 0;
-  std::vector<float> rgb;    // three a pixel, sRGB-encoded, not rounded; NaN where not asked for
+  std::vector<float> rgb;    // three a pixel, sRGB-encoded, not rounded, with the light of layers in the world above 1 where
+                             // it is above white; NaN where not asked for
   std::vector<float> error;  // the same shape: the largest change when chords and integrals were halved, in codes
-  int instants = 1;          // different pictures drawn
+  int instants = 1;          // different pictures drawn; with layers in the world, the most moments of them in a pixel
+  int layers = 0;            // in the world
   /// How many nodes are chords of a traced curve that the evaluator made, and how far those may lie from it, in pixels
   /// (0 where there are none). `error` doesn't hold it: at a sharp edge it is as many times 255 codes, times the contrast.
   int traced = 0;
