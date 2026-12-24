@@ -19,7 +19,8 @@ import palladion.gpu.bump;
 
 // A material's runs lie in slabs of 1 << shift, each drawn by dispatches of its own, 64 groups to a row.
 struct Code {
-    uint reads;  // the type's, and where it is an IPaintedSurface kPainted with its `lamps` from the eighth bit on
+    uint reads;  // the type's, and where it is an IPaintedSurface kPainted with its `lamps` from bit 8 on, and from bit 16
+                 // on what of the light its code looks at (palladion/eval/shaders.h, ArrivingUses)
     uint shift;
     uint runs;   // its first, from the first of all
     uint slabs;  // likewise
@@ -164,7 +165,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint i : SV_GroupIndex) {
             const MaterialPoint at = pointOf(s, p, reads, look[k] - 1u);
             writeMaterialPoint(to, reads, k == 0u ? materialTarget(p) : kOfRest | s.index, look[k] - 1u, at);
 #ifdef VIEW_PAINTED
-            if (painted) writeArriving(to + own, lamps, arrivingAt(litOf(g.shaded), p, s, at, g.tables[g.tables[1] + g.looks + look[k] - 1u]));
+            if (painted) writeArriving(to + own, lamps, arrivingAt(litOf(g.shaded), p, s, at, c.reads, g.tables[g.tables[1] + g.looks + look[k] - 1u]));
 #endif
         }
         GroupMemoryBarrierWithGroupSync();

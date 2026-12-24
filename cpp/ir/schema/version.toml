@@ -54,4 +54,4 @@
 #     A formula reads one (ExprOp.Field).
 # 60: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
 version = 60
-fingerprint = "6c8709a0c491704582a24a99b2149a9eb888c762a5d27fcfef538ede2dbd3df9"
+fingerprint = "7ca64fb5c19c36587355c1fd5e9e7302678ea5fa4300c455db06779c8b1cd18d"

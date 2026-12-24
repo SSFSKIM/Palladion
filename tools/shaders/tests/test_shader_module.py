@@ -435,113 +435,21 @@ def test_a_frame_point_is_in_the_same_place_at_every_size(tmp_path):
 
 SHOWN = """
 import palladion.shader;
-export __extern_cpp void shown(float* in, float* out) {
-    const float3 v = lightShownAs(float3(in[0], in[1], in[2]), uint(in[3]));
-    out[0] = v.x; out[1] = v.y; out[2] = v.z;
-}
 export __extern_cpp void stepped(float* in, float* out) {
     const Amount a = 0.25 + 0.5 * Amount(in[0], float2(in[1], in[2])) - (1.0 - Amount(0.75));
     out[0] = a.value; out[1] = a.change; out[2] = step(a, in[3], in[4]);
 }
 export __extern_cpp void alone(float* in, float* out) {
     const MaterialRecord r = unpackMaterial(Material::lightOnly(float3(in[0], in[1], in[2])).packed(0.5), float3(0.0, 0.0, 1.0));
-    out[0] = r.emitted.x; out[1] = r.emitted.y; out[2] = r.emitted.z; out[3] = float(r.alone); out[4] = float(r.bent);
+    out[0] = r.emitted.x; out[1] = r.emitted.y; out[2] = r.emitted.z; out[3] = float(r.alone); out[4] = float(r.shown);
+}
+export __extern_cpp void answered(float* in, float* out) {
+    const float3 c = float3(in[0], in[1], in[2]);
+    const Answer a = in[3] > 0.0 ? asLight(c) : shown(c);
+    const MaterialRecord r = unpackMaterial(a.packed(0.5), float3(0.0, 0.0, 1.0));
+    out[0] = r.emitted.x; out[1] = r.emitted.y; out[2] = r.emitted.z; out[3] = float(r.alone); out[4] = float(r.shown);
 }
 """
-
-
-def ocio_look(name: str):
-    """A view of cpp/render/frame/colour/agx.ocio by its own steps, from linear light to sRGB codes."""
-    import re
-    colour = ROOT / "cpp" / "render" / "frame" / "colour"
-    text = (colour / "agx.ocio").read_text()
-    text = text[text.index(f"name: {name}\n    from_scene"):]
-    text = text[:min((text.index(end) for end in ("- !<ViewTransform>", "\ncolorspaces:") if end in text))]
-    number = r"-?[\d.]+(?:e-?\d+)?"
-
-    def solved(m, v):  # m x = v, by Cramer's rule
-        det = lambda a: (a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
-                         a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]))
-        return [det([[v[r] if c == k else m[r][c] for c in range(3)] for r in range(3)]) / det(m) for k in range(3)]
-
-    steps = []
-    for kind, body in re.findall(r"- !<(\w+)Transform> \{(.*?)\}\n", text, re.S):
-        if kind == "Matrix":
-            m = [float(x) for x in re.findall(number, body[body.index("["):body.index("]")])]
-            m = [m[4 * r:4 * r + 3] for r in range(3)]
-            back = "inverse" in body
-            steps.append(lambda v, m=m, back=back: solved(m, v) if back else [sum(a * b for a, b in zip(row, v)) for row in m])
-        elif kind == "Range":
-            of = {k: float(x) for k, x in re.findall(rf"(\w+): ({number})", body)}
-            low, high = of["min_in_value"], of.get("max_in_value")
-            if high is None:
-                steps.append(lambda v, low=low: [max(x, low) for x in v])
-            else:
-                steps.append(lambda v, low=low, high=high: [min(max((x - low) / (high - low), 0.0), 1.0) for x in v])
-        elif kind == "Log":
-            steps.append(lambda v: [math.log2(x) for x in v])
-        elif kind == "File":
-            table = [float(x) for x in (colour / re.search(r"src: (\S+),", body)[1]).read_text().split("{")[1].split("}")[0].split()]
-
-            def curve(x, table=table):
-                at = x * (len(table) - 1)
-                k = min(int(at), len(table) - 2)
-                return table[k] + (table[k + 1] - table[k]) * (at - k)
-            steps.append(lambda v, curve=curve: [curve(x) for x in v])
-        elif kind == "Exponent":
-            steps.append(lambda v: [x ** 2.2 for x in v])
-        else:
-            raise AssertionError(kind)
-
-    def look(v):
-        for step in steps:
-            v = step(v)
-        return [codes(min(max(x, 0.0), 1.0)) for x in v]
-    return look
-
-
-def codes(x: float) -> float:
-    return 12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055
-
-
-def neutral(v: list[float]) -> list[float]:
-    """shaders/frame/pbr_neutral.slang."""
-    start, d = 0.8 - 0.04, 1 - (0.8 - 0.04)
-    c = [max(x, 0.0) for x in v]
-    least = min(c)
-    c = [x - (least - 6.25 * least * least if least < 0.08 else 0.04) for x in c]
-    peak = max(c)
-    if peak >= start:
-        shown = 1 - d * d / (peak + d - start)
-        g = 1 - 1 / (0.15 * (peak - shown) + 1)
-        c = [x * shown / peak * (1 - g) + shown * g for x in c]
-    return [codes(min(max(x, 0.0), 1.0)) for x in c]
-
-
-def test_light_is_shown_as_the_colour_it_was_asked_for(tmp_path):
-    call = on_the_cpu(tmp_path, SHOWN, "shown")
-    for look, view in enumerate((ocio_look("AgX film"), neutral, ocio_look("AgX"))):
-        off = []
-        for k in range(12 ** 3):
-            want = [k // 144 / 11, k // 12 % 12 / 11, k % 12 / 11]
-            light = (ctypes.c_float * 3)()
-            call((ctypes.c_float * 4)(*want, look), light)
-            assert all(math.isfinite(x) for x in light)
-            got = view(list(light))
-            off.append((255 * max(abs(a - b) for a, b in zip(got, want)), 255 * math.dist(got, want), want))
-        near = sum(o[0] < 0.5 for o in off) / len(off)
-        # What a look can't show is a colour that it can, on the same side of grey.
-        assert near > (0.70, 0.45, 0.55)[look], (look, near)
-        greys = [o for o in off if len(set(o[2])) == 1 and o[2][0] < 0.95]
-        assert max(o[0] for o in greys) < 0.6, (look, greys)
-        assert sorted(o[1] for o in off)[int(0.95 * len(off))] < 110 and max(off, key=lambda o: o[1])[1] < 190, (look, max(off, key=lambda o: o[1]))
-    # A film's wall, hull and sail in light and shade.
-    film = ocio_look("AgX film")
-    for text in "6a5c90 8f7cab c79db4 ffd9a6 33203e 5c3448 8c4f42 d28444 8a74aa b793b8 e6b8a8 ffe2a6".split():
-        want = [int(text[k:k + 2], 16) / 255 for k in (0, 2, 4)]
-        light = (ctypes.c_float * 3)()
-        call((ctypes.c_float * 4)(*want, 0), light)
-        assert max(abs(a - b) for a, b in zip(film(list(light)), want)) < 0.5 / 255, text
 
 
 def test_a_step_is_as_soft_as_its_amount_changes(tmp_path):
@@ -557,8 +465,12 @@ def test_a_step_is_as_soft_as_its_amount_changes(tmp_path):
     assert at(0.9, 0.3, 0.4, 0.4, 0.1)[1:] == [0.25, 0.784]  # 0.05 over the edge of one that changes by 0.25 a pixel
 
 
-def test_light_alone_keeps_its_parts(tmp_path):
-    call = on_the_cpu(tmp_path, SHOWN, "alone")
+def test_an_answer_keeps_its_parts(tmp_path):
     out = (ctypes.c_float * 5)()
-    call((ctypes.c_float * 3)(200.0, 0.003, -0.01), out)
-    assert list(out) == [100.0, ctypes.c_float(0.0015).value, ctypes.c_float(-0.005).value, 1.0, 0.0]
+    on_the_cpu(tmp_path, SHOWN, "alone")((ctypes.c_float * 3)(200.0, 0.003, 0.0), out)
+    assert list(out) == [100.0, ctypes.c_float(0.0015).value, 0.0, 1.0, 0.0]
+    answered = on_the_cpu(tmp_path, SHOWN, "answered")
+    answered((ctypes.c_float * 4)(200.0, 0.003, 0.0, 1.0), out)
+    assert list(out) == [100.0, ctypes.c_float(0.0015).value, 0.0, 1.0, 0.0]  # light has the exposure on it
+    answered((ctypes.c_float * 4)(1.5, 0.25, 0.0, 0.0), out)
+    assert list(out) == [1.5, 0.25, 0.0, 1.0, 1.0]  # a shown colour hasn't

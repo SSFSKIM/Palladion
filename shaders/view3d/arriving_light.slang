@@ -7,6 +7,7 @@
 #pragma once
 
 static const uint kNoLamp = 255u;
+static const uint kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20;
 
 float luminanceOf(float3 v) { return dot(v, float3(0.2126, 0.7152, 0.0722)); }
 Lamp* lampsOf(Lit* lit) { return (Lamp*)(lit->camera + 1); }
@@ -86,8 +87,8 @@ float3 highlight(Lit* lit, int2 p, Surface of, Scattering s) {
 }
 
 // All that arrives at surface `s` of pixel `p`, whose shader's point is `at`; `named`: the places of the lamps that its shader
-// names among the frame's, kNoLamp for one that gives no light now.
-Arriving arrivingAt(Lit* lit, int2 p, Surface s, MaterialPoint at, uint named) {
+// names among the frame's, kNoLamp for one that gives no light now. What `uses` has no bit of is left 0.
+Arriving arrivingAt(Lit* lit, int2 p, Surface s, MaterialPoint at, uint uses, uint named) {
     Arriving o = nothingArrives();
     // Of all lamps: 1 is what the strongest alone gives a surface square to it.
     float strongest = 0.0;
@@ -99,7 +100,7 @@ Arriving arrivingAt(Lit* lit, int2 p, Surface s, MaterialPoint at, uint named) {
         strongest = max(strongest, strong);
         const uint4 which = uint4(named, named >> 8, named >> 16, named >> 24) & 255u;
         const bool mine = any(which == k);
-        if (!mine && falls <= 0.0) continue;
+        if (!mine && (falls <= 0.0 || (uses & kUsesTogether) == 0u)) continue;
         const Amount share = lampShare(lit, p, s, k);
         if (falls > 0.0) {
             const float2 turns = float2(dot(at.normalX, to), dot(at.normalY, to)) * (facing > 0.0 ? strong : 0.0);
@@ -113,9 +114,10 @@ Arriving arrivingAt(Lit* lit, int2 p, Surface s, MaterialPoint at, uint named) {
         if ((named >> (8u * j) & 255u) == kNoLamp) o.lamps[j].toLamp = -at.normal;
     const float one = strongest > 0.0 ? 1.0 / strongest : 0.0;
     o.together = Amount(sum.x * one, sum.yz * one);
-    o.open = openness(lit, p, s, at.normal);
-    o.around = aroundLight(lit, p, s, at.normal);
-    o.rest = restLight(lit, p, s, at.position, at.normal, named);
+    if ((uses & kUsesOpen) != 0u) o.open = openness(lit, p, s, at.normal);
+    if ((uses & kUsesAround) != 0u) o.around = aroundLight(lit, p, s, at.normal);
+    if ((uses & kUsesRest) != 0u) o.rest = restLight(lit, p, s, at.position, at.normal, named);
+    if ((uses & kUsesHighlight) == 0u) return o;
     const Look d = lookOf(chunkOf(SHADED, s.triangle));
     const float3 toEye = lit->camera->perspective != 0.0 ? normalize(lit->camera->origin - at.position) : -normalize(lit->camera->ahead);
     o.highlight = highlight(lit, p, s, metalRough(d.base.rgb, d.params.x, d.emission.w, 0.0, at.position, at.normal, toEye));

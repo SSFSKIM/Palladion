@@ -48,6 +48,8 @@ constexpr struct {
   std::uint32_t size;
   bool amount = false;
 } kLampParts[] = {{"arrives", 3, true}, {"facing", 3, true}, {"light", 3}, {"toLamp", 3}}, kArrivingParts[] = {{"together", 3, true}, {"open", 3, true}, {"around", 3}, {"rest", 3}, {"highlight", 3}};
+/// Of `reads` in what is baked: the bit of the first of kArrivingParts, set where the code looks at it (eval::ArrivingUses).
+constexpr std::uint32_t kUsesFrom = 16;
 constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWords + 15;
 /// Where parts begin among a point's words, and its last word: with a 1 there the kernel stores what the shader reads.
 enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 50, kPointTangent = 51, kPointBase = 55, kPointAsks = 58, kPointWords = 59 };

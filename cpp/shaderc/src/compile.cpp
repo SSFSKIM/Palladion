@@ -475,6 +475,13 @@ class Job {
         return say(std::string("reads the point's ") + p.called + ", and its `reads` is without " + p.name + ": it would be 0");
     if (const auto from = used.begin() + kPointWords; block.painted && std::any_of(from + out_->lamps * kLampWords, from + kMostLamps * kLampWords, [](bool b) { return b; }))
       return say("reads more of light.lamps than its `lamps`, which is " + std::to_string(out_->lamps) + ": the others would be dark");
+    if (block.painted) {  // what it is told and looks at, so that the engine works out no more
+      std::uint32_t at = kPointWords + kMostLamps * kLampWords, bit = kUsesFrom;
+      for (const auto& p : kArrivingParts) {
+        if (std::any_of(used.begin() + at, used.begin() + at + p.size, [](bool b) { return b; })) out_->reads |= 1u << bit;
+        at += p.size, ++bit;
+      }
+    }
     return true;
   }
 

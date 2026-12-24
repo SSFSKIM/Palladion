@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from palladion.expr import Expr, call_site
+from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.handle import is_view
 from palladion.theme.colors import srgb_to_linear
@@ -39,9 +39,7 @@ def wear_material(node, what: str, material, color=None) -> None:
     node.color_by, node.maps, node.cut, node.lines = None, (), 0.0, None
     tidy(node)
     node.shader = material.node
-    given = [material.fields[name][0].node.base("value")[:3] for name, kind in material._kinds.items() if kind == "colour"]
-    given = [c for c in given if not any(isinstance(v, Expr) for v in c)]
-    if given:
+    if given := material._bounces:
         node.base_color = tuple(float(v) for v in np.mean([srgb_to_linear(c) for c in given], axis=0))
     elif color is not None:
         node.base_color = color

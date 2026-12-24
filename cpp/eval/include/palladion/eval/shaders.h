@@ -36,6 +36,8 @@ std::vector<std::uint32_t> lamps_of(const schema::Composition& composition, std:
 
 /// What an ISurfaceMaterial's or an IPaintedSurface's `reads` asks for (shaders/package/palladion/shader.slang, kReads*).
 enum MaterialReads : std::uint32_t { kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8 };
+/// And in BakedShader.reads what of the light a painted surface's code looks at.
+enum ArrivingUses : std::uint32_t { kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20 };
 
 /// Whether a field holds numbers, which ShaderValue nodes give.
 inline bool holds_numbers(schema::ShaderFieldType t) {

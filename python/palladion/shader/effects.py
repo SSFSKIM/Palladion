@@ -9,10 +9,11 @@ from pathlib import Path
 
 import numpy as np
 
-from palladion.core import Shader, ShaderValue
+from palladion.core import Light, Shader, ShaderValue
 from palladion.core.fields import FieldColumn
 from palladion.core.shaders import REACH_UNITS, WRAPS, Sampler
 from palladion.expr import Expr, call_site, where
+from palladion.ir import schema_fb as fb
 from palladion.mobject import at_line
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.tracker import ValueTracker
@@ -279,10 +280,118 @@ class ShaderMaterial(_Shader):
 
     It is the whole look: a surface that wears one takes no `color_by=`, no image, no `roughness=`. A `color=` beside it is the
     one colour that the light it throws back onto its neighbours has; left out, that is the mean of the material's colours.
-    The surface keeps its shape and its shadow, and is opaque."""
+    The surface keeps its shape and its shadow, and is opaque.
 
-    def __init__(self, file, type_name: str, *, values=None, key: str | None = None, **fields):
-        super().__init__(file, type_name, values, fields, key=key, material=True)
+    An IPaintedSurface in its place answers the light itself: it is told how much arrives at each point, and says what the
+    picture shows there. `lamps=` names those that it is told of apart, suns and rectangles, one or a list of up to four:
+
+        wall = P.ShaderMaterial("bay.slang", "Wall", lamps=sun, shade="#463e73")
+
+    `P.PaintedMaterial` is one ready made."""
+
+    def __init__(self, file, type_name: str, *, lamps=(), values=None, key: str | None = None, **fields):
+        cls = type(self).__name__
+        lamps = [lamps] if isinstance(lamps, Light) else list(lamps)
+        for lamp in lamps:
+            if not isinstance(lamp, Light) or lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle):
+                raise TypeError(f"{cls}(lamps=...): a sun or a rectangle, `Light(kind=\"directional\")`, not " + (
+                    "a light from all round" if isinstance(lamp, Light) else type(lamp).__name__))
+        if len(lamps) > 4 or len({id(lamp) for lamp in lamps}) != len(lamps):
+            raise ValueError(f"{cls}(lamps=...): up to four lamps, each once")
+        super().__init__(file, type_name, values, fields, key=key, material=True, lamps=lamps)
+
+    @property
+    def _bounces(self) -> list[tuple]:
+        """The colours, sRGB, whose mean the light that it throws back has; none: the surface's own."""
+        given = [self.fields[name][0].node.base("value")[:3] for name, kind in self._kinds.items() if kind == "colour"]
+        return [c for c in given if not any(isinstance(v, Expr) for v in c)]
+
+
+_PAINTED = Path(__file__).with_name("painted.slang")
+_COLOURS = 8
+
+
+class PaintedMaterial(ShaderMaterial):
+    """A 3D surface as a painter has it: colours that you choose for its shade and its light, each going over into the next at
+    an edge.
+
+        wall.set(material=P.PaintedMaterial("#c79db4", lamp=sun))
+        wall.set(material=P.PaintedMaterial("#c79db4", lamp=sun, shade="#463e73"))
+        wall.set(material=P.PaintedMaterial(["#6a5c90", "#8f7cab", "#c79db4", "#ffd9a6", "#ffeec4"], edges=[.10, .36, .62, .93], lamp=sun))
+
+    From one colour the others follow: its shade, which goes towards `shade`, the seam where light turns, light and hot light,
+    as in a drawing under a lamp (`set_light`). Without a colour it is the surface's own `color=`. A list of two to eight is all
+    of them, the deepest shade first.
+
+    `lamp`: the sun or the rectangle whose light and shadow it follows; unsaid, that of all lamps together. How light a place
+    is goes from 0 to 1: `fill` where no lamp reaches it, less where things close it in, and 1 where a lamp falls on it
+    straight. `edges` says at which lightness each colour goes over into the next (unsaid, evenly spread), `softness` over how
+    much of it, and `grain` how far a little unevenness, fixed to the thing, moves the edges.
+
+    The colours are shown as they are written, whatever the scene's look and its camera's exposure, as those of a surface that
+    is `unlit`. Each of them and each number is an attribute, and is set and animated as a `ShaderEffect`'s fields are:
+    `wall.material.animate.set(fill=.4)`."""
+
+    def __init__(self, color=None, *, lamp=None, shade="#463e73", edges=None, softness: float = .07, fill: float = .2, grain: float = 0.0,
+                 key: str | None = None):
+        many = isinstance(color, (list, tuple)) and not (len(color) in (3, 4) and all(map(_number, color)))
+        colors = list(color) if many else [] if color is None else [color]
+        if many and not 2 <= len(colors) <= _COLOURS:
+            raise ValueError(f"PaintedMaterial({len(colors)} colours): one colour, or a list of 2 to {_COLOURS}")
+        self.__dict__["_many"] = len(colors) if many else 0
+        if edges is None:
+            edges = [k / len(colors) for k in range(1, len(colors))] if many else [.22, .36, .84]
+        super().__init__(_PAINTED, "Painted" if lamp is None else "PaintedByLamp", lamps=() if lamp is None else lamp, key=key, values={
+            "colors": self._padded("colors", colors), "count": len(colors), "edges": self._padded("edges", edges), "shade": color_of(shade),
+            "softness": softness, "fill": fill, "grain": grain})
+
+    def _padded(self, name: str, given) -> list:
+        n = self._many
+        given = list(given)
+        if name == "colors":
+            rows = [color_of(c) for c in given]
+            return rows + [rows[-1] if rows else (0.0, 0.0, 0.0)] * (_COLOURS - len(rows))
+        if len(given) != (n - 1 if n else 3):
+            raise ValueError(f"PaintedMaterial(edges={len(given)} numbers): " + (
+                f"{n} colours have {n - 1} edges between them" if n else "three, where shade, seam, light and hot light meet"))
+        return given + [1.0] * (_COLOURS - len(given))
+
+    def _set_field(self, name: str, value) -> None:
+        if name == "color" and not self._many and self.fields["count"][0].node.base("value")[0] == 1:
+            name, value = "colors", [value]
+        elif name == "colors" and len(value) != (self._many or len(value)):
+            raise ValueError(f"set(colors={len(value)} of them): it was made with {self._many}")
+        elif name in ("color", "count", "colors") and not (name == "colors" and self._many):
+            raise ValueError(f"set({name}=...): a material made of " + ("several colours has `colors`" if self._many else "the surface's own colour has none"))
+        super()._set_field(name, self._padded(name, value) if name in ("colors", "edges") else color_of(value) if name == "shade" else value)
+
+    def value(self, name: str):
+        """The field `name` as it is at each instant, an expression; `colors` and `edges` a list of them."""
+        got = super().value(name)
+        if name == "colors":
+            return [LiveColor(c) for c in got[:self._many or 1]]
+        return got[:(self._many or 4) - 1] if name == "edges" else got
+
+    @property
+    def color(self):
+        """The one colour that it is made of."""
+        if self._many or self.fields["count"][0].node.base("value")[0] != 1:
+            raise AttributeError(f"{self!r} is made of " + ("several colours: `colors`" if self._many else "the surface's own colour"))
+        return self.value("colors")[0]
+
+    @color.setter
+    def color(self, value) -> None:
+        self.set(color=value)
+
+    @property
+    def _bounces(self) -> list[tuple]:
+        rows = [r.node.base("value")[:3] for r in self.fields["colors"][:self._many or int(self.fields["count"][0].node.base("value")[0])]]
+        return [c for c in rows if not any(isinstance(v, Expr) for v in c)]
+
+
+def color_of(value) -> tuple:
+    """A colour's red, green and blue, sRGB."""
+    return tuple(value) if isinstance(value, (tuple, list)) and len(value) == 3 and all(map(_number, value)) else tuple(color(value))[:3]
 
 
 class _On:
