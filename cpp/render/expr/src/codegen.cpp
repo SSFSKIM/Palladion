@@ -4,6 +4,7 @@
 #include <map>
 
 #include "palladion/render/expr/abi.h"
+#include "palladion/render/expr/rows.h"
 
 namespace palladion::render::expr::detail {
 
@@ -23,6 +24,7 @@ struct Walker {
   std::vector<V> index;                   // per body scope: the iteration as a float
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<Dual>> results;
   V leaf_base, u, v;
+  V row, step;  // of rows (rows.h)
 
   V zero() { return T.flit(0.0f); }
   V or_zero(V x) { return x ? x : zero(); }
@@ -112,6 +114,22 @@ struct Walker {
     k = T.sel(step, T.bin(Bin::FSub, q, T.flit(1.0f)), q);
     const V r = T.sel(step, T.bin(Bin::FAdd, p, b), p);
     return T.sel(T.bin(Bin::FEq, r, zero()), T.sel(T.un(Un::SignBit, b), T.un(Un::FNeg, zero()), zero()), r);
+  }
+
+  /// Use `k` at this row, or at the one nearest to `at`: not a number where there is none.
+  V value_of_table(std::uint32_t k, const Dual* at) {
+    const auto word = [&](std::uint32_t w) {
+      return T.load(Buf::Aux, T.ulit(std::uint32_t(L.constants.size()) + k * kUseWords + w));
+    };
+    V which = row, there;
+    if (at) {
+      const V near = T.call(ExprOp::Floor, T.bin(Bin::FAdd, at->v, T.flit(0.5f)));
+      there = T.bin(Bin::And, T.bin(Bin::FLe, zero(), near), T.bin(Bin::FLt, near, T.un(Un::UToF, word(3))));
+      which = T.un(Un::FToU, T.sel(there, near, zero()));
+    }
+    const V from = T.bin(Bin::IAdd, word(0), T.bin(Bin::IMul, step, word(1)));
+    const V v = T.load(Buf::Uv, T.bin(Bin::IAdd, from, T.bin(Bin::IMul, which, word(2))));
+    return at ? T.sel(there, v, T.flit(std::nanf(""))) : v;
   }
 
   const Dual& get(std::uint32_t s, std::uint32_t node) { return val[L.home(s, node)][node]; }
@@ -256,8 +274,8 @@ struct Walker {
         case ExprOp::Not: r.v = T.un(Un::Not, A->v); break;
         case ExprOp::And: r.v = T.bin(Bin::And, A->v, B->v); break;
         case ExprOp::Or: r.v = T.bin(Bin::Or, A->v, B->v); break;
-        case ExprOp::Sampled:
-        case ExprOp::Column: break;  // CPU only: lower() refused it
+        case ExprOp::Sampled: break;  // CPU only: lower() refused it
+        case ExprOp::Column: r.v = value_of_table(n.index, A); break;
         case ExprOp::Select:
           r.v = T.sel(A->v, B->v, C->v);
           for (std::uint32_t k = 0; k < L.params; ++k)
@@ -306,14 +324,43 @@ struct Walker {
   }
 };
 
+/// A column's kernel (rows.h).
+void walk_rows(const Lowered& L, Walker& w, Target& T) {
+  auto job = [&](std::uint32_t word) { return T.load(Buf::Job, T.ulit(word)); };
+  auto add = [&](V a, V b) { return T.bin(Bin::IAdd, a, b); };
+  auto mul = [&](V a, V b) { return T.bin(Bin::IMul, a, b); };
+  w.row = T.gid(0), w.step = T.gid(1);
+  T.return_if(T.un(Un::Not, T.bin(Bin::ULt, w.row, job(kRowsCount))));
+  w.u = w.v = T.un(Un::UToF, w.row);
+  w.leaf_base = mul(w.step, job(kRowsLeafStride));
+  w.scope(0);
+  const std::uint32_t width = std::uint32_t(L.outputs.size());
+  std::vector<V> out(width);
+  for (std::uint32_t k = 0; k < width; ++k) out[k] = w.operand(0, kNone, k, L.outputs[k]).v;
+  if (width == 4) {
+    V sum = T.bin(Bin::FMul, out[0], out[0]);
+    for (std::uint32_t k = 1; k < 4; ++k) sum = T.bin(Bin::FAdd, sum, T.bin(Bin::FMul, out[k], out[k]));
+    const V length = T.sel(T.bin(Bin::UEq, job(kRowsTurn), T.ulit(1)), T.call(ExprOp::Sqrt, sum), T.flit(1.0f));
+    for (V& v : out) v = T.bin(Bin::FDiv, v, length);
+  }
+  // Which rows are there, only read where some may not be.
+  const V asked = T.bin(Bin::UEq, job(kRowsHere), T.ulit(1));
+  const V itself = T.load(Buf::Uv, T.sel(asked, add(add(job(kRowsItself), mul(w.step, job(kRowsItselfStride))), w.row), T.ulit(0)));
+  const V absent = T.bin(Bin::And, asked, T.un(Un::IsNan, itself));
+  const V to = add(add(job(kRowsOut), mul(w.step, job(kRowsOutStride))), mul(w.row, T.ulit(width)));
+  for (std::uint32_t k = 0; k < width; ++k)
+    T.store(add(to, T.ulit(k)), T.sel(absent, T.ulit(0x7FC00000u), T.un(Un::FloatBits, out[k])));
+}
+
 }  // namespace
 
 void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
   using namespace abi;
-  Walker w{L, o, T, {}, {}, {}, {}, {}, {}, {}};
+  Walker w{L, o, T, {}, {}, {}, {}, {}, {}, {}, {}, {}};
   w.val.assign(L.scopes.size(), std::vector<Dual>(L.graph.nodes.size()));
   w.states.resize(L.scopes.size());
   w.index.resize(L.scopes.size());
+  if (L.rows) return walk_rows(L, w, T);
   auto job = [&](std::uint32_t word) { return T.load(Buf::Job, T.ulit(word)); };
   auto jobf = [&](std::uint32_t word) { return T.un(Un::BitsFloat, job(word)); };
   auto add = [&](V a, V b) { return T.bin(Bin::IAdd, a, b); };

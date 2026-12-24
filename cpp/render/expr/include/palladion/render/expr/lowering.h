@@ -101,8 +101,9 @@ struct Scope {
 
 struct Lowered {
   eval::Graph graph;
-  std::array<std::uint32_t, 3> outputs{};  // x, y, z
-  std::uint32_t params = 1;                // tangents emitted: 1 (curve) or 2 (surface)
+  std::vector<std::uint32_t> outputs;      // x, y, z; of rows, as many as the column is wide
+  std::uint32_t params = 1;                // tangents emitted: 1 (curve) or 2 (surface); of rows none
+  bool rows = false;                       // of the rows of a table (rows.h)
   std::vector<Scope> scopes;               // scopes[0] is the top level
   /// Per graph node: Time and Read nodes, their leaf slot (their order
   /// among the graph's leaf nodes, KernelGeometry.params' order); else kNone.
@@ -130,5 +131,10 @@ struct Lowered {
 /// above `params`.
 std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t params,
                              std::string& error);
+
+
+/// Lowers a column that is worked out for every row (eval/tables.h RowPlan): 1 to 4 outputs, Param 0 the row, and Column
+/// leaves by the index of a value used (rows.h Use). A Sampled leaf is refused.
+std::optional<Lowered> lower_rows(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::string& error);
 
 }  // namespace palladion::render::expr
