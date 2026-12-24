@@ -519,6 +519,7 @@ class Engine {
     std::vector<std::uint32_t> split;  // its publisher's
     std::uint64_t charge = 0;          // on the derived budget
     std::uint64_t used = 0;            // when it was last answered, by useClock_
+    std::vector<std::weak_ptr<gpu::Product>> names;  // whose structures its own name (graph::ProductRequest::names)
   };
   std::map<std::pair<Key, std::uint64_t>, Stored> products_;
   std::uint64_t useClock_ = 0;

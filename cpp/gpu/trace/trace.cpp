@@ -81,8 +81,10 @@ namespace {
 // The facts of a device opened with `o`: rays, with their figures, where both ask for them.
 DeviceFacts openedFor(DeviceFacts f, const DeviceOptions& o) {
     if (!f.rays.supported || !o.rays) return f;
-    f.rays = {.supported = true, .enabled = true, .structureAlign = 256, .scratchAlign = 128, .instanceBytes = 64,
-              .maxGeometries = 1u << 24, .maxTriangles = uint64_t(1) << 29, .maxInstances = uint64_t(1) << 24};
+    f.rays = {.supported = true, .enabled = true, .structureAlign = 256, .scratchAlign = 128,
+              .instanceBytes = f.backend == Backend::Metal ? 72u : 64u,
+              .maxGeometries = 1u << 24, .maxTriangles = uint64_t(1) << 29, .maxInstances = uint64_t(1) << 24,
+              .setTransforms = f.backend == Backend::Vulkan};
     return f;
 }
 }  // namespace
@@ -582,6 +584,14 @@ struct TraceList final : detail::NativeList {
             if (!structure(s)) return;
         if (!structure(v.into)) return;
         note(v.scratch.slot), note(v.records.slot);
+    }
+    void references(std::span<const detail::StructureView> from, std::byte* to) override {
+        std::lock_guard<std::mutex> l(b_->m);
+        for (const detail::StructureView& s : from) {
+            if (!structure(s)) return;
+            const uint64_t at = s.slot.address + s.offset;
+            std::memcpy(to, &at, 8), to += 8;
+        }
     }
     void compactedSizes(std::span<const detail::StructureView> from, const detail::BuildBytes& to) override {
         std::lock_guard<std::mutex> l(b_->m);

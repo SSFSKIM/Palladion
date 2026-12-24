@@ -141,6 +141,8 @@ struct PlanNode {
   std::vector<std::string> members;  // the group's members registered for the class, in registration order
   std::vector<Fragment> fragments;   // per member, without its ids
   std::vector<Fragment> ids_fragments;  // per member, writing its ids too, when they are demanded
+  /// Per member, that of a published product where it has one of its own (Executable::plan_published); empty where none has.
+  std::vector<std::optional<Fragment>> published_fragments;
   std::optional<std::uint32_t> main, ids;  // its products
   /// Why a node any of whose members declares itself regional is in no run and is not cut by rows ("" otherwise):
   /// "writes Records" (a table has no rows). Printed beside the node, so a declaration that cannot take effect is seen;
