@@ -29,7 +29,7 @@ struct CardPlaces {
     // At `t` of the shutter. `behind`: of the cards that lean those behind it.
     uint of(uint rank, uint behind, float t) {
         uint k = next(rank);
-        if (cards->leaningCount == 0u) return k;
+        if (!kMayLean) return k;
         [loop] while (k < until && (cards->of[k].leans != 0u || !shows(k, t))) k = next(k + 1u);
         [loop] for (uint left = behind; left != 0u; left &= left - 1u) {
             const uint own = cards->leaning[firstbitlow(left)].card;
@@ -95,6 +95,7 @@ bool innermost(uint j) { return j == 5u || j == 6u || j == 9u || j == 10u; }  //
 void partsOf(Found found, uint v, float t, CardPlaces places, out Parts to) {
     const ViewRef r = g.views[v];
     const CardsRef::View among = cardsRef()->views[v];
+    const DescriptorHandle<Texture2D<uint>> leaningBehind = cardsRef()->behind[v].of;
     Cards* cards = cardsOf();
     const Cubic q = cubicAt(found.at);
     float near = found.near;
@@ -111,7 +112,9 @@ void partsOf(Found found, uint v, float t, CardPlaces places, out Parts to) {
         pixels[j] = ~0u;
         if (abs(weight(q, j)) < 1.0 / 1024.0) continue;
         const int3 on = texel(q, j);
-        const uint2 kept = among.ranks.Load(on);
+        uint2 kept = uint2(among.ranks.Load(on), 0u);
+        // Where the second view wasn't drawn it has none of the four samples, and nothing was kept of what leans.
+        if (kMayLean && kept.x >> 2u * kRankBits != 0u) kept.y = leaningBehind.Load(on);
         if (any(kept != last)) {
             last = kept;
             const uint one = kept.x & kRankMask, two = kept.x >> kRankBits & kRankMask, a = kept.y & 0xffffu, b = kept.y >> 16u;
