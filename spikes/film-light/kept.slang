@@ -17,7 +17,8 @@ struct Cells {
     float far;                            // a ray shorter than so many cells goes on: what lies that near is finer than a cell
     float4* other; float mix;             // the light at the next of the times it is kept at, and how far on towards that one
     float wide;                           // how much of a lobe's width widens the next one's (0: none; the chains of narrow lobes are then right and full of sparks)
-    float blunt; uint pad;                // the same after a matte surface, as a width: what mirrored light it gets is blurred by so much
+    float blunt;                          // the same after a matte surface, as a width: what mirrored light it gets is blurred by so much
+    uint steps;                           // so many rays follow what is mirrored, one after another; the light kept at the last thing met then stands for what it mirrors (0: as many as it takes)
 };
 static const uint kBins = 16u;            // along each side of the square a sphere is laid out on
 
@@ -108,26 +109,41 @@ bool aroundAt(Cells c, Surface at, Hit h, inout Rng rng, out float3 light) {
 }
 // What one ray brings back that starts off a surface: the light and how far off it was sent. Where it meets a cell without light it goes on.
 struct Brought { float3 light; float reach; Vis met; };
-Brought bringFrom(Cells c, float3 from, float3 g, float3 way, uint slot, uint instant, uint moment, inout Rng rng, float lobe = -1.0) {
+Brought bringFrom(Cells c, float3 from, float3 g, float3 way, uint slot, uint instant, uint moment, inout Rng rng, float lobe = -1.0, bool bare = false, float3 absorbs = 0.0) {  // bare: it comes out of a clear thing, where no lamp was asked; absorbs: it runs inside one
     Brought o;
     float wide = lobe < 0.0 ? c.blunt : lobe * c.wide;
     o.light = 0.0, o.reach = 1e30, o.met.body = ~0u;
+    uint followed = lobe < 0.0 ? 0u : 1u;
     float3 through = 1.0;
-    [loop] for (uint b = 0; b < 8u; ++b) {
+    [loop] for (uint b = 0; b < 24u; ++b) {
         const float gl = dot(way, g);
-        const float3 bent = gl > 0.0 ? way : normalize(way - g * (gl - 1e-4));
+        const float3 bent = gl > 0.0 || bare ? way : normalize(way - g * (gl - 1e-4));
         const Hit h = closest(S, slot, instant, moment, from, bent, 0.0, 1e30, false, rng);
+        if (bare) {
+            if (all(absorbs == 0.0)) [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) { Towards t; if (meetsLamp(S->lamps[instant * S->nlamps + k], from, bent, t) && t.reach <= h.t) o.light += through * t.light; }
+            if (h.any()) through *= exp(-absorbs * h.t);
+        }
         if (b == 0u) o.reach = h.t, o.met.body = h.body, o.met.prim = h.prim, o.met.bary = h.bary;
         if (!h.any()) { if ((S->choices & kSkyLight) != 0u) o.light += through * skyFrom(S->skies[instant], way); break; }
         const Surface at = surfaceOf(S, instant, h.body, h.prim, h.bary, -bent, wide);
+        if (at.clear > 0.0) {
+            const float2 u = rng.two();
+            const Onward on = onward(at, u, rng.one());
+            o.light += through * at.emitted;
+            through *= on.through, way = on.way, from = leaving(at, way), g = at.g, bare = true, absorbs = on.inside ? at.absorbs : 0.0;
+            continue;
+        }
+        bare = false;
         Answer how;
         const float3 lamps = fromLamps(at, slot, instant, moment, rng, how, true);
         o.light += through * (at.emitted + lamps * how.all());
         // The matte part gives back what the cell got; the mirrored part looks on, one of the two by chance.
         const float a = luminance(at.s.mirrored), whole = a + luminance(at.s.matte), gloss = whole > 0.0 ? a / whole : 0.0;
         if (whole <= 0.0) break;
+        if (c.steps > 0u && followed >= c.steps) { float3 even; aroundAt(c, at, h, rng, even); o.light += through * even * (at.s.matte + at.s.mirrored); break; }
         from = leaving(at, at.g), g = at.g;
         if (rng.one() < gloss) {
+            ++followed;
             Surface m = at;
             m.s.gloss = 1.0;
             way = directionFrom(m, 0.0, rng.two());
@@ -139,7 +155,7 @@ Brought bringFrom(Cells c, float3 from, float3 g, float3 way, uint slot, uint in
         }
         through *= at.s.matte / (1.0 - gloss);
         float3 around;
-        if (aroundAt(c, at, h, rng, around) && (h.t > c.far * c.size || b >= 7u)) { o.light += through * around; break; }
+        if (aroundAt(c, at, h, rng, around) && (h.t > c.far * c.size || b >= 15u)) { o.light += through * around; break; }
         const float2 d = disc(rng.two());
         way = basisOf(at.n).outOf(float3(d, sqrt(max(1.0 - dot(d, d), 0.0))));
         wide = c.blunt;
@@ -625,6 +641,14 @@ void csFilm(uint3 t : SV_DispatchThreadID) {
         if (!h.any()) { sum[1] += float4(S->skies[instant].background.rgb, 1.0); asShown += brightness(S->skies[instant].background.rgb); continue; }
         const Surface at = surfaceOf(S, instant, h.body, h.prim, h.bary, -e.way / size);
         if (at.unlit) { sum[1] += float4(at.base, 1.0); asShown += brightness(at.base); continue; }
+        if (at.clear > 0.0) {
+            const float2 u = evenly(first + k, pcg(p.frame ^ 0x55u));
+            const Onward on = onward(at, u, rng.one());
+            const float3 whole = (at.emitted + on.through * bringFrom(cells, leaving(at, on.way), at.g, on.way, p.slot, instant, moment, rng, at.s.width, true, on.inside ? at.absorbs : 0.0).light) * c.exposure;
+            if (all(whole == whole)) sum[0] += float4(whole, 1.0), asShown += brightness(agxFilm(whole));
+            sum[1].w += 1.0;
+            continue;
+        }
         Surface m = at;
         m.s.gloss = 1.0;
         Answer how;
@@ -863,6 +887,14 @@ void csResolve(uint3 t : SV_DispatchThreadID) {
         if (at.unlit) { sum[1] += float4(at.base, 1.0); continue; }
         Vis v;
         v.body = h.body, v.prim = h.prim, v.bary = h.bary;
+        if (at.clear > 0.0) {
+            const float2 u = evenly(first + k, pcg(p.frame ^ 0x55u));
+            const Onward on = onward(at, u, rng.one());
+            const float3 whole = (at.emitted + on.through * bringFrom(cells, leaving(at, on.way), at.g, on.way, p.slot, instant, moment, rng, at.s.width, true, on.inside ? at.absorbs : 0.0).light) * c.exposure;
+            if (all(whole == whole)) sum[0] += float4(whole, 1.0);
+            sum[1].w += 1.0;
+            continue;
+        }
         const bool about = dot(placeAt(v, instant).n, at.n) < 0.0, own = at.s.width < sharpest();
         const Taken r = takenFrom(around, v, uint2(~0u), about, float(p.x) / 256.0), s = takenFrom(shine, v, uint2(~0u), about, float(p.x) / 256.0);
         float3 whole = at.emitted * c.exposure;

@@ -134,6 +134,9 @@ struct Surface {
     uint body;
     bool unlit;
     float3 base;
+    float clear, ior;    // over 0: light goes through, bent; its share
+    float3 absorbs;      // of the light inside, by unit of length
+    bool within;         // met from inside
 };
 float2 offsetSlack(float3 p) { return max(max(abs(p.x), abs(p.y)), abs(p.z)) * float2(6e-7, 0.0) + float2(2e-5, 0.0); }
 float3 leaving(Surface s, float3 way) { return s.at + s.g * (dot(way, s.g) >= 0.0 ? 1.0 : -1.0) * offsetSlack(s.at).x; }
@@ -165,13 +168,15 @@ Surface surfaceOf(Scene* S, uint instant, uint body, uint prim, float2 bary, flo
     o.at = placed(m, c0.p * w.x + c1.p * w.y + c2.p * w.z);
     o.g = normalize(turned(m, cross(c1.p - c0.p, c2.p - c0.p)));
     o.n = normalize(turned(m, octahedral(c0.normal) * w.x + octahedral(c1.normal) * w.y + octahedral(c2.normal) * w.z));
-    if (dot(o.g, v) < 0.0) o.g = -o.g, o.n = -o.n;
+    o.within = dot(o.g, v) < 0.0;
+    if (o.within) o.g = -o.g, o.n = -o.n;
     const Material x = S->materials[(instant / S->moments) * S->nbodies + b.material];
     float3 base = x.base;
     if (c0.color != ~0u) base *= color10(c0.color) * w.x + color10(c1.color) * w.y + color10(c2.color) * w.z;
     base = saturate(base);
     o.base = base;
     o.emitted = x.emission;
+    o.clear = x.transmission, o.ior = x.ior, o.absorbs = x.absorption;
     o.unlit = (b.flags & 4u) != 0u;
     o.s = scatteringOf(base, x.metal, wide > 0.0 ? sqrt(min(sqrt(pow(x.rough, 4.0) + wide * wide), 1.0)) : x.rough, x.ior, max(dot(o.n, v), 1e-4));
     return o;
@@ -211,6 +216,28 @@ float3 directionFrom(Surface p, float which, float2 u) {
     const float3 hh = float3(s * cos(phi), s * sin(phi), z) + vh;
     const float3 h = normalize(float3(a * hh.xy, max(hh.z, 0.0)));
     return b.outOf(reflect(-v, h));
+}
+
+// Clear things: the light goes on along one way, mirrored or bent, by chance of how much of it does which. No lamp is asked there: a ray that goes on may meet one.
+struct Onward { float3 way, through; bool inside; };
+float mirroredShare(float c, float eta) {          // exact, unpolarized; c: the cosine on the side the light comes from, eta: that side's index over the other's
+    const float s2 = eta * eta * (1.0 - c * c);
+    if (s2 >= 1.0) return 1.0;
+    const float t = sqrt(1.0 - s2), a = (eta * c - t) / (eta * c + t), b = (c - eta * t) / (c + eta * t);
+    return 0.5 * (a * a + b * b);
+}
+Onward onward(Surface p, float2 u, float which) {
+    Surface m = p;
+    m.s.gloss = 1.0;
+    const float3 back = directionFrom(m, 0.0, u), h = normalize(back + p.v);
+    const float c = saturate(dot(p.v, h)), eta = p.within ? p.ior : 1.0 / p.ior;
+    Onward o;
+    o.through = 1.0, o.inside = p.within;
+    if (which < mirroredShare(c, eta)) { o.way = dot(back, p.g) > 0.0 ? back : normalize(back - p.g * (dot(back, p.g) - 1e-4)); return o; }
+    o.way = normalize(h * (eta * c - sqrt(max(1.0 - eta * eta * (1.0 - c * c), 0.0))) - p.v * eta);
+    if (dot(o.way, p.g) >= 0.0) o.way = normalize(o.way - p.g * (dot(o.way, p.g) + 1e-4));
+    o.through = p.base, o.inside = !p.within;
+    return o;
 }
 
 // ---- lamps ------------------------------------------------------------------------------------------------------------------

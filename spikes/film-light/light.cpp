@@ -302,6 +302,7 @@ void rays(Tracer& t, const std::vector<std::string>& a) {
 //     samples follow what learn=N samples a pixel found in the tile about them, tile=PIXELS
 //     wide=1: a lobe that light goes through widens the next one's by so much of its own width; blunt=0.1: after a matte surface by that
 //     again=64: where things move, the cells are lit again for each of those frames, from the first one's, by rounds of so many rays
+//     bends=N: so many rays follow what is mirrored; the light kept at what the last one meets stands for what that mirrors
 //     cellkey=K: and at every K-th frame, more often or less than the key frames. What is kept is the first light and the change by the same rays
 //     even=CODES: between two views a place is lit itself where the light of the cells about it, at any of those times, is off by more than that from an even course from the one to the other; by fine=N samples (or as those of kleast);
 //       or mend=N: by the views' light and N samples of what has changed since
@@ -320,7 +321,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
   Gpu& g = t.g;
   const std::string name = a.at(0);
   const auto [from, to] = span_of(a.at(1));
-  std::map<std::string, std::string> o{{"raw", "0"}, {"steps", ""}, {"key", "0"}, {"kpaths", "256"}, {"kscale", "1"}, {"cells", "0"}, {"rounds", "16/64/256"}, {"guide", "0"}, {"tile", "16"}, {"learn", "16"}, {"far", "2"}, {"wide", "0"}, {"blunt", "0"}, {"again", ""}, {"change", "0"}, {"csteps", ""}, {"cover", ""}, {"test", "0"}, {"differ", "0.02"}, {"kleast", "8"}, {"cellkey", "0"}, {"even", "0"}, {"fine", "0"}, {"mend", "0"}, {"follow", "1"}, {"samples", "0"}, {"most", "0"}, {"shine", "0"}, {"ssteps", ""}, {"calm", ""}, {"again_at", ""}, {"dim", "4"}, {"lobe", "0.35"}, {"near", "3"}, {"sharp", "0.02"}, {"lamps", "ask"}, {"error", "1.5"}, {"over", ""}, {"kover", ""}, {"reach", "0.3"}, {"apart", "4"}, {"ref", "8192"}, {"mirrored", "ref"}, {"slack", "2"}, {"seed", "0"}};
+  std::map<std::string, std::string> o{{"raw", "0"}, {"steps", ""}, {"key", "0"}, {"kpaths", "256"}, {"kscale", "1"}, {"cells", "0"}, {"rounds", "16/64/256"}, {"guide", "0"}, {"tile", "16"}, {"learn", "16"}, {"far", "2"}, {"wide", "0"}, {"blunt", "0"}, {"again", ""}, {"change", "0"}, {"csteps", ""}, {"cover", ""}, {"test", "0"}, {"differ", "0.02"}, {"kleast", "8"}, {"cellkey", "0"}, {"even", "0"}, {"fine", "0"}, {"mend", "0"}, {"bends", "0"}, {"follow", "1"}, {"samples", "0"}, {"most", "0"}, {"shine", "0"}, {"ssteps", ""}, {"calm", ""}, {"again_at", ""}, {"dim", "4"}, {"lobe", "0.35"}, {"near", "3"}, {"sharp", "0.02"}, {"lamps", "ask"}, {"error", "1.5"}, {"over", ""}, {"kover", ""}, {"reach", "0.3"}, {"apart", "4"}, {"ref", "8192"}, {"mirrored", "ref"}, {"slack", "2"}, {"seed", "0"}};
   for (std::size_t k = 2; k < a.size(); ++k) { const auto e = a[k].find('='); if (e == std::string::npos || !o.contains(a[k].substr(0, e))) fail("film does not take " + a[k]); o[a[k].substr(0, e)] = a[k].substr(e + 1); }
   const auto num = [&](const char* k) { return U(std::stoul(o.at(k))); };
   const auto real = [&](const char* k) { return std::stod(o.at(k)); };
@@ -354,7 +355,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     return views[at] = v;
   };
   // The light kept in the scene.
-  struct Cells { Address keys, spots, filled, light, next, list, count, guide, seen; U mask; float size; U tile, across; float share, far; Address other; float mix, wide, blunt; U pad; };
+  struct Cells { Address keys, spots, filled, light, next, list, count, guide, seen; U mask; float size; U tile, across; float share, far; Address other; float mix, wide, blunt; U steps; };
   static_assert(sizeof(Cells) == 120);
   constexpr std::size_t kSlots = 1u << 21, kBins = 256;
   const float size = float(real("cells"));
@@ -369,7 +370,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     std::vector<Buffer> all;
     for (const std::size_t n : {kSlots * 4, kSlots * 4 * 20, kSlots * 4, std::size_t(16), std::size_t(16), kSlots * 4}) all.push_back(held_buffer(n));
     cell_count = held_buffer(16), cell_counted = g.buffer(16, true);
-    cells = {all[0].a, all[1].a, all[2].a, all[3].a, all[4].a, all[5].a, cell_count.a, 0, 0, U(kSlots - 1), size, num("tile"), 0, float(real("guide")), float(real("far")), 0, 0, float(real("wide")), float(real("blunt")), 0};
+    cells = {all[0].a, all[1].a, all[2].a, all[3].a, all[4].a, all[5].a, cell_count.a, 0, 0, U(kSlots - 1), size, num("tile"), 0, float(real("guide")), float(real("far")), 0, 0, float(real("wide")), float(real("blunt")), num("bends")};
     cells_at = held_buffer(sizeof cells);
     g.once([&](VkCommandBuffer c) { for (int k : {0, 2, 3}) vkCmdFillBuffer(c, all[std::size_t(k)].b, 0, VK_WHOLE_SIZE, 0); });
     g.write(cells_at, &cells, sizeof cells);

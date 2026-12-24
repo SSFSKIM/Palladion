@@ -96,6 +96,30 @@ Parts pathFrom(Surface at, uint slot, uint instant, uint moment, uint most, inou
     const Sky sky = S->skies[instant];
     float3 firstMatte = 1.0, firstMirrored = 1.0, through = 1.0;
     [loop] for (uint b = 0;; ++b) {
+        if (at.clear > 0.0) {
+            const float2 u = rng.two();
+            const Onward o_ = onward(at, u, rng.one());
+            const float3 absorbs = o_.inside ? at.absorbs : 0.0;
+            if (b == 0u) firstMatte = 0.0, firstMirrored = 1.0;
+            through *= o_.through;
+            if (b >= 8u) { if (rng.one() >= 0.8) break; through /= 0.8; }
+            const Hit h = closest(S, slot, instant, moment, leaving(at, o_.way), o_.way, 0.0, 1e30, false, rng);
+            if (h.any()) through *= exp(-absorbs * h.t);
+            if (!o_.inside) [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) {
+                Towards t;
+                if (meetsLamp(S->lamps[instant * S->nlamps + k], at.at, o_.way, t) && t.reach <= h.t) o.roundMirrored += firstMirrored * through * t.light, o.roundMatte += firstMatte * through * t.light;
+            }
+            if (b == 0u) o.reach = h.t;
+            if (!h.any()) {
+                if ((S->choices & kSkyLight) != 0u) { const float3 c = through * skyFrom(sky, o_.way); o.roundMatte += firstMatte * c, o.roundMirrored += firstMirrored * c; }
+                break;
+            }
+            if (b + 1u >= most) break;
+            at = surfaceOf(S, instant, h.body, h.prim, h.bary, -o_.way);
+            const float3 e = through * at.emitted;
+            o.roundMatte += firstMatte * e, o.roundMirrored += firstMirrored * e;
+            continue;
+        }
         Answer how;
         const float3 light = fromLamps(at, slot, instant, moment, rng, how);
         if (b == 0u) o.lampMatte += light * how.matte, o.lampMirrored += light * how.mirrored;
