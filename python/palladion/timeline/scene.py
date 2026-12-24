@@ -98,8 +98,8 @@ class Scene:
         of lamps for its first view (`core/lighting.py`); stating any lamp, or
         `default_lights=False`, leaves the light to you. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
-        "soft"; not given, its film's, else "film". `fill_light=0` leaves out the even light that a scene
-        with a lamp gets (none does yet). `camera` is a `Camera` to see it by; without one it has its own."""
+        "soft"; not given, its film's, else "film". `fill_light=0` leaves out the faint light from all
+        round that is part of that set (a scene with a lamp of its own gets none yet). `camera` is a `Camera` to see it by; without one it has its own."""
         idioms.refuse_arguments("Scene", gone)
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
@@ -111,6 +111,7 @@ class Scene:
         self._plays: list = []
         self._play_root = None
         self._script = None
+        self._early = None  # what starts `--at`'s frame once the plays reach it (`runner/early.py`)
         self._made_site = call_site()
         _drop_script(self)  # a new scene is a new script: another scene's script state answers none of it
         theme = current_theme()
@@ -394,6 +395,12 @@ class Scene:
         plain_reads.HOOK[0] = self._script  # this scene's script state answers reads from now on
         self._script.played(item)
         self._plays.append(item)
+        if len(self._plays) == 1 and any(a.startswith("--at") for a in sys.argv[1:]):
+            from palladion.runner.early import of
+
+            self._early = of(self)
+        if self._early is not None and not self._early.played(item):
+            self._early = None
 
     def add(self, *mobjects) -> Scene:
         """Puts `mobjects` (each with its family; a collection's members) on screen from
@@ -1042,7 +1049,12 @@ class Scene:
         from palladion.mobject.membership import reachable
         from palladion.mobject.spin import stand_apart
 
-        camera = self.__dict__.get("_camera_handle")
+        from palladion.mobject.world import wanted
+
+        layers = wanted(self)
+        camera = self.camera if layers else self.__dict__.get("_camera_handle")
+        if camera is not None:
+            camera._begin(layers)
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
             self._handles.append(camera)  # there from the first frame, as the scene's own camera is
         with settling():

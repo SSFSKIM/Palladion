@@ -9,6 +9,7 @@ use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
 
 use crate::outline::GlyphBuilder;
+use crate::runs::{At, Mark, Run};
 use crate::world::{self, FALLBACK, MATH_FAMILY, MINUS, SANS, TEXT_FAMILY};
 
 pub(crate) type Digest = [u8; 32];
@@ -125,9 +126,35 @@ impl Family {
         let em = f64::from(ttf.units_per_em());
         ttf.capital_height().filter(|h| *h > 0).map_or(0.7, |h| f64::from(h) / em)
     }
+
+    fn line_along(&self, at: At) -> (f64, f64) {
+        let ttf = match self {
+            Family::Linked(name) => world::regular_face(name).expect("a linked family has a regular face"),
+            Family::Own(face, _) => &face.ttf,
+        };
+        let em = f64::from(ttf.units_per_em());
+        let said = |m: Option<ttf_parser::LineMetrics>| {
+            m.filter(|m| m.thickness > 0).map(|m| (f64::from(m.position) / em, f64::from(m.thickness) / em))
+        };
+        let under = said(ttf.underline_metrics()).unwrap_or((-0.15, 0.05));
+        match at {
+            At::Under => under,
+            At::Over => (self.cap_height() + 0.15, under.1),
+            At::Through => said(ttf.strikeout_metrics()).unwrap_or((0.27, under.1)),
+        }
+    }
+}
+
+/// How a text's lines stand to one another.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Align {
+    Left,
+    Center,
+    Right,
 }
 
 /// What a text is set in.
+#[derive(Clone)]
 pub(crate) struct Setting {
     /// The family asked for, then those that lend it what it lacks before the linked ones do.
     pub families: Vec<Family>,
@@ -136,11 +163,17 @@ pub(crate) struct Setting {
     pub axes: Vec<(String, f64)>,
     /// From one line's baseline to the next, in em.
     pub line_height: Option<f64>,
+    /// Where nothing is said a line begins at the left, or at the right in a script written from there.
+    pub align: Option<Align>,
+    /// Characters set in a style of their own, in order.
+    pub runs: Vec<Run>,
+    /// Lines drawn along characters.
+    pub marks: Vec<Mark>,
 }
 
 impl Setting {
     pub(crate) fn linked(family: &'static str) -> Setting {
-        Setting { families: vec![Family::Linked(family)], features: vec![], axes: vec![], line_height: None }
+        Setting { families: vec![Family::Linked(family)], features: vec![], axes: vec![], line_height: None, align: None, runs: vec![], marks: vec![] }
     }
 
     /// `font` as a request states it; empty is the library's default family.
@@ -152,35 +185,59 @@ impl Setting {
             return linked(font).map(Setting::linked);
         }
         let mut out = Setting { families: vec![], ..Setting::linked(TEXT_FAMILY) };
+        let mut runs = None;
         for (property, value) in crate::css::declarations(font)? {
             let bad = |why: &str| format!("{property}: {value}: {why}");
             match property.as_str() {
-                "font-family" => {
-                    out.families = list(&value).map_err(|e| bad(&e))?.into_iter().map(family).collect::<Result<_, _>>().map_err(|e| bad(&e))?
-                }
-                "font-feature-settings" => {
-                    for (tag, rest) in list(&value).map_err(|e| bad(&e))? {
-                        let on = if rest.is_empty() { Ok(1) } else { rest.parse() };
-                        out.features.push((known(tag).map_err(|e| bad(&e))?, on.map_err(|_| bad("a feature's value is a whole number"))?));
-                    }
-                }
-                "font-variation-settings" => {
-                    for (tag, rest) in list(&value).map_err(|e| bad(&e))? {
-                        let at = rest.parse().ok().filter(|v: &f64| v.is_finite()).ok_or_else(|| bad("an axis has a number"))?;
-                        out.axes.push((known(tag).map_err(|e| bad(&e))?, at));
-                    }
-                }
                 "line-height" => {
                     let height = value.parse().ok().filter(|v: &f64| v.is_finite() && *v >= 0.0);
                     out.line_height = Some(height.ok_or_else(|| bad("a number of em, 0 or more"))?);
                 }
+                "text-align" => {
+                    out.align = Some(match value.as_str() {
+                        "left" => Align::Left,
+                        "center" => Align::Center,
+                        "right" => Align::Right,
+                        _ => return Err(bad("left, center or right")),
+                    });
+                }
+                "text-runs" => runs = Some(value),
+                "text-decoration" => out.marks = crate::runs::marks(&value).map_err(|e| format!("{property}: {e}"))?,
+                _ if out.take(&property, &value)? => {}
                 _ => return Err(format!("a text's font has no {property:?}")),
             }
         }
         if out.families.is_empty() {
             return Err("a text's font names no font-family".into());
         }
+        if let Some(value) = runs {
+            out.runs = crate::runs::runs(&value, &out).map_err(|e| format!("text-runs: {e}"))?;
+        }
         Ok(out)
+    }
+
+    /// Takes a declaration about its typeface; whether it was one.
+    pub(crate) fn take(&mut self, property: &str, value: &str) -> Result<bool, String> {
+        let bad = |why: &str| format!("{property}: {value}: {why}");
+        match property {
+            "font-family" => {
+                self.families = list(value).map_err(|e| bad(&e))?.into_iter().map(family).collect::<Result<_, _>>().map_err(|e| bad(&e))?
+            }
+            "font-feature-settings" => {
+                for (tag, rest) in list(value).map_err(|e| bad(&e))? {
+                    let on = if rest.is_empty() { Ok(1) } else { rest.parse() };
+                    self.features.push((known(tag).map_err(|e| bad(&e))?, on.map_err(|_| bad("a feature's value is a whole number"))?));
+                }
+            }
+            "font-variation-settings" => {
+                for (tag, rest) in list(value).map_err(|e| bad(&e))? {
+                    let at = rest.parse().ok().filter(|v: &f64| v.is_finite()).ok_or_else(|| bad("an axis has a number"))?;
+                    self.axes.push((known(tag).map_err(|e| bad(&e))?, at));
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 
     pub(crate) fn first(&self) -> &Family {
@@ -189,7 +246,7 @@ impl Setting {
 
     /// Whether it is set as LaTeX sets text, in its two faces alone (`Shared::world`).
     pub(crate) fn is_latex(&self) -> bool {
-        matches!(&self.families[..], [Family::Linked(name)] if world::is_latex_family(name))
+        matches!(&self.families[..], [Family::Linked(name)] if world::is_latex_family(name)) && self.runs.iter().all(|r| r.setting.is_latex())
     }
 
     /// Whether some face it can draw from has a glyph for `c`. A family's regular face answers for its
@@ -203,16 +260,31 @@ impl Setting {
         self.first().cap_height()
     }
 
+    /// Its families, then those of its runs.
+    fn all(&self) -> impl Iterator<Item = &Family> {
+        self.families.iter().chain(self.runs.iter().flat_map(|r| &r.setting.families))
+    }
+
+    /// Where a line along its letters stands over their baseline and how thick it is, in em, as its face says.
+    pub(crate) fn line_along(&self, at: At) -> (f64, f64) {
+        self.first().line_along(at)
+    }
+
     /// The files' names, for a message; `None` where all is linked.
     pub(crate) fn files(&self) -> Option<String> {
-        let names: Vec<&str> = self.families.iter().filter_map(|f| if let Family::Own(_, n) = f { Some(&**n) } else { None }).collect();
+        let mut names: Vec<&str> = self.all().filter_map(|f| if let Family::Own(_, n) = f { Some(&**n) } else { None }).collect();
+        names.dedup();
         (!names.is_empty()).then(|| names.join(" nor "))
     }
 
     /// The font book of the linked faces and its own, and the fonts that come after the linked ones in it.
     pub(crate) fn book(&self) -> Option<&'static Book> {
-        let own = self.families.iter().filter_map(|f| if let Family::Own(face, _) = f { Some(*face) } else { None });
-        let own: Vec<&'static Own> = own.collect();
+        let mut own: Vec<&'static Own> = Vec::new();
+        for f in self.all() {
+            if let Family::Own(face, _) = f && !own.iter().any(|o| std::ptr::eq(*o, *face)) {
+                own.push(face);
+            }
+        }
         if own.is_empty() {
             return None;
         }
@@ -263,12 +335,13 @@ fn digest(hex: &str) -> Option<Digest> {
     Some(out)
 }
 
-/// The entries of `"a" x, "b" y z`: each quoted string with what follows it.
-fn list(value: &str) -> Result<Vec<(String, String)>, String> {
+/// The entries of `"a" x, "b" y z`: each quoted string, in quotes of either kind, with what follows it.
+pub(crate) fn list(value: &str) -> Result<Vec<(String, String)>, String> {
     let mut out = Vec::new();
     let mut rest = value.trim();
     loop {
-        let quoted = rest.strip_prefix('"').and_then(|r| r.split_once('"')).ok_or("a list of quoted names")?;
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\'')).ok_or("a list of quoted names")?;
+        let quoted = rest[1..].split_once(quote).ok_or("a list of quoted names")?;
         let (more, next) = quoted.1.split_once(',').map_or((quoted.1, None), |(a, b)| (a, Some(b)));
         out.push((quoted.0.to_string(), more.trim().to_string()));
         match next {

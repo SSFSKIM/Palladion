@@ -307,7 +307,7 @@ def test_what_many_calls_share_is_replaced_once():
         seen.append(e)
         return 3.0 if e.op == E.Op.Param else None
 
-    first, = E.replace_leaves([shared + 1.0], leaf, done)
-    second, = E.replace_leaves([shared * 5.0], leaf, done)
+    first, = E.replace_leaves([shared + 1.0], leaf, done=done)
+    second, = E.replace_leaves([shared * 5.0], leaf, done=done)
     assert first is E.lift(3.0) * 2.0 + E.time() + 1.0 and second is (E.lift(3.0) * 2.0 + E.time()) * 5.0
     assert sum(e.op == E.Op.Param for e in seen) == 1 == sum(e.op == E.Op.Time for e in seen)

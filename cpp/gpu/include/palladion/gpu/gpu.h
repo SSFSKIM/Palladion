@@ -47,7 +47,10 @@
 //    encoder, which is why passes that alternate render and compute cost more barriers on Metal than on Vulkan.
 //  - Inside a graph, by the obligation model cpp/rhi reached at K2.d: a declared write adds to a slot's obligations
 //    and never replaces them; a read needs the writes not yet made visible to its stages; a write needs every earlier
-//    write and read; completion never makes a write visible to a later reader. The result is a function of the graph's
+//    write and read; completion never makes a write visible to a later reader. A barrier is over all memory, so a
+//    use has none of its own where one recorded since the slot was last used (on Metal, in the same encoder) already
+//    does what it needs, but for a copy or a fill on Vulkan: chains whose passes are recorded side by side (the first of each, then the second of each)
+//    wait once for all. The result is a function of the graph's
 //    shape (shapeOf) and the device's class, memoised by them: a graph of a shape seen before costs one lookup.
 //  - Across graphs, each by one rule:
 //    - a frame-local slot that is not carried: nothing (its memory is its own, and what used it before has completed);

@@ -46,6 +46,8 @@ def _world(h, component):
     if col < 3:
         M, A = linear_of(h.node), scene_linear(h)
         return (M if A is None else matmul3(A, M))[row, col]
+    if isinstance(h, Typeset):
+        h._typeset_frame()  # a text stands about its ink's middle from the first read of where it stands
     t = h.node.base("translation")
     above = scene_affine(h)
     if above is None:
@@ -246,7 +248,7 @@ class Cut:
         return float(v)
 
     def _captured(self, v):
-        v, = X.replace_leaves((v,), self._capture, self.known[0])
+        v, = X.replace_leaves((v,), self._capture, done=self.known[0])
         if v.has_time:  # a captured box or property may itself read a control
             v, = self.state.resolve_controls((v,), self.writing, self.known[1])
         return v
