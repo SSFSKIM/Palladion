@@ -17,7 +17,7 @@ struct Chunk {
     uint triangles;
 };
 // Which of its run's looks it has.
-uint lookIn(Chunk c) { return ((c.looks ^ c.places) >> kRunFrom) == 0u ? c.place : c.draw; }
+PER_PIXEL uint lookIn(Chunk c) { return ((c.looks ^ c.places) >> kRunFrom) == 0u ? c.place : c.draw; }
 struct Mesh {
     uint* vertices;  // six words each: a position and a normal
     uint* indices;

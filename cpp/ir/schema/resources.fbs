@@ -57,11 +57,12 @@ table ImageData {
   halves:[ushort] (id: 5);
 }
 
-/// Values of a Column (package.fbs), row after row and in a row component after component: one of the two, the other empty.
+/// Values of a Column (package.fbs), row after row and in a row component after component: one of the three, the others empty.
 /// All are finite.
 table ColumnData {
   singles:[float] (id: 0);
   doubles:[double] (id: 1);
+  halves:[ushort] (id: 2);  // floats of 16 bits
 }
 
 /// Rows of a Table, or the author's numbers of them (package.fbs Table.numbers, TableSamples.rows).

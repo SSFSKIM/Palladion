@@ -96,21 +96,25 @@ class Films {
     U steps = 1;
     float sky = 1, sun = 1;
   };
-  Bytes picture(const Meshes& meshes, std::vector<scene::Draw3> draws, How how) {
-    return picture(meshes, show(std::move(draws), how.steps, how.sky, how.sun), how);
+  Bytes picture(const Meshes& meshes, const std::vector<scene::Draw3>& draws, How how) {
+    return picture(meshes, show(draws, how.steps, how.sky, how.sun), how);
   }
   Bytes picture(const Meshes& meshes, std::shared_ptr<const scene::FrameDescription> shown, How how) {
-    Frame f;
     Bytes out;
     Ask ask;
     ask.width = kWidth, ask.height = kHeight, ask.steps = how.steps, ask.fused = how.fused, ask.two_views = how.two_views;
     ask.transform = "Khronos PBR Neutral";
     // More than a first view of so few pixels is given, so that a surface in the lists is whole at once.
     ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"lists", A(kWidth) * kHeight}};
-    [&] {
-      ASSERT_NO_FATAL_FAILURE(instantiate_frame(dev_, reg_, pl_, std::move(shown), meshes, store_, ask, f));
-      ASSERT_NO_FATAL_FAILURE(run(dev_, nullptr, f, out));
-    }();
+    // Surfaces one behind another may ask for more, once.
+    for (std::size_t known = 0; known != ask.pools.size() && !::testing::Test::HasFatalFailure();) {
+      known = ask.pools.size();
+      Frame f;
+      [&] {
+        ASSERT_NO_FATAL_FAILURE(instantiate_frame(dev_, reg_, pl_, shown, meshes, store_, ask, f));
+        ASSERT_NO_FATAL_FAILURE(run(dev_, nullptr, f, out, nullptr, &ask.pools));
+      }();
+    }
     EXPECT_EQ(out.size(), kWidth * kHeight * 4u);
     return out;
   }
@@ -667,6 +671,52 @@ TEST(ImagesGpu, ANumberOfItsOwnColoursASurface) {
         b.color_by->low = 0;
         EXPECT_GT(most(films.picture(s, {b}, path.how), want), 8) << "the number does not show";
       }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A surface seen through wears what an opaque one does, by whichever way it is drawn: one that is all but closed is as the
+// closed one, and films, one over the other, are as the one surface that lets as much through.
+TEST(ImagesGpu, WhatIsSeenThroughWearsWhatAnOpaqueSurfaceDoes) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const std::vector<double> p{-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, n{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}, x{-1, 1, 1, -1};
+  const std::vector<U> at{0, 1, 2, 0, 2, 3};
+  const std::vector<float> corners{1, 0, .2f, 0, .8f, .2f, 0, .8f, .2f, 1, 0, .2f};
+  flatbuffers::FlatBufferBuilder fb;
+  fb.Finish(schema::CreateMeshDataDirect(fb, &p, &n, nullptr, &at, &x, &corners));
+  const scene::Draw3 bare = sheet(s.keep(fb));
+  const auto worn = [&](const char* what) {
+    scene::Draw3 d = bare;
+    d.material = {{.2f, .5f, .7f, 1}, 0, .5f, {}};
+    const std::string_view w = what;
+    if (w == "lines") d.lines = scene::SurfaceLines{12, 6, {1, .2f, .1f, .8f}, .12f};
+    if (w == "corners") d.vertex_colors = true, d.material.base_color = {1, .5f, 1, 1};
+    if (w == "a number") d.color_by = scene::ValueColor{schema::SurfaceValue::Vertex, -.8f, .9f, scene::make_stop_list({{0, {.9f, .1f, .1f, 1}}, {1, {.2f, .3f, 1, 1}}}, schema::Interpolation::OkLab, false)};
+    if (w == "a paint below none") d.material.base_color = {-.017f, .21f, .21f, 1};
+    return d;
+  };
+  constexpr int kFilms = 24;
+  constexpr float kThin = .015f;
+  for (const Path& path : paths(*dev)) {
+    if (path.lists) continue;  // they are, here
+    for (const char* what : {"nothing", "lines", "corners", "a number", "a paint below none"}) {
+      SCOPED_TRACE(std::string(path.name) + ", " + what);
+      const scene::Draw3 closed = worn(what);
+      scene::Draw3 nearly = closed, one = closed;
+      nearly.translucent = one.translucent = true;
+      nearly.material.base_color[3] = .999f, one.material.base_color[3] = 1 - std::pow(1 - kThin, float(kFilms));
+      const Bytes shut = films.picture(s, {closed}, path.how);
+      const int step = most(films.picture(s, {nearly}, path.how), shut);
+      std::vector<scene::Draw3> many(kFilms, one);
+      for (auto& d : many) d.material.base_color[3] = kThin;
+      const int apart = most(films.picture(s, many, path.how), films.picture(s, {one}, path.how));
+      std::printf("[images] %-8s %-20s closing %d codes, films %d\n", path.name, what, step, apart);
+      EXPECT_LE(step, 2);
+      EXPECT_LE(apart, 2);
+      if (std::string_view(what) != "nothing") EXPECT_GT(most(shut, films.picture(s, {worn("nothing")}, path.how)), 8) << "it does not show";
+    }
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

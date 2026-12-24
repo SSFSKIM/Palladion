@@ -104,6 +104,8 @@ arc  = P.Curve3D(f, stroke_width=4)                                          # a
 track.pointwise_become_partial(track, 0, share.value)                        # as far as the ship is
 ```
 
+Lines in space are `C12-lines-3d`'s layer: `thickness=` and `stroke_width=` are both in its record.
+
 - `emission_strength=1` shows the colour as written where no other light falls and the exposure is 0; above 1 it is what blooms. In `P.Copies` a row has its own.
 - `stroke_width` is the unit of every other stroke and stands in place of `thickness`, which is in scene units. No width is given in pixels: a preview and the film would then be different pictures.
 
@@ -129,6 +131,16 @@ A read of a thing on a plane is that of its picture in the frame, and `square.po
 **Light and mist that fill space** (words agreed with C12-densities and C5 on 2026-12-24; not built). `glow=True` or `P.Glow(...)` is the object's own word in 3D as in 2D, on a lamp too; `P.Halo(radius=, color=)` is light round a bare point; `P.Light(..., beam=True)` and `lamp.set_beam()` show its light in the air; `P.LightShaft(window, direction=, length=)`, `P.LightCone(at, to, radius)`; `P.Haze(half_at=40, color=)` covers half of what is 40 away; `P.Cloud(points, radius=)`. `unlit=True` gives a surface its colour as written.
 
 **Shaders an author writes** (agreed with C12-package-shaders on 2026-12-23, for the 49th). `P.ShaderTexture(...)` is a paint and goes wherever a colour goes; `P.ShaderEffect(..., reach=, reach_unit="frame" | "pixels", values={...})` changes a picture, on an object, a layer or the camera (`scene.camera.add_effects(...)`, `remove_effects`; one put back takes its old place). `effect.value("name")` is animated like a tracker. `P.ShaderSampler(smooth=, wrap=)` says how it reads an image.
+
+**A shader that draws in space** (agreed with palladion-architecture-design on 2026-12-25; not built; [the page](2026-12-25-shader-in-space.md)). `P.ShaderVolume` is an ordinary object that stands among solids; a solid by formula beside it, later, is `P.ShaderSolid`.
+
+```python
+nebula = P.ShaderVolume("nebula.slang", size=(4, 4, 2), density=.3).move_to((0, 3, 1))   # its own space: 0 is its middle, in scene units
+air = P.ShaderVolume("air.slang")                                                         # no size: everywhere round the camera
+waves = P.ShaderVolume("waves.slang", size=(18, 8, 3), unlit=True, moments=8, detail=.5, casts_shadows=True)
+```
+
+Of every shader's constructor only its own parameters are taken; any other keyword is a value of the shader's, and one named as a parameter goes into `values={...}`.
 
 **The finish of the picture** (words agreed with C4 on 2026-12-24; being built by C4). They are the camera's, plain or animated, and the same words serve a whole film where `look` is given:
 
