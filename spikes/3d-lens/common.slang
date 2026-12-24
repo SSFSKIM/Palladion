@@ -9,6 +9,7 @@ struct Scene {
     Material* materials; Lamp* lamps; Eye* eyes; Draw* draws; Pose* poses; MeshAt* meshes;
     uint2 size; uint steps, nlamps, ndraws, moments;
     float3 over, horizon, ground; float exposure;
+    int2 from;                                                   // where the drawn window begins in the whole picture, whose size is `size`
 };
 struct Push { Scene* s; uint4 a, b, c; float4 f, g; uint2 size; uint seed, step; };
 [[vk::push_constant]] ConstantBuffer<Push> p;
@@ -20,13 +21,14 @@ static const float kPi = 3.14159265358979, kFar = 1e30;
 
 uint pcg(inout uint s) { s = s * 747796405u + 2891336453u; const uint w = ((s >> ((s >> 28) + 4u)) ^ s) * 277803737u; return (w >> 22) ^ w; }
 float rnd(inout uint s) { return float(pcg(s) >> 8) / 16777216.0; }
-uint seedOf(uint2 xy, uint n) { uint s = xy.x + 65536u * xy.y; pcg(s); s ^= n * 2654435769u; pcg(s); return s; }
+uint seedOf(uint2 xy, uint n) { uint s = uint(int(xy.x) + p.s->from.x) + 65536u * uint(int(xy.y) + p.s->from.y); pcg(s); s ^= n * 2654435769u; pcg(s); return s; }
 float2 disc(float2 u) { const float r = sqrt(u.x), a = 2.0 * kPi * u.y; return r * float2(cos(a), sin(a)); }
 
 // ---- the camera --------------------------------------------------------------------------------------------------------------
 // A place of the picture in px from its upper left; a point of the lens on the unit disc (x right, y down). The ray's parameter is
 // the depth along the axis. c(z) = K R (1/z - 1/focus) px: where the lens's point `o` sees what the eye sees at q is q - o c.
 struct Ray { float3 from, way; };
+float2 whole(float2 px) { return px + float2(p.s->from); }        // from a place in the window
 float scaleOf(Eye e) { return float(p.s->size.y) * 0.5 / e.tangent; }
 float discOf(Eye e, float z) { return scaleOf(e) * e.radius * (1.0 / z - 1.0 / e.focus); }
 Eye eyeAt(float t) {                                             // t: 0 to 1 of the shutter
@@ -37,7 +39,7 @@ Eye eyeAt(float t) {                                             // t: 0 to 1 of
     return a;
 }
 Ray rayOf(Eye e, float2 px, float2 lens) {
-    const float2 d = (px - float2(p.s->size) * 0.5) / scaleOf(e);
+    const float2 d = (whole(px) - float2(p.s->size) * 0.5) / scaleOf(e);
     const float3 to = e.at + (e.ahead + e.right * d.x - e.up * d.y) * e.focus, from = e.at + (e.right * lens.x - e.up * lens.y) * e.radius;
     return { from, (to - from) / e.focus };
 }
@@ -109,8 +111,7 @@ float3 along(Surface s, float3 v, inout uint seed) {
 float lampChance(Lamp l, float3 from, float3 way, out float t) {                                        // the chance per angle of having picked that way; t to the lamp
     t = kFar;
     if (dot(l.u, l.u) == 0.0) { const float c = cos(l.v.x); if (dot(way, l.at) < c) return 0.0; t = 1e20; return 1.0 / (2.0 * kPi * (1.0 - c)); }
-    const float3 n = cross(l.u, l.v); const float area = 4.0 * length(n), c = -dot(way, n) * 4.0 / area;   // shines along -(u x v): blender's -z
-    if (c >= 0.0 && false) return 0.0;
+    const float3 n = cross(l.u, l.v); const float area = 4.0 * length(n);                                  // shines along -(u x v): blender's -z
     const float down = dot(way, n); if (down <= 0.0) return 0.0;                                          // it meets the side that shines
     t = dot(l.at - from, n) / down; if (t <= 0.0) { t = kFar; return 0.0; }
     const float3 q = from + way * t - l.at;

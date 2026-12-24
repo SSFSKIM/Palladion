@@ -5,7 +5,8 @@
 //   exact:NAME,RAYS[,WHAT]   the exact picture, RAYS a pixel; WHAT 1 the lens alone (the middle of the shutter), 2 the shutter alone, 3 both
 //   view:RAYS                the view from the lens's middle in the shutter's middle, made or read (OUT.view.*): light in two parts, and their discs
 //   FORM:NAME,K=V...         a form from forms.slang (its kernels are listed in `forms` below)
-// Pictures: OUT.NAME.f32, RGBA floats, scene light. Environment: TIMED=N (frames timed for each form), SLANGC, SHADERS.
+// Pictures: OUT.NAME.f32, RGBA floats, scene light. Environment: WINDOW=W,H,X,Y (the whole picture's size, and where
+// the drawn part begins in it), SLANGC, SHADERS.
 #include "gpu.h"
 
 struct Material { float base[3], metal, emit[3], rough; };
@@ -27,7 +28,7 @@ struct World {
     for (Mesh& m : meshes) { U n[2]; get(n, 8), m.v.resize(std::size_t(n[0]) * 6), m.i.resize(n[1]), get(m.v.data(), m.v.size() * 4), get(m.i.data(), m.i.size() * 4); }
   }
 };
-struct SceneData { Address materials, lamps, eyes, draws, poses, meshes; U size[2], steps, nlamps, ndraws, moments; float over[3], horizon[3], ground[3], exposure; };
+struct SceneData { Address materials, lamps, eyes, draws, poses, meshes; U size[2], steps, nlamps, ndraws, moments; float over[3], horizon[3], ground[3], exposure; std::int32_t from[2]; };
 struct Push { Address scene = 0; U a[4]{}, b[4]{}, c[4]{}; float f[4]{}, g[4]{}; U size[2]{}, seed = 0, step = 0; };
 static_assert(sizeof(Push) == 104);
 
@@ -63,7 +64,8 @@ struct Study {
       tops.push_back(g.structure(VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, q, U(all.size()))), g.bind(k, tops.back());
     }
     const auto put = [&](const auto& v) { keep.push_back(g.upload(v)); return keep.back().a; };
-    SceneData s{put(w.materials), put(w.lamps), put(w.eyes), put(w.draws), put(w.poses), put(at), {W, H}, steps, U(w.lamps.size()), n, moments, {}, {}, {}, w.sky[9]};
+    SceneData s{put(w.materials), put(w.lamps), put(w.eyes), put(w.draws), put(w.poses), put(at), {W, H}, steps, U(w.lamps.size()), n, moments, {}, {}, {}, w.sky[9], {0, 0}};
+    if (const std::string v = env("WINDOW"); !v.empty()) std::sscanf(v.c_str(), "%u,%u,%d,%d", &s.size[0], &s.size[1], &s.from[0], &s.from[1]);
     std::memcpy(s.over, w.sky, 36);
     scene = g.upload(std::vector<SceneData>{s});
   }

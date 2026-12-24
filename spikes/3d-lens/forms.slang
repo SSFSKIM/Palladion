@@ -30,7 +30,7 @@ void csRays(uint3 i : SV_DispatchThreadID) {
 void csMarch(uint3 i : SV_DispatchThreadID) {
     if (any(i.xy >= p.size)) return;
     uint base = seedOf(i.xy, 7u); const float4 turn = float4(rnd(base), rnd(base), rnd(base), rnd(base));
-    const Eye e = eyeAt(0.5); float4 sum = 0.0; const float most = 0.32 * float(p.size.y);
+    const Eye e = eyeAt(0.5); float4 sum = 0.0; const float most = 0.32 * float(p.s->size.y);
     for (uint k = 0; k < p.a.y; ++k) {
         uint seed = seedOf(i.xy, p.a.z + k + 5000001u);
         const float4 u = frac(turn + float(p.a.z + k + 1u) * float4(0.8566748838545029, 0.733891856627126, 0.6287067210378087, 0.5385972572236101));
