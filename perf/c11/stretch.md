@@ -56,7 +56,7 @@ The causes are read from the difference picture and from what 3d-light and C9 kn
 | only the sky, the engine | 8.50, **6.74** | 8.07, **6.32** |
 | only the sky, exact | 8.54, **6.65** | 8.18, **6.32** |
 | one neighbour, and the sky in that | 9.67, **8.84** | 9.79, **9.54** |
-| two neighbours in a row | 9.92, **9.68** | 9.97, **9.87** |
+| two neighbours in a row | 9.91, **9.68** | 9.97, **9.87** |
 
 One neighbour isn't enough for the floor: brass that faces brass, between the teeth of a gear, shows the second. [Record](stretch/mirror.json).
 
