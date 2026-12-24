@@ -15,10 +15,9 @@ from typing import NamedTuple
 import numpy as np
 
 from palladion import expr as X
-from palladion.core.nodes import fb
 from palladion.timeline.animation import Change
 
-from .frame import add, affine_vector, matrix_quaternion, mul, multiplied
+from .frame import add, affine_vector, even, matrix_quaternion, mul, multiplied, solid, tilted  # noqa: F401
 from .values import fold, is_expr
 
 _TOL = 1e-12
@@ -86,31 +85,11 @@ def _linear(M, v) -> list:
     return [_dot([float(c) if abs(c) > 1e-15 else 0.0 for c in row], v) for row in M]
 
 
-def solid(node) -> bool:
-    """Whether what `node` draws is 3D, itself or in part: then a turn of it is a turn in space, about OUT too."""
-    return node.KIND == fb.NodeKind.Surface or any(solid(c) for c in node.children)
-
-
-def tilted(node) -> bool:
-    """Whether the node's own turn, as authored, is not one about OUT."""
-    x, y = (fold(c) for c in node.current("rotation")[:2])
-    return is_expr(x) or is_expr(y) or abs(x) > _TOL or abs(y) > _TOL
-
-
 def on_card(node) -> bool:
     """Whether it is drawn flat on a card that stands in the world, where only the card can tilt."""
     from .embed import _card_above, _draws_flat
 
     return _card_above(node) is not None and _draws_flat(node)
-
-
-def even(node) -> bool:
-    """Whether a node's size, as authored, is one number for x, y and z, mirrored or not."""
-    size = [fold(c) for c in node.current("scale")]
-    if any(is_expr(c) for c in size):
-        return size[0] is size[1] is size[2]
-    size = [abs(c) for c in size]
-    return size[0] > 0 and max(size) - min(size) <= _TOL * max(size)
 
 
 def _hand(W):

@@ -24,13 +24,15 @@ are organizational, **not** a count of independent productions. The
 movie is not a port. A null visual match means this report does not
 certify fidelity.
 
-[Native replacements](native-cuts.md) preserve duration and edit, not
-necessarily every picture. Append `_native` to `area_scale`, `row_swap`,
-`standing_wave`, `recap`, `mvt`, `linearity`, `tangent`, `tetrahedron`
-or `projectile` in place of the original name.
-The historical limitations below refer to the original scores. The native
-row swap restores the white arc and the standing wave keeps arrowheads
-attached through the fades.
+Nine shots are [native cuts](native-cuts.md), which anchor their actions
+in frames: `area_scale`, `linearity`, `mvt`, `projectile`, `recap`,
+`row_swap`, `standing_wave`, `tangent` and `tetrahedron`. Each also
+answers to its name with `_native` appended, which committed records and
+pages use. The two names are one shot, and a selection takes only one of
+them. Records and pages made up to `60c9de8e6` mean another script by the
+plain name: the shot as it was timed by Manim's frame clock, with the same
+movie, edit and length. That commit has those nine scripts, and is the last
+whose SDK can build them.
 
 The [opaque classroom](classroom/README.md) adds one artist-built set
 and a moving camera. With it and
@@ -87,12 +89,13 @@ the least), and the planet's, seen from close by (830 and 13,600).
 
 ## What the edits exercise
 
-The [Noto Serif recording](../screen30/noto/README.md) covers both
-versions of the initial 23 shots. The table below is historical.
+The [Noto Serif recording](../screen30/noto/README.md) covers the
+initial 23 shots and their edits. The table below is historical.
 
 One shutter step. Verified by `pld-ir` on the SDK of `9cab1df93`
-(the two calculus panel shots and the 13 subsequent translations
-with the release tools from `353c4da2c`).
+(`four_shapes`, `flask` and the four anchor excerpts with the release tools
+from `353c4da2c`). The rows of the nine native cuts are from the records of
+[their comparison](native-cuts.md).
 “Shared” and “new” count distinct frame keys of the edit present and
 absent in the original. “Changed” counts positions whose key differs from
 the original *at the same position*. A new key can cover many positions.
@@ -117,12 +120,12 @@ the original *at the same position*. A new key can cover many positions.
 | formula | 2,490 | shaded area opacity | 2,447 | 35 | 1,209 |
 | tetrahedron | 872 | electron lobe ink | 756 | 103 | 715 |
 | linearity | 2,394 | result highlight padding | 57 | 1,157 | 57 |
-| tangent | 2,400 | pulse scale | 47 | 666 | 24 |
+| tangent | 2,400 | pulse scale | 47 | 665 | 24 |
 | mvt | 2,115 | point radius | 460 | 1,350 | 416 |
 | area_scale | 625 | square fill | 579 | 43 | 290 |
 | row_swap | 1,412 | parallelogram fill | 1,412 | 0 | 630 |
 | projectile | 3,025 | subject ink | 2,978 | 47 | 2,089 |
-| standing_wave | 1,518 | sum stroke width | 1,262 | 255 | 1,160 |
+| standing_wave | 1,518 | sum stroke width | 1,262 | 255 | 1,159 |
 
 - [The five example scenes](../../../examples/SUPPORTED) are integrated
   workloads. Two require the locked audio blobs of `ci/blobs/k9.json` in
@@ -150,19 +153,19 @@ the original *at the same position*. A new key can cover many positions.
 
 Two development shots from the frozen math panel now have executable
 ports. Both match the source frame counts and keep the narration gaps,
-but deliver silent visuals. See each script's docstring for the SDK
-refusals and the clock adaptations. Neither is a new holdout.
+but deliver silent visuals. Neither is a new holdout.
 
 - [Five-move recap](recap/source.json) exercises writing text, equations,
-  staggered placement and a group pulse. Before Noto Serif the
-  substitute face was lighter. The following raster findings are
-  for that earlier build.
+  staggered placement and a group pulse. [Its page](recap/README.md)
+  says how it is timed. The following raster findings are for the earlier
+  script, before Noto Serif, when the substitute face was lighter.
   The CPU display-list exporter cannot represent 40 pulse frames with
   fractional colour codes. These have direct CPU raster checks at 1080p,
   not exact-area comparisons. The pixel overlap with the movie is poor
   even where the content, timing and overall layout agree.
 - [Four Shapes](four_shapes/source.json) draws a plot, sign cards,
-  highlights and interval cuts. Glyph outlines differ during writes.
+  highlights and interval cuts. Its docstring lists the SDK refusals and
+  the clock adaptations. Glyph outlines differ during writes.
   The late opacity edit changes a key before the first highlight has
   visible length; a changed frame key need not imply changed pixels.
 
@@ -176,17 +179,19 @@ of both tuning and independent evaluation; results on them do not
 validate the full productions. The other nine are development shots;
 count both determinant scenes together. All 13 are silent.
 Each `source.json` identifies the
-input translation before packaging and the reference source and movie
-by SHA-256. Compare by position: the video packet counts agree with
+input translation before packaging (a native cut's, that of the script it
+replaced) and the reference source and movie by SHA-256.
+Compare by position: the video packet counts agree with
 the built frame counts, and the largest departure of sorted presentation
 timestamps from a 30 Hz grid starting at the first packet is under 0.07
 frames. Only unit_circle's reference is 720p; the rest are 1080p.
 The catalog separately hashes what actually runs, including the flask
 initial conditions and cues and the compressed disc geometry.
 
-These measure **the translations as written**, including build work.
-The script docstrings describe the SDK as of `b60c79f4b`. A change
-to one of these workarounds is a workload change, not an engine speedup.
+These measure **the scripts as written**, including build work. Eight are
+native cuts. The docstrings of the other five describe the SDK as of
+`b60c79f4b`. A change to one of their workarounds is a workload change, not
+an engine speedup.
 Keep fidelity issues visible when picking shots:
 
 - [unit_circle](unit_circle/scene.py) uses expressions for live triangle
@@ -204,23 +209,25 @@ Keep fidelity issues visible when picking shots:
 - [discs](discs/scene.py) uses unlit translucent surfaces, tubes for axes
   and projected strokes while the camera is stationary. No checkerboard;
   not a lighting reference. [formula](formula/scene.py) substitutes
-  replacement morphs. [tetrahedron](tetrahedron/scene.py) bakes spin and
-  depth-sorts projected shapes; it is a 2D workload, not native 3D.
+  replacement morphs. [tetrahedron](tetrahedron/scene.py) samples two baked
+  charge trajectories, turns by a tracker and depth-sorts projected shapes;
+  it is a 2D workload, not native 3D.
 - [linearity](linearity/scene.py) manually restores a roughly 95× camera
-  zoom. [tangent](tangent/scene.py) blends the final readout via a tracker;
-  one digit steps rather than morphing. [mvt](mvt/scene.py) builds its
-  moving tangent and number from expressions, preserving played waits.
+  zoom. [tangent](tangent/scene.py) drives its dot, line and readout from
+  one tracker and morphs the last reading into the answer.
+  [mvt](mvt/scene.py) builds its moving tangent and number from expressions.
+  Its ink overlaps the movie's by only 75%.
 - [area_scale](area_scale/scene.py) applies a matrix to a group containing
-  a plane. [row_swap](row_swap/scene.py) uses replacement arcs; paint order
-  leaves the white turn arc tinted pink from 39.67 s. Number placement
-  and morph interiors also differ, and its area readout stays yellow where the
-  original's turns red: the colour is on a node that draws nothing. Frozen
-  records hold the scene by its digest, so it is left as it is.
-- [projectile](projectile/scene.py) and [standing_wave](standing_wave/scene.py)
-  use sampled clocks. Their expressions keep moving during fades where
-  the originals freeze: the ball can reappear at the opposite end of the
-  trajectory, and wave arrowheads can separate from their shafts. Use
-  for workload pressure, not equal-picture comparisons with the movies.
+  a plane. [row_swap](row_swap/scene.py) uses replacement arcs. Its number
+  placement and morph interiors differ from the movie's, and its area
+  readout stays yellow where the movie's turns red: the colour is on a node
+  that draws nothing. Committed records hold the scene by its digest, so it
+  is left as it is.
+- [projectile](projectile/scene.py) trims one curve for the flight's trail and
+  drives the slow replay from a tracker. [standing_wave](standing_wave/scene.py)
+  drives its waves from a tracker of their phase; its displacement arrows
+  hold their pose through the fades, as the movie's do. Both overlap the
+  movie's ink by over 98%.
 
 ### Mixed camera and deformation
 
@@ -229,6 +236,9 @@ origin once across Volume, area_scale and row_swap. The comparisons
 below predate this addition.
 
 ## How much would a retained picture help?
+
+The counts below are from before `60c9de8e6`: those of the nine native cuts
+are of the scripts they replaced.
 
 Run `tools/env python3 -B perf/c11/suite.py --retention`. This is a
 **key replay**, not a renderer or measured cache speed. Only the first

@@ -10,6 +10,7 @@
 #include "palladion/eval/expr_graph.h"
 
 #include "palladion/eval/expr_path.h"
+#include "palladion/eval/linear_path.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 
@@ -119,9 +120,45 @@ std::string mesh_data_problem(std::span<const std::uint8_t> bytes) {
 std::string image_data_problem(std::span<const std::uint8_t> bytes) {
   const auto* image = verified<S::ImageData>(bytes);
   if (!image) return "is not an ImageData buffer";
+  if (image->numbers() || image->channels()) return "holds numbers, which are no colours";
   const std::uint64_t w = image->width(), h = image->height(), pixels = image->pixels() ? image->pixels()->size() : 0;
   if (w == 0 || h == 0 || pixels == 0 || pixels / 4 / w != h || pixels != w * h * 4)
     return "holds " + std::to_string(pixels) + " bytes for " + std::to_string(w) + " x " + std::to_string(h) + " pixels of four";
+  return {};
+}
+
+std::string number_data_problem(std::span<const std::uint8_t> bytes) {
+  const auto* image = verified<S::ImageData>(bytes);
+  if (!image) return "is not an ImageData buffer";
+  const std::uint64_t w = image->width(), h = image->height(), n = image->channels(), numbers = image->numbers() ? image->numbers()->size() : 0;
+  if (image->pixels()) return "holds colours, where numbers are read";
+  if (n < 1 || n > 4) return "holds numbers of " + std::to_string(n) + " channels, not 1 to 4";
+  if (w == 0 || h == 0 || numbers == 0 || numbers / n / w != h || numbers != w * h * n)
+    return "holds " + std::to_string(numbers) + " numbers for " + std::to_string(w) + " x " + std::to_string(h) + " of " + std::to_string(n);
+  return {};
+}
+
+namespace {
+std::string spline_problem(std::span<const std::uint8_t> bytes, std::uint8_t channel, std::uint8_t other) {
+  if (std::string p = number_data_problem(bytes); !p.empty()) return p;
+  const auto* image = flatbuffers::GetRoot<S::ImageData>(bytes.data());
+  if (image->width() < 3 || image->height() < 3 || image->width() > 65535 || image->height() > 65535)
+    return "is " + std::to_string(image->width()) + " x " + std::to_string(image->height()) + "; one that is read as a surface has 3 to 65535 a side";
+  if (channel >= image->channels() || (other != 255 && other >= image->channels()))
+    return "has " + std::to_string(image->channels()) + " channels, and not the one it names";
+  return {};
+}
+}  // namespace
+
+std::string field_set_problem(const S::FieldSet& set, std::span<const std::uint8_t> bytes) { return spline_problem(bytes, set.distance(), set.softness()); }
+
+std::string form_picture_problem(const S::FormPiece& piece, std::span<const std::uint8_t> bytes) { return spline_problem(bytes, piece.channel(), 255); }
+
+std::string strokes_problem(std::span<const std::uint8_t> bytes) {
+  if (std::string p = image_data_problem(bytes); !p.empty()) return p;
+  const auto* pixels = flatbuffers::GetRoot<S::ImageData>(bytes.data())->pixels();
+  for (std::uint32_t k = 3; k < pixels->size(); k += 4)
+    if (pixels->Get(k) != 255) return "has alpha; a strokes' image is read as numbers, and a hole would be one too";
   return {};
 }
 
@@ -189,6 +226,26 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
         if (auto why = expr_path_refusal(*e, count, resource); !why.empty())
           refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
                  " (node " + std::to_string(i) + "): " + why);
+      const auto linear = [&](const S::LinearPath* l, const std::string& which) {
+        if (!l) return;
+        if (auto why = linear_path_refusal(*l, count, resource); !why.empty())
+          refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
+                 " (node " + std::to_string(i) + ")" + which + ": " + why);
+      };
+      linear(path->source_as_LinearPath(), "");
+      if (const auto* s = path->source_as_PathSwitch(); s && s->alternates())
+        for (std::uint32_t k = 0; k < s->alternates()->size(); ++k) {
+          const S::PathAlternate& a = *s->alternates()->Get(k);
+          const std::string which = "'s alternate " + std::to_string(k + 1);
+          linear(a.source_as_LinearPath(), which);
+          if (const auto* e = a.source_as_ExprPath())
+            if (auto why = expr_path_refusal(*e, count, resource); !why.empty())
+              refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
+                     " (node " + std::to_string(i) + ")" + which + ": " + why);
+          if (const auto* r = a.source_as_PathResource()) check(r->data(), "alternate path", path_data_problem);
+          if (const auto* c = a.source_as_SampledCurve())
+            check(c->data(), "alternate sampled function", sampled_function_problem);
+        }
       if (const auto* c = path->source_as_SampledCurve()) check(c->data(), "sampled function", sampled_function_problem);
       if (const auto* c = path->source_as_PathChoice(); c && c->alternates()) {  // a redraw slot's (C3's redraw floor)
         if (alternate_ok.empty()) alternate_ok.assign(count, 0);
@@ -206,6 +263,28 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
     } else if (const S::ImagePaint* image = n.kind_as_ImagePaint()) {
       check(image->data(), "image", image_data_problem);
+    } else if (const S::FieldSet* set = n.kind_as_FieldSet()) {
+      check(set->data(), "picture", number_data_problem);
+      if (ok)
+        if (const std::string p = field_set_problem(*set, resource(set->data()->index())); !p.empty())
+          refuse("FieldSet (node " + std::to_string(i) + "): its picture resource " + p);
+    } else if (const S::Form* form = n.kind_as_Form(); form && form->pieces()) {
+      for (const S::FormPiece* q : *form->pieces()) {
+        if (q->shape() != S::FormShape::Picture) continue;
+        check(q->picture(), "picture", number_data_problem);
+        if (ok)
+          if (const std::string p = form_picture_problem(*q, resource(q->picture()->index())); !p.empty())
+            refuse("Form (node " + std::to_string(i) + "): its picture resource " + p);
+      }
+    } else if (const S::FormPaint* lit = n.kind_as_FormPaint(); lit && lit->strokes()) {
+      const std::uint32_t of = lit->strokes()->node();
+      const S::ImagePaint* image = of < nodes->size() ? nodes->Get(of)->kind_as_ImagePaint() : nullptr;
+      if (image && image->data() && image->data()->index() < count)  // else the image itself, or the paint, is refused
+        if (const std::string p = strokes_problem(resource(image->data()->index())); !p.empty())
+          refuse("FormPaint (node " + std::to_string(i) + "): its strokes' image " + p);
+    } else if (const S::RestMesh* net = n.kind_as_RestMesh()) {
+      if (auto why = rest_mesh_refusal(*net, count, resource); !why.empty())
+        refuse((n.type_name() ? n.type_name()->str() : "RestMesh") + (n.key() ? "[" + n.key()->str() + "]" : "") + " (node " + std::to_string(i) + "): " + why);
     } else if (const S::Table* table = n.kind_as_Table()) {
       if (const std::string why = table_data_problem(*table, {resource, count}); !why.empty()) {
         ir::Diagnostic& d = diagnostics.add(ir::code("TABLE_INVALID"), (n.type_name() ? n.type_name()->str() : "Table") +

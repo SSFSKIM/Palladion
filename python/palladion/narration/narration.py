@@ -20,6 +20,8 @@ start at the word's offset, rounded to the nearest whole frame, ties to the late
 
 from __future__ import annotations
 
+import warnings
+
 from palladion.expr import call_site
 from palladion.generation.lock import Malformed as _Malformed
 from palladion.generation.lock import read_lock_entry
@@ -29,6 +31,10 @@ from palladion.mobject import guards
 from palladion.timeline.animation import Item, _Anchor
 
 FLICKS_PER_SECOND = 705_600_000
+
+
+class RepeatedPhraseWarning(UserWarning):
+    """A cue's phrase is said more than once in its narration, and the cue doesn't say which is meant."""
 
 
 def _norm(word: str) -> str:
@@ -141,17 +147,19 @@ class Narration(Item):
         """The audio's length in seconds, as `duration_flicks` reads it."""
         return self.duration_flicks / FLICKS_PER_SECOND
 
-    def cue(self, word_or_phrase: str, occurrence: int = 1) -> NarrationCue:
+    def cue(self, word_or_phrase: str, occurrence: int | None = None) -> NarrationCue:
         """The time of the `occurrence`-th (from 1) appearance of a word or phrase in
-        the text, compared word by word without case or surrounding punctuation.
+        the text, compared word by word without case or surrounding punctuation. Without
+        one it is the first, with a warning where the phrase is said again.
         `cue(...) + .5` is half a second after it."""
         want = [_norm(w) for w in word_or_phrase.split()]
         if not want or not all(want):
             raise ValueError(f"cue {word_or_phrase!r}: a cue is one or more words")
-        if occurrence < 1:
+        nth = 1 if occurrence is None else occurrence
+        if nth < 1:
             raise ValueError("occurrence counts from 1")
         if self.entry is None:
-            return NarrationCue(self, word_or_phrase, occurrence, None)
+            return NarrationCue(self, word_or_phrase, nth, None)
         ts = self.entry["speech"]["timestamps"]
         if ts["trust"] != "cue":
             file, line = call_site()
@@ -160,14 +168,22 @@ class Narration(Item):
                                   f"({ts['source']}), not cue-grade.", file, line)
         words = self.entry["speech"]["words"]
         norm = [_norm(w["w"]) for w in words]
-        seen = 0
-        for i in range(len(norm) - len(want) + 1):
-            if norm[i:i + len(want)] == want:
-                seen += 1
-                if seen == occurrence:
-                    return NarrationCue(self, word_or_phrase, occurrence, words[i]["t0"])
-        raise ValueError(f"narration {self.asset_id}: {word_or_phrase!r} occurs {seen} time(s) in its text, "
-                         f"not {occurrence}")
+        found = [i for i in range(len(norm) - len(want) + 1) if norm[i:i + len(want)] == want]
+        if len(found) < nth:
+            raise ValueError(f"narration {self.asset_id}: {word_or_phrase!r} occurs {len(found)} time(s) in its text, "
+                             f"not {nth}")
+        if occurrence is None and len(found) > 1:
+            self._which(word_or_phrase, len(want), words, found)
+        return NarrationCue(self, word_or_phrase, nth, words[found[nth - 1]]["t0"])
 
+    def _which(self, phrase: str, length: int, words, found) -> None:
+        """Says that the first of several is taken, showing each among its neighbours."""
+        places = "; ".join(
+            f"{k}: \"{' '.join(w['w'] for w in words[max(0, i - 2):i + length + 2])}\" "
+            f"at {words[i]['t0'] / FLICKS_PER_SECOND:.1f} s" for k, i in enumerate(found, 1))
+        warnings.warn_explicit(
+            f"narration {self.asset_id!r} says {phrase!r} {len(found)} times ({places}), and this cue takes the first. "
+            f"Write cue({phrase!r}, 2) for the second, cue({phrase!r}, 1) if the first is meant, or more of the words "
+            "around it.", RepeatedPhraseWarning, *call_site())
 
-__all__ = ["Narration", "NarrationCue", "UnboundSpeech", "MalformedLockEntry"]
+__all__ = ["Narration", "NarrationCue", "RepeatedPhraseWarning", "UnboundSpeech", "MalformedLockEntry"]

@@ -6,8 +6,8 @@ beside this file): the names and values of the directions, buffers, angles and t
 default sizes a scene reads, and the stroke enums `LineJointType` and `CapStyleType`,
 unchanged; the module's other names are not taken. Units are Manim's: the frame is 8
 units high and 1 unit is 1 metre (root I3). Directions are numpy arrays, as in Manim,
-so `2 * UP + LEFT` is a point. The enums are names only: a stroke's joint and cap style
-are V1's stroke fields, not drawn yet (`set_cap_style` says so).
+so `2 * UP + LEFT` is a point. A shape's `cap_style` and `joint_type` take the enums, or
+the plain words (`"round"`): `mobject/style.py`.
 """
 
 from __future__ import annotations

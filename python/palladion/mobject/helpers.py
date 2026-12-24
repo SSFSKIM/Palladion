@@ -31,7 +31,7 @@ from palladion.expr import Expr
 from . import manim_math as mm
 from .frame import add, mul
 from .tracker import ComplexValue
-from .values import Vector, fold, is_expr, pack, point
+from .values import Vector, as_point, fold, is_expr, pack, point
 
 OUT = np.array((0.0, 0.0, 1.0))
 RIGHT = np.array((1.0, 0.0, 0.0))
@@ -215,6 +215,7 @@ def midpoint(point1, point2):
 
 def line_intersection(line1, line2):
     """Where the lines through `line1`'s and `line2`'s two points cross, in the xy-plane."""
+    line1, line2 = ([as_point(p) for p in line] for line in (line1, line2))
     if not _has(line1, line2):
         if any(np.array([line1, line2])[:, :, 2].reshape(-1)):
             raise ValueError("Coords must be in the xy-plane.")
@@ -242,6 +243,7 @@ def line_intersection(line1, line2):
 
 def perpendicular_bisector(line, norm_vector=OUT):
     """Two points on the perpendicular bisector of `line`'s two points, in the plane normal to `norm_vector`."""
+    line = [as_point(p) for p in line]
     if not _has(line, norm_vector):
         p1, p2 = line[0], line[1]
         direction = _cross(p1 - p2, norm_vector)
@@ -257,7 +259,7 @@ def perpendicular_bisector(line, norm_vector=OUT):
 def shoelace(x_y):
     """The signed area under the polyline of `x_y`'s rows (numpy's trapezoid rule, Manim's sign)."""
     if not _has(x_y):
-        return mm.shoelace(x_y)
+        return mm.shoelace(np.asarray(x_y))
     xs, ys = [r[0] for r in x_y], [r[1] for r in x_y]
     return _sum([(xs[i + 1] - xs[i]) * (ys[i + 1] + ys[i]) / 2.0 for i in range(len(xs) - 1)])
 
@@ -287,7 +289,11 @@ def _obj(v):
 
 
 def interpolate(start, end, alpha):
-    """`(1 - alpha) * start + alpha * end`."""
+    """`(1 - alpha) * start + alpha * end`, of numbers, arrays, or points as they are written."""
+    if any(isinstance(v, (tuple, list)) for v in (start, end)):
+        start, end = (np.asarray(v) if isinstance(v, (tuple, list)) else v for v in (start, end))
+        if sorted(np.shape(v) for v in (start, end)) == [(2,), (3,)]:
+            start, end = as_point(start), as_point(end)
     if _has(start, end, alpha) and (_arraylike(start) or _arraylike(end)):
         # An expression on the left of an array has no operator (expr's take numbers): each
         # array goes on the left of its product and of the sum; the same sum.
