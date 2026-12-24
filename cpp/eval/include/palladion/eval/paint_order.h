@@ -52,6 +52,12 @@ std::vector<Ordered> ordered_nodes(const schema::Composition& composition);
 std::vector<std::uint32_t> may_hold(std::uint32_t source, std::span<const std::vector<std::uint32_t>> below,
                                     std::span<const Ordered> ordered);
 
+/// The node that `node` stands beside by `away`, pairs of the two by the first (Beside::all), or none at its own place.
+inline std::optional<std::uint32_t> host_in(std::span<const std::pair<std::uint32_t, std::uint32_t>> away, std::uint32_t node) {
+  const auto x = std::partition_point(away.begin(), away.end(), [&](const auto& a) { return a.first < node; });
+  return x != away.end() && x->first == node ? std::optional(x->second) : std::nullopt;
+}
+
 /// Who stands beside whom at an instant. `at(i)` is node i's EvaluatedNode then.
 class Beside {
  public:
@@ -86,10 +92,7 @@ class Beside {
   /// Whether the node is not at its own place.
   bool away(std::uint32_t node) const { return host(node).has_value(); }
   /// The node it stands beside, or none at its own place.
-  std::optional<std::uint32_t> host(std::uint32_t node) const {
-    const auto x = std::partition_point(away_.begin(), away_.end(), [&](const auto& a) { return a.first < node; });
-    return x != away_.end() && x->first == node ? std::optional(x->second) : std::nullopt;
-  }
+  std::optional<std::uint32_t> host(std::uint32_t node) const { return host_in(away_, node); }
   /// Those not at their own places, each with the node it stands beside.
   std::span<const std::pair<std::uint32_t, std::uint32_t>> all() const { return away_; }
   /// Those on one side of `host`, in the order they are painted in.
@@ -122,19 +125,51 @@ std::vector<std::uint32_t> layers_over(std::uint32_t i, const Parent& parent, co
   return out;
 }
 
-/// The nodes whose Opacity fades what node i draws, itself first and each once: those above it, and, for a node that stands
-/// elsewhere, those that fade as one the groups its place lies in: each such group (`fades(n)`; package.fbs Opacity) with
-/// all above it. `parent` and `host` as layers_over takes them.
-template <class Parent, class Host, class Fades>
-std::vector<std::uint32_t> opacities_over(std::uint32_t i, const Parent& parent, const Host& host, const Fades& fades) {
-  std::vector<std::uint32_t> out;
-  bool own = true;
-  for (std::int32_t at = std::int32_t(i); at >= 0; own = false) {
-    if (own || fades(std::uint32_t(at)))
-      for (std::int32_t a = at; a >= 0 && std::find(out.begin(), out.end(), std::uint32_t(a)) == out.end(); a = parent(std::uint32_t(a)))
-        out.push_back(std::uint32_t(a));
+/// The nodes whose Opacity fades the pictures that node i's place lies in, each once: of each group there that fades as
+/// one (`fades(n)`; package.fbs Opacity), it and all above it; of a node there that is out of its own place, the nearest
+/// of these above it and all above that, which its part in their pictures takes along (cpp/eval/src/groups.h). `parent`
+/// and `host` as layers_over takes them; `above(n)`: the node whose Opacity reaches n, its parent, or -1 (a mask's:
+/// package.fbs Part). `out` may hold some already, each with all above it.
+template <class Parent, class Host, class Fades, class Above>
+void opacities_around(std::uint32_t i, const Parent& parent, const Host& host, const Fades& fades, const Above& above,
+                      std::vector<std::uint32_t>& out) {
+  const auto known = [&](std::int32_t a) { return std::find(out.begin(), out.end(), std::uint32_t(a)) != out.end(); };
+  for (std::int32_t at = std::int32_t(i);;) {
     while (const std::optional<std::uint32_t> by = host(std::uint32_t(at))) at = std::int32_t(*by);
-    at = parent(std::uint32_t(at));
+    if ((at = parent(std::uint32_t(at))) < 0) return;
+    std::int32_t a = at;
+    if (host(std::uint32_t(at))) {
+      while (a >= 0 && !fades(std::uint32_t(a))) a = above(std::uint32_t(a));
+    } else if (!fades(std::uint32_t(at))) {
+      a = -1;
+    }
+    for (; a >= 0 && !known(a); a = above(std::uint32_t(a))) out.push_back(std::uint32_t(a));
+  }
+}
+/// Those whose Opacity fades what node i draws, each once: it and all above it, and those that act on its place.
+template <class Parent, class Host, class Fades, class Above>
+std::vector<std::uint32_t> opacities_over(std::uint32_t i, const Parent& parent, const Host& host, const Fades& fades,
+                                          const Above& above) {
+  std::vector<std::uint32_t> out;
+  for (std::int32_t a = std::int32_t(i); a >= 0; a = above(std::uint32_t(a))) out.push_back(std::uint32_t(a));
+  opacities_around(i, parent, host, fades, above, out);
+  return out;
+}
+/// What fades node i's own part of a picture that others hold it in: the Opacity of it and of those above it, but for
+/// those in `around`, which fade that picture. `within`: only as far as the nearest that fades as one, for each draw it
+/// has; else only from that one on, for its part as a whole (cpp/eval/src/groups.h).
+template <class Fades, class Above, class Opacity>
+double opacity_apart(std::uint32_t i, std::span<const std::uint32_t> around, bool within, const Fades& fades, const Above& above,
+                     const Opacity& opacity) {
+  double out = 1;
+  bool past = false;
+  for (std::int32_t a = std::int32_t(i); a >= 0; a = above(std::uint32_t(a))) {
+    past = past || (a != std::int32_t(i) && fades(std::uint32_t(a)));
+    if (past == within) {
+      if (within) break;
+      continue;
+    }
+    if (a == std::int32_t(i) || std::find(around.begin(), around.end(), std::uint32_t(a)) == around.end()) out *= opacity(std::uint32_t(a));
   }
   return out;
 }

@@ -665,12 +665,19 @@ class Runner:
 
     # ---------------------------------------------------------------- jobs
 
-    def build(self, wire: bytes, package: Path, *, show: bool = True) -> bool:
+    def build(self, wire: bytes, package: Path, *, show: bool = True, watched: bool = True) -> bool:
         b = flatbuffers.Builder(256)
         sid, pkg = b.CreateString(_schema_id()), b.CreateString(str(package))
+        shaders = sys.modules.get("palladion.shader.source")
+        watching = [b.CreateString(p) for p in (shaders.read if shaders is not None and watched else ())]
+        J.BuildRequestStartShaderFilesVector(b, len(watching))
+        for f in reversed(watching):
+            b.PrependUOffsetTRelative(f)
+        watching = b.EndVector()
         J.BuildRequestStart(b)
         J.BuildRequestAddJobsSchema(b, sid)
         J.BuildRequestAddPackage(b, pkg)
+        J.BuildRequestAddShaderFiles(b, watching)
         b.Finish(J.BuildRequestEnd(b))
         files.hand(self.connect(), wire)
         payload, dt = self._job("build", bytes(b.Output()), [wire], "BuildReply", deadline=_build_deadline())

@@ -98,3 +98,26 @@ float3 surfacePoint(SurfaceCamera* c, int2 p, Surface s) {
 }
 // A pixel's side at the surface's distance.
 float surfacePixel(SurfaceCamera* c, Surface s) { return c->perspective != 0.0 ? c->pixel * s.depth : c->pixel; }
+
+// Whose draw a triangle is, however a kernel knows it.
+interface IDrawOf { uint draw(uint triangle); }
+struct ChunkDraws : IDrawOf {  // by view3d::chunk_draws' words
+    uint* chunks;
+    uint draw(uint triangle) { return chunks[1u + ((triangle - 1u) >> chunks[0])]; }
+}
+// Which of a pixel's surfaces in engine.surfaces.front a transparent fragment is on: one of `draw` that covers `samples`
+// there and is at `at` in the scene's space. False for a fragment behind another transparent surface at all its samples,
+// or as far behind one of its own draw that the light there may be another.
+bool frontSurface<D : IDrawOf>(Surfaces front, SurfaceCamera* camera, D draws, int2 p, uint draw, uint samples, float3 at, out Surface found) {
+    static const float kSame = 4.0;  // pixels off its plane: triangles within 1.5 of each other are one surface
+    found = {};
+    float best = kSame;
+    const uint count = surfaceCount(front, p);
+    for (uint k = 0; k < count; ++k) {
+        const Surface s = surfaceAt(front, p, k);
+        if ((s.samples & samples) == 0u || draws.draw(s.triangle) != draw) continue;
+        const float off = abs(dot(at - surfacePoint(camera, p, s), s.flat)) / surfacePixel(camera, s);
+        if (off < best) best = off, found = s;
+    }
+    return best < kSame;
+}

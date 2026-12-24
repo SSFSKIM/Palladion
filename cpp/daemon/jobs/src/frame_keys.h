@@ -1,6 +1,7 @@
 // What the frames of a scene show, by its descriptions (scene/description.h), and what the daemon remembers of a package
 // it has planned. For chunks.cpp on both paths, and for pictures_loop.cpp.
 #pragma once
+#include <functional>
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -8,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "palladion/eval/loose_curves.h"
@@ -37,6 +39,10 @@ struct PackageFile {
 // The same from there. JobError too where it is not open and the file is another package's by now.
 std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile&);
 
+// The scene of a package's file, by a name that its edits keep (loop::Described, sizedAs): the file's path. The package an
+// edit's first picture is drawn from, `.<stem>.<process>.frame.pldn` (python/palladion/runner/first.py), is of `<stem>.pldn`.
+std::string scene_name(const std::filesystem::path& package);
+
 struct Shown {
   // The description's digest. Frames share one when their pictures are the same; their snapshots then differ at most in
   // the last place of a product (scene/compose.h).
@@ -56,6 +62,8 @@ void report_loose(const dl::PackageFrames&, const eval::LooseCurves&, ir::Diagno
                   std::int64_t end = std::numeric_limits<std::int64_t>::max());
 void report_loose(const scene::OpenedScene&, const eval::LooseCurves&, ir::Diagnostics&, std::int64_t first = 0,
                   std::int64_t end = std::numeric_limits<std::int64_t>::max());
+// Of a package that may not be open: only one with something to say is opened for it.
+void report_loose(const PackageFile&, const eval::LooseCurves&, ir::Diagnostics&, std::int64_t first, std::int64_t end);
 
 // What a video asks of its packages before one of their frames is drawn. A plan leaves it here for the chunks that follow
 // it and for the next plan.
@@ -66,6 +74,7 @@ struct PackageFacts {
   std::vector<std::int64_t> beats = {};   // the frames where one starts or ends
   bool light = false;                     // it has 3D that light falls on or that gives light, in some frame or none
   std::string loop_only = {};             // what it holds that only the frame loop draws (loop_only below); "": nothing
+  std::string casts = {};                 // the first lamp that shows less without shadows (lamp_that_casts below); "": none
   bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
   bool draws_3d = false;
 };
@@ -74,10 +83,18 @@ std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the la
 // The first thing in a package that the frame loop draws and the present renderer refuses, as "node 3 ('sky') is painted by a
 // gradient or a picture, which only the frame loop draws"; "" where there is none. It chooses the renderer where nobody named
 // one and refuses nothing: it asks no frame, and the present renderer still draws the frames that show no such thing. What the
-// loop alone learns to draw (a lamp) is added here, and so is what the present renderer would leave out without a word (a
-// shadow, once the loop draws them: Tier 1 never reads who casts one). What the loop refuses of such a package is handed on
-// to the present renderer today, which is right only while that one refuses it too: a shadow has to stop there.
+// loop refuses of such a package is handed on to the present renderer.
 std::string loop_only(const schema::ScenePackage&);
+// The first light of a package with a surface to light, which ink is not, that shows less without rays: a lamp that casts
+// while a surface does too, as "node 3 ('sun') is
+// a lamp that casts shadows", or a sun of a stated width, whose highlight is as wide where shadows are drawn, and a point's
+// elsewhere; or a sky, an environment or a fill, which arrives whole everywhere where nothing can be asked what it blocks.
+std::string lamp_that_casts(const schema::ScenePackage&);
+// Of what a package is the loop's alone here, "" where it is not. The one place that decides it for shadows, which the loop
+// draws only on a device that traces rays, and `traces_rays` is asked only of a package that has some. There the loop draws
+// it by default on every platform, and what it refuses of it stops: the present renderer would leave the shadows out. Any
+// other device draws the package without its shadows, whoever draws it, and the job says so (tell_shadows).
+std::string the_loops_alone(const PackageFacts&, const std::function<bool()>& traces_rays);
 // Whether the present renderer draws the package's frames in less time than the loop: where nobody named a renderer it draws
 // them then, unless loop_only finds something. By time alone, so a rough answer costs time and never a picture.
 // On a Mac, a package with 20 see-through layers in 3D or more, and over 5 of them to 4 surfaces given as formulas. The loop

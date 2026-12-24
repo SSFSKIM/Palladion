@@ -72,6 +72,7 @@ class FirstFrame:
 
     @staticmethod
     def _path(runner, pid: int):
+        # The daemon reads the scene's own name in it (cpp/daemon/jobs/src/frame_keys.h, scene_name).
         return runner.out / f".{runner.stem}.{pid}.frame.pldn"
 
     def _copy(self, runner, to_wire, at, clients, draw, alive: int) -> None:
@@ -100,7 +101,7 @@ class FirstFrame:
         try:
             wire = to_wire(at=at)
             self.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
-            if runner.build(wire, package, show=False):
+            if runner.build(wire, package, show=False, watched=False):
                 sys.stderr = os.fdopen(said, "w", buffering=1)
                 draw(package)
             else:

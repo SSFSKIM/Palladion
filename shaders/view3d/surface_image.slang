@@ -1,0 +1,12 @@
+// An image on a surface, as every kernel reads it: view3d/abi.h's SurfaceImage, and images.slang says what is made of it.
+#pragma once
+struct SurfaceImage {
+    float3 u;            // times (u, v, 1), the place on the image from its left edge to its right
+    float strength;       // of a Cut the threshold
+    float3 v;            // and from its first row to its last
+    uint bits;           // 1: the second set; 2: its alpha counts; then its width - 1 and its height - 1 in 14 bits each
+    DescriptorHandle<Texture2D<float4>> image;
+    DescriptorHandle<SamplerState> sampler;
+};
+float2 imageAt(SurfaceImage m, float2 uv) { return float2(dot(m.u.xy, uv) + m.u.z, dot(m.v.xy, uv) + m.v.z); }
+float2 texelsOf(SurfaceImage m) { return float2((m.bits >> 2 & 16383u) + 1u, (m.bits >> 16 & 16383u) + 1u); }
