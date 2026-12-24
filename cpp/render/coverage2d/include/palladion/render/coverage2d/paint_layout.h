@@ -21,6 +21,7 @@
 #define PAINT_LAYER 5u  // a kept layer, whose place is layer_layout.h's
 #define PAINT_FIELD 6u
 #define PAINT_FORM 7u
+#define PAINT_SOFT 8u  // one colour, but for its soft edge: a row as a solid's
 #define PAINT_BLEND(what) (((what) >> 4) & 15u)
 #define PAINT_SPREAD(what) (((what) >> 8) & 3u)
 #define PAINT_OPAQUE 1024u

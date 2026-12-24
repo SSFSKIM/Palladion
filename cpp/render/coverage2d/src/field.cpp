@@ -152,9 +152,9 @@ Paint paint_draw(const scene::Draw2& d, const Affine2d& px, int width, int heigh
             : d.picture ? paint_picture(d, map, width, height, resources, store, to.pictures, points, net, std::move(layer))
                         : paint_of(d, map, width, height, to.gradients, net);
   if (d.edge && !(p.color[3] > 0 && paint_edge(d, px, width, height, resources, store, to, p, net))) return {{}, d.entity, BLEND_PLUS << 4};
-  if (net && (p.kind() != PAINT_SOLID || p.edge)) p.what |= PAINT_BENT | PAINT_RARE, p.net = at;
+  if (net && p.kind() != PAINT_SOLID) p.what |= PAINT_BENT | PAINT_RARE, p.net = at;
   if (p.edge) to.edges.back().kind = p.kind(), to.edges.back().gradient = p.gradient, to.edges.back().net = p.net;
-  if (!p.net || p.kind() == PAINT_SOLID) return p;
+  if (!p.net || p.kind() == PAINT_SOFT) return p;
   if (p.kind() == PAINT_FORM) to.forms[p.gradient].net = at;
   else if (p.kind() == PAINT_LINEAR || p.kind() == PAINT_RADIAL) to.gradients[p.gradient].net = at;
   else to.pictures[p.gradient].net = at;

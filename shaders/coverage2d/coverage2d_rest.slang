@@ -11,7 +11,7 @@ struct RestPlace {
 uint netOf(uint* table, uint4* places, Row row, uint kind) {
     if (kind == PAINT_FIELD) return places[row.more() + FIELD_NET / 4][FIELD_NET % 4];
     if (kind == PAINT_FORM) return table[row.at() + FORM_NET];
-    return kind == PAINT_PICTURE || kind == PAINT_IMAGE || kind == PAINT_SOLID ? row.more() : table[row.more() + PLACE_NET];
+    return kind == PAINT_PICTURE || kind == PAINT_IMAGE || kind == PAINT_SOFT ? row.more() : table[row.more() + PLACE_NET];
 }
 
 RestPlace restAt(uint* net, uint2 pixel) {

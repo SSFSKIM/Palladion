@@ -174,7 +174,7 @@ struct PlacedEdge {
   std::vector<uint32_t> words;
   std::shared_ptr<const ColourList> list;  // null: the share inside
   std::array<int, 4> reach{};              // the pixels it can show in: from, up to
-  uint32_t kind = PAINT_SOLID, gradient = 0, net = 0;  // of the paint that it is on (Paint)
+  uint32_t kind = PAINT_SOFT, gradient = 0, net = 0;  // of the paint that it is on (Paint)
 };
 
 // What a step's draws are painted with.
@@ -199,7 +199,7 @@ struct Paint {
   bool pictured() const { return kind() >= PAINT_PICTURE && kind() <= PAINT_LAYER; }
   bool whole() const { return edge || kind() == PAINT_PICTURE || kind() == PAINT_LAYER; }  // drawn where it reaches, and not by a shape of its own
   std::array<int, 4> reach(const Placed& of) const { return edge ? of.edges[edge - 1].reach : of.pictures[gradient].reach; }
-  bool plain() const { return !(what & (255u | PAINT_EDGE)); }  // solid, normal and of its own shape
+  bool plain() const { return !(what & 255u); }  // solid and normal
   bool opaque() const { return plain() ? color[3] == 1 : (what & PAINT_OPAQUE) != 0; }
 };
 

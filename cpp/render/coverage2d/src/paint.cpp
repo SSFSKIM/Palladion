@@ -755,7 +755,7 @@ static C4 paint_at(const Paint& p, const Paints& of, int px, int py, const RestP
   if (p.kind() == PAINT_FORM) return form_at(of.forms[p.gradient], of.pictures, p.what, p.color[3], px, py, at_rest);
   if (p.kind() == PAINT_IMAGE) return image_at(of.pictures[p.gradient], p.color, x, y);
   const auto gradients = of.gradients;
-  if (p.kind() == PAINT_SOLID) {
+  if (p.kind() == PAINT_SOLID || p.kind() == PAINT_SOFT) {
     for (size_t k = 0; k < 4; ++k) c[k] = tier0::to_fixed(p.color[k]);
     return c;
   }
@@ -947,7 +947,7 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
 
 std::array<uint32_t, PAINT_WORDS> paint_row(const Paint& p, const Paints& of, const PaintTable& t) {
   std::array<uint32_t, PAINT_WORDS> r{};
-  if (p.kind() == PAINT_SOLID) {
+  if (p.kind() == PAINT_SOLID || p.kind() == PAINT_SOFT) {
     for (size_t k = 0; k < 4; ++k) r[k] = tier0::to_fixed(p.color[k]);
     r[PAINT_KEEP] = std::bit_cast<uint32_t>(1.f - p.color[3]);
   } else if (p.pictured()) {

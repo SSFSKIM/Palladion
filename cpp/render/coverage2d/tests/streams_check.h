@@ -67,7 +67,17 @@ inline Seen check_streams(const CpuStep& step) {
   hold(std::ranges::equal(std::span(words).first(words.size() - 1), v.words), "words differ");
   const auto draws = step.paints();
   for (size_t i = 0; i < draws.size(); ++i) {
-    const uint32_t* p = paints.data() + PAINT_WORDS * i;
+    std::array<uint32_t, PAINT_WORDS> row;
+    std::copy_n(paints.data() + PAINT_WORDS * i, PAINT_WORDS, row.data());
+    const uint32_t* p = row.data();
+    if (draws[i].edge) {  // whose record has what else stood in the row
+      const auto& edge = draws.edges[draws[i].edge - 1];
+      hold(p[PAINT_MORE] % 4 == 0 && (p[PAINT_WHAT] & PAINT_EDGE) != 0, "an edge's row differs");
+      const auto words = std::span(paints).subspan(p[PAINT_MORE], edge.words.size());
+      for (size_t k = 0; k < words.size(); ++k) hold(words[k] == edge.words[k] || k == EDGE_MORE || (k == EDGE_COLOURS && edge.list), "an edge's record differs");
+      if (edge.list) hold(std::ranges::equal(std::span(paints).subspan(words[EDGE_COLOURS], edge.list->words.size()), edge.list->words), "an edge's list differs");
+      row[PAINT_MORE] = words[EDGE_MORE];
+    }
     hold(p[PAINT_ENTITY] == draws[i].entity && p[PAINT_WHAT] == draws[i].what, "a paint differs");
     const bool tinted = std::ranges::equal(std::span(p, 4), draws[i].color, {}, {}, [](float f) { return std::bit_cast<uint32_t>(f); });
     const auto bent = [&](uint32_t at) {
@@ -116,7 +126,8 @@ inline Seen check_streams(const CpuStep& step) {
       }
       continue;
     }
-    if (draws[i].kind() != PAINT_SOLID) {
+    if (draws[i].kind() == PAINT_SOFT && draws[i].net) bent(p[PAINT_MORE]);
+    if (draws[i].kind() != PAINT_SOLID && draws[i].kind() != PAINT_SOFT) {
       const auto& g = draws.gradients[draws[i].gradient];
       hold(std::ranges::equal(std::span(p, 3), g.form, {}, {}, [](float f) { return std::bit_cast<uint32_t>(f); }), "a gradient's form differs");
       if (draws[i].net) {

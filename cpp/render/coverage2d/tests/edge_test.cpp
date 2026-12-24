@@ -29,6 +29,7 @@ std::vector<scene::Vec2> reversed(std::vector<scene::Vec2> p) { return std::reve
 
 scene::Draw2 shape(const Outline& outline, scene::EdgeUse e, schema::FillRule rule = schema::FillRule::NonZero) {
   scene::Draw2 d = bare();
+  d.color = {1, 1, 1, 1};
   std::vector<uint8_t> verbs;
   std::vector<scene::Vec2> points;
   for (const auto& c : outline) {
@@ -92,6 +93,10 @@ TEST(Edge, IsTheInsideThroughItsKernel) {
   e.softness = .4 * kR;
   const Outline twice{star(.8 * kR, .6 * kR, 5), star(.4 * kR, .3 * kR, 7)};
   EXPECT_LT(off(shoot(shape(twice, e, schema::FillRule::EvenOdd)), sampled(twice, [&](double, double) { return .2 * kR; }, true)), .008);
+  // A contour inside what is filled shows nowhere, and two that lie beside each other are filled alike whichever way they turn.
+  EXPECT_LT(off(shoot(shape(twice, e)), sampled(twice, [&](double, double) { return .2 * kR; })), .008);
+  const Outline beside{star(.3 * kR, .28 * kR, 9, .35 * W), reversed(star(.3 * kR, .28 * kR, 9, .6 * W))};
+  EXPECT_LT(off(shoot(shape(beside, e)), sampled(beside, [&](double, double) { return .2 * kR; })), .008);
 }
 
 TEST(Edge, IsSoftByPlace) {
@@ -115,7 +120,7 @@ TEST(Edge, HardOneIsSharp) {
   const Outline box{{{10, 10}, {40.5f, 10}, {40.5f, 30}, {10, 30}}};
   const auto a = shoot(shape(box, {}));
   const auto at = [&](int x, int y) { return a[size_t(y) * W + x][3]; };
-  EXPECT_NEAR(at(20, 20), 1, 1e-6), EXPECT_NEAR(at(40, 20), .5, .005), EXPECT_EQ(at(42, 20), 0), EXPECT_NEAR(at(38, 20), 1, 1e-6), EXPECT_EQ(at(9 - 1, 20), 0);
+  EXPECT_NEAR(at(20, 20), 1, 1e-6); EXPECT_NEAR(at(40, 20), .5, .005); EXPECT_EQ(at(42, 20), 0); EXPECT_NEAR(at(38, 20), 1, 1e-6); EXPECT_EQ(at(9 - 1, 20), 0);
 }
 
 // Colours by the depth: -1/2 where the edge begins inside, 0 on the outline; and grain that is even leaves the edge's middle.
@@ -143,7 +148,7 @@ TEST(Edge, GrainKeepsTheMean) {
   double change = 0;
   for (size_t i = 0; i < plain.size(); ++i) change = std::max(change, std::fabs(plain[i][3] - grained[i][3]));
   EXPECT_GT(change, .2);
-  for (int y = 0; y < H; ++y) EXPECT_NEAR(grained[size_t(y) * W + int(kX) - 25][3], 1, 1e-3), EXPECT_NEAR(grained[size_t(y) * W + int(kX) + 25][3], 0, 1e-3);
+  for (int y = 0; y < H; ++y) { EXPECT_NEAR(grained[size_t(y) * W + int(kX) - 25][3], 1, 1e-3); EXPECT_NEAR(grained[size_t(y) * W + int(kX) + 25][3], 0, 1e-3); }
 }
 }  // namespace
 }  // namespace palladion::render::coverage2d

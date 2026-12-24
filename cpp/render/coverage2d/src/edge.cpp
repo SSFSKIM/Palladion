@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 
 #include "edge.h"
@@ -74,6 +75,49 @@ void simplify(std::span<const Segment> from, std::span<const Place> places, doub
   }
 }
 
+// The contours of an outline whose filled side is the winding 1 and the other 0, which edge_at's mean takes them to be: each
+// turned to have what it fills on its left, and those left out that lie in what is filled on both of their sides. One that
+// crosses another stays as it is: about the crossing, where both edges are in reach, the edge is softer than it should be.
+std::vector<std::vector<Segment>> oriented(std::vector<std::vector<Segment>> of, bool even_odd) {
+  if (of.size() < 2 && !even_odd) return of;
+  const auto turns = [](const std::vector<Segment>& c, double x, double y) {
+    int n = 0;
+    for (const Segment& s : c)
+      if ((s.y0 > y) != (s.y1 > y) && x < s.x0 + (y - s.y0) * (double(s.x1) - s.x0) / (double(s.y1) - s.y0)) n += s.y1 > s.y0 ? 1 : -1;
+    return n;
+  };
+  const auto fills = [&](int n) { return even_odd ? (n & 1) != 0 : n != 0; };
+  std::vector<int> what(of.size(), 1);  // -1: turned about; 0: left out
+  for (size_t k = 0; k < of.size(); ++k) {
+    const auto& c = of[k];
+    double area = 0;
+    for (const Segment& s : c) area += (double(s.x0) - c[0].x0) * (double(s.y1) - c[0].y0) - (double(s.x1) - c[0].x0) * (double(s.y0) - c[0].y0);
+    std::optional<int> about;  // the winding that the others give where it lies
+    bool one = true;
+    for (size_t i = 0; one && i < 4; ++i) {
+      const Segment& s = c[i * c.size() / 4];
+      int n = 0;
+      for (size_t o = 0; o < of.size(); ++o)
+        if (o != k) n += turns(of[o], .5 * (double(s.x0) + s.x1), .5 * (double(s.y0) + s.y1));
+      one = !about || *about == n, about = n;
+    }
+    if (!one) continue;
+    const int own = area > 0 ? 1 : -1;
+    const bool in = fills(*about + own), out = fills(*about);
+    what[k] = in == out ? 0 : (in ? own : -own);
+  }
+  std::vector<std::vector<Segment>> made;
+  for (size_t k = 0; k < of.size(); ++k) {
+    if (!what[k]) continue;
+    if (what[k] < 0) {
+      std::ranges::reverse(of[k]);
+      for (Segment& s : of[k]) std::swap(s.x0, s.x1), std::swap(s.y0, s.y1);
+    }
+    made.push_back(std::move(of[k]));
+  }
+  return made;
+}
+
 double far_from(const Segment& s, double x, double y) {
   const double ex = double(s.x1) - s.x0, ey = double(s.y1) - s.y0, vx = x - s.x0, vy = y - s.y0;
   const double t = std::clamp((vx * ex + vy * ey) / (ex * ex + ey * ey), 0., 1.);
@@ -119,10 +163,14 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
   std::vector<Segment> lines, pieces;
   const double least = places.empty() ? half : places.back().half;
   curve::flatten(curve::Path::from(verbs, points), {}, float(std::clamp(.01 * least, .03, double(curve::kMaxDeviceTolerance))), lines, {nullptr, &view, &starts});
+  std::vector<std::vector<Segment>> contours;
   for (size_t k = 0; k < starts.size(); ++k) {
     const size_t from = starts[k], end = k + 1 < starts.size() ? starts[k + 1] : lines.size();
-    simplify(std::span(lines).subspan(from, end - from), places, half, pieces);
+    if (from == end) continue;
+    simplify(std::span(lines).subspan(from, end - from), places, half, contours.emplace_back());
+    if (contours.back().empty()) contours.pop_back();
   }
+  for (const auto& c : oriented(std::move(contours), d.fill_rule == schema::FillRule::EvenOdd)) pieces.insert(pieces.end(), c.begin(), c.end());
 
   Box box{INFINITY, INFINITY, -INFINITY, -INFINITY};
   for (const Segment& s : pieces)
@@ -235,7 +283,7 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
                std::min((y0 + shows[3] + 1) * cell, int(box[3]))};
   to.edges.push_back(std::move(out));
   paint.edge = uint32_t(to.edges.size());
-  paint.what = (paint.what & ~PAINT_OPAQUE) | PAINT_EDGE | PAINT_RARE;
+  paint.what = (paint.what & ~PAINT_OPAQUE) | PAINT_EDGE | PAINT_RARE | (paint.kind() == PAINT_SOLID ? PAINT_SOFT : 0);
   return true;
 }
 
