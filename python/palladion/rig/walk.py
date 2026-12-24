@@ -34,6 +34,8 @@ SOFT = .004
 DEEP = .3
 #: Steps after the feet have closed, in which arms and back come to rest; and after the weight has gone to the other leg.
 SETTLE, SETTLED = 1.5, .5
+#: How much longer the very beginning of a walk takes than the same share of a step under way.
+SETS_OFF = 1.0
 #: The seconds in which it goes there.
 SHIFT = .7
 #: How far a shoulder and a hip go forwards when the body is turned about its back by a radian, in legs.
@@ -332,7 +334,9 @@ class _Part:
         out["slack"], out["held"] = slack, 1 + 0 * q
         out["y"] = y - root[1]
         for i, name in enumerate(SIDES):
-            go, stop = _smooth(q / .3), _smooth((self.closed + .1 - q) / .3)  # and the knees go to the side it walks to
+            # And the knees go to the side it walks to: of a leg drawn nearly straight before it bends, so that none snaps through.
+            nearly = abs(walk.of.drawn_turn(walk.legs[i][2])) < .15
+            go, stop = _smooth(q / (.08 if a.drawn and nearly else .3)), _smooth((self.closed + .1 - q) / .3)
             out[f"{name} knee"] = np.where(q < self.closed / 2, a.knees[i] + (w - a.knees[i]) * go, b.knees[i] + (w - b.knees[i]) * stop) if n else \
                 stood(a.knees[i], b.knees[i])
             out[f"{name} hip"] = hips[i]
@@ -356,7 +360,10 @@ class _Part:
         """When it is at each of a rising row of q that begins at 0."""
         if not self.steps:
             return q * SHIFT
-        slow = 1 / (self._gait((q[1:] + q[:-1]) / 2).pace * np.ones(len(q) - 1))
+        middle = (q[1:] + q[:-1]) / 2
+        slow = 1 / (self._gait(middle).pace * np.ones(len(q) - 1))
+        if self.walk._row is None:  # what stands has to get going: its first foot leaves later and slower
+            slow = slow * (1 + SETS_OFF * (1 - _smooth(middle / .6)))
         return np.r_[0.0, np.cumsum(np.diff(q) * slow)]
 
 
