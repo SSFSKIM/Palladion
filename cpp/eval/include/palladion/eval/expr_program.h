@@ -115,6 +115,8 @@ class Program {
     std::uint32_t states;       // Loop: m
     std::uint32_t body;         // Loop: its body in bodies_; otherwise unused
     const SampledTable* table;  // Sampled: its table (held by tables_)
+    const FieldReading* field;  // Field: what it reads (held by fields_)
+    OpContext context(int side = -1) const { return {value, index, side, table, field}; }
   };
 
  private:
@@ -133,6 +135,7 @@ class Program {
   std::vector<std::vector<std::uint32_t>> bodies_;
   std::vector<std::uint32_t> outputs_;         // into nodes_
   std::vector<std::shared_ptr<const SampledTable>> tables_;  // what Sampled nodes read
+  std::vector<std::shared_ptr<const FieldReading>> fields_;  // and Field nodes
   std::uint32_t loops_ = 0;
   bool columns_ = false;                       // it has a Column leaf, whose value may be another program's
   std::uint32_t param_count_ = 0;
