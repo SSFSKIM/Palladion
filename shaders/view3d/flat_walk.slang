@@ -86,6 +86,7 @@ struct FlatFold {
         const uint m = f.samples & samples & open;
         if (m == 0u) return;
         const float4 v = flatLight(f);
+        if (all(v == 0.0)) return;  // a tile that shows something, and nothing here: what moves here is another's
 #ifdef VIEW_GLASS
         [ForceUnroll] for (uint s = 0; s < 4; ++s)
             if (((m & ~changed) >> s & 1u) != 0u) front = max(front, f2h(keptDepth(f.depth(s), gRes.layer->range)) << 16 | (f.draw + 0x400u));
@@ -204,7 +205,7 @@ uint flatsJoin(int2 p, uint pixel) {
         const float4 v = flatLight(f);
         uint* w = gRes.nodes + base + 8u * (n % kFlatNodes);
         w[0] = head, w[1] = asuint(f.z.x), w[2] = asuint(f.z.y), w[3] = asuint(f.z.z);
-        w[4] = f.draw << 16, w[5] = packHalf2(v.r, v.g), w[6] = packHalf2(v.b, v.a), w[7] = f.samples;
+        w[4] = f.draw << 16, w[5] = packHalf2(v.r, v.g), w[6] = packHalf2(v.b, v.a), w[7] = all(v == 0.0) ? 0u : f.samples;
         head = base / 8u + n % kFlatNodes + 1u;
         ++n;
     }
