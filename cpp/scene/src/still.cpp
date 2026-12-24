@@ -205,6 +205,17 @@ StillTimes StillFinder::size(std::uint32_t node) {
   return joined();
 }
 
+StillTimes StillFinder::find_group(std::uint32_t node) {
+  ++search_;
+  found_.clear();
+  space_ = scaled_ = eval::kWorldFrame, alone_ = false;
+  take_properties(node, std::span<const P>({P::LayerOpacity}));
+  for (std::int32_t m = e_.nodes[node].mask; m >= 0; m = e_.nodes[std::size_t(m)].parent) take_properties(std::uint32_t(m), std::span<const P>({P::Visible}));
+  walk();
+  out_ = found_;
+  return joined();
+}
+
 StillTimes StillFinder::size_of_layer(std::uint32_t layer) {
   ++search_;
   found_.clear();
